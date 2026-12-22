@@ -116,9 +116,17 @@ export function safeBranch(name: string): boolean {
     !/\.\.|\/\/|\/\.|@\{|\.lock(\/|$)|[/.]$/.test(name)
 }
 
-/** The end of a failed command's output, on one line, with no backtick. */
-export function tailOf(result: RunCommandResult): string {
+/**
+ * The end of a failed command's output, on one line, with no backtick. Each word that holds a
+ * `hidden` branch name goes whole, before the cut: a part of a name is left neither when two names
+ * overlap nor when the cut falls inside one.
+ */
+export function tailOf(result: RunCommandResult, hidden: string[] = []): string {
   const text = (result.stderr || result.stdout).replace(/\s+/g, ` `).replaceAll(`\``, `'`).trim()
+    .replace(
+      /[\w./+=#-]+/g,
+      (word) => hidden.some((branch) => word.includes(branch)) ? `<branch>` : word,
+    )
   return text.slice(-TAIL_CHARS) || `it exited with code ${result.code}`
 }
 
@@ -131,13 +139,13 @@ export interface Steps {
   attempt(name: string, argv: string[], ms?: number, cwd?: string): Promise<RunCommandResult>
   /** Runs `argv` and answers its stdout; throws a {@link StepStop} naming `name` when it fails. */
   step(name: string, argv: string[], ms?: number, cwd?: string): Promise<string>
-  /** Keeps `branch` out of every later stop's text: git's errors quote it. */
+  /** Keeps each `branch` it is given out of every later stop's text: git's errors quote it. */
   hide(branch: string): void
 }
 
 /** The {@link Steps} over `run`. */
 export function stepsOf(run: ScratchRun): Steps {
-  let branch = ``
+  const hidden: string[] = []
   const attempt = async (name: string, argv: string[], ms = STEP_MS, cwd?: string) => {
     const signal = AbortSignal.timeout(ms)
     let out: RunCommandResult | null
@@ -156,10 +164,9 @@ export function stepsOf(run: ScratchRun): Steps {
     async step(name, argv, ms, cwd) {
       const out = await attempt(name, argv, ms, cwd)
       if (out.success) return out.stdout
-      const tail = tailOf(out)
-      throw new StepStop(`${name} failed: ${branch ? tail.replaceAll(branch, `<branch>`) : tail}`)
+      throw new StepStop(`${name} failed: ${tailOf(out, hidden)}`)
     },
-    hide: (name) => void (branch = name),
+    hide: (name) => void hidden.push(name),
   }
 }
 

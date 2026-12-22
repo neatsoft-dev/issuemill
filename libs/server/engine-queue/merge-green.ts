@@ -53,7 +53,8 @@ import {
   projectHold,
   projectStopped,
 } from "./holds.ts"
-import { MainMerged, type MergeMain, namesOf } from "./merge-main.ts"
+import { namesOf } from "./escapes.ts"
+import { MainMerged, type MergeMain } from "./merge-main.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"

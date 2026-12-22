@@ -6,16 +6,16 @@
  * nothing to move or stopped at a step, becomes the woken item's reason ({@link PinBump}).
  *
  * Every command runs through the injected {@link PinBumpPorts.run}, in the scratch worktree of
- * `scratch-tree.ts`. The branch name comes from GitHub and is untrusted: it is checked by
- * {@link safeBranch} before any git command sees it, and the versions come only from refs that
- * match {@link JSR_REF}.
+ * `scratch-tree.ts`. The head and base branch names come from GitHub and are untrusted: both are
+ * checked by {@link safeBranch} before any git command sees them, and the versions come only from
+ * refs that match {@link JSR_REF}.
  *
  * @module
  */
-import { parse as parseJsonc } from "@std/jsonc"
 import { join } from "@std/path"
 import { type } from "arktype"
 import { install } from "@server/engine-settings/install.ts"
+import { MANIFESTS, parseManifest, refuseEscapes } from "./escapes.ts"
 import { ISSUE_REF, JSR_REF } from "./refs.ts"
 import {
   inScratchTree,
@@ -35,17 +35,16 @@ import {
 
 export { INSTALL_MS, LOCK_ROUNDS, PUSH_MS, safeBranch, STEP_MS } from "./scratch-tree.ts"
 
-/** The file names that hold an app's pins. */
-export const MANIFESTS = [`deno.json`, `deno.jsonc`]
 /** An exact version in a manifest; a range such as `^1.2.0` does not match. */
 const EXACT_VERSION = String.raw`\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,64})?`
 /** The fields of `gh pr list` that pick the branch. */
-const PR_FIELDS = `number,headRefName,author,isCrossRepository,closingIssuesReferences`
+const PR_FIELDS = `number,headRefName,baseRefName,author,isCrossRepository,closingIssuesReferences`
 
 /** The open pull requests of a repository, as `gh pr list --json <PR_FIELDS>` gives them. */
 const OpenPulls = type({
   number: `number.integer > 0`,
   headRefName: `string`,
+  baseRefName: `string`,
   author: type({ login: `string` }).or(`null`),
   isCrossRepository: `boolean`,
   closingIssuesReferences: type({
@@ -148,29 +147,12 @@ function higherPins(ours: string, base: string, theirs: string): string | null {
   })
 }
 
-/** A character that can end a line, or hide, for one JSONC parser and not another. */
-const UNSAFE_CHAR = /[^\P{C}\t\n]|[\u2028\u2029]/u
-
 /** Each string of a JSONC text, or each comment, so a quote inside a comment starts no string. */
 const STRING_OR_COMMENT = /"(?:[^"\\]|\\.)*"|\/\/.*|\/\*[^]*?\*\//g
 
 /** Every string of the JSONC `text` as written, keys included, a line each. */
 const stringsIn = (text: string): string =>
   (text.match(STRING_OR_COMMENT) ?? []).filter((one) => one.startsWith(`"`)).join(`\n`)
-
-/**
- * The object the manifest `text` holds, or null when it does not parse to one or `deno` could read
- * it differently.
- */
-export function parseManifest(text: string): { [key: string]: unknown } | null {
-  if (UNSAFE_CHAR.test(text)) return null
-  try {
-    const manifest = parseJsonc(text)
-    return typeof manifest === `object` && !Array.isArray(manifest) ? manifest : null
-  } catch {
-    return null
-  }
-}
 
 /**
  * The manifest `text` as JSON, with the exact version of each pin blanked where it is a value in
@@ -324,12 +306,19 @@ async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[])
   if (!safeBranch(branch) || [`main`, `master`].includes(branch)) {
     throw new StepStop(`pull request ${numbers} has a head branch the tick does not push to`)
   }
-  // A ref of its own: a fetch into FETCH_HEAD could race another fetch in the shared checkout.
+  const base = own[0].baseRefName
+  if (!safeBranch(base) || base === branch) {
+    throw new StepStop(`pull request ${numbers} has a base branch the tick does not compare with`)
+  }
+  // A default name carries no text of anyone's, and hiding it would garble words that hold it.
+  if (![`main`, `master`].includes(base)) steps.hide(base)
+  // Refs of its own: a fetch into FETCH_HEAD could race another fetch in the shared checkout.
   const ref = `refs/ringmaster-next/pin/${number}`
+  const baseRef = `refs/ringmaster-next/pin-base/${number}`
   const spec = {
     repo,
-    fetch: [`+refs/heads/${branch}:${ref}`],
-    refs: [ref],
+    fetch: [`+refs/heads/${branch}:${ref}`, `+refs/heads/${base}:${baseRef}`],
+    refs: [ref, baseRef],
     at: ref,
     fetchStep: `fetching the branch`,
   }
@@ -356,6 +345,13 @@ async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[])
       noPin.length ? ` It has no exact pin of ${specs(noPin)}, so the lead must check them.` : ``,
     ].join(``)
     if (moving.length === 0) return `No pin to move on the branch of ${numbers}.${stays}`
+    // Before any write: `deno install` writes the lock, and `node_modules` and `vendor` beside
+    // a manifest, so not even the base's own link may stand there.
+    const written = paths.flatMap((path) => {
+      const folder = path.slice(0, path.lastIndexOf(`/`) + 1)
+      return [`${folder}node_modules`, `${folder}vendor`]
+    })
+    await refuseEscapes(ports, steps, tree, baseRef, `HEAD`, [LOCK, ...written])
     for (const [index, path] of paths.entries()) {
       let text = texts[index]
       for (const want of moving) {
@@ -407,7 +403,8 @@ function manifestsIn(listing: string): string[] {
 /**
  * This host's pin bump, through `ports`. Only exact pins below the awaited version move, so a range
  * stays as written, and a package the branch pins above that version anywhere is left out, so no
- * pin is ever lowered. The lock is refreshed with `deno install` until it settles, at most
+ * pin is ever lowered. {@link refuseEscapes} first stops a bump whose `deno install` could write
+ * outside the worktree. The lock is refreshed with `deno install` until it settles, at most
  * {@link LOCK_ROUNDS} times, then `deno install --frozen` must pass, as the apps' images install.
  * Nothing is committed while an older pin of a moved package survives. The push is never forced
  * and keeps the repository's hooks. A stop at any step answers that step and what is left.

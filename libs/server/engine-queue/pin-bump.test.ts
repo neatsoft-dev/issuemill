@@ -65,6 +65,7 @@ const MEMBER = JSON.stringify({ imports: { "@spy4x/x": `jsr:@spy4x/x@1.0.0` } },
 const pull = (branch = BRANCH, login = `acme`) => ({
   number: 12,
   headRefName: branch,
+  baseRefName: `main`,
   author: { login },
   isCrossRepository: false,
   closingIssuesReferences: [{
@@ -306,6 +307,156 @@ Deno.test(`a manifest tracked as a symlink stops the bump before any pin moves`,
     await r.cleanup()
   }
 })
+
+type Rig = Awaited<ReturnType<typeof rig>>
+
+/** Commits what `change` stages on `branch` of the main checkout, and pushes it. */
+async function commitOn(r: Rig, branch: string, change: () => Promise<unknown>) {
+  await git(r.main, `checkout`, `-q`, branch)
+  await change()
+  await git(r.main, `commit`, `-q`, `-m`, `change`)
+  await git(r.main, `push`, `-q`, `origin`, branch)
+  await git(r.main, `checkout`, `-q`, `main`)
+}
+
+/** Commits one symlink at `path` on each of `branches`; on the base too, the base holds it. */
+async function link(r: Rig, path: string, ...branches: string[]) {
+  // `git` writes the link: `Deno.symlink` needs a grant the group does not have.
+  const blob = join(r.home, `link`)
+  await Deno.writeTextFile(blob, join(r.home, `elsewhere`))
+  for (const branch of branches) {
+    await commitOn(r, branch, async () => {
+      const id = await git(r.main, `hash-object`, `-w`, blob)
+      await git(r.main, `update-index`, `--add`, `--cacheinfo`, `120000,${id},${path}`)
+      await git(r.main, `checkout`, `--`, path)
+    })
+  }
+}
+
+/** Sets the `lock` setting of the branch's root manifest. */
+const setLock = (r: Rig, lock: unknown) =>
+  commitOn(r, BRANCH, async () => {
+    const text = JSON.stringify({ ...JSON.parse(ROOT), lock }, null, 2)
+    await Deno.writeTextFile(join(r.main, `deno.jsonc`), text)
+    await git(r.main, `add`, `deno.jsonc`)
+  })
+
+/** Bumps after `arrange`; expects the stop `why`, no `deno` command and nothing left behind. */
+function stopsBump(what: string, arrange: (r: Rig) => Promise<unknown>, why: string) {
+  Deno.test(`${what} stops the bump before any deno command`, async () => {
+    const r = await rig()
+    try {
+      await arrange(r)
+      const before = await r.commits()
+      expect(await r.bump(ISSUE, [X])).toBe(
+        `The pin bump to ${X} stopped: ${why}. The lead must bump them itself.`,
+      )
+      expect(r.state.calls.some((argv) => argv[0] === `deno`)).toBe(false)
+      expect(await r.commits()).toBe(before)
+      expect(await r.leftovers()).toEqual({ trees: 1, kept: 0, refs: `` })
+    } finally {
+      await r.cleanup()
+    }
+  })
+}
+
+for (const path of [`node_modules`, `vendor`, `libs/b`]) {
+  stopsBump(
+    `a symlink the branch adds at ${path}`,
+    (r) => link(r, path, BRANCH),
+    `"${path}" is no regular file`,
+  )
+}
+
+for (const path of [`node_modules`, `vendor`, `libs/a/node_modules`]) {
+  stopsBump(
+    `main's own symlink at ${path}`,
+    (r) => link(r, path, `main`, BRANCH),
+    `"${path}" is no regular file`,
+  )
+}
+
+for (const lock of [`../elsewhere.lock`, { path: `../elsewhere.lock` }]) {
+  stopsBump(
+    `a root manifest whose lock is ${JSON.stringify(lock)}`,
+    (r) => setLock(r, lock),
+    `"deno.jsonc" may keep its lock outside deno.lock`,
+  )
+}
+
+for (
+  const [what, arrange] of [
+    [`main's own symlink elsewhere`, (r: Rig) => link(r, `fixtures/link`, `main`, BRANCH)],
+    [`a root manifest whose lock is true`, (r: Rig) => setLock(r, true)],
+    [`a root manifest whose lock names no path`, (r: Rig) => setLock(r, { frozen: false })],
+    [`a symlink that another base branch holds`, async (r: Rig) => {
+      await git(r.main, `branch`, `next`, `main`)
+      await link(r, `fixtures/link`, `next`, BRANCH)
+      r.state.pulls = [{ ...pull(), baseRefName: `next` }]
+    }],
+  ] as const
+) {
+  Deno.test(`${what} lets the bump push`, async () => {
+    const r = await rig()
+    try {
+      await arrange(r)
+      expect(await r.bump(ISSUE, [X])).toMatch(/^The tick bumped @spy4x\/x@1\.2\.3 /)
+      expect(await r.remote(`deno.jsonc`)).toContain(`jsr:@spy4x/x@1.2.3`)
+      expect(await r.leftovers()).toEqual({ trees: 1, kept: 0, refs: `` })
+    } finally {
+      await r.cleanup()
+    }
+  })
+}
+
+Deno.test(`a branch with nothing to move says so, whatever links it holds`, async () => {
+  const r = await rig()
+  try {
+    await link(r, `node_modules`, BRANCH)
+    expect(await r.bump(ISSUE, [`jsr:@spy4x/y@2.0.0`])).toBe(`No pin to move on the branch of #12.`)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`an unsafe base branch name, or the head's own, stops the bump before any git command`, async () => {
+  for (const base of [`--upload-pack=touch /tmp/x`, BRANCH]) {
+    const r = await rig()
+    r.state.pulls = [{ ...pull(), baseRefName: base }]
+    try {
+      expect(await r.bump(ISSUE, [X])).toBe(
+        `The pin bump to ${X} stopped: pull request #12 has a base branch the tick does not ` +
+          `compare with. The lead must bump them itself.`,
+      )
+      expect(r.state.calls.map((argv) => argv[0])).toEqual([`gh`])
+    } finally {
+      await r.cleanup()
+    }
+  }
+})
+
+for (
+  const [what, baseRefName, why] of [
+    [`no base branch`, undefined, `gh pr list answered an unexpected shape:`],
+    [`a base branch the remote lacks`, `${BRANCH}-gone`, `fetching the branch failed:`],
+  ] as const
+) {
+  Deno.test(`a pull request with ${what} stops the bump`, async () => {
+    const r = await rig()
+    r.state.pulls = [{ ...pull(), baseRefName }]
+    try {
+      const reason = await r.bump(ISSUE, [X])
+      expect(reason).toContain(`stopped: ${why}`)
+      // The head's name is a prefix of the base's: neither may leave a rest behind.
+      expect(reason).not.toContain(`gone`)
+      expect(r.state.calls.some((argv) => argv[0] === `deno`)).toBe(false)
+      expect(await r.commits()).toBe(1)
+      expect(await r.leftovers()).toEqual({ trees: 1, kept: 0, refs: `` })
+    } finally {
+      await r.cleanup()
+    }
+  })
+}
 
 Deno.test(`a branch that moved on the remote during the bump is never overwritten`, async () => {
   const r = await rig()

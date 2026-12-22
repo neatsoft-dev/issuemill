@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import type { CommandSpawner, SpawnOptions } from "@spy4x/platform/server/run-command"
-import { scratchEnv, scrubbedRun } from "./scratch-tree.ts"
+import { scratchEnv, scrubbedRun, stepsOf } from "./scratch-tree.ts"
 
 /** The dispatcher's environment as the unit and its env file give it, values made up. */
 const DISPATCHER: Record<string, string> = {
@@ -72,4 +72,33 @@ Deno.test(`an unset kept variable is left out, not handed as empty`, () => {
     LANG: `en_US.UTF-8`,
     LC_ALL: `en_US.UTF-8`,
   })
+})
+
+Deno.test(`a failed step's reason holds no part of a hidden branch name, however two overlap`, async () => {
+  for (
+    const [head, base] of [
+      [`feat/x`, `feat/x-gone`],
+      [`refs/heads/release`, `release-gone`],
+      [`gone-release`, `release/gone`],
+    ]
+  ) {
+    for (const name of [head, base]) {
+      const stderr = `fatal: couldn't find remote ref refs/heads/${name}`
+      const steps = stepsOf(() =>
+        Promise.resolve({ success: false, code: 128, stdout: ``, stderr })
+      )
+      steps.hide(head)
+      steps.hide(base)
+      await expect(steps.step(`fetching`, [`git`])).rejects.toThrow(
+        /^fetching failed: fatal: couldn't find remote ref <branch>$/,
+      )
+    }
+  }
+})
+
+Deno.test(`a hidden branch name cut by the length limit leaves no part of it`, async () => {
+  const stderr = `${`gone`.repeat(60)} ${`x `.repeat(100)}`
+  const steps = stepsOf(() => Promise.resolve({ success: false, code: 1, stdout: ``, stderr }))
+  steps.hide(`gone`.repeat(60))
+  await expect(steps.step(`fetching`, [`git`])).rejects.toThrow(/^fetching failed: [^g]*$/)
 })

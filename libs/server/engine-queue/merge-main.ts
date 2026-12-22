@@ -16,10 +16,9 @@
  * @module
  */
 import { join } from "@std/path"
-import { type } from "arktype"
-import { quote } from "./ci-flake.ts"
+import { entriesOf, MANIFESTS, namesOf, refuseEscapes, refuseLink } from "./escapes.ts"
 import { type Generated, GENERATED_PATH, isGenerated, parseGenerated } from "./generated.ts"
-import { MANIFESTS, parseManifest, resolvePinConflict } from "./pin-bump.ts"
+import { resolvePinConflict } from "./pin-bump.ts"
 import { ISSUE_REF } from "./refs.ts"
 import {
   boundedStep,
@@ -41,10 +40,6 @@ import {
 
 /** A full commit id. */
 const SHA = /^[0-9a-f]{40}$/
-/** The most file names an answer lists. */
-const NAMES_MAX = 10
-/** The longest file name an answer quotes. */
-const NAME_CHARS = 120
 
 /** The PR to merge its base into, as merge on green read it fresh. */
 export interface MergeMainPull {
@@ -90,15 +85,6 @@ export type MainMerge =
 
 /** Merges the base branch into a PR's branch and answers what happened. Never throws. */
 export type MergeMain = (pull: MergeMainPull) => Promise<MainMerge>
-
-/** The names in `-z` output of git, JSON-quoted and cut, at most {@link NAMES_MAX} of them. */
-export function namesOf(names: readonly string[]): string {
-  const more = names.length > NAMES_MAX ? ` and ${names.length - NAMES_MAX} more` : ``
-  return names.slice(0, NAMES_MAX).map((name) => quote(name, NAME_CHARS)).join(`, `) + more
-}
-
-/** The entries of git's `-z` output. */
-const entriesOf = (out: string) => out.split(`\0`).filter(Boolean)
 
 /**
  * A squash can replace adjacent lines in one hunk, which git calls a conflict. Compare every
@@ -338,53 +324,6 @@ async function planOf(
   return plan
 }
 
-/** Stops when `path`, whose git mode is `mode`, is a symlink or a submodule. */
-function refuseLink(mode: string, path: string): void {
-  if (REGULAR_MODES.includes(mode)) return
-  throw new StepStop(`${namesOf([path])} is no regular file`)
-}
-
-/** A root manifest whose `lock` setting names no path, so `deno` writes {@link LOCK} beside it. */
-const LockInPlace = type({ "lock?": type(`boolean`).or({ "path?": `never` }) })
-
-/**
- * Stops when a `deno` command run on the merged tree `staged` could write outside the worktree:
- * - through a symlink or submodule the PR added or changed, wherever it is, since `deno` also
- *   writes to folders such as `node_modules`;
- * - through one the base at `baseRef` holds itself, when it is one of `written`, the files and
- *   folders the commands write, or lies above or under one. The base's other links are trusted;
- * - to a lock that a root manifest puts elsewhere.
- */
-async function refuseEscapes(
-  ports: ScratchPorts,
-  steps: Steps,
-  { dir, git }: Tree,
-  baseRef: string,
-  staged: string,
-  written: readonly string[],
-): Promise<void> {
-  // Without `--ignore-submodules=none` the PR's `.gitmodules` could hide a submodule.
-  const compare = [`diff-tree`, `-r`, `-z`, `--raw`, `--ignore-submodules=none`, `--diff-filter=d`]
-  const changed = await steps.step(`comparing with the base`, git(...compare, baseRef, staged))
-  const fields = entriesOf(changed)
-  // Two entries a change: `:<old mode> <new mode> <old id> <new id> <status>`, then its path.
-  for (let i = 0; i < fields.length; i += 2) refuseLink(fields[i].split(` `)[1], fields[i + 1])
-  const roots = written.map((path) => path.endsWith(`/`) ? path : `${path}/`)
-  const index = await steps.step(`reading the index`, git(`ls-files`, `-s`, `-z`))
-  for (const entry of entriesOf(index)) {
-    const path = entry.slice(entry.indexOf(`\t`) + 1)
-    if (roots.some((root) => root.startsWith(`${path}/`) || `${path}/`.startsWith(root))) {
-      refuseLink(entry.slice(0, entry.indexOf(` `)), path)
-    }
-  }
-  for (const name of MANIFESTS) {
-    const text = await ports.files.readText(join(dir, name))
-    if (text !== null && !LockInPlace.allows(parseManifest(text))) {
-      throw new StepStop(`${namesOf([name])} may keep its lock outside ${LOCK}`)
-    }
-  }
-}
-
 /**
  * Settles every conflict as `plan` says and commits the merge: the base's lock and generated
  * files, the settled manifests, then `deno install` and the list's commands as needed. A change
@@ -502,7 +441,7 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
         await step(`listing the conflicts`, git(`diff`, `--name-only`, `--diff-filter=U`, `-z`)),
       )
       if (conflicted.length === 0) {
-        const tail = tailOf(merged).replaceAll(pull.branch, `<branch>`)
+        const tail = tailOf(merged, [pull.branch])
         throw new StepStop(`the merge of ${base} failed: ${tail}`)
       }
       lock = conflicted.length === 1 && conflicted[0] === LOCK

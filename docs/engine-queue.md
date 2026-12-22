@@ -670,7 +670,12 @@ never enters the reason, not even in `git`'s own error output. In a detached wor
 removes, it moves every exact pin of the awaited package below that version in each tracked
 `deno.json` and `deno.jsonc`: `jsr:` imports, subpath pins and `npm:@jsr/` copies alike. A range
 stays as written, a package pinned above the awaited version anywhere is left out, and no pin is
-ever lowered. It runs `deno install` until `deno.lock` stops changing (at most 6 times), then
+ever lowered.
+Before it writes anything it stops where `deno install` could leave the worktree, by the check a
+[conflicting PR](#a-conflicting-pr) gets against the pull request's base branch, and here even the
+base's own link at `node_modules` or `vendor` beside a tracked manifest stops it. An unsafe base
+name stops it before any git command too, and only `main` or `master` may show in the reason.
+It runs `deno install` until `deno.lock` stops changing (at most 6 times), then
 `deno install --frozen` must pass, and it commits nothing while an older pin of a moved package
 survives. Then it commits once and pushes to the branch, never forced, with the repository's hooks.
 
