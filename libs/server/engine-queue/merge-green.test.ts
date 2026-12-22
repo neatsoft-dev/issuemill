@@ -17,6 +17,7 @@ import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
   type CheckRule,
   checksHold,
+  type Diagnosis,
   type LeadRoom,
   MAX_PENDING_MS,
   MergeAct,
@@ -38,6 +39,7 @@ import {
   verdict,
   WIP_TRIGGER_AFTER_MS,
 } from "./merge-green.ts"
+import type { BatchPorts, BatchState } from "./auto-batch.ts"
 import type { Pipeline } from "./ci-flake.ts"
 import { type MainMerge, MainMerged, type MergeMain, type MergeMainPull } from "./merge-main.ts"
 import { anotherRunWorks, type Decision, DecisionKind } from "./queue.ts"
@@ -146,6 +148,8 @@ interface Fakes {
   room?: LeadRoom
   merges?: FakeMergeMain
   mainQueue?: Map<string, string>
+  diagnosed?: Map<string, Diagnosis>
+  batches?: BatchPorts
   previousBases?: Map<string, string[]>
   /** The client kept across passes, as the dispatcher keeps it; a fresh one when absent. */
   github?: GitHub
@@ -183,6 +187,8 @@ async function run(
     startLead: fakes.leads.startLead,
     mergeMain: merges.mergeMain,
     mainQueue: fakes.mainQueue,
+    diagnosed: fakes.diagnosed,
+    batches: fakes.batches,
     previousBases: fakes.previousBases,
     updates: fakes.updates,
     deferred: fakes.deferred,
@@ -609,7 +615,8 @@ Deno.test(`a stop during one PR's merge lets that PR finish and settles no other
   expect(writes).toEqual([mergeOf(`5`)])
   expect(log).toEqual([
     `merge-green: acme/rostok#5 merged at aaaaaaa`,
-    `merge-green: stopping, 1 PR(s) left for the next pass`,
+    `merge-green: stopping, 1 PR(s) left for the next pass: 0 not inspected, 1 inspected ` +
+    `and waiting for a turn`,
   ])
   expect(mergeReads(fake, next)).toBe(1)
 })
@@ -914,7 +921,8 @@ Deno.test(`a stop during the merges counts the PRs left to merge and to read aga
   expect(writes).toEqual([mergeOf(`5`)])
   expect(log).toEqual([
     `merge-green: acme/rostok#5 merged at aaaaaaa`,
-    `merge-green: stopping, 2 PR(s) left for the next pass`,
+    `merge-green: stopping, 2 PR(s) left for the next pass: 0 not inspected, 2 inspected ` +
+    `and waiting for a turn`,
   ])
 })
 
@@ -948,7 +956,8 @@ Deno.test(`a stop before the UNKNOWN re-read counts the deferred PRs as left`, a
   expect(writes).toEqual([mergeOf(`6`)])
   expect(log).toEqual([
     `merge-green: acme/rostok#6 merged at aaaaaaa`,
-    `merge-green: stopping, 1 PR(s) left for the next pass`,
+    `merge-green: stopping, 1 PR(s) left for the next pass: 0 not inspected, 1 inspected ` +
+    `and waiting for a turn`,
   ])
 })
 
@@ -972,7 +981,10 @@ Deno.test(`a stop during the UNKNOWN wait settles no deferred PR`, async () => {
     { ...fakes, wait: () => Promise.resolve(stop.abort()) },
   )
   expect(writes).toEqual([])
-  expect(log).toEqual([`merge-green: stopping, 2 PR(s) left for the next pass`])
+  expect(log).toEqual([
+    `merge-green: stopping, 2 PR(s) left for the next pass: 0 not inspected, 2 inspected ` +
+    `and waiting for a turn`,
+  ])
 })
 
 for (const mergeable of [`UNKNOWN`, `SOMETHING_NEW`]) {
@@ -2105,7 +2117,7 @@ const sweepWith = (heads: ReturnType<typeof fakeRedHeads>, leads = fakeLeads()):
 
 const refuseMerge = (fake: FakeGh) => void fake.refused.add(`merge ${PR}`)
 const pageInfo = { hasNextPage: false, endCursor: null }
-const snapshot = (over = {}, state = `PENDING`, nodes = [status(CI, state)]) => ({
+const snapshot = (over = {}, state = `PENDING`, nodes: object[] = [status(CI, state)]) => ({
   number: 5,
   ...view(),
   comments: { nodes: [passed()], pageInfo },
@@ -2400,7 +2412,9 @@ for (const state of [`CONFLICTING`, `FAILURE`, `SUCCESS`, `new head`]) {
     const fresh = state === `SUCCESS` || state === `new head`
     expect(mergeReads(fake, six)).toBe(fresh ? 1 : 0)
     expect([...mainQueue]).toEqual(fresh ? [] : [[six, HEAD]])
-    expect(log[1]).toContain(fresh ? `head moved` : `waiting for the next merge`)
+    expect(log.find((line) => line.includes(six))).toContain(
+      fresh ? `head moved` : `waiting for the next merge`,
+    )
     expect(writes).toEqual([])
   })
 }
@@ -5093,7 +5107,8 @@ Deno.test(`a stop during merges counts deferred BEHIND PRs as left for the next 
   expect(merges.calls).toEqual([])
   expect(log).toEqual([
     `merge-green: ${PR} merged at aaaaaaa`,
-    `merge-green: stopping, 1 PR(s) left for the next pass`,
+    `merge-green: stopping, 1 PR(s) left for the next pass: 0 not inspected, 1 inspected ` +
+    `and waiting for a turn`,
   ])
 })
 
@@ -5636,7 +5651,8 @@ Deno.test(`#1566 a stop with merges of two repositories in flight logs one total
   const { log, writes } = await pass
   expect(writes.length).toBe(2)
   expect(log.filter((line) => line.includes(`stopping`))).toEqual([
-    `merge-green: stopping, 2 PR(s) left for the next pass`,
+    `merge-green: stopping, 2 PR(s) left for the next pass: 0 not inspected, 2 inspected ` +
+    `and waiting for a turn`,
   ])
 })
 
@@ -5665,9 +5681,10 @@ for (const [state, setup] of [[`BEHIND`, behind()], [`conflicting`, conflicting(
     expect(merges.calls).toHaveLength(1)
     expect(log).toEqual([
       `merge-green: ${PR} merging origin/main into its branch off the pass`,
+      expect.stringContaining(`merge-green: batch `),
       expect.stringMatching(PASS),
     ])
-    expect(log[1]).toContain(`1 PR(s), 1 branch update(s) still running`)
+    expect(log[2]).toContain(`1 PR(s), 1 branch update(s) still running`)
     expect([...updates.keys()]).toEqual([REPO])
     release.resolve({ kind: MainMerged.Pushed, head: OTHER, lock: false })
     await Promise.all(updates.values())
@@ -5751,6 +5768,7 @@ Deno.test(`#1566 a merge of main for untouched files ends after the pass when up
   expect(merges.calls).toHaveLength(1)
   expect(log).toEqual([
     `merge-green: ${PR} merging origin/main into its branch off the pass`,
+    expect.stringContaining(`merge-green: batch `),
     expect.stringMatching(PASS),
   ])
   expect([...updates.keys()]).toEqual([REPO])
@@ -5775,4 +5793,596 @@ Deno.test(`#1566 a stopped merge of main for untouched files off the pass releas
       `merging main stopped: it is a fork`,
   )
   expect(updates.size).toBe(0)
+})
+
+// #1806: one pass reaches every PR it can judge without a separate read.
+
+/** Answers the batch's n-th query from `rounds[n]`, or from the last round once past it. */
+function batchRounds(
+  fake: FakeGh,
+  rounds: unknown[][],
+  reads: string[] = [],
+  onRead: (read: number) => void = () => {},
+) {
+  const nodes: unknown[] = []
+  batch(fake, nodes, reads)
+  const exec = fake.exec
+  fake.exec = (args, opts) => {
+    if (args[4]?.includes(`mergeStateStatus`)) {
+      nodes.splice(0, nodes.length, ...rounds[Math.min(reads.length, rounds.length - 1)])
+      onRead(reads.length + 1)
+    }
+    return exec(args, opts)
+  }
+}
+
+const asked = (query: string) =>
+  [...query.matchAll(/pullRequest\(number: (\d+)\)/g)].map((m) => m[1])
+const numbered = (...numbers: number[]) => numbers.map((n) => candidate({ pr: `${REPO}#${n}` }))
+const unsettled = (number = 5) => snapshot({ number, mergeable: `UNKNOWN` })
+const viewed = (fake: FakeGh) =>
+  fake.calls.filter((args) => args[1] === `pr` && args[2] === `view`).map((args) => args[3])
+
+/** Runs `then` before every fresh read of PR `number`. */
+function onView(fake: FakeGh, number: number, then: () => void) {
+  const exec = fake.exec
+  fake.exec = (args, opts) => {
+    if (args[2] === `view` && args[3] === `${number}`) then()
+    return exec(args, opts)
+  }
+}
+
+Deno.test(`#1806 A: the batch reads again only the PRs it called UNKNOWN`, async () => {
+  const reads: string[] = []
+  const { fake, log } = await run(numbered(5, 6), (gh) => {
+    batchRounds(gh, [[unsettled(), snapshot({ number: 6 })], [snapshot()]], reads)
+  })
+  expect(reads.map(asked)).toEqual([[`5`, `6`], [`5`]])
+  expect(fake.calls).toEqual([])
+  expect(log).toHaveLength(2)
+})
+
+Deno.test(`#1806 a head still UNKNOWN after two more batch reads takes the fresh path`, async () => {
+  const reads: string[] = []
+  const { fake } = await run([candidate()], (gh) => {
+    batchRounds(gh, [[unsettled()]], reads)
+    gh.mergeViews.set(PR, view({ isDraft: true }))
+  })
+  expect(reads).toHaveLength(3)
+  expect(mergeReads(fake, PR)).toBe(1)
+})
+
+Deno.test(`#1806 a rejected batch re-read keeps the first answer`, async () => {
+  let batches = 0
+  const { fake, log } = await run([candidate()], (gh) => {
+    batch(gh, [unsettled()])
+    const exec = gh.exec
+    gh.exec = (args, opts) =>
+      args[4]?.includes(`mergeStateStatus`) && ++batches > 1
+        ? Promise.reject(new Error(`offline`))
+        : exec(args, opts)
+    gh.mergeViews.set(PR, view({ isDraft: true }))
+  })
+  expect(batches).toBe(3)
+  expect(mergeReads(fake, PR)).toBe(1)
+  expect(log).toEqual([expect.stringContaining(`draft`)])
+})
+
+Deno.test(`#1806 an abort between batch reads stops them`, async () => {
+  const reads: string[] = []
+  const stop = new AbortController()
+  const fakes = mergingTo({ kind: MainMerged.Nothing }, { signal: stop.signal })
+  await run(
+    [candidate()],
+    (gh) => batchRounds(gh, [[unsettled()]], reads, (n) => void (n === 2 && stop.abort())),
+    undefined,
+    fakes,
+  )
+  expect(reads).toHaveLength(2)
+})
+
+Deno.test(`#1806 the batch starts no further read once it used 7 s`, async () => {
+  const reads: string[] = []
+  let now = ROOM_NOW
+  await run([candidate()], (gh, fakes) => {
+    fakes.now = () => now
+    batchRounds(gh, [[unsettled()]], reads, () => now = new Date(now.getTime() + 4_000))
+  })
+  expect(reads).toHaveLength(2)
+})
+
+Deno.test(`#1806 B: PRs behind a slow PR are settled from snapshots, and an unread one is first next pass`, async () => {
+  const deferred = new Map<string, string>()
+  let now = ROOM_NOW
+  const pass = (pulls: MergeCandidate[]) =>
+    run(pulls, (gh, fakes) => {
+      fakes.now = () => now
+      fakes.deferred = deferred
+      for (const { pr } of pulls) gh.mergeViews.set(pr, view({ isDraft: true }))
+      batch(gh, [snapshot({ number: 6 }), snapshot({ number: 7 })])
+      onView(gh, 5, () => now = new Date(now.getTime() + 16_000))
+    })
+  const first = await pass(numbered(5, 8, 6, 7))
+  expect(first.log.filter((line) => line.includes(`not green`))).toHaveLength(2)
+  expect(viewed(first.fake)).toEqual([`5`])
+  expect([...deferred.keys()]).toEqual([`${REPO}#8`])
+  const second = await pass(numbered(9, 8))
+  expect(viewed(second.fake)).toEqual([`8`, `9`])
+})
+
+Deno.test(`#1806 C: an owner-asked red head needs no PR read, whatever mergeable says`, async () => {
+  for (const mergeable of [`UNKNOWN`, `CONFLICTING`, `MERGEABLE`]) {
+    const { fake, log } = await run([candidate()], (gh, { heads }) => {
+      void heads.claim(PR, HEAD, RedAct.Asked, candidate().item)
+      batch(gh, [snapshot({ mergeable }, `FAILURE`)])
+    })
+    expect(viewed(fake)).toEqual([])
+    expect(log).toEqual([expect.stringContaining(`the owner was asked about its red head`)])
+  }
+})
+
+Deno.test(`#1806 an owner-asked head red only on its wip check is read fresh`, async () => {
+  const { fake } = await run([listed()], (gh, { heads }) => {
+    void heads.claim(PR, HEAD, RedAct.Asked, candidate().item)
+    batch(gh, [snapshot({}, `FAILURE`, [RED_WIP, status(CI), status(BROWSER)])])
+    gh.mainCommits.set(REPO, redMain())
+  })
+  expect(mergeReads(fake, PR)).toBe(1)
+})
+
+/** The snapshot of {@link PR} red on the pipeline at `url`, and its lead run ended twice. */
+const redSnapshot = (url = RED_URL) =>
+  snapshot({}, `FAILURE`, [{ ...status(`ci`, `FAILURE`), targetUrl: url }])
+
+/** One pass over {@link PR} whose second lead run ended, sharing `diagnosed` across passes. */
+function diagnosedPass(
+  diagnosed: Map<string, Diagnosis>,
+  node: unknown = redSnapshot(),
+  now = ROOM_NOW,
+) {
+  return run(
+    [candidate()],
+    (gh, fakes) => {
+      fakes.now = () => now
+      redOn(REAL)(gh, fakes)
+      batch(gh, [node])
+    },
+    undefined,
+    { ...leftBy(true, RedAct.Lead, RedAct.Retaken), diagnosed },
+  )
+}
+
+const AWAITS = `merge-green: ${PR} held: red head aaaaaaa awaits diagnosis`
+const remembered = (key: string) => ({ key, at: ROOM_NOW.getTime() })
+
+Deno.test(`#1806 D: a diagnosed red head is held with no read on the next pass`, async () => {
+  const diagnosed = new Map([[`${REPO}#99`, remembered(`${HEAD} gone`)]])
+  const first = await diagnosedPass(diagnosed)
+  expect(first.log).toEqual([AWAITS])
+  expect([...diagnosed]).toEqual([[PR, remembered(`${HEAD} ${RED_URL}`)]])
+  const second = await diagnosedPass(diagnosed)
+  expect(second.log).toEqual([AWAITS])
+  expect(viewed(second.fake)).toEqual([])
+  expect(second.ci.reads).toEqual([])
+})
+
+Deno.test(`#1806 a diagnosed head is diagnosed again after a rerun, a new head or an unfinished check`, async () => {
+  const rerun = `${RED_URL}0`
+  for (
+    const [seen, node] of [
+      [`${HEAD} ${RED_URL}`, redSnapshot(rerun)],
+      [`${OTHER} ${RED_URL}`, redSnapshot()],
+      [
+        `${HEAD} ${RED_URL}`,
+        snapshot({}, `FAILURE`, [
+          { ...status(`ci`, `FAILURE`), targetUrl: RED_URL },
+          status(`late`, `PENDING`),
+        ]),
+      ],
+    ] as const
+  ) {
+    const diagnosed = new Map([[PR, remembered(seen)]])
+    const { fake } = await diagnosedPass(diagnosed, node)
+    expect(viewed(fake)).toEqual([`5`])
+  }
+})
+
+/** A main whose push check passed, so a merge holds the repository until main moves. */
+const PUSHED_MAIN: MainCommit[] = [{
+  ...commit(`SUCCESS`, `c`.repeat(40)),
+  contexts: [{ context: `ci/woodpecker/push/ci`, state: `SUCCESS`, targetUrl: null }],
+}]
+
+/** One pass over three green heads, whose first merge takes 35 s and then runs `then`. */
+function slowMerge(then: () => void = () => {}, signal?: AbortSignal) {
+  let now = ROOM_NOW
+  const pulls = numbered(5, 6, 7)
+  return run(
+    pulls,
+    (gh, fakes) => {
+      fakes.now = () => now
+      gh.mainCommits.set(REPO, PUSHED_MAIN)
+      for (const { pr } of pulls) gh.mergeViews.set(pr, view())
+      batch(gh, [5, 6, 7].map((number) => snapshot({ number }, `SUCCESS`)))
+      onMerge(gh, () => {
+        now = new Date(now.getTime() + 35_000)
+        then()
+      })
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { signal }),
+  )
+}
+
+Deno.test(`#1806 E: PRs a push hold covers are logged held past the time limit`, async () => {
+  const { log, writes } = await slowMerge()
+  expect(writes).toEqual([mergeOf()])
+  expect(log.filter((line) => line.includes(`previous merge's push`))).toHaveLength(2)
+  expect(log.some((line) => line.includes(`left for the next pass`))).toBe(false)
+})
+
+Deno.test(`#1806 an abort logs no push hold`, async () => {
+  const stop = new AbortController()
+  const { log } = await slowMerge(() => stop.abort(), stop.signal)
+  expect(log.filter((line) => line.includes(`held:`))).toEqual([])
+  expect(log.at(-1)).toContain(`stopping, 2 PR(s) left`)
+})
+
+Deno.test(`#1806 E: PRs behind a used base merge are logged past the time limit`, async () => {
+  let now = ROOM_NOW
+  const pulls = numbered(5, 6, 7)
+  const behind = { mergeStateStatus: `BEHIND` }
+  const fakes = mergingTo({ kind: MainMerged.Nothing })
+  const merge = fakes.merges!.mergeMain
+  fakes.merges!.mergeMain = (pull) => {
+    now = new Date(now.getTime() + 35_000)
+    return merge(pull)
+  }
+  const { log } = await run(
+    pulls,
+    (gh, f) => {
+      f.now = () => now
+      for (const { pr } of pulls) gh.mergeViews.set(pr, view(behind))
+      batch(gh, [5, 6, 7].map((number) => snapshot({ number, ...behind }, `SUCCESS`)))
+    },
+    undefined,
+    fakes,
+  )
+  expect(log).toHaveLength(3)
+  expect(log.some((line) => line.includes(`left for the next pass`))).toBe(false)
+})
+
+/**
+ * One pass over four green heads of a repository where the first merge turns the others `UNKNOWN`,
+ * and they settle as `later` during the wait. Answers the PRs read before the wait, too.
+ */
+async function afterMerge(later: Record<string, unknown>) {
+  const pulls = numbered(5, 6, 7, 8)
+  let before: string[] = []
+  const passed = await run(
+    pulls,
+    (gh, fakes) => {
+      for (const { pr } of pulls) gh.mergeViews.set(pr, view())
+      batch(gh, [5, 6, 7, 8].map((number) => snapshot({ number }, `SUCCESS`)))
+      unknownAfterMerge(gh)
+      let waited = false
+      fakes.wait = () => {
+        before = viewed(gh)
+        waited = true
+        for (const { pr } of pulls.slice(1)) gh.mergeViews.set(pr, view(later))
+        return Promise.resolve()
+      }
+      // Only the first merge turns the rest UNKNOWN.
+      const exec = gh.exec
+      gh.exec = (args, opts) => {
+        if (waited && args[2] === `merge`) {
+          const settled = new Map(gh.mergeViews)
+          return exec(args, opts).then((out) => {
+            for (const [ref, read] of settled) gh.mergeViews.set(ref, read)
+            return out
+          })
+        }
+        return exec(args, opts)
+      }
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }),
+  )
+  return { ...passed, before }
+}
+
+Deno.test(`#1806 F: after a merge the first UNKNOWN answer leaves the rest unread until the wait`, async () => {
+  const { before, fake, writes } = await afterMerge({})
+  expect(before).toEqual([`5`, `6`])
+  // Each later merge still has its own fresh read right before it.
+  const order = fake.calls.filter((args) => [`view`, `merge`].includes(args[2]))
+    .map((args) => `${args[2]} ${args[3]}`)
+  expect(order.slice(3)).toEqual(
+    [`view 6`, `merge 6`, `view 7`, `merge 7`, `view 8`, `merge 8`],
+  )
+  expect(mergesOf(writes)).toHaveLength(4)
+})
+
+Deno.test(`#1806 F: after a merge the first BEHIND re-read sends the rest to the base merge unread`, async () => {
+  const { fake, merges } = await afterMerge({ mergeStateStatus: `BEHIND` })
+  // 6 is read before the wait, after it, and by the base merge; 7 and 8 never again.
+  expect(viewed(fake)).toEqual([`5`, `6`, `6`, `6`])
+  expect(merges.calls).toHaveLength(1)
+})
+
+Deno.test(`#1806 F: every later BEHIND head is logged once the rest go to the base merge unread`, async () => {
+  const { log } = await afterMerge({ mergeStateStatus: `BEHIND` })
+  for (const n of [7, 8]) {
+    expect(log.filter((line) => line.includes(`${REPO}#${n} `))).toHaveLength(1)
+  }
+})
+
+Deno.test(`#1806 F: with no merge in the pass, UNKNOWN and BEHIND answers still read every PR`, async () => {
+  const pulls = numbered(5, 6, 7)
+  const { fake } = await run(
+    pulls,
+    (gh, fakes) => {
+      for (const { pr } of pulls) gh.mergeViews.set(pr, view({ mergeable: `UNKNOWN` }))
+      batch(gh, [5, 6, 7].map((number) => snapshot({ number }, `SUCCESS`)))
+      fakes.wait = () => {
+        for (const { pr } of pulls) gh.mergeViews.set(pr, view({ mergeStateStatus: `BEHIND` }))
+        return Promise.resolve()
+      }
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }),
+  )
+  // Before the wait, after it, and the one base merge.
+  expect(viewed(fake)).toEqual([`5`, `6`, `7`, `5`, `6`, `7`, `5`])
+})
+
+/** One pass where only #6's snapshot decides it, so #5, ranked ahead, is answered by a read. */
+function freshAheadOfSnapshot(state: Record<string, unknown>) {
+  return run(
+    numbered(5, 6),
+    (gh) => {
+      for (const n of [5, 6]) gh.mergeViews.set(`${REPO}#${n}`, view(state))
+      batch(gh, [snapshot({ number: 6, ...state }, `SUCCESS`)])
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }),
+  )
+}
+
+Deno.test(`#1806 B: a first-ranked PR read fresh still merges before a later snapshot one`, async () => {
+  const { writes } = await freshAheadOfSnapshot({})
+  expect(mergesOf(writes)[0]).toEqual(mergeOf(`5`))
+})
+
+Deno.test(`#1806 B: a first-ranked PR read fresh still takes the base merge first`, async () => {
+  const { merges } = await freshAheadOfSnapshot({ mergeStateStatus: `BEHIND` })
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+})
+
+/** Moves `fakes`' clock `ms` on when the pass first reads main, during the snapshot step. */
+function slowMainRead(gh: FakeGh, fakes: Fakes, ms: number) {
+  let now = ROOM_NOW
+  fakes.now = () => now
+  const exec = gh.exec
+  gh.exec = (args, opts) => {
+    if (args[4]?.includes(`history(first:`)) now = new Date(ROOM_NOW.getTime() + ms)
+    return exec(args, opts)
+  }
+}
+
+/** Batch ports that lock only {@link REPO}'s lane, on `state`, with auto-batch off. */
+const laneBatches = (state: BatchState | null, pending: string[] = []) =>
+  ({
+    pending: () => Promise.resolve(pending),
+    locked: (repo, lane) =>
+      repo === REPO ? lane(state, () => Promise.resolve()) : Promise.resolve(),
+    enabled: () => Promise.resolve(false),
+  }) as Partial<BatchPorts> as BatchPorts
+
+Deno.test(`#1806 B: the snapshot step stops at 30 s`, async () => {
+  const { log } = await run(numbered(5, 6), (gh, fakes) => {
+    batch(gh, [snapshot({}, `SUCCESS`), snapshot({ number: 6 })])
+    slowMainRead(gh, fakes, 31_000)
+  })
+  expect(log).toEqual([
+    `merge-green: time budget reached, 2 PR(s) left for the next pass: 1 not inspected, 1 ` +
+    `inspected and waiting for a turn`,
+  ])
+})
+
+Deno.test(`#1806 B: a PR whose fresh read the 15 s limit skips keeps its place in deferred`, async () => {
+  const skipped = `${REPO}#8`
+  // A saved batch whose repository another dispatcher holds: its entry stays where it is.
+  const elsewhere = `acme/other`
+  const deferred = new Map([[skipped, HEAD], [elsewhere, HEAD]])
+  const { fake } = await run(
+    numbered(5, 8),
+    (gh, fakes) => {
+      fakes.deferred = deferred
+      batch(gh, [snapshot({}, `SUCCESS`)])
+      slowMainRead(gh, fakes, 16_000)
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { batches: laneBatches(null, [elsewhere]) }),
+  )
+  expect(viewed(fake)).not.toContain(`8`)
+  expect([...deferred.keys()]).toEqual([skipped, elsewhere])
+})
+
+Deno.test(`#1806 B: a pinned batch source is read fresh past 15 s`, async () => {
+  const six = `${REPO}#6`
+  const state = { plan: { head: OTHER }, sources: [{ pr: six, head: HEAD }] } as BatchState
+  const { fake } = await run(
+    numbered(5, 6),
+    (gh, fakes) => {
+      gh.mergeViews.set(six, view({ isDraft: true }))
+      batch(gh, [snapshot({}, `SUCCESS`)])
+      slowMainRead(gh, fakes, 16_000)
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { batches: laneBatches(state) }),
+  )
+  expect(viewed(fake)).toContain(`6`)
+})
+
+Deno.test(`#1806 E: an abort during the base merge logs no PR behind it`, async () => {
+  const stop = new AbortController()
+  const pulls = numbered(5, 6, 7)
+  const behind = { mergeStateStatus: `BEHIND` }
+  const fakes = mergingTo({ kind: MainMerged.Nothing }, { signal: stop.signal })
+  const merge = fakes.merges!.mergeMain
+  fakes.merges!.mergeMain = (pull) => {
+    stop.abort()
+    return merge(pull)
+  }
+  const { log } = await run(
+    pulls,
+    (gh) => {
+      for (const { pr } of pulls) gh.mergeViews.set(pr, view(behind))
+      batch(gh, [5, 6, 7].map((number) => snapshot({ number, ...behind }, `SUCCESS`)))
+    },
+    undefined,
+    fakes,
+  )
+  expect(log.filter((line) => line.includes(`#6 `) || line.includes(`#7 `))).toEqual([])
+  expect(log.at(-1)).toContain(`stopping, 2 PR(s) left`)
+})
+
+Deno.test(`#1806 D: a diagnosis is used for an hour, and a use does not extend it`, async () => {
+  const diagnosed = new Map<string, Diagnosis>()
+  const at = (minutes: number) => new Date(ROOM_NOW.getTime() + minutes * 60_000)
+  await diagnosedPass(diagnosed, redSnapshot(), at(0))
+  const within = await diagnosedPass(diagnosed, redSnapshot(), at(59))
+  expect(viewed(within.fake)).toEqual([])
+  const after = await diagnosedPass(diagnosed, redSnapshot(), at(60))
+  expect(viewed(after.fake)).toEqual([`5`])
+})
+
+Deno.test(`#1806 D: a head red only on a wip check is never held on a remembered diagnosis`, async () => {
+  const rollup = [{ ...RED_WIP, state: `ERROR` }, status(CI), status(BROWSER)]
+  const canceled = {
+    commit: HEAD,
+    started: 0,
+    finished: 1797894820,
+    timeout: 60,
+    status: `canceled`,
+    workflows: [{ name: `wip`, state: `skipped`, children: [{ name: `git`, state: `canceled` }] }],
+  }
+  const diagnosed = new Map<string, Diagnosis>()
+  const pass = (pipeline?: typeof canceled) =>
+    run(
+      [listed()],
+      (gh, { ci }) => {
+        gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+        batch(gh, [snapshot({}, `FAILURE`, rollup)])
+        if (pipeline) ci.pipelines.set(`3/40`, pipeline)
+      },
+      undefined,
+      { ...leftBy(true, RedAct.Lead, RedAct.Retaken), diagnosed },
+    )
+  const first = await pass()
+  expect(first.log).toEqual([AWAITS])
+  const second = await pass(canceled)
+  expect(mergesOf(second.writes)).toHaveLength(1)
+})
+
+Deno.test(`#1806 G: the left line splits not inspected from waiting for a turn`, async () => {
+  const stop = new AbortController()
+  const { log } = await run(
+    numbered(5, 6, 7),
+    (gh) => {
+      for (const n of [6, 7]) gh.mergeViews.set(`${REPO}#${n}`, view())
+      batch(gh, [snapshot({}, `SUCCESS`)])
+      onView(gh, 6, () => stop.abort())
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { signal: stop.signal }),
+  )
+  expect(log).toEqual([
+    `merge-green: stopping, 3 PR(s) left for the next pass: 1 not inspected, 2 inspected and ` +
+    `waiting for a turn`,
+  ])
+})
+
+Deno.test(`#1806 G: one line sums the batch reads and each lane before the pass took line`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Nothing }, { updates: new Map() })
+  const { log } = await run(
+    numbered(5, 6),
+    (gh) => {
+      gh.mergeViews.set(`${REPO}#6`, view({ isDraft: true }))
+      batch(gh, [snapshot()])
+    },
+    undefined,
+    fakes,
+  )
+  expect(log.at(-2)).toBe(
+    `merge-green: batch 0.0 s, 1 read(s) of 2 PR(s), 0 still UNKNOWN; ` +
+      `${REPO} 0.0 s, 2 PR(s), 1 single`,
+  )
+  expect(log.at(-1)).toMatch(PASS)
+})
+
+Deno.test(`#1806 B: the snapshot step goes on past 15 s`, async () => {
+  let now = ROOM_NOW
+  const { log } = await run(numbered(5, 6), (gh, fakes) => {
+    fakes.now = () => now
+    batch(gh, [snapshot({}, `SUCCESS`), snapshot({ number: 6 })])
+    const exec = gh.exec
+    gh.exec = (args, opts) => {
+      if (args[4]?.includes(`history(first:`)) now = new Date(ROOM_NOW.getTime() + 16_000)
+      return exec(args, opts)
+    }
+  })
+  expect(log.filter((line) => line.includes(`${REPO}#6 held: 1 check(s)`))).toHaveLength(1)
+})
+
+Deno.test(`#1806 a diagnosed head that now conflicts takes the conflict path`, async () => {
+  const { log, merges } = await run(
+    [candidate()],
+    (gh, fakes) => {
+      redOn(REAL)(gh, fakes)
+      conflicting()(gh)
+      batch(gh, [{ ...redSnapshot(), mergeable: `CONFLICTING` }])
+    },
+    undefined,
+    {
+      ...leftBy(true, RedAct.Lead, RedAct.Retaken),
+      diagnosed: new Map([[PR, remembered(`${HEAD} ${RED_URL}`)]]),
+    },
+  )
+  expect(log).not.toContain(AWAITS)
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+})
+
+Deno.test(`#1806 PRs a pass newly queues for main's turn keep the lane order`, async () => {
+  const six = `${REPO}#6`
+  const updates = new Map([[REPO, new Promise<void>(() => {})]])
+  const mainQueue = new Map<string, string>()
+  await run(
+    [candidate(), candidate({ pr: six, item: `${REPO}#2` })],
+    (gh) => {
+      conflicting()(gh)
+      batch(gh, [snapshot({ number: 6, mergeable: `CONFLICTING` })])
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { updates, mainQueue }),
+  )
+  expect([...mainQueue.keys()]).toEqual([PR, six])
+})
+
+Deno.test(`#1806 a turn given up after a fresh read goes to the next PR in the same pass`, async () => {
+  const six = `${REPO}#6`
+  const mainQueue = new Map([[PR, HEAD], [six, HEAD]])
+  const { merges } = await run(
+    [candidate(), candidate({ pr: six, item: `${REPO}#2` })],
+    (gh) => {
+      gh.mergeViews.set(PR, view({ isDraft: true }))
+      gh.mergeViews.set(six, view({ mergeable: `CONFLICTING` }))
+      batch(gh, [snapshot({ number: 6, mergeable: `CONFLICTING` })])
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { mainQueue }),
+  )
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([six])
+  expect([...mainQueue.keys()]).toEqual([])
 })

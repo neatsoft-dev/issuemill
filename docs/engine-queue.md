@@ -969,10 +969,18 @@ The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
 every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker, as
 for a start. The pass requests snapshots of the candidate PRs no lead run holds, across
-repositories, in GraphQL batches of 20, up to eight at once. A failed batch or an error on one PR
-leaves the other results usable. The pass rechecks lead ownership before using a snapshot. A head
-the owner was asked about, which its snapshot would hold, is held with no separate read, cleanup
-or pending clock.
+repositories, in GraphQL batches of 20, up to eight at once. A head whose lead run ended is among
+them once its second run started. After a push to main GitHub often answers `UNKNOWN` at first, so
+the pass asks again about those PRs alone, at most twice and starting no further read 7 seconds
+after it began. A failed batch or an error on one PR leaves the other results usable, and a failed
+re-read keeps the first answer. The pass rechecks lead ownership before using a snapshot. A head
+the owner was asked about is held with no separate read, cleanup or pending clock when its
+snapshot would hold it or shows a failed check other than a wip one, whatever `mergeable` says.
+One that is red only on a wip check is read fresh. A red head that awaits diagnosis is held from its
+snapshot while its head and failed check addresses stay the same and every check is finished, for
+up to an hour after the diagnosis, because a failed read can look like one. A new commit, a rerun,
+a restart of the dispatcher or that hour passing diagnoses it again. A head red only on a wip check
+is never held this way. A diagnosed head that now conflicts takes the conflict path.
 A mergeable PR still waiting on checks at the gated head
 can hold without separate reads of the PR and main. Its pending clock runs as usual and
 Woodpecker checks its live pipelines for redundant work. Once the title loses `[WIP]`, cleanup
@@ -1015,13 +1023,20 @@ the merge. The next candidate retries the read. A PR that fixes its repository's
 no open PRs, so none of these holds applies to it.
 
 After a merge, a fresh read of main can hold all remaining green snapshots in that repository
-without reading each PR again. A red-main repair still gets its own decision.
+without reading each PR again. A red-main repair still gets its own decision. Once the pass merged
+a PR of a repository, the first later `UNKNOWN` answer leaves the other PRs waiting to merge unread
+until the shared wait, and the first `BEHIND` answer after that wait leaves the rest for the base
+merge unread. Every merge still has its own fresh read right before it.
 
-The dispatcher normally stops inspecting new candidates after 15 seconds and starting individual
-actions after 30 seconds. It finishes each action and its close-out. The limits count up to ten
-seconds of snapshot preparation so a slow GitHub response still leaves time to act. The log
-includes the full elapsed time and counts PRs left for another pass. The dispatcher puts those
-unchanged heads ahead of new arrivals next time. A restart rebuilds this order from the live
+Each lane first settles every PR that its snapshot or a lead record decides, then reads the others
+one by one. The dispatcher normally stops reading new candidates after 15 seconds and starting
+individual actions after 30 seconds; past 30 seconds it still logs the PRs a push hold or the used
+base merge covers, which cost no read. It finishes each action and its close-out. The limits count
+up to ten seconds of snapshot preparation so a slow GitHub response still leaves time to act. The
+log includes the full elapsed time, a line with the batch reads and each lane's time, PR count and
+single PR reads, and how many PRs are left for another pass, split into those not inspected and
+those waiting for a turn. The dispatcher puts those unchanged heads ahead of new arrivals next
+time. A restart rebuilds this order from the live
 queue and checks any saved batch sources first.
 
 The first row that applies decides. Each repository's PRs run as one lane, in rank order, and up

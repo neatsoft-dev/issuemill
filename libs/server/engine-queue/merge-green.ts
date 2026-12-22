@@ -133,6 +133,7 @@ const RED_SOURCE = `merge-green: red pipeline`
 /** The holds of a red head a lead run took, or the owner was asked about, at `head`. */
 const tookHead = (head: string) => `held: a lead run already took its red head ${head}`
 const askedHead = (head: string) => `held: the owner was asked about its red head ${head}`
+const awaitsDiagnosis = (head: string) => `held: red head ${head} awaits diagnosis`
 
 /** The source a lead run started on a conflict names. */
 const CONFLICT_SOURCE = `merge-green: conflict`
@@ -703,6 +704,18 @@ export const NO_ROOM: LeadRoom = {
   take: () => {},
 }
 
+/** A remembered "awaits diagnosis" answer: its {@link redKey}, and when it was made (ms). */
+export interface Diagnosis {
+  key: string
+  at: number
+}
+
+/**
+ * How long a {@link Diagnosis} is used. A failed Woodpecker or file read can look like a diagnosis,
+ * so the head is judged again after this.
+ */
+const DIAGNOSIS_MS = 60 * 60_000
+
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
   batches?: BatchPorts
@@ -722,6 +735,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   mergeMain: MergeMain
   /** Deferred heads in arrival order. Each repository takes its own turn across passes. */
   mainQueue?: Map<string, string>
+  /** PRs whose red head awaits diagnosis, kept across dispatcher passes. */
+  diagnosed?: Map<string, Diagnosis>
   /** The main tips used by each project's last 20 paced merges, kept across dispatcher passes. */
   previousBases?: Map<string, string[]>
   /**
@@ -745,6 +760,8 @@ const MAIN_WAIT = `held: waiting for the next merge of main`
 
 interface MergeSweep extends MergeDeps {
   snapshots: Awaited<ReturnType<GitHub[`mergeSnapshots`]>>
+  /** The repositories this pass merged a PR of. */
+  merged: Set<string>
   mainAttempted: Set<string>
   mainTurn(pr: string): boolean
   pace: ReturnType<typeof fullCiPace>
@@ -928,7 +945,12 @@ async function settleRed(
     if (
       await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken) &&
       await deps.redHeads.lead(pr.pr, pr.head, pr.item) === LeadState.Ended
-    ) return `held: red head ${head} awaits diagnosis`
+    ) {
+      const seen = snapshotRollup(pr.head, deps.snapshots.get(pr.pr))
+      const key = seen && redKey(pr.head, seen.checks)
+      if (key) deps.diagnosed?.set(pr.pr, { key, at: deps.now().getTime() })
+      return awaitsDiagnosis(head)
+    }
     const noRoom = await roomHold(pr, deps)
     if (noRoom) return noRoom
     if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Lead, pr.item)) return tookHead(head)
@@ -1560,20 +1582,63 @@ async function pushHold(
   return hold(`waiting for ${PUSH_CI} at ${tip.oid.slice(0, 7)}`)
 }
 
+/**
+ * The check state and checks of `pull` at the gated head `head`, or `null` when the snapshot is of
+ * another head or does not hold every check by name.
+ */
+function snapshotRollup(head: string, pull: ReturnType<MergeSweep[`snapshots`][`get`]>) {
+  if (!pull || pull.headRefOid !== head || pull.commits.nodes.length !== 1) return null
+  const { oid, statusCheckRollup: rollup } = pull.commits.nodes[0].commit
+  if (oid !== head || rollup?.contexts.pageInfo?.hasNextPage !== false) return null
+  const checks = rollup.contexts.nodes
+  if (checks.some((check) => !(check.name ?? check.context))) return null
+  return { state: rollup.state, checks }
+}
+
+/**
+ * `head` and the sorted red check addresses of `checks`. `null` while one is unfinished, or when
+ * only wip checks are red: that may be a canceled run, which only a fresh read can drop.
+ */
+function redKey(head: string, checks: Rollup) {
+  const red = checks.filter((check) => RED_CHECK.includes(checkState(check)))
+  const urls = red.every(isWip) ? null : redChecks(checks)
+  return urls && [head, ...urls.toSorted()].join(` `)
+}
+
 /** A batch can hold or defer a head. Recheck it before acting or diagnosing a stale pipeline. */
-async function snapshotDecision(pr: MergeCandidate, deps: MergeSweep, deferConflict: boolean) {
+async function snapshotDecision(
+  pr: MergeCandidate,
+  deps: MergeSweep,
+  deferConflict: boolean,
+  lead: LeadState,
+) {
   const repo = repoOf(pr.pr)
   const pull = deps.snapshots.get(pr.pr)
   if (
     !pull || pull.author?.login !== install().owner || pull.isDraft ||
-    pull.headRefOid !== pr.head || pull.title.startsWith(WIP) ||
-    pull.comments.pageInfo.hasNextPage || gatePassedHead(pull.comments.nodes) !== pr.head ||
-    pull.commits.nodes.length !== 1
+    pull.title.startsWith(WIP) || pull.comments.pageInfo.hasNextPage ||
+    gatePassedHead(pull.comments.nodes) !== pr.head
   ) return null
-  const { oid, statusCheckRollup: rollup } = pull.commits.nodes[0].commit
-  if (oid !== pr.head || rollup?.contexts.pageInfo?.hasNextPage !== false) return null
-  const checks = rollup.contexts.nodes
-  if (checks.some((check) => !(check.name ?? check.context))) return null
+  const rollup = snapshotRollup(pr.head, pull)
+  if (!rollup) return null
+  const { checks } = rollup
+  if (lead === LeadState.Asked) {
+    const red = checks.filter((check) => RED_CHECK.includes(checkState(check)))
+    // A wip error alone may be a canceled run, which only the fresh read can drop.
+    if (red.length) {
+      return red.every(isWip)
+        ? null
+        : { line: askedHead(pr.head.slice(0, 7)), checks, pending: false }
+    }
+  }
+  // A conflict is fixed before a red check, so a conflicting head needs more than its diagnosis.
+  if (lead === LeadState.Ended && pull.mergeable !== `CONFLICTING`) {
+    const key = redKey(pr.head, checks)
+    const seen = deps.diagnosed?.get(pr.pr)
+    if (key && seen?.key === key && deps.now().getTime() - seen.at < DIAGNOSIS_MS) {
+      return { line: awaitsDiagnosis(pr.head.slice(0, 7)), checks, pending: false }
+    }
+  }
   if (pull.mergeable === `CONFLICTING` && !pr.failurePause && !deps.mainTurn(pr.pr)) {
     return { line: MAIN_WAIT, checks, pending: false }
   }
@@ -1655,7 +1720,8 @@ async function startCleanup(pr: MergeCandidate, checks: Rollup, deps: MergeSweep
  * for {@link mergeGreen} to read `pr` again later: one GitHub calls `UNKNOWN`, one that would
  * merge, or one that is `BEHIND`, before any issue read. When `outOfDate` is true, an earlier merge
  * attempt in the same pass already failed as out of date, so a re-read that still lets it merge
- * updates the branch instead of calling `gh pr merge` a second time.
+ * updates the branch instead of calling `gh pr merge` a second time. With {@link Defer.Fresh} it
+ * answers that instead of reading `pr`, so it settles only what the snapshot and the records decide.
  */
 async function settlePull(
   pr: MergeCandidate,
@@ -1674,11 +1740,16 @@ async function settlePull(
   }
   let pending: Tally | undefined
   if (defer.includes(Defer.Merge)) {
-    const snapshot = await snapshotDecision(pr, deps, defer.includes(Defer.Conflict))
+    const snapshot = await snapshotDecision(pr, deps, defer.includes(Defer.Conflict), lead)
     if (typeof snapshot === `number`) return snapshot
     if (snapshot) {
       // A head the owner was asked about only ever merges, so any other hold needs no fresh read.
       if (lead === LeadState.Asked) return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
+      // The PR ahead may give main's turn up on its own read, so this one is decided after it.
+      if (
+        snapshot.line === MAIN_WAIT && defer.includes(Defer.Fresh) &&
+        !deps.mainAttempted.has(repoOf(pr.pr)) && !deps.updates?.has(repoOf(pr.pr))
+      ) return Defer.Fresh
       if (snapshot.pending) {
         pending = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
       }
@@ -1688,6 +1759,7 @@ async function settlePull(
       }
     }
   }
+  if (defer.includes(Defer.Fresh)) return Defer.Fresh
   const view = await deps.github.mergeView(pr.pr)
   if (view.mergeable === `UNKNOWN` && defer.includes(Defer.Unknown)) return Defer.Unknown
   const repo = repoOf(pr.pr)
@@ -1770,6 +1842,7 @@ async function settlePull(
   }
   deps.commits.delete(repo)
   deps.pulls.delete(repo)
+  deps.merged.add(repo)
   const merged = `${pr.pr} merged at ${head}`
   const closed = { pr: pr.pr, head: pr.head, branch: view.headRefName, issues }
   return [
@@ -1825,6 +1898,12 @@ async function issuesHold(
   return null
 }
 
+/** How often one pass reads again the PRs its batch called `UNKNOWN`. */
+const UNKNOWN_REREADS = 2
+
+/** How long after a pass began its batch may still start another read. */
+const UNKNOWN_REREAD_MS = 7_000
+
 /**
  * Acts on `candidates` after the tick has committed: each repository's PRs one after another as
  * one lane, up to {@link MERGE_LANES} lanes at once. A pass without one reads
@@ -1836,8 +1915,11 @@ async function issuesHold(
  * narrowed issue it closed or could not. Once `deps.signal` aborts it settles no further PR and
  * logs one line with how many it left over all lanes; the PRs in flight finish, since a merge cut
  * half-way would skip its close-out; so do the pipeline cleanups in flight ({@link startCleanup}).
- * Every PR is read before its lane merges any, since a merge
- * makes GitHub call the repository's other PRs `UNKNOWN` for minutes: a PR that would merge is
+ * The batch reads again, at most {@link UNKNOWN_REREADS} times,
+ * the PRs it calls `UNKNOWN`. A lane first settles every PR its snapshot or a lead record decides,
+ * then reads the others. Every PR is read before its lane merges any, since a merge
+ * makes GitHub call the repository's other PRs `UNKNOWN` for minutes, and after a merge the first
+ * such answer defers the rest unread. A PR that would merge is
  * read again after that first round, right before its merge, and a PR GitHub calls `UNKNOWN` is
  * read again after the others, all such PRs of a lane behind one {@link UNKNOWN_WAIT_MS} wait, so
  * each adds no wait of its own and a lane without one never waits. PRs that are `BEHIND` run after
@@ -1852,10 +1934,15 @@ export async function mergeGreen(
 ): Promise<void> {
   const queue = ports.mainQueue ?? new Map<string, string>()
   const began = ports.now()
+  const seconds = (from: number) => ((ports.now().getTime() - from) / 1000).toFixed(1)
+  const singleReads = new Map<string, number>()
   const deferred = ports.deferred ?? new Map<string, string>()
   const open = candidates.filter((pr) => pr.stopped === null)
   const active = new Map(open.map((pr) => [pr.pr, pr.head]))
   for (const [ref, head] of queue) if (active.get(ref) !== head) queue.delete(ref)
+  for (const [ref, { key }] of ports.diagnosed ?? []) {
+    if (!key.startsWith(`${active.get(ref)} `)) ports.diagnosed!.delete(ref)
+  }
   const reserved = new Map<string, Set<string>>()
   const rank = new Map<string, number>()
   for (const ref of queue.keys()) {
@@ -1872,6 +1959,14 @@ export async function mergeGreen(
   }
   const deps: MergeSweep = {
     ...ports,
+    github: {
+      ...ports.github,
+      mergeView(ref) {
+        singleReads.set(repoOf(ref), (singleReads.get(repoOf(ref)) ?? 0) + 1)
+        return ports.github.mergeView(ref)
+      },
+    },
+    merged: new Set(),
     snapshots: new Map(),
     mainAttempted: new Set(),
     mainTurn(ref) {
@@ -1915,11 +2010,25 @@ export async function mergeGreen(
   for (const pr of open) {
     if (deps.signal?.aborted) break
     const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item).catch(() => null)
-    if (lead === LeadState.None || lead === LeadState.Asked) refs.push(pr.pr)
+    // An ended lead run's head is read only to match it against its diagnosis, after its second run.
+    if (
+      lead === LeadState.None || lead === LeadState.Asked ||
+      (lead === LeadState.Ended && await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken))
+    ) refs.push(pr.pr)
   }
-  if (refs.length && !deps.signal?.aborted) {
-    deps.snapshots = await deps.github.mergeSnapshots(refs).catch(() => new Map())
+  const unknownRefs = () => refs.filter((ref) => deps.snapshots.get(ref)?.mergeable === `UNKNOWN`)
+  const readBegan = ports.now().getTime()
+  let batchReads = 0
+  // GitHub computes `mergeable` when first asked, so after a push a second read often knows it.
+  for (let ask = refs; ask.length && !deps.signal?.aborted; ask = unknownRefs()) {
+    const answers = await deps.github.mergeSnapshots(ask).catch(() => new Map())
+    for (const [ref, pull] of answers) deps.snapshots.set(ref, pull)
+    batchReads++
+    const used = ports.now().getTime() - began.getTime()
+    if (batchReads > UNKNOWN_REREADS || used >= UNKNOWN_REREAD_MS) break
   }
+  const batchSummary = `batch ${seconds(readBegan)} s, ${batchReads} read(s) of ` +
+    `${refs.length} PR(s), ${unknownRefs().length} still UNKNOWN`
   // Even a slow prefetch leaves at least five seconds for inspection and fifteen for actions.
   // Measure the full pass from began, including the last in-flight merge and its close-out.
   const start = Math.max(began.getTime(), ports.now().getTime() - 10_000)
@@ -1933,6 +2042,7 @@ export async function mergeGreen(
     )
   }
   let left = 0
+  let inspected = 0
   /** One repository's PRs, in rank order, one after another; a branch update off the pass is not. */
   const lane = async (
     repo: string,
@@ -1950,8 +2060,10 @@ export async function mergeGreen(
       open.sort((a, b) => first(b) - first(a))
     }
     const remaining = new Set(open)
+    const answered = new Set<MergeCandidate>()
     const yieldLane = () => {
       for (const pr of remaining) deferred.set(pr.pr, pr.head)
+      inspected += [...remaining].filter((pr) => answered.has(pr)).length
       left += remaining.size
     }
     const stopped = () => {
@@ -1971,6 +2083,7 @@ export async function mergeGreen(
         reserved.get(repoOf(pr.pr))?.delete(pr.pr)
         return
       }
+      answered.add(pr)
       if (deferred === Defer.Conflict) conflicts.push(pr)
       else if (deferred === Defer.Merge) merging.push(pr)
       else if (deferred === Defer.Unknown) unknown.push(pr)
@@ -1978,12 +2091,36 @@ export async function mergeGreen(
     }
     const first = [Defer.Unknown, Defer.Merge, Defer.Behind]
     if (deps.batches && (pinned.size || open.length >= 3)) first.push(Defer.Conflict)
+    // Snapshots cost no PR read, so every PR gets its answer from one before any PR is read.
+    const fresh: MergeCandidate[] = []
     for (const pr of open) {
+      if (stopped()) return
+      const answer = await settleOrLog(pr, deps, [...first, Defer.Fresh])
+      if (answer === Defer.Fresh) fresh.push(pr)
+      else {
+        deferred.delete(pr.pr)
+        record(pr, answer)
+      }
+    }
+    for (const pr of fresh) {
       if (stopped()) return
       // Reserve the second half for work already identified, including an existing plan.
       if (elapsed() >= 15_000 && !pinned.has(pr.pr)) break
       deferred.delete(pr.pr)
+      // It asks for main's turn again if it still has to wait.
+      waiting.delete(pr.pr)
       record(pr, await settleOrLog(pr, deps, first))
+    }
+    // The steps below keep the rank order, whichever of the two steps answered.
+    const position = new Map(open.map((pr, i) => [pr, i]))
+    const byPosition = (a: MergeCandidate, b: MergeCandidate) => position.get(a)! - position.get(b)!
+    for (const list of [conflicts, merging, unknown]) list.sort(byPosition)
+    behind.sort((a, b) => byPosition(a.pr, b.pr))
+    // The two steps asked for main's turn out of order: what this pass queued goes back in order.
+    for (const { pr } of open) {
+      if (!waiting.has(pr) || rank.has(pr)) continue
+      queue.delete(pr)
+      deferMain(pr)
     }
     if (stopped()) return
     deferred.delete(repo)
@@ -2053,9 +2190,10 @@ export async function mergeGreen(
       if (stopped()) return
       record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge, Defer.Behind]))
     }
-    for (const pr of merging) {
-      if (stopped()) return
-      const held = deps.pushes.get(repo)
+    for (const [i, pr] of merging.entries()) {
+      // A push hold costs no read, so it is logged even past the time limit.
+      const held = deps.signal?.aborted ? undefined : deps.pushes.get(repo)
+      if (!held && stopped()) return
       if (held) {
         deps.log(oneLine(`${SOURCE}: ${pr.pr} held: ${held}`))
         record(pr, null)
@@ -2070,21 +2208,33 @@ export async function mergeGreen(
           continue
         }
       }
-      record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Behind]))
+      const answer = await settleOrLog(pr, deps, [Defer.Unknown, Defer.Behind])
+      record(pr, answer)
+      // Our merge made GitHub call the other PRs UNKNOWN, so the rest wait without a read.
+      if (answer === Defer.Unknown && deps.merged.has(repo)) {
+        unknown.push(...merging.slice(i + 1))
+        break
+      }
     }
     if (unknown.length > 0) {
       if (stopped()) return
       await deps.wait(UNKNOWN_WAIT_MS)
-      for (const pr of unknown) {
+      for (const [i, pr] of unknown.entries()) {
         if (stopped()) return
-        record(pr, await settleOrLog(pr, deps, [Defer.Behind]))
+        const answer = await settleOrLog(pr, deps, [Defer.Behind])
+        record(pr, answer)
+        const late = answer === Defer.Behind || answer === Defer.OutOfDate
+        if (late && deps.merged.has(repo)) {
+          behind.push(...unknown.slice(i + 1).map((pr) => ({ pr, outOfDate: false })))
+          break
+        }
       }
     }
     const behindUpdated = new Set<string>()
     for (const { pr, outOfDate } of behind) {
-      if (stopped()) return
+      // Once the base merge is used, the rest cost no read and are logged past the time limit.
+      if ((deps.signal?.aborted || !deps.mainAttempted.has(repo)) && stopped()) return
       remaining.delete(pr)
-      const repo = repoOf(pr.pr)
       if (deps.mainAttempted.has(repo)) {
         deferMain(pr.pr)
         const why = behindUpdated.has(repo) ? behindHeld(repo) : MAIN_WAIT
@@ -2100,7 +2250,7 @@ export async function mergeGreen(
   for (const ref of deferred.keys()) lanes.set(ref.split(`#`)[0], [])
   for (const [repo, prs] of Map.groupBy(open, (pr) => repoOf(pr.pr))) lanes.set(repo, prs)
   for (const repo of pending) if (!lanes.has(repo)) lanes.set(repo, [])
-  await Array.fromAsync(pooledMap(MERGE_LANES, lanes, async ([repo, prs]) => {
+  const runLane = async (repo: string, prs: MergeCandidate[]) => {
     if (deps.publications?.has(repo)) {
       deps.log(`${SOURCE}: ${repo} waiting for batch publication`)
       return
@@ -2121,19 +2271,30 @@ export async function mergeGreen(
         deps.log(`${SOURCE}: ${repo} batch publication started off the pass`)
       }),
     ])
+  }
+  const laneSummaries: string[] = []
+  await Array.fromAsync(pooledMap(MERGE_LANES, lanes, async ([repo, prs]) => {
+    const from = deps.now().getTime()
+    await runLane(repo, prs)
+    laneSummaries.push(
+      `${repo} ${seconds(from)} s, ${prs.length} PR(s), ${singleReads.get(repo) ?? 0} single`,
+    )
   }))
   await Promise.all(deps.cleanups)
   if (deps.updates) {
-    const seconds = ((deps.now().getTime() - began.getTime()) / 1000).toFixed(1)
+    deps.log(`${SOURCE}: ${[batchSummary, ...laneSummaries].join(`; `)}`)
     const running = deps.updates.size
     deps.log(
-      `${SOURCE}: pass took ${seconds} s over ${open.length} PR(s)` +
+      `${SOURCE}: pass took ${seconds(began.getTime())} s over ${open.length} PR(s)` +
         (running ? `, ${running} branch update(s) still running` : ``),
     )
   }
   if (left > 0) {
     const why = deps.signal?.aborted ? `stopping` : `time budget reached`
-    deps.log(`${SOURCE}: ${why}, ${left} PR(s) left for the next pass`)
+    deps.log(
+      `${SOURCE}: ${why}, ${left} PR(s) left for the next pass: ${left - inspected} not ` +
+        `inspected, ${inspected} inspected and waiting for a turn`,
+    )
     return
   }
   for (const ref of queue.keys()) if (!waiting.has(ref)) queue.delete(ref)
@@ -2151,6 +2312,8 @@ enum Defer {
   OutOfDate = 4,
   /** A batch must get a chance before an unrelated branch update takes the repository. */
   Conflict = 5,
+  /** Only a fresh read can decide it: read it once every PR of its lane had its snapshot's turn. */
+  Fresh = 6,
 }
 
 /** {@link settlePull} with its lines, or its failure, logged; why it deferred `pr`, or `null`. */

@@ -21,6 +21,7 @@ import { runTick } from "./cli.ts"
 import { hostMilestoneDeps, milestonePushes } from "./milestone-pushes.ts"
 import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
 import {
+  type Diagnosis,
   type LeadRoom,
   leadRoom,
   type MergeDeps,
@@ -613,6 +614,7 @@ export async function startingPass(
     }
     replaceStandby?: ReplaceStandby
     mainQueue?: Map<string, string>
+    diagnosed?: Map<string, Diagnosis>
     previousBases?: Map<string, string[]>
     updates?: Map<string, Promise<void>>
   },
@@ -722,6 +724,7 @@ async function afterPass(
         { line: `lead run not started: no longer room`, notStarted: true },
     mergeMain,
     mainQueue: deps.mainQueue,
+    diagnosed: deps.diagnosed,
     previousBases: deps.previousBases,
     updates: deps.updates,
     checkouts,
