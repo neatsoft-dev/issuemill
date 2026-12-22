@@ -1194,8 +1194,8 @@ conflicts wait for the batch decision before starting a branch update.
 
 The planner adds changes smallest first, so the combined diff stays within the readers' limit of
 100,000 UTF-16 code units. A change that would pass it stays individual. After the batch merges,
-one change it left out goes first: the next batch waits up to two hours, or until that change
-lands, moves or is held.
+or its code review rejects it, one change it left out goes first: the next batch waits up to two
+hours, or until that change lands, moves or is held.
 
 The dispatcher saves the pinned base, sources and combined head in `queue_batches`.
 One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
@@ -1222,6 +1222,10 @@ The dispatcher hands a repair lead only the local review ID. The lead must verif
 independently and keep reviewer output private. Project, account, capacity, owner, gate and CI
 checks still apply. Each rejected head shares the ordinary two lead attempts. A changed head
 needs its own fresh gate and checks and can join a new batch with fresh reviews and combined CI.
+The rejection gives a change the plan left out the same turn as a merge does: it goes first, and
+the next batch waits for it up to two hours, so repaired changes cannot take every batch ahead of
+it. Individual merges and repair leads carry on meanwhile. With no change left out, the next batch
+can start at once.
 
 The owner can put `manual` or `needs-decision` on the combined PR. That holds both the batch
 and individual merges, even past expiry or when no source PR appears in a sweep. Once the

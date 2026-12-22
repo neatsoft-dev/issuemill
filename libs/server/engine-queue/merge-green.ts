@@ -2180,7 +2180,7 @@ export async function mergeGreen(
     publishing: () => void,
   ) => {
     if (deps.batches && state) {
-      state = await pollBatch(deps.batches, repo, state, save)
+      state = await pollBatch(deps.batches, repo, state, save, deps.now())
       if (!state) return
       const rejected = state.rejected
       if (rejected?.length) {
@@ -2209,7 +2209,7 @@ export async function mergeGreen(
     }
     const pinned = new Set(state && `plan` in state ? state.sources.map((source) => source.pr) : [])
     if (pinned.size) open.sort((a, b) => Number(pinned.has(b.pr)) - Number(pinned.has(a.pr)))
-    // The change the last batch left out goes first: a pass may merge only one PR.
+    // The change the last batch, merged or rejected, left out goes first: a pass may merge one PR.
     if (state && `retryAt` in state && state.turn && deps.now().getTime() < state.retryAt) {
       const { pr, head } = state.turn
       const first = (r: MergeCandidate) => Number(r.pr === pr && r.head === head)

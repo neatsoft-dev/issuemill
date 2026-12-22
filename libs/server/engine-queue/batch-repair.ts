@@ -1,6 +1,6 @@
 /** Consume only pinned code verdicts, before singles can act on a source. */
 import { install, isOwnRef } from "@server/engine-settings/install.ts"
-import type { BatchPorts, BatchState, Rejection } from "./auto-batch.ts"
+import { type BatchPorts, type BatchState, MAX_AGE, type Rejection } from "./auto-batch.ts"
 import { sourceHold } from "./batch.ts"
 import { itemOf } from "./gate-sweep.ts"
 import { LeadState, type MergeCandidate, type MergeDeps, RedAct } from "./merge-green.ts"
@@ -11,12 +11,14 @@ import { guard } from "./starter.ts"
 /**
  * Poll before expiry, source churn or loss of eligibility could discard a negative verdict.
  * Save the quarantine before cleaning up or attempting a lead. Never store reviewer text here.
+ * A rejection keeps the plan's left-out change and gives it the same turn a merged batch does.
  */
 export async function pollBatch(
   ports: BatchPorts,
   repo: string,
   state: BatchState,
   save: (next: BatchState) => Promise<void>,
+  now: Date,
 ): Promise<BatchState | null> {
   if (
     !(`plan` in state) || !state.review || state.review === `passed` || state.review === `failed`
@@ -45,7 +47,10 @@ export async function pollBatch(
       repairable: targets.length > 0 && !answer.holdOnly,
     })
   }
-  const next = { rejected, retryAt: 0 }
+  const { turn } = state
+  const next = turn
+    ? { rejected, retryAt: now.getTime() + MAX_AGE, turn }
+    : { rejected, retryAt: 0 }
   await save(next)
   if (await ports.enabled(project, state.required, state.sources.map((s) => s.pr))) {
     await ports.git.cleanup(plan, null)

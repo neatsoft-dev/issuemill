@@ -24,7 +24,7 @@ interface Active {
   reconciling?: boolean
   /** Only a successful status read can lift a known owner hold. */
   ownerHeld?: boolean
-  /** A change this plan left out, which goes before the next batch once this one lands. */
+  /** A change this plan left out, which goes first once this batch lands or its code is rejected. */
   turn?: Turn
 }
 
@@ -127,7 +127,7 @@ interface Sweep {
   stopped(): Promise<boolean>
 }
 
-const MAX_AGE = 2 * 60 * 60_000
+export const MAX_AGE = 2 * 60 * 60_000
 const RETRY_AFTER = 30 * 60_000
 
 /**
@@ -148,12 +148,11 @@ export async function autoBatch(
     const waiting = turn &&
       [...sweep.unsettled].find((r) => r.pr === turn.pr && r.head === turn.head)
     // A left-out change's wait ends early once it has landed, moved or been held. GitHub calls it
-    // UNKNOWN for minutes after the batch merges, which must not end it. A ready one is read
-    // again only for an owner label, which a snapshot does not show.
+    // UNKNOWN for minutes after the batch merges, which must not end it. It is read again only
+    // for an owner label, which neither a snapshot nor an UNKNOWN answer shows.
     if (
       now().getTime() < state.retryAt &&
-      (!turn || (waiting &&
-        (!ready.includes(waiting) || !await sweep.ownerHeld(waiting).catch(() => false))))
+      (!turn || (waiting && !await sweep.ownerHeld(waiting).catch(() => false)))
     ) return false
     state = null
   }
@@ -190,7 +189,7 @@ export async function autoBatch(
     const time = now().getTime()
     const turn = batch?.turn
     // A merge waits only for a left-out change, long enough for main's push check, which holds
-    // singles and can take over an hour. A failure always cools down, with no turn.
+    // singles and can take over an hour. A failure released here cools down, with no turn.
     await save(
       !merged ? { retryAt: time + RETRY_AFTER } : turn ? { retryAt: time + MAX_AGE, turn } : null,
     )

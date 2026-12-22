@@ -547,6 +547,130 @@ Deno.test(`a turn survives restarts and the reviewed head is what is validated a
   expect(f.events).toEqual([])
 })
 
+Deno.test(`#1910 repaired tests that retake every batch cannot starve an ordinary fix`, async () => {
+  const f = fixture()
+  append(f, ...Array(6).fill(`fix: update`), `test: one`, `test(api): two`)
+  const tests = f.candidates.slice(-2)
+  const include = () => f.plan.included = tests.map((r, i) => ({ pr: 10 + i, head: r.head }))
+  include()
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [10, 11] } : codeRun
+  for (const [round, ordinary] of [1, 2, 4].entries()) {
+    await f.pass()
+    expect(f.plans).toHaveLength(round + 1)
+    // Both tests are repaired while their old heads are still under review.
+    tests.forEach((r, i) => moveHead(f, r, `${round}${i}`.padStart(40, `a`)))
+    include()
+    const before = merged(f).length
+    await f.pass()
+    expect(f.plans).toHaveLength(round + 1)
+    // The fake never moves main, so later singles can merge too: the first one is what counts.
+    expect(merged(f)[before]).toBe(ordinary)
+    f.candidates.splice(f.candidates.findIndex((r) => r.pr === `${repo}#${ordinary}`), 1)
+  }
+  expect(f.plans.every((numbers) => numbers.length <= 8)).toBe(true)
+  expect(f.events).not.toContain(`merge`)
+})
+
+/** Reject #1 of a two-source batch, after `change`. #4 is left out; #5 and #6 wait behind it. */
+async function rejectAfter(
+  f: ReturnType<typeof fixture>,
+  change: (turn: MergeCandidate) => void,
+) {
+  append(f, ...Array(3).fill(`fix: update`))
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1] } : codeRun
+  await f.pass()
+  change(f.candidates[2])
+  // Any later plan is only counted, so singles keep their default order.
+  f.batches.git.plan = async (_, __, numbers) => {
+    f.plans.push(numbers)
+    return null
+  }
+  await f.pass()
+}
+
+Deno.test(`a code rejection gives the left-out change the turn, also after a restart`, async () => {
+  for (const restart of [false, true]) {
+    const f = fixture()
+    if (restart) {
+      let row = `null`
+      f.batches.locked = async (_, run) =>
+        await run(JSON.parse(row), async (state) => {
+          row = JSON.stringify(state)
+        })
+    }
+    await rejectAfter(f, () => {})
+    expect(merged(f)[0]).toBe(4)
+    expect(f.plans).toHaveLength(1)
+  }
+})
+
+Deno.test(`after a code rejection an UNKNOWN left-out change holds off a plan for two hours`, async () => {
+  const f = fixture()
+  await rejectAfter(f, (turn) =>
+    f.gh.mergeViews.set(turn.pr, {
+      ...f.gh.mergeViews.get(turn.pr) as object,
+      mergeable: `UNKNOWN`,
+    }))
+  f.ports.now = () => new Date(ROOM_NOW.getTime() + 119 * 60_000)
+  await f.pass()
+  expect(f.plans).toHaveLength(1)
+  f.ports.now = () => new Date(ROOM_NOW.getTime() + 120 * 60_000)
+  await f.pass()
+  expect(f.plans).toHaveLength(2)
+})
+
+Deno.test(`after a code rejection a moved, closed or held left-out change has no turn`, async () => {
+  for (const reason of [`new head`, `closed`, `manual`, `manual, UNKNOWN`]) {
+    const f = fixture()
+    await rejectAfter(f, (turn) => {
+      if (reason === `new head`) moveHead(f, turn, `5`.repeat(40))
+      else if (reason === `closed`) f.candidates.splice(f.candidates.indexOf(turn), 1)
+      else {
+        f.gh.mergeViews.set(turn.pr, {
+          ...f.gh.mergeViews.get(turn.pr) as object,
+          labels: [{ name: `manual` }],
+          ...(reason === `manual` ? {} : { mergeable: `UNKNOWN` }),
+        })
+      }
+    })
+    expect(merged(f)[0]).toBe(2)
+    expect(f.plans).toHaveLength(2)
+  }
+})
+
+Deno.test(`a code rejection that left nothing out plans again in the same pass`, async () => {
+  const f = fixture()
+  append(f, `fix: update`, `fix: update`)
+  f.plan.included = [1, 2, 4, 5].map((pr, i) => ({ pr, head: f.candidates[i].head }))
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1, 2] } : codeRun
+  await f.pass()
+  await f.pass()
+  expect(f.plans).toHaveLength(2)
+})
+
+Deno.test(`rejected heads stay held and get their repair leads during and after the turn`, async () => {
+  const f = fixture()
+  leftOut(f)
+  const heads = fakeRedHeads()
+  f.ports.redHeads = heads
+  const leads = fakeLeads()
+  f.ports.startLead = leads.startLead
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1, 2] } : codeRun
+  const started = () => leads.started.map((item) => item.issue)
+  await f.pass()
+  await f.pass()
+  expect(started()).toEqual([1, 2].map((i) => `${repo}#${i}`))
+  for (let i = 0; i < 3; i++) {
+    heads.ended = true
+    await f.pass()
+  }
+  expect(started()).toEqual([1, 2, 1, 2].map((i) => `${repo}#${i}`))
+  f.expire()
+  await f.pass()
+  expect(merged(f)).toContain(4)
+  expect(merged(f).filter((pr) => pr !== 4)).toEqual([])
+})
+
 Deno.test(`a rejected review cools down fully even when its left-out change is gone`, async () => {
   const f = fixture()
   const pr = leftOut(f)
