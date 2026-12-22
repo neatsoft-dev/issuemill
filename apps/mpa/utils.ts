@@ -32,6 +32,11 @@ export interface State {
    */
   blogLanguages?: ReadonlySet<Language>
   /**
+   * The live posts' own addresses (`blogLinkMiddleware`), such as `/de/blog/<slug>`, for a page
+   * that links one post only while it is live. Missing counts as none.
+   */
+  blogAddresses?: ReadonlySet<string>
+  /**
    * Where people reach the product (`contactLinksMiddleware`), in the operator's order; the footer
    * lists them and the home page's structured data names them. Missing or empty shows none.
    */

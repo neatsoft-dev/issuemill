@@ -150,6 +150,7 @@ async function blogSite(answers: Answers, { newsletter = true } = {}) {
     .get("{/:lang}?/blog/:slug", blogPost.GET!)
     .get("/rss.xml", rss.GET!)
     .get("/sitemap.xml", sitemap.GET!)
+    .route("/:lang", { component: view(Home) })
     .handler()
   const get = async (path: string) => {
     const response = await handler(new Request(`${site}${path}`), info)
@@ -917,6 +918,18 @@ describe("the Blog link", () => {
     expect(body).toContain(
       `<link rel="alternate" type="application/rss+xml" title="${BLOG_NAME}" href="${site}/rss.xml"`,
     )
+  })
+
+  it("lets the home numbers link to how I count only while that very post is live (#784)", async () => {
+    const counting = { ...OLDER, slug: `claude-code-cost-per-merged-pull-request` }
+    const target = `href="/blog/${counting.slug}#`
+    const live = await blogSite(listing([NEWER, counting]))
+    const other = await blogSite(listing([NEWER]))
+
+    for (const home of [`/`, `/de`]) {
+      expect((await live.get(home)).body, home).toContain(target)
+      expect((await other.get(home)).body, home).not.toContain(target)
+    }
   })
 
   it("is hidden on a language's pages while that language has no live post (#527)", async () => {

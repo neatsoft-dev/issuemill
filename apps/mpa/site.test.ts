@@ -3,7 +3,11 @@ import { describe, it } from "@std/testing/bdd"
 import { App } from "@spy4x/preact-server"
 import AppWrapper from "./routes/_app.tsx"
 import Layout from "./routes/_layout.tsx"
-import Home, { HOME_HEAD, HOME_OFFERS, homePage } from "./routes/index.tsx"
+import Home, { COUNTING_POST, HOME_HEAD, HOME_OFFERS, homePage } from "./routes/index.tsx"
+import { denoFileSystem } from "@spy4x/platform/server/deno-fs"
+import { renderBlogBody } from "@server/blog/render.ts"
+import { readSeedPosts } from "@server/blog/seed-posts.ts"
+import { postAddress } from "./blog.ts"
 import { DARK_MEDIA } from "./components/shot.tsx"
 import { SHOT_DEVICES, shotSrc, shotSrcset } from "./shots.ts"
 import Pricing from "./routes/[[lang]]/pricing.tsx"
@@ -81,6 +85,9 @@ function siteWith(
     .use(pageMiddleware(siteConfig, neverCalled, () => newsletter))
     .use((ctx) => {
       ctx.state.blog = blog
+      ctx.state.blogAddresses = new Set(
+        blog ? [`/blog/claude-code-cost-per-merged-pull-request`] : [],
+      )
       return ctx.next()
     })
     .appWrapper(view(AppWrapper))
@@ -594,6 +601,49 @@ describe("the public website", () => {
       /class="[^"]*\bwhitespace-nowrap\b/,
     )
     expect(html).toContain(`id="numbers"`)
+  })
+
+  it("ends the numbers caption, in every language, with a link to how I count them", async () => {
+    const app = siteWith(config, false, true, homePage(DEMO_VIDEO, OTHER_NUMBERS))
+    for (const language of SITE_LANGUAGES) {
+      const { html } = await page(localePath(language, `/`), app)
+      const caption = html.match(/<p\b[^>]*data-e2e="home-outcomes"[^>]*>([\s\S]*?)<\/p>/)![1]
+      const link = linkNamed(caption, siteTranslator(language).t(`Home.numbersLink`))
+
+      expect(link, `${language} has the link`).toBeDefined()
+      expect(caption.trim().endsWith(link!), `${language} ends with it`).toBe(true)
+      expect(hrefOf(link), language).toBe(
+        `/blog/claude-code-cost-per-merged-pull-request#how-do-i-count-the-numbers-on-the-home-page`,
+      )
+      expect(link, language).toContain(`hreflang="en"`)
+    }
+  })
+
+  it("keeps the link to how I count while the outcome counts are missing", async () => {
+    const { runs: _runs, ...partial } = OTHER_NUMBERS
+    const app = siteWith(config, false, true, homePage(DEMO_VIDEO, partial))
+    const { html } = await page("/", app)
+
+    expect(html).toContain(`data-e2e="home-numbers"`)
+    expect(hrefOf(linkNamed(html, `How I count these`))).toBe(COUNTING_POST)
+  })
+
+  it("draws no link to how I count without numbers or while the post is not live", async () => {
+    const noNumbers = siteWith(config, false, true, homePage(DEMO_VIDEO, {}))
+    for (const app of [noNumbers, withOtherNumbers]) {
+      const { html } = await page("/", app)
+
+      expect(html).not.toContain(`#how-do-i-count-the-numbers-on-the-home-page`)
+    }
+  })
+
+  it("links the numbers to a heading that the English cost post really has", async () => {
+    const [path, anchor] = COUNTING_POST.split(`#`)
+    const posts = await readSeedPosts(denoFileSystem)
+    const post = posts.find(({ fields }) => postAddress(fields) === path)
+
+    expect(post?.fields.language).toBe(`en`)
+    expect(renderBlogBody(post!.fields.bodyMd).headings.map(({ id }) => id)).toContain(anchor)
   })
 
   it("draws no numbers block and no proof line while numbers.json has no period or no figures", async () => {

@@ -1400,6 +1400,7 @@ export default {
   "Home.numbersCostNote": "J’ai payé des abonnements à la place.",
   "Home.numbersOutcomes":
     "Arrêtées pour me poser une question : {waiting}. Bloquées par un élément extérieur : {blocked}. Échouées : {failed}. Ce n’est pas un benchmark.",
+  "Home.numbersLink": "Comment je calcule ces chiffres (en anglais)",
   "Home.whoTitle": "Qui le pilote",
   "Home.whoLead":
     "Je suis Anton Shubin, ingénieur full-stack senior et tech lead. Quelle que soit la façon dont le code a été écrit, je réponds du résultat.",

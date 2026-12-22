@@ -197,9 +197,10 @@ export async function readFeed(api: Api): Promise<PublicBlogFeedItem[]> {
 }
 
 /**
- * Tells every page whether the blog has a live post in the page's language (`State.blog`), and in
- * which languages it has one (`State.blogLanguages`), so the header, the footer, the RSS link and
- * the language links name the blog only where there is something to read. The
+ * Tells every page whether the blog has a live post in the page's language (`State.blog`), in which
+ * languages it has one (`State.blogLanguages`) and at which addresses (`State.blogAddresses`), so
+ * the header, the footer, the RSS link, the language links and a link to one post name only what
+ * there is to read. The
  * API is asked once before the first page, then at most once a minute in the background
  * (`createApiValue`). Until it has answered, and while it cannot be reached before its first
  * answer, the blog counts as empty, and the API is asked again every few seconds, so a website
@@ -209,21 +210,24 @@ export async function blogLinkMiddleware(
   config: Pick<MpaConfig, "apiUrl">,
   fetch: typeof globalThis.fetch = globalThis.fetch,
 ) {
-  const languages = createApiValue<ReadonlySet<Language>>({
+  const live = createApiValue({
     apiUrl: config.apiUrl,
     path: `/api/blog/posts`,
-    initial: new Set(),
+    initial: { languages: new Set<Language>(), addresses: new Set<string>() },
     read: (body) => {
       const answer = postsAnswer(body)
-      return answer instanceof type.errors
-        ? undefined
-        : new Set(answer.posts.map((post) => post.language))
+      return answer instanceof type.errors ? undefined : {
+        languages: new Set(answer.posts.map((post) => post.language)),
+        addresses: new Set(answer.posts.map(postAddress)),
+      }
     },
     fetch,
   })
-  await languages.refresh()
+  await live.refresh()
   return define.middleware((ctx) => {
-    ctx.state.blogLanguages = languages.current()
+    const { languages, addresses } = live.current()
+    ctx.state.blogLanguages = languages
+    ctx.state.blogAddresses = addresses
     ctx.state.blog = ctx.state.blogLanguages.has(pathLanguage(ctx.url.pathname).language)
     return ctx.next()
   })

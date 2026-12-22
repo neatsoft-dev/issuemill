@@ -63,6 +63,9 @@ How the rules decide the edge cases:
 - **First-round passes.** `review_rounds` counts per session, not per pull request. A session with
   three pull requests and three rounds counts as one round each.
 
+The cost post's section "How do I count the numbers on the home page?" explains these rules to
+visitors, so a change to them changes that section too.
+
 ## The weekly issue
 
 A timer runs `deno task website:numbers-issue` every Monday at 09:00. It opens one issue in

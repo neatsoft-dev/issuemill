@@ -1385,6 +1385,7 @@ export default {
   "Home.numbersCostNote": "Ich selbst habe stattdessen Abos bezahlt.",
   "Home.numbersOutcomes":
     "Angehalten, um mich zu fragen: {waiting}. Von etwas außerhalb des Laufs blockiert: {blocked}. Fehlgeschlagen: {failed}. Kein Benchmark.",
+  "Home.numbersLink": "So zähle ich (auf Englisch)",
   "Home.whoTitle": "Wer es betreibt",
   "Home.whoLead":
     "Ich bin Anton Shubin, Senior Full-Stack Engineer und Tech Lead. Egal, wie der Code entstanden ist: Für das Ergebnis stehe ich ein.",

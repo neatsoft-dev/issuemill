@@ -1315,6 +1315,7 @@ export default {
   "Home.numbersCostNote": "أما أنا فدفعت اشتراكات بدلًا من ذلك.",
   "Home.numbersOutcomes":
     "تشغيلات توقفت لتسألني: {waiting}. وتشغيلات أعاقها أمر خارجها: {blocked}. وتشغيلات فشلت: {failed}. هذه ليست مقارنة أداء.",
+  "Home.numbersLink": "كيف أحصي هذه الأرقام (بالإنجليزية)",
   "Home.whoTitle": "من يديره",
   "Home.whoLead":
     "أنا Anton Shubin، مهندس full-stack أول وقائد تقني. أيًّا كانت طريقة كتابة الشيفرة، فأنا المسؤول عن النتيجة.",

@@ -99,6 +99,26 @@ every table in this post is counted from the CSV, so you get the numbers I print
 I will measure this again once the data has grown. If you want that next measurement, the email list
 on this page sends it.
 
+### How do I count the numbers on the home page?
+
+The median cost on [the home page](/) counts only the runs that worked on a merged PR, and splits
+each run's cost between those PRs. A run with no merged PR is left out. This post also adds the runs
+that failed or parked on the same issue, so it includes more of the work behind each PR. That is
+why its median, $5.59, is a different one.
+
+The other home page numbers come from the same records:
+
+- **Runs** are lead runs that ended: top-level Claude Code sessions that {product} started. One
+  still going is left out.
+- **Pull requests merged** are the ones my unattended runs worked on and GitHub says merged.
+- **Passed review the first time** is an estimate, because review rounds are recorded per run and
+  not per PR. A reviewed PR counts when no run that worked on it had more rounds than PRs, so a run
+  with three PRs and three rounds counts as one round each. PRs with no recorded review are left
+  out.
+
+The home page is recounted from time to time, so its dates and totals can move ahead of the ones
+here.
+
 ## Do review rounds change the cost?
 
 A lot. The CSV's `fix_rounds` column counts how many times the code reviewer agent answered

@@ -1331,6 +1331,7 @@ export default {
   "Home.numbersCostNote": "I paid subscriptions instead.",
   "Home.numbersOutcomes":
     "Stopped to ask me: {waiting}. Blocked by something outside the run: {blocked}. Failed: {failed}. Not a benchmark.",
+  "Home.numbersLink": "How I count these",
   "Home.whoTitle": "Who runs it",
   "Home.whoLead":
     "I'm Anton Shubin, a senior full-stack engineer and tech lead. However the code was written, I answer for the result.",

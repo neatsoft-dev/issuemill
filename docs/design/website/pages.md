@@ -188,7 +188,8 @@ refreshes ([docs/website-numbers.md](../../website-numbers.md)); the values belo
 | $5.01 | median cost of a merged pull request at API prices; I paid subscriptions instead | `costPerMergedPr.medianCents` |
 
 Caption: 21 runs stopped to ask me, 108 waited on other issues, and 7 failed (`runs.blocked`,
-`runs.waiting`, `runs.failed`). Link: See how I count these.
+`runs.waiting`, `runs.failed`). Link: "How I count these", to the section of the cost post that
+explains the counting.
 
 The block does not show `runs.done` (279) and `runs.parked` (1,046) as "finished" and "unfinished":
 `runs.parked` mixes runs that handed their merge on with runs that handed off to a follow-up run,

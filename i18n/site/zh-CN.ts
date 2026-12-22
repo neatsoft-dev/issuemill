@@ -1230,6 +1230,7 @@ export default {
   "Home.numbersCostNote": "实际上我付的是订阅费。",
   "Home.numbersOutcomes":
     "停下来向我提问的运行：{waiting} 次。被运行之外的原因阻塞：{blocked} 次。失败：{failed} 次。这不是基准测试。",
+  "Home.numbersLink": "统计方法（英文）",
   "Home.whoTitle": "谁在运营",
   "Home.whoLead":
     "我是 Anton Shubin，资深全栈工程师和技术负责人。无论代码是怎么写出来的，结果都由我负责。",

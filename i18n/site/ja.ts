@@ -1349,6 +1349,7 @@ export default {
   "Home.numbersCostNote": "実際の支払いはサブスクリプションです。",
   "Home.numbersOutcomes":
     "止まって私に質問した実行：{waiting} 回。実行の外にある原因でブロックされた実行：{blocked} 回。失敗した実行：{failed} 回。ベンチマークではありません。",
+  "Home.numbersLink": "数え方（英語）",
   "Home.whoTitle": "運用する人",
   "Home.whoLead":
     "Anton Shubin です。シニアのフルスタックエンジニアで、テックリードを務めています。コードがどう書かれたものでも、結果には私が責任を持ちます。",

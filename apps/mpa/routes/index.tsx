@@ -16,6 +16,7 @@ import { siteEnglishText } from "@ui/site-text.ts"
 import { Band } from "../components/band.tsx"
 import WatchButton, { WATCH_ID } from "../islands/watch-button.tsx"
 import { Shot } from "../components/shot.tsx"
+import { postAddress } from "../blog.ts"
 import { CONTACT_PATH, contactPath, type ContactService } from "../contact-path.ts"
 import { organizationId, organizationJsonLd } from "../contact-links.ts"
 import { DEMO_VIDEO } from "../demo-video.ts"
@@ -38,6 +39,18 @@ export type HomeVideo = typeof DEMO_VIDEO
 
 /** The currency every offer is priced in. */
 const CURRENCY = `USD`
+
+/**
+ * The post that says how the numbers were counted. It is in English only, so every language links to
+ * its own address (another language's address answers 301). A translated post means changing this
+ * and the "in English" words.
+ */
+const COUNTING_ADDRESS = postAddress({
+  language: `en`,
+  slug: `claude-code-cost-per-merged-pull-request`,
+})
+/** Where the numbers block links: the section of that post on the home page's numbers. */
+export const COUNTING_POST = `${COUNTING_ADDRESS}#how-do-i-count-the-numbers-on-the-home-page`
 
 /** One way to work with Anton: its card's words, its price in cents and its contact link. */
 interface Offer {
@@ -144,7 +157,7 @@ export function homeHead(t: Translator<string>): { title: string; description: s
 }
 
 /** The day the home page's content last changed: the sitemap's `lastmod`. Change it with it. */
-export const HOME_UPDATED = `2026-12-02`
+export const HOME_UPDATED = `2026-12-22`
 
 /** The home page's head in English, for the page list. */
 export const HOME_HEAD = homeHead(siteEnglishText())
@@ -502,8 +515,11 @@ function Tile({ value, label, note }: { value: string; label: string; note?: str
 /**
  * Anton's own use of the coordinator, dated: four figures and the runs that did not end in a merge,
  * every value from `numbers.json`. Draws nothing when the file has no period or no figure.
+ * `linked` says the post on the counting is live, without which it draws no link to it.
  */
-function Numbers({ numbers }: { numbers: HomeNumbers }): JSX.Element | null {
+function Numbers(
+  { numbers, linked }: { numbers: HomeNumbers; linked: boolean },
+): JSX.Element | null {
   const { t, language } = useSite()
   const format = useFormat()
   const { period: days, runs, merged, firstRound, costCents, outcomes } = numbers
@@ -541,9 +557,17 @@ function Numbers({ numbers }: { numbers: HomeNumbers }): JSX.Element | null {
             />
           )}
         </dl>
-        {outcomes && (
+        {(outcomes || linked) && (
           <p class="max-w-3xl text-muted text-pretty" data-e2e="home-outcomes">
-            {t.t(`Home.numbersOutcomes`, outcomes)}
+            {outcomes && t.t(`Home.numbersOutcomes`, outcomes)} {linked && (
+              <a
+                class="inline-block font-medium text-primary underline"
+                href={COUNTING_POST}
+                hreflang="en"
+              >
+                {t.t(`Home.numbersLink`)}
+              </a>
+            )}
           </p>
         )}
       </div>
@@ -741,7 +765,7 @@ export function homePage(
         <Hero video={video} numbers={shown} />
         <HowItWorks />
         <Safety />
-        <Numbers numbers={shown} />
+        <Numbers numbers={shown} linked={state.blogAddresses?.has(COUNTING_ADDRESS) === true} />
         <WhoRunsIt />
         <Offers pilotOpen={pilotOpen} />
         <Questions />
