@@ -7,7 +7,7 @@
  * @module
  */
 import { type } from "arktype"
-import { AccountName } from "@domain/engine"
+import { AccountName, RunMode } from "@domain/engine"
 import type { AccountFilesPort } from "./account-token.ts"
 import { RESULT_JSON_SCHEMA, type RunOutcome, toOutcome } from "./answer.ts"
 import { hookSettings } from "./claude-args.ts"
@@ -44,6 +44,34 @@ export const codexEffort = (effort: string): string => effort === `max` ? `xhigh
 /** The answer's JSON schema, which the supervisor writes into the run's folder for Codex. */
 export const answerSchemaFile = (runDir: string): string => `${runDir}/answer-schema.json`
 
+const Catalog = type({ models: type({ slug: `string`, "+": `ignore` }).array() })
+const Astra = type({
+  tool_mode: `'code_mode_only'`,
+  experimental_supported_tools: `string[]`,
+  supports_search_tool: `boolean`,
+  apply_patch_tool_type: `'freeform'`,
+  "+": `ignore`,
+})
+
+/**
+ * Keep the bundled model and instructions. Astra's code mode otherwise advertises exec and
+ * messaging even with every standalone tool disabled. Reject a changed catalog before launch.
+ */
+export function reviewCatalog(text: string): string {
+  const catalog = Catalog.assert(parse(text))
+  const models = catalog.models.filter((model) => model.slug === CODEX_MODELS.opus)
+  if (models.length !== 1) throw new Error(`expected one bundled Astra model`)
+  const { tool_mode: _mode, ...model } = Astra.assert(models[0])
+  return JSON.stringify({
+    models: [{
+      ...model,
+      experimental_supported_tools: [],
+      supports_search_tool: false,
+      apply_patch_tool_type: null,
+    }],
+  })
+}
+
 /** `value` as a TOML value, for `-c key=value`: strings quoted as JSON quotes them, which TOML reads. */
 export function toml(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(toml).join(`, `)}]`
@@ -55,7 +83,8 @@ export function toml(value: unknown): string {
 
 /**
  * The `codex exec` command line of a run; the brief comes on standard input (`-`). The account's
- * sign-in comes as `CODEX_HOME` in the environment, never here. The sandbox and approvals are off,
+ * sign-in comes as `CODEX_HOME` in the environment, never here. A review has no tools and ignores
+ * user configuration. For ordinary runs the sandbox and approvals are off,
  * as Claude Code's `bypassPermissions` is: the unit is the run's boundary. Unlike Claude Code,
  * Codex loads none of the owner's settings or `harness-rules` guards. Only the gh shim reaches it
  * (`childEnv` in `lifecycle.ts`); the rest waits on spy4x/ringmaster#700. The stop flag's and the
@@ -68,7 +97,7 @@ export function codexArgs(
   run: Run,
   paths: { dir: string; stopFlag: string; messages: string },
 ): string[] {
-  return [
+  const args = [
     `codex`,
     `exec`,
     `--json`,
@@ -76,6 +105,47 @@ export function codexArgs(
     codexModel(run.model),
     `-c`,
     `model_reasoning_effort=${toml(codexEffort(run.effort))}`,
+  ]
+  if (run.mode === RunMode.Read || run.noTools) {
+    if (
+      run.mode !== RunMode.Read || !run.noTools || run.allow.length || run.resumeId !== null ||
+      codexModel(run.model) !== CODEX_MODELS.opus || run.effort !== `medium`
+    ) throw new Error(`invalid Codex review settings`)
+    return [
+      ...args,
+      `--strict-config`,
+      `--cd`,
+      `${paths.dir}/review`,
+      `-c`,
+      `model_catalog_json=${toml(`${paths.dir}/review-models.json`)}`,
+      `--ignore-user-config`,
+      `-c`,
+      `cli_auth_credentials_store="file"`,
+      `--ignore-rules`,
+      `--ephemeral`,
+      `--sandbox`,
+      `read-only`,
+      `--skip-git-repo-check`,
+      `--no-subagents`,
+      ...[`hooks`, `shell_tool`, `apps`, `plugins`, `view_image`, `image_generation`, `goals`]
+        .flatMap((feature) => [`--disable`, feature]),
+      `-c`,
+      `web_search="disabled"`,
+      `-c`,
+      `tools.experimental_request_user_input.enabled=false`,
+      `-c`,
+      `tools.update_plan.enabled=false`,
+      `-c`,
+      `skills.include_instructions=false`,
+      `-c`,
+      `mcp_servers={}`,
+      `--output-schema`,
+      answerSchemaFile(paths.dir),
+      `-`,
+    ]
+  }
+  return [
+    ...args,
     `-c`,
     `features.hooks=true`,
     `-c`,
@@ -132,6 +202,7 @@ function strictSchema(schema: SchemaNode): SchemaNode {
  * original, whose optional fields stay optional.
  */
 export const CODEX_ANSWER_SCHEMA = strictSchema(RESULT_JSON_SCHEMA as SchemaNode)
+const ANSWER_FIELDS = new Set(CODEX_ANSWER_SCHEMA.required as string[])
 
 /**
  * `value` without the nulls strict mode made Codex write for fields `schema` has as optional, so
@@ -208,6 +279,12 @@ const ItemCompleted = type({
 })
 
 const AgentMessage = type({ type: `'agent_message'`, text: `string` })
+const ReviewMessage = type({
+  "+": `reject`,
+  type: `'item.completed'`,
+  item: AgentMessage.merge({ id: `string` }).onUndeclaredKey(`reject`),
+})
+const ReviewEnd = TurnCompleted.onUndeclaredKey(`reject`)
 const FileChange = type({ type: `'file_change'`, changes: type({ path: `string` }).array() })
 const McpCall = type({ type: `'mcp_tool_call'`, server: `string`, tool: `string` })
 const Collab = type({ type: `'collab_tool_call'`, tool: `string` })
@@ -219,6 +296,26 @@ function parse(line: string): unknown {
     return undefined
   }
 }
+
+/** JSON.parse silently keeps only the last duplicate key. A verdict must be unambiguous. */
+function reviewValue(line: string): Record<string, unknown> | undefined {
+  try {
+    const value = JSON.parse(line)
+    if (!isRecord(value)) return undefined
+    // Count object separators outside quoted strings before and after the round trip.
+    const keys = (json: string) => json.replace(/"(?:[^"\\]|\\.)*"/g, ``).split(`:`).length
+    return keys(line) === keys(JSON.stringify(value)) ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const answerOutcome = (answer: Record<string, unknown>) =>
+  toOutcome({
+    type: `result`,
+    subtype: `success`,
+    structured_output: dropOptionalNulls(answer, RESULT_JSON_SCHEMA as SchemaNode),
+  })
 
 /** The message's text as a JSON object, or `undefined` when it is prose. */
 function jsonObject(text: string): Record<string, unknown> | undefined {
@@ -269,6 +366,9 @@ function toolLines(item: unknown): string[] {
  * `state` is what the run's earlier batches left: whether the last message was prose or the
  * answer, so a turn that ends a batch after its last message still knows it.
  *
+ * A tool-free review accepts exactly one completed turn, with just one structured message.
+ * Its pending answer and any failure survive a restart. For regular runs:
+ *
  * - A completed `agent_message` is the activity. One whose text is a JSON object is the answer
  *   (`--output-schema` makes the last message one): it becomes the outcome at once, with
  *   `subtype` `success`, so an answer read a minute before its `turn.completed` is never lost.
@@ -284,11 +384,13 @@ export function readCodexEvents(
   state?: StreamState | null,
 ): StreamFacts {
   const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null, limits: null }
+  const review = run.mode === RunMode.Read
+  // An empty batch is a line longer than splitChunk's byte limit.
+  let phase = lines.length ? state?.review : `failed` as const
   let lastMessage = state?.lastMessage
   for (const line of lines) {
     if (!line.trim()) continue
-    const value = parse(line)
-    if (value === undefined) continue
+    const value = review ? reviewValue(line) : parse(line)
     const turn = TurnCompleted(value)
     if (!(turn instanceof type.errors)) {
       const { input_tokens = 0, cached_input_tokens = 0, output_tokens = 0 } = turn.usage
@@ -301,9 +403,28 @@ export function readCodexEvents(
           output_tokens,
         },
       })
-      if (lastMessage === `prose`) facts.outcome = NO_ANSWER
+      if (!review && lastMessage === `prose`) facts.outcome = NO_ANSWER
+    }
+    if (review) {
+      if (phase === undefined && ReviewThread.allows(value)) phase = `thread`
+      else if (phase === `thread` && TurnStarted.allows(value)) phase = `turn`
+      else if (phase === `turn` && ReviewMessage.allows(value)) {
+        phase = { answer: value.item.text }
+      } else if (
+        typeof phase === `object` && ReviewEnd.allows(value) &&
+        value.usage.input_tokens !== undefined && value.usage.cached_input_tokens !== undefined &&
+        value.usage.output_tokens !== undefined &&
+        value.usage.cached_input_tokens <= value.usage.input_tokens
+      ) {
+        const answer = reviewValue(phase.answer)
+        if (answer && Object.keys(answer).every((key) => ANSWER_FIELDS.has(key))) {
+          facts.outcome = answerOutcome(answer)
+        }
+        phase = facts.outcome && !facts.outcome.result.answer_error ? `complete` : `failed`
+      } else phase = `failed`
       continue
     }
+    if (!(turn instanceof type.errors) || value === undefined) continue
     const failure = Failure(value)
     if (!(failure instanceof type.errors)) {
       facts.outcome = failedOutcome(`error` in failure ? failure.error.message : failure.message)
@@ -322,17 +443,16 @@ export function readCodexEvents(
       lastMessage = `prose`
       continue
     }
-    facts.outcome = toOutcome({
-      type: `result`,
-      subtype: `success`,
-      structured_output: dropOptionalNulls(answer, RESULT_JSON_SCHEMA as SchemaNode),
-    })
+    facts.outcome = answerOutcome(answer)
     if (typeof answer.summary === `string` && answer.summary.trim()) {
       facts.activity = answer.summary.trim().slice(0, ACTIVITY_MAX)
     }
     lastMessage = `answer`
   }
-  if (lastMessage) facts.state = { lastMessage }
+  if (review) {
+    facts.state = { review: phase }
+    if (phase === `failed`) facts.outcome = failedOutcome(`invalid Codex review stream`)
+  } else if (lastMessage) facts.state = { lastMessage }
   return facts
 }
 
@@ -375,6 +495,8 @@ export const SESSION_TAIL_BYTES = 256 * 1024
 export const SESSION_DAYS = 3
 
 const ThreadStarted = type({ type: `'thread.started'`, thread_id: /^[0-9a-f-]{8,64}$/ })
+const ReviewThread = ThreadStarted.onUndeclaredKey(`reject`)
+const TurnStarted = type({ type: `'turn.started'`, "+": `reject` })
 
 /** The thread id the first lines of `events` name, or `null` before `thread.started`. */
 export async function readThreadId(files: RunFilesPort, events: string): Promise<string | null> {

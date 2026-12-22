@@ -15,6 +15,7 @@ import {
   readCodexRefusal,
   readCodexSignIn,
   readTokenCount,
+  reviewCatalog,
   ROLLOUT_HEAD_BYTES,
   SESSION_TAIL_BYTES,
   toml,
@@ -22,6 +23,7 @@ import {
 import { callCost } from "./cost.ts"
 import { LINE_CHUNK_BYTES, LINE_MAX } from "./lines.ts"
 import { childEnv, GH_SHIM_DIR } from "./lifecycle.ts"
+import { toStreamState } from "./stream.ts"
 import { accountHost as host } from "./testing/account-host.ts"
 import { fakeFiles } from "./testing/fake-files.ts"
 import { ANSWER, RUN } from "./testing/sample.ts"
@@ -52,6 +54,179 @@ const turn = (input: number, cached: number, output: number) =>
     type: `turn.completed`,
     usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output },
   })
+
+const REVIEW = {
+  ...CODEX_RUN,
+  mode: RunMode.Read,
+  model: `opus`,
+  effort: `medium`,
+  noTools: true,
+  allow: [],
+}
+const START = SAMPLE.slice(0, 2)
+const VERDICT = message(JSON.stringify({ ...ANSWER, merge: null }))
+const END = turn(120, 10, 20)
+
+Deno.test(`a Codex review keeps only bundled Astra without code mode or extra tools`, () => {
+  const astra = {
+    slug: `gpt-6.3-astra`,
+    tool_mode: `code_mode_only`,
+    experimental_supported_tools: [`clock`, `multi_agent_v2_in_code_mode`],
+    supports_search_tool: true,
+    apply_patch_tool_type: `freeform`,
+    base_instructions: `original instructions`,
+  }
+  const other = { slug: `gpt-5.4` }
+  const catalog = reviewCatalog(JSON.stringify({ models: [other, astra] }))
+  expect(JSON.parse(catalog)).toEqual({
+    models: [{
+      slug: astra.slug,
+      experimental_supported_tools: [],
+      supports_search_tool: false,
+      apply_patch_tool_type: null,
+      base_instructions: astra.base_instructions,
+    }],
+  })
+  for (const models of [[other], [astra, astra], [{ ...astra, tool_mode: `unknown` }]]) {
+    expect(() => reviewCatalog(JSON.stringify({ models }))).toThrow()
+  }
+})
+
+Deno.test(`a Codex review uses the checked file login without tools, hooks or bypass flags`, () => {
+  expect(codexAgent.args(REVIEW, PATHS, null)).toEqual([
+    `codex`,
+    `exec`,
+    `--json`,
+    `-m`,
+    `gpt-6.3-astra`,
+    `-c`,
+    `model_reasoning_effort="medium"`,
+    `--strict-config`,
+    `--cd`,
+    `/state/runs/id/review`,
+    `-c`,
+    `model_catalog_json="/state/runs/id/review-models.json"`,
+    `--ignore-user-config`,
+    `-c`,
+    `cli_auth_credentials_store="file"`,
+    `--ignore-rules`,
+    `--ephemeral`,
+    `--sandbox`,
+    `read-only`,
+    `--skip-git-repo-check`,
+    `--no-subagents`,
+    `--disable`,
+    `hooks`,
+    `--disable`,
+    `shell_tool`,
+    `--disable`,
+    `apps`,
+    `--disable`,
+    `plugins`,
+    `--disable`,
+    `view_image`,
+    `--disable`,
+    `image_generation`,
+    `--disable`,
+    `goals`,
+    `-c`,
+    `web_search="disabled"`,
+    `-c`,
+    `tools.experimental_request_user_input.enabled=false`,
+    `-c`,
+    `tools.update_plan.enabled=false`,
+    `-c`,
+    `skills.include_instructions=false`,
+    `-c`,
+    `mcp_servers={}`,
+    `--output-schema`,
+    `/state/runs/id/answer-schema.json`,
+    `-`,
+  ])
+})
+
+Deno.test(`Codex refuses unsafe read runs and never ignores a no-tools request`, () => {
+  for (
+    const change of [
+      { noTools: false },
+      { mode: RunMode.Write },
+      { allow: RUN.allow },
+      { resumeId: THREAD },
+      { model: `haiku` },
+      { effort: `low` },
+    ]
+  ) {
+    expect(() => codexArgs({ ...REVIEW, ...change }, PATHS)).toThrow()
+  }
+})
+
+Deno.test(`a Codex review needs a complete turn and keeps usage across saved batches`, () => {
+  let state = null
+  for (const line of [...START, VERDICT]) {
+    const facts = codexAgent.readEvents([line], REVIEW, state)
+    expect(facts.outcome).toBeNull()
+    state = toStreamState(JSON.parse(JSON.stringify(facts.state ?? null)))
+  }
+  const facts = codexAgent.readEvents([END], { ...REVIEW, noTools: undefined }, state)
+  expect(facts.outcome?.result).toEqual({ ...ANSWER, subtype: `success` })
+  expect(facts.calls).toEqual([{
+    id: RUN.id,
+    model: `gpt-6.3-astra`,
+    usage: { input_tokens: 110, cache_read_input_tokens: 10, output_tokens: 20 },
+  }])
+})
+
+Deno.test(`a tool, error or ambiguous Codex review permanently fails even across batches`, () => {
+  for (
+    const invalid of [
+      [SAMPLE[2]],
+      [completed({ type: `mcp_tool_call` })],
+      [completed({ type: `unknown_tool` })],
+      [`{"type":"error","message":"failed"}`],
+      [`{"type":"turn.failed","error":{"message":"failed"}}`],
+      [`not JSON`],
+      [], // splitChunk discarded a line longer than its byte limit.
+      [message(`I found a problem`)],
+      [VERDICT],
+      [END],
+    ]
+  ) {
+    const first = readCodexEvents(START, REVIEW)
+    const bad = readCodexEvents(invalid, REVIEW, toStreamState(first.state))
+    const last = readCodexEvents([VERDICT, END], REVIEW, toStreamState(bad.state))
+    expect(last.outcome?.result.subtype).toBe(`error_during_execution`)
+    expect(last.calls).toHaveLength(1)
+    const together = readCodexEvents([...START, VERDICT, END, ...invalid], REVIEW)
+    if (invalid.length) expect(together.outcome?.result.subtype).toBe(`error_during_execution`)
+  }
+})
+
+Deno.test(`a malformed or contradictory Codex review cannot become a successful answer`, () => {
+  for (
+    const answer of [
+      `{}`,
+      JSON.stringify({ ...ANSWER, denied: [`Shell`] }),
+      `{"status":"blocked",${JSON.stringify(ANSWER).slice(1)}`,
+    ]
+  ) {
+    const facts = readCodexEvents([...START, message(answer), END], REVIEW)
+    expect(facts.outcome?.result.subtype).toBe(`error_during_execution`)
+  }
+})
+
+Deno.test(`a Codex review rejects conflicting events and incomplete usage`, () => {
+  for (
+    const events of [
+      [...START, VERDICT, `{"type":"turn.completed","usage":{}}`],
+      [...START, VERDICT, turn(2, 3, 1)],
+      [...START, VERDICT, END.replace(`{`, `{"type":"error",`)],
+      [...START, VERDICT, END.replace(`{`, `{"error":"interrupted",`)],
+      [...START, VERDICT.replace(`{`, `{"error":"failed",`), END],
+    ]
+  ) {
+    expect(readCodexEvents(events, REVIEW).outcome?.result.subtype).toBe(`error_during_execution`)
+  }
+})
 
 Deno.test(`the docs' sample reads as one priced call under the run's id and its message`, () => {
   const facts = readCodexEvents(SAMPLE, CODEX_RUN)

@@ -1156,10 +1156,11 @@ One PostgreSQL advisory lock per repository keeps overlapping dispatchers from a
 Each sweep advances the independent code and design reviews or checks the combined PR's CI.
 A pass whose sweep could not list the PRs, or whose merges a pause stops, leaves the saved batch
 as it is.
-Both readers need an eligible Claude account in the project's group. A full queue defers
-the next reader. If no account is eligible, including when the only Claude account is on
-hold, the dispatcher logs that reason and falls back to individual merges with the same
-30-minute batch cooldown as a failed review.
+Both readers prefer Claude. When the configured Claude reviewer is out of quota, each
+can use an eligible Codex account in the same [group pool](engine-providers.md#group-pools).
+Only these two tool-free readers can switch. A full queue defers the next reader. If no
+account is eligible, the dispatcher logs that reason and falls back to individual merges
+with the same 30-minute batch cooldown as a failed review.
 The reviews must confirm the combined diff is safe and changes nothing visible. Visible work
 returns to the individual gates. Publication takes a turn under the same CI queue limit as
 other PRs. A slow push keeps its repository lock while the pass continues. Later passes skip

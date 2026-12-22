@@ -29,7 +29,7 @@ the set changes. Remove one of the two folders to offer it again.
 ## Which agent a run starts
 
 - A write or lead run prefers the project's assigned account. An opted-in group can provide alternatives.
-- A read or planning run (a chat, a planning pass, the retro) always starts Claude Code: on the
+- Ordinary reads and planning runs (a chat, a planning pass, the retro) start Claude Code on the
   project's Claude account or the group's fallback. Without a pool, a non-Claude project needs a
   single available Claude account in its own group. Its brief and its tool
   limits (`--allowedTools`, `dontAsk`) are Claude Code's. `start` refuses it, with the hold's
@@ -50,9 +50,15 @@ Assign accounts to their group first. Use the group's ID from `engine:settings` 
 Include the project's assigned account and the chosen Claude fallback in the list. On a quota
 hold, new writes and leads take the first available account in list order. A missing sign-in
 or repeated failures on the primary still stop the project. The dispatcher and launcher ignore
-accounts outside the group, offline accounts and held accounts. Read and Plan need the assigned
-Claude account or the named Claude fallback. No eligible account means no launch. A group budget
+accounts outside the group, offline accounts and held accounts. Ordinary reads and plans need
+the assigned Claude account or the named Claude fallback. No eligible account means no launch. A group budget
 stop still applies. Existing runs keep their account and a resume cannot switch accounts.
+
+Only the dispatcher's independent code and design reviews of a pinned combined patch may use
+Codex for a read. They prefer Claude. When the group's named Claude reviewer has a quota hold,
+the first eligible Codex account in that pool can read the same patch. A missing pool, a
+sign-in problem or a failure hold cannot authorize this switch. Each review still needs its
+own exact verdict for the pinned base and head.
 
 ## What each agent takes from the harness
 
@@ -67,9 +73,8 @@ and `ENGINE_HARNESS=machine` get none of it, whatever the agent.
 
 ## Codex
 
-Built from Codex's documented output; only the answer schema has been tried against a real
-`codex exec` (codex-cli 0.174.0, 2026-12-06). What its docs leave open is listed under
-"Unconfirmed".
+The answer schema was tested against `codex exec` (codex-cli 0.174.0, 2026-12-06).
+What the documentation leaves open is listed under "Unconfirmed".
 
 **Install.** `codex` must be in a folder on a run's `PATH`, such as `~/.local/bin`: a run cannot
 find one in `~/.npm-global/bin` and ends with "codex exited with 127".
@@ -78,9 +83,21 @@ find one in `~/.npm-global/bin` and ends with "codex exited with 127".
 `auth.json`, as `CODEX_HOME=~/.config/codex-<name> codex login` writes it. The engine lists the
 folder and never reads the file: Codex reads and refreshes it itself. The run's environment holds
 `CODEX_HOME` and the kept variables only, so a host's `OPENAI_API_KEY`, `CODEX_API_KEY` or
-`CODEX_ACCESS_TOKEN` never reaches it, and the run bills the ChatGPT plan, never an API key.
+`CODEX_ACCESS_TOKEN` never reaches it. The file itself may hold an API key.
 
-**Command line.**
+**Batch reviews.** The supervisor requires `--no-tools` and codex-cli 0.179.0. It prepares a
+private copy of the bundled Astra model catalog without code mode, search, patch or experimental
+tools. It starts an ephemeral, read-only session in an empty private directory, ignoring user
+configuration and rules, with hooks, MCP servers, skills, subagents and built-in tools disabled.
+Only the path, locale and the selected account's `CODEX_HOME` reach Codex. Just before launch,
+the supervisor checks `codex login status` using the same file credential store as `exec`.
+It requires an unambiguous ChatGPT login and discards the output, which can contain key
+fragments. It avoids `forced_login_method` because that can delete a different login.
+The patch comes on standard input. An unknown catalog, a tool call, a malformed stream or an
+unsuccessful exit cannot pass. The completed turn still contributes its token cost. An
+ephemeral run leaves no rollout for the plan usage reader.
+
+**Write and lead command line.**
 
 ```sh
 codex exec --json -m <model> -c model_reasoning_effort="<effort>" \

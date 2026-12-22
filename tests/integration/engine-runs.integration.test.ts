@@ -1223,9 +1223,8 @@ Deno.test(`ingest reads only new bytes and drops a read whose offset moved`, asy
 
 Deno.test(`ingest carries the reader's state to a later call, and reads a malformed one as none`, async () => {
   await withSchema(async (sql) => {
-    const w = world(sql)
-    const id = await started(w)
-    // The reader is Codex's, whatever agent started the run: only the state between calls counts.
+    const w = await codexWorld(sql)
+    const id = await started(w, CODEX_INPUT)
     const run = (await getRun(sql, id))!
     const events = runFiles(RUNS_DIR, id).events
     const read = (lines: readonly string[], state: StreamState | null) =>
@@ -3346,6 +3345,196 @@ Deno.test(`group pool keeps Read and Plan on group Claude and switches writes on
       setInstall(TEST_INSTALL)
     }
   })
+})
+
+const BATCH = {
+  ...INPUT,
+  batchReview: true,
+  noTools: true,
+  model: `opus`,
+  effort: `medium`,
+  name: `batch code ${`a`.repeat(40)} ${`b`.repeat(40)}`,
+} as const
+
+/** A Claude project with one usable Codex login. The first configured Codex belongs elsewhere. */
+async function withBatchPool(sql: postgres.Sql, test: (w: World) => Promise<void>) {
+  const w = await codexWorld(sql)
+  const group = await engineGroup(sql)
+  await accountInGroup(sql, `outside`, await otherGroup(sql))
+  await sql`INSERT INTO engine_accounts (account, provider) VALUES
+    ('personal', ${Provider.Claude}), ('outside', ${Provider.Codex})`
+  w.tokens.set(`outside`, `outside`)
+  const exec = w.deps.exec
+  w.deps.exec = (args, env) => {
+    if (args[0] !== `codex`) return exec(args, env)
+    if (args.at(-1) === `status`) {
+      expect(args).toEqual([`codex`, `-c`, `cli_auth_credentials_store="file"`, `login`, `status`])
+      expect(env).toEqual({ PATH: `/usr/bin`, ...RUN_LOCALE, CODEX_HOME })
+      return Promise.resolve({
+        success: true,
+        code: 0,
+        stdout: ``,
+        stderr: `Logged in using ChatGPT\n`,
+      })
+    }
+    expect(env).toEqual({ PATH: `/usr/bin`, ...RUN_LOCALE })
+    const stdout = args[1] === `--version` ? `codex-cli 0.179.0` : JSON.stringify({
+      models: [{
+        slug: `gpt-6.3-astra`,
+        tool_mode: `code_mode_only`,
+        experimental_supported_tools: [],
+        supports_search_tool: true,
+        apply_patch_tool_type: `freeform`,
+      }],
+    })
+    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+  }
+  w.deps.accountFiles = accountHost({ [`${CODEX_HOME}/auth.json`]: `{}` }).port
+  setInstall({
+    ...TEST_INSTALL,
+    groupPools: [{ group, accounts: [`outside`, CODEX_ACCOUNT, `personal`], claude: `personal` }],
+  })
+  try {
+    await test(w)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+}
+
+Deno.test(`#1854 batch reviews prefer Claude then run Codex isolated on quota through the CLI`, async () => {
+  await withSchema((sql) =>
+    withBatchPool(sql, async (w) => {
+      expect((await getRun(sql, await started(w, BATCH)))!.account).toBe(`personal`)
+      await heldBefore(w, null, 3_600_000)
+      const id = await started(w, BATCH)
+      expect(await getRun(sql, id)).toMatchObject({
+        cwd: INPUT.cwd,
+        account: CODEX_ACCOUNT,
+        provider: Provider.Codex,
+      })
+      const unit = w.runner.started.at(-1)!
+      expect(unit.cwd).toBe(`${runFiles(RUNS_DIR, id).dir}/review`)
+      expect(w.files.modes.get(unit.cwd)).toBe(0o700)
+      expect((await supervise(w.deps, id)).code).not.toBe(0)
+      const exec = w.deps.exec
+      for (const probe of [`--version`, `debug`]) {
+        w.deps.exec = (args, env) =>
+          args[1] === probe
+            ? Promise.resolve({ success: true, code: 0, stdout: `unknown`, stderr: `` })
+            : exec(args, env)
+        expect((await supervise(w.deps, id, { noTools: true })).code).not.toBe(0)
+      }
+      w.deps.exec = exec
+      expect(w.execs).toEqual([])
+      w.claude.run = (events) => {
+        w.files.append(
+          events,
+          [
+            JSON.stringify({ type: `thread.started`, thread_id: uuidV7() }),
+            JSON.stringify({ type: `turn.started` }),
+            answerLine,
+            JSON.stringify({
+              type: `turn.completed`,
+              usage: { input_tokens: 1000, cached_input_tokens: 0, output_tokens: 10 },
+            }),
+          ].join(`\n`) + `\n`,
+        )
+        return 0
+      }
+      for (const result of [`success`, `exit-code`]) {
+        const current = result === `success` ? id : await started(w, BATCH)
+        const argv = await unitClaudeArgs(w)
+        expect(argv).toContain(`--ignore-user-config`)
+        expect(w.files.modes.get(`${runFiles(RUNS_DIR, current).dir}/review-models.json`)).toBe(
+          0o600,
+        )
+        expect(w.childEnvs.at(-1)).toEqual({ PATH: `/usr/bin`, ...RUN_LOCALE, CODEX_HOME })
+        w.env.set(`SERVICE_RESULT`, result)
+        await finish(w.deps, current)
+        const run = (await getRun(sql, current))!
+        expect(run.result?.summary).toBe(ANSWER.summary)
+        expect(run.costMicros).toBeGreaterThan(0)
+        expect(run.status).toBe(result === `success` ? RunStatus.Done : RunStatus.Failed)
+      }
+    })
+  )
+})
+
+Deno.test(`#1854 a metered or uncertain Codex login cannot see the patch or expose its status`, async () => {
+  await withSchema((sql) =>
+    withBatchPool(sql, async (w) => {
+      await heldBefore(w, null, 60_000)
+      const id = await started(w, BATCH)
+      const exec = w.deps.exec
+      const chat = `Logged in using ChatGPT\n`
+      const key = `Logged in using an API key: private placeholder\n`
+      for (
+        const status of [
+          { code: 0, stdout: ``, stderr: key },
+          { code: 0, stdout: key, stderr: chat },
+          { code: 0, stdout: ``, stderr: key + chat },
+          { code: 1, stdout: ``, stderr: chat },
+          { code: 0, stdout: ``, stderr: `` },
+        ]
+      ) {
+        w.deps.exec = (args, env) =>
+          args.at(-1) === `status`
+            ? Promise.resolve({ ...status, success: status.code === 0 })
+            : exec(args, env)
+        expect((await supervise(w.deps, id, { noTools: true })).body).toEqual({
+          success: false,
+          error: `Codex batch reviews require a ChatGPT login`,
+        })
+      }
+      expect(w.execs).toEqual([])
+      expect(w.logged).toEqual([])
+      expect(JSON.stringify(await runEvents(sql, id))).not.toContain(`private placeholder`)
+    })
+  )
+})
+
+Deno.test(`#1854 only pinned tool-free batch readers may switch to a healthy pool login`, async () => {
+  await withSchema((sql) =>
+    withBatchPool(sql, async (w) => {
+      await heldBefore(w, null, 60_000)
+      for (
+        const change of [
+          { batchReview: undefined },
+          { name: `ordinary` },
+          { noTools: false },
+          { model: `haiku` },
+          { effort: `low` },
+          { allow: [`Read`] },
+          { resume: uuidV7() },
+          { issue: `acme/seed#1` },
+          { mode: RunMode.Plan },
+        ]
+      ) {
+        expect((await start(w.deps, { ...BATCH, ...change })).code).not.toBe(0)
+      }
+      await sql`UPDATE engine_account_holds SET sign_in = true`
+      expect((await start(w.deps, BATCH)).code).not.toBe(0)
+      await sql`UPDATE engine_account_holds SET sign_in = false, failures_wait_ms = 1000`
+      expect((await start(w.deps, BATCH)).code).not.toBe(0)
+      await sql`UPDATE engine_account_holds SET failures_wait_ms = NULL`
+      await heldBefore(w, 1, 60_000, CODEX_ACCOUNT)
+      expect((await start(w.deps, BATCH)).code).not.toBe(0)
+      await sql`DELETE FROM engine_account_holds WHERE account = ${CODEX_ACCOUNT}`
+      await sql`UPDATE group_daily_limits SET usd = 0`
+      expect((await start(w.deps, BATCH)).code).not.toBe(0)
+      await sql`UPDATE group_daily_limits SET usd = 100`
+      w.deps.accountFiles = accountHost({
+        [`${CODEX_HOME}/auth.json`]: `{}`,
+        [`/home/owner/.config/claude-work/token`]: `fake-token`,
+      }).port
+      expect((await start(w.deps, BATCH)).code).not.toBe(0)
+      setInstall(TEST_INSTALL)
+      w.deps.accountFiles = accountHost({ [`${CODEX_HOME}/auth.json`]: `{}` }).port
+      expect((await start(w.deps, BATCH)).code).not.toBe(0)
+      expect(await sql`SELECT id FROM runs`).toEqual([])
+      expect(w.runner.started).toEqual([])
+    })
+  )
 })
 
 Deno.test(`#1797 a held Claude account blocks both direct and fallback reads before launch`, async () => {

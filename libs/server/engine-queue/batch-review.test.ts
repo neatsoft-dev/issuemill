@@ -122,6 +122,7 @@ Deno.test(`both independent reviews must pass for the same project, base and com
   expect(starts[0].id).not.toBe(starts[1].id)
   for (const input of starts) {
     expect(input.mode).toBe(RunMode.Read)
+    expect(input.batchReview).toBe(true)
     expect(input.noTools).toBe(true)
     expect(input.allow).toEqual([])
     expect(input.resume).toBeUndefined()
@@ -131,6 +132,9 @@ Deno.test(`both independent reviews must pass for the same project, base and com
   expect(await review(second)).toBe(`failed`)
   finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`, 1)
   expect(await review(second)).toBe(`passed`)
+  code.issue = `acme/shop#1`
+  expect(await review(second)).toBe(`failed`)
+  code.issue = null
   code.cwd = `/home/u/sync/code/other`
   expect(await review(second)).toBe(`failed`)
 })

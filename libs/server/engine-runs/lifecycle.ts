@@ -21,6 +21,7 @@ import { recordRunAsks } from "./asks.ts"
 import type { AccountFilesPort, SignInReading } from "./account-token.ts"
 import { type Agent, agentOf, type AgentPaths, offeredAccounts } from "./agent.ts"
 import { agyPath } from "./agy.ts"
+import { reviewCatalog } from "./codex.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { holdOnTwoFailures } from "./failure-pause.ts"
@@ -188,7 +189,11 @@ export interface StartInput {
   startNote?: string
   /** A read run that gets no built-in tools at all (`Run.noTools`): `--no-tools` on its unit. */
   noTools?: boolean
+  /** Only the dispatcher's two pinned combined-patch readers can switch to Codex. */
+  batchReview?: true
 }
+
+const BATCH_NAME = /^batch (?:code|design) [0-9a-f]{40} [0-9a-f]{40}$/
 
 /** Each mode's name, as the CLI prints it. */
 const MODE_NAMES: Record<RunMode, string> = {
@@ -281,6 +286,13 @@ function pathWith(dir: string, path = ``): string {
  * provider's refusal. Writes and leads are not: the queue and the dispatcher hold those back.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
+  if (
+    input.batchReview &&
+    (input.mode !== RunMode.Read || input.noTools !== true || input.allow.length ||
+      input.model !== `opus` || input.effort !== `medium` ||
+      input.resume !== undefined || input.issue !== undefined || input.account !== undefined ||
+      !BATCH_NAME.test(input.name))
+  ) return fail(`invalid batch reader`)
   const binding = runProject(input.issue ?? null, input.cwd)
   const signIn = await readRunAccount(deps.sql, binding, {
     mode: input.mode,
@@ -294,6 +306,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     signIn.account,
     await readAccountProvider(deps.sql, signIn.account),
     pool,
+    input.batchReview,
   )
   if (!placement) {
     return unavailable(`no eligible account in the group pool for ${MODE_NAMES[input.mode]}`)
@@ -360,10 +373,14 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     throw error
   }
   const paths = runFiles(deps.runsDir, run.id)
+  // Keep the checkout on the run for project accounting and the pinned verdict check only.
+  const isolated = provider === Provider.Codex && run.mode === RunMode.Read
+  const cwd = isolated ? `${paths.dir}/review` : run.cwd
   const started = await (async () => {
     try {
       await deps.files.makePrivateDir(deps.runsDir)
       await deps.files.makePrivateDir(paths.dir)
+      if (isolated) await deps.files.makePrivateDir(cwd)
       await deps.files.writePrivate(paths.prompt, input.brief)
     } catch (error) {
       return { success: false, error: `the run's files: ${(error as Error).message}` }
@@ -373,7 +390,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     return await deps.runner.start({
       id: run.id,
       deadlineSec: run.deadlineSec,
-      cwd: run.cwd,
+      cwd,
       env: {
         ...keptEnv(deps.env),
         PATH: pathWith(deps.binDir, deps.env.get(`PATH`)),
@@ -474,6 +491,11 @@ export async function supervise(
   const account = run.account
   if (!account) return fail(`run has no account`)
   const agent = agentOf(run)
+  const isolated = agent.provider === Provider.Codex && run.mode === RunMode.Read
+  if (
+    isolated && (options.noTools !== true || !BATCH_NAME.test(run.name) ||
+      run.allow.length || run.issue || run.resumeId)
+  ) return fail(`invalid Codex batch reader`)
   const reading = await deps.signIn(agent.provider, account)
   const signIn = reading.signIn
   if (signIn === null) {
@@ -483,7 +505,7 @@ export async function supervise(
   }
   let harness: Harness | null
   try {
-    harness = await deps.harness()
+    harness = isolated ? null : await deps.harness()
   } catch (error) {
     const reason = `the harness could not be read: ${(error as Error).message}`
     await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
@@ -498,7 +520,38 @@ export async function supervise(
     return fail(reason)
   }
   const env = childEnv(deps.env, run, agent, signIn, paths)
+  if (isolated) {
+    const probe = { PATH: env.PATH, ...RUN_LOCALE }
+    const version = await deps.exec([`codex`, `--version`], probe)
+    if (!version.success || version.stdout.trim() !== `codex-cli 0.179.0`) {
+      return fail(`unsupported Codex batch reader version`)
+    }
+    const catalog = await deps.exec([`codex`, `debug`, `models`, `--bundled`], probe)
+    if (!catalog.success) return fail(`Codex model catalog unavailable`)
+    try {
+      await deps.files.writePrivate(
+        `${paths.dir}/review-models.json`,
+        reviewCatalog(catalog.stdout),
+      )
+    } catch {
+      return fail(`cannot prepare a tool-free Codex model`)
+    }
+  }
   for (const file of agent.runFiles(paths)) await deps.files.writePrivate(file.path, file.text)
+  if (isolated) {
+    // Check the same file login as exec immediately before launch. Status can print key
+    // fragments, and forced_login_method can delete an incompatible login.
+    const login = await deps.exec([
+      `codex`,
+      `-c`,
+      `cli_auth_credentials_store="file"`,
+      `login`,
+      `status`,
+    ], env)
+    if (!login.success || login.stdout !== `` || login.stderr !== `Logged in using ChatGPT\n`) {
+      return fail(`Codex batch reviews require a ChatGPT login`)
+    }
+  }
   const child = deps.exec([
     `/bin/sh`,
     `-c`,
@@ -540,7 +593,8 @@ export async function supervise(
 }
 
 /**
- * The whole environment of a run's agent: the kept variables of the engine's own, a read run's
+ * A Codex batch reader gets just PATH, locale and its sign-in. Other agents get the kept
+ * variables of the engine's own environment, a read run's
  * extras ({@link readRunEnv}), the locale, the run's id, the agent's sign-in and its own variables
  * for the run's `paths` (`Agent.runEnv`). Nothing else of
  * the engine's environment reaches the child, so neither an API key nor another account's sign-in
@@ -557,6 +611,9 @@ export function childEnv(
   signIn: string,
   paths: AgentPaths,
 ): Record<string, string> {
+  if (agent.provider === Provider.Codex && run.mode === RunMode.Read) {
+    return { PATH: env.get(`PATH`) ?? `/usr/bin:/bin`, ...RUN_LOCALE, ...agent.signInEnv(signIn) }
+  }
   const child: Record<string, string> = {
     ...keptEnv(env),
     ...readRunEnv(env, run.mode),
@@ -849,7 +906,16 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
     paths.stderr,
   )
     .catch(() => null)
-  const computed = finalStatus(systemd, result, stopped, shutdown, refusal !== null)
+  // A partial verdict before an unsuccessful exit cannot open a combined review gate.
+  const failedReader = run.provider === Provider.Codex && run.mode === RunMode.Read &&
+    systemd !== `success`
+  const computed = finalStatus(
+    systemd,
+    failedReader ? null : result,
+    stopped,
+    shutdown,
+    refusal !== null,
+  )
   // A done design run the owner has not approved is stored failed. A check that throws keeps the
   // run done: the run's own answer stands, and an Error event says the check failed.
   let designError: string | null = null

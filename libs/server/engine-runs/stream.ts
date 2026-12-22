@@ -104,11 +104,16 @@ export interface StreamState {
   model?: string
   /** Whether Codex's last message so far was prose or the answer. */
   lastMessage?: `prose` | `answer`
+  /** A tool-free Codex review, including any answer still awaiting turn.completed. */
+  review?: typeof ReviewPhase.infer
 }
+
+const ReviewPhase = type(`'thread' | 'turn' | 'complete' | 'failed'`).or({ answer: `string` })
 
 const StreamStateJson = type({
   "model?": `0 < string <= 200`,
   "lastMessage?": `'prose' | 'answer'`,
+  "review?": ReviewPhase,
 })
 
 /** A saved state read back from the database; anything not of its shape is no state. */

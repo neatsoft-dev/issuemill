@@ -1,6 +1,6 @@
 /** Host configuration and eligibility of group provider pools. */
 import type postgres from "postgres"
-import { AccountName, type Provider, type ProviderPool } from "@domain/engine"
+import { AccountName, Provider, type ProviderPool } from "@domain/engine"
 import { type } from "arktype"
 
 export const GroupPools = type({
@@ -30,9 +30,10 @@ export async function readRunPools(
     provider: Provider | null
     held: boolean
     failed: boolean
+    signIn: boolean
   }[]>`
     SELECT a.account, a.group_id AS "group", e.provider, h.account IS NOT NULL AS held,
-           h.failures_wait_ms IS NOT NULL AS failed
+           h.failures_wait_ms IS NOT NULL AS failed, h.sign_in IS TRUE AS "signIn"
       FROM account_groups a
       LEFT JOIN engine_accounts e ON e.account = a.account
       LEFT JOIN engine_account_holds h ON h.account = a.account AND h.until > ${now}
@@ -50,7 +51,14 @@ export async function readRunPools(
     const pool = byGroup.get(row.group)
     if (!pool) continue
     const eligible = row.provider && !row.failed && pool.accounts.includes(row.account)
-    pools.set(row.account, { claude: pool.claude, available: eligible ? pool.available : [] })
+    const reviewer = members.get(pool.claude)
+    const claudeQuota = !row.signIn && reviewer?.group === row.group &&
+      reviewer.provider === Provider.Claude && reviewer.held && !reviewer.failed && !reviewer.signIn
+    pools.set(row.account, {
+      claude: pool.claude,
+      available: eligible ? pool.available : [],
+      claudeQuota,
+    })
   }
   return pools
 }
