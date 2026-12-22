@@ -6,11 +6,13 @@ import { limitHold, RunMode } from "@domain/engine"
 import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
 import { main as tickCli, runTick } from "@server/engine-queue/cli.ts"
 import {
+  batchSessions,
   readSignals,
   startingPass as passUntilStarts,
   startRoom,
 } from "@server/engine-queue/dispatcher.ts"
 import { recover } from "@server/engine-queue/recovery.ts"
+import type { ScratchPorts } from "@server/engine-queue/scratch-tree.ts"
 import { ghCli, MERGE_PR_FIELDS } from "@server/engine-queue/github.ts"
 import { accountHeld } from "@server/engine-queue/holds.ts"
 import { LeadState, RedAct } from "@server/engine-queue/merge-green.ts"
@@ -3551,5 +3553,173 @@ Deno.test(`a continuation of an exclusive item runs beside another run of its pr
     await run(sql, uuidV7(), RunMode.Lead)
     expect(await launched(sql, {}, DecisionKind.Continue)).toBe(true)
     expect(await launched(sql, {}, DecisionKind.Start)).toBe(false)
+  })
+})
+
+const BATCH_BASE = `b`.repeat(40)
+const BATCH_HEAD = `d`.repeat(40)
+/** After the pause of {@link pausedPass} ended and after the gate sweep is due again. */
+const LATER = new Date(NOW.getTime() + 20 * 60_000)
+
+/**
+ * A live shop with a saved batch of two PRs, `pr` its published PR or `null`, and the ports a pass
+ * needs to run the batch step.
+ */
+async function savedBatch(sql: postgres.Sql, pr: number | null) {
+  await liveShop(sql)
+  await sql`UPDATE queue_projects SET required_checks = ARRAY['ci/woodpecker/pr/ci']`
+  const included = [{ pr: 7, head: `e`.repeat(40) }, { pr: 8, head: `f`.repeat(40) }]
+  const state = {
+    plan: {
+      repo: `acme/shop`,
+      base: BATCH_BASE,
+      head: BATCH_HEAD,
+      branch: `batch/${BATCH_HEAD}`,
+      included,
+    },
+    sources: [],
+    required: [`ci/woodpecker/pr/ci`],
+    review: pr ? `passed` : null,
+    pr,
+    started: NOW.getTime(),
+    failures: 0,
+  }
+  await sql`INSERT INTO queue_batches (repo, state)
+    VALUES ('acme/shop', ${JSON.stringify(state)}::text::jsonb)`
+
+  const fake = gatePassedGh()
+  const batchView = {
+    title: `[Batch] Merge reviewed pull requests`,
+    body: `<!-- agent -->\nIndependent review passed on ${BATCH_BASE}..${BATCH_HEAD}.\n\n` +
+      included.map((row) => `- #${row.pr} at ${row.head}`).join(`\n`),
+    author: { login: `acme` },
+    headRefOid: BATCH_HEAD,
+    headRefName: `batch/${BATCH_HEAD}`,
+    baseRefName: `main`,
+    isCrossRepository: false,
+    state: `OPEN`,
+    isDraft: false,
+    mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
+    labels: [] as { name: string }[],
+    comments: [{
+      author: { login: `acme` },
+      body: `<!-- agent -->\n<!-- gate-passed ${BATCH_HEAD} -->`,
+    }],
+    closingIssuesReferences: [],
+    statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `PENDING` }],
+  }
+  fake.mergeViews.set(`acme/shop#12`, batchView)
+
+  const gits: string[][] = []
+  const batch = {
+    reserve: batchSessions<postgres.ReservedSql>(sql, new Map()),
+    scratch: {
+      run: (argv: string[]) => {
+        gits.push(argv)
+        const stdout = argv.includes(`config`)
+          ? `https://github.com/acme/shop\n`
+          : argv.includes(`--exit-code`)
+          ? `${BATCH_BASE}\trefs/heads/main\n`
+          : ``
+        return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+      },
+      files: {} as ScratchPorts[`files`],
+      home: `/home/me`,
+    },
+    publications: new Map<string, Promise<void>>(),
+    deferred: new Map<string, string>(),
+  }
+  let clock = NOW
+  const { deps } = starter(sql, () => Promise.resolve())
+  const log: string[] = []
+  const begin = (at: Date) => {
+    clock = at
+    return passUntilStarts(
+      { ...tickDeps(sql, at), now: () => clock, github: ghCli(fake.exec), batch },
+      { ...deps, now: () => clock },
+      (line) => log.push(line),
+      undefined,
+      undefined,
+      undefined,
+      { exec: fake.exec, home: `/home/me` },
+    )
+  }
+
+  return {
+    state,
+    fake,
+    batchView,
+    begin,
+    setClock: (at: Date) => clock = at,
+    /** One whole pass at `at`, its after part included. */
+    pass: async (at: Date) => await (await begin(at))!(),
+    saved: async () => (await sql`SELECT state FROM queue_batches`).map((row) => row.state),
+    swept: async () => (await sql`SELECT swept_at FROM gate_sweep`).map((row) => row.swept_at),
+    /** Every `git` call, and every `gh` call that publishes, comments, closes or merges. */
+    writes: () => [
+      ...gits,
+      ...fake.calls.filter((argv) =>
+        argv[1] === `pr` && [`create`, `comment`, `close`, `merge`].includes(argv[2])
+      ),
+    ],
+  }
+}
+
+/**
+ * {@link savedBatch}, then one pass that starts at {@link NOW} under an own pause, which is over by
+ * the gate sweep's wall clock and, 45 seconds on, by the after part's.
+ */
+async function pausedPass(sql: postgres.Sql, pr: number | null) {
+  const batch = await savedBatch(sql, pr)
+  await sql`INSERT INTO engine_pause (reason, until)
+    VALUES ('owner away', ${new Date(NOW.getTime() + 1500)})`
+  const after = await batch.begin(NOW)
+  batch.setClock(new Date(NOW.getTime() + 45_000))
+  await after!()
+  return batch
+}
+
+for (const [what, pr] of [[`an unpublished`, null], [`a published`, 12]] as const) {
+  Deno.test(`a pause that ends during a pass keeps ${what} saved batch and its sweep`, async () => {
+    await withSchema(async (sql) => {
+      const pass = await pausedPass(sql, pr)
+      expect(await pass.saved()).toEqual([pass.state])
+      expect(pass.writes()).toEqual([])
+      expect(await pass.swept()).toEqual([])
+    })
+  })
+}
+
+Deno.test(`after a paused pass, a complete sweep releases a batch whose sources are gone`, async () => {
+  await withSchema(async (sql) => {
+    const pass = await pausedPass(sql, null)
+    expect(await pass.saved()).toEqual([pass.state])
+    pass.fake.search = []
+    await pass.pass(LATER)
+    expect(await pass.saved()).toEqual([{ retryAt: LATER.getTime() + 30 * 60_000 }])
+    expect(await pass.swept()).toEqual([LATER])
+  })
+})
+
+Deno.test(`after a paused pass, a batch PR with the owner's label stays saved as held`, async () => {
+  await withSchema(async (sql) => {
+    const pass = await pausedPass(sql, 12)
+    pass.fake.search = []
+    pass.batchView.labels = [{ name: `manual` }]
+    await pass.pass(LATER)
+    expect(await pass.saved()).toEqual([{ ...pass.state, ownerHeld: true }])
+    expect(await pass.swept()).toEqual([LATER])
+  })
+})
+
+Deno.test(`a failed gate search keeps a saved batch and waits out the cooldown`, async () => {
+  await withSchema(async (sql) => {
+    const pass = await savedBatch(sql, null)
+    pass.fake.search = null
+    await pass.pass(NOW)
+    expect(await pass.saved()).toEqual([pass.state])
+    expect(pass.writes()).toEqual([])
+    expect(await pass.swept()).toEqual([NOW])
   })
 })

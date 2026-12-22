@@ -54,6 +54,26 @@ async function pause(sql: postgres.Sql, live: boolean, reason: string) {
   }
 }
 
+Deno.test(`a database failure after the reservation marks the sweep as failed`, async () => {
+  await withSchema(async (sql) => {
+    const broken = new Proxy(sql, {
+      apply: (target, self, args) =>
+        args[0].join(``).includes(`ORDER BY shadow`)
+          ? Promise.reject(new Error(`connection lost`))
+          : Reflect.apply(target, self, args),
+    })
+    const fake = gatePassed()
+    const result = await sweepGates({ sql: broken, github: ghCli(fake.exec) }, NOW)
+    expect(result).toEqual({
+      reserved: true,
+      failed: true,
+      found: [],
+      lines: [`gate-sweep failed: connection lost`],
+    })
+    expect(fake.calls).toEqual([])
+  })
+})
+
 for (const [live, which] of [[true, `the own pause`], [false, `the mirrored pause`]] as const) {
   Deno.test(`${which}, set by the owner, stops the gate sweep: no GitHub call, no sweep row`, async () => {
     await withSchema(async (sql) => {

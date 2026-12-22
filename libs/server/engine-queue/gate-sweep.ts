@@ -88,6 +88,8 @@ export interface GatePassed {
 export interface SweepFound {
   found: GatePassed[]
   lines: string[]
+  /** The PRs were never listed, so an empty `found` does not mean none passed. */
+  failed?: true
   /** All open PRs, including those without a gate, when the search and name lookups completed. */
   open?: string[]
 }
@@ -157,7 +159,7 @@ export async function findGatePassed(
     hits = await github.ownOpenPulls(install().owner)
   } catch (error) {
     out.lines.push(`${GATE_SOURCE} could not list the open PRs: ${message(error)}`)
-    return out
+    return { ...out, failed: true }
   }
   const own = hits.filter((hit) => {
     const pr = `${hit.repository.nameWithOwner}#${hit.number}`
@@ -209,7 +211,8 @@ export async function findGatePassed(
  * after failed lead runs holds it ({@link pauseStopsMerges}), or when the last sweep started under
  * {@link SWEEP_EVERY_MS} ago. The sweep's time is stored first,
  * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
- * Only the winner gets `reserved`, so a stopped tick can give its own sweep back.
+ * Only the winner gets `reserved`, so a tick that stops, or finds the merges paused, can give its
+ * own sweep back.
  * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs, the
  * ones off shadow mode first: a repository two projects were renamed to is the live project's, so
  * its PRs are merged and not only judged.
@@ -234,7 +237,8 @@ export async function sweepGates(
       SELECT project FROM queue_projects ORDER BY shadow, project`
     registered = rows.map((row) => row.project)
   } catch (error) {
-    return { reserved, found: [], lines: [`${GATE_SOURCE} failed: ${message(error)}`] }
+    const lines = [`${GATE_SOURCE} failed: ${message(error)}`]
+    return { reserved, failed: true, found: [], lines }
   }
   return { reserved, ...await findGatePassed(deps.github, registered) }
 }

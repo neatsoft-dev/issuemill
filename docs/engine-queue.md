@@ -165,7 +165,9 @@ lookup, or a failed read of one PR, is a line of the output's `queue`; the other
 read, and the sweep never fails the pass.
 
 If the dispatcher stops before the tick commits, the tick releases its own sweep time so the
-first pass after restart can read the PRs again. A tick that skipped the sweep or whose time a
+first pass after restart can read the PRs again. It also releases its time when the pass's
+transaction finds a pause that stops the merges, unless the sweep could not list the PRs, which
+keeps its ten-minute wait. A tick that skipped the sweep or whose time a
 newer sweep replaced leaves that sweep's ten-minute interval intact.
 
 Then, still outside the transaction, the owner's answers are posted on their issues
@@ -1136,6 +1138,8 @@ conflicts wait for the batch decision before starting a branch update.
 The dispatcher saves the pinned base, sources and combined head in `queue_batches`.
 One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
 Each sweep advances the independent code and design reviews or checks the combined PR's CI.
+A pass whose sweep could not list the PRs, or whose merges a pause stops, leaves the saved batch
+as it is.
 Both readers need an eligible Claude account in the project's group. A full queue defers
 the next reader. If no account is eligible, including when the only Claude account is on
 hold, the dispatcher logs that reason and falls back to individual merges with the same

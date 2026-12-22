@@ -19,6 +19,7 @@ import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
+import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import { accountInGroup, engineGroup, onAccount, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import {
@@ -1364,6 +1365,67 @@ Deno.test(`with a live project, a frozen mirrored pause does not stop the gate s
   })
 })
 
+/** A tick's ports on `fake` that run `during` before the gate search, after the sweep's check. */
+function searching(sql: postgres.Sql, fake: FakeGh, during: () => Promise<unknown>) {
+  const pass = deps(sql, fake)
+  const search = pass.github.ownOpenPulls.bind(pass.github)
+  pass.github.ownOpenPulls = async (owner) => {
+    await during()
+    return await search(owner)
+  }
+  return pass
+}
+
+Deno.test(`a pause that begins after the sweep gives its reservation back and merges nothing`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await sweepDue(sql)
+    const result = await tick(searching(sql, gatePassed(github()), () => ownPause(sql)))
+    expect(result?.sweptAt).toBeNull()
+    expect(result?.toMerge).toEqual([])
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([])
+  })
+})
+
+Deno.test(`a paused pass leaves a newer sweep's reservation alone`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await sweepDue(sql)
+    const result = await tick(searching(sql, gatePassed(github()), async () => {
+      await ownPause(sql)
+      await sql`UPDATE gate_sweep SET swept_at = ${minutesLater(10)}`
+    }))
+    expect(result?.sweptAt).toBeNull()
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: minutesLater(10) }])
+  })
+})
+
+Deno.test(`a failed gate search keeps its reservation also when a pause begins`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await sweepDue(sql)
+    const fake = github()
+    fake.search = null
+    await tick(searching(sql, fake, () => ownPause(sql)))
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
+  })
+})
+
+Deno.test(`under an old failure pause the gate sweep stays usable`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await sql`INSERT INTO engine_pause (reason) VALUES (${failurePauseReason(uuidV7())})`
+    await sweepDue(sql)
+    const result = await tick(deps(sql, gatePassed(github())))
+    expect(result?.sweptAt).toEqual(NOW)
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
+  })
+})
+
 Deno.test(`a failed gate search is a line of the tick's output`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
@@ -1380,6 +1442,7 @@ Deno.test(`a failed gate search is a line of the tick's output`, async () => {
     ])
     // Stored before the read: a failed search waits 10 minutes too.
     expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
+    expect(result?.sweptAt).toBeNull()
   })
 })
 

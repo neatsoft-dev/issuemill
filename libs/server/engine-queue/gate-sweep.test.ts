@@ -349,6 +349,7 @@ Deno.test(`a failed search is a line and reads no PR`, async () => {
   const fake = github({ [PR]: view() })
   fake.search = null
   expect(await find(fake)).toEqual({
+    failed: true,
     found: [],
     lines: [`gate-sweep could not list the open PRs: gh search prs failed: HTTP 502`],
   })

@@ -54,6 +54,7 @@ import { coveredHold } from "./covered.ts"
 import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
 import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
+import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import { type GitHub, readRepos } from "./github.ts"
 import { manualChildren } from "./manual-children.ts"
@@ -244,7 +245,10 @@ export interface TickResult {
   lines: string[]
   waiting: WaitingOutcome
   toMerge: MergeCandidate[]
-  /** The reservation this pass won, for a retry if a deploy refuses all its merges. */
+  /**
+   * The sweep this pass won and can act on: its PRs were listed and no pause stops the merges.
+   * Merge on green runs saved batches only then, and gives it back if a deploy refuses its merges.
+   */
   sweptAt: Date | null
   /** What this pass left of the room for lead runs, for merge on green's red pipelines. */
   room: RoomState
@@ -458,7 +462,10 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     return result
   } finally {
     // The reservation predates the transaction. A later sweep may already have replaced it.
-    if (swept.reserved && (result === null || (!result && deps.signal?.aborted))) {
+    // A pause that stops the merges leaves a listed sweep unused, so the next pass sweeps again.
+    const unused = result === null || (!result && deps.signal?.aborted) ||
+      (!!result && !result.sweptAt && !swept.failed)
+    if (swept.reserved && unused) {
       await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${now}`
     }
   }
@@ -763,7 +770,9 @@ async function onePass(
       lines,
       waiting,
       toMerge,
-      sweptAt: reads?.swept.reserved ? now : null,
+      sweptAt: reads?.swept.reserved && !reads.swept.failed && !pauseStopsMerges(inputs.paused)
+        ? now
+        : null,
       room,
       focus: read,
       hold,
