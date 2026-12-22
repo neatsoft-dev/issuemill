@@ -309,8 +309,7 @@ services:
       - docker-entrypoint.sh postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
   valkey:
     image: valkey/valkey:8.1@sha256:d7fbb828d41b0d6859be1f33d53f65b5f7c3f07a4052e6b83b3b3664d2f147cd
-    commands:
-      - valkey-server --requirepass ci-throwaway
+    entrypoint: [valkey-server, --requirepass, ci-throwaway, --save, "", --appendonly, "no"]
   # Both services share the checkout. Disable snapshots here so they cannot write the
   # same dump file or temporary file.
   valkey-smoke:

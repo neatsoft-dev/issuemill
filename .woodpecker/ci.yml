@@ -239,7 +239,8 @@ steps:
     # (tests/runtimes/smoke.sh, #623). The tools image has Deno and Node; Bun comes from its release
     # zip, checked against its SHA-256. The script works in its own copy of the checkout, so it runs
     # beside the other steps of its stage without sharing a build or vapid.json. It runs when
-    # the stack's steps do (`stack_when`): not on a push to `main`.
+    # the stack's steps do (`stack_when`), except for client-only source edits. Skip only
+    # known inputs still present in the checkout. Missing or invalid lists keep the full run.
     image: *tools
     when: *stack_when
     environment:
@@ -253,6 +254,23 @@ steps:
       KV_PASSWORD: ci-throwaway
     commands:
       - |
+          if deno eval --no-config '
+            import { changedFiles } from "./infra/scripts/ci-files.ts"
+            const event = Deno.env.get("CI_PIPELINE_EVENT")
+            const files = changedFiles(Deno.env.get("CI_PIPELINE_FILES"))
+            if (event !== "pull_request" && event !== "pull_request_metadata") Deno.exit(1)
+            if (!files?.every(path =>
+              /^apps\/(spa|admin)\/src\/([\w-]+\/)*[\w.-]+\.(tsx?|css)$/.test(path)
+            )) Deno.exit(1)
+            try {
+              if (!files.every(path => Deno.lstatSync(path).isFile)) Deno.exit(1)
+            } catch {
+              Deno.exit(1)
+            }
+          '; then
+            echo "Skipping runtime smoke for client-only sources"
+            exit 0
+          fi
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o /tmp/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip
           echo "bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c  /tmp/bun.zip" | sha256sum -c -
           unzip -q -o -j /tmp/bun.zip bun-linux-x64/bun -d /usr/local/bin
@@ -424,5 +442,4 @@ services:
       - docker-entrypoint.sh postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
   valkey:
     image: valkey/valkey:8.1@sha256:d7fbb828d41b0d6859be1f33d53f65b5f7c3f07a4052e6b83b3b3664d2f147cd
-    commands:
-      - valkey-server --requirepass ci-throwaway
+    entrypoint: [valkey-server, --requirepass, ci-throwaway, --save, "", --appendonly, "no"]
