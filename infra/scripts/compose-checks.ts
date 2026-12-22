@@ -1,12 +1,14 @@
 /**
  * What `deno task compose up -d` decides before and after it starts the whole project, so a deploy
- * does not leave the product down. Three things went wrong on a live server, each with the API,
- * the SPA and the website left in `Created`:
+ * does not leave the product down. Four things went wrong on a live server, each with the website
+ * left in `Created`, and in the first three the API and the SPA too:
  *
  * - a host port the project publishes was held by another project's container;
  * - an optional service (Grafana) could not start, and Compose had not started the product yet;
  * - the project's network had to be recreated, and the containers Compose only restarted came
- *   back on it without their service names (`db`, `kv`).
+ *   back on it without their service names (`db`, `kv`);
+ * - the API stopped once while starting, and Compose gave up on the website that waits for it,
+ *   although Docker restarted the API seconds later.
  *
  * Everything here is a pure function over what Compose prints; `compose.ts` asks the engine.
  * Every parser returns `undefined` for output it does not understand (another Compose version,
@@ -134,6 +136,8 @@ export interface ProjectContainer {
   service: string
   /** `running`, `created`, `exited`, `restarting` and so on. */
   state: string
+  /** `healthy`, `starting`, `unhealthy`, or empty for a service with no healthcheck. */
+  health: string
   exitCode: number
   /** The host ports it publishes. */
   ports: number[]
@@ -160,6 +164,7 @@ export function parseContainers(psOutput: string | undefined): ProjectContainer[
       return {
         service: row.Service,
         state: row.State,
+        health: String(row.Health ?? ``),
         exitCode: Number(row.ExitCode ?? 0),
         // deno-lint-ignore no-explicit-any
         ports: publishers.map((publisher: any) => Number(publisher?.PublishedPort)).filter((
@@ -219,16 +224,19 @@ export function networksToRecreate(dryRunOutput: string): string[] {
 }
 
 /**
- * The services of `started` that are not up after a start: no container, or one that is neither
- * running nor finished with exit code 0 (the one-shot `migrate`).
+ * The services of `started` that are not up after a start: no container, one that is neither
+ * running nor finished with exit code 0 (the one-shot `migrate`), or one that runs while its
+ * healthcheck says `starting` or `unhealthy`.
  */
 export function servicesNotUp(started: string[], containers: ProjectContainer[]): string[] {
   return started.flatMap((service) => {
     const own = containers.filter((container) => container.service === service)
     if (own.length === 0) return [`${service} (no container)`]
-    const down = own.find((container) =>
-      container.state !== `running` && !(container.state === `exited` && container.exitCode === 0)
-    )
-    return down ? [`${service} (${down.state})`] : []
+    for (const { state, health, exitCode } of own) {
+      if (state === `running`) {
+        if (health === `starting` || health === `unhealthy`) return [`${service} (${health})`]
+      } else if (state !== `exited` || exitCode !== 0) return [`${service} (${state})`]
+    }
+    return []
   })
 }

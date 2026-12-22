@@ -52,6 +52,14 @@ The deploy stops when one of the first two is empty.
 - It starts the product first: the database, Valkey, the migrations, the API, the worker and the
   SPA (unless `SPA=false`), and the website and admin app when their profiles are on. Everything else, such as
   monitoring, starts after. A failed migration fails the deploy.
+- When the product does not start and one of its services is not up, it tries again every 10
+  seconds for 2 minutes: a service that stops once while starting does not fail the deploy. A
+  failed migration is not retried.
+- When it gives up, it starts the SPA, website and admin app that are not up without waiting for
+  the API, so their pages still load. The deploy fails, the monitoring and other services are not
+  started, and the error names what is not up.
+- Before it reports success, it waits up to 3 minutes until every product service is running and,
+  where it has a healthcheck, healthy. Otherwise the deploy fails and names them.
 
 When a monitoring container cannot start, the product already runs the new version. The deploy
 still fails, and its last lines name the services that are not up.

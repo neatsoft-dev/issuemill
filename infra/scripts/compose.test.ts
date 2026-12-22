@@ -8,8 +8,11 @@ const ENV = { ENV: "prod", PROJECT: "app" }
 interface Answers {
   /** `compose config --format json`; left out, Compose does not describe the project. */
   config?: string
-  /** `compose ps -a --format json`. */
-  ps?: string
+  /**
+   * `compose ps -a --format json`, or what it says once the commands in `ran` have run. Left out,
+   * the project has no container before the first `up` and {@link ALL_UP} after it.
+   */
+  ps?: string | ((ran: string[]) => string)
   /** `compose --dry-run up -d`. */
   dryRun?: string
   /** The TCP ports something listens on. */
@@ -31,15 +34,40 @@ const CONFIG = JSON.stringify({
 const RAW_CONFIG = JSON.stringify({
   services: { grafana: { ports: ["${GRAFANA_HOST_PORT:-127.0.0.1:3000}:3000"] } },
 })
-const row = (service: string, state: string, port = 0) =>
-  JSON.stringify({ Service: service, State: state, Publishers: [{ PublishedPort: port }] })
+const row = (service: string, state: string, port = 0, health = "", exitCode = 0) =>
+  JSON.stringify({
+    Service: service,
+    State: state,
+    Health: health,
+    ExitCode: exitCode,
+    Publishers: [{ PublishedPort: port }],
+  })
+/** What `ps` prints: a row per service, each up and healthy unless `changed` says otherwise. */
+const table = (changed: Record<string, string> = {}) =>
+  Object.entries({
+    db: row("db", "running", 0, "healthy"),
+    migrate: row("migrate", "exited"),
+    api: row("api", "running", 0, "healthy"),
+    spa: row("spa", "running", 0, "healthy"),
+    mpa: row("mpa", "running", 0, "healthy"),
+    ...changed,
+  }).map(([, line]) => line).join("\n")
+const ALL_UP = table()
 
 /** A host that records what reaches the container engine; `asked` holds the read-only commands. */
 function host(
   facts: Partial<PostgresDataFacts>,
   answers: Answers = {},
-): ComposeHost & { ran: string[]; asked: string[]; probed: string[]; errors: string[] } {
+): ComposeHost & {
+  ran: string[]
+  asked: string[]
+  probed: string[]
+  errors: string[]
+  slept: number[]
+} {
   const ran: string[] = []
+  const slept: number[] = []
+  let time = 0
   const asked: string[] = []
   const probed: string[] = []
   const errors: string[] = []
@@ -49,6 +77,15 @@ function host(
     asked,
     probed,
     errors,
+    slept,
+    now: () => time,
+    sleep: (ms) => {
+      slept.push(ms)
+      time += ms
+      // A wait with no end would hang the run instead of failing it.
+      if (time > 3_600_000) throw new Error("still waiting after an hour")
+      return Promise.resolve()
+    },
     readEnv: () => Promise.resolve(ENV),
     facts: () =>
       Promise.resolve({
@@ -74,7 +111,9 @@ function host(
         : line === "config --no-interpolate --format json"
         ? RAW_CONFIG
         : line.includes("ps -a")
-        ? answers.ps ?? ""
+        ? typeof answers.ps === "function"
+          ? answers.ps(ran)
+          : answers.ps ?? (ran.some((ranLine) => ranLine.startsWith("up ")) ? ALL_UP : "")
         : undefined
       const fail = { code: 1, stdout: "", stderr: "unknown command" }
       if (line === "--dry-run up -d") {
@@ -119,7 +158,8 @@ Deno.test("a deploy whose published port is taken by something else exits 1 befo
 })
 
 Deno.test("a port this project's own running container holds is not taken: the deploy goes on", async () => {
-  const h = host({}, { config: CONFIG, ps: row("grafana", "running", 3000), listening: [3000] })
+  const ps = table({ grafana: row("grafana", "running", 3000) })
+  const h = host({}, { config: CONFIG, ps, listening: [3000] })
   expect(await runCompose(["up", "-d", "--build"], h)).toBe(0)
   expect(h.probed).toEqual([])
   expect(h.ran).toEqual(["proxy network", "build deno-base", PRODUCT, "up -d --build"])
@@ -153,7 +193,7 @@ Deno.test("a product that fails to start fails the deploy and the optional servi
 
 Deno.test("when Compose would recreate the network, the images are built, every container is removed, then the product starts first", async () => {
   const dryRun = " Network app_default Removing \n Network app_default Removed \n"
-  const h = host({}, { config: CONFIG, dryRun, ps: row("api", "running") })
+  const h = host({}, { config: CONFIG, dryRun, ps: ALL_UP })
   expect(await runCompose(["up", "-d", "--build"], h)).toBe(0)
   expect(h.ran).toEqual([
     "proxy network",
@@ -185,7 +225,7 @@ Deno.test("a network that only has to be created removes nothing", async () => {
 })
 
 Deno.test("a project with no container yet starts without the dry run, which never returns on a fresh machine", async () => {
-  const h = host({}, { config: CONFIG, ps: "" })
+  const h = host({}, { config: CONFIG })
   expect(await runCompose(["up", "-d"], h)).toBe(0)
   expect(h.asked).not.toContain("--dry-run up -d")
   expect(h.ran).toEqual(["proxy network", "build deno-base", "up -d db migrate api spa", "up -d"])
@@ -202,7 +242,7 @@ Deno.test("a start that names a service, and any other command, asks the engine 
 })
 
 Deno.test("with SPA=false a deploy starts the product without the SPA and keeps the SPA at no container", async () => {
-  const base = host({}, { config: CONFIG, ps: "" })
+  const base = host({}, { config: CONFIG })
   const h = { ...base, readEnv: () => Promise.resolve({ ...ENV, SPA: "false" }) }
   expect(await runCompose(["up", "-d", "--build"], h)).toBe(0)
   expect(base.ran).toEqual([
@@ -211,4 +251,276 @@ Deno.test("with SPA=false a deploy starts the product without the SPA and keeps 
     "up --scale spa=0 -d --build db migrate api spa",
     "up --scale spa=0 -d --build",
   ])
+})
+
+/** A project with a website: the product with `mpa`, and one optional service. */
+const SITE = JSON.stringify({
+  services: { db: {}, migrate: {}, api: {}, spa: {}, mpa: {}, grafana: {} },
+})
+const START = "up -d --build db migrate api spa mpa"
+const FALLBACK = "up -d --no-deps --no-build --no-recreate"
+const DEPLOY = ["up", "-d", "--build"]
+/** The API between two restarts, and the website that waits for it never started. */
+const API_DOWN = table({ api: row("api", "restarting"), mpa: row("mpa", "created") })
+const MIGRATION_FAILED = table({
+  migrate: row("migrate", "exited", 0, "", 1),
+  api: row("api", "created"),
+  mpa: row("mpa", "created"),
+})
+/** The commands after the base image build. */
+const starts = (ran: string[]) => ran.slice(2)
+/** An engine whose product start exits 1, however often it is run. */
+const failing = (answers: Answers) =>
+  host({}, { config: SITE, exit: (line) => line === START ? 1 : 0, ...answers })
+
+Deno.test("a product start that succeeds goes on to the other services, then asks what is up", async () => {
+  const h = host({}, { config: SITE })
+  expect(await runCompose(DEPLOY, h)).toBe(0)
+  expect(starts(h.ran)).toEqual([START, "up -d --build"])
+  expect(h.asked.at(-1)).toBe("ps -a --format json")
+  expect(h.slept).toEqual([])
+})
+
+for (
+  const [when, ps] of [
+    ["what is up cannot be read", "NAME  STATUS"],
+    ["the project has no container", ""],
+    ["every product service is still up", ALL_UP],
+  ]
+) {
+  Deno.test(`a failed product start fails at once, with no retry and no fallback, when ${when}`, async () => {
+    const h = failing({ ps })
+    expect(await runCompose(DEPLOY, h)).toBe(1)
+    expect(starts(h.ran)).toEqual([START])
+    expect(h.slept).toEqual([])
+    expect(h.errors).toEqual(["Error starting the product. The other services were not started."])
+  })
+}
+
+Deno.test("a failed migration is not retried: the site is started without the API", async () => {
+  const h = failing({ ps: MIGRATION_FAILED })
+  expect(await runCompose(DEPLOY, h)).toBe(1)
+  expect(starts(h.ran)).toEqual([START, `${FALLBACK} mpa`])
+  expect(h.slept).toEqual([])
+  expect(h.errors).toEqual([
+    "Error starting the product. Not up: migrate (exited), api (created), mpa (created). " +
+    "Then started without waiting for the API: mpa. The other services were not started.",
+  ])
+})
+
+Deno.test("a product start that works on a retry goes on to the other services and exits 0", async () => {
+  let tries = 0
+  const h = host({}, {
+    config: SITE,
+    ps: (ran) => ran.filter((line) => line === START).length < 2 ? API_DOWN : ALL_UP,
+    exit: (line) => line === START && ++tries === 1 ? 1 : 0,
+  })
+  expect(await runCompose(DEPLOY, h)).toBe(0)
+  expect(starts(h.ran)).toEqual([START, START, "up -d --build"])
+  expect(h.slept).toEqual([10_000])
+  expect(h.errors).toEqual([])
+})
+
+Deno.test("a product that stays down is retried every 10 s for 2 minutes, then the site is started and the run fails with its code", async () => {
+  const h = failing({ ps: API_DOWN, exit: (line) => line === START ? 7 : 0 })
+  expect(await runCompose(DEPLOY, h)).toBe(7)
+  expect(starts(h.ran)).toEqual([...Array(13).fill(START), `${FALLBACK} mpa`])
+  expect(h.slept).toEqual(Array(12).fill(10_000))
+  expect(h.errors).toEqual([
+    "Error starting the product. Not up: api (restarting), mpa (created). " +
+    "Then started without waiting for the API: mpa. The other services were not started.",
+  ])
+})
+
+Deno.test("a retry that finds the migration failed stops retrying and starts the site", async () => {
+  const h = failing({
+    ps: (ran) => ran.filter((line) => line === START).length < 2 ? API_DOWN : MIGRATION_FAILED,
+  })
+  expect(await runCompose(DEPLOY, h)).toBe(1)
+  expect(starts(h.ran)).toEqual([START, START, `${FALLBACK} mpa`])
+  expect(h.slept).toEqual([10_000])
+})
+
+Deno.test("the site services that are down are all named to the fallback, and a failed fallback is reported", async () => {
+  const config = JSON.stringify({ services: { api: {}, spa: {}, mpa: {}, admin: {} } })
+  const ps = table({
+    api: row("api", "restarting"),
+    spa: row("spa", "created"),
+    mpa: row("mpa", "created"),
+    admin: row("admin", "exited", 0, "", 1),
+  })
+  const h = host({}, {
+    config,
+    ps,
+    exit: (line) => line.startsWith(FALLBACK) ? 5 : line.startsWith("up ") ? 1 : 0,
+  })
+  expect(await runCompose(DEPLOY, h)).toBe(1)
+  expect(h.ran.at(-1)).toBe(`${FALLBACK} spa mpa admin`)
+  expect(h.errors).toEqual([
+    "Error starting the product. Not up: api (restarting), spa (created), mpa (created), " +
+    "admin (exited). spa, mpa, admin could not be started without the API.",
+  ])
+})
+
+Deno.test("when only the API is down and the site is up, the fallback runs no command", async () => {
+  // A bare `up -d --no-deps` would start every service of the project.
+  const h = failing({ ps: table({ api: row("api", "restarting") }) })
+  expect(await runCompose(DEPLOY, h)).toBe(1)
+  expect(h.ran.filter((line) => line.startsWith(FALLBACK))).toEqual([])
+  expect(h.errors.join()).toContain("Not up: api (restarting).")
+})
+
+Deno.test("a site service that alone did not start is still named beside the fallback that started it", async () => {
+  const h = failing({ ps: table({ mpa: row("mpa", "created") }) })
+  expect(await runCompose(DEPLOY, h)).toBe(1)
+  expect(h.errors).toEqual([
+    "Error starting the product. Not up: mpa (created). " +
+    "Then started without waiting for the API: mpa. The other services were not started.",
+  ])
+})
+
+Deno.test("with SPA=false the SPA is neither verified nor started by the fallback", async () => {
+  const off = () => Promise.resolve({ ...ENV, SPA: "false" })
+  const noSpa = { spa: row("spa", "exited", 0, "", 1) }
+  const up = host({}, { config: SITE, ps: table(noSpa) })
+  expect(await runCompose(DEPLOY, { ...up, readEnv: off })).toBe(0)
+  expect(up.slept).toEqual([])
+
+  const down = host({}, {
+    config: SITE,
+    ps: table({ ...noSpa, api: row("api", "restarting"), mpa: row("mpa", "created") }),
+    exit: (line) => line.includes("--no-deps") ? 0 : line.includes("--build db") ? 1 : 0,
+  })
+  expect(await runCompose(DEPLOY, { ...down, readEnv: off })).toBe(1)
+  // Named at no container, or Compose refuses `--scale spa=0` ("no such service").
+  expect(down.ran.at(-1)).toBe(`up --scale spa=0 ${FALLBACK.slice(3)} mpa spa`)
+  expect(down.errors.join()).toContain("Then started without waiting for the API: mpa.")
+})
+
+Deno.test("a project without the website is neither verified nor started with one", async () => {
+  const noMpa = { mpa: row("mpa", "created") }
+  const up = host({}, { config: CONFIG, ps: table(noMpa) })
+  expect(await runCompose(DEPLOY, up)).toBe(0)
+
+  const down = host({}, {
+    config: CONFIG,
+    ps: table({ ...noMpa, api: row("api", "restarting"), spa: row("spa", "created") }),
+    exit: (line) => line === PRODUCT ? 1 : 0,
+  })
+  expect(await runCompose(DEPLOY, down)).toBe(1)
+  expect(down.ran.at(-1)).toBe(`${FALLBACK} spa`)
+})
+
+const NO_OPTIONAL = JSON.stringify({ services: { db: {}, migrate: {}, api: {}, mpa: {} } })
+
+Deno.test("with no optional service the one start is retried, verified and not run twice", async () => {
+  const h = host({}, { config: NO_OPTIONAL })
+  expect(await runCompose(DEPLOY, h)).toBe(0)
+  expect(starts(h.ran)).toEqual(["up -d --build"])
+  expect(h.asked.at(-1)).toBe("ps -a --format json")
+
+  let tries = 0
+  const retried = host({}, {
+    config: NO_OPTIONAL,
+    ps: (ran) => ran.filter((line) => line === "up -d --build").length < 2 ? API_DOWN : ALL_UP,
+    exit: (line) => line === "up -d --build" && ++tries === 1 ? 1 : 0,
+  })
+  expect(await runCompose(DEPLOY, retried)).toBe(0)
+  expect(starts(retried.ran)).toEqual(["up -d --build", "up -d --build"])
+})
+
+Deno.test("with no optional service a start that is given up starts the site and says nothing of other services", async () => {
+  const h = host({}, {
+    config: NO_OPTIONAL,
+    ps: API_DOWN,
+    exit: (line) => line === "up -d --build" ? 1 : 0,
+  })
+  expect(await runCompose(DEPLOY, h)).toBe(1)
+  expect(h.ran.at(-1)).toBe(`${FALLBACK} mpa`)
+  expect(h.errors).toEqual([
+    "Error starting the product. Not up: api (restarting), mpa (created). " +
+    "Then started without waiting for the API: mpa.",
+  ])
+})
+
+/** `ps` while the product start has succeeded: `before` for the first `reads` reads, then all up. */
+const later = (before: string, reads: number) => {
+  let read = 0
+  return (ran: string[]) => ran.includes("up -d --build") && ++read > reads ? ALL_UP : before
+}
+
+Deno.test("a product service still starting is waited for", async () => {
+  const h = host({}, {
+    config: SITE,
+    ps: later(table({ api: row("api", "running", 0, "starting") }), 2),
+  })
+  expect(await runCompose(DEPLOY, h)).toBe(0)
+  expect(h.slept).toEqual([5_000, 5_000])
+  expect(h.errors).toEqual([])
+})
+
+for (
+  const [state, health, shown] of [
+    ["running", "starting", "starting"],
+    ["running", "unhealthy", "unhealthy"],
+    ["created", "", "created"],
+    ["restarting", "", "restarting"],
+  ]
+) {
+  Deno.test(`a product service that stays ${shown} for 3 minutes fails the run and is named`, async () => {
+    const h = host({}, { config: SITE, ps: table({ api: row("api", state, 0, health) }) })
+    expect(await runCompose(DEPLOY, h)).toBe(1)
+    expect(h.slept).toEqual(Array(36).fill(5_000))
+    expect(h.errors).toEqual([
+      `The services were started, but after 3 minutes the product is not up: api (${shown}).`,
+    ])
+  })
+}
+
+Deno.test("the check after a start is skipped when what is up cannot be read", async () => {
+  const h = host({}, { config: SITE, ps: "NAME  STATUS" })
+  expect(await runCompose(DEPLOY, h)).toBe(0)
+  expect(h.slept).toEqual([])
+  expect(h.errors).toEqual([])
+})
+
+Deno.test("an unhealthy optional service does not fail the check after a start", async () => {
+  const h = host({}, {
+    config: SITE,
+    ps: table({ grafana: row("grafana", "running", 0, "unhealthy") }),
+  })
+  expect(await runCompose(DEPLOY, h)).toBe(0)
+  expect(h.slept).toEqual([])
+})
+
+Deno.test("an API that stops once while starting leaves the deploy to finish in one run, website up", async () => {
+  // The 21 December incident: Compose gave up, the engine restarted the API, `mpa` stayed created.
+  const containers: Record<string, string> = {}
+  let ups = 0
+  const h = host({}, {
+    config: NO_OPTIONAL,
+    ps: () => Object.values(containers).join("\n"),
+    exit: (line) => {
+      if (line !== "up -d --build") return 0
+      const first = ++ups === 1
+      containers.db = row("db", "running", 0, "healthy")
+      containers.migrate = row("migrate", "exited")
+      containers.api = first ? row("api", "restarting") : row("api", "running", 0, "healthy")
+      containers.mpa = first ? row("mpa", "created") : row("mpa", "running", 0, "healthy")
+      return first ? 1 : 0
+    },
+  })
+  expect(await runCompose(DEPLOY, h)).toBe(0)
+  expect(ups).toBe(2)
+  expect(containers.mpa).toContain(`"State":"running"`)
+  expect(h.errors).toEqual([])
+})
+
+Deno.test("a project with no product service starts as one command, and its failure names no product", async () => {
+  const config = JSON.stringify({ services: { grafana: {} } })
+  const h = host({}, { config, exit: (line) => line === "up -d --build" ? 3 : 0 })
+  expect(await runCompose(DEPLOY, h)).toBe(3)
+  expect(starts(h.ran)).toEqual(["up -d --build"])
+  expect(h.slept).toEqual([])
+  expect(h.errors.join()).not.toContain("The product")
 })

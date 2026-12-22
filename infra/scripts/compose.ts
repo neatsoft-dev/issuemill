@@ -5,6 +5,7 @@ import {
   portRefusal,
   portsToProbe,
   PRODUCT_SERVICES,
+  type ProjectContainer,
   servicesNotUp,
   startsWholeProject,
 } from "./compose-checks.ts"
@@ -18,6 +19,15 @@ import {
 import { ensureProxyNetwork, runContainerCli } from "./proxy-network.ts"
 
 const envFilePath = `./infra/envs/.env`
+
+/** A product start that fails is run again for this long, counted from its first failure. */
+const RETRY_FOR_MS = 2 * 60_000
+const RETRY_PAUSE_MS = 10_000
+/** How long the product has to be up and healthy after a start, and how often that is asked. */
+const VERIFY_FOR_MS = 3 * 60_000
+const VERIFY_EVERY_MS = 5_000
+/** The product services a visitor or the operator opens in a browser. */
+const SITE_SERVICES = [`spa`, `mpa`, `admin`]
 
 /** What `deno task compose` touches outside itself, replaceable so the order is tested. */
 export interface ComposeHost {
@@ -34,6 +44,9 @@ export interface ComposeHost {
    * told (no permission to bind the address, a port below 1024).
    */
   portInUse(hostIp: string, port: number): Promise<boolean | undefined>
+  /** Milliseconds that only go forward, to time the retries and the check after a start. */
+  now(): number
+  sleep(ms: number): Promise<void>
   log(message: string): void
   error(message: string): void
 }
@@ -51,6 +64,13 @@ export interface ComposeHost {
  *    project's containers and that network, so every container is created again with its name.
  * 3. It starts the product, then everything else. A failure in the second step leaves the product
  *    running; the run still exits non-zero and names the services that are not up.
+ * 4. A failed product start is run again every 10 seconds for 2 minutes, when a product service
+ *    is not up: Compose gives up at the first failure of a service that another waits for, even
+ *    one Docker then restarts. A failed migration is not retried. When the start is given up, the
+ *    SPA, website and admin app that are not up are started without waiting for the API, and the
+ *    run exits with the product start's code.
+ * 5. After every start succeeded, it waits up to 3 minutes until each product service is up and
+ *    healthy, and exits 1 naming those that are not.
  *
  * A check that cannot be made (Compose prints something else, the engine does not answer) is
  * skipped and the start goes on; when the project cannot be read at all, it runs as one command.
@@ -164,39 +184,112 @@ export async function runCompose(args: string[], host: ComposeHost): Promise<num
     }
   }
 
+  const containersNow = async () =>
+    parseContainers((await ask("ps", "-a", "--format", "json"))?.stdout)
   const product = PRODUCT_SERVICES.filter((service) => project.services.includes(service))
   const optional = project.services.filter((service) => !product.includes(service))
-  if (product.length > 0 && optional.length > 0) {
-    host.log(`Starting the product first: ${product.join(", ")}`)
+  /** What an error says of the services a given up product start never reached. */
+  const othersNotStarted = optional.length > 0 ? ` The other services were not started.` : ``
+
+  /**
+   * Starts the site services that are not up, without the API they wait for, and reports the
+   * product start as failed. `--no-recreate` leaves a running container alone.
+   */
+  const giveUp = async (containers: ProjectContainer[]) => {
+    const down = SITE_SERVICES.filter((service) =>
+      product.includes(service) && servicesNotUp([service], containers).length > 0
+    )
+    // With no service named, `up` would start the whole project.
+    const started = down.length > 0 && await run(
+          compose("up", "-d", "--no-deps", "--no-build", "--no-recreate", ...down, ...plan.off),
+        ) === 0
+    const site = down.length === 0
+      ? ``
+      : started
+      ? ` Then started without waiting for the API: ${down.join(", ")}.`
+      : ` ${down.join(", ")} could not be started without the API.`
+    host.error(
+      `Error starting the product. Not up: ${
+        servicesNotUp(product, containers).join(", ")
+      }.${site}${othersNotStarted}`,
+    )
+  }
+
+  /** Runs the product start, again while that can help, and resolves with its last exit code. */
+  const startProduct = async (command: string[]) => {
+    let code = await run(command)
+    const failedAt = host.now()
+    while (code !== 0) {
+      const containers = await containersNow()
+      // Nothing to judge by, or nothing changed (a build failed and the old version still runs).
+      if (!containers?.length || servicesNotUp(product, containers).length === 0) {
+        host.error(`Error starting the product.${othersNotStarted}`)
+        break
+      }
+      // A failed migration needs a fix, not another run.
+      const migrationFailed = containers.some((container) =>
+        container.service === `migrate` && container.state === `exited` && container.exitCode !== 0
+      )
+      if (migrationFailed || host.now() - failedAt >= RETRY_FOR_MS) {
+        await giveUp(containers)
+        break
+      }
+      host.log(`The product did not start. Trying again in ${RETRY_PAUSE_MS / 1000} s...`)
+      await host.sleep(RETRY_PAUSE_MS)
+      code = await run(command)
+    }
+    return code
+  }
+
+  if (product.length > 0) {
+    if (optional.length > 0) host.log(`Starting the product first: ${product.join(", ")}`)
     // A service kept off is named too: Compose refuses `--scale <service>=0` for a service the
     // command leaves out ("no such service"), and naming it at no container stops one that runs.
-    const productCode = await run([...plan.command, ...product, ...plan.off])
-    if (productCode !== 0) {
-      host.error("Error starting the product. The other services were not started.")
-      return productCode
+    const productCode = await startProduct(
+      optional.length > 0 ? [...plan.command, ...product, ...plan.off] : plan.command,
+    )
+    if (productCode !== 0) return productCode
+  }
+  // With no optional service, the product start above was the whole project.
+  if (product.length === 0 || optional.length > 0) {
+    if (product.length > 0) host.log("The product runs. Starting the other services...")
+    const code = await run(plan.command)
+    if (code !== 0) {
+      const after = await containersNow()
+      const down = after ? servicesNotUp(project.services, after) : []
+      host.error(
+        [
+          "Error executing compose command.",
+          down.length > 0
+            ? `Not up: ${down.join(", ")}.`
+            : "deno task compose ps -a shows which service is not up.",
+          product.length > 0
+            ? `The product (${product.join(", ")}) was started before this step and is not ` +
+              `stopped by its failure. Fix the cause above and start again.`
+            : "",
+        ].filter(Boolean).join(" "),
+      )
+      return code
     }
-    host.log("The product runs. Starting the other services...")
   }
-  const code = await run(plan.command)
-  if (code === 0) {
-    host.log("Compose command executed successfully")
-    return 0
+
+  // Compose reports success once containers are started, not once they are healthy.
+  const startedAt = host.now()
+  while (true) {
+    const containers = await containersNow()
+    const down = containers ? servicesNotUp(product, containers) : []
+    if (down.length === 0) break
+    if (host.now() - startedAt >= VERIFY_FOR_MS) {
+      host.error(
+        `The services were started, but after ${VERIFY_FOR_MS / 60_000} minutes the product is ` +
+          `not up: ${down.join(", ")}.`,
+      )
+      return 1
+    }
+    await host.sleep(VERIFY_EVERY_MS)
   }
-  const after = parseContainers((await ask("ps", "-a", "--format", "json"))?.stdout)
-  const down = after ? servicesNotUp(project.services, after) : []
-  host.error(
-    [
-      "Error executing compose command.",
-      down.length > 0
-        ? `Not up: ${down.join(", ")}.`
-        : "deno task compose ps -a shows which service is not up.",
-      product.length > 0 && optional.length > 0
-        ? `The product (${product.join(", ")}) was started before this step and is not ` +
-          `stopped by its failure. Fix the cause above and start again.`
-        : "",
-    ].filter(Boolean).join(" "),
-  )
-  return code
+  host.log("Compose command executed successfully")
+  return 0
 }
 
 if (import.meta.main) {
@@ -230,6 +323,8 @@ if (import.meta.main) {
         return error instanceof Deno.errors.AddrInUse ? true : undefined
       }
     },
+    now: () => performance.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log: (message) => console.log(message),
     error: (message) => console.error(message),
   })

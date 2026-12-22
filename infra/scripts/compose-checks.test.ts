@@ -83,8 +83,8 @@ const ROW = (service: string, state: string, port = 0, exitCode = 0) =>
 
 Deno.test("the project's containers are read from one JSON object per line or from one array", () => {
   const expected = [
-    { service: "db", state: "running", exitCode: 0, ports: [5432] },
-    { service: "migrate", state: "exited", exitCode: 0, ports: [] },
+    { service: "db", state: "running", health: "", exitCode: 0, ports: [5432] },
+    { service: "migrate", state: "exited", health: "", exitCode: 0, ports: [] },
   ]
   const rows = [ROW("db", "running", 5432), ROW("migrate", "exited")]
   expect(parseContainers(rows.join("\n") + "\n")).toEqual(expected)
@@ -149,6 +149,19 @@ Deno.test("a service is not up when it has no container or one that is not runni
     "grafana (created)",
     "kv (exited)",
     "vector (no container)",
+  ])
+})
+
+Deno.test("a running service is up when it is healthy or has no healthcheck, not while starting or unhealthy", () => {
+  const rows = [["api", "healthy"], ["worker", ""], ["spa", "starting"], ["mpa", "unhealthy"]]
+  const containers = parseContainers(
+    rows.map(([service, health]) =>
+      JSON.stringify({ Service: service, State: "running", Health: health })
+    ).join("\n"),
+  )!
+  expect(servicesNotUp(["api", "worker", "spa", "mpa"], containers)).toEqual([
+    "spa (starting)",
+    "mpa (unhealthy)",
   ])
 })
 

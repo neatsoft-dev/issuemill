@@ -266,7 +266,8 @@ DB_HOST=127.0.0.1 DB_PORT="$PORT" DB_USER=tester DB_PASS="$PASS" DB_NAME=templat
 Compose, and so `deno task deploy`, applies migrations itself: the one-shot `migrate` service runs
 `deno task db:migrate` on every `up`, and the new API and worker start only after it exits with 0.
 There is no manual migration step in production. A failed migration fails `compose up` and leaves
-the new API and worker created but not started; fix the migration and deploy again. A deploy
+the new API and worker created but not started (`deno task compose up -d` still starts the SPA,
+website and admin app); fix the migration and deploy again. A deploy
 (`compose up -d --build`, in `infra/scripts/deploy.ts`) stops and removes the old API and worker
 before `migrate` runs, and starts the new ones only after it exits with 0, so the API is down for as
 long as the migration runs. Old code never runs against the migrated database. A server that still
