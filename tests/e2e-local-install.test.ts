@@ -1,13 +1,14 @@
 /**
- * The dependency install of `infra/scripts/e2e-local.sh`: the real script, copied into a temp
- * folder with one spec, run with fake `deno`, `sleep`, `timeout`, `curl` and `openssl` first on
- * PATH, so nothing is downloaded and no server starts. The fake `deno install` does what the
- * scenario names for that attempt: `ok`, `fail`, `stall` (stays until its deadline kills it) or
- * `term` (fails after sending the script SIGTERM). A fake server stays until the script stops it.
+ * The dependency install of `infra/scripts/e2e-local.sh`: the real script and the `without-slot.sh`
+ * it calls, copied into a temp folder with one spec, run with fake `deno`, `sleep`, `timeout`,
+ * `curl` and `openssl` first on PATH, so nothing is downloaded and no server starts. The fake
+ * `deno install` does what the scenario names for that attempt: `ok`, `fail`, `stall` (stays until
+ * its deadline kills it) or `term` (fails after sending the script SIGTERM). A fake server stays
+ * until the script stops it.
  */
 import { expect } from "@std/expect"
 
-const SCRIPT = new URL(`../infra/scripts/e2e-local.sh`, import.meta.url)
+const SCRIPTS = new URL(`../infra/scripts/`, import.meta.url)
 
 // Never calls the real deno; the depth variable stops it from running itself. A call it does not
 // know exits 98.
@@ -83,7 +84,9 @@ async function run(installs: string, playwrightStatus = 0) {
     for (const [name, body] of Object.entries(FAKES)) {
       await Deno.writeTextFile(`${dir}/bin/${name}`, body, { mode: 0o755 })
     }
-    await Deno.copyFile(SCRIPT, `${dir}/infra/scripts/e2e-local.sh`)
+    for (const script of [`e2e-local.sh`, `without-slot.sh`]) {
+      await Deno.copyFile(new URL(script, SCRIPTS), `${dir}/infra/scripts/${script}`)
+    }
     await Deno.writeTextFile(`${dir}/e2e/fixtures/one.txt`, ``)
     await Deno.writeTextFile(`${dir}/e2e/x.e2e.ts`, ``)
     for (const log of [`deno`, `waits`, `deadlines`]) {
