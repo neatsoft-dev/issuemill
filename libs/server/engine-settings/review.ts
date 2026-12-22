@@ -1,6 +1,6 @@
 /**
- * A project's daily review switched on or off from the API (docs/engine-projects.md, "Turn on the
- * daily review"): its row in `project_reviews`, which the review job reads
+ * A project's daily review switched on or off from its page or a shell (docs/engine-projects.md,
+ * "Turn on the daily review"): its row in `project_reviews`, which the review job reads
  * (docs/engine-review.md). A row means the review is on.
  *
  * @module

@@ -9,9 +9,10 @@ runs it every day and notifies the owner through its own push.
 
 ## Switch it on for a project
 
-Turn it on with the "Daily review" row on the project's page, as
-[engine-projects.md](engine-projects.md#turn-on-the-daily-review) says. The switch adds or deletes
-the project's row in `project_reviews`: no row, no review.
+Turn it on with the "Daily review" row on the project's page, or from a shell with
+`deno task engine:settings set review on --project <name>`, as
+[engine-projects.md](engine-projects.md#turn-on-the-daily-review) says. Either adds or deletes the
+project's row in `project_reviews`: no row, no review.
 
 What the review reads (the Umami website, the product's database, the log and metrics stores) is
 set in the product's own checkout, in `infra/envs/.env.signals`, as Seed's `docs/self-improving.md`

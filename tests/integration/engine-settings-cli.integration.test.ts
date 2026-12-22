@@ -240,3 +240,28 @@ Deno.test(`engine:settings set command stores an account's command once, the rea
     expect(await count(sql, `account.command_set`)).toBe(2)
   })
 })
+
+Deno.test(`engine:settings set review writes one row and one audit row, the read shows it, and off deletes it`, async () => {
+  await withSchema(async (sql) => {
+    const owner = await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('seed', 'spy4x/seed')`
+    const reviewed = async () =>
+      output<{ projects: { name: string; review: boolean }[] }>(await run(sql, ``)).projects
+        .map(({ name, review }) => ({ name, review }))
+
+    output(await run(sql, `set review on --project seed`))
+    output(await run(sql, `set review on --project seed`))
+    expect(await sql`SELECT project, updated_by FROM project_reviews`).toEqual([
+      { project: `seed`, updated_by: owner },
+    ])
+    expect(
+      await sql`
+        SELECT actor_user_id, details FROM audit_events WHERE event_kind = 'project.review_set'`,
+    ).toEqual([{ actor_user_id: owner, details: { project: `seed`, old: false, new: true } }])
+    expect(await reviewed()).toEqual([{ name: `seed`, review: true }])
+
+    output(await run(sql, `set review off --project seed`))
+    expect(await sql`SELECT project FROM project_reviews`).toEqual([])
+    expect(await reviewed()).toEqual([{ name: `seed`, review: false }])
+  })
+})

@@ -218,6 +218,8 @@ it runs the project checkout's `deno task signals` and starts one read-only run 
 the checkout's own brief, in a unit of its own with a 30-minute deadline. Each signals task may
 take 5 minutes, so the job's unit allows 30. What a product's signals read is set in that
 product's checkout, in `infra/envs/.env.signals`, not in the engine's env file.
+From a shell, turn it on with `deno task engine:settings set review on --project seed`
+([settings](#read-and-change-the-settings)).
 
 Install or refresh it:
 
@@ -517,7 +519,7 @@ shell in the main checkout, with no session. It loads the database settings from
 `engine:dispatch` does, reaches only Postgres and prints one JSON line. With no arguments it prints
 the settings: the pause, the ceiling, the load limits, the
 priorities, the accounts signed in, each account's last usage reading with its age in minutes and
-whether the queue trusts it, each project's live switch, required checks, stop, lead limit and
+whether the queue trusts it, each project's live and review switches, required checks, stop, lead limit and
 account, and each
 live group with its accounts, its projects, its daily limit and today's spend. It prints no env
 value or token.
@@ -541,8 +543,8 @@ deno task engine:settings set group-limit 100 --group NeatSoft
 administrator who is neither blocked nor deleted, the one `operator:create` made
 ([The operator](homelab.md#the-operator)). The row, the audit row and the change notice are the
 ones a set from the page writes, and the value is checked by the same rules with the same
-messages. Every setter but four also gets the value just read as `expected`, so a value that
-changed between the read and the set is refused, as on the page. `live`, `checks`,
+messages. Every setter but six also gets the value just read as `expected`, so a value that
+changed between the read and the set is refused, as on the page. `live`, `review`, `command`, `checks`,
 `merge-without-ci` and `merge-on-green` take no `expected`: they write the new value whatever the
 setting holds. The last three send only the field they change, so two of them run at once on one
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
@@ -563,6 +565,7 @@ These take `--project <name or owner/repo>` too:
 | Setting      | Value                             |
 | ------------ | --------------------------------- |
 | `live`       | `on`, or `off` for shadow mode    |
+| `review`     | `on` or `off`: the daily product review |
 | `checks`     | the required checks, comma-separated, replacing the list; `off` lists none |
 | `merge-without-ci` | `on` or `off`: whether a head with no checks may merge |
 | `merge-on-green` | `on` or `off`: whether merge on green merges the project's green PRs; off on a new project |

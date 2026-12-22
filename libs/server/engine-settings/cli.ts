@@ -4,8 +4,8 @@
  * - no arguments reads every engine setting the Limits and Priorities pages show;
  * - `set <name> <value> [--project <name or repo>] [--group <name>] [--account <name>]
  *   [--until <time>]` changes one setting through its setter in this folder, as the owner, with the
- *   value it has just read as `expected` (`live`, `checks`, `merge-without-ci`, `merge-on-green`
- *   and `command` take none);
+ *   value it has just read as `expected` (`live`, `review`, `checks`, `merge-without-ci`,
+ *   `merge-on-green` and `command` take none);
  * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
  *   moves an account with every project on it into a group.
  *
@@ -40,6 +40,7 @@ import {
   type ProjectChecks,
   ProjectChecksBody,
   ProjectLiveBody,
+  ProjectReviewBody,
   ProjectStopBody,
   Provider,
 } from "@domain/engine"
@@ -47,6 +48,7 @@ import { parseGroupName } from "@domain/groups"
 import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { readProjectReview } from "@server/engine-review/settings.ts"
 import { ownUsage, readActivePause, readOwnProjects } from "@server/engine-queue/own-settings.ts"
 import {
   readAccountProviders,
@@ -82,6 +84,7 @@ import {
 import { readLoadLimits, setLoadLimits, type SetLoadLimitsOutcome } from "./load-limits.ts"
 import { setPause, type SetPauseOutcome } from "./pause.ts"
 import { readPriorities, setPriorities, type SetPrioritiesOutcome } from "./priorities.ts"
+import { setProjectReview, type SetProjectReviewOutcome } from "./review.ts"
 import { readProjectStop, setProjectStop, type SetProjectStopOutcome } from "./stop.ts"
 
 /** One project's settings as the read prints them. */
@@ -90,6 +93,7 @@ export interface ProjectSettings {
   /** `owner/name` of a registered project; `null` for one known only from its runs or queue. */
   repo: string | null
   live: boolean
+  review: boolean
   /** The checks a PR's head needs green by name, and whether it may merge with none. */
   checks: ProjectChecks
   /** Why the project is stopped; `null` when it is not. */
@@ -167,6 +171,11 @@ export interface SettingsStore {
     live: boolean,
     actor: ProjectActor,
   ): Promise<SetProjectLiveOutcome>
+  setProjectReview(
+    project: string,
+    on: boolean,
+    actor: ProjectActor,
+  ): Promise<SetProjectReviewOutcome>
   /** Sets the fields of a project's check rule that `rule` has; a missing field keeps its value. */
   setProjectChecks(
     project: string,
@@ -474,6 +483,15 @@ export const SETTINGS: Record<string, Setting> = {
       return result.change
     },
   },
+  review: {
+    perProject: true,
+    async set({ store, value, project, actor }) {
+      const body = checked(ProjectReviewBody, { on: onOff(value) }, `PROJECT_REVIEW_INVALID`)
+      const result = await store.setProjectReview(project, body.on, actor)
+      if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
+      return result.change
+    },
+  },
   checks: projectChecks(
     `required`,
     (value) => value === `off` ? [] : value.split(`,`).map((name) => name.trim()),
@@ -692,6 +710,7 @@ async function readProjects(sql: postgres.Sql): Promise<ProjectSettings[]> {
       name,
       repo: repos.get(name) ?? null,
       live: await readProjectLive(sql, name),
+      review: await readProjectReview(sql, name),
       checks: await readProjectChecks(sql, name),
       stop: await readProjectStop(sql, name),
       leadLimit: await readLeadLimit(sql, name),
@@ -768,6 +787,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     setPriorities: (value, expected, actor, now) =>
       setPriorities(sql, value, expected, actor, null, now),
     setProjectLive: (project, live, actor) => setProjectLive(sql, project, live, actor),
+    setProjectReview: (project, on, actor) => setProjectReview(sql, { name: project, on }, actor),
     setProjectChecks: (project, rule, actor) => setProjectChecks(sql, project, rule, actor),
     setProjectStop: (project, value, expected, actor) =>
       setProjectStop(sql, project, value, expected, actor),

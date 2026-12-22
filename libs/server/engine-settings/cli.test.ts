@@ -36,6 +36,7 @@ const settings = (): EngineSettings => ({
       name: `ringmaster-next`,
       repo: `acme/ringmaster-next`,
       live: true,
+      review: true,
       checks: { required: [`ci/woodpecker/pr/ci`], withoutCi: false, merging: true },
       stop: null,
       leadLimit: 2,
@@ -45,6 +46,7 @@ const settings = (): EngineSettings => ({
       name: `seed`,
       repo: `spy4x/seed`,
       live: false,
+      review: false,
       checks: { required: [], withoutCi: true, merging: false },
       stop: null,
       leadLimit: 1,
@@ -85,6 +87,7 @@ function fakeStore(
     setLoadLimits: record(`setLoadLimits`),
     setPriorities: record(`setPriorities`),
     setProjectLive: record(`setProjectLive`),
+    setProjectReview: record(`setProjectReview`),
     setProjectChecks: record(`setProjectChecks`),
     setProjectStop: record(`setProjectStop`),
     setLeadLimit: record(`setLeadLimit`),
@@ -242,6 +245,35 @@ Deno.test(`merge-on-green sends only a project's merging switch`, async () => {
     [`seed`, { merging: true }],
     [`ringmaster-next`, { merging: false }],
   ])
+})
+
+Deno.test(`review switches a project's daily review as the owner`, async () => {
+  const { store, calls } = fakeStore({ owner: 7 })
+  expect((await run(`set review on --project spy4x/seed`, store)).code).toBe(0)
+  expect((await run(`set review off --project seed`, store)).code).toBe(0)
+  const actor = { userId: 7, requestId: expect.any(String) }
+  expect(calls).toEqual([
+    { name: `setProjectReview`, args: [`seed`, true, actor] },
+    { name: `setProjectReview`, args: [`seed`, false, actor] },
+  ])
+})
+
+Deno.test(`a review value that is not on or off exits 1 without calling a setter`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set review maybe --project seed`, store)).body).toMatchObject({
+    success: false,
+    code: `PROJECT_REVIEW_INVALID`,
+  })
+  expect(calls).toEqual([])
+})
+
+Deno.test(`a review set of a project its setter does not find exits 1`, async () => {
+  const { store } = fakeStore()
+  store.setProjectReview = () => Promise.resolve({ outcome: `not_found` })
+  expect(await run(`set review on --project seed`, store)).toMatchObject({
+    code: 1,
+    body: { success: false, code: `PROJECT_NOT_FOUND` },
+  })
 })
 
 Deno.test(`a check rule the API's body refuses exits 1 without calling a setter`, async () => {
