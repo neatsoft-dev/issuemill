@@ -59,6 +59,7 @@ function fixture() {
     branch: `batch/${head}`,
     included: candidates.map(({ head }, i) => ({ pr: i + 1, head })),
   }
+  const plans: number[][] = []
   const batches: BatchPorts = {
     pending: async () => stored ? [repo] : [],
     locked: async (_, run) =>
@@ -71,7 +72,8 @@ function fixture() {
       return previous ? `passed` : `run`
     },
     git: {
-      plan: async () => {
+      plan: async (_, __, numbers) => {
+        plans.push(numbers)
         events.push(`plan`)
         return plan
       },
@@ -119,6 +121,7 @@ function fixture() {
     log,
     events,
     candidates,
+    plans,
     plan,
     batches,
     ports,
@@ -162,6 +165,50 @@ async function land(f: ReturnType<typeof fixture>) {
 }
 
 const merged = (f: ReturnType<typeof fixture>) => f.singles().map((argv) => Number(argv[3]))
+
+/** Add reviewed changes after the two ordinary sources, leaving #3 for the combined PR. */
+function append(f: ReturnType<typeof fixture>, ...titles: string[]) {
+  for (const title of titles) {
+    const n = f.candidates.length + 2
+    const pr = `${repo}#${n}`
+    const source = { ...f.candidates[0], pr, item: pr, title }
+    f.candidates.push(source)
+    moveHead(f, source, n.toString(16).padStart(40, `0`))
+  }
+}
+
+Deno.test(`#1882 two likely tests beyond the read limit displace only the last two ordinary sources`, async () => {
+  const f = fixture()
+  append(f, ...Array(6).fill(`fix: update`), `test: one`, `test(api): two`)
+  await f.pass()
+  expect(f.plans).toEqual([[1, 2, 4, 5, 6, 7, 10, 11]])
+  expect(f.events).toEqual([`plan`, `review:null`])
+})
+
+Deno.test(`#1882 one test hint leaves the original read window alone`, async () => {
+  const f = fixture()
+  append(f, ...Array(6).fill(`fix: test: update`), `test: one`)
+  await f.pass()
+  expect(f.plans).toEqual([[1, 2, 4, 5, 6, 7, 8, 9]])
+})
+
+Deno.test(`#1882 even a full page of test hints leaves the first ordinary source its turn`, async () => {
+  const f = fixture()
+  append(f, ...Array(9).fill(`test: more`))
+  f.plan.included = [4, 5].map((pr) => ({ pr, head: f.candidates[pr - 2].head }))
+  await land(f)
+  expect(f.plans).toEqual([[1, 4, 5, 6, 7, 8, 9, 10]])
+  await f.pass()
+  expect(merged(f)[0]).toBe(1)
+})
+
+Deno.test(`#1882 new test hints cannot displace a saved plan's sources during review`, async () => {
+  const f = fixture()
+  await f.pass()
+  append(f, ...Array(9).fill(`test: more`))
+  await f.pass()
+  expect(f.events).toEqual([`plan`, `review:null`, `review:run`, `valid`, `publish`])
+})
 
 Deno.test(`a change left out of a merged batch merges first and holds off the next plan`, async () => {
   const f = fixture()

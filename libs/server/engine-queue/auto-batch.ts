@@ -204,10 +204,23 @@ export async function autoBatch(
     if (eligible.length < 2) return batch ? await release(`sources no longer eligible`) : false
     const sources = new Map<number, Source>()
     const selected = batch?.plan.included
-    const page = eligible.filter((r) =>
-      !selected ||
-      selected.some((s) => r.pr === `${repo}#${s.pr}` && s.head === r.head)
-    ).slice(0, READ_POOL)
+    let page = eligible
+    if (selected) {
+      page = eligible.filter((r) =>
+        selected.some((s) => r.pr === `${repo}#${s.pr}` && s.head === r.head)
+      )
+    } else if (eligible.length > READ_POOL) {
+      // Titles only guide reads. The planner checks pinned paths. Keep one ordinary source
+      // and preserve queue order so the first change left out still gets its turn.
+      const hints = new Set(eligible.filter((r) => /^test(?:\([^)]+\))?:/.test(r.title)))
+      if (hints.size >= 2 && hints.size < eligible.length) {
+        const ordinary = eligible.filter((r) => !hints.has(r))
+        const keep = new Set([...hints].slice(0, READ_POOL - 1))
+        for (const r of ordinary.slice(0, READ_POOL - keep.size)) keep.add(r)
+        page = eligible.filter((r) => keep.has(r))
+      }
+    }
+    page = page.slice(0, READ_POOL)
     if (batch?.pr) {
       // A published batch gets one fresh source inspection, after the combined CI read.
       for (const source of batch.sources) {
