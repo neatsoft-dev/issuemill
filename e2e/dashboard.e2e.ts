@@ -116,6 +116,13 @@ test.describe("the operator's Now", () => {
           await gotoApp(page, `/`, running.first())
           const view = `Now at ${width} px, ${scheme}`
           expect(await violationsInMain(page), view).toEqual([])
+          // The keyboard cursor's row has its own background, which muted text must also clear.
+          for (let i = 0; i <= (await running.count()); i++) await page.keyboard.press(`j`)
+          await expect(needs.first(), `${view}: the first row is selected`).toHaveAttribute(
+            `aria-current`,
+            `true`,
+          )
+          expect(await violationsInMain(page), `${view} selected`).toEqual([])
           expect(await overflow(page), `${view} scrolls sideways`).toBeLessThanOrEqual(0)
         }
       }

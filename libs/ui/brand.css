@@ -121,3 +121,15 @@
     --color-primary-muted: oklch(0.78 0.1 200);
   }
 }
+/* Ink's muted text (lightness 0.68) read 4.41:1 on the keyboard cursor's row, where the teal
+   `--color-selected-soft` (30% of the accent) lightens the 0.26 card; 0.70 reads 4.76:1 there,
+   5.82:1 on the bare card and 5.99:1 on the selected row over the 0.15 canvas. Same hue and chroma
+   as ink; the same selectors, so this later import wins. */
+.dark[data-theme="ink"] {
+  --color-muted-foreground: oklch(0.7 0.014 260);
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme-auto][data-theme="ink"] {
+    --color-muted-foreground: oklch(0.7 0.014 260);
+  }
+}
