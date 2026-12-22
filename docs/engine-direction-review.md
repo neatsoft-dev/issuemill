@@ -3,7 +3,8 @@
 The owner keeps a private direction file for each product and each client: the goal, the target
 states in priority order, how to act and what not to do. Every Monday the engine starts one
 read-only run per file. The run compares the work with the direction and files what is missing as
-issues, which the queue then builds. Then it pushes the owner one summary.
+issues, which the queue then builds. Then it pushes the owner one summary. When a review cannot
+start, the job itself pushes one notice.
 
 ## Where the files are
 
@@ -50,6 +51,15 @@ A file with no `repos:` line, an empty one, an entry that is not `owner/repo` or
 checkout for any repository it names is refused. So is a start the lifecycle refuses (no account,
 say). Each prints one line and makes the job exit 1, after the other files had their turn.
 
+The job then sends the owner one [notice](engine-pushes.md), `Direction review could not start`,
+with those lines, one per line. A weekly job that starts and then fails as a whole (`git ls-tree`
+fails, say) sends its one line the same way. A failure before the job starts, such as a missing or
+invalid setting, sends nothing and reaches only the journal. A stop, a failed fetch, a week with no
+direction file, a dry run and a usage error send nothing either. A notice that did not go out adds
+a last line, `direction: the owner was not told: <reason>`. A notice goes out once per title per
+engine day, so a second failing run that day prints that line with the reason `held: this notice
+already went out today`.
+
 ## The run
 
 - **Limits:** model opus at effort medium, $4, 100 turns and 45 minutes per run, in read mode. Its
@@ -83,7 +93,7 @@ The direction text is private. It reaches the run's brief and nothing else:
 - the run's start event, which the dashboard shows, is a note naming only the file id and its kind
   (`direction review of clients/globex (client)`), never the brief's first lines;
 - the job's own output names only the file id, the project and the outcome; a refusal never quotes
-  the file;
+  the file, and the job's notice holds only those output lines;
 - the brief tells the run never to quote or retell the direction in an issue, a comment or the
   push, to name a line to reword by its section and number only, and to give counts only as its
   final answer, which the engine stores as the run's result.
@@ -128,5 +138,6 @@ Run it on the host from the deployed checkout:
 cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:direction-review --dry-run widgets
 ```
 
-The task reaches only the database, writes only the runs folder and runs only `systemctl`,
-`systemd-run`, `git` and `claude`.
+The task reaches only the database and the hosts `infra/scripts/engine-net-hosts.ts` names (the
+ntfy server and `ENGINE_WOODPECKER_URL`), writes only the runs folder and runs only `systemctl`,
+`systemd-run`, `git`, `claude`, `claude-as` and `gitleaks`.

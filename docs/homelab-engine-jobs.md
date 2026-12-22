@@ -253,7 +253,8 @@ A systemd user timer runs the weekly direction review every Monday at 06:00
 ([engine-direction-review.md](engine-direction-review.md)). For each direction file on the memory
 repository's `origin/main`, unless a stop holds, it starts one read-only run in the checkout of the
 first repository the file names, in a unit of its own with a 45-minute deadline. The job itself
-only fetches the memory checkout and starts the runs, so its unit allows 15 minutes. It needs the
+only fetches the memory checkout and starts the runs, and pushes one notice when a review cannot
+start, so its unit allows 15 minutes. It needs the
 memory checkout (`ENGINE_MEMORY_DIR`) and `git` signed in to fetch it.
 
 Install or refresh it:

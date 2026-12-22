@@ -17,6 +17,7 @@ import { type } from "arktype"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import { memoryDir } from "@server/engine-report/memory.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
+import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
 import {
   type CommandAnswer,
   costSince,
@@ -78,6 +79,8 @@ export interface DirectionDeps extends
   weekCost(): Promise<number>
   /** Runs `git` with `args`. */
   git(args: string[]): Promise<CommandAnswer>
+  /** Tells the owner that a review could not start. */
+  push(push: Push): Promise<PushOutcome>
 }
 
 /** The direction review's database reads. */
@@ -322,10 +325,30 @@ export const directionInput = (
 })
 
 /**
+ * Sends the owner one notice naming `faults`, the weekly job's lines for what could not start, when
+ * there are any. A notice that did not go out adds one last line to `answer`.
+ */
+async function tellOwner(
+  deps: DirectionDeps,
+  answer: CommandAnswer,
+  faults: string[],
+): Promise<CommandAnswer> {
+  if (faults.length === 0) return answer
+  const { sent, detail } = await deps.push({
+    kind: PushKind.Notice,
+    title: `Direction review could not start`,
+    body: faults.join(`\n`),
+  })
+  return sent
+    ? answer
+    : { ...answer, text: `${answer.text}\ndirection: the owner was not told: ${detail}` }
+}
+
+/**
  * The weekly job: stops on {@link engineStop} with exit 0; else, for each direction file, gets
  * its run ready and starts it unless {@link fileStop} holds. One line per file, naming only the
  * file, the project and the outcome. A refused file or a failed start is exit 1, after the other
- * files had their turn.
+ * files had their turn, and their lines go to the owner in one notice ({@link tellOwner}).
  */
 async function live(deps: DirectionDeps): Promise<CommandAnswer> {
   const stop = await engineStop(deps)
@@ -333,14 +356,17 @@ async function live(deps: DirectionDeps): Promise<CommandAnswer> {
   const lines: string[] = []
   const ids = await listIds(deps, lines)
   if (ids.length === 0) lines.push(`direction: no direction file on origin/main`)
-  let code = 0
+  const faults: string[] = []
+  const fault = (line: string) => {
+    lines.push(line)
+    faults.push(line)
+  }
   for (const id of ids) {
     const ready = await prepare(deps, id, false).catch((error) => ({
       refused: (error as Error).message,
     }))
     if (`refused` in ready) {
-      lines.push(`direction ${id}: refused: ${ready.refused}`)
-      code = 1
+      fault(`direction ${id}: refused: ${ready.refused}`)
       continue
     }
     const at = `direction ${id} (${projectOf(ready.cwd)})`
@@ -354,11 +380,10 @@ async function live(deps: DirectionDeps): Promise<CommandAnswer> {
       if (!body.success) throw new Error(body.error)
       lines.push(`${at}: started ${JSON.stringify(body.output)}`)
     } catch (error) {
-      lines.push(`${at}: could not start: ${(error as Error).message}`)
-      code = 1
+      fault(`${at}: could not start: ${(error as Error).message}`)
     }
   }
-  return { code, text: lines.join(`\n`) }
+  return tellOwner(deps, { code: faults.length ? 1 : 0, text: lines.join(`\n`) }, faults)
 }
 
 /** A dry run of file `id`: what `claude` would file. Starts and files nothing. */
@@ -390,6 +415,7 @@ export async function main(args: readonly string[], deps: DirectionDeps): Promis
   try {
     return `live` in parsed ? await live(deps) : await dry(deps, parsed.dry)
   } catch (error) {
-    return { code: 1, text: `the direction review could not run: ${(error as Error).message}` }
+    const line = `the direction review could not run: ${(error as Error).message}`
+    return tellOwner(deps, { code: 1, text: line }, `live` in parsed ? [line] : [])
   }
 }

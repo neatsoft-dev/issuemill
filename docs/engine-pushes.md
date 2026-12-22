@@ -20,11 +20,11 @@ an ntfy server: your own in `ENGINE_NTFY_URL`, or, without it, the host's accoun
 | `ENGINE_PUSHES_LIVE`   | `false`                    | `true` on the live instance only                                         |
 | `ENGINE_ACCOUNTS_FILE` | `infra/envs/.env.accounts` | Where the owner's server, token and real topic are                       |
 
-They go in `infra/envs/.env`, which the units' commands read too. The tick's and the dispatcher's
-network permission names the host of the server the pushes go to: that of `ENGINE_NTFY_URL`, or
-without it that of the account tokens file's `NTFY_URL`; a file that is missing or cannot be read
-adds no host (`infra/scripts/engine-net-hosts.ts`). Of the
-account tokens file, only the `NTFY_URL`, `NTFY_TOPIC` and `NTFY_TOKEN` lines are read. No token is
+They go in `infra/envs/.env`, which the units' commands read too. The network permission of the
+tick, the dispatcher and the weekly direction review names the host of the server the pushes go to:
+that of `ENGINE_NTFY_URL`, or without it that of the account tokens file's `NTFY_URL`; a file that
+is missing or cannot be read adds no host (`infra/scripts/engine-net-hosts.ts`). Of the account
+tokens file, only the `NTFY_URL`, `NTFY_TOPIC` and `NTFY_TOKEN` lines are read. No token is
 ever printed, and an invalid setting is refused by its name, never its value. The `engine:tick` and
 `engine:dispatch` tasks may read `infra/envs/.env.accounts` and, when `ENGINE_ACCOUNTS_FILE` is set
 in `infra/envs/.env` or in the shell (which wins), that file too
@@ -114,7 +114,9 @@ Neither the daily report nor a red main sends a push
 ([engine-report.md](engine-report.md#the-push)). The dispatcher's trouble pushes, "gh failed" and
 "nothing to start"
 ([engine-queue.md](engine-queue.md#trouble-pushes)), and its standstill pushes
-([engine-queue.md](engine-queue.md#standstill-pushes)) go through this module.
+([engine-queue.md](engine-queue.md#standstill-pushes)) go through this module. So does the weekly
+direction review's notice when a review cannot start
+([engine-direction-review.md](engine-direction-review.md#what-the-job-does)).
 
 `fitPush` (`libs/server/engine-pushes/fit.ts`) cuts a longer text to a push's size: whole `- `
 items go from the end, and a last line names how many went and the command that shows them all.
