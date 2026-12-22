@@ -59,7 +59,7 @@ Settle these in the brief:
   uses. Search open and merged PRs by the issue number and the failing test's or symptom's name
   (`gh pr list --repo <owner>/<repo> --state all --search "<name>"`). A PR other than your own claim
   already fixes the issue → start no implementer: end `waiting` with it in `waits_on`, or, when it
-  merged, close the issue with a comment that links it and end `done`.
+  merged, close the issue with a comment linking it; end `done`.
 - **Facts checked.** Run the done-when once, read-only, against the real thing (reproduce the bug
   end to end, call the API, rehearse the command). The block has one line per fact the brief states:
   the fact, its command, its output. Mark an unverified fact `unchecked`: the implementer
@@ -72,10 +72,10 @@ Settle these in the brief:
   it (`bash -c` for a pipeline). A fact about an outside source quotes its page's words and URL.
 - **Measured scope.** Measure every count, list or limit: run the proposed check
   across the repository and give its count, re-grep each line it names, read `uptime` before a
-  change that adds CI parallelism, and list every caller of a path a security fix guards. An issue
-  you file states its scope the same way.
+  change that adds CI parallelism, and list every caller of a path a security fix guards. Scope an
+  issue you file the same way.
 - **Tests to run.** Search all test files for each changed module, route, component, table and
-  deleted file. List each file by its exact, existing path (never a folder), a file that runs for
+  deleted file. List each file by its exact, existing path (no folder), a file that runs for
   minutes with `--filter "<test name>"`, and one mutation check per decision the done-when names.
 - **Design of the change.** The home of any general helper, by the `shared-libs` skill.
 - **Edge cases and invariants** (empty, duplicate, concurrent and failing input, each state of a
@@ -90,12 +90,12 @@ Settle these in the brief:
 - Commit and push after each passing step. You and it push with
   `run_in_background` inside `timeout 2400` (4200 with a full check) and wait on its output in the
   same turn under a deadline. Run the full check once, after the scoped tests pass; a
-  `FULL_CHECK=1` push counts. The host is loaded when `Load`
-  shows user CPU pressure above 40% or a CI backlog above 4 pending, or when `uptime`'s 1-minute
-  load exceeds `nproc` before a test run. Loaded → run each scoped test once plus format, lint and
-  type check, leave the full check, whole integration files and browser tests to CI, and say so
-  in the PR body. Brief reviewers the same. Before review, run the guards task the repo's
-  `AGENTS.md` names, if any, loaded or not.
+  `FULL_CHECK=1` push counts. The host is loaded when `Load` shows CPU pressure above 40% or a CI
+  backlog above 4, or `uptime`'s 1-minute load exceeds `nproc` before a test run. Loaded → run each
+  scoped test once plus format, lint and type check; run a test file that took over 3 minutes only
+  once, even after a fix, then only its failed tests; leave the full check, whole integration files
+  and browser tests to CI, saying so in the PR body. Brief reviewers the same. Before
+  review, run any guards task `AGENTS.md` names, loaded or not.
 - Before review, the PR body holds two lists. `New tests`: each new test, run on the old
   code (loaded or not), with its failing assertion, never a missing import or timeout; one that
   cannot fail there (a new module, behaviour kept) gives a red `Mutation:` line instead. `Siblings`:
@@ -108,11 +108,11 @@ Settle these in the brief:
 - An uncorrected fact in the brief or issue proves wrong → push, stop and report it with proof;
   never build around it.
 - Before reporting, re-read every claim in the PR body and new comments against
-  code or a measurement, give each fact they state its own line in the facts file, and grep
-  every path and test name they name. Each "What changed" or "Checks" bullet ends with
-  `(fact: <name>)` or `(fact: none)`; a Checks bullet also with `(at <short head>)`. Grep the docs
-  for the issue number and for lists the change makes untrue, and docs and comments
-  for the replaced behaviour's names and phrases; fix each hit in the same PR. After a conflict,
+  code or a measurement, give each fact its own line in the facts file, and grep
+  every path and test name. Each "What changed" or "Checks" bullet ends with
+  `(fact: <name>)` or `(fact: none)`; a Checks bullet also with `(at <short head>)`. Grep the
+  docs for the issue number and lists now untrue, docs and comments for the replaced behaviour's
+  names and phrases; fix each hit in the same PR. After a conflict,
   check each comment still sits above its line.
 - You and it keep `rm`, heredocs, zsh-only syntax and `cd ~/...` out of shell commands, writing
   files (`.woodpecker` too) with Write and Edit, running a multi-line script from a file,
