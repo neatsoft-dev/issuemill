@@ -74,11 +74,15 @@ export async function repairBatch(
     (leads === LeadState.Ended && await deps.redHeads.has(pr.pr, head, RedAct.Retaken))
   ) return
   const view = await deps.github.mergeView(pr.pr)
-  const [main] = await deps.github.mainCommits(repoOf(pr.pr))
+  const repo = repoOf(pr.pr)
+  const [main] = await deps.github.mainCommits(repo)
+  if (!main || !/^[0-9a-f]{40}$/.test(main.oid) || main.state !== `SUCCESS`) return
+  // GitHub can leave baseRefOid behind. Verify the checked commit against the live default tip.
+  const tip = await deps.github.defaultTip(repo)
   const required = [...pr.checks.required]
   if (
-    !main || !/^[0-9a-f]{40}$/.test(main.oid) || main.state !== `SUCCESS` ||
-    !view.labels || view.headRefOid !== head || view.baseRefOid !== main.oid ||
+    view.baseRefName !== tip.branch || tip.oid !== main.oid ||
+    !view.labels || view.headRefOid !== head ||
     itemOf(pr.pr, view) !== item || await sourceHold(view, required, deps.ci)
   ) return
   if (item !== pr.pr) {

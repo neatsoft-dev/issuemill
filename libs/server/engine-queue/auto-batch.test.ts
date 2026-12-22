@@ -235,8 +235,14 @@ Deno.test(`#1891 no room or owner hold defers repair, a refused start gives the 
       { labels: [{ name: `manual` }] },
       { author: { login: `other` } },
       { isCrossRepository: true },
-      { headRefOid: head },
-      { baseRefOid: head },
+      {
+        headRefOid: head,
+        comments: [{
+          author: { login: `acme` },
+          body: `<!-- agent -->\n<!-- gate-passed ${head} -->`,
+        }],
+      },
+      { baseRefName: `release` },
       { comments: [] },
       { statusCheckRollup: [] },
     ]
@@ -245,9 +251,15 @@ Deno.test(`#1891 no room or owner hold defers repair, a refused start gives the 
     await f.pass()
   }
   f.gh.mergeViews.set(pr.pr, view)
-  f.gh.mainCommits.set(repo, [{ oid: head, state: `SUCCESS`, contexts: [] }])
+  f.gh.defaultBranches.set(repo, `trunk`)
   await f.pass()
-  f.gh.mainCommits.set(repo, [{ oid: base, state: `SUCCESS`, contexts: [] }])
+  f.gh.defaultBranches.set(repo, `main`)
+  f.gh.branchHeads.set(repo, head)
+  await f.pass()
+  f.gh.branchHeads.delete(repo)
+  f.gh.failing.add(`default-tip ${repo}`)
+  await f.pass()
+  f.gh.failing.delete(`default-tip ${repo}`)
   f.batches.enabled = async () => false
   await f.pass()
   f.batches.enabled = async () => true
@@ -277,7 +289,7 @@ Deno.test(`#1891 a warned rejection holds only the affected head and authorizes 
   expect(leads.started).toEqual([])
 })
 
-Deno.test(`#1891 a deferred repair follows the same head to the new green main`, async () => {
+Deno.test(`#1891 a BEHIND repair follows green main despite a stale PR base`, async () => {
   const f = fixture()
   const leads = fakeLeads()
   f.ports.startLead = leads.startLead
@@ -290,9 +302,13 @@ Deno.test(`#1891 a deferred repair follows the same head to the new green main`,
   f.ports.room = roomOf()
   const pr = f.candidates[0].pr
   const tip = `e`.repeat(40)
-  f.gh.mergeViews.set(pr, { ...f.gh.mergeViews.get(pr) as object, baseRefOid: tip })
-  f.gh.mainCommits.set(repo, [{ oid: tip, state: `FAILURE`, contexts: [] }])
+  f.gh.mergeViews.set(pr, { ...f.gh.mergeViews.get(pr) as object, mergeStateStatus: `BEHIND` })
+  f.gh.mainCommits.set(repo, [])
   await f.pass()
+  for (const state of [null, `PENDING`, `FAILURE`] as const) {
+    f.gh.mainCommits.set(repo, [{ oid: tip, state, contexts: [] }])
+    await f.pass()
+  }
   expect(leads.started).toEqual([])
   f.gh.mainCommits.set(repo, [{ oid: tip, state: `SUCCESS`, contexts: [] }])
   await f.pass()
@@ -312,6 +328,7 @@ Deno.test(`#1891 a refused second repair leaves one real start after capacity re
   await f.pass()
   expect(attempts).toBe(1)
   heads.ended = true
+  f.gh.mainCommits.set(repo, [{ oid: `e`.repeat(40), state: `SUCCESS`, contexts: [] }])
   await f.pass()
   expect(attempts).toBe(2)
   await f.pass()
