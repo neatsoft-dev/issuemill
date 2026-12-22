@@ -600,6 +600,10 @@
     "@spy4x/validation": "jsr:@spy4x/validation@1.143.1",
     "@spy4x/platform": "jsr:@spy4x/platform@1.148.0",
     "@spy4x/server": "jsr:@spy4x/server@1.143.1",
+    // Short-term pin: only the Valkey store takes 1.153.1, which retries the first connection
+    // (spy4x/issuemill#1811). The rest of `server` 1.153.1 needs the `subscriber_send_locks` table,
+    // so drop this entry when Seed's migration for it arrives and `server` moves as a whole.
+    "@spy4x/server/kv": "jsr:@spy4x/server@1.153.1/kv",
     "@spy4x/realtime": "jsr:@spy4x/realtime@1.143.1",
     // The codec an old page still runs, which apps/spa/src/realtime/index.test.ts checks against.
     // Named here, not inline, so `deno install` keeps it in deno.lock.

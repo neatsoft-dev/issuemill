@@ -81,7 +81,7 @@ export const GROUPS: TestGroup[] = [
     ],
   },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
-  // The cache's test starts the API's cache module in a child `deno` against a closed local port.
+  // The cache's test starts the API's cache module in a child `deno` against a fake local Valkey.
   {
     flags: [`--allow-net=127.0.0.1`, `--allow-run`, `--allow-read`],
     paths: [`apps/api/services/cache.test.ts`],
