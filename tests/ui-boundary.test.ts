@@ -9,9 +9,9 @@
  */
 
 import { relative } from "@std/path"
-import { walk } from "@std/fs/walk"
 import { checkModule, DEFAULT_FORBIDDEN_NAMES } from "@spy4x/preact-system/boundary"
 import { registerBoundaryTests } from "@spy4x/preact-system/boundary-runner"
+import { sourceFiles } from "./source-files.ts"
 
 const root = new URL("../", import.meta.url)
 
@@ -30,14 +30,7 @@ registerBoundaryTests({
 
 Deno.test("no app imports RailShell: every app's frame is the library's AppShell", async () => {
   const appsDir = new URL("apps/", root).pathname
-  const files: string[] = []
-  for await (
-    const entry of walk(appsDir, {
-      exts: [".ts", ".tsx"],
-      includeDirs: false,
-      skip: [/\/(node_modules|dist|build|\.vite)\//],
-    })
-  ) files.push(entry.path)
+  const files = await sourceFiles(root, "apps")
   // An empty walk would pass silently, so require the SPA's frame wiring.
   if (!files.some((file) => file.endsWith("apps/spa/src/views/AppShell.tsx"))) {
     throw new Error(`The walk of ${appsDir} missed apps/spa/src/views/AppShell.tsx.`)

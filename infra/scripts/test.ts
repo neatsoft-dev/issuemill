@@ -390,6 +390,8 @@ export const GROUPS: TestGroup[] = [
   },
   // Looks for Dockerfiles in every directory.
   { flags: [`--allow-read=.`], paths: [`tests/dockerfiles.test.ts`] },
+  // Walks a tree of its own in a temp folder.
+  { flags: [`--allow-read`, `--allow-write`], paths: [`tests/source-files.test.ts`] },
   { flags: [], paths: [`tests/load/group-plan.test.ts`] },
   // Pushes from a git repository of its own in a temp folder, with a fake deno first on PATH.
   {

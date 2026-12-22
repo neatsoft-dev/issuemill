@@ -4,9 +4,9 @@
  * code names fails too. The failure list is the translator's work list (`TRANSLATING.md`).
  */
 import { expect } from "@std/expect"
-import { walk } from "@std/fs/walk"
 import { checkCatalogs, findUnusedKeys } from "@spy4x/platform/universal/i18n"
 import { LANGUAGES } from "@domain/identity"
+import { sourceFiles } from "../tests/source-files.ts"
 import { importCatalog, NAMESPACES, readCatalogs } from "./stamp.ts"
 
 const root = new URL(`../`, import.meta.url)
@@ -15,13 +15,9 @@ const root = new URL(`../`, import.meta.url)
 async function sourceTexts(): Promise<string[]> {
   const texts: string[] = []
   for (const folder of [`apps`, `libs`]) {
-    for await (
-      const entry of walk(new URL(folder, root), {
-        exts: [`.ts`, `.tsx`],
-        includeDirs: false,
-        skip: [/\/(node_modules|dist|build|\.vite)\//, /\.test\.tsx?$/],
-      })
-    ) texts.push(await Deno.readTextFile(entry.path))
+    for (const path of await sourceFiles(root, folder)) {
+      if (!/\.test\.tsx?$/.test(path)) texts.push(await Deno.readTextFile(path))
+    }
   }
   // An empty walk would find every key unused, and a wrong root would pass nothing: require both.
   if (texts.length < 100) throw new Error(`The walk of apps and libs found ${texts.length} files.`)
