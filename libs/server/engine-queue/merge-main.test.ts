@@ -1,7 +1,7 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
-import { join } from "@std/path"
+import { dirname, join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "./github.ts"
 import { mergeGreen, NO_RULE } from "./merge-green.ts"
@@ -38,6 +38,12 @@ async function git(dir: string, ...args: string[]): Promise<string> {
 
 const ok = (stdout = ``): RunCommandResult => ({ success: true, code: 0, stdout, stderr: `` })
 
+/** What a commit of the rig writes: a text, a program, a link, a submodule, `null` to delete. */
+type Files = Record<
+  string,
+  string | null | { executable: string } | { link: string } | { submodule: string }
+>
+
 /**
  * A main checkout of `shop` under a temporary home with a bare `origin`. `main` starts with
  * `a.txt`, `b.txt` and a lock; {@link BRANCH} forks from it. `branch` and `main` commit `files` on
@@ -53,13 +59,31 @@ async function rig(initial = `a\n`) {
   await git(home, `init`, `-q`, `--bare`, `-b`, `main`, bare)
   await git(main, `init`, `-q`, `-b`, `main`)
   await git(main, `remote`, `add`, `origin`, bare)
-  const commit = async (on: string, files: Record<string, string>) => {
+  const commit = async (on: string, files: Files) => {
     await git(main, `checkout`, `-q`, on)
     for (const [path, text] of Object.entries(files)) {
-      await Deno.writeTextFile(join(main, path), text)
+      const file = join(main, path)
+      await Deno.mkdir(dirname(file), { recursive: true })
+      if (typeof text === `string`) await Deno.writeTextFile(file, text)
+      else if (text === null) await Deno.remove(file)
+      else if (`executable` in text) {
+        await Deno.writeTextFile(file, text.executable)
+        await Deno.chmod(file, 0o755)
+      } else {
+        await Deno.remove(file).catch(() => null)
+        let entry: string
+        if (`link` in text) {
+          // `git` writes the link: `Deno.symlink` needs a grant the group does not have.
+          const blob = join(home, `link`)
+          await Deno.writeTextFile(blob, text.link)
+          entry = `120000,${await git(main, `hash-object`, `-w`, blob)}`
+        } else entry = `160000,${text.submodule}`
+        await git(main, `update-index`, `--add`, `--cacheinfo`, `${entry},${path}`)
+        await git(main, `checkout`, `--`, path)
+      }
     }
-    await git(main, `add`, `.`)
-    await git(main, `commit`, `-q`, `-m`, `change ${on}`)
+    await git(main, `add`, `-A`)
+    await git(main, `commit`, `-q`, `--allow-empty`, `-m`, `change ${on}`)
     await git(main, `push`, `-q`, `origin`, on)
     const head = await git(main, `rev-parse`, `HEAD`)
     await git(main, `checkout`, `-q`, `--detach`)
@@ -71,10 +95,18 @@ async function rig(initial = `a\n`) {
   const state = {
     calls: [] as string[][],
     install: (_dir: string, _frozen: boolean): Promise<RunCommandResult> => Promise.resolve(ok()),
+    /** Every other `deno` command: a generator. */
+    generate: (_dir: string, _argv: string[]): Promise<RunCommandResult> => Promise.resolve(ok()),
   }
   const run: ScratchRun = (argv, options) => {
     state.calls.push(argv)
-    if (argv[0] === `deno`) return state.install(options.cwd!, argv.includes(`--frozen`))
+    // A generator comes behind `timeout`, as a push does.
+    const inner = argv[0] === `timeout` ? argv.slice(3) : argv
+    if (inner[0] === `deno`) {
+      return inner[1] === `install`
+        ? state.install(options.cwd!, inner.includes(`--frozen`))
+        : state.generate(options.cwd!, inner)
+    }
     if (argv[0] !== `git`) return runCommand(argv, options)
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
   }
@@ -83,8 +115,16 @@ async function rig(initial = `a\n`) {
     home,
     main,
     state,
-    branch: (files: Record<string, string>) => commit(BRANCH, files),
-    onMain: (files: Record<string, string>) => commit(`main`, files),
+    branch: (files: Files) => commit(BRANCH, files),
+    onMain: (files: Files) => commit(`main`, files),
+    /** Commits `files` on main and starts {@link BRANCH} over from it. */
+    async start(files: Files) {
+      await commit(`main`, files)
+      await git(main, `branch`, `-f`, BRANCH, `main`)
+      await git(main, `push`, `-q`, `-f`, `origin`, BRANCH)
+    },
+    /** The `deno` commands that ran. */
+    denos: () => state.calls.filter((argv) => argv.includes(`deno`)),
     /** Merges main into the PR whose gate passed on `head`. */
     merge: (head: string, over: Partial<MergeMainPull> = {}) =>
       merge({ pr: PR, head, base: `main`, branch: BRANCH, fork: false, ...over }),
@@ -497,3 +537,574 @@ for (
     }
   })
 }
+
+// Conflicts in generated files and version pins (docs/engine-queue.md, "A conflicting PR").
+
+type Rig = Awaited<ReturnType<typeof rig>>
+
+const LIST = `.ringmaster/generated.json`
+const RUN = [[`deno`, `task`, `llms`]]
+const listOf = (...files: string[]) => JSON.stringify({ files, run: RUN })
+
+/** A manifest pinning `@a/b` at `version`, its `name` far enough from the pin to merge apart. */
+const manifest = (version: string, name = `x`) =>
+  `{\n  "imports": {\n    "@a/b": "jsr:@a/b@${version}"\n  },\n\n\n\n  "name": "${name}"\n}\n`
+
+/** Two pins on adjacent lines, so a change of either is one conflict block. */
+const twoPins = (a: string, b: string) =>
+  `{\n"imports": {\n"a": "jsr:@a/a@${a}",\n"b": "jsr:@a/b@${b}"\n}\n}\n`
+
+/** A generator that writes `files` into the scratch tree. */
+const writes = (files: Record<string, string>) => async (dir: string) => {
+  for (const [path, text] of Object.entries(files)) {
+    await Deno.mkdir(dirname(join(dir, path)), { recursive: true })
+    await Deno.writeTextFile(join(dir, path), text)
+  }
+  return ok()
+}
+
+/**
+ * A rig whose branch and main changed `base` as `pr` and `main`, handed to `check`; every
+ * leftover must be gone afterwards.
+ */
+async function diverged(
+  files: { base: Files; pr: Files; main: Files },
+  check: (r: Rig, head: string) => Promise<void>,
+) {
+  const r = await rig()
+  try {
+    await r.start(files.base)
+    const head = await r.branch(files.pr)
+    await r.onMain(files.main)
+    await check(r, head)
+    expect(await r.leftovers()).toEqual(CLEAN)
+  } finally {
+    await r.cleanup()
+  }
+}
+
+/** Merges and expects the settled files `settled` pushed. */
+async function pushed(r: Rig, head: string, settled: string[]) {
+  expect(await r.merge(head)).toEqual({
+    kind: MainMerged.Pushed,
+    head: await r.remote(),
+    lock: false,
+    settled,
+  })
+  expect(r.pushes()).toBe(1)
+}
+
+/** Merges and expects a stop saying `why`, with nothing pushed. */
+async function stops(r: Rig, head: string, why: string) {
+  expect(await r.merge(head)).toEqual({ kind: MainMerged.Stopped, why })
+  expect(r.pushes()).toBe(0)
+  expect(await r.remote()).toBe(head)
+}
+
+Deno.test(`a lock-only conflict never reads the generated list or runs a generator`, () =>
+  diverged({
+    base: { [LIST]: listOf(`llms.txt`) },
+    pr: { "deno.lock": `lock branch\n` },
+    main: { "deno.lock": `lock main\n` },
+  }, async (r, head) => {
+    expect(await r.merge(head)).toEqual({
+      kind: MainMerged.Pushed,
+      head: await r.remote(),
+      lock: true,
+    })
+    expect(r.state.calls.some((argv) => argv.includes(`ls-tree`))).toBe(false)
+    expect(r.denos().map((argv) => argv[1])).toEqual([`install`, `install`])
+  }))
+
+for (
+  const [what, pr, main, kept] of [
+    [`main's higher version`, `1.1.0`, `1.2.0`, `1.2.0`],
+    [`the PR's higher version`, `1.3.0`, `1.2.0`, `1.3.0`],
+  ]
+) {
+  Deno.test(`a conflict in a pin alone takes ${what}, settles the lock and pushes`, () =>
+    diverged({
+      base: { "deno.json": manifest(`1.0.0`) },
+      pr: { "deno.json": manifest(pr) },
+      main: { "deno.json": manifest(main) },
+    }, async (r, head) => {
+      await pushed(r, head, [`deno.json`])
+      expect(await r.file(`deno.json`)).toBe(manifest(kept).trim())
+      expect(r.denos().map((argv) => argv.join(` `))).toEqual([
+        `deno install`,
+        `deno install --frozen`,
+      ])
+    }))
+}
+
+Deno.test(`the PR's other edit to a manifest survives its pin conflict`, () =>
+  diverged({
+    base: { "deno.json": manifest(`1.0.0`) },
+    pr: { "deno.json": manifest(`1.1.0`, `renamed`) },
+    main: { "deno.json": manifest(`1.2.0`) },
+  }, async (r, head) => {
+    await pushed(r, head, [`deno.json`])
+    expect(await r.file(`deno.json`)).toBe(manifest(`1.2.0`, `renamed`).trim())
+  }))
+
+Deno.test(`a settled pin alone also runs the list's commands`, () =>
+  diverged({
+    base: { [LIST]: listOf(`llms.txt`), "llms.txt": `old\n`, "deno.json": manifest(`1.0.0`) },
+    pr: { "deno.json": manifest(`1.1.0`) },
+    main: { "deno.json": manifest(`1.2.0`) },
+  }, async (r, head) => {
+    r.state.generate = writes({ "llms.txt": `generated\n` })
+    await pushed(r, head, [`deno.json`])
+    expect(await r.file(`llms.txt`)).toBe(`generated`)
+  }))
+
+Deno.test(`an invalid list does not stop a conflict that needs none`, () =>
+  diverged({
+    base: { [LIST]: `{`, "deno.json": manifest(`1.0.0`) },
+    pr: { "deno.json": manifest(`1.1.0`) },
+    main: { "deno.json": manifest(`1.2.0`) },
+  }, (r, head) => pushed(r, head, [`deno.json`])))
+
+Deno.test(`a listed manifest is taken from main as a generated file, whatever changed in it`, () =>
+  diverged({
+    base: { [LIST]: listOf(`deno.json`), "deno.json": manifest(`1.0.0`) },
+    pr: { "deno.json": manifest(`^3.0.0`) },
+    main: { "deno.json": manifest(`^2.0.0`) },
+  }, async (r, head) => {
+    await pushed(r, head, [`deno.json`])
+    expect(await r.file(`deno.json`)).toBe(manifest(`^2.0.0`).trim())
+  }))
+
+Deno.test(`conflicts in a pin and the lock are settled together`, () =>
+  diverged({
+    base: { "deno.json": manifest(`1.0.0`) },
+    pr: { "deno.json": manifest(`1.1.0`), "deno.lock": `lock branch\n` },
+    main: { "deno.json": manifest(`1.2.0`), "deno.lock": `lock main\n` },
+  }, async (r, head) => {
+    await pushed(r, head, [`deno.json`, `deno.lock`])
+    expect(await r.file(`deno.lock`)).toBe(`lock main`)
+    expect(await r.file(`deno.json`)).toBe(manifest(`1.2.0`).trim())
+  }))
+
+for (
+  const [what, base, pr, main] of [
+    [`the PR lowered a pin`, manifest(`1.2.0`), manifest(`1.0.0`), manifest(`1.3.0`)],
+    [`main lowered a pin`, manifest(`1.2.0`), manifest(`1.3.0`), manifest(`1.0.0`)],
+    [`a range changed`, manifest(`^1.0.0`), manifest(`^1.1.0`), manifest(`^1.2.0`)],
+    [
+      `the block holds another edit`,
+      twoPins(`1.0.0`, `1.0.0`),
+      twoPins(`1.1.0`, `1.0.0`).replace(`"b"`, `"c"`),
+      twoPins(`1.2.0`, `1.0.0`),
+    ],
+    [`the PR deleted it`, manifest(`1.0.0`), null, manifest(`1.2.0`)],
+  ]
+) {
+  Deno.test(`a manifest conflict where ${what} stops the merge, naming the file`, () =>
+    diverged({
+      base: { "deno.json": base },
+      pr: { "deno.json": pr },
+      main: { "deno.json": main },
+    }, async (r, head) => {
+      await stops(r, head, `these files conflict: "deno.json"`)
+      expect(r.denos()).toEqual([])
+    }))
+}
+
+Deno.test(`a conflict in a generated file takes main's and runs the generator in the tree`, () =>
+  diverged({
+    base: { [LIST]: listOf(`llms.txt`), "llms.txt": `old\n` },
+    pr: { "llms.txt": `branch\n` },
+    main: { "llms.txt": `main\n` },
+  }, async (r, head) => {
+    const seen: string[] = []
+    r.state.generate = async (dir) => {
+      seen.push(dir, await Deno.readTextFile(join(dir, `llms.txt`)))
+      return writes({ "llms.txt": `generated\n` })(dir)
+    }
+    await pushed(r, head, [`llms.txt`])
+    expect(await r.file(`llms.txt`)).toBe(`generated`)
+    expect(seen).toEqual([
+      expect.stringContaining(join(r.home, `.local`, `state`, `issuemill`, `pins`)),
+      `main\n`,
+    ])
+    expect(r.denos()).toEqual([
+      [`timeout`, `--kill-after=5s`, `600s`, `deno`, `task`, `llms`],
+    ])
+  }))
+
+Deno.test(`a generator's new, changed and deleted files in a listed folder are pushed`, () =>
+  diverged({
+    base: { [LIST]: listOf(`llms/`), "llms/[a].txt": `old\n`, "llms/gone.txt": `gone\n` },
+    pr: { "llms/[a].txt": `branch\n` },
+    main: { "llms/[a].txt": `main\n` },
+  }, async (r, head) => {
+    r.state.generate = async (dir) => {
+      await Deno.remove(join(dir, `llms/gone.txt`))
+      return writes({ "llms/[a].txt": `all\n`, "llms/new.txt": `new\n` })(dir)
+    }
+    await pushed(r, head, [`llms/[a].txt`])
+    expect(await r.file(`llms/[a].txt`)).toBe(`all`)
+    expect(await r.file(`llms/new.txt`)).toBe(`new`)
+    await expect(r.file(`llms/gone.txt`)).rejects.toThrow()
+  }))
+
+Deno.test(`conflicts in a generated file, a pin and the lock are settled together`, () =>
+  diverged({
+    base: { [LIST]: listOf(`llms.txt`), "llms.txt": `old\n`, "deno.json": manifest(`1.0.0`) },
+    pr: { "llms.txt": `branch\n`, "deno.json": manifest(`1.1.0`), "deno.lock": `lock branch\n` },
+    main: { "llms.txt": `main\n`, "deno.json": manifest(`1.2.0`), "deno.lock": `lock main\n` },
+  }, async (r, head) => {
+    r.state.generate = writes({ "llms.txt": `generated\n` })
+    await pushed(r, head, [`deno.json`, `deno.lock`, `llms.txt`])
+    expect(await r.file(`llms.txt`)).toBe(`generated`)
+    expect(await r.file(`deno.json`)).toBe(manifest(`1.2.0`).trim())
+    expect(r.denos().map((argv) => argv.at(-1))).toEqual([`install`, `--frozen`, `llms`])
+  }))
+
+Deno.test(`a settled merge that leaves main's tree is not taken for a landed PR`, () =>
+  diverged({
+    base: { [LIST]: listOf(`llms.txt`), "llms.txt": `old\n` },
+    pr: { "llms.txt": `branch\nmore\n` },
+    main: { "llms.txt": `main\n` },
+  }, async (r, head) => {
+    const asked: string[] = []
+    const confirmLanding = (commit: string) => Promise.resolve(asked.push(commit) > 0)
+    expect((await r.merge(head, { confirmLanding })).kind).toBe(MainMerged.Pushed)
+    expect(asked).toEqual([])
+  }))
+
+Deno.test(`a landed PR whose only conflict is a pin is still closed, not settled`, () =>
+  diverged({
+    base: { "deno.json": twoPins(`1.0.0`, `1.0.0`) },
+    pr: { "deno.json": twoPins(`1.1.0`, `1.0.0`) },
+    main: { "deno.json": twoPins(`1.1.0`, `1.1.0`) },
+  }, async (r, head) => {
+    expect((await r.merge(head, { confirmLanding: yes })).kind).toBe(MainMerged.Landed)
+    expect(r.pushes()).toBe(0)
+  }))
+
+Deno.test(`a generated and an ordinary file in conflict stop naming both, with no deno run`, () =>
+  diverged({
+    base: { [LIST]: listOf(`llms.txt`), "llms.txt": `old\n` },
+    pr: { "llms.txt": `branch\n`, "a.txt": `branch\n` },
+    main: { "llms.txt": `main\n`, "a.txt": `main\n` },
+  }, async (r, head) => {
+    await stops(r, head, `these files conflict: "a.txt", "llms.txt"`)
+    expect(r.denos()).toEqual([])
+  }))
+
+Deno.test(`a list that only the PR's branch has does not count`, () =>
+  diverged({
+    base: { "llms.txt": `old\n` },
+    pr: { [LIST]: listOf(`llms.txt`), "llms.txt": `branch\n` },
+    main: { "llms.txt": `main\n` },
+  }, async (r, head) => {
+    await stops(r, head, `these files conflict: "llms.txt"`)
+    expect(r.denos()).toEqual([])
+  }))
+
+for (
+  const [what, list, reason] of [
+    [`no list`, null, ``],
+    [`an invalid list`, `{`, `; the generated files list in acme/shop is not JSON`],
+    [
+      `a symlink as the list`,
+      { link: `../llms.txt` },
+      `; the generated files list in acme/shop is no regular file`,
+    ],
+  ] as const
+) {
+  Deno.test(`with ${what} on main, a generated file's conflict stops the merge`, () =>
+    diverged({
+      base: { "llms.txt": `old\n`, ...(list === null ? {} : { [LIST]: list }) },
+      pr: { "llms.txt": `branch\n` },
+      main: { "llms.txt": `main\n` },
+    }, async (r, head) => {
+      await stops(r, head, `these files conflict: "llms.txt"${reason}`)
+      expect(r.denos()).toEqual([])
+    }))
+}
+
+/** A conflict in the generated `llms.txt` alone. */
+const generatedConflict = {
+  base: { [LIST]: listOf(`llms.txt`), "llms.txt": `old\n` },
+  pr: { "llms.txt": `branch\n` },
+  main: { "llms.txt": `main\n` },
+}
+
+for (
+  const [what, code, why] of [
+    [`fails`, 1, `running "deno task llms" failed: boom`],
+    [`passes its deadline`, 124, `running "deno task llms" did not finish by its deadline`],
+  ] as const
+) {
+  Deno.test(`a generator that ${what} stops the merge`, () =>
+    diverged(generatedConflict, async (r, head) => {
+      r.state.generate = () => Promise.resolve({ success: false, code, stdout: ``, stderr: `boom` })
+      await stops(r, head, why)
+    }))
+}
+
+for (
+  const [what, path] of [
+    [`changes an unlisted file`, `b.txt`],
+    [`adds an unlisted file`, `extra.txt`],
+    [`rewrites the lock that never conflicted`, `deno.lock`],
+  ]
+) {
+  Deno.test(`a generator that ${what} stops the merge, naming it`, () =>
+    diverged(generatedConflict, async (r, head) => {
+      r.state.generate = writes({ [path]: `rewritten\n` })
+      await stops(r, head, `the generators changed files the list does not name: "${path}"`)
+    }))
+}
+
+/** Replaces `path` in the scratch tree with a symlink, through `git` as {@link Files} does. */
+const links = (path: string) => async (dir: string) => {
+  const blob = await git(dir, `rev-parse`, `HEAD:a.txt`)
+  await git(dir, `update-index`, `--add`, `--cacheinfo`, `120000,${blob},${path}`)
+  await git(dir, `checkout`, `-f`, `--`, path)
+  return ok()
+}
+
+Deno.test(`a generator that leaves a symlink at a listed path stops the merge`, () =>
+  diverged(generatedConflict, async (r, head) => {
+    r.state.generate = links(`llms.txt`)
+    await stops(r, head, `"llms.txt" is no regular file`)
+  }))
+
+Deno.test(`a lock left as a symlink stops the merge`, () =>
+  diverged({
+    base: {},
+    pr: { "deno.lock": `lock branch\n` },
+    main: { "deno.lock": `lock main\n` },
+  }, async (r, head) => {
+    r.state.install = links(`deno.lock`)
+    await stops(r, head, `"deno.lock" is no regular file`)
+  }))
+
+for (
+  const [what, base, pr] of [
+    [`the PR removed the final newline`, `\n`, ``],
+    [`no side has a final newline`, ``, ``],
+  ]
+) {
+  Deno.test(`a pin conflict on the last line, where ${what}, stops the merge`, () => {
+    const line = (version: string) => `{ "imports": { "@a/b": "jsr:@a/b@${version}" } }`
+    return diverged({
+      base: { "deno.json": line(`1.0.0`) + base },
+      pr: { "deno.json": line(`1.1.0`) + pr },
+      main: { "deno.json": line(`1.2.0`) + base },
+    }, (r, head) => stops(r, head, `these files conflict: "deno.json"`))
+  })
+}
+
+Deno.test(`a generator that stages an unlisted file itself still stops the merge`, () =>
+  diverged(generatedConflict, async (r, head) => {
+    r.state.generate = async (dir) => {
+      await writes({ "extra.txt": `x\n` })(dir)
+      await git(dir, `add`, `extra.txt`)
+      return ok()
+    }
+    await stops(r, head, `the generators changed files the list does not name: "extra.txt"`)
+  }))
+
+for (
+  const [what, pr, main] of [
+    [`the PR`, null, `main\n`],
+    [`main`, `branch\n`, null],
+  ]
+) {
+  Deno.test(`a generated file ${what} deleted stops the merge`, () =>
+    diverged({
+      base: generatedConflict.base,
+      pr: { "llms.txt": pr },
+      main: { "llms.txt": main },
+    }, async (r, head) => {
+      await stops(r, head, `"llms.txt" was deleted on one side`)
+      expect(r.denos()).toEqual([])
+    }))
+}
+
+for (
+  const [who, pr, main] of [
+    [`the PR`, { executable: manifest(`1.1.0`) }, manifest(`1.2.0`)],
+    [`main`, manifest(`1.1.0`), { executable: manifest(`1.2.0`) }],
+  ] as const
+) {
+  Deno.test(`a pin conflict where ${who} also changed the file's mode stops the merge`, () =>
+    diverged({
+      base: { "deno.json": manifest(`1.0.0`) },
+      pr: { "deno.json": pr },
+      main: { "deno.json": main },
+    }, async (r, head) => {
+      await stops(r, head, `these files conflict: "deno.json"`)
+      expect(r.denos()).toEqual([])
+    }))
+}
+
+Deno.test(`a manifest that is a symlink is never read, and stops the merge`, () =>
+  diverged({
+    base: { "deno.json": { link: `a.txt` } },
+    pr: { "deno.json": { link: `b.txt` } },
+    main: { "deno.json": { link: `deno.lock` } },
+  }, async (r, head) => {
+    await stops(r, head, `these files conflict: "deno.json"`)
+    expect(r.state.calls.some((argv) => argv.includes(`--conflict=diff3`))).toBe(false)
+  }))
+
+/** A conflict in the lock alone. */
+const lockConflict = {
+  base: {},
+  pr: { "deno.lock": `lock branch\n` },
+  main: { "deno.lock": `lock main\n` },
+}
+
+/** A conflict in a pin alone, on a base whose list names `files`, if any. */
+const pinConflict = (...files: string[]) => ({
+  base: {
+    ...(files.length ? { [LIST]: listOf(...files) } : {}),
+    "deno.json": manifest(`1.0.0`),
+  },
+  pr: { "deno.json": manifest(`1.1.0`) },
+  main: { "deno.json": manifest(`1.2.0`) },
+})
+
+/**
+ * Settles `files` with a symlink at `link` that leads to `target` in the rig's home, left there by
+ * the PR or, with `held`, by main before the PR. Every `deno` command would write `out`. Expects a
+ * stop naming the link, with no command run and nothing written through it.
+ */
+const refusesLink = (
+  files: { base: Files; pr: Files; main: Files },
+  { link, target, out, held = false }: {
+    link: string
+    target: string
+    out: string
+    held?: boolean
+  },
+) =>
+  diverged({ base: {}, pr: {}, main: {} }, async (r) => {
+    const sentinel = join(r.home, `sentinel`)
+    await Deno.mkdir(sentinel)
+    await Deno.writeTextFile(join(sentinel, `kept`), `kept\n`)
+    const symlink = { [link]: { link: join(r.home, target) } }
+    await r.start({ ...files.base, ...(held ? symlink : {}) })
+    const head = await r.branch({ ...files.pr, ...(held ? {} : symlink) })
+    await r.onMain(files.main)
+    r.state.generate = r.state.install = writes({ [out]: `out\n` })
+    const merged = await r.merge(head)
+    expect((await Array.fromAsync(Deno.readDir(sentinel))).map((one) => one.name)).toEqual([`kept`])
+    expect(await Deno.readTextFile(join(sentinel, `kept`))).toBe(`kept\n`)
+    expect(merged).toEqual({ kind: MainMerged.Stopped, why: `"${link}" is no regular file` })
+    expect(r.denos()).toEqual([])
+    expect(r.pushes()).toBe(0)
+    expect(await r.remote()).toBe(head)
+  })
+
+for (
+  const [what, listed, link, target, out] of [
+    [`a listed file`, `llms.txt`, `llms.txt`, `sentinel/kept`, `llms.txt`],
+    [`a listed folder`, `llms/`, `llms`, `sentinel`, `llms/a.txt`],
+    [
+      `a folder above a listed file`,
+      `docs/api/llms.txt`,
+      `docs`,
+      `sentinel`,
+      `docs/api/llms.txt`,
+    ],
+    [`a path in a listed folder`, `llms/`, `llms/a.txt`, `sentinel/kept`, `llms/a.txt`],
+    [`the lock`, null, `deno.lock`, `sentinel/kept`, `deno.lock`],
+  ] as const
+) {
+  const files = pinConflict(...(listed === null ? [] : [listed]))
+  Deno.test(`a symlink the PR left at ${what} stops a settled merge before any deno command`, () =>
+    refusesLink(files, { link, target, out }))
+  Deno.test(`main's own symlink at ${what} stops a settled merge before any deno command`, () =>
+    refusesLink(files, { link, target, out, held: true }))
+}
+
+Deno.test(`a symlink the PR left at the lock stops a merge where only a generated file conflicts`, () =>
+  refusesLink(generatedConflict, { link: `deno.lock`, target: `sentinel/kept`, out: `deno.lock` }))
+
+Deno.test(`a node_modules symlink the PR added stops a merge where only the lock conflicts`, () =>
+  refusesLink(lockConflict, { link: `node_modules`, target: `sentinel`, out: `node_modules/a` }))
+
+Deno.test(`a submodule the PR added stops a settled merge, even one .gitmodules says to ignore`, () =>
+  diverged(lockConflict, async (r, commit) => {
+    const head = await r.branch({
+      ".gitmodules": `[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n`,
+      sub: { submodule: commit },
+    })
+    await stops(r, head, `"sub" is no regular file`)
+    expect(r.denos()).toEqual([])
+  }))
+
+Deno.test(`main's own symlink elsewhere, or one the PR deleted, does not stop a settled merge`, () => {
+  const { base, pr, main } = pinConflict(`llms.txt`)
+  return diverged({
+    base: { ...base, "fixtures/link": { link: `../a.txt` }, gone: { link: `a.txt` } },
+    pr: { ...pr, gone: null },
+    main,
+  }, async (r, head) => {
+    await pushed(r, head, [`deno.json`])
+    expect(await r.file(`fixtures/link`)).toBe(`../a.txt`)
+  })
+})
+
+for (
+  const [what, text] of [
+    [`a path`, `{ "lock": "../outside.lock" }`],
+    [`an object with a path`, `{ "lock": { "path": "../outside.lock" } }`],
+    [`a path behind a carriage return`, `{"lock":"../outside.lock" //\r ,"lock":true\n}`],
+    [`a path in single quotes, which only deno reads`, `{ 'lock': '../outside.lock' }`],
+  ]
+) {
+  Deno.test(`a root manifest whose lock setting is ${what} stops a settled merge`, () =>
+    diverged({
+      ...lockConflict,
+      pr: { ...lockConflict.pr, "deno.jsonc": text },
+    }, async (r, head) => {
+      await stops(r, head, `"deno.jsonc" may keep its lock outside deno.lock`)
+      expect(r.denos()).toEqual([])
+    }))
+}
+
+Deno.test(`a root manifest's lock setting without a path does not stop a settled merge`, () =>
+  diverged({
+    ...lockConflict,
+    base: { "deno.json": `{ "lock": { "frozen": false } }`, "deno.jsonc": `{ "lock": true }` },
+  }, async (r, head) => {
+    expect((await r.merge(head)).kind).toBe(MainMerged.Pushed)
+  }))
+
+for (
+  const [what, keyed] of [
+    [`an import map key`, (key: string) => `{\n"imports": {\n${key}: "./local.ts"\n}\n}\n`],
+    [
+      `an import map key with a comment after it`,
+      (key: string) => `{\n"imports": {\n${key} /* local */ : "./local.ts"\n}\n}\n`,
+    ],
+  ] as const
+) {
+  Deno.test(`main's change of ${what} is not taken for a pin`, () =>
+    diverged({
+      base: { "deno.json": keyed(`"npm:lib@1.0.0"`) },
+      pr: { "deno.json": keyed(`"npm:lib@1.1.0"`) },
+      main: { "deno.json": keyed(`"npm:lib@1.2.0"`) },
+    }, async (r, head) => {
+      await stops(r, head, `these files conflict: "deno.json"`)
+      expect(r.denos()).toEqual([])
+    }))
+}
+
+Deno.test(`a listed path that is a symlink stops the merge`, () =>
+  diverged({
+    base: { [LIST]: listOf(`llms.txt`), "llms.txt": { link: `a.txt` } },
+    pr: { "llms.txt": { link: `b.txt` } },
+    main: { "llms.txt": { link: `deno.lock` } },
+  }, async (r, head) => {
+    await stops(r, head, `"llms.txt" is no regular file`)
+    expect(r.denos()).toEqual([])
+  }))

@@ -27,7 +27,9 @@ export const STEP_MS = 120_000
 export const INSTALL_MS = 600_000
 /** How long the push may take: it runs the repository's pre-push hook. */
 export const PUSH_MS = 900_000
-/** How long `timeout` waits after its SIGTERM before it kills the push's process group. */
+/** How long one run of a repository's generator may take. */
+export const REGENERATE_MS = 600_000
+/** How long `timeout` waits after its SIGTERM before it kills the command's process group. */
 const KILL_AFTER_S = 5
 /** The time past a step's deadline its call still waits for, before it answers without it. */
 const GRACE_MS = 10_000
@@ -244,10 +246,25 @@ export async function settleLock(ports: ScratchPorts, steps: Steps, dir: string)
 }
 
 /**
+ * A step named `name` whose command `timeout` ends after `ms`. `timeout` signals its whole process
+ * group, so the command's children die with it; killing the command alone leaves a child holding
+ * the output pipe the call waits on.
+ */
+export async function boundedStep(
+  steps: Steps,
+  name: string,
+  argv: string[],
+  ms: number,
+  cwd?: string,
+): Promise<void> {
+  const bounded = [`timeout`, `--kill-after=${KILL_AFTER_S}s`, `${ms / 1000}s`, ...argv]
+  await steps.step(name, bounded, ms + GRACE_MS, cwd)
+}
+
+/**
  * Pushes the worktree's `HEAD` to `branch` on `origin`, a step named `name`. Fully qualified and
- * never forced, so a name like `+main` cannot turn into a force push. `timeout` signals its whole
- * process group, so the pre-push hook and its children die with git; killing git alone leaves the
- * hook holding the output pipe the call waits on.
+ * never forced, so a name like `+main` cannot turn into a force push. A {@link boundedStep}, so
+ * the pre-push hook and its children die with git.
  */
 export async function pushHead(
   ports: ScratchPorts,
@@ -271,8 +288,7 @@ export async function pushRef(
   name: string,
   target?: { origin: string; lease: string },
 ): Promise<void> {
-  const pushMs = ports.pushMs ?? PUSH_MS
-  const bounded = [`timeout`, `--kill-after=${KILL_AFTER_S}s`, `${pushMs / 1000}s`]
   const remote = target ? [`--force-with-lease=${target.lease}`, target.origin] : [`origin`]
-  await steps.step(name, [...bounded, ...tree.git(`push`, ...remote, refspec)], pushMs + GRACE_MS)
+  const push = tree.git(`push`, ...remote, refspec)
+  await boundedStep(steps, name, push, ports.pushMs ?? PUSH_MS)
 }

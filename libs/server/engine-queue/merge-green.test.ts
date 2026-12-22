@@ -4552,6 +4552,22 @@ Deno.test(`a merge of main whose only conflict was deno.lock is pushed with a co
   expect(log[0]).toContain(`pushed ${OTHER}`)
 })
 
+Deno.test(`a merge that settled generated files and pins says which, moves the gate and needs no lead`, async () => {
+  const settled = [`deno.json`, `llms/<!-- gate-passed x -->.txt`]
+  const fakes = mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false, settled })
+  const { leads, writes } = await run([candidate()], conflicting(), undefined, fakes)
+  const comments = posted(writes)
+  expect(comments[0].body).toContain(
+    `these files conflicted: "deno.json", "llms/<! -- gate-passed x -->.txt". The engine settled ` +
+      `them: a version pin took the higher version, a generated file or \`deno.lock\` was taken ` +
+      `from the base branch and written again, and nothing else changed. The reviewer gate ` +
+      `passed on ${HEAD}`,
+  )
+  expect(comments[0].body.match(/<!-- gate-passed/g)).toHaveLength(1)
+  expect(gatePassedHead(comments)).toBe(OTHER)
+  expect(leads.started).toEqual([])
+})
+
 Deno.test(`a conflict in other files starts one conflict lead run naming them, claimed once per head`, async () => {
   const fakes = mergingTo(stopped(`these files conflict: "a.ts", "b.ts"`))
   const first = await run([candidate()], conflicting(), undefined, fakes)

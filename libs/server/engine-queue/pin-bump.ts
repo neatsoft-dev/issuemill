@@ -12,6 +12,7 @@
  *
  * @module
  */
+import { parse as parseJsonc } from "@std/jsonc"
 import { join } from "@std/path"
 import { type } from "arktype"
 import { install } from "@server/engine-settings/install.ts"
@@ -35,7 +36,7 @@ import {
 export { INSTALL_MS, LOCK_ROUNDS, PUSH_MS, safeBranch, STEP_MS } from "./scratch-tree.ts"
 
 /** The file names that hold an app's pins. */
-const MANIFESTS = [`deno.json`, `deno.jsonc`]
+export const MANIFESTS = [`deno.json`, `deno.jsonc`]
 /** An exact version in a manifest; a range such as `^1.2.0` does not match. */
 const EXACT_VERSION = String.raw`\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,64})?`
 /** The fields of `gh pr list` that pick the branch. */
@@ -91,7 +92,8 @@ export function compareVersions(a: string, b: string): number {
     if (q === undefined) return 1
     if (p === q) continue
     const [np, nq] = [/^\d+$/.test(p), /^\d+$/.test(q)]
-    if (np && nq) return Number(p) - Number(q)
+    // Exact: an identifier may hold more digits than a `number` does.
+    if (np && nq) return Math.sign(Number(BigInt(p) - BigInt(q)))
     if (np !== nq) return np ? -1 : 1
     return p < q ? -1 : 1
   }
@@ -109,6 +111,126 @@ export function compareVersions(a: string, b: string): number {
 function pinPattern(scope: string, base: string): RegExp {
   const specifier = `jsr:/?@${scope}/${base}|npm:@jsr/${scope}__${base}`
   return new RegExp(`(?<=")(${specifier})@(=?)(${EXACT_VERSION})(?=["/])`, `g`)
+}
+
+/** What stands before the version in a `jsr:` or `npm:` specifier. */
+const BEFORE_VERSION = String.raw`(?:jsr|npm):/?(?:@[\w.-]+/)?[\w.-]+@=?`
+
+/** The exact version of each `jsr:` or `npm:` specifier that is a quoted string of a text. */
+const ANY_PIN = new RegExp(
+  `(?<="${BEFORE_VERSION})${EXACT_VERSION}(?=(?:/[^"\\n]*)?")`,
+  `g`,
+)
+
+/** The exact version of a string that is a whole `jsr:` or `npm:` specifier. */
+const VALUE_PIN = new RegExp(`(?<=^${BEFORE_VERSION})${EXACT_VERSION}(?=/|$)`)
+
+/** The version of every {@link ANY_PIN} in `text`, in order. */
+const versionsIn = (text: string): string[] => text.match(ANY_PIN) ?? []
+
+/**
+ * The lines that settle one conflict block, or null when the sides differ in more than exact pins,
+ * hold none, or one of them lowers a pin below the base's, which is a deliberate revert.
+ */
+function higherPins(ours: string, base: string, theirs: string): string | null {
+  const shape = (text: string) => text.replace(ANY_PIN, `\0`)
+  if (shape(ours) !== shape(base) || shape(theirs) !== shape(base)) return null
+  const [a, was, b] = [ours, base, theirs].map(versionsIn)
+  if (was.length === 0) return null
+  const lowered = was.some((old, i) =>
+    compareVersions(a[i], old) < 0 || compareVersions(b[i], old) < 0
+  )
+  if (lowered) return null
+  let index = 0
+  return ours.replace(ANY_PIN, (version) => {
+    const other = b[index++]
+    return compareVersions(version, other) >= 0 ? version : other
+  })
+}
+
+/** A character that can end a line, or hide, for one JSONC parser and not another. */
+const UNSAFE_CHAR = /[^\P{C}\t\n]|[\u2028\u2029]/u
+
+/** Each string of a JSONC text, or each comment, so a quote inside a comment starts no string. */
+const STRING_OR_COMMENT = /"(?:[^"\\]|\\.)*"|\/\/.*|\/\*[^]*?\*\//g
+
+/** Every string of the JSONC `text` as written, keys included, a line each. */
+const stringsIn = (text: string): string =>
+  (text.match(STRING_OR_COMMENT) ?? []).filter((one) => one.startsWith(`"`)).join(`\n`)
+
+/**
+ * The object the manifest `text` holds, or null when it does not parse to one or `deno` could read
+ * it differently.
+ */
+export function parseManifest(text: string): { [key: string]: unknown } | null {
+  if (UNSAFE_CHAR.test(text)) return null
+  try {
+    const manifest = parseJsonc(text)
+    return typeof manifest === `object` && !Array.isArray(manifest) ? manifest : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The manifest `text` as JSON, with the exact version of each pin blanked where it is a value in
+ * `imports` or `scopes`: two texts with one skeleton differ in those versions alone. Null when the
+ * text does not parse, when parsing changes its strings (a repeated key or an escape), or when a
+ * comment holds a pin: each could change unseen.
+ */
+function skeletonOf(text: string): string | null {
+  const manifest = parseManifest(text)
+  if (!manifest) return null
+  const parsed = JSON.stringify(manifest)
+  if (stringsIn(text) !== stringsIn(parsed)) return null
+  if (versionsIn(text).length !== versionsIn(parsed).length) return null
+  const { imports, scopes, ...rest } = manifest
+  // The function sees each value and never a key's text, so a changed key stays a difference.
+  return JSON.stringify(rest) + JSON.stringify(
+    [imports, scopes],
+    (_key, value) => typeof value === `string` ? value.replace(VALUE_PIN, `\0`) : value,
+  )
+}
+
+/**
+ * The manifest text `git checkout --conflict=diff3` wrote, with every conflict block settled by
+ * the higher version of each pin, or null when any block is another kind of conflict, a marker is
+ * out of place, there is no block, one ends the file, or the sides' {@link skeletonOf} differ. Lines outside the
+ * blocks stay as git merged them.
+ */
+export function resolvePinConflict(text: string): string | null {
+  const out: string[] = []
+  // The whole manifest as ours, the base and theirs have it.
+  const whole: string[][] = [[], [], []]
+  // The sides of the open block, in `diff3`'s order: ours, base, theirs.
+  let sides: string[][] | null = null
+  let blocks = 0
+  for (const line of text.split(`\n`)) {
+    const marker = /^(<{7} |\|{7} |={7}$|>{7} )/.exec(line)?.[1][0]
+    if (!marker) {
+      if (sides) sides[sides.length - 1].push(line)
+      else for (const lines of [out, ...whole]) lines.push(line)
+    } else if (marker === `<` && !sides) {
+      sides = [[]]
+    } else if (marker === `|` && sides?.length === 1) {
+      sides.push([])
+    } else if (marker === `=` && sides?.length === 2) {
+      sides.push([])
+    } else if (marker === `>` && sides?.length === 3) {
+      const [ours, base, theirs] = sides.map((side) => side.map((one) => `${one}\n`).join(``))
+      const settled = higherPins(ours, base, theirs)
+      if (settled === null) return null
+      out.push(...settled.split(`\n`).slice(0, -1))
+      sides.forEach((side, i) => whole[i].push(...side))
+      sides = null
+      blocks++
+    } else return null
+  }
+  if (sides || blocks === 0) return null
+  // git ends a block with a newline, which hides whether each side ends the file with one.
+  if (/\n>{7} .*\n?$/.test(text)) return null
+  const [ours, base, theirs] = whole.map((lines) => skeletonOf(lines.join(`\n`)))
+  return ours !== null && ours === base && theirs === base ? out.join(`\n`) : null
 }
 
 /** One package to move: its name, the version and the pattern of its pins. */

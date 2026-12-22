@@ -53,7 +53,7 @@ import {
   projectHold,
   projectStopped,
 } from "./holds.ts"
-import { MainMerged, type MergeMain } from "./merge-main.ts"
+import { MainMerged, type MergeMain, namesOf } from "./merge-main.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
@@ -1225,6 +1225,11 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
   const how = merged.lock
     ? `only \`deno.lock\` conflicted: it took the base branch's \`deno.lock\`, ran ` +
       `\`deno install\` until the lock settled, and changed nothing else`
+    : merged.settled
+    // A file name is the PR's text: it must not read as a gate marker.
+    ? `these files conflicted: ${namesOf(merged.settled).replaceAll(`<!--`, `<! --`)}. The ` +
+      `engine settled them: a version pin took the higher version, a generated file or ` +
+      `\`deno.lock\` was taken from the base branch and written again, and nothing else changed`
     : `the merge applied cleanly`
   const body = `<!-- agent -->\nThe engine merged \`${base}\` into this branch because ` +
     `${because}; ${how}. The reviewer gate passed on ${pr.head}.\n\n` +

@@ -2200,13 +2200,70 @@ with the pin bump (`scratch-tree.ts`).
 | The owner's merged PR already contains all the changes                        | Closed with the landing PR named         |
 | The merge applies cleanly without a verified landing                          | Pushed, with a comment moving the gate   |
 | Only the root `deno.lock` conflicts: the base's lock, `deno install` settles it | Pushed, with the same comment          |
+| Only listed generated files, pins and the lock conflict (below)              | Pushed, with a comment naming the files  |
 | Any other file conflicts without a verified landing                           | A lead run, naming the files             |
-| `deno install` changes any other file, or the lock does not settle           | A lead run                               |
+| A listed generated file was deleted on one side                              | A lead run                               |
+| A symlink, a submodule or a `lock` setting could lead `deno` outside (below) | A lead run                               |
+| `deno install` or a generator changes any other file, or one of them fails   | A lead run                               |
+| The lock does not settle                                                     | A lead run                               |
 | The PR head already includes the base tip                                    | Held                                     |
 | A step fails: the fetch, the worktree, the merge, the push or its hook       | A lead run, naming the step              |
 
+Three kinds of conflicted file are settled in code, alone or together. Any other file among them
+sends the whole PR to a lead run, before any `deno` command runs.
+
+- The root `deno.lock`: the base's lock, then `deno install` until it settles.
+- A generated file on the base branch's list: the base's side, then the list's commands write it
+  again.
+- A `deno.json` or `deno.jsonc` whose every conflict block differs only in exact `jsr:` or `npm:`
+  versions: each pin takes the higher one, and `deno install` settles the lock. A range, another
+  edit inside the block, or a side that lowered a pin below the common ancestor's (a deliberate
+  revert) sends the PR to a lead run. The engine parses the manifest as each side has it: only the
+  versions of values in `imports` and `scopes` may differ. A changed key, or a changed version
+  anywhere else, goes to a lead run. So does a manifest whose file mode changed on either side, one
+  whose conflict reaches the last line, or one with a quoted exact pin in a comment, a repeated key,
+  an escape that JSON does not need, or a control character other than a tab or a newline, which
+  `deno` could read differently. The PR's edits outside the blocks stay.
+
+Before the first `deno` command of a settled conflict, a conflict in the lock alone included, the
+engine makes sure no link or setting leads a write outside the scratch worktree. It compares the
+merged files with the base branch: a symlink or submodule the PR added or changed stops the merge,
+wherever it is, because `deno install` writes to `node_modules` and `vendor` too. One the base branch
+holds unchanged is trusted, unless it is the lock or a listed path, or lies above or under one. A
+root `deno.json` or `deno.jsonc` whose `lock` setting names a path, that does not parse or that
+holds such a control character also stops the merge. After the commands, so does a lock or a listed
+path that one of them left as a symlink or a submodule. What a listed command writes outside by its
+own code is not checked.
+
+The list is `.ringmaster/generated.json`, read from the base branch only, never from the PR:
+
+```json
+{ "files": ["llms/", "icons/provenance.lock"], "run": [["deno", "task", "llms"]] }
+```
+
+`files` holds exact paths, or folders ending in `/` with everything under them. `run` holds argv
+arrays whose first word is `deno`; they run in the scratch worktree when a listed file conflicted or
+a pin was settled, each for at most 10 minutes. An unknown key, an absolute path, a `.`, `..` or
+empty segment, or a backslash makes the list invalid: it then counts as no list, and a stop says
+why. A lock-only conflict reads no list and runs no command.
+
+A command may change the listed files, and `deno.lock` when the engine ran `deno install` itself.
+The list must name every file its commands write: any other new or changed file stops the merge, so
+the reviewed part of the PR is what the gate passed, and the gate moves to the new head.
+
+| Repository        | What it needs                                                                                                                                                                     |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| seed              | No list: only pins and the lock conflict, as it commits no generated file of this kind.                                                                                           |
+| ts-libs           | No list: only `release:bump` writes `llms.txt`, so a PR never changes it.                                                                                                         |
+| preact-components | A list of `llms/`, `theme/classes/` and `icons/provenance.lock` running `deno task llms`, `deno task --cwd theme generate` and `deno task --cwd icons provenance`, not yet added. `deno task --cwd theme generate` writes other files in `theme/` too, such as `component-classes.ts`, so the list must name those as well, but not `tokens.css` or `ink.css`: it rewrites only a part of each, and a listed file loses the PR's side. |
+| antonshubin.com   | A list of `scripts/og-hashes.json` and `static/img/og/` running `deno task og`, not yet added.                                                                                    |
+
+Until a repository has its list, its generated files' conflicts go to a lead run. So does a
+conflict in antonshubin.com's `seed-site/deno.lock`, which is not the root lock.
+
 For a clean merge that leaves the base tree unchanged, the engine walks back up to 50 first-parent
-commits to find where the PR landed. For a code conflict it compares every path the PR changed
+commits to find where the PR landed. For a conflict other than the lock alone, checked before
+anything is settled, it compares every path the PR changed
 since the common ancestor against the base tip, then walks back while all changes are present.
 It accepts identical file contents and modes. For regular text files of up to 1 MB with unchanged
 line counts and modes, it compares Git's zero-context hunks from the common ancestor. Each hunk
@@ -2226,8 +2283,9 @@ branch that moved since refuses it. A clean merge of main keeps the gate (the ow
 spy4x/ringmaster#262): the comment, starting `<!-- agent -->`, says the engine merged
 `origin/<base>` because GitHub reported a conflict, that the gate passed on the old head, and ends
 with `Reviewer gate passed on <new head>.` and its gate marker, so the next sweep finds the new
-head. CI runs on it, and a later sweep merges it on green. A comment GitHub refuses is a line, and
-the new head then has no gate.
+head. CI runs on it, and a later sweep merges it on green. A settled conflict keeps the gate the
+same way, and its comment names the conflicted files. A comment GitHub refuses is a line, and the
+new head then has no gate.
 
 A red PR gets the same merge without a conflict: when every failing test is in a known file the PR
 does not change (an `untouched` fault), the newest finished commit of main is green and this head

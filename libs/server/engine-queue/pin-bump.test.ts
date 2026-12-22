@@ -8,6 +8,7 @@ import {
   LOCK_ROUNDS,
   pinBumper,
   type PinRun,
+  resolvePinConflict,
   runtimePinFiles,
   safeBranch,
 } from "./pin-bump.ts"
@@ -387,4 +388,140 @@ Deno.test(`versions compare by semver precedence, a pre-release below its releas
   const sorted = [...order, `1.0.0`, `1.2.0`, `1.10.0`, `2.0.0`]
   expect([...sorted].reverse().sort(compareVersions)).toEqual(sorted)
   expect(compareVersions(`1.2.3`, `1.2.3`)).toBe(0)
+  expect(compareVersions(`1.0.0-9007199254740993`, `1.0.0-9007199254740992`)).toBeGreaterThan(0)
 })
+
+/** A `diff3` conflict block of the manifest lines `ours`, `base` and `theirs`. */
+const block = (ours: string, base: string, theirs: string) =>
+  `<<<<<<< ours\n${ours}\n||||||| base\n${base}\n=======\n${theirs}\n>>>>>>> theirs\n`
+const pin = (version: string, name = `@a/b`) => `    "${name}": "jsr:${name}@${version}",`
+/** `body` as the entries of a manifest's import map. */
+const imports = (body: string) => `{\n  "imports": {\n${body}  }\n}\n`
+
+Deno.test(`each pin of a conflict block takes the higher version, in every block`, () => {
+  const text = imports(
+    block(pin(`1.3.0`), pin(`1.2.0`), pin(`1.2.1`)) + `  "x": "./x.ts",\n` +
+      block(
+        `${pin(`2.0.0`, `@a/c`)}\n    "d": "npm:d@=1.0.1/sub",`,
+        `${pin(`2.0.0`, `@a/c`)}\n    "d": "npm:d@=1.0.0/sub",`,
+        `${pin(`2.1.0`, `@a/c`)}\n    "d": "npm:d@=1.0.0/sub",`,
+      ),
+  )
+  expect(resolvePinConflict(text)).toBe(imports(
+    `${pin(`1.3.0`)}\n  "x": "./x.ts",\n${pin(`2.1.0`, `@a/c`)}\n    "d": "npm:d@=1.0.1/sub",\n`,
+  ))
+})
+
+Deno.test(`a pre-release pin is below its release`, () => {
+  const text = imports(block(pin(`1.0.0-rc.2`), pin(`1.0.0-rc.1`), pin(`1.0.0`)))
+  expect(resolvePinConflict(text)).toBe(imports(`${pin(`1.0.0`)}\n`))
+})
+
+Deno.test(`a pin in a scope's value is resolved`, () => {
+  const scoped = (body: string) => `{\n  "scopes": {\n    "./a/": {\n${body}    }\n  }\n}\n`
+  const text = scoped(block(pin(`1.1.0`), pin(`1.0.0`), pin(`1.2.0`)))
+  expect(resolvePinConflict(text)).toBe(scoped(`${pin(`1.2.0`)}\n`))
+})
+
+Deno.test(`a pin next to an unchanged key that holds a version is resolved`, () => {
+  const keyed = (version: string) => `    "npm:lib@1.0.0" /* ours */: "npm:lib@${version}",`
+  const text = imports(block(keyed(`1.1.0`), keyed(`1.0.0`), keyed(`1.2.0`)))
+  expect(resolvePinConflict(text)).toBe(imports(`${keyed(`1.2.0`)}\n`))
+})
+
+/** One conflict block of a line made from a version, in ours, base and theirs order. */
+const bumps = (line: (version: string) => string) =>
+  block(line(`1.1.0`), line(`1.0.0`), line(`1.2.0`))
+
+for (
+  const [what, text] of [
+    [`an import map key changed`, imports(bumps((v) => `    "npm:lib@${v}": "./local.ts"`))],
+    [
+      `an import map key with a comment before its colon changed`,
+      imports(bumps((v) => `    "npm:lib@${v}" /* local */ : "./local.ts"`)),
+    ],
+    [
+      `an import map key with its colon on the next line changed`,
+      imports(bumps((v) => `    "npm:lib@${v}" // local\n      : "./local.ts"`)),
+    ],
+    [
+      `a scope key with a comment before its colon changed`,
+      `{\n  "scopes": {\n${bumps((v) => `    "npm:lib@${v}/" /* s */: {}`)}  }\n}\n`,
+    ],
+    [
+      `a pin in a comment changed`,
+      imports(bumps((v) => `${pin(v)} // was "npm:lib@${v}"`)),
+    ],
+    [
+      `a pin under a repeated key changed`,
+      imports(bumps(pin) + `${pin(`1.0.0`)}\n`),
+    ],
+    [
+      `a pin in a repeated imports object changed`,
+      `{\n  "imports": {\n${bumps(pin)}  },\n  "imports": {}\n}\n`,
+    ],
+    [
+      `an escaped pin stands in for one changed in a comment`,
+      imports(`    "a": "npm:lib\\u00401.0.0",\n` + bumps((v) => `    // "npm:lib@${v}"`)),
+    ],
+    [
+      `an escaped pin stands in for an unchanged one in a comment`,
+      imports(`    // "npm:lib@1.0.0"\n    "a": "npm:lib\\u00401.0.0",\n` + bumps(pin)),
+    ],
+    [
+      `a key repeats without a pin`,
+      imports(`    "x": "./local.ts",\n${bumps(pin)}    "x": "./other.ts",\n`),
+    ],
+    [
+      `a pin's subpath holds an escape`,
+      imports(bumps((v) => `    "a": "npm:lib@${v}/\\u0061",`)),
+    ],
+    [
+      `a lone carriage return ends a comment for one parser only`,
+      `{\n  "tasks": { //\r }, "imports": {\n${bumps(pin)}  }\n}\n`,
+    ],
+    [
+      `a pin inside a longer value changed`,
+      imports(bumps((v) => `    "a": "data:,\\"npm:lib@${v}/x\\"",`)),
+    ],
+    [
+      `a scope key changed`,
+      `{\n  "scopes": {\n${bumps((v) => `    "npm:lib@${v}/": { "a": "./a.ts" }`)}  }\n}\n`,
+    ],
+    [
+      `a pin-like string outside imports and scopes changed`,
+      `{\n${bumps((v) => `  "description": "npm:lib@${v}"`)}}\n`,
+    ],
+    [`the manifest does not parse`, `{\n${bumps((v) => pin(v))}\n`],
+  ]
+) {
+  Deno.test(`a manifest conflict where ${what} is not resolved`, () => {
+    expect(resolvePinConflict(text)).toBeNull()
+  })
+}
+
+Deno.test(`a comment without a pin, quotes in it included, does not stop a pin`, () => {
+  const text = (body: string) => imports(`    // it's "x", see https://a.b\n    /* " */\n${body}`)
+  expect(resolvePinConflict(text(block(pin(`1.1.0`), pin(`1.0.0`), pin(`1.2.0`)))))
+    .toBe(text(`${pin(`1.2.0`)}\n`))
+})
+
+for (
+  const [what, text] of [
+    [`ours lowers a pin`, block(pin(`1.0.0`), pin(`1.2.0`), pin(`1.3.0`))],
+    [`theirs lowers a pin`, block(pin(`1.3.0`), pin(`1.2.0`), pin(`1.0.0`))],
+    [`a side changes a range`, block(pin(`^2.0.0`), pin(`^1.0.0`), pin(`^1.0.0`))],
+    [`a side edits something else`, block(pin(`1.3.0`) + `\n"a": 1,`, pin(`1.2.0`), pin(`1.2.1`))],
+    [`the package differs`, block(pin(`1.3.0`, `@a/c`), pin(`1.2.0`), pin(`1.2.1`))],
+    [`no line holds a pin`, block(`"a": 2,`, `"a": 1,`, `"a": 3,`)],
+    [`a version is no specifier's`, block(`"v": "1.3.0",`, `"v": "1.2.0",`, `"v": "1.2.1",`)],
+    [`there is no block`, `{}\n`],
+    [`a block has no base`, `<<<<<<< ours\n${pin(`1.0.0`)}\n=======\nx\n>>>>>>> theirs\n`],
+    [`a block never ends`, `<<<<<<< ours\n${pin(`1.0.0`)}\n||||||| base\n`],
+    [`a marker stands alone`, block(pin(`1.3.0`), pin(`1.2.0`), pin(`1.2.1`)) + `>>>>>>> x\n`],
+  ]
+) {
+  Deno.test(`a manifest conflict where ${what} is not resolved`, () => {
+    expect(resolvePinConflict(text)).toBeNull()
+  })
+}

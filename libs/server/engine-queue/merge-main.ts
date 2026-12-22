@@ -2,9 +2,12 @@
  * The merge of the base branch into a gate-passed PR that GitHub calls `CONFLICTING`
  * (docs/engine-queue.md, "A conflicting PR"), ported from the old engine's `mergeBase` in
  * `src/merge-ready.ts`. In a scratch worktree (`scratch-tree.ts`) detached at the gate's head, it
- * merges `origin/<base>` with a merge commit, never a rebase. A clean merge is pushed as it is; a
- * conflict in the root `deno.lock` alone takes the base branch's lock, runs `deno install` until
- * it settles, and commits the merge. Anything else pushes nothing and answers why, for a lead run.
+ * merges `origin/<base>` with a merge commit, never a rebase. A clean merge is pushed as it is.
+ * Three kinds of conflict are settled and committed: the root `deno.lock` takes the base branch's
+ * lock and `deno install` settles it; a file on the base branch's generated list (`generated.ts`)
+ * takes the base's side and the list's commands write it again; a `deno.json(c)` whose conflict is
+ * only exact pins takes the higher version of each. Anything else pushes nothing and answers why,
+ * for a lead run.
  *
  * The branch names, the file names git prints and the PR's fields come from GitHub and are
  * untrusted: both branch names pass `safeBranch` before any git command sees them, the head
@@ -12,12 +15,18 @@
  *
  * @module
  */
+import { join } from "@std/path"
+import { type } from "arktype"
 import { quote } from "./ci-flake.ts"
+import { type Generated, GENERATED_PATH, isGenerated, parseGenerated } from "./generated.ts"
+import { MANIFESTS, parseManifest, resolvePinConflict } from "./pin-bump.ts"
 import { ISSUE_REF } from "./refs.ts"
 import {
+  boundedStep,
   inScratchTree,
   LOCK,
   pushHead,
+  REGENERATE_MS,
   REGULAR_MODES,
   safeBranch,
   type ScratchPorts,
@@ -69,9 +78,12 @@ export enum MainMerged {
   Landed,
 }
 
-/** A merge's result: the pushed head and whether the lock conflicted, or why it stopped. */
+/**
+ * A merge's result: the pushed head, whether the lock alone conflicted and which files were
+ * settled when more than the lock did, or why it stopped.
+ */
 export type MainMerge =
-  | { kind: MainMerged.Pushed; head: string; lock: boolean }
+  | { kind: MainMerged.Pushed; head: string; lock: boolean; settled?: string[] }
   | { kind: MainMerged.Nothing }
   | { kind: MainMerged.Landed; commit: string }
   | { kind: MainMerged.Stopped; why: string }
@@ -80,7 +92,7 @@ export type MainMerge =
 export type MergeMain = (pull: MergeMainPull) => Promise<MainMerge>
 
 /** The names in `-z` output of git, JSON-quoted and cut, at most {@link NAMES_MAX} of them. */
-function namesOf(names: readonly string[]): string {
+export function namesOf(names: readonly string[]): string {
   const more = names.length > NAMES_MAX ? ` and ${names.length - NAMES_MAX} more` : ``
   return names.slice(0, NAMES_MAX).map((name) => quote(name, NAME_CHARS)).join(`, `) + more
 }
@@ -218,6 +230,232 @@ async function landingCommit(
   return null
 }
 
+/** How the conflicts other than the lock are settled. */
+interface Plan {
+  /** The conflicted files on the base branch's generated list. */
+  generated: string[]
+  /** Each conflicted manifest's settled text. */
+  manifests: Map<string, string>
+  /** The base branch's list, when it has a usable one. */
+  list: Generated | null
+}
+
+/** The modes of the index entries of `path`, by their stage: 1 base, 2 ours, 3 theirs. */
+async function stagesOf(steps: Steps, { git }: Tree, path: string): Promise<Map<string, string>> {
+  const listed = await steps.step(
+    `reading a conflicted file's mode`,
+    git(`--literal-pathspecs`, `ls-files`, `-s`, `-z`, `--`, path),
+  )
+  return new Map(
+    entriesOf(listed).map((entry) => {
+      const [mode, , stage] = entry.slice(0, entry.indexOf(`\t`)).split(` `)
+      return [stage, mode]
+    }),
+  )
+}
+
+/**
+ * The generated files list of the base branch at `ref`, why it is unusable, or null when the
+ * branch has none. Never the PR's: it would choose which of its own files to drop.
+ */
+async function generatedList(
+  steps: Steps,
+  { git }: Tree,
+  ref: string,
+  repo: string,
+): Promise<Generated | string | null> {
+  const entry = await steps.step(
+    `looking for the generated files list`,
+    git(`ls-tree`, `-z`, ref, `--`, GENERATED_PATH),
+  )
+  if (!entry) return null
+  if (!REGULAR_MODES.includes(entry.slice(0, entry.indexOf(` `)))) {
+    return `the generated files list in ${repo} is no regular file`
+  }
+  const text = await steps.step(
+    `reading the generated files list`,
+    git(`show`, `${ref}:${GENERATED_PATH}`),
+  )
+  return parseGenerated(text, repo)
+}
+
+/** The settled text of the conflicted manifest at `path`, or null when it takes a person. */
+async function manifestText(
+  ports: ScratchPorts,
+  steps: Steps,
+  tree: Tree,
+  path: string,
+): Promise<string | null> {
+  // Checked first: reading or writing through a symlink would leave the worktree, and the checkout
+  // below takes the PR's mode, which would undo a change of it on the base.
+  const modes = new Set((await stagesOf(steps, tree, path)).values())
+  if (modes.size !== 1 || !REGULAR_MODES.includes([...modes][0])) return null
+  // It fails for a file one side deleted.
+  const marked = await steps.attempt(
+    `reading the conflict`,
+    tree.git(`--literal-pathspecs`, `checkout`, `--conflict=diff3`, `--`, path),
+  )
+  if (!marked.success) return null
+  const text = await ports.files.readText(join(tree.dir, path))
+  return text === null ? null : resolvePinConflict(text)
+}
+
+/**
+ * How to settle `conflicted`, decided before anything is written or run. Throws a
+ * {@link StepStop} naming every conflicted file when one is neither the lock, a listed generated
+ * file, nor a manifest whose conflict is only pins.
+ */
+async function planOf(
+  ports: ScratchPorts,
+  steps: Steps,
+  tree: Tree,
+  baseRef: string,
+  repo: string,
+  conflicted: readonly string[],
+): Promise<Plan> {
+  const found = await generatedList(steps, tree, baseRef, repo)
+  const plan: Plan = {
+    generated: [],
+    manifests: new Map(),
+    list: typeof found === `string` ? null : found,
+  }
+  let others = false
+  for (const path of conflicted.filter((path) => path !== LOCK)) {
+    if (plan.list && isGenerated(plan.list, path)) {
+      plan.generated.push(path)
+      continue
+    }
+    const text = MANIFESTS.includes(path.slice(path.lastIndexOf(`/`) + 1))
+      ? await manifestText(ports, steps, tree, path)
+      : null
+    if (text === null) others = true
+    else plan.manifests.set(path, text)
+  }
+  if (others) {
+    const why = typeof found === `string` ? `; ${found}` : ``
+    throw new StepStop(`these files conflict: ${namesOf(conflicted)}${why}`)
+  }
+  return plan
+}
+
+/** Stops when `path`, whose git mode is `mode`, is a symlink or a submodule. */
+function refuseLink(mode: string, path: string): void {
+  if (REGULAR_MODES.includes(mode)) return
+  throw new StepStop(`${namesOf([path])} is no regular file`)
+}
+
+/** A root manifest whose `lock` setting names no path, so `deno` writes {@link LOCK} beside it. */
+const LockInPlace = type({ "lock?": type(`boolean`).or({ "path?": `never` }) })
+
+/**
+ * Stops when a `deno` command run on the merged tree `staged` could write outside the worktree:
+ * - through a symlink or submodule the PR added or changed, wherever it is, since `deno` also
+ *   writes to folders such as `node_modules`;
+ * - through one the base at `baseRef` holds itself, when it is one of `written`, the files and
+ *   folders the commands write, or lies above or under one. The base's other links are trusted;
+ * - to a lock that a root manifest puts elsewhere.
+ */
+async function refuseEscapes(
+  ports: ScratchPorts,
+  steps: Steps,
+  { dir, git }: Tree,
+  baseRef: string,
+  staged: string,
+  written: readonly string[],
+): Promise<void> {
+  // Without `--ignore-submodules=none` the PR's `.gitmodules` could hide a submodule.
+  const compare = [`diff-tree`, `-r`, `-z`, `--raw`, `--ignore-submodules=none`, `--diff-filter=d`]
+  const changed = await steps.step(`comparing with the base`, git(...compare, baseRef, staged))
+  const fields = entriesOf(changed)
+  // Two entries a change: `:<old mode> <new mode> <old id> <new id> <status>`, then its path.
+  for (let i = 0; i < fields.length; i += 2) refuseLink(fields[i].split(` `)[1], fields[i + 1])
+  const roots = written.map((path) => path.endsWith(`/`) ? path : `${path}/`)
+  const index = await steps.step(`reading the index`, git(`ls-files`, `-s`, `-z`))
+  for (const entry of entriesOf(index)) {
+    const path = entry.slice(entry.indexOf(`\t`) + 1)
+    if (roots.some((root) => root.startsWith(`${path}/`) || `${path}/`.startsWith(root))) {
+      refuseLink(entry.slice(0, entry.indexOf(` `)), path)
+    }
+  }
+  for (const name of MANIFESTS) {
+    const text = await ports.files.readText(join(dir, name))
+    if (text !== null && !LockInPlace.allows(parseManifest(text))) {
+      throw new StepStop(`${namesOf([name])} may keep its lock outside ${LOCK}`)
+    }
+  }
+}
+
+/**
+ * Settles every conflict as `plan` says and commits the merge: the base's lock and generated
+ * files, the settled manifests, then `deno install` and the list's commands as needed. A change
+ * anywhere else stops it, so the reviewed part of the PR is what the gate passed.
+ */
+async function settle(
+  ports: ScratchPorts,
+  steps: Steps,
+  tree: Tree,
+  base: string,
+  baseRef: string,
+  lockConflicted: boolean,
+  { generated, manifests, list }: Plan,
+): Promise<void> {
+  const { step } = steps
+  const { dir, git } = tree
+  if (lockConflicted) {
+    await step(`taking ${base}'s ${LOCK}`, git(`checkout`, `--theirs`, `--`, LOCK))
+  }
+  for (const path of generated) {
+    const stages = await stagesOf(steps, tree, path)
+    if (!stages.has(`2`) || !stages.has(`3`)) {
+      throw new StepStop(`${namesOf([path])} was deleted on one side`)
+    }
+  }
+  if (generated.length) {
+    await step(
+      `taking ${base}'s generated files`,
+      git(`--literal-pathspecs`, `checkout`, `--theirs`, `--`, ...generated),
+    )
+  }
+  for (const [path, text] of manifests) await ports.files.writeText(join(dir, path), text)
+  const taken = [...(lockConflicted ? [LOCK] : []), ...generated, ...manifests.keys()]
+  await step(`staging the settled files`, git(`--literal-pathspecs`, `add`, `--`, ...taken))
+  const staged = (await step(`recording the merge`, git(`write-tree`))).trim()
+  const relock = lockConflicted || manifests.size > 0
+  const commands = generated.length || manifests.size ? list?.run ?? [] : []
+  const listed = commands.length ? list!.files : []
+  await refuseEscapes(ports, steps, tree, baseRef, staged, [LOCK, ...listed])
+  if (relock) await settleLock(ports, steps, dir)
+  for (const argv of commands) {
+    const name = `running ${namesOf([argv.join(` `)])}`
+    await boundedStep(steps, name, argv, REGENERATE_MS, dir)
+  }
+  // A command can stage what it wrote: put the index back, so everything it changed shows.
+  await step(`resetting the index`, git(`read-tree`, `-m`, staged))
+  const changed = entriesOf(await step(`listing changes`, git(`diff`, `--name-only`, `-z`)))
+  const added = entriesOf(
+    await step(`listing new files`, git(`ls-files`, `--others`, `--exclude-standard`, `-z`)),
+  )
+  const written = [...changed, ...added]
+  const allowed = (path: string) =>
+    (relock && path === LOCK) || (commands.length > 0 && isGenerated(list!, path))
+  const rest = written.filter((path) => !allowed(path))
+  if (rest.length > 0) {
+    const who = commands.length
+      ? `the generators changed files the list does not name`
+      : `deno install changed more than ${LOCK}`
+    throw new StepStop(`${who}: ${namesOf(rest)}`)
+  }
+  if (written.length) {
+    await step(`staging what was written`, git(`--literal-pathspecs`, `add`, `--`, ...written))
+    // A command can leave a link where a file was; pushed, it would redirect later writes.
+    const index = git(`--literal-pathspecs`, `ls-files`, `-s`, `-z`, `--`, ...written)
+    for (const entry of entriesOf(await step(`reading what was written`, index))) {
+      refuseLink(entry.slice(0, entry.indexOf(` `)), entry.slice(entry.indexOf(`\t`) + 1))
+    }
+  }
+  await step(`committing the merge`, git(`commit`, `--no-edit`))
+}
+
 /** The one merge {@link mergeMainer} makes, in steps; a failed step throws a {@link StepStop}. */
 async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerge> {
   const steps = stepsOf(ports.run)
@@ -249,7 +487,7 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
     fetchStep: `fetching the branches`,
   }
   return await inScratchTree(ports, steps, spec, async (tree) => {
-    const { dir, git } = tree
+    const { git } = tree
     // `--no-ff`: a merge commit even when the base could fast-forward, never the base's commits
     // pushed as the branch.
     const message = `Merge ${base} into ${pull.branch}`
@@ -258,6 +496,7 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
       git(`merge`, `--no-ff`, `--no-edit`, `-m`, message, baseRef),
     )
     let lock = false
+    let settled: string[] | undefined
     if (!merged.success) {
       const conflicted = entriesOf(
         await step(`listing the conflicts`, git(`diff`, `--name-only`, `--diff-filter=U`, `-z`)),
@@ -266,7 +505,9 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
         const tail = tailOf(merged).replaceAll(pull.branch, `<branch>`)
         throw new StepStop(`the merge of ${base} failed: ${tail}`)
       }
-      if (conflicted.length > 1 || conflicted[0] !== LOCK) {
+      lock = conflicted.length === 1 && conflicted[0] === LOCK
+      let plan: Plan = { generated: [], manifests: new Map(), list: null }
+      if (!lock) {
         if (pull.confirmLanding) {
           const commit = await landingCommit(steps, tree, baseRef, pull.head, true).catch(() =>
             null
@@ -275,34 +516,15 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
             return { kind: MainMerged.Landed, commit }
           }
         }
-        throw new StepStop(`these files conflict: ${namesOf(conflicted)}`)
+        plan = await planOf(ports, steps, tree, baseRef, repo, conflicted)
+        settled = conflicted
       }
-      await step(`taking ${base}'s ${LOCK}`, git(`checkout`, `--theirs`, `--`, LOCK))
-      // A lock that is no regular file could lead `deno install`'s write outside the worktree.
-      const modes = entriesOf(
-        await step(`reading the lock's mode`, git(`ls-files`, `-s`, `-z`, `--`, LOCK)),
-      )
-        .map((entry) => entry.slice(0, entry.indexOf(` `)))
-      if (modes.some((mode) => !REGULAR_MODES.includes(mode))) {
-        throw new StepStop(`${base}'s ${LOCK} is no regular file`)
-      }
-      await settleLock(ports, steps, dir)
-      await step(`staging the lock`, git(`add`, `--`, LOCK))
-      const changed = entriesOf(await step(`listing changes`, git(`diff`, `--name-only`, `-z`)))
-      const added = entriesOf(
-        await step(`listing new files`, git(`ls-files`, `--others`, `--exclude-standard`, `-z`)),
-      )
-      if (changed.length + added.length > 0) {
-        throw new StepStop(
-          `deno install changed more than ${LOCK}: ${namesOf([...changed, ...added])}`,
-        )
-      }
-      await step(`committing the merge`, git(`commit`, `--no-edit`))
-      lock = true
+      await settle(ports, steps, tree, base, baseRef, conflicted.includes(LOCK), plan)
     }
     const head = (await step(`reading the merge`, git(`rev-parse`, `HEAD`))).trim()
     if (!SHA.test(head)) throw new StepStop(`the merge commit could not be read`)
-    if (pull.confirmLanding && !lock) {
+    // A conflicting merge was checked above: a settled tree equal to the base's proves no landing.
+    if (pull.confirmLanding && merged.success) {
       const trees = await step(
         `comparing trees`,
         git(`rev-parse`, `HEAD^{tree}`, `${baseRef}^{tree}`),
@@ -318,7 +540,7 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
     // A branch that already holds the base: pushing nothing would only hold the same head again.
     if (head === pull.head) return { kind: MainMerged.Nothing }
     await pushHead(ports, steps, tree, pull.branch, `pushing the merge`)
-    return { kind: MainMerged.Pushed, head, lock }
+    return { kind: MainMerged.Pushed, head, lock, ...(settled ? { settled } : {}) }
   })
 }
 
