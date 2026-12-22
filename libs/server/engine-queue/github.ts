@@ -464,6 +464,11 @@ export const MAIN_QUERY = `query($owner: String!, $name: String!) {
   }
 }`
 
+/** A repository's default branch and the commit at its tip. */
+const DEFAULT_TIP_QUERY = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { defaultBranchRef { name target { oid } } }
+}`
+
 /** The next 100 checks of one commit, after the cursor `after`. */
 const CONTEXTS_QUERY =
   `query($owner: String!, $name: String!, $oid: GitObjectID!, $after: String!) {
@@ -712,6 +717,15 @@ const MainHistory = type({
           },
         },
       },
+    },
+  },
+})
+
+/** What {@link DEFAULT_TIP_QUERY} answers. */
+const DefaultTip = type({
+  data: {
+    repository: {
+      defaultBranchRef: { name: `string > 0`, target: { oid: /^[0-9a-f]{40}$/ } },
     },
   },
 })
@@ -1000,6 +1014,11 @@ export interface GitHub {
    * answer is empty; the next call reads again.
    */
   defaultBranch(repo: string): Promise<string>
+  /**
+   * `repo`'s default branch and the commit it points at now, read together on every call. Throws
+   * when the read fails or the answer is no branch name and commit id.
+   */
+  defaultTip(repo: string): Promise<{ branch: string; oid: string }>
   /**
    * The repository's id and current `owner/name`, read once per instance. Throws when the read
    * fails or the answer is no id and `owner/name`; the next call reads again.
@@ -1575,6 +1594,24 @@ export function ghCli(exec: Exec): GitHub {
       ),
     repoName,
     defaultBranch,
+    async defaultTip(repo) {
+      const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
+      const { data } = await gh(
+        [
+          `api`,
+          `graphql`,
+          `-f`,
+          `query=${DEFAULT_TIP_QUERY}`,
+          `-f`,
+          `owner=${owner}`,
+          `-f`,
+          `name=${name}`,
+        ],
+        DefaultTip,
+      )
+      const { name: branch, target } = data.repository.defaultBranchRef
+      return { branch, oid: target.oid }
+    },
     repoIdentity,
     gateView(ref) {
       const [repo, n] = parts(ref)

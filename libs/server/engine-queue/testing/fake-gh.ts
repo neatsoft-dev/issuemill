@@ -167,6 +167,11 @@ export interface FakeGh {
    */
   mainCommits: Map<string, MainCommit[]>
   /**
+   * The live tip of the default branch by repository; a missing one is the newest of
+   * {@link mainCommits}, and `default-tip owner/repo` in `failing` fails the read.
+   */
+  branchHeads: Map<string, string>
+  /**
    * The default branch's files by `owner/repo:path`, as `gh api .../contents/<path>` prints them
    * with {@link RAW_FILE}; a missing one fails with a 404, a repository in `failing` with a 502.
    */
@@ -321,6 +326,7 @@ export function fakeGh(): FakeGh {
     closedBy: new Map(),
     closing: new Map(),
     mainCommits: new Map(),
+    branchHeads: new Map(),
     mainFiles: new Map(),
     compares: new Map(),
     stepHits: new Map(),
@@ -789,6 +795,13 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
         ? { closedByPullRequestsReferences: closing && { nodes: closing } }
         : {}
       return json({ data: { repository: { issue: { timelineItems: { nodes }, ...closedBy } } } })
+    }
+    if (args[3]?.includes(`defaultBranchRef { name`)) {
+      const repo = `${owner}/${name}`
+      if (fake.failing.has(`default-tip ${repo}`)) return failed(`HTTP 502: Bad Gateway`)
+      const branch = fake.defaultBranches.get(repo) ?? `main`
+      const oid = fake.branchHeads.get(repo) ?? fake.mainCommits.get(repo)?.[0]?.oid
+      return json({ data: { repository: { defaultBranchRef: { name: branch, target: { oid } } } } })
     }
     const commits = fake.mainCommits.get(`${owner}/${name}`)
     if (!commits) return failed(`HTTP 502`)

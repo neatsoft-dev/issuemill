@@ -1531,6 +1531,23 @@ Deno.test(`repoName reads a renamed repository's current name and throws on a fa
   await expect(github.repoName(`acme/..`)).rejects.toThrow(`is no owner/repo#n`)
 })
 
+Deno.test(`defaultTip reads the default branch and its tip on every call and throws on a bad answer`, async () => {
+  const { fake, github } = setup()
+  const [first, next] = [`a`.repeat(40), `b`.repeat(40)]
+  fake.branchHeads.set(`acme/shop`, first)
+  expect(await github.defaultTip(`acme/shop`)).toEqual({ branch: `main`, oid: first })
+  fake.defaultBranches.set(`acme/shop`, `trunk`)
+  fake.branchHeads.set(`acme/shop`, next)
+  expect(await github.defaultTip(`acme/shop`)).toEqual({ branch: `trunk`, oid: next })
+  fake.failing.add(`default-tip acme/shop`)
+  await expect(github.defaultTip(`acme/shop`)).rejects.toThrow(`HTTP 502`)
+  fake.branchHeads.set(`acme/short`, `abc`)
+  await expect(github.defaultTip(`acme/short`)).rejects.toThrow(`oid`)
+  fake.branchHeads.set(`acme/blank`, first)
+  fake.defaultBranches.set(`acme/blank`, ``)
+  await expect(github.defaultTip(`acme/blank`)).rejects.toThrow(`name`)
+})
+
 Deno.test(`defaultBranch reads a repository's default branch and throws on a failure or an empty answer`, async () => {
   const { fake, github } = setup()
   fake.defaultBranches.set(`acme/shop`, `trunk`)

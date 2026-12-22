@@ -7,6 +7,7 @@ import type { CheckoutPorts } from "./close-out.ts"
 import {
   DELIVERY_PULL_JQ,
   ghCli,
+  type GitHub,
   type MainCommit,
   MERGE_PR_FIELDS,
   woodpeckerHooksJq,
@@ -144,6 +145,8 @@ interface Fakes {
   merges?: FakeMergeMain
   mainQueue?: Map<string, string>
   previousBases?: Map<string, string[]>
+  /** The client kept across passes, as the dispatcher keeps it; a fresh one when absent. */
+  github?: GitHub
   updates?: Map<string, Promise<void>>
   checkouts?: CheckoutPorts
   /** The deploy marker's refusal; none by default. */
@@ -169,7 +172,7 @@ async function run(
   setup(fake, fakes)
   const log: string[] = []
   await mergeGreen(candidates, {
-    github: ghCli(fake.exec),
+    github: fakes.github ?? ghCli(fake.exec),
     oldEngineState: oldEngine,
     deployRefusal: fakes.deploy ?? (() => Promise.resolve(null)),
     ci: fakes.ci,
@@ -1754,7 +1757,8 @@ Deno.test(`#1767 stale PR and main reads cannot reuse a green push across sweeps
   const sweep = async (pr: string, tip: MainCommit) => {
     const { writes } = await run([candidate({ pr })], (gh, fakes) => {
       fakes.previousBases = previousBases
-      gh.mergeViews.set(pr, view({ baseRefOid: tip.oid }))
+      // GitHub keeps the PR's base at an older commit: only main's own tip says what is spent.
+      gh.mergeViews.set(pr, view({ baseRefOid: STALE_BASE }))
       gh.mainCommits.set(REPO, [tip])
     })
     return writes
@@ -1781,6 +1785,7 @@ Deno.test(`#1767 the next sweep waits for the push on the live base, even with o
   ) {
     const { writes, log } = await run([candidate()], (gh) => {
       gh.mergeViews.set(PR, view({ baseRefOid }))
+      gh.branchHeads.set(REPO, baseRefOid)
       gh.mainCommits.set(REPO, [tip, pushed])
     })
     expect(writes).toEqual([])
@@ -1791,6 +1796,85 @@ Deno.test(`#1767 the next sweep waits for the push on the live base, even with o
     gh.mainCommits.set(REPO, [{ ...pushed, oid: baseRefOid }, pushed])
   })
   expect(next.writes).toEqual([mergeOf()])
+})
+
+const STALE_BASE = `9`.repeat(40)
+
+Deno.test(`#1846 a green PR whose base GitHub left behind main merges on main's live tip`, async () => {
+  const { writes } = await run([candidate()], (gh) => {
+    gh.mainCommits.set(REPO, [pushed])
+    gh.mergeViews.set(PR, view({ baseRefOid: STALE_BASE }))
+  })
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#1846 the fix of a red main merges though its base is older than the tip`, async () => {
+  const { writes } = await run([candidate({ fixesRedMain: true })], (gh) => {
+    gh.mainCommits.set(REPO, [redMain()[0], pushed])
+    gh.mergeViews.set(PR, view({ baseRefOid: STALE_BASE }))
+  })
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#1846 a renamed default branch is seen by a client that already read the old name`, async () => {
+  const fakes: Fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  const github = fakes.github = ghCli(fakes.gh.exec)
+  expect(await github.defaultBranch(REPO)).toBe(`main`)
+  // Both branches point at the same green commit, so only the branch's name tells them apart.
+  fakes.gh.defaultBranches.set(REPO, `trunk`)
+  const sweep = (baseRefName: string) =>
+    run(
+      [candidate()],
+      (gh) => {
+        gh.mainCommits.set(REPO, [pushed])
+        gh.mergeViews.set(PR, view({ baseRefName, baseRefOid: STALE_BASE }))
+      },
+      undefined,
+      fakes,
+    )
+  const old = await sweep(`main`)
+  expect(old.writes).toEqual([])
+  expect(old.log[0]).toBe(`merge-green: ${PR} held: its base is not the default branch`)
+  expect((await sweep(`trunk`)).writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#1846 a PR into another branch is held alone, and the next one still merges`, async () => {
+  const { writes, log } = await run(
+    [candidate(), candidate({ pr: `${REPO}#6` })],
+    (gh) => {
+      gh.mainCommits.set(REPO, [pushed])
+      gh.mergeViews.set(PR, view({ baseRefName: `release`, baseRefOid: OTHER }))
+      gh.mergeViews.set(`${REPO}#6`, view({ baseRefOid: STALE_BASE }))
+    },
+  )
+  expect(writes).toEqual([mergeOf(`6`)])
+  expect(log[0]).toBe(`merge-green: ${PR} held: its base is not the default branch`)
+})
+
+Deno.test(`#1846 an unread default branch tip holds the merge`, async () => {
+  const { writes, log } = await run([candidate()], (gh) => {
+    gh.mainCommits.set(REPO, [pushed])
+    gh.mergeViews.set(PR, view())
+    gh.failing.add(`default-tip ${REPO}`)
+  })
+  expect(writes).toEqual([])
+  expect(log[0]).toContain(`held: main could not be read: gh api graphql failed: HTTP 502`)
+})
+
+Deno.test(`#1846 main moving between two merge attempts of one pass holds the second`, async () => {
+  const { writes, log } = await run([candidate(), candidate({ pr: `${REPO}#6` })], (gh) => {
+    gh.mainCommits.set(REPO, [pushed])
+    gh.mergeViews.set(PR, view())
+    gh.mergeViews.set(`${REPO}#6`, view())
+    gh.mergeErrors.set(PR, `error connecting to api.github.com`)
+    const exec = gh.exec
+    gh.exec = (args, opts) => {
+      if (args[2] === `merge`) gh.branchHeads.set(REPO, HEAD)
+      return exec(args, opts)
+    }
+  })
+  expect(writes).toEqual([mergeOf()])
+  expect(log[1]).toContain(`held: main checks do not match the tip of main`)
 })
 
 Deno.test(`#1767 a push restarted after the batch read holds the whole lane with one refresh`, async () => {
@@ -1810,6 +1894,22 @@ Deno.test(`#1767 a push restarted after the batch read holds the whole lane with
   expect(writes).toEqual([])
   expect(repoReads(fake).main).toHaveLength(2)
   expect(fake.calls.filter((args) => args[2] === `view`)).toHaveLength(1)
+})
+
+Deno.test(`#1846 main turning red after the batch read holds though its push check passed`, async () => {
+  const red = checked(`FAILURE`, OTHER, [PUSH_CI, `SUCCESS`], [`ci/woodpecker/cron/ci`, `FAILURE`])
+  const { writes, log } = await run([candidate()], (gh) => {
+    batch(gh, [snapshot({}, `SUCCESS`)])
+    gh.mainCommits.set(REPO, [pushed])
+    gh.mergeViews.set(PR, view())
+    const exec = gh.exec
+    gh.exec = (args, opts) => {
+      if (args[2] === `view`) gh.mainCommits.set(REPO, [red])
+      return exec(args, opts)
+    }
+  })
+  expect(writes).toEqual([])
+  expect(log[0]).toContain(`held: main is red at`)
 })
 
 Deno.test(`#1767 a failed push still admits its reviewed repair alone`, async () => {

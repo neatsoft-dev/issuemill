@@ -1065,9 +1065,12 @@ A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commi
 
 When `ci/woodpecker/push/ci` appears on any of the 20 newest commits of main, the dispatcher
 merges at most one PR per pass for that repository. It refreshes main before merging and waits
-for that push check to pass on the PR's current base. Only a reviewed fix for red main may
-merge on a failed push. The dispatcher remembers the bases of its last 20 merges per repository
-until it restarts, so a stale green result on any of them cannot release another merge.
+for that push check to pass on main's newest commit. It reads the branch tip on its own before
+each merge and holds while the history and the tip differ. The PR's recorded base commit is not
+used, since GitHub leaves it behind main; a PR into another branch is held alone. Only a reviewed
+fix for red main may merge on a failed push. The dispatcher remembers the tips of main its last 20
+merges per repository used until it restarts, so a stale green result on any of them cannot
+release another merge.
 A [reviewed batch](#reviewed-batches) is not held for the push check: it merges once its own
 combined checks pass and main's newest finished result is green.
 PR checks continue independently.

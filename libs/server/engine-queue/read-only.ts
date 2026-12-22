@@ -30,6 +30,7 @@ export const GITHUB_READS = [
   `ownOpenPulls`,
   `repoName`,
   `defaultBranch`,
+  `defaultTip`,
   `repoIdentity`,
   `gateView`,
   `gateViews`,
