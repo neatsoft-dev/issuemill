@@ -129,6 +129,13 @@ twice, once under each name, and a blocker under the new name looked like anothe
 - The ids and the moved rows are written in the pass's save step, at its end; until then the pass
   works with the rows under their registered names.
 
+The daily report and the merge log also show the current name; queue rows, scheduling and stored
+facts keep the registered one. The [daily report](engine-report.md#what-the-report-says) reads each
+registered repository's id and current name (`readCurrentNames`), and keeps the registered name when
+that read and those of the same repository's other registered names all fail, when the answer's id
+is not the stored one (another repository took the old name), or when the current name is registered
+under a different or unknown id. The merge log adds `(now <owner/repo>#<n>)` (below).
+
 ## One pass
 
 First, outside the pass's transaction and before the stops, **what waits on the owner**: GitHub's
@@ -1132,6 +1139,12 @@ main ends Waiting on that PR, and holding the PR for the red main would deadlock
 passes `--match-head-commit`, so GitHub refuses it when a push
 lands after the read. Every outcome is one `merge-green:` log line, and a failed title edit or merge
 is tried again by the next sweep.
+
+A merge is logged as `merge-green: <owner/repo>#<n> merged at <head>` under the registered name. When
+the sweep found the PR under a renamed repository's new name, the line ends with
+` (now <owner/repo>#<n>)`. To summarize merges, count one per `merged at` line, group by the first
+name, which is the same in old and new records, and label each group with its newest `now` name. A
+group with no `now` line keeps its first name.
 
 A PR's issues are those it closes on GitHub in its own repository, plus the issue it was built for
 (below) when it lives there too; a closing issue in another repository counts for nothing here.

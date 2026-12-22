@@ -1967,7 +1967,9 @@ async function settlePull(
   deps.commits.delete(repo)
   deps.pulls.delete(repo)
   deps.merged.add(repo)
-  const merged = `${pr.pr} merged at ${head}`
+  // The line starts with the registered name in every record; a renamed repository adds its new one.
+  const now = pr.listedAs ? ` (now ${underRepo(pr.pr, pr.listedAs, repoOf(pr.pr))})` : ``
+  const merged = `${pr.pr} merged at ${head}${now}`
   const closed = { pr: pr.pr, head: pr.head, branch: view.headRefName, issues }
   return [
     merged,

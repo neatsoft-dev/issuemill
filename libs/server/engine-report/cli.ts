@@ -13,7 +13,9 @@ import {
   type GroupSection,
   type MemoryState,
   type Obstacle,
+  renameDigest,
 } from "./digest.ts"
+import type { Rename } from "@server/engine-queue/aliases.ts"
 import type { StoredDigest } from "./store.ts"
 
 /** What the command needs. */
@@ -42,6 +44,11 @@ export interface ReportCliDeps {
    * or when it fails, the report has none.
    */
   groups?(since: Date, now: Date, done: readonly DoneItem[]): Promise<GroupSection[]>
+  /**
+   * The current names of renamed repositories (`readCurrentNames`), for the text and the summary;
+   * left out, or when it fails, both keep the registered names. Stored facts always keep them.
+   */
+  names?(): Promise<Rename>
   /** Stores the digest a `--store` run made and answers its id: see `storeDigest`. */
   store(digest: StoredDigest): Promise<string>
   /**
@@ -107,13 +114,15 @@ export async function main(
   const now = deps.now()
   const since = new Date(now.getTime() - parsed.seconds * 1000)
   let facts: Digest
+  let shown: Digest
   let text
   try {
-    const [read, obstacles, memory, worktrees] = await Promise.all([
+    const [read, obstacles, memory, worktrees, rename] = await Promise.all([
       deps.read(since, now),
       deps.obstacles(),
       deps.memory?.(),
       deps.worktrees?.(),
+      Promise.resolve().then(() => deps.names?.()).catch(() => undefined),
     ])
     // The group sections are extra to the old engine's report: one that fails leaves them out.
     const groups = await Promise.resolve().then(() => deps.groups?.(since, now, read.done))
@@ -130,13 +139,14 @@ export async function main(
       ...deploys ? { deploys } : {},
       ...redMains?.length ? { redMains } : {},
     }
-    text = digestText(facts)
+    shown = rename ? renameDigest(facts, rename) : facts
+    text = digestText(shown)
   } catch (error) {
     return { code: 1, text: `the report could not be read: ${(error as Error).message}` }
   }
   if (!parsed.store) return { code: 0, text }
   const summary = await Promise.resolve()
-    .then(() => deps.summarise?.(facts) ?? null)
+    .then(() => deps.summarise?.(shown) ?? null)
     .catch(() => null)
   try {
     await deps.store({ at: now, since, text, facts, summary })

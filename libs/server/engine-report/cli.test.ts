@@ -1,6 +1,8 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { renamer } from "@server/engine-queue/aliases.ts"
 import { main, notStored, type ReportCliDeps } from "./cli.ts"
+import type { Digest } from "./digest.ts"
 import type { StoredDigest } from "./store.ts"
 import { FULL, NOW, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
@@ -247,6 +249,47 @@ Deno.test(`long red mains open the report, and a reader that fails leaves them o
   ) {
     w.deps.redMains = fail
     expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
+  }
+})
+
+/** A reader of names on which `acme/shop` is now `acme/store`. */
+const toStore = () => Promise.resolve(renamer(new Map([[`acme/shop`, `acme/store`]])))
+
+Deno.test(`the report and its summary show current names; stored facts and groups do not`, async () => {
+  const w = world()
+  const summarised: Digest[] = []
+  const grouped: unknown[] = []
+  w.deps.names = toStore
+  w.deps.groups = (_since, _now, done) => {
+    grouped.push(done)
+    return Promise.resolve([])
+  }
+  w.deps.summarise = (facts) => {
+    summarised.push(facts)
+    return Promise.resolve(null)
+  }
+  const outcome = await main([`--store`, `--since`, `6h`], w.deps)
+  expect(outcome.text).toContain(`acme/store#`)
+  expect(outcome.text).toContain(`\nstore:\n`)
+  expect(outcome.text).not.toContain(`\nshop:\n`)
+  const facts = { ...fullStored().facts, groups: [] }
+  expect(w.stored).toEqual([{ ...fullStored(), text: outcome.text, facts }])
+  expect(grouped).toEqual([FULL.done])
+  expect(summarised[0].done.map(({ issue }) => issue)).toEqual(
+    FULL.done.map(({ issue }) => issue.replace(`acme/shop`, `acme/store`)),
+  )
+})
+
+Deno.test(`a reader of names that fails leaves the registered names and the report goes out`, async () => {
+  for (
+    const fail of [() => Promise.reject(new Error(`unreadable`)), () => {
+      throw new Error(`no`)
+    }]
+  ) {
+    const w = world()
+    w.deps.names = fail
+    expect(await main([`--since`, `6h`, `--store`], w.deps)).toEqual({ code: 0, text: FULL_TEXT })
+    expect(w.stored).toEqual([fullStored()])
   }
 })
 

@@ -11,8 +11,10 @@ import {
   NOTE_MAX,
   QUOTE_MAX,
   quoted,
+  renameDigest,
   type ReportRun,
 } from "./digest.ts"
+import { renamer } from "@server/engine-queue/aliases.ts"
 import { OBSTACLES_MAX } from "./obstacles.ts"
 import { FULL, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
@@ -276,6 +278,79 @@ Deno.test(`a group with nothing in the window still has its section`, () => {
 Deno.test(`a group name with a line break stays on its header line`, () => {
   expect(groupSections([group({ name: `Main\n- Today: $0.00 of $1000` })])[1])
     .toBe(`Group Main - Today: $0.00 of $1000`)
+})
+
+const toStore = renamer(new Map([[`acme/shop`, `acme/store`]]))
+
+Deno.test(`a renamed repository is shown under its current name in every field the engine wrote`, () => {
+  const facts: Digest = {
+    ...FULL,
+    runs: FULL.runs.map((run) => ({ ...run, name: `lead ${run.issue}` })),
+    redMains: [{ since: FULL.since, line: `main of acme/shop is red.` }],
+    worktrees: [`the worktrees of acme/shop could not be read: no checkout`],
+  }
+  const shown = renameDigest(facts, toStore)
+  const engineFields = (d: Digest) => [
+    d.runs.map(({ name, issue, answer }) => [name, issue, answer?.prs]),
+    d.done.map(({ issue, prs, stepOf, steps, dependents }) => [
+      issue,
+      prs,
+      stepOf,
+      steps,
+      dependents,
+    ]),
+    d.blocked.map(({ issue }) => issue),
+    d.waiting.map(({ issue, waitsOn, prs }) => [issue, waitsOn, prs]),
+    d.redMains,
+    d.worktrees,
+  ]
+  const before = JSON.stringify(engineFields(facts))
+  expect(before).toContain(`acme/shop`)
+  expect(JSON.stringify(engineFields(shown))).toBe(before.replaceAll(`acme/shop`, `acme/store`))
+})
+
+Deno.test(`the reason a red main's fix is held stays word for word`, () => {
+  const line = (repo: string) =>
+    `main of ${repo} is red; its fix ${repo}#5 is held: Keep acme/shop as the name?.`
+  const redMains = [{ since: FULL.since, line: line(`acme/shop`) }]
+  expect(renameDigest({ ...FULL, redMains }, toStore).redMains?.[0].line).toBe(line(`acme/store`))
+})
+
+Deno.test(`text an agent or a person wrote is quoted word for word`, () => {
+  const said = `see acme/shop#1`
+  const facts: Digest = {
+    ...QUIET,
+    runs: [{
+      ...RUNS[1],
+      answer: {
+        summary: said,
+        prs: [],
+        goodNews: said,
+        needsOwner: said,
+        injection: said,
+      },
+    }],
+    notes: new Map([[RUNS[1].id, [said]]]),
+    done: [{ ...FULL.done[0], title: said, summary: said }],
+    blocked: [{ issue: `acme/seed#1`, reason: said, runId: null }],
+    obstacles: [{ issue: `acme/seed#2`, title: said }],
+    paused: said,
+  }
+  const shown = renameDigest(facts, toStore)
+  expect(shown.runs[0].answer).toEqual(facts.runs[0].answer)
+  expect([shown.notes, shown.blocked, shown.obstacles, shown.paused])
+    .toEqual([facts.notes, facts.blocked, facts.obstacles, facts.paused])
+  expect([shown.done[0].title, shown.done[0].summary]).toEqual([said, said])
+})
+
+Deno.test(`two names of one repository share one heading`, () => {
+  const done = [`acme/shop#1`, `acme/store#2`].map((issue) => ({ ...FULL.done[0], issue }))
+  const text = digestText(renameDigest({ ...QUIET, done }, toStore))
+  expect(text.match(/^(shop|store):$/gm)).toEqual([`store:`])
+})
+
+Deno.test(`a digest with no rename reads the same`, () => {
+  expect(digestText(renameDigest(FULL, renamer(new Map())))).toBe(FULL_TEXT)
 })
 
 Deno.test(`no group sections read adds nothing to the report`, () => {

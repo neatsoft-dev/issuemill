@@ -15,6 +15,7 @@ import {
 } from "./outcomes.ts"
 import { OBSTACLES_MAX } from "./obstacles.ts"
 import { install } from "@server/engine-settings/install.ts"
+import type { Rename } from "@server/engine-queue/aliases.ts"
 
 /** Run statuses that count as a failed attempt, as in the old engine. */
 export const FAILED = [`failed`, `timeout`, `budget`, `turns`]
@@ -469,6 +470,50 @@ function runs(d: Digest): string[] {
     if (run.status === `running`) said(`Now: `, run.activity)
   }
   return out
+}
+
+/**
+ * `d` with renamed repositories under their current names in every field the engine wrote. What an
+ * agent or a person wrote stays word for word, and `obstacles` come from GitHub under current
+ * names already.
+ */
+export function renameDigest(d: Digest, rename: Rename): Digest {
+  const all = (texts: string[]) => texts.map(rename)
+  const maybe = (text: string | null) => text === null ? null : rename(text)
+  return {
+    ...d,
+    runs: d.runs.map((run) => ({
+      ...run,
+      name: rename(run.name),
+      issue: maybe(run.issue),
+      answer: run.answer && { ...run.answer, prs: all(run.answer.prs) },
+    })),
+    done: d.done.map((item) => ({
+      ...item,
+      issue: rename(item.issue),
+      prs: all(item.prs),
+      stepOf: maybe(item.stepOf),
+      steps: all(item.steps),
+      dependents: all(item.dependents),
+    })),
+    blocked: d.blocked.map((item) => ({ ...item, issue: rename(item.issue) })),
+    waiting: d.waiting.map((item) => ({
+      ...item,
+      issue: rename(item.issue),
+      waitsOn: all(item.waitsOn),
+      prs: all(item.prs),
+    })),
+    ...d.redMains
+      ? {
+        // After ` is held: ` comes the queue's reason, which can quote an agent (`fixLine`).
+        redMains: d.redMains.map((red) => ({
+          ...red,
+          line: red.line.replace(/^.*?(?= is held: |$)/s, rename),
+        })),
+      }
+      : {},
+    ...d.worktrees ? { worktrees: all(d.worktrees) } : {},
+  }
 }
 
 /**

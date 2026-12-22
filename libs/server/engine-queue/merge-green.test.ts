@@ -569,7 +569,7 @@ Deno.test(`a fix PR the sweep found under its repository's new name merges while
   })
   expect(writes).toEqual([mergeOf(`485`, `acme/tally`)])
   expect(log).toEqual([
-    `merge-green: acme/tally#485 merged at aaaaaaa`,
+    `merge-green: acme/tally#485 merged at aaaaaaa (now acme/abacus#485)`,
     `merge-green: removed in-progress from acme/tally#481`,
     `merge-green: commented the merge on acme/tally#481`,
   ])

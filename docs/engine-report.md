@@ -69,6 +69,14 @@ the command exits with 1.
 
 ## What the report says
 
+A renamed repository appears under its current name, in headings, refs and links, and two registered
+names of one repository share one heading. Text an agent or a person wrote is quoted word for word,
+old names included. A repository keeps its registered name when the current one cannot be safely
+told ([Renamed repositories](engine-queue.md#renamed-repositories)), and every one does when the
+registered projects cannot be read. All the GitHub reads together get 30 seconds; a repository read
+by then under none of its registered names keeps the registered one. The summary is written from the
+renamed facts; the row's `facts` keep the registered names.
+
 While the engine update has deployed nothing for an hour or more, it opens with that, as `Deploys
 stopped since 2026-11-30 13:37 UTC: the checkout is on a detached head, not main`, read from the
 update's state file ([homelab-engine-jobs.md](homelab-engine-jobs.md), "The engine update").
@@ -103,7 +111,7 @@ Then, in this order, each section only when it has something:
 4. **Waiting**: the waiting issues with their PRs and what they wait on. A blocker the database
    knows is closed reads `spy4x/seed#4 (closed)`: it is done in either queue, or the newest state a
    link recorded of it (`issue_links`, the mirror's `engine_issue_links`) is closed. The report asks
-   GitHub nothing: each tick records the state of every issue a waiting item of the new queue
+   GitHub nothing for this: each tick records the state of every issue a waiting item of the new queue
    waits on ([engine-queue.md](engine-queue.md)), so such a blocker closed on GitHub reads as
    closed from the next tick on. One of the old engine's waiting items still reads as open until
    its link is recorded again.

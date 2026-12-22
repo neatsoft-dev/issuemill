@@ -5,6 +5,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   type Canon,
   mergeAliases,
+  readCurrentNames,
   repoAliases,
   saveAliasMoves,
   saveRepoIds,
@@ -79,6 +80,25 @@ async function aliasPass(sql: postgres.Sql, github: GitHub) {
 
 const stored = (sql: postgres.Sql) =>
   sql`SELECT issue, project, status FROM queue_items ORDER BY issue`
+
+Deno.test(`two names for one repository are both shown renamed, and no row changes`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('old-next', 'acme/old-next')`
+    await row(sql, `acme/old#5`, QueueStatus.Waiting, [`acme/old-next#6`])
+    await row(sql, `acme/old-next#6`)
+    const snapshot = async () => [
+      await sql`SELECT * FROM queue_projects ORDER BY project`,
+      await sql`SELECT * FROM queue_items ORDER BY issue`,
+      await sql`SELECT * FROM projects_added ORDER BY name`,
+    ]
+    const before = await snapshot()
+    const rename = await readCurrentNames(sql, renamed(`acme/old-next`).exec)
+    expect(rename(`acme/old#5 (waits on acme/old-next#6)`))
+      .toBe(`acme/new#5 (waits on acme/new#6)`)
+    expect(await snapshot()).toEqual(before)
+  })
+})
 
 Deno.test(`a stale row under a repository's new name is renamed to its registered name`, async () => {
   await withSchema(async (sql) => {

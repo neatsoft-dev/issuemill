@@ -7,9 +7,9 @@
  * @module
  */
 import type postgres from "postgres"
-import { ownerRepo } from "@server/engine-settings/install.ts"
+import { escape, ownerRepo } from "@server/engine-settings/install.ts"
 import type { Rows } from "./build.ts"
-import { type GitHub, readRepos } from "./github.ts"
+import { type Exec, ghCli, type GitHub, readRepos, type RepoIdentity } from "./github.ts"
 import type { Candidate } from "./plan.ts"
 import { QueueStatus } from "./queue.ts"
 import { ISSUE_REF, projectOf, repoOf, underRepo } from "./refs.ts"
@@ -66,6 +66,95 @@ export function canonPlan(plan: readonly Candidate[], canon: Canon): Candidate[]
     .filter(({ issue }) => !seen.has(issue) && seen.add(issue))
 }
 
+/**
+ * Every registered project with its stored repository id and what GitHub answers for its
+ * repository now, live projects first, then by name as the gate sweep orders them.
+ */
+async function* registryReads(sql: postgres.ISql, github: GitHub) {
+  const rows = await sql<{ project: string; repoId: string | null; own: boolean }[]>`
+    SELECT r.project, q.repo_id::TEXT AS "repoId", q.project IS NOT NULL AS own
+      FROM (SELECT project FROM queue_projects UNION SELECT name FROM projects_added) r
+      LEFT JOIN queue_projects q USING (project)
+     ORDER BY COALESCE(q.shadow, TRUE), r.project`
+  yield* readRepos(rows, ({ project }) => github.repoIdentity(ownerRepo(project)))
+}
+
+/** Puts the current name of each renamed repository into a text shown to a person. */
+export type Rename = (text: string) => string
+
+/** A registered repository, the id stored for it, and GitHub's answer for it, `null` if failed. */
+export interface NameRead {
+  repo: string
+  storedId: number | null
+  read: RepoIdentity | null
+}
+
+/**
+ * Each renamed registered repository, lowercased, to its current name. One keeps its registered
+ * name when neither it nor another name with its stored id could be read, when the answer's id is
+ * not its stored one (another repository took the old name), or when the current name is registered
+ * under another or an unknown id.
+ */
+export function currentNames(reads: readonly NameRead[]): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const { repo, storedId, read: own } of reads) {
+    // A failed read is answered by another registered name of the repository with the stored id.
+    const read = own ??
+      reads.find((other) => storedId !== null && other.read?.id === storedId)?.read
+    if (!read || (storedId !== null && storedId !== read.id)) continue
+    const to = read.name.toLowerCase()
+    const taken = reads.some((other) =>
+      other.repo.toLowerCase() === to && (other.storedId ?? other.read?.id) !== read.id
+    )
+    if (repo !== read.name && !taken) names.set(repo.toLowerCase(), read.name)
+  }
+  return names
+}
+
+/**
+ * The {@link Rename} of `names` (lowercased old name to new): whole `owner/repo` names, in any
+ * case, replaced in one pass. A name inside a longer one, an absolute path or a package scope
+ * stays; a `https://github.com/` link is renamed.
+ */
+export function renamer(names: ReadonlyMap<string, string>): Rename {
+  if (names.size === 0) return (text) => text
+  const pattern = new RegExp(
+    String.raw`(?<=^|[^\w./@-]|https://github\.com/)` +
+      `(?:${[...names.keys()].map(escape).join(`|`)})` +
+      String.raw`(?![\w-]|\.+[\w-])`,
+    `gi`,
+  )
+  return (text) => text.replace(pattern, (name) => names.get(name.toLowerCase())!)
+}
+
+/** How long all of {@link readCurrentNames}' GitHub reads may take together. */
+const NAMES_MS = 30_000
+
+/**
+ * The {@link Rename} for what a person reads, from every registered project's repository as
+ * GitHub answers it now, each read not done within `ms` counting as failed. It writes nothing;
+ * queue rows keep their registered names.
+ */
+export async function readCurrentNames(
+  sql: postgres.Sql,
+  exec: Exec,
+  ms = NAMES_MS,
+): Promise<Rename> {
+  const stop = AbortSignal.timeout(ms)
+  const github = ghCli((argv, { signal }) =>
+    exec(argv, { signal: AbortSignal.any([signal, stop]) })
+  )
+  const reads: NameRead[] = []
+  for await (const [{ project, repoId }, result] of registryReads(sql, github)) {
+    reads.push({
+      repo: ownerRepo(project),
+      storedId: repoId === null ? null : Number(repoId),
+      read: result.status === `fulfilled` ? result.value : null,
+    })
+  }
+  return renamer(currentNames(reads))
+}
+
 /** A repository id that {@link saveRepoIds} stores on `project`'s `queue_projects` row. */
 export interface RepoId {
   project: string
@@ -83,15 +172,9 @@ export async function repoAliases(
   github: GitHub,
   lines: string[],
 ): Promise<{ canon: Canon; ids: RepoId[] }> {
-  const rows = await tx<{ project: string; repoId: string | null; own: boolean }[]>`
-    SELECT r.project, q.repo_id::TEXT AS "repoId", q.project IS NOT NULL AS own
-      FROM (SELECT project FROM queue_projects UNION SELECT name FROM projects_added) r
-      LEFT JOIN queue_projects q USING (project)
-     ORDER BY COALESCE(q.shadow, TRUE), r.project`
   const known: Known[] = []
   const ids: RepoId[] = []
-  const reads = readRepos(rows, ({ project }) => github.repoIdentity(ownerRepo(project)))
-  for await (const [{ project, repoId, own }, result] of reads) {
+  for await (const [{ project, repoId, own }, result] of registryReads(tx, github)) {
     const repo = ownerRepo(project)
     if (result.status === `rejected`) {
       lines.push(`could not read the repository of ${repo}: ${result.reason.message}`)
