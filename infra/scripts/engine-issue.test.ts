@@ -30,6 +30,7 @@ Deno.test(`gitleaks and gh get no DB_* variable from the install, and only gh ge
     env: { get: (name) => install[name] },
     spawn,
     repos: () => Promise.resolve([`o/r`]),
+    currentNames: (repos) => Promise.resolve(repos),
     readStdin: () => Promise.resolve(new TextEncoder().encode(`<!-- agent -->\nA comment.\n`)),
   })
   expect(code).toBe(0)

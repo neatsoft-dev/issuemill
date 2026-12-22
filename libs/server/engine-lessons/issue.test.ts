@@ -30,8 +30,16 @@ function world(
   const posts: string[][] = []
   const scanned: string[] = []
   const files = new Map<string, string>()
+  const lookups: string[][] = []
   const deps: IssueCliDeps = {
     repos: () => Promise.resolve([`acme/ringmaster`, `acme/dotfiles`, `a/b`]),
+    // GitHub renamed acme/ringmaster; the registry still holds the old name.
+    currentNames(repos) {
+      lookups.push([...repos])
+      return Promise.resolve(
+        repos.map((repo) => repo === `acme/ringmaster` ? `acme/issuemill` : repo),
+      )
+    },
     readStdin(max) {
       const bytes = new TextEncoder().encode(body)
       if (bytes.length > max) return Promise.reject(new Error(`more than ${max} bytes`))
@@ -51,8 +59,49 @@ function world(
       return Promise.resolve(gh(argv))
     },
   }
-  return { deps, posts, scanned }
+  return { deps, posts, scanned, lookups }
 }
+
+const ACTIONS = [[`create`, `--title`, `t`], [`comment`, `7`], [`close`, `7`]]
+
+Deno.test(`a registered or tooling name posts without asking GitHub for current names`, async () => {
+  for (const repo of [`acme/ringmaster`, `acme/dotfiles`]) {
+    const { deps, posts, lookups } = world()
+    expect((await main([`comment`, `7`, `-R`, repo], deps)).code).toBe(0)
+    expect(posts.length).toBe(1)
+    expect(lookups).toEqual([])
+  }
+})
+
+Deno.test(`a registered repo's current GitHub name is posted to as given`, async () => {
+  for (const args of ACTIONS) {
+    const { deps, posts } = world()
+    expect((await main([...args, `-R`, `acme/issuemill`], deps)).code).toBe(0)
+    expect(posts.length).toBe(1)
+    expect(posts[0]).toContain(`--repo=acme/issuemill`)
+  }
+})
+
+Deno.test(`a name neither registered nor current posts nothing`, async () => {
+  for (const args of ACTIONS) {
+    const { deps, posts } = world()
+    expect(await main([...args, `-R`, `other/issuemill`], deps)).toEqual({
+      code: 1,
+      body: { success: false, error: `not posted: unregistered repository` },
+    })
+    expect(posts).toEqual([])
+  }
+})
+
+Deno.test(`a failed current-name lookup posts nothing and says the lookup failed`, async () => {
+  const { deps, posts } = world()
+  deps.currentNames = () => Promise.reject(new Error(`database unavailable`))
+  expect(await main([`comment`, `7`, `-R`, `acme/issuemill`], deps)).toEqual({
+    code: 1,
+    body: { success: false, error: `not posted: repository lookup failed` },
+  })
+  expect(posts).toEqual([])
+})
 
 Deno.test(`unregistered repositories and failed lookups stop every write before gh`, async () => {
   for (const args of [[`create`, `--title`, `t`], [`comment`, `7`], [`close`, `7`]]) {

@@ -15,6 +15,8 @@ import type { SecretScan } from "@server/engine-pushes/scan.ts"
 export interface IssueCliDeps {
   /** Registered projects and the installation's tooling repositories. */
   repos(): Promise<readonly string[]>
+  /** The name GitHub gives each of `repos` now. */
+  currentNames(repos: readonly string[]): Promise<readonly string[]>
   /** Standard input, at most `max` bytes; throws when there are more. */
   readStdin(max: number): Promise<Uint8Array>
   /** Whether the body is safe to post; a scan that cannot run answers false. */
@@ -132,8 +134,9 @@ async function bodyText(deps: IssueCliDeps): Promise<string> {
 
 /**
  * Creates, comments on or closes one issue. Bad arguments or bodies exit 2. An unknown repository,
- * failed lookup, failed scan or refused post exits 1. The scan's finding is never
- * printed. Every value reaches `gh` as `--flag=value`, so a value cannot become a flag.
+ * failed lookup, failed scan or refused post exits 1. A repository is known by its registered name
+ * or the one GitHub gives it now, asked only when the name is not registered. The scan's finding is
+ * never printed. Every value reaches `gh` as `--flag=value`, so a value cannot become a flag.
  */
 export async function main(args: readonly string[], deps: IssueCliDeps): Promise<IssueCliOutcome> {
   let post: ReturnType<typeof postArgv>
@@ -145,7 +148,8 @@ export async function main(args: readonly string[], deps: IssueCliDeps): Promise
     return { code: 2, body: { success: false, error: `${(error as Error).message}\n${USAGE}` } }
   }
   try {
-    if (!(await deps.repos()).includes(post.repo)) {
+    const repos = await deps.repos()
+    if (!repos.includes(post.repo) && !(await deps.currentNames(repos)).includes(post.repo)) {
       return { code: 1, body: { success: false, error: `not posted: unregistered repository` } }
     }
   } catch {

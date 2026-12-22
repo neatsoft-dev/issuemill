@@ -233,7 +233,9 @@ EOF
 ```
 
 The task looks up registered projects in Postgres and tooling repositories in
-`ENGINE_TOOLING_REPOS`. An unknown repository or a failed lookup stops the write before `gh`.
+`ENGINE_TOOLING_REPOS`. A registered project's current GitHub name is accepted too, and GitHub is
+asked for it only when the given name is not registered. An unknown repository or a failed lookup
+stops the write before `gh`.
 The body arrives on standard input, at most 65,536 bytes, its first line `<!-- agent -->`.
 The task scans it with `gitleaks` and posts the issue or comment only when the scan finds
 nothing. For `close`, the body becomes the closing comment. A finding or a

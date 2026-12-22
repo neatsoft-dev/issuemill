@@ -10,6 +10,7 @@ import {
 } from "../../libs/server/engine-lessons/retro.ts"
 import { SECRET_READS } from "../../libs/server/engine-runs/claude-args.ts"
 import { retroBrief } from "../../libs/server/engine-lessons/brief.ts"
+import { type IssueCliDeps, main as issueCli } from "../../libs/server/engine-lessons/issue.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { LESSON_KINDS } from "../../libs/server/engine-lessons/lessons.ts"
 import { KINDS } from "../../libs/server/engine-lessons/testing/facts.ts"
@@ -139,5 +140,30 @@ Deno.test(`every post command the retro's brief names is allowed and, with a mul
       .toEqual({ post, allowed: true })
     expect({ post, refusedBy: refusals.filter((glob) => glob.test(post)).map(String) })
       .toEqual({ post, refusedBy: [] })
+  }
+})
+
+Deno.test(`engine:issue accepts the repository of every post command in the retro's brief under a renamed registry`, async () => {
+  const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
+  const brief = retroBrief(
+    fillInstall(template, `/opt/ringmaster`),
+    { database: `installed database`, state: `/state/runs`, commands: RETRO_COMMANDS },
+    KINDS,
+  )
+  const posts = [...brief.matchAll(/`deno task engine:issue (\w+) [^`]*-R (\S+)[^`]*`/g)]
+  expect(new Set(posts.map(([, action]) => action)))
+    .toEqual(new Set([`create`, `comment`, `close`]))
+  const deps: IssueCliDeps = {
+    repos: () => Promise.resolve([`acme/ringmaster`]),
+    currentNames: (repos) =>
+      Promise.resolve(repos.map((repo) => repo === `acme/ringmaster` ? `acme/issuemill` : repo)),
+    readStdin: () => Promise.resolve(new TextEncoder().encode(`<!-- agent -->\nThe tick waits.\n`)),
+    scan: () => Promise.resolve(true),
+    exec: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
+  }
+  for (const [, action, repo] of posts) {
+    const words = action === `create` ? [action, `--title`, `t`] : [action, `7`]
+    const { body } = await issueCli([...words, `-R`, repo], deps)
+    expect({ action, repo, body }).toEqual({ action, repo, body: { success: true, output: `` } })
   }
 })

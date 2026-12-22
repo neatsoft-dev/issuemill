@@ -17,9 +17,11 @@ import {
 } from "@spy4x/platform/server/process"
 import type { CommandSpawner } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
+import type postgres from "postgres"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { sweptRepos } from "../../libs/server/engine-queue/close-out.ts"
 import { scrubbedRun } from "../../libs/server/engine-queue/scratch-tree.ts"
+import { readCurrentNames } from "../../libs/server/engine-queue/aliases.ts"
 import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
 import { type IssueCliDeps, main as issueCli } from "../../libs/server/engine-lessons/issue.ts"
 import { readBounded } from "../../libs/server/engine-runs/files.ts"
@@ -39,22 +41,30 @@ export const PERMISSIONS = [
 const fs = runtimeFileSystem
 
 /** What {@link main} takes from the host: a test hands fakes, with no database or terminal. */
-export interface IssueHost extends Pick<IssueCliDeps, `repos` | `readStdin`> {
+export interface IssueHost extends Pick<IssueCliDeps, `repos` | `currentNames` | `readStdin`> {
   env: EnvReader
   spawn: CommandSpawner
+}
+
+/** Runs `read` on a host pool of its own, closed after. */
+async function withSql<T>(read: (sql: postgres.Sql) => Promise<T>): Promise<T> {
+  const sql = createHostSql()
+  if (!sql) throw new Error(`Missing DB_HOST`)
+  try {
+    return await read(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+  }
 }
 
 const host: IssueHost = {
   env: processEnv,
   spawn: clearEnvSpawner,
-  async repos() {
-    const sql = createHostSql()
-    if (!sql) throw new Error(`Missing DB_HOST`)
-    try {
-      return await sweptRepos(sql)
-    } finally {
-      await sql.end({ timeout: 5 })
-    }
+  repos: () => withSql(sweptRepos),
+  async currentNames(repos) {
+    const run = scrubbedRun(processEnv, clearEnvSpawner)
+    const rename = await withSql((sql) => readCurrentNames(sql, run))
+    return repos.map(rename)
   },
   readStdin: (max) => readBounded((buffer) => processStdin.read(buffer), max),
 }
@@ -62,7 +72,7 @@ const host: IssueHost = {
 /** Runs one issue command and answers the exit code. */
 export async function main(
   args: string[],
-  { env, spawn, repos, readStdin }: IssueHost = host,
+  { env, spawn, repos, currentNames, readStdin }: IssueHost = host,
 ): Promise<number> {
   let scanDir: string | undefined
   try {
@@ -71,6 +81,7 @@ export async function main(
     const run = scrubbedRun(env, spawn)
     const outcome = await issueCli(args, {
       repos,
+      currentNames,
       readStdin,
       scan: gitleaksScan({
         dir,
