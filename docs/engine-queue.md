@@ -2421,6 +2421,16 @@ ends at the next engine-local midnight (in `ENGINE_TIME_ZONE`, as `engine_local_
 end, one off is `NULL`. It also writes an `audit_events` row of kind `engine.priorities_set` with
 `{ old, new }` in `details`, and an engine change notification. Two sets at once take one lock.
 
+The import of the old engine's priorities never overwrites what is saved. Once the policy row
+exists, a replay of the settings migration keeps every saved weight, position, focus and the
+policy, and brings in no project the old engine added since. Before the first policy row, a replay
+keeps every row already here, a weight edited here included, and adds only projects without one.
+A focus date without an offset (`2026-11-20 08:00`) is read in the database session's time zone,
+so in `Asia/Ho_Chi_Minh` it is 01:00 UTC; one with an offset (`2026-11-20 08:00+00`) is the same
+instant everywhere. An invalid date rejects the whole migration with nothing written, including
+the lead ceiling and load limits: fix or delete the old `engine_project_priorities` row, then run
+the migrations again.
+
 Only a pass with a live project reads them, for the order of its focus, "Focus today" and the
 ranking below; with no project live, the tick keeps the mirrored ones and the rank order.
 The [Priorities page](priorities-page.md) sets all of them: the order, "Focus today", the

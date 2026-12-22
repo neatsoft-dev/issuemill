@@ -26,7 +26,7 @@ import {
   sameOriginWithoutCookieHeaders,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
-import { applyMigrations } from "./migrations.ts"
+import { applyMigrations, MIGRATIONS_DIR } from "./migrations.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -99,6 +99,82 @@ Deno.test(`unrepresentable settings stop migration before a limit or focus can b
     await sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
       VALUES ('dotfiles', 3, 'broken', now())`
     await expect(applyMigrations(sql, SETTINGS)).rejects.toThrow(`invalid input syntax`)
+  })
+})
+
+Deno.test(`a settings replay keeps the saved priorities and policy and imports no later mirror project`, async () => {
+  await withSeed(async (world) => {
+    const { sql } = world
+    await sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
+      VALUES ('dotfiles', 7, '2099-01-01T00:00:00Z', now())`
+    await applyMigrations(sql, SETTINGS)
+    const imported = await readPriorities(sql, NOW)
+    expect(imported.weights.dotfiles).toBe(7)
+    const value: Priorities = {
+      ...imported,
+      weights: { dotfiles: 3, seed: 10 },
+      mode: `strict`,
+    }
+    expect((await world.call(`engine.priorities.set`, priorities(value, imported))).status).toBe(
+      200,
+    )
+    const saved = await ownPriorities(sql)
+    await sql`UPDATE engine_project_priorities SET weight = 9, focus_until = NULL`
+    await sql`INSERT INTO engine_project_priorities (project, weight, updated_at)
+      VALUES ('servers', 5, now())`
+    await applyMigrations(sql, SETTINGS)
+    expect(await ownPriorities(sql)).toEqual(saved)
+    expect(await readPriorities(sql, NOW)).toEqual(value)
+  })
+})
+
+Deno.test(`a settings replay keeps weights edited before any policy row`, async () => {
+  await withWorld(async ({ sql }) => {
+    await sql`INSERT INTO engine_project_priorities (project, weight, updated_at)
+      VALUES ('dotfiles', 7, now())`
+    await applyMigrations(sql, SETTINGS)
+    await sql`UPDATE project_priorities SET weight = 4, updated_by = 1`
+    await sql`UPDATE engine_project_priorities SET weight = 9`
+    await applyMigrations(sql, SETTINGS)
+    expect((await readPriorities(sql, NOW)).weights.dotfiles).toBe(4)
+    expect(await sql`SELECT count(*)::int AS n FROM engine_priority_policy`).toEqual([{ n: 0 }])
+  })
+})
+
+Deno.test(`an imported focus date without an offset is read in the session time zone, one with an offset is not`, async () => {
+  await withSeed(async ({ sql }) => {
+    await sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
+      VALUES ('dotfiles', 1, '2026-11-20 08:00', now()),
+        ('seed', 1, '2026-11-20 08:00+00', now())`
+    // SET TimeZone covers one connection, so the migration runs on a reserved one.
+    const reserved = await sql.reserve()
+    try {
+      await reserved`SET TimeZone = 'Asia/Ho_Chi_Minh'`
+      await reserved.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${SETTINGS[0]}`))
+    } finally {
+      reserved.release()
+    }
+    expect(await sql`SELECT project, focus_until FROM project_priorities ORDER BY project`)
+      .toEqual([
+        { project: `dotfiles`, focus_until: new Date(`2026-11-20T01:00:00.000Z`) },
+        { project: `seed`, focus_until: new Date(`2026-11-20T08:00:00.000Z`) },
+      ])
+  })
+})
+
+Deno.test(`a settings migration rejected for a bad focus date writes nothing and succeeds once the row is fixed`, async () => {
+  await withWorld(async ({ sql }) => {
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '5')`
+    await sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
+      VALUES ('dotfiles', 3, 'broken', now())`
+    await expect(applyMigrations(sql, SETTINGS)).rejects.toThrow(`invalid input syntax`)
+    expect(await sql`SELECT count(*)::int AS n FROM engine_ceiling`).toEqual([{ n: 0 }])
+    await sql`DELETE FROM engine_project_priorities`
+    await sql`INSERT INTO engine_project_priorities (project, weight, updated_at)
+      VALUES ('dotfiles', 3, now())`
+    await applyMigrations(sql, SETTINGS)
+    expect(await readCeiling(sql)).toBe(5)
+    expect((await readPriorities(sql, NOW)).weights.dotfiles).toBe(3)
   })
 })
 

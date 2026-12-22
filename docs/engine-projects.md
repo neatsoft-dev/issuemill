@@ -67,7 +67,8 @@ it and when), its row in `project_accounts`, an `audit_events` row of kind `proj
 lock, and the second answers 409.
 
 The registry lives in `projects_added`. The migration imports earlier registrations and lead
-limits once, keeping existing entries. Projects without a lead limit start at 0. Now, Projects and
+limits once, keeping existing entries: for a name already registered here, the local repository
+and position stay, and the old engine's are dropped. Projects without a lead limit start at 0. Now, Projects and
 the [waiting list](engine-waiting.md) all read the same registry.
 
 A demo server has no checkouts, so it refuses every name there ([demo.md](demo.md)).

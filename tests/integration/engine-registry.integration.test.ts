@@ -40,6 +40,10 @@ Deno.test(`the registry survives mirror removal without changing local limits, a
       { name: `old`, repo: `acme/old`, leads: 3 },
       { name: `local`, repo: `other/local`, leads: 0 },
     ])
+    // The duplicate name keeps the local repo and its (empty) position, not the mirror's 3.
+    expect(await sql`SELECT repo, position FROM projects_added WHERE name = 'local'`).toEqual([
+      { repo: `other/local`, position: null },
+    ])
     expect(await checkProject(sql, `old`)).toBe(`exists`)
     expect(await readProjectNames(sql)).toEqual([`history`, `local`, `old`, `second`])
     expect(await registeredProjects(sql)).toEqual(new Set([`old`, `second`, `local`, `shadow`]))
