@@ -100,7 +100,8 @@ deno task engine:review --dry-run seed
 Without arguments it is the daily job. `--dry-run <project>` runs the project's signals task the
 same way, then runs `claude -p` in the foreground in the checkout on the same brief, told to follow
 the brief's dry-run section, with the read tools only and the same limits. That `claude` gets
-`HOME`, `PATH` and the sign-in of the account a real run there uses: the project's Claude
+`HOME`, `PATH` (the `gh` wrapper first, as in a real run, or every command is refused) and the
+sign-in of the account a real run there uses: the project's Claude
 account or its [group fallback](engine-providers.md#group-pools), as for any read run. It never uses the host's
 default `claude` login. A project with no usable account (none, one outside its
 group, a deleted group, or no sign-in on the host) is refused with exit 1 and a line naming the

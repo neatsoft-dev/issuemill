@@ -256,7 +256,7 @@ export function readRunEnv(env: EnvReader, mode: RunMode): Record<string, string
  * `PATH` with the owner's `harness-rules` gh shim ({@link GH_SHIM_DIR}) first, so every `gh issue`
  * or `gh pr` post the child makes goes through the shim's secrets scan. Empty without `HOME`.
  */
-function ghShimEnv(env: EnvReader): Record<string, string> {
+export function ghShimEnv(env: Pick<EnvReader, `get`>): Record<string, string> {
   const home = env.get(`HOME`)
   return home ? { PATH: pathWith(`${home}/${GH_SHIM_DIR}`, env.get(`PATH`)) } : {}
 }

@@ -60,6 +60,8 @@ Deno.test(`a review's commands get HOME and PATH only, never another setting`, (
 const CWD = `/home/owner/code/widgets`
 const SETUP_TOKEN = `sk-ant-oat01-fake`
 const API_KEY = `sk-ant-api03-fake`
+/** The gh shim first, or the `harness-rules` mod rewrites each command and no allow rule matches. */
+const DRY_PATH = `/home/owner/.claude/mods/harness-rules/bin:/usr/bin`
 
 /** Ports for {@link dryRunEnv}: `account` as the checkout's run account, `reading` as its sign-in. */
 function dryDeps(
@@ -88,7 +90,7 @@ Deno.test(`a dry run with a setup token uses its named launcher with HOME and PA
   const { deps, calls } = dryDeps({ account: `neatsoft`, problem: null }, { signIn: SETUP_TOKEN })
   expect(await dryRunEnv(deps, CWD)).toEqual({
     command: [`claude-as`, `neatsoft`],
-    env: { HOME: `/home/owner`, PATH: `/usr/bin` },
+    env: { HOME: `/home/owner`, PATH: DRY_PATH },
   })
   expect(calls).toEqual({ runAccount: [CWD], signIn: [`neatsoft`] })
 })
@@ -109,7 +111,7 @@ Deno.test(`a dry run with an API key gets HOME, PATH and ANTHROPIC_API_KEY only`
   const { deps } = dryDeps({ account: `neatsoft`, problem: null }, { signIn: API_KEY })
   expect(await dryRunEnv(deps, CWD)).toEqual({
     command: [`claude`],
-    env: { HOME: `/home/owner`, PATH: `/usr/bin`, ANTHROPIC_API_KEY: API_KEY },
+    env: { HOME: `/home/owner`, PATH: DRY_PATH, ANTHROPIC_API_KEY: API_KEY },
   })
 })
 
@@ -171,7 +173,7 @@ Deno.test(`a dry run's claude receives no credentials`, async () => {
   const answer = await dryRunEnv(deps, CWD)
   expect(answer).toEqual({
     command: [`claude-as`, `neatsoft`],
-    env: { HOME: `/home/owner`, PATH: `/usr/bin` },
+    env: { HOME: `/home/owner`, PATH: DRY_PATH },
   })
   for (const secret of [`engine-db-secret`, `engine-gh-secret`, `engine-own-token`]) {
     expect(JSON.stringify(answer)).not.toContain(secret)

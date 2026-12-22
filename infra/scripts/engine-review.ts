@@ -21,7 +21,7 @@ import {
   SIGNALS_TIMEOUT_MS,
 } from "../../libs/server/engine-review/review.ts"
 import { readProjectReviews } from "../../libs/server/engine-review/settings.ts"
-import { start } from "../../libs/server/engine-runs/lifecycle.ts"
+import { ghShimEnv, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { clearEnvSpawner, hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
@@ -71,7 +71,8 @@ export interface DryRunDeps {
 }
 
 /**
- * The settings of a dry run's `claude` in `cwd`: {@link reviewEnv} plus the sign-in of the account
+ * The settings of a dry run's `claude` in `cwd`: {@link reviewEnv} with the gh shim first on
+ * `PATH`, as a real read run has it ({@link ghShimEnv}), plus the sign-in of the account
  * a real run there would use, the same way the run lifecycle picks it. Refused, with a line naming
  * the account and the cause but never the sign-in's value, when that project has no usable account.
  */
@@ -97,7 +98,7 @@ export async function dryRunEnv(
   const credentials = claudeAgent.signInEnv(reading.signIn)
   return {
     command: claudeCommand(account, !!credentials.ANTHROPIC_API_KEY),
-    env: { ...reviewEnv(deps.get), ...credentials },
+    env: { ...reviewEnv(deps.get), ...ghShimEnv(deps), ...credentials },
   }
 }
 
