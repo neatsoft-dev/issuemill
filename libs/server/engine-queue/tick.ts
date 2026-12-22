@@ -917,13 +917,14 @@ async function buildQueue(
 ) {
   const { published } = wakes
   const focus: FocusState[] = []
+  const unread: string[] = []
   const reads = readRepos(inputs.focus, async (repo) => {
     const issues = await github.listIssues(repo)
     return {
       repo,
       issues,
       milestones: await github.listMilestones(repo),
-      stale: await staleClaims(github, repo, issues, now),
+      stale: await staleClaims(github, repo, issues, now, (line) => unread.push(line)),
     }
   })
   for await (const [, result] of reads) {
@@ -952,6 +953,7 @@ async function buildQueue(
   }
   const finished = await finishedBlockers(rows, refreshed.states, sqlNewestPrs(tx), github)
   const lines = [
+    ...unread,
     ...refreshed.lines,
     ...finished.lines,
     ...await dropClosedWaiting(rows, github, [...focus, ...tooling]),

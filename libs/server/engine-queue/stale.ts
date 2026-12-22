@@ -4,21 +4,19 @@
  *
  * @module
  */
+import { pooledMap } from "@std/async"
 import { install } from "@server/engine-settings/install.ts"
-import type { ClaimActivity, GitHub, Issue, PullRequest } from "./github.ts"
+import { type ClaimActivity, type GitHub, type Issue, READ_POOL } from "./github.ts"
 import { hasLabel } from "./plan.ts"
 
 /** A claim with no new commit and no new claim this long is stale: anyone may resume its issue. */
 export const STALE_CLAIM_MS = 24 * 3600_000
 
+/** What one claim's reads answered is reused this long, unless its issue is updated. */
+export const CLAIM_READ_MS = 3600_000
+
 /** The owner's claim comment keeps a claim live this long ({@link isClaimComment}). */
 export const CLAIM_COMMENT_MS = 48 * 3600_000
-
-/** Whether `pr` works on issue `n`: it closes it, or its title or body names `#n`. */
-export function worksOn(pr: PullRequest, n: number): boolean {
-  if ((pr.closingIssuesReferences ?? []).some((ref) => ref.number === n)) return true
-  return new RegExp(`(^|[^\\w/&])#${n}(?!\\d)|/issues/${n}(?!\\d)`).test(`${pr.title}\n${pr.body}`)
-}
 
 /** Words of a claim: "Working on it in <PR>. My session id is <id>.", or a lead's run id. */
 const CLAIM_WORDS = /\bworking on it\b|\b(?:session|run) id\b/i
@@ -51,41 +49,67 @@ export function liveActivity(ref: string, activity: ClaimActivity, now: Date): b
   ) || activity.comments.some((c) => isClaimComment(ref, c) && newer(c.at, CLAIM_COMMENT_MS))
 }
 
+/** What GitHub answered about one claim, while the issue's `updatedAt` stayed the same. */
+interface ClaimReads {
+  updatedAt: string
+  readAt: number
+  label?: number
+  activity?: ClaimActivity
+}
+
+/**
+ * The reads of each `gh` client, by issue. The client's `claimActivity` function is the key: the
+ * dispatcher wraps its one client in a new `stoppingGitHub` Proxy every pass, and that Proxy
+ * hands out the same function until the pass is stopped.
+ */
+const claimReads = new WeakMap<GitHub[`claimActivity`], Map<string, ClaimReads>>()
+
+/** Whether the claim on `issue` (`ref`) is stale at `now`. A failed read throws. */
+async function isStale(github: GitHub, ref: string, issue: Issue, now: Date): Promise<boolean> {
+  const memory = claimReads.get(github.claimActivity) ?? new Map<string, ClaimReads>()
+  claimReads.set(github.claimActivity, memory)
+  const { updatedAt } = issue
+  let reads = memory.get(ref)
+  if (reads?.updatedAt !== updatedAt || now.getTime() - reads.readAt >= CLAIM_READ_MS) {
+    reads = { updatedAt, readAt: now.getTime() }
+  }
+  const since = now.getTime() - STALE_CLAIM_MS
+  // Adding a label updates the issue, so an issue this old has a label this old.
+  if (!(Date.parse(updatedAt) < since)) {
+    reads.label ??= await github.inProgressSince(ref)
+  }
+  const labelLive = reads.label !== undefined && !(reads.label < since)
+  if (!labelLive) reads.activity ??= await github.claimActivity(ref)
+  memory.set(ref, reads)
+  return !labelLive && !liveActivity(ref, reads.activity!, now)
+}
+
 /**
  * The `in-progress` issues of `repo` (`owner/repo#n`) whose claim is stale at `now`: neither the
- * label, a commit on an open pull request of `repo` that works on the issue, nor a commit on an open
- * pull request the owner opened that references it from any repository is newer than
- * {@link STALE_CLAIM_MS} ({@link liveActivity}), and no
- * claim comment ({@link isClaimComment}) is newer than {@link CLAIM_COMMENT_MS}. Pull requests and
- * timelines are read only when such an issue exists; a `gh` error makes none stale (all of them
- * when the pull requests cannot be read, that issue when its timeline cannot).
+ * label nor a commit on an open pull request the owner opened that references the issue, in any
+ * repository, is newer than {@link STALE_CLAIM_MS}, and no claim comment ({@link isClaimComment})
+ * is newer than {@link CLAIM_COMMENT_MS} ({@link liveActivity}). Only such issues are read, what
+ * GitHub answers is reused for {@link CLAIM_READ_MS}, and a claim that cannot be read is not stale:
+ * `onUnread` gets one line naming those.
  */
 export async function staleClaims(
   github: GitHub,
   repo: string,
   issues: readonly Issue[],
   now: Date,
+  onUnread?: (line: string) => void,
 ): Promise<string[]> {
   const claimed = issues.filter((issue) => hasLabel(issue, `in-progress`))
-  if (claimed.length === 0) return []
-  const prs = await github.openPullRequests(repo).catch(() => null)
-  if (!prs) return []
-  const since = now.getTime() - STALE_CLAIM_MS
-  const stale: string[] = []
-  for (const issue of claimed) {
+  const verdicts = await Array.fromAsync(pooledMap(READ_POOL, claimed, async (issue) => {
     const ref = `${repo}#${issue.number}`
-    const label = await github.inProgressSince(ref).catch(() => null)
-    if (label === null) continue
-    const last = prs.filter((pr) => worksOn(pr, issue.number))
-      .flatMap((pr) => (pr.commits ?? []).map((commit) => Date.parse(commit.committedDate)))
-      .reduce((latest, at) => Math.max(latest, at), label)
-    // An unreadable commit date is NaN, and NaN is never older: the claim stays live.
-    if (!(last < since)) continue
-    // Read only for a claim the label and the repository's pull requests leave stale.
-    const activity = await github.claimActivity(ref).catch(() => null)
-    if (activity && !liveActivity(ref, activity, now)) stale.push(ref)
+    const stale = await isStale(github, ref, issue, now).catch(() => null)
+    return { ref, number: issue.number, stale }
+  }))
+  const unread = verdicts.filter(({ stale }) => stale === null).map(({ number }) => `#${number}`)
+  if (unread.length > 0) {
+    onUnread?.(`${repo}: could not read the claims on ${unread.join(`, `)}; they stay claimed`)
   }
-  return stale
+  return verdicts.filter(({ stale }) => stale).map(({ ref }) => ref)
 }
 
 /**

@@ -743,7 +743,9 @@ Deno.test(`a plain blocker wait is not woken by its open blocker lacking manual`
 
 Deno.test(`a blocker with a stale in-progress claim is queued first, a live claim is not`, async () => {
   const fake = fakeGh()
-  const claimed = (n: number) => fake.view(issue(n, [`in-progress`]), `acme/oko`)
+  // Adding a label updates the issue.
+  const claimed = (n: number) =>
+    fake.view({ ...issue(n, [`in-progress`]), updatedAt: `2026-11-12T04:00:00Z` }, `acme/oko`)
   fake.views.set(`acme/oko#4`, claimed(4))
   fake.views.set(`acme/oko#5`, claimed(5))
   fake.labeled.set(`acme/oko#4`, [[`2026-11-10T00:00:00Z`]])

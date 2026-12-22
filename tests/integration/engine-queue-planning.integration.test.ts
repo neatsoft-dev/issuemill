@@ -1327,7 +1327,6 @@ function readsOnly(fake: FakeGh): GitHub {
     `parent`,
     `isOpenIssue`,
     `isOpen`,
-    `openPullRequests`,
     `inProgressSince`,
     `claimActivity`,
     `ownOpenPulls`,
@@ -1777,10 +1776,11 @@ Deno.test(`a stale claim and the old engine's own claim are planned and would st
   await withSchema(async (sql) => {
     await project(sql, SHOP, 9)
     await planned(sql)
-    const claim = (n: number) => issue(n, [`p1-critical`, `in-progress`])
-    const fake = github(claim(3), claim(4), claim(5), claim(6))
     const old = new Date(NOW.getTime() - 30 * 3600_000).toISOString()
     const fresh = new Date(NOW.getTime() - 3600_000).toISOString()
+    // Adding a label updates the issue.
+    const claim = (n: number) => ({ ...issue(n, [`p1-critical`, `in-progress`]), updatedAt: fresh })
+    const fake = github(claim(3), claim(4), claim(5), claim(6))
     fake.labeled.set(`${SHOP}#3`, [[old]])
     fake.labeled.set(`${SHOP}#4`, [[fresh]])
     fake.labeled.set(`${SHOP}#5`, [[fresh]])
@@ -1808,11 +1808,10 @@ Deno.test(`a queued item that keeps its run id is not dropped for its fresh in-p
   await withSchema(async (sql) => {
     await project(sql, SHOP, 9)
     await planned(sql)
-    const fake = github(
-      issue(3, [`p1-critical`, `in-progress`]),
-      issue(4, [`p1-critical`, `in-progress`]),
-    )
     const fresh = new Date(NOW.getTime() - 3600_000).toISOString()
+    // Adding a label updates the issue.
+    const claim = (n: number) => ({ ...issue(n, [`p1-critical`, `in-progress`]), updatedAt: fresh })
+    const fake = github(claim(3), claim(4))
     for (const n of [3, 4]) fake.labeled.set(`${SHOP}#${n}`, [[fresh]])
     // 3 is a parked run's item, queued again with its run id; 4 has no run id.
     for (const [n, runId] of [[3, uuidV7()], [4, null]] as const) {
@@ -1828,6 +1827,37 @@ Deno.test(`a queued item that keeps its run id is not dropped for its fresh in-p
     expect(rows.map((row) => [row.issue, row.status])).toEqual([
       [`${SHOP}#3`, QueueStatus.Queued],
       [`${SHOP}#4`, QueueStatus.Dropped],
+    ])
+  })
+})
+
+Deno.test(`a parked lead run's dropped item whose claim went stale is taken again (spy4x/issuemill#1210)`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 9)
+    const old = new Date(NOW.getTime() - 30 * 3600_000).toISOString()
+    const fake = github({ ...issue(3, [`p1-critical`, `in-progress`]), updatedAt: old })
+    fake.labeled.set(`${SHOP}#3`, [[old]])
+    // GitHub refuses a pull request list that asks for commits: too many nodes.
+    fake.raw.set(`pr list -R ${SHOP}`, `requesting up to 1,000,000 possible nodes`)
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, ${`${SHOP}#3`}, 'shop', 't', 'p1', 1, ${QueueStatus.Dropped},
+        'no longer a candidate', ${NOW}, ${NOW})`
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue])).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#3`],
+    ])
+  })
+})
+
+Deno.test(`a pass says which claims it could not read, without the gh error`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 9)
+    const fake = github(issue(3, [`p1-critical`, `in-progress`]))
+    fake.failing.add(`${SHOP}#3`)
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines.filter((line) => line.includes(`claim`))).toEqual([
+      `${SHOP}: could not read the claims on #3; they stay claimed`,
     ])
   })
 })
