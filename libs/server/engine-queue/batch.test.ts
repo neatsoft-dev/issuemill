@@ -3,9 +3,9 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { expect } from "@std/expect"
 import { batchGit } from "./batch-git.ts"
-import { batchCheckout, batchChecks, prepareBatch } from "./batch.ts"
+import { batchCheckout, batchChecks, MAX_REVIEW_PATCH, prepareBatch, reviewPatch } from "./batch.ts"
 import type { Exec } from "./github.ts"
-import { runtimeScratchFiles, type ScratchPorts } from "./scratch-tree.ts"
+import { runtimeScratchFiles, type ScratchPorts, stepsOf } from "./scratch-tree.ts"
 import { fakeCi, pipelineUrl } from "./testing/fake-ci.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 
@@ -55,8 +55,10 @@ Deno.test(`invalid projects, missing checks and unsafe or repeated PR numbers ne
 async function fixture(
   test: (r: {
     git: (...args: string[]) => Promise<string>
-    commit: (name: string, path: string) => Promise<string>
+    commit: (name: string, path: string, content?: string) => Promise<string>
     batch: (...views: Record<string, unknown>[]) => ReturnType<typeof prepareBatch>
+    sized: (limit: number, ...views: Record<string, unknown>[]) => ReturnType<typeof prepareBatch>
+    patch: (base: string, head: string) => Promise<string>
     open: { number: number; headRefOid: string }[]
     dir: string
     base: string
@@ -80,16 +82,16 @@ async function fixture(
     await git(`config`, `url.${dir}.insteadOf`, `git@github.com:acme/shop.git`)
     await git(`commit`, `--allow-empty`, `-m`, `base`)
     const base = await git(`rev-parse`, `HEAD`)
-    const commit = async (name: string, path: string) => {
+    const commit = async (name: string, path: string, content = name) => {
       await git(`checkout`, `-b`, name, base)
-      await Deno.writeTextFile(`${dir}/${path}`, name)
+      await Deno.writeTextFile(`${dir}/${path}`, content)
       await git(`add`, path)
       await git(`commit`, `-m`, name)
       await git(`checkout`, `main`)
       return await git(`rev-parse`, name)
     }
     const open: { number: number; headRefOid: string }[] = []
-    const batch = (...views: Record<string, unknown>[]) => {
+    const prepare = (limit: number | undefined, views: Record<string, unknown>[]) => {
       const gh = fakeGh()
       const prs = views.map((view, i) => {
         gh.mergeViews.set(`acme/shop#${i + 1}`, view)
@@ -99,17 +101,28 @@ async function fixture(
         number: i + 1,
         headRefOid: typeof headRefOid === `string` && headRefOid.length === 40 ? headRefOid : base,
       }))
-      return prepareBatch([`shop`, `ci`, ...prs], (argv, opts) => {
-        if (argv[0] !== `gh`) return runCommand(argv, opts)
-        if (argv[1] === `pr` && argv[2] === `list`) {
-          expect(argv).not.toContain(`--author`)
-          const stdout = JSON.stringify([...heads, ...open])
-          return Promise.resolve({ success: true, stdout, stderr: ``, code: 0 })
-        }
-        return gh.exec(argv, opts)
-      })
+      return prepareBatch(
+        [`shop`, `ci`, ...prs],
+        (argv, opts) => {
+          if (argv[0] !== `gh`) return runCommand(argv, opts)
+          if (argv[1] === `pr` && argv[2] === `list`) {
+            expect(argv).not.toContain(`--author`)
+            const stdout = JSON.stringify([...heads, ...open])
+            return Promise.resolve({ success: true, stdout, stderr: ``, code: 0 })
+          }
+          return gh.exec(argv, opts)
+        },
+        limit === undefined ? 1 : 2,
+        undefined,
+        limit,
+      )
     }
-    await test({ git, commit, batch, dir, base, open })
+    const batch = (...views: Record<string, unknown>[]) => prepare(undefined, views)
+    // With a limit, the planner runs as the dispatcher does: two changes at least.
+    const sized = (limit: number, ...views: Record<string, unknown>[]) => prepare(limit, views)
+    const steps = stepsOf((argv, opts) => runCommand(argv, opts))
+    const patch = (from: string, to: string) => reviewPatch(steps, dir, from, to)
+    await test({ git, commit, batch, sized, patch, dir, base, open })
   } finally {
     setInstall(TEST_INSTALL)
     await Deno.remove(home, { recursive: true })
@@ -156,6 +169,132 @@ Deno.test(`an unselected open ancestor blocks its descendant until both are incl
     expect((await batch(view(child))).branch).toBeNull()
     open.push({ number: 7, headRefOid: ancestor })
     await expect(batch(view(ancestor))).rejects.toThrow(`open PRs`)
+  }))
+
+/** One new file of `length` characters per PR, `a` the first. */
+async function changes(
+  commit: (name: string, path: string, content?: string) => Promise<string>,
+  lengths: number[],
+) {
+  const views: ReturnType<typeof view>[] = []
+  for (const [i, length] of lengths.entries()) {
+    const name = String.fromCharCode(97 + i)
+    views.push(view(await commit(`pr-${name}`, name, name.repeat(length))))
+  }
+  return views
+}
+
+const tooLarge = (...prs: number[]) => prs.map((pr) => ({ pr, reason: `combined diff too large` }))
+
+Deno.test(`eight green PRs over the review limit form a batch whose combined patch fits it`, () =>
+  fixture(async ({ git, commit, sized, patch, base }) => {
+    const lengths = [29_000, 30_000, 59_000, 40_000, 40_000, 42_000, 40_000, 40_000]
+    const result = await sized(MAX_REVIEW_PATCH, ...await changes(commit, lengths))
+    expect(result.included.map(({ pr }) => pr)).toEqual([1, 2, 4])
+    expect(result.held).toEqual(tooLarge(5, 7, 8, 6, 3))
+    const combined = await patch(base, result.head!)
+    expect(combined.length).toBeLessThanOrEqual(MAX_REVIEW_PATCH)
+    expect((await git(`diff`, `--name-only`, base, result.branch!)).split(`\n`))
+      .toEqual([`a`, `b`, `d`])
+  }))
+
+Deno.test(`one large change at the front does not keep the small ones out of the batch`, () =>
+  fixture(async ({ commit, sized }) => {
+    const result = await sized(
+      MAX_REVIEW_PATCH,
+      ...await changes(commit, [95_000, 3_000, 3_000, 3_000]),
+    )
+    expect(result.included.map(({ pr }) => pr)).toEqual([2, 3, 4])
+    expect(result.held).toEqual(tooLarge(1))
+  }))
+
+Deno.test(`a combined patch of exactly the limit is included and one unit over is held`, () =>
+  fixture(async ({ git, commit, sized, patch, base }) => {
+    const views = await changes(commit, [100, 200])
+    const tree = await git(`merge-tree`, `--write-tree`, `pr-a`, `pr-b`)
+    const { length } = await patch(base, tree)
+    const over = await sized(length - 1, ...views)
+    expect(over.held).toEqual(tooLarge(2))
+    expect(over.branch).toBeNull()
+    const exact = await sized(length, ...views)
+    expect(exact.included.map(({ pr }) => pr)).toEqual([1, 2])
+    expect(exact.held).toEqual([])
+  }))
+
+Deno.test(`no branch is made when every PR is too large or only one fits`, () =>
+  fixture(async ({ git, commit, sized }) => {
+    const views = await changes(commit, [60_000, 60_000])
+    const none = await sized(10, ...views)
+    expect(none.included).toEqual([])
+    expect(none.held).toEqual(tooLarge(1, 2))
+    expect(none.branch).toBeNull()
+    const one = await sized(MAX_REVIEW_PATCH, ...views)
+    expect(one.included.map(({ pr }) => pr)).toEqual([1])
+    expect(one.branch).toBeNull()
+    expect(await git(`branch`, `--list`, `batch/*`)).toBe(``)
+  }))
+
+Deno.test(`a PR's size is its own change, not what main gained since it branched`, () =>
+  fixture(async ({ git, commit, sized, dir }) => {
+    const old = await commit(`old`, `a`, `a`.repeat(100))
+    await Deno.writeTextFile(`${dir}/main`, `m`.repeat(5_000))
+    await git(`add`, `main`)
+    await git(`commit`, `-m`, `main grows`)
+    await git(`checkout`, `-b`, `new`)
+    await Deno.writeTextFile(`${dir}/b`, `b`.repeat(200))
+    await git(`add`, `b`)
+    await git(`commit`, `-m`, `new`)
+    const fresh = await git(`rev-parse`, `HEAD`)
+    await git(`checkout`, `main`)
+    const result = await sized(MAX_REVIEW_PATCH, view(fresh), view(old))
+    expect(result.included.map(({ pr }) => pr)).toEqual([2, 1])
+  }))
+
+Deno.test(`without a limit the requested order is kept and no patch is read`, () =>
+  fixture(async ({ commit, batch }) => {
+    const result = await batch(...await changes(commit, [120_000, 10]))
+    expect(result.included.map(({ pr }) => pr)).toEqual([1, 2])
+    expect(result.held).toEqual([])
+  }))
+
+Deno.test(`the dispatcher's planner keeps a batch within the review limit`, () =>
+  fixture(async ({ commit, dir }) => {
+    const gh = fakeGh()
+    const views = await changes(commit, [99_000, 3_000, 4_000])
+    views.forEach((row, i) => gh.mergeViews.set(`acme/shop#${i + 1}`, row))
+    const heads = JSON.stringify(views.map((v, i) => ({ number: i + 1, ...v })))
+    const exec: Exec = (argv, opts) => {
+      if (argv[0] !== `gh`) return runCommand(argv, opts)
+      const ok = (stdout: string) => Promise.resolve({ success: true, stdout, stderr: ``, code: 0 })
+      if (argv.includes(`.allow_merge_commit`)) return ok(`true`)
+      if (argv.includes(`number,headRefOid`)) return ok(heads)
+      return gh.exec(argv, opts)
+    }
+    const scratch = { home: dir, files: runtimeScratchFiles, run: exec }
+    const plan = await batchGit(exec, scratch, fakeCi()).plan(`shop`, [`ci`], [1, 2, 3])
+    expect(plan!.included.map(({ pr }) => pr)).toEqual([2, 3])
+  }))
+
+Deno.test(`a diff that fails while sizing never puts its output in the error`, () =>
+  fixture(async ({ commit, dir }) => {
+    const views = await changes(commit, [3_000, 4_000])
+    const gh = fakeGh()
+    views.forEach((row, i) => gh.mergeViews.set(`acme/shop#${i + 1}`, row))
+    const heads = JSON.stringify(views.map((v, i) => ({ number: i + 1, ...v })))
+    const exec: Exec = (argv, opts) => {
+      const ok = (stdout: string) => Promise.resolve({ success: true, stdout, stderr: ``, code: 0 })
+      if (argv.includes(`--no-textconv`)) {
+        return Promise.resolve({ success: false, stdout: `hunter2`, stderr: ``, code: 128 })
+      }
+      if (argv[0] !== `gh`) return runCommand(argv, opts)
+      if (argv.includes(`.allow_merge_commit`)) return ok(`true`)
+      if (argv.includes(`number,headRefOid`)) return ok(heads)
+      return gh.exec(argv, opts)
+    }
+    const scratch = { home: dir, files: runtimeScratchFiles, run: exec }
+    const error = await batchGit(exec, scratch, fakeCi()).plan(`shop`, [`ci`], [1, 2])
+      .catch((error) => error)
+    expect(error.message).toBe(`reading batch diff failed`)
   }))
 
 Deno.test(`untrusted, stale, incomplete and failing PRs create no branch`, () =>
@@ -323,7 +462,8 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
     expect(await git(`branch`, `--list`, `batch/*`)).toBe(``)
     gh.mergeViews.set(`${repo}#12`, view(last))
     const batch = (await plan())!
-    expect(batch.included).toEqual([{ pr: 11, head: first }, { pr: 12, head: last }])
+    // Smallest change first: #12's shorter path makes the shorter patch.
+    expect(batch.included).toEqual([{ pr: 12, head: last }, { pr: 11, head: first }])
     expect(await api.valid(batch, required)).toBe(true)
     expect(await api.valid(batch, [`missing`])).toBe(false)
     enabled = false

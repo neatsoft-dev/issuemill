@@ -1129,11 +1129,16 @@ read again, so a second pass posts no second comment.
 #### Reviewed batches
 
 On each gate sweep, up to four repositories progress independently. In a live project with
-merge on green, named required checks and merge commits enabled, the dispatcher considers up
-to eight green PRs together before merging them individually or updating their branches.
+merge on green, named required checks and merge commits enabled, the dispatcher reads up to
+eight green PRs for one batch before merging them individually or updating their branches.
 Each still needs its own current gate. The usual issue, duplicate, lead, main and stop checks
 apply. A conflicting source or one changing CI definitions stays out of the batch. Unrelated
 conflicts wait for the batch decision before starting a branch update.
+
+The planner adds changes smallest first, so the combined diff stays within the readers' limit of
+100,000 UTF-16 code units. A change that would pass it stays individual. After the batch merges,
+one change it left out goes first: the next batch waits up to two hours, or until that change
+lands, moves or is held. A rejected or failed batch is never regrouped early.
 
 The dispatcher saves the pinned base, sources and combined head in `queue_batches`.
 One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
@@ -1156,8 +1161,8 @@ and individual merges, even past expiry or when no source PR appears in a sweep.
 label is gone, the dispatcher checks whether the batch landed, expired or can still proceed.
 
 A failed gate, an unsupported or stale plan, or two hours without landing releases the repository for individual
-merges. Three operational failures do the same. The dispatcher waits 30 minutes before trying
-another batch in that repository. If the merge request may have landed, the dispatcher keeps
+merges. Three operational failures do the same. After any of these, the dispatcher waits 30
+minutes before trying another batch in that repository. If the merge request may have landed, the dispatcher keeps
 the saved sources through status outages until it can confirm the outcome and finish close-out.
 A manual batch still follows the steps below.
 

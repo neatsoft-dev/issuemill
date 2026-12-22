@@ -4,6 +4,7 @@ import { install, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts
 import {
   batchCheckout,
   batchChecks,
+  MAX_REVIEW_PATCH,
   openHeads,
   ownerHeld,
   prepareBatch,
@@ -140,6 +141,7 @@ export function batchGit(exec: Exec, scratch: ScratchPorts, ci: CiPipelines) {
         run,
         2,
         ci,
+        MAX_REVIEW_PATCH,
       )
       return head && branch ? { repo, base, head, branch, included } : null
     },

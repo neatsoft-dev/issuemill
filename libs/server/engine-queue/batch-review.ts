@@ -7,6 +7,7 @@ import { RunStatus } from "@server/engine-runs/run.ts"
 import { getRun } from "@server/engine-runs/store.ts"
 import { readGroupHolds } from "@server/engine-settings/groups.ts"
 import { checkoutOf } from "@server/engine-settings/install.ts"
+import { MAX_REVIEW_PATCH, reviewPatch } from "./batch.ts"
 import { startRoom } from "./dispatcher.ts"
 import type { Exec } from "./github.ts"
 import { stepsOf } from "./scratch-tree.ts"
@@ -97,23 +98,10 @@ export async function batchReview(
       }
       if (patch === undefined) {
         stage = `diff read failed`
-        patch = await stepsOf(exec).step(`reading batch diff`, [
-          `git`,
-          `--no-replace-objects`,
-          `-C`,
-          cwd,
-          `diff`,
-          `--no-ext-diff`,
-          `--no-textconv`,
-          `--no-color`,
-          `--no-renames`,
-          `--ignore-submodules=none`,
-          base,
-          head,
-          `--`,
-        ])
+        patch = await reviewPatch(stepsOf(exec), cwd, base, head)
         if (
-          !patch.startsWith(`diff --git `) || patch.length > 100_000 || patch.includes(`�`) ||
+          !patch.startsWith(`diff --git `) || patch.length > MAX_REVIEW_PATCH ||
+          patch.includes(`�`) ||
           /^Binary files |^GIT binary patch|^.*mode 160000$|^index .* 160000$/m.test(patch)
         ) return fail(`unsupported diff`)
         stage = `secret scan did not pass`

@@ -130,6 +130,192 @@ function fixture() {
   }
 }
 
+/** A third green PR, last in the candidates, that the plan leaves out. */
+function leftOut(f: ReturnType<typeof fixture>) {
+  const oid = `4`.repeat(40)
+  const pr = { ...f.candidates[0], pr: `${repo}#4`, head: oid, item: `${repo}#4` }
+  f.candidates.push(pr)
+  moveHead(f, pr, oid)
+  return pr
+}
+
+/** A reviewed, green view of `pr` at `oid`. */
+function moveHead(f: ReturnType<typeof fixture>, pr: MergeCandidate, oid: string) {
+  pr.head = oid
+  f.gh.mergeViews.set(pr.pr, {
+    ...f.gh.mergeViews.get(`${repo}#1`) as object,
+    headRefOid: oid,
+    headRefName: `feat/${oid}`,
+    comments: [{ author: { login: `acme` }, body: `<!-- agent -->\n<!-- gate-passed ${oid} -->` }],
+  })
+}
+
+/** Plan, review, publish and merge the batch, then forget the calls so far. */
+async function land(f: ReturnType<typeof fixture>) {
+  await f.pass()
+  await f.pass()
+  f.batches.git.status = async () => `green`
+  await f.pass()
+  expect(f.events.slice(-2)).toEqual([`merge`, `cleanup`])
+  expect(f.singles()).toEqual([])
+  f.events.length = 0
+}
+
+const merged = (f: ReturnType<typeof fixture>) => f.singles().map((argv) => Number(argv[3]))
+
+Deno.test(`a change left out of a merged batch merges first and holds off the next plan`, async () => {
+  const f = fixture()
+  const pr = leftOut(f)
+  await land(f)
+  await f.pass()
+  expect(merged(f)[0]).toBe(4)
+  expect(f.events).toEqual([])
+  f.candidates.splice(f.candidates.indexOf(pr), 1)
+  await f.pass()
+  expect(f.events[0]).toBe(`plan`)
+})
+
+Deno.test(`a left-out change GitHub calls UNKNOWN after the merge keeps its turn`, async () => {
+  const f = fixture()
+  const pr = leftOut(f)
+  await land(f)
+  const view = f.gh.mergeViews.get(pr.pr) as object
+  f.gh.mergeViews.set(pr.pr, { ...view, mergeable: `UNKNOWN`, mergeStateStatus: `UNKNOWN` })
+  await f.pass()
+  expect(f.events).toEqual([])
+  f.gh.mergeViews.set(pr.pr, view)
+  await f.pass()
+  expect(merged(f)).toContain(4)
+  expect(f.events).toEqual([])
+})
+
+Deno.test(`a left-out change that moved, or had its two hours, no longer holds off a plan`, async () => {
+  for (const reason of [`new head`, `time`]) {
+    const f = fixture()
+    const pr = leftOut(f)
+    await land(f)
+    if (reason === `new head`) moveHead(f, pr, `5`.repeat(40))
+    else {
+      f.ports.now = () => new Date(ROOM_NOW.getTime() + 119 * 60_000)
+      f.gh.mergeViews.set(pr.pr, {
+        ...f.gh.mergeViews.get(pr.pr) as object,
+        mergeable: `UNKNOWN`,
+      })
+      await f.pass()
+      expect(f.events).toEqual([])
+      f.ports.now = () => new Date(ROOM_NOW.getTime() + 120 * 60_000)
+    }
+    await f.pass()
+    expect(f.events[0]).toBe(`plan`)
+  }
+})
+
+/** Answers `pr`'s prefetch with a green snapshot, whatever its fresh read says. */
+function greenSnapshot(f: ReturnType<typeof fixture>, pr: MergeCandidate) {
+  const view = f.gh.mergeViews.get(pr.pr) as Record<string, unknown>
+  const rollup = {
+    state: `SUCCESS`,
+    contexts: { nodes: [{ context: `ci`, state: `SUCCESS` }], pageInfo: { hasNextPage: false } },
+  }
+  const snapshot = {
+    ...view,
+    number: 4,
+    comments: { nodes: view.comments, pageInfo: { hasNextPage: false } },
+    commits: { nodes: [{ commit: { oid: pr.head, statusCheckRollup: rollup } }] },
+  }
+  type Snapshots = Awaited<ReturnType<typeof f.ports.github.mergeSnapshots>>
+  f.ports.github = {
+    ...f.ports.github,
+    mergeSnapshots: async () => new Map([[pr.pr, snapshot]]) as unknown as Snapshots,
+  }
+  return view
+}
+
+Deno.test(`an owner hold on the left-out change ends its turn though its snapshot is green`, async () => {
+  const f = fixture()
+  const pr = leftOut(f)
+  await land(f)
+  const view = greenSnapshot(f, pr)
+  f.gh.mergeViews.set(pr.pr, { ...view, labels: [{ name: `manual` }] })
+  await f.pass()
+  expect(f.events[0]).toBe(`plan`)
+})
+
+Deno.test(`a fresh UNKNOWN or failed read after a green snapshot keeps the left-out change's turn`, async () => {
+  for (const answer of [`UNKNOWN`, `failed`]) {
+    const f = fixture()
+    const pr = leftOut(f)
+    await land(f)
+    const view = greenSnapshot(f, pr)
+    if (answer === `failed`) f.gh.mergeViews.delete(pr.pr)
+    else {
+      f.gh.mergeViews.set(pr.pr, { ...view, mergeable: answer, mergeStateStatus: answer })
+    }
+    await f.pass()
+    expect(f.events).toEqual([])
+  }
+})
+
+Deno.test(`a turn that expired or whose head moved no longer merges first`, async () => {
+  for (const reason of [`new head`, `time`]) {
+    const f = fixture()
+    const pr = leftOut(f)
+    await land(f)
+    if (reason === `new head`) moveHead(f, pr, `5`.repeat(40))
+    else f.ports.now = () => new Date(ROOM_NOW.getTime() + 120 * 60_000)
+    f.batches.git.plan = async () => null
+    await f.pass()
+    expect(merged(f)).toEqual([1, 2, 4])
+  }
+})
+
+Deno.test(`a merged batch that left nothing out plans again on the next pass`, async () => {
+  const f = fixture()
+  await land(f)
+  await f.pass()
+  expect(f.events[0]).toBe(`plan`)
+})
+
+Deno.test(`a turn survives restarts and the reviewed head is what is validated and merged`, async () => {
+  const f = fixture()
+  leftOut(f)
+  let row = `null`
+  f.batches.locked = async (_, run) =>
+    await run(JSON.parse(row), async (state) => {
+      row = JSON.stringify(state)
+    })
+  const seen: string[] = []
+  f.batches.git.valid = async (plan) => {
+    seen.push(plan.head)
+    return true
+  }
+  f.batches.git.merge = async (plan) => {
+    seen.push(plan.head)
+    f.events.push(`merge`)
+  }
+  await f.pass()
+  await f.pass()
+  f.batches.git.status = async () => `green`
+  await f.pass()
+  expect(seen).toEqual([head, head, head])
+  expect(JSON.parse(row).turn).toEqual({ pr: `${repo}#4`, head: `4`.repeat(40) })
+  f.events.length = 0
+  await f.pass()
+  expect(merged(f)[0]).toBe(4)
+  expect(f.events).toEqual([])
+})
+
+Deno.test(`a rejected review cools down fully even when its left-out change is gone`, async () => {
+  const f = fixture()
+  const pr = leftOut(f)
+  f.batches.review = async () => `failed`
+  await f.pass()
+  f.candidates.splice(f.candidates.indexOf(pr), 1)
+  await f.pass()
+  expect(f.events).toEqual([`plan`, `cleanup`])
+  expect(merged(f).length).toBeGreaterThan(0)
+})
+
 Deno.test(`#1566 a slow unsupported plan gives fresh singles a turn on the next pass`, async () => {
   const f = fixture()
   let now = ROOM_NOW

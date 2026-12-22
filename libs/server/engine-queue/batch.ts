@@ -19,12 +19,44 @@ import {
 } from "./github.ts"
 import { checksHold, mergeChecks, NO_RULE, type Rollup } from "./merge-green.ts"
 import { OWNER_LABELS } from "./owner-held.ts"
-import { safeBranch, stepsOf } from "./scratch-tree.ts"
+import { safeBranch, type Steps, stepsOf } from "./scratch-tree.ts"
 
 const OID = /^[0-9a-f]{40}$/
 const OpenHeads = type(`string.json.parse`).to(
   type({ number: `number.integer > 0`, headRefOid: OID }).array(),
 )
+
+/** The longest patch the batch readers take, in UTF-16 code units. */
+export const MAX_REVIEW_PATCH = 100_000
+
+/**
+ * The patch exactly as the batch readers see it; the planner sizes its groups with the same. A
+ * failure never quotes git's output, which can hold part of a patch no secret scan has read.
+ */
+export async function reviewPatch(
+  { attempt }: Pick<Steps, `attempt`>,
+  cwd: string,
+  base: string,
+  head: string,
+) {
+  const out = await attempt(`reading batch diff`, [
+    `git`,
+    `--no-replace-objects`,
+    `-C`,
+    cwd,
+    `diff`,
+    `--no-ext-diff`,
+    `--no-textconv`,
+    `--no-color`,
+    `--no-renames`,
+    `--ignore-submodules=none`,
+    base,
+    head,
+    `--`,
+  ])
+  if (!out.success) throw new Error(`reading batch diff failed`)
+  return out.stdout
+}
 
 /** The owner can pause either a source or the combined PR. */
 export const ownerHeld = (view: MergeView) =>
@@ -148,12 +180,15 @@ export async function openHeads(repo: string, run: Exec) {
 /**
  * Read the selected PRs concurrently, then merge their pinned commits in the requested order.
  * A conflict leaves the last good tree as the next PR's starting point. No checkout or push.
+ * A finite `maxPatch` replaces that order with smallest change first, and holds each one that
+ * would take the combined patch over it.
  */
 export async function prepareBatch(
   [project, names, ...numbers]: string[] | [string, string[], ...string[]],
   run: Exec,
   minimum = 1,
   ci?: CiPipelines,
+  maxPatch = Infinity,
 ) {
   const required = Array.isArray(names) ? names : names?.split(`,`).map((name) => name.trim())
   if (
@@ -199,6 +234,17 @@ export async function prepareBatch(
       ),
     )
   }
+  const dir = checkoutOf(repo)
+  if (maxPatch !== Infinity) {
+    // Smallest first, so one large change cannot keep every small one out.
+    const size = new Map<number, number>()
+    for (const { pr, head } of ready) {
+      const from = (await step(`finding the merge base of #${pr}`, git(`merge-base`, base, head)))
+        .trim()
+      size.set(pr, (await reviewPatch({ attempt }, dir, from, head)).length)
+    }
+    ready.sort((a, b) => size.get(a.pr)! - size.get(b.pr)!)
+  }
   let tip = base
   for (const { pr, head } of ready) {
     const commits = await step(`checking ancestry`, git(`rev-list`, `${tip}..${head}`))
@@ -233,6 +279,12 @@ export async function prepareBatch(
     }
     const tree = merge.stdout.trim()
     if (!merge.success || !OID.test(tree)) throw new Error(`could not merge #${pr}`)
+    if (
+      maxPatch !== Infinity && (await reviewPatch({ attempt }, dir, base, tree)).length > maxPatch
+    ) {
+      held.push({ pr, reason: `combined diff too large` })
+      continue
+    }
     tip = (await step(
       `committing #${pr}`,
       git(

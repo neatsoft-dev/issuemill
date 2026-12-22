@@ -1843,6 +1843,12 @@ export async function mergeGreen(
   ) => {
     const pinned = new Set(state && `plan` in state ? state.sources.map((source) => source.pr) : [])
     if (pinned.size) open.sort((a, b) => Number(pinned.has(b.pr)) - Number(pinned.has(a.pr)))
+    // The change the last batch left out goes first: a pass may merge only one PR.
+    if (state && `retryAt` in state && state.turn && deps.now().getTime() < state.retryAt) {
+      const { pr, head } = state.turn
+      const first = (r: MergeCandidate) => Number(r.pr === pr && r.head === head)
+      open.sort((a, b) => first(b) - first(a))
+    }
     const remaining = new Set(open)
     const yieldLane = () => {
       for (const pr of remaining) deferred.set(pr.pr, pr.head)
@@ -1891,6 +1897,7 @@ export async function mergeGreen(
           repo,
           publishing,
           ready,
+          unsettled: remaining,
           now: deps.now,
           log: deps.log,
           pace: deps.pace,
@@ -1899,6 +1906,10 @@ export async function mergeGreen(
             batchMain = undefined
             deps.commits.delete(repo)
             deps.pulls.delete(repo)
+          },
+          async ownerHeld(pr) {
+            const { labels } = await deps.github.mergeView(pr.pr)
+            return !!labels?.some(({ name }) => OWNER_LABELS.includes(name))
           },
           async inspect(pr, base) {
             if (await deps.redHeads.lead(pr.pr, pr.head, pr.item) !== LeadState.None) return null

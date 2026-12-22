@@ -23,9 +23,16 @@ interface Active {
   reconciling?: boolean
   /** Only a successful status read can lift a known owner hold. */
   ownerHeld?: boolean
+  /** A change this plan left out, which goes before the next batch once this one lands. */
+  turn?: Turn
 }
 
-export type BatchState = Active | { retryAt: number }
+interface Turn {
+  pr: string
+  head: string
+}
+
+export type BatchState = Active | { retryAt: number; turn?: Turn }
 type Save = (state: BatchState | null) => Promise<void>
 type Lane = (state: BatchState | null, save: Save) => Promise<void>
 
@@ -89,7 +96,11 @@ interface Sweep {
   repo: string
   publishing(): void
   ready: MergeCandidate[]
+  /** The PRs this pass has not settled: `ready`, and those GitHub cannot judge yet. */
+  unsettled: ReadonlySet<MergeCandidate>
   inspect(pr: MergeCandidate, base?: string): Promise<Source | null>
+  /** Whether a fresh read shows an owner label. Throws when `pr` cannot be read. */
+  ownerHeld(pr: MergeCandidate): Promise<boolean>
   refresh(): void
   close(source: Source): Promise<void>
   pace(pr: string, required: readonly string[]): Promise<string | undefined>
@@ -115,7 +126,17 @@ export async function autoBatch(
   const project = repo.split(`/`)[1]
   const log = (message: string) => sweep.log(`merge-green: ${repo} batch: ${message}`)
   if (state && `retryAt` in state) {
-    if (now().getTime() < state.retryAt) return false
+    const { turn } = state
+    const waiting = turn &&
+      [...sweep.unsettled].find((r) => r.pr === turn.pr && r.head === turn.head)
+    // A left-out change's wait ends early once it has landed, moved or been held. GitHub calls it
+    // UNKNOWN for minutes after the batch merges, which must not end it. A ready one is read
+    // again only for an owner label, which a snapshot does not show.
+    if (
+      now().getTime() < state.retryAt &&
+      (!turn || (waiting &&
+        (!ready.includes(waiting) || !await sweep.ownerHeld(waiting).catch(() => false))))
+    ) return false
     state = null
   }
   const { git } = ports
@@ -148,7 +169,13 @@ export async function autoBatch(
       }
       await git.cleanup(batch.plan, batch.pr)
     }
-    await save(merged ? null : { retryAt: now().getTime() + RETRY_AFTER })
+    const time = now().getTime()
+    const turn = batch?.turn
+    // A merge waits only for a left-out change, long enough for main's push check, which holds
+    // singles and can take over an hour. A failure always cools down, with no turn.
+    await save(
+      !merged ? { retryAt: time + RETRY_AFTER } : turn ? { retryAt: time + MAX_AGE, turn } : null,
+    )
     return merged || await fallback()
   }
   try {
@@ -199,7 +226,12 @@ export async function autoBatch(
     if (!batch) {
       const plan = await git.plan(project, required, [...sources.keys()])
       if (!plan) return await fallback()
+      const left = page.find((r) => {
+        const number = Number(r.pr.split(`#`)[1])
+        return sources.has(number) && !plan.included.some(({ pr }) => pr === number)
+      })
       batch = {
+        turn: left && { pr: left.pr, head: left.head },
         plan,
         required,
         sources: [],
