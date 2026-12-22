@@ -17,7 +17,7 @@ Deno.test(`repository identity reads overlap within the pool and keep project pr
     active--
     return { id: 7, name: `acme/new` }
   }
-  const resolve = await repoAliases(tx, github, [])
+  const { canon: resolve } = await repoAliases(tx, github, [])
   expect(resolve(`acme/new#1`)).toBe(`acme/p0#1`)
   expect(peak).toBe(8)
 })

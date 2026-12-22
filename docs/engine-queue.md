@@ -126,6 +126,8 @@ twice, once under each name, and a blocker under the new name looked like anothe
   in a row's `waits_on`, such as those a lead's result or a parked handoff wrote, are rewritten. A
   claimed row waits until its run ends. Each change is one line; once every ref is under its
   registered name, the step changes nothing.
+- The ids and the moved rows are written in the pass's save step, at its end; until then the pass
+  works with the rows under their registered names.
 
 ## One pass
 
@@ -188,7 +190,11 @@ another tick's pass, and it keeps `updated_at` because a blocked row's `updated_
 owner's answer joins on (`answered.ts`). Only the transaction's `REPEATABLE READ` catches that
 change, so #1740 must handle it before dropping that level. It never inserts again a row another
 process deleted, and an item new to the pass loses to a row another process made for the same
-issue. What the pass logs:
+issue. The save step, at the pass's end, writes the repository ids, the alias moves, the changed
+queue rows, the blocker links and the plan's hashes, in that order. What the pass logs:
+
+- an alias row it renames or deletes: `kept <alias> as it changed during the pass`. The row is left
+  out of the rest of the pass, and the next pass tries again.
 
 - a queue row it saves, lands after a merge or a release, or clears of a settled watch: the line
   `kept <item> as it changed during the pass`. A merge it did not land records no release. The

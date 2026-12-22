@@ -39,7 +39,16 @@ import {
   updatedTimes,
   waitOnBlockers,
 } from "./build.ts"
-import { type Canon, canonPlan, mergeAliases, repoAliases } from "./aliases.ts"
+import {
+  type AliasMove,
+  type Canon,
+  canonPlan,
+  mergeAliases,
+  repoAliases,
+  type RepoId,
+  saveAliasMoves,
+  saveRepoIds,
+} from "./aliases.ts"
 import { carryOldHolds, withoutLiveOldQueue } from "./carry-over.ts"
 import { coveredHold } from "./covered.ts"
 import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
@@ -578,6 +587,10 @@ async function onePass(
         (event) => parkedEvents.push(event),
       )
     const others = inputs.parked.filter((run) => !ofFocus(run))
+    // What the walk below leaves for the save step; a pass that builds no queue leaves nothing.
+    let repoIds: RepoId[] = []
+    let moves: AliasMove[] = []
+    let built: Awaited<ReturnType<typeof buildQueue>> | null = null
     if (reason) {
       stop(reason)
       // Only the ceiling stops a pass that is not paused; its queue rows may still hold standby.
@@ -602,8 +615,11 @@ async function onePass(
       if (!await continueRuns(others)) stop(NO_FOCUS)
     } else {
       // Renamed repositories first: every later step sees refs under their registered names.
-      const canon = await repoAliases(tx, deps.github, lines)
-      lines.push(...await mergeAliases(tx, rows, canon, now))
+      const { canon, ids } = await repoAliases(tx, deps.github, lines)
+      repoIds = ids
+      const merged = await mergeAliases(tx, rows, canon)
+      moves = merged.moves
+      lines.push(...merged.lines)
       lines.push(...await landMerges(tx, rows, deps.github, inputs, live, now))
       lines.push(...await landReleases(tx, rows, deps.github, live, now))
       inputs.mergeAfter.push(...afterMerge(rows))
@@ -613,9 +629,9 @@ async function onePass(
       const releasing = await unfinishedReleases(tx, live)
       inputs.merging.push(...releasing)
       inputs.releasing.push(...releasing)
-      const wakes = await readWakes(tx, deps.conditions, now)
+      const wakes = await readWakes(tx, deps.conditions, now, moves)
       const registered = await registeredProjects(tx)
-      const built = await buildQueue(
+      built = await buildQueue(
         tx,
         rows,
         deps.github,
@@ -674,8 +690,17 @@ async function onePass(
     // A stop rolls the whole pass back: a read the stop refused (`stoppingGitHub`) reads as a
     // failed `gh` call, which would save its item as dropped or skipped. No GitHub read follows.
     if (deps.signal?.aborted) throw new Error(`the dispatcher is stopping: the tick keeps nothing`)
+    await saveRepoIds(tx, repoIds)
+    const aliased = await saveAliasMoves(tx, moves, now)
+    lines.push(...aliased.lines)
     const kept = new Set<string>()
+    for (const { alias, issue, drop } of aliased.refused) {
+      kept.add(alias)
+      // A refused rename left no row under the registered name; a refused delete left its own.
+      if (!drop) kept.add(issue)
+    }
     for (const issue of rows.changed) {
+      if (kept.has(issue)) continue
       const item = rows.items.get(issue)!
       // A lead run that ends during the pass settles its row; losing that one write keeps the pass.
       if (!await saveUnlessChanged(tx, item, now, rows.handoffGone.has(issue))) {
@@ -683,6 +708,11 @@ async function onePass(
         lines.push(keptLine(issue))
       }
     }
+    if (built?.links) {
+      const { waiting, states } = built.links
+      lines.push(...await saveBlockerStates(tx, waiting, states, now))
+    }
+    if (built?.hashes) await savePlan(tx, built.hashes, now)
     // A kept row's skip, wait or drop was not saved, so it is not recorded either; a start is, as
     // the starter still acts on it, guarded by its conditional claim.
     const recorded = decisions.filter((decision) =>
@@ -861,7 +891,9 @@ async function releaseDecisions(
  * `waiting` ({@link waitOnBlockers}), else keeps its order; then queues what waiting work waits
  * on and copies the `exclusive` label, every tick. The plan keeps the items of `releasing`
  * ({@link unfinishedReleases}) and those with a pipeline watch in `wakes`. Answers what it read,
- * the issues whose `in-progress` label may be passed over (`ours`) and the stale claims.
+ * the issues whose `in-progress` label may be passed over (`ours`), the stale claims, and what the
+ * pass's save step writes: the blocker states (`links`, `null` when unread) and the plan's input
+ * `hashes` (`null` when not planned again). It writes nothing itself.
  */
 async function buildQueue(
   tx: postgres.TransactionSql,
@@ -903,12 +935,15 @@ async function buildQueue(
   const ours = resumable([...inputs.claimed, ...held], [...stale], inputs.running)
   const related = await readRelatedTargets(tx, BLOCKER_STATES_MAX)
   const refreshed = await refreshBlockers(rows, github, related)
-  const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
-  const saved = refreshed.states ? await saveBlockerStates(tx, waiting, refreshed.states, now) : []
+  // A copy of what waits now: `requeueWaiting` changes the items before the save step.
+  const links = refreshed.states && {
+    waiting: [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
+      .map(({ issue, waitsOn }) => ({ issue, waitsOn: [...waitsOn] })),
+    states: refreshed.states,
+  }
   const finished = await finishedBlockers(rows, refreshed.states, sqlNewestPrs(tx), github)
   const lines = [
     ...refreshed.lines,
-    ...saved,
     ...finished.lines,
     ...await dropClosedWaiting(rows, github, [...focus, ...tooling]),
     ...await requeueWaiting(
@@ -945,13 +980,12 @@ async function buildQueue(
       releasing,
       new Set([...wakes.unsettled, ...watched.map((w) => w.issue)]),
     )
-    await savePlan(tx, hashes, now)
     lines.push(`planned ${plan.length} item(s): ${why}`)
     lines.push(...await waitOnBlockers(rows, github, plan, inputs, canon))
   }
   lines.push(...await queueBlockers(rows, github, inputs.focus, registered, now, canon, stale))
   syncExclusive(rows, [...focus, ...tooling])
-  return { lines, focus, tooling, ours, stale }
+  return { lines, focus, tooling, ours, stale, links, hashes: why ? hashes : null }
 }
 
 /** What {@link pass} carries over: the slots taken so far, the claims and the time. */

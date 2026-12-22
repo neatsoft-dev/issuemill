@@ -66,23 +66,30 @@ export function canonPlan(plan: readonly Candidate[], canon: Canon): Candidate[]
     .filter(({ issue }) => !seen.has(issue) && seen.add(issue))
 }
 
+/** A repository id that {@link saveRepoIds} stores on `project`'s `queue_projects` row. */
+export interface RepoId {
+  project: string
+  id: number
+}
+
 /**
  * The pass's {@link Canon}. Reads every registered project's repository id and current name once
  * per instance (`github` caches it), live projects first, then by name as the gate sweep orders
- * them. A project's `queue_projects` row gets the id while it has none. A read that fails adds a
- * line to `lines` and leaves that project unaliased until a later pass reads it.
+ * them. Answers in `ids` each id a `queue_projects` row still lacks; it writes nothing. A read that
+ * fails adds a line to `lines` and leaves that project unaliased until a later pass reads it.
  */
 export async function repoAliases(
   tx: postgres.TransactionSql,
   github: GitHub,
   lines: string[],
-): Promise<Canon> {
+): Promise<{ canon: Canon; ids: RepoId[] }> {
   const rows = await tx<{ project: string; repoId: string | null; own: boolean }[]>`
     SELECT r.project, q.repo_id::TEXT AS "repoId", q.project IS NOT NULL AS own
       FROM (SELECT project FROM queue_projects UNION SELECT name FROM projects_added) r
       LEFT JOIN queue_projects q USING (project)
      ORDER BY COALESCE(q.shadow, TRUE), r.project`
   const known: Known[] = []
+  const ids: RepoId[] = []
   const reads = readRepos(rows, ({ project }) => github.repoIdentity(ownerRepo(project)))
   for await (const [{ project, repoId, own }, result] of reads) {
     const repo = ownerRepo(project)
@@ -90,64 +97,70 @@ export async function repoAliases(
       lines.push(`could not read the repository of ${repo}: ${result.reason.message}`)
     }
     const read = result.status === `fulfilled` ? result.value : null
-    if (own && repoId === null && read) {
-      await unlessChanged(tx, (inner) =>
-        inner`UPDATE queue_projects SET repo_id = ${read.id}
-               WHERE project = ${project} AND repo_id IS NULL`)
-    }
+    if (own && repoId === null && read) ids.push({ project, id: read.id })
     known.push({
       repo,
       id: repoId === null ? read?.id ?? null : Number(repoId),
       name: read?.name ?? null,
     })
   }
-  return canonOf(aliasMap(known))
+  return { canon: canonOf(aliasMap(known)), ids }
+}
+
+/** Stores each id of {@link repoAliases}, on a row that still has none. */
+export async function saveRepoIds(
+  tx: postgres.TransactionSql,
+  ids: readonly RepoId[],
+): Promise<void> {
+  for (const { project, id } of ids) {
+    await unlessChanged(tx, (inner) =>
+      inner`UPDATE queue_projects SET repo_id = ${id}
+             WHERE project = ${project} AND repo_id IS NULL`)
+  }
+}
+
+/** A row under an alias that {@link mergeAliases} renamed or dropped in memory only. */
+export interface AliasMove {
+  id: string
+  /** The name the row is stored under. */
+  alias: string
+  /** Its registered name. */
+  issue: string
+  /** The row's `updated_at` as the pass read it, `null` for one new to the pass. */
+  version: Date | null
+  /** Delete the row, as the registered name has its own; else rename it. */
+  drop: boolean
 }
 
 /**
- * Moves the rows left under an alias to the registered name, and rewrites aliased refs in what
- * each row waits on. A row under an alias is deleted when the registered name has a row, which
- * keeps its state; otherwise it is renamed, which stamps the pass's time. A claimed row waits
- * until its run ends. With every ref under its registered name this changes nothing, so a second
- * run is a no-op. Returns one line per change.
+ * Moves, in `rows` only, the rows left under an alias to the registered name, and rewrites aliased
+ * refs in what each row waits on. A row under an alias is dropped when the registered name has a
+ * row, which keeps its state; otherwise it is renamed. A claimed row waits until its run ends.
+ * With every ref under its registered name this changes nothing, so a second run is a no-op.
+ * Answers the moves for {@link saveAliasMoves} and one line per changed `waits_on`.
  */
 export async function mergeAliases(
   tx: postgres.TransactionSql,
   rows: Rows,
   canon: Canon,
-  now: Date,
-): Promise<string[]> {
-  if (canon === asIs) return []
+): Promise<{ lines: string[]; moves: AliasMove[] }> {
   const lines: string[] = []
+  const moves: AliasMove[] = []
+  if (canon === asIs) return { lines, moves }
   for (const item of [...rows.items.values()]) {
     if (item.status === QueueStatus.Claimed) continue
     const issue = canon(item.issue)
     if (issue !== item.issue) {
       const alias = item.issue
-      // A registered terminal row may have aged out of readItems but still owns the unique key.
-      if ((await tx`SELECT 1 FROM queue_items WHERE issue = ${issue}`).length) {
-        const done = await unlessChanged(
-          tx,
-          (inner) => inner`DELETE FROM queue_items WHERE id = ${item.id}`,
-        )
-        lines.push(done ? `deleted ${alias}: ${issue} holds the issue` : keptLine(alias))
-        if (done) rows.items.delete(alias)
-        continue
-      }
-      const done = await unlessChanged(
-        tx,
-        (inner) =>
-          inner`UPDATE queue_items SET issue = ${issue}, project = ${projectOf(issue)},
-                 updated_at = ${now} WHERE id = ${item.id}`,
-      )
-      if (!done) {
-        lines.push(keptLine(alias))
-        continue
-      }
+      // An earlier alias may hold the name in `rows` alone, and a registered terminal row aged out
+      // of readItems still owns the unique key.
+      const drop = rows.items.has(issue) ||
+        (await tx`SELECT 1 FROM queue_items WHERE issue = ${issue}`).length > 0
+      moves.push({ id: item.id, alias, issue, version: item.updatedAt, drop })
       rows.items.delete(alias)
+      if (drop) continue
       Object.assign(item, { issue, project: projectOf(issue) })
       rows.items.set(issue, item)
-      lines.push(`renamed ${alias} to ${issue}`)
     }
     const waitsOn = [...new Set(item.waitsOn.map(canon))]
     if (waitsOn.join(`\n`) === item.waitsOn.join(`\n`)) continue
@@ -155,5 +168,46 @@ export async function mergeAliases(
     rows.changed.add(item.issue)
     lines.push(`${item.issue} waits on ${waitsOn.join(`, `)}`)
   }
-  return lines
+  return { lines, moves }
+}
+
+/**
+ * Writes the moves of {@link mergeAliases}, each only while the row is the version the pass read,
+ * or `now`, which the pass's earlier writes of it stamp ({@link unlessChanged}). A rename stamps
+ * `now`. A refused move leaves its row as the later writer left it; after a refused rename the
+ * next alias of the same issue is renamed, not deleted, as no row holds the registered name.
+ * Answers one line per move, and the refused ones.
+ */
+export async function saveAliasMoves(
+  tx: postgres.TransactionSql,
+  moves: readonly AliasMove[],
+  now: Date,
+): Promise<{ lines: string[]; refused: AliasMove[] }> {
+  const lines: string[] = []
+  const refused: AliasMove[] = []
+  /** Registered names whose rename was refused. */
+  const unheld = new Set<string>()
+  for (const move of moves) {
+    const { id, alias, issue, version } = move
+    const drop = move.drop && !unheld.has(issue)
+    const written = await unlessChanged(
+      tx,
+      async (inner) =>
+        drop
+          ? await inner`DELETE FROM queue_items
+            WHERE id = ${id} AND updated_at IN (${version ?? now}, ${now})`
+          : await inner`UPDATE queue_items SET issue = ${issue}, project = ${projectOf(issue)},
+            updated_at = ${now}
+            WHERE id = ${id} AND updated_at IN (${version ?? now}, ${now})`,
+    )
+    if (!written?.count) {
+      lines.push(keptLine(alias))
+      refused.push({ ...move, drop })
+      if (!drop) unheld.add(issue)
+      continue
+    }
+    unheld.delete(issue)
+    lines.push(drop ? `deleted ${alias}: ${issue} holds the issue` : `renamed ${alias} to ${issue}`)
+  }
+  return { lines, refused }
 }

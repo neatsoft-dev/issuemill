@@ -285,7 +285,7 @@ export async function landMerges(
       await inner`
         UPDATE queue_items SET merges = NULL, status = ${landed.status}, reason = ${reason},
           handoff = ${handoff}, rank = ${rank}, updated_at = ${now}
-        WHERE issue = ${item.issue} AND status = ${QueueStatus.Queued} AND merges IS NOT NULL`)
+        WHERE id = ${item.id} AND status = ${QueueStatus.Queued} AND merges IS NOT NULL`)
     if (!updated) lines.push(keptLine(item.issue))
     if (updated?.count !== 1) continue
     Object.assign(item, { merges: null, status: landed.status, reason, handoff, rank })
@@ -444,7 +444,7 @@ export async function landReleases(
       await inner`
         UPDATE queue_items SET status = ${landed.status}, reason = ${reason}, handoff = ${handoff},
           rank = ${rank}, updated_at = ${now}
-        WHERE issue = ${item.issue} AND status = ${QueueStatus.Queued}
+        WHERE id = ${item.id} AND status = ${QueueStatus.Queued}
           AND reason = ${RELEASE_RECORDED}`)
     if (!updated) lines.push(keptLine(item.issue))
     if (updated?.count !== 1) continue

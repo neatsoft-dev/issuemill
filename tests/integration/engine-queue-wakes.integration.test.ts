@@ -32,6 +32,7 @@ import {
   held,
   items,
   JSR,
+  liveShop,
   loadHolds,
   LOWER,
   meta,
@@ -52,6 +53,7 @@ import {
   SEED,
   settledRow,
   SHOP,
+  signedIn,
   START,
   watch,
   WATCHED,
@@ -1357,6 +1359,45 @@ Deno.test(`an exclusive item holds every parked run of its project outside the f
       [DecisionKind.WouldStart, `${SEED}#2`, START],
       [DecisionKind.Skipped, null, `continue ${first}: ${alone}`],
       [DecisionKind.Skipped, null, `continue ${second}: ${alone}`],
+    ])
+  })
+})
+
+/** A live acme/shop that GitHub renamed to acme/store, with issue 1 open. */
+function renamedShop(): FakeGh {
+  const fake = github(P1(1))
+  fake.renames.set(SHOP, `acme/store`)
+  return fake
+}
+
+Deno.test(`a renamed row's passed watch wakes it and lands in the same pass, under the registered name`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await settledRow(sql, `acme/store#1`, { handoff: `H`, watches: watch() })
+    await signedIn(sql, `personal`)
+    await tick(deps(sql, renamedShop(), signals(), pipeline(`success`)))
+    expect((await queueRows(sql))[0]).toEqual(
+      [DecisionKind.Start, `${SHOP}#1`, `woken: ${WATCHED} passed`],
+    )
+    expect(await sql`SELECT issue, watches, handoff FROM queue_items`).toEqual([{
+      issue: `${SHOP}#1`,
+      watches: null,
+      handoff: `H\n\n## Pipeline passed\n\nThe tick saw ${WATCHED} passed; now: publish`,
+    }])
+  })
+})
+
+Deno.test(`an alias row the pass deletes wakes nothing with its settled watch`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await settledRow(sql, `${SHOP}#1`, {})
+    await settledRow(sql, `acme/store#1`, { watches: watch() })
+    const { calls, counted } = counting(pipeline(`success`))
+    const result = await tick(deps(sql, renamedShop(), signals(), counted))
+    expect(calls).toEqual([])
+    expect(result?.lines.filter((line) => line.startsWith(`pipeline watch`))).toEqual([])
+    expect(await sql`SELECT issue, watches FROM queue_items`).toEqual([
+      { issue: `${SHOP}#1`, watches: null },
     ])
   })
 })

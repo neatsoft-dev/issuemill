@@ -1857,3 +1857,20 @@ Deno.test(`standby: items a project's exclusive item holds back do not use up th
     expect(rowsOf(result?.standby)).toEqual([[DecisionKind.Start, `${SEED}#6`, START]])
   })
 })
+
+Deno.test(`a renamed row's merges that landed land in the same pass, under the registered name`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await leftRow(sql, `acme/store#9`, { merges: [{ pr: `${SHOP}#20`, head: `a`.repeat(40) }] })
+    const fake = github(P1(1))
+    fake.renames.set(SHOP, `acme/store`)
+    fake.prStates.set(`${SHOP}#20`, { state: `MERGED` })
+    fake.restIssues.set(`${SHOP}#9`, { number: 9, state: `closed`, repository_url: `x` })
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(`landed: ${SHOP}#9: its PRs merged: ${SHOP}#20`)
+    expect(await leftOf(sql, `${SHOP}#9`)).toMatchObject({
+      status: QueueStatus.Done,
+      merges: null,
+    })
+  })
+})

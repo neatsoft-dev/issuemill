@@ -1652,6 +1652,24 @@ Deno.test(`a live item whose release is done with an after step starts a lead wi
   })
 })
 
+Deno.test(`a renamed row whose release is done lands in the same pass, under the registered name`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 1)
+    await ownUsage(sql)
+    await settledRow(sql, `acme/store#1`, {})
+    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}, rank = 5`
+    await doneRelease(sql, `bump the pins of shop`)
+    const fake = github(P1(1))
+    fake.renames.set(SHOP, `acme/store`)
+    fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(`landed: ${SHOP}#1: ${AFTER_MERGE}`)
+    expect([...await sql`SELECT issue, reason FROM queue_items`]).toEqual([
+      { issue: `${SHOP}#1`, reason: AFTER_MERGE },
+    ])
+  })
+})
+
 Deno.test(`a live item whose release failed and whose issue closed starts a lead with the release's state`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql, 1)

@@ -20,7 +20,15 @@ import {
 import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { NO_FOCUS } from "@server/engine-queue/stops.ts"
 import { claimParked, claimPlan } from "@server/engine-queue/store.ts"
-import { STALE_NOTE, tick, type TickResult, UNREAD_PULLS } from "@server/engine-queue/tick.ts"
+import {
+  dryTick,
+  STALE_NOTE,
+  tick,
+  type TickResult,
+  UNREAD_PULLS,
+} from "@server/engine-queue/tick.ts"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -1954,6 +1962,164 @@ Deno.test(`a recorded related link takes the other issue's closed state on the n
     await tick(deps(sql, fake))
     expect(await sql`SELECT kind, open FROM issue_links`).toEqual([
       { kind: `related`, open: false },
+    ])
+  })
+})
+
+/** Adds shop's waiting row on issue `n`, which waits on the closed `acme/seed#4` of `fake`. */
+async function waitsOnClosed(sql: postgres.Sql, fake: FakeGh, n: number) {
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
+      planned_at, updated_at)
+    VALUES (${uuidV7()}, ${`${SHOP}#${n}`}, 'shop', 't', 'p1', 1, ${QueueStatus.Waiting},
+      ${[`acme/seed#4`]}::text[], ${NOW}, ${NOW})`
+  fake.views.set(`acme/seed#4`, { ...fake.view(issue(4), `acme/seed`), state: `CLOSED` })
+}
+
+Deno.test(`a waiting item whose blocker closes this pass still records that link as closed`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    await waitsOnClosed(sql, fake, 1)
+    await tick(deps(sql, fake))
+    expect((await items(sql))[0]).toMatchObject({ status: QueueStatus.Queued, waits_on: [] })
+    expect(await sql`SELECT from_issue, to_issue, open FROM issue_links`).toEqual([
+      { from_issue: `${SHOP}#1`, to_issue: `acme/seed#4`, open: false },
+    ])
+  })
+})
+
+/**
+ * A live acme/shop, never planned and renamed to acme/store, so one pass stores its repository id,
+ * renames a row, deletes one, records a blocker state and replans.
+ */
+async function everyWrite(sql: postgres.Sql): Promise<FakeGh> {
+  await project(sql, SHOP, 1)
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('shop', FALSE, ${NOW})`
+  for (const ref of [`${SHOP}#1`, `acme/store#1`, `acme/store#2`]) await leftRow(sql, ref)
+  const fake = github(...[1, 2, 3].map((n) => issue(n, [`p1-critical`])))
+  fake.renames.set(SHOP, `acme/store`)
+  await waitsOnClosed(sql, fake, 3)
+  return fake
+}
+
+Deno.test(`a tick writes no repository id, alias row, blocker state or plan before its last gh call`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    const fake = await everyWrite(sql)
+    /** Every statement sent and every `gh` call made, in order. */
+    const log: string[] = []
+    const logged = postgres({
+      ...buildPostgresOptions(requireDbConnection()),
+      connection: { options: `-c search_path=${schema}` },
+      onnotice: () => {},
+      debug: (_, query) => log.push(query.replace(/\s+/g, ` `).trim()),
+    })
+    try {
+      await tick({
+        ...deps(logged, fake),
+        github: ghCli((...args) => {
+          log.push(`gh`)
+          return fake.exec(...args)
+        }),
+      })
+    } finally {
+      await logged.end({ timeout: 5 })
+    }
+    const lastRead = log.lastIndexOf(`gh`)
+    expect(lastRead).toBeGreaterThan(-1)
+    for (
+      const write of [
+        /^UPDATE queue_projects SET repo_id/,
+        /^UPDATE queue_items SET issue =/,
+        /^DELETE FROM queue_items/,
+        /^UPDATE issue_links SET open/,
+        /^INSERT INTO issue_links/,
+        /^INSERT INTO queue_plan/,
+      ]
+    ) {
+      const sent = log.findIndex((entry) => write.test(entry))
+      expect([write.source, sent > lastRead]).toEqual([write.source, true])
+    }
+  })
+})
+
+Deno.test(`a dry pass keeps no repository id, alias row, blocker state or plan`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await everyWrite(sql)
+    const saved = async () => ({
+      projects: await sql`SELECT project, repo_id FROM queue_projects ORDER BY project`,
+      items: await sql`SELECT issue, status, updated_at FROM queue_items ORDER BY issue`,
+      links: await sql`SELECT from_issue, to_issue, open FROM issue_links`,
+      plan: await sql`SELECT * FROM queue_plan`,
+    })
+    const before = await saved()
+    const result = await dryTick(deps(sql, fake))
+    expect(result.lines).toContain(`renamed acme/store#2 to ${SHOP}#2`)
+    expect(result.lines).toContain(`deleted acme/store#1: ${SHOP}#1 holds the issue`)
+    expect(await saved()).toEqual(before)
+  })
+})
+
+/** `fake` as the tick's `gh`, running `change` once when it reads acme/shop's repository. */
+function during(fake: FakeGh, change: () => PromiseLike<unknown>): GitHub {
+  let done = false
+  return ghCli(async (argv, options) => {
+    if (!done && argv[2] === `repos/${SHOP}`) {
+      done = true
+      await change()
+    }
+    return await fake.exec(argv, options)
+  })
+}
+
+/** Another writer's change to `issue`'s row. */
+const theirs = (sql: postgres.Sql, issue: string) =>
+  sql`UPDATE queue_items SET reason = 'theirs', updated_at = ${new Date(NOW.getTime() + 1000)}
+    WHERE issue = ${issue}`
+
+const keptOf = (result: TickResult | null) =>
+  result?.lines.filter((line) => line.startsWith(`kept `))
+
+Deno.test(`a tick keeps an alias row changed before its rename, and records no skip of it`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    await leftRow(sql, `acme/store#2`)
+    const fake = github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))
+    fake.renames.set(SHOP, `acme/store`)
+    fake.views.delete(`${SHOP}#2`)
+    const result = await tick({
+      ...deps(sql, fake),
+      github: during(fake, () => theirs(sql, `acme/store#2`)),
+    })
+    expect(keptOf(result)).toEqual([`kept acme/store#2 as it changed during the pass`])
+    expect((await decisions(sql)).filter((row) => row.issue?.endsWith(`#2`))).toEqual([])
+    expect((await items(sql)).filter((row) => row.issue.endsWith(`#2`))).toMatchObject([
+      { issue: `acme/store#2`, reason: `theirs` },
+    ])
+  })
+})
+
+Deno.test(`a refused alias delete is kept, and the registered row is still saved`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    await leftRow(sql, `${SHOP}#1`)
+    await leftRow(sql, `acme/store#1`)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.renames.set(SHOP, `acme/store`)
+    fake.views.set(`${SHOP}#1`, { ...fake.view(issue(1), SHOP), state: `CLOSED` })
+    const result = await tick({
+      ...deps(sql, fake),
+      github: during(fake, () => theirs(sql, `acme/store#1`)),
+    })
+    expect(keptOf(result)).toEqual([`kept acme/store#1 as it changed during the pass`])
+    expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
+      [`${SHOP}#1`, QueueStatus.Dropped, `closed`],
+      [`acme/store#1`, QueueStatus.Queued, `theirs`],
+    ])
+    expect((await decisions(sql)).map((row) => [row.kind, row.issue])).toContainEqual([
+      DecisionKind.Dropped,
+      `${SHOP}#1`,
     ])
   })
 })
