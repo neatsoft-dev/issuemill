@@ -3,9 +3,10 @@
 # manager (docs/engine-runs.md, "The systemd proof"). Host only, never in `check`: it needs
 # `systemd-run --user`, Docker and Deno, and fails loudly when one is missing.
 #
-# It starts a throwaway Postgres, puts a fake `claude-as` first on PATH, and checks two runs:
+# It starts a throwaway Postgres, puts a fake `claude-as` first on PATH, and checks three runs:
 #   a. a short run ends `done`, its cost and result are in Postgres, and its unit is gone;
-#   b. a run with a 5s deadline is killed with its whole process tree and recorded as `timeout`.
+#   b. a run with a 5s deadline is killed with its whole process tree and recorded as `timeout`;
+#   c. a run in a folder that does not exist is recorded as `failed` by its own `finish`, at once.
 # Units, the container and the temp folder are removed on exit, whatever happens.
 set -euo pipefail
 
@@ -45,7 +46,9 @@ query() { docker exec "$NAME" psql -U tester -d engine_proof -tAc "$1"; }
 # The units read the login from this file; the runs live under the temp folder.
 umask 077
 printf 'DB_USER=%s\nDB_PASS=%s\nDB_NAME=%s\n' tester "$PASS" engine_proof > "$TMP/env"
+printf 'ENGINE_OWNER=acme\nENGINE_CODE_ROOT=%s\n' "$TMP/code" >> "$TMP/env"
 export ENGINE_ENV_FILE="$TMP/env" ENGINE_RUNS_DIR="$TMP/runs"
+export ENGINE_OWNER=acme ENGINE_CODE_ROOT="$TMP/code"
 
 # The fake `claude-as`: answers a short brief at once; a long one starts a child `sleep`, records
 # its PID and sleeps past any deadline.
@@ -73,11 +76,11 @@ printf 'fake-setup-token' > "$HOME/.config/claude-proof/token"
 run() { (cd "$ROOT" && deno task -q engine:run "$@"); }
 field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p"; }
 
-# Starts a run and sets RUN to its id. Not called in `$(…)`: the trap needs IDS in this shell.
+# Starts a run (brief, deadline, folder) and sets RUN to its id. Not called in `$(…)`: the trap needs IDS in this shell.
 start_run() {
   printf '%s' "$1" > "$TMP/$1.md"
   local out id
-  out=$(run start --account proof --mode read --model haiku --cwd "$TMP/work" --deadline "$2" --budget-usd 0.5 \
+  out=$(run start --account proof --mode read --model haiku --cwd "${3:-$TMP/work}" --deadline "$2" --budget-usd 0.5 \
     --max-turns 3 --name "proof-$1" --brief "$TMP/$1.md") || fail "start: $out"
   id=$(echo "$out" | field id)
   [ -n "$id" ] || fail "no id in: $out"
@@ -119,4 +122,15 @@ echo "   row: $row (status|cost_micros|end event)"
 if kill -0 "$CHILD" 2>/dev/null; then fail "the child sleep $CHILD outlived its unit"; fi
 unit_gone "$B"
 echo "   ok: timeout, estimated cost recorded, child sleep $CHILD gone, unit gone"
+
+echo "c. a run in a folder that does not exist"
+start_run gone 60s "$TMP/gone"
+C=$RUN
+code=0
+run wait "$C" --timeout 20s >/dev/null || code=$?
+row=$(query "SELECT status, (SELECT detail FROM run_events WHERE run_id = runs.id AND kind = 6) FROM runs WHERE id = '$C'")
+echo "   row: $row (status|end event), wait exited $code"
+[ "$row" = "6|failed (exit-code)" ] || fail "missing folder row is $row"
+unit_gone "$C"
+echo "   ok: failed at once, recorded by finish, unit gone"
 echo "PASS"

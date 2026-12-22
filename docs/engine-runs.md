@@ -741,8 +741,9 @@ rollback still need ([homelab-engine-jobs.md](homelab-engine-jobs.md#cutover-to-
 `deno task test:engine-systemd` runs on the host only, never in `check`. It fails when
 `systemd-run --user` or Docker is missing. With a throwaway Postgres and a fake `claude-as` first on
 the `PATH`, it proves that a short run ends `done` with its cost and answer in Postgres and its
-unit gone, and that a run with a 5s deadline is killed with its child process and recorded as
-`timeout`. It removes its units, container and folder on exit.
+unit gone, that a run with a 5s deadline is killed with its child process and recorded as `timeout`,
+and that a run in a missing folder is recorded as `failed` at once. It removes its units, container
+and folder on exit.
 
 ## Next
 
