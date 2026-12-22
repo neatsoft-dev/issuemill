@@ -44,6 +44,8 @@ function fixture() {
       baseRefName: `main`,
       headRefName: `feat/${pr.head}`,
       isCrossRepository: false,
+      labels: [],
+      baseRefOid: base,
       closingIssuesReferences: [],
       comments: [{
         author: { login: `acme` },
@@ -176,6 +178,182 @@ function append(f: ReturnType<typeof fixture>, ...titles: string[]) {
     moveHead(f, source, n.toString(16).padStart(40, `0`))
   }
 }
+
+const codeRun = `01990000-0000-7000-8000-000000000001`
+
+Deno.test(`#1891 a code rejection holds the source through restarts, then retries a newly gated head`, async () => {
+  const f = fixture()
+  const leads = fakeLeads()
+  f.ports.startLead = leads.startLead
+  const review = f.batches.review
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1] } : codeRun
+  await f.pass()
+  await f.pass()
+  expect(leads.started.map((item) => item.issue)).toEqual([`${repo}#1`])
+  expect(leads.started[0].handoff).toContain(codeRun)
+  expect(merged(f)).not.toContain(1)
+  f.expire()
+  await f.pass()
+  expect(leads.started).toHaveLength(1)
+  expect(f.plans).toHaveLength(1)
+  expect(merged(f)).not.toContain(1)
+  f.batches.review = review
+  const oid = `e`.repeat(40)
+  moveHead(f, f.candidates[0], oid)
+  f.plan.included[0].head = oid
+  f.plan.head = `f`.repeat(40)
+  f.plan.branch = `batch/${f.plan.head}`
+  f.events.length = 0
+  await f.pass()
+  await f.pass()
+  await f.pass()
+  expect(f.events).toEqual([`plan`, `review:null`, `review:run`, `valid`, `publish`, `status:3`])
+  f.batches.git.status = async () => `green`
+  await f.pass()
+  expect(f.events.slice(-2)).toEqual([`merge`, `cleanup`])
+  // The independent hold must still work when no lead claim masks it.
+  f.ports.redHeads = fakeRedHeads()
+  f.candidates.pop()
+  moveHead(f, f.candidates[0], `1`.repeat(40))
+  await f.pass()
+  expect(merged(f)).not.toContain(1)
+})
+
+Deno.test(`#1891 no room or owner hold defers repair, a refused start gives the claim back`, async () => {
+  const f = fixture()
+  const leads = fakeLeads({ line: `private error`, notStarted: true })
+  f.ports.startLead = leads.startLead
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1] } : codeRun
+  await f.pass()
+  const pr = f.candidates[0]
+  const view = f.gh.mergeViews.get(pr.pr) as object
+  f.ports.room = roomOf(0)
+  await f.pass()
+  f.ports.room = roomOf()
+  for (
+    const changes of [
+      { labels: [{ name: `manual` }] },
+      { author: { login: `other` } },
+      { isCrossRepository: true },
+      { headRefOid: head },
+      { baseRefOid: head },
+      { comments: [] },
+      { statusCheckRollup: [] },
+    ]
+  ) {
+    f.gh.mergeViews.set(pr.pr, { ...view, ...changes })
+    await f.pass()
+  }
+  f.gh.mergeViews.set(pr.pr, view)
+  f.gh.mainCommits.set(repo, [{ oid: head, state: `SUCCESS`, contexts: [] }])
+  await f.pass()
+  f.gh.mainCommits.set(repo, [{ oid: base, state: `SUCCESS`, contexts: [] }])
+  f.batches.enabled = async () => false
+  await f.pass()
+  f.batches.enabled = async () => true
+  pr.failurePause = `held`
+  await f.pass()
+  pr.failurePause = null
+  expect(leads.started).toEqual([])
+  await f.pass()
+  await f.pass()
+  expect(leads.started).toHaveLength(2)
+  expect(f.log.join(` `)).not.toContain(`private error`)
+  expect(merged(f)).not.toContain(1)
+})
+
+Deno.test(`#1891 a warned rejection holds only the affected head and authorizes no lead`, async () => {
+  const f = fixture()
+  const leads = fakeLeads()
+  f.ports.startLead = leads.startLead
+  f.batches.review = async (_, __, previous) =>
+    previous ? { rejected: [1], holdOnly: true } : codeRun
+  await f.pass()
+  await f.pass()
+  expect(merged(f)).toEqual([2])
+  f.candidates.pop()
+  await f.pass()
+  expect(merged(f)).toEqual([2])
+  expect(leads.started).toEqual([])
+})
+
+Deno.test(`#1891 a deferred repair follows the same head to the new green main`, async () => {
+  const f = fixture()
+  const leads = fakeLeads()
+  f.ports.startLead = leads.startLead
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1] } : codeRun
+  await f.pass()
+  f.ports.room = roomOf(0)
+  await f.pass()
+  expect(merged(f)).toEqual([2])
+  f.candidates.pop()
+  f.ports.room = roomOf()
+  const pr = f.candidates[0].pr
+  const tip = `e`.repeat(40)
+  f.gh.mergeViews.set(pr, { ...f.gh.mergeViews.get(pr) as object, baseRefOid: tip })
+  f.gh.mainCommits.set(repo, [{ oid: tip, state: `FAILURE`, contexts: [] }])
+  await f.pass()
+  expect(leads.started).toEqual([])
+  f.gh.mainCommits.set(repo, [{ oid: tip, state: `SUCCESS`, contexts: [] }])
+  await f.pass()
+  expect(leads.started.map((item) => item.issue)).toEqual([pr])
+  expect(leads.started[0].handoff).toContain(tip)
+  expect(merged(f)).toEqual([2])
+})
+
+Deno.test(`#1891 a refused second repair leaves one real start after capacity returns`, async () => {
+  const f = fixture()
+  const heads = fakeRedHeads()
+  f.ports.redHeads = heads
+  let attempts = 0
+  f.ports.startLead = async () => ({ line: `launch`, notStarted: ++attempts === 2 })
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1] } : codeRun
+  await f.pass()
+  await f.pass()
+  expect(attempts).toBe(1)
+  heads.ended = true
+  await f.pass()
+  expect(attempts).toBe(2)
+  await f.pass()
+  expect(attempts).toBe(3)
+  heads.ended = true
+  await f.pass()
+  expect(attempts).toBe(3)
+  expect(merged(f)).not.toContain(1)
+})
+
+Deno.test(`#1891 two rejected sources each get at most two lead runs, even after a restart`, async () => {
+  const f = fixture()
+  const heads = fakeRedHeads()
+  f.ports.redHeads = heads
+  const leads = fakeLeads()
+  f.ports.startLead = leads.startLead
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1, 2] } : codeRun
+  await f.pass()
+  f.expire()
+  await f.pass()
+  expect(leads.started).toHaveLength(2)
+  for (let i = 0; i < 3; i++) {
+    heads.ended = true
+    await f.pass()
+  }
+  expect(leads.started.map((item) => item.issue)).toEqual([1, 2, 1, 2].map((i) => `${repo}#${i}`))
+  expect(merged(f)).toEqual([])
+})
+
+Deno.test(`#1891 an unattributed rejection holds the pinned heads without sending a lead`, async () => {
+  const f = fixture()
+  const leads = fakeLeads()
+  f.ports.startLead = leads.startLead
+  f.batches.review = async (_, __, previous) => previous ? { rejected: null } : codeRun
+  await f.pass()
+  await f.pass()
+  f.expire()
+  await f.pass()
+  expect(f.plans).toHaveLength(1)
+  expect(merged(f)).toEqual([])
+  expect(leads.started).toEqual([])
+})
 
 Deno.test(`#1882 two likely tests beyond the read limit displace only the last two ordinary sources`, async () => {
   const f = fixture()

@@ -19,6 +19,7 @@ import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
 import { autoBatch, type BatchPorts, type BatchState } from "./auto-batch.ts"
+import { pollBatch, repairBatch } from "./batch-repair.ts"
 import {
   canceledWip,
   type CiPipelines,
@@ -2165,6 +2166,34 @@ export async function mergeGreen(
     save: (state: BatchState | null) => Promise<void>,
     publishing: () => void,
   ) => {
+    if (deps.batches && state) {
+      state = await pollBatch(deps.batches, repo, state, save)
+      if (!state) return
+      const rejected = state.rejected
+      if (rejected?.length) {
+        const persist = save
+        save = (next) => persist({ ...next ?? { retryAt: 0 }, rejected })
+        const byHead = new Map(rejected.map((r) => [`${r.pr}@${r.head}`, r]))
+        const allowed = []
+        for (const pr of open) {
+          const blocked = byHead.get(`${pr.pr}@${pr.head}`)
+          if (!blocked) {
+            allowed.push(pr)
+            continue
+          }
+          queue.delete(pr.pr)
+          reserved.get(repo)?.delete(pr.pr)
+          deferred.delete(pr.pr)
+          deps.log(`${SOURCE}: ${pr.pr} held: batch code review rejected this head`)
+          if (!deps.updates?.has(repo)) {
+            await repairBatch(deps, deps.batches, pr, blocked).catch(() =>
+              deps.log(`${SOURCE}: ${pr.pr} repair deferred`)
+            )
+          }
+        }
+        open = allowed
+      }
+    }
     const pinned = new Set(state && `plan` in state ? state.sources.map((source) => source.pr) : [])
     if (pinned.size) open.sort((a, b) => Number(pinned.has(b.pr)) - Number(pinned.has(a.pr)))
     // The change the last batch left out goes first: a pass may merge only one PR.

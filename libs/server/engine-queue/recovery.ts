@@ -194,6 +194,9 @@ export async function recover(
     WHERE r.status IN (${RunStatus.Failed}, ${RunStatus.Timeout}, ${RunStatus.Budget}, ${RunStatus.Turns})
       AND r.ended_at >= ${new Date(at.getTime() - 7 * 86400_000)}
       AND r.name NOT LIKE 'diagnose %' AND r.cause IS DISTINCT FROM 'red-ci'
+      -- Only the batch lane can bind a reader result to the reviewed source heads.
+      AND NOT (r.mode = ${RunMode.Read} AND r.issue IS NULL
+        AND r.name ~ '^batch (code|design) [0-9a-f]{40} [0-9a-f]{40}$')
       AND NOT EXISTS (SELECT 1 FROM recovery_claims WHERE key = 'run:' || r.id)
       AND NOT EXISTS (SELECT 1 FROM asks WHERE (run_id = r.id OR issue = r.issue)
         AND closed_at IS NULL AND answered_at IS NULL)

@@ -9,6 +9,7 @@
 import type postgres from "postgres"
 import { delay } from "@std/async"
 import { recover } from "./recovery.ts"
+import { readGroupHolds } from "@server/engine-settings/groups.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
 import type { CiPipelines } from "./ci-flake.ts"
@@ -719,7 +720,10 @@ async function afterPass(
     startLead: async (item, cause) =>
       await startRoom(deps.sql, starter)(
         { project: projectOf(item.issue), issue: item.issue },
-        () => startUnqueued(starts, item, cause),
+        async () => {
+          if ((await readGroupHolds(deps.sql, deps.now())).has(projectOf(item.issue))) return
+          return await startUnqueued(starts, item, cause)
+        },
       ) ??
         { line: `lead run not started: no longer room`, notStarted: true },
     mergeMain,
@@ -743,7 +747,7 @@ async function afterPass(
       batches: {
         ...batchStore(lock, deps.now),
         git: batchGit(checkouts.exec, deps.batch.scratch, ci),
-        review: (project, plan, previous) =>
+        review: (project, plan, previous, poll) =>
           batchReview(
             deps.sql,
             starts,
@@ -753,6 +757,8 @@ async function afterPass(
             previous,
             checkouts.exec,
             deps.scan,
+            plan.included,
+            poll,
           ),
       },
     })

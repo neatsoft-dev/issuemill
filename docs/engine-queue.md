@@ -1177,7 +1177,7 @@ conflicts wait for the batch decision before starting a branch update.
 The planner adds changes smallest first, so the combined diff stays within the readers' limit of
 100,000 UTF-16 code units. A change that would pass it stays individual. After the batch merges,
 one change it left out goes first: the next batch waits up to two hours, or until that change
-lands, moves or is held. A rejected or failed batch is never regrouped early.
+lands, moves or is held.
 
 The dispatcher saves the pinned base, sources and combined head in `queue_batches`.
 One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
@@ -1196,11 +1196,20 @@ that repository until publication finishes, and shutdown waits for the result to
 The dispatcher rechecks the sources and base before publication and again before a
 merge commit on the reviewed head. It closes out each original PR, even after a restart.
 
+A completed code rejection holds the affected source heads in `queue_batches` before any
+individual merge or branch update. The reader names each PR and a file it changed. If the
+dispatcher cannot verify every attribution against the pinned commits, it holds the whole set
+without starting a repair. A hold follows the exact head even if the branch later rolls back.
+The dispatcher hands a repair lead only the local review ID. The lead must verify the finding
+independently and keep reviewer output private. Project, account, capacity, owner, gate and CI
+checks still apply. Each rejected head shares the ordinary two lead attempts. A changed head
+needs its own fresh gate and checks and can join a new batch with fresh reviews and combined CI.
+
 The owner can put `manual` or `needs-decision` on the combined PR. That holds both the batch
 and individual merges, even past expiry or when no source PR appears in a sweep. Once the
 label is gone, the dispatcher checks whether the batch landed, expired or can still proceed.
 
-A failed gate, an unsupported or stale plan, or two hours without landing releases the repository for individual
+A reader outage, an unsupported or stale plan, or two hours without landing releases eligible PRs for individual
 merges. Three operational failures do the same. After any of these, the dispatcher waits 30
 minutes before trying another batch in that repository. If the merge request may have landed, the dispatcher keeps
 the saved sources through status outages until it can confirm the outcome and finish close-out.
@@ -1513,7 +1522,7 @@ an empty change, leaving nothing to repair. When the files cannot be read, it do
 The same sweep diagnoses recent failed jobs outside that repair path, including failed jobs
 without an issue when the checkout identifies a live project. It uses the project's checkout
 and account. It looks back seven days and excludes later attempts, jobs waiting on the owner,
-ordinary queue retries and the diagnoses themselves. The `recovery_claims` table reserves
+ordinary queue retries, batch readers and the diagnoses themselves. The `recovery_claims` table reserves
 the sweep and each diagnosis across restarts. An unavailable slot leaves the job for a later sweep.
 
 The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its

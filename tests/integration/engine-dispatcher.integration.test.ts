@@ -3193,13 +3193,20 @@ Deno.test(`a blocked second failure returns to the queue once with evidence and 
   })
 })
 
-Deno.test(`recovery diagnoses a failed job once on its live project, never an unknown checkout`, async () => {
+Deno.test(`#1891 recovery leaves failed batch readers to the queue and diagnoses other jobs once`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     const id = uuidV7()
     await runRow(sql, id, RunStatus.Budget)
     await runRow(sql, uuidV7(), RunStatus.Failed)
     await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop' WHERE id = ${id}`
+    for (const role of [`code`, `design`]) {
+      const reader = uuidV7()
+      await runRow(sql, reader, RunStatus.Timeout)
+      const name = `batch ${role} ${BATCH_BASE} ${BATCH_HEAD}`
+      await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop', mode = ${RunMode.Read},
+        name = ${name} WHERE id = ${reader}`
+    }
     const obsolete = uuidV7()
     await runRow(sql, obsolete, RunStatus.Failed)
     await runRow(sql, uuidV7(), RunStatus.Done)

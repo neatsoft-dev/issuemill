@@ -2,6 +2,7 @@
 import type postgres from "postgres"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import type { batchGit, BatchPlan } from "./batch-git.ts"
+import type { ReviewResult } from "./batch-review.ts"
 import type { MergedPull } from "./close-out.ts"
 import type { MergeCandidate } from "./merge-green.ts"
 import { READ_POOL, readRepos } from "./github.ts"
@@ -32,16 +33,31 @@ interface Turn {
   head: string
 }
 
-export type BatchState = Active | { retryAt: number; turn?: Turn }
+/** Keep only local run references. A rollback to a rejected head must remain blocked. */
+export interface Rejection extends Turn {
+  run: string
+  base: string
+  combined: string
+  repairable: boolean
+}
+
+export type BatchState = (Active | { retryAt: number; turn?: Turn }) & {
+  rejected?: Rejection[]
+}
 type Save = (state: BatchState | null) => Promise<void>
 type Lane = (state: BatchState | null, save: Save) => Promise<void>
 
 export interface BatchPorts {
   pending(): Promise<string[]>
   locked(repo: string, run: Lane): Promise<void>
-  enabled(project: string, required: string[], items: string[]): Promise<boolean>
+  enabled(project: string, required: string[], items: string[], repair?: boolean): Promise<boolean>
   git: ReturnType<typeof batchGit>
-  review(project: string, plan: BatchPlan, previous: string | null): Promise<string | null>
+  review(
+    project: string,
+    plan: BatchPlan,
+    previous: string | null,
+    poll?: boolean,
+  ): Promise<ReviewResult>
 }
 
 /**
@@ -79,12 +95,14 @@ export function batchStore(db: postgres.ReservedSql, now: () => Date) {
         await db`SELECT pg_advisory_unlock(hashtextextended(${key},0))`
       }
     },
-    async enabled(project: string, required: string[], items: string[]) {
+    async enabled(project: string, required: string[], items: string[], repair = false) {
       const rows = await db`SELECT 1 FROM queue_projects p JOIN project_accounts USING (project)
         WHERE project = ${project} AND NOT shadow AND merge_on_green
           AND required_checks = ${required}::text[]
           AND NOT EXISTS (SELECT FROM project_stops WHERE project = p.project)
           AND NOT EXISTS (SELECT FROM engine_pause WHERE until IS NULL OR until > ${now()})
+          AND (NOT ${repair} OR NOT EXISTS (SELECT FROM asks WHERE issue = ANY(${items}::text[])
+            AND closed_at IS NULL AND answered_at IS NULL AND kind IN ('action','decision','manual','question')))
           AND NOT EXISTS (SELECT FROM runs WHERE status = ${RunStatus.Running} AND issue = ANY(${items}::text[]))
           AND NOT EXISTS (SELECT FROM engine_runs WHERE status = 'running' AND issue = ANY(${items}::text[]))`
       return rows.length > 0
@@ -263,7 +281,11 @@ export async function autoBatch(
     batch.sources = plan.included.map(({ pr }) => sources.get(pr)!)
     await save(batch)
     if (batch.review !== `passed`) {
-      batch.review = await ports.review(project, plan, batch.review)
+      if (batch.review === `failed`) return await release(`combined review failed`)
+      const result = await ports.review(project, plan, batch.review)
+      // Existing code runs are polled under the lane lock before singles can act.
+      if (result && typeof result !== `string`) return true
+      batch.review = result
       if (batch.review === `failed`) return await release(`combined review failed`)
       await save(batch)
       if (batch.review !== `passed`) {

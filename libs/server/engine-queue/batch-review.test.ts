@@ -10,6 +10,7 @@ import { batchReview } from "./batch-review.ts"
 
 const BASE = `a`.repeat(40)
 const HEAD = `b`.repeat(40)
+const SOURCES = [{ pr: 1, head: `c`.repeat(40) }, { pr: 2, head: `d`.repeat(40) }]
 const DIFF = `diff --git a/file.ts b/file.ts\n@@ -1 +1 @@\n-old\n+new\n`
 const NOW = new Date(`2026-11-01T01:00:00Z`)
 
@@ -26,6 +27,7 @@ function setup() {
     unavailable: false,
     refused: false,
     throws: false,
+    designThrows: false,
   }
   const sql = Object.assign(
     (query: TemplateStringsArray, id: string) =>
@@ -40,7 +42,7 @@ function setup() {
     deployRefusal: () => Promise.resolve(null),
     now: () => state.now,
     async start(input: StartInput): Promise<Outcome> {
-      if (state.throws) throw new Error(input.brief)
+      if (state.throws || (state.designThrows && starts.length)) throw new Error(input.brief)
       if (state.unavailable || state.refused) {
         return {
           code: 1,
@@ -58,13 +60,34 @@ function setup() {
       return { code: 0, body: { success: true, output: { id: input.id } } }
     },
   } as StarterDeps
-  const review = (previous: string | null = null, base = BASE, head = HEAD) =>
-    batchReview(sql, starter, `shop`, base, head, previous, (args) => {
-      expect(args).toContain(`--no-ext-diff`)
-      expect(args).toContain(`--no-textconv`)
-      expect(args.slice(-3)).toEqual([base, head, `--`])
-      return Promise.resolve({ success: true, code: 0, stdout: state.diff, stderr: `` })
-    }, (patch) => Promise.resolve(state.safe && patch === state.diff))
+  const review = (previous: string | null | object = null, base = BASE, head = HEAD) => {
+    if (previous && typeof previous !== `string`) throw Error(`already rejected`)
+    return batchReview(
+      sql,
+      starter,
+      `shop`,
+      base,
+      head,
+      previous,
+      (args) => {
+        expect(args).toContain(`--no-ext-diff`)
+        expect(args).toContain(`--no-textconv`)
+        if (args.includes(`--name-only`)) {
+          const first = args.includes(`${BASE}...${SOURCES[0].head}`)
+          return Promise.resolve({
+            success: true,
+            code: 0,
+            stdout: first ? `file.ts\0` : `two.ts\0`,
+            stderr: ``,
+          })
+        }
+        expect(args.slice(-3)).toEqual([base, head, `--`])
+        return Promise.resolve({ success: true, code: 0, stdout: state.diff, stderr: `` })
+      },
+      (patch) => Promise.resolve(state.safe && patch.includes(state.diff)),
+      SOURCES,
+    )
+  }
   function finish(summary: string, index = 0) {
     const row = rows.get(starts[index].id!)!
     row.status = RunStatus.Done
@@ -74,6 +97,62 @@ function setup() {
   }
   return { review, starts, state, finish, log }
 }
+
+Deno.test(`#1891 only a completed code rejection on a pinned source path identifies a repair`, async () => {
+  const { review, finish, log, starts } = setup()
+  const ids = await review()
+  const finding = { pr: 1, path: `file.ts`, finding: `private finding` }
+  const prefix = `CODE REJECT ${BASE} ${HEAD}\n`
+  const rejection = prefix + JSON.stringify([finding])
+  const row = finish(rejection)
+  expect(await review(ids)).toEqual({ rejected: [1] })
+  expect(starts[0].brief).toContain(`two.ts`)
+  for (
+    const warning of [
+      { alert: `data loss` },
+      { injection: `untrusted` },
+      { needs_owner: `manual action` },
+      { denied: [`tool`] },
+      { noticed: [`other issue`] },
+    ]
+  ) {
+    Object.assign(finish(rejection).result, warning)
+    expect(await review(ids)).toEqual({ rejected: [1], holdOnly: true })
+  }
+  finish(rejection)
+  row.status = RunStatus.Timeout
+  expect(await review(ids)).toBe(`failed`)
+  row.status = RunStatus.Failed
+  row.result.status = `failed`
+  row.result.summary = prefix + JSON.stringify([finding, { ...finding, pr: 2, path: `two.ts` }])
+  expect(await review(ids)).toEqual({ rejected: [1, 2] })
+  row.result.subtype = `error`
+  expect(await review(ids)).toBe(`failed`)
+  for (const fields of [{ pr: 2 }, { pr: 3 }, { path: `elsewhere` }, { finding: ` ` }]) {
+    finish(prefix + JSON.stringify([{ ...finding, ...fields }]))
+    expect(await review(ids)).toEqual({ rejected: null })
+  }
+  finish(rejection.replace(BASE, HEAD))
+  expect(await review(ids)).toBe(`failed`)
+  finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`)
+  finish(rejection, 1)
+  expect(await review(ids)).toBe(`failed`)
+  expect(log.join(` `)).not.toContain(`private finding`)
+})
+
+Deno.test(`#1891 a design launch error cannot discard a pending code rejection`, async () => {
+  const { review, starts, state, finish, log } = setup()
+  state.designThrows = true
+  const progress = await review()
+  expect(progress).toBe(starts[0].id)
+  finish(`CODE REJECT ${BASE} ${HEAD}\n[{"pr":1,"path":"file.ts","finding":"bug"}]`)
+  expect(await review(progress)).toEqual({ rejected: [1] })
+  const row = finish(`Older reader reported a defect without attributing a source.`)
+  row.status = RunStatus.Failed
+  row.result.status = `failed`
+  expect(await review(progress)).toEqual({ rejected: null })
+  expect(log.join(` `)).not.toContain(DIFF)
+})
 
 Deno.test(`#1797 a missing read account is distinct from a reviewer rejection`, async () => {
   const { review, starts, state, finish, log } = setup()
