@@ -37,11 +37,12 @@ const TIMING_SENSITIVE = [
 
 /**
  * libs/ui's interaction tests load happy-dom, whose WebSocket package reads the two WS_* variables;
- * the blog's tests read Seed's own posts.
+ * the blog's tests read Seed's own posts. The preload keeps one file's Web Locks out of another's.
  */
 const APP_FLAGS = [
   `--allow-env=WS_NO_BUFFER_UTIL,WS_NO_UTF_8_VALIDATE`,
   `--allow-read=libs/server/blog/seed-posts`,
+  `--preload=infra/scripts/test-locks.ts`,
 ]
 
 export const GROUPS: TestGroup[] = [
@@ -474,6 +475,7 @@ export const RUN_ALL = [
   `infra/scripts/ci-files.ts`,
   `infra/scripts/test.ts`,
   `infra/scripts/test-integration.ts`,
+  `infra/scripts/test-locks.ts`,
 ]
 
 /** Whether a change to `path` runs every test. */
@@ -483,12 +485,15 @@ export function runsAll(path: string): boolean {
 
 /**
  * Whether a pull request may run only the files of `group` whose imports reach a change: it runs no
- * program and reads nothing from disk but what `runsAll`, so its imports are all it depends on.
+ * program and reads or preloads nothing from disk but what `runsAll`, so its imports are all it
+ * depends on.
  */
 export function selectable(group: TestGroup): boolean {
   return group.flags.every((flag) =>
     flag.startsWith(`--allow-env`) ||
-    flag.startsWith(`--allow-read=`) && flag.slice(`--allow-read=`.length).split(`,`).every(runsAll)
+    flag.startsWith(`--allow-read=`) &&
+      flag.slice(`--allow-read=`.length).split(`,`).every(runsAll) ||
+    flag.startsWith(`--preload=`) && runsAll(flag.slice(`--preload=`.length))
   )
 }
 
@@ -667,6 +672,49 @@ export function failuresOf(output: string): string {
   return kept.flat().join(`\n`).replace(/\n{3,}/g, `\n\n`).trim()
 }
 
+/**
+ * The names of the tests `deno test` output reports as running for long and never as finished.
+ * Deno's warning names no file, so a name stays listed until it has as many results as warnings of
+ * one age, the last of them after its last warning. A result in milliseconds is a quick namesake's.
+ */
+export function unfinishedTests(output: string): string[] {
+  const tests = new Map<string, { ages: Map<string, number>; results: number; after: boolean }>()
+  const finish = (name: string) => {
+    const test = tests.get(name)
+    if (!test) return
+    test.results++
+    test.after = true
+  }
+  // A serial run glues a warning to the open `name ...` line, and then prints a bare ` ok (…)`.
+  let open: string | undefined
+  for (const line of output.replace(ANSI, ``).split(`\n`)) {
+    const warned = line.indexOf(`' has been running for over (`)
+    if (warned < 0) {
+      const result = line.match(/^(?:\.\/\S+ => )?(.*) \.\.\. (?:ok|FAILED) \((?!\d+ms\))/)
+      if (result) finish(result[1])
+      else if (open !== undefined && /^ (?:ok|FAILED) \((?!\d+ms\))/.test(line)) {
+        finish(open)
+        open = undefined
+      }
+      continue
+    }
+    const head = line.slice(0, warned)
+    const glue = head.indexOf(` ...'`)
+    if (glue < 0 && !head.startsWith(`'`)) continue
+    // Glued to a step's line, the next bare result is the step's: its indented name is no test's.
+    if (glue >= 0) open = head.slice(0, glue)
+    const name = head.slice(glue < 0 ? 1 : glue + ` ...'`.length)
+    const age = line.slice(line.indexOf(`(`, warned))
+    const test = tests.get(name) ?? { ages: new Map(), results: 0, after: false }
+    test.ages.set(age, (test.ages.get(age) ?? 0) + 1)
+    test.after = false
+    tests.set(name, test)
+  }
+  return [...tests].filter(([, { ages, results, after }]) =>
+    !after || results < Math.max(...ages.values())
+  ).map(([name]) => name)
+}
+
 /** The environment a test run adds: fewer jobs in CI. `env` stands in for the process's in tests. */
 export function runEnv(
   env = (name: string) => Deno.env.get(name),
@@ -722,6 +770,15 @@ export async function runGroup(
     const timedOut = (code === 124 || code === 137) &&
       performance.now() - started >= GROUP_SECONDS * 1000
     if (timedOut) console.error(`Timed out after ${GROUP_SECONDS}s: deno ${args.join(` `)}`)
+    // Integration mode prints straight to the terminal, so there is no output to read names from.
+    if (timedOut && mode !== `integration`) {
+      const names = unfinishedTests(output)
+      console.error(
+        names.length
+          ? `Unfinished tests:\n  ${names.join(`\n  `)}`
+          : `No test reported running for over a minute.`,
+      )
+    }
     const timeoutOutput = timedOut ? output.slice(-4096) + errors.slice(-4096) : undefined
     return { success, code, output: output + errors, timeoutOutput }
   } finally {

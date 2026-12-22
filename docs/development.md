@@ -142,8 +142,13 @@ runs them all.
 
 Both tasks give each test group thirty minutes, including when you name files. GNU `timeout`
 stops the entire group with SIGKILL at the deadline. The runner prints the command
-that timed out and keeps the last output even in the short failure summary. The pre-push hook
-enforces a separate twenty-minute limit per check part. It sends SIGTERM
+that timed out and keeps the last output even in the short failure summary. It also names the tests
+that Deno reported running for over a minute and never finished, except where
+`deno task test:integration` prints straight to the terminal, which is every run but a pull request's
+related one. In the app's test groups each test file has Web
+Lock names of its own (`infra/scripts/test-locks.ts`), as a browser of its own would, because in
+Deno 2.9.7 a file that ends while it waits for a lock can leave that lock held for good. The
+pre-push hook enforces a separate twenty-minute limit per check part. It sends SIGTERM
 first and SIGKILL five seconds later if needed. On a machine too busy or CPU-capped for twenty
 minutes, such as a headless engine run, `PRE_PUSH_PART_SECONDS=3600 git push` raises that limit;
 a value that is not a whole number above 0 keeps twenty minutes.

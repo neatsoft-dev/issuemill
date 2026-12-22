@@ -14,10 +14,12 @@ import {
   runAllReason,
   runEnv,
   runPaths,
+  runsAll,
   selectable,
   splitArgs,
   testArgs,
   totalsOf,
+  unfinishedTests,
   ungrouped,
 } from "./test.ts"
 
@@ -74,8 +76,18 @@ Deno.test("only real related integration runs report file counts", async () => {
 })
 
 // Exercise each entry point in a one-group checkout. The child's own exit bounds a broken runner.
-for (const mode of [`summary`, `scoped`, `integration`]) {
-  Deno.test(`${mode} deadline fails a hung test and names it with its last output`, async () => {
+for (
+  const [mode, warned] of [
+    [`summary`, false],
+    [`scoped`, false],
+    [`integration`, false],
+    // The test prints Deno's warning itself: a 1 s deadline comes before any real one.
+    [`scoped`, true],
+  ] as const
+) {
+  const title = `${mode} deadline fails a hung test and names it with its last output` +
+    (warned ? `, listing it as unfinished` : ``)
+  Deno.test(title, async () => {
     const dir = await Deno.makeTempDir()
     try {
       const file = `stuck.test.ts`
@@ -97,6 +109,7 @@ for (const mode of [`summary`, `scoped`, `integration`]) {
           // Fill stderr with module loader debug logs before the stdout marker.
           for (let i = 0; i < 32; i++) await import("data:text/javascript,void " + i)
           console.log("Check last marker")
+          if (${warned}) console.log("'stuck' has been running for over (1m0s)")
           setTimeout(() => Deno.exit(0), 4000)
           return new Promise(() => {})
         })`,
@@ -120,6 +133,10 @@ for (const mode of [`summary`, `scoped`, `integration`]) {
       expect(output).toContain(`Timed out after 1s: deno test`)
       expect(output).toContain(file)
       expect(output).toContain(`Check last marker`)
+      const none = `No test reported running for over a minute.`
+      // Integration mode captures no output, so it says nothing about unfinished tests.
+      expect(output.includes(none)).toBe(mode !== `integration` && !warned)
+      expect(output.includes(`Unfinished tests:\n  stuck\n`)).toBe(warned)
       expect(result.success).toBe(false)
     } finally {
       await Deno.remove(dir, { recursive: true })
@@ -195,6 +212,136 @@ Deno.test("limits only the groups whose files depend on nothing but their import
   const scan = groupOf(`tests/ui-boundary.test.ts`)!
   expect(testArgs(scan, scan.paths, [], related)).not.toContain(related[0])
 })
+
+Deno.test("gives the app and timing groups their own lock names, still selectable", () => {
+  const preload = `--preload=infra/scripts/test-locks.ts`
+  expect(testArgs(GROUPS[0])).toContain(preload)
+  expect(testArgs(groupOf(`apps/spa/src/offline/index.test.ts`)!)).toContain(preload)
+  expect(runsAll(`infra/scripts/test-locks.ts`)).toBe(true)
+  // A preload the import graph cannot see, and whose change runs no full run, keeps a group whole.
+  expect(selectable({ flags: [`--preload=infra/scripts/other.ts`], paths: [] })).toBe(false)
+})
+
+// The child process of `deno test --parallel` holds one lock table for all its files.
+Deno.test("lets two test files hold the same lock name at once", async () => {
+  const dir = await Deno.makeTempDir()
+  try {
+    // Each file holds the lock until it sees that the other holds it too.
+    const file = (mine: string, other: string, body: string) =>
+      Deno.writeTextFile(
+        `${dir}/${mine}.test.ts`,
+        `Deno.test("holds ${mine}", async () => {
+          const deadline = AbortSignal.timeout(20_000)
+          await navigator.locks.request("offline-outbox:7", async () => {
+            await Deno.writeTextFile("${dir}/${mine}", "")
+            while (!await Deno.stat("${dir}/${other}").then(() => true, () => false)) {
+              deadline.throwIfAborted()
+              await new Promise((resolve) => setTimeout(resolve, 50))
+            }
+            ${body}
+          })
+        })`,
+      )
+    await file(`first`, `second`, ``)
+    // The call with options, on a name this file already holds: real locks still exclude.
+    await file(
+      `second`,
+      `first`,
+      `await navigator.locks.request("offline-outbox:7", { ifAvailable: true }, (lock) => {
+        if (lock) throw new Error("the file's own lock did not exclude")
+      })`,
+    )
+    const root = new URL(`../../`, import.meta.url).pathname
+    const result = await new Deno.Command(`deno`, {
+      env: { DENO_JOBS: `2` },
+      args: [
+        `test`,
+        `--no-check`,
+        `--no-lock`,
+        `--parallel`,
+        `--allow-read`,
+        `--allow-write`,
+        `--config=${root}deno.jsonc`,
+        `--preload=${root}infra/scripts/test-locks.ts`,
+        `${dir}/first.test.ts`,
+        `${dir}/second.test.ts`,
+      ],
+    }).output()
+    const output = new TextDecoder().decode(result.stdout) +
+      new TextDecoder().decode(result.stderr)
+    expect(output).toContain(`2 passed`)
+    expect(result.success).toBe(true)
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
+const warning = (name: string, after = `1m0s`) => `'${name}' has been running for over (${after})`
+
+for (
+  const [when, lines, names] of [
+    [`no test warned`, [`./a.test.ts => quick ... ok (3ms)`], []],
+    [`a parallel run`, [warning(`stuck one`), warning(`stuck two`)], [`stuck one`, `stuck two`]],
+    [`a serial line`, [`stuck ...${warning(`stuck`)}`], [`stuck`]],
+    [
+      `colour`,
+      [`\x1b[0m\x1b[1m\x1b[33m'stuck' has been running for over \x1b[0m\x1b[38;5;245m(1m0s)\x1b[0m`],
+      [`stuck`],
+    ],
+    [`repeated warnings`, [warning(`stuck`), warning(`stuck`, `2m0s`)], [`stuck`]],
+    [`an apostrophe`, [`it's slow ...${warning(`it's slow`)}`, warning(`it's`)], [
+      `it's slow`,
+      `it's`,
+    ]],
+    [`a slow test that passed`, [warning(`slow`), `./a.test.ts => slow ... ok (1m3s)`], []],
+    [`a slow test that failed`, [warning(`slow`), `slow ... FAILED (1m3s)`], []],
+    [
+      `a slow serial test that passed`,
+      [`slow ...${warning(`slow`)}`, warning(`slow`, `2m0s`), ` ok (2m3s)`],
+      [],
+    ],
+    [
+      `a serial step that passed under its hung test`,
+      [`parent ...`, `  child ...${warning(`parent`)}`, ` ok (1m3s)`],
+      [`parent`],
+    ],
+    [
+      `a parallel step that passed under its hung test`,
+      [warning(`parent`), `./a.test.ts => parent ... child ... ok (1m3s)`],
+      [`parent`],
+    ],
+    [
+      `two files with one name, one finished`,
+      [warning(`same`), warning(`same`), `./a.test.ts => same ... ok (1m3s)`],
+      [`same`],
+    ],
+    [
+      `two files with one name, both finished`,
+      [
+        warning(`same`),
+        warning(`same`),
+        `./a.test.ts => same ... ok (1m3s)`,
+        `./b.test.ts => same ... ok (1m4s)`,
+      ],
+      [],
+    ],
+    [
+      `a quick namesake that passed beside the hung test`,
+      [warning(`same`), `./b.test.ts => same ... ok (3ms)`],
+      [`same`],
+    ],
+    [
+      `a warning after a namesake's result`,
+      [warning(`same`), `./b.test.ts => same ... ok (1m3s)`, warning(`same`, `2m0s`)],
+      [`same`],
+    ],
+    [`output that only quotes the words`, [`log: it says ' has been running for over (`], []],
+  ] as const
+) {
+  Deno.test(`names the tests still running after ${when}`, () => {
+    expect(unfinishedTests(lines.join(`\n`))).toEqual(names)
+  })
+}
 
 Deno.test("reads changed and deleted files from git's name-status output", () => {
   expect(changesOf(`M\0apps/a.ts\0D\0libs/b.ts\0A\0c d.ts\0`)).toEqual([
