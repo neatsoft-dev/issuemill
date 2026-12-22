@@ -6379,6 +6379,38 @@ Deno.test(`#1806 D: a diagnosed red head is held with no read on the next pass`,
   expect(second.ci.reads).toEqual([])
 })
 
+Deno.test(`#1806 a diagnosed head stays held after a pass with no candidates`, async () => {
+  const diagnosed = new Map<string, Diagnosis>()
+  await diagnosedPass(diagnosed)
+  await run([], () => {}, undefined, { ...leftBy(true), diagnosed })
+  const next = await diagnosedPass(diagnosed)
+  expect(next.log).toEqual([AWAITS])
+  expect(viewed(next.fake)).toEqual([])
+  expect(next.ci.reads).toEqual([])
+})
+
+Deno.test(`#1806 main's turn order survives a pass with no candidates`, async () => {
+  for (const batches of [undefined, laneBatches(null, [REPO])]) {
+    const mainQueue = new Map([[PR, HEAD]])
+    const fakes = mergingTo({ kind: MainMerged.Nothing }, { mainQueue, batches })
+    await run([], () => {}, undefined, fakes)
+    expect([...mainQueue]).toEqual([[PR, HEAD]])
+  }
+})
+
+Deno.test(`#1806 a pass with other candidates drops the memory of a PR not among them`, async () => {
+  const gone = `${REPO}#99`
+  const mainQueue = new Map([[gone, HEAD]])
+  const diagnosed = new Map([[gone, remembered(`${HEAD} ${RED_URL}`)]])
+  await run(
+    [candidate()],
+    () => {},
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { mainQueue, diagnosed }),
+  )
+  expect([mainQueue.has(gone), diagnosed.has(gone)]).toEqual([false, false])
+})
+
 Deno.test(`#1806 a diagnosed head is diagnosed again after a rerun, a new head or an unfinished check`, async () => {
   const rerun = `${RED_URL}0`
   for (
@@ -6798,4 +6830,90 @@ Deno.test(`#1806 a turn given up after a fresh read goes to the next PR in the s
   )
   expect(merges.calls.map(({ pr }) => pr)).toEqual([six])
   expect([...mainQueue.keys()]).toEqual([])
+})
+
+for (const state of [{ mergeable: `CONFLICTING` }, { mergeStateStatus: `BEHIND` }]) {
+  for (const failure of [`no room for a lead run`, `the merge throws`]) {
+    const name = `${Object.values(state)[0]}, ${failure}`
+    Deno.test(`#1806 a PR whose merge of main keeps failing gives up the turn when passes hit the budget: ${name}`, async () => {
+      const six = `${REPO}#6`
+      const seed = `acme/seed`
+      const calls: string[] = []
+      const mergeMain: MergeMain = (pull) => {
+        calls.push(pull.pr)
+        if (pull.pr !== PR) {
+          return Promise.resolve({ kind: MainMerged.Pushed, head: OTHER, lock: false })
+        }
+        if (failure === `the merge throws`) return Promise.reject(new Error(`git died`))
+        return Promise.resolve(stopped(`conflicts in a.ts`))
+      }
+      const updates = new Map([[REPO, new Promise<void>(() => {})]])
+      const mainQueue = new Map<string, string>()
+      let now = ROOM_NOW
+      const fakes = mergingTo({ kind: MainMerged.Nothing }, {
+        mainQueue,
+        updates,
+        merges: { calls: [], mergeMain },
+        room: roomOf(0),
+        now: () => now,
+      })
+      await run(
+        [candidate()],
+        (gh) => {
+          gh.mergeViews.set(PR, view(state))
+          gh.mergeViews.set(six, view(state))
+          gh.mainCommits.set(seed, GREEN_MAIN)
+          gh.closingPulls.set(seed, [])
+          for (const n of [7, 8]) gh.mergeViews.set(`${seed}#${n}`, view())
+          batch(gh, [
+            snapshot(state, `SUCCESS`),
+            snapshot({ number: 6, ...state }, `SUCCESS`),
+            snapshot({ number: 7 }, `SUCCESS`),
+            snapshot({ number: 8 }, `SUCCESS`),
+          ])
+          const exec = gh.exec
+          // The second repository's main read ends after the other lane, past the time budget.
+          gh.exec = async (args, opts) => {
+            if (args[4]?.includes(`history(first:`) && args.join(` `).includes(`name=seed`)) {
+              await new Promise((resolve) => setTimeout(resolve, 0))
+              now = new Date(now.getTime() + 31_000)
+            }
+            return await exec(args, opts)
+          }
+        },
+        undefined,
+        fakes,
+      )
+      expect([...mainQueue.keys()]).toEqual([PR])
+      updates.clear()
+      const others = [7, 8].map((n) => candidate({ pr: `${seed}#${n}`, item: `${seed}#1` }))
+      for (let pass = 0; pass < 3 && !calls.includes(six); pass++) {
+        await run([], undefined, undefined, fakes)
+        const { log } = await run(
+          [candidate({ pr: six, item: `${REPO}#2` }), candidate(), ...others],
+          undefined,
+          undefined,
+          fakes,
+        )
+        expect(log.join(`\n`)).toContain(`time budget reached`)
+      }
+      expect(calls).toContain(six)
+    })
+  }
+}
+
+Deno.test(`#1806 a PR the time budget leaves uninspected keeps its place for main's turn`, async () => {
+  const six = `${REPO}#6`
+  const mainQueue = new Map([[PR, HEAD], [six, HEAD]])
+  const { log } = await run(
+    [candidate(), candidate({ pr: six, item: `${REPO}#2` })],
+    (gh, fakes) => {
+      batch(gh, [snapshot({}, `SUCCESS`), snapshot({ number: 6, mergeable: `CONFLICTING` })])
+      slowMainRead(gh, fakes, 31_000)
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { mainQueue }),
+  )
+  expect(log.join(`\n`)).toContain(`1 not inspected`)
+  expect([...mainQueue.keys()]).toEqual([PR, six])
 })

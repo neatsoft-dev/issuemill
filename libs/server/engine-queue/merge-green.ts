@@ -2051,9 +2051,11 @@ export async function mergeGreen(
   const deferred = ports.deferred ?? new Map<string, string>()
   const open = candidates.filter((pr) => pr.stopped === null)
   const active = new Map(open.map((pr) => [pr.pr, pr.head]))
-  for (const [ref, head] of queue) if (active.get(ref) !== head) queue.delete(ref)
+  // A tick between sweeps passes no candidates, which says nothing about any PR.
+  const judged = candidates.length > 0
+  for (const [ref, head] of queue) if (judged && active.get(ref) !== head) queue.delete(ref)
   for (const [ref, { key }] of ports.diagnosed ?? []) {
-    if (!key.startsWith(`${active.get(ref)} `)) ports.diagnosed!.delete(ref)
+    if (judged && !key.startsWith(`${active.get(ref)} `)) ports.diagnosed!.delete(ref)
   }
   const reserved = new Map<string, Set<string>>()
   const rank = new Map<string, number>()
@@ -2193,6 +2195,8 @@ export async function mergeGreen(
       if (!deferred) {
         remaining.delete(pr)
         reserved.get(repoOf(pr.pr))?.delete(pr.pr)
+        // Settled without asking for main's turn: a pass cut short never reaches the last prune.
+        if (!waiting.has(pr.pr)) queue.delete(pr.pr)
         return
       }
       answered.add(pr)
@@ -2355,6 +2359,7 @@ export async function mergeGreen(
       }
       await settleOrLog(pr, deps, [], behindUpdated, outOfDate)
       reserved.get(repo)?.delete(pr.pr)
+      if (!waiting.has(pr.pr)) queue.delete(pr.pr)
     }
     yieldLane()
   }
@@ -2409,7 +2414,7 @@ export async function mergeGreen(
     )
     return
   }
-  for (const ref of queue.keys()) if (!waiting.has(ref)) queue.delete(ref)
+  for (const ref of queue.keys()) if (judged && !waiting.has(ref)) queue.delete(ref)
 }
 
 /** Why {@link settlePull} answered without acting, for {@link mergeGreen} to act on later. */
