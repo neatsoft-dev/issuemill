@@ -991,7 +991,8 @@ The batch can also hold green heads blocked by main and red heads whose failed s
 failed on main. The pass reads main’s failed steps once per deciding commit.
 
 A failed wip check on the head blocks individual merges, batch selection and the combined PR.
-It may be the only run that compared migration names with main. With full CI present, the
+It may be the only run that compared migration names with main. With a full CI status present
+(`ci/woodpecker/pr/ci`, `ci-browser`, or a single `ci/woodpecker/pr/woodpecker`), the
 dispatcher ignores a wip error only when Woodpecker confirms a canceled wip run on this head
 without failed steps or a timeout, including one canceled before it started. The local batch
 command cannot verify cancellations and holds those heads.

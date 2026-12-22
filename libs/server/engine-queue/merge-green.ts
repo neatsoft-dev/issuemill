@@ -351,7 +351,11 @@ const isFull = ({ context }: Rollup[number]) =>
  */
 export async function mergeChecks(view: MergeView, ci?: CiPipelines): Promise<Rollup> {
   const checks = view.statusCheckRollup ?? []
-  if (!ci || !checks.some(isFull)) return checks
+  // A repository may have one full check instead: spy4x/preact-components'.
+  const full = checks.some((check) =>
+    isFull(check) || check.context === `ci/woodpecker/pr/woodpecker`
+  )
+  if (!ci || !full) return checks
   const wip = checks.find((check) =>
     check.context === `ci/woodpecker/pr/wip` && check.state === `ERROR`
   )

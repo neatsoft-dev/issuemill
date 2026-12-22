@@ -1167,6 +1167,63 @@ Deno.test(`a wip run canceled before it started merges, and nothing like it does
   }
 })
 
+Deno.test(`#1831 a canceled wip beside a single full check merges only when both allow it`, async () => {
+  const FULL = `ci/woodpecker/pr/woodpecker`
+  // The run recorded on spy4x/preact-components#2234.
+  const canceled = {
+    commit: HEAD,
+    status: `canceled`,
+    started: 0,
+    finished: 1797888694,
+    timeout: 60,
+    workflows: [{
+      name: `wip`,
+      state: `skipped`,
+      children: [{ name: `clone`, state: `canceled` }, { name: `check`, state: `canceled` }],
+    }],
+  }
+  const [flow] = canceled.workflows
+  const timedOut = {
+    ...canceled,
+    status: `killed`,
+    started: canceled.finished - 3600,
+    workflows: [{ ...flow, state: `killed` }],
+  }
+  const failedStep = {
+    ...canceled,
+    workflows: [{ ...flow, children: [{ name: `check`, state: `failure` }] }],
+  }
+  const wip = { ...RED_WIP, state: `ERROR` }
+  const green = [wip, status(FULL)]
+  const rows = [
+    { why: `canceled wip, green full check`, merges: true },
+    { why: `a failed wip`, rollup: [RED_WIP, status(FULL)] },
+    { why: `an unreadable run`, pipeline: null },
+    { why: `a run on another commit`, pipeline: { ...canceled, commit: OTHER } },
+    { why: `a timed out run`, pipeline: timedOut },
+    { why: `a failed step`, pipeline: failedStep },
+    // Nothing is required here, so only the missing full check can hold it.
+    { why: `no full check`, rollup: [wip, status(`lint`)], required: [] },
+    { why: `a pending full check`, rollup: [wip, status(FULL, `PENDING`)] },
+    { why: `a failed full check`, rollup: [wip, status(FULL, `FAILURE`)] },
+    { why: `an errored full check`, rollup: [wip, status(FULL, `ERROR`)] },
+  ]
+  for (
+    const { why, rollup = green, pipeline = canceled, required = [FULL], merges = false } of rows
+  ) {
+    const rule = { ...MERGING, required }
+    const { writes, leads, ci } = await run([listed({ checks: rule })], (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+      if (pipeline) ci.pipelines.set(`3/40`, pipeline)
+    })
+    expect([why, writes.some((argv) => argv[2] === `merge`)]).toEqual([why, merges])
+    if (merges) {
+      expect(ci.restarts).toEqual([])
+      expect(leads.started).toEqual([])
+    }
+  }
+})
+
 Deno.test(`a head with only a red wip check is held and reads as red`, () => {
   expect(checksHold([RED_WIP], WOODPECKER_RULE)).toBe(`only its wip check ran`)
   expect(redChecks([RED_WIP])).toEqual([pipelineUrl(40)])
