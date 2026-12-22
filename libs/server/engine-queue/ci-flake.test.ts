@@ -1207,7 +1207,8 @@ Deno.test(`only live ci or ci-browser pipelines on this PR head count as active 
       [{ workflows: [queued, ...workflows], status: `running` }, `pending`],
       [
         { workflows: [{ ...queued, name: `ci` }, { ...running, name: `lint` }], status: `running` },
-        `pending`,
+        // Every workflow but `wip` is part of a full run.
+        `running`,
       ],
       [{ workflows: [{ name: `ci-browser`, state: `running` }], status: `running` }, `running`],
       [{ workflows, ref: `refs/pull/50/head` }, false],
@@ -1568,4 +1569,132 @@ Deno.test(`concurrent first calls read the queue once and all count it`, async (
   const held = await Promise.all([pace(`${REPO}#1`, BOTH), pace(`${REPO}#2`, BOTH)])
   expect(calls).toHaveLength(1)
   expect(held.every((reason) => reason?.includes(`6 pending`))).toBe(true)
+})
+
+// Hung browser checks: a spec ran past its limit, so the harness's line names no file.
+
+const HUNG = `no result after 120000ms`
+const AXE_HUNG = `DemoVideo in the dark palette: axe finds nothing — ${HUNG}`
+
+/**
+ * A pipeline red on the harness's `titled` check lines, on a PR whose changed files are the keys
+ * of `files`, each holding its text at the head; `null` cannot be read.
+ */
+function hungOn(files: Record<string, string | null>, ...titled: string[]) {
+  const red = redOn(
+    Object.keys(files),
+    [...titled.map((line) => `  FAIL ${line}`), `INCOMPLETE — 3/9 checks passed`],
+  )
+  const headReads: string[] = []
+  const headFile = (path: string) => {
+    headReads.push(path)
+    return Promise.resolve(files[path])
+  }
+  const judge = () => judgeRed(red.ci, REPO, [URL], red.prFiles, headFile)
+  return { ...red, headReads, judge }
+}
+
+Deno.test(`hung checks beside page.goto timeouts, in a PR that leaves them alone, are restarted`, async () => {
+  const { judge, reads, headReads } = hungOn(
+    { "src/a.ts": null, "ui/other.tsx": `Button`, "e2e/other.ts": `Button` },
+    AXE_HUNG,
+    `PageHero: axe finds nothing — ${HUNG}`,
+    `the page opens — ${GOTO}`,
+  )
+  expect(await judge()).toEqual(restartOn(`load`))
+  expect(reads).toHaveLength(1)
+  expect(headReads.toSorted()).toEqual([`e2e/other.ts`, `ui/other.tsx`])
+})
+
+Deno.test(`a hung check's title is read from the harness line`, () => {
+  expect(classifyLog([`  FAIL ${AXE_HUNG}`])).toEqual({
+    fault: `load`,
+    tests: [],
+    hung: [`DemoVideo in the dark palette: axe finds nothing`],
+  })
+})
+
+Deno.test(`a hung check whose first word a changed browser test or UI file names goes to a lead`, async () => {
+  for (
+    const path of [`e2e/video.ts`, `src/video.spec.ts`, `src/video.e2e.ts`, `src/video.tsx`]
+  ) {
+    const call = await hungOn({ [path]: `export const x = 'DemoVideo'` }, AXE_HUNG).judge()
+    expect(call).toEqual({
+      kind: RedKind.Lead,
+      reason: `the browser check "DemoVideo in the dark palette: axe finds nothing" hung, but ` +
+        `the PR's file "${path}" names "DemoVideo", so it was not restarted`,
+    })
+  }
+})
+
+Deno.test(`a hung check goes to a lead when a file cannot be read or its title has no word`, async () => {
+  expect((await hungOn({ "gone.tsx": null }, AXE_HUNG).judge()).kind).toBe(RedKind.Lead)
+  const thrown = hungOn({ "a.tsx": `` }, AXE_HUNG)
+  const headFile = () => Promise.reject(new Error(`HTTP 502`))
+  expect((await judgeRed(thrown.ci, REPO, [URL], thrown.prFiles, headFile)).kind)
+    .toBe(RedKind.Lead)
+  expect((await hungOn({}, `(dark) axe — ${HUNG}`).judge()).kind).toBe(RedKind.Lead)
+  // No reader at all.
+  expect((await judgeRed(thrown.ci, REPO, [URL], thrown.prFiles)).kind).toBe(RedKind.Lead)
+})
+
+Deno.test(`a hung check with the PR's changed files unread goes to a lead`, async () => {
+  const { ci } = hungOn({}, AXE_HUNG)
+  expect((await judgeRed(ci, REPO, [URL])).kind).toBe(RedKind.Lead)
+})
+
+Deno.test(`a hung check over more than 20 browser test and UI files goes to a lead unread`, async () => {
+  const files = (n: number) =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [`ui/${i}.tsx`, ``]))
+  const at = hungOn(files(20), AXE_HUNG)
+  expect(await at.judge()).toEqual(restartOn(`load`))
+  expect(at.headReads).toHaveLength(20)
+  const over = hungOn(files(21), AXE_HUNG)
+  expect((await over.judge()).kind).toBe(RedKind.Lead)
+  expect(over.headReads).toEqual([])
+})
+
+Deno.test(`a hung check beside another failure, or a hung browser phase, goes to a lead`, async () => {
+  for (
+    const other of [
+      `the menu opens — locator.waitFor: Timeout 20000ms exceeded.`,
+      `the browser phase ran to completion — no result after 1800s; still running x`,
+      `the total — expected 1 — ${HUNG}`,
+      `the slow one — ${HUNG} (retried)`,
+    ]
+  ) {
+    expect((await hungOn({}, AXE_HUNG, other).judge()).kind).toBe(RedKind.Lead)
+  }
+})
+
+Deno.test(`a page load that fired no event is a load fault, restarted without a files read`, async () => {
+  for (const tail of [``, ` (last completed check: the theme loads)`]) {
+    const { judge, reads } = redOn(
+      null,
+      harness(`timed out waiting for Page.loadEventFired${tail}`),
+    )
+    expect(await judge()).toEqual(restartOn(`load`))
+    expect(reads).toEqual([])
+  }
+})
+
+// Which workflows are full runs.
+
+Deno.test(`a running woodpecker workflow is an active full run that cleanup never cancels`, async () => {
+  const head = `a`.repeat(40)
+  const rows = [1, 2].map((number) => ({
+    number,
+    ref: `refs/pull/5/head`,
+    commit: head,
+    status: `running`,
+    workflows: [{ name: `woodpecker`, state: `running` }],
+  }))
+  const { ci, calls } = host((url) => {
+    if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+    if (url.startsWith(`${API}/pipelines?`)) return Response.json(rows)
+    return Response.json(rows[Number(url.split(`/`).at(-1)) - 1])
+  })
+  expect(await ci.activeFull(REPO, 5, head)).toBe(`running`)
+  expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual([])
+  expect(calls.filter(({ init }) => init?.method === `POST`)).toEqual([])
 })

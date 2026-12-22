@@ -1099,11 +1099,12 @@ export interface GitHub {
    */
   mainCommits(repo: string): Promise<MainCommit[]>
   /**
-   * The raw text of the file at `path` on `repo`'s default branch, or `null` when GitHub answers
-   * 404 or 410 (no such file or repository). Throws on a malformed `repo` or `path` before any
-   * `gh` call, and on any other failure, so a caller never takes a failure for a missing file.
+   * The raw text of the file at `path` on `repo`'s default branch, or at the commit `ref` (a full
+   * id), or `null` when GitHub answers 404 or 410 (no such file or repository). Throws on a
+   * malformed `repo`, `path` or `ref` before any `gh` call, and on any other failure, so a caller
+   * never takes a failure for a missing file.
    */
-  mainFile(repo: string, path: string): Promise<string | null>
+  mainFile(repo: string, path: string, ref?: string): Promise<string | null>
   /** Sets the title of the pull request `ref`, which drops its `[WIP]`. */
   dropWip(ref: string, title: string): Promise<void>
   /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
@@ -1942,12 +1943,16 @@ export function ghCli(exec: Exec): GitHub {
       }
       return commits
     },
-    async mainFile(repo, path) {
+    async mainFile(repo, path, ref) {
       const [checked] = parts(`${repo}#1`)
       if (!FILE_PATH.test(path) || path.split(`/`).some((name) => /^\.+$/.test(name))) {
         throw new Error(`${path.slice(0, 120)} is no file path`)
       }
-      const argv = [`gh`, `api`, `repos/${checked}/contents/${path}`, `-H`, RAW_FILE]
+      if (ref !== undefined && !/^[0-9a-f]{40}$/.test(ref)) {
+        throw new Error(`${ref.slice(0, 120)} is no commit id`)
+      }
+      const at = ref === undefined ? `` : `?ref=${ref}`
+      const argv = [`gh`, `api`, `repos/${checked}/contents/${path}${at}`, `-H`, RAW_FILE]
       const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
       if (out.success) return out.stdout
       if (/\bHTTP (404|410)\b/.test(out.stderr)) return null

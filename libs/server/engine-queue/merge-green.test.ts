@@ -3154,6 +3154,57 @@ Deno.test(`a red gate-passed PR with a passing fault is restarted once per head,
   }])
 })
 
+for (const active of [`running`, `pending`, false, null] as const) {
+  Deno.test(`a red metadata check beside an active full run waits: ${active}`, async () => {
+    const waits = active === `running` || active === `pending`
+    const { ci, leads, log } = await run([candidate()], (gh, fakes) => {
+      redOn([`error: AssertionError: it broke`])(gh, fakes)
+      gh.mergeViews.set(
+        PR,
+        redView({
+          statusCheckRollup: [{
+            ...status(`ci`, `FAILURE`),
+            context: `ci/woodpecker/pull_request_metadata/woodpecker`,
+            targetUrl: RED_URL,
+          }],
+        }),
+      )
+      fakes.ci.activeFull = () => Promise.resolve(active)
+    })
+    expect(ci.restarts).toEqual([])
+    expect(ci.logReads.length).toBe(waits ? 0 : 1)
+    expect(leads.started.length).toBe(waits ? 0 : 1)
+    if (waits) expect(log[0]).toContain(`held: a full run is`)
+  })
+}
+
+/** {@link PR} red on a hung check, changing one UI file, which reads `text` at the head. */
+const hungRed = (text: string) => (gh: FakeGh, fakes: Fakes) => {
+  redOn([`  FAIL PageHero: axe finds nothing — no result after 120000ms`])(gh, fakes)
+  gh.pullFiles.set(PR, { files: [{ path: `ui/button.tsx` }] })
+  gh.mainFiles.set(`${REPO}:ui/button.tsx?ref=${HEAD}`, text)
+}
+
+Deno.test(`a hung check the PR leaves alone is restarted once, then goes to a lead run`, async () => {
+  const first = await run([candidate()], hungRed(`Button`))
+  expect(first.ci.restarts).toEqual([`3/41`])
+  expect(first.leads.started).toEqual([])
+  const again = await run([candidate()], hungRed(`Button`), undefined, {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: first.heads,
+    leads: fakeLeads(),
+  })
+  expect(again.ci.restarts).toEqual([])
+  expect(again.leads.started.length).toBe(1)
+})
+
+Deno.test(`a hung check whose component the PR's file names at the head goes to a lead run`, async () => {
+  const { ci, leads } = await run([candidate()], hungRed(`<PageHero />`))
+  expect(ci.restarts).toEqual([])
+  expect(leads.started[0].reason).toContain(`names "PageHero"`)
+})
+
 Deno.test(`a red head on a clock miss outside the PR is restarted once, then goes to a lead run`, async () => {
   /** {@link PR} red on the recorded countdown read a second late, changing none of its tests. */
   const clockMiss = (gh: FakeGh, fakes: Fakes) => {

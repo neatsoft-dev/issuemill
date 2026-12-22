@@ -64,6 +64,11 @@ export interface LogReading {
    * files, as untrusted text.
    */
   specs?: string[]
+  /**
+   * For a `load` fault only, when some checks ran past their time limit ({@link HUNG_CHECK}):
+   * their titles, as untrusted text.
+   */
+  hung?: string[]
 }
 
 /** The newest log lines read, and the characters kept of each. */
@@ -116,12 +121,23 @@ const RELATIVE = /^(?:\.\.?\/)+/
 /** A changed file that draws what a person sees, so it can slow an axe-core check down. */
 const UI_FILE = /\.(?:tsx|jsx|css|html|svg|vue|svelte)$/i
 /**
- * A browser that did not answer in time on a loaded host: Chrome's DevTools call (preact-components'
- * check harness) or Playwright's page load. A locator or `waitForFunction` timeout may be the page's
- * own bug, so it is none.
+ * A browser that did not answer in time on a loaded host: Chrome's DevTools call or page load event
+ * (preact-components' check harness) or Playwright's page load. A locator or `waitForFunction`
+ * timeout may be the page's own bug, so it is none.
  */
 const LOAD =
-  /Runtime\.evaluate did not answer within \d{1,9}ms|page\.goto: Timeout \d{1,9}ms exceeded/
+  /Runtime\.evaluate did not answer within \d{1,9}ms|page\.goto: Timeout \d{1,9}ms exceeded|timed out waiting for Page\.loadEventFired/
+/**
+ * A harness check that ran past its time limit, and its title. A title with a ` — ` of its own is
+ * none, since its message would then be more than the limit.
+ */
+const HUNG_CHECK = /^FAIL ((?:(?! — ).)+) — no result after \d{1,9}ms$/
+/** The word a hung check's title starts with, most often the component it checks. */
+const FIRST_WORD = /^[\p{L}\p{N}_-]+/u
+/** A changed file that is browser test code. */
+const BROWSER_TEST = /(?:^|\/)e2e\/|\.(?:spec|e2e)\.tsx?$/i
+/** The most changed files read to judge hung checks. */
+const MAX_HUNG_READS = 20
 /**
  * A failed check in preact-components' harness: `  FAIL <check> — <message>`, after the prefix;
  * the message may be missing.
@@ -482,7 +498,8 @@ function denoTimeout(tail: readonly string[]): boolean {
  * ({@link clockMissFiles}) is a `timing` fault, and one whose failing tests all ran past
  * Playwright's test timeout inside axe-core ({@link axeTimeoutSpecs}) a `timeout` fault with their
  * spec files. Then, of the checks the log accounts for ({@link failedChecks}), every one timed out
- * reaching the browser ({@link LOAD}) is a `load` fault, and every one in a known test file an
+ * reaching the browser ({@link LOAD}) or hung in the harness ({@link HUNG_CHECK}, named in `hung`)
+ * is a `load` fault, and every one in a known test file an
  * `untouched` fault with those files. All run before the real-failure check, since their summaries
  * count as one. Otherwise a real failure anywhere in the newest
  * {@link MAX_LINES} lines wins, and a passing fault counts only in the last {@link TAIL} non-empty
@@ -499,8 +516,15 @@ export function classifyLog(lines: readonly string[]): LogReading {
   const specs = axeTimeoutSpecs(clean, tests)
   if (specs) return { fault: `timeout`, tests, specs }
   const checks = failedChecks(clean)
-  if (checks?.every((check) => check.body.some((line) => LOAD.test(line)))) {
-    return { fault: `load`, tests }
+  const hungTitle = ({ file, body }: FailedCheck) =>
+    file === null ? HUNG_CHECK.exec(body[0])?.[1] : undefined
+  if (
+    checks?.every((check) =>
+      hungTitle(check) !== undefined || check.body.some((line) => LOAD.test(line))
+    )
+  ) {
+    const hung = checks.flatMap((check) => hungTitle(check) ?? [])
+    return { fault: `load`, tests, ...hung.length > 0 && { hung } }
   }
   if (checks?.every((check) => check.file !== null)) {
     return {
@@ -589,7 +613,8 @@ const PullPipeline = type({
 export interface CiPipelines {
   /**
    * A running full workflow wins over queued ones on this PR head. Fall back to pipeline
-   * status when neither is visible. Return false when none is active, null on a failed read.
+   * status when neither is visible. Every workflow but `wip` counts as full here, whatever a
+   * repository calls it. Return false when none is active, null on a failed read.
    */
   activeFull(repo: string, pr: number, head: string): Promise<`running` | `pending` | false | null>
   /**
@@ -669,7 +694,10 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
           continue
         }
         const flows = run.workflows ?? []
-        const workflows = flows.filter(({ name }) => name === `ci` || name === `ci-browser`)
+        // Cleanup cancels pipelines, so it takes only the workflow names it knows as full.
+        const workflows = flows.filter(({ name }) =>
+          cleanup ? name === `ci` || name === `ci-browser` : name !== `wip`
+        )
         if (workflows.length) {
           if (active(run.status)) {
             // A pipeline can be running while its remaining full workflow waits for a slot.
@@ -889,6 +917,46 @@ function axeTimeoutInPr(
 }
 
 /**
+ * Why the hung checks `titles` are not restarted, or `null` when the PR leaves them alone: none of
+ * its changed browser test and UI files, read at its head through `headFile`, holds the first word
+ * of any title. Unknown `changed` files ({@link unread}), more than {@link MAX_HUNG_READS} such
+ * files, one that cannot be read and a title that starts with no word count as the PR's own.
+ */
+async function hungInPr(
+  titles: readonly string[],
+  changed: readonly string[] | null,
+  headFile: (path: string) => Promise<string | null>,
+): Promise<string | null> {
+  const why = `a browser check hung`
+  if (unread(changed)) {
+    return `${why}, but the PR's changed files could not be read in full, so it was not restarted`
+  }
+  const files = changed.filter((path) => BROWSER_TEST.test(path) || UI_FILE.test(path))
+  if (files.length > MAX_HUNG_READS) {
+    return `${why}, but the PR changes ${files.length} browser test and UI files, too many to ` +
+      `read, so it was not restarted`
+  }
+  const texts = await Promise.all(files.map((path) => headFile(path).catch(() => null)))
+  const lost = files.find((_, i) => texts[i] === null)
+  if (lost !== undefined) {
+    return `${why}, but the PR's file ${quote(lost, MAX_FILE)} could not be read at its head, so ` +
+      `it was not restarted`
+  }
+  for (const title of titles) {
+    const check = `the browser check ${quote(title, MAX_TEST_NAME)} hung`
+    const word = FIRST_WORD.exec(title)?.[0]
+    if (!word) return `${check}, and its title names nothing to look for, so it was not restarted`
+    const hit = files.find((_, i) => texts[i]!.includes(word))
+    if (hit !== undefined) {
+      return `${check}, but the PR's file ${quote(hit, MAX_FILE)} names ${
+        quote(word, MAX_TEST_NAME)
+      }, so it was not restarted`
+    }
+  }
+  return null
+}
+
+/**
  * Why failing tests in the files `files` are not restarted, or `null` when the PR changes none of
  * them, so they failed on code the PR does not touch. Unknown `changed` files ({@link unread}) count
  * as changing them.
@@ -921,8 +989,10 @@ function untouchedInPr(files: readonly string[], changed: readonly string[] | nu
  * missed test's file alone ({@link clockMissInPr}); otherwise a lead run. An axe-analyze `timeout`
  * fault likewise needs the PR to change no UI file and none of its spec files
  * ({@link axeTimeoutInPr}), and an `untouched` fault needs it to change none of its failing tests'
- * files ({@link untouchedInPr}); a `load` fault needs no read. However many of these faults there
- * are, the files are read once. A pipeline that ran into its
+ * files ({@link untouchedInPr}); a `load` fault needs no read, unless a check hung: the PR must
+ * then leave the hung checks alone, judged from its files' text at the head, read through
+ * `headFile` ({@link hungInPr}). However many of these faults there
+ * are, the files are listed once. A pipeline that ran into its
  * time limit ({@link timedOut}) goes to a lead run at once, without a log read or a restart, since
  * a restart would use another full CI slot. A pipeline that was canceled with no failed step
  * ({@link canceledRun}) needs no log read: a person, an agent, a newer push or the CI server
@@ -935,6 +1005,7 @@ export async function judgeRed(
   repo: string,
   urls: readonly string[],
   prFiles: () => Promise<readonly string[] | null> = () => Promise.resolve(null),
+  headFile: (path: string) => Promise<string | null> = () => Promise.resolve(null),
 ): Promise<RedCall> {
   const runs = urls.map((url) => actionsRun(url, repo))
   if (runs.length > 0 && runs.every((run) => run !== null)) {
@@ -977,6 +1048,7 @@ export async function judgeRed(
   const clockFiles = new Set<string>()
   const axeSpecs = new Set<string>()
   const untouched = new Set<string>()
+  const hung = new Set<string>()
   let passing = true
   for (const { ref, steps } of reads) {
     for (const step of steps) {
@@ -992,13 +1064,15 @@ export async function judgeRed(
       const files = reading.fault === `untouched` ? untouched : clockFiles
       for (const file of reading.files ?? []) files.add(file)
       for (const spec of reading.specs ?? []) axeSpecs.add(spec)
+      for (const title of reading.hung ?? []) hung.add(title)
     }
   }
-  if (passing && (clockFiles.size > 0 || axeSpecs.size > 0 || untouched.size > 0)) {
+  if (passing && [clockFiles, axeSpecs, untouched, hung].some((found) => found.size > 0)) {
     const changed = await prFiles().catch(() => null)
     const why = (clockFiles.size > 0 ? clockMissInPr([...clockFiles], changed) : null) ??
       (axeSpecs.size > 0 ? axeTimeoutInPr([...axeSpecs], changed) : null) ??
-      (untouched.size > 0 ? untouchedInPr([...untouched], changed) : null)
+      (untouched.size > 0 ? untouchedInPr([...untouched], changed) : null) ??
+      (hung.size > 0 ? await hungInPr([...hung], changed, headFile) : null)
     if (why) return lead(why)
   }
   if (passing) {

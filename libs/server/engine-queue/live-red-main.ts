@@ -196,7 +196,8 @@ export function loadOnly(
 ): CiFault[] | null {
   if (limit <= 0 || backlog === null || backlog <= limit) return null
   if (!readings || readings.length === 0) return null
-  const faults = readings.map((reading) => reading.fault)
+  // A hung check may be main's own bug, and there is no PR to compare it with.
+  const faults = readings.map((reading) => reading.hung ? null : reading.fault)
   if (!faults.every((fault) => fault !== null && LOAD_FAULTS.includes(fault))) return null
   return [...new Set(faults as CiFault[])]
 }

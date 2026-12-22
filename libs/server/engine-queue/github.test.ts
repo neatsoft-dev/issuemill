@@ -433,6 +433,19 @@ Deno.test(`mainFile refuses a malformed repository or path before any gh call`, 
   expect(fake.calls).toEqual([])
 })
 
+Deno.test(`mainFile reads a file at a commit, and refuses any other ref before any gh call`, async () => {
+  const { fake, github } = setup()
+  const ref = `0123456789abcdef`.repeat(3).slice(0, 40)
+  fake.mainFiles.set(`acme/seed:a.json?ref=${ref}`, `at the head`)
+  expect(await github.mainFile(`acme/seed`, `a.json`, ref)).toBe(`at the head`)
+  expect(fake.calls.at(-1)?.[2]).toBe(`repos/acme/seed/contents/a.json?ref=${ref}`)
+  fake.calls.length = 0
+  for (const bad of [``, `main`, ref.slice(1), `${ref}0`, ref.toUpperCase(), `${ref}&x=1`]) {
+    await expect(github.mainFile(`acme/seed`, `a.json`, bad)).rejects.toThrow(`is no commit id`)
+  }
+  expect(fake.calls).toEqual([])
+})
+
 Deno.test(`prState reads open, merged or closed, and throws on a failure or another shape`, async () => {
   const { fake, github } = setup()
   fake.prStates.set(`acme/seed#1`, { state: `OPEN` })

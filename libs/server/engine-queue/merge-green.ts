@@ -884,7 +884,8 @@ async function heldForMain(
 /**
  * What to do about `pr`, whose checks on its head are red at `urls` ({@link judgeRed}). A PR whose
  * every failed Woodpecker step also failed on main's deciding red commit is held first
- * ({@link heldForMain}): nothing is restarted or started. A passing
+ * ({@link heldForMain}): nothing is restarted or started. Next it waits while a full run of the
+ * head is still active ({@link awaitFullRun}). A passing
  * fault restarts its pipelines once per head; a head restarted before, a deterministic step, a real
  * failure or an unknown one starts a lead run on its item, one per head and one more after a
  * run that ended ({@link RedHeads}), when the room allows it ({@link LeadRoom}); a head still red
@@ -911,7 +912,16 @@ async function settleRed(
   const repo = repoOf(pr.pr)
   const onMain = await heldForMain(pr, main, urls, deps)
   if (onMain !== null) return onMain
-  const call = await judgeRed(deps.ci, repo, urls, () => deps.github.pullFiles(pr.pr))
+  // Two full pipelines of one head post one status context, so a red one can hide one that runs.
+  const waiting = await awaitFullRun(pr, deps)
+  if (waiting !== null) return waiting
+  const call = await judgeRed(
+    deps.ci,
+    repo,
+    urls,
+    () => deps.github.pullFiles(pr.pr),
+    (path) => deps.github.mainFile(repo, path, pr.head),
+  )
   const head = pr.head.slice(0, 7)
   if (call.kind === RedKind.Canceled) return await settleCanceled(pr, call.pipelines, deps)
   const lead = async (reason: string): Promise<string> => {
@@ -1207,6 +1217,24 @@ async function settleBehind(
 }
 
 /**
+ * The wait while Woodpecker holds an active full run of `pr`'s head, whose result replaces the red
+ * checks, or `null` when it holds none or cannot be read. A queued run gives the pending clock
+ * back; a running one holds the head as unfinished checks do ({@link holdChecks}).
+ */
+async function awaitFullRun(pr: MergeCandidate, deps: MergeSweep): Promise<string | null> {
+  const head = pr.head.slice(0, 7)
+  const active = await deps.ci.activeFull(repoOf(pr.pr), Number(pr.pr.split(`#`)[1]), pr.head)
+  if (active === `pending`) {
+    // A lead run cannot move a Woodpecker backlog: the wait counts from when the run starts.
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
+    return `held: a full run is queued in Woodpecker at ${head}, so it waits without a lead run`
+  }
+  if (!active) return null
+  const why = `a full run is still active at ${head}`
+  return await holdChecks(pr, why, `held: ${why}`, deps)
+}
+
+/**
  * What to do about `pr`, whose every red pipeline, `pipelines`, was canceled: wait for an active
  * full run to replace the cancellation errors. Otherwise restart the canceled pipelines once per
  * head ({@link RedAct.Restarted}, claimed first), as a passing fault is in {@link settleRed}. All
@@ -1222,16 +1250,6 @@ async function settleCanceled(
 ): Promise<string> {
   const head = pr.head.slice(0, 7)
   const what = `${pipelines.length} canceled pipeline(s)`
-  const active = await deps.ci.activeFull(repoOf(pr.pr), Number(pr.pr.split(`#`)[1]), pr.head)
-  if (active === `pending`) {
-    // A lead run cannot move a Woodpecker backlog: the wait counts from when the run starts.
-    await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
-    return `held: a full run is queued in Woodpecker at ${head}, so it waits without a lead run`
-  }
-  if (active) {
-    const why = `a full run is still active at ${head}`
-    return await holdChecks(pr, why, `held: ${why}`, deps)
-  }
   if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item)) {
     const why = await deps.redHeads.has(pr.pr, pr.head, RedAct.Refused)
       ? `Woodpecker refused the restart of its canceled pipelines at ${head}`

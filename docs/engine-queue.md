@@ -1396,6 +1396,7 @@ pipeline, its failed steps are read, service containers left out:
 | A clock miss in a test file the PR changes, or PR files unread or 100 and more       | A lead run                             |
 | An axe-analyze timeout, a UI file or its spec changed, or PR files unread or 100+    | A lead run                             |
 | Every failing check timed out loading the page, in any file                          | The pipelines restarted, once per head |
+| A hung check the PR may own, among those                                             | A lead run                             |
 | Failing tests in known files, one changed by the PR, or PR files unread or 100+      | A lead run                             |
 | Failing tests in untouched files only, main green, default base, first for the PR    | Main merged in, no restart             |
 | Every log ends on a passing fault, and this head was not restarted                   | The pipelines restarted                |
@@ -1430,9 +1431,20 @@ to load makes it a real failure) and Playwright's list of failures (a section fo
 `N failed` summary names, matched by spec file and title, since one title can repeat in two specs).
 Any other real failure in the log, such as a type error or a refused connection, rules both out.
 A load timeout is one whose every failing check timed out reaching the browser on a loaded host,
-`Runtime.evaluate did not answer within …ms` or `page.goto: Timeout …ms exceeded`. It is restarted
-whatever file it hits, without reading the PR's files. A locator, `waitForFunction` or
-`no result after …ms` timeout may be the page's own bug, so it is none. A failure outside the PR is one whose every
+`Runtime.evaluate did not answer within …ms`, `page.goto: Timeout …ms exceeded` or
+`timed out waiting for Page.loadEventFired`. It is restarted whatever file it hits, without reading
+the PR's files. A locator or `waitForFunction` timeout may be the page's own bug, so it is none.
+
+A hung check, a harness line whose message is only `no result after …ms`, is one spec past its time
+limit, most often an axe-core scan on a loaded host. It counts with the load timeouts, but the PR
+must leave it alone. The log names no spec file, so the engine reads, at the PR's head, each changed
+file under an `e2e/` folder, each `*.spec.ts(x)` and `*.e2e.ts(x)` and each UI file (the endings
+above). A lead run takes it when one of them holds the first word of a hung check's title, such as
+`PageHero`, when a title starts with no word, when a file cannot be read (a deleted one), when more
+than 20 such files changed, or when the PR's files are unread or 100 and more. A red main with a
+hung check is never skipped as load.
+
+A failure outside the PR is one whose every
 failing test lies in a test file of the repository: a harness check names no file, and a location
 with a scheme (`ext:cli/40_test.js`, a failing Deno test step) is no file. It is restarted only
 when the PR's files, read once with the clock and axe cases, change none of those files (a log's
@@ -1447,8 +1459,11 @@ cancel: `killed`, its running step `killed` with error `Canceled`. So the engine
 repository's time limit too, and a pipeline that ran at least that long counts as timed out: a lead
 run takes it, since a restart would use another full CI slot. When every red pipeline of a head
 was canceled, the engine waits for any active full run on that head to replace the errors.
-A running `ci` or `ci-browser` workflow counts toward the two-hour wait. If one is queued and
-neither is running, the engine clears the pending clock even when the pipeline says `running`.
+Any red Woodpecker head waits the same way, since two full pipelines of one head post one status
+context and the red one can hide one that still runs. A full run is a pipeline with any workflow
+but `wip`; cleanup, which cancels pipelines, counts only `ci` and `ci-browser`. A running full
+workflow counts toward the two-hour wait. If one is queued and none is running, the engine clears
+the pending clock even when the pipeline says `running`.
 Without an active full run, the canceled pipelines restart once per head (act 1, written first), and
 the pending clock is given back; a restart Woodpecker refuses is named on the line (act 3). A head
 canceled again after that restart, or whose restart was refused, waits like one whose checks are still running, and after 2 hours

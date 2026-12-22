@@ -174,6 +174,7 @@ export interface FakeGh {
   /**
    * The default branch's files by `owner/repo:path`, as `gh api .../contents/<path>` prints them
    * with {@link RAW_FILE}; a missing one fails with a 404, a repository in `failing` with a 502.
+   * A file at a commit is keyed `owner/repo:path?ref=<id>`.
    */
   mainFiles: Map<string, string>
   /**
