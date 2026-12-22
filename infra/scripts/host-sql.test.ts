@@ -10,6 +10,7 @@ const OWN_POOL = [`infra/scripts/db-migrate.ts`, `infra/scripts/seed-data.ts`]
 const LOCKING = [
   `infra/scripts/engine-dispatch.ts`,
   `infra/scripts/engine-import.ts`,
+  `infra/scripts/engine-review.ts`,
   `infra/scripts/engine-tick.ts`,
 ]
 

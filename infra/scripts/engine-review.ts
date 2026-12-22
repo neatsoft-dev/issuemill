@@ -22,7 +22,7 @@ import {
 } from "../../libs/server/engine-review/review.ts"
 import { readProjectReviews } from "../../libs/server/engine-review/settings.ts"
 import { ghShimEnv, start } from "../../libs/server/engine-runs/lifecycle.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import { clearEnvSpawner, hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { claudeCommand, noSignIn } from "../../libs/domain/engine/account.ts"
@@ -154,7 +154,7 @@ export async function main(args: string[]): Promise<number> {
     console.log(`Missing environment variable: HOME`)
     return 1
   }
-  const sql = createHostSql(processEnv)
+  const sql = createHostSql(processEnv, HOST_LOCK_POOL_MAX)
   if (!sql) {
     console.log(`Missing environment variable: DB_HOST`)
     return 1

@@ -77,15 +77,15 @@ connections to Postgres among them, lending one for each transaction.
 | postgres-exporter, backup         | Postgres    | 1 each                                    | Monitoring and `pg_dump`, outside the apps                     |
 | PgBouncer to Postgres             | Postgres    | `PGBOUNCER_POOL_SIZE` (20)                | Shared by every API process and worker                         |
 | A run's supervisor (`engine:run`) | Postgres    | 1 per running run                         | It runs on the host, where only Postgres' port is published    |
-| Other engine processes            | Postgres    | 1 each; 2 for dispatch, tick and import   | They run on the host too                                       |
+| Other engine processes            | Postgres    | 1 each; 2 for dispatch, tick, import and review | They run on the host too                                       |
 
 The other engine processes are the dispatcher (`engine:dispatch`, which also runs the tick), the
 chat starter (`engine:chat`), the timer jobs in `infra/systemd` (`engine:import`, `engine:mirror`,
 `engine:report`, `engine:retro`, `engine:review`, `website:numbers`), the failure notices'
 `engine:push`, and the commands a lead or the owner runs, such as `engine:agent-run` and
 `engine:settings`. Each takes its pool from `createHostSql` (`apps/api/services/db-direct.ts`).
-The dispatcher, `engine:tick` and `engine:import` hold a session lock on a connection of their own
-while they query, so they get a second one.
+The dispatcher, `engine:tick`, `engine:import` and `engine:review` hold a session lock on a
+connection of their own while they query, so they get a second one.
 
 PgBouncer accepts up to `PGBOUNCER_MAX_CLIENT_CONN` (200) connections from the apps. Postgres'
 connections, at most:
