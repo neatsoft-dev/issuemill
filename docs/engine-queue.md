@@ -986,8 +986,8 @@ failed on main. The pass reads main’s failed steps once per deciding commit.
 A failed wip check on the head blocks individual merges, batch selection and the combined PR.
 It may be the only run that compared migration names with main. With full CI present, the
 dispatcher ignores a wip error only when Woodpecker confirms a canceled wip run on this head
-without failed steps or a timeout. The local batch command cannot verify cancellations and holds
-those heads.
+without failed steps or a timeout, including one canceled before it started. The local batch
+command cannot verify cancellations and holds those heads.
 
 The dispatcher remembers the head of each PR waiting for a merge of main. A conflict or a
 previously diagnosed red head can wait without another individual read when another PR has

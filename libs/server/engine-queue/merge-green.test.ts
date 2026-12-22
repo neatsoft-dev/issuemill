@@ -1111,6 +1111,59 @@ Deno.test(`#1454 a wip error needs a confirmed cancellation on this head before 
   }
 })
 
+Deno.test(`a wip run canceled before it started merges, and nothing like it does`, async () => {
+  const wip = {
+    name: `wip`,
+    state: `skipped`,
+    children: [`git`, `check`, `secrets`].map((name) => ({ name, state: `canceled` })),
+  }
+  const unstarted = {
+    commit: HEAD,
+    started: 0,
+    finished: 1797894820,
+    timeout: 60,
+    status: `canceled`,
+    workflows: [wip],
+  }
+  const failed = [...wip.children.slice(1), { name: `git`, state: `failure` }]
+  const rows = [
+    { why: `canceled before it started`, pipeline: unstarted, merges: true },
+    { why: `no start time`, pipeline: { ...unstarted, started: undefined } },
+    { why: `started, within the limit`, pipeline: { ...unstarted, started: 1797894819 } },
+    { why: `status killed`, pipeline: { ...unstarted, status: `killed` } },
+    { why: `status failure`, pipeline: { ...unstarted, status: `failure` } },
+    { why: `another head`, pipeline: { ...unstarted, commit: OTHER } },
+    {
+      why: `a failed step`,
+      pipeline: { ...unstarted, workflows: [{ ...wip, children: failed }] },
+    },
+    {
+      why: `no steps`,
+      pipeline: { ...unstarted, workflows: [{ ...wip, children: null }] },
+    },
+    {
+      why: `a second workflow`,
+      pipeline: { ...unstarted, workflows: [wip, { ...wip, name: `ci` }] },
+    },
+    {
+      why: `not the wip workflow`,
+      pipeline: { ...unstarted, workflows: [{ ...wip, name: `ci` }] },
+    },
+  ]
+  const rollup = [{ ...RED_WIP, state: `ERROR` }, status(CI), status(BROWSER)]
+  for (const { why, pipeline, merges = false } of rows) {
+    const { writes, leads, ci } = await run([listed()], (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+      ci.pipelines.set(`3/40`, pipeline)
+    })
+    expect([why, writes.some((argv) => argv[2] === `merge`)]).toEqual([why, merges])
+    if (merges) {
+      expect(ci.restarts).toEqual([])
+      expect(leads.started).toEqual([])
+    }
+  }
+})
+
 Deno.test(`a head with only a red wip check is held and reads as red`, () => {
   expect(checksHold([RED_WIP], WOODPECKER_RULE)).toBe(`only its wip check ran`)
   expect(redChecks([RED_WIP])).toEqual([pipelineUrl(40)])

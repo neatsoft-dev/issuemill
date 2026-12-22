@@ -783,7 +783,11 @@ export function canceledWip(run: Pipeline, head: string): boolean {
   const { started, finished, timeout, workflows } = run
   if (run.commit !== head || workflows?.length !== 1 || !canceledRun(run)) return false
   const [flow] = workflows
-  if (flow.name !== `wip` || !STOPPED.includes(flow.state) || !flow.children) return false
+  // Woodpecker marks the workflow of a run canceled before it started `skipped`.
+  const unstarted = flow.state === `skipped` && run.status === `canceled` && started === 0
+  if (flow.name !== `wip` || !(STOPPED.includes(flow.state) || unstarted) || !flow.children) {
+    return false
+  }
   // A queued run can be canceled before it starts. Otherwise rule out a timeout.
   return started === 0 ||
     (!!started && started > 0 && !!finished && finished >= started && !!timeout && timeout > 0)
