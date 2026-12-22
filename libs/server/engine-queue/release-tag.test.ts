@@ -347,6 +347,20 @@ Deno.test(`a bump PR GitHub does not call mergeable waits with its state and is 
     expect(r.merges()).toEqual([])
   }))
 
+Deno.test(`a bump PR whose cancelled Actions run a newer green run replaced is merged`, () =>
+  withRig(async (r) => {
+    const statusCheckRollup = [[1, `CANCELLED`], [2, `SUCCESS`]].map(([run, conclusion]) => ({
+      name: `test`,
+      workflowName: `CI`,
+      status: `COMPLETED`,
+      conclusion,
+      detailsUrl: `https://github.com/${REPO}/actions/runs/${run}/job/1`,
+    }))
+    r.gh.bumpViews.set(PR, view({ statusCheckRollup }))
+    await r.merge()
+    expect(r.merges()).toHaveLength(1)
+  }))
+
 Deno.test(`a bump PR with a red check fails the release, naming it, and is not merged`, () =>
   withRig(async (r) => {
     const url = `https://ci.example.com/repos/1/pipeline/5`

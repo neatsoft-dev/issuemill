@@ -3,7 +3,14 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { expect } from "@std/expect"
 import { batchGit } from "./batch-git.ts"
-import { batchCheckout, batchChecks, MAX_REVIEW_PATCH, prepareBatch, reviewPatch } from "./batch.ts"
+import {
+  batchCheckout,
+  batchChecks,
+  MAX_REVIEW_PATCH,
+  prepareBatch,
+  reviewPatch,
+  sourceHold,
+} from "./batch.ts"
 import type { Exec } from "./github.ts"
 import { runtimeScratchFiles, type ScratchPorts, stepsOf } from "./scratch-tree.ts"
 import { fakeCi, pipelineUrl } from "./testing/fake-ci.ts"
@@ -427,6 +434,19 @@ Deno.test(`untrusted, stale, incomplete and failing PRs create no branch`, () =>
     expect(result.branch).toBeNull()
     expect(await git(`branch`, `--list`, `batch/*`)).toBe(``)
   }))
+
+Deno.test(`a source UNSTABLE only from a replaced Actions run is accepted`, async () => {
+  setInstall(TEST_INSTALL)
+  const statusCheckRollup = [[1, `CANCELLED`], [2, `SUCCESS`]].map(([run, conclusion]) => ({
+    name: `ci`,
+    workflowName: `CI`,
+    status: `COMPLETED`,
+    conclusion: String(conclusion),
+    detailsUrl: `https://github.com/acme/shop/actions/runs/${run}/job/1`,
+  }))
+  const source = { ...view(`a`.repeat(40)), mergeStateStatus: `UNSTABLE`, statusCheckRollup }
+  expect(await sourceHold(source, [`ci`])).toBeNull()
+})
 
 Deno.test(`required Woodpecker results must identify one trusted pipeline`, () => {
   const required = [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`]

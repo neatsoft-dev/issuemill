@@ -810,6 +810,18 @@ Deno.test(`a fresh read of the wrong shape or a failed one throws`, async () => 
   await expect(github.mergeView(REF)).rejects.toThrow(`unexpected shape`)
 })
 
+Deno.test(`a fresh read keeps a check run's workflow name and refuses one that is not text`, async () => {
+  const { fake, github } = setup()
+  const run = (workflowName: unknown) => ({
+    ...MERGE_VIEW,
+    statusCheckRollup: [{ name: `test`, workflowName, conclusion: `SUCCESS` }],
+  })
+  fake.mergeViews.set(REF, run(`CI`))
+  expect((await github.mergeView(REF)).statusCheckRollup).toEqual(run(`CI`).statusCheckRollup)
+  fake.mergeViews.set(REF, run(7))
+  await expect(github.mergeView(REF)).rejects.toThrow(`unexpected shape`)
+})
+
 Deno.test(`a PR's changed files are read with one gh pr view`, async () => {
   const { fake, github } = setup()
   fake.pullFiles.set(REF, { files: [{ path: `src/a.ts`, additions: 1 }, { path: `b.md` }] })

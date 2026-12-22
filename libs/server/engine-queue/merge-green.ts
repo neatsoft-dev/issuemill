@@ -349,12 +349,111 @@ const isWip = (check: Rollup[number]) => (check.name ?? check.context ?? ``).end
 const isFull = ({ context }: Rollup[number]) =>
   context === `ci/woodpecker/pr/ci` || context === `ci/woodpecker/pr/ci-browser`
 
+/** An Actions job's address; its run id, which a re-run keeps, orders the runs of one workflow. */
+const ACTIONS_RUN = /^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\//
+
+/** The id of the Actions run `check` belongs to, or 0. */
+const runId = (check: Rollup[number]) => Number(ACTIONS_RUN.exec(check.detailsUrl ?? ``)?.[1] ?? 0)
+
+interface ActionsRun {
+  checks: Rollup
+  /** How many jobs of each name it did not skip: 0 for a name it only skipped. */
+  jobs: Map<string, number>
+  skipped: Set<string>
+  /** The names of its jobs that were neither skipped nor cancelled. */
+  settled: Set<string>
+  pending: boolean
+  cancelled: boolean
+}
+
+/**
+ * Whether `job` can be an expanded job of the matrix job `name`, whose run was cancelled before it
+ * expanded and so kept `${{ … }}` in its name: the text around the expressions is the same.
+ */
+function expands(name: string, job: string): boolean {
+  const open = name.indexOf(`\${{`)
+  const close = name.lastIndexOf(`}}`)
+  if (open <= 0 || close < open || job.includes(`\${{`)) return false
+  const start = name.slice(0, open)
+  const end = name.slice(close + 2)
+  return job.length >= start.length + end.length && job.startsWith(start) && job.endsWith(end)
+}
+
+/**
+ * Whether each job the `older` run did not skip has its own job in the `newer` run, which skipped
+ * no job of that name and ran at least as many. A cancelled matrix job whose unexpanded name the
+ * newer run does not list needs a job that {@link expands} it, that the older run does not list,
+ * and that expands no other name of the older run.
+ */
+function covers(newer: ActionsRun, older: ActionsRun): boolean {
+  const names = [...older.jobs.keys()]
+  return older.jobs.entries().every(([name, count]) => {
+    if (count === 0) return true
+    if (newer.skipped.has(name)) return false
+    if (newer.jobs.has(name)) return newer.jobs.get(name)! >= count
+    if (older.settled.has(name)) return false
+    const own = [...newer.jobs].filter(([job, ran]) =>
+      ran > 0 && !older.jobs.has(job) && expands(name, job) &&
+      !names.some((other) => other !== name && expands(other, job))
+    )
+    return own.length >= count
+  })
+}
+
+/**
+ * `rollup` without the checks of the Actions runs a newer run of the same workflow replaced. A run
+ * is replaced when it has a cancelled check, and a run with a greater id, itself not replaced, has
+ * an unfinished check, which holds the PR, or ran every job this one did not skip ({@link covers}).
+ * All of its checks go, its green ones too, so the newer runs alone have to satisfy the rule. Start
+ * times do not order runs: a re-run starts later and keeps its id. A check with no workflow name or
+ * Actions address, such as a commit status, stays. Pure.
+ */
+export function currentChecks(rollup: Rollup): Rollup {
+  const workflows = new Map<string, Map<number, ActionsRun>>()
+  for (const check of rollup) {
+    const id = runId(check)
+    if (!check.workflowName || !id) continue
+    let runs = workflows.get(check.workflowName)
+    if (!runs) workflows.set(check.workflowName, runs = new Map())
+    let run = runs.get(id)
+    if (!run) {
+      run = {
+        checks: [],
+        jobs: new Map(),
+        skipped: new Set(),
+        settled: new Set(),
+        pending: false,
+        cancelled: false,
+      }
+      runs.set(id, run)
+    }
+    const state = checkState(check)
+    const name = check.name ?? ``
+    run.checks.push(check)
+    run.jobs.set(name, (run.jobs.get(name) ?? 0) + (state === `SKIPPED` ? 0 : 1))
+    if (state === `SKIPPED`) run.skipped.add(name)
+    else if (state !== `CANCELLED`) run.settled.add(name)
+    if (state === `PENDING`) run.pending = true
+    if (state === `CANCELLED`) run.cancelled = true
+  }
+  const replaced = new Set<Rollup[number]>()
+  for (const runs of workflows.values()) {
+    const newer: ActionsRun[] = []
+    for (const [, run] of [...runs].sort(([a], [b]) => b - a)) {
+      if (run.cancelled && newer.some((next) => next.pending || covers(next, run))) {
+        run.checks.forEach((check) => replaced.add(check))
+      } else newer.push(run)
+    }
+  }
+  return rollup.filter((check) => !replaced.has(check))
+}
+
 /**
  * A WIP failure can be the only comparison with main. Only discard an ERROR if
  * Woodpecker confirms that the WIP run on this head was canceled, and full CI exists.
  */
 export async function mergeChecks(view: MergeView, ci?: CiPipelines): Promise<Rollup> {
-  const checks = view.statusCheckRollup ?? []
+  const checks = currentChecks(view.statusCheckRollup ?? [])
   // A repository may have one full check instead: spy4x/preact-components'.
   const full = checks.some((check) =>
     isFull(check) || check.context === `ci/woodpecker/pr/woodpecker`
@@ -371,9 +470,10 @@ export async function mergeChecks(view: MergeView, ci?: CiPipelines): Promise<Ro
 
 /** A restart waits for every check to finish. Return all failed addresses, or null. */
 export function redChecks(rollup: Rollup): string[] | null {
-  const states = rollup.map(checkState)
+  const current = currentChecks(rollup)
+  const states = current.map(checkState)
   if (!states.every((state) => GREEN.includes(state) || RED_CHECK.includes(state))) return null
-  const red = rollup.filter((_, i) => RED_CHECK.includes(states[i]))
+  const red = current.filter((_, i) => RED_CHECK.includes(states[i]))
   return red.length > 0 ? red.map((check) => check.targetUrl ?? check.detailsUrl ?? ``) : null
 }
 
@@ -1596,12 +1696,25 @@ function snapshotRollup(head: string, pull: ReturnType<MergeSweep[`snapshots`][`
 }
 
 /**
- * `head` and the sorted red check addresses of `checks`. `null` while one is unfinished, or when
- * only wip checks are red: that may be a canceled run, which only a fresh read can drop.
+ * Whether `checks` of a snapshot, which names no workflow, hold a red check that a fresh read keeps.
+ * It can drop a wip check of a canceled run ({@link mergeChecks}) and an Actions run with a
+ * cancelled check beside a greater run id ({@link currentChecks}).
+ */
+function staysRed(checks: Rollup): boolean {
+  const runs = checks.map((check) => ({ check, state: checkState(check), id: runId(check) }))
+  const newest = runs.reduce((max, { id }) => Math.max(max, id), 0)
+  const cancelled = new Set(runs.filter(({ state }) => state === `CANCELLED`).map(({ id }) => id))
+  return runs.some(({ check, state, id }) =>
+    RED_CHECK.includes(state) && !isWip(check) && !(id && id < newest && cancelled.has(id))
+  )
+}
+
+/**
+ * `head` and the sorted red check addresses of `checks`. `null` while one is unfinished, or when a
+ * fresh read can drop every red one ({@link staysRed}).
  */
 function redKey(head: string, checks: Rollup) {
-  const red = checks.filter((check) => RED_CHECK.includes(checkState(check)))
-  const urls = red.every(isWip) ? null : redChecks(checks)
+  const urls = staysRed(checks) ? redChecks(checks) : null
   return urls && [head, ...urls.toSorted()].join(` `)
 }
 
@@ -1624,11 +1737,10 @@ async function snapshotDecision(
   const { checks } = rollup
   if (lead === LeadState.Asked) {
     const red = checks.filter((check) => RED_CHECK.includes(checkState(check)))
-    // A wip error alone may be a canceled run, which only the fresh read can drop.
     if (red.length) {
-      return red.every(isWip)
-        ? null
-        : { line: askedHead(pr.head.slice(0, 7)), checks, pending: false }
+      return staysRed(checks)
+        ? { line: askedHead(pr.head.slice(0, 7)), checks, pending: false }
+        : null
     }
   }
   // A conflict is fixed before a red check, so a conflicting head needs more than its diagnosis.
@@ -1652,7 +1764,7 @@ async function snapshotDecision(
     return pull.mergeStateStatus === `BEHIND` ? Defer.Behind : Defer.Merge
   }
   if (RED.includes(rollup.state) && !checks.every(isWip) && !pr.failurePause) {
-    const urls = redChecks(checks)
+    const urls = staysRed(checks) ? redChecks(checks) : null
     if (!urls) return null
     // Only a previous diagnosis can tell us this red head is waiting for a base merge.
     if (deps.mainQueue?.get(pr.pr) === pr.head && !deps.mainTurn(pr.pr)) {

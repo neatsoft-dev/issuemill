@@ -100,7 +100,7 @@ export async function sourceHold(
   return batchChecks(view, required, await mergeChecks(view, ci))
 }
 
-/** Require success even for optional checks. Only a confirmed cancellation explains UNSTABLE. */
+/** Require success even for optional checks. Only checks left out of `checks` explain UNSTABLE. */
 export function batchChecks(
   view: MergeView,
   required: string[],

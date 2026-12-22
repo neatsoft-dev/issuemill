@@ -17,12 +17,14 @@ import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
   type CheckRule,
   checksHold,
+  currentChecks,
   type Diagnosis,
   type LeadRoom,
   MAX_PENDING_MS,
   MergeAct,
   type MergeCandidate,
   mergeCandidates,
+  mergeChecks,
   mergeGreen,
   mergeRefused,
   MERGING_OFF,
@@ -3819,6 +3821,417 @@ Deno.test(`after a refused restart the lead run is told the restart was refused`
     `${PR} is red: Woodpecker refused the restart of 1 pipeline(s) on network at aaaaaaa${READ_RED}`,
   ])
 })
+
+// A GitHub Actions run a newer run of its workflow replaced (docs/engine-queue.md).
+
+const runUrl = (run: number, repo = REPO) => `https://github.com/${repo}/actions/runs/${run}/job/1`
+
+/** A check run of Actions run `run`; no conclusion means it is still running. */
+const job = (
+  run: number,
+  name: string,
+  conclusion: string | null = `SUCCESS`,
+  workflowName = `CI`,
+) => ({
+  name,
+  workflowName,
+  status: conclusion === null ? `IN_PROGRESS` : `COMPLETED`,
+  conclusion: conclusion ?? ``,
+  detailsUrl: runUrl(run),
+})
+
+// The ids differ in length, so comparing them as text picks the wrong newest run.
+const [OLD_RUN, NEW_RUN, NEWEST_RUN] = [9_999_999_999, 10_000_000_001, 10_000_000_002]
+const SHARDS = Array.from({ length: 14 }, (_, i) => `shard ${i + 1}`)
+
+/** A cancelled run re-run after two green ones: its cancelled jobs and failed summary job. */
+const INCIDENT = [
+  ...[...SHARDS, `lint`].map((name) => job(NEW_RUN, name)),
+  job(NEW_RUN, `ci`),
+  ...SHARDS.map((name) => job(OLD_RUN, name, `CANCELLED`)),
+  job(OLD_RUN, `ci`, `FAILURE`),
+  job(OLD_RUN, `lint`),
+  ...[...SHARDS, `lint`, `ci`].map((name) => job(NEWEST_RUN, name)),
+]
+
+/** The verdict as the sweep reaches it: on the checks {@link mergeChecks} keeps. */
+async function decide(statusCheckRollup: ReturnType<typeof job>[], checks = MERGING) {
+  const read = view({ statusCheckRollup })
+  return verdict(
+    candidate({ checks }),
+    { ...read, statusCheckRollup: await mergeChecks(read) },
+    { commits: GREEN_MAIN },
+  )
+}
+
+Deno.test(`a cancelled run and its failed summary are dropped for a newer green run`, async () => {
+  const rollup = [
+    job(OLD_RUN, `test`, `CANCELLED`),
+    job(OLD_RUN, `ci`, `FAILURE`),
+    job(NEW_RUN, `test`),
+    job(NEW_RUN, `ci`),
+  ]
+  expect(redChecks(rollup)).toBeNull()
+  expect(await decide(rollup)).toEqual({ act: MergeAct.Merge })
+})
+
+Deno.test(`a failed newer run stays red over an older green run`, () => {
+  expect(redChecks([job(OLD_RUN, `test`), job(NEW_RUN, `test`, `FAILURE`)]))
+    .toEqual([runUrl(NEW_RUN)])
+})
+
+for (const conclusion of [`FAILURE`, `CANCELLED`]) {
+  Deno.test(`after a cancelled run, a ${conclusion} newer run is red at its own address only`, () => {
+    expect(redChecks([job(OLD_RUN, `test`, `CANCELLED`), job(NEW_RUN, `test`, conclusion)]))
+      .toEqual([runUrl(NEW_RUN)])
+  })
+}
+
+Deno.test(`after a cancelled run, an unfinished newer run holds the PR`, async () => {
+  const rollup = [job(OLD_RUN, `test`, `CANCELLED`), job(NEW_RUN, `test`, null)]
+  expect(redChecks(rollup)).toBeNull()
+  expect(await decide(rollup)).toEqual({
+    act: MergeAct.Hold,
+    why: `1 check(s) are not green`,
+    checks: true,
+  })
+})
+
+const STILL_RED: [string, ReturnType<typeof job>[]][] = [
+  [`failed with nothing cancelled`, [job(OLD_RUN, `test`, `FAILURE`), job(NEW_RUN, `test`)]],
+  [`cancelled, but the newer run skipped one of its jobs`, [
+    job(OLD_RUN, `test`, `CANCELLED`),
+    job(OLD_RUN, `e2e`),
+    job(NEW_RUN, `test`),
+    job(NEW_RUN, `e2e`, `SKIPPED`),
+  ]],
+  [`cancelled, and the green run is of another workflow`, [
+    job(OLD_RUN, `test`, `CANCELLED`),
+    job(NEW_RUN, `test`, `SUCCESS`, `Deploy`),
+  ]],
+  [`cancelled, and the green run has none of its jobs`, [
+    job(OLD_RUN, `test`, `CANCELLED`),
+    job(NEW_RUN, `deploy`),
+  ]],
+  [`cancelled, with no workflow name`, [
+    job(OLD_RUN, `test`, `CANCELLED`, ``),
+    job(NEW_RUN, `test`, `SUCCESS`, ``),
+  ]],
+  [`cancelled, at an address that is not an Actions run`, [
+    { ...job(OLD_RUN, `test`, `CANCELLED`), detailsUrl: `https://ci.example.com/runs/1` },
+    job(NEW_RUN, `test`),
+  ]],
+]
+
+for (const [what, rollup] of STILL_RED) {
+  Deno.test(`an older run stays red: ${what}`, () => {
+    expect(redChecks(rollup)).toEqual([rollup[0].detailsUrl])
+    expect(currentChecks(rollup)).toEqual(rollup)
+  })
+}
+
+Deno.test(`a job both runs skipped does not keep the cancelled run`, async () => {
+  const rollup = [
+    job(OLD_RUN, `test`, `CANCELLED`),
+    job(OLD_RUN, `e2e`, `SKIPPED`),
+    job(NEW_RUN, `test`),
+    job(NEW_RUN, `e2e`, `SKIPPED`),
+  ]
+  expect(await decide(rollup)).toEqual({ act: MergeAct.Merge })
+})
+
+const REQUIRES_LINT = { required: [`lint`], withoutCi: false, merging: true }
+
+Deno.test(`a cancelled run stays red when the newer run never ran its failed job`, async () => {
+  const rollup = [
+    job(OLD_RUN, `lint`),
+    job(OLD_RUN, `tests`, `FAILURE`),
+    job(OLD_RUN, `shard`, `CANCELLED`),
+    job(NEW_RUN, `lint`),
+  ]
+  expect(await decide(rollup, REQUIRES_LINT)).toEqual({
+    act: MergeAct.Red,
+    urls: [runUrl(OLD_RUN), runUrl(OLD_RUN)],
+  })
+})
+
+Deno.test(`a cancelled run's approval hold stays when the newer run lacks that job`, async () => {
+  const rollup = [
+    job(OLD_RUN, `lint`, `CANCELLED`),
+    job(OLD_RUN, `deploy`, `ACTION_REQUIRED`),
+    job(NEW_RUN, `lint`),
+  ]
+  expect(await decide(rollup)).toEqual({ act: MergeAct.Hold, why: `CI needs approval` })
+})
+
+/** Run 2 of the next two tests cancelled `build`, and run 3 ran `lint` only. */
+const threeRuns = (lint: string | null, last: string[]) => [
+  job(OLD_RUN, `tests`, `FAILURE`),
+  job(OLD_RUN, `build`, `CANCELLED`),
+  job(NEW_RUN, `build`, `CANCELLED`),
+  job(NEW_RUN, `lint`, lint),
+  ...last.map((name) => job(NEWEST_RUN, name)),
+]
+
+Deno.test(`a failed job no later run ran again stays red across three runs`, () => {
+  expect(redChecks(threeRuns(`SUCCESS`, [`lint`]))).toContain(runUrl(OLD_RUN))
+})
+
+Deno.test(`a run that was itself replaced replaces no older run`, async () => {
+  expect(await decide(threeRuns(null, [`build`, `lint`]))).toEqual({
+    act: MergeAct.Red,
+    urls: [runUrl(OLD_RUN), runUrl(OLD_RUN)],
+  })
+})
+
+Deno.test(`two cancelled runs are replaced by one green run of all their jobs`, async () => {
+  const rollup = [
+    job(OLD_RUN, `test`, `CANCELLED`),
+    job(NEW_RUN, `lint`, `CANCELLED`),
+    job(NEWEST_RUN, `test`),
+    job(NEWEST_RUN, `lint`),
+  ]
+  expect(await decide(rollup)).toEqual({ act: MergeAct.Merge })
+})
+
+Deno.test(`a job the cancelled run skipped and the newer run ran does not keep it`, async () => {
+  const rollup = [
+    job(OLD_RUN, `test`, `CANCELLED`),
+    job(OLD_RUN, `e2e`, `SKIPPED`),
+    job(NEW_RUN, `test`),
+    job(NEW_RUN, `e2e`),
+  ]
+  expect(await decide(rollup)).toEqual({ act: MergeAct.Merge })
+})
+
+/** A matrix job's name as GitHub reports it when the run is cancelled before it expands. */
+const UNEXPANDED = `Tests shard \${{ matrix.shard }} of \${{ strategy.job-total }}`
+
+/** A run cancelled before its matrix expanded, then a green run of `ran`. */
+const cancelledEarly = (template: string, ...ran: ReturnType<typeof job>[]) => [
+  job(OLD_RUN, `Changed files`, `CANCELLED`),
+  job(OLD_RUN, template, `CANCELLED`),
+  job(OLD_RUN, `ci`, `FAILURE`),
+  job(NEW_RUN, `Changed files`),
+  job(NEW_RUN, `ci`),
+  ...ran,
+]
+
+Deno.test(`a run cancelled before its matrix expanded is replaced by the expanded jobs`, async () => {
+  const shards = Array.from({ length: 12 }, (_, i) => job(NEW_RUN, `Tests shard ${i + 1} of 12`))
+  expect(await decide(cancelledEarly(UNEXPANDED, ...shards))).toEqual({ act: MergeAct.Merge })
+})
+
+const UNMATCHED: [string, string, ReturnType<typeof job>[]][] = [
+  [`no job expanded from it`, UNEXPANDED, []],
+  [`only the unexpanded name, skipped`, UNEXPANDED, [job(NEW_RUN, UNEXPANDED, `SKIPPED`)]],
+  [`another unexpanded name`, `shard \${{ matrix.a }}`, [job(NEW_RUN, `shard \${{ matrix.b }}`)]],
+  [`no text before the expression`, `\${{ matrix.name }} tests`, [job(NEW_RUN, `unit tests`)]],
+  [`a job with another ending`, `shard \${{ matrix.a }} (linux)`, [
+    job(NEW_RUN, `shard 1 (windows)`),
+  ]],
+  [`a name too short for both ends`, `shard \${{ matrix.a }} shard`, [job(NEW_RUN, `shard shard`)]],
+  [`only a skipped job expanded from it`, UNEXPANDED, [
+    job(NEW_RUN, `Tests shard 1 of 12`, `SKIPPED`),
+  ]],
+  [`its matrix skipped, beside a new job that matches`, UNEXPANDED, [
+    job(NEW_RUN, UNEXPANDED, `SKIPPED`),
+    job(NEW_RUN, `Tests shard 1 of 12`),
+  ]],
+  [`a matching job the older run skipped`, UNEXPANDED, [
+    job(OLD_RUN, `Tests shard 1 of 12`, `SKIPPED`),
+    job(NEW_RUN, `Tests shard 1 of 12`),
+  ]],
+  [`one new job for two unexpanded names`, UNEXPANDED, [
+    job(OLD_RUN, `Tests shard \${{ matrix.browser }}`, `CANCELLED`),
+    job(NEW_RUN, `Tests shard 1 of 12`),
+  ]],
+  [`new jobs that match two unexpanded names`, `Tests \${{ matrix.os }}`, [
+    job(OLD_RUN, `Tests \${{ matrix.os }} e2e`, `CANCELLED`),
+    job(NEW_RUN, `Tests linux e2e`),
+    job(NEW_RUN, `Tests mac e2e`),
+  ]],
+  [`one new job for the same unexpanded name twice`, UNEXPANDED, [
+    job(OLD_RUN, UNEXPANDED, `CANCELLED`),
+    job(NEW_RUN, `Tests shard 1 of 12`),
+  ]],
+]
+
+for (const [what, template, ran] of UNMATCHED) {
+  Deno.test(`an unexpanded matrix job stays red: ${what}`, () => {
+    expect(redChecks(cancelledEarly(template, ...ran))).toContain(runUrl(OLD_RUN))
+  })
+}
+
+for (const conclusion of [`FAILURE`, `ACTION_REQUIRED`]) {
+  Deno.test(`no expanded job stands for an unexpanded one that is ${conclusion}`, () => {
+    const rollup = [
+      job(OLD_RUN, `lint`, `CANCELLED`),
+      job(OLD_RUN, UNEXPANDED, conclusion),
+      job(NEW_RUN, `lint`),
+      job(NEW_RUN, `Tests shard 1 of 12`),
+    ]
+    expect(currentChecks(rollup)).toEqual(rollup)
+  })
+}
+
+Deno.test(`a summary job does not stand for the matrix the newer run skipped`, async () => {
+  const rollup = [
+    job(OLD_RUN, `Tests \${{ matrix.os }}`, `CANCELLED`),
+    job(OLD_RUN, `Tests summary`, `FAILURE`),
+    job(NEW_RUN, `Tests \${{ matrix.os }}`, `SKIPPED`),
+    job(NEW_RUN, `Tests summary`),
+  ]
+  expect(await decide(rollup)).toEqual({
+    act: MergeAct.Red,
+    urls: [runUrl(OLD_RUN), runUrl(OLD_RUN)],
+  })
+})
+
+/** A cancelled run with two jobs named `test`, then a run whose second `test` ended `second`. */
+const twoTests = (second: string) => [
+  job(OLD_RUN, `lint`, `CANCELLED`),
+  job(OLD_RUN, `test`),
+  job(OLD_RUN, `test`, `ACTION_REQUIRED`),
+  job(NEW_RUN, `lint`),
+  job(NEW_RUN, `test`),
+  job(NEW_RUN, `test`, second),
+]
+
+Deno.test(`a cancelled run's approval hold stays when the newer run skipped a job of that name`, async () => {
+  expect(await decide(twoTests(`SKIPPED`))).toEqual({
+    act: MergeAct.Hold,
+    why: `CI needs approval`,
+  })
+})
+
+Deno.test(`a job does not stand for an older one when the newer run skipped another of its name`, () => {
+  const rollup = [
+    job(OLD_RUN, `test`, `CANCELLED`),
+    job(OLD_RUN, `test`, `SKIPPED`),
+    job(NEW_RUN, `test`, `SKIPPED`),
+    job(NEW_RUN, `test`),
+  ]
+  expect(redChecks(rollup)).toEqual([runUrl(OLD_RUN)])
+})
+
+Deno.test(`one new job does not stand for two older jobs of its name`, () => {
+  const rollup = [
+    job(OLD_RUN, `test`, `CANCELLED`),
+    job(OLD_RUN, `test`, `FAILURE`),
+    job(NEW_RUN, `test`),
+  ]
+  expect(redChecks(rollup)).toEqual([runUrl(OLD_RUN), runUrl(OLD_RUN)])
+})
+
+Deno.test(`two jobs of one name stand for two older jobs of that name`, async () => {
+  expect(await decide(twoTests(`SUCCESS`))).toEqual({ act: MergeAct.Merge })
+})
+
+Deno.test(`an unfinished newer run holds the PR before its summary job exists`, async () => {
+  const rollup = [
+    job(OLD_RUN, `test`, `CANCELLED`),
+    job(OLD_RUN, `ci`, `FAILURE`),
+    job(NEW_RUN, `test`, null),
+  ]
+  expect(redChecks(rollup)).toBeNull()
+  expect(await decide(rollup)).toEqual({
+    act: MergeAct.Hold,
+    why: `1 check(s) are not green`,
+    checks: true,
+  })
+})
+
+Deno.test(`an unfinished newer run that cancelled a job holds, not reds, the PR`, async () => {
+  const rollup = [
+    job(OLD_RUN, `tests`, `FAILURE`),
+    job(OLD_RUN, `build`, `CANCELLED`),
+    job(NEW_RUN, `build`, `CANCELLED`),
+    job(NEW_RUN, `lint`, null),
+  ]
+  expect(redChecks(rollup)).toBeNull()
+  expect(await decide(rollup)).toEqual({
+    act: MergeAct.Hold,
+    why: `2 check(s) are not green`,
+    checks: true,
+  })
+})
+
+Deno.test(`of three runs listed in mixed order, the newest green one merges the PR`, async () => {
+  expect(currentChecks(INCIDENT).every(({ conclusion }) => conclusion === `SUCCESS`)).toBe(true)
+  expect(currentChecks(INCIDENT).length).toBe(32)
+  expect(await decide(INCIDENT)).toEqual({ act: MergeAct.Merge })
+})
+
+Deno.test(`an empty rollup has no current checks`, () => {
+  expect(currentChecks([])).toEqual([])
+})
+
+Deno.test(`a PR whose cancelled run a newer green run replaced is merged, with no lead run or restart`, async () => {
+  const { fake, writes, ci, leads } = await run(
+    [candidate()],
+    (gh) => gh.mergeViews.set(PR, view({ statusCheckRollup: INCIDENT })),
+  )
+  expect(writes).toContainEqual(mergeOf())
+  expect(reruns(fake)).toEqual([])
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toEqual([])
+})
+
+/** A snapshot of {@link PR} with `rollup`, which names no workflow. */
+const actionsSnapshot = (rollup: ReturnType<typeof job>[]) =>
+  snapshot({}, `FAILURE`, rollup.map(({ workflowName: _, ...check }) => check))
+
+/** A base merge of another PR that is still running. */
+const FOREVER = new Promise<void>(() => {})
+
+const REPLACED_HEADS = [
+  [`the owner was asked about`, [RedAct.Asked]],
+  [`awaits diagnosis`, [RedAct.Lead, RedAct.Retaken]],
+] as const
+
+for (const [name, acts] of REPLACED_HEADS) {
+  const pass = (rollup: ReturnType<typeof job>[], waits = {}) => {
+    const red = rollup.filter(({ conclusion }) => [`CANCELLED`, `FAILURE`].includes(conclusion))
+    const key = [HEAD, ...red.map(({ detailsUrl }) => detailsUrl).toSorted()].join(` `)
+    const diagnosed = new Map([[PR, { key, at: ROOM_NOW.getTime() }]])
+    return run(
+      [candidate()],
+      (gh, fakes) => {
+        fakes.now = () => ROOM_NOW
+        gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+        batch(gh, [actionsSnapshot(rollup)])
+      },
+      undefined,
+      { ...leftBy(true, ...acts), diagnosed, ...waits },
+    )
+  }
+
+  Deno.test(`a head that ${name} merges once a newer run replaced its cancelled one`, async () => {
+    const waits = { mainQueue: new Map([[PR, HEAD]]), updates: new Map([[REPO, FOREVER]]) }
+    for (const { writes } of [await pass(INCIDENT), await pass(INCIDENT, waits)]) {
+      expect(writes).toContainEqual(mergeOf())
+    }
+  })
+
+  Deno.test(`a head that ${name} is held unread when a red check cannot be replaced`, async () => {
+    for (
+      const rollup of [
+        [job(OLD_RUN, `ci`, `FAILURE`), job(NEW_RUN, `ci`)],
+        [job(OLD_RUN, `ci`), job(NEW_RUN, `ci`, `CANCELLED`)],
+        [...INCIDENT, job(NEWEST_RUN, `ci`, `FAILURE`)],
+        [
+          { ...job(OLD_RUN, `ci`, `CANCELLED`), detailsUrl: `https://ci.example/1` },
+          job(NEW_RUN, `ci`),
+        ],
+      ]
+    ) {
+      const { fake, writes } = await pass(rollup)
+      expect(viewed(fake)).toEqual([])
+      expect(writes).toEqual([])
+    }
+  })
+}
 
 // A red GitHub Actions job: its run's failed jobs are re-run once per head.
 

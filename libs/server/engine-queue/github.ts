@@ -280,6 +280,8 @@ export const MergeView = type({
     /** Where a check run's details are (a GitHub Actions job), and a status's target. */
     "detailsUrl?": `string | null`,
     "targetUrl?": `string | null`,
+    /** A GitHub Actions check run's workflow name, which groups its runs. */
+    "workflowName?": `string | null`,
   }).array().or(`null`),
 }).and(Closing)
 export type MergeView = typeof MergeView.infer

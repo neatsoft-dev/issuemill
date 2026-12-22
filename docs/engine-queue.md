@@ -974,13 +974,15 @@ them once its second run started. After a push to main GitHub often answers `UNK
 the pass asks again about those PRs alone, at most twice and starting no further read 7 seconds
 after it began. A failed batch or an error on one PR leaves the other results usable, and a failed
 re-read keeps the first answer. The pass rechecks lead ownership before using a snapshot. A head
-the owner was asked about is held with no separate read, cleanup or pending clock when its
-snapshot would hold it or shows a failed check other than a wip one, whatever `mergeable` says.
-One that is red only on a wip check is read fresh. A red head that awaits diagnosis is held from its
-snapshot while its head and failed check addresses stay the same and every check is finished, for
-up to an hour after the diagnosis, because a failed read can look like one. A new commit, a rerun,
-a restart of the dispatcher or that hour passing diagnoses it again. A head red only on a wip check
-is never held this way. A diagnosed head that now conflicts takes the conflict path.
+the owner was asked about is held with no separate read, cleanup or pending clock when its snapshot
+would hold it or shows a failed check that a fresh read keeps, whatever `mergeable` says. A fresh
+read can drop a wip check, and a GitHub Actions run with a cancelled check when the head has a newer
+Actions run, so a head red only on those is read fresh. A red head that awaits diagnosis is held
+from its snapshot while its head and failed check addresses stay the same and every check is
+finished, for up to an hour after the diagnosis, because a failed read can look like one. A new
+commit, a rerun, a restart of the dispatcher or that hour passing diagnoses it again. A head whose
+red checks a fresh read can all drop is never held this way, nor held from its snapshot as red
+while it waits for a merge of main. A diagnosed head that now conflicts takes the conflict path.
 A mergeable PR still waiting on checks at the gated head
 can hold without separate reads of the PR and main. Its pending clock runs as usual and
 Woodpecker checks its live pipelines for redundant work. Once the title loses `[WIP]`, cleanup
@@ -1077,7 +1079,17 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commit status
 (Woodpecker, CircleCI's OAuth integration); merge on green reads both from
 `statusCheckRollup`, and a check run counts only once it is `COMPLETED`. A green check concludes
-`SUCCESS`, `NEUTRAL` or `SKIPPED`.
+`SUCCESS`, `NEUTRAL` or `SKIPPED`. A GitHub Actions run with a `CANCELLED` check counts for
+nothing, its green checks too, once a newer run of the same workflow (a greater run id) replaces
+it. The newer run replaces it when it still has an unfinished check, which holds the PR by itself,
+or when each job the older run did not skip has its own job in the newer run, which skipped no job
+of that name and ran at least as many. A matrix job cancelled before it expanded keeps `${{ … }}`
+in its name. When the newer run does not list that name, a job it ran with the same text before and
+after the expressions stands for it, unless no text comes before them, the older run lists that job
+too, or the job also matches another such name of the older run. A job under such a name that
+failed or waits for approval was not cancelled, so only a job of its own name stands for it. A run
+that was itself replaced replaces nothing. The newer runs' checks then decide, also for merging a
+release's bump PR.
 
 When `ci/woodpecker/push/ci` appears on any of the 20 newest commits of main, the dispatcher
 merges at most one PR per pass for that repository. It refreshes main before merging and waits
@@ -1237,7 +1249,8 @@ A manual batch still follows the steps below.
 Each project lists the checks its PRs need green, by name, in `queue_projects.required_checks`,
 and says in `merge_without_ci` whether a head with no checks may merge. Both are set from the
 settings CLI or `engine.project.checks` ([engine-projects.md](engine-projects.md#set-a-projects-checks)).
-Every check on the head must be green, listed or not; the list adds that each named check exists,
+Every check on the head must be green, listed or not, except those of a replaced Actions run
+(above); the list adds that each named check exists,
 so a check that never started does not slip through. The `ringmaster` project lists
 `ci/woodpecker/pr/ci` and `ci/woodpecker/pr/ci-browser`, set by the migration that added the
 columns, on an installation that registers it; a later migration (`t_2026_12_15_230001`,

@@ -28,7 +28,14 @@ import { join } from "@std/path"
 import type postgres from "postgres"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import type { GitHub } from "./github.ts"
-import { type CheckRule, checksHold, MERGING_OFF, NO_RULE, redChecks } from "./merge-green.ts"
+import {
+  type CheckRule,
+  checksHold,
+  currentChecks,
+  MERGING_OFF,
+  NO_RULE,
+  redChecks,
+} from "./merge-green.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
 import { checkRepo, SHA, VERSION } from "./release-bump.ts"
@@ -196,7 +203,7 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
     if (view.mergeable !== `MERGEABLE`) {
       return await wait(`GitHub says ${pr} is ${view.mergeable.slice(0, 40)}`)
     }
-    const rollup = view.statusCheckRollup ?? []
+    const rollup = currentChecks(view.statusCheckRollup ?? [])
     const red = rollup.length > 0 ? redChecks(rollup) : null
     if (red) {
       const named = red.filter(Boolean).join(` `) || `${red.length} check(s)`
