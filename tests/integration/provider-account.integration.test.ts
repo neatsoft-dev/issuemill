@@ -107,7 +107,9 @@ const pass = (_c: unknown, next: () => Promise<void>) => next()
  */
 function buildApp(sql: postgres.Sql, people: Record<string, ProviderPerson>) {
   const codes = new Map<string, string>()
-  const db = new AppDbBase({ sql })
+  // The password locks' clock: it moves only when a test moves it.
+  const clock = { ms: Date.UTC(2026, 9, 13, 8), now: () => clock.ms }
+  const db = new AppDbBase({ sql, clock })
   const signIn = createSignIn({
     db,
     pepper: PEPPER,
@@ -153,7 +155,7 @@ function buildApp(sql: postgres.Sql, people: Record<string, ProviderPerson>) {
         onStoreError: () => {},
       }),
       totpFailures: createTotpFailures({ sql }),
-      passwordFailures: createPasswordFailures({ sql }),
+      passwordFailures: createPasswordFailures({ sql, clock }),
       signInDevice: createSignInDevice({
         cookieSecret: COOKIE_SECRET,
         secureCookie: false,
@@ -169,7 +171,7 @@ function buildApp(sql: postgres.Sql, people: Record<string, ProviderPerson>) {
         ),
     }),
   )
-  return { app, db, sql, codes }
+  return { app, db, sql, codes, clock }
 }
 
 type App = ReturnType<typeof buildApp>
@@ -560,7 +562,9 @@ Deno.test("a link and an unlink wait out the lock the account's wrong passwords 
     expect(link.headers.get("retry-after")).toBe("60")
     expect(await refusal(link, 429)).toBe("Too many wrong passwords. Try again in 1 minute.")
     const google = (await methodsOf(ada)).methods.find((method) => method.kind === "google")!
+    app.clock.ms += 30_000
     const unlink = await ada.delete(`/auth/methods/${google.id}`, { password: NEW_PASSWORD })
+    expect(unlink.headers.get("retry-after")).toBe("30")
     expect(await refusal(unlink, 429)).toBe("Too many wrong passwords. Try again in 1 minute.")
     expect((await methodsOf(ada)).methods.map((method) => method.kind)).toContain("google")
   })

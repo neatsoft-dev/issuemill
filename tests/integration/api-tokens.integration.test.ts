@@ -97,8 +97,8 @@ const openLockout = {
  * (#406), for a test that sends more creates at once than the count lets through together.
  */
 async function buildApp(sql: postgres.Sql, { countPasswords = true } = {}) {
-  const db = new AppDbBase({ sql })
   const clock = { now: new Date(), storeDown: false }
+  const db = new AppDbBase({ sql, clock: { now: () => clock.now.getTime() } })
   const signIn = createSignIn({
     db,
     pepper: PEPPER,
@@ -575,7 +575,7 @@ Deno.test("wrong passwords at a token create count on the account's lock, which 
       })
       return {
         status: response.status,
-        code: checkedError(await response.json()).reason,
+        code: response.ok ? undefined : checkedError(await response.json()).reason,
         retryAfter: response.headers.get("retry-after"),
       }
     }
@@ -592,7 +592,22 @@ Deno.test("wrong passwords at a token create count on the account's lock, which 
       code: "PASSWORD_LOCKED",
       retryAfter: "60",
     })
+    // A delayed request sees the wait shrink.
+    app.clock.now = new Date(app.clock.now.getTime() + 1_000)
+    expect(await create(PASSWORD)).toEqual({
+      status: 429,
+      code: "PASSWORD_LOCKED",
+      retryAfter: "59",
+    })
+    app.clock.now = new Date(app.clock.now.getTime() + 59_000 - 1)
+    expect(await create(PASSWORD)).toEqual({
+      status: 429,
+      code: "PASSWORD_LOCKED",
+      retryAfter: "1",
+    })
     expect(await sql`SELECT 1 FROM api_tokens`).toEqual([])
+    app.clock.now = new Date(app.clock.now.getTime() + 1)
+    expect(await create(PASSWORD)).toEqual({ status: 201, code: undefined, retryAfter: null })
   })
 })
 
