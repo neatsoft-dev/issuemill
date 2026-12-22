@@ -1,6 +1,7 @@
 /**
- * The overview's bounded reads give the rows their views give: stalls and run stats
- * (`v_stalls`, `v_sessions`) while they read only the sessions they need (spy4x/issuemill#875),
+ * The overview's bounded reads give the rows their views give: stalls, run stats and spend by
+ * folder slug (`v_stalls`, `v_sessions`) while they read only the sessions they need
+ * (spy4x/issuemill#875),
  * and the CI waits and slowest steps (`v_ci_waits`, `v_slow_steps`) while they read only the tool
  * calls of their span (spy4x/issuemill#1258). Each case runs alone on emptied tables of one schema.
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`; it fails when they are missing rather than
@@ -12,6 +13,7 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readStalls } from "@server/engine-overview/banner.ts"
 import { readRunStats } from "@server/engine-overview/runs.ts"
+import { readSlugSpendIn } from "@server/engine-overview/spend.ts"
 import { type CiWaits, readCiWaitsIn } from "@server/engine-overview/time-lost.ts"
 import { readSlowStepsIn, type StepRecord, toSlowStep } from "@server/engine-overview/slow-steps.ts"
 import type { Span } from "@server/engine-overview/since.ts"
@@ -547,6 +549,52 @@ Deno.test(`the bounded slow-step read gives v_slow_steps' five slowest calls in 
         expect(read.map((step) => `${step.tool} ${step.sec} ${step.run} ${step.failed}`))
           .toEqual(row.steps)
       })
+    }
+  })
+})
+
+/** A session of `project` with one API call per cost, started `startedAt` s after {@link SINCE}. */
+async function spent(
+  sql: postgres.Sql,
+  project: string,
+  startedAt: number | null,
+  costs: (number | null)[],
+) {
+  const id = uuidV7()
+  await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project, started_at)
+    VALUES (${id}, ${id}, false, ${project},
+      ${startedAt === null ? null : after(startedAt)})`
+  for (const cost of costs) await apiCall(sql, id, 0, cost)
+}
+
+Deno.test(`the spend read gives v_sessions' cost and session count by slug in a span`, async () => {
+  await withEngineSchema(async (sql) => {
+    await spent(sql, `a`, 0, [1_000_001, 2])
+    await spent(sql, `a`, 10, [5, null])
+    await spent(sql, `no-calls`, 10, [])
+    await spent(sql, `unpriced`, 10, [null, null])
+    await spent(sql, `before`, -1, [7])
+    await spent(sql, `no-start`, null, [7])
+    await spent(sql, `at-until`, 100, [9])
+    const a = { project: `a`, micros: 1_000_008, sessions: 2 }
+    const rest = [
+      { project: `no-calls`, micros: 0, sessions: 1 },
+      { project: `unpriced`, micros: 0, sessions: 1 },
+    ]
+    const spans: { until: Date | null; rows: typeof rest }[] = [
+      { until: after(100), rows: [a, ...rest] },
+      { until: null, rows: [a, { project: `at-until`, micros: 9, sessions: 1 }, ...rest] },
+    ]
+    for (const { until, rows } of spans) {
+      const view = await sql<{ project: string; micros: string; sessions: number }[]>`
+        SELECT project, COALESCE(SUM(ROUND(cost_usd * 1e6)::int8), 0)::int8 AS micros,
+          COUNT(*)::int4 AS sessions
+        FROM v_sessions WHERE started_at >= ${SINCE}
+          AND (${until}::timestamptz IS NULL OR started_at < ${until})
+        GROUP BY project ORDER BY project`
+      const read = await readSlugSpendIn(sql, { since: SINCE, until })
+      expect(read).toEqual(view.map((row) => ({ ...row, micros: Number(row.micros) })))
+      expect(read).toEqual(rows)
     }
   })
 })

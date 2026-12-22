@@ -15,6 +15,7 @@ import { readRunStats } from "@server/engine-overview/runs.ts"
 import { readCiWaitsIn } from "@server/engine-overview/time-lost.ts"
 import { readSlowStepsIn, type StepRecord, toSlowStep } from "@server/engine-overview/slow-steps.ts"
 import { acrossSpan } from "@server/engine-overview/since.ts"
+import { readSlugSpendIn } from "@server/engine-overview/spend.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 
 /**
@@ -377,6 +378,32 @@ Deno.test(`the stall and run stats reads touch only the sessions they answer for
     // The 50 sessions' 5,000 tool calls, read for the CI wait and again for resumes, and their
     // subagents; `v_sessions` sums all 300,000 tool calls first.
     expect(stats.rows).toBeLessThan(15_000)
+  })
+})
+
+Deno.test(`the spend read touches only the API calls of its span's sessions`, async () => {
+  await withSchema(async (sql) => {
+    // 3,000 sessions with 20 API calls each, 50 of them started in the span.
+    await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project,
+        started_at)
+      SELECT 's' || n, 's' || n, false, 'p',
+        CASE WHEN n < 50 THEN ${RECENT}::timestamptz ELSE ${ANCIENT}::timestamptz END
+      FROM generate_series(0, 2999) n`
+    await sql`INSERT INTO engine_api_calls (message_id, session_id, at, model, input_tokens,
+        output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
+        cost_micros)
+      SELECT 'm' || n || '-' || i, 's' || n, ${ANCIENT}, 'opus', 1, 1, 0, 0, 0, 10
+      FROM generate_series(0, 2999) n, generate_series(1, 20) i`
+    await analyze(sql)
+    const spend = await rowsRead(sql, async (tx) => {
+      await tx`SET LOCAL max_parallel_workers_per_gather = 0`
+      const result = await readSlugSpendIn(tx, { since: daysAgo(7), until: null })
+      await tx`SELECT pg_stat_force_next_flush()`
+      return result
+    })
+    expect(spend.result).toEqual([{ project: `p`, micros: 10_000, sessions: 50 }])
+    // The 3,000 sessions once and the 50 recent ones' 1,000 calls. `v_sessions` sums all 60,000.
+    expect(spend.rows).toBeLessThan(6_000)
   })
 })
 
