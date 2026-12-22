@@ -29,6 +29,16 @@ const OpenHeads = type(`string.json.parse`).to(
 /** The longest patch the batch readers take, in UTF-16 code units. */
 export const MAX_REVIEW_PATCH = 100_000
 
+/** Both planning and review require a complete text diff the readers can inspect. */
+export function reviewPatchHold(patch: string, limit = MAX_REVIEW_PATCH) {
+  if (patch.length > limit) return `combined diff too large`
+  if (
+    !patch.startsWith(`diff --git `) || patch.includes(`�`) || patch.includes(`\0`) ||
+    /^Binary files |^GIT binary patch|^.*mode 160000$|^index .* 160000$/m.test(patch)
+  ) return `unsupported diff`
+  return null
+}
+
 /**
  * The patch exactly as the batch readers see it; the planner sizes its groups with the same. A
  * failure never quotes git's output, which can hold part of a patch no secret scan has read.
@@ -181,7 +191,7 @@ export async function openHeads(repo: string, run: Exec) {
  * Read the selected PRs concurrently, then merge their pinned commits in the requested order.
  * A conflict leaves the last good tree as the next PR's starting point. No checkout or push.
  * A finite `maxPatch` replaces that order with smallest change first, and holds each one that
- * would take the combined patch over it.
+ * would make the combined patch too large or otherwise unsupported for review.
  */
 export async function prepareBatch(
   [project, names, ...numbers]: string[] | [string, string[], ...string[]],
@@ -279,11 +289,12 @@ export async function prepareBatch(
     }
     const tree = merge.stdout.trim()
     if (!merge.success || !OID.test(tree)) throw new Error(`could not merge #${pr}`)
-    if (
-      maxPatch !== Infinity && (await reviewPatch({ attempt }, dir, base, tree)).length > maxPatch
-    ) {
-      held.push({ pr, reason: `combined diff too large` })
-      continue
+    if (maxPatch !== Infinity) {
+      const reason = reviewPatchHold(await reviewPatch({ attempt }, dir, base, tree), maxPatch)
+      if (reason) {
+        held.push({ pr, reason })
+        continue
+      }
     }
     tip = (await step(
       `committing #${pr}`,

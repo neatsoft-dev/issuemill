@@ -186,6 +186,41 @@ async function changes(
 
 const tooLarge = (...prs: number[]) => prs.map((pr) => ({ pr, reason: `combined diff too large` }))
 
+Deno.test(`#1859 a binary change leaves both text changes in the automatic batch`, () =>
+  fixture(async ({ git, commit, sized, batch, base }) => {
+    const binary = view(await commit(`image`, `image.png`, `a\0b`))
+    const text = await changes(commit, [300, 200])
+    const result = await sized(MAX_REVIEW_PATCH, binary, ...text)
+    expect(result.included.map(({ pr }) => pr)).toEqual([3, 2])
+    expect(result.held).toEqual([{ pr: 1, reason: `unsupported diff` }])
+    expect(await git(`diff`, `--name-only`, base, result.branch!)).toBe(`a\nb`)
+    const manual = await batch(binary, ...text)
+    expect(manual.included.map(({ pr }) => pr)).toEqual([1, 2, 3])
+  }))
+
+Deno.test(`a NUL beyond Git's binary probe leaves the two clean changes in the batch`, () =>
+  fixture(async ({ commit, sized, patch, base }) => {
+    const head = await commit(`late-nul`, `data`, `x`.repeat(8192) + `\0tail`)
+    expect(await patch(base, head)).toContain(`\0tail`)
+    const result = await sized(MAX_REVIEW_PATCH, view(head), ...await changes(commit, [100, 9000]))
+    expect(result.included.map(({ pr }) => pr)).toEqual([2, 3])
+    expect(result.held).toEqual([{ pr: 1, reason: `unsupported diff` }])
+  }))
+
+Deno.test(`empty, undecodable and submodule changes leave one text change to merge alone`, () =>
+  fixture(async ({ git, commit, sized, base }) => {
+    const empty = await git(`commit-tree`, `${base}^{tree}`, `-p`, base, `-m`, `empty`)
+    const encoding = await commit(`encoding`, `text`, `�`)
+    await git(`update-index`, `--add`, `--cacheinfo`, `160000,${base},module`)
+    const module = await git(`commit-tree`, await git(`write-tree`), `-p`, base, `-m`, `module`)
+    await git(`read-tree`, base)
+    const text = await commit(`plain`, `plain`, `a`.repeat(500))
+    const result = await sized(MAX_REVIEW_PATCH, ...[empty, encoding, module, text].map(view))
+    expect(result.included).toEqual([{ pr: 4, head: text }])
+    expect(result.held.map(({ pr }) => pr).sort()).toEqual([1, 2, 3])
+    expect(result.branch).toBeNull()
+  }))
+
 Deno.test(`eight green PRs over the review limit form a batch whose combined patch fits it`, () =>
   fixture(async ({ git, commit, sized, patch, base }) => {
     const lengths = [29_000, 30_000, 59_000, 40_000, 40_000, 42_000, 40_000, 40_000]
@@ -257,21 +292,25 @@ Deno.test(`without a limit the requested order is kept and no patch is read`, ()
     expect(result.held).toEqual([])
   }))
 
-Deno.test(`the dispatcher's planner keeps a batch within the review limit`, () =>
-  fixture(async ({ commit, dir }) => {
+Deno.test(`the dispatcher skips oversized and undecodable combined trees`, () =>
+  fixture(async ({ commit, git, dir }) => {
     const gh = fakeGh()
-    const views = await changes(commit, [99_000, 3_000, 4_000])
+    const views = await changes(commit, [99_000, 3_000, 4_000, 3_500])
+    const undecodable = await git(`merge-tree`, `--write-tree`, `pr-b`, `pr-d`)
     views.forEach((row, i) => gh.mergeViews.set(`acme/shop#${i + 1}`, row))
     const heads = JSON.stringify(views.map((v, i) => ({ number: i + 1, ...v })))
     const exec: Exec = (argv, opts) => {
-      if (argv[0] !== `gh`) return runCommand(argv, opts)
       const ok = (stdout: string) => Promise.resolve({ success: true, stdout, stderr: ``, code: 0 })
+      if (argv.includes(`--no-textconv`) && argv.includes(undecodable)) {
+        return ok(`diff --git a/d b/d\n+�\n`)
+      }
+      if (argv[0] !== `gh`) return runCommand(argv, opts)
       if (argv.includes(`.allow_merge_commit`)) return ok(`true`)
       if (argv.includes(`number,headRefOid`)) return ok(heads)
       return gh.exec(argv, opts)
     }
     const scratch = { home: dir, files: runtimeScratchFiles, run: exec }
-    const plan = await batchGit(exec, scratch, fakeCi()).plan(`shop`, [`ci`], [1, 2, 3])
+    const plan = await batchGit(exec, scratch, fakeCi()).plan(`shop`, [`ci`], [1, 2, 3, 4])
     expect(plan!.included.map(({ pr }) => pr)).toEqual([2, 3])
   }))
 

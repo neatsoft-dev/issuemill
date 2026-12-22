@@ -188,7 +188,18 @@ Deno.test(`no room defers review and unsafe or incomplete patches never reach a 
   state.safe = false
   expect(await review()).toBe(`failed`)
   state.safe = true
-  for (const diff of [``, DIFF.repeat(10_000), DIFF + `Binary files a/img and b/img differ\n`]) {
+  for (
+    const diff of [
+      ``,
+      DIFF.repeat(10_000),
+      DIFF + `Binary files a/img and b/img differ\n`,
+      DIFF + `GIT binary patch\n`,
+      DIFF + `+${`x`.repeat(8192)}\0tail\n`,
+      DIFF + `+�\n`,
+      DIFF + `new file mode 160000\n`,
+      DIFF + `index abcd123..dcba321 160000\n`,
+    ]
+  ) {
     state.diff = diff
     expect(await review()).toBe(`failed`)
   }
