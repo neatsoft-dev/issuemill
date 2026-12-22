@@ -1384,7 +1384,7 @@ export default {
   "Home.numbersCost": "Median-Kosten eines gemergten Pull Requests, zu API-Preisen",
   "Home.numbersCostNote": "Ich selbst habe stattdessen Abos bezahlt.",
   "Home.numbersOutcomes":
-    "Angehalten, um mich zu fragen: {waiting}. Von etwas außerhalb des Laufs blockiert: {blocked}. Fehlgeschlagen: {failed}. Kein Benchmark.",
+    "Angehalten, um mich zu fragen: {blocked}. Von etwas außerhalb des Laufs blockiert: {waiting}. Fehlgeschlagen: {failed}. Kein Benchmark.",
   "Home.numbersLink": "So zähle ich (auf Englisch)",
   "Home.whoTitle": "Wer es betreibt",
   "Home.whoLead":

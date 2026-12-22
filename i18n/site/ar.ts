@@ -1314,7 +1314,7 @@ export default {
   "Home.numbersCost": "التكلفة الوسيطة لطلب دمج تم دمجه، بأسعار API",
   "Home.numbersCostNote": "أما أنا فدفعت اشتراكات بدلًا من ذلك.",
   "Home.numbersOutcomes":
-    "تشغيلات توقفت لتسألني: {waiting}. وتشغيلات أعاقها أمر خارجها: {blocked}. وتشغيلات فشلت: {failed}. هذه ليست مقارنة أداء.",
+    "تشغيلات توقفت لتسألني: {blocked}. وتشغيلات أعاقها أمر خارجها: {waiting}. وتشغيلات فشلت: {failed}. هذه ليست مقارنة أداء.",
   "Home.numbersLink": "كيف أحصي هذه الأرقام (بالإنجليزية)",
   "Home.whoTitle": "من يديره",
   "Home.whoLead":

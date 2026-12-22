@@ -1330,7 +1330,7 @@ export default {
   "Home.numbersCost": "median cost of a merged pull request, at API prices",
   "Home.numbersCostNote": "I paid subscriptions instead.",
   "Home.numbersOutcomes":
-    "Stopped to ask me: {waiting}. Blocked by something outside the run: {blocked}. Failed: {failed}. Not a benchmark.",
+    "Stopped to ask me: {blocked}. Blocked by something outside the run: {waiting}. Failed: {failed}. Not a benchmark.",
   "Home.numbersLink": "How I count these",
   "Home.whoTitle": "Who runs it",
   "Home.whoLead":

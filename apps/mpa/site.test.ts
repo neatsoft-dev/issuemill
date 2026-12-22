@@ -556,7 +556,7 @@ describe("the public website", () => {
       `median cost of a merged pull request, at API prices I paid subscriptions instead. $7.89`,
     )
     expect(text).toContain(
-      `Stopped to ask me: 33. Blocked by something outside the run: 44. Failed: 55. Not a benchmark.`,
+      `Stopped to ask me: 44. Blocked by something outside the run: 33. Failed: 55. Not a benchmark.`,
     )
     expect(html).not.toMatch(/1,?111|1,?222/)
   })
@@ -616,6 +616,18 @@ describe("the public website", () => {
         `/blog/claude-code-cost-per-merged-pull-request#how-do-i-count-the-numbers-on-the-home-page`,
       )
       expect(link, language).toContain(`hreflang="en"`)
+    }
+  })
+
+  it("counts, in every language, asked, then blocked from outside, then failed runs", async () => {
+    const { blocked, waiting, failed } = OTHER_NUMBERS.runs!
+    for (const language of SITE_LANGUAGES) {
+      const { html } = await page(localePath(language, `/`), withOtherNumbers)
+      const caption = html.match(/<p\b[^>]*data-e2e="home-outcomes"[^>]*>([\s\S]*?)<\/p>/)![1]
+      const counts = caption.replace(/<[^>]+>/g, "").match(/\d+/g)?.map(Number)
+
+      // `runs.blocked` stopped to ask me; `runs.waiting` waited on something outside the run.
+      expect(counts, language).toEqual([blocked, waiting, failed])
     }
   })
 

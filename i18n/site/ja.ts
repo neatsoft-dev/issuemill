@@ -1348,7 +1348,7 @@ export default {
   "Home.numbersCost": "マージされたプルリクエスト 1 件あたりの費用の中央値（API 料金換算）",
   "Home.numbersCostNote": "実際の支払いはサブスクリプションです。",
   "Home.numbersOutcomes":
-    "止まって私に質問した実行：{waiting} 回。実行の外にある原因でブロックされた実行：{blocked} 回。失敗した実行：{failed} 回。ベンチマークではありません。",
+    "止まって私に質問した実行：{blocked} 回。実行の外にある原因でブロックされた実行：{waiting} 回。失敗した実行：{failed} 回。ベンチマークではありません。",
   "Home.numbersLink": "数え方（英語）",
   "Home.whoTitle": "運用する人",
   "Home.whoLead":

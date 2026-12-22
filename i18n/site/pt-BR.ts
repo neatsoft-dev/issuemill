@@ -1382,7 +1382,7 @@ export default {
   "Home.numbersCost": "custo mediano de um pull request com merge, a preços da API",
   "Home.numbersCostNote": "Eu paguei assinaturas no lugar disso.",
   "Home.numbersOutcomes":
-    "Pararam para me perguntar: {waiting}. Bloqueadas por algo fora da execução: {blocked}. Falharam: {failed}. Não é um benchmark.",
+    "Pararam para me perguntar: {blocked}. Bloqueadas por algo fora da execução: {waiting}. Falharam: {failed}. Não é um benchmark.",
   "Home.numbersLink": "Como calculo estes números (em inglês)",
   "Home.whoTitle": "Quem está por trás",
   "Home.whoLead":

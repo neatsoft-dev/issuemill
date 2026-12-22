@@ -1399,7 +1399,7 @@ export default {
   "Home.numbersCost": "coût médian d’une pull request fusionnée, au tarif de l’API",
   "Home.numbersCostNote": "J’ai payé des abonnements à la place.",
   "Home.numbersOutcomes":
-    "Arrêtées pour me poser une question : {waiting}. Bloquées par un élément extérieur : {blocked}. Échouées : {failed}. Ce n’est pas un benchmark.",
+    "Arrêtées pour me poser une question : {blocked}. Bloquées par un élément extérieur : {waiting}. Échouées : {failed}. Ce n’est pas un benchmark.",
   "Home.numbersLink": "Comment je calcule ces chiffres (en anglais)",
   "Home.whoTitle": "Qui le pilote",
   "Home.whoLead":
