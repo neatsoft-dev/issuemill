@@ -71,7 +71,7 @@ function fixture() {
   const batches: BatchPorts = {
     pending: async () => stored ? [repo] : [],
     locked: async (_, run) =>
-      await run(stored, async (state) => {
+      await run(structuredClone(stored), async (state) => {
         stored = structuredClone(state)
       }),
     enabled: async () => true,
@@ -1102,6 +1102,9 @@ async function saved(published: boolean) {
   return f
 }
 
+/** A pass asks for the verdict of a batch still in review before it reads any source. */
+const polled = (published: boolean) => published ? [] : [`review:run`]
+
 /** The sweep lists `pr` but GitHub does not return it, so it is no candidate. */
 function unreadBySweep(f: ReturnType<typeof fixture>, pr: string) {
   f.ports.unread = [pr]
@@ -1137,7 +1140,7 @@ Deno.test(`a source the sweep could not read leaves the saved batch exactly as i
     unreadBySweep(f, second)
     await f.pass()
     expect(f.stored()).toEqual(before)
-    expect(f.events).toEqual([])
+    expect(f.events).toEqual(polled(published))
     expect(f.singles()).toEqual([])
     expect(f.log.some((line) => line.includes(`could not read ${second}`))).toBe(true)
   }
@@ -1150,7 +1153,7 @@ Deno.test(`a source the lane itself cannot read leaves the saved batch exactly a
     f.gh.mergeViews.delete(second)
     await f.pass()
     expect(f.stored()).toEqual(before)
-    expect(f.events).toEqual([])
+    expect(f.events).toEqual(polled(published))
     expect(f.singles()).toEqual([])
   }
 })
@@ -1161,7 +1164,7 @@ Deno.test(`a failed source inspection leaves a saved, unpublished batch as it wa
   failRead(f, second, 2)
   await f.pass()
   expect(f.stored()).toEqual(before)
-  expect(f.events).toEqual([])
+  expect(f.events).toEqual(polled(false))
   expect(f.singles()).toEqual([])
 })
 
@@ -1221,7 +1224,7 @@ Deno.test(`a batch with an unread source expires at two hours, not before`, asyn
     unreadBySweep(f, second)
     f.at(119)
     await f.pass()
-    expect(f.events).toEqual([])
+    expect(f.events).toEqual(polled(published))
     f.at(120)
     await f.pass()
     expect(f.events).toContain(`cleanup`)
@@ -1260,7 +1263,9 @@ Deno.test(`a batch resumes at its step once its unread source is read again`, as
     f.ports.unread = []
     f.candidates.push(pr)
     await f.pass()
-    expect(f.events).toEqual(published ? [`status:3`] : [`review:run`, `valid`, `publish`])
+    expect(f.events).toEqual(
+      published ? [`status:3`] : [`review:run`, `review:run`, `valid`, `publish`],
+    )
   }
 })
 
