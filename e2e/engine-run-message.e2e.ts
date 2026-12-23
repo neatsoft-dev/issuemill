@@ -90,7 +90,6 @@ test.describe("messaging a run from its page", () => {
         // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
         await page.setViewportSize({ width: 390, height: 2400 })
         const action = page.locator("[data-e2e=engine-run-message]")
-        // The run the development route adds writes code, so it is a run, not a lead.
         await expect(action).toHaveAccessibleName("Give instructions")
 
         const input = page.locator("[data-e2e=engine-run-message-input]")
@@ -103,7 +102,7 @@ test.describe("messaging a run from its page", () => {
         const entry = page.locator("[data-e2e=engine-run-message-entry]")
         await expect(entry).toContainText("Skip the docs step")
         await expect(entry.locator("[data-e2e=engine-run-message-status]"))
-          .toHaveText("Not queued yet")
+          .toHaveText("Waiting to be queued")
         await expect(input).toHaveValue("")
 
         // The run reaches a tool call: the page shows the delivery live and the form says so.

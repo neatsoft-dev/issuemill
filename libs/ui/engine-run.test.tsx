@@ -1078,7 +1078,7 @@ describe(`EngineRunScreen in a browser`, () => {
       })
     await submit()
     expect(calls.sent).toEqual([])
-    expect(root.textContent).toContain(`Write a message first.`)
+    expect(root.textContent).toContain(`Write your instructions first.`)
     expect(document.activeElement === field()).toBe(true)
     await rerender(root, { run: STOPPABLE, ...props, messageDraft: `  Skip the docs step  ` })
     await submit()
@@ -1148,7 +1148,7 @@ describe(`EngineRunScreen in a browser`, () => {
     const copy = button(`engine-run-message-error-copy`)
     // The error and its Copy sit together under the form, and the draft stays in the field.
     expect(copy.parentElement?.contains(button(`engine-run-message-error`))).toBe(true)
-    expect(copy.textContent).toBe(`Copy message`)
+    expect(copy.textContent).toBe(`Copy instructions`)
     expect(field()!.value).toBe(` Hold on `)
     await act(() => void click(copy))
     expect(copied).toEqual([`Hold on`])
@@ -1206,7 +1206,7 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(live()?.textContent).toBe(`Queued for the agent.`)
   })
 
-  it(`never says "Message sent." in the form's live region after a failed send`, async () => {
+  it(`never says "Instructions sent." in the form's live region after a failed send`, async () => {
     const { props } = messageCalls({ messageOpen: true, messageDraft: `Hold on` })
     const live = () =>
       document.querySelector(`[data-e2e="engine-run-message-form"] p.sr-only[aria-live]`)
@@ -1294,14 +1294,14 @@ describe(`messaging a run`, () => {
     ]
     const run = page({ stoppable: true, events, messages: [MESSAGE, waiting] })
     const markup = html({ run, ...message })
-    expect(markup).toContain(`aria-label="Progress notes and your messages, oldest first"`)
+    expect(markup).toContain(`aria-label="Progress notes and your instructions, oldest first"`)
     const notes = text(markup)
     const order = [`Claimed #2.`, `Skip the docs step`, `Opened the PR.`].map((s) =>
       notes.indexOf(s)
     )
     expect(order).toEqual([...order].sort((a, b) => a - b))
     expect(notes).toContain(`Queued for the agent 21:31`)
-    expect(notes).toContain(`Not queued yet`)
+    expect(notes).toContain(`Waiting to be queued`)
     const ended = page({ status: `done`, endedAt: NOW, messages: [waiting] })
     expect(text(html({ run: ended }))).toContain(`Not queued: the run ended first`)
   })

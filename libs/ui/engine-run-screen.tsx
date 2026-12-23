@@ -256,7 +256,7 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
   const offerStop = run !== null && props.onStop !== undefined && stopOffered(run)
   const offerAnswer = run !== null && props.onAnswer !== undefined && waitsOnDecision(run)
   // The first that applies is the primary action; the others go to "More actions", keys and all.
-  // Steering is the everyday action, so Message comes first and the red Stop run sits in the menu.
+  // Steering is the everyday action, so Give instructions comes first and the red Stop run sits in the menu.
   const [primary, ...more] = [
     offerMessage && {
       label: t.t(`RunMessage.action`),
