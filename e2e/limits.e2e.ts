@@ -652,6 +652,23 @@ test.describe("the Limits page", () => {
     let before: LoadLimits | null = null
     try {
       await signUpAdmin(request, email)
+      // The first load limits command is held until released, so a second Enter meets a save
+      // that is still on its way.
+      let sent = 0
+      const held: (() => void)[] = []
+      await page.routeWebSocket(/\/api\/ws$/, (route) => {
+        const server = route.connectToServer()
+        route.onMessage((frame) => {
+          const { kind, name } = JSON.parse(String(frame))
+          if (kind !== "client.command" || name !== "engine.load_limits.set") {
+            server.send(frame)
+          } else if (++sent === 1) {
+            held.push(() => server.send(frame))
+          } else {
+            server.send(frame)
+          }
+        })
+      })
       await signIn(page, email, password)
       before = await loadNow(page)
       await page.setViewportSize({ width: 390, height: 1200 })
@@ -677,7 +694,13 @@ test.describe("the Limits page", () => {
       const ci = page.getByRole("textbox", { name: "CI workflows waiting above", exact: true })
       await ci.fill(String(to))
       await ci.press("Enter")
+      await expect(dialog.locator("[data-e2e=limits-dialog-confirm]"))
+        .toHaveAttribute("aria-busy", "true")
+      await page.keyboard.press("Enter")
+      await expect.poll(() => held.length).toBe(1)
+      held[0]()
       await expect(dialog).toBeHidden()
+      expect(sent, "load limits commands sent for one save").toBe(1)
       await expect(change).toBeFocused()
       const toast = page.locator("[data-e2e=limits-load-toast]")
       await expect(toast).toContainText("Load limits set.")

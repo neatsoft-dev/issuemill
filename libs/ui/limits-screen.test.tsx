@@ -68,6 +68,7 @@ const own = {
   location: globalThis.location,
   HTMLElement: globalThis.HTMLElement,
   Event: globalThis.Event,
+  FormData: globalThis.FormData,
   getComputedStyle: globalThis.getComputedStyle,
 }
 
@@ -77,6 +78,8 @@ beforeAll(() => {
     location: window.location,
     HTMLElement: window.HTMLElement,
     Event: window.Event,
+    // EnhancedForm reads a form with `new FormData(form)`, which only the DOM's own can do.
+    FormData: window.FormData,
     getComputedStyle: window.getComputedStyle.bind(window),
   })
 })
@@ -221,6 +224,14 @@ async function press(key: string, target?: Element | null) {
       }) as unknown as Event,
     )
   })
+}
+
+/**
+ * Presses Enter in a form's `field`: the browser then clicks the form's submit button, which
+ * happy-dom does not do by itself.
+ */
+async function enterInForm(field: HTMLInputElement | null) {
+  await click(field?.form?.querySelector(`button[type="submit"]`) ?? null)
 }
 
 /** Opens the default group's limit field and types `typed` over the number in it. */
@@ -1684,7 +1695,10 @@ describe(`The setting controls over a saved copy`, () => {
     expect(text(`limits-load-offline`)).toBe(LIMITS_TEXT.loadCopy)
     await click(confirm())
     await settle()
+    await enterInForm(document.querySelector(`[data-e2e="${loadFieldId(`pressure`)}"]`))
+    await settle()
     expect(calls.loads).toEqual([])
+    expect(text(`limits-load-offline`)).toBe(LIMITS_TEXT.loadCopy)
   })
 })
 
@@ -1840,15 +1854,63 @@ describe(`The load hold`, () => {
     expect(describedText(input(`ci`))).toBe(`0 to 99. 0: off. Default 4.`)
     expect(describedText(input(`ciOther`))).toBe(`0 to 99. 0: off. Set it below the first limit.`)
     expect(describedText(input(`finishCap`))).toBe(`0 to 99. 0: none. Default 2.`)
-    expect(describedText(document.querySelectorAll(`fieldset`)[2])).toBe(
+    // The first fieldset is the form's own, which a pending save disables; then the three named.
+    expect(describedText(document.querySelectorAll(`fieldset`)[3])).toBe(
       `A finishing run continues earlier work or finishes a merge. It may start during a hold.`,
     )
     expect(values()).toEqual([`40`, `4`, `20`, `2`, `2`])
     await typeLimit(`pressure`, `100`)
     await typeLimit(`finishCap`, `0`)
-    await press(`Enter`, input(`finishCap`))
+    await enterInForm(input(`finishCap`))
     await settle()
     expect(calls.loads).toEqual([{ ...LOAD, pressure: 100, finishCap: 0 }])
+    expect(dialog(`limits-load-dialog`)).toBeNull()
+    expect(focused()).toBe(nameOf(change()))
+  })
+
+  it(`refuses a bad value on Enter as on Save, and saves once it is corrected`, async () => {
+    const calls = await mount({ engine: ENGINE })
+    await click(change())
+    await typeLimit(`ci`, `100`)
+    input(`finishCap`)!.focus()
+    await enterInForm(input(`finishCap`))
+    await settle()
+    expect(calls.loads).toEqual([])
+    expect(focused()).toBe(nameOf(input(`ci`)))
+    expect(dialog(`limits-load-dialog`)?.open).toBe(true)
+    await typeLimit(`ci`, `6`)
+    await enterInForm(input(`ci`))
+    await settle()
+    expect(calls.loads).toEqual([{ ...LOAD, ci: 6 }])
+    expect(dialog(`limits-load-dialog`)).toBeNull()
+  })
+
+  it(`saves once when submitted again, by the form or by Save, while the save is on its way`, async () => {
+    const sent: LoadLimits[] = []
+    let answer = (_: LoadLimitsRefusal | null) => {}
+    const onLoadLimits = (next: LoadLimits) => {
+      sent.push(next)
+      return new Promise<LoadLimitsRefusal | null>((resolve) => answer = resolve)
+    }
+    await mount({ engine: ENGINE, onLoadLimits })
+    await click(change())
+    const form = input(`ci`)!.form!
+    await enterInForm(input(`ci`))
+    await settle()
+    // The event itself, past the disabled submit button: the pending form has to refuse it.
+    await act(() => {
+      form.dispatchEvent(
+        new window.Event(`submit`, { bubbles: true, cancelable: true }) as unknown as Event,
+      )
+    })
+    await settle()
+    await click(confirm())
+    await settle()
+    expect(sent.length).toBe(1)
+    await click(cancel())
+    expect(dialog(`limits-load-dialog`)?.open).toBe(true)
+    answer(null)
+    await settle()
     expect(dialog(`limits-load-dialog`)).toBeNull()
   })
 
@@ -1905,7 +1967,12 @@ describe(`The load hold`, () => {
     await click(confirm())
     expect(confirm()?.getAttribute(`aria-busy`)).toBe(`true`)
     expect(confirm()?.textContent).toContain(`Saving…`)
-    expect([...document.querySelectorAll(`fieldset`)].every((set) => set.disabled)).toBe(true)
+    // Each input sits inside a disabled fieldset, so none takes input.
+    expect(
+      [...document.querySelectorAll(`[data-e2e="limits-load-dialog"] input`)].map((field) =>
+        field.closest(`fieldset[disabled]`) !== null
+      ),
+    ).toEqual([true, true, true, true, true])
     answer(null)
     await settle()
     expect(dialog(`limits-load-dialog`)).toBeNull()
@@ -1949,14 +2016,31 @@ describe(`The load hold`, () => {
 
   it(`after any other refusal stays open with the typed limits and the API's words`, async () => {
     const message = `Only an admin changes the engine.`
-    await mount({ engine: ENGINE, onLoadLimits: () => Promise.resolve({ message }) })
+    let answer = (_: LoadLimitsRefusal | null) => {}
+    // Answered inside `act`, so the effect that moves focus has run once it resolves.
+    const answerWith = (refusal: LoadLimitsRefusal | null) =>
+      act(() =>
+        new Promise<void>((resolve) => {
+          answer(refusal)
+          setTimeout(resolve, 0)
+        })
+      )
+    await mount({ engine: ENGINE, onLoadLimits: () => new Promise((resolve) => answer = resolve) })
     await click(change())
     await typeLimit(`pressure`, `60`)
-    await click(confirm())
+    input(`ci`)!.focus()
+    await enterInForm(input(`ci`))
     await settle()
+    await answerWith({ message })
     expect(dialog(`limits-load-dialog`)?.open).toBe(true)
     expect(values()).toEqual([`60`, `4`, `20`, `2`, `2`])
     expect(text(`limits-load-dialog-message`)).toBe(message)
+    expect(focused()).toBe(nameOf(input(`pressure`)))
+    expect(input(`pressure`)?.closest(`fieldset[disabled]`) === null).toBe(true)
+    await enterInForm(input(`pressure`))
+    await settle()
+    await answerWith(null)
+    expect(dialog(`limits-load-dialog`)).toBeNull()
   })
 
   it(`sends nothing on Cancel and gives focus back to Change…`, async () => {

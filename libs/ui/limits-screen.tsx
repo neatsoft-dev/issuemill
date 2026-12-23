@@ -61,7 +61,7 @@ import { type LimitsPushes, PUSH_TEST_BUTTON, PushesList } from "./limits-pushes
 import { LIMITS_TEXT as T } from "./limits-text.ts"
 import { useAppText } from "./i18n.ts"
 import { pauseEndLabel, SKELETON_DELAY_MS } from "./now-text.ts"
-import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./progressive.tsx"
+import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
 import type { LeadLimitState } from "./project-screen.tsx"
 import { LEAD_LIMIT_MAX } from "./project-text.ts"
 
@@ -1304,6 +1304,7 @@ function LoadDialog(
   // Bumped after each refusal: focus goes to the first field once it is enabled again, as on open.
   const [refusals, setRefusals] = useState(0)
   const fields = useRef<Partial<Record<keyof LoadLimits, HTMLInputElement | null>>>({})
+  const submit = useRef<HTMLButtonElement>(null)
   useEffect(() => fields.current.pressure?.focus(), [refusals])
   const parsed = Object.fromEntries(
     LOAD_FIELDS.map(({ key, max }) => [key, wholeIn(values[key], max)]),
@@ -1312,7 +1313,6 @@ function LoadDialog(
     low !== null && high !== null && low > 0 && high > 0 && low >= high
 
   async function save() {
-    if (busy) return
     setTried(true)
     if (lock !== null) return
     const bad = LOAD_FIELDS.find(({ key }) => parsed[key] === null)
@@ -1390,49 +1390,45 @@ function LoadDialog(
       cancelLabel={T.cancel}
       busy={busy}
       busyLabel={T.loadSaving}
-      onConfirm={() => void save()}
+      onConfirm={() => submit.current?.click()}
       onCancel={onClose}
       dataE2E="limits-load-dialog"
       confirmDataE2E="limits-dialog-confirm"
       cancelDataE2E="limits-dialog-cancel"
     >
-      {/* Enter in any field saves, as a form's submit would: the dialog's buttons sit outside. */}
-      <div
-        class="flex flex-col gap-6"
-        onKeyDown={(event) => {
-          if (event.key !== `Enter` || (event.target as HTMLElement).tagName !== `INPUT`) return
-          event.preventDefault()
-          void save()
-        }}
-      >
-        <fieldset class="flex flex-col gap-3" disabled={busy}>
-          <legend class={legend}>{T.loadAllLegend}</legend>
-          {field(0)}
-          {field(1)}
-        </fieldset>
-        <fieldset class="flex flex-col gap-3" disabled={busy}>
-          <legend class={legend}>{T.loadFocusLegend}</legend>
-          {field(2)}
-          {field(3)}
-        </fieldset>
-        <fieldset class="flex flex-col gap-3" disabled={busy} aria-describedby={FINISH_HELP_ID}>
-          <legend class={legend}>{T.loadFinishLegend}</legend>
-          <p id={FINISH_HELP_ID} dir="auto" class="text-sm text-muted">{T.loadFinishHelp}</p>
-          {field(4)}
-        </fieldset>
-        {lock === null
-          ? null
-          : (
-            <p class="text-sm text-muted" dir="auto" data-e2e="limits-load-offline">
-              {lock === LIMITS_OFFLINE_ID ? T.loadOffline : T.loadCopy}
-            </p>
-          )}
-        <ErrorState
-          message={message}
-          class="mx-0 max-w-none text-start"
-          dataE2E="limits-load-dialog-message"
-        />
-      </div>
+      <ScreenForm pending={busy} onSubmit={() => void save()}>
+        <div class="flex flex-col gap-6">
+          <fieldset class="flex flex-col gap-3">
+            <legend class={legend}>{T.loadAllLegend}</legend>
+            {field(0)}
+            {field(1)}
+          </fieldset>
+          <fieldset class="flex flex-col gap-3">
+            <legend class={legend}>{T.loadFocusLegend}</legend>
+            {field(2)}
+            {field(3)}
+          </fieldset>
+          <fieldset class="flex flex-col gap-3" aria-describedby={FINISH_HELP_ID}>
+            <legend class={legend}>{T.loadFinishLegend}</legend>
+            <p id={FINISH_HELP_ID} dir="auto" class="text-sm text-muted">{T.loadFinishHelp}</p>
+            {field(4)}
+          </fieldset>
+          {lock === null
+            ? null
+            : (
+              <p class="text-sm text-muted" dir="auto" data-e2e="limits-load-offline">
+                {lock === LIMITS_OFFLINE_ID ? T.loadOffline : T.loadCopy}
+              </p>
+            )}
+          <ErrorState
+            message={message}
+            class="mx-0 max-w-none text-start"
+            dataE2E="limits-load-dialog-message"
+          />
+        </div>
+        {/* Enter submits only through a submit button, and the dialog's Save sits outside. */}
+        <button ref={submit} type="submit" hidden />
+      </ScreenForm>
     </ConfirmDialog>
   )
 }
