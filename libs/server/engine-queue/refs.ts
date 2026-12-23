@@ -285,17 +285,18 @@ const OBJECT_MAX = 1000
 /**
  * `text` with each fenced code block (``` or ~~~, closed by a fence of the same mark at least as
  * long, or by the end) blanked to empty lines, so neither a blocker line nor a "Needs first:"
- * paragraph is read from code, and a paragraph never runs across a fence.
+ * paragraph is read from code, and a paragraph never runs across a fence. `blank` answers what a
+ * line of code becomes.
  */
-function unfenced(text: string): string {
+function unfenced(text: string, blank: (line: string) => string = () => ``): string {
   let fence = ``
   return text.split(`\n`).map((line) => {
     const mark = /^[ \t>]*(`{3,}|~{3,})/.exec(line)?.[1]
     if (mark && (!fence || (mark[0] === fence[0] && mark.length >= fence.length))) {
       fence = fence ? `` : mark
-      return ``
+      return blank(line)
     }
-    return fence ? `` : line
+    return fence ? blank(line) : line
   }).join(`\n`)
 }
 
@@ -448,21 +449,121 @@ export function declaredWaits(body: string, comments: readonly Comment[], own: s
   })
 }
 
+/** A line that says which pull requests an item shares no work with; group 1 is the object. */
+const INDEPENDENT_LINE = new RegExp(
+  String.raw`^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:(?:\*\*|__)[ \t]*)?` +
+    String.raw`independent of(?![a-z])(.*)$`,
+  `gim`,
+)
+
+/**
+ * The pull requests (or issues) the body or the owner's comments say the item is independent of, as
+ * `owner/repo#n`, pull request URLs too: those an {@link INDEPENDENT_LINE} lists with only full
+ * stops, `*`, `_` or spaces after them, so a question or a condition says nothing. Only what GitHub
+ * shows counts ({@link visible}).
+ */
+export function independentOf(body: string, comments: readonly Comment[], own: string): string[] {
+  return ownerTexts(body, comments, visible).flatMap((text) =>
+    [...text.replace(PULL_URL, ` $1#$2`).matchAll(INDEPENDENT_LINE)].flatMap(([, rest]) => {
+      const refs = OBJECT_REFS.exec(rest.slice(0, OBJECT_MAX))?.[0] ?? ``
+      return /[^\s.*_]/.test(rest.slice(refs.length)) ? [] : refsIn(refs, own)
+    })
+  )
+}
+
+/** A test file's path: a `.test.` or `.spec.` part, or `_test`, before its extension. */
+const TEST_FILE = /(?:\.(?:test|spec)|_test)\.[^./]+$/
+
+/**
+ * An Evidence block's start, `<details>` whose first content is `<summary>Evidence</summary>`, at a
+ * line's start so that a sentence quoting it starts none; or any `</details>`. Every `\s*` is
+ * followed by a mandatory token, so the search is linear.
+ */
+const EVIDENCE_TAG = new RegExp(
+  String.raw`^ {0,3}(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?<details(?:\s[^<>]*)?>\s*<summary>\s*` +
+    String.raw`(?:(?:\*\*|__|<b>)\s*)?evidence\s*(?:(?:\*\*|__|</b>)\s*)?</summary>|</details>`,
+  `gim`,
+)
+
+/** A heading's line, trimmed at its end: 1 and 2 are a `#` heading's marks and text, 3 an underline. */
+const HEADING = /^ {0,3}(?:(#{1,6})(?:[ \t](.*))?|(=+|-+))$/
+
+/** The text of an Evidence section's heading. */
+const EVIDENCE_HEADING = /^[ \t]*evidence[ \t]*(?::[ \t]*)?$/i
+
+/**
+ * `raw` without its Evidence sections: each closed {@link EVIDENCE_TAG} block, and each heading
+ * `Evidence` up to the next heading of its level or higher, or the end. A tag or heading in fenced
+ * code or an HTML comment counts as none.
+ */
+function outsideEvidence(raw: string): string {
+  // A lone carriage return ends a line in Markdown too.
+  const text = raw.replace(/\r(?!\n)/g, `\n`)
+  const spaces = (hidden: string) => hidden.replace(/[^\n]/g, ` `)
+  // As long as `text`, so a position in one is the same place in the other.
+  const shown = unfenced(text, spaces).replace(HTML_COMMENT, spaces)
+  const cuts: [number, number][] = []
+  let block: number | null = null
+  for (const match of shown.matchAll(EVIDENCE_TAG)) {
+    if (match[0].toLowerCase() !== `</details>`) block ??= match.index
+    else if (block !== null) {
+      cuts.push([block, match.index])
+      block = null
+    }
+  }
+  let section: { from: number; level: number } | null = null
+  // Where the paragraph above the line starts: an underline makes all of it a heading.
+  let paragraph: number | null = null
+  let next = 0
+  for (const line of shown.split(`\n`)) {
+    const start = next
+    next += line.length + 1
+    const [, marks, title = ``, underline] = HEADING.exec(line.trimEnd()) ?? []
+    const from: number | null = marks ? start : underline ? paragraph : null
+    if (from === null) {
+      paragraph = line.trim() && !underline ? paragraph ?? start : null
+      continue
+    }
+    paragraph = null
+    const level: number = marks?.length ?? (underline[0] === `=` ? 1 : 2)
+    if (section && level <= section.level) {
+      cuts.push([section.from, from])
+      section = null
+    }
+    if (marks && EVIDENCE_HEADING.test(title)) section ??= { from, level }
+  }
+  if (section) cuts.push([section.from, text.length])
+  let out = ``
+  let at = 0
+  for (const [from, to] of cuts.sort((a, b) => a[0] - b[0])) {
+    if (to <= at) continue
+    out += `${text.slice(at, Math.max(at, from))}\n`
+    at = to
+  }
+  return out + text.slice(at)
+}
+
 /**
  * Whether the body or the owner's comments, fenced code included (a pasted log names files), name
  * one of `paths`, by its full path or its file name as a whole token: `tick.ts:360` and
  * `a/tick.ts` name `libs/x/tick.ts`, `mytick.ts` and `tick.ts.snap` do not. A full path holds the
- * file name after a `/`, so the name is all it looks for.
+ * file name after a `/`, so the name is all it looks for. A test file ({@link TEST_FILE}) counts
+ * only when named outside an Evidence section ({@link outsideEvidence}): a report cites the failing
+ * test there, while a source file cited there is usually the one to change.
  */
 export function namesFile(
   body: string,
   comments: readonly Comment[],
   paths: readonly string[],
 ): boolean {
-  if (paths.length === 0) return false
-  const names = paths.map((path) => RegExp.escape(path.slice(path.lastIndexOf(`/`) + 1)))
-  const named = new RegExp(String.raw`(?<![\w$+@~-]|\w\.)(?:${names.join(`|`)})(?!\.?[\w-])`)
-  return ownerTexts(body, comments, (text) => text).some((text) => named.test(text))
+  const named = (files: string[], read: (text: string) => string) => {
+    if (files.length === 0) return false
+    const names = files.map((path) => RegExp.escape(path.slice(path.lastIndexOf(`/`) + 1)))
+    const pattern = new RegExp(String.raw`(?<![\w$+@~-]|\w\.)(?:${names.join(`|`)})(?!\.?[\w-])`)
+    return ownerTexts(body, comments, read).some((text) => pattern.test(text))
+  }
+  return named(paths.filter((path) => !TEST_FILE.test(path)), (text) => text) ||
+    named(paths.filter((path) => TEST_FILE.test(path)), outsideEvidence)
 }
 
 /** A pull request an issue names, as `GitHub.namedPulls` reads it. */

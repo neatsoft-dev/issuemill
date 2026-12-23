@@ -221,8 +221,27 @@ export const UNBLOCK = `unblock:`
 /** Whether an item with `source` was queued to unblock another one. */
 export const isUnblock = (source: string) => source.startsWith(UNBLOCK)
 
-/** The reason a waiting item records: `blocked by a, b`. */
-export const blockedReason = (refs: readonly string[]) => `blocked by ${refs.join(`, `)}`
+/**
+ * The reason a waiting item records: `blocked by a, b`. With `unsure`, the pull requests of `refs`
+ * that wait on the item too and hold it only because they may change the same files
+ * (`cyclicPulls`), it also says how to start the item.
+ */
+export function blockedReason(refs: readonly string[], unsure: readonly string[] = []): string {
+  const plain = `blocked by ${refs.join(`, `)}`
+  if (unsure.length === 0) return plain
+  const them = unsure.join(`, `)
+  return `${plain}; ${them} also ${unsure.length > 1 ? `wait` : `waits`} on this issue, but may ` +
+    `change the same files: comment "Independent of ${them}" to start it`
+}
+
+/**
+ * Whether `reason` is {@link blockedReason}'s own words for `refs`, with or without its hint; a
+ * run's summary is not. The hint's refs are read between its quotes, so the match is linear.
+ */
+export function isBlockedReason(reason: string | null, refs: readonly string[]): boolean {
+  const unsure = /comment "Independent of ([^"]*)" to start it$/.exec(reason ?? ``)?.[1]
+  return reason === blockedReason(refs, unsure?.split(`, `))
+}
 
 /** One queue row. */
 export interface QueueItem {

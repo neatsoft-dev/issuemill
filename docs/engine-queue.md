@@ -517,7 +517,19 @@ Any other database error still fails the whole pass, which starts nothing.
      item (reason `gh could not read the pull requests it names`). Such a pull request does not
      hold the item when an issue it closes is blocked by the item on GitHub, so that each would wait
      on the other, and two more things are true: the item's texts declare no wait on it, and name
-     none of the files it changes, by path or file name, fenced code included. A declared wait is a
+     none of the files it changes, by path or file name, fenced code included. A test file (its
+     name has a `.test.` or `.spec.` part before the extension, or ends `_test`) does not count when
+     named only in an Evidence section: a `<details>` block at a line's start whose first content is
+     `<summary>Evidence</summary>`, up to the first `</details>`, or a `#` heading `Evidence` up to
+     the next heading of its level or higher, or the end. An unclosed block is none. The owner can
+     also call the two apart, with no text edited: a line `Independent of #n` (or `owner/repo#n` or
+     a pull request URL, several joined by commas or "and") with only full stops, `*`, `_` or spaces
+     after it, in the body or an owner's comment, outside fenced code, after at most a quote mark, a
+     list marker and bold, releases the item
+     whatever files it names, and also when the pull request's files are not all known. It never
+     overrides a declared wait. When only the files keep the items waiting on each other and nothing
+     else holds the item, its reason is `blocked by <refs>; <refs> also waits on this issue, but may
+     change the same files: comment "Independent of <refs>" to start it`. A declared wait is a
      blocker line or "Needs first:" paragraph, or the pull request (`#n` or URL) after one of these
      words on its line, outside fenced code: "blocked by", "blocked on", "wait on", "waits on",
      "waiting on", "needs", "start after", "land after", "merge after", "base", "based on",
@@ -525,8 +537,9 @@ Any other database error still fails the whole pass, which starts nothing.
      "branched from" (each "after" word with or without a final "s"). "needs to", "blocked by it"
      and "blocked by this" (unless "PR" or "pull request" follows) are none of these. When the words
      end their line (only punctuation, or "PR" or "pull request", follows) or a colon ends it, every
-     ref in the next block, up to its blank line, counts too. A pull request with over 100 changed files, or a
-     closed issue whose blockers `gh` cannot read, holds as before (`pull-cycles.ts`). An item with
+     ref in the next block, up to its blank line, counts too. A pull request with over 100 changed
+     files (unless the owner calls the item independent of it), or a closed issue whose blockers
+     `gh` cannot read, holds as before (`pull-cycles.ts`). An item with
      a merge to finish skips this check, the two above and the next one: its gate passed with those
      issues open;
    - `waiting`, after the blockers and only when nothing above holds it: it is an umbrella whose

@@ -294,8 +294,9 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * make it wait, named in the reason. Last, the refs its text names that are no open blocker
  * ({@link namedRefs}) are read in one call, none when there are none, and the owner's fresh open
  * pull requests among them that do not close it ({@link pullHolds}) make it wait too, with its
- * blockers; a failed read skips it. One of them whose closed issue waits on the item does not
- * ({@link cyclicPulls}). With nothing to wait on, an umbrella whose open children are
+ * blockers; a failed read skips it. One of them whose closed issue waits on the item may not
+ * ({@link cyclicPulls}); when only the files it may share keep it, the reason says how to start
+ * the item ({@link blockedReason}). With nothing to wait on, an umbrella whose open children are
  * all `manual` waits on them ({@link manualChildren}); a failed read of its children starts it.
  */
 async function check(
@@ -370,16 +371,20 @@ async function check(
   // Any other ref its text names may be a pull request it builds on; open issues are known already.
   const named = [...new Set(namedRefs(view.body, view.comments, item.issue).map(canon))]
     .filter((ref) => ref !== item.issue && !known.has(ref))
+  let unsure = new Set<string>()
   if (named.length > 0) {
     const pulls = await github.namedPulls(named).catch(() => null)
     if (!pulls) return { kind: DecisionKind.Skipped, reason: UNREAD_PULLS }
     const holds = pullHolds(pulls, item.issue, now, canon)
     const cyclic = await cyclicPulls(github, item.issue, view, pulls, holds, canon)
-    for (const ref of holds) if (!cyclic.has(ref)) known.add(ref)
+    unsure = cyclic.unsure
+    for (const ref of holds) if (!cyclic.released.has(ref)) known.add(ref)
   }
   const waitsOn = [...known].sort()
   if (waitsOn.length > 0) {
-    return { kind: DecisionKind.Waiting, reason: blockedReason(waitsOn), waitsOn }
+    // The hint names a way to start the item, so it shows only when nothing else holds it.
+    const hint = waitsOn.every((ref) => unsure.has(ref)) ? [...unsure] : []
+    return { kind: DecisionKind.Waiting, reason: blockedReason(waitsOn, hint), waitsOn }
   }
   const umbrella = await manualChildren(github, item.issue, view.body, canon)
   if (umbrella) return { kind: DecisionKind.Waiting, ...umbrella }

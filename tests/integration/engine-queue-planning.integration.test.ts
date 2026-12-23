@@ -592,6 +592,61 @@ Deno.test(`an item released from a loop is still not started when claimed or hel
   })
 })
 
+/** {@link repair}, with #20 changing `path`. */
+function repairOf(path: string, body: string) {
+  const found = repair(body)
+  found.fake.namedPulls.set(`${SHOP}#20`, {
+    ...OPEN_PULL,
+    files: { nodes: [{ path }], pageInfo: { hasNextPage: false } },
+  })
+  return found
+}
+
+Deno.test(`a fix that cites a pull request's test in its Evidence starts`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const evidence = `<details><summary>Evidence</summary>\n\ncn/join.test.ts:12\n\n</details>`
+    const { fake, block } = repairOf(`cn/join.test.ts`, `Repairs #20.\n\n${evidence}`)
+    block()
+    const result = await tick(deps(sql, fake))
+    expect(kinds(result)).toEqual([DecisionKind.WouldStart])
+  })
+})
+
+Deno.test(`a fix that may share a pull request's files says so, and starts on the owner's comment`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const { fake, view, block } = repairOf(`cn/join.ts`, `Repairs #20 in cn/join.ts.`)
+    block()
+    const hinted = `blocked by ${SHOP}#20; ${SHOP}#20 also waits on this issue, but may change ` +
+      `the same files: comment "Independent of ${SHOP}#20" to start it`
+    const rows = async () => (await items(sql)).map((q) => [q.status, q.reason])
+    await tick(deps(sql, fake))
+    expect(await rows()).toEqual([[QueueStatus.Waiting, hinted]])
+    await tick(deps(sql, fake))
+    expect(await rows()).toEqual([[QueueStatus.Waiting, hinted]])
+    fake.views.set(`${SHOP}#1`, {
+      ...view,
+      comments: [{ author: { login: `acme` }, body: `Independent of ${SHOP}#20` }],
+    })
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(AGAIN)
+    expect(kinds(result)).toEqual([DecisionKind.WouldStart])
+  })
+})
+
+Deno.test(`a fix that another pull request also holds is told of no way to start it`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const { fake, block } = repairOf(`cn/join.ts`, `Repairs #20 in cn/join.ts, after #21.`)
+    fake.views.set(`${SHOP}#21`, fake.view(issue(21), SHOP))
+    fake.namedPulls.set(`${SHOP}#21`, { ...OPEN_PULL, closingIssuesReferences: { nodes: [] } })
+    block()
+    await tick(deps(sql, fake))
+    expect((await items(sql)).map((q) => q.reason)).toEqual([`blocked by ${SHOP}#20, ${SHOP}#21`])
+  })
+})
+
 Deno.test(`the queue keeps its order until the old engine would plan again`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)

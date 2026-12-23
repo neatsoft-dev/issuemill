@@ -8,10 +8,11 @@
 import type { Canon } from "./aliases.ts"
 import { type BlockerStates, type Finished, type Rows, waitingByRank } from "./build.ts"
 import type { GitHub } from "./github.ts"
-import { blockedReason, QueueStatus } from "./queue.ts"
+import { blockedReason, isBlockedReason, QueueStatus } from "./queue.ts"
 import {
   type Comment,
   declaredWaits,
+  independentOf,
   type NamedPull,
   namesFile,
   pullHolds,
@@ -19,11 +20,13 @@ import {
 } from "./refs.ts"
 
 /**
- * The refs of `holds` (the answer of {@link pullHolds}) that do not hold `own`. A pull request P is
- * one when an issue it closes is blocked by `own`, `own`'s texts declare no wait on P, as a blocker
- * ({@link textBlockers}) or after waiting or base words ({@link declaredWaits}), and none of P's
- * changed files, all known, is named in them, fenced code included ({@link namesFile}). Blockers are
- * read last, each issue once; a failed read leaves P holding.
+ * Sorts out the refs of `holds` (the answer of {@link pullHolds}): `released` do not hold `own`. A
+ * pull request P is in a loop with `own` when an issue it closes is blocked by `own`, and `own`'s
+ * texts declare no wait on P, as a blocker ({@link textBlockers}) or after waiting or base words
+ * ({@link declaredWaits}). A P in a loop is released when the owner's texts call `own` independent
+ * of it ({@link independentOf}), or when all its changed files are known and none is named
+ * ({@link namesFile}); else it is in `unsure` and holds. Blockers are read last, each issue once; a
+ * failed read leaves P holding, in neither, and sets `unread`.
  */
 export async function cyclicPulls(
   github: Pick<GitHub, `openBlockedBy`>,
@@ -32,7 +35,7 @@ export async function cyclicPulls(
   pulls: ReadonlyMap<string, NamedPull>,
   holds: readonly string[],
   canon: Canon,
-): Promise<Set<string>> {
+): Promise<{ released: Set<string>; unsure: Set<string>; unread: boolean }> {
   const key = (ref: string) => canon(ref).toLowerCase()
   const declared = new Set(
     [
@@ -41,36 +44,43 @@ export async function cyclicPulls(
     ]
       .map(key),
   )
+  const independent = new Set(independentOf(view.body, view.comments, own).map(key))
+  let unread = false
   const reads = new Map<string, Promise<boolean>>()
   const waitsOnOwn = (issue: string) => {
     const read = reads.get(issue) ?? github.openBlockedBy(issue).then(
       (blockers) => blockers.some((ref) => key(ref) === own.toLowerCase()),
-      () => false,
+      () => (unread = true, false),
     )
     reads.set(issue, read)
     return read
   }
-  const cyclic = new Set<string>()
+  const released = new Set<string>()
+  const unsure = new Set<string>()
   for (const ref of holds) {
     const pull = pulls.get(ref)
-    if (!pull?.files || declared.has(key(ref))) continue
-    if (namesFile(view.body, view.comments, pull.files)) continue
+    if (!pull || declared.has(key(ref))) continue
+    const apart = independent.has(key(ref)) ||
+      (!!pull.files && !namesFile(view.body, view.comments, pull.files))
     for (const issue of pull.closes) {
       if (!await waitsOnOwn(canon(issue))) continue
-      cyclic.add(ref)
+      const found = apart ? released : unsure
+      found.add(ref)
       break
     }
   }
-  return cyclic
+  return { released, unsure, unread }
 }
 
 /**
  * Queues again each waiting row, by rank, that waits on nothing but pull requests
  * {@link cyclicPulls} releases. Only a row whose reason is the queue's own `blocked by` words for
- * its `waitsOn` counts: a run that ended `waiting` stored its summary, and its wait stays. A ref is
- * still open unless `states` says closed or `finished` holds it, and every open one must be a pull
- * request that still holds ({@link pullHolds}); with any other, the row costs no `gh` call. A
- * failed read keeps the row. Returns one line per queued item.
+ * its `waitsOn` counts ({@link isBlockedReason}): a run that ended `waiting` stored its summary,
+ * and its wait stays. A ref is still open unless `states` says closed or `finished` holds it, and
+ * every open one must be a pull request that still holds ({@link pullHolds}); with any other, the
+ * row costs no `gh` call. A row that stays gets the reason {@link blockedReason} gives now, with
+ * its hint when the changed files are all that keeps it. A failed read keeps the row and its
+ * reason. Returns one line per queued item.
  */
 export async function requeueCycles(
   rows: Rows,
@@ -83,7 +93,7 @@ export async function requeueCycles(
   if (!states) return []
   const lines: string[] = []
   for (const item of waitingByRank(rows)) {
-    if (item.reason !== blockedReason(item.waitsOn ?? [])) continue
+    if (!isBlockedReason(item.reason, item.waitsOn ?? [])) continue
     const open = (item.waitsOn ?? []).filter((ref) =>
       states.get(ref.toLowerCase())?.open !== false && !finished.has(ref.toLowerCase())
     )
@@ -98,7 +108,16 @@ export async function requeueCycles(
     const view = await github.viewIssue(item.issue).catch(() => null)
     if (!view) continue
     const cyclic = await cyclicPulls(github, item.issue, view, pulls, open, canon)
-    if (cyclic.size < open.length) continue
+    if (cyclic.released.size < open.length) {
+      if (cyclic.unread) continue
+      const kept = open.every((ref) => cyclic.released.has(ref) || cyclic.unsure.has(ref))
+      const reason = blockedReason(item.waitsOn, kept ? [...cyclic.unsure] : [])
+      if (item.reason !== reason) {
+        item.reason = reason
+        rows.changed.add(item.issue)
+      }
+      continue
+    }
     item.status = QueueStatus.Queued
     item.reason = null
     item.waitsOn = []
