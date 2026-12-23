@@ -5,7 +5,7 @@ import { RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { ANSWER } from "@server/engine-runs/testing/sample.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import type { StarterDeps } from "./starter.ts"
+import { PLAN_DEADLINE_SEC, type StarterDeps } from "./starter.ts"
 import { batchReview } from "./batch-review.ts"
 
 const BASE = `a`.repeat(40)
@@ -165,7 +165,9 @@ Deno.test(`#1797 a missing read account is distinct from a reviewer rejection`, 
   expect(starts.length).toBe(2)
   finish(`VISIBLE`, 1)
   expect(await review(both)).toBe(`failed`)
-  expect(log.at(-1)).toBe(`batch review: shop design: verdict did not pass`)
+  expect(log.at(-1)).toBe(
+    `batch review: shop design: held: summary mismatch (/runs/${starts[1].id})`,
+  )
 })
 
 Deno.test(`batch failures report only the stage, never the patch or launcher error`, async () => {
@@ -283,4 +285,155 @@ Deno.test(`no room defers review and unsafe or incomplete patches never reach a 
     expect(await review()).toBe(`failed`)
   }
   expect(starts).toEqual([])
+})
+
+const PASSES = [`SECURITY AND CODE PASS ${BASE} ${HEAD}`, `NO VISIBLE CHANGE ${BASE} ${HEAD}`]
+const ROLES = [`code`, `design`]
+const LATE = new Date(NOW.getTime() + PLAN_DEADLINE_SEC * 1000 + 1)
+
+/** One thing wrong with an otherwise exact pass, and the reason the log must give for it. */
+const HOLDS: [string, (row: postgres.Row, state: { now: Date }) => void, string][] = [
+  [`three observations`, (row) => row.result.noticed = [`a`, `b`, `c`], `held: 3 observations`],
+  [`one observation`, (row) => row.result.noticed = [`a`], `held: 1 observation`],
+  [`an injection report`, (row) => row.result.injection = `x`, `held: injection report`],
+  [`an alert`, (row) => row.result.alert = `x`, `held: alert`],
+  [`an owner request`, (row) => row.result.needs_owner = `x`, `held: owner request`],
+  [`refused tool calls`, (row) => row.result.denied = [`x`], `held: refused tool calls`],
+  [`a mismatched summary`, (row) => row.result.summary = `x`, `held: summary mismatch`],
+  ...([[RunStatus.Blocked, `blocked`], [RunStatus.Parked, `parked`]] as const).map((
+    [status, name],
+  ): (typeof HOLDS)[number] => [
+    `a ${name} run with a mismatched summary and observations`,
+    (row) => {
+      row.status = status
+      Object.assign(row.result, { status: name, summary: `x`, noticed: [`a`, `b`] })
+    },
+    `held: status ${name}, summary mismatch, 2 observations`,
+  ]),
+  [
+    `every reason at once`,
+    (row) => {
+      row.status = RunStatus.Blocked
+      Object.assign(row.result, {
+        status: `blocked`,
+        summary: `x`,
+        noticed: [`a`, `b`, `c`],
+        injection: `x`,
+        alert: `x`,
+        needs_owner: `x`,
+        denied: [`x`],
+      })
+    },
+    `held: status blocked, summary mismatch, 3 observations, injection report, alert, ` +
+    `owner request, refused tool calls`,
+  ],
+  [
+    `a run still going past its deadline`,
+    (row, state) => {
+      row.status = RunStatus.Running
+      state.now = LATE
+    },
+    `review expired`,
+  ],
+  [
+    `a timed-out run with no result or end time`,
+    (row) => Object.assign(row, { status: RunStatus.Timeout, result: null, ended_at: undefined }),
+    `review expired`,
+  ],
+  [`a run that ended after its deadline`, (row) => row.ended_at = LATE, `review expired`],
+  [`a missing end time`, (row) => row.ended_at = undefined, `invalid run times`],
+  [
+    `an end before the start`,
+    (row) => row.ended_at = new Date(NOW.getTime() - 1),
+    `invalid run times`,
+  ],
+  ...([
+    [RunStatus.Stopped, `stopped`],
+    [RunStatus.Budget, `budget`],
+    [RunStatus.Turns, `turns`],
+    [RunStatus.Limited, `limited`],
+  ] as const).map(([status, name]): (typeof HOLDS)[number] => [
+    `a ${name} run`,
+    (row) => row.status = status,
+    `run ended ${name}`,
+  ]),
+  [
+    `a run without a result`,
+    (row) => Object.assign(row, { status: RunStatus.Failed, result: null }),
+    `run ended failed`,
+  ],
+  [`an error subtype`, (row) => row.result.subtype = `error`, `run ended done`],
+  [`a status mismatch`, (row) => row.result.status = `failed`, `invalid output`],
+  [`an answer missing a field`, (row) => delete row.result.noticed, `invalid output`],
+  [`another run's row`, (row) => row.issue = `acme/shop#1`, `run mismatch`],
+  [
+    `a failed lookup`,
+    (row) =>
+      Object.defineProperty(row, `name`, {
+        get() {
+          throw Error(`private`)
+        },
+      }),
+    `run lookup failed`,
+  ],
+]
+
+for (const [index, role] of ROLES.entries()) {
+  for (const [name, edit, reason] of HOLDS) {
+    Deno.test(`#1916 the ${role} review log names ${name} and links the run`, async () => {
+      const { review, starts, state, finish, log } = setup()
+      const ids = await review()
+      for (let before = 0; before < index; before++) finish(PASSES[before], before)
+      edit(finish(PASSES[index], index), state)
+      expect(await review(ids)).toBe(`failed`)
+      expect(log).toEqual([`batch review: shop ${role}: ${reason} (/runs/${starts[index].id})`])
+    })
+  }
+
+  Deno.test(`#1916 the ${role} review log never repeats the reviewer's words or the patch`, async () => {
+    const { review, state, finish, log } = setup()
+    state.diff = DIFF + `+MARK-diff\n`
+    const ids = await review()
+    for (let before = 0; before < index; before++) finish(PASSES[before], before)
+    const row = finish(`MARK-summary`, index)
+    Object.assign(row.result, {
+      noticed: [`MARK-noticed`],
+      alert: `MARK-alert`,
+      injection: `MARK-injection`,
+      needs_owner: `MARK-owner`,
+      denied: [`MARK-denied`],
+    })
+    expect(await review(ids)).toBe(`failed`)
+    row.result.answer_error = `MARK-answer`
+    delete row.result.noticed
+    expect(await review(ids)).toBe(`failed`)
+    row.result.subtype = `MARK-subtype`
+    expect(await review(ids)).toBe(`failed`)
+    expect(log.length).toBe(3)
+    expect(log.join(`\n`)).not.toContain(`MARK`)
+  })
+}
+
+Deno.test(`#1916 an exact clean pass from both reviewers logs nothing`, async () => {
+  const { review, finish, log } = setup()
+  const ids = await review()
+  finish(PASSES[0])
+  finish(PASSES[1], 1)
+  expect(await review(ids)).toBe(`passed`)
+  expect(log).toEqual([])
+})
+
+Deno.test(`#1916 a second reviewer that never started is logged without the first one's run`, async () => {
+  const { review, state, finish, log } = setup()
+  state.designThrows = true
+  const progress = await review()
+  finish(PASSES[0])
+  log.length = 0
+  expect(await review(progress)).toBe(`failed`)
+  state.safe = false
+  expect(await review(progress)).toBe(`failed`)
+  expect(log).toEqual([
+    `batch review: shop design: launch error`,
+    `batch review: shop design: secret scan did not pass`,
+  ])
 })

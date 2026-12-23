@@ -1223,9 +1223,12 @@ Only these two tool-free readers can switch. A full queue defers the next reader
 account is eligible, the dispatcher logs that reason and falls back to individual merges
 with the same 30-minute batch cooldown as a failed review.
 The reviews must confirm the combined diff is safe and changes nothing visible. Visible work
-returns to the individual gates. Publication takes a turn under the same CI queue limit as
-other PRs. A slow push keeps its repository lock while the pass continues. Later passes skip
-that repository until publication finishes, and shutdown waits for the result to be saved.
+returns to the individual gates. A pass with observations, an alert, an owner request, an injection
+report or refused tool calls still holds the batch. The dispatcher log names the reviewer, the
+reason and the run's page, and never the reviewer's words. Publication takes a turn under the
+same CI queue limit as other PRs. A slow push keeps its repository lock while the pass
+continues. Later passes skip that repository until publication finishes, and shutdown waits for
+the result to be saved.
 The dispatcher rechecks the sources and base before publication and again before a
 merge commit on the reviewed head. It closes out each original PR, even after a restart.
 

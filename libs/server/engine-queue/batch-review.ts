@@ -4,7 +4,7 @@ import { type } from "arktype"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RepositoryName, RunMode } from "@domain/engine"
 import type { SecretScan } from "@server/engine-pushes/scan.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { answerStatus } from "@server/engine-runs/final-status.ts"
 import { RunAnswer } from "@server/engine-runs/answer.ts"
 import { getRun } from "@server/engine-runs/store.ts"
@@ -72,8 +72,9 @@ export async function batchReview(
   let context = `batch review`
   let stage = `invalid input`
   let launchedCode: string | null = null
+  let page = ``
   const fail = (reason: string) => {
-    starter.log(`${context}: ${reason}`)
+    starter.log(`${context}: ${reason}${page}`)
     return `failed` as const
   }
   try {
@@ -111,6 +112,7 @@ export async function batchReview(
       context = `batch review: ${project} ${review.role}`
       const name = `batch ${review.role} ${base} ${head}`
       const verdict = `${review.pass} ${base} ${head}`
+      page = ids[index] ? ` (/runs/${ids[index]})` : ``
       if (ids[index]) {
         stage = `run lookup failed`
         const run = await getRun(sql, ids[index])
@@ -128,12 +130,25 @@ export async function batchReview(
         }
         const result = run.result
         const denied = result?.denied
+        if (run.status === RunStatus.Timeout || (run.endedAt?.getTime() ?? 0) > deadline) {
+          return fail(`review expired`)
+        }
+        if (!run.endedAt || run.endedAt < run.startedAt) return fail(`invalid run times`)
         if (
-          !run.endedAt || run.endedAt < run.startedAt || run.endedAt.getTime() > deadline ||
-          !result || !RunAnswer.allows(result) || answerStatus(result) !== run.status
-        ) return fail(`verdict did not pass`)
-        const warning = denied || result.injection !== null || result.alert !== null ||
-          result.needs_owner !== null || result.noticed.length
+          [RunStatus.Stopped, RunStatus.Budget, RunStatus.Turns, RunStatus.Limited]
+            .includes(run.status) || !result || result.subtype !== `success`
+        ) return fail(`run ended ${STATUS_NAMES[run.status]}`)
+        if (!RunAnswer.allows(result) || answerStatus(result) !== run.status) {
+          return fail(`invalid output`)
+        }
+        const notes = result.noticed.length
+        const warnings = [
+          notes && `${notes} observation${notes === 1 ? `` : `s`}`,
+          result.injection !== null && `injection report`,
+          result.alert !== null && `alert`,
+          result.needs_owner !== null && `owner request`,
+          denied && `refused tool calls`,
+        ].filter(Boolean)
         if (
           review.role === `code` && [RunStatus.Done, RunStatus.Failed].includes(run.status) &&
           result.summary.startsWith(reject)
@@ -149,15 +164,18 @@ export async function batchReview(
             files.set(source.pr, names)
           }
           const rejected = [...files.keys()]
-          return warning ? { rejected, holdOnly: true } : { rejected }
+          return warnings.length ? { rejected, holdOnly: true } : { rejected }
         }
         // Older readers could report a completed negative without identifying its sources.
         if (review.role === `code` && run.status === RunStatus.Failed && result.summary.trim()) {
           return { rejected: null }
         }
-        if (warning || run.status !== RunStatus.Done || result.summary !== verdict) {
-          return fail(`verdict did not pass`)
-        }
+        const holds = [
+          run.status !== RunStatus.Done && `status ${STATUS_NAMES[run.status]}`,
+          result.summary !== verdict && `summary mismatch`,
+          ...warnings,
+        ].filter(Boolean)
+        if (holds.length) return fail(`held: ${holds.join(`, `)}`)
         continue
       }
       if (poll) return null
