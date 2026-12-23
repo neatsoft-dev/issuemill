@@ -403,15 +403,22 @@ Deno.test(`the checkouts replace the last list, and the same list twice changes 
       inserted: 1,
       deleted: 1,
     })
-    expect(await sql`SELECT name, seen_at FROM engine_checkouts ORDER BY name`).toEqual([
-      { name: `seed`, seen_at: later },
-      { name: `zond`, seen_at: later },
+    const versions = () =>
+      sql`SELECT name, seen_at, ctid::text, xmin::text, xmax::text FROM engine_checkouts
+        ORDER BY name`
+    const before = await versions()
+    expect(before.map(({ name, seen_at }) => [name, seen_at])).toEqual([
+      [`seed`, NOW],
+      [`zond`, later],
     ])
-    expect(await recordCheckouts(sql, [`seed`, `zond`], later)).toEqual({
+    const again = new Date(NOW.getTime() + 86_400_000)
+    expect(await recordCheckouts(sql, [`seed`, `zond`], again)).toEqual({
       checkouts: 2,
       inserted: 0,
       deleted: 0,
     })
+    // Not one row is written or locked.
+    expect(await versions()).toEqual(before)
     expect(await recordCheckouts(sql, [], later)).toEqual({ checkouts: 0, inserted: 0, deleted: 2 })
   })
 })

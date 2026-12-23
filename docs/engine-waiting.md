@@ -60,8 +60,9 @@ outside the pass's transaction (so the `gh` calls hold no lock on the queue):
 1. **The gate.** The read is skipped when the newest `waiting_checks.checked_at` is under 10
    minutes old, or while another pass holds the read's session lock. The
    [dispatcher](engine-queue.md#when-a-pass-runs) runs a pass at least every 10 minutes.
-2. **Each repository**, one after another: its rows replace the old ones, its asks are mirrored
-   and its check time is stored, in one transaction. A failed read (`gh` failed, timed out or
+2. **Each repository**, one after another: its rows replace the old ones (only those that differ are
+   written), its asks are mirrored and its check time is stored, in one transaction. A failed read
+   (`gh` failed, timed out or
    answered an unexpected shape) stores its error in `waiting_checks` and keeps the repository's
    old rows and asks.
 3. **Repositories no longer read** lose their rows and checks, and their open GitHub asks close.

@@ -21,7 +21,13 @@ import {
 import { projectFull } from "@server/engine-queue/room.ts"
 import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { NO_FOCUS } from "@server/engine-queue/stops.ts"
-import { claimParked, claimPlan } from "@server/engine-queue/store.ts"
+import {
+  claimParked,
+  claimPlan,
+  readRelatedTargets,
+  RELATED_AT_MS,
+  saveBlockerStates,
+} from "@server/engine-queue/store.ts"
 import {
   dryTick,
   STALE_NOTE,
@@ -2138,6 +2144,84 @@ Deno.test(`a recorded related link takes the other issue's closed state on the n
     expect(await sql`SELECT kind, open FROM issue_links`).toEqual([
       { kind: `related`, open: false },
     ])
+  })
+})
+
+/** Every issue link with the marks any write or row lock leaves on it, by the issue it names. */
+const linkVersions = (sql: postgres.Sql) =>
+  sql`SELECT to_issue, kind, open, title, at, ctid::text, xmin::text, xmax::text
+    FROM issue_links ORDER BY to_issue, kind`
+
+Deno.test(`a tick that finds every linked issue as recorded writes no issue link, and one changed title is stored`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    const blocker = (n: number) => ({
+      number: n,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/acme/seed`,
+    })
+    fake.blockedBy.set(`${SHOP}#1`, [blocker(4), blocker(5)])
+    for (const n of [4, 5, 6]) {
+      fake.views.set(`acme/seed#${n}`, fake.view(issue(n, [`manual`]), `acme/seed`))
+    }
+    await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+      VALUES (${`${SHOP}#1`}, 'acme/seed#6', 'related', true, 'Issue 6', ${NOW})`
+    const pass = (ms: number) =>
+      tick({ ...deps(sql, fake), now: () => new Date(NOW.getTime() + ms) })
+    // The first pass finds the blockers, the second records them.
+    await pass(0)
+    await pass(1000)
+    const before = await linkVersions(sql)
+    expect(before.map((link) => [link.to_issue, link.kind])).toEqual([
+      [`acme/seed#4`, `blocked_by`],
+      [`acme/seed#5`, `blocked_by`],
+      [`acme/seed#6`, `related`],
+    ])
+    await pass(RELATED_AT_MS - 1)
+    expect(await linkVersions(sql)).toEqual(before)
+    // However old they get, only a related link's time moves: nothing orders blockers by it.
+    await pass(24 * RELATED_AT_MS)
+    expect((await linkVersions(sql)).slice(0, 2)).toEqual(before.slice(0, 2))
+    fake.views.set(`acme/seed#4`, {
+      ...fake.view(issue(4, [`manual`]), `acme/seed`),
+      title: `Renamed`,
+    })
+    await pass(25 * RELATED_AT_MS)
+    const [renamed, same] = await linkVersions(sql)
+    expect([renamed.title, renamed.at]).toEqual([
+      `Renamed`,
+      new Date(NOW.getTime() + 25 * RELATED_AT_MS),
+    ])
+    expect(same).toEqual(before[1])
+  })
+})
+
+Deno.test(`the refresh of related links still reaches every link in turn when one pass cannot read them all`, async () => {
+  await withSchema(async (sql) => {
+    const refs = [1, 2, 3, 4, 5].map((n) => `acme/seed#${n}`)
+    for (const ref of refs) {
+      await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+        VALUES (${`${SHOP}#1`}, ${ref}, 'related', true, ${NOW})`
+    }
+    /** One pass `minutes` after the links were recorded, reading two of them, none changed. */
+    const pass = (minutes: number) =>
+      sql.begin(async (tx) => {
+        const read = await readRelatedTargets(tx, 2)
+        const states = new Map(read.map((ref) => [ref, { open: true, title: null }]))
+        await saveBlockerStates(tx, [], states, new Date(NOW.getTime() + minutes * 60_000))
+        return read
+      })
+    const round = async (minutes: number[]) => {
+      const read: string[] = []
+      for (const at of minutes) read.push(...await pass(at))
+      return [...new Set(read)].sort()
+    }
+    expect(await round([60, 61, 62])).toEqual(refs)
+    expect(await round([120, 121, 122])).toEqual(refs)
+    // Frequent passes read the first two again until their time moves, 10 minutes after it last did.
+    const close = Array.from({ length: 10 }, (_, minute) => 123 + minute)
+    expect(await round(close)).toEqual(refs)
   })
 })
 

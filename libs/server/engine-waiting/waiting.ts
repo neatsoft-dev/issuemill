@@ -44,7 +44,7 @@ export interface WaitingOutcome {
   read: boolean
   /** The repositories read without an error. */
   repos: number
-  /** The `waiting` rows those reads wrote. */
+  /** The items those reads found waiting. */
   rows: number
   /** GitHub asks opened, opened again or given new options or reason. */
   opened: number
@@ -64,11 +64,11 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 /**
  * The read, then {@link closeStaleDecisions}, as of `now`. The read is skipped when the newest
  * `waiting_checks.checked_at` is under {@link WAITING_EVERY_MS} old, or while another call holds
- * its session lock. Each repository's read replaces its rows, mirrors them into `asks` and records
- * its check time, in one transaction; a failed read records its error and keeps its old rows. Rows,
- * checks and open GitHub asks of repositories no longer read go. A call that changed rows sends one
- * `engine_change` hint at the end, after every write committed; an unchanged re-read or a new check
- * time alone sends none. Never throws.
+ * its session lock. Each repository's read writes the rows that differ, mirrors them into `asks` and
+ * records its check time, in one transaction; a failed read records its error and keeps its old
+ * rows. Rows, checks and open GitHub asks of repositories no longer read go. A call that changed
+ * rows sends one `engine_change` hint at the end, after every write committed; an unchanged re-read
+ * or a new check time alone sends none. Never throws.
  */
 export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<WaitingOutcome> {
   const out: WaitingOutcome = {
@@ -183,19 +183,7 @@ async function readAll(
         now.getTime(),
       )
       const synced = await sql.begin(async (tx) => {
-        const before = await tx<WaitingRow[]>`DELETE FROM waiting WHERE project = ${project}
-          RETURNING kind, title, url, reason, author, since`
-        const after: WaitingRow[] = []
-        for (const row of rows) {
-          after.push(
-            ...await tx<WaitingRow[]>`INSERT INTO waiting
-              (project, kind, title, url, reason, author, since)
-            VALUES (${row.project}, ${row.kind}, ${row.title}, ${row.url}, ${row.reason},
-              ${row.author}, ${new Date(row.since)})
-            ON CONFLICT (project, url) DO NOTHING
-            RETURNING kind, title, url, reason, author, since`,
-          )
-        }
+        const changed = await saveWaiting(tx, project, rows)
         const synced = await syncGithubAsks(tx, project, rows, now, cut.length === 0)
         const gone = await closeGoneRedActions(
           tx,
@@ -205,7 +193,7 @@ async function readAll(
           pulls.length > WAITING_PULLS_LIMIT,
         )
         const check = await saveCheck(tx, repo, now, null)
-        return { ...synced, gone, changed: rowsChanged(before, after) + check }
+        return { ...synced, gone, changed: changed + check }
       })
       total.changed += synced.opened + synced.closed + synced.gone + synced.changed
       if (cut.length) out.errors.push(`waiting: ${repo}: cut ${cut.join(` and `)}`)
@@ -241,11 +229,33 @@ interface WaitingRow {
 const rowKey = (row: WaitingRow) =>
   JSON.stringify([row.kind, row.title, row.url, row.reason, row.author, row.since.getTime()])
 
-/** How many rows `before` and `after` do not share, compared on every column. */
-function rowsChanged(before: readonly WaitingRow[], after: readonly WaitingRow[]): number {
-  const a = new Set(before.map(rowKey))
-  const b = new Set(after.map(rowKey))
-  return [...a].filter((key) => !b.has(key)).length + [...b].filter((key) => !a.has(key)).length
+/**
+ * Makes `project`'s `waiting` rows those of `items`, the first one of each URL. A row that stays the
+ * same in every column is not written. Answers how many rows it deleted and inserted.
+ */
+async function saveWaiting(
+  tx: postgres.TransactionSql,
+  project: string,
+  items: readonly WaitingItem[],
+): Promise<number> {
+  const wanted = new Map<string, WaitingRow>()
+  for (const { kind, title, url, reason, author, since } of items) {
+    if (wanted.has(url)) continue
+    wanted.set(url, { kind, title, url, reason, author, since: new Date(since) })
+  }
+  const before = await tx<WaitingRow[]>`
+    SELECT kind, title, url, reason, author, since FROM waiting WHERE project = ${project}`
+  const gone: string[] = []
+  for (const row of before) {
+    const now = wanted.get(row.url)
+    if (now && rowKey(now) === rowKey(row)) wanted.delete(row.url)
+    else gone.push(row.url)
+  }
+  if (gone.length) {
+    await tx`DELETE FROM waiting WHERE project = ${project} AND url = ANY(${gone}::text[])`
+  }
+  for (const row of wanted.values()) await tx`INSERT INTO waiting ${tx({ project, ...row })}`
+  return gone.length + wanted.size
 }
 
 /**

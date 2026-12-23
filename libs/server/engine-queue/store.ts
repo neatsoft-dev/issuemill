@@ -696,6 +696,13 @@ export async function lockTick(tx: postgres.TransactionSql): Promise<boolean> {
 export const BLOCKER_TITLE_MAX = 300
 
 /**
+ * How old the `at` of an open `related` link gets before {@link saveBlockerStates} moves it although
+ * nothing else changed. {@link readRelatedTargets} reads the oldest first, so a link just read must
+ * get younger than the ones still to read, or a pass would read the same ones for good.
+ */
+export const RELATED_AT_MS = 10 * 60_000
+
+/**
  * The other issue of every open `related` link in `issue_links`, at most `limit`, the one recorded
  * longest ago first, so {@link refreshBlockers} in `build.ts` reads their states too.
  */
@@ -714,8 +721,10 @@ export async function readRelatedTargets(
  * `build.ts`) in `issue_links` at `now`: every recorded link to a refreshed issue, "blocked by" or
  * "related", takes its state, and each of `waiting`'s links to one is recorded, so the report and
  * the run page read it with no GitHub call of their own. A ref `states` lacks keeps what was
- * recorded. A link a run wrote after `tx` first read (`saveIssueLink` in `engine-runs/store.ts`)
- * is newer and stays as that run wrote it ({@link unlessChanged}). Answers one line per write left.
+ * recorded. A link that already says the same is neither written nor locked, so its `at` is when it
+ * last changed; only an open "related" link's moves again once {@link RELATED_AT_MS} old. A link a
+ * run wrote after `tx` first read (`saveIssueLink` in `engine-runs/store.ts`) is newer and stays as
+ * that run wrote it ({@link unlessChanged}). Answers one line per write left.
  */
 export async function saveBlockerStates(
   tx: postgres.TransactionSql,
@@ -724,12 +733,14 @@ export async function saveBlockerStates(
   now: Date,
 ): Promise<string[]> {
   const lines: string[] = []
+  const stale = new Date(now.getTime() - RELATED_AT_MS)
   for (const [ref, state] of states) {
     const done = await unlessChanged(
       tx,
       async (inner) =>
         await inner`UPDATE issue_links SET open = ${state.open}, at = ${now}
-        WHERE lower(to_issue) = ${ref}`,
+        WHERE lower(to_issue) = ${ref} AND (open <> ${state.open}
+          OR (kind = 'related' AND open AND at <= ${stale}))`,
     )
     if (!done) lines.push(`kept the links to ${ref} as one changed during the pass`)
   }
@@ -738,10 +749,15 @@ export async function saveBlockerStates(
       const state = states.get(ref.toLowerCase())
       if (!state) continue
       const title = state.title?.slice(0, BLOCKER_TITLE_MAX) ?? null
+      // An upsert locks the row it conflicts with, which is a write too, so ask first.
       const done = await unlessChanged(tx, async (inner) =>
         await inner`
           INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
-          VALUES (${item.issue}, ${ref}, 'blocked_by', ${state.open}, ${title}, ${now})
+          SELECT ${item.issue}, ${ref}, 'blocked_by', ${state.open}, ${title}, ${now}
+           WHERE NOT EXISTS (SELECT 1 FROM issue_links
+             WHERE lower(from_issue) = lower(${item.issue}) AND lower(to_issue) = lower(${ref})
+               AND kind = 'blocked_by' AND open = ${state.open}
+               AND title IS NOT DISTINCT FROM COALESCE(${title}, title))
           ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
           SET open = EXCLUDED.open, title = COALESCE(EXCLUDED.title, issue_links.title),
             at = EXCLUDED.at`)

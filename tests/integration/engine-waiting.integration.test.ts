@@ -363,6 +363,45 @@ Deno.test(`an answer of the wrong shape fails only its repository's read`, async
   })
 })
 
+/** Every `waiting` row with the marks any write or row lock leaves on it. */
+const waitingVersions = (sql: postgres.Sql) =>
+  sql`SELECT *, ctid::text, xmin::text, xmax::text FROM waiting ORDER BY project, url COLLATE "C"`
+
+Deno.test(`a read writes only the waiting rows that came, went or changed`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    const before = await waitingVersions(sql)
+    fake.waitingIssues.set(SHOP, [
+      ghIssue(SHOP, 1, [`manual`], { body: MANUAL_BODY }),
+      ghIssue(SHOP, 2, [`needs-decision`], { body: DECISION_BODY, title: `Renamed` }),
+      ghIssue(SHOP, 6, [`manual`]),
+    ])
+    const outcome = await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))
+    expect(outcome.errors).toEqual([])
+    const row = (n: number, title: string, kind: string, reason: string) => [
+      `shop`,
+      kind,
+      title,
+      url(SHOP, `issues`, n),
+      reason,
+      `acme`,
+      UPDATED,
+    ]
+    const kept = EXPECTED_ROWS.filter(([, , title]) => !/^Issue [234]$/.test(title))
+    expect(await waitingRows(sql)).toEqual([
+      ...kept.slice(0, 2),
+      row(2, `Renamed`, `question`, REASONS.pick),
+      row(6, `Issue 6`, `manual`, REASONS.manual),
+      ...kept.slice(2),
+    ])
+    const written = (await waitingVersions(sql))
+      .filter((now) => !before.some((old) => old.url === now.url && old.xmin === now.xmin))
+    expect(written.map((now) => now.title)).toEqual([`Renamed`, `Issue 6`])
+  })
+})
+
 Deno.test(`an empty mirror keeps live and shadow queue asks open across reads (#1551)`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP)
@@ -370,7 +409,7 @@ Deno.test(`an empty mirror keeps live and shadow queue asks open across reads (#
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
     const snapshot = async () => ({
-      waiting: await sql`SELECT * FROM waiting ORDER BY project, url`,
+      waiting: await waitingVersions(sql),
       asks: await sql`SELECT *, xmin::text AS version FROM asks ORDER BY id`,
     })
     const before = await snapshot()

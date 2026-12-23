@@ -2009,7 +2009,7 @@ Deno.test(`a pass keeps the blocker links a run writes during the pass`, async (
     await sql`UPDATE queue_items SET waits_on = ${[`acme/shop#2`, `acme/shop#3`]}::text[]
       WHERE issue = ${ISSUE}`
     await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
-      VALUES (${ISSUE}, 'acme/shop#2', 'blocked_by', true, 'Two', ${NOW})`
+      VALUES (${ISSUE}, 'acme/shop#2', 'blocked_by', false, 'Two', ${NOW})`
     const gh = shopGh()
     for (const n of [2, 3]) gh.views.set(`acme/shop#${n}`, gh.view(issue(n), `acme/shop`))
     // The run that ends waiting links both blockers (`saveIssueLink` in `engine-runs/store.ts`).

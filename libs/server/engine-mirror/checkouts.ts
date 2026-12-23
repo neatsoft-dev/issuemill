@@ -68,8 +68,8 @@ export interface CheckoutCounts {
 
 /**
  * Replaces the recorded checkouts with `names`, in one transaction: names gone are deleted, new
- * ones inserted with `now`, and a name seen again keeps its row but gets `now`. A second pass with
- * the same names inserts and deletes nothing.
+ * ones inserted with `now`, and a name seen again keeps its row as it is, so `seen_at` is when the
+ * name was first recorded. A second pass with the same names writes nothing.
  */
 export async function recordCheckouts(
   sql: postgres.Sql,
@@ -82,11 +82,10 @@ export async function recordCheckouts(
     const inserted = await tx`
       INSERT INTO engine_checkouts (name, seen_at)
       SELECT unnest(${[...names]}::text[]), ${now}
-      ON CONFLICT (name) DO UPDATE SET seen_at = EXCLUDED.seen_at
-      RETURNING (xmax = 0) AS inserted`
+      ON CONFLICT (name) DO NOTHING`
     return {
       checkouts: names.length,
-      inserted: inserted.filter((row) => row.inserted).length,
+      inserted: inserted.count,
       deleted: deleted.count,
     }
   }) as CheckoutCounts

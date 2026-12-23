@@ -81,8 +81,9 @@ the folder has a different name.
   name's case included. Only that file is read: no `git` process, no GitHub call. A worktree,
   whose `.git` is a file, and a missing or unreadable config are skipped.
 
-The names replace the rows of `engine_checkouts (name, seen_at)` in one transaction, and one JSON
-line reports them: `{"msg":"engine-mirror checkouts","checkouts":7,"inserted":0,"deleted":0}`.
+The names replace the rows of `engine_checkouts (name, seen_at)` in one transaction: a name already
+there keeps its row unwritten, so `seen_at` is when it was first recorded. One JSON line reports
+them: `{"msg":"engine-mirror checkouts","checkouts":7,"inserted":0,"deleted":0}`.
 With `ENGINE_CODE_ROOT` unset, the line says the step was skipped and the last list stays. A root
 that does not exist fails the step, keeps the last list, and makes the run exit with 1, so a wrong
 path never empties the list. A failed mirror pass still records the checkouts, and the run exits

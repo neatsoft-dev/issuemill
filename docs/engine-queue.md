@@ -331,7 +331,9 @@ Any other database error still fails the whole pass, which starts nothing.
    call that fails adds one line and its issues count as open until a later tick) and records it
    in `issue_links`, for each recorded link to that issue of either kind and for each waiting
    item's own, so the report and the run page read it with no GitHub
-   call of their own. Then each waiting or blocked item whose own issue is closed is dropped as `closed`, with
+   call of their own. A link that already says the same is not written, except that an open
+   `related` one takes the pass's time once its own is 10 minutes old, which keeps the oldest-first
+   turns going. Then each waiting or blocked item whose own issue is closed is dropped as `closed`, with
    what it waited on and its handoff: its repository's open issues were just read (fewer than
    1,000, so the list is whole) and do not hold it, no parked run stored merges for it, and GitHub,
    asked for that one issue, answers it closed or gone. An issue moved to another repository is
