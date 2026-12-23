@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { NO_FILTERS } from "@domain/engine"
 import { UserRole } from "@domain/identity"
-import { viewerOverview } from "@server/engine-overview/read-overview.ts"
+import { readEngineOverview, viewerOverview } from "@server/engine-overview/read-overview.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { readRunList, readRunPage } from "@server/engine-overview/runs.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
@@ -142,9 +142,9 @@ Deno.test(`only a visible account with a live sign-in hold asks for help, once (
     const until = new Date(NOW.getTime() + 3_600_000)
     await sql`INSERT INTO engine_account_holds (account, until, run_id, sign_in)
       VALUES ('own', ${until}, ${id}, true), ('client', ${until}, ${RUNS.notesClient.id}, true)`
-    const actions = async (at: Date) =>
-      (await viewerOverview(app, () => Promise.reject(Error(`unexpected shared read`)), viewer, at))
-        ?.signIns ?? []
+    const read: Parameters<typeof viewerOverview>[1] = (rows, groups) =>
+      readEngineOverview(app, NOW, rows, groups)
+    const actions = async (at: Date) => (await viewerOverview(app, read, viewer, at))?.signIns ?? []
     expect(await actions(NOW)).toEqual([{ id, account: `own`, name: `Weekly kit` }])
     expect((await readEngineRun(app, id, NOW, scope))?.signInAccount).toBe(`own`)
     expect((await readRunList(app, scope)).find((run) => run.id === id)?.signInAccount).toBe(`own`)

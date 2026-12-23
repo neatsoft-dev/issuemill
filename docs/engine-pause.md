@@ -62,7 +62,9 @@ the projects read's `pauseUntil` (`readProjectList`) for the own pause, and the 
 `banner.pausedUntil` for the pause a pass obeys, `null` for the mirrored one, which has no end
 (`readPassActivePause` in `libs/server/engine-queue/own-settings.ts`). The server sends no hint
 when an end passes, so the SPA's stores for Limits and Now read again one second after it
-(`watchPauseEnd` in `apps/spa/src/state/pause-end.ts`), showing the pause ended at once.
+(`watchPauseEnd` in `apps/spa/src/state/pause-end.ts`), showing the pause ended at once. The
+overview the server keeps in memory may be older than the end, so each answer drops a pause whose
+end has come (`withoutEndedPause` in `libs/server/engine-overview/read-overview.ts`).
 
 ## A failing account is held
 

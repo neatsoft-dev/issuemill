@@ -34,7 +34,8 @@ import { readDaily } from "./daily.ts"
 import { readKpis, readTodayMicros } from "./kpis.ts"
 import { readOutcomes } from "./outcomes.ts"
 import { readProjectNames } from "./projects.ts"
-import { projectScope } from "./project-scope.ts"
+import type { OverviewCache } from "./overview-cache.ts"
+import { type ProjectGroupIds, projectScope } from "./project-scope.ts"
 import { QUEUE_SHOWN, readQueue } from "./queue.ts"
 import { readRunning, readRuns } from "./runs.ts"
 import { readSlowSteps } from "./slow-steps.ts"
@@ -51,16 +52,19 @@ import { readWaiting } from "./waiting.ts"
  * before their caps, so other groups' rows never push a viewer's own out, and so are the totals:
  * today's spend, the key figures, the daily spend and the queue's counts, by a project page's
  * rules, and the sum of the limits is of its groups. The rest is read whole: cut it with
- * {@link scopedOverview}.
+ * {@link scopedOverview}. `groups` is the mapping to count by, read in the snapshot when not given.
  */
 export async function readEngineOverview(
   sql: postgres.Sql,
   now: Date,
   scope: GroupScope | null = null,
+  groups?: ProjectGroupIds,
 ): Promise<EngineOverview> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    const sees = scope === null ? undefined : projectScope(scope, await readProjectGroups(db)).sees
+    const sees = scope === null
+      ? undefined
+      : projectScope(scope, groups ?? await readProjectGroups(db)).sees
     return await readCards(db, now, null, await readProjectNames(db), scope, sees)
   })
 }
@@ -286,15 +290,15 @@ export function scopedOverview(
 /**
  * Now for `viewer`, cut to the groups it sees now, or to `group`'s rows (plus those of no group
  * for an administrator) when given ({@link readSelectedScope}); `null` when `viewer` is no member
- * of `group`, read before anything else. A scope that sees every group gets the overview of all
- * projects that the SPA and the admin app share from the fresh cache (`shared`), with the
- * engine's totals; any other gets its own projects and their totals read before the caps
- * (uncached), so other groups' rows never push its own out. The scope is read per request and
- * never cached.
+ * of `group`, read before anything else. The overview comes from the cache the SPA and the admin
+ * app share (`kept`): a scope that sees every group gets the host's, with the engine's totals; any
+ * other one of its own projects and their totals, read before the caps, so other groups' rows never
+ * push its own out. The scope and each project's group are read per request and never cached, and a
+ * timed pause that ended since the kept read is dropped ({@link withoutEndedPause}).
  */
 export async function viewerOverview(
   sql: postgres.Sql,
-  shared: () => Promise<EngineOverview>,
+  kept: OverviewCache["get"],
   viewer: { id: number; role: UserRole | null },
   now: Date,
   group: string | null = null,
@@ -302,12 +306,13 @@ export async function viewerOverview(
   const scope = (await readSelectedScope(sql, viewer.id, viewer.role, group))?.rows
   if (scope === undefined) return null
   const groups = await readProjectGroups(sql)
-  const overview = scopedOverview(
-    projectScope(scope, groups).seesAll
-      ? await shared()
-      : await readEngineOverview(sql, now, scope),
-    scope,
-    groups,
+  const overview = withoutEndedPause(
+    scopedOverview(
+      await kept(projectScope(scope, groups).seesAll ? null : scope, groups),
+      scope,
+      groups,
+    ),
+    now,
   )
   // The account is the hold's primary key. Recheck it outside the shared overview cache so an
   // expired hold, a successful new run or a change of account group removes the request.
@@ -331,6 +336,16 @@ export async function viewerOverview(
   )
     .map(({ id, name, account }) => ({ id, name, account }))
   return { ...overview, signIns }
+}
+
+/**
+ * `overview` without a timed pause whose end has come by `now`. A kept overview can be older than
+ * the end, and the page reads only once when it passes (docs/engine-pause.md).
+ */
+export function withoutEndedPause(overview: EngineOverview, now: Date): EngineOverview {
+  const { pausedUntil } = overview.banner
+  if (!pausedUntil || Date.parse(pausedUntil) > now.getTime()) return overview
+  return { ...overview, banner: { ...overview.banner, paused: null, pausedUntil: null } }
 }
 
 /** The cards only the overview of all projects shows, as the old dashboard had them. */

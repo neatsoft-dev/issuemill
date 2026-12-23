@@ -34,77 +34,12 @@ function setup() {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe(`fresh cache`, () => {
-  it(`shares a cold refresh and reads again even when the answer is young`, async () => {
-    const { cache, reads } = setup()
-    const first = cache.refresh(`a`)
-    const joined = cache.refresh(`a`)
-    expect(reads).toHaveLength(1)
-    reads[0].resolve(1)
-    expect(await Promise.all([first, joined])).toEqual([1, 1])
-    const next = cache.refresh(`a`)
-    expect(reads).toHaveLength(2)
-    reads[1].resolve(2)
-    expect(await next).toBe(2)
-    expect(await cache.get(`a`)).toBe(2)
-  })
-
-  for (const outcome of [`succeeds`, `fails`]) {
-    it(`shares one refresh after a read started before a soft mark ${outcome}`, async () => {
-      const { cache, reads } = setup()
-      cache.warm(`a`)
-      cache.markStale()
-      const first = cache.refresh(`a`)
-      const joined = cache.refresh(`a`)
-      expect(reads).toHaveLength(1)
-      if (outcome === `fails`) reads[0].reject(new Error(`database down`))
-      else reads[0].resolve(1)
-      await settle()
-      expect(reads).toHaveLength(2)
-      if (outcome === `succeeds`) expect(await cache.get(`a`)).toBe(1)
-      reads[1].resolve(2)
-      expect(await Promise.all([first, joined])).toEqual([2, 2])
-    })
-  }
-
-  it(`rejects a failed refresh and lets the caller retry`, async () => {
-    const { cache, reads, errors } = setup()
-    const failed = cache.refresh(`a`)
-    reads[0].reject(new Error(`database down`))
-    await expect(failed).rejects.toThrow(`database down`)
-    expect(errors).toEqual([])
-    const retry = cache.refresh(`a`)
-    expect(reads).toHaveLength(2)
-    reads[1].resolve(2)
-    expect(await retry).toBe(2)
-  })
-
-  it(`keeps a slow read across soft marks while one queued read serves waiting callers`, async () => {
-    const { cache, reads, running } = setup()
-    cache.warm(`a`)
-    cache.markStale()
-    const waiting = cache.get(`a`)
-    cache.markStale()
-    cache.warm(`a`)
-    const alsoWaiting = cache.get(`a`)
-    expect(reads).toHaveLength(1)
-    reads[0].resolve(1)
-    await settle()
-    expect(reads).toHaveLength(2)
-    expect(await cache.get(`a`)).toBe(1)
-    reads[1].resolve(2)
-    expect(await Promise.all([waiting, alsoWaiting])).toEqual([2, 2])
-    expect(await cache.get(`a`)).toBe(2)
-    expect(reads).toHaveLength(2)
-    expect(running()).toBe(1)
-  })
-
-  it(`refreshes a marked young answer and retries after failure without extending its age`, async () => {
+  it(`retries a failed background read without extending the answer's age`, async () => {
     const { cache, reads, errors, tick } = setup()
     const first = cache.get(`a`)
-    cache.markStale()
     reads[0].resolve(1)
     await first
-    tick(50)
+    tick(101)
     expect(await cache.get(`a`)).toBe(1)
     expect(reads).toHaveLength(2)
     const failure = new Error(`database down`)
@@ -113,7 +48,7 @@ describe(`fresh cache`, () => {
     expect(errors).toEqual([failure])
     expect(await cache.get(`a`)).toBe(1)
     expect(reads).toHaveLength(3)
-    tick(950)
+    tick(899)
     expect(await cache.get(`a`)).toBe(1)
     tick(1)
     const expired = cache.get(`a`)
@@ -123,16 +58,15 @@ describe(`fresh cache`, () => {
     expect(reads).toHaveLength(3)
   })
 
-  it(`never revives a stored or pending answer across hard invalidation and soft marks`, async () => {
-    const { cache, reads } = setup()
+  it(`never revives a stored or pending answer after an invalidation`, async () => {
+    const { cache, reads, tick } = setup()
     const first = cache.get(`a`)
     reads[0].resolve(1)
     await first
-    cache.markStale()
+    tick(101)
     expect(await cache.get(`a`)).toBe(1)
     expect(reads).toHaveLength(2)
     cache.invalidate()
-    cache.markStale()
     const after = cache.get(`a`)
     reads[1].resolve(2)
     await settle()
@@ -237,12 +171,11 @@ describe(`fresh cache`, () => {
     expect(running()).toBe(1)
   })
 
-  it(`shares the one waiting read with every later request, warm and change`, async () => {
+  it(`shares the one waiting read with every later request and change`, async () => {
     const { cache, reads, running } = setup()
     void cache.get(`a`)
     cache.invalidate()
     const first = cache.get(`a`)
-    cache.warm(`a`)
     cache.invalidate()
     const second = cache.get(`a`)
     expect(reads).toHaveLength(1)
@@ -292,14 +225,6 @@ describe(`fresh cache`, () => {
     await settle()
     void cache.get(`a`)
     expect(reads).toHaveLength(2)
-  })
-
-  it(`warms a key so the next request joins the read under way`, () => {
-    const { cache, reads } = setup()
-    cache.warm(`a`)
-    expect(reads).toHaveLength(1)
-    void cache.get(`a`)
-    expect(reads).toHaveLength(1)
   })
 
   it(`drops the oldest key past the limit`, async () => {

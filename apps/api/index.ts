@@ -38,6 +38,7 @@ import {
   readSelectedScope,
 } from "@server/engine-settings/groups.ts"
 import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
+import { createOverviewCache } from "@server/engine-overview/overview-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readDigestListFor, readDigestPageFor } from "@server/engine-report/history.ts"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
@@ -283,15 +284,14 @@ app.route(
 )
 // Now and the project pages take seconds to read, so their last answers wait in memory
 // (docs/engine-overview.md, "Live updates").
-const ALL_PROJECTS = `all`
 const overviewCacheOptions = {
   maxAgeMs: 15_000,
   maxServedAgeMs: 5 * 60_000,
   maxEntries: 200,
   onError: (error: unknown) => log(`error: cannot refresh the engine overview`, error),
 }
-const allProjectsOverview = createFreshCache(
-  () => readEngineOverview(sql, new Date()),
+const overviews = createOverviewCache(
+  (scope, groups) => readEngineOverview(sql, new Date(), scope, groups),
   overviewCacheOptions,
 )
 const projectOverviews = createFreshCache(
@@ -317,11 +317,10 @@ app.route(
     keepChatImage: (userId, image, now) => keepChatImage(sql, userId, image, now),
     chatImage: (id, userId) => readChatImage(sql, id, userId),
     deleteChatImage: (id, userId) => deleteChatImage(sql, id, userId),
-    // Now is cut to the viewer's groups, or the selected group's rows (`viewerOverview`). A scope
-    // that sees every group shares one cached read; any other reads its own rows and totals before
-    // the caps, uncached.
+    // Now is cut to the viewer's groups, or the selected group's rows (`viewerOverview`), from one
+    // cached read per scope.
     overview: (_now, viewer, group) =>
-      viewerOverview(sql, () => allProjectsOverview.get(ALL_PROJECTS), viewer, new Date(), group),
+      viewerOverview(sql, overviews.get, viewer, new Date(), group),
     pushes: () => readPushStatus(sql),
     roleOf: (userId) => liveUserRole(sql, userId),
     // A project's page is read once for all and cut to the viewer's groups (`scopedPage`).
@@ -428,7 +427,7 @@ app.route(
       resetByAddress: rateLimits.resetByAddress,
       emit,
       now: () => new Date(),
-      engineOverview: () => allProjectsOverview.get(ALL_PROJECTS),
+      engineOverview: overviews.get,
       cursorSecret: config.authCookieSecret,
       cacheConnected: isCacheConnected,
       fileStoreReachable: files.isReachable,
@@ -720,11 +719,10 @@ if (config.isDev) {
 
 // Group changes and access losses announced by Postgres become hints on the open sockets.
 await listenForGroupNews(listenSql, realtime, log)
-// A batch of engine changes becomes a hint once the overview is fresh.
+// A batch of engine changes discards the kept pages and becomes a hint.
 await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log, {
-  overview: allProjectsOverview,
+  overview: overviews,
   projects: projectOverviews,
-  key: ALL_PROJECTS,
 })
 // A change to a person's inbox becomes a hint on their sockets; the page reads the count.
 await listenForInboxNews(listenSql, realtime)

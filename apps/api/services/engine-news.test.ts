@@ -25,6 +25,8 @@ function fixture(time: FakeTime) {
   const state = {
     version: 1,
     rejectListen: false,
+    pageOpen: true,
+    overviewFails: false,
     overview: Promise.resolve(),
     readers: Promise.resolve(),
     project: Promise.resolve(),
@@ -36,7 +38,8 @@ function fixture(time: FakeTime) {
     onError: () => events.push(`cache error`),
   }
   const overview = createFreshCache(() => {
-    events.push(`refresh`)
+    events.push(`read`)
+    if (state.overviewFails) return Promise.reject(new Error(`database down`))
     const version = state.version
     return state.overview.then(() => version)
   }, options)
@@ -65,20 +68,26 @@ function fixture(time: FakeTime) {
         },
         {
           notifyEngineChange(ids) {
-            pages.push(Promise.all([overview.get(`all`), projects.get(`one`)]))
-            return events.push(`hint ${ids}`)
+            const sent = events.push(`hint ${ids}`)
+            if (!state.pageOpen) return sent
+            const page = Promise.all([overview.get(`all`), projects.get(`one`)])
+            // A test that expects the read to fail awaits it later.
+            page.catch(() => {})
+            pages.push(page)
+            return sent
           },
         },
         () => events.push(`error`),
-        { overview, projects, key: `all` },
+        { overview, projects },
       ),
   }
 }
 
-const batch = [`refresh`, `readers`, `hint 7`]
+/** A flush, then the read of the page that got its hint. */
+const batch = [`readers`, `hint 7`, `read`]
 
 describe(`engine news`, () => {
-  it(`reads and hints once per second of sustained notices, never while idle`, async () => {
+  it(`hints once per second of sustained notices, never while idle`, async () => {
     using time = new FakeTime()
     const h = fixture(time)
     await h.start()
@@ -97,6 +106,29 @@ describe(`engine news`, () => {
     expect(h.pages.length).toBe(2)
   })
 
+  it(`reads no overview for a batch while no page asks`, async () => {
+    using time = new FakeTime()
+    const h = fixture(time)
+    await h.start()
+    await h.overview.get(`all`)
+    h.events.length = 0
+    h.state.pageOpen = false
+    h.change()
+    await h.advance(5000)
+    expect(h.events).toEqual([`readers`, `hint 7`])
+  })
+
+  it(`sends the hint even when overview reads fail`, async () => {
+    using time = new FakeTime()
+    const h = fixture(time)
+    await h.start()
+    h.state.overviewFails = true
+    h.change()
+    await h.advance(5000)
+    expect(h.events).toEqual(batch)
+    await expect(h.pages[0]).rejects.toThrow(`database down`)
+  })
+
   it(`batches a reconnect and catches up even without a write`, async () => {
     using time = new FakeTime()
     const h = fixture(time)
@@ -108,87 +140,83 @@ describe(`engine news`, () => {
     expect(h.events).toEqual(batch)
   })
 
-  it(`serves the previous overview during refresh and skips a pre-change project read on hint`, async () => {
+  it(`gives a page reading on the hint data from after the change, for the overview and the project page`, async () => {
     using time = new FakeTime()
     const h = fixture(time)
     await h.start()
     await h.overview.get(`all`)
     await h.projects.get(`one`)
-    h.events.length = 0
-    const project = Promise.withResolvers<void>()
-    h.state.project = project.promise
-    const old = h.projects.refresh(`one`)
-    const refresh = Promise.withResolvers<void>()
-    h.state.overview = refresh.promise
-    const before = h.overview.refresh(`all`)
     h.state.version++
     h.change()
     await h.advance(1000)
-    expect(h.events).toEqual([`refresh`])
-    expect(await h.overview.get(`all`)).toBe(1)
-    refresh.resolve()
-    expect(await before).toBe(1)
-    await h.advance(0)
-    expect(h.events).toEqual([`refresh`, ...batch])
-    project.resolve()
-    expect(await old).toBe(1)
     expect(await h.pages[0]).toEqual([2, 2])
   })
 
-  for (const phase of [`overview`, `readers`] as const) {
-    it(`serializes a final batch for writes during ${phase}`, async () => {
-      using time = new FakeTime()
-      const h = fixture(time)
-      await h.start()
-      const gate = Promise.withResolvers<void>()
-      h.state[phase] = gate.promise
-      h.change()
-      await h.advance(1000)
-      h.state.version++
-      h.change()
-      h.change()
-      await h.advance(2000)
-      expect(h.events).toEqual(phase === `overview` ? [`refresh`] : [`refresh`, `readers`])
-      gate.resolve()
-      await h.advance(3000)
-      expect(h.events).toEqual([...batch, ...batch])
-      expect(await h.pages[1]).toEqual([2, 2])
-    })
+  it(`never gives a page reading on the hint a read that started before the change`, async () => {
+    using time = new FakeTime()
+    const h = fixture(time)
+    await h.start()
+    const gate = Promise.withResolvers<void>()
+    h.state.overview = gate.promise
+    h.state.project = gate.promise
+    const old = Promise.all([h.overview.get(`all`), h.projects.get(`one`)])
+    h.state.version++
+    h.change()
+    await h.advance(1000)
+    gate.resolve()
+    expect(await old).toEqual([1, 1])
+    expect(await h.pages[0]).toEqual([2, 2])
+  })
 
-    it(`logs a failed ${phase} and retries after a second without another write`, async () => {
-      using time = new FakeTime()
-      const h = fixture(time)
-      await h.start()
-      const gate = Promise.withResolvers<void>()
-      h.state[phase] = gate.promise
-      h.change()
-      await h.advance(1000)
-      gate.reject(new Error(phase))
-      h.state[phase] = Promise.resolve()
-      await h.advance(999)
-      const failed = phase === `overview` ? [`refresh`, `error`] : [`refresh`, `readers`, `error`]
-      expect(h.events).toEqual(failed)
-      await h.advance(1)
-      expect(h.events).toEqual([...failed, ...batch])
-    })
+  it(`serializes a final batch for writes during a flush`, async () => {
+    using time = new FakeTime()
+    const h = fixture(time)
+    await h.start()
+    const gate = Promise.withResolvers<void>()
+    h.state.readers = gate.promise
+    h.change()
+    await h.advance(1000)
+    h.state.version++
+    h.change()
+    h.change()
+    await h.advance(2000)
+    expect(h.events).toEqual([`readers`])
+    gate.resolve()
+    await h.advance(3000)
+    expect(h.events).toEqual([...batch, ...batch])
+    expect(await h.pages[1]).toEqual([2, 2])
+  })
 
-    it(`stops during ${phase} without sending or retrying`, async () => {
-      using time = new FakeTime()
-      const h = fixture(time)
-      const stop = await h.start()
-      const gate = Promise.withResolvers<void>()
-      h.state[phase] = gate.promise
-      h.change()
-      await h.advance(1000)
-      h.change()
-      await stop()
-      gate.resolve()
-      await h.advance(5000)
-      expect(h.events).toEqual(
-        phase === `overview` ? [`refresh`, `unlisten`] : [`refresh`, `readers`, `unlisten`],
-      )
-    })
-  }
+  it(`logs a failed operator lookup and retries after a second without another write`, async () => {
+    using time = new FakeTime()
+    const h = fixture(time)
+    await h.start()
+    const gate = Promise.withResolvers<void>()
+    h.state.readers = gate.promise
+    h.change()
+    await h.advance(1000)
+    gate.reject(new Error(`database down`))
+    h.state.readers = Promise.resolve()
+    await h.advance(999)
+    expect(h.events).toEqual([`readers`, `error`])
+    await h.advance(1)
+    expect(h.events).toEqual([`readers`, `error`, ...batch])
+  })
+
+  it(`stops during a flush without sending or retrying`, async () => {
+    using time = new FakeTime()
+    const h = fixture(time)
+    const stop = await h.start()
+    const gate = Promise.withResolvers<void>()
+    h.state.readers = gate.promise
+    h.change()
+    await h.advance(1000)
+    h.change()
+    await stop()
+    gate.resolve()
+    await h.advance(5000)
+    expect(h.events).toEqual([`readers`, `unlisten`])
+  })
 
   it(`cancels a pending batch on stop and ignores later callbacks`, async () => {
     using time = new FakeTime()

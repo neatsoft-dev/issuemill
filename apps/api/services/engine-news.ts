@@ -17,17 +17,18 @@ export async function engineReaders(sql: postgres.Sql): Promise<number[]> {
 
 /**
  * Batch notices for one second from the first write or subscription. A write during a flush
- * needs another pass because the overview read may already have taken its snapshot.
+ * needs another pass because this one may already have discarded the pages and sent its hint.
+ * A flush discards every kept overview and project page before the hint, and reads none: the
+ * first page that asks reads anew.
  */
 export async function listenForEngineNews(
   listenSql: postgres.Sql,
   readers: () => Promise<number[]>,
   realtime: EngineNewsTarget,
   log: (...data: unknown[]) => void,
-  { overview, projects, key }: {
-    overview: FreshCache<unknown>
-    projects: FreshCache<unknown>
-    key: string
+  { overview, projects }: {
+    overview: Pick<FreshCache<unknown>, `invalidate`>
+    projects: Pick<FreshCache<unknown>, `invalidate`>
   },
 ): Promise<() => Promise<void>> {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -46,12 +47,10 @@ export async function listenForEngineNews(
     running = true
     pending = false
     try {
-      overview.markStale()
-      await overview.refresh(key)
-      if (stopped) return
+      overview.invalidate()
+      projects.invalidate()
       const ids = await readers()
       if (stopped) return
-      projects.invalidate()
       realtime.notifyEngineChange(ids)
     } catch (error) {
       log(`error: cannot push the engine change`, error)

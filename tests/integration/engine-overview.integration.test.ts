@@ -34,7 +34,7 @@ import {
   readEngineProject,
   viewerOverview,
 } from "@server/engine-overview/read-overview.ts"
-import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
+import { createOverviewCache } from "@server/engine-overview/overview-cache.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import type { AdminModuleContext } from "../../apps/api/routes/admin/module.ts"
@@ -416,8 +416,9 @@ Deno.test(`an administrator who is no member of a group sees none of its project
         sql,
         limit: (async (_c, next) => await next()) satisfies MiddlewareHandler<APIContext>,
         now: () => new Date(FIXTURE_NOW),
-        engineOverview: () => readEngineOverview(sql, new Date(FIXTURE_NOW)),
-      } as unknown as AdminModuleContext)
+        engineOverview: (scope, groups) =>
+          readEngineOverview(sql, new Date(FIXTURE_NOW), scope, groups),
+      } as Partial<AdminModuleContext> as AdminModuleContext)
       const app = new Hono<APIContext>()
         .use(async (c, next) => {
           c.set(`auth`, buildAuthData({ user: { id, role: UserRole.ADMIN } }))
@@ -437,7 +438,7 @@ Deno.test(`an administrator who is no member of a group sees none of its project
   })
 })
 
-Deno.test(`the panel and the admin app share one overview read in flight for a viewer who sees every group, and read their own for any other`, async () => {
+Deno.test(`the panel and the admin app share one overview read in flight for a viewer who sees every group, and keep one of its own for any other scope`, async () => {
   await withSchema(async (sql) => {
     await mirrored(sql)
     await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client')`
@@ -459,14 +460,14 @@ Deno.test(`the panel and the admin app share one overview read in flight for a v
     let reads = 0
     let gets = 0
     const release = Promise.withResolvers<void>()
-    const cache = createFreshCache(async () => {
+    const cache = createOverviewCache(async (scope, groups) => {
       reads++
       await release.promise
-      return await readEngineOverview(sql, new Date(FIXTURE_NOW))
-    }, { maxAgeMs: 15_000, maxServedAgeMs: 60_000, maxEntries: 1, onError: () => {} })
-    const shared = () => {
+      return await readEngineOverview(sql, new Date(FIXTURE_NOW), scope, groups)
+    }, { maxAgeMs: 15_000, maxServedAgeMs: 60_000, maxEntries: 3, onError: () => {} })
+    const shared: typeof cache.get = (scope, groups) => {
       gets++
-      return cache.get(`all`)
+      return cache.get(scope, groups)
     }
     // The panel's overview dependency, wired as `index.ts` wires it.
     const panel = async (id: number) =>
@@ -495,9 +496,11 @@ Deno.test(`the panel and the admin app share one overview read in flight for a v
     expect(reads).toBe(1)
     expect(panelAll.projects).toEqual(adminAll.projects)
     expect(adminAll.projects).toContain(`seed`)
-    // A viewer who does not see every group never asks the shared cache.
+    // A viewer who does not see every group gets the read of its own scope, kept for the next.
     const [member, outsider] = await Promise.all([panel(memberId), admin(outsiderId)])
-    expect(gets).toBe(2)
+    expect([gets, reads]).toEqual([4, 3])
+    expect((await admin(memberId)).projects).toEqual(member.projects)
+    expect([gets, reads]).toEqual([5, 3])
     expect(member.projects).toEqual([`ringmaster`])
     expect(member.runs.map((run) => run.project)).not.toContain(`seed`)
     expect(outsider.projects).toEqual([])
@@ -1239,7 +1242,8 @@ Deno.test(`Now caps a viewer's runs, running runs and open queue items after cut
       sql,
       limit: (async (_c, next) => await next()) satisfies MiddlewareHandler<APIContext>,
       now: () => at,
-    } as unknown as AdminModuleContext)
+      engineOverview: (scope, groups) => readEngineOverview(sql, at, scope, groups),
+    } as Partial<AdminModuleContext> as AdminModuleContext)
     const app = new Hono<APIContext>()
       .use(async (c, next) => {
         c.set(`auth`, buildAuthData({ user: { id: viewer, role: UserRole.OPERATOR } }))

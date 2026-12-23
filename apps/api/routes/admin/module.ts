@@ -2,7 +2,7 @@ import type { FileStore, ServerFiles } from "@server/files/files.ts"
 import type { NotesSetup } from "@server/notes/setup.ts"
 import type { CatalogSetup } from "@server/catalog/setup.ts"
 import type { WebsiteStatsContext } from "./stats.ts"
-import type { EngineOverview } from "@domain/engine"
+import type { OverviewCache } from "@server/engine-overview/overview-cache.ts"
 import type { Hono, MiddlewareHandler } from "hono"
 import type { RateLimitDecision } from "@spy4x/platform/rate-limit"
 import type postgres from "postgres"
@@ -40,10 +40,10 @@ export interface AdminModuleContext {
   emit(event: UserSignedOutEvent | PushDevicesUpdatedEvent | UserProfileUpdatedEvent): void
   now(): Date
   /**
-   * The overview of all projects from the panel's shared fresh cache, before any viewer's cut. A
-   * failed read rejects. `viewerOverview` asks it only for a viewer who sees every group.
+   * A scope's overview from the panel's shared cache, before any viewer's cut. A failed read
+   * rejects. Only `viewerOverview` calls it, with the viewer's scope as read for the request.
    */
-  engineOverview(): Promise<EngineOverview>
+  engineOverview: OverviewCache["get"]
   /** The secret that signs the audit log's page cursors, the one note cursors use. */
   cursorSecret: string
   /** Whether the cache (Valkey) answers, for the System page. */
