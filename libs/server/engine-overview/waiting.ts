@@ -289,7 +289,7 @@ export function waitingRows(
  * how fresh they are. Of its other asks, a run's open action or injection report is listed, so the
  * owner can mark it done, and a run's open decision only while its item is blocked on that run. An
  * open ask raised by `engine:ask`, inside a run (sourced `ask:<run id>`) or outside one
- * (`ask:session`), is listed too. A mirrored ask whose id is also in
+ * (`ask:session:<ask id>`, older rows `ask:session`), is listed too. A mirrored ask whose id is also in
  * `asks` is read from `asks` only, which holds the answer the tick applies: it shows once, and not
  * at all while its `asks` row is closed or filtered out. Blocked items of a
  * live project (a `queue_projects` row not in shadow) come from the new engine's `queue_items`

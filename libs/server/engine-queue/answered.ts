@@ -394,7 +394,7 @@ interface SessionAnswer {
 }
 
 /**
- * Closes each open ask raised by `engine:ask` (source `ask:session` or `ask:<run id>`) and each
+ * Closes each open ask raised by `engine:ask` (source `ask:…`) and each
  * run's open injection report whose live answer is settled on GitHub (docs/engine-queue.md,
  * "Answered session asks"): `commented_at` is set, or nothing will ever post or file the answer,
  * because the ask has no issue and is `outside` or `injection` or has a blank note. The ask keeps

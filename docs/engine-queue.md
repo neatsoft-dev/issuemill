@@ -2547,7 +2547,8 @@ Check that it holds and take the next step; never repeat the action.
 
 ### Answered session asks
 
-An ask raised by `engine:ask` (source `ask:session` outside a run, `ask:<run id>` inside one) and a
+An ask raised by `engine:ask` (source `ask:session:<ask id>` outside a run, older rows
+`ask:session`; `ask:<run id>` inside one) and a
 run's injection report (source `run:<run id>`, kind `injection`) queue no run again, so the owner's
 live answer to one, an option or note on a decision or Mark done on any other kind, only needs to be
 settled on GitHub before the ask leaves Now. Inside the pass's transaction, after the answers above,

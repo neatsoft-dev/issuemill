@@ -44,8 +44,8 @@ const FLAGS = new Set([`kind`, `issue`, `option`, `context`])
 
 /**
  * Splits the arguments and checks the ask they make; throws on a bad one. Its project comes from
- * `--issue`, else `cwd`. With `runId` it is sourced `ask:<run id>`, otherwise `ask:session`, as the
- * old engine's.
+ * `--issue`, else `cwd`. With `runId` it is sourced `ask:<run id>`, otherwise `ask:session`, which
+ * {@link recordAsk} stores with the new ask's id appended.
  */
 export function askArgs(args: readonly string[], runId: string | null, cwd: string): AskInput {
   const flags = new Map<string, string[]>()
@@ -79,8 +79,8 @@ export function askArgs(args: readonly string[], runId: string | null, cwd: stri
 
 /**
  * Records one ask (see {@link askArgs}); inside a run (`ENGINE_RUN_ID` holds a run id) it names
- * the run. The same ask twice adds nothing; a new decision sends one push. A bad argument answers
- * exit code 2 and records nothing.
+ * the run. A repeat ({@link recordAsk}) adds nothing; a new decision sends one push. A bad
+ * argument answers exit code 2 and records nothing.
  */
 export async function main(args: readonly string[], deps: AskCliDeps): Promise<AskCliOutcome> {
   const checkedId = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? ``)

@@ -8,7 +8,7 @@ push.
 
 The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
 `asks` table every open GitHub ask (source `github:`), every open ask raised by `engine:ask` (source
-`ask:session` or `ask:<run id>`) and every run's open injection report (the next tick after its
+`ask:…`) and every run's open injection report (the next tick after its
 answer is settled closes these two,
 [Answered session asks](engine-queue.md#answered-session-asks)), a run's own open action, which stands for
 the item blocked on that run, and a run's own decision while its item is blocked on that run. The
@@ -44,8 +44,9 @@ A decision needs at least one `--option`; no other kind takes one. Without `--is
 is the folder the command runs in (`/srv/code/<project>`, or `worktrees/<project>/` inside it).
 
 Inside a run (`ENGINE_RUN_ID` is set) the ask records its run and is sourced `ask:<run id>`;
-outside one it is sourced `ask:session`. The same source, kind and question again adds nothing,
-whether the first ask is open or closed.
+outside one it is sourced `ask:session:<ask id>` (older rows: `ask:session`). Outside a run an ask
+adds nothing only while an open session ask has the same project, issue, kind and question. Inside
+one, the same source, kind and question adds nothing, whether the first ask is open or closed.
 
 It prints one JSON line: `{ "success": true, "output": { "id": "…" } }` for a new ask (a
 decision adds `push`, what came of its push), or `"output": "already asked"`. A bad argument exits

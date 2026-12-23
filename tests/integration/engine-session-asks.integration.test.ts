@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { answerRow } from "@server/engine-asks/+lib.ts"
+import { answerRow, askCli } from "@server/engine-asks/+lib.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { closeSessionAsks, doneAnswer } from "@server/engine-queue/answered.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
@@ -230,6 +230,29 @@ Deno.test(`an ask raised by engine:ask inside a run is on Now and closes once it
     await sql`UPDATE ask_answers SET commented_at = ${EARLIER} WHERE id = ${answerId}`
     expect(await close(sql)).toEqual([`session ask closed: ${ISSUE}`])
     expect(await onNow(sql, id)).toBe(false)
+  })
+})
+
+Deno.test(`engine:ask's same question about two issues is on Now twice, and one closes`, async () => {
+  await withSchema(async (sql) => {
+    const deps = {
+      sql,
+      push: () => Promise.reject(new Error(`an action sends no push`)),
+      env: { get: () => undefined },
+      now: () => EARLIER,
+      cwd: `/srv/code/shop`,
+    }
+    const ids: string[] = []
+    for (const issue of [ISSUE, `${SHOP}#8`]) {
+      const outcome = await askCli([`--kind`, `action`, `--issue`, issue, `Merge`, `it`], deps)
+      ids.push((outcome.body as { output: { id: string } }).output.id)
+    }
+    const onNow = (await readWaiting(sql)).rows
+    expect(onNow).toHaveLength(2)
+    expect(onNow.map((row) => row.askId)).toEqual(ids)
+    await addAnswer(sql, ids[0], { kind: `done`, commented: true })
+    expect(await close(sql)).toEqual([`session ask closed: ${ISSUE}`])
+    expect((await readWaiting(sql)).rows.map((row) => row.askId)).toEqual([ids[1]])
   })
 })
 

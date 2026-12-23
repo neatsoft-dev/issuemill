@@ -2,7 +2,7 @@
  * The new engine's asks (docs/engine-asks.md): everything that waits on the owner, one row each in
  * the `asks` table (`2026_12_16_0010_engine_asks.sql`). An ended run's answer, `engine:ask` and
  * merge on green (an `action` ask on a red PR's second lead run, source `run:<id>`, shown in Now's
- * "Needs you") add them; the same source, kind and question twice adds nothing. A new decision sends one push.
+ * "Needs you") add them; a repeat adds nothing ({@link recordAsk}). A new decision sends one push.
  *
  * @module
  */
@@ -60,9 +60,12 @@ export function clipQuestion(text: string): string {
 }
 
 /**
- * Adds `input` unless an ask with its source, kind and question exists, open or closed. Answers the
- * new ask's id, or null when it added nothing: a duplicate, or input that is no ask. A run id that
- * names no run of this engine is kept as null.
+ * Adds `input` unless it repeats an ask. Sourced `ask:session` (`engine:ask` outside a run), it
+ * repeats an open session ask with its project, issue, kind and question, and is stored as
+ * `ask:session:<new id>`; a lock makes calls at once add one. Any other source repeats an ask with
+ * its source, kind and question, open or closed. Answers the new ask's id, or null when it added
+ * nothing: a repeat, or input that is no ask. A run id that names no run of this engine is kept as
+ * null.
  */
 export async function recordAsk(
   sql: postgres.Sql,
@@ -71,14 +74,30 @@ export async function recordAsk(
 ): Promise<string | null> {
   const ask = AskInputType(input)
   if (ask instanceof type.errors) return null
-  const rows = await sql`INSERT INTO asks
-      (id, project, issue, run_id, source, kind, question, options, context, created_at)
-    VALUES (${uuidV7()}, ${ask.project}, ${ask.issue},
-      (SELECT id FROM runs WHERE id = ${ask.runId}::uuid), ${ask.source}, ${ask.kind},
-      ${ask.question}, ${sql.json(ask.options)}, ${ask.context}, ${at})
-    ON CONFLICT (source, kind, question) DO NOTHING
-    RETURNING id`
-  return rows.length > 0 ? rows[0].id : null
+  const id = uuidV7()
+  return await sql.begin(async (tx) => {
+    let { source } = ask
+    if (source === `ask:session`) {
+      const key = JSON.stringify([ask.project, ask.issue, ask.kind, ask.question])
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`engine-ask:${key}`}, 0))`
+      // A statement of its own, so it sees what the call that held the lock before has committed.
+      const open = await tx`SELECT 1 FROM asks
+        WHERE closed_at IS NULL AND (source = 'ask:session' OR source LIKE 'ask:session:%')
+          AND project = ${ask.project} AND issue IS NOT DISTINCT FROM ${ask.issue}
+          AND kind = ${ask.kind} AND question = ${ask.question}
+        LIMIT 1`
+      if (open.length > 0) return null
+      source = `ask:session:${id}`
+    }
+    const rows = await tx`INSERT INTO asks
+        (id, project, issue, run_id, source, kind, question, options, context, created_at)
+      VALUES (${id}, ${ask.project}, ${ask.issue},
+        (SELECT id FROM runs WHERE id = ${ask.runId}::uuid), ${source}, ${ask.kind},
+        ${ask.question}, ${tx.json(ask.options)}, ${ask.context}, ${at})
+      ON CONFLICT (source, kind, question) DO NOTHING
+      RETURNING id`
+    return rows.length > 0 ? rows[0].id as string : null
+  })
 }
 
 /**

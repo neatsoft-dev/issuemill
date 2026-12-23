@@ -109,32 +109,102 @@ const ASK = {
   context: ``,
 }
 
-Deno.test(`an ask recorded twice is one row with a v7 id`, async () => {
+Deno.test(`a session ask recorded twice while open is one row with a v7 id`, async () => {
   await withSchema(async (sql) => {
     const id = await recordAsk(sql, T0, ASK)
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
-    expect(await recordAsk(sql, T0, ASK)).toBeNull()
-    // Closed asks count too: a closed ask is never opened again by the same source.
-    await sql`UPDATE asks SET closed_at = ${T0}`
     expect(await recordAsk(sql, T0, { ...ASK, context: `again` })).toBeNull()
     expect(await asks(sql)).toEqual([{
       id,
       project: `seed`,
       issue: `spy4x/seed#12`,
       run_id: null,
-      source: `ask:session`,
+      source: `ask:session:${id}`,
       kind: `action`,
       question: `Rotate the key`,
       options: [],
       context: ``,
       created_at: T0,
-      closed_at: T0,
+      closed_at: null,
     }])
-    // Another kind, source or question is another ask.
-    expect(await recordAsk(sql, T0, { ...ASK, kind: `info` })).not.toBeNull()
-    expect(await recordAsk(sql, T0, { ...ASK, source: `ask:x` })).not.toBeNull()
-    expect(await recordAsk(sql, T0, { ...ASK, question: `Rotate it` })).not.toBeNull()
-    expect(await asks(sql)).toHaveLength(4)
+  })
+})
+
+Deno.test(`a run's ask recorded again adds nothing, open or closed`, async () => {
+  await withSchema(async (sql) => {
+    const ask = { ...ASK, source: `run:x` }
+    expect(await recordAsk(sql, T0, ask)).not.toBeNull()
+    expect(await recordAsk(sql, T0, ask)).toBeNull()
+    await sql`UPDATE asks SET closed_at = ${T0}`
+    expect(await recordAsk(sql, T0, ask)).toBeNull()
+    expect(await asks(sql)).toHaveLength(1)
+  })
+})
+
+/** Whether a session ask is new after `first`, which `then` may change in the database. */
+const AFTER: {
+  name: string
+  first?: Partial<typeof ASK> | Record<string, unknown>
+  second?: Record<string, unknown>
+  then?: (sql: postgres.Sql) => Promise<unknown>
+  isNew: boolean
+}[] = [
+  { name: `the same one, answered but still open`, isNew: false, then: answered },
+  { name: `another issue's`, second: { issue: `spy4x/seed#13` }, isNew: true },
+  {
+    name: `another project's, both without an issue`,
+    first: { issue: null },
+    second: { issue: null, project: `other` },
+    isNew: true,
+  },
+  { name: `another kind`, second: { kind: `info` }, isNew: true },
+  { name: `another question`, second: { question: `Rotate it` }, isNew: true },
+  { name: `the same one, closed`, then: closed, isNew: true },
+  { name: `an open one stored as plain ask:session`, then: plain, isNew: false },
+  {
+    name: `the same one, both without an issue`,
+    first: { issue: null },
+    second: { issue: null },
+    isNew: false,
+  },
+  { name: `one without an issue, then with one`, first: { issue: null }, isNew: true },
+  { name: `a run's open one`, first: { source: `run:x` }, isNew: true },
+  { name: `a run's open engine:ask`, first: { source: `ask:${uuidV7()}` }, isNew: true },
+]
+
+function answered(sql: postgres.Sql) {
+  return sql`UPDATE asks SET answer = 'ok', answered_at = ${T0}`
+}
+
+function closed(sql: postgres.Sql) {
+  return sql`UPDATE asks SET closed_at = ${T0}`
+}
+
+function plain(sql: postgres.Sql) {
+  return sql`UPDATE asks SET source = 'ask:session'`
+}
+
+for (const { name, first, second, then, isNew } of AFTER) {
+  Deno.test(`a session ask after ${name} is ${isNew ? `new` : `a repeat`}`, async () => {
+    await withSchema(async (sql) => {
+      expect(await recordAsk(sql, T0, { ...ASK, ...first })).not.toBeNull()
+      await then?.(sql)
+      const id = await recordAsk(sql, T0, { ...ASK, ...second })
+      expect(id !== null).toBe(isNew)
+      expect(await asks(sql)).toHaveLength(isNew ? 2 : 1)
+    })
+  })
+}
+
+Deno.test(`the same session ask made many times at once is recorded once`, async () => {
+  await withSchema(async (sql) => {
+    // Several rounds: without a lock one round can still happen to run its calls one by one.
+    for (let round = 0; round < 20; round++) {
+      const ask = { ...ASK, question: `Rotate key ${round}` }
+      const ids = await Promise.all(Array.from({ length: 8 }, () => recordAsk(sql, T0, ask)))
+      expect(ids.filter((id) => id !== null)).toHaveLength(1)
+    }
+    expect(await asks(sql)).toHaveLength(20)
   })
 })
 
@@ -290,7 +360,7 @@ Deno.test(`engine:ask records a session's ask once, and a new decision pushes on
     const [row] = await asks(sql)
     expect(row).toMatchObject({
       project: `seed`,
-      source: `ask:session`,
+      source: `ask:session:${row.id}`,
       run_id: null,
       kind: `decision`,
       question: `Ship v2?`,
@@ -300,6 +370,25 @@ Deno.test(`engine:ask records a session's ask once, and a new decision pushes on
     expect(await pushRows(sql)).toEqual([
       { kind: PushKind.Ask, title: `seed: decision needed`, run_id: null },
     ])
+  })
+})
+
+Deno.test(`engine:ask asks a closed decision again, with a second push`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const args = [`--kind`, `decision`, `--option`, `Ship`, `Ship`, `v2?`]
+    await askCli(args, cliDeps(w))
+    await sql`UPDATE asks SET closed_at = ${T0}`
+    const again = await askCli(args, cliDeps(w))
+    const rows = await asks(sql)
+    expect(rows).toHaveLength(2)
+    expect(again).toMatchObject({
+      code: 0,
+      body: { success: true, output: { id: rows[1].id, push: { sent: true } } },
+    })
+    expect(w.ntfy.taken.map((taken) => taken.title)).toEqual(
+      Array(2).fill(`seed: decision needed`),
+    )
   })
 })
 
