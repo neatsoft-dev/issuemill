@@ -91,6 +91,7 @@ const chat = (answers: (ChatAnswer | null)[]): EngineChat => ({
     id: n === answers.length - 1 ? TURN : `01a1cd00-0000-7000-8000-00000000000${n}`,
     text: `Why so slow ${n}?`,
     askedAt: `2026-11-29T10:00:00.000Z`,
+    image: null,
     answer: a,
   })),
 })

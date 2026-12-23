@@ -4,6 +4,7 @@ import type postgres from "postgres"
 import { CHAT_TOOLS_MAX, CHAT_TURNS_MAX, CHATS_MAX } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { keepChatImage } from "@server/engine-runs/chat-images.ts"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
@@ -137,10 +138,52 @@ Deno.test(`a chat about no run reads with no run, its turns oldest first, unansw
       context: `recent`,
       about: null,
       turns: [
-        { id: first, text: `what ran yesterday?`, askedAt: at(1).toISOString(), answer: null },
-        { id: second, text: `and today?`, askedAt: at(5).toISOString(), answer: null },
+        {
+          id: first,
+          text: `what ran yesterday?`,
+          askedAt: at(1).toISOString(),
+          image: null,
+          answer: null,
+        },
+        { id: second, text: `and today?`, askedAt: at(5).toISOString(), image: null, answer: null },
       ],
     })
+  })
+})
+
+Deno.test(`a turn names the image attached to it by its id only, and a turn with none or an unattached image reads null`, async () => {
+  await withSchema(async (sql, app) => {
+    const user = await owner(sql)
+    const id = await chat(sql, null, 0)
+    const withImage = await turn(sql, id, `what is this?`, 1, null)
+    const without = await turn(sql, id, `and this?`, 2, null)
+    const IMAGE = { contentType: `image/webp`, width: 4, height: 3, bytes: new Uint8Array([1, 2]) }
+    const attached = (await keepChatImage(sql, user, IMAGE, at(0)))!
+    await keepChatImage(sql, user, IMAGE, at(0))
+    await sql`UPDATE chat_images SET turn_id = ${withImage} WHERE id = ${attached}`
+    const read = await readBoth(sql, app, id)
+    expect(read!.turns.map((one) => [one.id, one.image])).toEqual([
+      [withImage, { id: attached }],
+      [without, null],
+    ])
+  })
+})
+
+Deno.test(`a turn of a chat about a run names its image to the uploader, and reads null to another administrator`, async () => {
+  await withSchema(async (sql, app) => {
+    const user = await owner(sql)
+    const other = await person(sql, UserRole.ADMIN)
+    const id = await chat(sql, await run(sql, 0, RunStatus.Failed), 1)
+    const withImage = await turn(sql, id, `what is this?`, 1, null)
+    const IMAGE = { contentType: `image/webp`, width: 4, height: 3, bytes: new Uint8Array([1, 2]) }
+    const attached = (await keepChatImage(sql, user, IMAGE, at(0)))!
+    await sql`UPDATE chat_images SET turn_id = ${withImage} WHERE id = ${attached}`
+    expect((await readBoth(sql, app, id))!.turns.map((one) => one.image)).toEqual([
+      { id: attached },
+    ])
+    const theirs = await readChat(app, id, NOW, other, ADMIN)
+    expect(theirs!.turns.map((one) => [one.id, one.image])).toEqual([[withImage, null]])
+    expect(await readChat(sql, id, NOW, other, ADMIN)).toEqual(theirs)
   })
 })
 

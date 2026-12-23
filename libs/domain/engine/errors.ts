@@ -1,7 +1,7 @@
 import type { AccountErrorCode } from "./account.ts"
 import type { AskAnswerErrorCode } from "./answer.ts"
 import type { GroupLimitErrorCode } from "./budget.ts"
-import type { ChatErrorCode } from "./chat.ts"
+import { CHAT_IMAGE_MESSAGES, type ChatErrorCode } from "./chat.ts"
 import { type CeilingErrorCode, MAX_LEAD_CEILING } from "./ceiling.ts"
 import {
   type LoadLimits,
@@ -99,6 +99,7 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
   CHAT_INVALID: `Write a question of 1 to 4,000 characters. Nothing was sent.`,
   CHAT_NOT_FOUND: `There's no such chat.`,
   CHAT_BUSY: `The last question in this chat has no answer yet. Nothing was sent.`,
+  CHAT_IMAGE_NOT_FOUND: CHAT_IMAGE_MESSAGES.CHAT_IMAGE_NOT_FOUND,
   RUN_NOT_FOUND: `No such run`,
   PROJECT_NAME_INVALID:
     `Use the repository name only: letters, digits, dots, dashes and underscores, up to 100 characters.`,

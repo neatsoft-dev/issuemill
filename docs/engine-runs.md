@@ -503,8 +503,8 @@ the file, for `e2e/engine-run-message.e2e.ts`.
 ### Chat questions
 
 The command `engine.chat.send` (`POST /api/call/engine.chat.send` or the socket) with
-`{ runId?, context?, text }` opens a chat with the owner's question; with `{ chatId, text }` it
-asks a follow-up in that chat. Each chat has a context, which says what it knows: `run`, one run
+`{ runId?, context?, imageId?, text }` opens a chat with the owner's question; with
+`{ chatId, imageId?, text }` it asks a follow-up in that chat. Each chat has a context, which says what it knows: `run`, one run
 `runId` (any status, ended included), `recent`, the asker's newest 30 runs, or `none`, the
 question and nothing else. A new chat with a `runId` is `run`; without one it is `none` unless
 `context` says `recent`. A new chat whose `context` is `run` without a `runId`, or is not `run`
@@ -548,6 +548,19 @@ image no question has attached; only the person who uploaded it can do either. A
 unknown id and an id that is no UUID get the same 404 `CHAT_IMAGE_NOT_FOUND`. An image no question
 attached within 60 minutes is deleted, by the worker's hourly sweep and by the person's next
 successful upload; a deleted person's images go with them.
+
+`engine.chat.send` takes an optional `imageId`, the id the upload answered, and attaches that image
+to the new turn (`chat_images.turn_id`) in the same transaction that writes the turn. The image
+must be the asker's own, attached to no turn and kept no more than 60 minutes before the question;
+an `imageId` that is no UUID, no image, another person's, attached already or expired is 404
+`CHAT_IMAGE_NOT_FOUND`, the same refusal as on the image routes. The image is checked, and its row
+locked, after the chat and run checks and before the first write. So a refusal writes nothing (not
+even a new chat), a follow-up on a busy chat is `CHAT_BUSY` even with a malformed `imageId`, and two
+questions at once with one image record one and refuse the other. The audit row's details gain
+`imageId` only when an image is attached. `GET /api/engine/chats/:id` names each turn's image as
+`image: { id }` to the person who uploaded it, and `null` to other viewers or with no image; the
+bytes come from the image route. Handing the image to the run that answers the question is the next step
+(spy4x/issuemill#1464): until then the answer does not see it.
 
 The chat starter answers each question (`deno task engine:chat`, the systemd user service
 `issuemill-engine-chat.service`, installed as

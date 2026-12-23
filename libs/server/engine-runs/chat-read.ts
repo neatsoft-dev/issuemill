@@ -1,7 +1,8 @@
 /**
  * The owner's chats read back (docs/engine-runs.md, "Chat questions"): one chat with its turns and
- * each turn's answering run, and the list of chats. Only `chats`, `chat_turns`, `runs`,
- * `run_events` and `queue_items` are read, each read in one read-only snapshot.
+ * each turn's answering run, and the list of chats. Only `chats`, `chat_turns`, `chat_images`
+ * (ids only, never the bytes), `runs`, `run_events` and `queue_items` are read, each read in one
+ * read-only snapshot.
  *
  * @module
  */
@@ -31,9 +32,11 @@ const numberOrNull = (value: number | string | null) => value === null ? null : 
  * newest {@link CHAT_TURNS_MAX} turns oldest first, each with its answering run's status, times,
  * cost, `summary` as the answer, newest error and newest {@link CHAT_TOOLS_MAX} tool calls, and
  * `unavailable` when the run failed with no `start` event (it never launched). A retried turn has
- * no answer until its new run is linked. `id` must be a UUID: the route checks it first. Texts are
- * cut to {@link MAX_TEXT} in the query. Also `null` when person `viewerId` may not see the chat: one
- * about no run shows to its starter only, one about a run to those whose `scope` sees the run.
+ * no answer until its new run is linked. A turn names the image attached to it (`image: { id }`)
+ * only to the person who uploaded it, `null` for others and for none. `id` must be a UUID: the
+ * route checks it first. Texts are cut to {@link MAX_TEXT} in the query. Also `null` when person
+ * `viewerId` may not see the chat: one about no run shows to its starter only, one about a run to
+ * those whose `scope` sees the run.
  */
 export async function readChat(
   sql: postgres.Sql,
@@ -77,10 +80,13 @@ export async function readChat(
         costMicros: string | number | null
         resultJson: string | null
         launched: boolean
+        imageId: string | null
       }[]
     >`
       SELECT * FROM (
         SELECT t.id, t.text, t.asked_at AS "askedAt", t.run_id AS "runId", r.status,
+          (SELECT i.id FROM chat_images i
+            WHERE i.turn_id = t.id AND i.user_id = ${viewerId}) AS "imageId",
           r.started_at AS "startedAt", r.ended_at AS "endedAt", r.cost_micros AS "costMicros",
           r.result::text AS "resultJson",
           EXISTS (SELECT 1 FROM run_events e
@@ -129,6 +135,7 @@ export async function readChat(
         id: turn.id,
         text: turn.text,
         askedAt: turn.askedAt.toISOString(),
+        image: turn.imageId === null ? null : { id: turn.imageId },
         answer: turn.runId === null || turn.status === null ? null : {
           runId: turn.runId,
           status: STATUS_NAMES[turn.status],

@@ -2,7 +2,13 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserMFAStatus, UserRole } from "@domain/identity"
-import { CHAT_QUESTION_ASKED_EVENT, ChatContext } from "@domain/engine"
+import {
+  CHAT_IMAGE_EXPIRY_MINUTES,
+  CHAT_IMAGE_MESSAGES,
+  CHAT_QUESTION_ASKED_EVENT,
+  ChatContext,
+  type ChatImage,
+} from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
@@ -10,7 +16,9 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import { keepChatImage } from "@server/engine-runs/chat-images.ts"
 import { sendChat } from "@server/engine-runs/chat-request.ts"
+import { readChat } from "@server/engine-runs/chat-read.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
@@ -36,6 +44,12 @@ import { applyMigrations } from "./migrations.ts"
 
 const NOW = new Date(`2026-11-28T10:05:00.000Z`)
 const UUID = /^[0-9a-f-]{36}$/
+const IMAGE: ChatImage = {
+  contentType: `image/webp`,
+  width: 4,
+  height: 3,
+  bytes: new Uint8Array([1, 2, 3]),
+}
 
 /**
  * Runs `body` on a reset schema: `sql` as the engine connects, `app` as the API does (camel). The
@@ -71,6 +85,7 @@ async function written(sql: postgres.Sql) {
     audit: await sql`
       SELECT event_kind, actor_user_id, entity_type, entity_id, details
       FROM audit_events ORDER BY id`,
+    images: await sql`SELECT id, user_id, turn_id FROM chat_images ORDER BY id`,
   }
 }
 
@@ -392,38 +407,228 @@ Deno.test(`two follow-ups into one chat at once: exactly one is recorded, the ot
     const ask = asker(app, admin)
     const first = await (await ask({ text: `What failed?` })).json()
     await answer(sql, first.turnId, await endedRun(sql))
-    let both: Promise<{ status: number }[]> = Promise.resolve([])
-    // Holding the audit table makes both sends wait inside their transactions: without the chat
-    // row's lock both would pass the busy check first; with it the second waits for the first.
-    // Neither can answer while the table is held, so the two certainly overlap; a send that
-    // settles before both wait fails the test at once.
-    await sql.begin(async (tx) => {
-      await tx`LOCK TABLE audit_events IN EXCLUSIVE MODE`
-      let settled = false
-      both = Promise.all([
-        ask({ chatId: first.chatId, text: `One?` }),
-        ask({ chatId: first.chatId, text: `Two?` }),
-      ])
-      both.then(() => settled = true, () => settled = true)
-      // Only a guard against a hang, far above any wait seen under load: the loop ends as soon as
-      // the server shows both sends waiting.
-      const deadline = Date.now() + 120_000
-      let waiting = 0
-      while (waiting < 2 && !settled && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 20))
-        // Read on `sql`, never on `tx`: Postgres keeps one pg_stat_activity snapshot per
-        // transaction, so a read inside `tx` would see the first count it took forever.
-        const [row] = await sql<{ count: number }[]>`
-          SELECT count(*)::int AS count FROM pg_stat_activity
-          WHERE application_name = ${schema} AND wait_event_type = 'Lock'`
-        waiting = row.count
-      }
-      expect(settled, `no send answers while the audit table is held`).toBe(false)
-      expect(waiting, `both sends wait on a lock`).toBe(2)
-    })
-    const statuses = (await both).map((response) => response.status).sort()
-    expect(statuses).toEqual([200, 409])
+    // Without the chat row's lock both sends would pass the busy check.
+    const both = await sendBothHeld(sql, schema, () => [
+      ask({ chatId: first.chatId, text: `One?` }),
+      ask({ chatId: first.chatId, text: `Two?` }),
+    ])
+    expect(both.map((response) => response.status).sort()).toEqual([200, 409])
     expect((await written(sql)).turns).toHaveLength(2)
+  })
+})
+
+/**
+ * Sends the two requests of `send` so that their transactions certainly overlap. Holding the audit
+ * table makes both wait inside their transactions, on the table or on the first one's row lock.
+ * Neither can answer while the table is held; the first send to settle before both wait fails the
+ * test at once.
+ */
+async function sendBothHeld(
+  sql: postgres.Sql,
+  schema: string,
+  send: () => ReturnType<ReturnType<typeof asker>>[],
+) {
+  let both: Promise<Awaited<ReturnType<ReturnType<typeof asker>>>[]> = Promise.resolve([])
+  await sql.begin(async (tx) => {
+    await tx`LOCK TABLE audit_events IN EXCLUSIVE MODE`
+    let settled = false
+    const sends = send()
+    both = Promise.all(sends)
+    // Handled here too: a failed check below throws before `both` is awaited.
+    both.catch(() => {})
+    Promise.race(sends).then(() => settled = true, () => settled = true)
+    // Only a guard against a hang, far above any wait seen under load: the loop ends as soon as
+    // the server shows both sends waiting.
+    const deadline = Date.now() + 120_000
+    let waiting = 0
+    while (waiting < 2 && !settled && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      // Read on `sql`, never on `tx`: Postgres keeps one pg_stat_activity snapshot per
+      // transaction, so a read inside `tx` would see the first count it took forever.
+      const [row] = await sql<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM pg_stat_activity
+        WHERE application_name = ${schema} AND wait_event_type = 'Lock'`
+      waiting = row.count
+    }
+    expect(settled, `no send answers while the audit table is held`).toBe(false)
+    expect(waiting, `both sends wait on a lock`).toBe(2)
+  })
+  return await both
+}
+
+/** A fresh image of `userId`, kept as the upload route keeps it, `minutesOld` before `NOW`. */
+async function keepImage(sql: postgres.Sql, userId: number, minutesOld = 0): Promise<string> {
+  const id = await keepChatImage(
+    sql,
+    userId,
+    IMAGE,
+    new Date(NOW.getTime() - minutesOld * 60_000),
+  )
+  return id!
+}
+
+const imageTurn = async (sql: postgres.Sql, id: string) =>
+  (await sql<{ turn_id: string | null }[]>`SELECT turn_id FROM chat_images WHERE id = ${id}`)[0]
+    .turn_id
+
+Deno.test(`a question with the asker's fresh image on a new chat attaches it to the first turn, audits its id and reads back on that turn only`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const imageId = await keepImage(sql, admin)
+    const ask = asker(app, admin)
+    const first = await (await ask({ text: `What is this?`, imageId: imageId.toUpperCase() }))
+      .json()
+    expect(await imageTurn(sql, imageId)).toBe(first.turnId)
+    expect((await written(sql)).audit).toEqual([{
+      event_kind: CHAT_QUESTION_ASKED_EVENT,
+      actor_user_id: admin,
+      entity_type: `chat`,
+      entity_id: first.chatId,
+      details: { chatId: first.chatId, turnId: first.turnId, imageId },
+    }])
+    await answer(sql, first.turnId, await endedRun(sql))
+    const second = await (await ask({ chatId: first.chatId, text: `And now?` })).json()
+    const scope = { groups: new Set<string>(), unassigned: true }
+    const chat = await readChat(app, first.chatId, NOW, admin, scope)
+    expect(chat!.turns.map((turn) => [turn.id, turn.image])).toEqual([
+      [first.turnId, { id: imageId }],
+      [second.turnId, null],
+    ])
+  })
+})
+
+Deno.test(`a follow-up with the asker's fresh image attaches it to the follow-up turn`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const ask = asker(app, admin)
+    const first = await (await ask({ text: `What failed?` })).json()
+    await answer(sql, first.turnId, await endedRun(sql))
+    const imageId = await keepImage(sql, admin)
+    const second = await (await ask({ chatId: first.chatId, text: `See?`, imageId })).json()
+    expect(await imageTurn(sql, imageId)).toBe(second.turnId)
+  })
+})
+
+Deno.test(`an image exactly at the expiry limit still attaches`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const imageId = await keepImage(sql, admin, CHAT_IMAGE_EXPIRY_MINUTES)
+    const sent = await (await asker(app, admin)({ text: `Late?`, imageId })).json()
+    expect(await imageTurn(sql, imageId)).toBe(sent.turnId)
+  })
+})
+
+Deno.test(`a question with an image that is no UUID, unknown, another person's, attached already or expired answers 404 CHAT_IMAGE_NOT_FOUND and writes nothing, for a new chat`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const other = await account(sql, UserRole.ADMIN)
+    const attached = await keepImage(sql, admin)
+    await (await asker(app, admin)({ text: `First`, imageId: attached })).json()
+    const cases: [string, unknown][] = [
+      [`no UUID`, `not-a-uuid`],
+      [`a number`, 5],
+      [`unknown`, uuidV7()],
+      [`another person's`, await keepImage(sql, other)],
+      [`attached already`, attached],
+      [`expired`, await keepImage(sql, admin, CHAT_IMAGE_EXPIRY_MINUTES + 1)],
+    ]
+    const before = await written(sql)
+    for (const [name, imageId] of cases) {
+      const response = await asker(app, admin)({ text: `Look`, imageId })
+      expect(response.status, name).toBe(404)
+      const error = (await response.json()).error
+      expect(error.reason, name).toBe(`CHAT_IMAGE_NOT_FOUND`)
+      expect(error.message, name).toBe(CHAT_IMAGE_MESSAGES.CHAT_IMAGE_NOT_FOUND)
+      expect(await written(sql), name).toEqual(before)
+    }
+  })
+})
+
+Deno.test(`a new chat about an unknown run with a malformed image id answers 404 RUN_NOT_FOUND and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const ask = asker(app, await account(sql, UserRole.ADMIN))
+    const before = await written(sql)
+    const response = await ask({ runId: uuidV7(), text: `Look`, imageId: `42` })
+    expect(response.status).toBe(404)
+    // A missing run carries no reason, only its message.
+    expect((await response.json()).error.message).toBe(`No such run`)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a follow-up into an unknown chat with a malformed image id answers 404 CHAT_NOT_FOUND and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const ask = asker(app, await account(sql, UserRole.ADMIN))
+    const before = await written(sql)
+    const response = await ask({ chatId: uuidV7(), text: `Look`, imageId: `42` })
+    expect(response.status).toBe(404)
+    expect((await response.json()).error.reason).toBe(`CHAT_NOT_FOUND`)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a follow-up with an image that is no UUID, unknown, another person's, attached already or expired answers 404 CHAT_IMAGE_NOT_FOUND and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const other = await account(sql, UserRole.ADMIN)
+    const ask = asker(app, admin)
+    const first = await (await ask({ text: `What failed?`, imageId: await keepImage(sql, admin) }))
+      .json()
+    await answer(sql, first.turnId, await endedRun(sql))
+    const attached = (await sql<{ id: string }[]>`SELECT id FROM chat_images`)[0].id
+    const cases = [
+      `not-a-uuid`,
+      5,
+      uuidV7(),
+      await keepImage(sql, other),
+      attached,
+      await keepImage(sql, admin, CHAT_IMAGE_EXPIRY_MINUTES + 1),
+    ]
+    const before = await written(sql)
+    for (const imageId of cases) {
+      const response = await ask({ chatId: first.chatId, text: `Look`, imageId })
+      expect(response.status, String(imageId)).toBe(404)
+      expect((await response.json()).error.reason).toBe(`CHAT_IMAGE_NOT_FOUND`)
+      expect(await written(sql), String(imageId)).toEqual(before)
+    }
+  })
+})
+
+Deno.test(`a follow-up with a valid, unknown or malformed image id on a busy chat answers 409 CHAT_BUSY and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const ask = asker(app, admin)
+    const first = await (await ask({ text: `What failed?` })).json()
+    const imageId = await keepImage(sql, admin)
+    const before = await written(sql)
+    for (const named of [imageId, uuidV7(), `42`]) {
+      const response = await ask({ chatId: first.chatId, text: `Well?`, imageId: named })
+      expect(response.status, named).toBe(409)
+      expect((await response.json()).error.reason, named).toBe(`CHAT_BUSY`)
+      expect(await written(sql), named).toEqual(before)
+    }
+    expect(await imageTurn(sql, imageId)).toBeNull()
+  })
+})
+
+Deno.test(`two questions at once with one image: exactly one is recorded, the other answers 404 CHAT_IMAGE_NOT_FOUND`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const imageId = await keepImage(sql, admin)
+    const ask = asker(app, admin)
+    // Without the image row's lock both sends would find the image free and record a question.
+    const both = await sendBothHeld(sql, schema, () => [
+      ask({ text: `One?`, imageId }),
+      ask({ text: `Two?`, imageId }),
+    ])
+    expect(both.map((response) => response.status).sort()).toEqual([200, 404])
+    const refused = both.find((response) => response.status === 404)!
+    expect((await refused.json()).error.reason).toBe(`CHAT_IMAGE_NOT_FOUND`)
+    const rows = await written(sql)
+    expect(rows.chats.length).toBe(1)
+    expect(rows.turns.length).toBe(1)
+    expect(rows.audit.length).toBe(1)
+    expect(await imageTurn(sql, imageId)).toBe(rows.turns[0].id)
   })
 })
 
@@ -506,7 +711,7 @@ Deno.test(`a follow-up in a chat about a run of a group the administrator is not
     const actor = { userId: admin, requestId: null }
     const chat = await sendChat(
       app,
-      { chatId: null, runId: run.id, context: ChatContext.Run, text: `Why?` },
+      { chatId: null, runId: run.id, context: ChatContext.Run, imageId: null, text: `Why?` },
       actor,
       null,
       NOW,
@@ -708,7 +913,7 @@ Deno.test(`a retry of an unknown turn, no UUID, another person's chat or a chat 
     const run = await otherGroupRun(sql, RunStatus.Failed)
     const chat = await sendChat(
       app,
-      { chatId: null, runId: run.id, context: ChatContext.Run, text: `Why?` },
+      { chatId: null, runId: run.id, context: ChatContext.Run, imageId: null, text: `Why?` },
       { userId: admin, requestId: null },
       null,
       NOW,

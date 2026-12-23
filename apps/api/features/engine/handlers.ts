@@ -418,15 +418,18 @@ export function createEngineRunMessageHandler(
 }
 
 /**
- * `engine.chat.send`: records the owner's question with `{ chatId?, runId?, context?, text }` and
- * answers `{ chatId, turnId }`: a new chat about run `runId` without `chatId` (context `run`), or
- * with `context` `recent` or `none` (the default) and no run, a follow-up in chat `chatId` with it.
+ * `engine.chat.send`: records the owner's question with
+ * `{ chatId?, runId?, context?, imageId?, text }` and answers `{ chatId, turnId }`: a new chat
+ * about run `runId` without `chatId` (context `run`), or with `context` `recent` or `none` (the
+ * default) and no run, a follow-up in chat `chatId` with it. An `imageId` attaches that uploaded
+ * image to the new turn.
  * A payload that is no {@link ChatSendBody}, a new chat's `context` that is not `run` beside a
  * `runId` or is `run` without one, a `context` beside a `chatId` that is not that chat's, or a
  * `runId` beside a `chatId` that is not that chat's run, is `CHAT_INVALID`; a `chatId` that is no UUID, no chat or a chat
  * about a run of a group the writer is not in is `CHAT_NOT_FOUND`; a new chat's `runId` that is no
  * UUID, no run or a run of such a group is `RUN_NOT_FOUND`; a chat whose last question is not
- * answered yet is `CHAT_BUSY`. Each refusal writes nothing.
+ * answered yet is `CHAT_BUSY`; an `imageId` that is no UUID, no image, another person's, attached
+ * already or expired is `CHAT_IMAGE_NOT_FOUND`. Each refusal writes nothing.
  */
 export function createEngineChatSendHandler(
   dependencies: EngineHandlerDependencies,
@@ -460,7 +463,13 @@ export function createEngineChatSendHandler(
       }
       context = runId !== null ? ChatContext.Run : given ?? ChatContext.None
     }
-    const question = { chatId, runId, context, text: body.text }
+    let imageId: string | null = null
+    if (body.imageId !== undefined) {
+      const id = Uuid(body.imageId)
+      // Empty, never the raw value: the store refuses it after its chat and run checks.
+      imageId = id instanceof type.errors ? `` : id.toLowerCase()
+    }
+    const question = { chatId, runId, context, imageId, text: body.text }
     const scope = await dependencies.scopeOf(data.actor.userId)
     const result = await dependencies.sendChat(question, actor, scope, now())
     switch (result.outcome) {
@@ -474,6 +483,8 @@ export function createEngineChatSendHandler(
         throw new EngineError(`CHAT_INVALID`)
       case `busy`:
         throw new EngineError(`CHAT_BUSY`)
+      case `image_not_found`:
+        throw new EngineError(`CHAT_IMAGE_NOT_FOUND`)
     }
   }
 }
