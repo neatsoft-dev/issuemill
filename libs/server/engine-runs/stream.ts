@@ -12,6 +12,7 @@
 import { type } from "arktype"
 import { type RunOutcome, toOutcome } from "./answer.ts"
 import type { Call } from "./cost.ts"
+import { parse, tokens } from "./lines.ts"
 import type { UsageReading, UsageWindow } from "./usage.ts"
 
 /** The longest activity text kept, and the longest tool description. */
@@ -35,8 +36,6 @@ const OWN_CHARS_PER_TOKEN = 2
  * character stands for both. Measured on the same runs (issue #1950).
  */
 const SUBAGENT_CHARS_PER_TOKEN = 1
-
-const tokens = `0 <= number.integer <= 1000000000000`
 
 const Usage = type({
   "input_tokens?": tokens,
@@ -151,14 +150,6 @@ export function toStreamState(value: unknown): StreamState | null {
   const state = StreamStateJson(value)
   // arktype takes an array for an object with only optional keys.
   return state instanceof type.errors || Array.isArray(state) ? null : state
-}
-
-function parse(line: string): unknown {
-  try {
-    return JSON.parse(line)
-  } catch {
-    return undefined
-  }
 }
 
 /** The facts of `lines`, in order. `state` is what the run's earlier batches left. */

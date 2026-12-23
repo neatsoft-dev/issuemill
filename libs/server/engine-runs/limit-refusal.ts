@@ -18,6 +18,7 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import { LIMIT_HOLD_MS, limitHoldUntil } from "@domain/engine"
 import type { RunFilesPort } from "./files.ts"
+import { parse } from "./lines.ts"
 
 /** What a refusal at the usage limit names. */
 export interface LimitRefusal {
@@ -64,14 +65,6 @@ const LEGACY_RESET = /limit reached\|(\d{9,11})\s*$/i
 
 const fromSeconds = (value: number | undefined): Date | null =>
   value === undefined ? null : new Date(value * 1000)
-
-function parse(line: string): unknown {
-  try {
-    return JSON.parse(line)
-  } catch {
-    return undefined
-  }
-}
 
 /**
  * The refusal `lines` show, or `null`: the last `rejected` `rate_limit_event` or the last error

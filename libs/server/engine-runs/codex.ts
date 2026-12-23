@@ -14,7 +14,7 @@ import { hookSettings } from "./claude-args.ts"
 import { callCost } from "./cost.ts"
 import type { RunFilesPort } from "./files.ts"
 import type { LimitRefusal } from "./limit-refusal.ts"
-import { readLines } from "./lines.ts"
+import { parse, readLines, tokens } from "./lines.ts"
 import type { Run } from "./run.ts"
 import { ACTIVITY_MAX, type StreamFacts, type StreamState, TOOL_DETAIL_MAX } from "./stream.ts"
 import type { UsageReading, UsageWindow } from "./usage.ts"
@@ -253,8 +253,6 @@ export async function readCodexSignIn(
   return (await files.list(dir)).includes(`auth.json`) ? dir : null
 }
 
-const tokens = `0 <= number.integer <= 1000000000000`
-
 /**
  * `turn.completed`'s usage: the thread's total so far, not the turn's (from Codex's source; its docs
  * do not say). `cached_input_tokens` is part of `input_tokens`, and reasoning is part of
@@ -288,14 +286,6 @@ const ReviewEnd = TurnCompleted.onUndeclaredKey(`reject`)
 const FileChange = type({ type: `'file_change'`, changes: type({ path: `string` }).array() })
 const McpCall = type({ type: `'mcp_tool_call'`, server: `string`, tool: `string` })
 const Collab = type({ type: `'collab_tool_call'`, tool: `string` })
-
-function parse(line: string): unknown {
-  try {
-    return JSON.parse(line)
-  } catch {
-    return undefined
-  }
-}
 
 /** JSON.parse silently keeps only the last duplicate key. A verdict must be unambiguous. */
 function reviewValue(line: string): Record<string, unknown> | undefined {

@@ -1,6 +1,7 @@
 /**
  * A bounded line reader for the large JSONL files an agent writes on the host: a Codex child's
- * rollout, an Antigravity run's stream and its subagents' transcripts.
+ * rollout, an Antigravity run's stream and its subagents' transcripts. Also the line parser and
+ * token-count shape that the event readers share.
  *
  * @module
  */
@@ -14,6 +15,18 @@ export const LINE_MAX = 1024 * 1024
 
 /** The two reads the reader needs, which both the run's and the account's file ports have. */
 export type LineFiles = Pick<RunFilesPort, `readFrom` | `size`>
+
+/** The arktype definition of a token count that an event line may carry. */
+export const tokens = `0 <= number.integer <= 1000000000000`
+
+/** The JSON value of `line`, or `undefined` when it is not JSON. */
+export function parse(line: string): unknown {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * The lines of `path`, read {@link LINE_CHUNK_BYTES} at a time; a line over {@link LINE_MAX} is

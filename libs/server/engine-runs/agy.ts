@@ -14,7 +14,7 @@ import { RESULT_JSON_SCHEMA, type RunOutcome, toOutcome } from "./answer.ts"
 import { quoted } from "./claude-args.ts"
 import { type Call, callCost, type Usage } from "./cost.ts"
 import type { LimitRefusal } from "./limit-refusal.ts"
-import { type LineFiles, readLines } from "./lines.ts"
+import { type LineFiles, parse, readLines, tokens } from "./lines.ts"
 import type { Run } from "./run.ts"
 import { ACTIVITY_MAX, type StreamFacts, type StreamState } from "./stream.ts"
 
@@ -85,8 +85,6 @@ export function agyStdin(text: string): string {
   return `${JSON.stringify({ event: `user`, message: { role: `user`, content: text } })}\n`
 }
 
-const tokens = `0 <= number.integer <= 1000000000000`
-
 /** The token counts `agy` writes on each step and, as a running total, on its result. */
 const AgyUsage = type({
   "input_tokens?": tokens,
@@ -135,14 +133,6 @@ const Result = type({
     "usage?": AgyUsage,
   },
 })
-
-function parse(line: string): unknown {
-  try {
-    return JSON.parse(line)
-  } catch {
-    return undefined
-  }
-}
 
 /**
  * The outcome of a `result` event: the answer checked by `toOutcome`, the subtype `success` for
