@@ -23,6 +23,7 @@ Each row has the run's title ("#312 Its title", or "Lead run, 12 Nov 14:32" with
 project, its status (the status's meaning is the tooltip), when it started, how long it ran
 (counting up while it runs) and what it cost. For a failed job without an issue, the title uses the job name
 when available. A second line shows the recorded cause and whether a retry is scheduled.
+On a desktop a long project name is cut, with the full name in its tooltip.
 On a phone the title and any failure explanation come first, then
 its status, project, duration and cost on one line (the project shortens to fit). The page loads
 fifty rows at a time: "Show more" under the list, or scrolling to its end, adds the next fifty, and

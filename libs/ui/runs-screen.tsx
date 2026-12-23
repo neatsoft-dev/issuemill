@@ -298,7 +298,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       id: `run`,
       header: RUNS_TEXT.run,
       render: (run) => (
-        <div class="flex min-w-64 max-w-md flex-col gap-1 max-sm:min-w-0">
+        <div class="flex min-w-40 max-w-md flex-col gap-1 max-sm:min-w-0">
           <Link
             href={runHref(run.id)}
             navigate={navigate}
@@ -330,7 +330,15 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     {
       id: `project`,
       header: RUNS_TEXT.project,
-      render: (run) => <bdi class="whitespace-nowrap">{projectLabel(run.project)}</bdi>,
+      // Above the row's link, so a cut name's tooltip shows on hover.
+      render: (run) => (
+        <bdi
+          class="relative inline-block max-w-36 truncate align-bottom"
+          title={projectLabel(run.project)}
+        >
+          {projectLabel(run.project)}
+        </bdi>
+      ),
     },
     {
       id: `status`,

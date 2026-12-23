@@ -239,6 +239,13 @@ describe(`Runs' rows`, () => {
     expect(bdis.some((bdi) => bdi.querySelector(`time`) !== null)).toBe(true)
   })
 
+  it(`keeps a long project's full name in the project cell's tooltip`, async () => {
+    const project = `a-project-with-a-long-name-0123abcd`
+    await mount({ all: [run(1, { project })] })
+    const cell = rows()[0].children[1]
+    expect(cell.querySelector(`[title]`)?.getAttribute(`title`)).toBe(project)
+  })
+
   it(`draws no numbered pager, and counts every run kept, not only those shown`, async () => {
     await mount({ pageSize: 2 })
     expect(pagers()).toBe(0)
