@@ -13,6 +13,8 @@ export interface FakeRunner extends Runner {
   states: Map<string, UnitState | null>
   /** What the next `start` answers. */
   startResult: RunnerResult
+  /** What the next `stop` answers; a failed one leaves the unit's state as it was. */
+  stopResult: RunnerResult
 }
 
 /** A runner whose units are alive from `start` until `stop`. */
@@ -22,6 +24,7 @@ export function fakeRunner(): FakeRunner {
     stopped: [],
     states: new Map(),
     startResult: { success: true },
+    stopResult: { success: true },
     start(spec) {
       fake.started.push(spec)
       if (fake.startResult.success) fake.states.set(spec.id, { alive: true, result: `success` })
@@ -29,8 +32,8 @@ export function fakeRunner(): FakeRunner {
     },
     stop(id, { wait }) {
       fake.stopped.push({ id, wait })
-      fake.states.set(id, { alive: false, result: `success` })
-      return Promise.resolve({ success: true })
+      if (fake.stopResult.success) fake.states.set(id, { alive: false, result: `success` })
+      return Promise.resolve(fake.stopResult)
     },
     status(id) {
       const state = fake.states.get(id)

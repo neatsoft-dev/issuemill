@@ -62,6 +62,7 @@ import {
   RunStatus,
   STATUS_NAMES,
   STOP_POLL_MS,
+  STOP_RESEND_SEC,
   unitName,
 } from "./run.ts"
 import type { Runner } from "./runner.ts"
@@ -492,49 +493,46 @@ export async function supervise(
   if (!account) return fail(`run has no account`)
   const agent = agentOf(run)
   const isolated = agent.provider === Provider.Codex && run.mode === RunMode.Read
-  if (
-    isolated && (options.noTools !== true || !BATCH_NAME.test(run.name) ||
-      run.allow.length || run.issue || run.resumeId)
-  ) return fail(`invalid Codex batch reader`)
-  const reading = await deps.signIn(agent.provider, account)
-  const signIn = reading.signIn
-  if (signIn === null) {
-    const reason = noSignIn(account, reading.cause)
+  /** A start failure: an Error event with `reason`, which never holds a command's output. */
+  const failed = async (reason: string) => {
     await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
     return fail(reason)
   }
+  if (
+    isolated && (options.noTools !== true || !BATCH_NAME.test(run.name) ||
+      run.allow.length || run.issue || run.resumeId)
+  ) return await failed(`invalid Codex batch reader`)
+  const reading = await deps.signIn(agent.provider, account)
+  const signIn = reading.signIn
+  if (signIn === null) return await failed(noSignIn(account, reading.cause))
   let harness: Harness | null
   try {
     harness = isolated ? null : await deps.harness()
   } catch (error) {
-    const reason = `the harness could not be read: ${(error as Error).message}`
-    await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
-    return fail(reason)
+    return await failed(`the harness could not be read: ${(error as Error).message}`)
   }
   let prompt: string
   try {
     prompt = await agentPrompt(deps.files, run, agent, harness, paths)
   } catch (error) {
-    const reason = `the prompt could not be written: ${(error as Error).message}`
-    await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
-    return fail(reason)
+    return await failed(`the prompt could not be written: ${(error as Error).message}`)
   }
   const env = childEnv(deps.env, run, agent, signIn, paths)
   if (isolated) {
     const probe = { PATH: env.PATH, ...RUN_LOCALE }
     const version = await deps.exec([`codex`, `--version`], probe)
     if (!version.success || version.stdout.trim() !== `codex-cli 0.179.0`) {
-      return fail(`unsupported Codex batch reader version`)
+      return await failed(`unsupported Codex batch reader version`)
     }
     const catalog = await deps.exec([`codex`, `debug`, `models`, `--bundled`], probe)
-    if (!catalog.success) return fail(`Codex model catalog unavailable`)
+    if (!catalog.success) return await failed(`Codex model catalog unavailable`)
     try {
       await deps.files.writePrivate(
         `${paths.dir}/review-models.json`,
         reviewCatalog(catalog.stdout),
       )
     } catch {
-      return fail(`cannot prepare a tool-free Codex model`)
+      return await failed(`cannot prepare a tool-free Codex model`)
     }
   }
   for (const file of agent.runFiles(paths)) await deps.files.writePrivate(file.path, file.text)
@@ -549,7 +547,7 @@ export async function supervise(
       `status`,
     ], env)
     if (!login.success || login.stdout !== `` || login.stderr !== `Logged in using ChatGPT\n`) {
-      return fail(`Codex batch reviews require a ChatGPT login`)
+      return await failed(`Codex batch reviews require a ChatGPT login`)
     }
   }
   const child = deps.exec([
@@ -662,13 +660,15 @@ export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
     !await lastEvent(deps.sql, run.id, RunEventKind.Stop)
   ) {
     const usd = (run.budgetMicros / 1_000_000).toFixed(2)
-    await stopNow(deps, run.id, `${BUDGET_STOP} (estimate over $${usd})`, false)
+    const why = `${BUDGET_STOP} (estimate over $${usd})`
+    logStopFailure(deps, run.id, `ingest`, await stopNow(deps, run.id, why, false))
     return
   }
   const asked = await lastEvent(deps.sql, run.id, RunEventKind.StopRequest)
   if (!asked || await lastEvent(deps.sql, run.id, RunEventKind.Stop)) return
   if (deps.now().getTime() - asked.at.getTime() < GRACEFUL_STOP_SEC * 1000) return
-  await stopNow(deps, run.id, `graceful stop deadline passed (${asked.detail})`, false)
+  const why = `graceful stop deadline passed (${asked.detail})`
+  logStopFailure(deps, run.id, `ingest`, await stopNow(deps, run.id, why, false))
 }
 
 /**
@@ -762,7 +762,9 @@ async function askWrapUp(deps: EngineDeps, run: Run): Promise<void> {
  * One look for a stop asked from the API, which cannot reach the host: a stop now that no stop
  * followed yet stops the unit at once, without waiting, since this runs inside it; a graceful stop
  * writes the wrap-up flag with the time it was asked, once per supervisor (`flag.written`). The
- * same text the CLI's `stop` writes, so writing it again changes nothing. One query.
+ * same text the CLI's `stop` writes, so writing it again changes nothing. A supervisor still here
+ * {@link STOP_RESEND_SEC} after a stop asks systemd to stop its unit again, with no new event. One
+ * query.
  */
 export async function stopCheck(
   deps: EngineDeps,
@@ -775,10 +777,17 @@ export async function stopCheck(
       ${RunEventKind.StopNowRequest})
     ORDER BY kind, id DESC`
   const latest = (kind: RunEventKind) => rows.find((row) => row.kind === kind)
-  if (latest(RunEventKind.Stop)) return
+  const stop = latest(RunEventKind.Stop)
+  if (stop) {
+    if (deps.now().getTime() - stop.at.getTime() < STOP_RESEND_SEC * 1000) return
+    const sent = await deps.runner.stop(id, { wait: false })
+    logStopFailure(deps, id, `stop-check`, sent.success ? null : sent.error ?? STOP_FAILED)
+    return
+  }
   const now = latest(RunEventKind.StopNowRequest)
   if (now) {
-    await stopNow(deps, id, `stop now asked (${now.detail})`, false)
+    const why = `stop now asked (${now.detail})`
+    logStopFailure(deps, id, `stop-check`, await stopNow(deps, id, why, false))
     return
   }
   const asked = latest(RunEventKind.StopRequest)
@@ -823,6 +832,7 @@ async function holdLimited(
 
 /** Why a run with no result ended stopped rather than failed, in its End event. */
 const SHUTDOWN = `the machine is shutting down`
+const RESTART = `the machine restarted`
 
 /** What the End event of a run says when its unit ended without running `finish`. */
 const GONE = `unit gone without finish`
@@ -859,15 +869,19 @@ async function deniedOf(
  * its pushes (the cost alert when it was not sent yet, and what its answer asks for) and records
  * the asks its answer holds, with one push per new decision, one `denied` lesson per command the
  * run was refused, moves the queue item the run claimed, and holds the run's account for a while
- * after two of its lead runs failed in a row ({@link holdOnTwoFailures}). A run with no result that
- * systemd cut off while the machine shuts down ends stopped. A second call changes and sends
- * nothing.
+ * after two of its lead runs failed in a row ({@link holdOnTwoFailures}). A run with no result, no
+ * stop and no timeout that was cut off by a shutdown or a restart of the machine ends stopped. A
+ * second call changes and sends nothing.
  *
- * @param gone systemd's result of a unit that ended without its `finish`, when
- *   {@link activeRuns} finishes the run instead: it replaces `SERVICE_RESULT`, and the End event
- *   says the unit was gone
+ * @param gone what {@link activeRuns} knows of a unit that ended without its `finish`, when it
+ *   finishes the run instead: systemd's `result` replaces `SERVICE_RESULT`, `restarted` says the
+ *   run started before the machine's last boot, and the End event says the unit was gone
  */
-export async function finish(deps: EngineDeps, id: string, gone?: string): Promise<Outcome> {
+export async function finish(
+  deps: EngineDeps,
+  id: string,
+  gone?: { result: string; restarted: boolean },
+): Promise<Outcome> {
   const paths = runFiles(deps.runsDir, id)
   const before = await getRun(deps.sql, id)
   if (!before) return fail(`no run ${id}`)
@@ -883,7 +897,7 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
   await readAgentLimits(deps, run).catch((error) =>
     deps.log(`finish: the usage of ${run.account} was not read: ${(error as Error).message}`)
   )
-  const systemd = serviceResult(gone ?? deps.env.get(`SERVICE_RESULT`))
+  const systemd = serviceResult(gone?.result ?? deps.env.get(`SERVICE_RESULT`))
   const stop = await lastEvent(deps.sql, id, RunEventKind.Stop)
   // The supervisor's stop at the budget ends a run as the CLI's own budget stop would, unless the
   // run wrote its answer first: then the answer and its status stand.
@@ -893,8 +907,9 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
     ? { subtype: `error_max_budget_usd` }
     : run.result
   // A run cut off by a reboot or shutdown ends stopped, so it costs its issue no attempt.
-  const shutdown = !result && !stopped && systemd !== `timeout` &&
-    await deps.shuttingDown().catch(() => false)
+  const unanswered = !result && !stopped && systemd !== `timeout`
+  const restarted = unanswered && gone?.restarted === true
+  const shutdown = restarted || unanswered && await deps.shuttingDown().catch(() => false)
   const ingested = await ingestState(deps.sql, id)
   // A refusal at the usage limit ends a run limited, not failed; a stopped or timed-out run is
   // none.
@@ -945,9 +960,9 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
       deps.sql,
       id,
       RunEventKind.End,
-      `${STATUS_NAMES[status]} (${shutdown ? `${SHUTDOWN}, ` : ``}${held}${
-        gone === undefined ? `` : `${GONE}, `
-      }${systemd ?? `?`})`,
+      `${STATUS_NAMES[status]} (${
+        restarted ? `${RESTART}, ` : shutdown ? `${SHUTDOWN}, ` : ``
+      }${held}${gone ? `${GONE}, ` : ``}${systemd ?? `?`})`,
       deps.now(),
     )
     if (designRefused) await addEvent(deps.sql, id, RunEventKind.Error, designRefused, deps.now())
@@ -1055,19 +1070,31 @@ async function stopNow(
 ): Promise<string | null> {
   await addEvent(deps.sql, id, RunEventKind.Stop, why, deps.now())
   const stopped = await deps.runner.stop(id, { wait })
-  return stopped.success ? null : stopped.error ?? `the stop failed`
+  return stopped.success ? null : stopped.error ?? STOP_FAILED
+}
+
+/** What a failed stop with no words of its own reports. */
+const STOP_FAILED = `the stop failed`
+
+/** Logs a stop the runner refused inside the supervisor's `step`; `null` is a stop it took. */
+function logStopFailure(
+  deps: EngineDeps,
+  id: string,
+  step: SuperviseStep,
+  error: string | null,
+): void {
+  if (error !== null) deps.log(stepFailure(id, step, error))
 }
 
 /**
- * The runs still going. A row marked running whose unit is gone (it ended before `finish` ran) is
- * closed as stopped when a stop was asked, or when it started before the machine's last boot, since
- * a reboot is no failed attempt; the queue item it claimed moves on, and a failure to move it is
- * logged and the next row still goes on. Any other such row gets the {@link finish} it missed, with
- * the unit's systemd result, so an answer it left in its events still counts, pushes and asks; a
- * finish that throws or fails is logged and the row is closed as failed instead. A row under a
- * minute old, or one whose unit systemd cannot report, is kept rather than guessed. A closed row
- * then counts toward its account's failure hold ({@link holdOnTwoFailures}); a failed check is
- * logged.
+ * The runs still going. A row marked running whose unit is gone (it ended before `finish` ran)
+ * gets the {@link finish} it missed, with the unit's systemd result and whether the machine booted
+ * since the run started, so its cost and containers are seen to and an answer it left in its events
+ * still counts, pushes and asks. A finish that throws or fails is logged, and a row it left running
+ * is closed here: as stopped when a stop was asked or the machine restarted, else as failed. Such a
+ * row's queue item moves on and it counts toward its account's failure hold
+ * ({@link holdOnTwoFailures}); a failure of either is logged and the next row still goes on. A row
+ * under a minute old, or one whose unit systemd cannot report, is kept rather than guessed.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   const active: Run[] = []
@@ -1083,23 +1110,20 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
       active.push(run)
       continue
     }
-    const stopped = await lastEvent(deps.sql, run.id, RunEventKind.Stop)
     booted ??= deps.bootedAt().catch(() => null)
     const bootedAt = await booted
-    const restarted = !stopped && bootedAt !== null && run.startedAt < bootedAt
-    const status = stopped || restarted ? RunStatus.Stopped : RunStatus.Failed
-    if (status === RunStatus.Failed) {
-      // The unit may have ended with an answer while `finish` could not run (a deploy rewrote its
-      // code), so finish it here; the close below runs only when that did not close the row.
-      try {
-        const finished = await finish(deps, run.id, state.result)
-        if (!finished.body.success) logError(`run.finish_failed`, run.id, finished.body.error)
-      } catch (error) {
-        logError(`run.finish_failed`, run.id, error)
-      }
+    const restarted = bootedAt !== null && run.startedAt < bootedAt
+    try {
+      const finished = await finish(deps, run.id, { result: state.result, restarted })
+      if (!finished.body.success) logError(`run.finish_failed`, run.id, finished.body.error)
+    } catch (error) {
+      logError(`run.finish_failed`, run.id, error)
     }
+    // Only a finish that did not close the row leaves it to be closed here.
+    const stopped = await lastEvent(deps.sql, run.id, RunEventKind.Stop)
+    const status = stopped || restarted ? RunStatus.Stopped : RunStatus.Failed
     if (await closeRun(deps.sql, run.id, status, deps.now())) {
-      const cause = restarted ? `the machine restarted, ` : ``
+      const cause = !stopped && restarted ? `${RESTART}, ` : ``
       const why = `${STATUS_NAMES[status]} (${cause}${GONE}, ${state.result})`
       await addEvent(deps.sql, run.id, RunEventKind.End, why, deps.now())
       const ended = (await getRun(deps.sql, run.id))!

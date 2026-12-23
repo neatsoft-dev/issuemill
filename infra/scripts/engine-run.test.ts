@@ -5,6 +5,7 @@ import {
   bootTime,
   engineEnv,
   EVENTS_MAX_BYTES,
+  hostBootTime,
   hostEngineDeps,
   PERMISSIONS,
   readEvents,
@@ -89,4 +90,16 @@ Deno.test(`the boot time is /proc/stat's btime, or null without one`, () => {
     new Date(1794830010 * 1000),
   )
   expect(bootTime(`cpu  1 2 3\n`)).toBeNull()
+})
+
+Deno.test(`the boot time is read through cat, and is null when cat fails or cannot start`, async () => {
+  const ran: string[][] = []
+  const cat = (success: boolean) => (argv: readonly string[]) => {
+    ran.push([...argv])
+    return Promise.resolve({ success, code: success ? 0 : 1, stdout: `btime 5\n`, stderr: `` })
+  }
+  expect(await hostBootTime(cat(true))).toEqual(new Date(5000))
+  expect(ran).toEqual([[`/usr/bin/cat`, `/proc/stat`]])
+  expect(await hostBootTime(cat(false))).toBeNull()
+  expect(await hostBootTime(() => Promise.reject(new Error(`no cat`)))).toBeNull()
 })

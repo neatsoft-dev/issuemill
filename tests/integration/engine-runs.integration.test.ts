@@ -937,6 +937,61 @@ Deno.test(`the stop check stops the unit at once for a stop now asked from the A
   })
 })
 
+/** The `step` log line of a runner stop that failed with {@link STOP_ERROR}. */
+const stopFailed = (runId: string, step: string) => ({
+  level: `error`,
+  event: `supervise.step_failed`,
+  runId,
+  step,
+  message: STOP_ERROR,
+})
+const STOP_ERROR = `Failed to stop unit`
+
+/** How many Stop events run `id` recorded. */
+const stopEvents = async (sql: postgres.Sql, id: string) =>
+  (await kinds(sql, id)).filter((kind) => kind === RunEventKind.Stop).length
+
+Deno.test(`a stop now that systemd refused is logged and sent again after 30 s, not before`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.runner.stopResult = { success: false, error: STOP_ERROR }
+    await recordStop(sql, id, true, `api stop now by user 7`, w.deps.now())
+    const flag = { written: false }
+    await stopCheck(w.deps, id, flag)
+    w.clock.at += 29_999
+    await stopCheck(w.deps, id, flag)
+    expect(w.runner.stopped).toEqual([{ id, wait: false }])
+    w.clock.at += 1
+    await stopCheck(w.deps, id, flag)
+    expect(w.runner.stopped).toEqual([{ id, wait: false }, { id, wait: false }])
+    expect(await stopEvents(sql, id)).toBe(1)
+    expect(w.logged.map((line) => JSON.parse(line))).toEqual([
+      stopFailed(id, `stop-check`),
+      stopFailed(id, `stop-check`),
+    ])
+  })
+})
+
+Deno.test(`an overdue graceful stop that systemd refused is logged and sent again after 30 s`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w, RunMode.Read, INPUT.deadlineSec)
+    w.runner.stopResult = { success: false, error: STOP_ERROR }
+    await stop(w.deps, run.id, false)
+    w.clock.at += GRACEFUL_STOP_SEC * 1000
+    await watchOnce(w.deps, run)
+    w.clock.at += 30_000
+    await stopCheck(w.deps, run.id, { written: false })
+    expect(w.runner.stopped).toEqual([{ id: run.id, wait: false }, { id: run.id, wait: false }])
+    expect(await stopEvents(sql, run.id)).toBe(1)
+    expect(w.logged.map((line) => JSON.parse(line))).toEqual([
+      stopFailed(run.id, `ingest`),
+      stopFailed(run.id, `stop-check`),
+    ])
+  })
+})
+
 Deno.test(`the stop check writes the wrap-up flag of a graceful stop asked from the API, once`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -1746,7 +1801,7 @@ Deno.test(`a run whose unit is gone is closed as failed when the boot time is un
   })
 })
 
-Deno.test(`a settle that throws for a gone unit closed as stopped is logged`, async () => {
+Deno.test(`a settle that throws for a gone unit closed as stopped is recorded on the run`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
@@ -1754,8 +1809,80 @@ Deno.test(`a settle that throws for a gone unit closed as stopped is logged`, as
     w.settle.run = () => Promise.reject(new Error(`no database`))
     await goneAfterMinute(w, id)
     expect((await getRun(sql, id))!.status).toBe(RunStatus.Stopped)
+    expect((await runEvents(sql, id)).at(-1)).toMatchObject({
+      kind: RunEventKind.Error,
+      detail: `the run's queue item was not settled: no database`,
+    })
+  })
+})
+
+/** Run `id`'s estimate as its stored events give it. */
+const estimateOf = async (sql: postgres.Sql, id: string) =>
+  (await ingestState(sql, id))?.estimate.micros ?? 0
+
+Deno.test(`a stopped run whose unit is gone keeps its estimate as cost and loses its containers`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.files.append(runFiles(RUNS_DIR, id).events, `${spendLine(`msg_1`, 100)}\n`)
+    await recordStop(sql, id, true, `api stop now by user 7`, w.deps.now())
+    await stopCheck(w.deps, id, { written: false })
+    await goneAfterMinute(w, id)
+    const run = (await getRun(sql, id))!
+    expect(run.status).toBe(RunStatus.Stopped)
+    expect(run.costMicros).toBeGreaterThan(0)
+    expect(run.costMicros).toBe(await estimateOf(sql, id))
+    expect(w.docker.calls[0]).toContain(`label=agent-run=${id}`)
+    expect((await runEvents(sql, id)).at(-1)?.detail).toBe(
+      `stopped (unit gone without finish, success)`,
+    )
+  })
+})
+
+Deno.test(`a run with no answer from before the boot ends stopped with its cost`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.files.append(runFiles(RUNS_DIR, id).events, `${spendLine(`msg_1`, 100)}\n`)
+    w.boot.at = new Date(T0.getTime() + 30_000)
+    await goneAfterMinute(w, id)
+    const run = (await getRun(sql, id))!
+    expect(run.status).toBe(RunStatus.Stopped)
+    expect(run.costMicros).toBeGreaterThan(0)
+    expect(run.costMicros).toBe(await estimateOf(sql, id))
+  })
+})
+
+Deno.test(`a run that answered before the boot ends with its answer`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.files.append(runFiles(RUNS_DIR, id).events, `${resultLine()}\n`)
+    w.boot.at = new Date(T0.getTime() + 30_000)
+    await goneAfterMinute(w, id)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Done)
+    expect((await runEvents(sql, id)).at(-1)?.detail).toBe(
+      `done (unit gone without finish, success)`,
+    )
+  })
+})
+
+Deno.test(`a run from before the boot whose finish throws is still closed as stopped`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.boot.at = new Date(T0.getTime() + 30_000)
+    w.docker.answer = () => {
+      throw new Error(`docker hung up`)
+    }
+    await goneAfterMinute(w, id)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Stopped)
+    expect((await runEvents(sql, id)).at(-1)?.detail).toBe(
+      `stopped (the machine restarted, unit gone without finish, success)`,
+    )
+    expect(w.settled.map((run) => run.status)).toEqual([RunStatus.Stopped])
     expect(w.logged.map((line) => JSON.parse(line))).toEqual([
-      { level: `error`, event: `run.settle_failed`, runId: id, message: `no database` },
+      { level: `error`, event: `run.finish_failed`, runId: id, message: `docker hung up` },
     ])
   })
 })
@@ -3488,6 +3615,43 @@ Deno.test(`#1854 a metered or uncertain Codex login cannot see the patch or expo
       }
       expect(w.execs).toEqual([])
       expect(w.logged).toEqual([])
+      expect(JSON.stringify(await runEvents(sql, id))).not.toContain(`private placeholder`)
+    })
+  )
+})
+
+Deno.test(`#1942 a Codex batch reader that cannot start records why on its run`, async () => {
+  await withSchema((sql) =>
+    withBatchPool(sql, async (w) => {
+      await heldBefore(w, null, 60_000)
+      const id = await started(w, BATCH)
+      const exec = w.deps.exec
+      const recorded = async (reason: string, noTools = true) => {
+        expect((await supervise(w.deps, id, { noTools })).body).toEqual({
+          success: false,
+          error: reason,
+        })
+        expect((await runEvents(sql, id)).at(-1)).toMatchObject({
+          kind: RunEventKind.Error,
+          detail: reason,
+        })
+      }
+      /** The probe whose second argument or last one is `probe` answers this instead. */
+      const answering = (probe: string, success: boolean, stdout: string) => {
+        w.deps.exec = (args, env) =>
+          args[1] === probe || args.at(-1) === probe
+            ? Promise.resolve({ success, code: success ? 0 : 1, stdout, stderr: `` })
+            : exec(args, env)
+      }
+      await recorded(`invalid Codex batch reader`, false)
+      answering(`--version`, true, `unknown`)
+      await recorded(`unsupported Codex batch reader version`)
+      answering(`debug`, false, ``)
+      await recorded(`Codex model catalog unavailable`)
+      answering(`debug`, true, `unknown`)
+      await recorded(`cannot prepare a tool-free Codex model`)
+      answering(`status`, true, `private placeholder`)
+      await recorded(`Codex batch reviews require a ChatGPT login`)
       expect(JSON.stringify(await runEvents(sql, id))).not.toContain(`private placeholder`)
     })
   )

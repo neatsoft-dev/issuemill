@@ -87,18 +87,24 @@ Every command prints one JSON line, `{ "success": true, "output": … }` or
 
 A run can also be stopped from the API: [From the API](#from-the-api).
 
+When systemd refuses or misses a stop, the supervisor is still running: 30 s after the Stop event
+it asks systemd again, every few seconds, without a new event. This covers a stop from the command
+line or the API, the budget stop and an overdue graceful stop. A refused stop is one
+`supervise.step_failed` line in the unit's journal.
+
 `wait` exits with 124 when the run still runs at its timeout. `status` and the dispatcher close a
-row whose unit is gone without a `finish`. After a stop, or when it started before the machine's
-last boot (the `btime` of `/proc/stat`), it ends `stopped`, moves the queue item it claimed, and
-counts toward no [failure hold](engine-pause.md#a-failing-account-is-held). The dispatcher cannot
-read `/proc/stat`, so for it the boot time is unknown and a pre-boot run takes the next path.
-Otherwise they run the `finish` it missed, with the unit's systemd result, so a run that answered
-before its `finish` died (a deploy rewrote its code) ends with its answer's status, pushes and
-asks. Without an answer it ends as `finalStatus` decides
+row whose unit is gone without a `finish`: they run the `finish` it missed, with the unit's systemd
+result, so its cost is recorded, its containers are removed, and a run that answered before its
+`finish` died (a deploy rewrote its code) ends with its answer's status, pushes and asks. A stop
+ends it `stopped`; the budget stop ends it `budget`, or with its answer's status. Without a stop
+or an answer it ends as `finalStatus` decides
 ([final-status.ts](../libs/server/engine-runs/final-status.ts)): `timeout`, `limited`, `budget`,
-`turns`, `stopped` while the machine shuts down, else `failed`. A `finish` that throws before it
-closes the row leaves it `failed`. The End event says `unit gone without
-finish`. A row under a minute old, or one whose unit systemd cannot report, stays `running`.
+`turns`, `stopped` while the machine shuts down or when the run started before the machine's last
+boot (the `btime` of `/proc/stat`), else `failed`. A `stopped` run counts toward no
+[failure hold](engine-pause.md#a-failing-account-is-held). A `finish` that throws before it closes
+the row leaves it `stopped` after a stop or a restart, else `failed`. The End event says
+`unit gone without finish`. A row under a minute old, or one whose unit systemd cannot report,
+stays `running`.
 
 `start` takes:
 
