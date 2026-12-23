@@ -384,6 +384,70 @@ Deno.test(`a read run started without noTools has no --no-tools and claude gets 
   })
 })
 
+const IMAGE = new Uint8Array([82, 73, 70, 70, 0, 255])
+
+Deno.test(`a run started with an image has it on disk, mode 600, before its unit and claude may read its folder`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    let atLaunch: Uint8Array | undefined
+    const launch = w.runner.start
+    w.runner.start = (spec) => {
+      atLaunch = w.files.files.get(runFiles(RUNS_DIR, spec.id).image)
+      return launch.call(w.runner, spec)
+    }
+    const id = await started(w, { ...INPUT, image: IMAGE })
+    const { dir, image } = runFiles(RUNS_DIR, id)
+    expect(atLaunch).toEqual(IMAGE)
+    expect(w.files.modes.get(image)).toBe(0o600)
+    expect(w.files.modes.get(dir)).toBe(0o700)
+    const argv = await unitClaudeArgs(w)
+    expect(argv[argv.indexOf(`--add-dir`) + 1]).toBe(dir)
+  })
+})
+
+Deno.test(`a run started without an image has no image file and claude gets no --add-dir`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    expect(w.files.files.has(runFiles(RUNS_DIR, id).image)).toBe(false)
+    expect(await unitClaudeArgs(w)).not.toContain(`--add-dir`)
+  })
+})
+
+Deno.test(`a start with an image refused for want of a sign-in writes no file`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.tokens.clear()
+    expect((await start(w.deps, { ...INPUT, image: IMAGE })).body.success).toBe(false)
+    expect(w.files.files.size).toBe(0)
+  })
+})
+
+Deno.test(`an image that cannot be written fails the start and launches no unit`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const write = w.files.writePrivate
+    w.files.writePrivate = (path, text) =>
+      path.endsWith(`/image.webp`) ? Promise.reject(new Error(`disk full`)) : write(path, text)
+    const outcome = await start(w.deps, { ...INPUT, image: IMAGE })
+    expect(outcome.body).toMatchObject({ error: expect.stringContaining(`disk full`) })
+    expect(w.runner.started).toEqual([])
+  })
+})
+
+Deno.test(`an image that cannot be looked up fails the supervisor before claude runs`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w, { ...INPUT, image: IMAGE })
+    w.files.size = () => Promise.reject(new Error(`EACCES`))
+    expect((await supervise(w.deps, id)).body).toMatchObject({
+      error: expect.stringContaining(`EACCES`),
+    })
+    expect(w.execs).toEqual([])
+    expect((await runEvents(sql, id)).at(-1)?.kind).toBe(RunEventKind.Error)
+  })
+})
+
 Deno.test(`the unit and claude get the run id as both ENGINE_RUN_ID and AGENT_RUN_ID`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)

@@ -55,10 +55,42 @@ Deno.test(`a read run with no tools gets an empty --tools list and still the ref
   expect(after(args, `--tools`)).toBe(``)
   expect(args[args.indexOf(`--tools`) + 2]).toMatch(/^--/)
   expect(args.slice(args.indexOf(`--disallowedTools`) + 1)).toEqual([...READ_RUN_REFUSED])
+  expect(args).not.toContain(`--add-dir`)
+})
+
+const IMAGE_DIR = `/state/runs/id`
+
+Deno.test(`a read run with an image adds its run folder and keeps its tools`, () => {
+  const args = claudeArgs({ ...RUN, allow: [], imageDir: IMAGE_DIR }, FLAG, MESSAGES, null)
+  expect(after(args, `--add-dir`)).toBe(IMAGE_DIR)
+  expect(args[args.indexOf(`--add-dir`) + 2]).toMatch(/^--/)
+  expect(args).not.toContain(`--tools`)
+  expect(args.slice(args.indexOf(`--disallowedTools`) + 1)).toEqual([...READ_RUN_REFUSED])
+})
+
+Deno.test(`a no-tools run with an image gets Read alone, its run folder and no checkout`, () => {
+  const run = { ...RUN, allow: [], noTools: true, imageDir: IMAGE_DIR, cwd: `/home/u/apps/im` }
+  const args = claudeArgs(run, FLAG, MESSAGES, null)
+  expect(after(args, `--tools`)).toBe(`Read`)
+  expect(args[args.indexOf(`--tools`) + 2]).toMatch(/^--/)
+  expect(after(args, `--add-dir`)).toBe(IMAGE_DIR)
+  expect(args.slice(args.indexOf(`--disallowedTools`) + 1)).toEqual([
+    ...READ_RUN_REFUSED,
+    `Read(//home/u/apps/im/**)`,
+    `Read(~/.claude/projects/**)`,
+  ])
+})
+
+Deno.test(`a write, lead or plan run ignores an image folder`, () => {
+  for (const mode of [RunMode.Write, RunMode.Lead, RunMode.Plan]) {
+    expect(claudeArgs({ ...RUN, mode, imageDir: IMAGE_DIR }, FLAG, MESSAGES, null))
+      .not.toContain(`--add-dir`)
+  }
 })
 
 Deno.test(`a read run without noTools, and any other run, passes no --tools`, () => {
   expect(claudeArgs({ ...RUN, allow: [] }, FLAG, MESSAGES, null)).not.toContain(`--tools`)
+  expect(claudeArgs({ ...RUN, allow: [] }, FLAG, MESSAGES, null)).not.toContain(`--add-dir`)
   for (const mode of [RunMode.Write, RunMode.Lead]) {
     expect(claudeArgs({ ...RUN, mode, noTools: true }, FLAG, MESSAGES, null))
       .not.toContain(`--tools`)

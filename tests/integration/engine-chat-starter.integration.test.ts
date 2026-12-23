@@ -54,6 +54,7 @@ function ports(sql: postgres.Sql) {
     },
     templates: TEMPLATES,
     cwd: `/home/owner/apps/issuemill`,
+    runsDir: `/state/runs`,
   }
   return { deps, started, failing }
 }
@@ -119,6 +120,40 @@ async function turn(
     VALUES (${id}, ${chatId}, ${text}, ${new Date(NOW.getTime() + minutes * 60_000)}, ${runId})`
   return id
 }
+
+/** Attaches an image of `bytes` to turn `turnId`, uploaded by a new person. */
+async function attach(sql: postgres.Sql, turnId: string, bytes: number[]) {
+  await sql`INSERT INTO chat_images
+    (id, user_id, turn_id, content_type, width, height, bytes, created_at)
+    VALUES (${uuidV7()}, ${await person(sql, UserRole.ADMIN)}, ${turnId}, 'image/webp', 1, 1,
+      ${new Uint8Array(bytes)}, ${NOW})`
+}
+
+Deno.test(`each run gets its own turn's image and none when its turn has none`, async () => {
+  await withSchema(async (sql) => {
+    const first = await turn(sql, await chat(sql, null), 1)
+    const second = await turn(sql, await chat(sql, null), 2)
+    await attach(sql, first, [1, 2, 3])
+    const { deps, started } = ports(sql)
+    await chatPass(deps)
+    expect(started.map((input) => input.id)).toEqual([first, second])
+    expect([...started[0].image ?? []]).toEqual([1, 2, 3])
+    expect(started[0].brief).toContain(`comes with an image`)
+    expect(started[1].image).toBeUndefined()
+    expect(started[1].brief).not.toContain(`image.webp`)
+  })
+})
+
+Deno.test(`a retried turn's image goes to its retry's run folder`, async () => {
+  await withSchema(async (sql) => {
+    const { turnId, retryId } = await retriedTurn(sql)
+    await attach(sql, turnId, [4, 5])
+    const { deps, started } = ports(sql)
+    await chatPass(deps)
+    expect([...started[0].image ?? []]).toEqual([4, 5])
+    expect(started[0].brief).toContain(`/state/runs/${retryId}/image.webp`)
+  })
+})
 
 const runOf = async (sql: postgres.Sql, turnId: string) =>
   (await sql<{ run_id: string | null }[]>`SELECT run_id FROM chat_turns WHERE id = ${turnId}`)[0]

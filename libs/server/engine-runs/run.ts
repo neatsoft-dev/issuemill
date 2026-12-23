@@ -106,11 +106,17 @@ export interface Run {
    */
   cause?: FollowUpCause | null
   /**
-   * The run gets no built-in tools at all, not even the read tools (`--tools ""`); only read runs
-   * use it. Nothing stores it: `start` adds `--no-tools` to the unit's `supervise` command when
+   * The run gets no built-in tools at all, not even the read tools (`--tools ""`), except `Read`
+   * when it has `imageDir`; only read runs use it. Nothing stores it: `start` adds `--no-tools` to the unit's `supervise` command when
    * its input asks for it, and `supervise` sets it from that flag, so a run read back leaves it out.
    */
   noTools?: boolean
+  /**
+   * The run's own folder, when it holds a chat question's image: a read run may then read that
+   * folder (`--add-dir`), and with `noTools` it gets `Read` alone and no checkout. Nothing stores
+   * it: `supervise` sets it when the image file exists.
+   */
+  imageDir?: string
   /**
    * The account it signs in as (`runs.account`): its project's, `personal` for a run of no
    * project. `start` sets it; a run read back always has it.
@@ -199,6 +205,8 @@ export function runFiles(runsDir: string, id: string) {
     rulesPrompt: `${dir}/rules-prompt.md`,
     events: `${dir}/events.jsonl`,
     stderr: `${dir}/stderr.log`,
+    /** The picture of a chat question; a run without one has no such file. */
+    image: `${dir}/image.webp`,
     /** While it exists, a hook shows its text to the model after every tool call. */
     stopFlag: `${dir}/stop`,
     /**

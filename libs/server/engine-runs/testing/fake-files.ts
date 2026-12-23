@@ -43,7 +43,7 @@ export function fakeFiles(): FakeFiles {
       return Promise.resolve()
     },
     writePrivate(path, text) {
-      files.set(path, encode(text))
+      files.set(path, typeof text === `string` ? encode(text) : text)
       modes.set(path, 0o600)
       return Promise.resolve()
     },

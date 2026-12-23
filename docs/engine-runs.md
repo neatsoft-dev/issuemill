@@ -66,7 +66,10 @@ before the machine's last boot).
 and `NotebookEdit`; `--allow` adds tools it may use without asking. It keeps the read tools (`Read`,
 `Glob`, `Grep`), which `dontAsk` allows by default, unless the code that starts it sets `noTools`:
 then its unit runs `supervise <id> --no-tools`, and `--tools ""` gives it no built-in tool at all.
-Nothing stores `noTools`; only the digest summary run sets it. **Write mode** runs with
+Nothing stores `noTools`; the digest summary run, a chat of context `none` and the batch reviewers
+set it. A read run whose folder holds a chat question's image also gets `--add-dir <run folder>`,
+and with `noTools` it gets `Read` alone, its checkout and Claude Code's saved sessions refused
+([Chat questions](#chat-questions)). **Write mode** runs with
 `bypassPermissions`. **Lead mode** runs with `bypassPermissions` too, and is the only mode that
 gets the handoff advice. Every mode but read leaves out `Workflow` and `ScheduleWakeup`
 (`UNUSABLE_TOOLS`): a headless run can use neither, and their schemas cost tokens on every call. Only the dispatcher starts a lead run: `--mode` takes `read` or `write`.
@@ -569,8 +572,14 @@ even a new chat), a follow-up on a busy chat is `CHAT_BUSY` even with a malforme
 questions at once with one image record one and refuse the other. The audit row's details gain
 `imageId` only when an image is attached. `GET /api/engine/chats/:id` names each turn's image as
 `image: { id }` to the person who uploaded it, and `null` to other viewers or with no image; the
-bytes come from the image route. Handing the image to the run that answers the question is the next step
-(spy4x/issuemill#1464): until then the answer does not see it.
+bytes come from the image route.
+
+The run that answers the question gets the image as a file. `start` writes it as `image.webp` (mode
+600) in the run's own folder, and the brief names that path. `supervise` passes `--add-dir` with
+that folder only when the file is there; no other run's folder is added. A chat of context `none`
+with an image gets `Read` alone, and is refused its checkout and Claude Code's saved sessions
+(`~/.claude/projects`), which `Read` could otherwise open for any run started in the same checkout.
+A retried turn's image is written again, into the new run's folder.
 
 On the Chat screen, "Attach image" or a paste without text uploads the image at once, and Ask waits
 for that upload. A turn with an image shows its preview, which opens full size.
@@ -592,9 +601,10 @@ The chat starter answers each question (`deno task engine:chat`, the systemd use
    $2 budget, 40 turns and nothing allowed beyond the read tools (`allow` is empty, so no shell
    and no database). The brief carries the data instead. A chat of context `none` gets no tool at
    all (`noTools`, so claude runs with `--tools ""`, on its resume too): it cannot read a checkout,
-   run a shell, steer a run, post or change the queue. Its first brief (`chat-general.md`) holds
-   the question only and says it has no tools and no engine data; its follow-up's says the chat
-   carries none. A `run` chat's first turn's brief
+   run a shell, steer a run, post or change the queue. A question with an image is the one exception:
+   its run gets `Read`, with its own folder added, and the checkout and saved sessions refused. Its first brief
+   (`chat-general.md`) holds the question only and says it has no engine data and no tools (or,
+   with an image, `Read` for the image only); its follow-up's says the chat carries no engine data. A `run` chat's first turn's brief
    (`chat-brief.md`) holds the question, then the asked-about run's row, its answer and its
    events with its notes, newest kept within 60,000 characters (the biggest real run's 474 events
    came to 42,774), and a `recent` chat's, the newest 30 runs of the groups its asker is in
@@ -690,7 +700,7 @@ ends. Only the main process starts in `--cwd` (`env --chdir`): `finish` starts i
 so it still records the run's end when `--cwd` was renamed or deleted during the run.
 
 Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
-`stderr.log` (all 600), `stop` once a graceful stop is pending or the handoff advice or the
+`stderr.log` (all 600), `image.webp` (600) for a chat question with an image, `stop` once a graceful stop is pending or the handoff advice or the
 wrap-up request was written, `messages/` (700) once a message was delivered, holding a
 `<message id>.msg` file (600) per message that waits for the next tool call, and `compose/` once
 the docker shim labelled a Compose project.

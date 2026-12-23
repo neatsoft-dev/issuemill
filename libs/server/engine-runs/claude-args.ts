@@ -90,7 +90,9 @@ export function hookSettings(stopFlag: string, messagesDir: string) {
  * Every run but a read run gets {@link HEADLESS_RULE}, harness or not, and refuses
  * {@link UNUSABLE_TOOLS}. A read run keeps the read
  * tools, which `dontAsk` allows by default, unless it has `noTools`: then `--tools ""` gives it
- * no built-in tool at all, and {@link READ_RUN_REFUSED} stays refused besides.
+ * no built-in tool at all, and {@link READ_RUN_REFUSED} stays refused besides. A read run with
+ * `imageDir` may also read that folder; one with `noTools` too gets `Read` alone, and its own
+ * checkout (`cwd`) and Claude Code's saved sessions are refused.
  */
 export function claudeArgs(
   run: Run,
@@ -126,8 +128,14 @@ export function claudeArgs(
   if (run.mode === RunMode.Read) {
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`)
     if (run.allow.length > 0) args.push(`--allowedTools`, ...run.allow)
-    if (run.noTools) args.push(`--tools`, ``)
+    if (run.noTools) args.push(`--tools`, run.imageDir ? `Read` : ``)
+    if (run.imageDir) args.push(`--add-dir`, run.imageDir)
     args.push(`--disallowedTools`, ...READ_RUN_REFUSED)
+    // `cwd` is absolute, so the rule starts `//`: Claude Code's form for a path from the root.
+    // Claude Code lets `Read` open its saved sessions of the same `cwd` unasked: other chats' too.
+    if (run.noTools && run.imageDir) {
+      args.push(`Read(/${run.cwd}/**)`, `Read(~/.claude/projects/**)`)
+    }
   } else {
     args.push(
       `--permission-mode`,

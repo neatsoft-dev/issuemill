@@ -187,8 +187,10 @@ export interface StartInput {
   resume?: string
   /** The start event's text, for a brief that must stay private; the brief's start otherwise. */
   startNote?: string
-  /** A read run that gets no built-in tools at all (`Run.noTools`): `--no-tools` on its unit. */
+  /** A read run that gets no built-in tools, but `Read` for an `image` (`Run.noTools`). */
   noTools?: boolean
+  /** The picture of a chat question, written to the run's folder. */
+  image?: Uint8Array
   /** Only the dispatcher's two pinned combined-patch readers can switch to Codex. */
   batchReview?: true
 }
@@ -382,6 +384,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
       await deps.files.makePrivateDir(paths.dir)
       if (isolated) await deps.files.makePrivateDir(cwd)
       await deps.files.writePrivate(paths.prompt, input.brief)
+      if (input.image) await deps.files.writePrivate(paths.image, input.image)
     } catch (error) {
       return { success: false, error: `the run's files: ${(error as Error).message}` }
     }
@@ -477,7 +480,8 @@ async function agentPrompt(
  * into an immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
  * ({@link stopCheck}), hands the owner's messages to the model ({@link deliverMessages}) and sends
  * the run's own pushes ({@link sendRunPushes}), once more after the agent exits.
- * Exits with the agent's code. `noTools` comes from the unit's `--no-tools` flag (`Run.noTools`).
+ * Exits with the agent's code. `noTools` comes from the unit's `--no-tools` flag (`Run.noTools`),
+ * and a read run whose folder holds an image gets `Run.imageDir`.
  */
 export async function supervise(
   deps: EngineDeps,
@@ -515,6 +519,14 @@ export async function supervise(
     prompt = await agentPrompt(deps.files, run, agent, harness, paths)
   } catch (error) {
     return await failed(`the prompt could not be written: ${(error as Error).message}`)
+  }
+  let imageDir: string | undefined
+  if (run.mode === RunMode.Read) {
+    try {
+      if (await deps.files.size(paths.image) !== null) imageDir = paths.dir
+    } catch (error) {
+      return await failed(`the image could not be read: ${(error as Error).message}`)
+    }
   }
   const env = childEnv(deps.env, run, agent, signIn, paths)
   if (isolated) {
@@ -557,7 +569,12 @@ export async function supervise(
     prompt,
     paths.events,
     paths.stderr,
-    ...agent.args({ ...run, noTools: options.noTools }, paths, harness, !!env.ANTHROPIC_API_KEY),
+    ...agent.args(
+      { ...run, noTools: options.noTools, imageDir },
+      paths,
+      harness,
+      !!env.ANTHROPIC_API_KEY,
+    ),
   ], env)
   const done = new AbortController()
   // A failed step is logged and tried again on the next tick: the run itself goes on.
