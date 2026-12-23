@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { PushKind } from "@server/engine-pushes/push.ts"
+import { PushKind } from "@server/engine-pushes/+lib.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { IDLE_HOLD_MS, idlePush, idleStreak, type StreakRun } from "./idle-hold.ts"
 

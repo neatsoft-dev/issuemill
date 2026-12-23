@@ -10,7 +10,7 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { codeProject } from "@server/engine-settings/install.ts"
-import type { Pusher } from "@server/engine-pushes/send.ts"
+import type { Pusher } from "@server/engine-pushes/+lib.ts"
 import { answerLink, type AskInput, AskInputType, askPush, recordAsk } from "./ask.ts"
 
 /** What the command needs. */

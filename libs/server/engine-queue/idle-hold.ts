@@ -11,8 +11,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { RunMode } from "@domain/engine"
-import { PushKind } from "@server/engine-pushes/push.ts"
-import type { Pusher } from "@server/engine-pushes/send.ts"
+import { type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
 import { type PushedRun, runLines } from "@server/engine-runs/pushes.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 

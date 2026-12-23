@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
+import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import type { ProjectGroup } from "@server/engine-settings/groups.ts"
 import { type Decision, DecisionKind, type QueueItem, QueueStatus } from "./queue.ts"
 import {

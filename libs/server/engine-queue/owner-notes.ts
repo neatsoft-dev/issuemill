@@ -7,7 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { type CommentStore, sqlCommentStore, why } from "./answer-comments.ts"
 import { composeAnswer, quote } from "./answered.ts"
 import type { GitHub } from "./github.ts"

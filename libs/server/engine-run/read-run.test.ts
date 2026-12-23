@@ -1,7 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { PushKind } from "@server/engine-pushes/push.ts"
+import { PushKind } from "@server/engine-pushes/+lib.ts"
 import { RunEventKind } from "@server/engine-runs/run.ts"
 import { type RunPageRow, timelineDetail, toRunPage } from "./read-run.ts"
 

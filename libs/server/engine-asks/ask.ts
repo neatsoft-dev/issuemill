@@ -11,7 +11,7 @@ import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { CONTEXT_MAX, DecisionOption, OPTIONS_MAX } from "@domain/engine"
-import { type Push, PushKind } from "@server/engine-pushes/push.ts"
+import { type Push, PushKind } from "@server/engine-pushes/+lib.ts"
 
 /** What a run or a session may ask; only a `decision` carries options. */
 export const ASK_KINDS = [`decision`, `action`, `injection`, `outside`, `info`] as const

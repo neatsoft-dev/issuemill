@@ -2,7 +2,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import { gitleaksScan } from "@server/engine-pushes/scan.ts"
+import { gitleaksScan } from "@server/engine-pushes/+lib.ts"
 import { ISSUE_MAX_BYTES, type IssueCliDeps, main } from "./issue.ts"
 
 const BODY = `<!-- agent -->\n\n## In short\n\nThe tick waits.\n`

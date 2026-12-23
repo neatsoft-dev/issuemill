@@ -2,6 +2,9 @@
  * A fake ntfy server for the push tests: a `fetch` that records every request and answers with a
  * set status, so no test reaches a network.
  *
+ * Tests outside the module import this file directly, so the module boundary must allow it:
+ * `+lib.ts` is the production surface and never exports a test helper.
+ *
  * @module
  */
 

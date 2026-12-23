@@ -10,8 +10,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { PushKind } from "@server/engine-pushes/push.ts"
-import type { Pusher } from "@server/engine-pushes/send.ts"
+import { type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
 import type { Milestone } from "./github.ts"
 import type { FocusState } from "./plan.ts"
 import { type QueueItem, QueueStatus } from "./queue.ts"

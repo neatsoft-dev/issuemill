@@ -7,7 +7,7 @@
  * @module
  */
 import { exitProcess, processArgs, processEnv, processStdin } from "@spy4x/platform/server/process"
-import { main as pushCli } from "../../libs/server/engine-pushes/cli.ts"
+import { pushCli } from "../../libs/server/engine-pushes/+lib.ts"
 import { readBounded } from "../../libs/server/engine-runs/files.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { hostPusher } from "./engine-run.ts"

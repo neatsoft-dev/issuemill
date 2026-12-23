@@ -72,8 +72,7 @@ import {
   milestonePushes,
   stuckKey,
 } from "@server/engine-queue/milestone-pushes.ts"
-import { type Push, PushKind } from "@server/engine-pushes/push.ts"
-import type { Pusher } from "@server/engine-pushes/send.ts"
+import { type Push, type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { fakeCi, pipelineOf, pipelineUrl } from "@server/engine-queue/testing/fake-ci.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"

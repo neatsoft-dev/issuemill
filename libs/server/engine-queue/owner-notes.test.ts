@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { ghCli } from "./github.ts"
 import {
   fileNotes,

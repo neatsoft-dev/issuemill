@@ -6,7 +6,7 @@
  * @module
  */
 import type postgres from "postgres"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { composeAnswer, ERROR_MAX, NEEDS_DECISION, quote } from "./answered.ts"
 import type { GitHub, IssueView } from "./github.ts"
 import { hasLabel } from "./plan.ts"

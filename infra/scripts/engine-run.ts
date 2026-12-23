@@ -21,8 +21,12 @@ import {
 import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import type postgres from "postgres"
-import { gitleaksScan, type SecretScan } from "../../libs/server/engine-pushes/scan.ts"
-import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
+import {
+  gitleaksScan,
+  type Pusher,
+  pusher,
+  type SecretScan,
+} from "../../libs/server/engine-pushes/+lib.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { rescueRun } from "../../libs/server/engine-queue/rescue.ts"

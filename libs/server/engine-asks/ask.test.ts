@@ -1,7 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type } from "arktype"
-import { PushKind } from "@server/engine-pushes/push.ts"
+import { PushKind } from "@server/engine-pushes/+lib.ts"
 import { answerLink, AskInputType, askPush, clipQuestion, QUESTION_MAX } from "./ask.ts"
 
 const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })

@@ -1,7 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { localDayBounds } from "@server/engine-overview/days.ts"
-import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
+import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
 import { projectHeld } from "./holds.ts"

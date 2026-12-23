@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type { Push } from "@server/engine-pushes/push.ts"
+import type { Push } from "@server/engine-pushes/+lib.ts"
 import { ghCli, type MainCommit } from "./github.ts"
 import { classifyLog, type LogReading, MAX_TESTS, type Pipeline } from "./ci-flake.ts"
 import type { Texted } from "./github.ts"

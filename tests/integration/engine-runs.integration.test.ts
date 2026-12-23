@@ -99,7 +99,7 @@ import {
   AGY_TRANSCRIPT,
   agyResultLine,
 } from "@server/engine-runs/testing/agy-stream.ts"
-import { type Push, PushKind } from "@server/engine-pushes/push.ts"
+import { type Push, PushKind } from "@server/engine-pushes/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 

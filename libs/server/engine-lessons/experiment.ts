@@ -14,7 +14,7 @@
  * @module
  */
 import { basename } from "@std/path"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import type { Exec } from "@server/engine-queue/github.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 

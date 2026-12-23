@@ -9,7 +9,7 @@
  */
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 
 /** What the command needs from the machine. */
 export interface IssueCliDeps {

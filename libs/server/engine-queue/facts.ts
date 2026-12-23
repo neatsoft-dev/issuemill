@@ -23,7 +23,7 @@ import { resolve } from "@std/path"
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { install } from "@server/engine-settings/install.ts"
 
 /** The marker that opens the Facts block this command owns. */

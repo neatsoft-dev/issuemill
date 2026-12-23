@@ -11,7 +11,7 @@
  * @module
  */
 import { type EnvReader, processArgs, processEnv } from "@spy4x/platform/server/process"
-import { ntfyHost } from "../../libs/server/engine-pushes/settings.ts"
+import { ntfyHost } from "../../libs/server/engine-pushes/+lib.ts"
 import { readWoodpeckerUrl } from "../../libs/server/engine-settings/install.ts"
 import { hostReadAccounts } from "./engine-run.ts"
 

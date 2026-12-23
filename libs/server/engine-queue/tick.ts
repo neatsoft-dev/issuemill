@@ -15,7 +15,7 @@ import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/+lib.ts"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { postAnswers, sqlCommentStore } from "./answer-comments.ts"
 import {
   applyAnswers,

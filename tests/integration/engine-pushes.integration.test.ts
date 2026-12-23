@@ -9,8 +9,14 @@ import { getRun, runEvents } from "@server/engine-runs/store.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { ANSWER, resultLine, spendLine } from "@server/engine-runs/testing/sample.ts"
-import { GOOD_PER_DAY, HELD_BACK, type Push, PushKind } from "@server/engine-pushes/push.ts"
-import { pusher, sendPush } from "@server/engine-pushes/send.ts"
+import {
+  GOOD_PER_DAY,
+  HELD_BACK,
+  type Push,
+  pusher,
+  PushKind,
+  sendPush,
+} from "@server/engine-pushes/+lib.ts"
 import {
   ACCOUNTS,
   envOf,
