@@ -129,8 +129,8 @@ function buildApp(
           overview: (viewer) => (
             calls.push(["engine", viewer.id, viewer.role]), Promise.resolve(ENGINE_OVERVIEW)
           ),
-          run: (id) => (
-            calls.push(["engine-run", id]),
+          run: (id, viewer) => (
+            calls.push(["engine-run", id, viewer]),
               Promise.resolve(id === ENGINE_RUN.id ? ENGINE_RUN : null)
           ),
         })
@@ -352,7 +352,7 @@ describe("operator area routes", () => {
     expect(calls).toEqual([["engine", 7, UserRole.OPERATOR]])
   })
 
-  it("answers a run to an operator, and 404 for an unknown run or an id that is no UUID", async () => {
+  it("answers a run to an operator, read for their id and role, and 404 for an unknown run or an id that is no UUID", async () => {
     const { app, calls } = buildApp()
     const response = await send(app, ROUTES.at(-2)!)
     expect(response.status).toBe(200)
@@ -362,7 +362,8 @@ describe("operator area routes", () => {
     expect(missing.status).toBe(404)
     const bad = await send(app, { method: "GET", path: "/admin/engine/runs/1%27%20OR%201=1" })
     expect(bad.status).toBe(404)
-    expect(calls).toEqual([["engine-run", ENGINE_RUN.id], ["engine-run", unknown]])
+    const viewer = { id: 7, role: UserRole.OPERATOR }
+    expect(calls).toEqual([["engine-run", ENGINE_RUN.id, viewer], ["engine-run", unknown, viewer]])
   })
 
   it("answers 404 to an operator on a path the area does not have", async () => {

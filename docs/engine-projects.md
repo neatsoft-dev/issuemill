@@ -186,7 +186,7 @@ adding a project of that name ([What it checks](#what-it-checks)). A run belongs
 no group, to its account's (an old engine's run, which names no account, then to none). Runs and
 its project menu leave out another group's runs, and a run's page of one answers 404
 `RUN_NOT_FOUND`, its previous and next skipping them ([runs-page.md](runs-page.md),
-[engine-run-page.md](engine-run-page.md)); a stop, a message or a chat about a run of another group answers 404
+[engine-run-page.md](engine-run-page.md)), in the main app and on the admin app's run page alike; a stop, a message or a chat about a run of another group answers 404
 `RUN_NOT_FOUND` (a follow-up in its chat `CHAT_NOT_FOUND`) and writes nothing
 ([From the API](engine-runs.md#from-the-api)). The chats list and a chat's page leave out a chat
 about a run of another group (404 `CHAT_NOT_FOUND` by id), and show a chat about no run only to
@@ -197,7 +197,10 @@ and neither writes anything ([engine-asks.md](engine-asks.md)). Limits and Proje
 show one group at a time: the one chosen in the rail's group picker (`selectionStore`, which the
 SPA reads with `GET /api/engine/projects?group=<id>`), plus those of no group for an
 administrator. A group the person is not a member of answers 404 `GROUP_NOT_FOUND`. The groups a
-project or an account may move to stay every group the person is in.
+project or an account may move to stay every group the person is in. The same read's planning
+orders, with the issues in them, and its last changes of a lead limit or live switch cover only
+the projects of every group the person is in, whichever is chosen, plus those of no group for an
+administrator ([priorities-page.md](priorities-page.md), [limits-page.md](limits-page.md)).
 `libs/server/engine-settings/groups.ts` is the one place that reads a project's, an account's or a
 run's group and the groups a person sees.
 

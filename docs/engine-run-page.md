@@ -16,7 +16,7 @@ follow a running run.
 | SPA, `/runs/:id`                   | The live page. A row on Now, Runs or a project's page opens it. |
 | Admin app, `/engine/runs/:id`      | The same page, read-only, read once when it opens.             |
 | `GET /api/engine/runs/:id`         | The SPA's read. Anyone below operator gets 404, and no read.   |
-| `GET /api/admin/engine/runs/:id`   | The admin app's read.                                          |
+| `GET /api/admin/engine/runs/:id`   | The admin app's read: the same runs, cut to the person's [groups](engine-projects.md#groups). |
 
 Both reads hold `messages` too: the owner's messages to a run of the new engine, each with when it
 was delivered ([engine-runs.md](engine-runs.md#messages)). The page shows them in the timeline

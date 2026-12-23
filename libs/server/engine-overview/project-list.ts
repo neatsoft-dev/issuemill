@@ -61,7 +61,8 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * every group to move to, and the daily limit and spend today of each group `scope` sees
  * ({@link readGroupLimits}). The priorities list the projects of every group `choices` sees
  * ({@link viewPriorities}), the ones the Priorities page sets, with the host-wide mode and longest
- * wait; the pause, the limits and the planning orders are the host's, for all.
+ * wait. The planning orders and the lead limit and live changes are cut to the same projects; the
+ * pause, the ceiling, the load limits and who changed them are the host's, for all.
  */
 export async function readProjectList(
   sql: postgres.Sql,
@@ -104,6 +105,13 @@ export async function readProjectList(
     }))
     const pause = await readActivePause(db, now)
     const priorities = await readPriorities(db, now)
+    const sees = (name: string) => inScope(choices, owners.get(name)?.group.id ?? null)
+    // A planning run's repositories and issues may be in any letter case, as GitHub ignores it: a
+    // name of no group's project needs every known project it may mean to be seen.
+    const spellings = Map.groupBy(
+      new Set([...names, ...owners.keys()]),
+      (name) => name.toLowerCase(),
+    )
     return {
       projects,
       pause: pause?.reason ?? null,
@@ -112,15 +120,17 @@ export async function readProjectList(
       loadLimits: await readLoadLimits(db),
       priorities: viewPriorities(
         priorities,
-        new Set(
-          priorities.order.filter((name) => inScope(choices, owners.get(name)?.group.id ?? null)),
-        ),
+        new Set(priorities.order.filter(sees)),
       ),
-      plans: await readPlanOrders(db),
+      plans: await readPlanOrders(
+        db,
+        (name) =>
+          owners.has(name) ? sees(name) : (spellings.get(name.toLowerCase()) ?? [name]).every(sees),
+      ),
       accounts: await readAccountUsage(db, seen, now, scope),
       groups: await readGroupChoices(db, choices),
       groupLimits: await readGroupLimits(db, await readGroupChoices(db, scope), now),
-      changes: await readSettingChanges(db),
+      changes: await readSettingChanges(db, sees),
     }
   })
 }

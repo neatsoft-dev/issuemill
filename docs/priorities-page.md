@@ -13,7 +13,7 @@ save needs the administrator role (an operator or supervisor gets 403 `ENGINE_AD
 | Where                                | What                                                                                                    |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | SPA, `/priorities`                   | The page. Limits' last row "Edit priorities" and the palette's "Go to priorities" (or "order", "rank", "focus", "focus today", "queue", "приоритеты") open it. It has no rail entry and no hotkey ([ui-layout.md](design/ui-layout.md) rule 12). Anyone below operator goes to the app's home. |
-| `GET /api/engine/projects`           | Its read: `priorities`, the priorities in force of the projects in every group the person sees (and, for an administrator, of no group), and `plans`, each repository's newest planning order, beside what Limits reads. |
+| `GET /api/engine/projects`           | Its read: `priorities`, the priorities in force of the projects in every group the person sees (and, for an administrator, of no group), and `plans`, the newest planning order of each repository of the same projects, beside what Limits reads. |
 | The command `engine.priorities.set`  | Its one write ([engine-queue.md](engine-queue.md#set-the-priorities)).                                  |
 
 The admin app has no Priorities page: its counterpart waits for the owner's word (`AGENTS.md`).
@@ -45,9 +45,13 @@ ended done gave its issues ([Planning runs on a live project](engine-queue.md#pl
 newest run first. It is the order as the run answered it, not as it was cut to the run's
 candidates. Each repository is one closed disclosure whose line reads "acme/shop · 12 issues ·
 11 Nov 20:52"; open, it shows "Open the run" and the issues in that order, each linked to GitHub.
-The server keeps only `owner/repo#n` entries, each once, and at most 200 per run. With no such run
-the section says "No planning run has finished yet."; an older server's read, which carries no
-`plans`, shows no section.
+It shows only the repositories and issues of the projects this page lists: those in every group
+the person is in, and for an administrator those of no group too. An order whose issues are all of
+other groups' projects stays, with no issues. The server keeps only `owner/repo#n` entries, matches
+them to projects in any letter case, and gives each once and at most 200 per run, counted after
+that cut. A name that is not exactly a project with a group shows only when the person sees every
+project it matches. With no such run the section says "No planning run has finished yet."; an older
+server's read, which carries no `plans`, shows no section.
 
 With no project the page offers "Add project". Before the first read it shows the loading
 skeleton, and a failed read (or a read from an older server, which carries no priorities) shows

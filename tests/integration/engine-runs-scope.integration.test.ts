@@ -14,6 +14,10 @@ import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { type GroupScope, readGroupScope } from "@server/engine-settings/groups.ts"
+import { Hono, type MiddlewareHandler } from "hono"
+import type { APIContext } from "../../apps/api/_types.ts"
+import { engineAdminModule } from "../../apps/api/routes/admin/engine.ts"
+import type { AdminModuleContext } from "../../apps/api/routes/admin/module.ts"
 import { createEngineRoute, RUN_NOT_FOUND } from "../../apps/api/routes/engine.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
@@ -293,5 +297,42 @@ Deno.test(`GET /engine/runs/:id answers 404 RUN_NOT_FOUND to an operator for ano
     expect(hidden.status).toBe(404)
     expect((await hidden.json()).error.message).toBe(RUN_NOT_FOUND)
     expect((await get(RUNS.shop.id)).status).toBe(200)
+  })
+})
+
+Deno.test(`the admin app answers an operator and an administrator the main app's read of each run, and the 404 of a missing run for another group's (#1975)`, async () => {
+  await withWorld(async ({ app, operator, admin }) => {
+    const routes = engineAdminModule.routes({
+      sql: app,
+      limit: (async (_c, next) => await next()) satisfies MiddlewareHandler<APIContext>,
+      now: () => NOW,
+    } as Partial<AdminModuleContext> as AdminModuleContext)
+    const shown: Record<string, Name[]> = {}
+    for (const [id, role] of [[operator, UserRole.OPERATOR], [admin, UserRole.ADMIN]] as const) {
+      const mounted = new Hono<APIContext>()
+        .use(async (c, next) => {
+          c.set(`auth`, buildAuthData({ user: { id, role } }))
+          await next()
+        })
+        .route(`/`, routes)
+      const get = async (run: string) => {
+        const response = await mounted.request(`/engine/runs/${run}`)
+        return { status: response.status, body: await response.json() }
+      }
+      const missing = await get(`01a1cd00-0000-7000-8000-0000000000ff`)
+      expect(missing).toMatchObject({ status: 404, body: { error: { message: RUN_NOT_FOUND } } })
+      const scope = await readGroupScope(app, id, role)
+      const names: Name[] = shown[role] = []
+      for (const name of Object.keys(RUNS) as Name[]) {
+        const page = await readEngineRun(app, RUNS[name].id, NOW, scope)
+        const answer = page ? { status: 200, body: JSON.parse(JSON.stringify(page)) } : missing
+        expect({ name, ...await get(RUNS[name].id) }).toEqual({ name, ...answer })
+        if (page) names.push(name)
+      }
+    }
+    expect(shown).toEqual({
+      [UserRole.OPERATOR]: [`shop`, `notesOwn`, `oldShop`],
+      [UserRole.ADMIN]: [`shop`, `notesOwn`, `notesStray`, `oldNotes`, `oldShop`],
+    })
   })
 })

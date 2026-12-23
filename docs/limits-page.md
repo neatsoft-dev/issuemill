@@ -159,7 +159,9 @@ For an administrator the page also reads `GET /api/engine/pushes`, on the same h
 
 The projects read also carries `changes`: the newest `audit_events` row of each setting, the one
 its setter writes in the same transaction (`changes.loadLimits` from `engine.load_limits_set`), per project for the lead limits and live switches, in
-one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). A row with
+one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). The lead limit and live changes come only for
+the projects of every group the person is in, plus those of no group for an administrator; the
+pause, ceiling and load limits changes come for all. A row with
 neither actor nor request is the engine's own; one whose actor was deleted keeps its request and
 reads as a deleted account. Of two rows at the same instant the higher id wins.
 `tests/integration/engine-setting-changes.integration.test.ts` covers it against a real Postgres.
