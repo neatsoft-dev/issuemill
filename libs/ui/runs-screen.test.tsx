@@ -333,7 +333,11 @@ describe(`Runs' Show more`, () => {
 
   describe(`with rows arriving while nobody pressed`, () => {
     /** Shows the screen with these rows, keeping what is mounted; the props stay the store's. */
-    async function show(runs: RunListRow[], more: `idle` | `failed` = `idle`) {
+    async function show(
+      runs: RunListRow[],
+      more: `idle` | `loading` | `failed` = `idle`,
+      filters = NO_FILTERS,
+    ) {
       if (!root) {
         root = document.createElement(`div`)
         document.body.append(root)
@@ -343,7 +347,7 @@ describe(`Runs' Show more`, () => {
           <FormatContext.Provider value={formats}>
             <RunsScreen
               runs={runs}
-              answered={NO_FILTERS}
+              answered={filters}
               meta={{
                 next: `next`,
                 total: 100,
@@ -352,7 +356,7 @@ describe(`Runs' Show more`, () => {
               }}
               failure={null}
               onRetry={() => {}}
-              filters={NO_FILTERS}
+              filters={filters}
               onFilters={() => {}}
               onClear={() => {}}
               more={more}
@@ -380,6 +384,25 @@ describe(`Runs' Show more`, () => {
       await show(many(30))
       await show(many(60))
       expect(focused()).toBe(`runs-more`)
+    })
+
+    it(`drops a press once the search changes, so the new list's next page moves no focus`, async () => {
+      await show(many(30))
+      await act(() => button()!.click())
+      await show(many(30), `loading`)
+      search().focus()
+      const shop = { ...NO_FILTERS, q: `shop` }
+      await show(many(30), `idle`, shop)
+      await show(many(60), `idle`, shop)
+      expect(focused()).toBe(`filter-search`)
+    })
+
+    it(`keeps a press through a refresh of the same list`, async () => {
+      await show(many(30))
+      await act(() => button()!.click())
+      await show([...many(30)], `loading`, { ...NO_FILTERS })
+      await show(many(60))
+      expect(focusedHref()).toBe(`/runs/${id(31)}`)
     })
 
     it(`leaves focus alone when a refresh replaces the rows after a press was answered`, async () => {

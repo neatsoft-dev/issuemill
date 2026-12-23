@@ -268,8 +268,6 @@ test.describe("Runs", () => {
           console.log(`runs mounted at ${width} px, ${where}: ${count}, bound ${bound}`)
           expect(count, `${where} at ${width} px`).toBeLessThan(bound)
         }
-        await mounted("top")
-
         await more.dispatchEvent("click")
         await expect(link(50)).toBeFocused()
 
@@ -285,12 +283,18 @@ test.describe("Runs", () => {
         await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight / 2))
         await expect(link(0)).toHaveCount(0)
         await expect(link(999)).toHaveCount(0)
+        await expect(rows.first()).toBeAttached()
         await mounted("middle")
         expect(await violationsInMain(page), `/runs at ${width} px`).toEqual([])
         const sideways = await page.evaluate(() =>
           document.documentElement.scrollWidth - document.documentElement.clientWidth
         )
         expect(sideways, `/runs scrolls sideways at ${width} px`).toBeLessThanOrEqual(0)
+
+        await page.evaluate(() => scrollTo(0, 0))
+        await expect(link(0)).toBeInViewport()
+        await expect(link(999)).toHaveCount(0)
+        await mounted("top")
       }
     } finally {
       await cleanup(request, email)

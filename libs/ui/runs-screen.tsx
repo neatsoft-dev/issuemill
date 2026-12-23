@@ -235,6 +235,11 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
   useEffect(() => {
     if (props.more === `failed`) focusFrom.current = null
   }, [props.more])
+  // A press belongs to the list it was made in.
+  const query = JSON.stringify(filters)
+  useEffect(() => {
+    focusFrom.current = null
+  }, [query])
 
   useHotkeys([
     {
