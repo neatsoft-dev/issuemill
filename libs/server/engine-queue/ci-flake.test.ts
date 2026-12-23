@@ -20,6 +20,8 @@ import aptDns from "./testing/ci/apt-dns-log.json" with { type: "json" }
 import axeTimeout from "./testing/ci/axe-timeout-log.json" with { type: "json" }
 import bootTimeout from "./testing/ci/boot-timeout-log.json" with { type: "json" }
 import evaluateTimeout from "./testing/ci/evaluate-timeout-log.json" with { type: "json" }
+import javaReset from "./testing/ci/java-reset-log.json" with { type: "json" }
+import jsrManifest from "./testing/ci/jsr-manifest-log.json" with { type: "json" }
 import retryAfter from "./testing/ci/retry-after-log.json" with { type: "json" }
 
 const URL = pipelineUrl(41)
@@ -90,6 +92,37 @@ Deno.test(`a log that ends on a dropped connection shows a network fault`, () =>
     fault: `network`,
     tests: [],
   })
+})
+
+Deno.test(`a JVM killed by a connection reset in the recorded log is a network fault`, () => {
+  expect(classifyLog(javaReset.lines).fault).toBe(`network`)
+})
+
+Deno.test(`a JSR package manifest that failed to load in the recorded log is a network fault`, () => {
+  expect(classifyLog(jsrManifest.lines).fault).toBe(`network`)
+})
+
+Deno.test(`a connection reset without the JVM's uncaught-exception prefix is no network fault`, () => {
+  for (
+    const lines of [
+      [`Connection reset`],
+      [`ResetTest > reads FAILED`, `    java.net.SocketException: Connection reset`],
+    ]
+  ) expect([lines, classifyLog(lines).fault]).toEqual([lines, null])
+})
+
+Deno.test(`a JSR load failure that a rerun would repeat is no network fault`, () => {
+  const manifest = `error: JSR package manifest for '@std/path' failed to load.`
+  const url = `"https://jsr.io/@std/path/meta.json"`
+  for (
+    const line of [
+      `error: JSR package not found: @spy4x/nope-does-not-exist-1938`,
+      `error: Could not find version of '@std/path' that matches specified version constraint '99'`,
+      `error: Unknown export './nope-export' for '@std/path@1.1.6'.`,
+      `${manifest} A remote specifier was requested: ${url}, but --no-remote is specified.`,
+      `${manifest} Specifier not found in cache: ${url}, --cached-only is specified.`,
+    ]
+  ) expect([line, classifyLog([line]).fault]).toEqual([line, null])
 })
 
 Deno.test(`a log that ends on a registry error shows a registry fault`, () => {
@@ -367,6 +400,12 @@ Deno.test(`assertLessOrEqual's missed bound is a timing fault`, () => {
 
 /** No clock miss: a failure in its test's file, restarted only when the PR leaves that file. */
 const IN_FILE = { fault: `untouched`, tests: [`lock`], files: [`tests/clock.test.ts`] }
+
+Deno.test(`a failed test that prints a JVM's connection reset stays a failure in its file`, () => {
+  const reset =
+    `error: Error: Exception in thread "main" java.net.SocketException: Connection reset`
+  expect(classifyLog(denoLog([`lock`, [reset]]))).toEqual(IN_FILE)
+})
 
 Deno.test(`a whole number over a small bound is only a failure in its file`, () => {
   expect(classifyLog(denoLog([`lock`, missed(`Expected 5 to be lower than 3`)]))).toEqual(IN_FILE)

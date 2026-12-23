@@ -1,0 +1,16 @@
+{
+  "source": "Woodpecker step log, decoded: spy4x/seed pipeline 5897, step check (a JSR package manifest failed to load)",
+  "recordedAt": "2026-12-23",
+  "lines": [
+    "\u001b[0m\u001b[32m[test:runtime]\u001b[0m \u001b[0m\u001b[32mDownload\u001b[0m https://jsr.io/@std/bytes/1.0.6/last_index_of_needle.ts",
+    "\u001b[0m\u001b[32m[test:runtime]\u001b[0m \u001b[0m\u001b[32mDownload\u001b[0m https://jsr.io/@std/bytes/1.0.6/repeat.ts",
+    "\u001b[0m\u001b[32m[test:runtime]\u001b[0m \u001b[0m\u001b[32mDownload\u001b[0m https://jsr.io/@std/bytes/1.0.6/starts_with.ts",
+    "\u001b[0m\u001b[32m[test:runtime]\u001b[0m \u001b[0m\u001b[1m\u001b[31merror\u001b[0m: JSR package manifest for '@spy4x/preact-icons' failed to load. Import 'https://jsr.io/@spy4x/preact-icons/meta.json' failed.",
+    "\u001b[0m\u001b[32m[test:runtime]\u001b[0m     at \u001b[0m\u001b[36mhttps://jsr.io/@spy4x/preact-system/18.2.0/account-parts.tsx\u001b[0m:\u001b[0m\u001b[33m10\u001b[0m:\u001b[0m\u001b[33m27\u001b[0m",
+    "\u001b[0m\u001b[32m[test:runtime]\u001b[0m ",
+    "\u001b[0m\u001b[32m[test:runtime]\u001b[0m Failed: deno test --no-prompt --parallel --allow-env=WS_NO_BUFFER_UTIL,WS_NO_UTF_8_VALIDATE --allow-read=libs/server/blog/seed-posts --ignore=apps/api/routes/group-files.test.ts,apps/spa/src/offline/OfflineStatus.test.tsx,apps/spa/src/offline/index.test.ts --no-check apps/api apps/spa/src apps/admin/src apps/worker apps/healthcheck.test.ts libs e2e/fixtures",
+    "\u001b[0m\u001b[32m[test:runtime]\u001b[0m ",
+    "\u001b[0m\u001b[32m[test:runtime]\u001b[0m test: FAILED | 1137 passed (854 steps) | 0 failed | 1 of 25 groups failed | 326s",
+    "\u001b[0m\u001b[32m[test:runtime]\u001b[0m One file with all its output: deno task test <file>"
+  ]
+}

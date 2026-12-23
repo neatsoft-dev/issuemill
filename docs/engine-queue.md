@@ -1501,7 +1501,8 @@ pipeline, its failed steps are read, service containers left out:
 
 A step Woodpecker killed out of memory is a passing fault read from the pipeline, not its log: exit
 code 137 and an error containing `received oom kill`. Any other passing fault comes from the log:
-a dropped connection, a failed name lookup (DNS), a timeout, a registry error or
+a dropped connection (also a JVM's uncaught `Connection reset` and a JSR package manifest that
+failed to load), a failed name lookup (DNS), a timeout, a registry error or
 a Lighthouse performance score, in the last 50 lines of the log; a failed test, a type error, a
 refused connection or a wrong package checksum anywhere in the log is a real failure and wins,
 but for the kinds of failed test below. An

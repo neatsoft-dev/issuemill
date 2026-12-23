@@ -153,6 +153,12 @@ const FAULTS: [CiFault, RegExp][] = [
     // A refused connection is no passing fault: it usually means the app under test never started.
     /ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|connection reset by peer|error reading a body from connection|error sending request|TLS handshake timeout|i\/o timeout|unexpected EOF/,
   ],
+  // A dropped download: a JVM dying on a reset (a failed JUnit test prints no "Exception in thread")
+  // and Deno failing to fetch a JSR manifest (a missing package or an offline run says otherwise).
+  [
+    `network`,
+    /Exception in thread "[^"]*" java\.net\.SocketException: Connection reset|JSR package manifest for '[^']+' failed to load\. Import 'https:\/\/jsr\.io\/[^']+\/meta\.json' failed/,
+  ],
   // A failed name lookup: git's and apt's (a host in single quotes; a bundler's module in double
   // quotes is a real failure), Go's, Node's and Rust's.
   [
