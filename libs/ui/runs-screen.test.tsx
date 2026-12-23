@@ -430,6 +430,14 @@ describe(`Runs' Show more`, () => {
       expect(disconnected).toBe(observed)
     })
 
+    it(`leaves focus alone when it reads the next page on its own`, async () => {
+      const calls = await mount({ pageSize: 3 })
+      search().focus()
+      await act(() => seen.at(-1)!([{ isIntersecting: true }]))
+      expect(calls.more).toBe(1)
+      expect(focused()).toBe(`filter-search`)
+    })
+
     it(`does not read again on its own after a failure`, async () => {
       seen.length = 0
       const calls = await mount({ pageSize: 2, more: `failed` })

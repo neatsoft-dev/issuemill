@@ -339,7 +339,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       header: RUNS_TEXT.status,
       // Above the row's link, so the meaning's tooltip shows on hover.
       render: (run) => (
-        <span class="relative whitespace-nowrap">
+        <span class="relative inline-block min-w-30 whitespace-nowrap">
           <EngineStatus label={runLabel(run, t)} />
         </span>
       ),
@@ -347,7 +347,9 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     {
       id: `started`,
       header: RUNS_TEXT.started,
-      render: (run) => <span class="whitespace-nowrap">{when(run.startedAt)}</span>,
+      render: (run) => (
+        <span class="inline-block min-w-24 whitespace-nowrap">{when(run.startedAt)}</span>
+      ),
     },
     {
       id: `duration`,
