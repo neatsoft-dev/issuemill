@@ -351,6 +351,29 @@ describe(`engine runs store`, () => {
     })
   }
 
+  it(`does not carry a press into a new opening of the page`, async () => {
+    const { data, pending, asks, close } = await shown()
+    void data.refresh()
+    void data.loadMore()
+    expect(data.more.value).toBe(`loading`)
+    close()
+    data.open()
+    expect(data.more.value).toBe(`idle`)
+    pending[2](page([row(5)], `c5`))
+    await tick()
+    expect(asks).toHaveLength(3)
+  })
+
+  it(`clears a failed "Show more" when the list is refreshed`, async () => {
+    const { data, pending } = await shown()
+    void data.loadMore()
+    pending[1]({ ok: false, error: `Server error` })
+    await tick()
+    expect(data.more.value).toBe(`failed`)
+    void data.refresh()
+    expect(data.more.value).toBe(`idle`)
+  })
+
   it(`drops the last visit's runs for a changed query while closed, and reads nothing`, async () => {
     const { data, asks, close } = await shown()
     close()
@@ -620,6 +643,20 @@ describe(`engine runs store on the device`, () => {
     const kept = copies.get(keyOf(QUERY))?.value as EngineRunList
     expect(kept.runs).toEqual([row(1), row(2)])
     expect(kept.next).toBeNull()
+  })
+
+  it(`reads the next page for a press during a refresh the device's copy answers`, async () => {
+    const { data, pending, asks } = onDevice()
+    void data.setQuery(QUERY)
+    data.open()
+    pending[0](page([row(1)], `c1`))
+    await tick()
+    void data.refresh()
+    void data.loadMore()
+    pending[1](BAD_GATEWAY)
+    await tick()
+    expect(data.readAt.value).not.toBeNull()
+    expect(asks[2]).toEqual({ query: QUERY, limit: 50, cursor: `c1` })
   })
 
   it(`shows the device's copy of the query before the server answers`, async () => {
