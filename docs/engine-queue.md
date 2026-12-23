@@ -1239,6 +1239,12 @@ can use an eligible Codex account in the same [group pool](engine-providers.md#g
 Only these two tool-free readers can switch. A full queue defers the next reader. If no
 account is eligible, the dispatcher logs that reason and falls back to individual merges
 with the same 30-minute batch cooldown as a failed review.
+Both readers first request 80 lines of context around each change at the pinned base and head.
+If only the size exceeds the limit, they try 12 lines. If that still exceeds the limit, or either
+read fails or returns unsupported data, they use the planner's complete default diff.
+Neither reader starts if the selected evidence fails its secret scan.
+The code reader reports a concrete defect as a completed review with a `CODE REJECT` summary.
+Missing evidence still prevents a pass.
 The reviews must confirm the combined diff is safe and changes nothing visible. Visible work
 returns to the individual gates. A reader's observations do not hold the batch. An alert, an owner
 request, an injection report or refused tool calls do. The dispatcher log names the reviewer, the

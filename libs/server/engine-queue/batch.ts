@@ -40,14 +40,15 @@ export function reviewPatchHold(patch: string, limit = MAX_REVIEW_PATCH) {
 }
 
 /**
- * The patch exactly as the batch readers see it; the planner sizes its groups with the same. A
- * failure never quotes git's output, which can hold part of a patch no secret scan has read.
+ * The planner sizes the default patch. Readers can request more surrounding code.
+ * Errors never quote git's output, which can hold part of a patch no secret scan has read.
  */
 export async function reviewPatch(
   { attempt }: Pick<Steps, `attempt`>,
   cwd: string,
   base: string,
   head: string,
+  contextLines?: number,
 ) {
   const out = await attempt(`reading batch diff`, [
     `git`,
@@ -60,6 +61,7 @@ export async function reviewPatch(
     `--no-color`,
     `--no-renames`,
     `--ignore-submodules=none`,
+    ...(contextLines === undefined ? [] : [`-U${contextLines}`]),
     base,
     head,
     `--`,

@@ -15,8 +15,10 @@ const DIFF = `diff --git a/file.ts b/file.ts\n@@ -1 +1 @@\n-old\n+new\n`
 const NOW = new Date(`2026-11-01T01:00:00Z`)
 
 /** A lifecycle whose runs stay pending until the test supplies a structured answer. */
-function setup() {
+function setup(expanded?: string | null, middle = expanded) {
   const starts: StartInput[] = []
+  const scans: string[] = []
+  const contexts: string[] = []
   const rows = new Map<string, postgres.Row>()
   const log: string[] = []
   const state = {
@@ -82,9 +84,18 @@ function setup() {
           })
         }
         expect(args.slice(-3)).toEqual([base, head, `--`])
-        return Promise.resolve({ success: true, code: 0, stdout: state.diff, stderr: `` })
+        const context = args.find((arg) => arg.startsWith(`-U`)) ?? `default`
+        contexts.push(context)
+        const patch = context === `-U80` ? expanded : context === `-U12` ? middle : state.diff
+        if (patch === null) throw Error(`private read failure`)
+        const stdout = patch ?? state.diff
+        return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
       },
-      (patch) => Promise.resolve(state.safe && patch.includes(state.diff)),
+      (patch) => {
+        scans.push(patch)
+        const complete = [state.diff, expanded, middle].some((diff) => diff && patch.includes(diff))
+        return Promise.resolve(state.safe && complete && !patch.includes(`unsafe context`))
+      },
       SOURCES,
     )
   }
@@ -95,8 +106,53 @@ function setup() {
     row.result = { ...ANSWER, subtype: `success`, summary }
     return row
   }
-  return { review, starts, state, finish, log }
+  return { review, starts, state, finish, log, scans, contexts }
 }
+
+Deno.test(`#2012 both readers get the same scanned surrounding code and source paths`, async () => {
+  const expanded = DIFF.replace(`-1 +1 @@`, `-1,2 +1,2 @@\n function caller()`)
+  const { review, starts, scans, contexts } = setup(expanded)
+  await review()
+  expect(contexts).toEqual([`-U80`])
+  expect(scans.length).toBe(1)
+  expect(scans[0]).toContain(`two.ts`)
+  expect(scans[0].endsWith(expanded)).toBe(true)
+  expect(starts.map(({ brief }) => brief.endsWith(scans[0]))).toEqual([true, true])
+})
+
+const OVERSIZED = DIFF + `😀`.repeat(50_000)
+
+Deno.test(`#2012 both readers get 12 lines of context when 80 exceed the limit`, async () => {
+  const middle = DIFF + ` return value\n`
+  const { review, starts, scans, contexts } = setup(OVERSIZED, middle)
+  await review()
+  expect(contexts).toEqual([`-U80`, `-U12`])
+  expect(scans.length).toBe(1)
+  expect(scans[0].endsWith(middle)).toBe(true)
+  expect(starts.map(({ brief }) => brief.endsWith(scans[0]))).toEqual([true, true])
+})
+
+Deno.test(`#2012 oversized, unsupported or unreadable context falls back to the complete patch`, async () => {
+  for (const expanded of [OVERSIZED, OVERSIZED + `\0`, DIFF + `\0`, null]) {
+    const { review, starts, scans, contexts, log } = setup(expanded)
+    await review()
+    expect(contexts).toEqual(
+      expanded === OVERSIZED ? [`-U80`, `-U12`, `default`] : [`-U80`, `default`],
+    )
+    expect(scans.length).toBe(1)
+    expect(scans[0].endsWith(DIFF)).toBe(true)
+    expect(starts.map(({ brief }) => brief.endsWith(scans[0]))).toEqual([true, true])
+    expect(log).toEqual([])
+  }
+})
+
+Deno.test(`#2012 unsafe surrounding code stops both launches without retrying a smaller patch`, async () => {
+  const { review, starts, contexts, log } = setup(DIFF + ` unsafe context\n`)
+  expect(await review()).toBe(`failed`)
+  expect(starts).toEqual([])
+  expect(contexts).toEqual([`-U80`])
+  expect(log).toEqual([`batch review: shop code: secret scan did not pass`])
+})
 
 Deno.test(`#1891 only a completed code rejection on a pinned source path identifies a repair`, async () => {
   const { review, finish, log, starts } = setup()
