@@ -3765,6 +3765,254 @@ Deno.test(`a red PR with an unknown failure starts a lead run`, async () => {
   expect(leads.started[0].reason).toContain(`the log shows no passing fault`)
 })
 
+// A PR red only on `audit`, spy4x/issuemill#1927.
+
+/** What a `deno audit` that found advisories ends on. */
+const AUDIT_LOG = [`Found 6 vulnerabilities`, `Severity: 0 low, 4 moderate, 2 high, 0 critical`]
+
+/** Main's newest commit in `state`, with pipeline 40 of `steps`, each `[name, state]`. */
+const auditedMain =
+  (steps: [string, string][] = [[`audit`, `success`]], state = `SUCCESS`) =>
+  (gh: FakeGh, { ci }: Fakes) => {
+    gh.mainCommits.set(REPO, [{
+      ...commit(state),
+      contexts: [{ context: `ci/woodpecker/push/ci`, state, targetUrl: pipelineUrl(40) }],
+    }])
+    ci.pipelines.set(`3/40`, pipelineOf(steps))
+  }
+
+/** {@link PR} red on its step `audit` alone, changing `paths`, while main passes `audit`. */
+const auditRed =
+  (paths = [`i18n/app/ar.lock`, `src/b.ts`], log = AUDIT_LOG) => (gh: FakeGh, fakes: Fakes) => {
+    redOn(log, `audit`)(gh, fakes)
+    auditedMain()(gh, fakes)
+    gh.pullFiles.set(PR, { files: paths.map((path) => ({ path })) })
+  }
+
+const AUDIT_REASON = `it failed on "audit"; the log shows no passing fault, so it was not restarted`
+const AUDIT_LEAD = `${PR} is red: ${AUDIT_REASON}${READ_RED}`
+
+const pushedMain = () => mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false })
+
+/** One pass over {@link auditRed} changed by `change`, and that it only started a lead run. */
+async function leadsInsteadOfMerging(
+  name: string,
+  change: (gh: FakeGh, fakes: Fakes) => void,
+  fakes = pushedMain(),
+) {
+  const { ci, leads, merges } = await run(
+    [candidate()],
+    (gh, f) => {
+      auditRed()(gh, f)
+      change(gh, f)
+    },
+    undefined,
+    fakes,
+  )
+  expect([name, merges.calls]).toEqual([name, []])
+  expect([name, ci.restarts]).toEqual([name, []])
+  expect([name, leads.started.map(({ reason }) => reason)]).toEqual([name, [AUDIT_LEAD]])
+}
+
+Deno.test(`a PR red only on audit while main passes it gets main merged in, with no restart or lead`, async () => {
+  const { ci, heads, leads, log, merges, writes } = await run(
+    [candidate()],
+    auditRed(),
+    undefined,
+    pushedMain(),
+  )
+  expect(merges.calls).toHaveLength(1)
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toEqual([])
+  expect([...heads.rows.keys()]).toEqual([MAIN_MERGED_ROW])
+  const comments = posted(writes)
+  expect(comments).toHaveLength(1)
+  expect(comments[0].body).toContain(
+    `because its checks failed only on \`audit\`, which passes on main, and the PR changes no ` +
+      `lockfile; the merge applied cleanly`,
+  )
+  expect(gatePassedHead(comments)).toBe(OTHER)
+  expect(log).toEqual([`${MERGED_MAIN}, the gate marker moved to it`])
+})
+
+Deno.test(`a PR red only on audit that changes a lockfile goes to a lead run`, async () => {
+  for (const path of [`deno.lock`, `apps/android/deno.lock`]) {
+    await leadsInsteadOfMerging(path, (gh) => void gh.pullFiles.set(PR, { files: [{ path }] }))
+  }
+})
+
+Deno.test(`a PR red only on audit whose files are unread or 100 goes to a lead run`, async () => {
+  await leadsInsteadOfMerging(`unread`, (gh) => void gh.pullFiles.delete(PR))
+  await leadsInsteadOfMerging(`100 files`, (gh) => {
+    const files = Array.from({ length: 100 }, (_, i) => ({ path: `src/${i}.ts` }))
+    gh.pullFiles.set(PR, { files })
+  })
+})
+
+Deno.test(`a PR red only on audit goes to a lead run unless main's pipeline shows audit passed`, async () => {
+  await leadsInsteadOfMerging(`no audit step`, auditedMain([[`check`, `success`]]))
+  await leadsInsteadOfMerging(`audit skipped`, auditedMain([[`audit`, `skipped`]]))
+  await leadsInsteadOfMerging(`unread pipeline`, (_, { ci }) => void ci.pipelines.delete(`3/40`))
+  await leadsInsteadOfMerging(`no contexts`, (gh) => void gh.mainCommits.set(REPO, GREEN_MAIN))
+})
+
+Deno.test(`a PR red only on audit goes to a lead run unless main is green`, async () => {
+  await leadsInsteadOfMerging(`unread`, (gh) => void gh.mainCommits.delete(REPO))
+  await leadsInsteadOfMerging(`pending`, auditedMain(undefined, `PENDING`))
+  await leadsInsteadOfMerging(
+    `red on another step`,
+    auditedMain([[`check`, `failure`], [`audit`, `success`]], `FAILURE`),
+  )
+})
+
+Deno.test(`a PR red on audit and another step goes to a lead run`, async () => {
+  const { leads, merges } = await run(
+    [candidate()],
+    (gh, f) => {
+      auditRed()(gh, f)
+      f.ci.pipelines.set(`3/41`, pipelineOf([[`audit`, `failure`, 7], [`check`, `failure`, 8]]))
+      f.ci.logs.set(`3/41/8`, [`something new broke`])
+    },
+    undefined,
+    pushedMain(),
+  )
+  expect(merges.calls).toEqual([])
+  expect(leads.started).toHaveLength(1)
+})
+
+Deno.test(`a PR red only on audit that had main merged in before goes to a lead run`, async () => {
+  const fakes = pushedMain()
+  await fakes.heads.claim(PR, ``, RedAct.MainMerged, `acme/rostok#1`)
+  await leadsInsteadOfMerging(`merged before`, () => {}, fakes)
+})
+
+Deno.test(`a PR red only on audit whose base is not a readable default branch goes to a lead run`, async () => {
+  await leadsInsteadOfMerging(`other base`, (gh) => {
+    gh.mergeViews.set(PR, redView({ baseRefName: `release` }))
+    gh.defaultBranches.set(REPO, `main`)
+  })
+  await leadsInsteadOfMerging(
+    `default unread`,
+    (gh) => void gh.failing.add(`default-branch ${REPO}`),
+  )
+})
+
+const UNPUSHED: MainMerge[] = [
+  { kind: MainMerged.Nothing },
+  { kind: MainMerged.Stopped, why: `it is a fork` },
+]
+
+for (const answer of UNPUSHED) {
+  const why = answer.kind === MainMerged.Stopped ? `; merging main stopped: ${answer.why}` : ``
+  const added = why ? `stopped` : `added nothing`
+
+  Deno.test(`a merge of main for audit that ${added} starts a lead run`, async () => {
+    const { ci, heads, leads, merges } = await run(
+      [candidate()],
+      auditRed(),
+      undefined,
+      mergingTo(answer),
+    )
+    expect(merges.calls).toHaveLength(1)
+    expect(ci.restarts).toEqual([])
+    expect(leads.started.map(({ reason }) => reason)).toEqual([
+      `${PR} is red: ${AUDIT_REASON}${why}${READ_RED}`,
+    ])
+    expect([...heads.rows.keys()]).toEqual([MAIN_MERGED_ROW, row(RedAct.Lead)])
+  })
+
+  Deno.test(`a merge of main for audit that ${added} is not tried again while the lead run waits for room`, async () => {
+    const fakes = mergingTo(answer, { room: roomOf(0) })
+    await run([candidate()], auditRed(), undefined, fakes)
+    const { heads, leads, merges } = await run([candidate()], auditRed(), undefined, fakes)
+    expect(merges.calls).toHaveLength(1)
+    expect(leads.started).toEqual([])
+    expect([...heads.rows.keys()]).toEqual([MAIN_MERGED_ROW])
+  })
+}
+
+Deno.test(`an audit that failed on the network is restarted, and its advisory then merges main in`, async () => {
+  const fakes = pushedMain()
+  const first = await run(
+    [candidate()],
+    auditRed(undefined, [`error: ECONNRESET`]),
+    undefined,
+    fakes,
+  )
+  expect(first.ci.restarts).toEqual([`3/41`])
+  expect(first.merges.calls).toEqual([])
+  const second = await run([candidate()], auditRed(), undefined, fakes)
+  expect(second.merges.calls).toHaveLength(1)
+  expect(second.ci.restarts).toEqual([`3/41`])
+  expect(second.leads.started).toEqual([])
+  expect([...second.heads.rows.keys()]).toEqual([row(RedAct.Restarted), MAIN_MERGED_ROW])
+})
+
+Deno.test(`main is not merged in for audit under a lead run started while the log was read`, async () => {
+  const fakes = pushedMain()
+  const { merges, leads } = await run(
+    [candidate()],
+    (gh, f) => {
+      auditRed()(gh, f)
+      const read = f.ci.stepLog
+      f.ci.stepLog = async (ref, step) => {
+        await f.heads.claim(PR, HEAD, RedAct.Lead, `acme/rostok#1`)
+        return read(ref, step)
+      }
+    },
+    undefined,
+    fakes,
+  )
+  expect(merges.calls).toEqual([])
+  expect(leads.started).toEqual([])
+})
+
+Deno.test(`a PR red only on audit gets main merged in once its lead run ended, not while it runs`, async () => {
+  for (const [ended, calls] of [[false, 0], [true, 1]] as const) {
+    const fakes = { ...leftBy(ended, RedAct.Lead), merges: fakeMergeMain() }
+    const { merges } = await run([candidate()], auditRed(), undefined, fakes)
+    expect(merges.calls).toHaveLength(calls)
+  }
+})
+
+Deno.test(`a full CI backlog holds a merge of main for audit, with no lead run or row`, async () => {
+  const { heads, leads, log, merges } = await run(
+    [listed()],
+    (gh, f) => {
+      f.ci.pendingRepos = () => Promise.resolve(Array(7).fill(REPO))
+      auditRed()(gh, f)
+    },
+    undefined,
+    pushedMain(),
+  )
+  expect(merges.calls).toEqual([])
+  expect(leads.started).toEqual([])
+  expect([...heads.rows.keys()]).toEqual([])
+  expect(log).toEqual([BACKLOG])
+})
+
+Deno.test(`a full CI backlog does not delay the lead run of an audit red main cannot help`, async () => {
+  const { leads } = await run(
+    [listed()],
+    (gh, f) => {
+      f.ci.pendingRepos = () => Promise.resolve(Array(7).fill(REPO))
+      auditRed([`deno.lock`])(gh, f)
+    },
+    undefined,
+    pushedMain(),
+  )
+  expect(leads.started.map(({ reason }) => reason)).toEqual([AUDIT_LEAD])
+})
+
+Deno.test(`a merge of main for audit ends after the pass when updates is given`, async () => {
+  const { fakes, release, updates } = gatedUpdate()
+  const { log, leads } = await run([candidate()], auditRed(), undefined, fakes)
+  expect(log[0]).toBe(`merge-green: ${PR} merging origin/main into its branch off the pass`)
+  release.resolve({ kind: MainMerged.Nothing })
+  await Promise.all(updates.values())
+  expect(leads.started.map(({ reason }) => reason)).toEqual([AUDIT_LEAD])
+})
+
 Deno.test(`a red head gets one lead run, and the next pass holds it`, async () => {
   const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
   await fakes.heads.claim(PR, HEAD, 2, `acme/rostok#1`)

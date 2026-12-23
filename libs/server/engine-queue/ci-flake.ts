@@ -837,6 +837,11 @@ export enum RedKind {
    * finish.
    */
   Canceled,
+  /**
+   * Every failed step is `audit`, which names advisories and no file, and the PR changes no
+   * lockfile: main's fix can turn it green, so `merge-green.ts` may merge the base branch in.
+   */
+  Audit,
 }
 
 /** The call on one PR's red checks. */
@@ -845,6 +850,12 @@ export type RedCall =
   | { kind: RedKind.Rerun; runs: string[] }
   | { kind: RedKind.Lead; reason: string }
   | { kind: RedKind.Canceled; pipelines: PipelineRef[] }
+  /** `reason` is for the lead run, when the base branch cannot be merged in. */
+  | { kind: RedKind.Audit; reason: string }
+
+/** A dependency lockfile's path, by its whole name, in any folder. */
+const LOCKFILE =
+  /(^|\/)(deno\.lock|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/
 
 const lead = (reason: string): RedCall => ({ kind: RedKind.Lead, reason })
 
@@ -998,7 +1009,10 @@ function untouchedInPr(files: readonly string[], changed: readonly string[] | nu
  * ({@link canceledRun}) needs no log read: a person, an agent, a newer push or the CI server
  * stopped it. When every red pipeline was canceled, the call is {@link RedKind.Canceled} with each
  * canceled pipeline once, which merge on green restarts once per head; beside failed ones, only
- * the failed ones are judged, and the canceled ones are not restarted.
+ * the failed ones are judged, and the canceled ones are not restarted. Where a log with no passing
+ * fault would go to a lead run, the call is {@link RedKind.Audit} instead when every failed step
+ * is named `audit`, each one's log was read, and the PR's changed files are read in full and hold
+ * no lockfile ({@link LOCKFILE}).
  */
 export async function judgeRed(
   ci: CiPipelines,
@@ -1050,13 +1064,16 @@ export async function judgeRed(
   const untouched = new Set<string>()
   const hung = new Set<string>()
   let passing = true
+  let allRead = true
   for (const { ref, steps } of reads) {
     for (const step of steps) {
       if (oomKilled(step)) {
         faults.push(`oom`)
+        allRead = false
         continue
       }
       const lines = step.id === undefined ? null : await ci.stepLog(ref, step.id)
+      if (!lines) allRead = false
       const reading: LogReading = lines ? classifyLog(lines) : { fault: null, tests: [] }
       if (reading.fault) faults.push(reading.fault)
       else passing = false
@@ -1088,7 +1105,13 @@ export async function judgeRed(
       named.join(`; `)
     }`
     : ``
-  return lead(
-    `it failed on ${names}; the log shows no passing fault, so it was not restarted${quoted}`,
-  )
+  const reason =
+    `it failed on ${names}; the log shows no passing fault, so it was not restarted${quoted}`
+  if (allRead && steps.every((step) => step.name === `audit`)) {
+    const changed = await prFiles().catch(() => null)
+    if (!unread(changed) && !changed.some((path) => LOCKFILE.test(path))) {
+      return { kind: RedKind.Audit, reason }
+    }
+  }
+  return lead(reason)
 }

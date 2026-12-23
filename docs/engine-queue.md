@@ -1150,9 +1150,9 @@ the owner chose merge speed over the rare case of two green PRs that break main 
 fix-first rule on a red main then handles. When a repository requires branches to be up to date
 (`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), merge on green merges
 `origin/<base>` into the PR's branch after its repository's merges and moves its gate marker instead.
-Each pass attempts at most one base merge per repository, including conflicts and failures in
-untouched files. Even a failed attempt uses that repository's turn. The update (the merge, the
-push and what follows) runs off the pass, so the pass does not wait for the network: it logs
+Each pass attempts at most one base merge per repository, including conflicts, failures in
+untouched files and `audit` reds. Even a failed attempt uses that repository's turn. The update
+(the merge, the push and what follows) runs off the pass, so the pass does not wait for the network: it logs
 `merging origin/<base> into its branch off the pass`, and the update logs its own last line when it
 ends. A repository with an update in flight gets no other until it ends, and its PRs wait. Each
 pass logs `merge-green: pass took <s> s over <n> PR(s)`, with `, <k> branch update(s) still running`
@@ -1483,13 +1483,15 @@ pipeline, its failed steps are read, service containers left out:
 | Any other pipeline with no failed step listed                                        | A lead run                             |
 | A failed step killed out of memory (exit 137, error `received oom kill`)             | A passing fault, judged first          |
 | Every other step's name has `secrets`, `gitleaks`, `lint`, `fmt`, `format`, `type`   | A lead run, no log read                |
-| A step with no id, a log unread, or a log with no passing fault                      | A lead run, naming its failing tests   |
+| A step with no id, a log unread, or a log with no passing fault (`audit`: below)     | A lead run, naming its failing tests   |
 | A clock miss in a test file the PR changes, or PR files unread or 100 and more       | A lead run                             |
 | An axe-analyze timeout, a UI file or its spec changed, or PR files unread or 100+    | A lead run                             |
 | Every failing check timed out loading the page, in any file                          | The pipelines restarted, once per head |
 | A hung check the PR may own, among those                                             | A lead run                             |
 | Failing tests in known files, one changed by the PR, or PR files unread or 100+      | A lead run                             |
 | Failing tests in untouched files only, main green, default base, first for the PR    | Main merged in, no restart             |
+| Only `audit` steps red, no lockfile changed, main green with `audit` passed (below)  | Main merged in, no restart             |
+| Only `audit` steps red with no passing fault, when main is not merged in             | A lead run, no restart                 |
 | Every log ends on a passing fault, and this head was not restarted                   | The pipelines restarted                |
 | Every log ends on a passing fault, and this head was restarted before                | A lead run                             |
 
@@ -2359,6 +2361,17 @@ is in the head already) or stopped (a fork, a conflict, a refused push) restarts
 before, and its line says why it stopped; a head restarted before goes to a lead run. A red main is
 not touched by this: the red PR is restarted as before. The failure pause holds this merge as it
 holds a restart, and a shadow PR only says it would merge.
+
+A PR red only on `audit` gets this merge too, because a new advisory is fixed in main's lockfile and
+the log names no file. Every failed step must be named `audit` with its log read, at least one log
+must show no passing fault (when all end on one, such as a network fault, they restart as usual, and
+the next advisory red can still merge), and the PR's changed files, read in full, must hold no
+lockfile (`deno.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`,
+`bun.lock` or `bun.lockb`, in any folder). The newest finished commit of main must be green and have
+a pipeline whose `audit` step succeeded, the base must be the default branch, no lead run may hold
+the head, and the PR must not have had main merged in before. Otherwise it goes to a lead run and is
+never restarted. A merge that adds nothing or stopped goes to a lead run too, and keeps its act 11
+row, so no later sweep merges again while that run waits for room.
 
 The lead run starts as a red head's does, with the same room, and its own `ci_red_heads` row (act
 5) once per head: a head a lead run took is not merged again, and a lead run that did not start
