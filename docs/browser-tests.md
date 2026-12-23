@@ -13,7 +13,8 @@ You need:
 
 `e2e:local` starts a stack of its own on spare ports: Postgres, Valkey, the API, the worker, the
 SPA and a proxy. It removes all of it when it ends or is stopped. A run killed with SIGKILL cannot:
-the next run removes its containers.
+the next run removes its containers. Postgres and Valkey keep their data in memory, at most 1 GB and
+256 MB, and write none of it to a volume on disk.
 
 ```sh
 deno task e2e:local

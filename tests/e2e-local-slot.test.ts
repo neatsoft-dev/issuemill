@@ -1,6 +1,7 @@
 /**
  * What a killed `infra/scripts/e2e-local.sh` leaves behind: a free lock slot (the lock `heavy.sh`
- * holds), and containers the next run removes. The real script, copied into a temp folder, runs
+ * holds), and containers the next run removes; and how a run starts its databases: their data in
+ * bounded memory, removed when one never gets ready. The real script, copied into a temp folder, runs
  * with fake `deno`, `podman`, `curl` and `openssl` first on PATH, so no container, server or port
  * is made. Every fake server, and the process a fake `podman run --detach` leaves (as `conmon`
  * does), inherits its descriptors, stays at most 60 s and is killed when its test ends.
@@ -46,6 +47,7 @@ case "$1" in
     name=\${4%-*}
     echo "$! \${name%-*}" >> "$FAKE_DIR/holders" ;;
   port) echo "127.0.0.1:40010" ;;
+  exec) [ -z "$FAKE_EXEC_FAILS" ] || exit 1 ;;
 esac
 `
 
@@ -302,6 +304,44 @@ Deno.test(`e2e:local runs on when listing the containers fails`, async () => {
 Deno.test(`e2e:local runs on when removing a leftover fails`, async () => {
   const result = await runBeside({ container: pg, env: { FAKE_RM_FAILS: `1` } })
   expect(result).toMatchObject({ code: 0, removed: true })
+})
+
+Deno.test(`e2e:local keeps both databases in bounded memory and removes them when one is not ready`, async () => {
+  const repo = await checkout()
+  try {
+    const { code } = await repo.start({
+      // By its absolute path, so the real tool can never run instead.
+      CONTAINER_PROVIDER: `${repo.dir}/bin/podman`,
+      E2E_COMMAND: `true`,
+      FAKE_EXEC_FAILS: `1`,
+    }).status
+    const calls = (await repo.read(`podman.log`)).map((line) => line.split(` `))
+    const runs = calls.filter(([command]) => command === `run`)
+    const valuesOf = (args: string[], flag: string) => args.filter((_, i) => args[i - 1] === flag)
+    const [postgres = [], valkey = []] = runs
+
+    expect(runs.length).toBe(2)
+    expect(valuesOf(postgres, `--tmpfs`)).toEqual([`/var/lib/postgresql:size=1g`])
+    expect(postgres).toEqual(expect.arrayContaining([`--memory=2g`, `--pids-limit=500`]))
+    expect(valuesOf(postgres, `-p`)).toEqual([`127.0.0.1::5432`])
+    expect(postgres.slice(-3)).toEqual([`postgres`, `-c`, `max_wal_size=256MB`])
+    expect(valuesOf(valkey, `--tmpfs`)).toEqual([`/data:size=256m`])
+    expect(valkey).toEqual(expect.arrayContaining([`--memory=1g`, `--pids-limit=500`]))
+    expect(valuesOf(valkey, `-p`)).toEqual([`127.0.0.1::6379`])
+    expect(valkey.slice(-3)).toEqual([`valkey-server`, `--requirepass`, `0`])
+
+    expect(code).toBe(1)
+    const names = runs.flatMap((args) => valuesOf(args, `--name`))
+    expect(names).toEqual([
+      expect.stringMatching(/^template-e2e-pg-/),
+      expect.stringMatching(/^template-e2e-kv-/),
+    ])
+    expect(calls.filter(([command]) => command === `rm`)).toEqual(
+      names.map((name) => [`rm`, `--force`, `--volumes`, name]),
+    )
+  } finally {
+    await repo.remove()
+  }
 })
 
 const SERVICES = {
