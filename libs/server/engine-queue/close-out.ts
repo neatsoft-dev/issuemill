@@ -269,8 +269,6 @@ export enum TreeVerdict {
   Remove = 1,
   /** It stays. */
   Keep,
-  /** It stays, and the daily report lists it: no PR and no commit for {@link IDLE_DAYS} days. */
-  Idle,
 }
 
 /** One linked worktree and what the sweep decided for it, with the reason in words. */
@@ -324,6 +322,17 @@ async function branchPulls(exec: Exec, repo: string, branch: string) {
   return pulls.filter((pull) => !pull.isCrossRepository && pull.headRefName === branch)
 }
 
+/** Whole days since the last commit of the worktree at `path`; `null` when it could not be read. */
+async function commitAgeDays(ports: SurveyPorts, path: string): Promise<number | null> {
+  const tip = await git(ports.exec, path, [`log`, `-1`, `--format=%ct`])
+  const at = Number(tip.stdout.trim())
+  if (!tip.success || !at) return null
+  return Math.floor((ports.now().getTime() - at * 1000) / DAY_MS)
+}
+
+/** Why a worktree with no PR and no commit for `days` days is kept, or listed by the report. */
+const idleWhy = (days: number) => `it has no PR and no commit for ${days} days`
+
 /**
  * Decides one linked worktree of `repo`. It may go only when it lies under `root` (where engine
  * runs make worktrees), no running run names it, its branch's PR is merged or closed and none is
@@ -341,7 +350,7 @@ async function surveyTree(
   const path = tree.path ?? ``
   const branch = tree.branch ?? null
   const head = tree.head ?? null
-  const keep = (why: string, verdict = TreeVerdict.Keep) => ({ path, branch, head, verdict, why })
+  const keep = (why: string) => ({ path, branch, head, verdict: TreeVerdict.Keep, why })
   if (!path.startsWith(root) || path.includes(`/../`)) {
     return keep(`it is not under ${root}`)
   }
@@ -355,13 +364,9 @@ async function surveyTree(
   const open = pulls.find((pull) => pull.state === `OPEN`)
   if (open) return keep(`its PR #${open.number} is open`)
   if (!pulls.length) {
-    const tip = await git(ports.exec, path, [`log`, `-1`, `--format=%ct`])
-    const at = Number(tip.stdout.trim())
-    if (!tip.success || !at) return keep(`it has no PR, and its last commit could not be read`)
-    const days = Math.floor((ports.now().getTime() - at * 1000) / DAY_MS)
-    return days >= IDLE_DAYS
-      ? keep(`it has no PR and no commit for ${days} days`, TreeVerdict.Idle)
-      : keep(`it has no PR`)
+    const days = await commitAgeDays(ports, path)
+    if (days === null) return keep(`it has no PR, and its last commit could not be read`)
+    return keep(days >= IDLE_DAYS ? idleWhy(days) : `it has no PR`)
   }
   const ended = pulls.find((pull) => pull.headRefOid === head) ?? pulls[0]
   const status = await git(ports.exec, path, [`status`, `--porcelain`])
@@ -407,6 +412,23 @@ async function surveyTree(
 const STOPPING = `the dispatcher is stopping`
 
 /**
+ * The main checkout of `repo`, the folder its engine worktrees lie under and its linked worktrees;
+ * or why they could not be read.
+ */
+async function linkedTrees(
+  ports: SurveyPorts,
+  repo: string,
+): Promise<{ main: string; root: string; linked: Worktree[] } | { error: string }> {
+  const name = repo.split(`/`)[1] ?? ``
+  if (!name || /^\.+$/.test(name)) return { error: `${repo} names no repository` }
+  const main = checkoutOf(repo)
+  const list = await git(ports.exec, main, [`worktree`, `list`, `--porcelain`])
+  if (!list.success) return { error: `no main checkout at ${main}: ${outputTail(list)}` }
+  const root = join(install().codeRoot, `worktrees`, basename(main)) + `/`
+  return { main, root, linked: parseWorktrees(list.stdout).slice(1) }
+}
+
+/**
  * The main checkout of `repo` and its linked worktrees, decided; or why they could not be read,
  * which is {@link STOPPING} once `signal` aborts between two worktrees.
  */
@@ -416,15 +438,12 @@ async function surveyRepo(
   active: readonly ActiveRun[],
   signal?: AbortSignal,
 ): Promise<{ main: string; trees: TreeSurvey[] } | { error: string }> {
-  const name = repo.split(`/`)[1] ?? ``
-  if (!name || /^\.+$/.test(name)) return { error: `${repo} names no repository` }
-  const main = checkoutOf(repo)
-  const list = await git(ports.exec, main, [`worktree`, `list`, `--porcelain`])
-  if (!list.success) return { error: `no main checkout at ${main}: ${outputTail(list)}` }
-  const root = join(install().codeRoot, `worktrees`, basename(main)) + `/`
+  const found = await linkedTrees(ports, repo)
+  if (`error` in found) return found
+  const { main, root, linked } = found
   const taken = takenText(active)
   const trees: TreeSurvey[] = []
-  for (const tree of parseWorktrees(list.stdout).slice(1)) {
+  for (const tree of linked) {
     if (signal?.aborted) return { error: STOPPING }
     trees.push(await surveyTree(ports, repo, root, tree, taken))
   }
@@ -510,23 +529,28 @@ export async function sweepWorktrees(deps: SweepDeps, completed?: () => void): P
 }
 
 /**
- * For the daily report: each worktree with no PR and no commit for {@link IDLE_DAYS} days, as
- * `<path> (<why>)`, and each repository whose worktrees could not be read. Reads only. Never
- * throws.
+ * For the daily report: each worktree under the worktrees folder with no commit for
+ * {@link IDLE_DAYS} days and no PR, as `the worktree <path>: <why>`, and each repository whose
+ * worktrees could not be read. Only a worktree that old is looked up on GitHub, and none has its
+ * status read: the report has to finish within its unit's time limit. Reads only. Never throws.
  */
 export async function idleWorktrees(ports: SurveyPorts): Promise<string[]> {
   try {
     const lines: string[] = []
     for (const repo of await ports.repos()) {
-      const survey = await surveyRepo(ports, repo, []).catch((error) => ({
-        error: messageOf(error),
-      }))
-      if (`error` in survey) {
-        lines.push(`the worktrees of ${repo} could not be read: ${survey.error}`)
-        continue
-      }
-      for (const tree of survey.trees) {
-        if (tree.verdict === TreeVerdict.Idle) lines.push(`the worktree ${tree.path}: ${tree.why}`)
+      try {
+        const found = await linkedTrees(ports, repo)
+        if (`error` in found) throw new Error(found.error)
+        for (const { path = ``, branch } of found.linked) {
+          if (!path.startsWith(found.root) || path.includes(`/../`)) continue
+          if (branch && ODD_BRANCH.test(branch)) continue
+          const days = await commitAgeDays(ports, path)
+          if (days === null || days < IDLE_DAYS) continue
+          const pulls = branch ? await branchPulls(ports.exec, repo, branch).catch(() => null) : []
+          if (pulls?.length === 0) lines.push(`the worktree ${path}: ${idleWhy(days)}`)
+        }
+      } catch (error) {
+        lines.push(`the worktrees of ${repo} could not be read: ${messageOf(error)}`)
       }
     }
     return lines

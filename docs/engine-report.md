@@ -126,7 +126,7 @@ Then, in this order, each section only when it has something:
    no line. The report fetches `origin/main` first and changes nothing else in the checkout. Last,
    one line per worktree with no PR whose last commit is 14 days old or more, which the
    [worktree sweep](engine-queue.md#worktree-sweep) keeps, or a line when a repository's worktrees
-   could not be read.
+   could not be read. Only a worktree whose last commit is that old is looked up on GitHub.
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
    steps.
 7. Whether the loop is paused, and why: the [engine's own pause](engine-pause.md) while any project
