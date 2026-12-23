@@ -1,9 +1,9 @@
 import type { APIRequestContext, Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, signIn } from "./fixtures/app.ts"
+import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
-import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { signUpAdmin } from "./fixtures/sign-up.ts"
 
 /**
  * Runs (`/runs`, spy4x/ringmaster#196): the search and the filters live in the address, so a
@@ -12,7 +12,6 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  */
 
 const appBase = "http://app.localhost"
-const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
 const OPERATOR = 2
 
@@ -26,19 +25,36 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
   expect.soft(response.status(), await response.text()).toBe(200)
 }
 
-/** Signs up `email`, then makes them the operator, who may open Runs; signed out after. */
-async function signUpOperator(request: APIRequestContext, email: string): Promise<void> {
-  const response = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
-    headers,
-    data: { email, password },
-  })
-  expect(response.ok(), await response.text()).toBe(true)
-  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
-  expect(signedOut.ok(), await signedOut.text()).toBe(true)
-  const promoted = await request.post(`${appBase}/api/test/set-role`, {
+/**
+ * Signs `page` in as a new operator, who sees only the runs of their own groups: signs up `email`
+ * as an administrator, adds `projects` on an account of that person's group, which only an
+ * administrator may do, then makes them the operator.
+ */
+async function signInOperator(
+  page: Page,
+  request: APIRequestContext,
+  email: string,
+  projects: string[],
+): Promise<void> {
+  await signUpAdmin(request, email)
+  const account = `e2e-${uuidV7().slice(-8)}`
+  for (const name of projects) {
+    const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+      data: { name, account, login: email },
+    })
+    expect(checkout.ok(), await checkout.text()).toBe(true)
+  }
+  await signIn(page, email, password)
+  for (const name of projects) {
+    const added = await callOperation(page, appBase, "engine.project.add", { name, account })
+    expect(added.ok(), await added.text()).toBe(true)
+  }
+  const demoted = await request.post(`${appBase}/api/test/set-role`, {
     data: { login: email, role: OPERATOR },
   })
-  expect(promoted.ok(), await promoted.text()).toBe(true)
+  expect(demoted.ok(), await demoted.text()).toBe(true)
+  const me = await page.request.get(`${appBase}/api/auth/me`)
+  expect(await me.json(), "the signed-in person's role").toMatchObject({ role: OPERATOR })
 }
 
 /** Adds one run through the test route and answers its id. */
@@ -73,33 +89,34 @@ test.describe("Runs", () => {
     // One word no other run's title holds, so the search finds this test's runs only.
     const word = `Runsprobe${uuidV7().slice(-8).replace(/\d/g, (d) => "abcdefghij"[Number(d)])}`
     const number = () => 1 + Math.floor(Math.random() * 999_999)
+    const long = `long-project-name-${uuidV7().slice(-8)}`
+    const short = `seed-${uuidV7().slice(-8)}`
     try {
-      await signUpOperator(request, email)
+      await signInOperator(page, request, email, [long, short])
       const failed = await addRun(request, {
-        project: "a-project-with-a-long-name",
-        issue: `acme/a-project-with-a-long-name#${number()}`,
+        project: long,
+        issue: `acme/${long}#${number()}`,
         title: `${word} failed run with a long title that wraps on a phone`,
         status: "failed",
         startedMinutesAgo: 90,
         minutes: 12,
       })
       await addRun(request, {
-        project: "seed",
-        issue: `spy4x/seed#${number()}`,
+        project: short,
+        issue: `acme/${short}#${number()}`,
         title: `${word} merged run`,
         status: "done",
         startedMinutesAgo: 60,
         minutes: 20,
       })
       const running = await addRun(request, {
-        project: "seed",
-        issue: `spy4x/seed#${number()}`,
+        project: short,
+        issue: `acme/${short}#${number()}`,
         title: `${word} running run`,
         activity: "Working.",
         startedMinutesAgo: 240,
       })
 
-      await signIn(page, email, password)
       await expect(page).toHaveURL(`/`)
       const rows = page.locator("[data-e2e=runs-row]")
       const search = page.locator("[data-e2e=runs-filters] [data-e2e=filter-search]")
@@ -162,32 +179,37 @@ test.describe("Runs", () => {
     const email = `e2e-runs-more-${uuidV7().slice(-8)}@example.com`
     const word = `Morerunsprobe${uuidV7().slice(-8).replace(/\d/g, (d) => "abcdefghij"[Number(d)])}`
     const base = 1 + Math.floor(Math.random() * 999_000)
+    const project = `seed-${uuidV7().slice(-8)}`
     try {
-      await signUpOperator(request, email)
+      await signInOperator(page, request, email, [project])
       // 51 runs, one past a page; the oldest is the one the second page brings.
       const ids = await Promise.all(
         Array.from({ length: 51 }, (_, i) =>
           addRun(request, {
-            project: "seed",
-            issue: `spy4x/seed#${base + i}`,
+            project,
+            issue: `acme/${project}#${base + i}`,
             title: `${word} run ${i}`,
             status: "done",
             startedMinutesAgo: 10 + i,
             minutes: 1,
           })),
       )
-      await signIn(page, email, password)
+      // The newest run, which the search leaves out.
+      const other = await addRun(request, { project })
       await expect(page).toHaveURL(`/`)
       const rows = page.locator("[data-e2e=runs-row]")
       const more = page.locator("[data-e2e=runs-more]")
 
       // An old link with a page number still opens, at the first page.
       await gotoApp(page, `/runs?q=${word}&page=3`, rows.first())
+      // The page reads the unfiltered list first and ignores "Show more" until the search answers.
+      await expect(page.locator(`a[href="/runs/${other}"]`)).toHaveCount(0)
       await expect(rows).toHaveCount(50)
       await expect(page.locator(`a[href="/runs/${ids[50]}"]`)).toHaveCount(0)
       await expect(more).toHaveText("Show more")
 
-      await more.click()
+      // Pressed without scrolling to it: coming into view loads the next page too, and removes it.
+      await more.dispatchEvent("click")
       await expect(rows).toHaveCount(51)
       await expect(page.locator(`a[href="/runs/${ids[50]}"]`)).toBeVisible()
       await expect(more).toHaveCount(0)
