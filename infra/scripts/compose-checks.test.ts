@@ -95,6 +95,30 @@ Deno.test("the project's containers are read from one JSON object per line or fr
   expect(parseContainers(`{"Name":"shop-db"}`)).toBeUndefined()
 })
 
+const LABELLED = (labels?: string, state = "exited", exitCode = 1) =>
+  JSON.stringify({ Service: "api", State: state, ExitCode: exitCode, Labels: labels })
+
+Deno.test("a one-off container of `compose run` is left out; every other row is kept", () => {
+  const cases: [labels: string | undefined, kept: number][] = [
+    ["a=1,com.docker.compose.oneoff=True,b=2", 0],
+    ["com.docker.compose.oneoff=True,b=2", 0],
+    ["a=1,com.docker.compose.oneoff=True", 0],
+    ["a=1,com.docker.compose.oneoff=False", 1],
+    [undefined, 1],
+  ]
+  for (const [labels, kept] of cases) {
+    expect([labels, parseContainers(LABELLED(labels))?.length]).toEqual([labels, kept])
+  }
+  expect(parseContainers(LABELLED("com.docker.compose.oneoff=True"))).toEqual([])
+})
+
+Deno.test("a failed one-off container does not make its service not up", () => {
+  const containers = parseContainers(
+    [LABELLED("com.docker.compose.oneoff=True"), ROW("api", "running")].join("\n"),
+  )!
+  expect(servicesNotUp(["api"], containers)).toEqual([])
+})
+
 Deno.test("a port held by this project's own running container is not probed; a port of its stopped container is", () => {
   const ports = parseProject(CONFIG, RAW_CONFIG)!.ports
   const containers = parseContainers(

@@ -58,12 +58,13 @@ export interface ComposeHost {
  * A start of the whole project (`up -d`, as a deploy runs it) is checked and staged so that it
  * does not leave the product down (compose-checks.ts):
  *
- * 1. It refuses, before anything changes, when something outside the project listens on a host
- *    port the project publishes.
+ * 1. It refuses, before anything changes, when something the start does not replace listens on a
+ *    host port the project publishes.
  * 2. When Compose would recreate the project's network, it builds first, then removes the
  *    project's containers and that network, so every container is created again with its name.
  * 3. It starts the product, then everything else. A failure in the second step leaves the product
- *    running; the run still exits non-zero and names the services that are not up.
+ *    running; the run still exits non-zero and names the services that are not up, leaving out
+ *    those still starting.
  * 4. A failed product start is run again every 10 seconds for 2 minutes, when a product service
  *    is not up: Compose gives up at the first failure of a service that another waits for, even
  *    one Docker then restarts. A failed migration is not retried. When the start is given up, the
@@ -256,7 +257,15 @@ export async function runCompose(args: string[], host: ComposeHost): Promise<num
     const code = await run(plan.command)
     if (code !== 0) {
       const after = await containersNow()
-      const down = after ? servicesNotUp(project.services, after) : []
+      // A service still starting has not failed, so it is not named here.
+      const down = after
+        ? servicesNotUp(
+          project.services,
+          after.map((container) =>
+            container.health === `starting` ? { ...container, health: `` } : container
+          ),
+        )
+        : []
       host.error(
         [
           "Error executing compose command.",

@@ -145,7 +145,8 @@ export interface ProjectContainer {
 
 /**
  * Parses `compose ps -a --format json`: one JSON object per line, or one array in older Compose
- * versions. An empty output is a project with no containers.
+ * versions. An empty output is a project with no containers. A one-off container, as
+ * `compose run` makes, is left out.
  */
 export function parseContainers(psOutput: string | undefined): ProjectContainer[] | undefined {
   if (psOutput === undefined) return undefined
@@ -156,10 +157,12 @@ export function parseContainers(psOutput: string | undefined): ProjectContainer[
       ? JSON.parse(text)
       : text.split(`\n`).map((line) => JSON.parse(line))
     // deno-lint-ignore no-explicit-any
-    return rows.map((row: any) => {
+    return rows.flatMap((row: any) => {
       if (typeof row?.Service !== `string` || typeof row.State !== `string`) {
         throw new Error(`not a container`)
       }
+      const labels = typeof row.Labels === `string` ? row.Labels.split(`,`) : []
+      if (labels.includes(`com.docker.compose.oneoff=True`)) return []
       const publishers: unknown[] = Array.isArray(row.Publishers) ? row.Publishers : []
       return {
         service: row.Service,
@@ -194,10 +197,10 @@ export function portsToProbe(
   return ports.filter(({ port }) => !own.has(port))
 }
 
-/** Why the start is refused when `taken` ports are in use by something outside the project. */
+/** Why the start is refused when `taken` ports are in use by something the start does not replace. */
 export function portRefusal(taken: PublishedPort[], envFilePath: string): string {
   return [
-    `Refusing to start: something that is not this project already listens on a port it publishes.`,
+    `Refusing to start: a port this project publishes is in use by something this start does not replace.`,
     ...taken.map(({ service, hostIp, port, variable }) =>
       `- ${hostIp}:${port} (service ${service}): ` +
       (variable

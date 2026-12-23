@@ -184,6 +184,28 @@ Deno.test("an optional service that fails to start fails the deploy after the pr
   expect(h.errors[0]).toContain("The product (db, migrate, api, spa) was started before this step")
 })
 
+Deno.test("a failed optional start does not name a service that is still starting", async () => {
+  const ps = table({
+    spa: row("spa", "running", 0, "starting"),
+    grafana: row("grafana", "created"),
+  })
+  const h = host({}, { config: CONFIG, ps, exit: (line) => line === "up -d --build" ? 17 : 0 })
+  expect(await runCompose(["up", "-d", "--build"], h)).toBe(17)
+  expect(h.errors[0]).toContain("Not up: grafana (created).")
+  expect(h.errors[0]).not.toContain("spa (")
+})
+
+Deno.test("a failed optional start with only a starting service down points at ps -a", async () => {
+  const ps = table({
+    spa: row("spa", "running", 0, "starting"),
+    grafana: row("grafana", "running"),
+  })
+  const h = host({}, { config: CONFIG, ps, exit: (line) => line === "up -d --build" ? 17 : 0 })
+  expect(await runCompose(["up", "-d", "--build"], h)).toBe(17)
+  expect(h.errors[0]).toContain("deno task compose ps -a shows which service is not up.")
+  expect(h.errors[0]).not.toContain("Not up:")
+})
+
 Deno.test("a product that fails to start fails the deploy and the optional services are not started", async () => {
   const h = host({}, { config: CONFIG, exit: (line) => line === PRODUCT ? 1 : 0 })
   expect(await runCompose(["up", "-d", "--build"], h)).toBe(1)
@@ -318,6 +340,47 @@ Deno.test("a product start that works on a retry goes on to the other services a
   expect(await runCompose(DEPLOY, h)).toBe(0)
   expect(starts(h.ran)).toEqual([START, START, "up -d --build"])
   expect(h.slept).toEqual([10_000])
+  expect(h.errors).toEqual([])
+})
+
+/** A failed `compose run <service>` that was left behind. */
+const oneOff = (service: string) =>
+  JSON.stringify({
+    Service: service,
+    State: "exited",
+    ExitCode: 1,
+    Labels: "com.docker.compose.oneoff=True",
+  })
+
+Deno.test("a leftover one-off container does not fail a healthy deploy", async () => {
+  const h = host({}, { config: SITE, ps: `${ALL_UP}\n${oneOff("api")}` })
+  expect(await runCompose(DEPLOY, h)).toBe(0)
+  expect(h.errors).toEqual([])
+  expect(h.slept).toEqual([])
+})
+
+Deno.test("a port a running one-off container holds refuses the deploy without blaming another project", async () => {
+  const running = JSON.stringify({
+    ...JSON.parse(row("grafana", "running", 3000)),
+    Labels: "com.docker.compose.oneoff=True",
+  })
+  const h = host({}, { config: CONFIG, ps: `${ALL_UP}\n${running}`, listening: [3000] })
+  expect(await runCompose(DEPLOY, h)).toBe(1)
+  expect(h.ran).toEqual([])
+  expect(h.errors[0]).toContain("is in use by something this start does not replace")
+})
+
+Deno.test("a leftover failed one-off migration does not stop the retries", async () => {
+  let tries = 0
+  const h = host({}, {
+    config: SITE,
+    ps: (ran) =>
+      `${ran.filter((line) => line === START).length < 2 ? API_DOWN : ALL_UP}\n` +
+      oneOff("migrate"),
+    exit: (line) => line === START && ++tries === 1 ? 1 : 0,
+  })
+  expect(await runCompose(DEPLOY, h)).toBe(0)
+  expect(starts(h.ran)).toEqual([START, START, "up -d --build"])
   expect(h.errors).toEqual([])
 })
 

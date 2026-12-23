@@ -62,7 +62,7 @@ The deploy stops when one of the first two is empty.
   where it has a healthcheck, healthy. Otherwise the deploy fails and names them.
 
 When a monitoring container cannot start, the product already runs the new version. The deploy
-still fails, and its last lines name the services that are not up.
+still fails, and its last lines name the services that are not up, leaving out those still starting.
 
 A deploy never restarts the proxy. Restart it on the server with
 `deno task proxy:stop && deno task proxy:start`.
