@@ -389,13 +389,13 @@ Deno.test(`applying an answer tells open dashboards to read again`, async () => 
   })
 })
 
-Deno.test(`Now lists a run's open decision blocked on it, a run's open action and a GitHub ask, and hides every other ask`, async () => {
+Deno.test(`Now lists a run's open decision blocked on it, a run's open action, a GitHub ask and a run's engine:ask ask, and hides every other ask`, async () => {
   await withSchema(async (sql, app) => {
     const listed = await scene(sql, { answer: null })
     await scene(sql, { answer: null, otherRun: true })
     await scene(sql, { answer: null, status: QueueStatus.Queued })
     await scene(sql, { answer: null, closedAt: EARLIER })
-    await scene(sql, { answer: null, source: `ask:{run}` })
+    const fromRun = await scene(sql, { answer: null, source: `ask:{run}` })
     const github = await scene(sql, { answer: null, source: `github:acme/shop#1` })
     const action = await scene(sql, { answer: null, kind: `action` })
     await scene(sql, { answer: null, kind: `action`, closedAt: EARLIER })
@@ -406,7 +406,7 @@ Deno.test(`Now lists a run's open decision blocked on it, a run's open action an
         ${EARLIER}, ${EARLIER})`
     const { rows } = await readWaiting(app)
     expect(rows.map((row) => row.askId).sort()).toEqual(
-      [listed.askId, github.askId, action.askId].sort(),
+      [listed.askId, fromRun.askId, github.askId, action.askId].sort(),
     )
     expect(rows.find((row) => row.askId === listed.askId)).toMatchObject({
       kind: `decision`,
@@ -417,7 +417,7 @@ Deno.test(`Now lists a run's open decision blocked on it, a run's open action an
       kind: `action`,
       issue: action.issue,
     })
-    expect((await readWaiting(app, `shop`)).rows).toHaveLength(3)
+    expect((await readWaiting(app, `shop`)).rows).toHaveLength(4)
     expect((await readWaiting(app, `seed`)).rows).toHaveLength(0)
   })
 })

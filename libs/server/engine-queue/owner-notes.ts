@@ -125,7 +125,7 @@ export const sqlNoteStore = (sql: postgres.Sql): NoteStore => ({
       LEFT JOIN engine_asks e ON e.id = ans.ask_id AND a.id IS NULL
       WHERE ans.undone_at IS NULL AND ans.commented_at IS NULL AND ans.ask_id IS NOT NULL
         AND COALESCE(a.id, e.id) IS NOT NULL AND COALESCE(a.issue, e.issue) IS NULL
-        AND COALESCE(a.kind, e.kind) <> 'outside'
+        AND COALESCE(a.kind, e.kind) NOT IN ('outside', 'injection')
         AND btrim(COALESCE(ans.note, ''), ' ' || chr(9) || chr(10) || chr(13)) <> ''
       ORDER BY ans.answered_at, ans.id`
   },

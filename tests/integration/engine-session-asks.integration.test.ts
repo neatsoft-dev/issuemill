@@ -15,8 +15,8 @@ import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Answered session asks (docs/engine-queue.md, "Answered session asks") on a real Postgres with
- * every migration applied: which `ask:session` asks the tick closes once the owner answered them,
- * and which stay open on Now. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in
+ * every migration applied: which session asks, `engine:ask` asks and injection reports the tick
+ * closes once the owner answered them, and which stay open on Now. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in
  * docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
@@ -34,6 +34,18 @@ interface AskOver {
   kind?: string
   source?: string
   closedAt?: Date | null
+  /** The run the ask names, one of {@link addRun}'s. */
+  runId?: string
+}
+
+/** A finished run for an ask to name; answers its id. */
+async function addRun(sql: postgres.Sql): Promise<string> {
+  const id = uuidV7()
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status)
+    VALUES (${id}, 'lead', 3, 'opus', 'medium', '/tmp', 600, 1000000, 10, ${EARLIER},
+      ${EARLIER}, 2)`
+  return id
 }
 
 let questionNumber = 0
@@ -43,9 +55,10 @@ async function addAsk(sql: postgres.Sql, over: AskOver = {}): Promise<string> {
   const id = uuidV7()
   const issue = over.issue === undefined ? ISSUE : over.issue
   const question = `Ship v2? (${++questionNumber})`
-  await sql`INSERT INTO asks (id, project, issue, source, kind, question, options, created_at,
-      closed_at)
-    VALUES (${id}, 'shop', ${issue}, ${over.source ?? `ask:session`}, ${over.kind ?? `decision`},
+  await sql`INSERT INTO asks (id, project, issue, run_id, source, kind, question, options,
+      created_at, closed_at)
+    VALUES (${id}, 'shop', ${issue}, ${over.runId ?? null}, ${over.source ?? `ask:session`},
+      ${over.kind ?? `decision`},
       ${question}, ${sql.json([{ label: `X`, detail: `` }])}, ${EARLIER}, ${over.closedAt ?? null})`
   return id
 }
@@ -164,15 +177,59 @@ Deno.test(`a session ask closed already is left as it was`, async () => {
   })
 })
 
-Deno.test(`a run's ask with a posted live answer is not closed by this pass`, async () => {
+Deno.test(`a run's own decision or action with a posted live answer is not closed by this pass`, async () => {
   await withSchema(async (sql) => {
-    const byAsk = await addAsk(sql, { source: `ask:${uuidV7()}` })
-    const byRun = await addAsk(sql, { kind: `action`, source: `run:${uuidV7()}` })
-    await addAnswer(sql, byAsk, { commented: true })
-    await addAnswer(sql, byRun, { kind: `done`, commented: true })
+    const runId = await addRun(sql)
+    const source = `run:${runId}`
+    const decision = await addAsk(sql, { runId, source })
+    const action = await addAsk(sql, { kind: `action`, runId, source })
+    await addAnswer(sql, decision, { commented: true })
+    await addAnswer(sql, action, { kind: `done`, commented: true })
     expect(await close(sql)).toEqual([])
-    expect((await readAsk(sql, byAsk)).closed_at).toBeNull()
-    expect((await readAsk(sql, byRun)).closed_at).toBeNull()
+    expect((await readAsk(sql, decision)).closed_at).toBeNull()
+    expect((await readAsk(sql, action)).closed_at).toBeNull()
+  })
+})
+
+Deno.test(`a run's injection report is on Now until its Mark done is settled, then closes`, async () => {
+  await withSchema(async (sql) => {
+    const runId = await addRun(sql)
+    const id = await addAsk(sql, { kind: `injection`, runId, source: `run:${runId}` })
+    expect(await onNow(sql, id)).toBe(true)
+    await addAnswer(sql, id, { kind: `done`, commented: true, undone: true })
+    expect(await close(sql)).toEqual([])
+    await addAnswer(sql, id, { kind: `done`, commented: true })
+    expect(await close(sql)).toEqual([`session ask closed: ${ISSUE}`])
+    expect(await onNow(sql, id)).toBe(false)
+    expect(await close(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a run's injection report with no issue, done with a note, closes though nothing is posted`, async () => {
+  await withSchema(async (sql) => {
+    const runId = await addRun(sql)
+    const id = await addAsk(sql, {
+      issue: null,
+      kind: `injection`,
+      runId,
+      source: `run:${runId}`,
+    })
+    await addAnswer(sql, id, { kind: `done`, note: `Seen` })
+    expect(await close(sql)).toEqual([`session ask closed: ask ${id}`])
+    expect((await readAsk(sql, id)).answer).toBe(doneAnswer(`Seen`))
+  })
+})
+
+Deno.test(`an ask raised by engine:ask inside a run is on Now and closes once its answer is posted`, async () => {
+  await withSchema(async (sql) => {
+    const runId = await addRun(sql)
+    const id = await addAsk(sql, { runId, source: `ask:${runId}` })
+    expect(await onNow(sql, id)).toBe(true)
+    const answerId = await addAnswer(sql, id)
+    expect(await close(sql)).toEqual([])
+    await sql`UPDATE ask_answers SET commented_at = ${EARLIER} WHERE id = ${answerId}`
+    expect(await close(sql)).toEqual([`session ask closed: ${ISSUE}`])
+    expect(await onNow(sql, id)).toBe(false)
   })
 })
 
@@ -212,6 +269,33 @@ Deno.test(`a tick posts the answer to a session ask and closes the ask, which le
     )
     expect(result?.lines).toContain(`session ask closed: ${ISSUE}`)
     expect((await readAsk(sql, id)).answer).toBe(`Picked "X".`)
+    expect(await onNow(sql, id)).toBe(false)
+  })
+})
+
+Deno.test(`a tick closes a run's injection report marked done and posts nothing on its issue`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
+    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${SHOP}, ${NOW})`
+    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+      VALUES ('shop', ${SHOP}, ${NOW}, 0)`
+    const runId = await addRun(sql)
+    const id = await addAsk(sql, { kind: `injection`, runId, source: `run:${runId}` })
+    const [{ id: userId }] = await sql<{ id: number }[]>`
+      WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+      INSERT INTO users (id, first_name, last_name, role)
+      SELECT id, 'Test', 'Operator', ${UserRole.ADMIN} FROM auth_user RETURNING id`
+    const stored = await answerRow(sql, { askId: id }, { userId, requestId: null }, null)
+    expect(stored.outcome).toBe(`answered`)
+    const fake = fakeGh()
+    fake.views.set(ISSUE, fake.view(sampleIssue(7, []), SHOP))
+    fake.issues.set(SHOP, [sampleIssue(7, [])])
+    for (const repo of [`acme/dotfiles`, `acme/ringmaster`]) fake.issues.set(repo, [])
+    const deps = { sql, now: () => NOW, signals: signals(), conditions: conditions(), scan: clean }
+    const result = await tick({ ...deps, github: ghCli(fake.exec) })
+    expect(fake.calls.filter((call) => call[1] === `issue` && call[2] === `comment`)).toEqual([])
+    expect(result?.lines).toContain(`session ask closed: ${ISSUE}`)
+    expect((await readAsk(sql, id)).closed_at).toEqual(NOW)
     expect(await onNow(sql, id)).toBe(false)
   })
 })

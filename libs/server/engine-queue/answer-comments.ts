@@ -12,8 +12,11 @@ import type { GitHub, IssueView } from "./github.ts"
 import { hasLabel } from "./plan.ts"
 import { install } from "@server/engine-settings/install.ts"
 
-/** The ask kinds whose answer is never posted, as the old engine's `UNPOSTED_KINDS`. */
-const UNPOSTED_KINDS: readonly string[] = [`outside`]
+/**
+ * The ask kinds whose answer is never posted: a comment would quote a stranger's text (`outside`)
+ * or an injected one (`injection`) as the owner's words.
+ */
+const UNPOSTED_KINDS: readonly string[] = [`outside`, `injection`]
 
 /** The ask kinds whose answer settles the issue's `needs-decision`. */
 const DECIDED_KINDS: readonly string[] = [`decision`, `question`]
@@ -70,10 +73,10 @@ export const why = (error: unknown) =>
 /**
  * Posts each of `store`'s pending answers on its issue, one locked transaction each, and answers
  * one line per answer that went wrong or stays unposted. Never throws: an answer GitHub or the
- * scan fails on stays unmarked and is tried again on the next pass. An `outside` ask's answer and
- * one on an issue someone else opened are marked without a comment. After a post, an answer to a
- * decision or a question takes `needs-decision` off the issue unless another open decision names
- * it; a failed removal is a line and is not tried again.
+ * scan fails on stays unmarked and is tried again on the next pass. An `outside` or `injection`
+ * ask's answer and one on an issue someone else opened are marked without a comment. After a post,
+ * an answer to a decision or a question takes `needs-decision` off the issue unless another open
+ * decision names it; a failed removal is a line and is not tried again.
  */
 export async function postAnswers(
   store: CommentStore,

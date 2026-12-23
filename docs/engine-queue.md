@@ -2177,7 +2177,8 @@ issue's comments already hold the owner's marker, a pass crashed after its post:
 nothing is posted again. Unlike the old engine, the comment goes on the issue, never on a run's
 pull request.
 
-- An `outside` ask's answer is marked without a comment.
+- An `outside` or `injection` ask's answer is marked without a comment, so a stranger's or an
+  injected text is never quoted as the owner's words.
 - An issue the owner did not open gets no comment; the answer is marked and the line is
   `left the owner's answer unposted: <issue> is not the owner's`.
 - The comment goes through the secret scan of pushes (`gitleaks`) first. When the scan refuses it,
@@ -2193,14 +2194,14 @@ pull request.
 ### Notes filed as issues
 
 Right after the answers are posted, each live answer whose ask (in `asks`, else `engine_asks`) has
-no issue, is not `outside` and carries a note that is not blank is filed once as an issue in
-`<owner>/<the ask's project>`, oldest first (`owner-notes.ts`), so an idea the owner typed on Now is
-not lost. The title is the question's first line without Markdown marks, at most 80 characters
-(`The owner's note` when it is empty). The body is the old engine's: `<!-- agent -->`, the date of
-the answer, the picked option and the note quoted, the question, the context when there is one, and
-the marker `<!-- owner-note <answer id> -->`. The labels are `p2-high` and `enhancement`,
-created first when the repository lacks one; if GitHub still refuses a label, the note is filed
-without labels.
+no issue, is neither `outside` nor `injection` and carries a note that is not blank is filed once as
+an issue in `<owner>/<the ask's project>`, oldest first (`owner-notes.ts`), so an idea the owner
+typed on Now is not lost. The title is the question's first line without Markdown marks, at most 80
+characters (`The owner's note` when it is empty). The body is the old engine's: `<!-- agent -->`,
+the date of the answer, the picked option and the note quoted, the question, the context when there
+is one, and the marker `<!-- owner-note <answer id> -->`. The labels are `p2-high` and
+`enhancement`, created first when the repository lacks one; if GitHub still refuses a label, the
+note is filed without labels.
 
 Each note takes one short transaction that locks its row while it is live and not yet commented.
 It first searches the repository for an issue of the owner's whose body holds the marker; only the
@@ -2481,9 +2482,9 @@ Note:
 ```
 
 A Mark done of any other ask, a GitHub question or a mirrored ask, is only posted on its issue
-([Answers posted on GitHub](#answers-posted-on-github)), except one to an ask raised outside a run
-([Answered session asks](#answered-session-asks)). Undo is refused once the answer is
-applied, and an Undo that commits while a pass runs fails that pass, as for a decision.
+([Answers posted on GitHub](#answers-posted-on-github)), except one to an `engine:ask` ask or a
+run's injection report ([Answered session asks](#answered-session-asks)). Undo is refused once the
+answer is applied, and an Undo that commits while a pass runs fails that pass, as for a decision.
 
 ### Recorded evidence
 
@@ -2522,18 +2523,19 @@ Check that it holds and take the next step; never repeat the action.
 
 ### Answered session asks
 
-An ask raised by `engine:ask` outside a run (source `ask:session`) has no run to queue again, so
-the owner's live answer to it, an option or note on a decision or Mark done on any other kind, only
-needs to be settled on GitHub before the ask leaves Now. Inside the pass's transaction, after the
-answers above, each open `ask:session` ask with a live answer is closed when that answer was posted
-or its note filed (`ask_answers.commented_at` is set), or when nothing ever will be: the ask has no
-issue and is `outside` or has a blank note. Its `answer` holds the same text as an answered
-decision (`Picked "X".` and the note) or, for Mark done, `Marked done.` and the note; a Mark done
-also sets the answer's `applied_at`. The pass writes one line per ask, `session ask closed: <issue>`
-(`session ask closed: ask <id>` with no issue), and runs while the engine is paused. No queue item
-and no GitHub issue is touched. An answer GitHub refused to take stays open on Now until a later
-pass posts it. Undo is refused once the ask is closed; a second pass changes nothing. An ask
-sourced `ask:<run id>` is not Now's and is not closed here.
+An ask raised by `engine:ask` (source `ask:session` outside a run, `ask:<run id>` inside one) and a
+run's injection report (source `run:<run id>`, kind `injection`) queue no run again, so the owner's
+live answer to one, an option or note on a decision or Mark done on any other kind, only needs to be
+settled on GitHub before the ask leaves Now. Inside the pass's transaction, after the answers above,
+each such open ask with a live answer is closed when `ask_answers.commented_at` is set (the answer
+was posted, its note filed, or it is marked without a comment), or when nothing will ever post or
+file it: the ask has no issue and is `outside` or `injection`, or has a blank note. Its `answer`
+holds the same text as an answered decision (`Picked "X".` and the note) or, for Mark done, `Marked
+done.` and the note; a Mark done also sets the answer's `applied_at`. The pass writes one line per
+ask, `session ask closed: <issue>` (`session ask closed: ask <id>` with no issue), and runs while
+the engine is paused. No queue item and no GitHub issue is touched. An answer GitHub refused to take
+stays open on Now until a later pass posts it. Undo is refused once the ask is closed; a second pass
+changes nothing.
 
 ### Idle holds
 

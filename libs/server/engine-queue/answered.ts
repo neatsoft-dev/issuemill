@@ -4,8 +4,8 @@
  * handoff the next run reads. The wording is the old engine's (`src/asks.ts`).
  * Marked done (docs/engine-queue.md, "Marked done"): the owner's live Mark done of a blocked item
  * or of a run's action queues that item again the same way.
- * Answered session asks (docs/engine-queue.md, "Answered session asks"): an `ask:session` ask, which
- * no run waits on, closes once its answer is posted on GitHub.
+ * Answered session asks (docs/engine-queue.md, "Answered session asks"): an `engine:ask` ask or a
+ * run's injection report, which no run waits on, closes once its answer is settled on GitHub.
  *
  * @module
  */
@@ -383,7 +383,7 @@ export async function applyEvidence(
   return lines
 }
 
-/** A live answer to an open `ask:session` ask. */
+/** A live answer to an open ask that {@link closeSessionAsks} closes. */
 interface SessionAnswer {
   answerId: string
   askId: string
@@ -394,14 +394,14 @@ interface SessionAnswer {
 }
 
 /**
- * Closes each open `ask:session` ask (raised by `engine:ask` outside a run) whose live answer is
- * settled on GitHub (docs/engine-queue.md, "Answered session asks"): the answer was posted or its
- * note filed (`commented_at` set), or nothing will ever post or file it, because the ask has no
- * issue and is `outside` or has a blank note. The ask keeps the answer's text, as an answered
- * decision does; a Mark done also sets the answer's `applied_at`. No queue item and no GitHub
- * issue is touched. The rows stay locked until the tick commits, so an Undo either lands first,
- * which leaves the ask open, or waits and finds the ask closed. A second call finds no open ask and
- * changes nothing. Answers one line per closed ask.
+ * Closes each open ask raised by `engine:ask` (source `ask:session` or `ask:<run id>`) and each
+ * run's open injection report whose live answer is settled on GitHub (docs/engine-queue.md,
+ * "Answered session asks"): `commented_at` is set, or nothing will ever post or file the answer,
+ * because the ask has no issue and is `outside` or `injection` or has a blank note. The ask keeps
+ * the answer's text, as an answered decision does; a Mark done also sets the answer's `applied_at`.
+ * No queue item and no GitHub issue is touched. The rows stay locked until the tick commits, so an
+ * Undo either lands first, which leaves the ask open, or waits and finds the ask closed. A second
+ * call finds no open ask and changes nothing. Answers one line per closed ask.
  */
 export async function closeSessionAsks(tx: postgres.TransactionSql, now: Date): Promise<string[]> {
   const rows = await tx<SessionAnswer[]>`
@@ -409,9 +409,11 @@ export async function closeSessionAsks(tx: postgres.TransactionSql, now: Date): 
       ans.note
     FROM ask_answers ans
     JOIN asks a ON a.id = ans.ask_id
-    WHERE a.closed_at IS NULL AND a.source = 'ask:session' AND ans.undone_at IS NULL
+    WHERE a.closed_at IS NULL AND ans.undone_at IS NULL
+      AND (a.source LIKE 'ask:%'
+        OR (a.kind = 'injection' AND a.source = 'run:' || a.run_id::text))
       AND (ans.commented_at IS NOT NULL
-        OR (a.issue IS NULL AND (a.kind = 'outside'
+        OR (a.issue IS NULL AND (a.kind IN ('outside', 'injection')
           OR btrim(COALESCE(ans.note, ''), ' ' || chr(9) || chr(10) || chr(13)) = '')))
     ORDER BY ans.answered_at, ans.id
     FOR UPDATE OF ans, a`

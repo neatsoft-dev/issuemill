@@ -205,10 +205,11 @@ Deno.test(`a note filed before a crash, but not marked, is found and marked with
   })
 })
 
-Deno.test(`an outside ask, a blank note, an undone or posted answer and an ask with an issue file nothing`, async () => {
+Deno.test(`an outside or injection ask, a blank note, an undone or posted answer and an ask with an issue file nothing`, async () => {
   await withSchema(async (sql) => {
     const note = { note: `Add X` }
     await addAnswer(sql, { askId: await addAsk(sql, { issue: null, kind: `outside` }) }, note)
+    await addAnswer(sql, { askId: await addAsk(sql, { issue: null, kind: `injection` }) }, note)
     await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) }, { note: ` \n\t ` })
     await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) }, {
       ...note,
