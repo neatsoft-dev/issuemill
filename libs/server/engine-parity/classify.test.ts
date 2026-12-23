@@ -1,6 +1,5 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { toolingWaits } from "@server/engine-queue/milestone-first.ts"
 import { GATE_SOURCE } from "@server/engine-queue/gate-sweep.ts"
 import {
   anotherRunWorks,
@@ -381,7 +380,6 @@ const SILENT_ROWS: [string, Partial<DecisionRow>][] = [
   [`the lower limits`, { reason: `held for the focus: host CPU pressure 30% over 20%` }],
   [`an idle project`, { reason: `its project is held until 2026-11-13T00:00:00.000Z` }],
   [`a rest after empty parks`, { reason: `parked with nothing done, held until 06:00` }],
-  [`tooling behind its milestone`, { reason: toolingWaits(`spy4x/seed#3`) }],
   [`a lead slot`, { reason: projectFull(`seed`, 2, 2) }],
   [`a dropped item`, { kind: DecisionKind.Dropped, reason: `no longer a candidate` }],
   [`an unreadable blocker list`, { reason: `gh could not read what blocks it` }],
@@ -698,21 +696,16 @@ for (
   })
 }
 
-Deno.test(`a held issue with a blocker or a milestone before the hold stays unexplained`, () => {
-  const earlier = [
-    decision(`04:50`, ISSUE, {
-      kind: DecisionKind.Waiting,
-      reason: blockedReason([`${SEED}#4`]),
-      waitsOn: [`${SEED}#4`],
-    }),
-    decision(`04:50`, ISSUE, { reason: toolingWaits(`Launch`) }),
-  ]
-  for (const row of earlier) {
-    expect(onlyOld([row, ...heldRows(`05:00`)], newHeld())).toMatchObject({
-      cause: Cause.OtherDecision,
-      explained: false,
-    })
-  }
+Deno.test(`a held issue with a blocker before the hold stays unexplained`, () => {
+  const blocked = decision(`04:50`, ISSUE, {
+    kind: DecisionKind.Waiting,
+    reason: blockedReason([`${SEED}#4`]),
+    waitsOn: [`${SEED}#4`],
+  })
+  expect(onlyOld([blocked, ...heldRows(`05:00`)], newHeld())).toMatchObject({
+    cause: Cause.OtherDecision,
+    explained: false,
+  })
 })
 
 Deno.test(`a held issue with no earlier row that day stays unexplained: nothing proves it startable`, () => {

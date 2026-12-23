@@ -337,8 +337,8 @@ Any other database error still fails the whole pass, which starts nothing.
    missing from the old list but still open through GitHub's redirect, so its item stays `waiting`
    (`kept <issue>: its issue is open elsewhere (moved)`); a failed read keeps it until the next
    tick. Without
-   this a closed milestone issue that waited on an open one stayed `waiting` and held its project's
-   tooling work (reason `tooling waits while <issue> is open`). Then each waiting item whose issue
+   this a closed issue's item that waited on an open one stayed `waiting` for good. Then each
+   waiting item whose issue
    changed on
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
    refs is published, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
@@ -432,7 +432,14 @@ Any other database error still fails the whole pass, which starts nothing.
    report reads it ([engine-parity.md](engine-parity.md)); a live project's is no row, but its
    `queue_items.skip_reason` ([what a pass writes](#what-a-pass-writes)).
    **Each queued item**, the focus's first and each group by rank (on a pass with a live project,
-   in the order of [the ranking](#the-ranking)), then gets one row:
+   in the order of [the ranking](#the-ranking)), then gets one row. Inside a project, each
+   `p1-tooling` or `tooling` item ranked before the project's last queued `milestone:` item is tried
+   right after it (`milestone-first.ts`), so startable milestone items take the project's free lead
+   slots first and tooling items fill what is left. Unblock items and the focus still go first. A
+   tooling item keeps its rank's place when it has a handoff or a merge to finish (a watch that
+   passed included), or when the project's queued, claimed, waiting or blocked milestone work needs
+   it first through any chain of waits. An exclusive tooling item still holds its project while
+   queued, wherever it is tried:
    - `skipped`, checked before everything else and any GitHub read: its project has no row in
      `queue_projects`, `engine_projects` or `projects_added` (reason
      `its project <name> is not registered`), so no run can start for it and it takes no slot, a
@@ -474,11 +481,6 @@ Any other database error still fails the whole pass, which starts nothing.
      a row hold it 1 hour, doubled for each further one, at most 24 hours, after the newest ended
      (reason `parked with nothing done, held until <ISO time>`). The times are UTC, where the old
      journal shows the host's local time;
-   - `skipped`, checked next, before the lead slot: a `p1-tooling` or `tooling` item while its
-     project has milestone work queued, claimed now (in this queue, the old queue's `claimed`
-     status, or a running run) or waiting on another issue or a JSR version (not on the owner, a
-     date, only on pipelines or only on issues of stopped projects), unless that work needs it first or the item has a handoff or a
-     merge to finish (reason `tooling waits while <issue> is open`);
    - `skipped`: no lead slot (its project's limit, which never holds back an item with
      `merge_after` or a watch that passed, or an exclusive item holds the project), its body names
      more than 5 distinct `Needs pipelines:` lines (each costs up to 11 Woodpecker requests per
@@ -1575,8 +1577,7 @@ the old `agent-run stop --project` holds only a project that is not live) and th
 hold hold it; the ceiling and the project
 limits count the queue's starts of the pass and each red lead run before it; a running run that
 works on the item holds it. A held head writes no row, so a later sweep tries again. The old
-queue's hold does not apply, since a live project has none, and neither does the tooling hold,
-which never holds work that finishes a merge. Test names and step names in that reason are
+queue's hold does not apply, since a live project has none. Test names and step names in that reason are
 JSON-quoted, cut, and have every `<!--` broken up, since they come from the build. The Woodpecker
 token from the accounts file goes only into the `Authorization` header to the installation's
 Woodpecker (`ENGINE_WOODPECKER_URL`).
@@ -2633,7 +2634,8 @@ the lead ceiling and load limits: fix or delete the old `engine_project_prioriti
 the migrations again.
 
 Only a pass with a live project reads them, for the order of its focus, "Focus today" and the
-ranking below; with no project live, the tick keeps the mirrored ones and the rank order.
+ranking below; with no project live, the tick keeps the mirrored ones and the rank order,
+with tooling behind its project's milestone (step 7 above).
 The [Priorities page](priorities-page.md) sets all of them: the order, "Focus today", the
 weights, the mode and the wait; so do the socket and `POST /api/call/engine.priorities.set`.
 
@@ -2643,7 +2645,7 @@ A pass with a live project orders its queued items across projects as the old en
 `scheduledItems` did (`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster
 `src/priorities.ts`): items queued to unblock another one first, by rank, then the rest one at a
 time, each from the project ranked first among those with items left, in that project's rank
-order. After each pick the project counts one more run running and one more run hour, so the
+order with tooling behind its milestone (step 7 above). After each pick the project counts one more run running and one more run hour, so the
 next pick sees it. The focus's items still go first after that (step 7 above). A project ranks,
 highest first:
 

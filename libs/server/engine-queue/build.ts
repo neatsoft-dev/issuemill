@@ -251,8 +251,8 @@ export const waitingByRank = (rows: Rows) =>
  * repository is in `lists` (the open issues just read) and the issue is not. A blocked row of a
  * closed issue kept asking the owner on Now. Nothing else retires such a row:
  * a new plan drops only queued rows, and only an open issue's change queues a waiting one again, so
- * a closed milestone issue that waited on an open one held its project's tooling work for good
- * (`milestone-first.ts`). A list of {@link ISSUES_MAX} issues may be cut short and proves nothing,
+ * a closed issue's row would stay waiting for good. A list of {@link ISSUES_MAX} issues may be cut
+ * short and proves nothing,
  * and an item with merges a parked run stored stays, as in {@link replan}. An issue moved to
  * another repository is missing from the old one's list too, so each item the list leaves out is
  * read once more by its reference, which GitHub redirects: closed or gone drops it, open keeps it

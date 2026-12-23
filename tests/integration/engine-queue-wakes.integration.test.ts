@@ -896,7 +896,7 @@ Deno.test(`a merge run the old engine queued after a stop stays under its projec
   })
 })
 
-/** The decision on tooling issue 2 of {@link withMilestone}, with the old queue holding it as `over`. */
+/** The first decision of a pass over {@link withMilestone}, the old queue holding issue 2 as `over`. */
 async function toolingMergeRun(
   sql: postgres.Sql,
   over: Parameters<typeof oldItem>[2],
@@ -906,10 +906,10 @@ async function toolingMergeRun(
   await planned(sql)
   await oldItem(sql, `${SHOP}#2`, over)
   await tick(deps(sql, withMilestone(), signals(), reads))
-  return (await held(sql)).find((row) => row[1] === `${SHOP}#2`)
+  return (await held(sql))[0]
 }
 
-Deno.test(`a tooling item whose watch passed is not held behind its milestone`, async () => {
+Deno.test(`a tooling item whose watch passed keeps its place ahead of its milestone`, async () => {
   await withSchema(async (sql) => {
     expect(await toolingMergeRun(sql, { watches: watch() }, pipeline(`success`))).toEqual([
       DecisionKind.WouldStart,
@@ -919,7 +919,7 @@ Deno.test(`a tooling item whose watch passed is not held behind its milestone`, 
   })
 })
 
-Deno.test(`a tooling item the old engine queued after a stop is not held behind its milestone`, async () => {
+Deno.test(`a tooling item the old engine queued after a stop keeps its place ahead of its milestone`, async () => {
   await withSchema(async (sql) => {
     expect(await toolingMergeRun(sql, { mergeStopped: true }, conditions())).toEqual([
       DecisionKind.WouldStart,

@@ -18,6 +18,7 @@ import {
   QueueStatus,
   waitsInQueue,
 } from "@server/engine-queue/queue.ts"
+import { projectFull } from "@server/engine-queue/room.ts"
 import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { NO_FOCUS } from "@server/engine-queue/stops.ts"
 import { claimParked, claimPlan } from "@server/engine-queue/store.ts"
@@ -608,24 +609,42 @@ Deno.test(`p2-high fixes in acme/dotfiles and acme/ringmaster are queued as tool
   })
 })
 
-Deno.test(`a p1-tooling item waits while its project's milestone has work, unless it is in it`, async () => {
+Deno.test(`tooling goes behind its project's milestone items, and all start with free slots`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 5)
     await planned(sql)
     await tick(deps(sql, withMilestone()))
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#2`, `tooling waits while acme/shop#3 is open`],
       [DecisionKind.WouldStart, `${SHOP}#3`, `next in the queue: milestone:Now`],
       [DecisionKind.WouldStart, `${SHOP}#1`, `next in the queue: milestone:Now`],
+      [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1-tooling`],
     ])
   })
 })
 
-Deno.test(`a milestone issue the old engine finished holds no tooling, one it claims does`, async () => {
+Deno.test(`a milestone item takes its project's one free lead slot before tooling`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    await tick(deps(sql, withMilestone()))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#3`, `next in the queue: milestone:Now`],
+      [DecisionKind.Skipped, `${SHOP}#1`, projectFull(`shop`, 1, 1)],
+      [DecisionKind.Skipped, `${SHOP}#2`, projectFull(`shop`, 1, 1)],
+    ])
+  })
+})
+
+Deno.test(`a tooling item starts in a free slot while a milestone item is claimed and running`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 5)
     await planned(sql)
-    const fake = github(issue(2, [`p1-tooling`]))
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
+        lease_until, planned_at, updated_at) VALUES (${uuidV7()}, ${`${SHOP}#3`}, 'shop', 't',
+        'milestone:Now', 1, ${QueueStatus.Claimed}, ${uuidV7()},
+        ${new Date(NOW.getTime() + 3_600_000)}, ${NOW}, ${NOW})`
+    await run(sql, { issue: `${SHOP}#3` })
+    const fake = github(issue(2, [`p1-tooling`]), issue(3, [`p1-tooling`], `Now`))
     fake.milestones.set(SHOP, [{
       number: 1,
       title: `Now`,
@@ -633,34 +652,14 @@ Deno.test(`a milestone issue the old engine finished holds no tooling, one it cl
       open_issues: 1,
       closed_issues: 0,
     }])
-    await sql`INSERT INTO engine_queue (issue, title, source, rank, status, run_id, planned_at,
-        updated_at) VALUES (${`${SHOP}#3`}, 't', 'milestone:Now', 1, 'done', ${uuidV7()},
-        ${NOW}, ${NOW})`
-    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
-        updated_at) VALUES (${uuidV7()}, ${`${SHOP}#3`}, 'shop', 't', 'milestone:Now', 1,
-        ${QueueStatus.Dropped}, ${NOW}, ${NOW})`
     await tick(deps(sql, fake))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue])).toEqual([
-      [DecisionKind.WouldStart, `${SHOP}#2`],
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1-tooling`],
     ])
-    await sql`UPDATE engine_queue SET status = 'claimed'`
-    await sql`DELETE FROM tick_decisions`
-    await tick(deps(sql, fake))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])[0]).toEqual(
-      [DecisionKind.Skipped, `${SHOP}#2`, `tooling waits while acme/shop#3 is open`],
-    )
-  })
-})
-
-Deno.test(`a held tooling item gives the milestone as its reason even with no lead slot`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    await planned(sql)
-    await run(sql)
-    await tick(deps(sql, withMilestone()))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])[0]).toEqual(
-      [DecisionKind.Skipped, `${SHOP}#2`, `tooling waits while acme/shop#3 is open`],
-    )
+    expect((await items(sql))[1]).toMatchObject({
+      issue: `${SHOP}#3`,
+      status: QueueStatus.Claimed,
+    })
   })
 })
 
@@ -2011,7 +2010,7 @@ Deno.test(`an unblock item outside the focus checks its own stale claim`, async 
   })
 })
 
-Deno.test(`a waiting item whose own issue closed is dropped, so it holds no tooling work`, async () => {
+Deno.test(`a waiting milestone item holds no tooling, and is dropped once its own issue closes`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 5)
     await planned(sql)
@@ -2035,7 +2034,7 @@ Deno.test(`a waiting item whose own issue closed is dropped, so it holds no tool
       (await decisions(sql)).filter((d) => d.issue).map((d) => [d.kind, d.issue, d.reason])
     expect(await perIssue()).toEqual([
       [DecisionKind.Skipped, `${SHOP}#1`, `it waits in the new queue on acme/seed#4`],
-      [DecisionKind.Skipped, `${SHOP}#2`, `tooling waits while acme/shop#1 is open`],
+      [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1-tooling`],
     ])
     // The milestone issue closes while what it waited on stays open.
     fake.issues.set(SHOP, [tooling])

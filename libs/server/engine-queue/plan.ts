@@ -117,7 +117,7 @@ export function buildPlan(
     if (hasLabel(issue, `p2-high`) && fits(repo, issue)) add(repo, issue, `tooling`)
   }
   // A `p1-tooling` issue of the milestone planned below is milestone work: it counts as the
-  // milestone's open work, and its source says so, so the tick never holds it behind its siblings
+  // milestone's open work, and its source says so, so the tick never orders it behind its siblings
   // (`milestone-first.ts`). It keeps its place in the plan.
   const obstacles = new Set(plan.filter((c) => c.source === `p1-tooling`).map((c) => c.issue))
   for (const milestone of byDue(focus.milestones)) {
