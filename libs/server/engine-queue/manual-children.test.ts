@@ -84,6 +84,15 @@ Deno.test(`a failed read of the task list's states leaves the umbrella free to s
   expect(await manualChildren(github, UMBRELLA, body, asIs)).toBe(null)
 })
 
+Deno.test(`a failed parent read leaves the umbrella free to start`, async () => {
+  const body = `- [ ] #60 Home`
+  const { fake, github, child } = setup(body)
+  child(60, [`manual`])
+  // Only the parent read fails: the sub-issues and the task list's states still answer.
+  fake.raw.set(`api repos/${REPO}/issues/1/parent`, `oops`)
+  expect(await manualChildren(github, UMBRELLA, body, asIs)).toBe(null)
+})
+
 Deno.test(`a task list ref that is also a sub-issue is not asked again`, async () => {
   const body = `- [ ] #61 Home`
   const { fake, github, child } = setup(body)

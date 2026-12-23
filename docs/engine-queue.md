@@ -486,7 +486,8 @@ Any other database error still fails the whole pass, which starts nothing.
      more than 5 distinct `Needs pipelines:` lines (each costs up to 11 Woodpecker requests per
      tick), Woodpecker could not read one of them (reason `Woodpecker could not read <entry>`),
      `gh` could not read it, what blocks it, an issue it needs first (reason `gh could not read
-     <ref>`) or the pull requests it names, or it names more than 50 issues it needs first;
+     <ref>`), its parent when it names such an issue (reason `gh could not read its parent`) or
+     the pull requests it names, or it names more than 50 issues it needs first;
    - `dropped`: it is closed, or it is no longer a candidate;
    - `waiting`, checked first: a `Not before: 2026-11-23` line in its body (after an optional
      quote, list marker, unchecked task box `- [ ]` or bold mark; the latest real date of several)

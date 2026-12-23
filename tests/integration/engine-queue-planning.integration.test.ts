@@ -310,6 +310,29 @@ Deno.test(`an item whose "Needs first" names its open parent epic is not held by
   })
 })
 
+Deno.test(`an item whose parent gh cannot read is skipped and stays queued, not parked behind its epic`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.views.set(`${SHOP}#1`, {
+      ...fake.view(issue(1, [`p1-critical`]), SHOP),
+      body: `Needs first: #50`,
+    })
+    fake.views.set(`${SHOP}#50`, fake.view(issue(50, [`epic`]), SHOP))
+    fake.raw.set(`api repos/${SHOP}/issues/1/parent`, `oops`)
+    await tick(deps(sql, fake))
+    expect((await decisions(sql))[0]).toMatchObject({
+      kind: DecisionKind.Skipped,
+      issue: `${SHOP}#1`,
+      reason: `gh could not read its parent`,
+      waits_on: [],
+    })
+    expect((await items(sql)).map((q) => [q.issue, q.status])).toEqual([
+      [`${SHOP}#1`, QueueStatus.Queued],
+    ])
+  })
+})
+
 /**
  * A queue of the umbrella `#1`, whose task list names `#60` and whose sub-issue is `#61`, each
  * open with `labels`, or closed when `labels` is `null`.

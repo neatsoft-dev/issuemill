@@ -351,7 +351,11 @@ async function check(
   const open: string[] = []
   if (needs.length > 0) {
     // The parent epic closes only after its children, so naming it never blocks.
-    const parent = await github.parent(item.issue).then((ref) => ref && canon(ref))
+    const parent = await github.parent(item.issue)
+      .then((ref) => ref && canon(ref), () => undefined)
+    if (parent === undefined) {
+      return { kind: DecisionKind.Skipped, reason: `gh could not read its parent` }
+    }
     for (const need of needs) {
       if (need === parent) continue
       const isOpen = await github.isOpenIssue(need).catch(() => null)

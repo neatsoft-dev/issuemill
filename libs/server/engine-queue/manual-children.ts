@@ -65,7 +65,9 @@ export async function manualChildren(
   let listed = [...new Set(taskListRefs(body, issue).map(canon))]
     .filter((ref) => ref.toLowerCase() !== own && !children.has(ref.toLowerCase()))
   if (listed.length > 0) {
-    const parent = await github.parent(issue).then((ref) => ref && canon(ref).toLowerCase())
+    const parent = await github.parent(issue)
+      .then((ref) => ref && canon(ref).toLowerCase(), () => undefined)
+    if (parent === undefined) return null
     listed = listed.filter((ref) => ref.toLowerCase() !== parent)
       .slice(0, CHILDREN_MAX - children.size)
   }
