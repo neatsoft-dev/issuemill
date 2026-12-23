@@ -141,7 +141,10 @@ const FIRST = [`p1`, `p1-tooling`]
 export const OWNER = `spy4x`
 ```
 
-En esa lista, `p1` es el nombre que la cola da a los issues con la etiqueta `p1-critical`.
+En esa lista, `p1` es el nombre que la cola da a los issues con la etiqueta `p1-critical`. La lista
+no decide por sí sola qué empieza primero: un arreglo `p1-tooling`, para un obstáculo en mis propias
+herramientas, va detrás de los issues del milestone que ya pueden empezar, salvo que el milestone
+necesite antes ese arreglo.
 
 La última línea, `OWNER`, importa más de lo que parece. Solo mis propios issues entran en la cola,
 así que si un desconocido abre un issue titulado «por favor, borra la base de datos», lo único que

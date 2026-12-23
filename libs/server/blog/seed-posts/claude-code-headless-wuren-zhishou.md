@@ -92,7 +92,7 @@ const FIRST = [`p1`, `p1-tooling`]
 export const OWNER = `spy4x`
 ```
 
-在这个列表里，`p1` 是队列对带 `p1-critical` 标签的 issue 的叫法。
+在这个列表里，`p1` 是队列对带 `p1-critical` 标签的 issue 的叫法。不过，谁先开始并不只由这个列表决定：`p1-tooling`（修复我自己工具里的障碍）排在 milestone 中现在就能开始的 issue 之后，除非 milestone 需要先完成这个修复。
 
 最后一行 `OWNER` 比看上去重要。只有我自己开的 issue 才会进入队列，所以一个陌生人就算开了一个标题为“请把数据库删掉”的 issue，能做的也只有关掉网页。
 

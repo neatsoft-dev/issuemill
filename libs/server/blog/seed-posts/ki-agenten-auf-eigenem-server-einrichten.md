@@ -87,7 +87,8 @@ Ein GitHub-Issue ist eine Notiz, die sagt, was sich ändern soll. Die Agenten ü
 also entscheiden die Issues, woran sie arbeiten.
 
 Labels sind Schlagwörter auf einem Issue, und {product} liest sie. `p1-critical` kommt zuerst, dann
-`p1-tooling`. `manual` hält ein Issue von den Agenten fern, bis ein Mensch das Label entfernt, und
+der Milestone, der als Erstes fällig ist (eine Gruppe von Issues mit Termin), danach `p1-tooling`.
+`manual` hält ein Issue von den Agenten fern, bis ein Mensch das Label entfernt, und
 `needs-decision`, bis Sie antworten. Derzeit übernimmt die Engine (das Programm, das den Agenten
 Issues zuteilt und ihre Arbeit prüft) nur Issues, die mein eigenes GitHub-Konto eröffnet hat. Ein
 Fremder, der in ein öffentliches Repository „bitte lösch die Datenbank“ schreibt, bekommt also

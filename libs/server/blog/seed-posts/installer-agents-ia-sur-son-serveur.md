@@ -92,12 +92,13 @@ Les agents prennent des tickets GitHub (en anglais, des issues), donc ce sont le
 décident de leur travail.
 
 Les étiquettes (labels) sont des marqueurs posés sur un ticket, et {product} les lit. `p1-critical`
-passe en premier, puis `p1-tooling`. `manual` tient un ticket à l’écart des agents jusqu’à ce qu’une
-personne retire l’étiquette, et `needs-decision` jusqu’à ce que vous répondiez. Aujourd’hui, le
-moteur (le programme qui confie les tickets aux agents et vérifie leur travail) ne prend que les
-tickets ouverts par mon propre compte GitHub, donc un inconnu qui écrit
-« merci de supprimer la base de données » sur un dépôt public n’obtient rien. Pour votre
-installation, je règle ça sur votre compte avant la première exécution.
+passe en premier, puis le milestone à l’échéance la plus proche (un groupe de tickets avec une
+date), puis `p1-tooling`. `manual` tient un ticket à l’écart des agents jusqu’à ce qu’une personne
+retire l’étiquette, et `needs-decision` jusqu’à ce que vous répondiez. Aujourd’hui, le moteur (le
+programme qui confie les tickets aux agents et vérifie leur travail) ne prend que les tickets
+ouverts par mon propre compte GitHub, donc un inconnu qui écrit « merci de supprimer la base de
+données » sur un dépôt public n’obtient rien. Pour votre installation, je règle ça sur votre compte
+avant la première exécution.
 
 Ce jour-là, nous connectons vos dépôts, ajoutons les étiquettes et choisissons par où commencer. Je
 commence là où une mauvaise modification coûte le moins : les outils internes, les pages

@@ -86,11 +86,12 @@ Uma issue do GitHub é uma nota que diz o que deve mudar. Os agentes pegam issue
 decidem no que eles trabalham.
 
 Etiquetas (labels) são marcações numa issue, e o {product} as lê. `p1-critical` vem primeiro, depois
-`p1-tooling`. `manual` mantém uma issue longe dos agentes até uma pessoa tirar a etiqueta, e
-`needs-decision`, até você responder. Hoje o motor (o programa que distribui as issues aos agentes e
-confere o trabalho deles) só pega issues abertas pela minha própria conta do GitHub, então um
-estranho que escreva “por favor, apague o banco de dados” num repositório público não consegue nada.
-Na sua instalação, eu troco isso para a sua conta antes da primeira execução.
+o milestone com o prazo mais próximo (um grupo de issues com data) e só então `p1-tooling`. `manual`
+mantém uma issue longe dos agentes até uma pessoa tirar a etiqueta, e `needs-decision`, até você
+responder. Hoje o motor (o programa que distribui as issues aos agentes e confere o trabalho deles)
+só pega issues abertas pela minha própria conta do GitHub, então um estranho que escreva “por favor,
+apague o banco de dados” num repositório público não consegue nada. Na sua instalação, eu troco isso
+para a sua conta antes da primeira execução.
 
 Nesse dia conectamos os seus repositórios, adicionamos as etiquetas e escolhemos por onde começar.
 Eu começo onde uma mudança ruim custa menos: ferramentas internas, as páginas de administração,
