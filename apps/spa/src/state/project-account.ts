@@ -10,6 +10,7 @@ import { RealtimeRequestError } from "@spy4x/realtime"
 import { appText } from "../i18n.ts"
 import { callCommand } from "../modules.ts"
 import { engineOverviewStore } from "./engine-overview.ts"
+import { refusal } from "./project-actions.ts"
 
 export interface ProjectAccountDependencies {
   /** The command `engine.project.account`; a refusal rejects with `RealtimeRequestError`. */
@@ -52,8 +53,9 @@ export interface AccountOutcome {
  * The account of one project's page, made when the page opens and disposed when it closes. `set`
  * shows the picked account at once and saves it over `known`, the account the page shows. A pick
  * while a save is on its way is refused, so two saves never race. A 409 shows the account now and
- * the API's words; any other refusal puts the page's account back with the API's words, or
- * `failed` when it gave none. Once disposed, a save still on its way resolves with `null`.
+ * the API's words; any other refusal puts the page's account back with the words of
+ * {@link refusal}, `failed` being its fallback. Once disposed, a save still on its way resolves
+ * with `null`.
  */
 export function createProjectAccount(
   project: string,
@@ -81,7 +83,7 @@ export function createProjectAccount(
         ? (cause.details as { current?: unknown } | undefined)?.current
         : undefined
       if (typeof current === `string`) dependencies.applied(project, current)
-      message.value = (cause instanceof RealtimeRequestError && cause.message) || failed
+      message.value = refusal(cause, failed).message
       return null
     } finally {
       value.value = null
@@ -90,7 +92,7 @@ export function createProjectAccount(
 
   /**
    * Puts a project of no group on `account` of `group`; the page's next read shows it there.
-   * Resolves with the change, or `null` when nothing landed, with the API's words or `failed`.
+   * Resolves with the change, or `null` when nothing landed, with the words of {@link refusal}.
    */
   async function assign(group: string, account: string): Promise<ProjectGroupChange | null> {
     if (value.peek() !== null) return null
@@ -100,7 +102,7 @@ export function createProjectAccount(
       const change = await dependencies.setGroup(project, { group, account, expected: null })
       return disposed ? null : change
     } catch (cause) {
-      message.value = (cause instanceof RealtimeRequestError && cause.message) || failed
+      message.value = refusal(cause, failed).message
       return null
     } finally {
       value.value = null

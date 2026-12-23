@@ -17,7 +17,7 @@ import {
   readFailure,
   refusedRead,
 } from "./engine-read.ts"
-import { refusalWords } from "./limits-actions.ts"
+import { refusal } from "./project-actions.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the push state and the latest test push. */
@@ -121,7 +121,7 @@ export function createEnginePushesStore(
       // A read that began since the ask knows as much or more, so it wins.
       if (read === reads && status.value) status.value = { ...status.value, test: request }
     } catch (cause) {
-      if (session === resets) testMessage.value = refusalWords(cause, LIMITS_TEXT.pushesFailed)
+      if (session === resets) testMessage.value = refusal(cause, LIMITS_TEXT.pushesFailed).message
     } finally {
       if (session === resets) testPending.value = false
     }

@@ -6,10 +6,10 @@
  */
 import { signal } from "@preact/signals"
 import type { ProjectReviewChange } from "@domain/engine"
-import { RealtimeRequestError } from "@spy4x/realtime"
 import { appText } from "../i18n.ts"
 import { callCommand } from "../modules.ts"
 import { engineOverviewStore } from "./engine-overview.ts"
+import { refusal } from "./project-actions.ts"
 
 export interface ProjectReviewDependencies {
   /** The command `engine.project.review`; a refusal rejects with `RealtimeRequestError`. */
@@ -31,8 +31,8 @@ export const projectReviewHttp: ProjectReviewDependencies = {
 /**
  * The daily review of one project's page, made when the page opens and disposed when it closes.
  * `set` sends the change, shows it pending, and refuses a second one while the first is on its
- * way. A refusal shows the API's words, or `failed` when it gave none. Once disposed, a change
- * still on its way reports nothing.
+ * way. A refusal shows the words of {@link refusal}, `failed` being its fallback. Once disposed,
+ * a change still on its way reports nothing.
  */
 export function createProjectReview(
   project: string,
@@ -55,9 +55,7 @@ export function createProjectReview(
       dependencies.applied(project, change.on)
       return disposed ? null : change
     } catch (cause) {
-      if (!disposed) {
-        message.value = (cause instanceof RealtimeRequestError && cause.message) || failed
-      }
+      if (!disposed) message.value = refusal(cause, failed).message
       return null
     } finally {
       pending.value = false

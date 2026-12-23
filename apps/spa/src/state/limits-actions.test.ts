@@ -4,6 +4,7 @@
  */
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { effect } from "@preact/signals"
 import { installLocalStorage } from "@spy4x/platform/browser/testing"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import type {
@@ -15,7 +16,11 @@ import type {
   ProjectListRow,
 } from "@domain/engine"
 import { configureModules, startModules, stopChanges } from "../modules.ts"
-import { engineProjectsStore } from "./engine-projects.ts"
+import {
+  engineProjectsHttp,
+  type EngineProjectsRead,
+  engineProjectsStore,
+} from "./engine-projects.ts"
 import {
   createLimitsPage,
   LIMITS_ENGINE_TOAST,
@@ -28,6 +33,8 @@ import {
 import type { ProjectActionsDependencies } from "./project-actions.ts"
 
 type Put = { value: number; expected: number }
+
+const SERVER_FAILED = `The server couldn't save this change. Try again in a minute.`
 
 const limitLanded = (project: string, put: Put, running = 0): LeadLimitChange => ({
   name: project,
@@ -182,6 +189,7 @@ function fakeEngine(over: Partial<LimitsEngineDependencies> = {}) {
     applied: [] as unknown[],
     toasts: [] as LimitsToast[],
     focused: [] as string[],
+    refreshed: 0,
   }
   const engine: LimitsEngineDependencies = {
     setPause: (body) => {
@@ -203,6 +211,7 @@ function fakeEngine(over: Partial<LimitsEngineDependencies> = {}) {
       return Promise.resolve({ limits: body.value, previous: body.expected } as LoadLimitsChange)
     },
     applied: (change) => seen.applied.push(change),
+    refresh: () => void seen.refreshed++,
     ...over,
   }
   const page = createLimitsPage({
@@ -263,15 +272,80 @@ describe(`A Limits page's pause`, () => {
     ])
   })
 
-  it(`after a 409 shows the pause now from the answer and the API's words, without a toast`, async () => {
+  it(`after a 409 reads again instead of applying the reason alone, and shows the API's words without a toast`, async () => {
     const message = `The pause changed since you opened this page.`
-    const { seen, page } = fakeEngine({
-      setPause: () => Promise.reject(conflict(message, `someone else's reason`)),
+    // A new reason, and none because someone resumed.
+    for (const current of [`someone else's reason`, null]) {
+      const { seen, page } = fakeEngine({
+        setPause: () => Promise.reject(conflict(message, current)),
+      })
+      await page.changePause(`deploy freeze`, `old reason`)
+      expect(seen.applied).toEqual([])
+      expect(seen.refreshed).toBe(1)
+      expect(page.pauseMessage.value).toBe(message)
+      expect(seen.toasts).toEqual([])
+    }
+  })
+
+  it(`after a 409 never holds the new reason with the old end, and holds the new pair once read`, async () => {
+    const oldEnd = new Date(Date.now() + 3_600_000).toISOString()
+    const newEnd = new Date(Date.now() + 7_200_000).toISOString()
+    const realRead = engineProjectsHttp.read
+    const reads: ((read: EngineProjectsRead) => void)[] = []
+    engineProjectsHttp.read = () => new Promise((done) => reads.push(done))
+    const answer = (pause: string, pauseUntil: string) =>
+      reads.at(-1)!({ ok: true, projects: [], ceiling: 0, pause, pauseUntil })
+    const close = engineProjectsStore.open()
+    const held: unknown[] = []
+    const stop = effect(() => {
+      const engine = engineProjectsStore.engine.value
+      if (engine) held.push([engine.pause, engine.pauseUntil])
     })
-    await page.changePause(`deploy freeze`, null)
-    expect(seen.applied).toEqual([{ pause: `someone else's reason` }])
-    expect(page.pauseMessage.value).toBe(message)
-    expect(seen.toasts).toEqual([])
+    try {
+      answer(`old reason`, oldEnd)
+      await settle()
+      const { page } = fakeEngine({
+        ...limitsEngineHttp,
+        setPause: () => Promise.reject(conflict(`The pause changed.`, `new reason`)),
+      })
+      await page.changePause(`deploy freeze`, `old reason`)
+      expect(held).toEqual([[`old reason`, oldEnd]])
+      expect(reads).toHaveLength(2)
+      answer(`new reason`, newEnd)
+      await settle()
+      expect(held).toEqual([[`old reason`, oldEnd], [`new reason`, newEnd]])
+    } finally {
+      stop()
+      close()
+      engineProjectsStore.reset()
+      engineProjectsHttp.read = realRead
+    }
+  })
+
+  it(`words a server fault on a pause or a resume as every setting does, without reading again`, async () => {
+    for (const code of [`internal`, `timeout`] as const) {
+      for (const value of [`deploy freeze`, null]) {
+        const { seen, page } = fakeEngine({
+          setPause: () => Promise.reject(new RealtimeRequestError(code, `internal error`)),
+        })
+        await page.changePause(value, `old reason`)
+        expect(page.pauseMessage.value).toBe(SERVER_FAILED)
+        expect(seen.refreshed).toBe(0)
+        expect(seen.applied).toEqual([])
+      }
+    }
+  })
+
+  it(`says nothing about a pause refused after the page closed`, async () => {
+    let refuse!: (cause: unknown) => void
+    const { page } = fakeEngine({
+      setPause: () => new Promise((_, fail) => refuse = fail),
+    })
+    const saving = page.changePause(`deploy freeze`, null)
+    page.dispose()
+    refuse(conflict(`The pause changed.`, `new reason`))
+    await saving
+    expect(page.pauseMessage.value).toBeNull()
   })
 
   it(`after any other refusal shows the API's words and changes nothing shown`, async () => {
@@ -281,9 +355,11 @@ describe(`A Limits page's pause`, () => {
     })
     await page.changePause(`deploy freeze`, null)
     expect(seen.applied).toEqual([])
+    expect(seen.refreshed).toBe(0)
     expect(page.pauseMessage.value).toBe(`Only an admin changes the engine.`)
     const lost = fakeEngine({ setPause: () => Promise.reject(new Error(`offline`)) })
     await lost.page.changePause(`deploy freeze`, null)
+    expect(lost.seen.refreshed).toBe(0)
     expect(lost.page.pauseMessage.value).toBe(
       `Couldn't change the pause. Check your connection, then try again.`,
     )
@@ -405,6 +481,15 @@ describe(`A Limits page's load limits`, () => {
     )
   })
 
+  it(`words a server fault on the load limits as every setting does`, async () => {
+    for (const code of [`internal`, `timeout`] as const) {
+      const { page } = fakeEngine({
+        setLoadLimits: () => Promise.reject(new RealtimeRequestError(code, `internal error`)),
+      })
+      expect((await page.changeLoadLimits({ ...LOAD, ci: 5 }, LOAD))?.message).toBe(SERVER_FAILED)
+    }
+  })
+
   it(`offers no Undo for limits set elsewhere already`, async () => {
     const next = { ...LOAD, ci: 5 }
     const { seen, page } = fakeEngine({
@@ -472,6 +557,20 @@ describe(`A Limits page's live switches`, () => {
     )
     expect(seen.applied).toEqual([])
     expect(seen.toasts).toEqual([])
+  })
+})
+
+describe(`A Limits page's accounts`, () => {
+  it(`words a server fault on assigning an account to a group as every setting does`, async () => {
+    for (const code of [`internal`, `timeout`] as const) {
+      const page = createLimitsPage({
+        setAccountGroup: () => Promise.reject(new RealtimeRequestError(code, `internal error`)),
+        toast: () => {},
+        focusLeadLimit: () => {},
+      })
+      await page.assignAccount(`work`, `01a1cc62-8ac8-75b4-ba95-0229c4530fa1`, `Shop`)
+      expect(page.assignMessage.value).toBe(SERVER_FAILED)
+    }
   })
 })
 

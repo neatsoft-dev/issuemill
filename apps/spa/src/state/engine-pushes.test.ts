@@ -150,6 +150,18 @@ describe(`engine pushes store`, () => {
     expect(store.testMessage.value).toBeNull()
   })
 
+  it(`words a server fault on a test push as every setting does`, async () => {
+    for (const code of [`internal`, `timeout`] as const) {
+      const { store, tests } = fake()
+      void store.sendTestPush()
+      tests[0].fail(new RealtimeRequestError(code, `internal error`))
+      await settled()
+      expect(store.testMessage.value).toBe(
+        `The server couldn't save this change. Try again in a minute.`,
+      )
+    }
+  })
+
   it(`says to check the connection when the ask failed without the server's words`, async () => {
     const { store, reads, tests } = fake()
     store.open()

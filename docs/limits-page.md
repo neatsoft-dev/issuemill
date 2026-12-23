@@ -58,7 +58,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   `engine.load_limits.set` with the five limits as `value` and the limits the page read as
   `expected`; limits equal to the read send nothing and close the dialog. A landed save toasts
   "Load limits set." listing what changed ("CPU: 40% → 60%.") with Undo, which focuses "Change…"
-  and sends the two swapped. A refusal keeps the dialog open with the API's words above its
+  and sends the two swapped. A refusal keeps the dialog open with why above its
   buttons: after a 409 its fields show the limits now (`details.current`), otherwise the typed ones
   stay. Offline the dialog's Save sends nothing and says so. An older server's read carries no load
   limits, and the page then shows no load hold.
@@ -71,7 +71,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   are on, a quiet "Send a test push" sends `engine.push.test`; a line under it says what came of the
   latest one: "Waiting for the engine to send it…" until the dispatcher's next poll, "Sent" with its
   time, "Not sent: <why>", or "The engine took it but recorded no outcome.". A second press while
-  one waits answers the same request, so one push goes out. A refusal shows the API's words under
+  one waits answers the same request, so one push goes out. A refusal shows why under
   the button. Offline or over a saved copy the button is disabled like the page's other controls.
 - **Group limits**: the chosen group's row, when it owns an account (a group with none runs
   nothing, so it is not listed), with today's spend against its limit ("$12.50 of $50 spent today")
@@ -127,11 +127,11 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   priorities" to [Priorities](priorities-page.md).
 - A change made elsewhere since the page read it (a 409) shows the value now and the API's words:
   in a group limit's field, which stays open, or under the pause, the ceiling or that project's row.
-  The value comes from the 409's own answer (`details.current`), with no second request. Any other
-  refusal (403 `ENGINE_ADMIN_ONLY` for an operator, 400) shows the API's words under its row. A
-  server fault or timeout on a project's lead limit, its live switch or a group limit's field shows
-  "The server couldn't save this change. Try again in a minute." instead; the pause, the ceiling,
-  the load limits and account assignment still show the API's words.
+  The value comes from the 409's own answer (`details.current`), with no second request. The pause
+  is the exception: its 409 names only the reason, so the page reads the settings again and shows
+  the new reason and end together. Any other refusal (403 `ENGINE_ADMIN_ONLY` for an operator,
+  400) shows the API's words under its row. A server fault or timeout on any setting of this page
+  shows "The server couldn't save this change. Try again in a minute." instead.
 - Offline each group's limit is plain text, the pause button, "Change…", every stepper and every switch are disabled,
   and the page says why once, under its title.
 - The page shows nothing for 300 ms, then skeletons; a failed read gives its group its own error

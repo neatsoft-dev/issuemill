@@ -105,7 +105,7 @@ export const ACCOUNT_ID = `project-account`
 export interface AccountState {
   /** The account shown while a change is being saved; `null` shows the page's own. */
   value: string | null
-  /** Why the last change was not saved, in the API's words, or `null`. */
+  /** Why the last change was not saved, or `null`. */
   message: string | null
 }
 
@@ -116,7 +116,7 @@ export const REVIEW_ID = `project-review`
 export interface ReviewState {
   /** A change is on its way: the button is busy and refuses a second press. */
   pending: boolean
-  /** Why the last change was not saved, in the API's words, or `null`. */
+  /** Why the last change was not saved, or `null`. */
   message: string | null
 }
 
@@ -515,7 +515,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
 
 /**
  * "Lead limit − 3 +" with its help under it: the stepper applies each change at once, offline it
- * is inert and says why, and a refused change shows the API's words under it.
+ * is inert and says why, and a refused change shows why under it.
  */
 function LeadLimit(
   { project, overview, online, leadLimit, onLeadLimit, stepper }: ProjectScreenProps & {
@@ -569,7 +569,7 @@ function LeadLimit(
 /**
  * "Daily review  On  [Turn off]" laid out like the lead limit, with what the review does under it.
  * The button flips the switch through a form, so a pending change is busy and refuses a second
- * press. Offline the button is inert and says why; a refused change shows the API's words under it.
+ * press. Offline the button is inert and says why; a refused change shows why under it.
  * Not destructive, so no confirmation. Nothing on the overview of all projects. A `Button`, not
  * `ToggleSwitch`: the switch has no busy state, and disabling it while pending would drop focus.
  * A read with no review state, or from an older engine without the field, hides the row.
@@ -660,7 +660,7 @@ function AccountRow({ children }: { children: ComponentChildren }): JSX.Element 
  * then focus goes to the now-checked chip. A grouped pick saves at once; once that save lands or is
  * refused, focus on any chip moves to the checked one, so an arrow pressed while it saved does not
  * leave focus on a chip that is not the account. Offline
- * the chips are inert and say why; a refused change shows the API's words under them.
+ * the chips are inert and say why; a refused change shows why under them.
  */
 function Account(
   { project, overview, online, account: state, onAccount, onGroup }: ProjectScreenProps & {

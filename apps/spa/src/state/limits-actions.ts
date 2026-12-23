@@ -61,10 +61,12 @@ export interface LimitsEngineDependencies {
   /** The command `engine.load_limits.set`; a refusal rejects with `RealtimeRequestError`. */
   setLoadLimits: (body: { value: LoadLimits; expected: LoadLimits }) => Promise<LoadLimitsChange>
   /**
-   * A pause, ceiling, load limits or live switch the API confirmed or a 409 named, for the read to
-   * show.
+   * A pause, ceiling, load limits or live switch the API confirmed, or the ceiling or load limits
+   * a 409 named, for the read to show.
    */
   applied: (change: Partial<EngineSettings> | { name: string; live: boolean }) => void
+  /** Reads the settings again, for a refusal that does not name all of what changed. */
+  refresh: () => void
 }
 
 /** Puts `change` into the projects read, if it holds one. */
@@ -90,6 +92,7 @@ export const limitsEngineHttp: LimitsEngineDependencies = {
   setLive: (body) => callCommand(`engine.project.live`, body),
   setLoadLimits: (body) => callCommand(`engine.load_limits.set`, body),
   applied: applyEngine,
+  refresh: () => void engineProjectsStore.refresh(),
 }
 
 /** The toast after a lead limit change, any project's; a later change replaces it. */
@@ -97,17 +100,6 @@ export const LIMITS_LEAD_TOAST = `limits-lead-limit`
 
 /** The toast after a pause, ceiling or live change; a later change replaces it. */
 export const LIMITS_ENGINE_TOAST = `limits-engine`
-
-/** The words of a refusal: the API's own, or `fallback` when it gave none or never answered. */
-export const refusalWords = (cause: unknown, fallback: string): string =>
-  cause instanceof RealtimeRequestError && cause.message ? cause.message : fallback
-
-/** The pause a `PAUSE_CHANGED` refusal names (`details.current`), or `undefined` for any other. */
-function pauseNow(cause: unknown): string | null | undefined {
-  if (!(cause instanceof RealtimeRequestError) || cause.code !== `conflict`) return undefined
-  const current = (cause.details as { current?: unknown } | undefined)?.current
-  return typeof current === `string` || current === null ? current : undefined
-}
 
 /** Load limits as a 409 names them. */
 const LoadLimitsNow = type({
@@ -269,8 +261,9 @@ export function createLimitsPage(ports: LimitsPagePorts) {
 
   /**
    * Pauses the engine for `value` until `until` (an ISO time, `null` for no end), or resumes it on
-   * `null`, over `expected`, the pause the page last read. A 409 shows the pause now and the API's
-   * words; any other refusal only the words.
+   * `null`, over `expected`, the pause the page last read. A 409 names only the reason now, so the
+   * settings are read again and the API's words shown; any other refusal shows only its words, or
+   * that the server failed (see `refusal`).
    */
   async function changePause(
     value: string | null,
@@ -293,9 +286,8 @@ export function createLimitsPage(ports: LimitsPagePorts) {
         dataE2E: `limits-pause-toast`,
       })
     } catch (cause) {
-      const current = pauseNow(cause)
-      if (current !== undefined) engine.applied({ pause: current })
-      if (!disposed) pauseMessage.value = refusalWords(cause, LIMITS_TEXT.pauseFailed)
+      if (cause instanceof RealtimeRequestError && cause.code === `conflict`) engine.refresh()
+      if (!disposed) pauseMessage.value = refusal(cause, LIMITS_TEXT.pauseFailed).message
     }
   }
 
@@ -383,7 +375,7 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     } catch (cause) {
       const current = loadLimitsNow(cause)
       if (current) engine.applied({ loadLimits: current })
-      return { message: refusalWords(cause, LIMITS_TEXT.loadFailed), current }
+      return { message: refusal(cause, LIMITS_TEXT.loadFailed).message, current }
     }
   }
 
@@ -403,7 +395,7 @@ export function createLimitsPage(ports: LimitsPagePorts) {
         dataE2E: `limits-account-toast`,
       })
     } catch (cause) {
-      if (!disposed) assignMessage.value = refusalWords(cause, LIMITS_TEXT.assignFailed)
+      if (!disposed) assignMessage.value = refusal(cause, LIMITS_TEXT.assignFailed).message
     }
   }
 

@@ -1129,7 +1129,7 @@ function LeadList(
 }
 
 /**
- * "shop · 2 running · View project · [ ] Live · − 3 +", the API's words under it after a
+ * "shop · 2 running · View project · [ ] Live · − 3 +", why under it after a
  * refusal. The switch only opens its dialog; the read's `live` moves it once the API confirmed.
  */
 function LeadRow(
@@ -1283,7 +1283,7 @@ const asText = (limits: LoadLimits) =>
  * "Change load limits": five whole-number fields in three fieldsets, checked on Save before any
  * request, focus going to the first bad one. A focus-only limit at or above its hold-every-run limit
  * (neither off) gets a muted hint and still saves. While the save is on its way the fields are
- * disabled and the dialog cannot be cancelled. A refusal keeps the dialog open with the API's words
+ * disabled and the dialog cannot be cancelled. A refusal keeps the dialog open with why
  * above the buttons, the typed values kept, or after a 409 the limits now, and focus on the first
  * field. Offline or over a saved copy (`lock`, see {@link Locked}), Save sends nothing and says so.
  */
