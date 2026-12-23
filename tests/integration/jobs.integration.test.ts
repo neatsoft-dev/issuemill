@@ -7,13 +7,21 @@ import {
   scheduleOutboxEvent,
 } from "@spy4x/server/outbox"
 import {
+  enqueueJob,
   JOB_AGGREGATE,
   JOB_AGGREGATE_ID,
   LEGACY_JOB_AGGREGATE_ID,
   OUTBOX_CLEANUP_JOB,
 } from "@server/jobs/jobs.ts"
-import { createOutboxProcessor, startRepeatingJobs } from "@server/jobs/wiring.ts"
-import { JOBS } from "@server/jobs/registry.ts"
+import { createOutboxProcessor, OUTBOX_LANES, startRepeatingJobs } from "@server/jobs/wiring.ts"
+import { defineJob, JOBS, SLOW_JOB_KINDS } from "@server/jobs/registry.ts"
+import { BLOG_SHARE_RESULTS_JOB } from "@domain/blog"
+import { DATA_EXPORT_BUILD_JOB } from "@server/auth/data-export.ts"
+import { IMPORT_COMMIT_JOB, IMPORT_READ_JOB } from "@server/imports/postgres-import-repository.ts"
+import { IMAGE_PROCESS_JOB, IMAGE_WIDTHS_JOB } from "@server/files/images.ts"
+import { CONTACT_PUSH_JOB } from "@server/jobs/contact-message.ts"
+import { SIGN_IN_CODE_MAIL_JOB } from "@server/jobs/sign-in-code-mail.ts"
+import { SUBSCRIBER_SEND_ISSUE_JOB } from "@server/jobs/subscriber-mail.ts"
 import { JOB_RETRY } from "@server/jobs/job-failures.ts"
 import { passwordResetExpiry, passwordResetRequests } from "@server/auth/password-reset.ts"
 import {
@@ -831,5 +839,132 @@ Deno.test("the worker's processor when a job keeps failing", async (t) => {
         expect(sender.sent.map((mail) => mail.to)).toEqual(["bob@example.com"])
       },
     )
+  })
+})
+
+/** The kinds the bulk lane must claim, listed here so a kind dropped from the registry fails. */
+const BULK_KINDS = [
+  SUBSCRIBER_SEND_ISSUE_JOB,
+  DATA_EXPORT_BUILD_JOB,
+  IMPORT_READ_JOB,
+  IMPORT_COMMIT_JOB,
+  BLOG_SHARE_RESULTS_JOB,
+  OUTBOX_CLEANUP_JOB,
+  CONTACT_PUSH_JOB,
+]
+
+/**
+ * Every kind of {@link JOBS} with a handler that records the kind it ran. An image or bulk kind
+ * waits for `slow` before it returns, as an image does for `vips`.
+ */
+function recordingJobs(seen: string[], slow: Promise<void> = Promise.resolve()) {
+  return JOBS.map((job) =>
+    defineJob({
+      kind: job.kind,
+      label: job.label,
+      handler: () => async (event) => {
+        seen.push(event.eventKind)
+        if (SLOW_JOB_KINDS.includes(event.eventKind) || BULK_KINDS.includes(event.eventKind)) {
+          await slow
+        }
+      },
+    })
+  )
+}
+
+/** The worker's processor for one of {@link OUTBOX_LANES}, over `jobs`. */
+function lane(sql: postgres.Sql, jobs: ReturnType<typeof recordingJobs>, index: number) {
+  return createOutboxProcessor(
+    sql,
+    mailOff(sql),
+    null,
+    null,
+    0,
+    true,
+    null,
+    jobs,
+    ...[undefined, undefined, undefined, undefined, undefined] as const,
+    ...[undefined, undefined, undefined, undefined, undefined] as const,
+    OUTBOX_LANES[index],
+  )
+}
+
+Deno.test("the worker's lanes", async (t) => {
+  await withSchema(async (sql) => {
+    await t.step(
+      "the image lane runs both image jobs, the bulk lane the long jobs, the main lane the rest, none twice",
+      async () => {
+        const seen = OUTBOX_LANES.map(() => [] as string[])
+        // Each lane gets a full table of its own, so one lane cannot hide what the other claims.
+        for (const [index, kinds] of seen.entries()) {
+          for (const job of JOBS) await enqueueJob(sql, job.kind, uuidV7(), { inMs: 0 })
+          await lane(sql, recordingJobs(kinds), index).drainOnce()
+          await sql`DELETE FROM outbox_events`
+        }
+
+        const images = [IMAGE_PROCESS_JOB, IMAGE_WIDTHS_JOB]
+        const bulk = [...BULK_KINDS].sort()
+        expect(seen.map((kinds) => [...kinds].sort())).toEqual([
+          images,
+          bulk,
+          JOBS.map((job) => job.kind)
+            .filter((kind) => !images.includes(kind) && !bulk.includes(kind)).sort(),
+        ])
+      },
+    )
+
+    await t.step(
+      "a sign-in code queued during a newsletter send is sent while the send runs",
+      async () => {
+        let release = () => {}
+        const slow = new Promise<void>((resolve) => release = resolve)
+        const seen: string[] = []
+        const jobs = recordingJobs(seen, slow)
+        await enqueueJob(sql, SUBSCRIBER_SEND_ISSUE_JOB, uuidV7(), { inMs: 0 })
+        await enqueueJob(sql, SIGN_IN_CODE_MAIL_JOB, uuidV7(), { inMs: 0 })
+        const stop = new AbortController()
+        const runs = OUTBOX_LANES.map((_, index) => lane(sql, jobs, index).run(stop.signal, 20))
+        try {
+          const deadline = Date.now() + 3_000
+          while (seen.length < 2 && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 20))
+          }
+          // The send is still blocked, so the code did not wait for it.
+          expect([...seen].sort()).toEqual(
+            [SIGN_IN_CODE_MAIL_JOB, SUBSCRIBER_SEND_ISSUE_JOB].sort(),
+          )
+        } finally {
+          release()
+          stop.abort()
+          await Promise.all(runs)
+        }
+      },
+    )
+
+    await t.step("a mail queued after ten photos is sent while they are processing", async () => {
+      let release = () => {}
+      const slow = new Promise<void>((resolve) => release = resolve)
+      const seen: string[] = []
+      const jobs = recordingJobs(seen, slow)
+      for (let photo = 0; photo < 10; photo++) {
+        await enqueueJob(sql, SLOW_JOB_KINDS[0], uuidV7(), { inMs: 0 })
+      }
+      await enqueueJob(sql, PASSWORD_RESET_MAIL_JOB, uuidV7(), { inMs: 0 })
+      const stop = new AbortController()
+      const runs = OUTBOX_LANES.map((_, index) => lane(sql, jobs, index).run(stop.signal, 20))
+      try {
+        const deadline = Date.now() + 3_000
+        while (seen.length < 2 && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        // The first photo is still being processed, and the other nine wait behind it. The lanes
+        // start side by side, so the order of the two is not fixed.
+        expect([...seen].sort()).toEqual([SLOW_JOB_KINDS[0], PASSWORD_RESET_MAIL_JOB].sort())
+      } finally {
+        release()
+        stop.abort()
+        await Promise.all(runs)
+      }
+    })
   })
 })

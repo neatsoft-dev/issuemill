@@ -30,9 +30,9 @@ An edit of a note's title, from one tab until another tab of a member shows it.
    the expected version, and stamps the change with `recordGroupChange`
    (`libs/server/groups/group-change-log.ts`), which takes the group's next sequence and writes an
    `outbox_events` row.
-7. **Worker.** The worker's outbox processor (`libs/server/jobs/wiring.ts`) reads the committed row
-   and announces it with `pg_notify` on the `group_change` channel
-   (`libs/server/groups/group-change-notify.ts`).
+7. **Worker.** The main lane of the worker's outbox processors (`libs/server/jobs/wiring.ts`,
+   [jobs.md](jobs.md#lanes)) reads the committed row and announces it with `pg_notify` on the
+   `group_change` channel (`libs/server/groups/group-change-notify.ts`).
 8. **Hint.** The API listens on that channel (`apps/api/services/group-news.ts`) and
    `notifyGroupChange` (`apps/api/services/realtime.ts`) sends a `change.hint` with the sequence to
    every member's open socket.

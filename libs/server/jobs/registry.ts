@@ -479,6 +479,29 @@ export const JOBS: readonly JobDefinition[] = [
   }),
 ]
 
+/**
+ * The image job kinds, which the worker runs in the image lane beside every other row
+ * (docs/jobs.md, "Lanes"): an image takes about ten seconds, and a batch of them would hold up a
+ * sign-in code queued after it. A new job that processes images belongs here.
+ */
+export const SLOW_JOB_KINDS: readonly string[] = [IMAGE_PROCESS_JOB, IMAGE_WIDTHS_JOB]
+
+/**
+ * The bulk job kinds, which the worker runs in the bulk lane (docs/jobs.md, "Lanes"): long work
+ * (a whole mailing list, a person's whole data, an import file, a nightly sweep, a push retried for
+ * up to 20 seconds) that would hold a sign-in code mail back. A new job that runs for seconds and
+ * is not an image belongs here.
+ */
+export const BULK_JOB_KINDS: readonly string[] = [
+  SUBSCRIBER_SEND_ISSUE_JOB,
+  DATA_EXPORT_BUILD_JOB,
+  IMPORT_READ_JOB,
+  IMPORT_COMMIT_JOB,
+  BLOG_SHARE_RESULTS_JOB,
+  OUTBOX_CLEANUP_JOB,
+  CONTACT_PUSH_JOB,
+]
+
 /** The job of `kind`, or `undefined` for a kind no entry has (an old row, a group change). */
 export function jobDefinition(
   kind: string,
