@@ -211,19 +211,155 @@ describe(`engine runs store`, () => {
     expect(asks[1].limit).toBe(500)
   })
 
-  it(`drops a page of "Show more" that a refresh overtook`, async () => {
-    const { data, pending } = store()
-    data.open()
-    pending[0](page([row(1)], `c1`))
+  /** An open store showing one run with `c1` as its next page. */
+  async function shown() {
+    const state = store()
+    void state.data.setQuery(QUERY)
+    const close = state.data.open()
+    state.pending[0](page([row(1)], `c1`))
     await tick()
+    return { ...state, close }
+  }
+  const FAILED: RunsQuery = { ...QUERY, filters: { ...NO_FILTERS, status: [`failed`] } }
+
+  it(`reads the next page after a refresh that ran during a press on "Show more"`, async () => {
+    const { data, pending, asks } = await shown()
+    void data.refresh()
+    void data.loadMore()
+    expect(data.more.value).toBe(`loading`)
+    expect(asks).toHaveLength(2)
+    pending[1](page([row(5)], `c5`))
+    await tick()
+    expect(asks[2]).toEqual({ query: QUERY, limit: 50, cursor: `c5` })
+    pending[2](page([row(6)]))
+    await tick()
+    expect(data.runs.value).toEqual([row(5), row(6)])
+    expect(data.more.value).toBe(`idle`)
+  })
+
+  it(`drops a page of "Show more" that a refresh overtook, and reads the next page again`, async () => {
+    const { data, pending, asks } = await shown()
     void data.loadMore()
     void data.refresh()
-    expect(data.more.value).toBe(`idle`)
+    expect(data.more.value).toBe(`loading`)
     pending[2](page([row(5)], `c5`))
     await tick()
     pending[1](page([row(2)]))
     await tick()
     expect(data.runs.value).toEqual([row(5)])
+    expect(asks[3]).toEqual({ query: QUERY, limit: 50, cursor: `c5` })
+    pending[3](page([row(6)]))
+    await tick()
+    expect(data.runs.value).toEqual([row(5), row(6)])
+    expect(data.more.value).toBe(`idle`)
+  })
+
+  it(`reads one next page for two presses during one refresh`, async () => {
+    const { data, pending, asks } = await shown()
+    void data.refresh()
+    void data.loadMore()
+    void data.loadMore()
+    pending[1](page([row(5)], `c5`))
+    await tick()
+    expect(asks).toHaveLength(3)
+  })
+
+  it(`reads one next page after the newest of two refreshes that follow a press`, async () => {
+    const { data, pending, asks } = await shown()
+    void data.refresh()
+    void data.loadMore()
+    void data.refresh()
+    pending[1](page([row(4)], `c4`))
+    await tick()
+    expect(asks).toHaveLength(3)
+    pending[2](page([row(5)], `c5`))
+    await tick()
+    expect(asks).toHaveLength(4)
+    expect(asks[3].cursor).toBe(`c5`)
+  })
+
+  it(`forgets a press when the refresh it waited for finds no next page`, async () => {
+    const { data, pending, asks } = await shown()
+    void data.refresh()
+    void data.loadMore()
+    expect(data.more.value).toBe(`loading`)
+    pending[1](page([row(1)]))
+    await tick()
+    expect(data.more.value).toBe(`idle`)
+    expect(asks).toHaveLength(2)
+  })
+
+  it(`reads the next page with the old cursor when the refresh during a press fails`, async () => {
+    const { data, pending, asks } = await shown()
+    void data.refresh()
+    void data.loadMore()
+    pending[1]({ ok: false, error: `Server error` })
+    await tick()
+    expect(asks[2]).toEqual({ query: QUERY, limit: 50, cursor: `c1` })
+    pending[2](page([row(2)]))
+    await tick()
+    expect(data.runs.value).toEqual([row(1), row(2)])
+  })
+
+  it(`reads nothing more when the server refuses the refresh during a press`, async () => {
+    const { data, pending, asks } = await shown()
+    void data.refresh()
+    void data.loadMore()
+    expect(data.more.value).toBe(`loading`)
+    pending[1]({ ok: false, status: 403, error: `Forbidden` })
+    await tick()
+    expect(data.more.value).toBe(`idle`)
+    expect(data.runs.value).toBeNull()
+    expect(asks).toHaveLength(2)
+  })
+
+  it(`drops a press when the filters change, and reads only the new first page`, async () => {
+    const { data, pending, asks } = await shown()
+    void data.refresh()
+    void data.loadMore()
+    expect(data.more.value).toBe(`loading`)
+    void data.setQuery(FAILED)
+    expect(data.more.value).toBe(`idle`)
+    pending[2](page([row(7)], `c7`))
+    await tick()
+    expect(asks).toHaveLength(3)
+    expect(data.runs.value).toEqual([row(7)])
+  })
+
+  it(`reads the new list's next page for a press during the read a filter change started`, async () => {
+    const { data, pending, asks } = await shown()
+    void data.setQuery(FAILED)
+    void data.loadMore()
+    pending[1](page([row(7)], `c7`))
+    await tick()
+    expect(asks[2]).toEqual({ query: FAILED, limit: 50, cursor: `c7` })
+  })
+
+  for (const leave of [`closed`, `signed out`]) {
+    it(`reads nothing for a press when the page is ${leave} before the refresh ends`, async () => {
+      const { data, pending, asks, close } = await shown()
+      void data.refresh()
+      void data.loadMore()
+      expect(data.more.value).toBe(`loading`)
+      if (leave === `closed`) close()
+      else data.reset()
+      pending[1](page([row(5)], `c5`))
+      await tick()
+      expect(asks).toHaveLength(2)
+      data.open()
+      expect(data.more.value).toBe(`idle`)
+    })
+  }
+
+  it(`drops the last visit's runs for a changed query while closed, and reads nothing`, async () => {
+    const { data, asks, close } = await shown()
+    close()
+    void data.setQuery({ ...QUERY })
+    expect(data.runs.value).toEqual([row(1)])
+    void data.setQuery(FAILED)
+    expect(data.runs.value).toBeNull()
+    expect(data.meta.value).toBeNull()
+    expect(asks).toHaveLength(1)
   })
 
   it(`reads the first page again when the filters change, and nothing when they do not`, async () => {

@@ -195,15 +195,18 @@ test.describe("Runs", () => {
           })),
       )
       // The newest run, which the search leaves out.
-      const other = await addRun(request, { project })
+      await addRun(request, { project })
       await expect(page).toHaveURL(`/`)
       const rows = page.locator("[data-e2e=runs-row]")
       const more = page.locator("[data-e2e=runs-more]")
 
       // An old link with a page number still opens, at the first page.
+      const asked: (string | null)[] = []
+      page.on("request", (sent) => {
+        const url = new URL(sent.url())
+        if (url.pathname === `/api/engine/runs`) asked.push(url.searchParams.get("q"))
+      })
       await gotoApp(page, `/runs?q=${word}&page=3`, rows.first())
-      // The page reads the unfiltered list first and ignores "Show more" until the search answers.
-      await expect(page.locator(`a[href="/runs/${other}"]`)).toHaveCount(0)
       await expect(rows).toHaveCount(50)
       await expect(page.locator(`a[href="/runs/${ids[50]}"]`)).toHaveCount(0)
       await expect(more).toHaveText("Show more")
@@ -213,6 +216,9 @@ test.describe("Runs", () => {
       await expect(rows).toHaveCount(51)
       await expect(page.locator(`a[href="/runs/${ids[50]}"]`)).toBeVisible()
       await expect(more).toHaveCount(0)
+      // No read since opening the link went without its search.
+      expect(asked).toEqual(asked.map(() => word))
+      expect(asked.length).toBeGreaterThan(0)
     } finally {
       await cleanup(request, email)
     }
