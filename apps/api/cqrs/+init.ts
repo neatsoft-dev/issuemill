@@ -206,27 +206,30 @@ import {
   createBillingTrialHandler,
 } from "../features/billing/handlers.ts"
 import { billingDependencies } from "./billing-dependencies.ts"
-import { engineAnswerHandler } from "@api/cqrs/command-handlers/engine-answer.ts"
-import { engineAnswerUndoHandler } from "@api/cqrs/command-handlers/engine-answer-undo.ts"
-import { engineChatRetryHandler } from "@api/cqrs/command-handlers/engine-chat-retry.ts"
-import { engineChatSendHandler } from "@api/cqrs/command-handlers/engine-chat-send.ts"
-import { engineRunMessageHandler } from "@api/cqrs/command-handlers/engine-run-message.ts"
-import { engineRunStopHandler } from "@api/cqrs/command-handlers/engine-run-stop.ts"
-import { engineProjectAddHandler } from "@api/cqrs/command-handlers/engine-project-add.ts"
-import { engineProjectLeadLimitHandler } from "@api/cqrs/command-handlers/engine-project-lead-limit.ts"
-import { engineGroupLimitHandler } from "@api/cqrs/command-handlers/engine-group-limit.ts"
-import { enginePauseSetHandler } from "@api/cqrs/command-handlers/engine-pause-set.ts"
-import { engineProjectLiveHandler } from "@api/cqrs/command-handlers/engine-project-live.ts"
-import { engineProjectChecksHandler } from "@api/cqrs/command-handlers/engine-project-checks.ts"
-import { engineProjectStopHandler } from "@api/cqrs/command-handlers/engine-project-stop.ts"
-import { engineProjectReviewHandler } from "@api/cqrs/command-handlers/engine-project-review.ts"
-import { engineProjectAccountHandler } from "@api/cqrs/command-handlers/engine-project-account.ts"
-import { engineAccountGroupHandler } from "@api/cqrs/command-handlers/engine-account-group.ts"
-import { engineProjectGroupHandler } from "@api/cqrs/command-handlers/engine-project-group.ts"
-import { engineCeilingSetHandler } from "@api/cqrs/command-handlers/engine-ceiling-set.ts"
-import { engineLoadLimitsSetHandler } from "@api/cqrs/command-handlers/engine-load-limits-set.ts"
-import { enginePrioritiesSetHandler } from "@api/cqrs/command-handlers/engine-priorities-set.ts"
-import { enginePushTestHandler } from "@api/cqrs/command-handlers/engine-push-test.ts"
+import {
+  createEngineAccountGroupHandler,
+  createEngineAnswerHandler,
+  createEngineAnswerUndoHandler,
+  createEngineCeilingSetHandler,
+  createEngineChatRetryHandler,
+  createEngineChatSendHandler,
+  createEngineGroupLimitHandler,
+  createEngineLoadLimitsSetHandler,
+  createEnginePauseSetHandler,
+  createEnginePrioritiesSetHandler,
+  createEngineProjectAccountHandler,
+  createEngineProjectAddHandler,
+  createEngineProjectChecksHandler,
+  createEngineProjectGroupHandler,
+  createEngineProjectLeadLimitHandler,
+  createEngineProjectLiveHandler,
+  createEngineProjectReviewHandler,
+  createEngineProjectStopHandler,
+  createEnginePushTestHandler,
+  createEngineRunMessageHandler,
+  createEngineRunStopHandler,
+} from "../features/engine/handlers.ts"
+import { engineDependencies } from "./engine-dependencies.ts"
 import {
   NotificationListQuery,
   NotificationMarkAllReadCommand,
@@ -334,27 +337,45 @@ commandBus.register(
   OnboardingMarkCommand,
   createOnboardingMarkHandler({ onboarding: db.onboarding, emit: (event) => eventBus.emit(event) }),
 )
-commandBus.register(EngineAnswerCommand, engineAnswerHandler)
-commandBus.register(EngineAnswerUndoCommand, engineAnswerUndoHandler)
-commandBus.register(EngineRunStopCommand, engineRunStopHandler)
-commandBus.register(EngineRunMessageCommand, engineRunMessageHandler)
-commandBus.register(EngineChatSendCommand, engineChatSendHandler)
-commandBus.register(EngineChatRetryCommand, engineChatRetryHandler)
-commandBus.register(EngineProjectAddCommand, engineProjectAddHandler)
-commandBus.register(EngineProjectLeadLimitCommand, engineProjectLeadLimitHandler)
-commandBus.register(EngineGroupLimitCommand, engineGroupLimitHandler)
-commandBus.register(EnginePauseSetCommand, enginePauseSetHandler)
-commandBus.register(EngineProjectLiveCommand, engineProjectLiveHandler)
-commandBus.register(EngineProjectChecksCommand, engineProjectChecksHandler)
-commandBus.register(EngineProjectStopCommand, engineProjectStopHandler)
-commandBus.register(EngineProjectReviewCommand, engineProjectReviewHandler)
-commandBus.register(EngineProjectAccountCommand, engineProjectAccountHandler)
-commandBus.register(EngineAccountGroupCommand, engineAccountGroupHandler)
-commandBus.register(EngineProjectGroupCommand, engineProjectGroupHandler)
-commandBus.register(EngineCeilingSetCommand, engineCeilingSetHandler)
-commandBus.register(EngineLoadLimitsSetCommand, engineLoadLimitsSetHandler)
-commandBus.register(EnginePrioritiesSetCommand, enginePrioritiesSetHandler)
-commandBus.register(EnginePushTestCommand, enginePushTestHandler)
+commandBus.register(EngineAnswerCommand, createEngineAnswerHandler(engineDependencies))
+commandBus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(engineDependencies))
+commandBus.register(EngineRunStopCommand, createEngineRunStopHandler(engineDependencies))
+commandBus.register(EngineRunMessageCommand, createEngineRunMessageHandler(engineDependencies))
+commandBus.register(EngineChatSendCommand, createEngineChatSendHandler(engineDependencies))
+commandBus.register(EngineChatRetryCommand, createEngineChatRetryHandler(engineDependencies))
+commandBus.register(EngineProjectAddCommand, createEngineProjectAddHandler(engineDependencies))
+commandBus.register(
+  EngineProjectLeadLimitCommand,
+  createEngineProjectLeadLimitHandler(engineDependencies),
+)
+commandBus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(engineDependencies))
+commandBus.register(EnginePauseSetCommand, createEnginePauseSetHandler(engineDependencies))
+commandBus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(engineDependencies))
+commandBus.register(
+  EngineProjectChecksCommand,
+  createEngineProjectChecksHandler(engineDependencies),
+)
+commandBus.register(EngineProjectStopCommand, createEngineProjectStopHandler(engineDependencies))
+commandBus.register(
+  EngineProjectReviewCommand,
+  createEngineProjectReviewHandler(engineDependencies),
+)
+commandBus.register(
+  EngineProjectAccountCommand,
+  createEngineProjectAccountHandler(engineDependencies),
+)
+commandBus.register(EngineAccountGroupCommand, createEngineAccountGroupHandler(engineDependencies))
+commandBus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(engineDependencies))
+commandBus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(engineDependencies))
+commandBus.register(
+  EngineLoadLimitsSetCommand,
+  createEngineLoadLimitsSetHandler(engineDependencies),
+)
+commandBus.register(
+  EnginePrioritiesSetCommand,
+  createEnginePrioritiesSetHandler(engineDependencies),
+)
+commandBus.register(EnginePushTestCommand, createEnginePushTestHandler(engineDependencies))
 commandBus.register(
   PreferencesSaveCommand,
   createPreferencesSaveHandler({
