@@ -204,6 +204,26 @@ Deno.test(`the item is the PR's one closing issue; two make the PR its own item`
     .toEqual([PR])
 })
 
+Deno.test(`a PR closing several issues of its repository lists them all, else none`, async () => {
+  const three = closes(`acme`, `rostok`, 3)
+  const four = closes(`acme`, `rostok`, 4)
+  const listed = async (closing: unknown[]) => {
+    const [found] = (await find(github({ [PR]: view({ closingIssuesReferences: closing }) }))).found
+    return [found.item, `closes` in found ? found.closes : `absent`]
+  }
+  expect(await listed([three, four])).toEqual([PR, [`acme/rostok#3`, `acme/rostok#4`]])
+  expect(await listed([four, three])).toEqual([PR, [`acme/rostok#4`, `acme/rostok#3`]])
+  expect(await listed([three])).toEqual([`acme/rostok#3`, `absent`])
+  expect(await listed([])).toEqual([PR, `absent`])
+  expect(await listed([three, closes(`acme`, `seed`, 4)])).toEqual([`acme/rostok#3`, `absent`])
+})
+
+Deno.test(`a renamed repository's closing issues are listed under the registered name`, async () => {
+  const fake = renamed([closes(`acme`, `abacus`, 481), closes(`acme`, `abacus`, 482)])
+  const [found] = (await findGatePassed(ghCli(fake.exec), [`tally`])).found
+  expect(found.closes).toEqual([`acme/tally#481`, `acme/tally#482`])
+})
+
 Deno.test(`a closing issue in another repository is never the item`, async () => {
   const cases: [unknown[], string][] = [
     [[closes(`acme`, `seed`, 3)], PR],

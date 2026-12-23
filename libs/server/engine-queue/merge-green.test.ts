@@ -468,6 +468,39 @@ Deno.test(`a live PR reads the engine's own red main, never the mirrored one`, (
   expect(mergeCandidates([found], inputs(), LIVE, [], [], fixing)[0].fixesRedMain).toBe(true)
 })
 
+Deno.test(`a PR closing the red main's fix issue among several fixes the red main`, () => {
+  const [a, b] = [`acme/rostok#2`, `acme/rostok#3`]
+  const fixes = (closes: string[], redFix: string | null) => {
+    const pr = { ...found, item: PR, closes }
+    const own = redFix ? [{ repo: REPO, pipeline: 9, issue: redFix }] : []
+    return mergeCandidates([pr], inputs(), LIVE, [], [], own)[0].fixesRedMain
+  }
+  expect(fixes([a, b], a)).toBe(true)
+  expect(fixes([b, a], a)).toBe(true)
+  expect(fixes([a, b], `acme/rostok#4`)).toBe(false)
+  expect(fixes([a, b], null)).toBe(false)
+})
+
+Deno.test(`#2007 a PR closing two issues, one the red main's fix issue, merges while main is red`, async () => {
+  const gh = fakeGh()
+  const closingIssuesReferences = [1, 9].map((number) => ({
+    number,
+    repository: { name: `rostok`, owner: { login: `acme` } },
+  }))
+  gh.search = [{ number: 5, repository: { nameWithOwner: REPO }, url: `x` }]
+  gh.gateViews.set(PR, { ...view({ closingIssuesReferences }), url: `x` })
+  const swept = await findGatePassed(ghCli(gh.exec))
+  const own = [{ repo: REPO, pipeline: 9, issue: FIX }]
+  const rules = new Map([[`rostok`, MERGING]])
+  const candidates = mergeCandidates(swept.found, inputs(), LIVE, [], [], own, rules)
+  const { writes } = await run(candidates, (fake) => {
+    fake.mainCommits.set(REPO, redMain())
+    for (const number of [1, 9]) fake.restIssues.set(`${REPO}#${number}`, openRest(number))
+    fake.mergeViews.set(PR, view({ closingIssuesReferences }))
+  })
+  expect(writes).toEqual([mergeOf()])
+})
+
 Deno.test(`a PR the fix issue waits on fixes the red main, even with no merge entry`, () => {
   const own = [{ repo: REPO, pipeline: 9, issue: `acme/rostok#2` }]
   const row = (waitsOn: string[]) => [{ issue: `acme/rostok#2`, merges: null, waitsOn }]

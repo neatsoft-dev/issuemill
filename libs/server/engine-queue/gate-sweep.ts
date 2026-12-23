@@ -96,6 +96,11 @@ export interface GatePassed {
    * under this name, and a run stored the PR under it ({@link underRepo}).
    */
   listedAs?: string
+  /**
+   * The PR's closing issues in its own repository when there are several; absent otherwise, as
+   * `item` names the one.
+   */
+  closes?: string[]
 }
 
 /** What the sweep found: the gate-passed PRs, and one line per failure. */
@@ -113,13 +118,18 @@ export interface SweepFound {
 const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX)
 
-/** The item `view` of `pr` is merged under: its one closing issue in `pr`'s repository, else `pr`. */
-export function itemOf(pr: string, view: Pick<GateView, `closingIssuesReferences`>): string {
+/** The issues in `pr`'s repository that `view` of `pr` closes, `owner/repo#n`. */
+function closingOf(pr: string, view: Pick<GateView, `closingIssuesReferences`>): string[] {
   const repo = pr.slice(0, pr.indexOf(`#`))
-  const closing = (view.closingIssuesReferences ?? []).flatMap((ref) => {
+  return (view.closingIssuesReferences ?? []).flatMap((ref) => {
     const issue = `${ref.repository.owner.login}/${ref.repository.name}#${ref.number}`
     return issue.startsWith(`${repo}#`) && ISSUE_REF.test(issue) ? [issue] : []
   })
+}
+
+/** The item `view` of `pr` is merged under: its one closing issue in `pr`'s repository, else `pr`. */
+export function itemOf(pr: string, view: Pick<GateView, `closingIssuesReferences`>): string {
+  const closing = closingOf(pr, view)
   return closing.length === 1 ? closing[0] : pr
 }
 
@@ -213,7 +223,15 @@ export async function findGatePassed(
       const item = registeredRef(itemOf(pr, view))
       // A passed head means some comment holds a marker.
       const passedAt = comments.find((c) => GATE_PASSED.test(gateBody(c) ?? ``))!.createdAt
-      const hit = { pr: registeredRef(pr), head, item, title: view.title, passedAt }
+      const closes = closingOf(pr, view).map(registeredRef)
+      const hit = {
+        pr: registeredRef(pr),
+        head,
+        item,
+        title: view.title,
+        passedAt,
+        ...closes.length > 1 && { closes },
+      }
       out.found.push(old ? { ...hit, listedAs } : hit)
     } catch (error) {
       out.lines.push(`${GATE_SOURCE} could not read ${pr}: ${message(error)}`)

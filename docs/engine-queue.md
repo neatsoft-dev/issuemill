@@ -1104,7 +1104,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
 | No checks, only `*/wip` checks, or any check not green | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below |
 | A required check of the project is missing or not green                        | Held, naming it                              |
-| The newest commit of main with finished checks is red; a red commit whose failed checks all passed on a newer commit is passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue |
+| The newest commit of main with finished checks is red; a red commit whose failed checks all passed on a newer commit is passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue or the PR closes it among several |
 | Main cannot be read (also when one of the commits read of it has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
 | It has a linked issue and the open PR or closing issue list is incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
@@ -1161,8 +1161,9 @@ when updates run on. A stop waits for the updates in flight. The dispatcher reme
 waiting PRs in arrival order within each repository until it restarts. If merging main into a
 behind PR stops, the engine starts a stuck lead run once per head. It reads the fix issue from
 its own `tick_red_mains` row
-([below](#a-red-main-of-a-live-project)). A PR counts as the fix when its own item is the fix issue
-or the fix issue's stored merge entries name it, since one PR can fix both its own issue and the
+([below](#a-red-main-of-a-live-project)). A PR counts as the fix when its own item is the fix issue,
+when it closes the fix issue among several issues of its repository, or when the fix issue's stored
+merge entries name it, since one PR can fix both its own issue and the
 red main, or when the fix issue waits on it (`waits_on`). A run that found an existing PR fixing
 main ends Waiting on that PR, and holding the PR for the red main would deadlock. The merge
 passes `--match-head-commit`, so GitHub refuses it when a push
