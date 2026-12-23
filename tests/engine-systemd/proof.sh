@@ -30,10 +30,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# The throwaway Postgres, on a random local port.
+# The throwaway Postgres, on a random local port, its data in memory.
 PASS=$(openssl rand -hex 16)
-docker run -d --rm --name "$NAME" -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$PASS" \
-  -e POSTGRES_DB=engine_proof -p 127.0.0.1::5432 postgres:18.6-alpine >/dev/null
+docker run -d --rm --name "$NAME" --pids-limit=500 --memory=2g --tmpfs /var/lib/postgresql:size=1g \
+  -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$PASS" \
+  -e POSTGRES_DB=engine_proof -p 127.0.0.1::5432 postgres:18.6-alpine \
+  -c max_wal_size=256MB >/dev/null
 for _ in $(seq 60); do
   docker exec "$NAME" pg_isready -U tester -d engine_proof -h 127.0.0.1 >/dev/null 2>&1 && break
   sleep 1

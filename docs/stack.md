@@ -145,7 +145,8 @@ VictoriaLogs, Grafana, vmalert and Alertmanager, and vmagent and Vector send to 
 `admin`, password `GRAFANA_PASS`), with both data sources already there
 (`infra/configs/grafana-datasources.yml`); it downloads the VictoriaLogs data source plugin, at the
 version pinned in the Compose file, at its first start. Both databases keep 14 days, under
-`.volumes/victoriametrics` and `.volumes/victorialogs`.
+`.volumes/victoriametrics` and `.volumes/victorialogs`. They write new data to disk once a minute,
+so an unclean kill loses up to about two minutes of it.
 
 **External**: use `telemetry` instead of `monitoring` in `COMPOSE_PROFILES` and name the other server:
 

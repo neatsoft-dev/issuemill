@@ -379,6 +379,11 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=.woodpecker`],
     paths: [`tests/ci-git-fetch.test.ts`],
   },
+  // Runs the Postgres service's entrypoint with fake tools in a scratch folder under tests/.
+  {
+    flags: [`--allow-read=.woodpecker,tests`, `--allow-write=tests`, `--allow-run=bash`],
+    paths: [`tests/ci-postgres.test.ts`],
+  },
   {
     flags: [`--allow-read=.woodpecker,infra/ci`, `--allow-run=sh`],
     paths: [`tests/ci-tools.test.ts`, `tests/ci-runtimes.test.ts`],

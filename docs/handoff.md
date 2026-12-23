@@ -240,16 +240,20 @@ deno task e2e:local        # browser tests on a stack of its own (docs/browser-t
 ```
 
 Integration tests need a throwaway Postgres and Valkey (Valkey requires a password, as in
-production):
+production). Their data stays in memory (up to 2 GB for Postgres), never on the disk:
 
 ```bash
 NAME="template-test-$$"
 PASS=$(openssl rand -hex 24)
 trap 'docker stop "$NAME" "$NAME-kv" >/dev/null' EXIT
-docker run -d --rm --name "$NAME" -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$PASS" \
-  -e POSTGRES_DB=template_test -p 127.0.0.1::5432 postgres:18.6-alpine
-docker run -d --rm --name "$NAME-kv" -e REDISCLI_AUTH="$PASS" -p 127.0.0.1::6379 \
-  valkey/valkey:8.1 valkey-server --requirepass "$PASS"
+docker run -d --rm --name "$NAME" --pids-limit=500 --memory=3g \
+  --tmpfs /var/lib/postgresql:size=2g \
+  -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$PASS" -e POSTGRES_DB=template_test \
+  -p 127.0.0.1::5432 postgres:18.6-alpine \
+  -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_wal_size=256MB
+docker run -d --rm --name "$NAME-kv" --pids-limit=500 --memory=1g \
+  -e REDISCLI_AUTH="$PASS" -p 127.0.0.1::6379 --tmpfs /data:size=256m \
+  valkey/valkey:8.1 valkey-server --requirepass "$PASS" --save ""
 PORT=$(docker port "$NAME" 5432/tcp | cut -d: -f2)
 KV_PORT=$(docker port "$NAME-kv" 6379/tcp | head -1 | cut -d: -f2)
 
