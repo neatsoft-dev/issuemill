@@ -8,6 +8,7 @@ import {
   scheduleItems,
   type Standing,
 } from "./rank.ts"
+import type { QueueItem } from "./queue.ts"
 import { item } from "./testing/inputs.ts"
 
 const NOW = Date.parse(`2026-11-12T05:00:00.000Z`)
@@ -141,6 +142,13 @@ Deno.test(`a project of weight 0 goes after a weighted one, whatever its pace`, 
 const issues = (project: string, count: number) =>
   Array.from({ length: count }, (_, i) => `${project}#${i + 1}`)
 const projectOf = (item: string) => item.split(`#`)[0]
+/** The walk over one group of `items`, none unranked, where `took` says which take a slot. */
+const scheduled = (
+  items: string[],
+  standings: Standing[],
+  policy: Policy,
+  took: (item: string) => boolean = () => true,
+) => [...scheduleItems([items], projectOf, standings, policy, NOW, () => false, took)]
 
 Deno.test(`scheduled items interleave by run hours per weight and keep each project's order`, () => {
   const items = [...issues(`a`, 4), ...issues(`b`, 2)]
@@ -148,28 +156,56 @@ Deno.test(`scheduled items interleave by run hours per weight and keep each proj
     standing(`a`, 0, { weight: 2, lastStart: null }),
     standing(`b`, 1, { lastStart: null }),
   ]
-  expect(scheduleItems(items, projectOf, standings, SHARE, NOW))
+  expect(scheduled(items, standings, SHARE))
     .toEqual([`a#1`, `b#1`, `a#2`, `a#3`, `b#2`, `a#4`])
 })
 
 Deno.test(`a project behind its pace takes the first item, then shares by run hours again`, () => {
   const items = [...issues(`a`, 2), ...issues(`b`, 2)]
   const standings = [standing(`a`, 0), standing(`b`, 1, { pace: 2 })]
-  expect(scheduleItems(items, projectOf, standings, NO_WAIT, NOW))
+  expect(scheduled(items, standings, NO_WAIT))
     .toEqual([`b#1`, `a#1`, `b#2`, `a#2`])
 })
 
 Deno.test(`an item of a project with no standing competes at weight 1 after the known ones`, () => {
   const items = [`x#1`, ...issues(`a`, 2)]
-  expect(scheduleItems(items, projectOf, [standing(`a`, 0)], NO_WAIT, NOW))
+  expect(scheduled(items, [standing(`a`, 0)], NO_WAIT))
     .toEqual([`a#1`, `x#1`, `a#2`])
 })
 
 Deno.test(`every item of a weight-0 project is scheduled after all others`, () => {
   const items = [`z#1`, `a#1`, `z#2`, `a#2`]
   const standings = [standing(`z`, 0, { weight: 0, lastStart: null }), standing(`a`, 1)]
-  expect(scheduleItems(items, projectOf, standings, SHARE, NOW))
+  expect(scheduled(items, standings, SHARE))
     .toEqual([`a#1`, `a#2`, `z#1`, `z#2`])
+})
+
+Deno.test(`a project past the longest wait keeps first place until one of its items takes a slot`, () => {
+  const items = [...issues(`busy`, 10), ...issues(`starved`, 4)]
+  const standings = [standing(`busy`, 0), standing(`starved`, 1, { lastStart: null })]
+  const held = new Set([`starved#1`, `starved#2`, `starved#3`])
+  const started: string[] = []
+  // Two free slots.
+  const walk = scheduled(
+    items,
+    standings,
+    { mode: `share`, waitHours: 24 },
+    (item) => !held.has(item) && started.push(item) <= 2,
+  )
+  expect(walk.slice(0, 5))
+    .toEqual([`starved#1`, `starved#2`, `starved#3`, `starved#4`, `busy#1`])
+})
+
+Deno.test(`in share mode, an item that takes no slot adds no run hours to its project`, () => {
+  const items = [...issues(`a`, 3), ...issues(`b`, 2)]
+  const skipped = new Set([`a#1`, `a#2`])
+  expect(scheduled(
+    items,
+    [standing(`a`, 0), standing(`b`, 1)],
+    NO_WAIT,
+    (item) => !skipped.has(item),
+  ))
+    .toEqual([`a#1`, `a#2`, `a#3`, `b#1`, `b#2`])
 })
 
 /** shop behind seed by run hours, both weight 1, no longest wait. */
@@ -178,6 +214,12 @@ const RANKING: Ranking = {
   standings: [standing(`shop`, 0, { runHours: 3 }), standing(`seed`, 1)],
 }
 const refs = (items: { issue: string }[]) => items.map((each) => each.issue)
+/** A pass's walk over `items` in which every item takes a slot. */
+const walked = (
+  items: QueueItem[],
+  ranking: Ranking | undefined,
+  first: (item: QueueItem) => boolean = () => false,
+) => [...scheduledItems(items, ranking, new Date(NOW), first, () => true)]
 
 Deno.test(`a pass's items go unblock items first in rank order, then the rest by the ranking`, () => {
   const items = [
@@ -186,7 +228,7 @@ Deno.test(`a pass's items go unblock items first in rank order, then the rest by
     item(`spy4x/seed#3`),
     item(`acme/shop#4`, { source: `unblock:acme/oko#9` }),
   ]
-  expect(refs(scheduledItems(items, RANKING, new Date(NOW)))).toEqual([
+  expect(refs(walked(items, RANKING))).toEqual([
     `acme/shop#2`,
     `acme/shop#4`,
     `spy4x/seed#3`,
@@ -194,8 +236,31 @@ Deno.test(`a pass's items go unblock items first in rank order, then the rest by
   ])
 })
 
-Deno.test(`without a ranking a pass's items keep their rank order`, () => {
-  const items = [item(`acme/shop#1`), item(`spy4x/seed#3`)]
-  expect(refs(scheduledItems(items, undefined, new Date(NOW))))
-    .toEqual([`acme/shop#1`, `spy4x/seed#3`])
+Deno.test(`the first items go before the rest, unblock items ahead in each, and their starts count for the rest`, () => {
+  const items = [
+    item(`spy4x/seed#5`),
+    item(`acme/shop#1`),
+    item(`acme/shop#2`, { source: `unblock:spy4x/seed#9` }),
+    item(`acme/shop#3`),
+    item(`spy4x/seed#4`, { source: `unblock:acme/oko#9` }),
+  ]
+  const ranking = { policy: NO_WAIT, standings: [standing(`shop`, 0), standing(`seed`, 1)] }
+  const focus = new Set([`acme/shop#1`, `spy4x/seed#4`])
+  expect(refs(walked(items, ranking, (each) => focus.has(each.issue)))).toEqual([
+    `spy4x/seed#4`,
+    `acme/shop#1`,
+    `acme/shop#2`,
+    // shop's focus start counts, so seed goes before it.
+    `spy4x/seed#5`,
+    `acme/shop#3`,
+  ])
+  expect(ranking.standings.map((s) => [s.runHours, s.running])).toEqual([[0, 0], [0, 0]])
+})
+
+Deno.test(`without a ranking a pass's items keep their rank order, the first ones ahead`, () => {
+  const items = [item(`acme/shop#1`), item(`spy4x/seed#3`), item(`acme/shop#4`)]
+  expect(refs(walked(items, undefined)))
+    .toEqual([`acme/shop#1`, `spy4x/seed#3`, `acme/shop#4`])
+  expect(refs(walked(items, undefined, (each) => each.issue === `spy4x/seed#3`)))
+    .toEqual([`spy4x/seed#3`, `acme/shop#1`, `acme/shop#4`])
 })

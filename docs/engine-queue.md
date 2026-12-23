@@ -2685,13 +2685,14 @@ weights, the mode and the wait; so do the socket and `POST /api/call/engine.prio
 
 ### The ranking
 
-A pass with a live project orders its queued items across projects as the old engine's
-`scheduledItems` did (`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster
-`src/priorities.ts`): items queued to unblock another one first, by rank, then the rest one at a
-time, each from the project ranked first among those with items left, in that project's rank
-order with tooling behind its milestone (step 7 above). After each pick the project counts one more run running and one more run hour, so the
-next pick sees it. The focus's items still go first after that (step 7 above). A project ranks,
-highest first:
+A pass with a live project orders its queued items across projects
+(`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster `src/priorities.ts`): the focus's
+items first, then the rest (step 7 above). Within each of the two, items queued to unblock another
+one go first, by rank, then the others one at a time, each from the project ranked first among
+those with items left, in that project's rank order with tooling behind its milestone. Only a pick
+that takes a slot, as a start or as a place on standby, counts: the project then has one more run
+running and one more run hour, and every later pick sees it. A skipped, dropped or waiting item
+counts nothing, nor does an unblock item. A project ranks, highest first:
 
 1. **Longest wait**: it has weight above 0, no lead or planning run running, and none started in
    the last `waitHours` hours (or never); the oldest last start first. A wait of 0 turns it off.
@@ -2704,7 +2705,7 @@ highest first:
 4. **Weight 0**, by the order: its items come after every other project's, so one starts only when
    the walk skips every item before it. The exception, as in the old engine: a weight-0 project in
    the focus (first in the order, or "Focus today" on) still goes first, because the focus's items
-   are moved ahead after the ranking.
+   are ranked ahead of all others.
 
 The order breaks every tie. A project with no priorities (one the Projects page does not list) competes
 with weight 1, after every listed one. Run hours are each lead or planning run's overlap with the last 24

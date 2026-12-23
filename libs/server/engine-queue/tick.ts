@@ -1077,7 +1077,8 @@ function passEnd(
 /**
  * Records each item already waiting as a `skipped` row that takes no slot and counts in no total,
  * then decides each queued item, the focus's first and each group in the order `scheduledItems`
- * gives the `milestoneFirst` order: see {@link tick}. An item that only a full ceiling or its live
+ * gives the `milestoneFirst` order: see {@link tick}. The ranking charges a project only for an
+ * item put in `state.started` or on standby. An item that only a full ceiling or its live
  * project's lead limit holds back is checked as if its slot were free ({@link standbyStart}) and, when it would start, added to
  * `state.standby`, at most {@link STANDBY_MAX} items after at most {@link STANDBY_TRIES} tries. A
  * full ceiling writes its `stopped` row, then the walk goes on in standby-only mode
@@ -1122,11 +1123,17 @@ async function pass(
     inputs,
     (issue) => mergeRunOf(issue, state.wakes, inputs) !== undefined,
   )
-  const ranked = scheduledItems(milestonesFirst, inputs.ranking, state.now)
   // Read before the walk, which moves items out of the queue.
   const blockers = focusBlockers([...rows.items.values()], state.focus)
   const focused = (item: QueueItem) => inFocus(item, state.focus, blockers)
-  const queued = [...ranked.filter(focused), ...ranked.filter((item) => !focused(item))]
+  // The walk below asks for one item at a time, so the ranking learns which ones took a slot.
+  const queued = scheduledItems(
+    milestonesFirst,
+    inputs.ranking,
+    state.now,
+    focused,
+    (item) => state.started.includes(item) || standby.includes(item),
+  )
   const merging = new Set(inputs.merging)
   const waitingMerges = new Set(inputs.waitingMerges)
   const releasing = new Set(inputs.releasing)
