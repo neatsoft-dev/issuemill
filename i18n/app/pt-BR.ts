@@ -2308,6 +2308,21 @@ export default {
   "Chat.contextRecent": "Execuções recentes",
   "Chat.contextRun": "Esta execução",
   "Chat.contextNote": "Outra escolha inicia um novo chat.",
+  "Chat.attachImage": "Anexar imagem",
+  "Chat.replaceImage": "Trocar imagem",
+  "Chat.removeImage": "Remover imagem",
+  "Chat.imageUploading": "Enviando imagem…",
+  "Chat.imageAttached": "Imagem anexada",
+  "Chat.imageRemoved": "Imagem removida",
+  "Chat.imageUploadFailed":
+    "Não foi possível enviar a imagem. Confira sua conexão e anexe-a de novo.",
+  "Chat.imageNotSent":
+    "A imagem não foi enviada, então nada foi enviado. Anexe-a de novo ou pergunte sem ela.",
+  "Chat.imageExpired":
+    "A imagem expirou depois de uma hora, então nada foi enviado. Anexe-a de novo ou pergunte sem ela.",
+  "Chat.viewImage": "Ver imagem",
+  "Chat.turnImage": "Imagem anexada à pergunta",
+  "Chat.imageBroken": "Não foi possível carregar a imagem.",
   "TextComposer.count": "{count} / {max}",
   "TextComposer.limit": "Limite atingido.",
   "RunMessage.action": "Dar instruções",

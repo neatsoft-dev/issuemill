@@ -26,7 +26,29 @@ function store() {
   const lists: { run: string | null; settle: (read: EngineChatsRead) => void }[] = []
   const sends: { ask: ChatAsk; settle: () => void; refuse: (cause: unknown) => void }[] = []
   const retries: { turnId: string; settle: () => void; refuse: (cause: unknown) => void }[] = []
+  const uploads: {
+    file: File
+    signal: AbortSignal
+    stored: (id: string) => void
+    refused: (message: string | null) => void
+    lost: () => void
+  }[] = []
+  const deleted: string[] = []
   const data = createEngineChatStore({
+    uploadImage: (file, signal) =>
+      new Promise((resolve, reject) =>
+        uploads.push({
+          file,
+          signal,
+          stored: (id) => resolve({ ok: true, id }),
+          refused: (message) => resolve({ ok: false, message }),
+          lost: () => reject(new Error(`network`)),
+        })
+      ),
+    deleteImage: (id) => {
+      deleted.push(id)
+      return Promise.reject(new Error(`already swept`))
+    },
     readChat: (id) => new Promise((settle) => chats.push({ id, settle })),
     readChats: (run) => new Promise((settle) => lists.push({ run, settle })),
     send: (ask) =>
@@ -38,7 +60,7 @@ function store() {
         retries.push({ turnId, settle: () => resolve({ chatId: A, turnId }), refuse })
       ),
   })
-  return { data, chats, lists, sends, retries }
+  return { data, chats, lists, sends, retries, uploads, deleted }
 }
 
 describe(`engine chat store`, () => {
@@ -248,5 +270,230 @@ describe(`engine chat store`, () => {
   it(`asks the API for the chats about one run only when given one`, () => {
     expect(engineChatsPath(null)).toBe(`/api/engine/chats`)
     expect(engineChatsPath(RUN)).toBe(`/api/engine/chats?run=${RUN}`)
+  })
+
+  const png = (size = 8, type = `image/png`) =>
+    new File([new Uint8Array(size)], `shot.png`, { type })
+  const IMG1 = `01a1cd00-0000-7000-8000-0000000000f1`
+  const IMG2 = `01a1cd00-0000-7000-8000-0000000000f2`
+
+  /** A store on a chat page with one image already stored. */
+  async function attached() {
+    const made = store()
+    made.data.open({ chat: A })
+    made.data.attach(png())
+    made.uploads[0].stored(IMG1)
+    await tick()
+    return made
+  }
+
+  it(`uploads an attached image and keeps its id`, async () => {
+    const { data, uploads } = store()
+    data.attach(png())
+    expect(data.image.value).toEqual({ id: null, uploading: true })
+    uploads[0].stored(IMG1)
+    await tick()
+    expect(data.image.value).toEqual({ id: IMG1, uploading: false })
+    expect(data.imageError.value).toBeNull()
+  })
+
+  it(`refuses a wrong type or an oversize file without sending it, keeping the earlier image`, async () => {
+    const { data, uploads } = await attached()
+    data.attach(png(8, `application/pdf`))
+    expect(data.imageError.value).toBe(`Reason.CHAT_IMAGE_TYPE`)
+    data.attach(png(10 * 1024 * 1024 + 1))
+    expect(data.imageError.value).toBe(`Reason.CHAT_IMAGE_TOO_LARGE`)
+    expect(uploads).toHaveLength(1)
+    expect(data.image.value).toEqual({ id: IMG1, uploading: false })
+  })
+
+  it(`takes a file of exactly the size limit`, () => {
+    const { data, uploads } = store()
+    data.attach(png(10 * 1024 * 1024))
+    expect(uploads).toHaveLength(1)
+  })
+
+  it(`replaces the image once the new one is stored, and deletes the old one`, async () => {
+    const { data, uploads, deleted } = await attached()
+    data.attach(png())
+    expect(data.image.value).toEqual({ id: IMG1, uploading: true })
+    uploads[1].stored(IMG2)
+    await tick()
+    expect(data.image.value).toEqual({ id: IMG2, uploading: false })
+    expect(deleted).toEqual([IMG1])
+  })
+
+  it(`keeps the earlier image when an upload is refused or lost, with the reason`, async () => {
+    const { data, uploads, deleted } = await attached()
+    data.attach(png())
+    uploads[1].refused(`Five images already wait.`)
+    await tick()
+    expect(data.imageError.value).toBe(`Five images already wait.`)
+    expect(data.image.value).toEqual({ id: IMG1, uploading: false })
+    data.attach(png())
+    expect(data.imageError.value).toBeNull()
+    uploads[2].lost()
+    await tick()
+    expect(data.imageError.value).toBe(`Chat.imageUploadFailed`)
+    expect(data.image.value).toEqual({ id: IMG1, uploading: false })
+    expect(deleted).toEqual([])
+  })
+
+  it(`aborts the upload a second attach replaces, and deletes what it stored late`, async () => {
+    const { data, uploads, deleted } = store()
+    data.attach(png())
+    data.attach(png())
+    expect(uploads[0].signal.aborted).toBe(true)
+    uploads[1].stored(IMG2)
+    await tick()
+    uploads[0].stored(IMG1)
+    await tick()
+    expect(data.image.value).toEqual({ id: IMG2, uploading: false })
+    expect(deleted).toEqual([IMG1])
+  })
+
+  it(`shows nothing for an aborted upload that fails`, async () => {
+    const { data, uploads } = store()
+    data.attach(png())
+    data.removeImage()
+    uploads[0].lost()
+    await tick()
+    expect(data.imageError.value).toBeNull()
+    expect(data.image.value).toBeNull()
+  })
+
+  it(`cancels the upload on remove, bringing the earlier image back`, async () => {
+    const { data, uploads, deleted } = await attached()
+    data.attach(png())
+    data.removeImage()
+    expect(uploads[1].signal.aborted).toBe(true)
+    expect(data.image.value).toEqual({ id: IMG1, uploading: false })
+    expect(deleted).toEqual([])
+    uploads[1].stored(IMG2)
+    await tick()
+    expect(data.image.value).toEqual({ id: IMG1, uploading: false })
+    expect(deleted).toEqual([IMG2])
+  })
+
+  it(`drops a stored image on remove, deletes it and clears the error`, async () => {
+    const { data, deleted } = await attached()
+    data.attach(png(8, `text/plain`))
+    data.removeImage()
+    expect(data.image.value).toBeNull()
+    expect(data.imageError.value).toBeNull()
+    expect(deleted).toEqual([IMG1])
+  })
+
+  it(`asks with the stored image's id, then drops it without deleting it`, async () => {
+    const { data, sends, deleted } = await attached()
+    data.attach(png(8, `text/plain`))
+    const sent = data.send(`What is this?`)
+    await tick()
+    expect(sends[0].ask).toEqual({ chatId: A, text: `What is this?`, imageId: IMG1 })
+    sends[0].settle()
+    await sent
+    expect(data.image.value).toBeNull()
+    expect(data.imageError.value).toBeNull()
+    expect(deleted).toEqual([])
+  })
+
+  it(`waits for the upload before asking, and refuses a second question meanwhile`, async () => {
+    const { data, sends, uploads } = store()
+    data.open({ chat: A })
+    data.attach(png())
+    const sent = data.send(`What is this?`)
+    expect(data.sending.value).toBe(true)
+    expect(await data.send(`Again`)).toBeNull()
+    await tick()
+    expect(sends).toHaveLength(0)
+    uploads[0].stored(IMG1)
+    await tick()
+    expect(sends[0].ask).toEqual({ chatId: A, text: `What is this?`, imageId: IMG1 })
+    sends[0].settle()
+    expect(await sent).toEqual({ chatId: A, turnId: B })
+  })
+
+  for (
+    const [name, fail, shown] of [
+      [`lost`, null, `Chat.imageNotSent`],
+      [`refused`, `This image can't be read.`, `This image can't be read.`],
+    ] as const
+  ) {
+    it(`asks nothing when the awaited upload is ${name}`, async () => {
+      const { data, sends, uploads } = store()
+      data.open({ chat: A })
+      data.attach(png())
+      const sent = data.send(`What is this?`)
+      if (fail === null) uploads[0].lost()
+      else uploads[0].refused(fail)
+      expect(await sent).toBeNull()
+      expect(sends).toHaveLength(0)
+      expect(data.imageError.value).toBe(shown)
+      expect(data.sendError.value).toBeNull()
+      expect(data.sending.value).toBe(false)
+    })
+  }
+
+  it(`drops an expired image and says so instead of a send error`, async () => {
+    const { data, sends } = await attached()
+    const sent = data.send(`What is this?`)
+    await tick()
+    sends[0].refuse(
+      new RealtimeRequestError(`not_found`, `There's no such image.`, {
+        code: `CHAT_IMAGE_NOT_FOUND`,
+      }),
+    )
+    expect(await sent).toBeNull()
+    expect(data.image.value).toBeNull()
+    expect(data.imageError.value).toBe(`Chat.imageExpired`)
+    expect(data.sendError.value).toBeNull()
+  })
+
+  it(`keeps the image when the question is refused for another reason`, async () => {
+    const { data, sends } = await attached()
+    const sent = data.send(`What is this?`)
+    await tick()
+    sends[0].refuse(new RealtimeRequestError(`conflict`, `Wait.`, { code: `CHAT_BUSY` }))
+    expect(await sent).toBeNull()
+    expect(data.image.value).toEqual({ id: IMG1, uploading: false })
+    expect(data.sendError.value).toEqual({ message: `Wait.` })
+  })
+
+  it(`keeps the image while moving between chat pages`, async () => {
+    const { data } = await attached()
+    data.open({ run: null, context: `none` })
+    expect(data.image.value).toEqual({ id: IMG1, uploading: false })
+  })
+
+  it(`clears the image on sign-out, aborting the upload and deleting nothing after it`, async () => {
+    const { data, uploads, deleted } = await attached()
+    data.attach(png())
+    data.reset()
+    expect(uploads[1].signal.aborted).toBe(true)
+    expect(data.image.value).toBeNull()
+    uploads[1].stored(IMG2)
+    await tick()
+    expect(data.image.value).toBeNull()
+    expect(deleted).toEqual([])
+  })
+
+  it(`changes nothing when a question or its upload ends after sign-out`, async () => {
+    const { data, sends, uploads } = store()
+    data.open({ chat: A })
+    data.attach(png())
+    const waiting = data.send(`One`)
+    data.reset()
+    uploads[0].lost()
+    expect(await waiting).toBeNull()
+    expect(data.imageError.value).toBeNull()
+    expect(sends).toHaveLength(0)
+    data.open({ chat: A })
+    const sent = data.send(`Two`)
+    await tick()
+    data.reset()
+    sends[0].refuse(new Error(`socket closed`))
+    expect(await sent).toBeNull()
+    expect(data.sendError.value).toBeNull()
+    expect(data.asked.value).toBeNull()
   })
 })

@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer"
 import type { Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
@@ -182,6 +183,81 @@ test.describe("the chat", () => {
     }
   })
 
+  test("attaches an image by picker and by paste, refuses another file, and shows it on the asked turn", async ({ page, request }) => {
+    test.setTimeout(90_000)
+    const tag = uuidV7().slice(-8)
+    const email = `e2e-chat-image-${tag}@example.com`
+    try {
+      await signUpAdmin(request, email)
+      await signIn(page, email, password)
+      await page.setViewportSize({ width: 390, height: 1600 })
+      const input = page.locator("[data-e2e=chat-input]")
+      await gotoApp(page, `/chat`, input)
+      const png = await page.evaluate(() => {
+        const canvas = document.createElement(`canvas`)
+        canvas.width = 640
+        canvas.height = 400
+        const context = canvas.getContext(`2d`)!
+        context.fillStyle = `#2563eb`
+        context.fillRect(0, 0, 640, 400)
+        context.fillStyle = `#f59e0b`
+        context.fillRect(80, 80, 240, 160)
+        return canvas.toDataURL(`image/png`).split(`,`)[1]
+      })
+      const picker = page.locator("[data-e2e=chat-form] input[type=file]")
+      const row = page.locator("[data-e2e=chat-image-row]")
+      const file = { name: `shot.png`, mimeType: `image/png`, buffer: Buffer.from(png, `base64`) }
+      /** Whether the browser drew the image, not only placed the element. */
+      const drawn = (selector: string) =>
+        expect.poll(() =>
+          page.locator(selector).evaluate((image) => (image as HTMLImageElement).naturalWidth)
+        ).toBeGreaterThan(0)
+
+      // Picked: the server keeps it at once, and Remove drops it again.
+      await picker.setInputFiles(file)
+      await expect(row).toContainText(`Image attached`)
+      await drawn(`[data-e2e=chat-image-row] img`)
+      await row.getByRole(`button`, { name: `Remove image` }).click()
+      await expect(row).toHaveCount(0)
+
+      // Pasted into the question, without text in the clipboard.
+      await input.fill(`What is in this picture, ${tag}?`)
+      await input.evaluate((field, data) => {
+        const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0))
+        const clipboardData = new DataTransfer()
+        clipboardData.items.add(new File([bytes], `paste.png`, { type: `image/png` }))
+        field.dispatchEvent(
+          new ClipboardEvent(`paste`, { clipboardData, bubbles: true, cancelable: true }),
+        )
+      }, png)
+      await expect(row).toContainText(`Image attached`)
+
+      // Another kind of file is refused; the question and the attached image stay.
+      await picker.setInputFiles({
+        name: `notes.txt`,
+        mimeType: `text/plain`,
+        buffer: Buffer.from(`not a picture`),
+      })
+      await expect(page.locator("[data-e2e=chat-form] [role=alert]")).toBeVisible()
+      await expect(input).toHaveValue(`What is in this picture, ${tag}?`)
+      await expect(row).toContainText(`Image attached`)
+      expect(await violationsInMain(page), `an attached image at 390 px`).toEqual([])
+
+      await page.locator("[data-e2e=chat-ask]").click()
+      await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/)
+      await drawn(`[data-e2e=chat-question] img`)
+      expect(await violationsInMain(page), `a turn with an image at 390 px`).toEqual([])
+      await page.getByRole(`button`, { name: `View image` }).click()
+      await expect(page.getByRole(`img`, { name: `Image attached to the question` }))
+        .toBeVisible()
+    } finally {
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
   test("opens from the rail and by g c, asks with no context, follows up, reopens, and switches the context to a new chat", async ({ page, request }) => {
     test.setTimeout(120_000)
     const email = `e2e-chat-rail-${uuidV7().slice(-8)}@example.com`
@@ -270,9 +346,12 @@ test.describe("the chat", () => {
       await expect(chosen).toHaveText(`None`)
       expect(await violationsInMain(page), `a new chat at 375 px`).toEqual([])
 
-      // By keyboard alone: focus the field, type, Tab to Ask and press Enter; the chat is recorded.
+      // By keyboard alone: focus the field, type, Tab past Attach image to Ask and press Enter; the
+      // chat is recorded.
       await input.focus()
       await page.keyboard.type(`Anything slow lately?`)
+      await page.keyboard.press(`Tab`)
+      await expect(page.getByRole(`button`, { name: `Attach image` })).toBeFocused()
       await page.keyboard.press(`Tab`)
       await expect(page.locator("[data-e2e=chat-ask]")).toBeFocused()
       await page.keyboard.press(`Enter`)

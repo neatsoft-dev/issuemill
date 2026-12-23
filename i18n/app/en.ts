@@ -2148,6 +2148,21 @@ export default {
   "Chat.contextRecent": "Recent runs",
   "Chat.contextRun": "This run",
   "Chat.contextNote": "Another choice starts a new chat.",
+  "Chat.attachImage": "Attach image",
+  "Chat.replaceImage": "Replace image",
+  "Chat.removeImage": "Remove image",
+  "Chat.imageUploading": "Uploading image…",
+  "Chat.imageAttached": "Image attached",
+  "Chat.imageRemoved": "Image removed",
+  "Chat.imageUploadFailed":
+    "Couldn't upload the image. Check your connection, then attach it again.",
+  "Chat.imageNotSent":
+    "The image didn't upload, so nothing was sent. Attach it again, or ask without it.",
+  "Chat.imageExpired":
+    "The image expired after an hour, so nothing was sent. Attach it again, or ask without it.",
+  "Chat.viewImage": "View image",
+  "Chat.turnImage": "Image attached to the question",
+  "Chat.imageBroken": "Couldn't load the image.",
   "TextComposer.count": "{count} / {max}",
   "TextComposer.limit": "Limit reached.",
   "RunMessage.action": "Give instructions",

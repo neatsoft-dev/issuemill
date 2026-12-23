@@ -2089,6 +2089,21 @@ export default {
   "Chat.contextRecent": "最近の実行",
   "Chat.contextRun": "この実行",
   "Chat.contextNote": "別の選択肢を選ぶと、新しいチャットが始まります。",
+  "Chat.attachImage": "画像を添付",
+  "Chat.replaceImage": "画像を差し替え",
+  "Chat.removeImage": "画像を削除",
+  "Chat.imageUploading": "画像をアップロード中…",
+  "Chat.imageAttached": "画像を添付しました",
+  "Chat.imageRemoved": "画像を削除しました",
+  "Chat.imageUploadFailed":
+    "画像をアップロードできませんでした。接続を確認して、もう一度添付してください。",
+  "Chat.imageNotSent":
+    "画像をアップロードできなかったため、何も送信していません。もう一度添付するか、画像なしで質問してください。",
+  "Chat.imageExpired":
+    "画像は1時間で期限切れになったため、何も送信していません。もう一度添付するか、画像なしで質問してください。",
+  "Chat.viewImage": "画像を表示",
+  "Chat.turnImage": "質問に添付した画像",
+  "Chat.imageBroken": "画像を読み込めませんでした。",
   "TextComposer.count": "{count} / {max}",
   "TextComposer.limit": "上限に達しました。",
   "RunMessage.action": "指示を出す",

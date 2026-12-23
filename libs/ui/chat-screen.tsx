@@ -9,21 +9,31 @@
  */
 import type { JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
-import { IconChevronDown, IconClock, IconPlus } from "@spy4x/preact-icons"
+import {
+  IconChevronDown,
+  IconClock,
+  IconImage,
+  IconPlus,
+  IconSpinner,
+  IconXMark,
+} from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
+import { FileInput } from "@spy4x/preact-ui/file-input"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { Kbd } from "@spy4x/preact-ui/kbd"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
+import { Lightbox } from "@spy4x/preact-ui/lightbox"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Modal } from "@spy4x/preact-ui/modal"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { SegmentedControl } from "@spy4x/preact-ui/segmented-control"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import {
+  CHAT_IMAGE_TYPES,
   CHAT_TEXT_MAX,
   type ChatAnswer,
   type ChatContextName,
@@ -34,8 +44,15 @@ import {
 import { AgentText, LINK, ReadFailure } from "./engine-parts.tsx"
 import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
+import { type Message, messageText } from "./message.ts"
 import type { Navigate } from "./progressive.tsx"
 import { TextComposer } from "./text-composer.tsx"
+
+/** The question's image: the stored one's id, if any, and whether another is on its way. */
+export interface ChatImageDraft {
+  id: string | null
+  uploading: boolean
+}
 
 /** The ask form's state and callbacks, the same on both screens. */
 export interface ChatAskProps {
@@ -50,6 +67,15 @@ export interface ChatAskProps {
   pending: boolean
   /** Why the last question was not recorded: the API's words, or `null` words for none. */
   sendError: { message: string | null } | null
+  /** The image to send with the question, or `null`. */
+  image: ChatImageDraft | null
+  /** Why an image was not attached or sent: a catalog key, the API's words, or `null`. */
+  imageError: Message | null
+  /** The address of an uploaded image's bytes. */
+  imageSrc: (id: string) => string
+  /** A file picked or pasted; the app checks and uploads it. */
+  onImage: (file: File) => void
+  onRemoveImage: () => void
   /** The owner picked another context; the app opens a new chat in it, never edits this one. */
   onContext: (context: ChatContextName) => void
   /** Follows a link without a page load: the app's router. Left out, links load the page. */
@@ -406,6 +432,7 @@ export function ChatScreen(props: ChatScreenProps): JSX.Element {
         chat={chat}
         runHref={props.runHref}
         navigate={navigate}
+        imageSrc={props.imageSrc}
         asked={props.asked}
         retry={props.canAsk ? props : null}
       />
@@ -430,9 +457,10 @@ export function ChatScreen(props: ChatScreenProps): JSX.Element {
 }
 
 function Turns(
-  { chat, runHref, navigate, asked, retry }: {
+  { chat, runHref, imageSrc, navigate, asked, retry }: {
     chat: EngineChat
     runHref: (id: string) => string
+    imageSrc: (id: string) => string
     navigate?: Navigate
     asked: string | null
     /** The retry's state, `null` where this person may not ask. */
@@ -460,6 +488,7 @@ function Turns(
             key={turn.id}
             turn={turn}
             runHref={runHref}
+            imageSrc={imageSrc}
             navigate={navigate}
             retry={retry && index === chat.turns.length - 1 && retryable(turn) ? retry : null}
             onRetry={() => {
@@ -478,9 +507,10 @@ const retryable = (turn: ChatTurn): boolean =>
   turn.answer !== null && turn.answer.status !== `running` && turn.answer.status !== `done`
 
 function Turn(
-  { turn, runHref, navigate, retry, onRetry }: {
+  { turn, runHref, imageSrc, navigate, retry, onRetry }: {
     turn: ChatTurn
     runHref: (id: string) => string
+    imageSrc: (id: string) => string
     navigate?: Navigate
     /** Set on the last turn when it may be retried. */
     retry: Pick<ChatScreenProps, `retrying` | `retryError`> | null
@@ -494,6 +524,7 @@ function Turn(
       <div class="flex flex-col items-end gap-1">
         <div class="max-w-[85%] rounded-lg bg-selected-soft px-4 py-3" data-e2e="chat-question">
           <span class="sr-only">{t.t(`Chat.youAsked`)}</span>
+          {turn.image ? <TurnImage src={imageSrc(turn.image.id)} /> : null}
           <AgentText text={turn.text} />
         </div>
         <time dir="auto" class="text-xs text-muted" dateTime={turn.askedAt}>
@@ -538,6 +569,40 @@ function Turn(
           : null}
       </div>
     </li>
+  )
+}
+
+/** A question's picture, which opens in the viewer. */
+function TurnImage({ src }: { src: string }): JSX.Element {
+  const t = useAppText()
+  const [broken, setBroken] = useState(false)
+  const [open, setOpen] = useState(false)
+  if (broken) return <p class="mb-2 text-sm text-muted">{t.t(`Chat.imageBroken`)}</p>
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={t.t(`Chat.viewImage`)}
+        onClick={() => setOpen(true)}
+        class="mb-2 block max-w-full cursor-pointer overflow-hidden rounded-md border border-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
+      >
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          class="h-40 min-w-24 max-w-full object-cover"
+          onError={() => setBroken(true)}
+        />
+      </button>
+      <Lightbox
+        images={[{ src, alt: t.t(`Chat.turnImage`) }]}
+        index={0}
+        open={open}
+        onClose={() => setOpen(false)}
+        onIndexChange={() => {}}
+        caption={false}
+      />
+    </>
   )
 }
 
@@ -630,6 +695,46 @@ function Answer(
   )
 }
 
+const ATTACH_ID = `chat-image`
+const ERROR_ID = `chat-image-error`
+
+/** The draft's image: a thumbnail of the stored copy or a spinner, what it is, and Remove. */
+function ImageRow(
+  { image, imageSrc, onRemove }: {
+    image: ChatImageDraft
+    imageSrc: (id: string) => string
+    onRemove: (from: Element) => void
+  },
+): JSX.Element {
+  const t = useAppText()
+  // The thumbnail's address that failed to load, so the next image gets a try of its own.
+  const [broken, setBroken] = useState<string | null>(null)
+  const src = !image.uploading && image.id !== null ? imageSrc(image.id) : null
+  return (
+    <div class="flex min-w-0 items-center gap-3" data-e2e="chat-image-row">
+      <span class="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-subtle text-muted">
+        {src === null
+          ? <IconSpinner aria-hidden="true" class="size-6" />
+          : src === broken
+          ? <IconImage aria-hidden="true" class="size-6" />
+          : <img src={src} alt="" class="size-full object-cover" onError={() => setBroken(src)} />}
+      </span>
+      <span class="min-w-0 text-sm">
+        {t.t(image.uploading ? `Chat.imageUploading` : `Chat.imageAttached`)}
+      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        class="min-h-11 min-w-11 shrink-0 justify-center sm:min-h-9 sm:min-w-9"
+        aria-label={t.t(`Chat.removeImage`)}
+        onClick={(event) => onRemove(event.currentTarget)}
+      >
+        <IconXMark aria-hidden="true" class="size-5" />
+      </Button>
+    </div>
+  )
+}
+
 /**
  * The question's form: a labelled text area, its hint, and Ask. An empty question focuses the
  * field with its error; Ctrl+Enter (⌘+Enter on a Mac) asks from inside the field. The API's
@@ -637,6 +742,34 @@ function Answer(
  */
 function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): JSX.Element {
   const t = useAppText()
+  const { image } = props
+  const [removed, setRemoved] = useState(false)
+  const error = messageText(t, props.imageError)
+  const attach = (file: File) => {
+    setRemoved(false)
+    props.onImage(file)
+  }
+  const remove = (row: Element) => {
+    // Focus leaves the row before it goes; the attach button is in the same form.
+    row.closest(`form`)?.querySelector<HTMLElement>(`#${ATTACH_ID}`)?.focus()
+    setRemoved(true)
+    props.onRemoveImage()
+  }
+  // A clipboard with text pastes as text: documents and spreadsheets copy a picture beside it.
+  const paste = (event: JSX.TargetedClipboardEvent<HTMLTextAreaElement>) => {
+    const data = event.clipboardData
+    if (!data || data.getData(`text/plain`) !== ``) return
+    const files = [...data.files]
+    const file = files.find((f) => f.type.startsWith(`image/`)) ?? files[0]
+    if (!file) return
+    event.preventDefault()
+    attach(file)
+  }
+  const announce = image
+    ? t.t(image.uploading ? `Chat.imageUploading` : `Chat.imageAttached`)
+    : removed
+    ? t.t(`Chat.imageRemoved`)
+    : undefined
   return (
     <TextComposer
       id="chat-question"
@@ -653,6 +786,33 @@ function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): 
       pending={props.pending}
       error={props.sendError ? props.sendError.message ?? t.t(`Chat.sendFailed`) : null}
       autofocus={props.autofocus}
+      announce={announce}
+      onPaste={paste}
+      attachment={image || error
+        ? (
+          <div class="flex flex-col gap-2">
+            {image ? <ImageRow image={image} imageSrc={props.imageSrc} onRemove={remove} /> : null}
+            {error
+              ? (
+                <p id={ERROR_ID} role="alert" class="text-sm text-danger wrap-anywhere">
+                  {error}
+                </p>
+              )
+              : null}
+          </div>
+        )
+        : null}
+      footerStart={
+        <FileInput
+          id={ATTACH_ID}
+          appearance="button"
+          accept={CHAT_IMAGE_TYPES.join(`,`)}
+          label={t.t(image ? `Chat.replaceImage` : `Chat.attachImage`)}
+          aria-describedby={error ? ERROR_ID : undefined}
+          onFiles={([file]) => attach(file)}
+          onReject={([refused]) => attach(refused.file)}
+        />
+      }
       dataE2E={{
         form: `chat-form`,
         input: `chat-input`,

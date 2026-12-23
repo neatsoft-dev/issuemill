@@ -2401,6 +2401,21 @@ export default {
   "Chat.contextRecent": "Последние запуски",
   "Chat.contextRun": "Этот запуск",
   "Chat.contextNote": "Другой выбор начнёт новый чат.",
+  "Chat.attachImage": "Добавить изображение",
+  "Chat.replaceImage": "Заменить изображение",
+  "Chat.removeImage": "Убрать изображение",
+  "Chat.imageUploading": "Изображение загружается…",
+  "Chat.imageAttached": "Изображение добавлено",
+  "Chat.imageRemoved": "Изображение убрано",
+  "Chat.imageUploadFailed":
+    "Не удалось загрузить изображение. Проверьте подключение и добавьте его ещё раз.",
+  "Chat.imageNotSent":
+    "Изображение не загрузилось, поэтому ничего не отправлено. Добавьте его ещё раз или спросите без него.",
+  "Chat.imageExpired":
+    "Прошёл час, и изображение удалено, поэтому ничего не отправлено. Добавьте его ещё раз или спросите без него.",
+  "Chat.viewImage": "Открыть изображение",
+  "Chat.turnImage": "Изображение к вопросу",
+  "Chat.imageBroken": "Не удалось открыть изображение.",
   "TextComposer.count": "{count} / {max}",
   "TextComposer.limit": "Достигнут предел.",
   "RunMessage.action": "Дать указания",

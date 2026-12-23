@@ -572,6 +572,9 @@ questions at once with one image record one and refuse the other. The audit row'
 bytes come from the image route. Handing the image to the run that answers the question is the next step
 (spy4x/issuemill#1464): until then the answer does not see it.
 
+On the Chat screen, "Attach image" or a paste without text uploads the image at once, and Ask waits
+for that upload. A turn with an image shows its preview, which opens full size.
+
 The chat starter answers each question (`deno task engine:chat`, the systemd user service
 `issuemill-engine-chat.service`, installed as
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-chat-starter) says;

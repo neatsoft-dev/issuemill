@@ -57,6 +57,11 @@ export interface TextComposerProps {
   /** What a person can do about the error, such as Copy, drawn right under it while it shows. */
   errorAction?: ComponentChildren
   autofocus?: boolean
+  /** What the text carries, such as a picture, drawn between the field and the footer. */
+  attachment?: ComponentChildren
+  /** A control at the footer's start, sharing a phone's row with the submit button. */
+  footerStart?: ComponentChildren
+  onPaste?: (event: JSX.TargetedClipboardEvent<HTMLTextAreaElement>) => void
   /** The text area, for a screen that moves focus into it. */
   fieldRef?: { current: HTMLTextAreaElement | null }
   dataE2E: TextComposerHooks
@@ -89,6 +94,22 @@ export function TextComposer(props: TextComposerProps): JSX.Element {
   const spoken = length >= props.max ? t.t(`TextComposer.limit`) : props.announce
   const count = (value: number, max: number) =>
     t.t(`TextComposer.count`, { count: format.number(value), max: format.number(max) })
+  const footer = (
+    <div
+      class={`flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end${
+        props.footerStart ? ` grow` : ``
+      }`}
+    >
+      <p class="hidden text-xs leading-6 text-muted pointer-fine:block">{props.keys}</p>
+      <Button
+        type="submit"
+        class="w-full min-h-11 sm:w-auto sm:min-h-9"
+        data-e2e={props.dataE2E.submit}
+      >
+        {props.pending ? props.submitting : props.submit}
+      </Button>
+    </div>
+  )
   return (
     <ScreenForm pending={props.pending} onSubmit={send}>
       <div class="flex min-w-0 flex-col gap-3" data-e2e={props.dataE2E.form}>
@@ -110,6 +131,7 @@ export function TextComposer(props: TextComposerProps): JSX.Element {
             value={props.draft}
             data-e2e={props.dataE2E.input}
             onInput={(event) => props.onDraft(event.currentTarget.value)}
+            onPaste={props.onPaste}
             onKeyDown={(event) => {
               if (event.key === `Enter` && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault()
@@ -118,16 +140,15 @@ export function TextComposer(props: TextComposerProps): JSX.Element {
             }}
           />
         </Field>
-        <div class="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
-          <p class="hidden text-xs leading-6 text-muted pointer-fine:block">{props.keys}</p>
-          <Button
-            type="submit"
-            class="w-full min-h-11 sm:w-auto sm:min-h-9"
-            data-e2e={props.dataE2E.submit}
-          >
-            {props.pending ? props.submitting : props.submit}
-          </Button>
-        </div>
+        {props.attachment}
+        {props.footerStart
+          ? (
+            <div class="flex flex-wrap items-start gap-3 sm:items-center">
+              {props.footerStart}
+              {footer}
+            </div>
+          )
+          : footer}
         <p class="sr-only" aria-live="polite">{spoken ?? ``}</p>
       </div>
       {props.error

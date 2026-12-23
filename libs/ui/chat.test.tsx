@@ -59,7 +59,13 @@ afterEach(async () => {
   document.body.innerHTML = ``
   root = null
   picked.length = 0
+  attached.length = 0
 })
+
+const IMAGE = `01a1cd00-0000-7000-8000-0000000000f1`
+
+/** Every file the screen under test handed to `onImage`. */
+const attached: File[] = []
 
 /** Every context the owner picked on the screen under test. */
 const picked: ChatContextName[] = []
@@ -104,6 +110,7 @@ function Harness(
   },
 ) {
   const [draft, setDraft] = useState(``)
+  const [image, setImage] = useState<ChatAskProps[`image`]>(null)
   return (
     <FormatContext.Provider value={formats}>
       {children({
@@ -113,6 +120,14 @@ function Harness(
         onAsk: (text) => asked.push(text),
         pending: false,
         sendError: null,
+        image,
+        imageError: null,
+        imageSrc: (id) => `/images/${id}`,
+        onImage: (file) => {
+          attached.push(file)
+          setImage({ id: IMAGE, uploading: false })
+        },
+        onRemoveImage: () => setImage(null),
         onContext: (context) => picked.push(context),
       })}
     </FormatContext.Provider>
@@ -426,6 +441,11 @@ describe(`retry a turn`, () => {
         onAsk: () => {},
         pending: false,
         sendError: null,
+        image: null,
+        imageError: null,
+        imageSrc: (id) => id,
+        onImage: () => {},
+        onRemoveImage: () => {},
         onContext: () => {},
       })
     }
@@ -459,6 +479,11 @@ describe(`retry a turn`, () => {
         onAsk: () => {},
         pending: false,
         sendError: null,
+        image: null,
+        imageError: null,
+        imageSrc: (id) => id,
+        onImage: () => {},
+        onRemoveImage: () => {},
         onContext: () => {},
       })
     }
@@ -693,5 +718,157 @@ describe(`read failures`, () => {
     await expectLinedUp(`chat-error`)
     await act(() => (one(`chat-error`)!.nextElementSibling as HTMLElement).click())
     expect(retried).toBe(1)
+  })
+})
+
+describe(`attach an image`, () => {
+  const file = (name: string, type: string) => new File([`x`], name, { type })
+  const attachButton = () => document.getElementById(`chat-image`) as unknown as HTMLButtonElement
+  const said = () => one(`chat-form`)!.querySelector(`p.sr-only[aria-live=polite]`)!.textContent
+  const remove = () =>
+    document.querySelector<HTMLButtonElement>(`[aria-label="Remove image"]`) as HTMLButtonElement
+
+  /** Pastes into the question's field; answers whether the screen took the paste over. */
+  async function paste(text: string, files: File[]): Promise<boolean> {
+    const event = new window.Event(`paste`, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, `clipboardData`, {
+      value: { files, getData: (type: string) => type === `text/plain` ? text : `` },
+    })
+    await act(() => {
+      input().dispatchEvent(event as unknown as Event)
+    })
+    return event.defaultPrevented
+  }
+
+  it(`hands a picked file to the app and shows it as attached, to replace`, async () => {
+    await mount(newChat())
+    expect(attachButton().textContent).toBe(`Attach image`)
+    const native = one(`chat-form`)!.querySelector<HTMLInputElement>(`input[type=file]`)!
+    Object.defineProperty(native, `files`, {
+      value: [file(`a.png`, `image/png`)],
+      configurable: true,
+    })
+    await act(() => {
+      native.dispatchEvent(new window.Event(`change`, { bubbles: true }) as unknown as Event)
+    })
+    expect(attached.map((f) => f.name)).toEqual([`a.png`])
+    expect(attachButton().textContent).toBe(`Replace image`)
+    expect(document.querySelector(`img`)?.getAttribute(`src`)).toBe(`/images/${IMAGE}`)
+    expect(said()).toBe(`Image attached`)
+  })
+
+  it(`hands a file the picker's filter refused to the app too, which says why`, async () => {
+    await mount(newChat())
+    const native = one(`chat-form`)!.querySelector<HTMLInputElement>(`input[type=file]`)!
+    Object.defineProperty(native, `files`, {
+      value: [file(`a.pdf`, `application/pdf`)],
+      configurable: true,
+    })
+    await act(() => {
+      native.dispatchEvent(new window.Event(`change`, { bubbles: true }) as unknown as Event)
+    })
+    expect(attached.map((f) => f.name)).toEqual([`a.pdf`])
+  })
+
+  it(`attaches the first image of a pasted clipboard that holds no text`, async () => {
+    await mount(newChat())
+    expect(await paste(``, [file(`a.txt`, `text/plain`), file(`b.png`, `image/png`)])).toBe(true)
+    expect(attached.map((f) => f.name)).toEqual([`b.png`])
+  })
+
+  it(`pastes the text, not the file, when the clipboard holds both`, async () => {
+    await mount(newChat())
+    expect(await paste(`cells`, [file(`b.png`, `image/png`)])).toBe(false)
+    expect(attached).toEqual([])
+  })
+
+  it(`hands over a pasted file that is no image, so its type is refused`, async () => {
+    await mount(newChat())
+    expect(await paste(``, [file(`a.pdf`, `application/pdf`)])).toBe(true)
+    expect(attached.map((f) => f.name)).toEqual([`a.pdf`])
+  })
+
+  it(`leaves a paste with neither text nor files alone`, async () => {
+    await mount(newChat())
+    expect(await paste(``, [])).toBe(false)
+    expect(attached).toEqual([])
+  })
+
+  it(`shows an upload on its way, which Remove cancels`, async () => {
+    let removed = 0
+    await mount(
+      newChat({ image: { id: null, uploading: true }, onRemoveImage: () => removed++ }),
+    )
+    expect(one(`chat-image-row`)?.textContent).toContain(`Uploading image…`)
+    expect(said()).toBe(`Uploading image…`)
+    expect(attachButton().textContent).toBe(`Replace image`)
+    expect(document.querySelector(`img`)).toBeNull()
+    await act(() => remove().click())
+    expect(removed).toBe(1)
+  })
+
+  it(`moves focus to the attach button when the image is removed, and says so`, async () => {
+    await mount(newChat())
+    await paste(``, [file(`b.png`, `image/png`)])
+    await act(() => remove().click())
+    expect(one(`chat-image-row`)).toBeNull()
+    expect(document.activeElement?.id).toBe(`chat-image`)
+    expect(said()).toBe(`Image removed`)
+  })
+
+  it(`shows why an image was not attached, tied to the button, with the question kept`, async () => {
+    await mount(newChat({ imageError: `Attach a PNG, JPEG or WebP image.` }))
+    await type(`Why?`)
+    const error = document.getElementById(attachButton().getAttribute(`aria-describedby`)!)
+    expect(error?.textContent).toBe(`Attach a PNG, JPEG or WebP image.`)
+    expect(error?.getAttribute(`role`)).toBe(`alert`)
+    expect(input().value).toBe(`Why?`)
+  })
+
+  it(`shows an icon in place of a thumbnail that fails to load`, async () => {
+    await mount(newChat({ image: { id: IMAGE, uploading: false } }))
+    await act(() => {
+      document.querySelector(`img`)!.dispatchEvent(
+        new window.Event(`error`) as unknown as Event,
+      )
+    })
+    expect(document.querySelector(`img`)).toBeNull()
+    expect(one(`chat-image-row`)?.querySelector(`svg`)).not.toBeNull()
+  })
+
+  it(`disables the attach and remove buttons while the question is on its way`, async () => {
+    await mount(newChat({ pending: true, image: { id: IMAGE, uploading: false } }))
+    expect(attachButton().closest(`fieldset[disabled]`)).not.toBeNull()
+    expect(remove().closest(`fieldset[disabled]`)).not.toBeNull()
+  })
+
+  it(`opens a turn's image in the viewer`, async () => {
+    const shown = chat([answer()])
+    shown.turns[0].image = { id: IMAGE }
+    await mount(oneChat({ chat: shown }))
+    const view = document.querySelector<HTMLButtonElement>(`[aria-label="View image"]`)!
+    expect(view.querySelector(`img`)?.getAttribute(`src`)).toBe(`/images/${IMAGE}`)
+    expect(document.querySelector(`dialog img[alt="Image attached to the question"]`)).toBeNull()
+    await act(() => view.click())
+    expect(document.querySelector(`dialog img[alt="Image attached to the question"]`))
+      .not.toBeNull()
+  })
+
+  it(`says so when a turn's image fails to load`, async () => {
+    const shown = chat([answer()])
+    shown.turns[0].image = { id: IMAGE }
+    await mount(oneChat({ chat: shown }))
+    await act(() => {
+      document.querySelector(`[aria-label="View image"] img`)!.dispatchEvent(
+        new window.Event(`error`) as unknown as Event,
+      )
+    })
+    expect(one(`chat-question`)?.textContent).toContain(`Couldn't load the image.`)
+    expect(document.querySelector(`[aria-label="View image"]`)).toBeNull()
+  })
+
+  it(`draws no picture for a turn with none`, async () => {
+    await mount(oneChat())
+    expect(document.querySelector(`[aria-label="View image"]`)).toBeNull()
   })
 })

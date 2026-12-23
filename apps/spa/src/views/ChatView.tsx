@@ -5,7 +5,7 @@ import type { ChatContextName } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine } from "@domain/identity"
 import { ChatScreen, NewChatScreen } from "@ui/chat-screen.tsx"
 import { CHAT_PATH, chatPath, newChatPath, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
-import { engineChatStore } from "../state/engine-chat.ts"
+import { chatImagePath, engineChatStore } from "../state/engine-chat.ts"
 import { engineRunStore } from "../state/engine-run.ts"
 import { sessionState } from "../state/session.ts"
 
@@ -68,6 +68,11 @@ export function NewChatView() {
       onAsk={(text) => void ask(text, navigate, true)}
       pending={engineChatStore.sending.value}
       sendError={engineChatStore.sendError.value}
+      image={engineChatStore.image.value}
+      imageError={engineChatStore.imageError.value}
+      imageSrc={chatImagePath}
+      onImage={engineChatStore.attach}
+      onRemoveImage={engineChatStore.removeImage}
       navigate={navigate}
     />
   )
@@ -106,6 +111,11 @@ export function ChatView({ id }: { id: string }) {
       onAsk={(text) => void ask(text, navigate, false)}
       pending={engineChatStore.sending.value}
       sendError={engineChatStore.sendError.value}
+      image={engineChatStore.image.value}
+      imageError={engineChatStore.imageError.value}
+      imageSrc={chatImagePath}
+      onImage={engineChatStore.attach}
+      onRemoveImage={engineChatStore.removeImage}
       navigate={navigate}
     />
   )

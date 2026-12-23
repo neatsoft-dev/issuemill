@@ -2267,6 +2267,21 @@ export default {
   "Chat.contextRecent": "Letzte Läufe",
   "Chat.contextRun": "Dieser Lauf",
   "Chat.contextNote": "Eine andere Auswahl startet einen neuen Chat.",
+  "Chat.attachImage": "Bild anhängen",
+  "Chat.replaceImage": "Bild ersetzen",
+  "Chat.removeImage": "Bild entfernen",
+  "Chat.imageUploading": "Bild wird hochgeladen…",
+  "Chat.imageAttached": "Bild angehängt",
+  "Chat.imageRemoved": "Bild entfernt",
+  "Chat.imageUploadFailed":
+    "Das Bild konnte nicht hochgeladen werden. Prüf deine Verbindung und häng es noch einmal an.",
+  "Chat.imageNotSent":
+    "Das Bild wurde nicht hochgeladen, deshalb wurde nichts gesendet. Häng es noch einmal an oder frag ohne Bild.",
+  "Chat.imageExpired":
+    "Das Bild ist nach einer Stunde abgelaufen, deshalb wurde nichts gesendet. Häng es noch einmal an oder frag ohne Bild.",
+  "Chat.viewImage": "Bild ansehen",
+  "Chat.turnImage": "Bild zur Frage",
+  "Chat.imageBroken": "Das Bild konnte nicht geladen werden.",
   "TextComposer.count": "{count} / {max}",
   "TextComposer.limit": "Limit erreicht.",
   "RunMessage.action": "Anweisungen geben",

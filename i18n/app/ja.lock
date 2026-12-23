@@ -229,6 +229,7 @@ Chat.answering	ac82a4270dabec4a
 Chat.ask	b8c209cdead61a09
 Chat.askRun	e9b2ae09183a5d61
 Chat.asking	0b832840c9fff507
+Chat.attachImage	2eacc5e02758c0b0
 Chat.backToChats	62922190a059fda0
 Chat.backToRun	95c9368c4d843f3a
 Chat.busy	48b9e52b033fc28d
@@ -245,6 +246,13 @@ Chat.failedNoReason	b6f06ed0bde1b976
 Chat.followUp	b18ef6ee668b0d1e
 Chat.hint	1ff5a58ef2a584f7
 Chat.history	0e76960093379060
+Chat.imageAttached	0e0c8f0dde704108
+Chat.imageBroken	3db43d11575fbd9e
+Chat.imageExpired	776cc8c4ca429b05
+Chat.imageNotSent	0e3bf704f10db55a
+Chat.imageRemoved	a4c77d805c159225
+Chat.imageUploadFailed	14c0110de9eb3592
+Chat.imageUploading	9385bbe160e97328
 Chat.keys	245c2fd07ce36248
 Chat.listError	a68d1cb8f9dd1e3e
 Chat.loading	c0e4bfde0c2452dd
@@ -262,6 +270,8 @@ Chat.question	22ae3f97a92d0e66
 Chat.readOnly	49d3c1be2980438e
 Chat.recent	2ccfecbca1011bad
 Chat.recentAbout	66be503bd0751a47
+Chat.removeImage	da7acac1968393b3
+Chat.replaceImage	fcedcb5edd38a849
 Chat.retry	d8b8392e2c542950
 Chat.retryFailed	d5cb42de2b533d3d
 Chat.retryTurn	942087cc2d41e013
@@ -270,9 +280,11 @@ Chat.sendFailed	d16ed52f0c71e5df
 Chat.thisRun	c35c81578e827174
 Chat.title	460b3a7da007b7af
 Chat.tools	dba9b093c0fc468c
+Chat.turnImage	977b712a1dd39bc8
 Chat.turns	62bfe023b80e0317
 Chat.unavailable	dedd6361bb3027b9
 Chat.unavailableNoReason	e4fb804f4a52a40b
+Chat.viewImage	5bb55a4bb4fd0e19
 Chat.waiting	09c9128842e6e41e
 Chat.youAsked	5e7e460da3f80eea
 CodeStep.dead	deefe8573b168783

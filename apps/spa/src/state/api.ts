@@ -1,4 +1,4 @@
-import { apiFetch as send } from "@spy4x/platform/api"
+import { apiFetch as send, type ApiFetchInit } from "@spy4x/platform/api"
 import { GUEST_REFUSAL_CODE } from "@domain/identity"
 import { apiAsUser } from "./realtime-call.ts"
 import { guestRefusal, refusedAction } from "./guest-refusal.ts"
@@ -12,7 +12,7 @@ import { guestRefusal, refusedAction } from "./guest-refusal.ts"
  */
 export function apiFetch<T>(
   path: string,
-  init?: RequestInit,
+  init?: ApiFetchInit,
 ): ReturnType<typeof send<T>> {
   return apiAsUser<T>(path, init).then((result) => {
     // A guest refused an action that needs a sign-in method: the frame says so.

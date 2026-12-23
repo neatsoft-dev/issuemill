@@ -2385,6 +2385,21 @@ export default {
   "Chat.contextRecent": "Exécutions récentes",
   "Chat.contextRun": "Cette exécution",
   "Chat.contextNote": "Un autre choix ouvre un nouveau chat.",
+  "Chat.attachImage": "Joindre une image",
+  "Chat.replaceImage": "Remplacer l’image",
+  "Chat.removeImage": "Retirer l’image",
+  "Chat.imageUploading": "Envoi de l’image…",
+  "Chat.imageAttached": "Image jointe",
+  "Chat.imageRemoved": "Image retirée",
+  "Chat.imageUploadFailed":
+    "Impossible d’envoyer l’image. Vérifiez votre connexion, puis joignez-la à nouveau.",
+  "Chat.imageNotSent":
+    "L’image n’a pas été envoyée, rien n’est donc parti. Joignez-la à nouveau ou posez la question sans elle.",
+  "Chat.imageExpired":
+    "L’image a expiré au bout d’une heure, rien n’est donc parti. Joignez-la à nouveau ou posez la question sans elle.",
+  "Chat.viewImage": "Voir l’image",
+  "Chat.turnImage": "Image jointe à la question",
+  "Chat.imageBroken": "Impossible de charger l’image.",
   "TextComposer.count": "{count} / {max}",
   "TextComposer.limit": "Limite atteinte.",
   "RunMessage.action": "Donner des instructions",
