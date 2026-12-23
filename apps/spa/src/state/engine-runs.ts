@@ -98,7 +98,10 @@ export type RunsMore = `idle` | `loading` | `failed`
  * A new query reads its first page; "Show more" appends the next one; a refresh (the mirror's hint,
  * Try again) reads from the start again as many runs as are shown, one page at a time, and
  * replaces them. An answer older than a later read, one that arrives after the page closed or the
- * person signed out, and a page of "Show more" that a later read overtook, are dropped. A failed
+ * person signed out, and a page of "Show more" that a later read overtook, are dropped. A press on
+ * "Show more" during a read is kept (`more` stays `loading`) and the next page is read after the
+ * newest read ends; a changed query or a new opening forgets it. A changed query while the page is
+ * closed drops the runs of the last visit and reads nothing. A failed
  * read keeps the runs already shown, unless the server refused this person. The device keeps
  * up to one page per query from the start; it shows at once while the runs shown are another
  * query's or none, until the server's answer replaces it.
@@ -130,7 +133,7 @@ export function createEngineRunsStore(
     const read = ++reads
     const current = () => read === reads && opened > 0
     reading = true
-    more.value = `idle`
+    if (more.value === `failed`) more.value = `idle`
     const asked = query
     const show = (list: EngineRunList | null, copiedAt: string | null = null) => {
       const { runs: page = null, ...rest } = list ?? {}
@@ -200,7 +203,10 @@ export function createEngineRunsStore(
       failure.value = failureOf(cause)
       if (failure.value === `refused`) show(null)
     } finally {
-      if (read === reads) reading = false
+      if (read === reads) {
+        reading = false
+        if (more.value === `loading`) void readNext()
+      }
     }
   }
 
@@ -210,20 +216,42 @@ export function createEngineRunsStore(
     return load(Math.max(RUN_PAGE_SIZE, shown))
   }
 
-  /** Shows `next`'s runs: a changed query reads its first page; the same query reads nothing. */
+  /**
+   * Shows `next`'s runs: a changed query reads its first page, or, while the page is closed, only
+   * drops the runs of the last visit; the same query reads nothing.
+   */
   function setQuery(next: RunsQuery): Promise<void> {
     const changed = JSON.stringify(next) !== JSON.stringify(query)
     query = next
-    return changed ? load(RUN_PAGE_SIZE) : Promise.resolve()
+    if (!changed) return Promise.resolve()
+    if (!isOpen()) return Promise.resolve(reset())
+    more.value = `idle`
+    return load(RUN_PAGE_SIZE)
   }
 
   /**
-   * Appends the next page, once the first has arrived and while nothing else is reading. The
+   * "Show more": appends the next page. While the list is being read, the press is kept and the
+   * page is read when that read ends.
+   */
+  function loadMore(): Promise<void> {
+    if (opened === 0 || more.value === `loading`) return Promise.resolve()
+    if (!reading) return readNext()
+    more.value = `loading`
+    return Promise.resolve()
+  }
+
+  /**
+   * Reads the page after the runs shown; with no page left, or while the runs shown are another
+   * filter's (the read for the new one failed), `more` goes back to `idle`. The
    * server answered, so the runs shown count as fresh. Save the longer list while it fits one page.
    */
-  async function loadMore(): Promise<void> {
+  async function readNext(): Promise<void> {
     const cursor = meta.value?.next
-    if (opened === 0 || !cursor || reading || more.value === `loading`) return
+    const sameFilters = JSON.stringify(answered.value) === JSON.stringify(query.filters)
+    if (opened === 0 || !cursor || !sameFilters) {
+      more.value = `idle`
+      return
+    }
     const read = reads
     const current = () => read === reads && opened > 0
     const asked = query
@@ -252,6 +280,7 @@ export function createEngineRunsStore(
   /** The page opened: read now, and on every refresh until the returned close runs. */
   function open(): () => void {
     opened++
+    more.value = `idle`
     void load(RUN_PAGE_SIZE)
     let closed = false
     return () => {
