@@ -1185,8 +1185,9 @@ Right after a merge, the close-out (`close-out.ts`) takes each of the PR's issue
 `in-progress` when the issue has it, and posts one `<!-- agent -->` comment naming the merged PR,
 unless a comment already starts with those two lines, so a second pass posts nothing. Then, in the
 main checkout `/srv/code/<repository>`, it removes the worktree that has the PR's branch checked
-out, but only when it is not the main checkout, `git status --porcelain` is empty and its HEAD is
-the merged head; then it deletes the local branch when its tip is the merged head, and runs
+out, but only when it is not the main checkout, its HEAD is the merged head and no file in it keeps
+it, by the same rule as the daily sweep ([Worktree sweep](#worktree-sweep)); then it deletes the
+local branch when its tip is the merged head, and runs
 `git worktree prune`. Anything else is kept, with a line saying why, and a failed call is a line
 that stops nothing else. A missing main checkout is one line. The close-out does not fast-forward
 the main checkout or run an `after-merge` task.
@@ -1619,16 +1620,27 @@ when all of these hold:
   log cannot be read, or the runs cannot be read at all, nothing is removed that day;
 - its branch has a PR from this repository (a fork's PR of the same branch name counts for nothing)
   that is merged or closed, and none that is open;
-- `git status --porcelain` is empty, so it has no uncommitted or untracked file;
-- every git-ignored path in it (`git status --porcelain --ignored=matching`) lies in a folder named
-  `node_modules`, `_fresh`, `dist`, `.venv`, `__pycache__`, `.deno` or `.cache` (`REBUILDABLE`),
-  which a build or an install makes again. Any other ignored file, such as a raw recording, an
-  `.env` or an `.age` copy, keeps the worktree, and the line names up to three of them;
+- no file in it keeps it, by the rule below;
 - its HEAD is that PR's last head or has no commit missing from `origin`.
 
+One rule (`dirtyWhy`) decides which files keep a worktree, here and in the close-out after a merge.
+An uncommitted or untracked file keeps it, and so does a `git status` that cannot be read. A
+git-ignored file, such as a raw recording or a hand-made `.env`, keeps it too, and the line names up
+to three of them. An ignored path does not count when one of these holds:
+
+- a build, an install, a test or a lint run makes it again: it lies in a folder named
+  `node_modules`, `_fresh`, `dist`, `.venv`, `__pycache__`, `.deno`, `.cache`, `.pytest_cache`,
+  `.ruff_cache`, `test-results`, `playwright-report`, `.jscpd-report` or `.lighthouseci`, in a folder
+  whose name ends in `.egg-info`, or in `e2e/report` or `e2e/results`. A `report` or `results` folder
+  anywhere else counts;
+- the main checkout has the same file or folder at the same path, byte for byte;
+- it is a file whose encrypted copy, the same path with `.age` added, is tracked in the worktree's
+  commit, so it was decrypted from that copy. The two are not compared: an edit to the decrypted file
+  that nobody encrypted again is lost with the worktree. This limit is known and accepted.
+
 It removes the worktree with `git worktree remove`, never `--force`, so git itself refuses one with
-changes. That deletes the worktree's ignored files too, and the rule above leaves only those
-rebuildable folders among them. Then it deletes the local branch with `git update-ref -d` and the HEAD it checked as the
+changes. That deletes the worktree's ignored files too, which is why the rule above looks at them.
+Then it deletes the local branch with `git update-ref -d` and the HEAD it checked as the
 old value, so a branch that moved meanwhile stays; then it runs `git worktree prune`. Everything
 else is kept, with one `sweep:` log line saying why. A worktree with no PR whose last commit is 14
 days old or more is kept too, and the daily report lists it under "Obstacles" (`idleWorktrees`,
