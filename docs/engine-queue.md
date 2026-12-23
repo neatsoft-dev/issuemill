@@ -1007,9 +1007,10 @@ read can drop a wip check, and a GitHub Actions run with a cancelled check when 
 Actions run, so a head red only on those is read fresh. A red head that awaits diagnosis is held
 from its snapshot while its head and failed check addresses stay the same and every check is
 finished, for up to an hour after the diagnosis, because a failed read can look like one. A new
-commit, a rerun, a restart of the dispatcher or that hour passing diagnoses it again. A head whose
-red checks a fresh read can all drop is never held this way, nor held from its snapshot as red
-while it waits for a merge of main. A diagnosed head that now conflicts takes the conflict path.
+commit, a rerun or that hour passing diagnoses it again. The diagnoses are kept in
+`red_diagnoses`, so a restart of the dispatcher does not. A head whose red checks a fresh read can
+all drop is never held this way, nor held from its snapshot as red while it waits for a merge of
+main. A diagnosed head that now conflicts takes the conflict path.
 A mergeable PR still waiting on checks at the gated head
 can hold without separate reads of the PR and main. Its pending clock runs as usual and
 Woodpecker checks its live pipelines for redundant work. Once the title loses `[WIP]`, cleanup
@@ -1058,8 +1059,8 @@ until the shared wait, and the first `BEHIND` answer after that wait leaves the 
 merge unread. Every merge still has its own fresh read right before it.
 
 Each lane first settles every PR that its snapshot or a lead record decides, then reads the others
-one by one. The dispatcher normally stops reading new candidates after 15 seconds and starting
-individual actions after 30 seconds; past 30 seconds it still logs the PRs a push hold or the used
+one by one. The dispatcher normally stops reading new candidates after 20 seconds and starting
+individual actions after 40 seconds; past 40 seconds it still logs the PRs a push hold or the used
 base merge covers, which cost no read. It finishes each action and its close-out. The limits count
 up to ten seconds of snapshot preparation so a slow GitHub response still leaves time to act. The
 log includes the full elapsed time, a line with the batch reads and each lane's time, PR count and
@@ -1069,7 +1070,7 @@ time. A restart rebuilds this order from the live
 queue and checks any saved batch sources first.
 
 The first row that applies decides. Each repository's PRs run as one lane, in rank order, and up
-to 4 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
+to 8 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
 lane the steps below run one after another, so a repository never has two GitHub writes at once;
 only the pipeline cleanups of batch-held heads overlap them. A stop
 logs one line with the PRs left across all lanes. In a lane each admitted PR is read before the
@@ -1200,7 +1201,7 @@ read again, so a second pass posts no second comment.
 
 #### Reviewed batches
 
-On each gate sweep, up to four repositories progress independently. In a live project with
+On each gate sweep, up to eight repositories progress independently. In a live project with
 merge on green, named required checks and merge commits enabled, the dispatcher reads up to
 eight green PRs for one batch before merging them individually or updating their branches.
 Each still needs its own current gate. The usual issue, duplicate, lead, main and stop checks
@@ -2675,6 +2676,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | `tick_decisions`  | One row per decision (kind 1–16) but a live project's `skipped` one, all rows of a tick sharing `tick_id`; kept for 30 days ([what a pass writes](#what-a-pass-writes)) |
 | `tick_passes`     | One row per pass: start, duration, decisions counted by kind, stop or hold reason, `ci_pending` (the CI backlog the pass read) and `ci_pending_by_repo` (its split by repository), both `NULL` when it read none; kept for 30 days |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
+| `red_diagnoses`   | One row per PR whose red head awaits diagnosis: `pr`, `key` (the head and its failed check addresses) and `at`, replaced after each merge pass |
 | `tick_plan_inputs` | One row per focus repository: the candidates of the last planning run the starter claimed, when, and the order its answer gave |
 | `queue_projects`  | Per project, `shadow`, `holds_carried_at` and `repo_id`, its repository's GitHub id ([Renamed repositories](#renamed-repositories)); a project without a row is in shadow mode |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |

@@ -3178,6 +3178,15 @@ CREATE TABLE ci_red_heads (
     CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 12)
 );
 
+-- spy4x/issuemill#1806: merge on green's "awaits diagnosis" answers, so a restart of the dispatcher
+-- does not judge every red head again (docs/engine-queue.md).
+CREATE TABLE red_diagnoses (
+    pr TEXT PRIMARY KEY,
+    -- The head and its sorted failed check addresses.
+    key TEXT NOT NULL,
+    at TIMESTAMPTZ(3) NOT NULL
+);
+
 -- The new engine's idle hold on a project (libs/server/engine-queue/idle-hold.ts): no new lead
 -- run of it starts before `until`. The row stays after the hold ends: the next idle streak counts
 -- only runs started after it. Resuming the engine sets every later `until` to the resume time.

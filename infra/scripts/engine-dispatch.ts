@@ -47,7 +47,6 @@ import {
 } from "../../libs/server/engine-queue/dispatcher.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
-import type { Diagnosis } from "../../libs/server/engine-queue/merge-green.ts"
 import { pinBumper } from "../../libs/server/engine-queue/pin-bump.ts"
 import { releaseBumper } from "../../libs/server/engine-queue/release-bump.ts"
 import { releasePublisher } from "../../libs/server/engine-queue/release-publish.ts"
@@ -301,7 +300,6 @@ export async function main(signal: AbortSignal): Promise<number> {
       signal,
     })
     const mainQueue = new Map<string, string>()
-    const diagnosed = new Map<string, Diagnosis>()
     const previousBases = new Map<string, string[]>()
     await dispatch({
       refreshUsage: usagePoll({ record: recordAccounts, refresh, log: console.error }),
@@ -311,7 +309,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         for (const line of await sweep()) console.log(`sweep: ${line}`)
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
-          { ...tick, replaceStandby, mainQueue, diagnosed, previousBases, updates },
+          { ...tick, replaceStandby, mainQueue, previousBases, updates },
           starter,
           console.log,
           hostCiReads(),

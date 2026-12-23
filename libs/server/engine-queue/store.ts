@@ -12,7 +12,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import type { HeldPass } from "./load-hold.ts"
-import { type CheckRule, LeadState, RedAct, type RedHeads } from "./merge-green.ts"
+import { type CheckRule, type Diagnosis, LeadState, RedAct, type RedHeads } from "./merge-green.ts"
 import type { PlanInput } from "./mirror.ts"
 import { PLAN_MIN_GAP_MS, type PlanHashes, type PlanState } from "./plan.ts"
 import {
@@ -613,6 +613,25 @@ export async function liveProjects(
   const rows = await sql<{ project: string }[]>`
     SELECT project FROM queue_projects WHERE NOT shadow`
   return new Set(rows.map((row) => row.project))
+}
+
+/** Merge on green's "awaits diagnosis" answer per PR, kept in `red_diagnoses` over restarts. */
+export async function readDiagnoses(sql: postgres.Sql): Promise<Map<string, Diagnosis>> {
+  const rows = await sql<{ pr: string; key: string; at: Date }[]>`
+    SELECT pr, key, at FROM red_diagnoses`
+  return new Map(rows.map(({ pr, key, at }) => [pr, { key, at: at.getTime() }]))
+}
+
+/** Replaces what {@link readDiagnoses} answers with `diagnosed`, all of it or nothing. */
+export async function saveDiagnoses(
+  sql: postgres.Sql,
+  diagnosed: ReadonlyMap<string, Diagnosis>,
+): Promise<void> {
+  const rows = [...diagnosed].map(([pr, { key, at }]) => ({ pr, key, at: new Date(at) }))
+  await sql.begin(async (tx) => {
+    await tx`DELETE FROM red_diagnoses`
+    if (rows.length) await tx`INSERT INTO red_diagnoses ${tx(rows)}`
+  })
 }
 
 /** Projects registered for the queue or added to the project list. */

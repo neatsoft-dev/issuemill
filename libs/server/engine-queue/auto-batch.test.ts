@@ -2,7 +2,13 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { BatchPorts, BatchState } from "./auto-batch.ts"
 import { ghCli } from "./github.ts"
-import { type MergeCandidate, type MergeDeps, mergeGreen, RedAct } from "./merge-green.ts"
+import {
+  MERGE_LANES,
+  type MergeCandidate,
+  type MergeDeps,
+  mergeGreen,
+  RedAct,
+} from "./merge-green.ts"
 import { fakeCi, fakeLeads, fakeRedHeads, ROOM_NOW, roomOf } from "./testing/fake-ci.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 
@@ -687,7 +693,7 @@ Deno.test(`#1566 a slow unsupported plan gives fresh singles a turn on the next 
   let now = ROOM_NOW
   f.ports.now = () => now
   f.batches.git.plan = async () => {
-    now = new Date(now.getTime() + 35_000)
+    now = new Date(now.getTime() + 45_000)
     return null
   }
   await f.pass()
@@ -875,11 +881,11 @@ Deno.test(`#1566 slow lanes cannot starve a merged batch whose sources disappear
   f.batches.locked = async (name, run) => {
     if (name === repo) return await saved(name, run)
     await run(null, async () => {})
-    now = new Date(now.getTime() + 35_000)
+    now = new Date(now.getTime() + 45_000)
   }
   const [first] = f.candidates
   f.candidates.length = 0
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < MERGE_LANES; i++) {
     const pr = `acme/busy${i}#1`
     f.candidates.push({ ...first, pr, item: pr })
   }

@@ -511,10 +511,11 @@ export const WIP_TRIGGER_AFTER_MS = 10 * 60 * 1000
 export const UNKNOWN_WAIT_MS = 5_000
 
 /**
- * How many repositories the merge pass works on at once. A cap keeps GitHub's request rate bounded:
- * an earlier pass exhausted its GraphQL capacity (spy4x/issuemill#1566).
+ * How many repositories the merge pass works on at once: room for all of them, because one that
+ * waits for a lane may not be read before the limits below. The cap still bounds how many GitHub
+ * calls overlap: an earlier pass exhausted its GraphQL capacity (spy4x/issuemill#1566).
  */
-export const MERGE_LANES = 4
+export const MERGE_LANES = 8
 
 /**
  * Pipeline cleanups for batch-held heads in flight at once, over all lanes. Each takes several
@@ -2030,6 +2031,15 @@ const UNKNOWN_REREADS = 2
 /** How long after a pass began its batch may still start another read. */
 const UNKNOWN_REREAD_MS = 7_000
 
+/** No fresh read of an unpinned PR starts later than this into a pass. */
+const FRESH_READ_LIMIT_MS = 20_000
+
+/**
+ * No action starts later than this into a pass. Passes ran up to 8 to 17 s past a 30 s limit at
+ * worst, so 40 s keeps a pass under a minute.
+ */
+const ACTION_LIMIT_MS = 40_000
+
 /**
  * Acts on `candidates` after the tick has committed: each repository's PRs one after another as
  * one lane, up to {@link MERGE_LANES} lanes at once. A pass without one reads
@@ -2157,7 +2167,7 @@ export async function mergeGreen(
   }
   const batchSummary = `batch ${seconds(readBegan)} s, ${batchReads} read(s) of ` +
     `${refs.length} PR(s), ${unknownRefs().length} still UNKNOWN`
-  // Even a slow prefetch leaves at least five seconds for inspection and fifteen for actions.
+  // Even a slow prefetch leaves at least ten seconds for inspection and twenty for actions.
   // Measure the full pass from began, including the last in-flight merge and its close-out.
   const start = Math.max(began.getTime(), ports.now().getTime() - 10_000)
   const elapsed = () => ports.now().getTime() - start
@@ -2223,7 +2233,7 @@ export async function mergeGreen(
       left += remaining.size
     }
     const stopped = () => {
-      if (!deps.signal?.aborted && elapsed() < 30_000) return false
+      if (!deps.signal?.aborted && elapsed() < ACTION_LIMIT_MS) return false
       // A landed batch may have no source refs left to promote on the next pass.
       if (state && `plan` in state) deferred.set(repo, state.plan.head)
       yieldLane()
@@ -2263,7 +2273,7 @@ export async function mergeGreen(
     for (const pr of fresh) {
       if (stopped()) return
       // Reserve the second half for work already identified, including an existing plan.
-      if (elapsed() >= 15_000 && !pinned.has(pr.pr)) break
+      if (elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(pr.pr)) break
       deferred.delete(pr.pr)
       // It asks for main's turn again if it still has to wait.
       waiting.delete(pr.pr)
