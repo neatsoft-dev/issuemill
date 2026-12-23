@@ -19,6 +19,17 @@ interface Triage {
   request: unknown
   deferred?: boolean
   whileStopped: boolean
+  prerequisite?: string | null
+}
+
+/** The key and the exact request `waiting_triage` holds a row's disposition under. */
+export function triageRequest(row: WaitingRow) {
+  const { kind, issue, runId, title, reason, context, options } = row
+  const choices = options.map(({ label, detail }) => [label, detail])
+  return {
+    key: row.ask ? `ask:${row.askId}` : `blocked:${issue}`,
+    request: [kind, issue, runId, title, reason, context, choices],
+  }
 }
 
 /** An open ask as read. */
@@ -207,12 +218,14 @@ export function waitingRows(
       ),
     })
   }
-  const hidden = new Map(triage.map(({ project, key, request, whileStopped, deferred }) => [
+  const hidden = new Map(triage.map(({ project, key, request, ...disposition }) => [
     JSON.stringify([project, key, request]),
-    { whileStopped, deferred },
+    disposition,
   ]))
-  const candidates = rows.filter((row) => {
-    const { project, kind, issue, runId, title, reason, context, options } = row
+  // Rows hidden only while the manual issue at this URL is listed with them.
+  const behind = new Map<WaitingRow, string>()
+  const triaged = rows.filter((row) => {
+    const { project, kind, title, reason, options } = row
     if (row.answer || kind === `outside`) return true
     if (kind === `gate-failed`) {
       return title.startsWith(`Which change should resolve the repeated review finding`)
@@ -231,14 +244,18 @@ export function waitingRows(
     if (kind === `blocked` && /^(failed|timeout|budget|turns): no answer$/.test(reason)) {
       return false
     }
-    const key = row.ask ? `ask:${row.askId}` : `blocked:${issue}`
-    const choices = options.map(({ label, detail }) => [label, detail])
-    const request = [kind, issue, runId, title, reason, context, choices]
+    const { key, request } = triageRequest(row)
     const match = hidden.get(JSON.stringify([project, key, request]))
     if (!match) return true
-    if (match.whileStopped) return !stopped.has(project)
-    return approval && !match.deferred
+    const keep = match.whileStopped ? !stopped.has(project) : approval && !match.deferred
+    if (keep || !match.prerequisite) return keep
+    behind.set(row, match.prerequisite)
+    return true
   })
+  const manualUrls = new Set(
+    triaged.flatMap((row) => row.kind === `manual` && !row.answer && row.url ? [row.url] : []),
+  )
+  const candidates = triaged.filter((row) => !manualUrls.has(behind.get(row) ?? ``))
   // A manual issue is the stable copy. Two runs may ask for exactly the same action.
   const step = ({ project, issue, title }: WaitingRow) => JSON.stringify([project, issue, title])
   const manual = new Map(
@@ -340,7 +357,7 @@ export async function readWaiting(
   const keys = [...asks.map((a) => `ask:${a.id}`), ...blocked.map((b) => `blocked:${b.issue}`)]
   const triage = keys.length === 0 ? [] : await sql<Triage[]>`
     SELECT project, row_key AS key, request, disposition = 'deferred' AS deferred,
-           while_stopped AS "whileStopped"
+           while_stopped AS "whileStopped", prerequisite
     FROM waiting_triage WHERE row_key = ANY(${keys}::text[])`
   const failures: WaitingFailure[] = checks.flatMap((row) =>
     row.error ? [{ repo: row.repo, at: row.checkedAt.toISOString(), error: row.error }] : []

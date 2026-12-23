@@ -1557,6 +1557,8 @@ gives its row back. One whose run ended, with any status (a run at the usage lim
 once), and whose head did not move, gives it back once, which its own row (act 4) records, so a
 head gets two repair runs at most. A head still red after the second gets one diagnosis.
 The dispatcher checks for these and for stalled PRs without a passed gate every three hours.
+The same sweep first [rechecks the owner's visible requests](engine-asks.md#the-sweeps-recheck); a
+failure there is logged and the repairs still run.
 It reads the current PR before claiming work, skips forks, drafts, batches, other authors and
 owner holds, and shares the repair claims with merge on green. Diagnosis includes both recent
 run outcomes and the check logs to inspect. It never grants approval or records an owner answer.

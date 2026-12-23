@@ -2984,6 +2984,45 @@ Deno.test(`recovery respects live owner holds, pending checks and both PR and is
   })
 })
 
+Deno.test(`recovery rechecks owner requests, and repairs still run when that throws`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const ask = uuidV7()
+    await sql`INSERT INTO asks (id, project, source, kind, question, created_at)
+      VALUES (${ask}, 'shop', 'ask:session', 'action', 'Send PR #44 to Sam.', ${NOW})`
+    const fake = shopGh()
+    fake.prStates.set(`acme/shop#44`, { state: `MERGED` })
+    const lines: string[] = []
+    const { deps } = starter(sql, () => Promise.resolve())
+    deps.log = (line) => lines.push(line)
+    const sweep = (at: Date) =>
+      recover(
+        { ...tickDeps(sql, at), github: ghCli(fake.exec) },
+        deps,
+        { why: () => Promise.resolve(null), take: () => {} },
+        startRoom(sql, deps),
+        new AbortController().signal,
+      )
+    await sweep(NOW)
+    expect(await sql`SELECT disposition FROM waiting_triage`).toEqual([{
+      disposition: `completed`,
+    }])
+
+    const run = uuidV7()
+    await runRow(sql, run, RunStatus.Failed)
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop'`
+    await sql`DROP TABLE waiting_triage`
+    const starts: string[] = []
+    deps.start = starter(sql, (input) => {
+      starts.push(input.name)
+      return Promise.resolve()
+    }).deps.start
+    await sweep(new Date(NOW.getTime() + 4 * 60 * 60_000))
+    expect(lines).toContain(`recovery: could not recheck owner requests`)
+    expect(starts).toEqual([`diagnose ${run}`])
+  })
+})
+
 /** One sweep at `at` over {@link GATE_PR} with `changes`. Without `files`, reading them fails. */
 async function sweepClaimPr(
   sql: postgres.Sql,

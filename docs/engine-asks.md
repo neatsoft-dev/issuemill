@@ -107,6 +107,25 @@ A manual issue takes precedence over copies with the same project, issue and tit
 give a different reason. Identical actions on that issue with the same context appear once.
 Live answers stay available for Undo.
 
+### The sweep's recheck
+
+The dispatcher's [three-hour sweep](engine-queue.md#a-red-pipeline) rereads the visible,
+unanswered rows (`libs/server/engine-queue/action-recheck.ts`) and records a disposition with its
+reason for the three shapes below. Text over 2,000 characters and any other wording stays visible.
+The rules run in this order:
+
+| The request | Disposition | Hidden |
+| ----------- | ----------- | ------ |
+| An action whose every sentence only forwards one PR of its project's repository ("Send PR #44 to Sam in chat for him to merge."), once that PR is merged | `completed` | For good. An open or closed PR, or a failed lookup, keeps the row. So does a queue item, of either engine's queue, that the action's run still holds or blocks. |
+| An action or blocked item of a stopped project whose first sentence asks a maintainer, a customer or a workflow owner to approve, merge or apply, with no later order and, outside double quotes, no mention of the owner ("owner", "you") and no credential, key, token, payment, sign-in or device word | `deferred`, `while_stopped` | Until the project resumes. |
+| An action or blocked item that only points at a visible manual issue ("… cannot move until `#7` is done", or a last sentence "Tracked in `owner/repo#7`.") | `repeated`, `prerequisite` | While that manual row is listed and unanswered. Once the issue closes, or for a reader who cannot see it, the request returns at once. |
+
+The sweep never replaces a person's disposition of the same request unless it is conditional
+(`while_stopped` or `prerequisite`). It never answers, closes an ask, posts on GitHub or releases a
+queue hold, and it never touches an `outside` row.
+
+### By hand
+
 For a request that needs judgment, a host process can record an exact disposition in
 `waiting_triage`. Use the private, unredacted `WaitingRow` from the host. Record `agent` for work an
 agent can do, `repeated` for a request already covered elsewhere, or `deferred` while a prerequisite
@@ -115,17 +134,21 @@ a repeated review question and a decision whose first option starts with Approve
 Only an explicit deferral of that exact request can hide an approval, for example pending outside
 permission. The approval stays unresolved. Remove the deferral when the prerequisite is met.
 
-Bind all five parameters. Set `while_stopped` only for a deferral tied to a project stop.
-Resuming that project restores its stop-dependent requests. The key is `ask:<askId>` for an
+Bind all seven parameters. Set `while_stopped` only for a deferral tied to a project stop.
+Resuming that project restores its stop-dependent requests. `reason` says why in plain words. Set
+`prerequisite` to a manual issue's URL, as its row holds it, to hide the request only while that row
+is listed, else `NULL`. The disposition may also be `completed`. The key is `ask:<askId>` for an
 ask or `blocked:<issue>` for a block. The request is the JSON array
 `[kind, issue, runId, title, reason, context, options.map(o => [o.label, o.detail])]`.
 
 ```sql
-INSERT INTO waiting_triage (project, row_key, request, disposition, while_stopped)
-VALUES ($1, $2, $3::jsonb, $4, $5)
+INSERT INTO waiting_triage
+    (project, row_key, request, disposition, while_stopped, reason, prerequisite)
+VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7)
 ON CONFLICT (project, row_key) DO UPDATE
 SET request = excluded.request, disposition = excluded.disposition,
-    while_stopped = excluded.while_stopped;
+    while_stopped = excluded.while_stopped, reason = excluded.reason,
+    prerequisite = excluded.prerequisite;
 ```
 
 Recheck deferred prerequisites on the host. To restore the request, delete its disposition by

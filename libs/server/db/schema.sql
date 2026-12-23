@@ -2758,8 +2758,11 @@ CREATE TABLE waiting_triage (
     project TEXT NOT NULL,
     row_key TEXT NOT NULL,
     request JSONB NOT NULL,
-    disposition TEXT NOT NULL CHECK (disposition IN ('agent', 'repeated', 'deferred')),
+    disposition TEXT NOT NULL CHECK (disposition IN ('agent', 'repeated', 'deferred', 'completed')),
     while_stopped BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT while_stopped OR disposition = 'deferred'),
+    reason TEXT NOT NULL DEFAULT '',
+    -- The URL of the manual issue a repeated request is hidden behind.
+    prerequisite TEXT,
     PRIMARY KEY (project, row_key)
 );
 
