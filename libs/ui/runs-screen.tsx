@@ -3,7 +3,8 @@
  * top, a page at a time: "Show more" below the table, or scrolling to it, reads the next page. A
  * search and filters by status, project, kind and period narrow it on the server; each choice
  * shows how many runs it would leave. `f` focuses the search, `x` clears every filter, and
- * `j`/`k`/Enter move through the rows read so far and open one.
+ * `j`/`k`/Enter move through the rows read so far and open one. Only the rows near the viewport
+ * are in the page.
  *
  * @module
  */
@@ -221,14 +222,15 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     counts && Object.hasOwn(counts, value) ? counts[value] : 0
   const set = (change: Partial<RunFilters>) => onFilters({ ...filters, ...change })
   // The row count when "Show more" was pressed: the first new row takes the focus once it arrives,
-  // even when it was the last page and the button is gone.
+  // even when it was the last page and the button is gone. The table moves it when `focusKey`
+  // changes, so each press clears the key: the same run can be asked for again after a new search.
   const focusFrom = useRef<number | null>(null)
+  const [focusKey, setFocusKey] = useState<string>()
   useEffect(() => {
     const from = focusFrom.current
     if (from === null || runs.length <= from) return
     focusFrom.current = null
-    bar.current?.parentElement?.querySelectorAll<HTMLElement>(`[data-e2e="runs-row-link"]`)[from]
-      ?.focus()
+    setFocusKey(runs[from].id)
   }, [runs.length])
   useEffect(() => {
     if (props.more === `failed`) focusFrom.current = null
@@ -394,6 +396,8 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
         captionHidden
         rowKey={(run) => run.id}
         rowDataE2E="runs-row"
+        // An estimate for the rows not yet measured: a phone's two-line row.
+        windowing={{ rowHeight: 76, focusKey }}
         cursor={{
           onOpen: (run) => navigate?.(runHref(run.id)),
           enabled: singleKeys,
@@ -418,7 +422,10 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
           <ShowMore
             more={props.more}
             onMore={props.onMore}
-            onPress={() => focusFrom.current = runs.length}
+            onPress={() => {
+              focusFrom.current = runs.length
+              setFocusKey(undefined)
+            }}
             rows={runs.length}
           />
         )
