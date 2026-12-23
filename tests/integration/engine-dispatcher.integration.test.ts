@@ -4146,6 +4146,39 @@ Deno.test(`after a paused pass, a batch PR with the owner's label stays saved as
   })
 })
 
+for (const [what, pr] of [[`an unpublished`, null], [`a published`, 12]] as const) {
+  Deno.test(`a failed gate read of one source keeps ${what} saved batch`, async () => {
+    await withSchema(async (sql) => {
+      const pass = await savedBatch(sql, pr)
+      // The search lists both sources, GitHub returns only #7.
+      pass.fake.search = [7, 8].map((number) => ({
+        number,
+        repository: { nameWithOwner: `acme/shop` },
+        url: `x`,
+      }))
+      const head = `e`.repeat(40)
+      const comments = [{
+        author: { login: `acme` },
+        body: `<!-- agent -->\n<!-- gate-passed ${head} -->`,
+      }]
+      pass.fake.gateViews.set(`acme/shop#7`, {
+        ...pass.fake.gateViews.get(GATE_PR) as object,
+        headRefOid: head,
+        comments,
+      })
+      pass.fake.mergeViews.set(`acme/shop#7`, {
+        ...pass.fake.mergeViews.get(GATE_PR) as object,
+        headRefOid: head,
+        comments,
+      })
+      await pass.pass(NOW)
+      expect(await pass.saved()).toEqual([pass.state])
+      expect(pass.writes()).toEqual([])
+      expect(await pass.swept()).toEqual([NOW])
+    })
+  })
+}
+
 Deno.test(`a failed gate search keeps a saved batch and waits out the cooldown`, async () => {
   await withSchema(async (sql) => {
     const pass = await savedBatch(sql, null)

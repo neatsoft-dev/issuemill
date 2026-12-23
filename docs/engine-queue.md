@@ -168,7 +168,8 @@ finds the PR through it, but it lists closing issues and other PRs' closing issu
 name, and a run stored its PR under the name `gh pr create` printed: merge on green maps each such
 ref to the old name (`underRepo` in `refs.ts`) before comparing it, as the queue build does with
 "blocked by" lists. A failed search, a failed
-lookup, or a failed read of one PR, is a line of the output's `queue`; the other PRs are still
+lookup, or a failed read of one PR, is a line of the output's `queue` (an unread PR is also named to
+the [batch step](#reviewed-batches)); the other PRs are still
 read, and the sweep never fails the pass.
 
 If the dispatcher stops before the tick commits, the tick releases its own sweep time so the
@@ -1219,7 +1220,8 @@ The dispatcher saves the pinned base, sources and combined head in `queue_batche
 One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
 Each sweep advances the independent code and design reviews or checks the combined PR's CI.
 A pass whose sweep could not list the PRs, or whose merges a pause stops, leaves the saved batch
-as it is.
+as it is. A failed read of one of its sources also leaves it as it is, holding its sources,
+until a later sweep reads it or the batch's two hours end.
 Both readers prefer Claude. When the configured Claude reviewer is out of quota, each
 can use an eligible Codex account in the same [group pool](engine-providers.md#group-pools).
 Only these two tool-free readers can switch. A full queue defers the next reader. If no

@@ -810,6 +810,8 @@ const DIAGNOSIS_MS = 60 * 60_000
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
   batches?: BatchPorts
+  /** PRs this pass's sweep listed but could not read: a saved batch holding one waits. */
+  unread?: readonly string[]
   /** Deferred PRs keyed by ref and saved batches keyed by repository, oldest first. */
   deferred?: Map<string, string>
   /** Batch publications still holding their repository lock, joined at dispatcher shutdown. */
@@ -851,6 +853,8 @@ const MAIN_WAIT = `held: waiting for the next merge of main`
 
 interface MergeSweep extends MergeDeps {
   snapshots: Awaited<ReturnType<GitHub[`mergeSnapshots`]>>
+  /** The PRs the sweep or this pass could not read. */
+  failedReads: Set<string>
   /** The repositories this pass merged a PR of. */
   merged: Set<string>
   mainAttempted: Set<string>
@@ -2106,6 +2110,7 @@ export async function mergeGreen(
     },
     merged: new Set(),
     snapshots: new Map(),
+    failedReads: new Set(ports.unread),
     mainAttempted: new Set(),
     mainTurn(ref) {
       const repo = repoOf(ref)
@@ -2303,6 +2308,7 @@ export async function mergeGreen(
           publishing,
           ready,
           unsettled: remaining,
+          unread: deps.failedReads,
           now: deps.now,
           log: deps.log,
           pace: deps.pace,
@@ -2493,7 +2499,10 @@ async function settleOrLog(
   behindUpdated = new Set<string>(),
   outOfDate = false,
 ): Promise<Defer | null> {
-  const failed = (error: unknown) => [`${pr.pr} failed: ${messageOf(error)}`]
+  const failed = (error: unknown) => {
+    deps.failedReads.add(pr.pr)
+    return [`${pr.pr} failed: ${messageOf(error)}`]
+  }
   const result = await settlePull(pr, deps, defer, behindUpdated, outOfDate).catch(failed)
   if (!Array.isArray(result)) return result
   for (const line of result) deps.log(oneLine(`${SOURCE}: ${line}`))

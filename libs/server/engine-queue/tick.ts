@@ -246,6 +246,8 @@ export interface TickResult {
   lines: string[]
   waiting: WaitingOutcome
   toMerge: MergeCandidate[]
+  /** The PRs the gate sweep listed but could not read. */
+  unread: string[]
   /**
    * The sweep this pass won and can act on: its PRs were listed and no pause stops the merges.
    * Merge on green runs saved batches only then, and gives it back if a deploy refuses its merges.
@@ -774,6 +776,7 @@ async function onePass(
       lines,
       waiting,
       toMerge,
+      unread: swept.unread ?? [],
       sweptAt: reads?.swept.reserved && !reads.swept.failed && !pauseStopsMerges(inputs.paused)
         ? now
         : null,

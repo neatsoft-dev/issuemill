@@ -355,3 +355,30 @@ Deno.test(`a failed search is a line and reads no PR`, async () => {
   })
   expect(fake.calls.length).toBe(1)
 })
+
+Deno.test(`a failed single read names its PR as unread, in a page and alone`, async () => {
+  for (const refs of [[`acme/rostok#4`, PR], [`acme/rostok#4`]]) {
+    const result = await find(github({ [PR]: view() }, refs))
+    expect(result.unread).toEqual([`acme/rostok#4`])
+  }
+})
+
+Deno.test(`a failed page of gate views names all its PRs as unread`, async () => {
+  const fake = github({ [PR]: view() }, [PR, `acme/rostok#4`])
+  const result = await findGatePassed({
+    ...ghCli(fake.exec),
+    gateViews: () => Promise.reject(new Error(`HTTP 502`)),
+  })
+  expect(result.unread).toEqual([PR, `acme/rostok#4`])
+})
+
+Deno.test(`a renamed repository's unread PR is named under the registered name`, async () => {
+  const fake = renamed()
+  fake.gateViews.clear()
+  const result = await findGatePassed(ghCli(fake.exec), [`tally`])
+  expect(result.unread).toEqual([`acme/tally#485`])
+})
+
+Deno.test(`a sweep that reads every PR has no unread key`, async () => {
+  expect(`unread` in await find(github({ [PR]: view() }))).toBe(false)
+})

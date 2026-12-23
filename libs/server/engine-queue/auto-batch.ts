@@ -116,6 +116,8 @@ interface Sweep {
   ready: MergeCandidate[]
   /** The PRs this pass has not settled: `ready`, and those GitHub cannot judge yet. */
   unsettled: ReadonlySet<MergeCandidate>
+  /** The PRs GitHub did not return this pass, to the sweep or to the lane. */
+  unread: ReadonlySet<string>
   inspect(pr: MergeCandidate, base?: string): Promise<Source | null>
   /** Whether a fresh read shows an owner label. Throws when `pr` cannot be read. */
   ownerHeld(pr: MergeCandidate): Promise<boolean>
@@ -171,6 +173,16 @@ export async function autoBatch(
   const items = ready.map((pr) => pr.item)
   const enabled = async () =>
     !await sweep.stopped() && await ports.enabled(project, required, items)
+  const waitFor = (pr: string) => {
+    log(`could not read ${pr}, the batch waits`)
+    return true
+  }
+  // A PR GitHub did not return is not one that left the batch: keep it, up to its two hours.
+  if (batch && now().getTime() - batch.started < MAX_AGE) {
+    const missing = batch.plan.included.map(({ pr }) => `${repo}#${pr}`)
+      .find((pr) => sweep.unread.has(pr))
+    if (missing) return waitFor(missing)
+  }
   const fallback = async () => {
     sweep.refresh()
     // An unsupported or failed plan can use the entire pass. Leave time for singles next time.
@@ -247,6 +259,7 @@ export async function autoBatch(
       }
     } else {
       for await (const [pr, result] of readRepos(page, (source) => inspect(source))) {
+        if (result.status === `rejected` && state) return waitFor(pr.pr)
         if (result.status !== `fulfilled` || !result.value) continue
         sources.set(Number(pr.pr.split(`#`)[1]), result.value)
       }
@@ -319,10 +332,11 @@ export async function autoBatch(
       // Source gates and issue ownership can change while the combined checks are read.
       sweep.refresh()
       const fresh: Source[] = []
-      for await (const [, result] of readRepos(page, (source) => inspect(source, plan.base))) {
-        if (result.status !== `fulfilled` || !result.value) return await release(`source hold`)
-        fresh.push(result.value)
+      for await (const [pr, result] of readRepos(page, (source) => inspect(source, plan.base))) {
+        if (result.status === `rejected`) return waitFor(pr.pr)
+        if (result.value) fresh.push(result.value)
       }
+      if (fresh.length < page.length) return await release(`source hold`)
       batch.sources = fresh
       batch.reconciling = true
       await save(batch)

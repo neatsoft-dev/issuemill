@@ -92,6 +92,8 @@ export interface SweepFound {
   failed?: true
   /** All open PRs, including those without a gate, when the search and name lookups completed. */
   open?: string[]
+  /** The PRs GitHub listed but did not return, under the names `found` uses. */
+  unread?: string[]
 }
 
 const message = (error: unknown) =>
@@ -146,8 +148,8 @@ async function registeredNames(
  * ({@link gatePassedHead}) names its head is found. A hit that is no `<owner>/repo#n` is passed
  * over. A PR of a repository GitHub renamed is found under the name its `registered` project has
  * ({@link registeredNames}), so the red main, rules and queue items stored under that name match
- * it. A failed read of one PR is a line and the rest go on; a failed search is a line. Never
- * throws.
+ * it. A failed read of one PR is a line, names that PR in `unread`, and the rest go on; a failed
+ * search is a line. Never throws.
  */
 export async function findGatePassed(
   github: GitHub,
@@ -200,6 +202,8 @@ export async function findGatePassed(
       out.found.push(old ? { ...hit, listedAs } : hit)
     } catch (error) {
       out.lines.push(`${GATE_SOURCE} could not read ${pr}: ${message(error)}`)
+      out.unread ??= []
+      out.unread.push(registeredRef(pr))
     }
   }
   return out

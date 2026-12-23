@@ -135,6 +135,10 @@ function fixture() {
     ports,
     pass,
     singles,
+    stored: () => stored,
+    at(minutes: number) {
+      now = new Date(ROOM_NOW.getTime() + minutes * 60_000)
+    },
     expire() {
       now = new Date(ROOM_NOW.getTime() + 24 * 3600_000)
     },
@@ -1085,4 +1089,193 @@ Deno.test(`a full CI queue holds publication and keeps the passed review`, async
   await f.pass()
   expect(f.events.filter((event) => event.startsWith(`review`))).toHaveLength(2)
   expect(f.events.at(-1)).toBe(`publish`)
+})
+
+const second = `${repo}#2`
+
+/** A saved batch of #1 and #2: reviewing, or published as #3. The events so far are forgotten. */
+async function saved(published: boolean) {
+  const f = fixture()
+  await f.pass()
+  if (published) await f.pass()
+  f.events.length = 0
+  return f
+}
+
+/** The sweep lists `pr` but GitHub does not return it, so it is no candidate. */
+function unreadBySweep(f: ReturnType<typeof fixture>, pr: string) {
+  f.ports.unread = [pr]
+  const i = f.candidates.findIndex((each) => each.pr === pr)
+  if (i >= 0) f.candidates.splice(i, 1)
+}
+
+/** Fails the `nth` view read of `pr` from now on, once; the other reads answer. */
+function failRead(f: ReturnType<typeof fixture>, pr: string, nth: number) {
+  const { github } = f.ports
+  let reads = 0
+  f.ports.github = {
+    ...github,
+    mergeSnapshots: async () => new Map(),
+    mergeView: async (ref) => {
+      if (ref === pr && ++reads === nth) throw Error(`HTTP 502`)
+      return await github.mergeView(ref)
+    },
+  }
+}
+
+const green = (f: ReturnType<typeof fixture>) => {
+  f.batches.git.status = async () => {
+    f.events.push(`green`)
+    return `green`
+  }
+}
+
+Deno.test(`a source the sweep could not read leaves the saved batch exactly as it was`, async () => {
+  for (const published of [false, true]) {
+    const f = await saved(published)
+    const before = structuredClone(f.stored())
+    unreadBySweep(f, second)
+    await f.pass()
+    expect(f.stored()).toEqual(before)
+    expect(f.events).toEqual([])
+    expect(f.singles()).toEqual([])
+    expect(f.log.some((line) => line.includes(`could not read ${second}`))).toBe(true)
+  }
+})
+
+Deno.test(`a source the lane itself cannot read leaves the saved batch exactly as it was`, async () => {
+  for (const published of [false, true]) {
+    const f = await saved(published)
+    const before = structuredClone(f.stored())
+    f.gh.mergeViews.delete(second)
+    await f.pass()
+    expect(f.stored()).toEqual(before)
+    expect(f.events).toEqual([])
+    expect(f.singles()).toEqual([])
+  }
+})
+
+Deno.test(`a failed source inspection leaves a saved, unpublished batch as it was`, async () => {
+  const f = await saved(false)
+  const before = structuredClone(f.stored())
+  failRead(f, second, 2)
+  await f.pass()
+  expect(f.stored()).toEqual(before)
+  expect(f.events).toEqual([])
+  expect(f.singles()).toEqual([])
+})
+
+Deno.test(`a failed read before the combined merge keeps the batch, and the next pass merges it`, async () => {
+  const f = await saved(true)
+  const { github } = f.ports
+  green(f)
+  failRead(f, second, 2)
+  await f.pass()
+  expect(f.events).toEqual([`green`, `valid`, `green`])
+  expect(await f.batches.pending()).toEqual([repo])
+  expect(f.stored()).toMatchObject({ pr: 3, failures: 0 })
+  expect(f.singles()).toEqual([])
+  f.ports.github = github
+  await f.pass()
+  expect(f.events.slice(-2)).toEqual([`merge`, `cleanup`])
+})
+
+Deno.test(`a source closed before the combined merge still releases the batch`, async () => {
+  const f = await saved(true)
+  green(f)
+  const view = f.gh.mergeViews.get(second) as object
+  f.batches.git.valid = async () => {
+    f.gh.mergeViews.set(second, { ...view, state: `CLOSED` })
+    return true
+  }
+  await f.pass()
+  expect(f.events).toContain(`cleanup`)
+  expect(f.events).not.toContain(`merge`)
+})
+
+Deno.test(`a failed final read keeps the batch though another source closed`, async () => {
+  const f = await saved(true)
+  green(f)
+  const view = f.gh.mergeViews.get(`${repo}#1`) as object
+  f.batches.git.valid = async () => {
+    f.gh.mergeViews.set(`${repo}#1`, { ...view, state: `CLOSED` })
+    return true
+  }
+  failRead(f, second, 2)
+  await f.pass()
+  expect(f.events).not.toContain(`cleanup`)
+  expect(f.stored()).toMatchObject({ pr: 3, failures: 0 })
+  expect(f.singles()).toEqual([])
+})
+
+Deno.test(`an unread PR outside the batch does not hold it`, async () => {
+  const f = await saved(true)
+  f.ports.unread = [`${repo}#9`]
+  await f.pass()
+  expect(f.events).toEqual([`status:3`])
+})
+
+Deno.test(`a batch with an unread source expires at two hours, not before`, async () => {
+  for (const published of [false, true]) {
+    const f = await saved(published)
+    unreadBySweep(f, second)
+    f.at(119)
+    await f.pass()
+    expect(f.events).toEqual([])
+    f.at(120)
+    await f.pass()
+    expect(f.events).toContain(`cleanup`)
+    expect(f.stored()).toEqual({ retryAt: ROOM_NOW.getTime() + 150 * 60_000 })
+  }
+})
+
+Deno.test(`an expired batch with an unread source still obeys its status read`, async () => {
+  for (const status of [`held`, `merged`] as const) {
+    const f = await saved(true)
+    unreadBySweep(f, second)
+    f.batches.git.status = async () => status
+    f.at(120)
+    await f.pass()
+    expect(f.events).toEqual(status === `held` ? [] : [`cleanup`])
+    expect(await f.batches.pending()).toEqual(status === `held` ? [repo] : [])
+  }
+})
+
+Deno.test(`a source that was read and is no longer a candidate releases the batch for 30 minutes`, async () => {
+  for (const published of [false, true]) {
+    const f = await saved(published)
+    f.candidates.pop()
+    await f.pass()
+    expect(f.events).toContain(`cleanup`)
+    expect(f.stored()).toEqual({ retryAt: ROOM_NOW.getTime() + 30 * 60_000 })
+  }
+})
+
+Deno.test(`a batch resumes at its step once its unread source is read again`, async () => {
+  for (const published of [false, true]) {
+    const f = await saved(published)
+    const [, pr] = f.candidates
+    unreadBySweep(f, second)
+    await f.pass()
+    f.ports.unread = []
+    f.candidates.push(pr)
+    await f.pass()
+    expect(f.events).toEqual(published ? [`status:3`] : [`review:run`, `valid`, `publish`])
+  }
+})
+
+Deno.test(`without a saved batch, an unread PR does not stop the others forming one`, async () => {
+  const f = fixture()
+  leftOut(f)
+  unreadBySweep(f, `${repo}#4`)
+  await f.pass()
+  expect(f.events).toEqual([`plan`, `review:null`])
+})
+
+Deno.test(`without a saved batch, a failed inspection skips that PR as before`, async () => {
+  const f = fixture()
+  leftOut(f)
+  failRead(f, `${repo}#4`, 2)
+  await f.pass()
+  expect(f.events).toEqual([`plan`, `review:null`])
 })

@@ -697,7 +697,7 @@ async function afterPass(
   tick: Awaited<ReturnType<typeof runTick>>,
   { deps, starter, starts, log, ci, push, mergeMain, checkouts, bumps, signal }: AfterDeps,
 ): Promise<void> {
-  const { decisions, toMerge, room, focus, hold } = tick
+  const { decisions, toMerge, unread, room, focus, hold } = tick
   const stopped = stopping(signal, log)
   if (stopped(`the merges`)) return
   const running = async () => (await readRunningRows(deps.sql)).map(runningRunOf)
@@ -746,6 +746,7 @@ async function afterPass(
     const lock = session.sql
     await mergeGreen(toMerge, {
       ...ports,
+      unread,
       publications: deps.batch.publications,
       deferred: deps.batch.deferred,
       batches: {
