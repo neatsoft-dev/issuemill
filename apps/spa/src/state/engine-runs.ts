@@ -241,12 +241,14 @@ export function createEngineRunsStore(
   }
 
   /**
-   * Reads the page after the runs shown; with no page left, `more` goes back to `idle`. The
+   * Reads the page after the runs shown; with no page left, or while the runs shown are another
+   * filter's (the read for the new one failed), `more` goes back to `idle`. The
    * server answered, so the runs shown count as fresh. Save the longer list while it fits one page.
    */
   async function readNext(): Promise<void> {
     const cursor = meta.value?.next
-    if (opened === 0 || !cursor) {
+    const sameFilters = JSON.stringify(answered.value) === JSON.stringify(query.filters)
+    if (opened === 0 || !cursor || !sameFilters) {
       more.value = `idle`
       return
     }

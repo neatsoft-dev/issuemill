@@ -254,6 +254,18 @@ describe(`engine runs store`, () => {
     expect(data.more.value).toBe(`idle`)
   })
 
+  it(`adds no page of new filters to the runs of the old ones when the read for the new ones fails`, async () => {
+    const { data, pending, asks } = await shown()
+    void data.setQuery(FAILED)
+    void data.loadMore()
+    pending[1]({ ok: false, error: `Server error` })
+    await tick()
+    expect(asks).toHaveLength(2)
+    expect(data.runs.value).toEqual([row(1)])
+    expect(data.more.value).toBe(`idle`)
+    expect(data.failure.value).toBe(`unreachable`)
+  })
+
   it(`reads one next page for two presses during one refresh`, async () => {
     const { data, pending, asks } = await shown()
     void data.refresh()
