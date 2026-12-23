@@ -11,7 +11,7 @@
  * and a tag origin already has at the squash commit is adopted with no check run. Every save is
  * guarded by the row still being in the stage the step read. A stop the PR or the checks decide
  * fails the row at once; a refused merge, fetch, scratch tree or push is retried, up to
- * `MAX_ATTEMPTS` times; a wait fails past `PENDING_MS` (`release-stop.ts`). Right before the first
+ * `MAX_ATTEMPTS` times; a wait fails past its limit (`release-stop.ts`). Right before the first
  * check the row's error says the checks started, and that counts one attempt, so a pass killed
  * mid-checks (the dispatcher's watchdog) leaves an error too. A `checks` row with that error first
  * adopts a tag origin has at its squash commit, a crash after the push; otherwise it runs the
@@ -27,7 +27,7 @@
 import { join } from "@std/path"
 import type postgres from "postgres"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
-import type { GitHub } from "./github.ts"
+import { checkState, type GitHub } from "./github.ts"
 import {
   type CheckRule,
   checksHold,
@@ -43,7 +43,9 @@ import {
   announcing,
   failRelease,
   FinalStop,
+  type Limit,
   MAX_ATTEMPTS,
+  QUEUE_LIMIT,
   reason,
   retryRelease,
   sqlStopSaves,
@@ -70,7 +72,7 @@ export interface MergingRelease extends StoppableRelease {
   mergeCommit: string | null
   /** Why the step stopped last, or that its checks started and did not finish. */
   error: string | null
-  /** Its project's rule for the checks on the bump PR's head. */
+  /** The rule of `repo`'s own project for the checks on the bump PR's head. */
   checks: CheckRule
 }
 
@@ -115,7 +117,7 @@ export async function releasesAt(sql: postgres.Sql, stage: TagStage): Promise<Me
      WHERE stage = ${stage}
      ORDER BY repo, created_at, id`
   return rows.filter((row) => live.has(projectOf(row.issue)))
-    .map((row) => ({ ...row, checks: rules.get(projectOf(row.issue)) ?? NO_RULE }))
+    .map((row) => ({ ...row, checks: rules.get(row.repo.split(`/`)[1]) ?? NO_RULE }))
 }
 
 /** {@link TagSaves} on `queue_releases`, each guarded by the stage the row leaves. */
@@ -157,19 +159,21 @@ const squashOf = (view: { state: string; mergeCommit: { oid: string } | null }) 
 /**
  * Moves the `bump-pr` release `r` to `checks` and answers what happened, in lines. A bump PR
  * GitHub shows merged at the saved head is adopted; an open one is squash-merged at that head when
- * its checks are green, then read again for its squash commit. While the project's merging on
+ * its checks are green, then read again for its squash commit. While its repository's merging on
  * green is off (`r.checks.merging`), an open one is only a line and the row stays as it is, so the
- * release waits for a person to merge it, however long that takes. Never throws: an unreadable PR, a
- * state GitHub has not settled and unfinished checks are a wait, which fails the row past
- * `PENDING_MS` since it entered `bump-pr`; a refused merge is retried, up to `MAX_ATTEMPTS` times;
- * a closed PR, a moved head, a PR the tick would not merge and a red check fail it at once.
+ * release waits for a person to merge it, however long that takes. Never throws. A conflict and a
+ * check that never came are a wait, which fails the row past `PENDING_MS` since it entered
+ * `bump-pr`. A running check, an unreadable PR and a state GitHub has not settled wait up to
+ * `QUEUE_MS`: a check may sit in a long CI queue, and one vague answer meanwhile says nothing about
+ * it. A refused merge is retried, up to `MAX_ATTEMPTS` times; a closed PR, a moved head, a PR the
+ * tick would not merge and a red check fail it at once.
  */
 export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<string[]> {
   const { github, saves } = ports
   const name = `release of ${r.repo} ${r.version}`
   const moved = [`${name} left bump-pr meanwhile`]
-  const wait = (why: string, line = `${name} waits: ${why}`) =>
-    waitRelease(saves, r, `bump-pr`, ports.now(), why, [line])
+  const wait = (why: string, line = `${name} waits: ${why}`, limit?: Limit) =>
+    waitRelease(saves, r, `bump-pr`, ports.now(), why, [line], limit)
   try {
     if (!r.pr || !SHA.test(r.head ?? ``)) throw new Error(`the saved PR or head is unreadable`)
     const [pr, head] = [r.pr, r.head!]
@@ -177,7 +181,7 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
     try {
       view = await github.bumpView(pr)
     } catch {
-      return await wait(`could not read ${pr}`, `${name}: could not read ${pr}`)
+      return await wait(`could not read ${pr}`, `${name}: could not read ${pr}`, QUEUE_LIMIT)
     }
     if (view.state === `CLOSED`) throw new Error(`${pr} was closed unmerged`)
     if (view.headRefOid !== head) {
@@ -187,7 +191,7 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
       const commit = squashOf(view)
       if (!commit) {
         const why = `${pr} is merged, but GitHub gives no merge commit yet`
-        return await wait(why, `${name}: ${why}`)
+        return await wait(why, `${name}: ${why}`, QUEUE_LIMIT)
       }
       if (!await saves.merged(r.id, commit)) return moved
       return [`${name}: adopted the merge of ${pr} as ${commit}`]
@@ -201,7 +205,8 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
     if (view.isDraft) throw new Error(`${pr} is a draft`)
     if (view.title.startsWith(`[WIP]`)) throw new Error(`the title of ${pr} starts with [WIP]`)
     if (view.mergeable !== `MERGEABLE`) {
-      return await wait(`GitHub says ${pr} is ${view.mergeable.slice(0, 40)}`)
+      const limit = view.mergeable === `UNKNOWN` ? QUEUE_LIMIT : undefined
+      return await wait(`GitHub says ${pr} is ${view.mergeable.slice(0, 40)}`, undefined, limit)
     }
     const rollup = currentChecks(view.statusCheckRollup ?? [])
     const red = rollup.length > 0 ? redChecks(rollup) : null
@@ -210,7 +215,10 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
       throw new Error(`red checks on ${pr}: ${named}`)
     }
     const hold = checksHold(rollup, r.checks)
-    if (hold) return await wait(hold)
+    if (hold) {
+      const running = rollup.some((check) => checkState(check) === `PENDING`)
+      return await wait(hold, undefined, running ? QUEUE_LIMIT : undefined)
+    }
     try {
       await github.mergePull(pr, head)
     } catch (error) {

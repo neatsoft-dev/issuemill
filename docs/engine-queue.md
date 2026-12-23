@@ -1723,7 +1723,7 @@ pass that does not move its row in one of three ways (`release-stop.ts`). Each f
 | A retry: a failed fetch, bump, push, PR creation or merge          | Saves `error` and `attempts + 1`, logs `release of <repo> stopped at <stage> (attempt <n> of 3): <why>`; the third fails the release |
 | Final: no retry fixes it (a red or failed check, a closed PR, a moved head, a tag at another commit, malformed saved data) | `stage = 'failed'` at once                                          |
 | A wait: GitHub, JSR or Woodpecker has not answered or settled yet | One line or none, row untouched; the first wait of a row with no `since` starts the clock                                   |
-| A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` and `checks`, 3 hours at `tag-build` (24 hours while its found pipeline is created, pending, running or unreadable), 30 minutes at `publish` |
+| A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` (24 hours while a check of its PR runs, or GitHub gives no settled answer about the PR) and `checks`, 3 hours at `tag-build` (24 hours while its found pipeline is created, pending, running or unreadable), 30 minutes at `publish` |
 
 The dispatcher's idle pass runs every 5 minutes and passes run on events too, so a retry runs
 within minutes and three retries take about a quarter of an hour.
@@ -1740,22 +1740,23 @@ In the same pass, before the bumps, the dispatcher moves each release of a live 
 as the bump does. Every save is guarded by the row still
 being in the stage it was read in. The bump PR is read with
 `gh pr view --json state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
-and its checks as merge on green reads them (the project's required checks included); no gate comment is
+and its checks as merge on green reads them, under the merge switch and required checks of the released
+repository's own project, never those of the project whose issue asked; no gate comment is
 needed, since the tick made the PR, and main's state does not hold it, since the recipe's checks
 run on the merged commit. An open bump PR GraphQL calls `UNKNOWN` takes the REST read's `mergeable`, as
 merge on green's read does; a merged or closed one asks no REST read.
 
 | `bump-pr`, the PR                                     | What the pass does                                                                |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Cannot be read                                        | `release of <repo> <version>: could not read <pr>`, a wait                         |
+| Cannot be read                                        | `release of <repo> <version>: could not read <pr>`, a wait of up to 24 hours       |
 | `MERGED` at the saved head with a merge commit        | Adopts it: a crash after the merge. `merge_commit` saved, `stage = 'checks'`, no merge |
-| `MERGED` with no merge commit yet                     | One line, a wait                                                                  |
+| `MERGED` with no merge commit yet                     | One line, a wait of up to 24 hours                                                |
 | `CLOSED`, or its head is not the saved `head`         | Fails                                                                             |
-| Open, and the project's merging on green is off       | `… : <pr> held: merging on green is off for this project`, no merge and no wait: the row stays as it is until a person merges the PR, which the pass then adopts |
+| Open, and that project's merging on green is off      | `… : <pr> held: merging on green is off for this project`, no merge and no wait: the row stays as it is until a person merges the PR, which the pass then adopts |
 | By someone other than `ENGINE_OWNER`, a draft, or `[WIP]`    | Fails                                                                             |
-| Not `MERGEABLE`                                       | `… waits: GitHub says <pr> is <state>`, a wait                                    |
+| Not `MERGEABLE`                                       | `… waits: GitHub says <pr> is <state>`, a wait: 24 hours for `UNKNOWN`, else 2     |
 | Every check finished and one failed                   | Fails, naming the red checks                                                      |
-| Checks running, none, or a required one not green     | `… waits: <why>`, a wait                                                          |
+| Checks running, none, or a required one not green     | `… waits: <why>`, a wait: 24 hours while a check runs, else 2                      |
 | Green                                                 | `gh pr merge --squash --delete-branch --match-head-commit <head>` (refused → a retry), then a second read for the squash commit: `merge_commit` saved, `stage = 'checks'`, `error` cleared; unreadable → one line, and the next pass adopts it |
 
 | `checks`, the tag `recipe.tag` on origin              | What the pass does                                                                |

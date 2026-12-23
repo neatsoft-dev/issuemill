@@ -29,8 +29,9 @@ export const PENDING_MS = 2 * 60 * 60 * 1000
 /** How long a release may wait for its tag's build: the old `MAX_WATCH_MS`. */
 export const WATCH_MS = 3 * 60 * 60 * 1000
 /**
- * How long a release may wait on a tag pipeline Woodpecker lists as created, pending or running:
- * a long CI queue can hold one pending for hours before it starts (spy4x/issuemill#1361).
+ * How long a release may wait on a tag pipeline Woodpecker lists as created, pending or running,
+ * or on a check of its bump PR that has not ended: a long CI queue can hold one pending for hours
+ * before it starts (spy4x/issuemill#1361, #1977).
  */
 export const QUEUE_MS = 24 * 60 * 60 * 1000
 /** How long a release may wait for JSR to show its version: the old `MAX_PUBLISH_MS`. */
@@ -45,7 +46,7 @@ export interface Limit {
   words: string
 }
 
-/** The limit of a wait on a tag pipeline that has not ended: {@link QUEUE_MS}. */
+/** The limit of a wait on CI that has not ended: {@link QUEUE_MS}. */
 export const QUEUE_LIMIT: Limit = { ms: QUEUE_MS, words: `24 hours` }
 
 /** How long a release may wait in each stage, and how its error says so. */
