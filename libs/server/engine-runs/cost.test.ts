@@ -21,6 +21,14 @@ Deno.test(`a repeated call takes its latest usage, not the sum`, () => {
   expect(grown.micros).toBe(20_000_000)
 })
 
+Deno.test(`a call with no id is added each time and leaves the remembered calls alone`, () => {
+  const known = [opus(`a`, 100)].reduce(addCall, empty)
+  const estimate = { model: `claude-opus-5-5`, usage: { output_tokens: 50 } }
+  const added = [estimate, estimate].reduce(addCall, known)
+  expect(added.micros).toBe(2000 + 2 * 1000)
+  expect(added.recent).toEqual(known.recent)
+})
+
 Deno.test(`the estimate remembers at most the last calls`, () => {
   const many = Array.from({ length: RECENT_CALLS * 3 }, (_, i) => opus(`m${i}`, 1)).reduce(
     addCall,

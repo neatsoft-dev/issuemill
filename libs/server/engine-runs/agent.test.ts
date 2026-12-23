@@ -86,13 +86,17 @@ Deno.test(`the Claude agent reads its stream's facts, and none from a line that 
       ],
     },
   })
-  expect(claudeAgent.readEvents([call], RUN, null)).toEqual({
+  expect(claudeAgent.readEvents([call], RUN, { thinking: 7 })).toEqual({
     tools: [`Bash: List files`],
     activity: `Reading the brief.`,
     calls: [{
       id: `msg_1`,
       model: `claude-opus-4-7`,
-      usage: { input_tokens: 10, output_tokens: 2 },
+      usage: { input_tokens: 10, output_tokens: 0 },
+    }, {
+      model: `claude-opus-4-7`,
+      // 18 characters of text, "Bash" and its 43 of input, halved, and the 7 pending thinking.
+      usage: { output_tokens: 40 },
     }],
     outcome: null,
     limits: null,

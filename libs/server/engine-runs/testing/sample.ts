@@ -82,10 +82,15 @@ export const WEEKLY_ONLY_LINE =
 export const SESSION_ONLY_LINE =
   `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795781400,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.12,"resetsAt":1795781400,"status":"allowed"}}}}`
 
-/** One assistant line: an API call `id` of `output` tokens on Opus 5.5 ($20 per million). */
+/**
+ * One assistant line: an API call `id` on Opus 5.5 costing what `output` output tokens would ($20
+ * per million). It spends them as five times as many input tokens ($4 per million), since the
+ * stream's `output_tokens` is a placeholder the engine does not price. `content` adds its own
+ * estimate of output.
+ */
 export function spendLine(id: string, output: number, content: unknown[] = []): string {
   return JSON.stringify({
     type: `assistant`,
-    message: { id, model: `claude-opus-5-5`, usage: { output_tokens: output }, content },
+    message: { id, model: `claude-opus-5-5`, usage: { input_tokens: output * 5 }, content },
   })
 }

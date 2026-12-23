@@ -4,6 +4,9 @@
  * Every line is checked
  * with arktype; a line that is not JSON, or not a shape the engine reads, is skipped.
  *
+ * The stream's `usage.output_tokens` is a small placeholder, so the output is estimated from the
+ * text, the tool inputs and the `thinking_tokens` events the lines carry.
+ *
  * @module
  */
 import { type } from "arktype"
@@ -21,6 +24,18 @@ export const TOOL_DETAIL_MAX = 160
  */
 export const CHUNK_BYTES = 4 * 1024 * 1024
 
+/**
+ * Characters of text and tool input per output token of the run's own messages, on top of the
+ * `thinking_tokens` events. Measured on 234 finished runs of Opus 5.6 and Sonnet 5.6
+ * (https://github.com/spy4x/issuemill/issues/1950).
+ */
+const OWN_CHARS_PER_TOKEN = 2
+/**
+ * The same for a subagent's messages, whose thinking is not in the stream, so one token per
+ * character stands for both. Measured on the same runs (issue #1950).
+ */
+const SUBAGENT_CHARS_PER_TOKEN = 1
+
 const tokens = `0 <= number.integer <= 1000000000000`
 
 const Usage = type({
@@ -36,12 +51,21 @@ const Usage = type({
 
 const Assistant = type({
   type: `'assistant'`,
+  /** A non-empty string on a subagent's line. */
+  "parent_tool_use_id?": `unknown`,
   message: {
     "id?": `0 < string <= 200`,
     "model?": `string <= 200`,
     "usage?": Usage,
     "content?": `unknown[]`,
   },
+})
+
+/** Thinking the run's own model did; it names no model and comes before its message. */
+const ThinkingTokens = type({
+  type: `'system'`,
+  subtype: `'thinking_tokens'`,
+  estimated_tokens_delta: tokens,
 })
 
 const TextBlock = type({ type: `'text'`, text: `string` })
@@ -85,7 +109,10 @@ export interface StreamFacts {
   tools: string[]
   /** The last non-empty text the model wrote, at most {@link ACTIVITY_MAX} characters. */
   activity: string | null
-  /** Every API call line with a message id, in order; one call may repeat over its blocks. */
+  /**
+   * What to add to the cost estimate, in order: every API call line with a message id, one call
+   * repeating over its blocks, and Claude Code's estimates of each line's output, with no id.
+   */
   calls: Call[]
   /** The last result event, or null. */
   outcome: RunOutcome | null
@@ -100,6 +127,8 @@ export interface StreamFacts {
  * another process, so the state is saved with the run's offset (`runs.stream_state`).
  */
 export interface StreamState {
+  /** Claude Code's thinking tokens whose message has not come yet. */
+  thinking?: number
   /** The model Antigravity's `init` line named. */
   model?: string
   /** Whether Codex's last message so far was prose or the answer. */
@@ -111,6 +140,7 @@ export interface StreamState {
 const ReviewPhase = type(`'thread' | 'turn' | 'complete' | 'failed'`).or({ answer: `string` })
 
 const StreamStateJson = type({
+  "thinking?": `number.integer >= 0`,
   "model?": `0 < string <= 200`,
   "lastMessage?": `'prose' | 'answer'`,
   "review?": ReviewPhase,
@@ -131,9 +161,13 @@ function parse(line: string): unknown {
   }
 }
 
-/** The facts of `lines`, in order. */
-export function readEvents(lines: readonly string[]): StreamFacts {
+/** The facts of `lines`, in order. `state` is what the run's earlier batches left. */
+export function readEvents(
+  lines: readonly string[],
+  state: StreamState | null = null,
+): StreamFacts {
   const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null, limits: null }
+  let thinking = state?.thinking ?? 0
   for (const line of lines) {
     if (!line.trim()) continue
     const value = parse(line)
@@ -150,24 +184,45 @@ export function readEvents(lines: readonly string[]): StreamFacts {
       if (reading.session || reading.weekly) facts.limits = reading
       continue
     }
+    const thought = ThinkingTokens(value)
+    if (!(thought instanceof type.errors)) {
+      thinking += thought.estimated_tokens_delta
+      continue
+    }
     const event = Assistant(value)
     if (event instanceof type.errors) continue
     const { id, model, usage, content } = event.message
-    if (id && usage) facts.calls.push({ id, model: model ?? ``, usage })
+    if (id && usage) {
+      facts.calls.push({ id, model: model ?? ``, usage: { ...usage, output_tokens: 0 } })
+    }
+    let chars = 0
     for (const item of content ?? []) {
       const text = TextBlock(item)
+      if (!(text instanceof type.errors)) chars += text.text.length
       if (!(text instanceof type.errors) && text.text.trim()) {
         facts.activity = text.text.trim().slice(0, ACTIVITY_MAX)
       }
       const tool = ToolBlock(item)
       if (tool instanceof type.errors) continue
+      chars += tool.name.length + (JSON.stringify(tool.input)?.length ?? 0)
       // The tool's own description, never its command: a command can carry a secret.
       const input = tool.input ?? {}
       const what = [input.description, input.subagent_type, input.skill, input.file_path]
         .find((value) => typeof value === `string` && value.length > 0) as string | undefined
       facts.tools.push(what ? `${tool.name}: ${what.slice(0, TOOL_DETAIL_MAX)}` : tool.name)
     }
+    if (!model) continue
+    const parent = event.parent_tool_use_id
+    let output: number
+    if (typeof parent === `string` && parent) {
+      output = Math.round(chars / SUBAGENT_CHARS_PER_TOKEN)
+    } else {
+      output = Math.round(chars / OWN_CHARS_PER_TOKEN) + thinking
+      thinking = 0
+    }
+    if (output) facts.calls.push({ model, usage: { output_tokens: output } })
   }
+  if (thinking) facts.state = { thinking }
   return facts
 }
 

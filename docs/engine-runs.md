@@ -17,8 +17,9 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    environment plus the variables in "Variables" (below), with the brief on its input and its
    stream of events appended to `events.jsonl`. Each minute it reads the new events into Postgres:
    the tools used (`run_events`), the latest text (`activity`) and a cost estimate. What the
-   reader must remember between reads, such as the model Antigravity named or whether Codex's
-   last message was its answer, is saved with the read's offset (`runs.stream_state`). The first time
+   reader must remember between reads, such as the model Antigravity named, whether Codex's
+   last message was its answer or Claude Code's thinking whose message has not come, is saved with
+   the read's offset (`runs.stream_state`). The first time
    the estimate passes $100 it sends one urgent push. A lead run whose deadline is longer than
    105 minutes is advised to hand off 90 minutes after its launch, once, unless a stop was asked:
    the supervisor writes the advice to the `stop` flag and records a `run_events` row of kind 9
@@ -50,7 +51,10 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
 
 The run id is a UUID version 7 and is also `claude`'s `--session-id`. Money is in micros (one
 millionth of a dollar). The cost is `claude`'s own total when its result came, and the estimate
-from the events otherwise (a run killed at its deadline).
+from the events otherwise (a run killed at its deadline). Claude Code's stream holds only a
+placeholder for a call's output tokens, so its estimate counts the output from the
+`thinking_tokens` events plus one token per two characters of text and tool input, and a subagent's,
+whose thinking the stream lacks, at one token per character.
 
 **The status** is one of: `running`, then `done`, `parked`, `blocked` or `waiting` (the answer's
 own status), `failed` (no valid result), `timeout` (killed at the deadline), `budget` (spent
