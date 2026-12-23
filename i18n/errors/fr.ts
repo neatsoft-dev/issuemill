@@ -196,11 +196,11 @@ export default {
   "Reason.CEILING_CHANGED":
     "Le plafond d’exécutions principales a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.CEILING_INVALID":
-    "Choisissez un nombre entier de 0 à 99 ; 0 signifie aucun plafond. Rien n’a été enregistré.",
+    "Choisissez un nombre entier de 0 à 99 ; 0 signifie aucun plafond. Rien n’a été enregistré.",
   "Reason.LOAD_LIMITS_CHANGED":
     "Les limites de charge ont changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
   "Reason.LOAD_LIMITS_INVALID":
-    "Choisissez des nombres entiers : pression CPU de 0 à 100, le reste de 0 à 99 ; 0 signifie désactivé. Rien n’a été enregistré.",
+    "Choisissez des nombres entiers : pression CPU de 0 à 100, le reste de 0 à 99 ; 0 signifie désactivé. Rien n’a été enregistré.",
   "Reason.PRIORITIES_CHANGED":
     "Les priorités ont changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
   "Reason.PRIORITIES_INVALID":
@@ -215,7 +215,7 @@ export default {
   "Reason.PROJECT_REVIEW_INVALID":
     "Activez ou désactivez la revue quotidienne. Rien n’a été enregistré.",
   "Reason.ACCOUNT_INVALID":
-    "Choisissez un compte : minuscules, chiffres et tirets, jusqu’à 40 caractères. Rien n’a été enregistré.",
+    "Choisissez un compte : minuscules, chiffres et tirets, jusqu’à 40 caractères. Rien n’a été enregistré.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":
     "Ce compte n’est pas connecté sur cette machine. Lancez d’abord claude-as <account> --setup. Rien n’a été enregistré.",
   "Reason.ACCOUNT_CHANGED":

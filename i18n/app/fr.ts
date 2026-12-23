@@ -210,9 +210,9 @@ export default {
     "other": "{count} membres",
   },
   "GroupEditor.memberCountLink": {
-    "one": "{count} membre : ouvrir l’onglet Facturation",
-    "many": "{count} de membres : ouvrir l’onglet Facturation",
-    "other": "{count} membres : ouvrir l’onglet Facturation",
+    "one": "{count} membre : ouvrir l’onglet Facturation",
+    "many": "{count} de membres : ouvrir l’onglet Facturation",
+    "other": "{count} membres : ouvrir l’onglet Facturation",
   },
   "GroupEditor.tabGeneral": "Général",
   "GroupEditor.tabMembers": "Membres",
@@ -421,7 +421,7 @@ export default {
   "GroupInvitations.verifyEmail": "Vérifier l’adresse e-mail",
   "GroupInvitations.notForYou":
     "Cette invitation a été envoyée à une autre adresse e-mail. Si c’est la vôtre, confirmez-la d’abord dans votre <link>profil</link>, ou connectez-vous avec le compte qui l’utilise.",
-  "GroupInvitations.somethingWrong": "Un problème est survenu. Réessayez.",
+  "GroupInvitations.somethingWrong": "Impossible de traiter l’invitation. Réessayez.",
   "GroupInvitations.unreachable": "Impossible de joindre le serveur. Réessayez.",
   "GroupMembers.unnamed": "Membre sans nom",
   "GroupMembers.title": "Membres",
@@ -493,7 +493,7 @@ export default {
   "GroupTransfer.unreachable": "Impossible de joindre le serveur. Réessayez.",
   "GroupTransfer.tooManyAttempts":
     "Trop de tentatives. Patientez quelques minutes, puis réessayez.",
-  "GroupTransfer.somethingWrong": "Un problème est survenu. Réessayez.",
+  "GroupTransfer.somethingWrong": "Impossible de transférer la propriété. Réessayez.",
   "Groups.title": "Groupes",
   "Groups.new": "Nouveau groupe",
   "Groups.import": "Importer un groupe…",
@@ -564,7 +564,7 @@ export default {
   "GroupBillingPanel.paymentFailedFree":
     "Un paiement a échoué : le groupe est donc passé au forfait Gratuit. Mettez à jour votre carte avec « Changer de carte » pour retrouver {plan}.",
   "GroupBillingPanel.offline": "Impossible de joindre le serveur. Réessayez.",
-  "GroupBillingPanel.unreadable": "Impossible de charger le forfait.",
+  "GroupBillingPanel.unreadable": "Impossible de charger le forfait",
   "GroupBillingPanel.unsafePage":
     "Le prestataire de paiement a renvoyé une adresse que cette application refuse d’ouvrir.",
   "GroupBillingPanel.checkoutUnreachable":
@@ -692,10 +692,10 @@ export default {
   "GroupBillingView.trialUntil": "« {group} » bénéficie de {plan} jusqu’au {date}.",
   "GroupBillingView.paid": "Vous êtes passé à {plan}",
   "GroupBillingView.paidText": "Stripe a confirmé le paiement pour « {group} ».",
-  "NotificationsScreen.loadFailed": "Impossible de charger les notifications.",
-  "NotificationsScreen.loadMoreFailed": "Impossible de charger plus de notifications.",
-  "NotificationsScreen.readFailed": "Impossible de la marquer comme lue.",
-  "NotificationsScreen.readAllFailed": "Impossible de les marquer comme lues.",
+  "NotificationsScreen.loadFailed": "Impossible de charger les notifications",
+  "NotificationsScreen.loadMoreFailed": "Impossible de charger plus de notifications",
+  "NotificationsScreen.readFailed": "Impossible de la marquer comme lue",
+  "NotificationsScreen.readAllFailed": "Impossible de les marquer comme lues",
   "NotificationsScreen.invitedViewer":
     "Vous êtes invité à rejoindre « <group>{group}</group> » en tant que lecteur.",
   "NotificationsScreen.invitedEditor":
@@ -1005,7 +1005,7 @@ export default {
   "GuestScreens.signOutAnyway": "Se déconnecter quand même",
   "GuestScreens.signOutText":
     "Ce compte n’a aucune méthode de connexion : vous ne pourrez pas vous reconnecter. Vous perdrez tout son contenu.",
-  "GuestScreens.offline": "Vous êtes hors ligne. Connectez-vous à Internet et réessayez.",
+  "GuestScreens.offline": "Impossible de joindre le serveur. Réessayez.",
   "GuestScreens.providerFailed":
     "{provider} n’a pas abouti. Votre compte n’a pas été modifié. Réessayez ou choisissez une autre méthode.",
   "GuestScreens.noPasskey":
@@ -1022,6 +1022,7 @@ export default {
   "OAuthNotice.guestTaken": "Cette méthode de connexion appartient à un autre compte.",
   "PasswordResetScreen.forgotFailed": "Impossible d’envoyer le code",
   "PasswordResetScreen.resetFailed": "Impossible de changer le mot de passe",
+  "PasswordResetScreen.sentTitle": "Saisissez le code de réinitialisation",
   "PasswordResetScreen.sent":
     "Si un compte utilise <email>{email}</email>, nous avons envoyé un code à cette adresse.",
   "PasswordResetScreen.forgotDescription": {
@@ -1333,7 +1334,7 @@ export default {
       "Une étiquette créée hors ligne n’a pas pu être enregistrée : nous l’avons donc retirée de {count} notes. Les notes sont enregistrées sans elle.",
   },
   "OfflineStatus.theirs": "Version du serveur",
-  "OfflineStatus.theirsUnknown": "La version du serveur n’est pas disponible.",
+  "OfflineStatus.theirsUnknown": "Indisponible pour le moment.",
   "OfflineStatus.untitledNote": "Note sans titre",
   "OfflineStatus.useServers": "Utiliser celle du serveur",
   "OfflineStatus.youDeletedNote": "Vous avez supprimé cette note.",
@@ -1378,7 +1379,7 @@ export default {
   "SeatPriceConfirm.hint":
     "Chaque nouveau membre ajoute {price} par mois : un membre de plus fait passer le groupe de {now} à {next}. La différence pour le reste de la période sera facturée sur la prochaine facture.",
   "SeatPriceConfirm.hintYear":
-    "Chaque nouveau membre ajoute {price} par an : un membre de plus fait passer le groupe de {now} à {next}. La différence pour le reste de la période sera facturée sur la prochaine facture.",
+    "Chaque nouveau membre ajoute {price} par an : un membre de plus fait passer le groupe de {now} à {next}. La différence pour le reste de la période sera facturée sur la prochaine facture.",
   "SeatPriceConfirm.accept":
     "J’accepte le prix plus élevé pour chaque personne qui rejoint le groupe",
   "ProfileAccount.name": "Nom",
@@ -1705,7 +1706,7 @@ export default {
   "SignInMethods.passkeyNotSaved": "Impossible d’enregistrer la clé d’accès. Réessayez.",
   "SignInMethods.passkeyOnDevice": "Cet appareil possède déjà une clé d’accès pour votre compte.",
   "SignUpCodeScreen.checkFailed": "Impossible de vérifier le code",
-  "SignUpCodeScreen.offline": "Vous êtes hors ligne. Connectez-vous à Internet et réessayez.",
+  "SignUpCodeScreen.offline": "Impossible de joindre le serveur. Réessayez.",
   "SignUpCodeScreen.title": "Consultez votre boîte de réception",
   "SignUpCodeScreen.loading": "Chargement…",
   "SignUpCodeScreen.code": "Code",
@@ -1904,11 +1905,11 @@ export default {
   },
   "TelegramBot.stale": {
     "one":
-      "Ce bouton ne fonctionne plus. Il a déjà été utilisé, un plus récent l’a remplacé, ou il date de plus de {count} minute. Pour associer cette conversation, créez un nouveau code dans l’application.",
+      "Ce bouton ne fonctionne plus : il a déjà été utilisé, un plus récent l’a remplacé, il date de plus de {count} minute, le mot de passe du compte a été réinitialisé ou modifié, ou le compte a été supprimé ou bloqué. Pour associer cette conversation, créez un nouveau code dans l’application.",
     "many":
-      "Ce bouton ne fonctionne plus. Il a déjà été utilisé, un plus récent l’a remplacé, ou il date de plus de {count} minutes. Pour associer cette conversation, créez un nouveau code dans l’application.",
+      "Ce bouton ne fonctionne plus : il a déjà été utilisé, un plus récent l’a remplacé, il date de plus de {count} minutes, le mot de passe du compte a été réinitialisé ou modifié, ou le compte a été supprimé ou bloqué. Pour associer cette conversation, créez un nouveau code dans l’application.",
     "other":
-      "Ce bouton ne fonctionne plus. Il a déjà été utilisé, un plus récent l’a remplacé, ou il date de plus de {count} minutes. Pour associer cette conversation, créez un nouveau code dans l’application.",
+      "Ce bouton ne fonctionne plus : il a déjà été utilisé, un plus récent l’a remplacé, il date de plus de {count} minutes, le mot de passe du compte a été réinitialisé ou modifié, ou le compte a été supprimé ou bloqué. Pour associer cette conversation, créez un nouveau code dans l’application.",
   },
   "TelegramBot.privateOnly": "Envoyez-moi cela dans une conversation privée.",
   "TelegramBot.codeSpent":
@@ -1976,7 +1977,7 @@ export default {
   "ApiTokenNewView.discardMessage": "Vous n’avez pas encore créé ce jeton.",
   "ApiTokenNewView.discard": "Abandonner les modifications",
   "ApiTokenNewView.keepEditing": "Continuer à modifier",
-  "ApiTokens.failed": "Un problème est survenu avec vos jetons d’API.",
+  "ApiTokens.failed": "Impossible de charger ou de révoquer vos jetons d’API. Réessayez.",
   "ApiTokens.savedCopyTitle": "Copie enregistrée de vos jetons d’API",
   "ApiTokens.savedCopyBody":
     "Impossible de joindre le serveur. Voici la liste enregistrée sur cet appareil : {time}. Les jetons créés ou révoqués depuis n’y figurent pas.",
@@ -2102,7 +2103,7 @@ export default {
   "EmailScreen.verifyFailed": "Impossible de vérifier le code",
   "EmailScreen.sendFailed": "Impossible d’envoyer un nouveau code",
   "EmailScreen.changeFailed": "Impossible de modifier votre adresse e-mail",
-  "EmailScreen.loadFailed": "Impossible de charger votre adresse e-mail.",
+  "EmailScreen.loadFailed": "Impossible de charger votre adresse e-mail",
   "EmailScreen.enterCode": "Saisir le code",
   "EmailScreen.banner": "Confirmez <email>{email}</email> avec le code que nous y envoyons.",
   "EmailScreen.tryAgain": "Réessayer",
@@ -2232,9 +2233,9 @@ export default {
     "Les données du groupe sous forme de feuilles de calcul : un fichier CSV par type d’élément, en UTF-8 avec une ligne d’en-têtes. Les dates et heures sont au format ISO 8601, en UTC. Pour emporter le groupe dans une autre app, téléchargez plutôt le fichier JSON : c’est le seul qui peut être importé.",
   "GroupSpreadsheets.notSpreadsheets":
     "Non disponible en feuille de calcul (présent dans le fichier JSON) :",
-  "Search.stateChanged": "{label} : {state}",
+  "Search.stateChanged": "{label} : {state}",
   "Search.commandsHint": "> pour les commandes",
-  "Search.withText": "{label} : « {text} »",
+  "Search.withText": "{label} : « {text} »",
   "Search.back": "Retour",
   "Search.recent": "Récents",
   "Search.bestMatch": "Meilleur résultat",
@@ -2306,7 +2307,7 @@ export default {
   "Shortcuts.nextMonth": "Mois suivant",
   "Shortcuts.thisMonth": "Ce mois-ci",
   "DecisionDock.title": "En attente de votre réponse",
-  "DecisionDock.toggle": "En attente de votre réponse : {count}",
+  "DecisionDock.toggle": "En attente de votre réponse : {count}",
   "DecisionDock.issue": "{project} · #{issue}",
   "DecisionDock.run": "{project} · exécution",
   "DecisionDock.openRun": "Ouvrir l’exécution",
@@ -2360,13 +2361,13 @@ export default {
   "Chat.missingTitle": "Chat introuvable",
   "Chat.missing": "Aucun chat n’a l’identifiant « {id} ».",
   "Chat.log": "Questions et réponses",
-  "Chat.youAsked": "Vous avez demandé :",
-  "Chat.answer": "Réponse :",
+  "Chat.youAsked": "Vous avez demandé :",
+  "Chat.answer": "Réponse :",
   "Chat.waiting": "En attente d’une exécution qui répond",
   "Chat.answering": "Réponse en cours",
-  "Chat.failed": "L’exécution n’a pas pu répondre : {error}",
+  "Chat.failed": "L’exécution n’a pas pu répondre : {error}",
   "Chat.failedNoReason": "L’exécution n’a pas pu répondre.",
-  "Chat.unavailable": "Aucun fournisseur disponible : {error}",
+  "Chat.unavailable": "Aucun fournisseur disponible : {error}",
   "Chat.unavailableNoReason": "Aucun fournisseur disponible.",
   "Chat.retryTurn": "Réessayer",
   "Chat.retryingTurn": "Nouvelle tentative…",
@@ -2414,9 +2415,9 @@ export default {
   "RunMessage.you": "Vous",
   "RunMessage.waiting": "En attente de mise en file",
   "RunMessage.deliveredAt": "Mises en file pour l’agent à {time}",
-  "RunMessage.notDelivered": "Non mises en file : l’exécution s’est terminée avant",
+  "RunMessage.notDelivered": "Non mises en file : l’exécution s’est terminée avant",
   "RunMessage.ended":
-    "L’exécution est terminée : elle ne recevra pas ces instructions. Copiez-les si vous en avez besoin.",
+    "L’exécution est terminée : elle ne recevra pas ces instructions. Copiez-les si vous en avez besoin.",
   "RunMessage.invalid": "Les instructions doivent compter de 1 à 2 000 caractères.",
   "RunMessage.sendFailed":
     "Impossible d’envoyer les instructions. Vérifiez votre connexion, puis réessayez.",
@@ -2585,7 +2586,7 @@ export default {
     "Impossible d’enregistrer la réponse. Vérifiez votre connexion, puis réessayez.",
   "AnswerPanel.undoFailed":
     "Impossible d’annuler la réponse. Vérifiez votre connexion, puis réessayez.",
-  "AnswerPanel.answered": "Répondu : {answer} · {time}",
+  "AnswerPanel.answered": "Répondu : {answer} · {time}",
   "AnswerPanel.answeredDone": "Fait",
   "AnswerPanel.answeredOwn": "Réponse libre",
   "AnswerPanel.answeredTitle": "Répondu",
@@ -2760,7 +2761,7 @@ export default {
     "other": "PR",
   },
   "EngineOverview.waitsOn": "Attend",
-  "EngineOverview.skipped": "Ignoré :",
+  "EngineOverview.skipped": "Ignoré :",
   "EngineOverview.waitingTitle": "Vous attend",
   "EngineOverview.waitingCount": "{items} dans {projects}.",
   "EngineOverview.items": {

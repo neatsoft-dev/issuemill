@@ -313,7 +313,7 @@ export default {
   "GroupInvitations.verifyEmail": "验证邮箱",
   "GroupInvitations.notForYou":
     "这个邀请发给的是另一个邮箱。如果那是你的邮箱，请先在<link>个人资料</link>中验证它，或用使用该邮箱的账号登录。",
-  "GroupInvitations.somethingWrong": "出了点问题，请重试。",
+  "GroupInvitations.somethingWrong": "邀请操作没能完成，请重试。",
   "GroupInvitations.unreachable": "无法连接服务器，请重试。",
   "GroupMembers.unnamed": "未命名成员",
   "GroupMembers.title": "成员",
@@ -378,7 +378,7 @@ export default {
   "GroupTransfer.failed": "无法转让群组",
   "GroupTransfer.unreachable": "无法连接服务器，请重试。",
   "GroupTransfer.tooManyAttempts": "尝试次数过多，请等几分钟后再试。",
-  "GroupTransfer.somethingWrong": "出了点问题，请重试。",
+  "GroupTransfer.somethingWrong": "无法转让所有权，请重试。",
   "Groups.title": "群组",
   "Groups.new": "新建群组",
   "Groups.import": "导入群组…",
@@ -435,7 +435,7 @@ export default {
   "GroupBillingPanel.paymentFailedFree":
     "一笔付款失败了，因此群组已转为免费版。通过“更换银行卡”更新你的银行卡，即可恢复 {plan}。",
   "GroupBillingPanel.offline": "无法连接服务器，请重试。",
-  "GroupBillingPanel.unreadable": "无法加载套餐信息。",
+  "GroupBillingPanel.unreadable": "无法加载套餐信息",
   "GroupBillingPanel.unsafePage": "支付服务商返回了一个本应用不会打开的地址。",
   "GroupBillingPanel.checkoutUnreachable": "无法打开 Stripe 的付款页面。请检查网络连接后重试。",
   "GroupBillingPanel.portalUnreachable": "无法打开 Stripe 的账单页面。请检查网络连接后重试。",
@@ -526,10 +526,10 @@ export default {
   "GroupBillingView.trialUntil": "“{group}”可使用 {plan} 至{date}。",
   "GroupBillingView.paid": "你已开通 {plan}",
   "GroupBillingView.paidText": "Stripe 已确认“{group}”的付款。",
-  "NotificationsScreen.loadFailed": "无法加载通知。",
-  "NotificationsScreen.loadMoreFailed": "无法加载更多通知。",
-  "NotificationsScreen.readFailed": "无法标为已读。",
-  "NotificationsScreen.readAllFailed": "无法全部标为已读。",
+  "NotificationsScreen.loadFailed": "无法加载通知",
+  "NotificationsScreen.loadMoreFailed": "无法加载更多通知",
+  "NotificationsScreen.readFailed": "无法标为已读",
+  "NotificationsScreen.readAllFailed": "无法全部标为已读",
   "NotificationsScreen.invitedViewer": "你被邀请以查看者身份加入“<group>{group}</group>”。",
   "NotificationsScreen.invitedEditor": "你被邀请以编辑者身份加入“<group>{group}</group>”。",
   "NotificationsScreen.invitedAdmin": "你被邀请以管理员身份加入“<group>{group}</group>”。",
@@ -775,7 +775,7 @@ export default {
   "GuestScreens.signOutAnyway": "仍然退出",
   "GuestScreens.signOutText":
     "这个账号没有登录方式，退出后将无法再次登录，其中的所有内容都会丢失。",
-  "GuestScreens.offline": "你已离线，请联网后重试。",
+  "GuestScreens.offline": "无法连接服务器，请重试。",
   "GuestScreens.providerFailed": "{provider} 未完成。你的账号没有任何改动。请重试或选择其他方式。",
   "GuestScreens.noPasskey": "没有添加通行密钥。你的账号仍是访客账号。",
   "GuestScreens.didNotWork": "没有成功，请重试。",
@@ -788,6 +788,7 @@ export default {
   "OAuthNotice.guestTaken": "这种登录方式属于另一个账号。",
   "PasswordResetScreen.forgotFailed": "无法发送验证码",
   "PasswordResetScreen.resetFailed": "无法修改密码",
+  "PasswordResetScreen.sentTitle": "输入重置密码的验证码",
   "PasswordResetScreen.sent":
     "如果 <email>{email}</email> 注册过账号，我们已向这个邮箱发送验证码。",
   "PasswordResetScreen.forgotDescription": {
@@ -1035,7 +1036,7 @@ export default {
       "你离线时创建的一个标签无法保存，因此我们把它从 {count} 条笔记中移除了。这些笔记已保存，只是不带这个标签。",
   },
   "OfflineStatus.theirs": "服务器上的版本",
-  "OfflineStatus.theirsUnknown": "无法获取服务器上的版本。",
+  "OfflineStatus.theirsUnknown": "暂时无法获取。",
   "OfflineStatus.untitledNote": "无标题笔记",
   "OfflineStatus.useServers": "使用服务器版本",
   "OfflineStatus.youDeletedNote": "你删除了这条笔记。",
@@ -1340,7 +1341,7 @@ export default {
   "SignInMethods.passkeyNotSaved": "无法保存通行密钥，请重试。",
   "SignInMethods.passkeyOnDevice": "这台设备上已经有你账号的通行密钥了。",
   "SignUpCodeScreen.checkFailed": "无法验证验证码",
-  "SignUpCodeScreen.offline": "你已离线，请联网后重试。",
+  "SignUpCodeScreen.offline": "无法连接服务器，请重试。",
   "SignUpCodeScreen.title": "查看你的收件箱",
   "SignUpCodeScreen.loading": "正在加载…",
   "SignUpCodeScreen.code": "验证码",
@@ -1506,7 +1507,7 @@ export default {
   },
   "TelegramBot.stale": {
     "other":
-      "这个按钮已失效。它可能已经用过、被更新的按钮取代，或者已超过 {count} 分钟。如需关联这个聊天，请在应用中重新生成关联码。",
+      "这个按钮已失效。它可能已经用过、被更新的按钮取代、已超过 {count} 分钟，也可能账号密码已被重置或修改，或者账号已被删除或封禁。如需关联这个聊天，请在应用中重新生成关联码。",
   },
   "TelegramBot.privateOnly": "请在私聊中发给我。",
   "TelegramBot.codeSpent":
@@ -1565,7 +1566,7 @@ export default {
   "ApiTokenNewView.discardMessage": "这个令牌还没有创建。",
   "ApiTokenNewView.discard": "放弃修改",
   "ApiTokenNewView.keepEditing": "继续编辑",
-  "ApiTokens.failed": "你的 API 令牌出了点问题。",
+  "ApiTokens.failed": "无法加载或撤销你的 API 令牌，请重试。",
   "ApiTokens.savedCopyTitle": "API 令牌列表的本地副本",
   "ApiTokens.savedCopyBody":
     "无法连接服务器。显示的是保存在这台设备上的列表（{time}）。此后创建或撤销的令牌不会显示。",
@@ -1665,7 +1666,7 @@ export default {
   "EmailScreen.verifyFailed": "无法验证验证码",
   "EmailScreen.sendFailed": "无法重新发送验证码",
   "EmailScreen.changeFailed": "无法更改你的邮箱",
-  "EmailScreen.loadFailed": "无法加载你的邮箱。",
+  "EmailScreen.loadFailed": "无法加载你的邮箱",
   "EmailScreen.enterCode": "输入验证码",
   "EmailScreen.banner": "请用我们发到 <email>{email}</email> 的验证码完成验证。",
   "EmailScreen.tryAgain": "重试",

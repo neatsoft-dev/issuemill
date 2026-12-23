@@ -199,11 +199,13 @@ Deno.test("runs every test when no changed file is left to trace", () => {
 
 Deno.test("limits only the groups whose files depend on nothing but their imports", () => {
   // Every other group reads the source tree from disk or runs a program, so it always runs whole.
-  // The fetch test reads only .woodpecker, whose change runs every test.
+  // The fetch test reads only .woodpecker, and the age test only deno.jsonc and deno.lock: a change
+  // to any of them runs every test.
   expect(GROUPS.filter(selectable).flatMap((group) => group.paths)).toEqual([
     ...GROUPS[0].paths,
     ...groupOf(`apps/spa/src/offline/index.test.ts`)!.paths,
     `apps/api/services/db-direct.test.ts`,
+    `tests/dependency-age.test.ts`,
     `tests/ci-git-fetch.test.ts`,
     `tests/load/group-plan.test.ts`,
   ])

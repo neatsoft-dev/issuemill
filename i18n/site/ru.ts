@@ -616,7 +616,7 @@ export default {
   "CmpHub.ours": "Мой вариант",
   "CmpHub.methodLabel": "Как я проверял",
   "CmpHub.fitLabel": "Кому не подходит",
-  "CmpHub.checkedOn": "Проверено {date}.",
+  "CmpHub.checkedOn": "Проверено: {date}",
   "CmpHub.method":
     "Каждое значение подытоживает факты, которые страницы сравнения ниже приводят со ссылкой на страницу самого разработчика и датой, когда я её читал.",
   "CmpHub.fit":

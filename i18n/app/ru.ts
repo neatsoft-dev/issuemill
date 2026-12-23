@@ -426,7 +426,7 @@ export default {
   "GroupInvitations.verifyEmail": "Подтвердить почту",
   "GroupInvitations.notForYou":
     "Это приглашение отправлено на другую почту. Если это ваш адрес, сначала подтвердите его в <link>профиле</link> или войдите в аккаунт с этой почтой.",
-  "GroupInvitations.somethingWrong": "Что-то пошло не так. Попробуйте ещё раз.",
+  "GroupInvitations.somethingWrong": "Не удалось обработать приглашение. Попробуйте ещё раз.",
   "GroupInvitations.unreachable": "Сервер недоступен. Попробуйте ещё раз.",
   "GroupMembers.unnamed": "Участник без имени",
   "GroupMembers.title": "Участники",
@@ -501,7 +501,7 @@ export default {
   "GroupTransfer.unreachable": "Сервер недоступен. Попробуйте ещё раз.",
   "GroupTransfer.tooManyAttempts":
     "Слишком много попыток. Подождите несколько минут и попробуйте снова.",
-  "GroupTransfer.somethingWrong": "Что-то пошло не так. Попробуйте ещё раз.",
+  "GroupTransfer.somethingWrong": "Не удалось передать группу. Попробуйте ещё раз.",
   "Groups.title": "Группы",
   "Groups.new": "Новая группа",
   "Groups.import": "Импортировать группу…",
@@ -564,18 +564,18 @@ export default {
   "GroupBillingPanel.planFree": "Бесплатный",
   "GroupBillingPanel.paymentFailed": {
     "one":
-      "Платёж не прошёл. Чтобы сохранить тариф {plan}, обновите карту кнопкой «Сменить карту» в течение {count} дня — до {date}.",
+      "Платёж не прошёл. Чтобы сохранить тариф {plan}, обновите карту кнопкой «Сменить карту» до {date} (остался {count} день).",
     "few":
-      "Платёж не прошёл. Чтобы сохранить тариф {plan}, обновите карту кнопкой «Сменить карту» в течение {count} дней — до {date}.",
+      "Платёж не прошёл. Чтобы сохранить тариф {plan}, обновите карту кнопкой «Сменить карту» до {date} (осталось {count} дня).",
     "many":
-      "Платёж не прошёл. Чтобы сохранить тариф {plan}, обновите карту кнопкой «Сменить карту» в течение {count} дней — до {date}.",
+      "Платёж не прошёл. Чтобы сохранить тариф {plan}, обновите карту кнопкой «Сменить карту» до {date} (осталось {count} дней).",
     "other":
-      "Платёж не прошёл. Чтобы сохранить тариф {plan}, обновите карту кнопкой «Сменить карту» в течение {count} дня — до {date}.",
+      "Платёж не прошёл. Чтобы сохранить тариф {plan}, обновите карту кнопкой «Сменить карту» до {date} (осталось {count} дня).",
   },
   "GroupBillingPanel.paymentFailedFree":
     "Платёж не прошёл, и группа перешла на бесплатный тариф. Чтобы вернуть {plan}, обновите карту кнопкой «Сменить карту».",
   "GroupBillingPanel.offline": "Сервер недоступен. Попробуйте ещё раз.",
-  "GroupBillingPanel.unreadable": "Не удалось загрузить тариф.",
+  "GroupBillingPanel.unreadable": "Не удалось загрузить тариф",
   "GroupBillingPanel.unsafePage":
     "Платёжный сервис вернул адрес, который приложение не станет открывать.",
   "GroupBillingPanel.checkoutUnreachable":
@@ -615,10 +615,10 @@ export default {
   "GroupBillingPanel.finePrint":
     "Оплата ежемесячно за каждого участника. Отменить можно в любой момент — {plan} останется до конца оплаченного периода.",
   "GroupBillingPanel.trialEnds": {
-    "one": "Пробный период закончится через {count} день — {date}.",
-    "few": "Пробный период закончится через {count} дня — {date}.",
-    "many": "Пробный период закончится через {count} дней — {date}.",
-    "other": "Пробный период закончится через {count} дня — {date}.",
+    "one": "Пробный период закончится {date}, через {count} день.",
+    "few": "Пробный период закончится {date}, через {count} дня.",
+    "many": "Пробный период закончится {date}, через {count} дней.",
+    "other": "Пробный период закончится {date}, через {count} дня.",
   },
   "GroupBillingPanel.trialThen":
     "Затем группа <group>{group}</group> будет платить {total} в месяц, если вы не отмените подписку.",
@@ -706,13 +706,13 @@ export default {
     "many": "Начался пробный период {plan} на {count} дней",
     "other": "Начался пробный период {plan} на {count} дня",
   },
-  "GroupBillingView.trialUntil": "Группа «{group}» на тарифе {plan} до {date}.",
+  "GroupBillingView.trialUntil": "До {date} у группы «{group}» тариф {plan}.",
   "GroupBillingView.paid": "Тариф {plan} подключён",
   "GroupBillingView.paidText": "Stripe подтвердил оплату для группы «{group}».",
-  "NotificationsScreen.loadFailed": "Не удалось загрузить уведомления.",
-  "NotificationsScreen.loadMoreFailed": "Не удалось загрузить ещё.",
-  "NotificationsScreen.readFailed": "Не удалось отметить как прочитанное.",
-  "NotificationsScreen.readAllFailed": "Не удалось отметить все как прочитанные.",
+  "NotificationsScreen.loadFailed": "Не удалось загрузить уведомления",
+  "NotificationsScreen.loadMoreFailed": "Не удалось загрузить остальные уведомления",
+  "NotificationsScreen.readFailed": "Не удалось отметить как прочитанное",
+  "NotificationsScreen.readAllFailed": "Не удалось отметить все как прочитанные",
   "NotificationsScreen.invitedViewer":
     "Вас пригласили в группу «<group>{group}</group>» в роли читателя.",
   "NotificationsScreen.invitedEditor":
@@ -742,7 +742,7 @@ export default {
   "NotificationsScreen.reminderKeep": "Добавьте способ входа, чтобы не потерять аккаунт.",
   "NotificationsScreen.exportReady": "Ваши данные готовы. Скачать их можно в профиле.",
   "NotificationsScreen.exportReadyUntil":
-    "Ваши данные готовы. Скачать их можно в профиле до {date}.",
+    "Ваши данные готовы. До {date} их можно скачать в профиле.",
   "NotificationsScreen.unknown": "У вас новое уведомление.",
   "NotificationsScreen.title": "Уведомления",
   "NotificationsScreen.unread": {
@@ -1026,7 +1026,7 @@ export default {
   "GuestScreens.signOutAnyway": "Всё равно выйти",
   "GuestScreens.signOutText":
     "У этого аккаунта нет способа входа, поэтому вернуться в него не получится. Всё, что в нём есть, пропадёт.",
-  "GuestScreens.offline": "Нет сети. Подключитесь к интернету и попробуйте ещё раз.",
+  "GuestScreens.offline": "Сервер недоступен. Попробуйте ещё раз.",
   "GuestScreens.providerFailed":
     "Вход через {provider} не завершился. Аккаунт не изменился. Попробуйте ещё раз или выберите другой способ.",
   "GuestScreens.noPasskey": "Ключ доступа не добавлен. Аккаунт по-прежнему гостевой.",
@@ -1040,6 +1040,7 @@ export default {
   "OAuthNotice.guestTaken": "Этот способ входа уже привязан к другому аккаунту.",
   "PasswordResetScreen.forgotFailed": "Не удалось отправить код",
   "PasswordResetScreen.resetFailed": "Не удалось сменить пароль",
+  "PasswordResetScreen.sentTitle": "Введите код для сброса пароля",
   "PasswordResetScreen.sent":
     "Если к <email>{email}</email> привязан аккаунт, мы отправили туда код.",
   "PasswordResetScreen.forgotDescription": {
@@ -1353,12 +1354,12 @@ export default {
       "Метку, созданную без сети, не удалось сохранить, поэтому мы сняли её с {count} заметки. Заметки сохранены без неё.",
   },
   "OfflineStatus.theirs": "Версия на сервере",
-  "OfflineStatus.theirsUnknown": "Версия на сервере недоступна.",
+  "OfflineStatus.theirsUnknown": "Сейчас недоступна.",
   "OfflineStatus.untitledNote": "Заметка без заголовка",
   "OfflineStatus.useServers": "Взять с сервера",
   "OfflineStatus.youDeletedNote": "Вы удалили эту заметку.",
   "OfflineStatus.youDeletedTag": "Вы удалили эту метку.",
-  "Preferences.example": "Даты и время будут выглядеть так: <value>{date}</value>.",
+  "Preferences.example": "Даты и время будут выглядеть так: <value>{date}</value>",
   "Preferences.conflict":
     "Эти настройки только что изменили на другом устройстве. Сейчас вы видите сохранённые там значения.",
   "Preferences.language": "Язык",
@@ -1621,7 +1622,7 @@ export default {
   "ProfileView.passwordSetBody": "Теперь можно входить ещё и по почте с этим паролем.",
   "ProfileView.accountDeleted": "Аккаунт удалён",
   "ProfileView.accountDeletedBody":
-    "Он удалится навсегда {day}. Чтобы его сохранить, войдите до этого дня.",
+    "{day} он удалится навсегда. Чтобы его сохранить, войдите до этого дня.",
   "ProfileView.guestDeleted": "Гостевой аккаунт удалён",
   "ProfileView.guestDeletedBody": "Всё, что в нём было, удалено.",
   "ProfileView.emailVerified": "Почта подтверждена",
@@ -1716,7 +1717,7 @@ export default {
   "SignInMethods.passkeyNotSaved": "Не удалось сохранить ключ доступа. Попробуйте ещё раз.",
   "SignInMethods.passkeyOnDevice": "На этом устройстве уже есть ключ доступа к вашему аккаунту.",
   "SignUpCodeScreen.checkFailed": "Не удалось проверить код",
-  "SignUpCodeScreen.offline": "Нет сети. Подключитесь к интернету и попробуйте ещё раз.",
+  "SignUpCodeScreen.offline": "Сервер недоступен. Попробуйте ещё раз.",
   "SignUpCodeScreen.title": "Проверьте почту",
   "SignUpCodeScreen.loading": "Загрузка…",
   "SignUpCodeScreen.code": "Код",
@@ -1924,13 +1925,13 @@ export default {
   },
   "TelegramBot.stale": {
     "one":
-      "Эта кнопка больше не работает: её уже нажимали, её сменила более новая или ей больше {count} минуты. Чтобы привязать этот чат, создайте новый код в приложении.",
+      "Эта кнопка больше не работает: её уже нажимали, её сменила более новая, ей больше {count} минуты, у аккаунта сбросили или сменили пароль, или аккаунт удалили либо заблокировали. Чтобы привязать этот чат, создайте новый код в приложении.",
     "few":
-      "Эта кнопка больше не работает: её уже нажимали, её сменила более новая или ей больше {count} минут. Чтобы привязать этот чат, создайте новый код в приложении.",
+      "Эта кнопка больше не работает: её уже нажимали, её сменила более новая, ей больше {count} минут, у аккаунта сбросили или сменили пароль, или аккаунт удалили либо заблокировали. Чтобы привязать этот чат, создайте новый код в приложении.",
     "many":
-      "Эта кнопка больше не работает: её уже нажимали, её сменила более новая или ей больше {count} минут. Чтобы привязать этот чат, создайте новый код в приложении.",
+      "Эта кнопка больше не работает: её уже нажимали, её сменила более новая, ей больше {count} минут, у аккаунта сбросили или сменили пароль, или аккаунт удалили либо заблокировали. Чтобы привязать этот чат, создайте новый код в приложении.",
     "other":
-      "Эта кнопка больше не работает: её уже нажимали, её сменила более новая или ей больше {count} минуты. Чтобы привязать этот чат, создайте новый код в приложении.",
+      "Эта кнопка больше не работает: её уже нажимали, её сменила более новая, ей больше {count} минуты, у аккаунта сбросили или сменили пароль, или аккаунт удалили либо заблокировали. Чтобы привязать этот чат, создайте новый код в приложении.",
   },
   "TelegramBot.privateOnly": "Отправьте мне это в личном чате.",
   "TelegramBot.codeSpent":
@@ -1998,7 +1999,7 @@ export default {
   "ApiTokenNewView.discardMessage": "Токен ещё не создан.",
   "ApiTokenNewView.discard": "Не сохранять",
   "ApiTokenNewView.keepEditing": "Продолжить редактирование",
-  "ApiTokens.failed": "С API-токенами что-то пошло не так.",
+  "ApiTokens.failed": "Не удалось загрузить или отозвать API-токены. Попробуйте ещё раз.",
   "ApiTokens.savedCopyTitle": "Сохранённый список API-токенов",
   "ApiTokens.savedCopyBody":
     "Сервер недоступен. Показываем список, сохранённый на этом устройстве: {time}. Токенов, созданных или отозванных после этого, в нём нет.",
@@ -2023,7 +2024,7 @@ export default {
   "ApiTokens.neverUsed": "Ещё не использовался",
   "AccountDelete.members": "Ею пользуются другие люди. Передайте её или исключите их.",
   "AccountDelete.subscription": "У неё ещё действует платный тариф. Сначала отмените его.",
-  "AccountDelete.planEnding": "Тариф отменён, но действует до {day}. Дождитесь его окончания.",
+  "AccountDelete.planEnding": "Тариф отменён, но действует до {day} — дождитесь его окончания.",
   "AccountDelete.planEndingPeriod":
     "Тариф отменён, но действует до конца периода. Дождитесь его окончания.",
   "AccountDelete.title": "Удалить аккаунт",
@@ -2119,7 +2120,7 @@ export default {
   "EmailScreen.verifyFailed": "Не удалось проверить код",
   "EmailScreen.sendFailed": "Не удалось отправить новый код",
   "EmailScreen.changeFailed": "Не удалось сменить почту",
-  "EmailScreen.loadFailed": "Не удалось загрузить почту.",
+  "EmailScreen.loadFailed": "Не удалось загрузить почту",
   "EmailScreen.enterCode": "Ввести код",
   "EmailScreen.banner": "Подтвердите <email>{email}</email> кодом из письма.",
   "EmailScreen.tryAgain": "Повторить",

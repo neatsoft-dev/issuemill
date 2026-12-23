@@ -89,16 +89,20 @@ Deno.test("system: reads the last backup the backup service recorded", async () 
   })
 })
 
+/** The `migrations` table as the migration runner makes it, which `schema.sql` shows. */
+async function createMigrations(sql: postgres.Sql): Promise<void> {
+  await sql`
+    CREATE TABLE migrations (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(100) NOT NULL,
+      created_at TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP NOT NULL
+    )
+  `
+}
+
 Deno.test("system: describes the database and its newest migration", async () => {
   await withFreshSchema(async (sql) => {
-    // The migration runner makes this table itself, as `schema.sql` shows it.
-    await sql`
-      CREATE TABLE migrations (
-        id SERIAL PRIMARY KEY,
-        name VARCHAR(100) NOT NULL,
-        created_at TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP NOT NULL
-      )
-    `
+    await createMigrations(sql)
     await sql`
       INSERT INTO migrations (name) VALUES
         ('2026_11_09_0001_admin_stats_indexes.sql'), ('2026_11_14_0001_backup_status.sql')
@@ -113,4 +117,25 @@ Deno.test("system: describes the database and its newest migration", async () =>
       latest: "2026_11_14_0001_backup_status",
     })
   })
+})
+
+Deno.test("system: tells when the newest migration ran, in this process's time zone or another", async () => {
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone
+  // UTC+14 all year, so it differs from this process's zone: the case that was hours off.
+  const elsewhere = "Pacific/Kiritimati"
+  expect(new Date().getTimezoneOffset()).not.toBe(-14 * 60)
+  for (const zone of [here, elsewhere]) {
+    await withFreshSchema(async (sql) => {
+      await createMigrations(sql)
+      // One transaction, so every statement runs in the session whose zone is set.
+      const { latestAt } = await sql.begin(async (tx) => {
+        await tx`SELECT set_config('TimeZone', ${zone}, true)`
+        await tx`INSERT INTO migrations (name) VALUES ('2026_11_14_0001_backup_status.sql')`
+        return await readMigrations(tx)
+      })
+
+      expect({ zone, off: Math.abs(latestAt!.valueOf() - Date.now()) < 5_000 })
+        .toEqual({ zone, off: true })
+    })
+  }
 })

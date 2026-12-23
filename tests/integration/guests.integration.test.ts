@@ -66,6 +66,7 @@ const openLimits: AuthRateLimits = {
   guestStart: allowed,
   normal: passThrough,
   resetCode: allowed,
+  thumbnail: passThrough,
   resetByAddress: allowed,
   emailCodeByAddress: allowed,
   signUpCode: allowed,

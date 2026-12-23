@@ -40,6 +40,7 @@ apps/mpa/routes/[[lang]]/[category]
 apps/mpa/routes/[[lang]]/admin.tsx
 apps/mpa/routes/[[lang]]/catalog
 apps/mpa/routes/[[lang]]/compare.tsx
+apps/mpa/routes/[[lang]]/docs/api.tsx
 apps/mpa/routes/[[lang]]/features
 apps/mpa/routes/[[lang]]/features.tsx
 apps/mpa/routes/[[lang]]/pricing.tsx
@@ -67,12 +68,14 @@ apps/spa/public/favicon.ico
 apps/spa/public/favicon.svg
 apps/spa/public/img/android
 apps/spa/public/img/pwa
+apps/spa/src/views/HomeView.test.ts
 docs/design/brief.md
 docs/start-a-product.md
 e2e/mpa/admin.mpa.ts
 e2e/mpa/compare.mpa.ts
 e2e/mpa/features.mpa.ts
 e2e/mpa/mvp.mpa.ts
+e2e/search-offline.e2e.ts
 i18n/site
 infra/envs/.env.age
 infra/envs/.env.backup.age

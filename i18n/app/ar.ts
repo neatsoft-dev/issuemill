@@ -455,7 +455,7 @@ export default {
   "GroupInvitations.verifyEmail": "تأكيد البريد الإلكتروني",
   "GroupInvitations.notForYou":
     "أُرسلت هذه الدعوة إلى بريد إلكتروني آخر. إن كان بريدك، فأكّده أولًا في <link>ملفك الشخصي</link>، أو سجّل الدخول بالحساب الذي يستخدمه.",
-  "GroupInvitations.somethingWrong": "حدث خطأ ما. حاول مجددًا.",
+  "GroupInvitations.somethingWrong": "تعذّر إتمام طلب الدعوة. حاول مجددًا.",
   "GroupInvitations.unreachable": "تعذّر الوصول إلى الخادم. حاول مجددًا.",
   "GroupMembers.unnamed": "عضو بلا اسم",
   "GroupMembers.title": "الأعضاء",
@@ -535,7 +535,7 @@ export default {
   "GroupTransfer.failed": "تعذّر نقل ملكية المجموعة",
   "GroupTransfer.unreachable": "تعذّر الوصول إلى الخادم. حاول مجددًا.",
   "GroupTransfer.tooManyAttempts": "محاولات كثيرة جدًا. انتظر بضع دقائق، ثم حاول مجددًا.",
-  "GroupTransfer.somethingWrong": "حدث خطأ ما. حاول مجددًا.",
+  "GroupTransfer.somethingWrong": "تعذّر نقل الملكية. حاول مجددًا.",
   "Groups.title": "المجموعات",
   "Groups.new": "مجموعة جديدة",
   "Groups.import": "استيراد مجموعة…",
@@ -612,7 +612,7 @@ export default {
   "GroupBillingPanel.paymentFailedFree":
     "تعذّرت عملية دفع، فانتقلت المجموعة إلى الخطة المجانية. حدّث بطاقتك عبر «تغيير البطاقة» لتستعيد خطة {plan}.",
   "GroupBillingPanel.offline": "تعذّر الوصول إلى الخادم. حاول مجددًا.",
-  "GroupBillingPanel.unreadable": "تعذّر تحميل الخطة.",
+  "GroupBillingPanel.unreadable": "تعذّر تحميل الخطة",
   "GroupBillingPanel.unsafePage": "أرسل مزوّد الدفع عنوانًا لن يفتحه هذا التطبيق.",
   "GroupBillingPanel.checkoutUnreachable":
     "تعذّر فتح صفحة الدفع في Stripe. تحقّق من اتصالك وحاول مجددًا.",
@@ -761,10 +761,10 @@ export default {
   "GroupBillingView.trialUntil": "«{group}» على خطة {plan} حتى {date}.",
   "GroupBillingView.paid": "أنت الآن على خطة {plan}",
   "GroupBillingView.paidText": "أكّدت Stripe الدفع لـ«{group}».",
-  "NotificationsScreen.loadFailed": "تعذّر تحميل الإشعارات.",
-  "NotificationsScreen.loadMoreFailed": "تعذّر تحميل المزيد من الإشعارات.",
-  "NotificationsScreen.readFailed": "تعذّر تعليمه كمقروء.",
-  "NotificationsScreen.readAllFailed": "تعذّر تعليمها كمقروءة.",
+  "NotificationsScreen.loadFailed": "تعذّر تحميل الإشعارات",
+  "NotificationsScreen.loadMoreFailed": "تعذّر تحميل المزيد من الإشعارات",
+  "NotificationsScreen.readFailed": "تعذّر تعليمه كمقروء",
+  "NotificationsScreen.readAllFailed": "تعذّر تعليمها كمقروءة",
   "NotificationsScreen.invitedViewer": "دُعيت للانضمام إلى «<group>{group}</group>» بدور قارئ.",
   "NotificationsScreen.invitedEditor": "دُعيت للانضمام إلى «<group>{group}</group>» بدور محرر.",
   "NotificationsScreen.invitedAdmin": "دُعيت للانضمام إلى «<group>{group}</group>» بدور مسؤول.",
@@ -1070,7 +1070,7 @@ export default {
   "GuestScreens.signOutAnyway": "تسجيل الخروج على أي حال",
   "GuestScreens.signOutText":
     "ليس لهذا الحساب طريقة تسجيل دخول، لذا لن تتمكن من العودة إليه، وستفقد كل ما فيه.",
-  "GuestScreens.offline": "أنت دون اتصال. اتصل بالإنترنت وحاول مجددًا.",
+  "GuestScreens.offline": "تعذّر الوصول إلى الخادم. حاول مجددًا.",
   "GuestScreens.providerFailed":
     "لم يكتمل تسجيل الدخول عبر {provider}، ولم يتغيّر حسابك. حاول مجددًا أو اختر طريقة أخرى.",
   "GuestScreens.noPasskey": "لم يُضَف مفتاح مرور. حسابك ما زال حساب ضيف.",
@@ -1084,6 +1084,7 @@ export default {
   "OAuthNotice.guestTaken": "طريقة تسجيل الدخول هذه تخص حسابًا آخر.",
   "PasswordResetScreen.forgotFailed": "تعذّر إرسال الرمز",
   "PasswordResetScreen.resetFailed": "تعذّر تغيير كلمة المرور",
+  "PasswordResetScreen.sentTitle": "أدخل رمز إعادة تعيين كلمة المرور",
   "PasswordResetScreen.sent":
     "إن كان هناك حساب يستخدم <email>{email}</email>، فقد أرسلنا إليه رمزًا.",
   "PasswordResetScreen.forgotDescription": {
@@ -1412,7 +1413,7 @@ export default {
     "other": "تعذّر حفظ وسم أنشأته دون اتصال، لذا أزلناه من {count} ملاحظة. حُفظت الملاحظات من دونه.",
   },
   "OfflineStatus.theirs": "نسخة الخادم",
-  "OfflineStatus.theirsUnknown": "نسخة الخادم غير متاحة.",
+  "OfflineStatus.theirsUnknown": "غير متاحة حاليًا.",
   "OfflineStatus.untitledNote": "ملاحظة بلا عنوان",
   "OfflineStatus.useServers": "استخدام نسخة الخادم",
   "OfflineStatus.youDeletedNote": "لقد حذفت هذه الملاحظة.",
@@ -1762,7 +1763,7 @@ export default {
   "SignInMethods.passkeyNotSaved": "تعذّر حفظ مفتاح المرور. حاول مجددًا.",
   "SignInMethods.passkeyOnDevice": "على هذا الجهاز مفتاح مرور لحسابك بالفعل.",
   "SignUpCodeScreen.checkFailed": "تعذّر التحقق من الرمز",
-  "SignUpCodeScreen.offline": "أنت دون اتصال. اتصل بالإنترنت وحاول مجددًا.",
+  "SignUpCodeScreen.offline": "تعذّر الوصول إلى الخادم. حاول مجددًا.",
   "SignUpCodeScreen.title": "تفقّد بريدك الوارد",
   "SignUpCodeScreen.loading": "جارٍ التحميل…",
   "SignUpCodeScreen.code": "الرمز",
@@ -1976,17 +1977,17 @@ export default {
   },
   "TelegramBot.stale": {
     "zero":
-      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو انتهت صلاحيته. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
+      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو انتهت صلاحيته، أو أُعيد تعيين كلمة مرور الحساب أو تغييرها، أو حُذف الحساب أو حُظر. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
     "one":
-      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو مضت عليه أكثر من دقيقة. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
+      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو مضت عليه أكثر من دقيقة، أو أُعيد تعيين كلمة مرور الحساب أو تغييرها، أو حُذف الحساب أو حُظر. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
     "two":
-      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو مضت عليه أكثر من دقيقتين. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
+      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو مضت عليه أكثر من دقيقتين، أو أُعيد تعيين كلمة مرور الحساب أو تغييرها، أو حُذف الحساب أو حُظر. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
     "few":
-      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو مضت عليه أكثر من {count} دقائق. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
+      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو مضت عليه أكثر من {count} دقائق، أو أُعيد تعيين كلمة مرور الحساب أو تغييرها، أو حُذف الحساب أو حُظر. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
     "many":
-      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو مضت عليه أكثر من {count} دقيقة. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
+      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو مضت عليه أكثر من {count} دقيقة، أو أُعيد تعيين كلمة مرور الحساب أو تغييرها، أو حُذف الحساب أو حُظر. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
     "other":
-      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو مضت عليه أكثر من {count} دقيقة. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
+      "هذا الزر لم يعد يعمل: إما استُخدم من قبل، أو حلّ محله زر أحدث، أو مضت عليه أكثر من {count} دقيقة، أو أُعيد تعيين كلمة مرور الحساب أو تغييرها، أو حُذف الحساب أو حُظر. لربط هذه المحادثة، أنشئ رمزًا جديدًا في التطبيق.",
   },
   "TelegramBot.privateOnly": "أرسل لي ذلك في محادثة خاصة.",
   "TelegramBot.codeSpent":
@@ -2050,7 +2051,7 @@ export default {
   "ApiTokenNewView.discardMessage": "لم تُنشئ هذا الرمز المميز بعد.",
   "ApiTokenNewView.discard": "تجاهل التغييرات",
   "ApiTokenNewView.keepEditing": "متابعة التعديل",
-  "ApiTokens.failed": "حدث خطأ ما في رموز API المميزة.",
+  "ApiTokens.failed": "تعذّر تحميل رموز API المميزة أو إلغاؤها. حاول مجددًا.",
   "ApiTokens.savedCopyTitle": "نسخة محفوظة من رموز API المميزة",
   "ApiTokens.savedCopyBody":
     "تعذّر الوصول إلى الخادم. نعرض القائمة المحفوظة على هذا الجهاز: {time}. لا تظهر الرموز التي أُنشئت أو أُلغيت بعد ذلك.",
@@ -2175,7 +2176,7 @@ export default {
   "EmailScreen.verifyFailed": "تعذّر التحقق من الرمز",
   "EmailScreen.sendFailed": "تعذّر إرسال رمز جديد",
   "EmailScreen.changeFailed": "تعذّر تغيير بريدك الإلكتروني",
-  "EmailScreen.loadFailed": "تعذّر تحميل بريدك الإلكتروني.",
+  "EmailScreen.loadFailed": "تعذّر تحميل بريدك الإلكتروني",
   "EmailScreen.enterCode": "أدخل الرمز",
   "EmailScreen.banner": "أكّد <email>{email}</email> بالرمز الذي نرسله إليه.",
   "EmailScreen.tryAgain": "حاول مجددًا",
