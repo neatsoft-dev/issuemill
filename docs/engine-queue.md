@@ -1002,9 +1002,11 @@ the first pass after the stop is cleared reads its PRs again.
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
 every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker, as
-for a start. The pass requests snapshots of the candidate PRs no lead run holds, across
-repositories, in GraphQL batches of 20, up to eight at once. A head whose lead run ended is among
-them once its second run started. After a push to main GitHub often answers `UNKNOWN` at first, so
+for a start. The pass requests snapshots of the candidate PRs no live lead run holds, across
+repositories, in GraphQL batches of 20, up to eight at once. A head whose first lead run ended goes
+on without a free lead-run slot when its snapshot is green (every check passed, the required ones
+included, and no conflict), and a fresh read decides the merge; any other waits for a slot with no
+read of its own. After a push to main GitHub often answers `UNKNOWN` at first, so
 the pass asks again about those PRs alone, at most twice and starting no further read 7 seconds
 after it began. A failed batch or an error on one PR leaves the other results usable, and a failed
 re-read keeps the first answer. The pass rechecks lead ownership before using a snapshot. A head

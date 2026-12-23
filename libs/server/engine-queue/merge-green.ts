@@ -1761,6 +1761,11 @@ function snapshotRollup(head: string, pull: ReturnType<MergeSweep[`snapshots`][`
   return { state: rollup.state, checks }
 }
 
+/** Whether a {@link snapshotRollup} succeeded and {@link checksHold} nothing back under `rule`. */
+function isGreen(rollup: NonNullable<ReturnType<typeof snapshotRollup>>, rule: CheckRule) {
+  return rollup.state === MAIN_GREEN && !checksHold(rollup.checks, rule)
+}
+
 /**
  * Whether `checks` of a snapshot, which names no workflow, hold a red check that a fresh read keeps.
  * It can drop a wip check of a canceled run ({@link mergeChecks}) and an Actions run with a
@@ -1822,9 +1827,7 @@ async function snapshotDecision(
   }
   if (pull.mergeable === `CONFLICTING` && deferConflict) return Defer.Conflict
   if (pull.mergeable !== `MERGEABLE`) return null
-  const green = rollup.state === MAIN_GREEN &&
-    checks.every((check) => GREEN.includes(checkState(check)))
-  if (green && !checksHold(checks, pr.checks)) {
+  if (isGreen(rollup, pr.checks)) {
     const why = mainHold(await readMain(repo, deps), pr)
     if (why) return { line: `held: ${why}`, checks, pending: false }
     return pull.mergeStateStatus === `BEHIND` ? Defer.Behind : Defer.Merge
@@ -1914,7 +1917,14 @@ async function settlePull(
   // After two attempts, the recovery sweep owns diagnosis.
   if (lead === LeadState.Ended && !await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken)) {
     const noRoom = await roomHold(pr, deps)
-    if (noRoom) return [`${pr.pr} ${noRoom}`]
+    if (noRoom) {
+      // A green head needs no lead run to land, so it goes on to the fresh read, which decides.
+      const pull = deps.snapshots.get(pr.pr)
+      const seen = snapshotRollup(pr.head, pull)
+      if (!seen || !isGreen(seen, pr.checks) || pull?.mergeable === `CONFLICTING`) {
+        return [`${pr.pr} ${noRoom}`]
+      }
+    }
   }
   let pending: Tally | undefined
   if (defer.includes(Defer.Merge)) {
@@ -2219,16 +2229,12 @@ export async function mergeGreen(
     queue.clear()
     return
   }
-  // Prefetch only heads no lead run holds. settlePull checks ownership again before using the result.
+  // Prefetch only heads no live lead run holds. settlePull checks ownership again before using it.
   const refs: string[] = []
   for (const pr of open) {
     if (deps.signal?.aborted) break
     const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item).catch(() => null)
-    // An ended lead run's head is read only to match it against its diagnosis, after its second run.
-    if (
-      lead === LeadState.None || lead === LeadState.Asked ||
-      (lead === LeadState.Ended && await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken))
-    ) refs.push(pr.pr)
+    if (lead !== null && lead !== LeadState.Live) refs.push(pr.pr)
   }
   const unknownRefs = () => refs.filter((ref) => deps.snapshots.get(ref)?.mergeable === `UNKNOWN`)
   const readBegan = ports.now().getTime()
