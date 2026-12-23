@@ -52,6 +52,20 @@ const READS = {
 
 type Read = keyof typeof READS
 
+/** The statements of the engine's facts, which Now sends and a project's page does not. */
+const ENGINE_FACTS = {
+  "today's spend": /\(micros\), 0\)::int8 AS micros FROM \(/,
+  "held groups": /SELECT id, name FROM groups WHERE deleted_at IS NULL AND id IN/,
+  "limits sum": /SUM\(l\.usd\)/,
+  pause: /FROM engine_meta WHERE key = 'paused'|FROM engine_pause WHERE/,
+}
+
+/** Which of {@link ENGINE_FACTS} `statements` hold. */
+const facts = (statements: string[]) =>
+  Object.entries(ENGINE_FACTS)
+    .filter(([, pattern]) => statements.some((one) => pattern.test(one)))
+    .map(([name]) => name)
+
 /** Which of {@link READS} `statements` hold. */
 const sent = (statements: string[]) =>
   (Object.keys(READS) as Read[]).filter((read) => statements.some((one) => READS[read].test(one)))
@@ -64,6 +78,8 @@ async function recorded(
   body: (
     sql: postgres.Sql,
     record: (read: (db: postgres.Sql) => Promise<unknown>) => Promise<Read[]>,
+    /** The statements of the last read recorded. */
+    statements: string[],
   ) => Promise<void>,
 ): Promise<void> {
   await withSchema(async (sql, _app, schema) => {
@@ -89,7 +105,7 @@ async function recorded(
         statements.length = 0
         await read(app)
         return sent(statements)
-      })
+      }, statements)
     } finally {
       await app.end({ timeout: 5 })
     }
@@ -154,8 +170,8 @@ Deno.test(`Now of a narrowed viewer and of a selected group sends no statement f
   })
 })
 
-Deno.test(`a project's page sends no statement for daily spend, stalls or key figures`, async () => {
-  await recorded(async (sql, record) => {
+Deno.test(`a project's page sends no statement for daily spend, stalls, key figures or the engine's facts`, async () => {
+  await recorded(async (sql, record, statements) => {
     const narrowed: GroupScope = {
       groups: new Set([await engineGroup(sql)]),
       unassigned: false,
@@ -174,9 +190,12 @@ Deno.test(`a project's page sends no statement for daily spend, stalls or key fi
     ) {
       expect(admin).toContain(read)
     }
+    await record((db) => readEngineOverview(db, NOW))
+    expect(facts(statements)).toEqual(Object.keys(ENGINE_FACTS))
     for (const scope of [null, narrowed]) {
       const page = await record((db) => readEngineProject(db, NOW, `ringmaster`, scope))
       expect(page).toEqual(["spend by project", "newest runs", "queue"])
+      expect(facts(statements)).toEqual([])
     }
   })
 })

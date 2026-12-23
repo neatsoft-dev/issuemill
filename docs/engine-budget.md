@@ -75,7 +75,7 @@ that runs keeps its limits and ceiling. The code is `firstRunDefaults` in
 
 ## What the pages show
 
-Now, a project's page, Spend and the daily report show today's spend against the sum of the daily
+Now, Spend and the daily report show today's spend against the sum of the daily
 limits of the live groups that own an account (`readLimitsSum`). The sum is a scale for the
 bar and the chart's line only: nothing stops at it. The bar on Now, Spend and the admin overview
 turns red only while a group is held by its own limit, and Now raises one alarm per held group,

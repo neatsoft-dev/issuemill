@@ -48,7 +48,7 @@ every app language; durations stay English until #539):
    reached its $200 daily limit", "Its runs already going finish; its projects start nothing new
    until midnight on the engine's clock.", with **Open Limits**. The held groups (`banner.held`,
    `readHeldGroups`) are the live groups that own an account, with a limit above 0 that
-   today's spend has reached; engine-wide, on a project's page too. A limit of 0 holds its group
+   today's spend has reached, of the groups the viewer sees. A limit of 0 holds its group
    as well, but Limits already says it is not set, so it raises no alarm. Then each account
    with a live sign-in hold from a job without an issue gets one **Open run** link. Only a viewer
    who can see both the account and the run gets the request. It counts once in the first line
@@ -161,8 +161,11 @@ The admin app's read-only cards have a page of their own: [The admin overview](e
 
 The API reads every card in one read-only transaction, so the cards agree with each other while a
 pass commits. The code is in `libs/server/engine-overview/`, one file per card; a project's page
-runs the same readers with the project's name. The three answers share the rows at work, what waits,
-today's spend and the held groups, though a project's page shows no banner. The slower reads run
+runs the same readers with the project's name. The three answers share the rows at work and what
+waits. Now and the admin overview also share the list of projects and the banner (the pause, today's
+spend, the group limits' sum and the held groups). A project's page returns neither
+([Who sees what](#who-sees-what)): it reads none of the banner's facts, and the project names only
+to check its own name and count its spend. The slower reads run
 only where they are shown: the daily spend, the stalls, spend by project, time lost, slow steps,
 outcomes and the last day's runs are read for [the admin overview](engine-admin-overview.md) alone,
 the newest runs and the queue for it and a project's page, and the key figures for it and Now. A
@@ -215,6 +218,9 @@ keys are ignored.
   repository: a run's parent issue, a queue item's blockers and the issues it waits on, and the
   issue an `unblock` item frees are dropped, and such an issue in a queue item's or a waiting row's
   reason reads "another group's issue", on Now and on a project's page.
+- **A project's page:** a member of its group gets that project's own rows, and only the groups
+  they see to move it to. The answer holds no list of projects and no banner, so no pause, no held
+  groups, no engine-wide spend and no sum of the group limits, whoever asks.
 - **The engine's, for everyone:** the stalls' times, the last import, the pause and whether any
   lead limit is above 0; and every number above for someone who sees every group and the projects
   of no group.

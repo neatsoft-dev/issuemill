@@ -92,7 +92,7 @@ export function pauseEndLabel(
  */
 export function nowBanners(overview: EngineOverview): NowBanner[] {
   const { checkedAt, failures } = overview.waiting
-  const { paused, pausedUntil } = overview.banner
+  const { paused, pausedUntil } = overview.banner ?? { paused: null, pausedUntil: null }
   const stale = checkedAt !== null &&
     Date.parse(overview.now) - Date.parse(checkedAt) > STALE_CHECK_MS
   return [

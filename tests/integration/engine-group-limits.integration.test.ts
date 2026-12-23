@@ -322,12 +322,13 @@ Deno.test(`a group is held once its spend today reaches its limit above 0, by na
     await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${other}`
     const client = { id: other, name: OTHER_GROUP, limitUsd: 5, todayMicros: 5_000_000 }
     expect(await readHeldGroups(app, NOW)).toEqual([client, past])
-    // The banner carries them, on a project's page as on Now.
+    // Now's banner carries them; a project's page has no banner.
     expect((await readBanner(app, NOW, 0)).held).toEqual([client, past])
     // A lead limit is what gives `shop` a page here.
     await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
       VALUES ('shop', 0, ${NOW})`
-    expect((await readEngineProject(app, NOW, `shop`))?.banner.held).toEqual([client, past])
+    const page = await readEngineProject(app, NOW, `shop`)
+    expect([page?.project, page?.banner]).toEqual([`shop`, null])
   })
 })
 

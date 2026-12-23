@@ -16,8 +16,7 @@ export interface EngineOverview {
   now: string
   /**
    * The project the cards are scoped to; `null` for all projects. A project's page has its own
-   * runs, spend, queue and waiting rows, while the pause, the group limits' sum and today's spend
-   * stay the engine's.
+   * runs, spend, queue and waiting rows.
    */
   project: string | null
   /**
@@ -25,9 +24,13 @@ export interface EngineOverview {
    * links it; `null` on the overview of all projects.
    */
   repo: string | null
-  /** The projects that have a page, most runs first ({@link projectNames}). */
-  projects: string[]
-  banner: OverviewBanner
+  /**
+   * The projects that have a page, most runs first ({@link projectNames}); `null` on a project's
+   * page.
+   */
+  projects: string[] | null
+  /** The engine's state; `null` on a project's page. */
+  banner: OverviewBanner | null
   /** One live sign-in hold per visible account, linked to the job that raised it. */
   signIns?: { id: string; account: string; name: string }[]
   /** Now's key figures; `null` on a project's page. */
@@ -67,6 +70,7 @@ export interface EngineOverview {
 export interface AdminOverview extends EngineOverview {
   /** True when the mirror holds no run of any project and no imported session yet. */
   empty: boolean
+  projects: string[]
   banner: BannerFacts
   /** What the lead's runs that started on the engine's local day cost, in micros (millionths of a dollar). */
   todayMicros: number
@@ -508,7 +512,7 @@ export interface WaitingFailure {
 /** The reason of a blocked queue item that has none. */
 export const BLOCKED_REASON = `Failed twice and needs a look.`
 
-/** The engine's state as Now and a project's page show it. */
+/** The engine's state as Now shows it. */
 export interface OverviewBanner {
   now: string
   /** Why a pass is paused (`readPassPause`); `null` while the lead runs. */
@@ -529,7 +533,7 @@ export interface OverviewBanner {
   limitsUsd: number
   /**
    * The groups held for the rest of the engine's day: each owns an account and has spent its
-   * daily limit, above 0, by name. Engine-wide, even on a project's page.
+   * daily limit, above 0, by name; on Now and the admin app, of those the reader sees.
    */
   held: GroupLimit[]
 }

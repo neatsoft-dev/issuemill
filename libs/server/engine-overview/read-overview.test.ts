@@ -367,6 +367,8 @@ describe(`scopedPage`, () => {
   const page = (): EngineOverview => ({
     ...linkedOverview(),
     project: `alpha`,
+    projects: null,
+    banner: null,
     account: {
       name: `a@example.com`,
       signedIn: true,
@@ -401,7 +403,7 @@ describe(`withoutEndedPause`, () => {
     const overview = fullOverview()
     return { ...overview, banner: { ...overview.banner, paused: `deploy`, pausedUntil } }
   }
-  const pauseOf = ({ banner }: EngineOverview) => [banner.paused, banner.pausedUntil]
+  const pauseOf = ({ banner }: EngineOverview) => [banner?.paused, banner?.pausedUntil]
 
   it(`drops a timed pause whose end has come, as a kept overview read before it still has it`, () => {
     const kept = paused(`2026-11-11T22:30:00.000Z`)

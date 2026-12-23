@@ -13,6 +13,7 @@ import {
   type BannerFacts,
   type EngineOverview,
   needsYouCount,
+  type OverviewBanner,
   type RunningRun,
   type WaitingRow,
 } from "@domain/engine"
@@ -66,7 +67,10 @@ const waitingRow = (over: Partial<WaitingRow> = {}): WaitingRow => ({
   ...over,
 })
 
-function overview(over: Partial<EngineOverview> = {}): EngineOverview {
+/** Now's answer, which holds the banner a project's page does not. */
+type NowOverview = EngineOverview & { banner: OverviewBanner }
+
+function overview(over: Partial<NowOverview> = {}): NowOverview {
   return {
     now: NOW,
     project: null,

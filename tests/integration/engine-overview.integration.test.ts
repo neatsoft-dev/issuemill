@@ -256,22 +256,21 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     if (!seed) throw new Error(`seed has no page`)
     expect(await readEngineProject(sql, now, `seed`)).toEqual(seed)
 
-    expect([seed.project, seed.projects, seed.kpis]).toEqual([
+    // A page holds no list of projects and no engine facts.
+    expect([seed.project, seed.projects, seed.banner, seed.kpis]).toEqual([
       `seed`,
-      [`seed`, `ringmaster`, `caldav-mcp`, `zond`],
+      null,
+      null,
       null,
     ])
     const all = await readAdminOverview(app, now)
     expect(all.empty).toBe(false)
-    // The engine's own facts stay.
-    expect(seed.banner.todayMicros).toBe(121_250_000)
-    expect(seed.banner).toMatchObject({
+    expect(all.projects).toEqual([`seed`, `ringmaster`, `caldav-mcp`, `zond`])
+    expect(all.banner).toMatchObject({
       paused: `two failed runs in a row`,
       todayMicros: 121_250_000,
       limitsUsd: 0,
       held: [],
-    })
-    expect(all.banner).toMatchObject({
       stalls: [`2026-11-11T20:15:02.250Z`],
       lastImport: `2026-11-11T21:10:00.500Z`,
     })
@@ -290,7 +289,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       failed7: 1,
     })
     // shop's $9 session of the same day is left out.
-    const { days, kinds } = await readDaily(app, now, only(`seed`), seed.projects)
+    const { days, kinds } = await readDaily(app, now, only(`seed`), all.projects)
     expect([days[0], days[29]]).toEqual([`2026-10-14`, `2026-11-12`])
     const nonZero = (series: number[]) =>
       series.flatMap((micros, i) => micros === 0 ? [] : [[i, micros] as const])
@@ -317,7 +316,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       runningNow: 1,
       failed7: 0,
     })
-    expect((await readDaily(app, now, only(`ringmaster`), seed.projects)).kinds).toEqual({})
+    expect((await readDaily(app, now, only(`ringmaster`), all.projects)).kinds).toEqual({})
     expect(ringmaster!.runs!.map((run) => [run.title, run.reviewRounds, run.ciWaitSec])).toEqual([
       [`Rebuild 15`, 2, 61.6],
     ])
@@ -339,7 +338,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     ])
     // A dash in a name: the page names read the session's folder slug as caldav-mcp, not caldav.
     const caldav = await readEngineProject(app, now, `caldav-mcp`)
-    const caldavDaily = await readDaily(app, now, only(`caldav-mcp`), seed.projects)
+    const caldavDaily = await readDaily(app, now, only(`caldav-mcp`), all.projects)
     expect(
       Object.entries(caldavDaily.kinds).map(([kind, v]) => [kind, nonZero(v)]),
     ).toEqual([[`interactive`, [[29, 700_000]]]])
@@ -374,7 +373,7 @@ for (const [live, own, mirror, shown] of PAUSE_ROWS) {
         await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ${mirror})`
       }
       const { banner } = await readEngineOverview(app, new Date(FIXTURE_NOW))
-      expect({ paused: banner.paused, pausedUntil: banner.pausedUntil }).toEqual({
+      expect({ paused: banner?.paused, pausedUntil: banner?.pausedUntil }).toEqual({
         paused: shown,
         pausedUntil: null,
       })
@@ -399,7 +398,7 @@ for (const [live, minutes, shown, ended] of PAUSE_END_ROWS) {
       await sql`INSERT INTO engine_pause (reason, until) VALUES ('own', ${until})`
       await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'mirror')`
       const { banner } = await readEngineOverview(app, now)
-      expect({ paused: banner.paused, pausedUntil: banner.pausedUntil }).toEqual({
+      expect({ paused: banner?.paused, pausedUntil: banner?.pausedUntil }).toEqual({
         paused: shown,
         pausedUntil: ended ? until.toISOString() : null,
       })

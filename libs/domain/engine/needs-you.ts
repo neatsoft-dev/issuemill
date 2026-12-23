@@ -17,7 +17,7 @@ export function needsYouCount(overview: EngineOverview | null): number {
  * The groups held by their daily limit in `facts` (`BannerFacts.held`, `EngineSpend.held`). A
  * device's copy saved before the field existed has none, rather than breaking the page it shows.
  */
-export const heldGroups = (facts: { held?: GroupLimit[] }): GroupLimit[] => facts.held ?? []
+export const heldGroups = (facts: { held?: GroupLimit[] } | null): GroupLimit[] => facts?.held ?? []
 
 /** How many of `rows` have no live answer: an answered row stays listed but needs nobody. */
 export function unansweredCount(rows: readonly { answer: unknown }[]): number {

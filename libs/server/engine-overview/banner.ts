@@ -30,7 +30,7 @@ export async function readStalls(sql: postgres.Sql, since: Date): Promise<Date[]
 }
 
 /**
- * What Now and a project's page show of the engine's state: the pause a pass obeys and its end
+ * What Now and the admin app show of the engine's state: the pause a pass obeys and its end
  * ({@link readPassActivePause}), the sum of the group limits ({@link readLimitsSum}) and the groups
  * held by theirs ({@link readHeldGroups}). With `limits`, the sum is of the groups it sees;
  * everything else is the engine's, as on the old dashboard.

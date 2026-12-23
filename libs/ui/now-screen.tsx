@@ -108,7 +108,7 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
   const { overview, failure, online, singleKeys = true } = props
   const t = useAppText()
   const waits = overview?.waiting.rows.some((row) => row.answer === null) ?? false
-  const answerNext = overview !== null && overview.projects.length > 0 && waits
+  const answerNext = overview !== null && (overview.projects?.length ?? 0) > 0 && waits
     ? (
       <PageAction
         label={t.t(`Now.answerNext`)}
@@ -348,7 +348,7 @@ function NowBody(
     },
   }], { enabled: singleKeys })
 
-  if (overview.projects.length === 0) {
+  if (overview.projects?.length === 0) {
     return (
       <>
         <FirstLine overview={overview} />
@@ -544,12 +544,14 @@ function Today(
       class="grid gap-4 text-muted sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:gap-x-8"
       data-e2e="now-today"
     >
-      <SpentToday
-        usedMicros={overview.banner.todayMicros}
-        limitsUsd={overview.banner.limitsUsd}
-        heldGroups={heldGroups(overview.banner).length}
-        dataE2E="now-group-limits"
-      />
+      {overview.banner && (
+        <SpentToday
+          usedMicros={overview.banner.todayMicros}
+          limitsUsd={overview.banner.limitsUsd}
+          heldGroups={heldGroups(overview.banner).length}
+          dataE2E="now-group-limits"
+        />
+      )}
       {merged
         ? (
           <p class="flex flex-col gap-1 text-sm" data-e2e="now-merged">

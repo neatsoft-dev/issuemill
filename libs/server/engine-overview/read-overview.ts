@@ -64,8 +64,17 @@ export async function readEngineOverview(
     const sees = scope === null
       ? undefined
       : projectScope(scope, groups ?? await readProjectGroups(db)).sees
-    const { cards } = await readCards(db, now, null, await readProjectNames(db), scope, sees)
-    return { ...cards, kpis: await readKpis(db, now, sees), runs: null, queue: null }
+    const projects = await readProjectNames(db)
+    const banner = await readBanner(db, now, await readTodayMicros(db, now, sees), scope)
+    const { cards } = await readCards(db, now, null, projects, scope, sees)
+    return {
+      ...cards,
+      projects,
+      banner,
+      kpis: await readKpis(db, now, sees),
+      runs: null,
+      queue: null,
+    }
   })
 }
 
@@ -87,13 +96,15 @@ export async function readAdminOverview(
       ? undefined
       : projectScope(scope, groups ?? await readProjectGroups(db)).sees
     const projects = await readProjectNames(db)
+    const banner = await readBanner(db, now, await readTodayMicros(db, now, sees), scope)
     const { anyRun, cards } = await readCards(db, now, null, projects, scope, sees)
     const detail = await readBannerDetail(db, now)
     return {
       ...cards,
+      projects,
       empty: !anyRun && detail.lastImport === null,
-      banner: { ...cards.banner, ...detail },
-      todayMicros: cards.banner.todayMicros,
+      banner: { ...banner, ...detail },
+      todayMicros: banner.todayMicros,
       kpis: await readKpis(db, now, sees),
       daily: await readDaily(db, now, sees, projects),
       runs: await readRuns(db, null, sees),
@@ -131,10 +142,11 @@ export async function readEngineProject(
 }
 
 /**
- * What every answer holds, of `project` when given (a project's page shows no banner), and whether
- * the mirror or the new engine holds any run. A session's project is read from its folder slug,
- * which cannot tell a dash in a name from a folder break, so the names of the projects with a page
- * settle it.
+ * What every answer holds, of `project` when given, and whether the mirror or the new engine holds
+ * any run. The list of projects and the banner are `null` here: only the overviews of all projects
+ * answer them, since on a project's page they would name other groups. A session's project is read
+ * from its folder slug, which cannot tell a dash in a name from a folder break, so the names of the
+ * projects with a page settle it.
  */
 async function readCards(
   db: postgres.Sql,
@@ -144,8 +156,6 @@ async function readCards(
   scope: GroupScope | null = null,
   sees?: (project: string) => boolean,
 ): Promise<{ anyRun: boolean; cards: Omit<EngineOverview, `kpis` | `runs` | `queue`> }> {
-  const todayMicros = await readTodayMicros(db, now, sees)
-  const banner = await readBanner(db, now, todayMicros, sees === undefined ? null : scope)
   const [{ anyRun, anyLeadLimit, leadLimit }] = await db<
     { anyRun: boolean; anyLeadLimit: boolean; leadLimit: number | null }[]
   >`
@@ -162,8 +172,8 @@ async function readCards(
     now: now.toISOString(),
     project,
     repo: project === null ? null : ownerRepo(project),
-    projects,
-    banner,
+    projects: null,
+    banner: null,
     running: await readRunning(db, project, sees),
     anyLeadLimit,
     leadLimit,
@@ -296,8 +306,9 @@ export function scopedOverview<T extends EngineOverview>(
   const { banner, waiting, queue } = overview
   const cut: T = {
     ...overview,
-    projects: overview.projects.filter(sees),
-    banner: { ...banner, held: banner.held.filter((group) => inScope(scope, group.id)) },
+    projects: overview.projects && overview.projects.filter(sees),
+    banner: banner &&
+      { ...banner, held: banner.held.filter((group) => inScope(scope, group.id)) },
     runs: overview.runs && overview.runs.filter((run) => sees(run.project)),
     running: overview.running.filter((run) => sees(run.project)),
     waiting: {
@@ -395,9 +406,9 @@ export async function viewerOverview<T extends EngineOverview>(
  * the end, and the page reads only once when it passes (docs/engine-pause.md).
  */
 export function withoutEndedPause<T extends EngineOverview>(overview: T, now: Date): T {
-  const { pausedUntil } = overview.banner
-  if (!pausedUntil || Date.parse(pausedUntil) > now.getTime()) return overview
-  return { ...overview, banner: { ...overview.banner, paused: null, pausedUntil: null } }
+  const { banner } = overview
+  if (!banner?.pausedUntil || Date.parse(banner.pausedUntil) > now.getTime()) return overview
+  return { ...overview, banner: { ...banner, paused: null, pausedUntil: null } }
 }
 
 /**
