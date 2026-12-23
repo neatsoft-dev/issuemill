@@ -2052,6 +2052,14 @@ const VIEWS_AHEAD = 3
  */
 const ACTION_LIMIT_MS = 40_000
 
+/** A fix of a red main sorts before every other PR. */
+const redFixFirst = (a: MergeCandidate, b: MergeCandidate) =>
+  Number(b.fixesRedMain) - Number(a.fixesRedMain)
+
+/** Gate order: the fix of a red main first, then the PR whose review passed first. */
+const gateOrder = (a: MergeCandidate, b: MergeCandidate) =>
+  redFixFirst(a, b) || a.passedAt.localeCompare(b.passedAt)
+
 /**
  * Acts on `candidates` after the tick has committed: each repository's PRs one after another as
  * one lane, up to {@link MERGE_LANES} lanes at once. A pass without one reads
@@ -2085,7 +2093,7 @@ export async function mergeGreen(
   const seconds = (from: number) => ((ports.now().getTime() - from) / 1000).toFixed(1)
   const singleReads = new Map<string, number>()
   const deferred = ports.deferred ?? new Map<string, string>()
-  const open = candidates.filter((pr) => pr.stopped === null)
+  const open = candidates.filter((pr) => pr.stopped === null).sort(gateOrder)
   const active = new Map(open.map((pr) => [pr.pr, pr.head]))
   // A tick between sweeps passes no candidates, which says nothing about any PR.
   const judged = candidates.length > 0
@@ -2200,9 +2208,11 @@ export async function mergeGreen(
       (priority.get(a.pr) ?? priority.size) - (priority.get(b.pr) ?? priority.size)
     )
   }
+  // A pass cut short by time must not leave the fix of a red main out.
+  open.sort(redFixFirst)
   let left = 0
   let inspected = 0
-  /** One repository's PRs, in rank order, one after another; a branch update off the pass is not. */
+  /** One repository's PRs in inspection order, one at a time; a branch update off the pass is not. */
   const lane = async (
     repo: string,
     open: MergeCandidate[],
@@ -2241,11 +2251,11 @@ export async function mergeGreen(
     const pinned = new Set(state && `plan` in state ? state.sources.map((source) => source.pr) : [])
     if (pinned.size) open.sort((a, b) => Number(pinned.has(b.pr)) - Number(pinned.has(a.pr)))
     // The change the last batch, merged or rejected, left out goes first: a pass may merge one PR.
-    if (state && `retryAt` in state && state.turn && deps.now().getTime() < state.retryAt) {
-      const { pr, head } = state.turn
-      const first = (r: MergeCandidate) => Number(r.pr === pr && r.head === head)
-      open.sort((a, b) => first(b) - first(a))
-    }
+    const turn = state && `retryAt` in state && deps.now().getTime() < state.retryAt
+      ? state.turn
+      : undefined
+    const holdsTurn = (r: MergeCandidate) => Number(r.pr === turn?.pr && r.head === turn.head)
+    open.sort((a, b) => holdsTurn(b) - holdsTurn(a))
     const remaining = new Set(open)
     const answered = new Set<MergeCandidate>()
     const yieldLane = () => {
@@ -2316,11 +2326,15 @@ export async function mergeGreen(
       readAhead.delete(pr.pr)
       views.delete(pr.pr)
     }
-    // The steps below keep the rank order, whichever of the two steps answered.
+    // The steps below keep the inspection order, whichever of the two steps answered.
     const position = new Map(open.map((pr, i) => [pr, i]))
     const byPosition = (a: MergeCandidate, b: MergeCandidate) => position.get(a)! - position.get(b)!
-    for (const list of [conflicts, merging, unknown]) list.sort(byPosition)
+    for (const list of [conflicts, unknown]) list.sort(byPosition)
     behind.sort((a, b) => byPosition(a.pr, b.pr))
+    // Who gets the merge slot: a cut-short pass changes who is inspected first, never this.
+    const bySlot = (a: MergeCandidate, b: MergeCandidate) =>
+      redFixFirst(a, b) || holdsTurn(b) - holdsTurn(a) || gateOrder(a, b) || byPosition(a, b)
+    merging.sort(bySlot)
     // The two steps asked for main's turn out of order: what this pass queued goes back in order.
     for (const { pr } of open) {
       if (!waiting.has(pr) || rank.has(pr)) continue
@@ -2396,6 +2410,8 @@ export async function mergeGreen(
       if (stopped()) return
       record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge, Defer.Behind]))
     }
+    // A conflict a fresh read did not find joined the end of the list.
+    merging.sort(bySlot)
     for (const [i, pr] of merging.entries()) {
       // A push hold costs no read, so it is logged even past the time limit.
       const held = deps.signal?.aborted ? undefined : deps.pushes.get(repo)

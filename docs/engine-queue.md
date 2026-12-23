@@ -1130,6 +1130,10 @@ used, since GitHub leaves it behind main; a PR into another branch is held alone
 fix for red main may merge on a failed push. The dispatcher remembers the tips of main its last 20
 merges per repository used until it restarts, so a stale green result on any of them cannot
 release another merge.
+The pull requests merge in this order. The fix of a red main goes first. Next comes the change the
+last batch [left out](#reviewed-batches), while it still has its turn. Then comes the pull request
+whose review passed first, counted from its first gate marker: a marker posted later does not cost
+it that place.
 A [reviewed batch](#reviewed-batches) is not held for the push check: it merges once its own
 combined checks pass and main's newest finished result is green.
 PR checks continue independently.

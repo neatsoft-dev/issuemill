@@ -29,6 +29,7 @@ function fixture() {
     head: String(n).repeat(40),
     item: `${repo}#${n}`,
     title: `feature`,
+    passedAt: `2026-12-01T00:00:00Z`,
     checks: { required, merging: true, withoutCi: false },
     stopped: null,
     failurePause: null,
@@ -425,6 +426,15 @@ Deno.test(`a change left out of a merged batch merges first and holds off the ne
   f.candidates.splice(f.candidates.indexOf(pr), 1)
   await f.pass()
   expect(f.events[0]).toBe(`plan`)
+})
+
+Deno.test(`#1901 a left-out change merges before a green change whose review passed earlier`, async () => {
+  const f = fixture()
+  const pr = leftOut(f)
+  pr.passedAt = `2026-12-03T00:00:00Z`
+  await land(f)
+  await f.pass()
+  expect(merged(f)[0]).toBe(4)
 })
 
 Deno.test(`a left-out change GitHub calls UNKNOWN after the merge keeps its turn`, async () => {

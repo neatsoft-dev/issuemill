@@ -78,6 +78,7 @@ function gatePassed(fake: FakeGh, head = HEAD): FakeGh {
     comments: [{
       author: { login: `acme` },
       body: `<!-- agent -->\n<!-- gate-passed ${head} -->`,
+      createdAt: `2026-12-01T00:00:00Z`,
     }],
     closingIssuesReferences: [{
       number: 3,

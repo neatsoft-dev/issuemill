@@ -92,6 +92,7 @@ type FakeMergeMain = ReturnType<typeof fakeMergeMain>
 const passed = (head = HEAD) => ({
   author: { login: `acme` },
   body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${head} -->`,
+  createdAt: `2026-12-01T00:00:00Z`,
 })
 const check = (name: string, conclusion: string | null = `SUCCESS`) => ({ name, conclusion })
 const status = (context: string, state = `SUCCESS`) => ({ context, state })
@@ -119,6 +120,7 @@ const candidate = (over: Partial<MergeCandidate> = {}): MergeCandidate => ({
   head: HEAD,
   item: `acme/rostok#1`,
   title: `feat: thing`,
+  passedAt: `2026-12-01T00:00:00Z`,
   fixesRedMain: false,
   redFix: null,
   builtFor: null,
@@ -360,7 +362,13 @@ Deno.test(`a PR is handed over with its project's stop, and another project's st
 
 // Rows 2 and 3: what the tick hands over.
 
-const found = { pr: PR, head: HEAD, item: `acme/rostok#1`, title: `feat: thing` }
+const found = {
+  pr: PR,
+  head: HEAD,
+  item: `acme/rostok#1`,
+  title: `feat: thing`,
+  passedAt: `2026-12-01T00:00:00Z`,
+}
 const LIVE = new Set([`rostok`])
 
 Deno.test(`a PR outside the active projects is excluded before judgment`, () => {
@@ -1994,6 +2002,96 @@ Deno.test(`#1767 a failed push still admits its reviewed repair alone`, async ()
     },
   )
   expect(writes).toEqual([mergeOf(`6`)])
+})
+
+/** A {@link candidate} numbered `n` whose review passed on December `day`. */
+const reviewed = (n: number, day: number, over: Partial<MergeCandidate> = {}) =>
+  candidate({ pr: `${REPO}#${n}`, passedAt: `2026-12-0${day}T00:00:00Z`, ...over })
+
+/** Main at `tip` with a green push check, so a pass merges one PR, and a clean view of each PR. */
+const paced = (gh: FakeGh, pulls: MergeCandidate[], tip = pushed) => {
+  gh.mainCommits.set(REPO, [tip])
+  for (const { pr } of pulls) gh.mergeViews.set(pr, view())
+}
+
+Deno.test(`#1901 the review that passed first merges, though a newer one is listed before it`, async () => {
+  const pulls = [reviewed(6, 2), reviewed(5, 1)]
+  const { writes, log } = await run(pulls, (gh) => paced(gh, pulls))
+  expect(writes).toEqual([mergeOf()])
+  expect(log.filter((line) => line.includes(`${REPO}#6 held:`))).toHaveLength(1)
+})
+
+Deno.test(`#1901 the PR the pace held merges on the next green push, ahead of a newer one`, async () => {
+  const previousBases = new Map<string, string[]>()
+  const sweep = async (pulls: MergeCandidate[], tip: MainCommit) =>
+    (await run(pulls, (gh, fakes) => {
+      fakes.previousBases = previousBases
+      paced(gh, pulls, tip)
+    })).writes
+  const waiting = [reviewed(6, 2), reviewed(5, 1)]
+  expect(await sweep(waiting, pushed)).toEqual([mergeOf()])
+  const next = [reviewed(7, 3), reviewed(6, 2)]
+  const pending = checked(`PENDING`, HEAD, [PUSH_CI, `PENDING`])
+  expect(await sweep(next, pending)).toEqual([])
+  expect(await sweep(next, { ...pushed, oid: MAIN_OID })).toEqual([mergeOf(`6`)])
+})
+
+Deno.test(`#1901 the fix of a red main merges first, though its review is the newest`, async () => {
+  const pulls = [reviewed(5, 1), reviewed(6, 2), reviewed(7, 3, { fixesRedMain: true })]
+  const { writes } = await run(pulls, (gh) => paced(gh, pulls))
+  expect(writes).toEqual([mergeOf(`7`)])
+})
+
+Deno.test(`#1901 a PR inspected first after a cut-short pass takes no slot from an older review`, async () => {
+  const pulls = [reviewed(5, 1), reviewed(6, 2)]
+  const { writes } = await run(pulls, (gh, fakes) => {
+    fakes.deferred = new Map([[`${REPO}#6`, HEAD]])
+    paced(gh, pulls)
+  })
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#1901 the fix of a red main is read before the PRs a cut-short pass left`, async () => {
+  const pulls = [reviewed(5, 1), reviewed(6, 2), reviewed(7, 3, { fixesRedMain: true })]
+  const { fake } = await run(pulls, (gh, fakes) => {
+    fakes.deferred = new Map([[`${REPO}#5`, HEAD], [`${REPO}#6`, HEAD]])
+    paced(gh, pulls)
+  })
+  expect(fake.calls.find((args) => args[2] === `view`)?.[3]).toBe(`7`)
+})
+
+Deno.test(`#1901 the review that passed first takes main's turn for its base merge`, async () => {
+  const pulls = [reviewed(6, 2), reviewed(5, 1)]
+  const { merges } = await run(pulls, (gh) => {
+    paced(gh, pulls)
+    for (const { pr } of pulls) gh.mergeViews.set(pr, view({ mergeStateStatus: `BEHIND` }))
+  })
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+})
+
+Deno.test(`#1901 reviews passed at the same time keep the listed order`, async () => {
+  const pulls = [reviewed(6, 1), reviewed(5, 1)]
+  const { writes } = await run(pulls, (gh) => {
+    // Only #5 has a snapshot, so it answers before #6, which the list names first.
+    batch(gh, [snapshot({}, `SUCCESS`)])
+    paced(gh, pulls)
+  })
+  expect(writes).toEqual([mergeOf(`6`)])
+})
+
+Deno.test(`#1901 a review that looked conflicting in the snapshot still merges in its turn`, async () => {
+  const pulls = [reviewed(5, 1), reviewed(6, 2), reviewed(7, 3)]
+  const { writes } = await run(pulls, (gh, fakes) => {
+    fakes.batches = {
+      pending: async () => [],
+      locked: async (_, lane) => await lane(null, async () => {}),
+      enabled: async () => false,
+    } as Partial<BatchPorts> as BatchPorts
+    const conflicting = { mergeable: `CONFLICTING`, mergeStateStatus: `DIRTY` }
+    batch(gh, [snapshot(conflicting, `SUCCESS`)])
+    paced(gh, pulls)
+  })
+  expect(writes).toEqual([mergeOf()])
 })
 
 Deno.test(`#1767 projects with only PR checks still merge multiple heads without extra reads`, async () => {

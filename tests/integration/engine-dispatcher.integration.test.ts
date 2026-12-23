@@ -2213,6 +2213,7 @@ function gatePassedGh() {
   const comments = [{
     author: { login: `acme` },
     body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${GATE_HEAD} -->`,
+    createdAt: `2026-12-01T00:00:00Z`,
   }]
   const pull = {
     title: `feat: thing`,
@@ -4199,6 +4200,7 @@ for (const [what, pr] of [[`an unpublished`, null], [`a published`, 12]] as cons
       const comments = [{
         author: { login: `acme` },
         body: `<!-- agent -->\n<!-- gate-passed ${head} -->`,
+        createdAt: `2026-12-01T00:00:00Z`,
       }]
       pass.fake.gateViews.set(`acme/shop#7`, {
         ...pass.fake.gateViews.get(GATE_PR) as object,
