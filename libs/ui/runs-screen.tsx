@@ -396,8 +396,8 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
         captionHidden
         rowKey={(run) => run.id}
         rowDataE2E="runs-row"
-        // An estimate for the rows not yet measured: a phone's two-line row.
-        windowing={{ rowHeight: 76, focusKey }}
+        // An estimate for the rows not yet measured: an ordinary row is 77 px on a phone, 53 wide.
+        windowing={{ rowHeight: 65, focusKey }}
         cursor={{
           onOpen: (run) => navigate?.(runHref(run.id)),
           enabled: singleKeys,
