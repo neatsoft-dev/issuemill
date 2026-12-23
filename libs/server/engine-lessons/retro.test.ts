@@ -38,10 +38,15 @@ interface Facts {
   pause?: string | null
   groupHold?: string | null
   lastRetro?: Date | null
+  /** When each failed or usage-limited retro started. */
+  tries?: Date[]
+  now?: Date
   files?: Record<string, string>
   env?: Record<string, string>
   start?: Outcome
   ensure?: Error
+  /** Another `engine:retro` is under way. */
+  busy?: boolean
 }
 
 interface Calls {
@@ -72,6 +77,8 @@ function deps(facts: Facts = {}): { deps: RetroDeps; calls: Calls } {
       ownPause: () => Promise.resolve(facts.pause ?? null),
       groupHold: () => Promise.resolve(facts.groupHold ?? null),
       lastRetro: () => Promise.resolve(facts.lastRetro ?? null),
+      retroTries: (since) =>
+        Promise.resolve((facts.tries ?? []).filter((at) => at >= since).length),
       kinds: (): Promise<LessonGroup[]> => {
         calls.kinds++
         return Promise.resolve(KINDS)
@@ -89,7 +96,8 @@ function deps(facts: Facts = {}): { deps: RetroDeps; calls: Calls } {
         calls.starts.push(input)
         return Promise.resolve(facts.start ?? STARTED)
       },
-      now: () => NOW,
+      now: () => facts.now ?? NOW,
+      alone: (work) => facts.busy ? Promise.resolve(null) : work(),
       state: STATE,
       updateState: UPDATE_STATE,
       cwd: CWD,
@@ -293,10 +301,56 @@ Deno.test(`its account's group at its daily limit stops the retro`, async () => 
   await starts({ groupHold: null })
 })
 
-Deno.test(`a retro started in the last 20 hours stops a second one`, async () => {
-  const last = new Date(NOW.getTime() - 19 * HOUR)
-  await stopsWith({ lastRetro: last }, `one already ran at ${last.toISOString()}`)
-  await starts({ lastRetro: new Date(NOW.getTime() - 21 * HOUR) })
+/** 17:00 on the engine day that began at 2026-11-20T17:00Z (UTC+7). */
+const EVENING = new Date(`2026-11-21T10:00:00.000Z`)
+
+/** Expects a stop for the rest of the day: exit 0, nothing expired and nothing started. */
+async function doneForToday(facts: Facts, line: string) {
+  const { deps: d, calls } = deps(facts)
+  expect(await main([], d)).toEqual({ code: 0, text: `retro: ${line}` })
+  expect(calls.expired).toBe(0)
+  expect(calls.starts).toEqual([])
+}
+
+Deno.test(`a retro of the current engine day stops the next one, before the expiry`, async () => {
+  const last = new Date(EVENING.getTime() - 10 * HOUR)
+  await doneForToday({ now: EVENING, lastRetro: last }, `one already ran at ${last.toISOString()}`)
+})
+
+Deno.test(`a retro beside another start expires nothing and starts nothing`, async () => {
+  await doneForToday({ busy: true }, `another start is under way`)
+})
+
+Deno.test(`a retro of an earlier day started under an hour ago may still run, so it stops`, async () => {
+  const last = new Date(NOW.getTime() - HOUR + 1)
+  await doneForToday({ lastRetro: last }, `one already ran at ${last.toISOString()}`)
+})
+
+Deno.test(`a retro of an earlier day started an hour ago, under 20 hours, does not stop it`, async () => {
+  await starts({ lastRetro: new Date(NOW.getTime() - HOUR) })
+})
+
+Deno.test(`with no earlier retro it starts`, async () => {
+  await starts({ lastRetro: null })
+})
+
+/** `count` failed retros, a minute apart from `from`. */
+const failedFrom = (from: string, count: number) =>
+  Array.from({ length: count }, (_, i) => new Date(Date.parse(from) + i * 60_000))
+
+Deno.test(`three failed or limited tries in the engine day stop a fourth`, async () => {
+  await doneForToday(
+    { now: EVENING, tries: failedFrom(`2026-11-20T17:00:00.000Z`, 3) },
+    `3 tries today failed or hit the usage limit`,
+  )
+})
+
+Deno.test(`two failed or limited tries today do not stop a third`, async () => {
+  await starts({ now: EVENING, tries: failedFrom(`2026-11-20T17:00:00.000Z`, 2) })
+})
+
+Deno.test(`three failed tries of the day before do not stop today's retro`, async () => {
+  await starts({ now: EVENING, tries: failedFrom(`2026-11-20T16:00:00.000Z`, 3) })
 })
 
 Deno.test(`a missing or relative ENGINE_BRIEFS_DIR fails the retro before any expiry or start`, async () => {
@@ -339,6 +393,15 @@ Deno.test(`a start that answers a failure fails the retro with exit 1`, async ()
     code: 1,
     text: `the retro could not run: the run could not start: no bus`,
   })
+  expect(calls.starts.length).toBe(1)
+})
+
+Deno.test(`a start refused for an unavailable account is a stop, so a later pass retries`, async () => {
+  const error = `A run of personal hit its usage limit`
+  const { deps: d, calls } = deps({
+    start: { code: 1, accountUnavailable: true, body: { success: false, error } },
+  })
+  expect(await main([], d)).toEqual({ code: 0, text: `Expired 3 lessons.\nretro: ${error}` })
   expect(calls.starts.length).toBe(1)
 })
 

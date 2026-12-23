@@ -44,6 +44,7 @@ function judge(head: RecordedHead, checks: CheckRule = NO_RULE) {
     head: head.headRefOid,
     item: `acme/rostok#1`,
     title: `feat: thing`,
+    passedAt: `2026-12-01T00:00:00Z`,
     fixesRedMain: false,
     redFix: null,
     builtFor: null,

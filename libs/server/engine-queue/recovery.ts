@@ -1,4 +1,4 @@
-/** Three-hour dispatcher sweep for unattended PRs and failed jobs. */
+/** Three-hour dispatcher sweep for stale owner requests, unattended PRs and failed jobs. */
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { OTHER, RunMode, WORKSPACE } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
@@ -10,6 +10,7 @@ import {
   ownerRepo,
 } from "@server/engine-settings/install.ts"
 import { refOfUrl, REVIEW_QUESTION, reviewFailure } from "@server/engine-waiting/classify.ts"
+import { recheckActions } from "./action-recheck.ts"
 import { handoffWith } from "./answered.ts"
 import { OWNER_LABELS } from "./owner-held.ts"
 import { gatePassedHead, isBatch, itemOf } from "./gate-sweep.ts"
@@ -57,6 +58,11 @@ export async function recover(
     ON CONFLICT (key) DO UPDATE SET at = excluded.at
     WHERE recovery_claims.at <= ${new Date(at.getTime() - EVERY_MS)} RETURNING key`
   if (!due.length) return
+  try {
+    await recheckActions({ sql, github, log: starter.log }, signal)
+  } catch {
+    starter.log(`recovery: could not recheck owner requests`)
+  }
   let cut = false
   const refused = async () => cut ||= await guard(starter) !== null
   const live = await liveProjects(sql)

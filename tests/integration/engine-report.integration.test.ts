@@ -25,6 +25,8 @@ import {
 import { FULL_TEXT, QUIET_TEXT } from "@server/engine-report/testing/golden.ts"
 import { readGroupSections } from "@server/engine-report/groups.ts"
 import { readRedMains } from "@server/engine-report/red-mains.ts"
+import { readMissedRetros } from "@server/engine-report/missed-retros.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -1241,4 +1243,66 @@ Deno.test(`a red streak written without a start begins now`, async () => {
       FROM tick_red_mains`
     expect(fresh).toBe(true)
   })
+})
+
+/** A run named `retro` that started at `iso` and ended with `status`. */
+async function retroRun(sql: postgres.Sql, iso: string, status = RunStatus.Done) {
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status)
+    VALUES (${uuidV7()}, 'retro', 2, 'opus', 'high', '/w', 3600, 1, 1, ${new Date(iso)},
+      ${new Date(iso)}, ${status})`
+}
+
+/** 10:00 on 2026-12-23 in the installation's zone, UTC+7, and 48 hours before. */
+const REPORT_NOW = new Date(`2026-12-23T03:00:00.000Z`)
+const REPORT_SINCE = new Date(`2026-12-21T03:00:00.000Z`)
+
+/** The missed days of the 48 hours before {@link REPORT_NOW} after retros `runs`. */
+async function missedAfter(...runs: [string, RunStatus?][]): Promise<string[]> {
+  let missed: string[] = []
+  await withSchema(async (sql) => {
+    for (const [iso, status] of runs) await retroRun(sql, iso, status)
+    missed = await readMissedRetros(sql, REPORT_SINCE, REPORT_NOW)
+  })
+  return missed
+}
+
+/** A counted retro on 2026-12-19, before every day of the window. */
+const EARLIER: [string] = [`2026-12-19T03:00:00.000Z`]
+/** A counted retro on 2026-12-22. */
+const ON_22: [string] = [`2026-12-22T03:00:00.000Z`]
+
+Deno.test(`a day with a counted retro is not named as missed`, async () => {
+  expect(await missedAfter(EARLIER, [`2026-12-21T03:00:00.000Z`], ON_22)).toEqual([])
+})
+
+Deno.test(`a day whose retros all failed or hit the usage limit is named as missed`, async () => {
+  expect(
+    await missedAfter(
+      EARLIER,
+      [`2026-12-21T03:00:00.000Z`, RunStatus.Failed],
+      [`2026-12-21T04:00:00.000Z`, RunStatus.Limited],
+      ON_22,
+    ),
+  ).toEqual([`2026-12-21`])
+})
+
+Deno.test(`a day with no retro is named as missed`, async () => {
+  expect(await missedAfter(EARLIER, ON_22)).toEqual([`2026-12-21`])
+})
+
+Deno.test(`two missed days of a 48 hour window are both named, oldest first, and never today`, async () => {
+  expect(await missedAfter(EARLIER)).toEqual([`2026-12-21`, `2026-12-22`])
+})
+
+Deno.test(`a day with no counted retro before it is not named as missed`, async () => {
+  expect(await missedAfter()).toEqual([])
+  expect(await missedAfter([`2026-12-19T03:00:00.000Z`, RunStatus.Failed])).toEqual([])
+  expect(await missedAfter([`2026-12-21T03:00:00.000Z`])).toEqual([`2026-12-22`])
+  // The first retro ever ran on the 22nd, so the empty 21st before it is not named.
+  expect(await missedAfter(ON_22)).toEqual([])
+})
+
+Deno.test(`a retro at 17:05 UTC counts for the next day in the installation's zone`, async () => {
+  expect(await missedAfter(EARLIER, [`2026-12-21T17:05:00.000Z`])).toEqual([`2026-12-21`])
 })

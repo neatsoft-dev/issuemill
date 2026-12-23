@@ -16,7 +16,7 @@ import { main as retroCli, retroReads } from "@server/engine-lessons/retro.ts"
 import { ensureRetroRole, RETRO_ROLE } from "@server/engine-lessons/retro-role.ts"
 import { leadBriefText } from "@server/engine-queue/starter.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
-import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
+import { DEFAULT_ACCOUNT, limitHold, RunMode } from "@domain/engine"
 import { runFiles, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
@@ -24,6 +24,7 @@ import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
 import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
 import { accountInGroup, ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
+import { HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -39,6 +40,12 @@ const TEMPLATE = `# Retro\n\nRead {{database}}; logs in {{state}}.\n`
 
 const { withSchema, withFreshSchema } = migratedSchema({
   max: 4,
+  seed: (sql) => onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT),
+})
+
+/** The host's pool: a retro that needs more connections than its lock leaves would hang. */
+const { withSchema: withHostPool } = migratedSchema({
+  max: HOST_LOCK_POOL_MAX,
   seed: (sql) => onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT),
 })
 
@@ -63,10 +70,10 @@ const rows = (sql: postgres.Sql) =>
     ORDER BY id`
 
 /** The engine over fakes; it never runs claude and its pusher fails the test. */
-function engine(sql: postgres.Sql, files = fakeFiles()): EngineDeps {
+function engine(sql: postgres.Sql, files = fakeFiles(), now = T0): EngineDeps {
   return fakeEngineDeps(sql, {
     files,
-    now: () => T0,
+    now: () => now,
     env: { get: (name) => name === `SERVICE_RESULT` ? `success` : undefined },
     runsDir: RUNS_DIR,
   })
@@ -387,7 +394,7 @@ function forbidOutside(): () => void {
 function retro(sql: postgres.Sql, now = T0) {
   const env: Record<string, string> = { ENGINE_BRIEFS_DIR: `/old/src` }
   const files = fakeFiles()
-  const deps = engine(sql, files)
+  const deps = engine(sql, files, now)
   return {
     deps,
     files,
@@ -482,17 +489,69 @@ Deno.test(`the retro starts while its account reports 99% session and 99% weekly
   })
 })
 
-Deno.test(`a retro started 19 hours ago stops the next one, 21 hours ago it does not`, async () => {
+/** 00:05 on 2026-11-13 in the installation's zone, UTC+7. */
+const MIDNIGHT = new Date(`2026-11-12T17:05:00.000Z`)
+const later = (minutes: number) => new Date(MIDNIGHT.getTime() + minutes * 60_000)
+const runCount = async (sql: postgres.Sql) => (await sql`SELECT COUNT(*)::int AS n FROM runs`)[0].n
+
+Deno.test(`a retro stopped by a pause at 00:05 starts the same day once the pause has passed`, async () => {
   await withSchema(async (sql) => {
-    expect((await retro(sql).run()).text).toContain(`retro: started`)
-    const at = new Date(T0.getTime() + 19 * 3_600_000)
-    expect(await retro(sql, at).run()).toEqual({
+    await sql`INSERT INTO engine_pause (reason, until) VALUES ('at midnight', ${later(60)})`
+    expect((await retro(sql, MIDNIGHT).run()).text).toContain(`retro: paused: at midnight`)
+    expect((await retro(sql, later(75)).run()).text).toContain(`retro: started`)
+  })
+})
+
+Deno.test(`a held account stops the retro with no run, and it starts the same day once the hold ends`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_account_holds (account, until, run_id)
+      VALUES (${DEFAULT_ACCOUNT}, ${later(60)}, ${uuidV7()})`
+    expect(await retro(sql, MIDNIGHT).run()).toEqual({
       code: 0,
-      text: `Expired 0 lessons.\nretro: one already ran at ${T0.toISOString()}`,
+      text: `Expired 0 lessons.\nretro: ${limitHold(DEFAULT_ACCOUNT, later(60).toISOString())}`,
     })
-    const later = new Date(T0.getTime() + 21 * 3_600_000)
-    expect((await retro(sql, later).run()).text).toContain(`retro: started`)
-    expect((await sql`SELECT COUNT(*)::int AS n FROM runs`)[0].n).toBe(2)
+    expect(await runCount(sql)).toBe(0)
+    expect((await retro(sql, later(75)).run()).text).toContain(`retro: started`)
+  })
+})
+
+Deno.test(`a second start 20.5 hours after the 00:05 one, on the same engine day, starts nothing`, async () => {
+  await withSchema(async (sql) => {
+    expect((await retro(sql, MIDNIGHT).run()).text).toContain(`retro: started`)
+    expect(await retro(sql, later(20.5 * 60)).run()).toEqual({
+      code: 0,
+      text: `retro: one already ran at ${MIDNIGHT.toISOString()}`,
+    })
+    expect(await runCount(sql)).toBe(1)
+    expect((await retro(sql, later(24 * 60)).run()).text).toContain(`retro: started`)
+  })
+})
+
+Deno.test(`two starts at the same moment give one retro`, async () => {
+  await withHostPool(async (sql) => {
+    const texts = (await Promise.all([retro(sql).run(), retro(sql).run()])).map((o) => o.text)
+    expect(texts.filter((text) => text.includes(`retro: started`)).length).toBe(1)
+    expect(await runCount(sql)).toBe(1)
+  })
+})
+
+Deno.test(`three failed or limited retros stop the day's fourth, and the next day starts again`, async () => {
+  await withSchema(async (sql) => {
+    for (
+      const [minutes, status] of [[0, RunStatus.Failed], [15, RunStatus.Limited], [
+        30,
+        RunStatus.Failed,
+      ]]
+    ) {
+      expect((await retro(sql, later(minutes)).run()).text).toContain(`retro: started`)
+      await sql`UPDATE runs SET status = ${status}, ended_at = started_at
+        WHERE status = ${RunStatus.Running}`
+    }
+    expect(await retro(sql, later(45)).run()).toEqual({
+      code: 0,
+      text: `retro: 3 tries today failed or hit the usage limit`,
+    })
+    expect((await retro(sql, later(24 * 60)).run()).text).toContain(`retro: started`)
   })
 })
 

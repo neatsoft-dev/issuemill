@@ -22,7 +22,6 @@ import { runTick } from "./cli.ts"
 import { hostMilestoneDeps, milestonePushes } from "./milestone-pushes.ts"
 import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
 import {
-  type Diagnosis,
   type LeadRoom,
   leadRoom,
   type MergeDeps,
@@ -55,7 +54,7 @@ import {
   DecisionKind,
   QueueStatus,
 } from "./queue.ts"
-import { liveProjects, readItems, redHeads } from "./store.ts"
+import { liveProjects, readDiagnoses, readItems, redHeads, saveDiagnoses } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
 import { stoppingGitHub } from "./read-only.ts"
 import { hostTroubleDeps, troublePushes } from "./trouble-pushes.ts"
@@ -615,7 +614,6 @@ export async function startingPass(
     }
     replaceStandby?: ReplaceStandby
     mainQueue?: Map<string, string>
-    diagnosed?: Map<string, Diagnosis>
     previousBases?: Map<string, string[]>
     updates?: Map<string, Promise<void>>
   },
@@ -699,13 +697,19 @@ async function afterPass(
   tick: Awaited<ReturnType<typeof runTick>>,
   { deps, starter, starts, log, ci, push, mergeMain, checkouts, bumps, signal }: AfterDeps,
 ): Promise<void> {
-  const { decisions, toMerge, room, focus, hold } = tick
+  const { decisions, toMerge, unread, room, focus, hold } = tick
   const stopped = stopping(signal, log)
   if (stopped(`the merges`)) return
   const running = async () => (await readRunningRows(deps.sql)).map(runningRunOf)
   // A read failure keeps the normal cooldown, as does an active old engine.
   let deploying = false
   const slots = room ? chainRoom(room, running) : NO_ROOM
+  // Kept in the database, so a restart does not diagnose every red head again. Saved only after a
+  // read that worked: an empty map from a failed one would wipe the table.
+  const diagnosed = await readDiagnoses(deps.sql).catch((error) => {
+    log(`dispatcher: diagnoses not read: ${error instanceof Error ? error.message : error}`)
+    return null
+  })
   const ports: MergeDeps = {
     github: deps.github,
     oldEngineState: () => starter.oldEngineState(),
@@ -728,7 +732,7 @@ async function afterPass(
         { line: `lead run not started: no longer room`, notStarted: true },
     mergeMain,
     mainQueue: deps.mainQueue,
-    diagnosed: deps.diagnosed,
+    diagnosed: diagnosed ?? new Map(),
     previousBases: deps.previousBases,
     updates: deps.updates,
     checkouts,
@@ -742,6 +746,7 @@ async function afterPass(
     const lock = session.sql
     await mergeGreen(toMerge, {
       ...ports,
+      unread,
       publications: deps.batch.publications,
       deferred: deps.batch.deferred,
       batches: {
@@ -763,6 +768,11 @@ async function afterPass(
       },
     })
   } else await mergeGreen(toMerge, ports)
+  if (diagnosed) {
+    await saveDiagnoses(deps.sql, diagnosed).catch((error) =>
+      log(`dispatcher: diagnoses not saved: ${error instanceof Error ? error.message : error}`)
+    )
+  }
   if (deploying && tick.sweptAt) {
     await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`
   }

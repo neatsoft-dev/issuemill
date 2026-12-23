@@ -12,7 +12,13 @@ const OLD = `b`.repeat(40)
 const PR = `acme/rostok#5`
 const AGENT = `<!-- agent -->`
 
-const owner = (body: string) => ({ author: { login: `acme` }, body })
+/** When a fixture's comment was written, unless it says otherwise. */
+const WRITTEN = `2026-12-01T00:00:00Z`
+const owner = (body: string, createdAt = WRITTEN) => ({
+  author: { login: `acme` },
+  body,
+  createdAt,
+})
 const passed = (head = HEAD) => owner(`${AGENT}\nGate passed.\n<!-- gate-passed ${head} -->`)
 
 /** The gate view of `pr` in `acme/rostok`: by the owner, its head {@link HEAD}, gate passed. */
@@ -94,7 +100,7 @@ Deno.test(`gatePassedHead reads only the first TEXT_MAX characters of a comment`
 Deno.test(`a PR by the owner whose gate passed on its head is found under its own ref`, async () => {
   const result = await find(github({ [PR]: view() }))
   expect(result).toEqual({
-    found: [{ pr: PR, head: HEAD, item: PR, title: `feat: thing` }],
+    found: [{ pr: PR, head: HEAD, item: PR, title: `feat: thing`, passedAt: WRITTEN }],
     open: [PR],
     lines: [],
   })
@@ -123,7 +129,7 @@ Deno.test(`a newer agent comment saying the gate failed leaves the PR`, async ()
 Deno.test(`a marker another account, the owner's bot or a deleted account wrote leaves the PR`, async () => {
   const stranger = { ...passed(), author: { login: `stranger` } }
   const bot = { ...passed(), author: { login: `acme-bot` } }
-  for (const comments of [[stranger], [bot], [{ author: null, body: passed().body }]]) {
+  for (const comments of [[stranger], [bot], [{ ...passed(), author: null }]]) {
     expect(await find(github({ [PR]: view({ comments }) })))
       .toEqual({ found: [], lines: [], open: [PR] })
   }
@@ -138,6 +144,38 @@ Deno.test(`a marker in an owner comment without the agent lead leaves the PR`, a
 Deno.test(`a marker naming an older commit than the head leaves the PR`, async () => {
   const result = await find(github({ [PR]: view({ comments: [passed(OLD)] }) }))
   expect(result).toEqual({ found: [], lines: [], open: [PR] })
+})
+
+/** A gate marker for `head` written on December `day`. */
+const passedOn = (head: string, day: number) =>
+  owner(passed(head).body, `2026-12-0${day}T00:00:00Z`)
+
+/** When each found PR of {@link PR} and `acme/rostok#6` passed, read alone and then in a page. */
+async function passedAt(comments: unknown[]) {
+  const alone = await find(github({ [PR]: view({ comments }) }))
+  const paged = await find(github({ [PR]: view({ comments }), [`acme/rostok#6`]: view() }))
+  return [alone.found[0]?.passedAt, paged.found[0]?.passedAt]
+}
+
+Deno.test(`#1901 a PR passed when its first marker was written, whatever commit that named`, async () => {
+  const comments = [passedOn(OLD, 2), passedOn(HEAD, 3)]
+  expect(await passedAt(comments)).toEqual([`2026-12-02T00:00:00Z`, `2026-12-02T00:00:00Z`])
+})
+
+Deno.test(`#1901 a marker that does not count does not date the PR`, async () => {
+  const stranger = { ...passedOn(HEAD, 2), author: { login: `stranger` } }
+  const unmarked = owner(`<!-- gate-passed ${HEAD} -->`, `2026-12-03T00:00:00Z`)
+  const late = owner(`${AGENT}${` `.repeat(TEXT_MAX)}<!-- gate-passed ${HEAD} -->`)
+  const comments = [late, stranger, unmarked, owner(`${AGENT}\nWorking.`), passedOn(HEAD, 4)]
+  expect(await passedAt(comments)).toEqual([`2026-12-04T00:00:00Z`, `2026-12-04T00:00:00Z`])
+})
+
+Deno.test(`#1901 a thread too long for one page is still dated by its first marker`, async () => {
+  const more = Array.from({ length: 100 }, () => owner(`unrelated`))
+  const comments = [passedOn(OLD, 2), ...more, passedOn(HEAD, 3)]
+  const fake = github({ [PR]: view({ comments }), [`acme/rostok#6`]: view() })
+  expect((await find(fake)).found[0].passedAt).toBe(`2026-12-02T00:00:00Z`)
+  expect(fake.calls.map((argv) => argv[2])).toEqual([`prs`, `graphql`, `view`])
 })
 
 Deno.test(`a PR another account opened is left`, async () => {
@@ -218,6 +256,7 @@ Deno.test(`a PR listed under its repository's new name is found under the name t
       head: HEAD,
       item: `acme/tally#481`,
       title: `feat: thing`,
+      passedAt: WRITTEN,
       listedAs: `acme/abacus`,
     }],
     open: [`acme/tally#485`],
@@ -354,4 +393,31 @@ Deno.test(`a failed search is a line and reads no PR`, async () => {
     lines: [`gate-sweep could not list the open PRs: gh search prs failed: HTTP 502`],
   })
   expect(fake.calls.length).toBe(1)
+})
+
+Deno.test(`a failed single read names its PR as unread, in a page and alone`, async () => {
+  for (const refs of [[`acme/rostok#4`, PR], [`acme/rostok#4`]]) {
+    const result = await find(github({ [PR]: view() }, refs))
+    expect(result.unread).toEqual([`acme/rostok#4`])
+  }
+})
+
+Deno.test(`a failed page of gate views names all its PRs as unread`, async () => {
+  const fake = github({ [PR]: view() }, [PR, `acme/rostok#4`])
+  const result = await findGatePassed({
+    ...ghCli(fake.exec),
+    gateViews: () => Promise.reject(new Error(`HTTP 502`)),
+  })
+  expect(result.unread).toEqual([PR, `acme/rostok#4`])
+})
+
+Deno.test(`a renamed repository's unread PR is named under the registered name`, async () => {
+  const fake = renamed()
+  fake.gateViews.clear()
+  const result = await findGatePassed(ghCli(fake.exec), [`tally`])
+  expect(result.unread).toEqual([`acme/tally#485`])
+})
+
+Deno.test(`a sweep that reads every PR has no unread key`, async () => {
+  expect(`unread` in await find(github({ [PR]: view() }))).toBe(false)
 })

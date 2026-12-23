@@ -613,10 +613,120 @@ rigTest(
     expect(await idleWorktrees(old)).toEqual([
       `the worktree ${path}: it has no PR and no commit for 15 days`,
     ])
+    const removals = [`remove`, `prune`, `update-ref`]
+    expect(r.calls.filter((argv) => argv.some((arg) => removals.includes(arg)))).toEqual([])
+    expect(statusCalls(r.calls)).toEqual([])
     expect(await sweepWorktrees(old)).toEqual([
       `kept the worktree ${path}: it has no PR and no commit for 15 days`,
     ])
     expect(await exists(path)).toBe(true)
+  },
+)
+
+/** The calls that reached `gh`, and the `git status` ones. */
+const ghCalls = (calls: string[][]) => calls.filter((argv) => argv[0] === `gh`)
+const statusCalls = (calls: string[][]) => calls.filter((argv) => argv.includes(`status`))
+
+/** `deps` whose `git worktree list` answer has `from` replaced by `to`. */
+function relisted<D extends { exec: Exec }>(deps: D, from: string, to: string): D {
+  const exec: Exec = async (argv, options) => {
+    const out = await deps.exec(argv, options)
+    return argv.includes(`list`) && argv.includes(`worktree`)
+      ? { ...out, stdout: out.stdout.replace(from, to) }
+      : out
+  }
+  return { ...deps, exec }
+}
+
+rigTest(`an old worktree outside the worktrees folder is not listed or looked up`, async (r) => {
+  const path = join(r.home, `elsewhere`)
+  await git(r.main, `worktree`, `add`, `-q`, `-b`, BRANCH, path)
+  const deps = await sweepOn(r, [], [], 30)
+  expect(await idleWorktrees(deps)).toEqual([])
+  const climbing = join(r.home, `sync`, `code`, `worktrees`, `rostok`) + `/../../../../elsewhere`
+  expect(await idleWorktrees(relisted(deps, path, climbing))).toEqual([])
+  expect(ghCalls(r.calls)).toEqual([])
+})
+
+rigTest(`an old worktree with an odd branch name is not listed or looked up`, async (r) => {
+  await r.worktree()
+  const deps = relisted(await sweepOn(r, [], [], 30), `refs/heads/${BRANCH}`, `refs/heads/-odd`)
+  expect(await idleWorktrees(deps)).toEqual([])
+  expect(ghCalls(r.calls)).toEqual([])
+})
+
+rigTest(`a worktree whose last commit cannot be read is not listed or looked up`, async (r) => {
+  const { path } = await r.worktree()
+  const deps = await sweepOn(r, [], [], 30)
+  await Deno.remove(path, { recursive: true })
+  expect(await idleWorktrees(deps)).toEqual([])
+  expect(ghCalls(r.calls)).toEqual([])
+})
+
+rigTest(`a worktree with a 13 day old last commit is not looked up on GitHub`, async (r) => {
+  await r.worktree()
+  expect(await idleWorktrees(await sweepOn(r, [], [], 13))).toEqual([])
+  expect(ghCalls(r.calls)).toEqual([])
+})
+
+rigTest(`a worktree with a last commit exactly 14 days old is listed`, async (r) => {
+  const { path } = await r.worktree()
+  const at = Number(await git(path, `log`, `-1`, `--format=%ct`)) * 1000
+  const now = () => new Date(at + 14 * 24 * 60 * 60_000)
+  expect(await idleWorktrees({ ...await sweepOn(r, []), now })).toEqual([
+    `the worktree ${path}: it has no PR and no commit for 14 days`,
+  ])
+})
+
+rigTest(`an old worktree with only a fork's PR on its branch name is listed`, async (r) => {
+  const { path, head } = await r.worktree()
+  expect(await idleWorktrees(await sweepOn(r, [pull(`MERGED`, head, true)], [], 15))).toEqual([
+    `the worktree ${path}: it has no PR and no commit for 15 days`,
+  ])
+})
+
+rigTest(`an old worktree with a PR of its own is not listed and no status is read`, async (r) => {
+  const { head } = await r.worktree()
+  const pulls: ReturnType<typeof pull>[] = []
+  const deps = await sweepOn(r, pulls, [], 15)
+  for (const state of [`OPEN`, `MERGED`, `CLOSED`]) {
+    pulls.splice(0, pulls.length, pull(state, head))
+    expect(await idleWorktrees(deps)).toEqual([])
+  }
+  expect(ghCalls(r.calls).length).toBe(3)
+  expect(statusCalls(r.calls)).toEqual([])
+})
+
+rigTest(`an old worktree whose PRs cannot be read is not listed`, async (r) => {
+  await r.worktree()
+  expect(await idleWorktrees(await sweepOn(r, null, [], 15))).toEqual([])
+  expect(ghCalls(r.calls).length).toBe(1)
+})
+
+rigTest(`an old worktree on a detached HEAD is listed without asking GitHub`, async (r) => {
+  const { path } = await r.worktree()
+  await git(path, `checkout`, `-q`, `--detach`)
+  expect(await idleWorktrees(await sweepOn(r, [], [], 15))).toEqual([
+    `the worktree ${path}: it has no PR and no commit for 15 days`,
+  ])
+  expect(ghCalls(r.calls)).toEqual([])
+})
+
+rigTest(
+  `a repository with no main checkout is a line and the next one is still read`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const deps = await sweepOn(r, [], [], 15)
+    const lines = await idleWorktrees({
+      ...deps,
+      repos: () => Promise.resolve([`acme/nope`, REPO]),
+    })
+    expect(lines.length).toBe(2)
+    expect(lines[0]).toContain(
+      `the worktrees of acme/nope could not be read: no main checkout at ` +
+        join(r.home, `sync`, `code`, `nope`),
+    )
+    expect(lines[1]).toBe(`the worktree ${path}: it has no PR and no commit for 15 days`)
   },
 )
 

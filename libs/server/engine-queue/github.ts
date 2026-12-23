@@ -197,14 +197,16 @@ export const GateView = type({
   url: `string`,
   author: Login,
   headRefOid: `string`,
-  comments: type({ author: Login, body: `string` }).array().or(`null`),
+  comments: type({ author: Login, body: `string`, createdAt: Time }).array().or(`null`),
   closingIssuesReferences: ClosingIssues.or(`null`),
 })
 export type GateView = typeof GateView.infer
 
 /** The sweep needs complete comments and closing issues, never just the first page. */
 const GATE_FIELDS = `title url author { __typename login } headRefOid
-  comments(last: 100) { nodes { author { __typename login } body } pageInfo { hasPreviousPage } }
+  comments(last: 100) {
+    nodes { author { __typename login } body createdAt } pageInfo { hasPreviousPage }
+  }
   closingIssuesReferences(first: 100) {
     nodes { number repository { name owner { login } } } pageInfo { hasNextPage }
   }`
@@ -218,7 +220,7 @@ const user = (actor: typeof Actor.infer) =>
 const GateNode = type({
   author: Actor,
   comments: {
-    nodes: type({ author: Actor, body: `string` }).array(),
+    nodes: type({ author: Actor, body: `string`, createdAt: `string` }).array(),
     pageInfo: { hasPreviousPage: `boolean` },
   },
   closingIssuesReferences: { nodes: `unknown[]`, pageInfo: { hasNextPage: `boolean` } },
@@ -1697,7 +1699,10 @@ export function ghCli(exec: Exec): GitHub {
         return GateView({
           ...node,
           author: user(node.author),
-          comments: comments.nodes.map(({ author, body }) => ({ author: user(author), body })),
+          comments: comments.nodes.map(({ author, ...comment }) => ({
+            ...comment,
+            author: user(author),
+          })),
           closingIssuesReferences: closingIssuesReferences.nodes,
         })
       }),

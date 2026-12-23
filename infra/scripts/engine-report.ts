@@ -18,6 +18,7 @@ import type { Exec } from "../../libs/server/engine-queue/github.ts"
 import { main as reportCli } from "../../libs/server/engine-report/cli.ts"
 import { readGroupSections } from "../../libs/server/engine-report/groups.ts"
 import { memoryDir, readMemory } from "../../libs/server/engine-report/memory.ts"
+import { readMissedRetros } from "../../libs/server/engine-report/missed-retros.ts"
 import { readObstacles } from "../../libs/server/engine-report/obstacles.ts"
 import { readDigest } from "../../libs/server/engine-report/read.ts"
 import { readRedMains } from "../../libs/server/engine-report/red-mains.ts"
@@ -71,6 +72,7 @@ export async function main(args: string[]): Promise<number> {
         return stopped && { since: new Date(stopped.since), why: stopped.why }
       },
       redMains: (now) => readRedMains(sql, now),
+      missedRetros: (since, now) => readMissedRetros(sql, since, now),
       names: () => readCurrentNames(sql, exec),
       store: (digest) => storeDigest(sql, digest),
       summarise: (facts) => {

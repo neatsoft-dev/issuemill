@@ -141,6 +141,8 @@ export interface Digest {
    * how its fix stands (`readRedMains`); missing when not read or none.
    */
   redMains?: { since: Date; line: string }[]
+  /** The engine days with no retro, oldest first (`readMissedRetros`); missing when none. */
+  missedRetros?: string[]
   /** The worktrees with no PR and no commit for 14 days, one line each; missing when not read. */
   worktrees?: string[]
   /**
@@ -517,11 +519,12 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
 }
 
 /**
- * The report: since when deploys stopped and each red main that holds merges for long, when read,
- * then how the lead runs ended, then achievements, spend against the group limits' sum and the
- * goal metric, failures, waiting items with what they wait on, open `p1-tooling` obstacles,
- * bottlenecks, whether the loop is paused, one section per group when they were read, and each run
- * of the window with its notes. What a run wrote is quoted with its id (see {@link quoted}).
+ * The report: since when deploys stopped, each red main that holds merges for long and each day
+ * with no retro, when read, then how the lead runs ended, then achievements, spend against the
+ * group limits' sum and the goal metric, failures, waiting items with what they wait on, open
+ * `p1-tooling` obstacles, bottlenecks, whether the loop is paused, one section per group when they
+ * were read, and each run of the window with its notes. What a run wrote is quoted with its id (see
+ * {@link quoted}).
  */
 export function digestText(d: Digest): string {
   const minute = (at: Date) => `${at.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`
@@ -530,6 +533,7 @@ export function digestText(d: Digest): string {
     ...(d.redMains ?? []).map((red) =>
       `Red main holds merges since ${minute(red.since)}: ${red.line}`
     ),
+    ...(d.missedRetros ?? []).map((day) => `No retro ran on ${day}.`),
     `Since ${minute(d.since)}`,
     ...outcomes(d),
     ``,

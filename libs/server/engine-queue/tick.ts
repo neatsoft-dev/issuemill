@@ -87,7 +87,7 @@ import {
 } from "./load-hold.ts"
 import { type MergeCandidate, mergeCandidates, type RoomState } from "./merge-green.ts"
 import { type Inputs, type ParkedRun, readInputs, runProject } from "./mirror.ts"
-import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
+import { milestoneFirst } from "./milestone-first.ts"
 import { otherRunOverlap } from "./overlap.ts"
 import { ownerHold } from "./owner-held.ts"
 import { referencedReason } from "./referenced.ts"
@@ -246,6 +246,8 @@ export interface TickResult {
   lines: string[]
   waiting: WaitingOutcome
   toMerge: MergeCandidate[]
+  /** The PRs the gate sweep listed but could not read. */
+  unread: string[]
   /**
    * The sweep this pass won and can act on: its PRs were listed and no pause stops the merges.
    * Merge on green runs saved batches only then, and gives it back if a deploy refuses its merges.
@@ -425,7 +427,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * the focus. Over a lower limit or half the upper CI limit, the pass starts at most
  * {@link HEADROOM_START_CAP} new items. The planning runs it would start
  * (`planners.ts`), `would_plan` or `skipped`; then each
- * queued item, the focus's first and each group by rank: `skipped` (its project has no
+ * queued item, the focus's first and each group by rank, a project's `p1-tooling` and `tooling`
+ * items behind its queued milestone items (`milestone-first.ts`): `skipped` (its project has no
  * `queue_projects` or `projects_added` row, checked before all else and any
  * GitHub read; the old tick merges its PR or finishes its release in code, its row `queued` with
  * merges or an unfinished release, or `waiting` with either and queued again by the old
@@ -434,9 +437,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * checked next; outside the focus with
  * no handoff or merge to finish while over a lower limit, checked next; new after the pass
  * reached its start cap, checked next; its project is
- * idle-held, or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling`
- * or `tooling` item without a handoff or a merge to finish while its project's milestone has work
- * (`milestone-first.ts`), checked after; no lead slot; `gh` could not read its issue; its body
+ * idle-held, or its last runs parked with nothing done (`holds.ts`), checked next; no lead slot;
+ * `gh` could not read its issue; its body
  * names more than {@link PIPELINES_MAX} "Needs pipelines" lines, or Woodpecker could not read one;
  * `gh` could not read its blockers or the pull requests it names; a pull request its handoff names
  * still has checks running; or
@@ -774,6 +776,7 @@ async function onePass(
       lines,
       waiting,
       toMerge,
+      unread: swept.unread ?? [],
       sweptAt: reads?.swept.reserved && !reads.swept.failed && !pauseStopsMerges(inputs.paused)
         ? now
         : null,
@@ -1066,9 +1069,9 @@ function passEnd(
 
 /**
  * Records each item already waiting as a `skipped` row that takes no slot and counts in no total,
- * then decides each queued item, the focus's first and each group in the `scheduledItems` order:
- * see {@link tick}. An item that only a full ceiling or its live project's lead limit holds back
- * is checked as if its slot were free ({@link standbyStart}) and, when it would start, added to
+ * then decides each queued item, the focus's first and each group in the order `scheduledItems`
+ * gives the `milestoneFirst` order: see {@link tick}. An item that only a full ceiling or its live
+ * project's lead limit holds back is checked as if its slot were free ({@link standbyStart}) and, when it would start, added to
  * `state.standby`, at most {@link STANDBY_MAX} items after at most {@link STANDBY_TRIES} tries. A
  * full ceiling writes its `stopped` row, then the walk goes on in standby-only mode
  * (`state.only` starts it there): every check still applies, and nothing is decided, changed or
@@ -1105,7 +1108,14 @@ async function pass(
   }
   const byRank = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
-  const ranked = scheduledItems(byRank, inputs.ranking, state.now)
+  // Before the ranking, so unblock items and the focus still go first on top of this order.
+  const milestonesFirst = milestoneFirst(
+    byRank,
+    rows.items.values(),
+    inputs,
+    (issue) => mergeRunOf(issue, state.wakes, inputs) !== undefined,
+  )
+  const ranked = scheduledItems(milestonesFirst, inputs.ranking, state.now)
   // Read before the walk, which moves items out of the queue.
   const blockers = focusBlockers([...rows.items.values()], state.focus)
   const focused = (item: QueueItem) => inFocus(item, state.focus, blockers)
@@ -1217,13 +1227,6 @@ async function pass(
     const resting = emptyParkHold(ended, state.now)
     if (resting) {
       decide({ kind: DecisionKind.Skipped, reason: emptyParkHeld(resting), ...of(item) })
-      skipped++
-      continue
-    }
-    // A merge run's work is half done, so the old `milestoneFirst` never holds it.
-    const milestone = direct ? null : milestoneFirst(item, rows.items.values(), inputs)
-    if (milestone) {
-      decide({ kind: DecisionKind.Skipped, reason: toolingWaits(milestone), ...of(item) })
       skipped++
       continue
     }

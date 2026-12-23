@@ -1,167 +1,125 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
-import { QueueStatus } from "./queue.ts"
-import { inputs, item, running } from "./testing/inputs.ts"
+import { milestoneFirst } from "./milestone-first.ts"
+import { type QueueItem, QueueStatus } from "./queue.ts"
+import { inputs, item } from "./testing/inputs.ts"
 
-const fix = item(`acme/ringmaster#279`, { source: `p1-tooling` })
-const milestone = (ref: string, over = {}) =>
-  item(ref, { source: `milestone:Now`, rank: 5, ...over })
-const none = inputs()
+const ref = (n: number) => `acme/shop#${n}`
+const tooling = (n: number, over: Partial<QueueItem> = {}) =>
+  item(ref(n), { source: `p1-tooling`, ...over })
+const milestone = (n: number, over: Partial<QueueItem> = {}) =>
+  item(ref(n), { source: `milestone:Now`, ...over })
 
-Deno.test(`only p1-tooling and tooling items are held`, () => {
-  const work = milestone(`acme/ringmaster#268`)
-  expect(milestoneFirst(fix, [fix, work], none)).toBe(`acme/ringmaster#268`)
-  const tooling = { ...fix, source: `tooling` }
-  expect(milestoneFirst(tooling, [tooling, work], none)).toBe(`acme/ringmaster#268`)
-  for (const source of [`p1`, `backlog`, `milestone:Now`, `unblock:spy4x/seed#1`]) {
-    const other = { ...fix, source }
-    expect(milestoneFirst(other, [other, work], none)).toBe(null)
+/** The issues in the order the pass tries them: `queued` by rank, `rest` the other rows. */
+const order = (
+  queued: QueueItem[],
+  rest: QueueItem[] = [],
+  over: Parameters<typeof inputs>[0] = {},
+  mergeRun: (issue: string) => boolean = () => false,
+) => milestoneFirst(queued, [...queued, ...rest], inputs(over), mergeRun).map((i) => i.issue)
+
+Deno.test(`p1-tooling and tooling items go after their project's milestone item`, () => {
+  const queued = [
+    item(ref(1), { source: `p1` }),
+    tooling(2),
+    item(ref(3), { source: `unblock:acme/seed#1` }),
+    tooling(4, { source: `tooling` }),
+    item(ref(5)),
+    milestone(6),
+  ]
+  expect(order(queued)).toEqual([1, 3, 5, 6, 2, 4].map(ref))
+})
+
+Deno.test(`tooling goes after the last milestone item and before what ranked after it`, () => {
+  const queued = [tooling(1), milestone(2), tooling(3), milestone(4), item(ref(5))]
+  expect(order(queued)).toEqual([2, 4, 1, 3, 5].map(ref))
+})
+
+Deno.test(`a milestone item that is not queued changes no order`, () => {
+  const queued = [tooling(1), item(ref(2))]
+  expect(order(queued)).toEqual([1, 2].map(ref))
+  for (
+    const status of [
+      QueueStatus.Waiting,
+      QueueStatus.Claimed,
+      QueueStatus.Blocked,
+      QueueStatus.Dropped,
+      QueueStatus.Done,
+    ]
+  ) {
+    expect([status, order(queued, [milestone(3, { status })])])
+      .toEqual([status, [1, 2].map(ref)])
   }
 })
 
-Deno.test(`a tooling item with no milestone work in its project is not held`, () => {
-  expect(milestoneFirst(fix, [fix], none)).toBe(null)
-  const backlog = item(`acme/ringmaster#2`)
-  const dropped = milestone(`acme/ringmaster#3`, { status: QueueStatus.Dropped })
-  expect(milestoneFirst(fix, [fix, backlog, dropped], none)).toBe(null)
+Deno.test(`another project's milestone item changes no order`, () => {
+  const queued = [tooling(1), item(`acme/seed#2`, { source: `milestone:Now` })]
+  expect(order(queued)).toEqual([ref(1), `acme/seed#2`])
 })
 
-Deno.test(`a claimed milestone item holds a tooling item`, () => {
-  const claimed = milestone(`acme/ringmaster#268`, { status: QueueStatus.Claimed })
-  expect(milestoneFirst(fix, [fix, claimed], none)).toBe(`acme/ringmaster#268`)
-})
-
-Deno.test(`another project's milestone work does not hold a tooling item`, () => {
-  const seed = milestone(`spy4x/seed#513`)
-  expect(milestoneFirst(fix, [fix, seed], none)).toBe(null)
-})
-
-Deno.test(`a claimed milestone item holds, through the old queue's claim or a running run`, () => {
-  const work = milestone(`acme/ringmaster#268`, { status: QueueStatus.Dropped })
-  expect(milestoneFirst(fix, [fix, work], inputs({ taken: [work.issue] }))).toBe(work.issue)
-  const run = running({ issue: work.issue, project: `ringmaster` })
-  expect(milestoneFirst(fix, [fix, work], inputs({ running: [run] }))).toBe(work.issue)
-})
-
-Deno.test(`a milestone item a finished run once took does not hold`, () => {
-  const work = milestone(`acme/ringmaster#268`, { status: QueueStatus.Dropped })
-  expect(milestoneFirst(fix, [fix, work], inputs({ claimed: [work.issue] }))).toBe(null)
-})
-
-Deno.test(`a queued milestone item the old queue holds as blocked or done does not hold`, () => {
-  const work = milestone(`acme/ringmaster#268`)
-  expect(milestoneFirst(fix, [fix, work], inputs({ blockedOrDone: [work.issue] }))).toBe(null)
-  const claimed = { ...work, status: QueueStatus.Claimed }
-  expect(milestoneFirst(fix, [fix, claimed], inputs({ blockedOrDone: [work.issue] })))
-    .toBe(work.issue)
-})
-
-Deno.test(`a waiting milestone item holds only while it waits on an issue or a JSR version`, () => {
-  const blocked = milestone(`acme/ringmaster#268`, {
-    status: QueueStatus.Waiting,
-    waitsOn: [`acme/dotfiles#9`],
-  })
-  expect(milestoneFirst(fix, [fix, blocked], none)).toBe(blocked.issue)
-  const onJsr = { ...blocked, waitsOn: [`jsr:@spy4x/preact-ui@16.6.0`] }
-  expect(milestoneFirst(fix, [fix, onJsr], none)).toBe(blocked.issue)
-  const pipelines = `pipelines spy4x/seed pull_request_metadata 20 after 2231`
-  const mixed = { ...blocked, waitsOn: [`not before 2026-12-01`, pipelines, `acme/dotfiles#9`] }
-  expect(milestoneFirst(fix, [fix, mixed], none)).toBe(blocked.issue)
-  for (const waitsOn of [[], [`not before 2026-12-01`], [pipelines]]) {
-    const free = { ...blocked, waitsOn }
-    expect([waitsOn, milestoneFirst(fix, [fix, free], none)]).toEqual([waitsOn, null])
+Deno.test(`a tooling item the milestone needs first keeps its place`, () => {
+  const queued = [tooling(1), tooling(2), milestone(3)]
+  for (
+    const status of [
+      QueueStatus.Queued,
+      QueueStatus.Claimed,
+      QueueStatus.Waiting,
+      QueueStatus.Blocked,
+    ]
+  ) {
+    const needs = milestone(4, { status, waitsOn: [ref(1)] })
+    // A queued milestone item is ranked in the queue itself.
+    const moved = status === QueueStatus.Queued ? order([...queued, needs]) : order(queued, [needs])
+    const expected = status === QueueStatus.Queued ? [1, 3, 4, 2] : [1, 3, 2]
+    expect([status, moved]).toEqual([status, expected.map(ref)])
   }
 })
 
-const seedStopped = inputs({ stops: new Map([[`seed`, `paused by the owner`]]) })
-const waiting = (...waitsOn: string[]) =>
-  milestone(`acme/ringmaster#268`, { status: QueueStatus.Waiting, waitsOn })
-
-Deno.test(`a milestone item waiting only on an issue of a stopped project does not hold`, () => {
-  const work = waiting(`acme/seed#1180`)
-  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(null)
+Deno.test(`a tooling item needed through a chain of waits keeps its place, cycle or not`, () => {
+  const queued = [tooling(1), tooling(2), milestone(3)]
+  const waiting = { status: QueueStatus.Waiting }
+  const needs = milestone(4, { ...waiting, waitsOn: [ref(5)] })
+  const link = item(ref(5), { ...waiting, waitsOn: [ref(1)] })
+  expect(order(queued, [needs, link])).toEqual([1, 3, 2].map(ref))
+  const cycle = { ...link, waitsOn: [ref(1), needs.issue] }
+  expect(order(queued, [needs, cycle])).toEqual([1, 3, 2].map(ref))
 })
 
-Deno.test(`a milestone item waiting on an issue of a live project holds`, () => {
-  const work = waiting(`acme/seed#1180`)
-  expect(milestoneFirst(fix, [fix, work], none)).toBe(work.issue)
+Deno.test(`a tooling item only a dropped milestone row waits on moves`, () => {
+  const dropped = milestone(3, { status: QueueStatus.Dropped, waitsOn: [ref(1)] })
+  expect(order([tooling(1), milestone(2)], [dropped])).toEqual([2, 1].map(ref))
 })
 
-Deno.test(`a milestone item waiting on several issues of a stopped project does not hold`, () => {
-  const work = waiting(`acme/seed#1180`, `acme/seed#1181`)
-  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(null)
+Deno.test(`a tooling item with half-done work keeps its place`, () => {
+  const queued = [tooling(1), milestone(2)]
+  const kept = [1, 2].map(ref)
+  expect(order([tooling(1, { handoff: `Next: open the PR.` }), milestone(2)])).toEqual(kept)
+  expect(order(queued, [], { handoffs: new Map([[ref(1), `Next: open the PR.`]]) })).toEqual(kept)
+  expect(order(queued, [], { mergeAfter: [ref(1)] })).toEqual(kept)
+  expect(order(queued, [], { mergeStopped: [ref(1)] })).toEqual(kept)
+  expect(order(queued, [], {}, (issue) => issue === ref(1))).toEqual(kept)
 })
 
-Deno.test(`a milestone item waiting on a stopped and a live project's issue holds`, () => {
-  const work = waiting(`acme/seed#1180`, `acme/other#2`)
-  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(work.issue)
-})
-
-Deno.test(`a milestone item waiting on a stopped project's issue and a JSR version holds`, () => {
-  const work = waiting(`acme/seed#1180`, `jsr:@spy4x/platform@1.2.3`)
-  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(work.issue)
-})
-
-Deno.test(`a milestone item waiting on a stopped project's issue and pipelines does not hold`, () => {
-  const work = waiting(`acme/seed#1180`, `pipelines spy4x/seed pull_request_metadata 20 after 2231`)
-  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(null)
-})
-
-Deno.test(`a queued milestone item holds whatever project is stopped`, () => {
-  const work = milestone(`acme/ringmaster#268`, { waitsOn: [`acme/seed#1180`] })
-  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(work.issue)
-})
-
-Deno.test(`a milestone item waiting on an issue of its own stopped project does not hold`, () => {
-  const work = waiting(`acme/ringmaster#5`)
-  const stopped = inputs({ stops: new Map([[`ringmaster`, `paused by the owner`]]) })
-  expect(milestoneFirst(fix, [fix, work], stopped)).toBe(null)
-})
-
-Deno.test(`a tooling item the milestone needs through a chain of waits is never held`, () => {
-  const work = milestone(`acme/ringmaster#268`, {
-    status: QueueStatus.Waiting,
-    waitsOn: [`acme/ringmaster#300`],
-  })
-  const link = item(`acme/ringmaster#300`, {
-    status: QueueStatus.Waiting,
-    waitsOn: [fix.issue],
-  })
-  expect(milestoneFirst(fix, [fix, work, link], none)).toBe(null)
-  const direct = { ...work, waitsOn: [fix.issue] }
-  expect(milestoneFirst(fix, [fix, direct], none)).toBe(null)
-})
-
-Deno.test(`a tooling item with a handoff or a merge to finish is never held`, () => {
-  const work = milestone(`acme/ringmaster#268`)
-  const held = (over: Parameters<typeof inputs>[0]) =>
-    milestoneFirst(fix, [fix, work], inputs(over))
-  expect(held({ handoffs: new Map([[fix.issue, `Next: open the PR.`]]) })).toBe(null)
-  expect(held({ mergeAfter: [fix.issue] })).toBe(null)
-  expect(held({ mergeStopped: [fix.issue] })).toBe(null)
-})
-
-Deno.test(`a tooling item with a stored handoff is never held`, () => {
-  const stored = { ...fix, handoff: `Next: open the PR.` }
-  expect(milestoneFirst(stored, [stored, milestone(`acme/ringmaster#268`)], none)).toBe(null)
-})
-
-Deno.test(`another item's handoff or merge to finish does not free a tooling item`, () => {
-  const work = milestone(`acme/ringmaster#268`)
-  const other = `acme/ringmaster#1`
+Deno.test(`another item's half-done work does not keep a tooling item's place`, () => {
+  const queued = [tooling(1), milestone(2)]
   const over = {
-    handoffs: new Map([[other, `Next: open the PR.`]]),
-    mergeAfter: [other],
-    mergeStopped: [other],
+    handoffs: new Map([[ref(9), `Next: open the PR.`]]),
+    mergeAfter: [ref(9)],
+    mergeStopped: [ref(9)],
   }
-  expect(milestoneFirst(fix, [fix, work], inputs(over))).toBe(work.issue)
+  expect(order(queued, [], over, (issue) => issue === ref(9))).toEqual([2, 1].map(ref))
 })
 
-Deno.test(`the reason names the first milestone item by rank`, () => {
-  const later = milestone(`acme/ringmaster#10`, { rank: 7 })
-  const first = milestone(`acme/ringmaster#268`, { rank: 3 })
-  const held = milestoneFirst(fix, [fix, later, first], none)
-  expect(held).toBe(`acme/ringmaster#268`)
-  expect(toolingWaits(held!)).toBe(`tooling waits while acme/ringmaster#268 is open`)
+Deno.test(`a tooling item already after the milestone stays, and an empty queue is empty`, () => {
+  expect(order([milestone(1), item(ref(2)), tooling(3)])).toEqual([1, 2, 3].map(ref))
+  expect(order([])).toEqual([])
+})
+
+Deno.test(`reordering keeps the same items and leaves its input alone`, () => {
+  const queued = [tooling(1), milestone(2), item(ref(3))]
+  const before = [...queued]
+  const result = milestoneFirst(queued, queued, inputs(), () => false)
+  expect(queued).toEqual(before)
+  expect(new Set(result)).toEqual(new Set(before))
+  expect(result).toHaveLength(before.length)
 })

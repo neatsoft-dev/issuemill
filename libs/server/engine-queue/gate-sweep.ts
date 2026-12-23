@@ -40,8 +40,18 @@ const ERROR_MAX = 300
 /** Bound the response size. Each PR can return 100 comments and 100 closing issues. */
 const GATES_PER_QUERY = 20
 
-/** A PR comment as the gate view gives it. */
-type GateComment = NonNullable<GateView[`comments`]>[number]
+/** A PR comment, as much of it as the gate marker needs. */
+type GateComment = Pick<NonNullable<GateView[`comments`]>[number], `author` | `body`>
+
+/**
+ * The body of `comment`, cut to {@link TEXT_MAX}, when the owner wrote it and it starts with
+ * `<!-- agent -->`, else `null`: only such a comment counts for the gate.
+ */
+function gateBody({ author, body }: GateComment): string | null {
+  if (author?.login !== install().owner) return null
+  const cut = body.slice(0, TEXT_MAX)
+  return cut.trimStart().startsWith(`<!-- agent -->`) ? cut : null
+}
 
 /**
  * The commit of the newest `<!-- gate-passed <commit> -->` marker in a comment by the owner that
@@ -51,9 +61,8 @@ type GateComment = NonNullable<GateView[`comments`]>[number]
  */
 export function gatePassedHead(comments: readonly GateComment[]): string | null {
   for (const comment of [...comments].reverse()) {
-    if (comment.author?.login !== install().owner) continue
-    const body = comment.body.slice(0, TEXT_MAX)
-    if (!body.trimStart().startsWith(`<!-- agent -->`)) continue
+    const body = gateBody(comment)
+    if (body === null) continue
     const marker = GATE_PASSED.exec(body)
     if (marker) return marker[1]
     // Revoking a merge is deliberately more conservative than scheduling a repair.
@@ -77,6 +86,11 @@ export interface GatePassed {
   item: string
   title: string
   /**
+   * When the PR's first gate marker was written, whatever commit it named, so a marker posted
+   * after a base merge or a new review leaves the PR its place ({@link mergeGreen}'s order).
+   */
+  passedAt: string
+  /**
    * The name GitHub lists the PR's repository under when GitHub renamed it, `owner/repo`; absent
    * when it is the registered one in `pr`. GitHub answers later reads (closing issues, other PRs)
    * under this name, and a run stored the PR under it ({@link underRepo}).
@@ -92,6 +106,8 @@ export interface SweepFound {
   failed?: true
   /** All open PRs, including those without a gate, when the search and name lookups completed. */
   open?: string[]
+  /** The PRs GitHub listed but did not return, under the names `found` uses. */
+  unread?: string[]
 }
 
 const message = (error: unknown) =>
@@ -146,8 +162,8 @@ async function registeredNames(
  * ({@link gatePassedHead}) names its head is found. A hit that is no `<owner>/repo#n` is passed
  * over. A PR of a repository GitHub renamed is found under the name its `registered` project has
  * ({@link registeredNames}), so the red main, rules and queue items stored under that name match
- * it. A failed read of one PR is a line and the rest go on; a failed search is a line. Never
- * throws.
+ * it. A failed read of one PR is a line, names that PR in `unread`, and the rest go on; a failed
+ * search is a line. Never throws.
  */
 export async function findGatePassed(
   github: GitHub,
@@ -192,14 +208,17 @@ export async function findGatePassed(
       if (view instanceof Error) throw view
       if (isBatch(view.title)) continue
       const head = view.headRefOid
-      if (view.author?.login !== install().owner || gatePassedHead(view.comments ?? []) !== head) {
-        continue
-      }
+      const comments = view.comments ?? []
+      if (view.author?.login !== install().owner || gatePassedHead(comments) !== head) continue
       const item = registeredRef(itemOf(pr, view))
-      const hit = { pr: registeredRef(pr), head, item, title: view.title }
+      // A passed head means some comment holds a marker.
+      const passedAt = comments.find((c) => GATE_PASSED.test(gateBody(c) ?? ``))!.createdAt
+      const hit = { pr: registeredRef(pr), head, item, title: view.title, passedAt }
       out.found.push(old ? { ...hit, listedAs } : hit)
     } catch (error) {
       out.lines.push(`${GATE_SOURCE} could not read ${pr}: ${message(error)}`)
+      out.unread ??= []
+      out.unread.push(registeredRef(pr))
     }
   }
   return out

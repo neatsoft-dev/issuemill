@@ -2758,8 +2758,11 @@ CREATE TABLE waiting_triage (
     project TEXT NOT NULL,
     row_key TEXT NOT NULL,
     request JSONB NOT NULL,
-    disposition TEXT NOT NULL CHECK (disposition IN ('agent', 'repeated', 'deferred')),
+    disposition TEXT NOT NULL CHECK (disposition IN ('agent', 'repeated', 'deferred', 'completed')),
     while_stopped BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT while_stopped OR disposition = 'deferred'),
+    reason TEXT NOT NULL DEFAULT '',
+    -- The URL of the manual issue a repeated request is hidden behind.
+    prerequisite TEXT,
     PRIMARY KEY (project, row_key)
 );
 
@@ -3176,6 +3179,15 @@ CREATE TABLE ci_red_heads (
     item TEXT,
     PRIMARY KEY (pr, head, act),
     CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 12)
+);
+
+-- spy4x/issuemill#1806: merge on green's "awaits diagnosis" answers, so a restart of the dispatcher
+-- does not judge every red head again (docs/engine-queue.md).
+CREATE TABLE red_diagnoses (
+    pr TEXT PRIMARY KEY,
+    -- The head and its sorted failed check addresses.
+    key TEXT NOT NULL,
+    at TIMESTAMPTZ(3) NOT NULL
 );
 
 -- The new engine's idle hold on a project (libs/server/engine-queue/idle-hold.ts): no new lead

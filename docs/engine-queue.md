@@ -168,7 +168,8 @@ finds the PR through it, but it lists closing issues and other PRs' closing issu
 name, and a run stored its PR under the name `gh pr create` printed: merge on green maps each such
 ref to the old name (`underRepo` in `refs.ts`) before comparing it, as the queue build does with
 "blocked by" lists. A failed search, a failed
-lookup, or a failed read of one PR, is a line of the output's `queue`; the other PRs are still
+lookup, or a failed read of one PR, is a line of the output's `queue` (an unread PR is also named to
+the [batch step](#reviewed-batches)); the other PRs are still
 read, and the sweep never fails the pass.
 
 If the dispatcher stops before the tick commits, the tick releases its own sweep time so the
@@ -337,8 +338,8 @@ Any other database error still fails the whole pass, which starts nothing.
    missing from the old list but still open through GitHub's redirect, so its item stays `waiting`
    (`kept <issue>: its issue is open elsewhere (moved)`); a failed read keeps it until the next
    tick. Without
-   this a closed milestone issue that waited on an open one stayed `waiting` and held its project's
-   tooling work (reason `tooling waits while <issue> is open`). Then each waiting item whose issue
+   this a closed issue's item that waited on an open one stayed `waiting` for good. Then each
+   waiting item whose issue
    changed on
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
    refs is published, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
@@ -432,7 +433,14 @@ Any other database error still fails the whole pass, which starts nothing.
    report reads it ([engine-parity.md](engine-parity.md)); a live project's is no row, but its
    `queue_items.skip_reason` ([what a pass writes](#what-a-pass-writes)).
    **Each queued item**, the focus's first and each group by rank (on a pass with a live project,
-   in the order of [the ranking](#the-ranking)), then gets one row:
+   in the order of [the ranking](#the-ranking)), then gets one row. Inside a project, each
+   `p1-tooling` or `tooling` item ranked before the project's last queued `milestone:` item is tried
+   right after it (`milestone-first.ts`), so startable milestone items take the project's free lead
+   slots first and tooling items fill what is left. Unblock items and the focus still go first. A
+   tooling item keeps its rank's place when it has a handoff or a merge to finish (a watch that
+   passed included), or when the project's queued, claimed, waiting or blocked milestone work needs
+   it first through any chain of waits. An exclusive tooling item still holds its project while
+   queued, wherever it is tried:
    - `skipped`, checked before everything else and any GitHub read: its project has no row in
      `queue_projects`, `engine_projects` or `projects_added` (reason
      `its project <name> is not registered`), so no run can start for it and it takes no slot, a
@@ -474,11 +482,6 @@ Any other database error still fails the whole pass, which starts nothing.
      a row hold it 1 hour, doubled for each further one, at most 24 hours, after the newest ended
      (reason `parked with nothing done, held until <ISO time>`). The times are UTC, where the old
      journal shows the host's local time;
-   - `skipped`, checked next, before the lead slot: a `p1-tooling` or `tooling` item while its
-     project has milestone work queued, claimed now (in this queue, the old queue's `claimed`
-     status, or a running run) or waiting on another issue or a JSR version (not on the owner, a
-     date, only on pipelines or only on issues of stopped projects), unless that work needs it first or the item has a handoff or a
-     merge to finish (reason `tooling waits while <issue> is open`);
    - `skipped`: no lead slot (its project's limit, which never holds back an item with
      `merge_after` or a watch that passed, or an exclusive item holds the project), its body names
      more than 5 distinct `Needs pipelines:` lines (each costs up to 11 Woodpecker requests per
@@ -1007,9 +1010,10 @@ read can drop a wip check, and a GitHub Actions run with a cancelled check when 
 Actions run, so a head red only on those is read fresh. A red head that awaits diagnosis is held
 from its snapshot while its head and failed check addresses stay the same and every check is
 finished, for up to an hour after the diagnosis, because a failed read can look like one. A new
-commit, a rerun, a restart of the dispatcher or that hour passing diagnoses it again. A head whose
-red checks a fresh read can all drop is never held this way, nor held from its snapshot as red
-while it waits for a merge of main. A diagnosed head that now conflicts takes the conflict path.
+commit, a rerun or that hour passing diagnoses it again. The diagnoses are kept in
+`red_diagnoses`, so a restart of the dispatcher does not. A head whose red checks a fresh read can
+all drop is never held this way, nor held from its snapshot as red while it waits for a merge of
+main. A diagnosed head that now conflicts takes the conflict path.
 A mergeable PR still waiting on checks at the gated head
 can hold without separate reads of the PR and main. Its pending clock runs as usual and
 Woodpecker checks its live pipelines for redundant work. Once the title loses `[WIP]`, cleanup
@@ -1057,19 +1061,19 @@ a PR of a repository, the first later `UNKNOWN` answer leaves the other PRs wait
 until the shared wait, and the first `BEHIND` answer after that wait leaves the rest for the base
 merge unread. Every merge still has its own fresh read right before it.
 
-Each lane first settles every PR that its snapshot or a lead record decides, then reads the others
-one by one. The dispatcher normally stops reading new candidates after 15 seconds and starting
-individual actions after 30 seconds; past 30 seconds it still logs the PRs a push hold or the used
-base merge covers, which cost no read. It finishes each action and its close-out. The limits count
-up to ten seconds of snapshot preparation so a slow GitHub response still leaves time to act. The
-log includes the full elapsed time, a line with the batch reads and each lane's time, PR count and
-single PR reads, and how many PRs are left for another pass, split into those not inspected and
-those waiting for a turn. The dispatcher puts those unchanged heads ahead of new arrivals next
-time. A restart rebuilds this order from the live
+Each lane first settles every PR that its snapshot or a lead record decides, then handles the others
+one by one, while the next two PRs' reads are already in flight. The dispatcher normally stops
+reading new candidates after 30 seconds and starting individual actions after 40 seconds; past 40
+seconds it still logs the PRs a push hold or the used base merge covers, which cost no read. It
+finishes each action and its close-out. The limits count up to ten seconds of snapshot preparation
+so a slow GitHub response still leaves time to act. The log includes the full elapsed time, a line
+with the batch reads and each lane's time, PR count and single PR reads, and how many PRs are left
+for another pass, split into those not inspected and those waiting for a turn. The dispatcher puts
+those unchanged heads ahead of new arrivals next time. A restart rebuilds this order from the live
 queue and checks any saved batch sources first.
 
 The first row that applies decides. Each repository's PRs run as one lane, in rank order, and up
-to 4 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
+to 8 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
 lane the steps below run one after another, so a repository never has two GitHub writes at once;
 only the pipeline cleanups of batch-held heads overlap them. A stop
 logs one line with the PRs left across all lanes. In a lane each admitted PR is read before the
@@ -1126,6 +1130,10 @@ used, since GitHub leaves it behind main; a PR into another branch is held alone
 fix for red main may merge on a failed push. The dispatcher remembers the tips of main its last 20
 merges per repository used until it restarts, so a stale green result on any of them cannot
 release another merge.
+The pull requests merge in this order. The fix of a red main goes first. Next comes the change the
+last batch [left out](#reviewed-batches), while it still has its turn. Then comes the pull request
+whose review passed first, counted from its first gate marker: a marker posted later does not cost
+it that place.
 A [reviewed batch](#reviewed-batches) is not held for the push check: it merges once its own
 combined checks pass and main's newest finished result is green.
 PR checks continue independently.
@@ -1200,7 +1208,7 @@ read again, so a second pass posts no second comment.
 
 #### Reviewed batches
 
-On each gate sweep, up to four repositories progress independently. In a live project with
+On each gate sweep, up to eight repositories progress independently. In a live project with
 merge on green, named required checks and merge commits enabled, the dispatcher reads up to
 eight green PRs for one batch before merging them individually or updating their branches.
 Each still needs its own current gate. The usual issue, duplicate, lead, main and stop checks
@@ -1216,7 +1224,8 @@ The dispatcher saves the pinned base, sources and combined head in `queue_batche
 One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
 Each sweep advances the independent code and design reviews or checks the combined PR's CI.
 A pass whose sweep could not list the PRs, or whose merges a pause stops, leaves the saved batch
-as it is.
+as it is. A failed read of one of its sources also leaves it as it is, holding its sources,
+until a later sweep reads it or the batch's two hours end.
 Both readers prefer Claude. When the configured Claude reviewer is out of quota, each
 can use an eligible Codex account in the same [group pool](engine-providers.md#group-pools).
 Only these two tool-free readers can switch. A full queue defers the next reader. If no
@@ -1552,6 +1561,8 @@ gives its row back. One whose run ended, with any status (a run at the usage lim
 once), and whose head did not move, gives it back once, which its own row (act 4) records, so a
 head gets two repair runs at most. A head still red after the second gets one diagnosis.
 The dispatcher checks for these and for stalled PRs without a passed gate every three hours.
+The same sweep first [rechecks the owner's visible requests](engine-asks.md#the-sweeps-recheck); a
+failure there is logged and the repairs still run.
 It reads the current PR before claiming work, skips forks, drafts, batches, other authors and
 owner holds, and shares the repair claims with merge on green. Diagnosis includes both recent
 run outcomes and the check logs to inspect. It never grants approval or records an owner answer.
@@ -1574,8 +1585,7 @@ the old `agent-run stop --project` holds only a project that is not live) and th
 hold hold it; the ceiling and the project
 limits count the queue's starts of the pass and each red lead run before it; a running run that
 works on the item holds it. A held head writes no row, so a later sweep tries again. The old
-queue's hold does not apply, since a live project has none, and neither does the tooling hold,
-which never holds work that finishes a merge. Test names and step names in that reason are
+queue's hold does not apply, since a live project has none. Test names and step names in that reason are
 JSON-quoted, cut, and have every `<!--` broken up, since they come from the build. The Woodpecker
 token from the accounts file goes only into the `Authorization` header to the installation's
 Woodpecker (`ENGINE_WOODPECKER_URL`).
@@ -2632,7 +2642,8 @@ the lead ceiling and load limits: fix or delete the old `engine_project_prioriti
 the migrations again.
 
 Only a pass with a live project reads them, for the order of its focus, "Focus today" and the
-ranking below; with no project live, the tick keeps the mirrored ones and the rank order.
+ranking below; with no project live, the tick keeps the mirrored ones and the rank order,
+with tooling behind its project's milestone (step 7 above).
 The [Priorities page](priorities-page.md) sets all of them: the order, "Focus today", the
 weights, the mode and the wait; so do the socket and `POST /api/call/engine.priorities.set`.
 
@@ -2642,7 +2653,7 @@ A pass with a live project orders its queued items across projects as the old en
 `scheduledItems` did (`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster
 `src/priorities.ts`): items queued to unblock another one first, by rank, then the rest one at a
 time, each from the project ranked first among those with items left, in that project's rank
-order. After each pick the project counts one more run running and one more run hour, so the
+order with tooling behind its milestone (step 7 above). After each pick the project counts one more run running and one more run hour, so the
 next pick sees it. The focus's items still go first after that (step 7 above). A project ranks,
 highest first:
 
@@ -2675,6 +2686,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | `tick_decisions`  | One row per decision (kind 1–16) but a live project's `skipped` one, all rows of a tick sharing `tick_id`; kept for 30 days ([what a pass writes](#what-a-pass-writes)) |
 | `tick_passes`     | One row per pass: start, duration, decisions counted by kind, stop or hold reason, `ci_pending` (the CI backlog the pass read) and `ci_pending_by_repo` (its split by repository), both `NULL` when it read none; kept for 30 days |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
+| `red_diagnoses`   | One row per PR whose red head awaits diagnosis: `pr`, `key` (the head and its failed check addresses) and `at`, replaced after each merge pass |
 | `tick_plan_inputs` | One row per focus repository: the candidates of the last planning run the starter claimed, when, and the order its answer gave |
 | `queue_projects`  | Per project, `shadow`, `holds_carried_at` and `repo_id`, its repository's GitHub id ([Renamed repositories](#renamed-repositories)); a project without a row is in shadow mode |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |

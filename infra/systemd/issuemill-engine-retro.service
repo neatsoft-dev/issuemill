@@ -1,7 +1,7 @@
-# The new engine's daily retro (docs/engine-lessons.md): expires the lessons in this checkout's
-# Postgres and, unless a stop holds, starts one read-only retro run on this repository's brief. The
-# run lives in a unit of its own with its own one-hour deadline, so this job only starts it and
-# exits. Started by the timer of the same name; install and check it as
+# The new engine's daily retro (docs/engine-lessons.md): unless today's already ran, expires the
+# lessons in this checkout's Postgres and, unless a stop holds, starts one read-only retro run on
+# this repository's brief. The run lives in a unit of its own with its own one-hour deadline, so
+# this job only starts it and exits. Started by the timer of the same name; install and check it as
 # docs/homelab-engine-jobs.md, "The daily retro", says.
 [Unit]
 Description=Issuemill (next): the new engine's daily retro

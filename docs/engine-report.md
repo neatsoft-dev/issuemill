@@ -85,6 +85,9 @@ first, as `Red main holds merges since 2026-11-30 02:05 UTC: main of spy4x/seed 
 spy4x/seed#1636 is queued.`: the streak's start is `since` in `tick_red_mains`, and the fix is
 `running` (a lead run claimed it), `queued`, `held: <the queue's reason>`, `held: not in the
 queue`, or the line says main `has no fix issue yet`. A reader that fails leaves these lines out.
+Then each engine day that ended in the window with no retro gets `No retro ran on 2026-12-21.`,
+oldest first. Failed and usage-limited retros do not count, a day with no earlier counted retro is
+not named, and a reader that fails leaves these lines out.
 Then it gives the window's start, as `Since 2026-11-16 02:00 UTC`, and up to three lines about how the
 window's runs ended:
 
@@ -123,7 +126,7 @@ Then, in this order, each section only when it has something:
    no line. The report fetches `origin/main` first and changes nothing else in the checkout. Last,
    one line per worktree with no PR whose last commit is 14 days old or more, which the
    [worktree sweep](engine-queue.md#worktree-sweep) keeps, or a line when a repository's worktrees
-   could not be read.
+   could not be read. Only a worktree whose last commit is that old is looked up on GitHub.
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
    steps.
 7. Whether the loop is paused, and why: the [engine's own pause](engine-pause.md) while any project

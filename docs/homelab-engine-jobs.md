@@ -143,6 +143,7 @@ journalctl --user -u issuemill-engine-dispatcher-failed.service -n 5 --no-pager
 
 A systemd user timer writes the new engine's daily report at 09:00 every day
 ([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row and writes it to the journal; it pushes nothing.
+The unit allows a run 15 minutes.
 
 Install or refresh it:
 
@@ -173,11 +174,13 @@ report is untouched either way.
 
 ## The daily retro
 
-A systemd user timer runs the new engine's retro at 00:05 every day
-([engine-lessons.md](engine-lessons.md#engineretro)). It expires the engine's lessons and, unless a
-stop holds (the old engine may run, the engine's own pause, the group of its account reached its daily limit, or a retro
-that did not fail or hit the usage limit started in the last 20 hours), starts one read-only retro run in a unit of its own, with a one-hour
-deadline. The job itself only starts the run, so its unit allows 2 minutes.
+A systemd user timer runs the new engine's retro every 15 minutes from 00:05
+([engine-lessons.md](engine-lessons.md#engineretro)). One retro runs per engine day: once it ran,
+or 3 tries of the day failed or hit the usage limit, a pass does nothing. Otherwise it expires the
+engine's lessons and, unless a stop holds (the old engine may run, the engine's own pause, the group
+of its account reached its daily limit, or the account is held), starts one read-only retro run in a
+unit of its own, with a one-hour deadline. So a pause or a usage limit at midnight only delays the
+retro. The job itself only starts the run, so its unit allows 2 minutes.
 
 The brief's template is this repository's `libs/server/engine-lessons/retro-brief.md`
 (`ENGINE_BRIEFS_DIR=%Y/../../libs/server/engine-lessons` in the unit).

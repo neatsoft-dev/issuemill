@@ -32,7 +32,11 @@ function gatePassed(): FakeGh {
     url: `https://github.com/acme/rostok/pull/5`,
     author: { login: `acme` },
     headRefOid: HEAD,
-    comments: [{ author: { login: `acme` }, body: `<!-- agent -->\n<!-- gate-passed ${HEAD} -->` }],
+    comments: [{
+      author: { login: `acme` },
+      body: `<!-- agent -->\n<!-- gate-passed ${HEAD} -->`,
+      createdAt: `2026-12-01T00:00:00Z`,
+    }],
     closingIssuesReferences: [{
       number: 3,
       repository: { name: `rostok`, owner: { login: `acme` } },
@@ -91,9 +95,13 @@ for (const [live, which] of [[true, `the own pause`], [false, `the mirrored paus
       await pause(sql, live, FAILURE_PAUSE)
       const fake = gatePassed()
       const result = await sweepGates({ sql, github: ghCli(fake.exec) }, NOW)
-      expect(result.found).toEqual([
-        { pr: GATE_PR, head: HEAD, item: `acme/rostok#3`, title: `feat: thing` },
-      ])
+      expect(result.found).toEqual([{
+        pr: GATE_PR,
+        head: HEAD,
+        item: `acme/rostok#3`,
+        title: `feat: thing`,
+        passedAt: `2026-12-01T00:00:00Z`,
+      }])
       expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
     })
   })

@@ -38,8 +38,10 @@ import {
   giveBackParked,
   insertDecisions,
   readBriefItem,
+  readDiagnoses,
   readItems,
   redHeads,
+  saveDiagnoses,
   saveItem,
   saveUnlessChanged,
   unlessChanged,
@@ -2211,6 +2213,7 @@ function gatePassedGh() {
   const comments = [{
     author: { login: `acme` },
     body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${GATE_HEAD} -->`,
+    createdAt: `2026-12-01T00:00:00Z`,
   }]
   const pull = {
     title: `feat: thing`,
@@ -2768,6 +2771,158 @@ Deno.test(`a red head gets one diagnosis with both outcomes after two failed rep
   })
 })
 
+/**
+ * {@link GATE_PR} red after its two lead runs, so merge on green holds it for a diagnosis. Unlike
+ * {@link gatePassedGh} it answers the batch read too.
+ */
+async function redAfterTwoLeads(sql: postgres.Sql) {
+  await liveShop(sql)
+  for (const act of [RedAct.Lead, RedAct.Retaken]) {
+    await sql`INSERT INTO ci_red_heads (pr, head, act, at, item)
+      VALUES (${GATE_PR}, ${GATE_HEAD}, ${act}, ${NOW}, ${GATE_PR})`
+  }
+  for (const status of [RunStatus.Timeout, RunStatus.Failed]) {
+    const id = uuidV7()
+    await runRow(sql, id, status)
+    await sql`UPDATE runs SET issue = ${GATE_PR}, cause = 'red-ci' WHERE id = ${id}`
+  }
+  const fake = gatePassedGh()
+  fake.issues.set(`acme/shop`, [])
+  const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: pipelineUrl(41) }
+  const view = { ...fake.mergeViews.get(GATE_PR) as object, statusCheckRollup: [red] }
+  fake.mergeViews.set(GATE_PR, view)
+  const { comments } = view as { comments?: object[] }
+  const pageInfo = { hasNextPage: false, endCursor: null }
+  const node = {
+    ...view,
+    number: 9,
+    comments: { nodes: comments, pageInfo },
+    commits: {
+      nodes: [{
+        commit: {
+          oid: GATE_HEAD,
+          statusCheckRollup: { state: `FAILURE`, contexts: { nodes: [red], pageInfo } },
+        },
+      }],
+    },
+  }
+  const exec = fake.exec
+  fake.exec = (args, opts) => {
+    const alias = args[4]?.includes(`mergeStateStatus`) && /(r\d+): repository/.exec(args[4])?.[1]
+    if (!alias) return exec(args, opts)
+    const stdout = JSON.stringify({ data: { [alias]: { pullRequest: node } } })
+    return Promise.resolve({ success: true, stdout, stderr: ``, code: 0 })
+  }
+  return fake
+}
+
+/** One pass at `at` that shares nothing in memory with another, as after a restart. */
+async function passAlone(
+  sql: postgres.Sql,
+  fake: FakeGh,
+  at: Date,
+  ci = fakeCi(),
+  bumps?: Parameters<typeof passUntilStarts>[7],
+) {
+  await freshUsage(sql, at)
+  const log: string[] = []
+  const { deps } = starter(sql, () => Promise.resolve())
+  await startingPass(
+    { ...tickDeps(sql, at), github: ghCli(fake.exec) },
+    { ...deps, now: () => at },
+    (text) => log.push(text),
+    ci,
+    undefined,
+    undefined,
+    undefined,
+    bumps,
+  )
+  return log
+}
+
+const savedDiagnoses = (sql: postgres.Sql) =>
+  sql<{ pr: string; at: Date }[]>`SELECT pr, at FROM red_diagnoses ORDER BY pr`
+
+const AWAITS = `merge-green: ${GATE_PR} held: red head aaaaaaa awaits diagnosis`
+
+Deno.test(`#1806 a restarted dispatcher holds a diagnosed head for an hour with no read`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await redAfterTwoLeads(sql)
+    await sql`INSERT INTO red_diagnoses (pr, key, at) VALUES ('acme/shop#99', 'gone', ${NOW})`
+    const ci = fakeCi()
+    const later = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000)
+    // The merge's own PR reads: the tick's gate check reads other fields.
+    const reads = () => [
+      fake.calls.filter((argv) => argv.includes(MERGE_PR_FIELDS)).length,
+      ci.reads.length,
+    ]
+
+    expect(await passAlone(sql, fake, NOW, ci)).toContain(AWAITS)
+    expect(await savedDiagnoses(sql)).toEqual([{ pr: GATE_PR, at: NOW }])
+    const first = reads()
+
+    expect(await passAlone(sql, fake, later(10), ci)).toContain(AWAITS)
+    expect(reads()).toEqual(first)
+    expect(await savedDiagnoses(sql)).toEqual([{ pr: GATE_PR, at: NOW }])
+
+    expect(await passAlone(sql, fake, later(61), ci)).toContain(AWAITS)
+    expect(reads()[1]).toBeGreaterThan(first[1])
+    expect(await savedDiagnoses(sql)).toEqual([{ pr: GATE_PR, at: later(61) }])
+  })
+})
+
+Deno.test(`#1806 a pass with no PR to merge keeps the saved diagnoses`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await sql`INSERT INTO red_diagnoses (pr, key, at) VALUES (${GATE_PR}, 'key', ${NOW})`
+    await passAlone(sql, shopGh(), NOW)
+    expect(await savedDiagnoses(sql)).toEqual([{ pr: GATE_PR, at: NOW }])
+  })
+})
+
+Deno.test(`#1806 unreadable diagnoses still merge a green PR and are not overwritten`, async () => {
+  await withFreshSchema(async (sql) => {
+    await liveShop(sql)
+    await sql`INSERT INTO red_diagnoses (pr, key, at) VALUES ('acme/shop#99', 'gone', ${NOW})`
+    await sql`ALTER TABLE red_diagnoses RENAME COLUMN at TO stored_at`
+    const fake = gatePassedGh()
+    const log = await passAlone(sql, fake, NOW)
+    expect(fake.calls.filter((argv) => argv[2] === `merge`)).toHaveLength(1)
+    expect(log.filter((line) => line.startsWith(`dispatcher: diagnoses`))).toEqual([
+      `dispatcher: diagnoses not read: column "at" does not exist`,
+    ])
+    expect(await sql`SELECT pr FROM red_diagnoses`).toEqual([{ pr: `acme/shop#99` }])
+  })
+})
+
+Deno.test(`#1806 a failed save of the diagnoses still runs the release steps`, async () => {
+  await withFreshSchema(async (sql) => {
+    await liveShop(sql)
+    await sql`CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+    await sql`CREATE TRIGGER refuse BEFORE DELETE ON red_diagnoses
+      FOR EACH STATEMENT EXECUTE FUNCTION refuse()`
+    const log = await passAlone(sql, gatePassedGh(), NOW, fakeCi(), () => {
+      return Promise.resolve([`bumped`])
+    })
+    expect(log).toContain(`dispatcher: diagnoses not saved: refused`)
+    expect(log).toContain(`dispatcher: bumped`)
+  })
+})
+
+Deno.test(`#1806 a save of the diagnoses that fails half-way keeps the old ones`, async () => {
+  await withSchema(async (sql) => {
+    await saveDiagnoses(sql, new Map([[GATE_PR, { key: `old`, at: NOW.getTime() }]]))
+    const refused = new Map([[ISSUE, { key: `a\u0000b`, at: NOW.getTime() }]])
+    await expect(saveDiagnoses(sql, refused)).rejects.toThrow()
+    expect(await readDiagnoses(sql)).toEqual(
+      new Map([[GATE_PR, { key: `old`, at: NOW.getTime() }]]),
+    )
+    await saveDiagnoses(sql, new Map())
+    expect(await readDiagnoses(sql)).toEqual(new Map())
+  })
+})
+
 Deno.test(`recovery respects live owner holds, pending checks and both PR and issue labels`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
@@ -2827,6 +2982,45 @@ Deno.test(`recovery respects live owner holds, pending checks and both PR and is
     expect(starts).toEqual([`acme/shop#19`])
     expect(await sql`SELECT pr FROM ci_red_heads`).toEqual([{ pr: `acme/shop#19` }])
     expect(await sql`SELECT id FROM ask_answers`).toEqual([])
+  })
+})
+
+Deno.test(`recovery rechecks owner requests, and repairs still run when that throws`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const ask = uuidV7()
+    await sql`INSERT INTO asks (id, project, source, kind, question, created_at)
+      VALUES (${ask}, 'shop', 'ask:session', 'action', 'Send PR #44 to Sam.', ${NOW})`
+    const fake = shopGh()
+    fake.prStates.set(`acme/shop#44`, { state: `MERGED` })
+    const lines: string[] = []
+    const { deps } = starter(sql, () => Promise.resolve())
+    deps.log = (line) => lines.push(line)
+    const sweep = (at: Date) =>
+      recover(
+        { ...tickDeps(sql, at), github: ghCli(fake.exec) },
+        deps,
+        { why: () => Promise.resolve(null), take: () => {} },
+        startRoom(sql, deps),
+        new AbortController().signal,
+      )
+    await sweep(NOW)
+    expect(await sql`SELECT disposition FROM waiting_triage`).toEqual([{
+      disposition: `completed`,
+    }])
+
+    const run = uuidV7()
+    await runRow(sql, run, RunStatus.Failed)
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop'`
+    await sql`DROP TABLE waiting_triage`
+    const starts: string[] = []
+    deps.start = starter(sql, (input) => {
+      starts.push(input.name)
+      return Promise.resolve()
+    }).deps.start
+    await sweep(new Date(NOW.getTime() + 4 * 60 * 60_000))
+    expect(lines).toContain(`recovery: could not recheck owner requests`)
+    expect(starts).toEqual([`diagnose ${run}`])
   })
 })
 
@@ -3991,6 +4185,40 @@ Deno.test(`after a paused pass, a batch PR with the owner's label stays saved as
     expect(await pass.swept()).toEqual([LATER])
   })
 })
+
+for (const [what, pr] of [[`an unpublished`, null], [`a published`, 12]] as const) {
+  Deno.test(`a failed gate read of one source keeps ${what} saved batch`, async () => {
+    await withSchema(async (sql) => {
+      const pass = await savedBatch(sql, pr)
+      // The search lists both sources, GitHub returns only #7.
+      pass.fake.search = [7, 8].map((number) => ({
+        number,
+        repository: { nameWithOwner: `acme/shop` },
+        url: `x`,
+      }))
+      const head = `e`.repeat(40)
+      const comments = [{
+        author: { login: `acme` },
+        body: `<!-- agent -->\n<!-- gate-passed ${head} -->`,
+        createdAt: `2026-12-01T00:00:00Z`,
+      }]
+      pass.fake.gateViews.set(`acme/shop#7`, {
+        ...pass.fake.gateViews.get(GATE_PR) as object,
+        headRefOid: head,
+        comments,
+      })
+      pass.fake.mergeViews.set(`acme/shop#7`, {
+        ...pass.fake.mergeViews.get(GATE_PR) as object,
+        headRefOid: head,
+        comments,
+      })
+      await pass.pass(NOW)
+      expect(await pass.saved()).toEqual([pass.state])
+      expect(pass.writes()).toEqual([])
+      expect(await pass.swept()).toEqual([NOW])
+    })
+  })
+}
 
 Deno.test(`a failed gate search keeps a saved batch and waits out the cooldown`, async () => {
   await withSchema(async (sql) => {

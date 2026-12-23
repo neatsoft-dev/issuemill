@@ -437,6 +437,7 @@ Deno.test(`#1460: a conflicting squash includes the PR's line and changes the ne
       head,
       item: `${repo}#1`,
       title: view.title,
+      passedAt: `2026-12-01T00:00:00Z`,
       fixesRedMain: false,
       redFix: null,
       builtFor: null,

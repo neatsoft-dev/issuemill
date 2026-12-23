@@ -31,7 +31,7 @@ Each step has its own issue in spy4x/ringmaster-prototype, titled "Rebuild <n>: 
 
 ```sh
 deno task check                       # lint, fmt, types and every unit test
-deno task guards                      # fast repo-wide guards (private names, clock bounds, focused tests); run before asking for review
+deno task guards                      # fast repo-wide guards (private names, clock bounds, translations, page and brief limits), 1-2 min; run after merging main, before review
 deno task fix                         # lint and fmt fixes
 deno task dev                         # the development stack in compose
 deno task e2e:local e2e/notes.e2e.ts  # one browser spec, on a stack of its own

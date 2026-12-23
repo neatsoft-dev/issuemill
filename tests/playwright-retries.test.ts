@@ -5,8 +5,8 @@
  */
 
 import { expect } from "@std/expect"
-import { walk } from "@std/fs"
-import { fromFileUrl, relative } from "@std/path"
+import { fromFileUrl } from "@std/path"
+import { trackedFiles } from "./tracked-files.ts"
 
 const ROOT = fromFileUrl(new URL("../", import.meta.url))
 
@@ -29,13 +29,8 @@ Deno.test("no browser test configuration retries a failed test in CI", async () 
 })
 
 Deno.test("every Playwright configuration of the repository is checked", async () => {
-  const found: string[] = []
-  for await (
-    const entry of walk(ROOT, {
-      match: [/playwright\.config\.[cm]?[jt]s$/],
-      // .volumes holds the development stack's data, which its containers own and often hide.
-      skip: [/(^|\/)(\.git|node_modules|\.volumes)$/],
-    })
-  ) found.push(relative(ROOT, entry.path))
+  const found = (await trackedFiles(ROOT)).filter((path) =>
+    /playwright\.config\.[cm]?[jt]s$/.test(path)
+  )
   expect(found.sort()).toEqual(Object.keys(await loadConfigs()).sort())
 })

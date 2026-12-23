@@ -511,10 +511,11 @@ export const WIP_TRIGGER_AFTER_MS = 10 * 60 * 1000
 export const UNKNOWN_WAIT_MS = 5_000
 
 /**
- * How many repositories the merge pass works on at once. A cap keeps GitHub's request rate bounded:
- * an earlier pass exhausted its GraphQL capacity (spy4x/issuemill#1566).
+ * How many repositories the merge pass works on at once: room for all of them, because one that
+ * waits for a lane may not be read before the limits below. The cap still bounds how many GitHub
+ * calls overlap: an earlier pass exhausted its GraphQL capacity (spy4x/issuemill#1566).
  */
-export const MERGE_LANES = 4
+export const MERGE_LANES = 8
 
 /**
  * Pipeline cleanups for batch-held heads in flight at once, over all lanes. Each takes several
@@ -809,6 +810,8 @@ const DIAGNOSIS_MS = 60 * 60_000
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
   batches?: BatchPorts
+  /** PRs this pass's sweep listed but could not read: a saved batch holding one waits. */
+  unread?: readonly string[]
   /** Deferred PRs keyed by ref and saved batches keyed by repository, oldest first. */
   deferred?: Map<string, string>
   /** Batch publications still holding their repository lock, joined at dispatcher shutdown. */
@@ -850,6 +853,10 @@ const MAIN_WAIT = `held: waiting for the next merge of main`
 
 interface MergeSweep extends MergeDeps {
   snapshots: Awaited<ReturnType<GitHub[`mergeSnapshots`]>>
+  /** The PRs the sweep or this pass could not read. */
+  failedReads: Set<string>
+  /** The PRs left to a fresh read only because another PR holds main's turn. */
+  mainWaiters: Set<string>
   /** The repositories this pass merged a PR of. */
   merged: Set<string>
   mainAttempted: Set<string>
@@ -1873,7 +1880,10 @@ async function settlePull(
       if (
         snapshot.line === MAIN_WAIT && defer.includes(Defer.Fresh) &&
         !deps.mainAttempted.has(repoOf(pr.pr)) && !deps.updates?.has(repoOf(pr.pr))
-      ) return Defer.Fresh
+      ) {
+        deps.mainWaiters.add(pr.pr)
+        return Defer.Fresh
+      }
       if (snapshot.pending) {
         pending = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
       }
@@ -2030,6 +2040,26 @@ const UNKNOWN_REREADS = 2
 /** How long after a pass began its batch may still start another read. */
 const UNKNOWN_REREAD_MS = 7_000
 
+/** No fresh read of an unpinned PR starts later than this into a pass. */
+const FRESH_READ_LIMIT_MS = 30_000
+
+/** How many fresh views a lane has read or in flight: the current PR's and the next two. */
+const VIEWS_AHEAD = 3
+
+/**
+ * No action starts later than this into a pass. Passes ran up to 8 to 17 s past a 30 s limit at
+ * worst, so 40 s keeps a pass under a minute.
+ */
+const ACTION_LIMIT_MS = 40_000
+
+/** A fix of a red main sorts before every other PR. */
+const redFixFirst = (a: MergeCandidate, b: MergeCandidate) =>
+  Number(b.fixesRedMain) - Number(a.fixesRedMain)
+
+/** Gate order: the fix of a red main first, then the PR whose review passed first. */
+const gateOrder = (a: MergeCandidate, b: MergeCandidate) =>
+  redFixFirst(a, b) || a.passedAt.localeCompare(b.passedAt)
+
 /**
  * Acts on `candidates` after the tick has committed: each repository's PRs one after another as
  * one lane, up to {@link MERGE_LANES} lanes at once. A pass without one reads
@@ -2063,7 +2093,7 @@ export async function mergeGreen(
   const seconds = (from: number) => ((ports.now().getTime() - from) / 1000).toFixed(1)
   const singleReads = new Map<string, number>()
   const deferred = ports.deferred ?? new Map<string, string>()
-  const open = candidates.filter((pr) => pr.stopped === null)
+  const open = candidates.filter((pr) => pr.stopped === null).sort(gateOrder)
   const active = new Map(open.map((pr) => [pr.pr, pr.head]))
   // A tick between sweeps passes no candidates, which says nothing about any PR.
   const judged = candidates.length > 0
@@ -2085,17 +2115,26 @@ export async function mergeGreen(
     waiting.add(ref)
     queue.set(ref, active.get(ref)!)
   }
+  const readView = (ref: string) => {
+    singleReads.set(repoOf(ref), (singleReads.get(repoOf(ref)) ?? 0) + 1)
+    return ports.github.mergeView(ref)
+  }
+  // A view read ahead of its PR's turn, there for that turn's first read only.
+  const readAhead = new Map<string, Promise<MergeView>>()
   const deps: MergeSweep = {
     ...ports,
     github: {
       ...ports.github,
       mergeView(ref) {
-        singleReads.set(repoOf(ref), (singleReads.get(repoOf(ref)) ?? 0) + 1)
-        return ports.github.mergeView(ref)
+        const early = readAhead.get(ref)
+        readAhead.delete(ref)
+        return early ?? readView(ref)
       },
     },
     merged: new Set(),
     snapshots: new Map(),
+    failedReads: new Set(ports.unread),
+    mainWaiters: new Set(),
     mainAttempted: new Set(),
     mainTurn(ref) {
       const repo = repoOf(ref)
@@ -2157,7 +2196,7 @@ export async function mergeGreen(
   }
   const batchSummary = `batch ${seconds(readBegan)} s, ${batchReads} read(s) of ` +
     `${refs.length} PR(s), ${unknownRefs().length} still UNKNOWN`
-  // Even a slow prefetch leaves at least five seconds for inspection and fifteen for actions.
+  // Even a slow prefetch leaves at least twenty seconds for inspection and ten for actions.
   // Measure the full pass from began, including the last in-flight merge and its close-out.
   const start = Math.max(began.getTime(), ports.now().getTime() - 10_000)
   const elapsed = () => ports.now().getTime() - start
@@ -2169,9 +2208,11 @@ export async function mergeGreen(
       (priority.get(a.pr) ?? priority.size) - (priority.get(b.pr) ?? priority.size)
     )
   }
+  // A pass cut short by time must not leave the fix of a red main out.
+  open.sort(redFixFirst)
   let left = 0
   let inspected = 0
-  /** One repository's PRs, in rank order, one after another; a branch update off the pass is not. */
+  /** One repository's PRs in inspection order, one at a time; a branch update off the pass is not. */
   const lane = async (
     repo: string,
     open: MergeCandidate[],
@@ -2210,11 +2251,11 @@ export async function mergeGreen(
     const pinned = new Set(state && `plan` in state ? state.sources.map((source) => source.pr) : [])
     if (pinned.size) open.sort((a, b) => Number(pinned.has(b.pr)) - Number(pinned.has(a.pr)))
     // The change the last batch, merged or rejected, left out goes first: a pass may merge one PR.
-    if (state && `retryAt` in state && state.turn && deps.now().getTime() < state.retryAt) {
-      const { pr, head } = state.turn
-      const first = (r: MergeCandidate) => Number(r.pr === pr && r.head === head)
-      open.sort((a, b) => first(b) - first(a))
-    }
+    const turn = state && `retryAt` in state && deps.now().getTime() < state.retryAt
+      ? state.turn
+      : undefined
+    const holdsTurn = (r: MergeCandidate) => Number(r.pr === turn?.pr && r.head === turn.head)
+    open.sort((a, b) => holdsTurn(b) - holdsTurn(a))
     const remaining = new Set(open)
     const answered = new Set<MergeCandidate>()
     const yieldLane = () => {
@@ -2223,7 +2264,7 @@ export async function mergeGreen(
       left += remaining.size
     }
     const stopped = () => {
-      if (!deps.signal?.aborted && elapsed() < 30_000) return false
+      if (!deps.signal?.aborted && elapsed() < ACTION_LIMIT_MS) return false
       // A landed batch may have no source refs left to promote on the next pass.
       if (state && `plan` in state) deferred.set(repo, state.plan.head)
       yieldLane()
@@ -2260,20 +2301,40 @@ export async function mergeGreen(
         record(pr, answer)
       }
     }
-    for (const pr of fresh) {
+    // Only the pure view read starts early; the turns stay one after another.
+    const views = new Map<string, Promise<MergeView>>()
+    for (const [i, pr] of fresh.entries()) {
       if (stopped()) return
-      // Reserve the second half for work already identified, including an existing plan.
-      if (elapsed() >= 15_000 && !pinned.has(pr.pr)) break
+      // Reserve the rest of the pass for work already identified, including an existing plan.
+      if (elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(pr.pr)) break
+      for (const next of fresh.slice(i, i + VIEWS_AHEAD)) {
+        const late = elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(next.pr)
+        // A PR waiting for main's turn mostly needs no read; its turn reads it if it does.
+        if (views.has(next.pr) || deps.mainWaiters.has(next.pr) || (late && next !== pr)) continue
+        const view = readView(next.pr)
+        // Its own turn sees a failure; one that gets no turn is dropped.
+        view.catch(() => {})
+        views.set(next.pr, view)
+      }
+      const early = views.get(pr.pr)
+      if (early) readAhead.set(pr.pr, early)
       deferred.delete(pr.pr)
       // It asks for main's turn again if it still has to wait.
       waiting.delete(pr.pr)
       record(pr, await settleOrLog(pr, deps, first))
+      // A turn that did not read it leaves it to no later step.
+      readAhead.delete(pr.pr)
+      views.delete(pr.pr)
     }
-    // The steps below keep the rank order, whichever of the two steps answered.
+    // The steps below keep the inspection order, whichever of the two steps answered.
     const position = new Map(open.map((pr, i) => [pr, i]))
     const byPosition = (a: MergeCandidate, b: MergeCandidate) => position.get(a)! - position.get(b)!
-    for (const list of [conflicts, merging, unknown]) list.sort(byPosition)
+    for (const list of [conflicts, unknown]) list.sort(byPosition)
     behind.sort((a, b) => byPosition(a.pr, b.pr))
+    // Who gets the merge slot: a cut-short pass changes who is inspected first, never this.
+    const bySlot = (a: MergeCandidate, b: MergeCandidate) =>
+      redFixFirst(a, b) || holdsTurn(b) - holdsTurn(a) || gateOrder(a, b) || byPosition(a, b)
+    merging.sort(bySlot)
     // The two steps asked for main's turn out of order: what this pass queued goes back in order.
     for (const { pr } of open) {
       if (!waiting.has(pr) || rank.has(pr)) continue
@@ -2293,6 +2354,7 @@ export async function mergeGreen(
           publishing,
           ready,
           unsettled: remaining,
+          unread: deps.failedReads,
           now: deps.now,
           log: deps.log,
           pace: deps.pace,
@@ -2348,6 +2410,8 @@ export async function mergeGreen(
       if (stopped()) return
       record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge, Defer.Behind]))
     }
+    // A conflict a fresh read did not find joined the end of the list.
+    merging.sort(bySlot)
     for (const [i, pr] of merging.entries()) {
       // A push hold costs no read, so it is logged even past the time limit.
       const held = deps.signal?.aborted ? undefined : deps.pushes.get(repo)
@@ -2483,7 +2547,10 @@ async function settleOrLog(
   behindUpdated = new Set<string>(),
   outOfDate = false,
 ): Promise<Defer | null> {
-  const failed = (error: unknown) => [`${pr.pr} failed: ${messageOf(error)}`]
+  const failed = (error: unknown) => {
+    deps.failedReads.add(pr.pr)
+    return [`${pr.pr} failed: ${messageOf(error)}`]
+  }
   const result = await settlePull(pr, deps, defer, behindUpdated, outOfDate).catch(failed)
   if (!Array.isArray(result)) return result
   for (const line of result) deps.log(oneLine(`${SOURCE}: ${line}`))

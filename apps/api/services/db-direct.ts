@@ -9,8 +9,8 @@ import { type EnvReader, processEnv, readEnvRecord } from "@spy4x/platform/serve
 export const HOST_POOL_MAX = 1
 
 /**
- * The pool size of a host process whose pass holds a session lock on a reserved connection
- * (`sql.reserve()`) and keeps querying meanwhile: with one connection, those queries would wait
+ * The pool size of a host process whose pass holds a lock on a connection of its own
+ * (`sql.reserve()` or a transaction) and keeps querying meanwhile: with one connection, those queries would wait
  * for the lock's connection forever.
  */
 export const HOST_LOCK_POOL_MAX = 2
