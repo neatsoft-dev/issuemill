@@ -36,6 +36,18 @@ const signals = (leads: string[], free = true, settings = `s`): Signals => ({
   free,
 })
 
+const PRIVATE = `private-value-1801`
+let thrown = 0
+/**
+ * A new error with {@link PRIVATE} in its message, name, code and cause, its message unlike any
+ * before; `code` replaces the private one, so the error has a category.
+ */
+const secret = (code = PRIVATE) =>
+  Object.assign(new Error(`${PRIVATE} ${thrown++}`, { cause: new Error(PRIVATE) }), {
+    name: PRIVATE,
+    code,
+  })
+
 Deno.test(`#1566 a closed batch connection is discarded before the next sweep`, async () => {
   const released: number[] = []
   let count = 0
@@ -310,7 +322,7 @@ Deno.test(`the loop runs one pass at a time and goes on after a failure`, async 
     refreshUsage: () => Promise.resolve(),
     read: () => {
       polls++
-      if (polls === 2) return Promise.reject(new Error(`database is away`))
+      if (polls === 2) return Promise.reject(secret())
       return Promise.resolve(signals(polls === 1 ? [`a`] : []))
     },
     pass: async () => {
@@ -319,7 +331,7 @@ Deno.test(`the loop runs one pass at a time and goes on after a failure`, async 
       await Promise.resolve()
       running--
       log.push(`pass at ${now}`)
-      if (now === 0) throw new Error(`tick failed`)
+      if (now === 0) throw secret()
     },
     now: () => now,
     sleep: async (ms) => {
@@ -332,8 +344,8 @@ Deno.test(`the loop runs one pass at a time and goes on after a failure`, async 
   // Poll 3 sees the lead gone; its rest runs out before poll 4, which passes.
   expect(log).toEqual([
     `pass at 0`,
-    `dispatcher: tick failed`,
-    `dispatcher: database is away`,
+    `dispatcher: pass failed: unexpected error`,
+    `dispatcher: signals not read: unexpected error`,
     `dispatcher: signals readable again`,
     `pass at ${3 * POLL_MS}`,
   ])
@@ -394,7 +406,7 @@ Deno.test(`a failed refresh is logged and that poll still reads and passes`, asy
   const controller = new AbortController()
   const seen: string[] = []
   await dispatch({
-    refreshUsage: () => Promise.reject(new Error(`no reading`)),
+    refreshUsage: () => Promise.reject(secret()),
     read: () => {
       seen.push(`read`)
       return Promise.resolve(signals([]))
@@ -410,7 +422,7 @@ Deno.test(`a failed refresh is logged and that poll still reads and passes`, asy
     },
     log: (text) => seen.push(text),
   }, controller.signal)
-  expect(seen).toEqual([`dispatcher: usage not refreshed: no reading`, `read`, `pass`])
+  expect(seen).toEqual([`dispatcher: usage not refreshed: unexpected error`, `read`, `pass`])
 })
 
 Deno.test(`an abort during the refresh starts no further work in that poll`, async () => {
@@ -448,7 +460,7 @@ Deno.test(`every poll beats the watchdog first, and a failed beat stops nothing`
   await dispatch({
     beat: () => {
       seen.push(`beat`)
-      return ++beats === 1 ? Promise.reject(new Error(`no socket`)) : Promise.resolve()
+      return ++beats === 1 ? Promise.reject(secret()) : Promise.resolve()
     },
     refreshUsage: () => {
       seen.push(`refresh`)
@@ -468,7 +480,7 @@ Deno.test(`every poll beats the watchdog first, and a failed beat stops nothing`
   }, controller.signal)
   expect(seen).toEqual([
     `beat`,
-    `dispatcher: watchdog not told: no socket`,
+    `dispatcher: watchdog not told: unexpected error`,
     `refresh`,
     `pass`,
     `beat`,
@@ -484,7 +496,7 @@ Deno.test(`each poll does its push work, even one with no pass, and a failure is
     refreshUsage: () => Promise.resolve(),
     pushes: () => {
       seen.push(`pushes`)
-      return polls === 1 ? Promise.reject(new Error(`no table`)) : Promise.resolve()
+      return polls === 1 ? Promise.reject(secret()) : Promise.resolve()
     },
     read: () => {
       seen.push(`read`)
@@ -507,7 +519,7 @@ Deno.test(`each poll does its push work, even one with no pass, and a failure is
     `read`,
     `pass`,
     `pushes`,
-    `dispatcher: push work failed: no table`,
+    `dispatcher: push work failed: unexpected error`,
     `read`,
     `pushes`,
     `read`,
@@ -515,8 +527,8 @@ Deno.test(`each poll does its push work, even one with no pass, and a failure is
 })
 
 /**
- * Runs one poll per entry of `reads`: a message makes that read fail with it, `null` reads free
- * signals. Returns the log; a pass that throws `passError` logs it too.
+ * Runs one poll per entry of `reads`: a code makes that read fail with a {@link secret} of that
+ * code, `null` reads free signals. Returns the log; a pass that throws `passError` logs it too.
  */
 async function readLog(reads: (string | null)[], passError?: string): Promise<string[]> {
   const controller = new AbortController()
@@ -528,9 +540,9 @@ async function readLog(reads: (string | null)[], passError?: string): Promise<st
     read: () => {
       const failure = reads[polls++]
       if (polls === reads.length) controller.abort()
-      return failure === null ? Promise.resolve(signals([])) : Promise.reject(new Error(failure))
+      return failure === null ? Promise.resolve(signals([])) : Promise.reject(secret(failure))
     },
-    pass: () => passError ? Promise.reject(new Error(passError)) : Promise.resolve(),
+    pass: () => passError ? Promise.reject(secret(passError)) : Promise.resolve(),
     now: () => now,
     sleep: (ms) => {
       now += ms
@@ -541,24 +553,24 @@ async function readLog(reads: (string | null)[], passError?: string): Promise<st
   return log
 }
 
+const NOT_FOUND = `dispatcher: signals not read: not found`
+const NO_CONNECTION = `dispatcher: signals not read: connection failed`
+
 Deno.test(`a read that fails on the first poll is logged`, async () => {
-  expect(await readLog([`no table`])).toEqual([`dispatcher: no table`])
+  expect(await readLog([`ENOENT`])).toEqual([NOT_FOUND])
 })
 
-Deno.test(`a read that fails twice with the same message is logged once`, async () => {
-  expect(await readLog([`no table`, `no table`])).toEqual([`dispatcher: no table`])
+Deno.test(`a read that fails twice in the same category is logged once`, async () => {
+  expect(await readLog([`ENOENT`, `ENOENT`])).toEqual([NOT_FOUND])
 })
 
-Deno.test(`a read failure with a new message is logged again`, async () => {
-  expect(await readLog([`no table`, `database is away`])).toEqual([
-    `dispatcher: no table`,
-    `dispatcher: database is away`,
-  ])
+Deno.test(`a read failure in a new category is logged again`, async () => {
+  expect(await readLog([`ENOENT`, `ECONNRESET`])).toEqual([NOT_FOUND, NO_CONNECTION])
 })
 
 Deno.test(`the first good read after a failure logs the recovery`, async () => {
-  expect(await readLog([`no table`, null])).toEqual([
-    `dispatcher: no table`,
+  expect(await readLog([`ENOENT`, null])).toEqual([
+    NOT_FOUND,
     `dispatcher: signals readable again`,
   ])
 })
@@ -567,19 +579,41 @@ Deno.test(`good reads log nothing`, async () => {
   expect(await readLog([null, null])).toEqual([])
 })
 
-Deno.test(`a second outage with the same message is logged again`, async () => {
-  expect(await readLog([`no table`, null, `no table`])).toEqual([
-    `dispatcher: no table`,
+Deno.test(`a second outage in the same category is logged again`, async () => {
+  expect(await readLog([`ENOENT`, null, `ENOENT`])).toEqual([
+    NOT_FOUND,
     `dispatcher: signals readable again`,
-    `dispatcher: no table`,
+    NOT_FOUND,
   ])
 })
 
-Deno.test(`a failed pass is logged and does not hide a read failure with its message`, async () => {
-  expect(await readLog([null, `database is away`], `database is away`)).toEqual([
-    `dispatcher: database is away`,
-    `dispatcher: database is away`,
+Deno.test(`a failed pass is logged and does not hide a read failure of its category`, async () => {
+  expect(await readLog([null, `ENOENT`], `ENOENT`)).toEqual([
+    `dispatcher: pass failed: not found`,
+    NOT_FOUND,
   ])
+})
+
+Deno.test(`a standby start that throws is logged by category, and the loop goes on`, async () => {
+  const controller = new AbortController()
+  const seen: string[] = []
+  let polls = 0
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals(++polls === 1 ? [`lead`] : [], true, `a`)),
+    pass: (replace) => {
+      seen.push(`pass`)
+      replace([() => Promise.reject(secret())])
+      return Promise.resolve()
+    },
+    now: () => (polls - 1) * REST_MS,
+    sleep: async () => {
+      await settle()
+      if (polls >= 3) controller.abort()
+    },
+    log: (line) => seen.push(line),
+  }, controller.signal)
+  expect(seen).toEqual([`pass`, `dispatcher: standby start failed: unexpected error`, `pass`])
 })
 
 const MINUTE = 60_000
@@ -633,7 +667,7 @@ async function passLog(
       seen.push(`pass starts`)
       advance(passMs)
       await Promise.resolve()
-      if (options.passError) throw new Error(options.passError)
+      if (options.passError) throw secret(options.passError)
       seen.push(`pass ends`)
     },
     now: () => now,
@@ -736,14 +770,14 @@ Deno.test(`a pass running past the beat limit stops beating at the limit, so the
 })
 
 Deno.test(`a pass that throws stops its timer, is logged, and the loop goes on`, async () => {
-  expect(await passLog(MINUTE, { passError: `tick failed`, polls: 2 })).toEqual({
+  expect(await passLog(MINUTE, { passError: `EPERM`, polls: 2 })).toEqual({
     seen: [
       `beat at 0min`,
       `beat at 0min`,
       `timer every 10min`,
       `pass starts`,
       `timer stopped`,
-      `dispatcher: tick failed`,
+      `dispatcher: pass failed: permission denied`,
       `beat at 1.25min`,
     ],
     running: 0,
@@ -752,12 +786,12 @@ Deno.test(`a pass that throws stops its timer, is logged, and the loop goes on`,
 
 Deno.test(`a failed start beat is logged and the pass goes on`, async () => {
   let beats = 0
-  const beat = () => ++beats === 1 ? Promise.resolve() : Promise.reject(new Error(`no socket`))
+  const beat = () => ++beats === 1 ? Promise.resolve() : Promise.reject(secret())
   expect(await passLog(PASS_BEAT_EVERY_MS - MINUTE, { beat })).toEqual({
     seen: [
       `timer every 10min`,
       `pass starts`,
-      `dispatcher: watchdog not told: no socket`,
+      `dispatcher: watchdog not told: unexpected error`,
       `pass ends`,
       `timer stopped`,
     ],
@@ -767,12 +801,12 @@ Deno.test(`a failed start beat is logged and the pass goes on`, async () => {
 
 Deno.test(`a failed timer beat is logged and the pass goes on`, async () => {
   let beats = 0
-  const beat = () => ++beats < 3 ? Promise.resolve() : Promise.reject(new Error(`no socket`))
+  const beat = () => ++beats < 3 ? Promise.resolve() : Promise.reject(secret())
   const { seen, running } = await passLog(PASS_BEAT_EVERY_MS + MINUTE, { beat })
   expect(seen).toEqual([
     `timer every 10min`,
     `pass starts`,
-    `dispatcher: watchdog not told: no socket`,
+    `dispatcher: watchdog not told: unexpected error`,
     `pass ends`,
     `timer stopped`,
   ])
@@ -900,12 +934,10 @@ Deno.test(`a pass ends after its starts, so the next pass's tick starts while th
 Deno.test(`an after part that throws is logged, and the loop and the next after part go on`, async () => {
   const seen: string[] = []
   await chainLoop([
-    () => Promise.resolve(() => Promise.reject(new Error(`gh is away`))),
+    () => Promise.resolve(() => Promise.reject(secret())),
     () => Promise.resolve(ran(`merges 2`, seen)),
   ], seen)
-  expect(seen).toContain(`dispatcher: merge chain failed: gh is away`)
-  expect(seen.indexOf(`dispatcher: merge chain failed: gh is away`))
-    .toBeLessThan(seen.indexOf(`merges 2 runs`))
+  expect(seen).toEqual([`dispatcher: merge chain failed: unexpected error`, `merges 2 runs`])
 })
 
 Deno.test(`after an abort no chain starts, the waiting one is dropped, and dispatch waits for the running one`, async () => {
@@ -1102,8 +1134,8 @@ Deno.test(`a merge chain's room refuses an item a run started after the tick wor
 })
 
 Deno.test(`a merge chain's room refuses when the running runs cannot be read`, async () => {
-  const room = chainRoom(tickRoom(), () => Promise.reject(new Error(`database is away`)))
-  expect(await room.why(`acme/shop#5`)).toBe(`the running runs could not be read: database is away`)
+  const room = chainRoom(tickRoom(), () => Promise.reject(secret()))
+  expect(await room.why(`acme/shop#5`)).toBe(`the running runs could not be read: unexpected error`)
 })
 
 Deno.test(`a merge chain's room counts a run the pass started or took once, not again as running`, async () => {

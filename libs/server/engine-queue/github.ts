@@ -31,6 +31,7 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install } from "@server/engine-settings/install.ts"
 import { ISSUE_REF, type NamedPull, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
+import { DiagnosticError } from "./failure.ts"
 
 /** Runs one command; the tick's only way to start a process. */
 export type Exec = (argv: string[], options: { signal: AbortSignal }) => Promise<RunCommandResult>
@@ -2228,7 +2229,9 @@ export function ghCli(exec: Exec): GitHub {
         return checks.some((check) => check.bucket === `pending`)
       })
       for await (const [[url], result] of reads) {
-        if (stop?.aborted) throw new Error(`the dispatcher is stopping: pendingChecks interrupted`)
+        if (stop?.aborted) {
+          throw new DiagnosticError(`the dispatcher is stopping: pendingChecks interrupted`)
+        }
         if (result.status === `fulfilled` && result.value !== undefined) {
           known.set(url, result.value)
         }

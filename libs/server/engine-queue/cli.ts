@@ -9,6 +9,7 @@ import type { MergeCandidate, RoomState } from "./merge-green.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import type { FocusState } from "./plan.ts"
 import { readOnlyGitHub } from "./read-only.ts"
+import { failureCategory } from "./failure.ts"
 import { dryTick, tick, type TickDeps, type TickResult } from "./tick.ts"
 
 /** The exit code and the JSON body the script prints. */
@@ -126,7 +127,8 @@ export async function runTick(
     }
   } catch (error) {
     const body = { success: false as const, error: (error as Error).message }
-    return { outcome: { code: 1, body }, line: `tick failed: ${body.error}`, ...none }
+    const line = `tick failed: ${failureCategory(error)}`
+    return { outcome: { code: 1, body }, line, ...none }
   }
 }
 

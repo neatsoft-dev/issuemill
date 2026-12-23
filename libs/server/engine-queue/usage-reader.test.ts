@@ -5,6 +5,7 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { type OfferedAccount, Provider } from "@domain/engine"
 import type { UsageReading } from "@server/engine-runs/usage.ts"
 import { dispatch } from "./dispatcher.ts"
+import { DiagnosticError } from "./failure.ts"
 import {
   type AccountExec,
   accountsRecorder,
@@ -41,6 +42,13 @@ const ago = (ms: number) => new Date(NOW.getTime() - ms)
 const OLD = ago(60 * 60_000)
 const NOT_READ = `dispatcher: usage not refreshed:`
 const at = (ms: number) => new Date(NOW.getTime() + ms)
+const PRIVATE = `private-value-1801`
+/** A new error with {@link PRIVATE} in its message, name, code and cause. */
+const secret = () =>
+  Object.assign(new Error(PRIVATE, { cause: new Error(PRIVATE) }), {
+    name: PRIVATE,
+    code: PRIVATE,
+  })
 
 const ran = (stdout: string, code = 0, stderr = ``): RunCommandResult => ({
   success: code === 0,
@@ -99,11 +107,10 @@ function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive }: Wo
       return run ? run(account, argv, options) : Promise.resolve(ran(PING_OUTPUT))
     },
     store: {
-      accounts: () =>
-        failLive ? Promise.reject(new Error(`database is away`)) : Promise.resolve(state.accounts),
+      accounts: () => failLive ? Promise.reject(secret()) : Promise.resolve(state.accounts),
       readAt: (account) => Promise.resolve(state.rows[account]?.readAt ?? null),
       save: (account, reading, readAt) => {
-        if (failSave) return Promise.reject(new Error(`database is away`))
+        if (failSave) return Promise.reject(secret())
         state.saves++
         state.rows[account] = { reading, readAt }
         return Promise.resolve()
@@ -370,7 +377,12 @@ const FAILED_READS: [string, AccountExec, string][] = [
     `claude-as personal failed with exit code 1`,
   ],
   [`a timeout`, timedOut, `claude-as personal timed out after 60 s`],
-  [`a ping that throws`, () => Promise.reject(new Error(`no sign-in`)), `no sign-in`],
+  [`a ping that throws`, () => Promise.reject(secret()), `unexpected error`],
+  [
+    `a ping that throws an authored reason`,
+    () => Promise.reject(new DiagnosticError(`no sign-in: HOME is not set`)),
+    `no sign-in: HOME is not set`,
+  ],
 ]
 
 for (const [name, run, reason] of FAILED_READS) {
@@ -439,7 +451,7 @@ Deno.test(`a success resets the failure count: failure, failure, success, failur
 Deno.test(`Postgres failing before the read is logged, costs no call and the poll goes on`, async () => {
   const { state, refresh } = world({ failLive: true })
   const { log, polled } = await poll(refresh)
-  expect(log).toEqual([`${NOT_READ} database is away`])
+  expect(log).toEqual([`${NOT_READ} unexpected error`])
   expect(polled).toBe(true)
   expect(state.calls).toEqual([])
 })
@@ -447,7 +459,7 @@ Deno.test(`Postgres failing before the read is logged, costs no call and the pol
 Deno.test(`Postgres failing on the write is logged and the read is retried 1 minute later`, async () => {
   const { state, refresh } = world({ failSave: true })
   const { log, polled } = await poll(refresh)
-  expect(log).toEqual([`${NOT_READ} personal: database is away`])
+  expect(log).toEqual([`${NOT_READ} personal: unexpected error`])
   expect(polled).toBe(true)
   state.now = at(USAGE_RETRY_MS - 1)
   await poll(refresh)
@@ -518,7 +530,7 @@ Deno.test(`a failed account recording is logged and the usage refresh still runs
   const log: string[] = []
   let refreshed = 0
   const poll = usagePoll({
-    record: () => Promise.reject(new Error(`database is away`)),
+    record: () => Promise.reject(secret()),
     refresh: () => {
       refreshed++
       return Promise.resolve()
@@ -526,7 +538,7 @@ Deno.test(`a failed account recording is logged and the usage refresh still runs
     log: (line) => log.push(line),
   })
   await poll()
-  expect(log).toEqual([`dispatcher: accounts not recorded: database is away`])
+  expect(log).toEqual([`dispatcher: accounts not recorded: unexpected error`])
   expect(refreshed).toBe(1)
 })
 

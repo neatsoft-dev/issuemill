@@ -6,6 +6,7 @@
  * @module
  */
 import type { GitHub } from "./github.ts"
+import { DiagnosticError } from "./failure.ts"
 
 /**
  * Every method of {@link GitHub} that only reads. A method missing here is refused, so a write
@@ -111,7 +112,8 @@ export function stoppingGitHub(github: GitHub, signal: AbortSignal): GitHub {
     get(target, key, receiver) {
       const value = Reflect.get(target, key, receiver)
       if (!signal.aborted || !reads.has(key)) return value
-      return () => Promise.reject(new Error(`the dispatcher is stopping: ${String(key)} not read`))
+      return () =>
+        Promise.reject(new DiagnosticError(`the dispatcher is stopping: ${String(key)} not read`))
     },
   })
 }

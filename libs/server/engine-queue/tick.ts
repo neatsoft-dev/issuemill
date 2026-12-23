@@ -176,6 +176,7 @@ import {
   type Wakes,
   wokenReason,
 } from "./wakes.ts"
+import { DiagnosticError } from "./failure.ts"
 
 /** The decisions about one item's row that a pass leaves unrecorded when it keeps that row. */
 const ROW_KINDS = [DecisionKind.Skipped, DecisionKind.Waiting, DecisionKind.Dropped]
@@ -702,7 +703,9 @@ async function onePass(
     }
     // A stop rolls the whole pass back: a read the stop refused (`stoppingGitHub`) reads as a
     // failed `gh` call, which would save its item as dropped or skipped. No GitHub read follows.
-    if (deps.signal?.aborted) throw new Error(`the dispatcher is stopping: the tick keeps nothing`)
+    if (deps.signal?.aborted) {
+      throw new DiagnosticError(`the dispatcher is stopping: the tick keeps nothing`)
+    }
     await saveRepoIds(tx, repoIds)
     const aliased = await saveAliasMoves(tx, moves, now)
     lines.push(...aliased.lines)

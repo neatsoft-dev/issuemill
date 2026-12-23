@@ -755,16 +755,22 @@ lead slots than its limit, counted as the tick counts them. With a free slot, a 
 change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
 free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror
 copies the old engine every 5 minutes, so a pass can come that much after the old engine's. A
-failed read is one `dispatcher: <error>` line, logged once until a read succeeds again (`dispatcher:
-signals readable again`) or the error changes.
+failed read is one `dispatcher: signals not read: <category>` line, logged once until a read succeeds
+again (`dispatcher: signals readable again`) or the category changes.
+
+When the dispatcher loop or its pass catches an error, the line it logs names the operation and one
+of a fixed set of categories (`failureCategory` in `libs/server/engine-queue/failure.ts`), never the
+error's own text, which can hold private input. A message this codebase wrote for the log
+(`DiagnosticError`), such as `the dispatcher is stopping: …`, is printed as it is. Lines that other
+modules log to the same journal are not covered. To find the cause behind `unexpected error`, run the operation again by hand.
 
 A pass ends once its starts are done. What it leaves, [merge on green](#merge-on-green), the
 release steps and the pushes, runs on the dispatcher's merge chain, so the next pass and its tick
 can start while the last pass's merges run (spy4x/issuemill#1075). One chain runs at a time. A
 chain that is due while another runs waits for it, and a newer pass's chain replaces the waiting
 one, which never runs (`dispatcher: a waiting merge chain is dropped for a newer pass's`), since
-the newer tick read fresher candidates. A chain that fails is one `dispatcher: merge chain failed`
-line, and the next one still runs. On a stop, no chain starts (`dispatcher: stopping, no merge chain
+the newer tick read fresher candidates. A chain that fails is one `dispatcher: merge chain failed:
+<category>` line, and the next one still runs. On a stop, no chain starts (`dispatcher: stopping, no merge chain
 starts`), a waiting one never runs, and the dispatcher exits once the chain in hand finishes.
 
 ### Standby items
@@ -795,7 +801,7 @@ the launch. The conditional queue claim still lets only one starter take the ite
 A standby item is older than the tick that found it, so its fresh check also reads what the tick
 applied to its own starts: it refuses, silently, while the project's idle hold is in force or any
 load hold (CPU pressure, CI backlog) holds, and when the limits or a load signal cannot be read
-(`starter: room unreadable: …`). A tick's own start is not checked again: the tick let a finishing
+(`starter: room unreadable: <category>`). A tick's own start is not checked again: the tick let a finishing
 item through a hold up to its cap, and a standby item waits for the next tick instead. A launch
 holds the lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
 `starter: the launch of <issue> ran past 5 minutes, so the next start goes on` is logged and the next
@@ -803,7 +809,7 @@ start goes on; the slow launch is not cancelled. A continuation is never exclusi
 tick.
 
 Before each read, the dispatcher records the accounts whose token file is non-empty in
-`engine_accounts`; a failed recording is one `dispatcher: accounts not recorded` line, and the
+`engine_accounts`; a failed recording is one `dispatcher: accounts not recorded: <category>` line, and the
 read below still runs. Then, for each Claude account a live project runs on with no reading younger
 than 6 minutes (a run's or its own), it pings that account through its command
 ([Accounts](#accounts)), all such accounts at once:
@@ -822,14 +828,13 @@ another account's read, and is one `dispatcher: usage not refreshed: <account>: 
 (several failed accounts share the line, split by `; `), where the reason is one of these:
 
 - `<command> timed out after 60 s`: the ping was killed.
-- `<command> failed with exit code <n>: <last stderr line>`: it exited non-zero, or never started,
-  with no weekly window in its stream (a weekly window counts whatever the exit code, since at the
-  weekly limit the CLI may exit 1 with the reading printed); the stderr part, at most 200
-  characters, is left out when stderr is empty.
+- `<command> failed with exit code <n>`: it exited non-zero, or never started, with no weekly window
+  in its stream (a weekly window counts whatever the exit code, since at the weekly limit the CLI
+  may exit 1 with the reading printed).
 - `<command> printed no weekly usage`: it exited 0 with no `rate_limit_event` holding a weekly
   window, so the stream's shape changed and the parser needs a look.
 - `no sign-in: <cause>`: the account has no command and no sign-in file the run could use.
-- The error message of a start or a database write that threw.
+- `<category>`: a start or a database write threw ([the categories](#when-a-pass-runs)).
 
 Then it records whether pushes are on and sends the test pushes the API recorded
 ([push state and test pushes](engine-pushes.md#push-state-and-test-pushes)); a failure there is a

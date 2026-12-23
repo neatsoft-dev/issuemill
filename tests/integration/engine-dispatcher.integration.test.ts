@@ -437,7 +437,7 @@ Deno.test(`a failed pass logs the tick's error, starts nothing and throws nothin
       (text) => log.push(text),
     )
     expect(log.length).toBe(1)
-    expect(log[0]).toMatch(/^dispatcher: tick failed: /)
+    expect(log[0]).toBe(`dispatcher: tick failed: database error`)
     expect(started).toEqual([])
     expect(calls.state).toBe(0)
   })
@@ -1878,12 +1878,11 @@ Deno.test(`a pass fails when a save fails with an error other than a changed row
     await liveShop(sql)
     await sql.unsafe(`
       CREATE FUNCTION refuse_write() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN RAISE EXCEPTION 'refused by the test' USING ERRCODE = 'check_violation'; END $$;
+      BEGIN RAISE EXCEPTION 'private-value-1801' USING ERRCODE = 'check_violation'; END $$;
       CREATE TRIGGER refuse BEFORE INSERT OR UPDATE ON queue_items
         FOR EACH ROW EXECUTE FUNCTION refuse_write();`)
     const log = await passWith(sql, sql)
-    expect(log.at(-1)).toMatch(/^dispatcher: tick failed: /)
-    expect(log.at(-1)).toContain(`refused by the test`)
+    expect(log.at(-1)).toBe(`dispatcher: tick failed: database error`)
   })
 })
 
@@ -3497,11 +3496,88 @@ Deno.test(`a failure to close dead runs is logged and the pass goes on`, async (
     })
     const failing: StarterDeps = {
       ...deps,
-      closeDeadRuns: () => Promise.reject(new Error(`no bus`)),
+      closeDeadRuns: () => Promise.reject(new Error(`private-value-1801`)),
     }
     const log = await passAt(sql, NOW, failing)
-    expect(log[0]).toBe(`dispatcher: dead runs not closed: no bus`)
+    expect(log[0]).toBe(`dispatcher: dead runs not closed: unexpected error`)
+    expect(log.join(`\n`)).not.toContain(`private-value-1801`)
     expect(started.length).toBe(1)
+  })
+})
+
+/**
+ * `sql`, on which every query holding `fragment` rejects with a private value once `armed` answers
+ * true. Transactions run on `sql` itself, so the tick's own are never refused.
+ */
+function refusing(sql: postgres.Sql, fragment: string, armed: () => boolean): postgres.Sql {
+  return new Proxy(sql, {
+    apply: (target, self, args) =>
+      armed() && args[0].raw && args[0].join(``).includes(fragment)
+        ? Promise.reject(new Error(`private-value-1801`))
+        : Reflect.apply(target, self, args),
+  })
+}
+
+for (
+  const { fails, fragment, line } of [
+    {
+      fails: `the live projects`,
+      fragment: `queue_projects WHERE NOT shadow`,
+      line: `release steps wait: the live projects could not be read: unexpected error`,
+    },
+    {
+      fails: `the pause`,
+      fragment: `FROM engine_pause`,
+      line: `release steps wait: the pause could not be read: unexpected error`,
+    },
+    {
+      fails: `recovery`,
+      fragment: `INSERT INTO recovery_claims`,
+      line: `recovery failed: unexpected error`,
+    },
+  ]
+) {
+  Deno.test(`a pass logs a failure to read or run ${fails} by category after the tick`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await freshUsage(sql, NOW)
+      const { deps } = starter(sql, () => Promise.resolve())
+      const log: string[] = []
+      let ticked = false
+      await startingPass(
+        { ...tickDeps(sql, NOW), sql: refusing(sql, fragment, () => ticked) },
+        { ...deps, now: () => NOW },
+        (text) => {
+          log.push(text)
+          ticked ||= text.startsWith(`dispatcher: tick `)
+        },
+      )
+      expect(log).toContain(`dispatcher: ${line}`)
+      // Only the dispatcher's own lines: other steps log their own failed reads.
+      const own = log.filter((text) => text.startsWith(`dispatcher: `))
+      expect(own.join(`\n`)).not.toContain(`private-value-1801`)
+    })
+  })
+}
+
+Deno.test(`release bumps that throw are logged by category`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const log: string[] = []
+    await startingPass(
+      tickDeps(sql, NOW),
+      { ...deps, now: () => NOW },
+      (text) => log.push(text),
+      undefined,
+      undefined,
+      undefined,
+      null,
+      () => Promise.reject(new Error(`private-value-1801`)),
+    )
+    expect(log).toContain(`dispatcher: release bumps not run: unexpected error`)
+    expect(log.join(`\n`)).not.toContain(`private-value-1801`)
   })
 })
 
@@ -4001,12 +4077,12 @@ Deno.test(`a standby start is refused, and logged, when a load signal cannot be 
     await setLimits(sql)
     const lines: string[] = []
     const broken = {
-      pressure: () => Promise.reject(new Error(`no pressure file`)),
+      pressure: () => Promise.reject(new Error(`private-value-1801`)),
       ciPending: () => Promise.resolve(0),
     }
     const over = { ...STANDBY, signals: broken, log: (line: string) => void lines.push(line) }
     expect(await launched(sql, over)).toBe(false)
-    expect(lines).toEqual([`starter: room unreadable: no pressure file`])
+    expect(lines).toEqual([`starter: room unreadable: unexpected error`])
   })
 })
 
