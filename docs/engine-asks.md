@@ -7,8 +7,9 @@ The tick mirrors what waits on the owner on GitHub into it ([engine-waiting.md](
 push.
 
 The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
-`asks` table every open GitHub ask (source `github:`), every open ask raised outside a run (source
-`ask:session`; the next tick after its answer is posted closes it,
+`asks` table every open GitHub ask (source `github:`), every open ask raised by `engine:ask` (source
+`ask:session` or `ask:<run id>`) and every run's open injection report (the next tick after its
+answer is settled closes these two,
 [Answered session asks](engine-queue.md#answered-session-asks)), a run's own open action, which stands for
 the item blocked on that run, and a run's own decision while its item is blocked on that run. The
 old engine is switched off, so its GitHub asks are frozen and the new engine's stand for them. Its
@@ -158,22 +159,22 @@ a queue hold.
 
 ## Answers to "Needs you"
 
-Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks and session asks, actions and decisions
-whose item is blocked on the run that asked, and blocked queue items, can be answered: a decision with
-one of its options, a note, or both; a GitHub question with one of its parsed options, or else as
-any other ask; any other ask and a blocked item with **Mark done** and an optional note. Undo takes
-an answer back until the tick has posted or applied it. A run's page answers the same rows of that
-run, with the same commands, Undo and messages. The answer is stored in this instance: nothing is
-written to the mirrored `engine_asks` or `engine_queue`, and nothing reaches the old engine's
-file. The next tick posts every answer once as a comment on its issue, when that issue is the
-owner's, and takes `needs-decision` off it
+Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks and `engine:ask` asks,
+runs' actions and injection reports, decisions whose item is blocked on the run that asked, and
+blocked queue items, can be answered: a decision with one of its options, a note, or both; a GitHub
+question with one of its parsed options, or else as any other ask; any other ask and a blocked item
+with **Mark done** and an optional note. Undo takes an answer back until the tick has posted or
+applied it. A run's page answers the same rows of that run, with the same commands, Undo and
+messages. The answer is stored in this instance: nothing is written to the mirrored `engine_asks` or
+`engine_queue`, and nothing reaches the old engine's file. The next tick posts every answer once as
+a comment on its issue, when that issue is the owner's and the ask is neither `outside` nor
+`injection`, and takes `needs-decision` off it
 ([engine-queue.md](engine-queue.md#answers-posted-on-github)); the old engine commented on a run's
-pull request instead. It also applies the answer to one of the new engine's own decisions: it
-closes the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions);
-a design issue's run still needs an Approve to end `done`, see
-[Design approval](engine-queue.md#design-approval)),
-and a Mark done of a blocked item or of a run's own action queues that item again
-([engine-queue.md](engine-queue.md#marked-done)).
+pull request instead. It also applies the answer to one of the new engine's own decisions: it closes
+the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions); a design
+issue's run still needs an Approve to end `done`, see [Design
+approval](engine-queue.md#design-approval)), and a Mark done of a blocked item or of a run's own
+action queues that item again ([engine-queue.md](engine-queue.md#marked-done)).
 
 **You need:** an account with the administrator role, and its second factor. Anyone else
 signed in gets 403 `ENGINE_ADMIN_ONLY`, and nothing is stored.

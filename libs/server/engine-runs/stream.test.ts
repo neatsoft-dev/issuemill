@@ -1,6 +1,14 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { ACTIVITY_MAX, CHUNK_BYTES, readEvents, splitChunk, toStreamState } from "./stream.ts"
+import { addCall } from "./cost.ts"
+import {
+  ACTIVITY_MAX,
+  CHUNK_BYTES,
+  readEvents,
+  splitChunk,
+  type StreamFacts,
+  toStreamState,
+} from "./stream.ts"
 import {
   RATE_LIMIT_LINE,
   rateLimitLine,
@@ -98,6 +106,80 @@ Deno.test(`a rate_limit_event with no window or a bad one is no reading`, () => 
     `{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.1}}}}`,
   ])
   expect(facts.limits).toBeNull()
+})
+
+/** One assistant line of an API call, its usage holding the stream's placeholder output. */
+const callLine = (content: unknown[], parent: string | null = null, id = `msg_1`) =>
+  JSON.stringify({
+    type: `assistant`,
+    parent_tool_use_id: parent,
+    message: {
+      id,
+      model: `claude-opus-5-5`,
+      usage: { input_tokens: 100, output_tokens: 2 },
+      content,
+    },
+  })
+
+const thinkingLine = (delta: unknown) =>
+  JSON.stringify({ type: `system`, subtype: `thinking_tokens`, estimated_tokens_delta: delta })
+
+/** The output tokens of each estimate, the calls with no message id. */
+const estimated = (facts: StreamFacts) =>
+  facts.calls.filter((call) => call.id === undefined).map((call) => call.usage.output_tokens)
+
+const text = (length: number) => ({ type: `text`, text: `x`.repeat(length) })
+
+Deno.test(`a call's placeholder output_tokens is not priced`, () => {
+  const facts = readEvents([callLine([])])
+  expect(facts.calls).toEqual([{
+    id: `msg_1`,
+    model: `claude-opus-5-5`,
+    usage: { input_tokens: 100, output_tokens: 0 },
+  }])
+})
+
+Deno.test(`text and tool input are estimated at one token per two characters`, () => {
+  const input = { command: `ls` }
+  const chars = 100 + `Bash`.length + JSON.stringify(input).length
+  const facts = readEvents([callLine([text(100), { type: `tool_use`, name: `Bash`, input }])])
+  expect(chars).toBe(120)
+  expect(estimated(facts)).toEqual([60])
+})
+
+Deno.test(`a subagent's line counts one token per character and leaves the pending thinking`, () => {
+  const facts = readEvents([thinkingLine(50), callLine([text(100)], `toolu_1`)])
+  expect(estimated(facts)).toEqual([100])
+  expect(facts.state).toEqual({ thinking: 50 })
+})
+
+Deno.test(`lines that share an id add their output and count the usage once`, () => {
+  const facts = readEvents([callLine([text(100)]), callLine([text(300)])])
+  expect(estimated(facts)).toEqual([50, 150])
+  const estimate = facts.calls.reduce(addCall, { micros: 0, recent: [] })
+  // 100 input tokens at $4 per million and 200 output tokens at $20 per million.
+  expect(estimate.micros).toBe(400 + 4000)
+})
+
+Deno.test(`thinking read in one batch is counted once, with its message in the next`, () => {
+  const first = readEvents([thinkingLine(50), thinkingLine(30)])
+  expect(first.calls).toEqual([])
+  expect(first.state).toEqual({ thinking: 80 })
+  const saved = toStreamState(JSON.parse(JSON.stringify(first.state)))
+  const second = readEvents([callLine([text(100)]), callLine([text(100)])], saved)
+  expect(estimated(second)).toEqual([130, 50])
+  expect(second.state).toBeUndefined()
+})
+
+Deno.test(`a malformed thinking line is skipped`, () => {
+  const facts = readEvents([thinkingLine(-5), thinkingLine(`9`), thinkingLine(1.5)])
+  expect(facts).toEqual({ tools: [], activity: null, calls: [], outcome: null, limits: null })
+})
+
+Deno.test(`toStreamState keeps the pending thinking and refuses a negative count`, () => {
+  expect(toStreamState({ thinking: 80 })).toEqual({ thinking: 80 })
+  expect(toStreamState({ thinking: -1 })).toBeNull()
+  expect(toStreamState({ thinking: 0.5 })).toBeNull()
 })
 
 const bytes = (text: string) => new TextEncoder().encode(text)

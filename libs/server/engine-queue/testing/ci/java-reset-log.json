@@ -1,0 +1,31 @@
+{
+  "source": "Woodpecker step log, decoded: spy4x/seed pipeline 5841, step android (the Gradle wrapper download lost its connection)",
+  "recordedAt": "2026-12-23",
+  "lines": [
+    "Downloading https://services.gradle.org/distributions/gradle-8.14.3-bin.zip",
+    ".............10%.............20%.............30%.............40%.............50%.............60%.............70%.............",
+    "Exception in thread \"main\" java.net.SocketException: Connection reset",
+    "\tat java.base/sun.nio.ch.NioSocketImpl.implRead(NioSocketImpl.java:318)",
+    "\tat java.base/sun.nio.ch.NioSocketImpl.read(NioSocketImpl.java:346)",
+    "\tat java.base/sun.nio.ch.NioSocketImpl$1.read(NioSocketImpl.java:796)",
+    "\tat java.base/java.net.Socket$SocketInputStream.read(Socket.java:1099)",
+    "\tat java.base/sun.security.ssl.SSLSocketInputRecord.read(SSLSocketInputRecord.java:489)",
+    "\tat java.base/sun.security.ssl.SSLSocketInputRecord.readFully(SSLSocketInputRecord.java:472)",
+    "\tat java.base/sun.security.ssl.SSLSocketInputRecord.decodeInputRecord(SSLSocketInputRecord.java:243)",
+    "\tat java.base/sun.security.ssl.SSLSocketInputRecord.decode(SSLSocketInputRecord.java:181)",
+    "\tat java.base/sun.security.ssl.SSLTransport.decode(SSLTransport.java:111)",
+    "\tat java.base/sun.security.ssl.SSLSocketImpl.decode(SSLSocketImpl.java:1509)",
+    "\tat java.base/sun.security.ssl.SSLSocketImpl.readApplicationRecord(SSLSocketImpl.java:1480)",
+    "\tat java.base/sun.security.ssl.SSLSocketImpl$AppInputStream.read(SSLSocketImpl.java:1066)",
+    "\tat java.base/java.io.BufferedInputStream.read1(BufferedInputStream.java:345)",
+    "\tat java.base/java.io.BufferedInputStream.implRead(BufferedInputStream.java:420)",
+    "\tat java.base/java.io.BufferedInputStream.read(BufferedInputStream.java:399)",
+    "\tat java.base/sun.net.www.MeteredStream.read(MeteredStream.java:131)",
+    "\tat java.base/java.io.FilterInputStream.read(FilterInputStream.java:119)",
+    "\tat java.base/sun.net.www.protocol.http.HttpURLConnection$HttpInputStream.read(HttpURLConnection.java:3707)",
+    "\tat java.base/sun.net.www.protocol.http.HttpURLConnection$HttpInputStream.read(HttpURLConnection.java:3700)",
+    "\tat org.gradle.wrapper.Install.forceFetch(SourceFile:2)",
+    "\tat org.gradle.wrapper.Install$1.call(SourceFile:8)",
+    "\tat org.gradle.wrapper.GradleWrapperMain.main(SourceFile:67)"
+  ]
+}

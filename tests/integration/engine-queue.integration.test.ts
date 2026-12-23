@@ -422,7 +422,7 @@ Deno.test(`a live project's skipped items are no rows, though the pass returns t
   })
 })
 
-Deno.test(`a shadow project's skipped items stay rows for the parity and shadow reports`, async () => {
+Deno.test(`a shadow project's skipped items stay rows for the shadow report`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
     await planned(sql)
@@ -1324,6 +1324,58 @@ Deno.test(`a project registered after the priorities were set comes after the ow
     const inputs = await livePassInputs(sql)
     expect(inputs.focus).toEqual([SEED, SHOP, OKO])
     expect(inputs.focusToday).toEqual([SEED])
+  })
+})
+
+/**
+ * Two live projects, shop before seed in the order, each with room for 5 leads. acme/oko holds the
+ * focus with nothing to do, so the ranking alone orders shop's and seed's items. One lead slot.
+ */
+async function liveShopAndSeed(sql: postgres.Sql) {
+  await project(sql, OKO, 1, 0)
+  await project(sql, SHOP, 5, 1)
+  await project(sql, SEED, 5, 2)
+  for (const repo of [OKO, SHOP, SEED]) await planned(sql, repo)
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES ('shop', FALSE, ${NOW}), ('seed', FALSE, ${NOW})`
+  await ownCeiling(sql, 1)
+  await ownUsage(sql)
+}
+
+Deno.test(`a project past the longest wait whose first items are held gets the free slot for its ready one`, async () => {
+  await withSchema(async (sql) => {
+    await liveShopAndSeed(sql)
+    // Shop started an hour ago; seed never did.
+    await run(sql, { status: `done`, at: new Date(NOW.getTime() - 3600_000) })
+    const fake = open(open(github(P1(1)), SEED, P1(1), P1(2), P1(3)), OKO)
+    const dayAgo = new Date(NOW.getTime() - 24 * 3600_000).toISOString()
+    for (const held of [1, 2]) {
+      fake.closedBy.set(`${SEED}#${held}`, [{
+        number: 9,
+        state: `OPEN`,
+        createdAt: dayAgo,
+        updatedAt: dayAgo,
+        author: { login: `acme` },
+        repository: { nameWithOwner: SEED },
+      }])
+    }
+    const result = await tick(deps(sql, fake))
+    const covered = `an open PR closes it: ${SEED}#9`
+    expect(rowsOf(result?.decisions).slice(0, 3)).toEqual([
+      [DecisionKind.Skipped, `${SEED}#1`, covered],
+      [DecisionKind.Skipped, `${SEED}#2`, covered],
+      [DecisionKind.Start, `${SEED}#3`, START],
+    ])
+    const starts = rowsOf(result?.decisions).filter(([kind]) => kind === DecisionKind.Start)
+    expect(starts).toHaveLength(1)
+  })
+})
+
+Deno.test(`standby: a place on standby counts as a pick, so the other project gets the next one`, async () => {
+  await withSchema(async (sql) => {
+    await liveShopAndSeed(sql)
+    const result = await tick(deps(sql, open(open(github(P1(1), P1(2)), SEED, P1(1), P1(2)), OKO)))
+    expect(rowsOf(result?.standby).map(([, issue]) => issue)).toEqual([`${SEED}#1`, `${SHOP}#2`])
   })
 })
 

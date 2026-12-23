@@ -8,17 +8,7 @@
  *
  * @module
  */
-import {
-  chmod,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises"
+import { chmod, mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
 import { fromFileUrl } from "@std/path"
 import { delay } from "@std/async"
 import {
@@ -271,6 +261,24 @@ export function bootTime(stat: string): Date | null {
   return seconds ? new Date(Number(seconds) * 1000) : null
 }
 
+/** How long the boot time read may take: `activeRuns` waits on it. */
+const BOOT_READ_TIMEOUT_MS = 2_000
+
+/**
+ * The machine's boot time, or `null` when the read fails, fails to start or hangs. Read through
+ * `cat`, since Deno opens `/proc/stat` itself only with `--allow-all`.
+ */
+export async function hostBootTime(run: typeof runCommand = runCommand): Promise<Date | null> {
+  try {
+    const result = await run([`/usr/bin/cat`, `/proc/stat`], {
+      signal: AbortSignal.timeout(BOOT_READ_TIMEOUT_MS),
+    })
+    return result.success ? bootTime(result.stdout) : null
+  } catch {
+    return null
+  }
+}
+
 /** The run lifecycle's ports on this host, for this script and the dispatcher. */
 export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
   const dir = runsDir(env)
@@ -323,7 +331,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     designGate: designGate({ sql, github: ghCli(exec) }),
     // `is-system-running` exits non-zero while stopping, so its output is read whatever the code.
     shuttingDown: () => systemdStopping((argv) => runCommand(argv)),
-    bootedAt: () => readFile(`/proc/stat`, `utf8`).then(bootTime, () => null),
+    bootedAt: () => hostBootTime(),
     binDir: `${ROOT}/infra/bin`,
     docker: (args) =>
       runCommand([`docker`, ...args], { signal: AbortSignal.timeout(DOCKER_TIMEOUT_MS) }),

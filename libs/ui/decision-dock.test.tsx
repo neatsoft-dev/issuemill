@@ -13,6 +13,7 @@ import { FakeTime } from "@std/testing/time"
 import { useState } from "preact/hooks"
 import { act } from "preact/test-utils"
 import { needsYouCount, waitingKey, type WaitingRow } from "@domain/engine"
+import { isolate } from "@spy4x/preact-ui/bdi"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
 import { DecisionDock, type DecisionDockProps, dockRows, dockVisible } from "./decision-dock.tsx"
@@ -517,11 +518,80 @@ describe(`answering in the dock`, () => {
     ])
   })
 
-  it(`says nothing is posted on an outsider's item, and offers Mark done`, async () => {
-    await mount({ rows: [ask({ kind: `outside`, options: [], context: `` })] })
-    const text = one(`dock-body`)!.textContent!
-    expect(text).toContain(`Nothing is posted on an outsider's item.`)
-    expect(text).toContain(`Mark done`)
+  /** Types `value` in the card's note field, opening it first where it is folded. */
+  const type = async (value: string) => {
+    const note = () => document.querySelector<HTMLTextAreaElement>(`[data-e2e=dock-body] textarea`)
+    if (!note()) {
+      const open = [...document.querySelectorAll(`[data-e2e=dock-body] button`)].find((button) =>
+        button.textContent?.includes(`Add a note`)
+      )!
+      await act(() => (open as HTMLElement).click())
+    }
+    const field = note()!
+    await act(() => {
+      field.value = value
+      field.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+  }
+
+  const body = () => one(`dock-body`)!.textContent!
+  const COMMENT = `Posts it as a comment on ${isolate(`acme/ringmaster#191`)}.`
+  const FILE = `Files your note as a new issue in ${isolate(`ringmaster`)}.`
+  const LOCAL = `Stays here. Nothing goes to GitHub.`
+
+  it(`says nothing is posted on an outsider's item, note or not, and offers Mark done`, async () => {
+    const dock = await mount({ rows: [] })
+    for (const issue of [`acme/ringmaster#191`, null]) {
+      await dock.set({ rows: [ask({ kind: `outside`, options: [], context: ``, issue })] })
+      await type(`Try a cache`)
+      expect(body()).toContain(`Nothing is posted on an outsider's item.`)
+      expect(body()).toContain(`Mark done`)
+      expect(body()).not.toContain(`comment on`)
+      expect(body()).not.toContain(`new issue`)
+      expect(body()).not.toContain(LOCAL)
+    }
+  })
+
+  it(`says the answer is posted as a comment when the ask has an issue, note or not`, async () => {
+    const dock = await mount({ rows: [] })
+    for (const kind of [`question`, `decision`, `blocked`] as const) {
+      await dock.set({ rows: [ask({ kind, options: [] })] })
+      expect(body()).toContain(COMMENT)
+      await type(`Try a cache`)
+      expect(body()).toContain(COMMENT)
+      expect(body()).not.toContain(`new issue`)
+    }
+    await dock.set({ rows: [ask({ kind: `manual`, options: [], context: `` })] })
+    expect(body()).toContain(COMMENT)
+  })
+
+  it(`says a typed note is filed as a new issue when the ask has none, as the note appears`, async () => {
+    const dock = await mount({ rows: [] })
+    for (const kind of [`question`, `decision`] as const) {
+      await dock.set({ rows: [ask({ kind, options: [], issue: null })] })
+      expect(body()).toContain(LOCAL)
+      await type(`  Try a cache  `)
+      expect(body()).toContain(FILE)
+      await type(`   `)
+      expect(body()).toContain(LOCAL)
+      expect(body()).not.toContain(`new issue`)
+    }
+  })
+
+  it(`says a decision with options and no issue stays here until a note is typed`, async () => {
+    await mount({ rows: [ask({ issue: null })] })
+    expect(body()).toContain(LOCAL)
+  })
+
+  it(`says an injection report stays here, with or without an issue`, async () => {
+    const dock = await mount({ rows: [] })
+    for (const issue of [`acme/ringmaster#191`, null]) {
+      await dock.set({ rows: [ask({ kind: `injection`, options: [], context: ``, issue })] })
+      await type(`Try a cache`)
+      expect(body()).toContain(LOCAL)
+      expect(body()).not.toContain(`comment on`)
+      expect(body()).not.toContain(`new issue`)
+    }
   })
 })
 

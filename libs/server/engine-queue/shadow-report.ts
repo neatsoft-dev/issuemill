@@ -79,7 +79,7 @@ export const decisionRef = (row: DecisionRow): DecisionRef => ({
 })
 
 /** One issue in a bucket. */
-export interface ReportLine {
+interface ReportLine {
   issue: string
   /** When the new engine first chose it, ISO, or `null`. */
   newAt: string | null

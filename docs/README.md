@@ -44,9 +44,6 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   change, and the reasons behind its brief's rules.
 - [Compare the shadow tick with the old engine](engine-shadow-report.md): one UTC day of the
   tick's choices against the old engine's lead starts, with a reason for each.
-- [Engine parity report](engine-parity.md): one UTC day, old engine against new: the dashboard
-  views, the day's spend, and the queue's, the pushes', the red main's and the daily report's
-  differences, each explained or not, with a verdict.
 - [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, the guard that keeps every
   instance but the live one off the owner's real topic, `engine:push`, and the push state and test
   pushes the API reads and asks for.

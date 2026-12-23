@@ -253,6 +253,19 @@ Deno.test(`a missing parent is none`, async () => {
   expect(await github.parent(REF)).toBe(`acme/shop#21`)
 })
 
+Deno.test(`a deleted issue has no parent`, async () => {
+  const github = ghCli(() =>
+    Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `gh: Gone (HTTP 410)` })
+  )
+  expect(await github.parent(REF)).toBe(null)
+})
+
+Deno.test(`a failed parent read throws instead of answering none`, async () => {
+  const { fake, github } = setup()
+  fake.failing.add(REF)
+  await expect(github.parent(REF)).rejects.toThrow(`HTTP 502`)
+})
+
 Deno.test(`blocker states come in one query, keyed lower-case, leaving out what GitHub cannot find`, async () => {
   const { fake, github } = setup()
   fake.views.set(`acme/seed#1`, fake.view(issue(1)))

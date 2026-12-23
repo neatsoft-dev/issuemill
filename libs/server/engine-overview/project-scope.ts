@@ -1,4 +1,7 @@
-import { type GroupScope, inScope, type ProjectGroup } from "@server/engine-settings/groups.ts"
+import { type GroupScope, inScope } from "@server/engine-settings/groups.ts"
+
+/** Each project's group; a project absent from it belongs to none. */
+export type ProjectGroupIds = ReadonlyMap<string, { group: { id: string } }>
 
 /**
  * What `scope` sees of the projects, by their `groups` (a project absent from it belongs to no
@@ -7,7 +10,7 @@ import { type GroupScope, inScope, type ProjectGroup } from "@server/engine-sett
  */
 export function projectScope(
   scope: GroupScope | null,
-  groups: ReadonlyMap<string, ProjectGroup>,
+  groups: ProjectGroupIds,
 ): { sees: (project: string) => boolean; seesAll: boolean } {
   return {
     sees: (project) => inScope(scope, groups.get(project)?.group.id ?? null),

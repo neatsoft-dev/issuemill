@@ -4,8 +4,9 @@
  * first: the longest wait, "Focus today", then weight (share mode) or the order (strict mode),
  * then the order breaks ties (docs/engine-queue.md, "Set the priorities"). In share mode, projects
  * whose run hours per weight fall in one {@link SHARE_BAND} go by their account's weekly pace first
- * (`weeklyPace`, spy4x/ringmaster#566); no other tier reads the pace. `scheduledItems` is the old
- * `scheduledItems` of `src/agent-run.ts`: the order a pass tries its queued items in. Pure.
+ * (`weeklyPace`, spy4x/ringmaster#566); no other tier reads the pace. `scheduledItems` comes from
+ * `scheduledItems` of `src/agent-run.ts`: the order a pass tries its queued items in, worked out
+ * one item at a time, so a project is charged only for an item that takes a slot. Pure.
  *
  * @module
  */
@@ -102,26 +103,26 @@ export function rankProjects(
 }
 
 /**
- * `items` (in queue order) reordered across projects: each next item comes from the project
- * {@link rankProjects} puts first among those with items left, as if that project had just started
- * a run of {@link START_HOURS}; an item keeps its place among its own project's items. A project
- * without a standing competes with weight {@link DEFAULT_WEIGHT}, after every known project in the
- * order, unfocused, never started.
+ * Yields the items of `groups` (each in queue order), one group after the other: first a group's
+ * `unranked` items as they stand, then its others across projects, each from the project
+ * {@link rankProjects} puts first among those with items left in the group. An item keeps its place
+ * among its own project's items. When the caller asks for the item after a ranked one, `took` says
+ * whether that one took a slot; only then its project counts one more run running and
+ * {@link START_HOURS} more run hours, in every group after it too. `standings` stay as they are. A
+ * project without a standing competes with weight {@link DEFAULT_WEIGHT}, after every known project
+ * in the order, unfocused, never started.
  */
-export function scheduleItems<T>(
-  items: readonly T[],
+export function* scheduleItems<T>(
+  groups: readonly (readonly T[])[],
   projectOf: (item: T) => string,
   standings: readonly Standing[],
   policy: Policy,
   now: number,
-): T[] {
-  const queues = new Map<string, T[]>()
-  for (const item of items) {
-    const name = projectOf(item)
-    queues.set(name, [...queues.get(name) ?? [], item])
-  }
+  unranked: (item: T) => boolean,
+  took: (item: T) => boolean,
+): Generator<T> {
   const known = new Map(standings.map((s) => [s.name, s]))
-  const live = [...queues.keys()].map((name, i) =>
+  const live = [...new Set(groups.flat().map(projectOf))].map((name, i) =>
     structuredClone(
       known.get(name) ?? {
         name,
@@ -135,37 +136,43 @@ export function scheduleItems<T>(
       },
     )
   )
-  const out: T[] = []
-  while (out.length < items.length) {
-    const next = rankProjects(live.filter((s) => queues.get(s.name)!.length > 0), policy, now)[0]
-      .standing
-    out.push(queues.get(next.name)!.shift()!)
-    next.running++
-    next.runHours += START_HOURS
+  for (const group of groups) {
+    yield* group.filter(unranked)
+    const queues = Map.groupBy(group.filter((item) => !unranked(item)), projectOf)
+    const left = () => live.filter((s) => queues.get(s.name)?.length)
+    for (let waiting = left(); waiting.length > 0; waiting = left()) {
+      const next = rankProjects(waiting, policy, now)[0].standing
+      const item = queues.get(next.name)!.shift()!
+      yield item
+      if (!took(item)) continue
+      next.running++
+      next.runHours += START_HOURS
+    }
   }
-  return out
 }
 
 /**
- * `items` (queued, by rank) in the order a pass tries them across projects, as the old engine's
- * `scheduledItems`: items queued to unblock another one first, by rank, then the rest by
- * `ranking` ({@link scheduleItems}). Without a ranking (a pass with no live project) the rank
- * order stays.
+ * `items` (queued, by rank) in the order a pass tries them: the `first` ones, then the rest. Within
+ * each of the two, as the old engine's `scheduledItems`: items queued to unblock another one first,
+ * by rank, then the others by `ranking` ({@link scheduleItems}, which `took` charges). Without a
+ * ranking (a pass with no live project) each of the two keeps its rank order.
  */
-export function scheduledItems(
+export function* scheduledItems(
   items: readonly QueueItem[],
   ranking: Ranking | undefined,
   now: Date,
-): QueueItem[] {
-  if (!ranking) return [...items]
-  return [
-    ...items.filter((item) => isUnblock(item.source)),
-    ...scheduleItems(
-      items.filter((item) => !isUnblock(item.source)),
-      (item) => item.project,
-      ranking.standings,
-      ranking.policy,
-      now.getTime(),
-    ),
-  ]
+  first: (item: QueueItem) => boolean,
+  took: (item: QueueItem) => boolean,
+): Generator<QueueItem> {
+  const groups = [items.filter(first), items.filter((item) => !first(item))]
+  if (!ranking) return yield* groups.flat()
+  yield* scheduleItems(
+    groups,
+    (item) => item.project,
+    ranking.standings,
+    ranking.policy,
+    now.getTime(),
+    (item) => isUnblock(item.source),
+    took,
+  )
 }

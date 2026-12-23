@@ -5,7 +5,7 @@ import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "./github.ts"
 import { type CheckRule, MERGING_OFF, NO_CI, NO_RULE } from "./merge-green.ts"
-import { MAX_ATTEMPTS, PENDING_MS } from "./release-stop.ts"
+import { MAX_ATTEMPTS, PENDING_MS, QUEUE_MS } from "./release-stop.ts"
 import {
   checkAndTag,
   checksStarted,
@@ -255,25 +255,67 @@ Deno.test(`an unreadable bump PR is a line and a wait that starts the release's 
     expect(r.state.saved).toEqual({})
   }))
 
-Deno.test(`a bump PR that waits 2 hours since the release entered bump-pr fails it`, () =>
+Deno.test(`a bump PR GitHub gives a settled hold for fails after 2 hours`, () =>
   withRig(async (r) => {
     const since = before(PENDING_MS)
-    expect(await r.merge({ since })).toEqual([
-      `release of ${REPO} failed at bump-pr: could not read ${PR} after 2 hours`,
-    ])
-    r.gh.bumpViews.set(PR, view({ mergeable: `UNKNOWN` }))
+    r.gh.bumpViews.set(PR, view({ mergeable: `CONFLICTING` }))
     await r.merge({ since })
     expect(r.state.saved).toEqual({
-      failed: `the bump-pr step stopped: GitHub says ${PR} is UNKNOWN after 2 hours`,
+      failed: `the bump-pr step stopped: GitHub says ${PR} is CONFLICTING after 2 hours`,
     })
     r.gh.bumpViews.set(PR, view({ statusCheckRollup: [] }))
     await r.merge({ since })
     expect(r.state.saved.failed).toBe(`the bump-pr step stopped: ${NO_CI} after 2 hours`)
-    r.gh.bumpViews.set(PR, view({ state: `MERGED` }))
-    await r.merge({ since })
+    expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`a bump PR GitHub gives no settled answer for waits 24 hours, as its checks may`, () =>
+  withRig(async (r) => {
+    const running = [{ context: `ci/woodpecker/pr/woodpecker`, state: `PENDING` }]
+    const unread = `is merged, but GitHub gives no merge commit yet`
+    const cases = [
+      { answer: null, line: `${NAME}: could not read ${PR}`, why: `could not read ${PR}` },
+      ...[{ mergeable: `UNKNOWN` }, { mergeable: `UNKNOWN`, statusCheckRollup: running }].map(
+        (answer) => ({
+          answer,
+          line: `${NAME} waits: GitHub says ${PR} is UNKNOWN`,
+          why: `GitHub says ${PR} is UNKNOWN`,
+        }),
+      ),
+      { answer: { state: `MERGED` }, line: `${NAME}: ${PR} ${unread}`, why: `${PR} ${unread}` },
+    ]
+    for (const { answer, line, why } of cases) {
+      r.state.saved = {}
+      r.gh.bumpViews.delete(PR)
+      if (answer) r.gh.bumpViews.set(PR, view(answer))
+      for (const ms of [PENDING_MS, QUEUE_MS - 1]) {
+        expect(await r.merge({ since: before(ms) })).toEqual([line])
+      }
+      expect(r.state.saved).toEqual({})
+      await r.merge({ since: before(QUEUE_MS) })
+      expect(r.state.saved.failed).toBe(`the bump-pr step stopped: ${why} after 24 hours`)
+    }
+    expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`a bump PR whose check still runs waits 24 hours, and a check that never came 2`, () =>
+  withRig(async (r) => {
+    const own = `ci/woodpecker/pr/woodpecker`
+    const checks: CheckRule = { ...MERGING, required: [own] }
+    r.gh.bumpViews.set(PR, view({ statusCheckRollup: [{ context: own, state: `PENDING` }] }))
+    for (const ms of [PENDING_MS, QUEUE_MS - 1]) {
+      expect(await r.merge({ checks, since: before(ms) })).toEqual([
+        `${NAME} waits: 1 check(s) are not green`,
+      ])
+    }
+    expect(r.state.saved).toEqual({})
+    await r.merge({ checks, since: before(QUEUE_MS) })
     expect(r.state.saved.failed).toBe(
-      `the bump-pr step stopped: ${PR} is merged, but GitHub gives no merge commit yet after 2 hours`,
+      `the bump-pr step stopped: 1 check(s) are not green after 24 hours`,
     )
+    r.gh.bumpViews.set(PR, view())
+    await r.merge({ checks, since: before(PENDING_MS) })
+    expect(r.state.saved.failed).toBe(`the bump-pr step stopped: ${own} not green after 2 hours`)
     expect(r.merges()).toEqual([])
   }))
 

@@ -2439,6 +2439,9 @@ export default {
   "AnswerPanel.openOnGitHub": "Auf GitHub öffnen",
   "AnswerPanel.outsideNotice":
     "Bleibt nur hier. Auf dem Eintrag einer fremden Person wird nichts gepostet.",
+  "AnswerPanel.effectComment": "Wird als Kommentar zu {issue} gepostet.",
+  "AnswerPanel.effectFile": "Deine Notiz wird als neues Issue in {project} angelegt.",
+  "AnswerPanel.effectLocal": "Bleibt hier. Nichts geht an GitHub.",
   "AnswerPanel.answerSaved": "Antwort gespeichert.",
   "AnswerPanel.markedDone": "Als erledigt markiert.",
   "AnswerPanel.undoHint": "Mit {key} machst du es rückgängig.",

@@ -468,6 +468,180 @@ Deno.test(`ignored paths inside a rebuildable folder at any depth are not report
   expect(unrebuildable(status.join(`\0`))).toEqual([`media/x.raw`])
 })
 
+Deno.test(`test, lint and build-metadata folders are not reported, a bare report folder or file is`, () => {
+  const rebuilt = [
+    `.pytest_cache/`,
+    `tools/.ruff_cache/`,
+    `test-results/`,
+    `apps/spa/playwright-report/`,
+    `.jscpd-report/`,
+    `.lighthouseci/`,
+    `src/demo.egg-info/`,
+    `e2e/report/`,
+    `apps/spa/e2e/results/shot.png`,
+  ]
+  const work = [`report/`, `results/`, `docs/report/`, `note2e/report/`, `demo.egg-info`]
+  const status = [...rebuilt, ...work].map((path) => `!! ${path}\0`).join(``)
+  expect(unrebuildable(status)).toEqual(work)
+})
+
+/** Writes `text` at `path` in `root`, making its folders. */
+async function put(root: string, path: string, text: string) {
+  await Deno.mkdir(join(root, path, `..`), { recursive: true })
+  await Deno.writeTextFile(join(root, path), text)
+}
+
+/** The close-out's lines for a PR merged at `head` that has no issue. */
+const closeMerged = (r: Rig, head: string) =>
+  closeOut(ghCli(fakeGh().exec), r.ports, merged(head, []))
+
+/** The line that keeps the worktree at `path` after a merge for the ignored `files`. */
+const keptFor = (path: string, files: string) =>
+  `kept the worktree ${path} and the branch ${BRANCH}: ` +
+  `it has ignored files no build makes again: ${files}`
+
+for (const file of [`media/take.raw`, `infra/.env`]) {
+  rigTest(
+    `after a merge, a worktree with only an ignored ${file} stays with its branch`,
+    async (r) => {
+      const { path } = await r.worktree()
+      const head = await ignore(path, `*.raw`, `.env`)
+      await put(path, file, `only copy`)
+      expect(await closeMerged(r, head)).toEqual([keptFor(path, file)])
+      expect([await exists(join(path, file)), await r.hasBranch()]).toEqual([true, true])
+    },
+  )
+}
+
+rigTest(`after a merge, a worktree with only ignored cache folders goes`, async (r) => {
+  const { path } = await r.worktree()
+  const head = await ignore(path, `.cache/`, `e2e/report/`)
+  await put(path, `.cache/a.bin`, `built`)
+  await put(path, `e2e/report/index.html`, `built`)
+  expect(await closeMerged(r, head)).toEqual([
+    `removed the worktree ${path}`,
+    `deleted the branch ${BRANCH}`,
+  ])
+})
+
+rigTest(
+  `after a merge, ignored files and folders the main checkout has too do not keep the worktree`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `*.local`, `samples/`)
+    for (const root of [r.main, path]) {
+      await put(root, `settings.local`, `same`)
+      await put(root, `-odd näme.local`, `same`)
+      await put(root, `samples/deep/one.csv`, `same`)
+    }
+    expect(await closeMerged(r, head)).toEqual([
+      `removed the worktree ${path}`,
+      `deleted the branch ${BRANCH}`,
+    ])
+  },
+)
+
+rigTest(
+  `after a merge, an ignored path that differs from the main checkout's keeps the worktree`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `*.local`, `samples/`, `more/`)
+    for (const root of [r.main, path]) {
+      await put(root, `-odd näme.local`, `text of ${root}`)
+      await put(root, `samples/one.csv`, `same`)
+    }
+    await put(path, `samples/two.csv`, `only copy`)
+    await put(path, `more/three.csv`, `only copy`)
+    expect(await closeMerged(r, head)).toEqual([
+      keptFor(path, `-odd näme.local, more/, samples/`),
+    ])
+  },
+)
+
+rigTest(
+  `an ignored file that git would only call the same after its own conversion keeps the worktree`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `*.local`)
+    await git(r.main, `config`, `core.autocrlf`, `input`)
+    await put(r.main, `a.local`, `one\n`)
+    await put(path, `a.local`, `one\r\n`)
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, `a.local`)])
+  },
+)
+
+rigTest(
+  `an ignored folder the main checkout only links to keeps the worktree`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `samples/`)
+    await put(path, `samples/one.csv`, `only copy`)
+    await Deno.symlink(join(path, `samples`), join(r.main, `samples`))
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, `samples/`)])
+  },
+)
+
+/** Commits an encrypted copy of `infra/.env.prod` in `path` and ignores the file; its new head. */
+async function encrypted(path: string) {
+  await put(path, `infra/.env.prod.age`, `dummy encrypted text`)
+  await git(path, `add`, `infra/.env.prod.age`)
+  return await ignore(path, `.env.prod`)
+}
+
+rigTest(
+  `after a merge, an ignored file whose encrypted copy is tracked does not keep the worktree`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await encrypted(path)
+    await put(path, `infra/.env.prod`, `dummy`)
+    expect(await closeMerged(r, head)).toEqual([
+      `removed the worktree ${path}`,
+      `deleted the branch ${BRANCH}`,
+    ])
+  },
+)
+
+rigTest(
+  `after a merge, an ignored file whose encrypted copy is not tracked keeps the worktree`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `.env.prod*`)
+    await put(path, `infra/.env.prod`, `dummy`)
+    await put(path, `infra/.env.prod.age`, `dummy encrypted text`)
+    expect(await closeMerged(r, head)).toEqual([
+      keptFor(path, `infra/.env.prod, infra/.env.prod.age`),
+    ])
+  },
+)
+
+rigTest(
+  `after a merge, a worktree whose status cannot be read stays with its branch`,
+  async (r) => {
+    const { path, head } = await r.worktree()
+    const exec: Exec = (argv, options) =>
+      argv.includes(`status`)
+        ? Promise.resolve({ success: false, code: 128, stdout: ``, stderr: `fatal: bad index` })
+        : r.ports.exec(argv, options)
+    const lines = await closeOut(ghCli(fakeGh().exec), { ...r.ports, exec }, merged(head, []))
+    expect(lines).toEqual([
+      `kept the worktree ${path} and the branch ${BRANCH}: its status could not be read: ` +
+      `fatal: bad index`,
+    ])
+    expect([await exists(path), await r.hasBranch()]).toEqual([true, true])
+  },
+)
+
+rigTest(
+  `the sweep removes a merged worktree whose ignored files exist elsewhere`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await encrypted(path)
+    await put(path, `infra/.env.prod`, `dummy`)
+    const lines = await sweepWorktrees(await sweepOn(r, [pull(`MERGED`, head)]))
+    expect(lines[0]).toBe(`removed the worktree ${path}: its PR #5 is merged`)
+  },
+)
+
 rigTest(`a branch that moves between the survey and the removal stays`, async (r) => {
   const { path, head } = await r.worktree()
   const deps = await sweepOn(r, [pull(`MERGED`, head)])

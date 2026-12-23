@@ -46,7 +46,6 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:shadow-report`       | History: one UTC day of the shadow tick against the old engine's lead starts, per project, from before the old engine went off, read only ([guide](engine-shadow-report.md)) |
 | `engine:report`              | The daily report of the window from the mirror's tables; `--store` stores it; it pushes nothing ([guide](engine-report.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
-| `engine:parity`              | The parity report for one UTC day: every dashboard view, the day's spend and the queue's, the pushes' and the daily report's differences, each explained or not, with a verdict, read only ([guide](engine-parity.md)) |
 | `engine:update` | Deploys a newer green commit on `origin/main` from the update's own clean clone ([guide](homelab-engine-jobs.md#the-engine-update)) |
 | `engine:cutover` | Moves the live engine from ringmaster-next to Issuemill, or back with `--rollback` ([guide](homelab-engine-jobs.md#cutover-to-issuemill)) |
 | `engine:checkout-move` | Moves the main checkout and worktrees from ringmaster to issuemill, links the old paths and restarts the engine ([guide](homelab-engine-jobs.md#move-the-checkout)) |

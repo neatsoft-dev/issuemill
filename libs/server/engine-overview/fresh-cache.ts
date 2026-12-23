@@ -22,20 +22,14 @@ export interface FreshCacheOptions {
 export interface FreshCache<T> {
   /** Returns the last answer immediately if within the serving limit and not invalidated. */
   get(key: string): Promise<T>
-  /** Starts or joins a read for the current generation, even when the answer is young. */
-  refresh(key: string): Promise<T>
-  /** Refresh on the next access, keeping recent answers usable until replaced. */
-  markStale(): void
   /** Outdates every answer: the next `get` waits for a read that started after this call. */
   invalidate(): void
-  /** Starts a read of `key` now, so the next `get` finds it done or under way. */
-  warm(key: string): void
 }
 
 const noop = () => {}
 
 interface Entry<T> {
-  answer?: { value: T; readAt: number; generation: number }
+  answer?: { value: T; readAt: number }
   flight?: { promise: Promise<T>; generation: number }
   /** The read that starts once `flight`, from before a change, settles. */
   queued?: Promise<T>
@@ -44,9 +38,8 @@ interface Entry<T> {
 /**
  * A cache over `read`. At most one read of a key runs at a time, and concurrent requests share it.
  * After {@link FreshCache.invalidate}, a read that started before the change is not shared: one new
- * read waits for it to settle, failed or not, then starts, and every request and warm until then
- * shares that one. A soft mark queues reads the same way but keeps earlier results usable.
- * Marked answers and those past `maxAgeMs` are served while a new read replaces them, up to
+ * read waits for it to settle, failed or not, then starts, and every request until then shares
+ * that one. An answer past `maxAgeMs` is served while a new read replaces it, up to
  * `maxServedAgeMs`. A failed background read keeps the last answer.
  */
 export function createFreshCache<T>(
@@ -55,8 +48,8 @@ export function createFreshCache<T>(
 ): FreshCache<T> {
   const now = options.now ?? Date.now
   const entries = new Map<string, Entry<T>>()
+  /** Counts the invalidations; a read is current while it still holds the count it started at. */
   let generation = 0
-  let lastInvalidation = 0
 
   function entryOf(key: string): Entry<T> {
     const found = entries.get(key)
@@ -83,9 +76,7 @@ export function createFreshCache<T>(
   function start(key: string, entry: Entry<T>): Promise<T> {
     const started = generation
     const promise = read(key).then((value) => {
-      if (started >= lastInvalidation) {
-        entry.answer = { value, readAt: now(), generation: started }
-      }
+      if (started === generation) entry.answer = { value, readAt: now() }
       return value
     }).finally(() => {
       if (entry.flight?.promise === promise) entry.flight = undefined
@@ -94,30 +85,18 @@ export function createFreshCache<T>(
     return promise
   }
 
-  const inBackground = (key: string, entry: Entry<T>) =>
-    void refresh(key, entry).catch(options.onError)
-
   return {
     get(key) {
       const entry = entryOf(key)
       if (!entry.answer) return refresh(key, entry)
       const age = now() - entry.answer.readAt
       if (age > options.maxServedAgeMs) return refresh(key, entry)
-      if (entry.answer.generation !== generation || age > options.maxAgeMs) inBackground(key, entry)
+      if (age > options.maxAgeMs) void refresh(key, entry).catch(options.onError)
       return Promise.resolve(entry.answer.value)
     },
-    refresh(key) {
-      return refresh(key, entryOf(key))
-    },
-    markStale() {
-      generation++
-    },
     invalidate() {
-      lastInvalidation = ++generation
+      generation++
       for (const entry of entries.values()) entry.answer = undefined
-    },
-    warm(key) {
-      inBackground(key, entryOf(key))
     },
   }
 }

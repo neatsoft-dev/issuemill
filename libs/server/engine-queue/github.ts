@@ -1047,7 +1047,7 @@ export interface GitHub {
   openBlockedBy(ref: string): Promise<string[]>
   /** One replan batch. An incomplete list needs an individual {@link openBlockedBy} read. */
   blockerLists(refs: readonly string[]): Promise<Map<string, string[] | Error | null>>
-  /** `ref`'s parent issue, or `null` when it has none or GitHub could not say. */
+  /** `ref`'s parent issue, or `null` when it has none (404 or 410). Throws on any other failure. */
   parent(ref: string): Promise<string | null>
   /**
    * `ref`'s sub-issues, open or closed, with their labels, at most 100, named as
@@ -1543,7 +1543,10 @@ export function ghCli(exec: Exec): GitHub {
       const [repo, n] = parts(ref)
       return await gh([`api`, `repos/${repo}/issues/${n}/parent`], RestIssue).then(
         refOf,
-        () => null,
+        (error: Error) => {
+          if (/\bHTTP (404|410)\b/.test(error.message)) return null
+          throw error
+        },
       )
     },
     async subIssues(ref) {

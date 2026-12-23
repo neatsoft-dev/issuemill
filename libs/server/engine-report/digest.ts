@@ -147,7 +147,7 @@ export interface Digest {
   worktrees?: string[]
   /**
    * One section per live group by name, then one for no group when it had a run or a merged
-   * issue (`readGroupSections`); missing when not read, as the parity report's facts are.
+   * issue (`readGroupSections`); missing when not read.
    */
   groups?: GroupSection[]
 }

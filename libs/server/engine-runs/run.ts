@@ -155,6 +155,9 @@ export const INGEST_POLL_MS = 60_000
 /** How often the supervisor looks for a stop asked from the API (docs/engine-runs.md). */
 export const STOP_POLL_MS = 5_000
 
+/** How old a stop must be before a supervisor still running asks systemd for it again. */
+export const STOP_RESEND_SEC = 30
+
 /**
  * Variables a run's process keeps; everything else the user manager holds is dropped. `HOME`
  * reaches Claude Code's sign-in, `PATH` the `claude` binary.

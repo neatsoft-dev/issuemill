@@ -22,7 +22,6 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import { readRunResult, RunMode } from "@domain/engine"
 import { CARRIED_PREFIX } from "@server/engine-queue/carry-over.ts"
-import { HOLD_MOMENT_MS } from "@server/engine-parity/classify.ts"
 import { spentToday } from "@server/engine-queue/mirror.ts"
 import { readPassPause } from "@server/engine-queue/own-settings.ts"
 import { DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
@@ -35,6 +34,8 @@ import { isHanded } from "./outcomes.ts"
 export const LESSON_KINDS = 5
 /** Slow steps the report shows, the slowest first. */
 export const SLOW_STEPS = 5
+/** How far apart both engines' holds of the same load can be: the usual spacing of passes. */
+const HOLD_MOMENT_MS = 5 * 60_000
 /** How the supervisor's deadline request starts, as the old engine words it. */
 const DEADLINE_ASK = `deadline in`
 
@@ -150,8 +151,8 @@ export function markClosed(refs: readonly string[], closed: ReadonlySet<string>)
  * Every fact of the window from `since` until `now`, but the obstacles, which come from `gh`.
  * The window's runs are those that started or ended in it, and every run still running that
  * started before `now`. A fact at or after `now` is left out, so a past `now` reads the window as
- * it was then (the parity report's "Report" section), but for open lessons, the paused flag, the
- * group limits and run statuses, which are read as they are now.
+ * it was then, but for open lessons, the paused flag, the group limits and run statuses, which are
+ * read as they are now.
  */
 export async function readDigest(
   sql: postgres.Sql,
@@ -388,7 +389,7 @@ export async function readDigest(
     )
     // The holds of both engines. A tick's hold counts only with a project live in the window, as
     // the shadow tick started nothing, and only with no mirrored hold within HOLD_MOMENT_MS: while
-    // both engines ran, they held the same load, as the parity report pairs them (`classify.ts`).
+    // both engines ran, they held the same load.
     const loadHolds = checked(
       `engine_load_holds and tick_load_holds`,
       LoadRows,

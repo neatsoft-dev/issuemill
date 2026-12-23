@@ -5,6 +5,7 @@
  * One API call appears as several stream lines that share a message id, one per content block.
  * The estimate counts each id once: {@link addCall} replaces a call it saw among the last
  * {@link RECENT_CALLS} instead of adding it again, so it never holds more than that many ids.
+ * A call with no id, such as the estimate of one line's output (`stream.ts`), is only added.
  *
  * @module
  */
@@ -98,9 +99,10 @@ export interface Usage {
   } | null
 }
 
-/** One API call of a run: its message id, model and usage. */
+/** One API call of a run, or a part of one: its message id, model and usage. */
 export interface Call {
-  id: string
+  /** The message id; absent: counted once, never replaced. */
+  id?: string
   model: string
   usage: Usage
 }
@@ -160,6 +162,7 @@ export function callMicros(model: string, usage: Usage): number {
 /** The estimate after one more stream line of a call: a repeated id replaces its earlier cost. */
 export function addCall(estimate: Estimate, call: Call): Estimate {
   const micros = callMicros(call.model, call.usage)
+  if (call.id === undefined) return { ...estimate, micros: estimate.micros + micros }
   const seen = estimate.recent.find((entry) => entry.id === call.id)
   const others = estimate.recent.filter((entry) => entry.id !== call.id)
   return {

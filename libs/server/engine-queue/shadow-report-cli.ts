@@ -21,7 +21,7 @@ import {
 } from "./shadow-report.ts"
 
 /** `--day <yyyy-mm-dd>` with an optional `--markdown`, before or after it, and nothing else. */
-export const DayArgs = type([`"--day"`, Day]).or([`"--day"`, Day, `"--markdown"`])
+const DayArgs = type([`"--day"`, Day]).or([`"--day"`, Day, `"--markdown"`])
   .or([`"--markdown"`, `"--day"`, Day])
 
 const DecisionRows = type({
@@ -54,7 +54,7 @@ const QueueRows = type({
   .array()
 
 /** The rows `table` gave, checked against `schema`; throws naming the table when they differ. */
-export function checked<T>(
+function checked<T>(
   table: string,
   schema: (rows: unknown) => T | type.errors,
   rows: unknown,
@@ -129,7 +129,7 @@ export interface ShadowReportDeps {
 }
 
 /** The outcome, with the Markdown to print instead of the body when `--markdown` was given. */
-export interface ReportOutcome extends Outcome {
+interface ReportOutcome extends Outcome {
   markdown?: string
 }
 

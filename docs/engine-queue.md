@@ -237,8 +237,8 @@ Any other database error still fails the whole pass, which starts nothing.
    after the old tick already filed and alerted. A fix issue appearing on a recorded streak is
    stored with no row. The row's `since`, when the streak began, moves only with a new pipeline:
    a new fix issue on the same pipeline keeps it, as main stayed red. A recorded repository the mirror no longer shows went green: its row is
-   deleted and one `would_release` row records when the streak ended, which the
-   [parity report](engine-parity.md#red-main) reads as the end of the hold. Then each `queued` or `waiting` item of the old queue with pending merges gets one
+   deleted and one `would_release` row records when the streak
+   ended, and with it the hold. Then each `queued` or `waiting` item of the old queue with pending merges gets one
    `would_hold_merge` row when a PR of it is in a red repository, unless the item is that
    repository's fix issue. The row is extra: the item keeps its own decision below. Merges that
    are no list, and entries without a string `pr`, count as no PR.
@@ -429,9 +429,8 @@ Any other database error still fails the whole pass, which starts nothing.
    shortest one: `; a wait cycle holds it: a → b → a`, so a lead or the owner breaks it. A lead
    run that ends
    `waiting` with no wait leaves the same in the row's `reason`, before the run's summary. It
-   takes no slot and counts in no total, so the pass ends as it would without the row. The parity
-   report reads it ([engine-parity.md](engine-parity.md)); a live project's is no row, but its
-   `queue_items.skip_reason` ([what a pass writes](#what-a-pass-writes)).
+   takes no slot and counts in no total, so the pass ends as it would without the row. A live
+   project's is no row, but its `queue_items.skip_reason` ([what a pass writes](#what-a-pass-writes)).
    **Each queued item**, the focus's first and each group by rank (on a pass with a live project,
    in the order of [the ranking](#the-ranking)), then gets one row. Inside a project, each
    `p1-tooling` or `tooling` item ranked before the project's last queued `milestone:` item is tried
@@ -487,7 +486,8 @@ Any other database error still fails the whole pass, which starts nothing.
      more than 5 distinct `Needs pipelines:` lines (each costs up to 11 Woodpecker requests per
      tick), Woodpecker could not read one of them (reason `Woodpecker could not read <entry>`),
      `gh` could not read it, what blocks it, an issue it needs first (reason `gh could not read
-     <ref>`) or the pull requests it names, or it names more than 50 issues it needs first;
+     <ref>`), its parent when it names such an issue (reason `gh could not read its parent`) or
+     the pull requests it names, or it names more than 50 issues it needs first;
    - `dropped`: it is closed, or it is no longer a candidate;
    - `waiting`, checked first: a `Not before: 2026-11-23` line in its body (after an optional
      quote, list marker, unchecked task box `- [ ]` or bold mark; the latest real date of several)
@@ -597,7 +597,7 @@ The pass writes its decisions to `tick_decisions` in one INSERT, all at the pass
 live project's `skipped` decisions: about 99% of every pass and read by nothing, they are no row.
 A planning refusal stays a row, read to write each refusal once
 ([below](#planning-runs-on-a-live-project)), and so does every skipped decision of a shadow
-project, which the parity and shadow reports read. The pass's output still lists every decision,
+project, which the shadow report reads. The pass's output still lists every decision,
 and the dispatcher reads them all ([Trouble pushes](#trouble-pushes)).
 
 A live project's skip is kept as `queue_items.skip_reason`, set in the same transaction by one
@@ -718,8 +718,7 @@ when its issue is closed or no candidate. The overall ceiling, an exclusive item
 still hold it back.
 
 The dispatcher does not watch these conditions: it keeps polling, so a wake can reach the new engine
-one pass after the old tick acts on it. The parity report explains that delay as the cause
-`WokenFirst` ([engine-parity.md](engine-parity.md)).
+one pass after the old tick acts on it.
 
 In shadow mode, the planning runs and continuations are decisions only: the old engine starts both, and records
 its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` is not ported,
@@ -1003,9 +1002,11 @@ the first pass after the stop is cleared reads its PRs again.
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
 every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker, as
-for a start. The pass requests snapshots of the candidate PRs no lead run holds, across
-repositories, in GraphQL batches of 20, up to eight at once. A head whose lead run ended is among
-them once its second run started. After a push to main GitHub often answers `UNKNOWN` at first, so
+for a start. The pass requests snapshots of the candidate PRs no live lead run holds, across
+repositories, in GraphQL batches of 20, up to eight at once. A head whose first lead run ended goes
+on without a free lead-run slot when its snapshot is green (every check passed, the required ones
+included, and no conflict), and a fresh read decides the merge; any other waits for a slot with no
+read of its own. After a push to main GitHub often answers `UNKNOWN` at first, so
 the pass asks again about those PRs alone, at most twice and starting no further read 7 seconds
 after it began. A failed batch or an error on one PR leaves the other results usable, and a failed
 re-read keeps the first answer. The pass rechecks lead ownership before using a snapshot. A head
@@ -1185,8 +1186,9 @@ Right after a merge, the close-out (`close-out.ts`) takes each of the PR's issue
 `in-progress` when the issue has it, and posts one `<!-- agent -->` comment naming the merged PR,
 unless a comment already starts with those two lines, so a second pass posts nothing. Then, in the
 main checkout `/srv/code/<repository>`, it removes the worktree that has the PR's branch checked
-out, but only when it is not the main checkout, `git status --porcelain` is empty and its HEAD is
-the merged head; then it deletes the local branch when its tip is the merged head, and runs
+out, but only when it is not the main checkout, its HEAD is the merged head and no file in it keeps
+it, by the same rule as the daily sweep ([Worktree sweep](#worktree-sweep)); then it deletes the
+local branch when its tip is the merged head, and runs
 `git worktree prune`. Anything else is kept, with a line saying why, and a failed call is a line
 that stops nothing else. A missing main checkout is one line. The close-out does not fast-forward
 the main checkout or run an `after-merge` task.
@@ -1499,7 +1501,8 @@ pipeline, its failed steps are read, service containers left out:
 
 A step Woodpecker killed out of memory is a passing fault read from the pipeline, not its log: exit
 code 137 and an error containing `received oom kill`. Any other passing fault comes from the log:
-a dropped connection, a failed name lookup (DNS), a timeout, a registry error or
+a dropped connection (also a JVM's uncaught `Connection reset` and a JSR package manifest that
+failed to load), a failed name lookup (DNS), a timeout, a registry error or
 a Lighthouse performance score, in the last 50 lines of the log; a failed test, a type error, a
 refused connection or a wrong package checksum anywhere in the log is a real failure and wins,
 but for the kinds of failed test below. An
@@ -1619,16 +1622,27 @@ when all of these hold:
   log cannot be read, or the runs cannot be read at all, nothing is removed that day;
 - its branch has a PR from this repository (a fork's PR of the same branch name counts for nothing)
   that is merged or closed, and none that is open;
-- `git status --porcelain` is empty, so it has no uncommitted or untracked file;
-- every git-ignored path in it (`git status --porcelain --ignored=matching`) lies in a folder named
-  `node_modules`, `_fresh`, `dist`, `.venv`, `__pycache__`, `.deno` or `.cache` (`REBUILDABLE`),
-  which a build or an install makes again. Any other ignored file, such as a raw recording, an
-  `.env` or an `.age` copy, keeps the worktree, and the line names up to three of them;
+- no file in it keeps it, by the rule below;
 - its HEAD is that PR's last head or has no commit missing from `origin`.
 
+One rule (`dirtyWhy`) decides which files keep a worktree, here and in the close-out after a merge.
+An uncommitted or untracked file keeps it, and so does a `git status` that cannot be read. A
+git-ignored file, such as a raw recording or a hand-made `.env`, keeps it too, and the line names up
+to three of them. An ignored path does not count when one of these holds:
+
+- a build, an install, a test or a lint run makes it again: it lies in a folder named
+  `node_modules`, `_fresh`, `dist`, `.venv`, `__pycache__`, `.deno`, `.cache`, `.pytest_cache`,
+  `.ruff_cache`, `test-results`, `playwright-report`, `.jscpd-report` or `.lighthouseci`, in a folder
+  whose name ends in `.egg-info`, or in `e2e/report` or `e2e/results`. A `report` or `results` folder
+  anywhere else counts;
+- the main checkout has the same file or folder at the same path, byte for byte;
+- it is a file whose encrypted copy, the same path with `.age` added, is tracked in the worktree's
+  commit, so it was decrypted from that copy. The two are not compared: an edit to the decrypted file
+  that nobody encrypted again is lost with the worktree. This limit is known and accepted.
+
 It removes the worktree with `git worktree remove`, never `--force`, so git itself refuses one with
-changes. That deletes the worktree's ignored files too, and the rule above leaves only those
-rebuildable folders among them. Then it deletes the local branch with `git update-ref -d` and the HEAD it checked as the
+changes. That deletes the worktree's ignored files too, which is why the rule above looks at them.
+Then it deletes the local branch with `git update-ref -d` and the HEAD it checked as the
 old value, so a branch that moved meanwhile stays; then it runs `git worktree prune`. Everything
 else is kept, with one `sweep:` log line saying why. A worktree with no PR whose last commit is 14
 days old or more is kept too, and the daily report lists it under "Obstacles" (`idleWorktrees`,
@@ -1723,7 +1737,7 @@ pass that does not move its row in one of three ways (`release-stop.ts`). Each f
 | A retry: a failed fetch, bump, push, PR creation or merge          | Saves `error` and `attempts + 1`, logs `release of <repo> stopped at <stage> (attempt <n> of 3): <why>`; the third fails the release |
 | Final: no retry fixes it (a red or failed check, a closed PR, a moved head, a tag at another commit, malformed saved data) | `stage = 'failed'` at once                                          |
 | A wait: GitHub, JSR or Woodpecker has not answered or settled yet | One line or none, row untouched; the first wait of a row with no `since` starts the clock                                   |
-| A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` and `checks`, 3 hours at `tag-build` (24 hours while its found pipeline is created, pending, running or unreadable), 30 minutes at `publish` |
+| A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` (24 hours while a check of its PR runs, or GitHub gives no settled answer about the PR) and `checks`, 3 hours at `tag-build` (24 hours while its found pipeline is created, pending, running or unreadable), 30 minutes at `publish` |
 
 The dispatcher's idle pass runs every 5 minutes and passes run on events too, so a retry runs
 within minutes and three retries take about a quarter of an hour.
@@ -1740,22 +1754,23 @@ In the same pass, before the bumps, the dispatcher moves each release of a live 
 as the bump does. Every save is guarded by the row still
 being in the stage it was read in. The bump PR is read with
 `gh pr view --json state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
-and its checks as merge on green reads them (the project's required checks included); no gate comment is
+and its checks as merge on green reads them, under the merge switch and required checks of the released
+repository's own project, never those of the project whose issue asked; no gate comment is
 needed, since the tick made the PR, and main's state does not hold it, since the recipe's checks
 run on the merged commit. An open bump PR GraphQL calls `UNKNOWN` takes the REST read's `mergeable`, as
 merge on green's read does; a merged or closed one asks no REST read.
 
 | `bump-pr`, the PR                                     | What the pass does                                                                |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Cannot be read                                        | `release of <repo> <version>: could not read <pr>`, a wait                         |
+| Cannot be read                                        | `release of <repo> <version>: could not read <pr>`, a wait of up to 24 hours       |
 | `MERGED` at the saved head with a merge commit        | Adopts it: a crash after the merge. `merge_commit` saved, `stage = 'checks'`, no merge |
-| `MERGED` with no merge commit yet                     | One line, a wait                                                                  |
+| `MERGED` with no merge commit yet                     | One line, a wait of up to 24 hours                                                |
 | `CLOSED`, or its head is not the saved `head`         | Fails                                                                             |
-| Open, and the project's merging on green is off       | `… : <pr> held: merging on green is off for this project`, no merge and no wait: the row stays as it is until a person merges the PR, which the pass then adopts |
+| Open, and that project's merging on green is off      | `… : <pr> held: merging on green is off for this project`, no merge and no wait: the row stays as it is until a person merges the PR, which the pass then adopts |
 | By someone other than `ENGINE_OWNER`, a draft, or `[WIP]`    | Fails                                                                             |
-| Not `MERGEABLE`                                       | `… waits: GitHub says <pr> is <state>`, a wait                                    |
+| Not `MERGEABLE`                                       | `… waits: GitHub says <pr> is <state>`, a wait: 24 hours for `UNKNOWN`, else 2     |
 | Every check finished and one failed                   | Fails, naming the red checks                                                      |
-| Checks running, none, or a required one not green     | `… waits: <why>`, a wait                                                          |
+| Checks running, none, or a required one not green     | `… waits: <why>`, a wait: 24 hours while a check runs, else 2                      |
 | Green                                                 | `gh pr merge --squash --delete-branch --match-head-commit <head>` (refused → a retry), then a second read for the squash commit: `merge_commit` saved, `stage = 'checks'`, `error` cleared; unreadable → one line, and the next pass adopts it |
 
 | `checks`, the tag `recipe.tag` on origin              | What the pass does                                                                |
@@ -2164,7 +2179,8 @@ issue's comments already hold the owner's marker, a pass crashed after its post:
 nothing is posted again. Unlike the old engine, the comment goes on the issue, never on a run's
 pull request.
 
-- An `outside` ask's answer is marked without a comment.
+- An `outside` or `injection` ask's answer is marked without a comment, so a stranger's or an
+  injected text is never quoted as the owner's words.
 - An issue the owner did not open gets no comment; the answer is marked and the line is
   `left the owner's answer unposted: <issue> is not the owner's`.
 - The comment goes through the secret scan of pushes (`gitleaks`) first. When the scan refuses it,
@@ -2180,14 +2196,14 @@ pull request.
 ### Notes filed as issues
 
 Right after the answers are posted, each live answer whose ask (in `asks`, else `engine_asks`) has
-no issue, is not `outside` and carries a note that is not blank is filed once as an issue in
-`<owner>/<the ask's project>`, oldest first (`owner-notes.ts`), so an idea the owner typed on Now is
-not lost. The title is the question's first line without Markdown marks, at most 80 characters
-(`The owner's note` when it is empty). The body is the old engine's: `<!-- agent -->`, the date of
-the answer, the picked option and the note quoted, the question, the context when there is one, and
-the marker `<!-- owner-note <answer id> -->`. The labels are `p2-high` and `enhancement`,
-created first when the repository lacks one; if GitHub still refuses a label, the note is filed
-without labels.
+no issue, is neither `outside` nor `injection` and carries a note that is not blank is filed once as
+an issue in `<owner>/<the ask's project>`, oldest first (`owner-notes.ts`), so an idea the owner
+typed on Now is not lost. The title is the question's first line without Markdown marks, at most 80
+characters (`The owner's note` when it is empty). The body is the old engine's: `<!-- agent -->`,
+the date of the answer, the picked option and the note quoted, the question, the context when there
+is one, and the marker `<!-- owner-note <answer id> -->`. The labels are `p2-high` and
+`enhancement`, created first when the repository lacks one; if GitHub still refuses a label, the
+note is filed without labels.
 
 Each note takes one short transaction that locks its row while it is live and not yet commented.
 It first searches the repository for an issue of the owner's whose body holds the marker; only the
@@ -2468,9 +2484,9 @@ Note:
 ```
 
 A Mark done of any other ask, a GitHub question or a mirrored ask, is only posted on its issue
-([Answers posted on GitHub](#answers-posted-on-github)), except one to an ask raised outside a run
-([Answered session asks](#answered-session-asks)). Undo is refused once the answer is
-applied, and an Undo that commits while a pass runs fails that pass, as for a decision.
+([Answers posted on GitHub](#answers-posted-on-github)), except one to an `engine:ask` ask or a
+run's injection report ([Answered session asks](#answered-session-asks)). Undo is refused once the
+answer is applied, and an Undo that commits while a pass runs fails that pass, as for a decision.
 
 ### Recorded evidence
 
@@ -2509,18 +2525,19 @@ Check that it holds and take the next step; never repeat the action.
 
 ### Answered session asks
 
-An ask raised by `engine:ask` outside a run (source `ask:session`) has no run to queue again, so
-the owner's live answer to it, an option or note on a decision or Mark done on any other kind, only
-needs to be settled on GitHub before the ask leaves Now. Inside the pass's transaction, after the
-answers above, each open `ask:session` ask with a live answer is closed when that answer was posted
-or its note filed (`ask_answers.commented_at` is set), or when nothing ever will be: the ask has no
-issue and is `outside` or has a blank note. Its `answer` holds the same text as an answered
-decision (`Picked "X".` and the note) or, for Mark done, `Marked done.` and the note; a Mark done
-also sets the answer's `applied_at`. The pass writes one line per ask, `session ask closed: <issue>`
-(`session ask closed: ask <id>` with no issue), and runs while the engine is paused. No queue item
-and no GitHub issue is touched. An answer GitHub refused to take stays open on Now until a later
-pass posts it. Undo is refused once the ask is closed; a second pass changes nothing. An ask
-sourced `ask:<run id>` is not Now's and is not closed here.
+An ask raised by `engine:ask` (source `ask:session` outside a run, `ask:<run id>` inside one) and a
+run's injection report (source `run:<run id>`, kind `injection`) queue no run again, so the owner's
+live answer to one, an option or note on a decision or Mark done on any other kind, only needs to be
+settled on GitHub before the ask leaves Now. Inside the pass's transaction, after the answers above,
+each such open ask with a live answer is closed when `ask_answers.commented_at` is set (the answer
+was posted, its note filed, or it is marked without a comment), or when nothing will ever post or
+file it: the ask has no issue and is `outside` or `injection`, or has a blank note. Its `answer`
+holds the same text as an answered decision (`Picked "X".` and the note) or, for Mark done, `Marked
+done.` and the note; a Mark done also sets the answer's `applied_at`. The pass writes one line per
+ask, `session ask closed: <issue>` (`session ask closed: ask <id>` with no issue), and runs while
+the engine is paused. No queue item and no GitHub issue is touched. An answer GitHub refused to take
+stays open on Now until a later pass posts it. Undo is refused once the ask is closed; a second pass
+changes nothing.
 
 ### Idle holds
 
@@ -2669,13 +2686,14 @@ weights, the mode and the wait; so do the socket and `POST /api/call/engine.prio
 
 ### The ranking
 
-A pass with a live project orders its queued items across projects as the old engine's
-`scheduledItems` did (`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster
-`src/priorities.ts`): items queued to unblock another one first, by rank, then the rest one at a
-time, each from the project ranked first among those with items left, in that project's rank
-order with tooling behind its milestone (step 7 above). After each pick the project counts one more run running and one more run hour, so the
-next pick sees it. The focus's items still go first after that (step 7 above). A project ranks,
-highest first:
+A pass with a live project orders its queued items across projects
+(`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster `src/priorities.ts`): the focus's
+items first, then the rest (step 7 above). Within each of the two, items queued to unblock another
+one go first, by rank, then the others one at a time, each from the project ranked first among
+those with items left, in that project's rank order with tooling behind its milestone. Only a pick
+that takes a slot, as a start or as a place on standby, counts: the project then has one more run
+running and one more run hour, and every later pick sees it. A skipped, dropped or waiting item
+counts nothing, nor does an unblock item. A project ranks, highest first:
 
 1. **Longest wait**: it has weight above 0, no lead or planning run running, and none started in
    the last `waitHours` hours (or never); the oldest last start first. A wait of 0 turns it off.
@@ -2688,7 +2706,7 @@ highest first:
 4. **Weight 0**, by the order: its items come after every other project's, so one starts only when
    the walk skips every item before it. The exception, as in the old engine: a weight-0 project in
    the focus (first in the order, or "Focus today" on) still goes first, because the focus's items
-   are moved ahead after the ranking.
+   are ranked ahead of all others.
 
 The order breaks every tie. A project with no priorities (one the Projects page does not list) competes
 with weight 1, after every listed one. Run hours are each lead or planning run's overlap with the last 24
@@ -2819,4 +2837,3 @@ code, and the
 
 - [Compare the shadow tick with the old engine](engine-shadow-report.md): one UTC day.
 - [Engine waiting](engine-waiting.md): what the tick reads as waiting on the owner.
-- [Engine parity report](engine-parity.md): the day's verdict before the old instance stops.

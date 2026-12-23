@@ -10,7 +10,7 @@ import type {
   WaitingRow,
 } from "@domain/engine"
 import type { ProjectGroup } from "@server/engine-settings/groups.ts"
-import { scopedOverview, scopedPage } from "./read-overview.ts"
+import { scopedOverview, scopedPage, withoutEndedPause } from "./read-overview.ts"
 
 const NOW = `2026-11-11T22:00:00.000Z`
 const A = `01900000-0000-7000-8000-00000000000a`
@@ -393,5 +393,29 @@ describe(`scopedPage`, () => {
       waitsOn: Array(3).fill([`acme/alpha#5`]),
       blockers: Array(3).fill([`Title of acme/alpha#5`]),
     })
+  })
+})
+
+describe(`withoutEndedPause`, () => {
+  const paused = (pausedUntil: string | null): EngineOverview => {
+    const overview = fullOverview()
+    return { ...overview, banner: { ...overview.banner, paused: `deploy`, pausedUntil } }
+  }
+  const pauseOf = ({ banner }: EngineOverview) => [banner.paused, banner.pausedUntil]
+
+  it(`drops a timed pause whose end has come, as a kept overview read before it still has it`, () => {
+    const kept = paused(`2026-11-11T22:30:00.000Z`)
+    expect(pauseOf(withoutEndedPause(kept, new Date(`2026-11-11T22:30:00.000Z`)))).toEqual([
+      null,
+      null,
+    ])
+    expect(pauseOf(kept)).toEqual([`deploy`, `2026-11-11T22:30:00.000Z`])
+  })
+
+  it(`keeps a timed pause before its end, and a pause with no end`, () => {
+    const timed = paused(`2026-11-11T22:30:00.000Z`)
+    expect(withoutEndedPause(timed, new Date(`2026-11-11T22:29:59.999Z`))).toBe(timed)
+    const open = paused(null)
+    expect(withoutEndedPause(open, new Date(`2027-01-01T00:00:00.000Z`))).toBe(open)
   })
 })

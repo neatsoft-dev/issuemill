@@ -1,8 +1,7 @@
 /**
- * Fixtures of the shadow report's integration tests, shared with the parity report's: a schema of
- * its own with every migration, and tick decisions on one day. Needs `DB_HOST`, `DB_USER`,
- * `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than
- * skipping.
+ * Fixtures of the shadow report's integration tests: a schema of its own with every migration, and
+ * tick decisions on one day. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in
+ * docs/handoff.md); it fails when they are missing rather than skipping.
  *
  * @module
  */
@@ -16,7 +15,7 @@ import { migratedSchema } from "./migrated-schema.ts"
 export const DAY = `2026-11-12`
 export const at = (time: string) => new Date(`${DAY}T${time}:00.000Z`)
 
-export const { withSchema: withEngineSchema, withFreshSchema } = migratedSchema({ max: 2 })
+export const { withSchema: withEngineSchema } = migratedSchema({ max: 2 })
 
 /** A decision on `issue` of shop, a `would_start` at rank 2 unless `over` says otherwise. */
 export const pick = (issue: string, over: Partial<Decision> = {}): Decision => ({

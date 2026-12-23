@@ -40,7 +40,7 @@ const RECIPE = {
 const { withSchema } = migratedSchema({
   max: 4,
   seed: async (sql) => {
-    for (const project of [`ringmaster-next`, `seed`]) {
+    for (const project of [`ringmaster-next`, `seed`, `preact-components`]) {
       await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
         VALUES (${project}, ${project === `seed`}, true, ${NOW})`
     }
@@ -297,9 +297,25 @@ Deno.test(`one pass merges a green bump PR and ends at tag-build with the tag on
   })
 })
 
-Deno.test(`a green bump PR of a project whose merge_on_green is off stays open and its release untouched`, async () => {
+Deno.test(`a bump PR merges on the released repository's required checks, not the asking project's`, async () => {
   await withSchema(async (sql) => {
-    await sql`UPDATE queue_projects SET merge_on_green = false WHERE project = 'ringmaster-next'`
+    await sql`UPDATE queue_projects SET required_checks = ${[`ci/woodpecker/pr/ci-browser`]},
+      merge_on_green = false WHERE project = 'ringmaster-next'`
+    await sql`UPDATE queue_projects SET required_checks = ${[`ci/woodpecker/pr/ci`]}
+      WHERE project = 'preact-components'`
+    const id = await release(sql, `bump-pr`)
+    const gh = fakeGh()
+    greenPr(gh)
+    const h = host(gh)
+    await releaseTagger(sql, h.ports, () => NOW)()
+    expect(h.merges()).toBe(1)
+    expect(await row(sql, id)).toMatchObject({ stage: `tag-build`, merge_commit: SQUASH })
+  })
+})
+
+Deno.test(`a green bump PR of a repository whose merge_on_green is off stays open and its release untouched`, async () => {
+  await withSchema(async (sql) => {
+    await sql`UPDATE queue_projects SET merge_on_green = false WHERE project = 'preact-components'`
     const id = await release(sql, `bump-pr`)
     const before = await row(sql, id)
     const gh = fakeGh()

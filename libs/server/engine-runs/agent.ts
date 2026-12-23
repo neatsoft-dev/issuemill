@@ -130,7 +130,7 @@ export const claudeAgent: Agent = {
   signedInAccounts,
   signInEnv: (signIn): Record<string, string> =>
     signIn.startsWith(ANTHROPIC_API_KEY_PREFIX) ? { ANTHROPIC_API_KEY: signIn } : {},
-  readEvents: (lines) => readEvents(lines),
+  readEvents: (lines, _run, state) => readEvents(lines, state),
   readRefusal,
   reportsCost: true,
   enforcesBudget: true,

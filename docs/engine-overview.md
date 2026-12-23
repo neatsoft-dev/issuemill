@@ -68,8 +68,9 @@ every app language; durations stay English until #539):
    the lead checks the queue every 30 minutes, or, when every project's lead limit is 0, says so
    with **Open projects**.
 6. **Needs you**, hidden when empty: the open asks ([engine-asks.md](engine-asks.md): the new
-   engine's own GitHub asks and session asks, not the old engine's frozen ones) and blocked queue items (a live project's from the new engine's queue, any other's from the old
-   one's, as engine-asks.md says), oldest first, one line
+   engine's own GitHub asks, `engine:ask` asks and injection reports, not the old engine's frozen
+   ones) and blocked queue items (a live project's from the new engine's queue, any other's from the
+   old one's, as engine-asks.md says), oldest first, one line
    each with its kind (an outlined badge, or for a blocked item the queue's "Blocked" status mark),
    project, age and "Pushed 14:02", the time of the run's first `ask` push at or after the row's
    start. The first 10 show; "Show N more" reveals the rest in place and moves
@@ -95,6 +96,12 @@ GitHub question or manual step, what the issue's body asks
 - any other question: "Your answer" and **Send answer**;
 - every other row, blocked items too: **Mark done** (`e`), with an optional note. An outside
   author's item says "Kept here only. Nothing is posted on an outsider's item."
+
+Every other card also says before submit what the answer does: it is posted as a comment on the
+ask's issue, or, on an ask with no issue, files a new issue in the project once a note is typed,
+and otherwise stays here; an injection report's answer always stays here
+([engine-queue.md, answers](engine-queue.md#answers-posted-on-github) and
+[notes](engine-queue.md#notes-filed-as-issues)).
 
 An answer saves through the command `engine.answer` ([engine-asks.md](engine-asks.md#answers-to-needs-you)),
 the card disabled meanwhile. Saved, the row says so at once and the dock moves to the next
@@ -171,13 +178,18 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 Now shows only the projects of your groups ([Groups](engine-projects.md#groups)): an operator below administrator sees those of the groups
 they are a member of, and an administrator also those of no group. A project of another group does
 not appear. For someone who sees every group and the projects of no group, the API reads the
-overview of all projects once and cuts it for each request (`viewerOverview` in
-`libs/server/engine-overview/read-overview.ts`); the admin app's overview shares that read, so
-simultaneous requests of the panel and the admin app share one. For anyone else it reads the runs,
-the running runs and the open queue items of their projects only, before their caps (20 runs, 50
-running runs, 200 queue items), so other groups' rows never push theirs out, and their totals
-from those projects only; that read is not kept in memory. The groups are read fresh, so a project
-that moves shows on the next read. The admin app's overview is cut the same way.
+overview of all projects and cuts it for each request (`viewerOverview` in
+`libs/server/engine-overview/read-overview.ts`). For anyone else it reads the runs, the running
+runs and the open queue items of their projects only, before their caps (20 runs, 50 running runs,
+200 queue items), so other groups' rows never push theirs out, and their totals from those projects
+only. The admin app's overview is read and cut the same way.
+
+Both kinds of read are kept in memory (`overview-cache.ts`, [Live updates](#live-updates)) and
+shared by the panel and the admin app. A kept answer belongs to what it was computed from, never to
+a person: the groups in the viewer's scope, whether that scope has the projects of no group, and
+which group each project is in (one answer serves everyone who sees all). The API reads your groups
+and each project's group on every request, before it looks for a kept answer, so leaving a group or
+moving a project takes effect on the next one.
 
 `GET /api/engine/overview?group=<id>` answers Now for one group, as Projects and Limits do: that
 group's projects, plus those of no group for an administrator, read like anyone's who does not see
@@ -190,7 +202,7 @@ keys are ignored.
   open queue items (by the issue's repository), the banner's runs and held groups, "Spend by
   project" and "Slowest steps". "Time lost" groups lessons of every project into one text, and the
   outcomes count every project's runs, so both show only to someone who sees every group and the
-  projects of no group.
+  projects of no group. A read for some groups' projects does not work either of them out.
 - **Totals of your projects:** for anyone who does not see every group, the key figures, the daily
   spend, today's spend and the queue's counts are of their projects only, by a project page's
   rules (the key figures from those projects' runs), and the group limits' sum is of their groups.
@@ -224,9 +236,10 @@ project's page never sends `group`.
    release writes ([engine-queue.md](engine-queue.md#what-a-pass-writes)) and a waiting read that
    changed rows ([engine-waiting.md](engine-waiting.md#the-tick-step)) send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The first notice or Postgres subscription starts a one-second window. Later notices join it
-   without extending it. The API refreshes the overview and sends one hint with the group id
-   `engine` to every operator's sockets. Changes during that work start another window once it
-   finishes. A failed refresh or operator lookup retries after a second, even without a new write.
+   without extending it. The API discards the kept overviews and project pages, then sends one hint
+   with the group id `engine` to every operator's sockets; it reads no page until one is asked
+   for. Changes during that work start another window once it finishes. A failed operator lookup
+   retries after a second, even without a new write.
 3. The SPA reads the open page again, `/api/engine/overview` or `/api/engine/projects/:name`, only
    while one of the two is open; Runs reads `/api/engine/runs` and a run's page its run again the
    same way.
@@ -236,14 +249,14 @@ shows up. There is no polling.
 
 Two copies keep these pages fast:
 
-- **On the server.** The API keeps the last overview of all projects and of each project's page in
-  memory. An answer older than 15 seconds is served at once while a new read replaces it. An answer older
-  than 5 minutes is not served: the request waits for a new read, while the page shows the device's
-  copy. The previous overview stays available during the batch refresh. Before sending the hint,
-  the API discards cached project answers so a project read on the hint waits for current data.
-  At most one read of a page runs at a time: when a change arrives while a read from before it
-  runs, one new read waits for that one to end and every request until then shares it, so a slow
-  read is never run several times at once ([spy4x/ringmaster#875](https://github.com/spy4x/ringmaster/issues/875)).
+- **On the server.** The API keeps the last overview of each scope and of each project's page in
+  memory. An answer older than 15 seconds is served at once while a new read replaces it; if that
+  read fails, the answer stays. An answer older than 5 minutes is not served: the request waits for
+  a new read, while the page shows the device's copy. It does the same for the first request after
+  a change, and the requests that arrive meanwhile share its read. At most one read of a page runs
+  at a time: when a change arrives while a read from before it runs, one new read waits for that
+  one to end and every request until then shares it, so a slow read is never run several times at
+  once ([spy4x/ringmaster#875](https://github.com/spy4x/ringmaster/issues/875)).
 - **On the device.** The SPA keeps the last answer in the signed-in person's read cache. The page
   draws it at once and replaces it when the server answers. A refused read takes it off the screen
   and deletes it, and so does sign-out.

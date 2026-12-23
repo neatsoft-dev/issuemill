@@ -7,6 +7,8 @@
  */
 import { type ComponentChildren, Fragment, type JSX, type RefObject } from "preact"
 import { useRef } from "preact/hooks"
+import type { Translator } from "@spy4x/platform/universal/i18n"
+import { isolate } from "@spy4x/preact-ui/bdi"
 import { Button } from "@spy4x/preact-ui/button"
 import { DecisionCard, type DecisionCardOption } from "@spy4x/preact-ui/decision-card"
 import { ariaKeyShortcutList, useApplePlatform } from "@spy4x/preact-ui/hotkeys"
@@ -187,6 +189,20 @@ export function AnswerStatusLine(
   )
 }
 
+/**
+ * The line that says, before the owner answers `row` with `note` (trimmed), what the answer does,
+ * as the engine decides it (docs/engine-queue.md, "Answers posted on GitHub" and "Notes filed as
+ * issues"). The engine neither posts nor files the answer to an outsider's item or an injection
+ * report, whatever its issue or note.
+ */
+function effectLine(row: WaitingRow, note: string, t: Translator<string>): string {
+  if (row.kind === `outside`) return t.t(`AnswerPanel.outsideNotice`)
+  if (row.kind === `injection`) return t.t(`AnswerPanel.effectLocal`)
+  if (row.issue) return t.t(`AnswerPanel.effectComment`, { issue: isolate(row.issue) })
+  if (note === ``) return t.t(`AnswerPanel.effectLocal`)
+  return t.t(`AnswerPanel.effectFile`, { project: isolate(row.project) })
+}
+
 /** The row as a `DecisionCard`, its actions picked by its kind. */
 function AnswerCard(
   { row, position, total, now, pending, singleKeys, runHref, navigate, onAnswer, ...rest }:
@@ -232,7 +248,7 @@ function AnswerCard(
         />
       }
       context={row.kind === `decision` ? row.context : row.reason}
-      notice={row.kind === `outside` ? t.t(`AnswerPanel.outsideNotice`) : undefined}
+      notice={(note: string) => effectLine(row, note, t)}
       pending={pending}
       headingLevel={rest.headingLevel ?? 2}
       autoFocus={rest.autoFocus ?? false}

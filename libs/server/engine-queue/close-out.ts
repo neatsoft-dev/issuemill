@@ -118,7 +118,7 @@ const ODD_BRANCH = /^-|\s|\.\./
 /**
  * Removes the worktree that has `branch` checked out in the main checkout of `pr`'s repository
  * (`<code root>/<name>`), then the local branch, then prunes. The worktree goes only when it is
- * not the main checkout, `git status --porcelain` is empty and its HEAD is the merged `head`; the
+ * not the main checkout, its HEAD is the merged `head` and no file keeps it ({@link dirtyWhy}); the
  * branch only when no worktree is kept and its tip is `head`. Every kept thing says why.
  */
 async function cleanCheckout(
@@ -142,7 +142,7 @@ async function cleanCheckout(
     if (tree === trees[0]) {
       return [`kept the branch ${branch}: the main checkout has it checked out`]
     }
-    const why = await keepWhy(ports, tree.path!, tree.head, head)
+    const why = await keepWhy(ports, main, tree.path!, tree.head, head)
     if (why) return [`kept the worktree ${tree.path} and the branch ${branch}: ${why}`]
     const removed = await git(ports.exec, main, [`worktree`, `remove`, tree.path!])
     if (!removed.success) {
@@ -175,11 +175,15 @@ async function cleanCheckout(
 }
 
 /** Why the worktree at `path`, whose HEAD is `at`, must stay, or `null` when it may go. */
-async function keepWhy(ports: CheckoutPorts, path: string, at: string | undefined, head: string) {
+async function keepWhy(
+  ports: CheckoutPorts,
+  main: string,
+  path: string,
+  at: string | undefined,
+  head: string,
+) {
   if (at !== head) return `its HEAD is not the merged head`
-  const status = await git(ports.exec, path, [`status`, `--porcelain`])
-  if (!status.success) return `its status could not be read: ${outputTail(status)}`
-  return status.stdout.trim() ? `it has uncommitted or untracked files` : null
+  return await dirtyWhy(ports, main, path)
 }
 
 /** What the close-out of one merged PR is about. */
@@ -222,9 +226,9 @@ export const IDLE_DAYS = 14
 const DAY_MS = 24 * 60 * 60_000
 
 /**
- * The git-ignored folders a sweep may delete with their worktree, since a build or an install makes
- * them again. An ignored path with no folder of this name in it (a recording, an `.env`, a key)
- * keeps the worktree: `git worktree remove` would delete it, and it may exist nowhere else.
+ * The git-ignored folders that may be deleted with their worktree, since a build, an install, a
+ * test or a lint run makes them again; {@link REBUILDABLE_PATH} has the ones a name alone does not
+ * tell. An ignored path in none of them (a recording, an `.env`, a key) may exist nowhere else.
  */
 export const REBUILDABLE = [
   `node_modules`,
@@ -234,21 +238,78 @@ export const REBUILDABLE = [
   `__pycache__`,
   `.deno`,
   `.cache`,
+  `.pytest_cache`,
+  `.ruff_cache`,
+  `test-results`,
+  `playwright-report`,
+  `.jscpd-report`,
+  `.lighthouseci`,
 ] as const
+
+/**
+ * Python's `<name>.egg-info/`, and the browser tests' `e2e/report/` and `e2e/results/`. A `report`
+ * or `results` folder anywhere else may be real work.
+ */
+const REBUILDABLE_PATH = /\.egg-info\/|(^|\/)e2e\/(report|results)\//
 
 /** How many kept ignored paths a line names. */
 const NAMED_PATHS = 3
 
 /**
- * The ignored paths in `git status --porcelain -z --ignored=matching` output that no {@link REBUILDABLE}
- * folder holds. Pure.
+ * The ignored paths in `git status --porcelain -z --ignored=matching` output that no
+ * {@link REBUILDABLE} or {@link REBUILDABLE_PATH} folder holds. Pure.
  */
 export function unrebuildable(statusZ: string): string[] {
   return statusZ.split(`\0`).filter((entry) => entry.startsWith(`!! `)).map((entry) =>
     entry.slice(3)
   ).filter((path) =>
+    !REBUILDABLE_PATH.test(path) &&
     !path.split(`/`).some((part) => (REBUILDABLE as readonly string[]).includes(part))
   )
+}
+
+/**
+ * Whether the ignored `path` of the worktree at `tree` exists elsewhere: the checkout at `main` has
+ * the same file or folder there, or the worktree's commit has the encrypted copy the file was
+ * decrypted from, `<path>.age`. The two are not compared, so an edit to the decrypted file that
+ * nobody encrypted again is lost with the worktree: a known, accepted limit.
+ */
+async function existsElsewhere(exec: Exec, main: string, tree: string, path: string) {
+  // Without the trailing slash: with it, git would follow a link in `main` to this very folder.
+  const bare = path.replace(/\/$/, ``)
+  // In `/`, outside any repository, whose filters and line-ending rules would hide a difference.
+  const same = await git(exec, `/`, [
+    `diff`,
+    `--no-index`,
+    `--no-ext-diff`,
+    `--quiet`,
+    `${main}/${bare}`,
+    `${tree}/${bare}`,
+  ])
+  if (same.success) return true
+  return bare === path && (await git(exec, tree, [`cat-file`, `-e`, `HEAD:${path}.age`])).success
+}
+
+/**
+ * Why the files in the worktree at `path` of the checkout at `main` keep it, or `null` when none
+ * does: a change, an untracked file, or an ignored one that no build makes again
+ * ({@link unrebuildable}) and that does not exist elsewhere ({@link existsElsewhere}). Ignored files
+ * count because `git worktree remove` deletes them without asking.
+ */
+async function dirtyWhy(ports: CheckoutPorts, main: string, path: string): Promise<string | null> {
+  const status = await git(ports.exec, path, [`status`, `--porcelain`, `-z`, `--ignored=matching`])
+  if (!status.success) return `its status could not be read: ${outputTail(status)}`
+  if (status.stdout.split(`\0`).some((entry) => entry && !entry.startsWith(`!! `))) {
+    return `it has uncommitted or untracked files`
+  }
+  const kept: string[] = []
+  for (const file of unrebuildable(status.stdout)) {
+    if (!await existsElsewhere(ports.exec, main, path, file)) kept.push(file)
+  }
+  if (!kept.length) return null
+  const more = kept.length > NAMED_PATHS ? ` and ${kept.length - NAMED_PATHS} more` : ``
+  return `it has ignored files no build makes again: ` +
+    `${kept.slice(0, NAMED_PATHS).join(`, `)}${more}`
 }
 
 /** The fields the sweep reads of the PRs of a branch. */
@@ -336,13 +397,13 @@ const idleWhy = (days: number) => `it has no PR and no commit for ${days} days`
 /**
  * Decides one linked worktree of `repo`. It may go only when it lies under `root` (where engine
  * runs make worktrees), no running run names it, its branch's PR is merged or closed and none is
- * open, it has no uncommitted or untracked file and no ignored one outside a {@link REBUILDABLE}
- * folder, and its HEAD is that PR's last head or has no
+ * open, no file keeps it ({@link dirtyWhy}), and its HEAD is that PR's last head or has no
  * commit missing from `origin`. Anything else, or any read that fails, keeps it.
  */
 async function surveyTree(
   ports: SurveyPorts,
   repo: string,
+  main: string,
   root: string,
   tree: Worktree,
   taken: string | null,
@@ -369,21 +430,8 @@ async function surveyTree(
     return keep(days >= IDLE_DAYS ? idleWhy(days) : `it has no PR`)
   }
   const ended = pulls.find((pull) => pull.headRefOid === head) ?? pulls[0]
-  const status = await git(ports.exec, path, [`status`, `--porcelain`])
-  if (!status.success) return keep(`its status could not be read: ${outputTail(status)}`)
-  if (status.stdout.trim()) return keep(`it has uncommitted or untracked files`)
-  // Plain status skips ignored files, and `git worktree remove` deletes them without asking.
-  const ignored = await git(ports.exec, path, [`status`, `--porcelain`, `-z`, `--ignored=matching`])
-  if (!ignored.success) {
-    return keep(`its ignored files could not be read: ${outputTail(ignored)}`)
-  }
-  const kept = unrebuildable(ignored.stdout)
-  if (kept.length) {
-    const more = kept.length > NAMED_PATHS ? ` and ${kept.length - NAMED_PATHS} more` : ``
-    return keep(
-      `it has ignored files no build makes again: ${kept.slice(0, NAMED_PATHS).join(`, `)}${more}`,
-    )
-  }
+  const dirty = await dirtyWhy(ports, main, path)
+  if (dirty) return keep(dirty)
   if (head !== ended.headRefOid) {
     const count = await git(ports.exec, path, [
       `rev-list`,
@@ -445,7 +493,7 @@ async function surveyRepo(
   const trees: TreeSurvey[] = []
   for (const tree of linked) {
     if (signal?.aborted) return { error: STOPPING }
-    trees.push(await surveyTree(ports, repo, root, tree, taken))
+    trees.push(await surveyTree(ports, repo, main, root, tree, taken))
   }
   return { main, trees }
 }
@@ -484,8 +532,7 @@ export interface SweepDeps extends SurveyPorts {
 
 /**
  * The daily sweep: in each repository's main checkout, removes every linked worktree whose PR is
- * merged or closed and that holds nothing GitHub lacks but rebuildable ignored folders
- * ({@link surveyTree}, {@link REBUILDABLE}), with its local branch,
+ * merged or closed and that holds nothing worth keeping ({@link surveyTree}), with its local branch,
  * then runs `git worktree prune`. Each kept worktree is one line saying why. When the running runs
  * cannot be read, nothing is removed. A second sweep finds nothing left to do. Once `signal`
  * aborts, it stops before the next worktree it would survey or remove and before the next

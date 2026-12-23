@@ -6108,14 +6108,120 @@ Deno.test(`a new head after the owner was asked takes the normal path`, async ()
   expect(leads.started.length).toBe(1)
 })
 
-Deno.test(`a second lead run waits for room without reading GitHub, CI or logs (#1488)`, async () => {
+const NO_ROOM = `held: no room for a lead run: rostok has 0 of 0 lead runs`
+
+Deno.test(`a second lead run waits for room with no read beyond the batch (#1488)`, async () => {
   const fakes = { ...leftBy(true, RedAct.Lead), room: roomOf(0) }
-  const { fake, ci, heads, log } = await run([candidate()], redOn(REAL), undefined, fakes)
-  expect(log).toEqual([
-    `merge-green: ${PR} held: no room for a lead run: rostok has 0 of 0 lead runs`,
-  ])
-  expect([fake.calls.length, ci.reads.length, ci.logReads.length]).toEqual([0, 0, 0])
+  const reads: string[] = []
+  const { fake, ci, heads, log } = await run(
+    [candidate()],
+    (gh, f) => {
+      redOn(REAL)(gh, f)
+      batch(gh, [snapshot({}, `FAILURE`)], reads)
+    },
+    undefined,
+    fakes,
+  )
+  expect(log).toEqual([`merge-green: ${PR} ${NO_ROOM}`])
+  expect(reads.length).toBe(1)
+  expect([viewed(fake).length, ci.reads.length, ci.logReads.length]).toEqual([0, 0, 0])
   expect(heads.rows.has(row(RedAct.Retaken))).toBe(false)
+})
+
+// A head whose first lead run ended and that the batch read finds green needs no lead run.
+
+for (
+  const [name, pr, room] of [
+    [`no room`, candidate(), roomOf(0)],
+    [`a failure pause`, candidate({ failurePause: FAILURE_PAUSE }), failurePaused().room],
+  ] as const
+) {
+  Deno.test(`a green head whose first lead run ended merges during ${name}`, async () => {
+    const fakes = { ...leftBy(true, RedAct.Lead), room }
+    const { leads, log, writes } = await run(
+      [pr],
+      (gh) => batch(gh, [snapshot({}, `SUCCESS`)]),
+      undefined,
+      fakes,
+    )
+    expect(writes).toEqual([mergeOf()])
+    expect(leads.started).toEqual([])
+    expect(log[0]).toBe(`merge-green: ${PR} merged at aaaaaaa`)
+  })
+}
+
+const green = (over = {}) => snapshot(over, `SUCCESS`)
+
+for (
+  const [name, pr, nodes] of [
+    [`pending`, candidate(), [snapshot()]],
+    [`missing a required check`, listed(), [green()]],
+    [`green but conflicting`, candidate(), [green({ mergeable: `CONFLICTING` })]],
+    [`absent from the batch`, candidate(), []],
+    [`of another head in the batch`, candidate(), [green({ headRefOid: OTHER })]],
+  ] as const
+) {
+  Deno.test(`a head ${name} waits for room with no read of its own`, async () => {
+    const fakes = { ...leftBy(true, RedAct.Lead), room: roomOf(0) }
+    const reads: string[] = []
+    const { fake, ci, heads, leads, merges, log } = await run(
+      [pr],
+      (gh, f) => {
+        redOn(REAL)(gh, f)
+        batch(gh, [...nodes], reads)
+      },
+      undefined,
+      fakes,
+    )
+    expect(log).toEqual([`merge-green: ${PR} ${NO_ROOM}`])
+    expect(reads.length).toBe(1)
+    expect([viewed(fake).length, ci.reads.length, ci.logReads.length]).toEqual([0, 0, 0])
+    expect([leads.started.length, merges.calls.length]).toEqual([0, 0])
+    expect(heads.rows.has(row(RedAct.Retaken))).toBe(false)
+  })
+}
+
+Deno.test(`a head green in the batch but red on its fresh read still waits for room`, async () => {
+  const fakes = { ...leftBy(true, RedAct.Lead), room: roomOf(0) }
+  const { fake, heads, leads, log, writes } = await run(
+    [candidate()],
+    (gh, f) => {
+      redOn(REAL)(gh, f)
+      batch(gh, [green()])
+    },
+    undefined,
+    fakes,
+  )
+  expect(viewed(fake)).toEqual([`5`])
+  expect(log).toEqual([`merge-green: ${PR} ${NO_ROOM}`])
+  expect([leads.started.length, writes.length]).toEqual([0, 0])
+  expect(heads.rows.has(row(RedAct.Retaken))).toBe(false)
+})
+
+Deno.test(`a green head the batch calls UNKNOWN merges without room once a read knows`, async () => {
+  const fakes = { ...leftBy(true, RedAct.Lead), room: roomOf(0) }
+  const { writes } = await run(
+    [candidate()],
+    (gh) => batch(gh, [green({ mergeable: `UNKNOWN` })]),
+    undefined,
+    fakes,
+  )
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`without room a green head merges and a red one is held`, async () => {
+  const second = `${REPO}#6`
+  const fakes = { ...leftBy(true, RedAct.Lead), room: roomOf(0) }
+  fakes.heads.rows.set(`${second}@${HEAD}:${RedAct.Lead}`, { count: 1, since: ROOM_NOW })
+  const { fake, log, writes } = await run(
+    [candidate(), candidate({ pr: second, item: `acme/rostok#2` })],
+    (gh) => batch(gh, [green(), snapshot({ number: 6 }, `FAILURE`)]),
+    undefined,
+    fakes,
+  )
+  expect(writes).toEqual([mergeOf()])
+  expect(log).toContain(`merge-green: ${second} ${NO_ROOM}`)
+  expect(viewed(fake)).not.toContain(`6`)
 })
 
 Deno.test(`a red head whose first lead run ended names the failure pause, not a lack of room`, async () => {

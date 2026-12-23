@@ -89,7 +89,7 @@ export function answerPushes(run: PushedRun): Push[] {
 }
 
 /** The title of the push {@link warnOver} sends for a run named `name`. */
-export const overTitle = (name: string) => `${name}: over $${RUN_ALERT_USD}`
+const overTitle = (name: string) => `${name}: over $${RUN_ALERT_USD}`
 
 /**
  * One urgent push the first time `run`'s cost passes {@link RUN_ALERT_USD}; the run goes on. The
