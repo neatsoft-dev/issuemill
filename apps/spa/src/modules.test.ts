@@ -1,5 +1,7 @@
 import { expect } from "@std/expect"
 import { afterEach, beforeEach, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
+import { signal } from "@preact/signals"
 import { ConnectionLostError } from "@spy4x/realtime"
 import {
   callCommand,
@@ -13,6 +15,9 @@ import {
 } from "./modules.ts"
 import { installLocalStorage } from "@spy4x/platform/browser/testing"
 import { sessionState, type SessionUser } from "./state/session.ts"
+import { apiFetch } from "./state/api.ts"
+import { createChangeCheck } from "./state/pull.ts"
+import { apiAsUser } from "./state/realtime-call.ts"
 
 const realFetch = globalThis.fetch
 const globals = globalThis as { document?: unknown; location?: unknown; WebSocket?: unknown }
@@ -237,6 +242,71 @@ describe("a page with no socket", () => {
 
     expect(sentAs).toEqual(["7", "7"])
   })
+
+  for (const [read, hung] of [["engine", "/api/engine/overview"], ["groups", "/api/groups"]]) {
+    it(`checks again after the server never answers the ${read} read`, async () => {
+      using time = new FakeTime()
+      visiblePage()
+      configureModules({ realtime: false, offline: false })
+      const reads: Record<string, number> = {}
+      let hanging = false
+      // As a browser's fetch: a request nobody answers ends only when its signal aborts it.
+      globalThis.fetch = ((url: string, init?: RequestInit) => {
+        reads[url] = (reads[url] ?? 0) + 1
+        if (!hanging || url !== hung) return Promise.resolve(Response.json({}))
+        hanging = false
+        return new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal
+          signal?.addEventListener("abort", () => reject(signal.reason))
+        })
+      }) as typeof fetch
+      const done = () => Promise.resolve()
+      const check = createChangeCheck({
+        userId: 7,
+        flushOutbox: done,
+        profile: { refresh: done },
+        selection: { refresh: done },
+        groups: {
+          groups: signal([]),
+          // As the groups store: a read that failed rejects.
+          refresh: async () => {
+            const result = await apiAsUser("/api/groups")
+            if (!result.ok) throw new Error(result.error.message)
+          },
+        },
+        notes: { groupId: signal(null), refresh: done },
+        members: { groupId: signal(null), refresh: done },
+        notifications: { refresh: done },
+        engine: { refresh: async () => void await apiFetch("/api/engine/overview") },
+      })
+
+      // One jump of the fake clock does not run what its own timers start, so time passes in
+      // steps, and each step is settled before the next.
+      const pass = async (ms: number) => {
+        await time.tickAsync(ms)
+        await time.tickAsync(0)
+      }
+
+      startModules(7, { pull: () => {}, check }, { pollIntervalMs: 1_000 })
+      await pass(0)
+      hanging = true
+      await pass(1_000)
+      const whileHung = { ...reads }
+      // Up to 1 ms short of the request's 30 s limit, past many timer ticks.
+      for (let second = 0; second < 29; second++) await pass(1_000)
+      await pass(999)
+
+      expect(whileHung[hung]).toBe(2)
+      expect(reads).toEqual(whileHung)
+
+      // The limit, then time for the next tick or the retry after a failed check.
+      await pass(1)
+      await pass(1_500)
+      stopChanges()
+
+      expect(reads[hung]).toBeGreaterThan(2)
+    })
+  }
 
   it("fails a call as a dropped connection once nobody is signed in", async () => {
     visiblePage()
