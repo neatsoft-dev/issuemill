@@ -855,6 +855,8 @@ interface MergeSweep extends MergeDeps {
   snapshots: Awaited<ReturnType<GitHub[`mergeSnapshots`]>>
   /** The PRs the sweep or this pass could not read. */
   failedReads: Set<string>
+  /** The PRs left to a fresh read only because another PR holds main's turn. */
+  mainWaiters: Set<string>
   /** The repositories this pass merged a PR of. */
   merged: Set<string>
   mainAttempted: Set<string>
@@ -1878,7 +1880,10 @@ async function settlePull(
       if (
         snapshot.line === MAIN_WAIT && defer.includes(Defer.Fresh) &&
         !deps.mainAttempted.has(repoOf(pr.pr)) && !deps.updates?.has(repoOf(pr.pr))
-      ) return Defer.Fresh
+      ) {
+        deps.mainWaiters.add(pr.pr)
+        return Defer.Fresh
+      }
       if (snapshot.pending) {
         pending = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
       }
@@ -2036,7 +2041,10 @@ const UNKNOWN_REREADS = 2
 const UNKNOWN_REREAD_MS = 7_000
 
 /** No fresh read of an unpinned PR starts later than this into a pass. */
-const FRESH_READ_LIMIT_MS = 20_000
+const FRESH_READ_LIMIT_MS = 30_000
+
+/** How many fresh views a lane has read or in flight: the current PR's and the next two. */
+const VIEWS_AHEAD = 3
 
 /**
  * No action starts later than this into a pass. Passes ran up to 8 to 17 s past a 30 s limit at
@@ -2099,18 +2107,26 @@ export async function mergeGreen(
     waiting.add(ref)
     queue.set(ref, active.get(ref)!)
   }
+  const readView = (ref: string) => {
+    singleReads.set(repoOf(ref), (singleReads.get(repoOf(ref)) ?? 0) + 1)
+    return ports.github.mergeView(ref)
+  }
+  // A view read ahead of its PR's turn, there for that turn's first read only.
+  const readAhead = new Map<string, Promise<MergeView>>()
   const deps: MergeSweep = {
     ...ports,
     github: {
       ...ports.github,
       mergeView(ref) {
-        singleReads.set(repoOf(ref), (singleReads.get(repoOf(ref)) ?? 0) + 1)
-        return ports.github.mergeView(ref)
+        const early = readAhead.get(ref)
+        readAhead.delete(ref)
+        return early ?? readView(ref)
       },
     },
     merged: new Set(),
     snapshots: new Map(),
     failedReads: new Set(ports.unread),
+    mainWaiters: new Set(),
     mainAttempted: new Set(),
     mainTurn(ref) {
       const repo = repoOf(ref)
@@ -2172,7 +2188,7 @@ export async function mergeGreen(
   }
   const batchSummary = `batch ${seconds(readBegan)} s, ${batchReads} read(s) of ` +
     `${refs.length} PR(s), ${unknownRefs().length} still UNKNOWN`
-  // Even a slow prefetch leaves at least ten seconds for inspection and twenty for actions.
+  // Even a slow prefetch leaves at least twenty seconds for inspection and ten for actions.
   // Measure the full pass from began, including the last in-flight merge and its close-out.
   const start = Math.max(began.getTime(), ports.now().getTime() - 10_000)
   const elapsed = () => ports.now().getTime() - start
@@ -2275,14 +2291,30 @@ export async function mergeGreen(
         record(pr, answer)
       }
     }
-    for (const pr of fresh) {
+    // Only the pure view read starts early; the turns stay one after another.
+    const views = new Map<string, Promise<MergeView>>()
+    for (const [i, pr] of fresh.entries()) {
       if (stopped()) return
-      // Reserve the second half for work already identified, including an existing plan.
+      // Reserve the rest of the pass for work already identified, including an existing plan.
       if (elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(pr.pr)) break
+      for (const next of fresh.slice(i, i + VIEWS_AHEAD)) {
+        const late = elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(next.pr)
+        // A PR waiting for main's turn mostly needs no read; its turn reads it if it does.
+        if (views.has(next.pr) || deps.mainWaiters.has(next.pr) || (late && next !== pr)) continue
+        const view = readView(next.pr)
+        // Its own turn sees a failure; one that gets no turn is dropped.
+        view.catch(() => {})
+        views.set(next.pr, view)
+      }
+      const early = views.get(pr.pr)
+      if (early) readAhead.set(pr.pr, early)
       deferred.delete(pr.pr)
       // It asks for main's turn again if it still has to wait.
       waiting.delete(pr.pr)
       record(pr, await settleOrLog(pr, deps, first))
+      // A turn that did not read it leaves it to no later step.
+      readAhead.delete(pr.pr)
+      views.delete(pr.pr)
     }
     // The steps below keep the rank order, whichever of the two steps answered.
     const position = new Map(open.map((pr, i) => [pr, i]))

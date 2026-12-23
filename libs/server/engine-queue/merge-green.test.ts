@@ -2374,16 +2374,18 @@ Deno.test(`#1566 the red main fix goes through a fresh check and a moved BEHIND 
   expect(mergeReads(fake, next)).toBe(1)
 })
 
-Deno.test(`#1566 a new conflict waits unread after another base merge uses the turn`, async () => {
+Deno.test(`#1566 a new conflict waits after another base merge uses the turn, though read ahead`, async () => {
   const conflict = { mergeable: `CONFLICTING` }
   const next = `${REPO}#6`
-  const { fake, log } = await run([candidate(), candidate({ pr: next })], (gh) => {
+  const { fake, log, merges } = await run([candidate(), candidate({ pr: next })], (gh) => {
     batch(gh, [snapshot(conflict), snapshot({ number: 6, ...conflict })])
     gh.mergeViews.set(PR, view(conflict))
     gh.mergeViews.set(next, view(conflict))
   })
   expect(log[1]).toContain(`waiting for the next merge`)
-  expect(mergeReads(fake, next)).toBe(0)
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+  // Read while main's turn was still free; its own turn then needed no view.
+  expect(mergeReads(fake, next)).toBe(1)
 })
 
 for (const state of [`CONFLICTING`, `FAILURE`, `SUCCESS`, `new head`]) {
@@ -6434,7 +6436,7 @@ Deno.test(`#1806 B: PRs behind a slow PR are settled from snapshots, and an unre
       fakes.deferred = deferred
       for (const { pr } of pulls) gh.mergeViews.set(pr, view({ isDraft: true }))
       batch(gh, [snapshot({ number: 6 }), snapshot({ number: 7 })])
-      onView(gh, 5, () => now = new Date(now.getTime() + 21_000))
+      onView(gh, 5, () => now = new Date(now.getTime() + 31_000))
     })
   const first = await pass(numbered(5, 8, 6, 7))
   expect(first.log.filter((line) => line.includes(`not green`))).toHaveLength(2)
@@ -6764,14 +6766,181 @@ Deno.test(`#1806 actions still start at 39 s`, async () => {
   expect(writes).toEqual([mergeOf()])
 })
 
-Deno.test(`#1806 a fresh read still starts at 19 s`, async () => {
+Deno.test(`#1806 a fresh read still starts at 29 s`, async () => {
   // PR 5's snapshot reads main, which moves the clock before PR 6, with none, is read.
   const { fake } = await run(numbered(5, 6), (gh, fakes) => {
     gh.mergeViews.set(`${REPO}#6`, view({ isDraft: true }))
     batch(gh, [snapshot({}, `SUCCESS`)])
-    slowMainRead(gh, fakes, 19_000)
+    slowMainRead(gh, fakes, 29_000)
   })
   expect(viewed(fake)).toContain(`6`)
+})
+
+/** A draft, which only its fresh read holds, for each of `numbers`. */
+const drafts = (fake: FakeGh, ...numbers: number[]) => {
+  for (const n of numbers) fake.mergeViews.set(`${REPO}#${n}`, view({ isDraft: true }))
+}
+
+/** Holds every fresh read until `release` of its PR number. */
+function holdViews(fake: FakeGh) {
+  const gates = new Map<string, PromiseWithResolvers<void>>()
+  const gate = (n: string) => {
+    if (!gates.has(n)) gates.set(n, Promise.withResolvers<void>())
+    return gates.get(n)!
+  }
+  const exec = fake.exec
+  fake.exec = (args, opts) =>
+    args[2] === `view` ? gate(args[3]).promise.then(() => exec(args, opts)) : exec(args, opts)
+  return (n: number) => gate(`${n}`).resolve()
+}
+
+/** Runs `then` once the first fresh read of PR 5 has answered. */
+function afterFirstView(fake: FakeGh, then: () => void) {
+  const exec = fake.exec
+  fake.exec = (args, opts) => {
+    const answer = exec(args, opts)
+    return args[2] === `view` && args[3] === `5` ? answer.finally(then) : answer
+  }
+}
+
+Deno.test(`#1806 a lane reads two PRs ahead of the one it handles, and handles them in turn`, async () => {
+  let release = (_: number) => {}
+  let fake!: FakeGh
+  const idle = () => new Promise((resolve) => setTimeout(resolve, 20))
+  const pass = run(numbered(5, 6, 7, 8), (gh) => {
+    fake = gh
+    drafts(gh, 5, 6, 7, 8)
+    release = holdViews(gh)
+    // The hold is outside the call record, so the reads asked for are listed here.
+    const exec = gh.exec
+    gh.exec = (args, opts) => {
+      if (args[2] === `view`) asks.push(args[3])
+      return exec(args, opts)
+    }
+  })
+  const asks: string[] = []
+  await idle()
+  const atStart = [...asks]
+  // The later PRs answer first: their turns still wait for PR 5's.
+  release(6)
+  release(7)
+  await idle()
+  const whileFirstHeld = { asks: [...asks], handled: viewed(fake) }
+  release(5)
+  release(8)
+  const { log } = await pass
+  expect(atStart).toEqual([`5`, `6`, `7`])
+  expect(whileFirstHeld).toEqual({ asks: [`5`, `6`, `7`], handled: [`6`, `7`] })
+  expect(log.filter((line) => line.includes(` held: `)).map((line) => line.split(` `)[1]))
+    .toEqual([5, 6, 7, 8].map((n) => `${REPO}#${n}`))
+})
+
+Deno.test(`#1806 a green PR read ahead is read again right before its merge`, async () => {
+  const { fake } = await run(
+    numbered(5, 6),
+    (gh) => {
+      for (const n of [5, 6]) gh.mergeViews.set(`${REPO}#${n}`, view())
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }),
+  )
+  const order = fake.calls.filter((args) => [`view`, `merge`].includes(args[2]))
+    .map((args) => `${args[2]} ${args[3]}`)
+  expect(order.slice(0, 4)).toEqual([`view 5`, `view 6`, `view 5`, `merge 5`])
+})
+
+Deno.test(`#1806 a lead run that takes a head read ahead still holds it, and the batch close reads it again`, async () => {
+  const six = `${REPO}#6`
+  const state = {
+    plan: { repo: REPO, head: OTHER, included: [] },
+    sources: [{ pr: six, head: HEAD, builtFor: `${REPO}#1`, issues: [], branch: `feat/x` }],
+    required: [],
+    pr: 9,
+    started: ROOM_NOW.getTime(),
+    failures: 0,
+  } as unknown as BatchState
+  const batches = {
+    ...laneBatches(state),
+    enabled: () => Promise.resolve(true),
+    git: {
+      status: () => Promise.resolve(`merged`),
+      cleanup: () => Promise.resolve(),
+    },
+  } as unknown as BatchPorts
+  const { fake, log } = await run(
+    numbered(5, 6),
+    (gh, fakes) => {
+      drafts(gh, 5, 6)
+      onView(gh, 6, () => void fakes.heads.tally(six, HEAD, RedAct.Lead))
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { batches }),
+  )
+  expect(log).toContainEqual(expect.stringContaining(`${six} held: a lead run already took`))
+  // Once ahead of its turn, which did not use it, and once live for the close-out.
+  expect(viewed(fake).filter((n) => n === `6`)).toEqual([`6`, `6`])
+})
+
+Deno.test(`#1806 a failed read ahead fails only its own PR`, async () => {
+  const { log } = await run(numbered(5, 6, 7), (gh) => {
+    drafts(gh, 5, 6, 7)
+    gh.failing.add(`${REPO}#6`)
+    // PR 5's read is slow, so PR 6's has failed long before its turn.
+    const exec = gh.exec
+    gh.exec = async (args, opts) => {
+      if (args[2] === `view` && args[3] === `5`) await new Promise((r) => setTimeout(r, 20))
+      return exec(args, opts)
+    }
+  })
+  expect(log.filter((line) => line.includes(`failed: `))).toEqual([
+    expect.stringMatching(new RegExp(`^merge-green: ${REPO}#6 failed: .*Could not resolve`)),
+  ])
+  for (const n of [5, 7]) {
+    expect(log).toContainEqual(expect.stringContaining(`${REPO}#${n} held: `))
+  }
+})
+
+Deno.test(`#1806 after an abort no further PR is read ahead, and each read counts once`, async () => {
+  const stop = new AbortController()
+  const { fake, log } = await run(
+    numbered(5, 6, 7, 8),
+    (gh) => {
+      drafts(gh, 5, 6, 7, 8)
+      afterFirstView(gh, () => stop.abort())
+    },
+    undefined,
+    // With `updates`, the pass logs each lane's time and single reads.
+    mergingTo({ kind: MainMerged.Nothing }, { signal: stop.signal, updates: new Map() }),
+  )
+  expect(viewed(fake)).toEqual([`5`, `6`, `7`])
+  expect(log).toContainEqual(expect.stringContaining(`4 PR(s), 3 single`))
+})
+
+Deno.test(`#1806 a PR is read ahead before the 30 s limit`, async () => {
+  let now = ROOM_NOW
+  const { fake } = await run(numbered(5, 6, 7, 8), (gh, fakes) => {
+    fakes.now = () => now
+    drafts(gh, 5, 6, 7, 8)
+    afterFirstView(gh, () => now = new Date(ROOM_NOW.getTime() + 31_000))
+  })
+  // 6 and 7 were asked for in time; past the limit none of them gets a turn, and 8 no read.
+  expect(viewed(fake)).toEqual([`5`, `6`, `7`])
+})
+
+Deno.test(`#1806 past the 30 s limit a pinned source reads no unpinned PR ahead`, async () => {
+  const six = `${REPO}#6`
+  const state = { plan: { head: OTHER }, sources: [{ pr: six, head: HEAD }] } as BatchState
+  const { fake } = await run(
+    numbered(5, 6, 7, 8),
+    (gh, fakes) => {
+      drafts(gh, 6, 7, 8)
+      batch(gh, [snapshot({}, `SUCCESS`)])
+      slowMainRead(gh, fakes, 31_000)
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { batches: laneBatches(state) }),
+  )
+  expect(viewed(fake).filter((n) => [`7`, `8`].includes(n))).toEqual([])
 })
 
 Deno.test(`#1806 seven repositories' lanes run at once`, async () => {
@@ -6804,7 +6973,7 @@ Deno.test(`#1806 seven repositories' lanes run at once`, async () => {
   expect(started).toBe(7)
 })
 
-Deno.test(`#1806 B: a PR whose fresh read the 20 s limit skips keeps its place in deferred`, async () => {
+Deno.test(`#1806 B: a PR whose fresh read the 30 s limit skips keeps its place in deferred`, async () => {
   const skipped = `${REPO}#8`
   // A saved batch whose repository another dispatcher holds: its entry stays where it is.
   const elsewhere = `acme/other`
@@ -6814,7 +6983,7 @@ Deno.test(`#1806 B: a PR whose fresh read the 20 s limit skips keeps its place i
     (gh, fakes) => {
       fakes.deferred = deferred
       batch(gh, [snapshot({}, `SUCCESS`)])
-      slowMainRead(gh, fakes, 21_000)
+      slowMainRead(gh, fakes, 31_000)
     },
     undefined,
     mergingTo({ kind: MainMerged.Nothing }, { batches: laneBatches(null, [elsewhere]) }),
@@ -6823,7 +6992,7 @@ Deno.test(`#1806 B: a PR whose fresh read the 20 s limit skips keeps its place i
   expect([...deferred.keys()]).toEqual([skipped, elsewhere])
 })
 
-Deno.test(`#1806 B: a pinned batch source is read fresh past 20 s`, async () => {
+Deno.test(`#1806 B: a pinned batch source is read fresh past 30 s`, async () => {
   const six = `${REPO}#6`
   const state = { plan: { head: OTHER }, sources: [{ pr: six, head: HEAD }] } as BatchState
   const { fake } = await run(
@@ -6831,7 +7000,7 @@ Deno.test(`#1806 B: a pinned batch source is read fresh past 20 s`, async () => 
     (gh, fakes) => {
       gh.mergeViews.set(six, view({ isDraft: true }))
       batch(gh, [snapshot({}, `SUCCESS`)])
-      slowMainRead(gh, fakes, 21_000)
+      slowMainRead(gh, fakes, 31_000)
     },
     undefined,
     mergingTo({ kind: MainMerged.Nothing }, { batches: laneBatches(state) }),
@@ -6936,14 +7105,14 @@ Deno.test(`#1806 G: one line sums the batch reads and each lane before the pass 
   expect(log.at(-1)).toMatch(PASS)
 })
 
-Deno.test(`#1806 B: the snapshot step goes on past 20 s`, async () => {
+Deno.test(`#1806 B: the snapshot step goes on past 30 s`, async () => {
   let now = ROOM_NOW
   const { log } = await run(numbered(5, 6), (gh, fakes) => {
     fakes.now = () => now
     batch(gh, [snapshot({}, `SUCCESS`), snapshot({ number: 6 })])
     const exec = gh.exec
     gh.exec = (args, opts) => {
-      if (args[4]?.includes(`history(first:`)) now = new Date(ROOM_NOW.getTime() + 21_000)
+      if (args[4]?.includes(`history(first:`)) now = new Date(ROOM_NOW.getTime() + 31_000)
       return exec(args, opts)
     }
   })
