@@ -39,6 +39,12 @@ Deno.test(`the retro unit only starts the run, with claude on its PATH`, async (
   expect(unit).not.toMatch(/shadow/i)
 })
 
+Deno.test(`the retro's timer fires every 15 minutes from 00:05 and catches up after a boot`, async () => {
+  const timer = await Deno.readTextFile(`infra/systemd/issuemill-engine-retro.timer`)
+  expect(timer.match(/^OnCalendar=.*$/gm)).toEqual([`OnCalendar=*-*-* *:05/15`])
+  expect(timer).toMatch(/^Persistent=true$/m)
+})
+
 Deno.test(`the retro unit reads this repository's brief, which names only tasks defined here`, async () => {
   const unit = await Deno.readTextFile(`infra/systemd/issuemill-engine-retro.service`)
   // %Y is the unit file's real folder, the installation's infra/systemd.

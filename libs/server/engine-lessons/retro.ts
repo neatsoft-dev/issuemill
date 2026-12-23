@@ -9,6 +9,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { RunMode } from "@domain/engine"
+import { localDayBounds } from "@server/engine-overview/days.ts"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { guard } from "@server/engine-queue/starter.ts"
@@ -29,10 +30,20 @@ export const RETRO_TEMPLATE = `retro-brief.md`
 export const RETRO_NAME = `retro`
 
 /**
- * A retro started this recently, running or ended, keeps a second one from starting, unless it
- * failed or hit the usage limit ({@link RetroDeps.lastRetro}).
+ * How many failed or usage-limited retros an engine day may start: the timer retries every 15
+ * minutes, and each try may cost up to {@link RETRO_BUDGET_MICROS}.
  */
-export const RETRO_REPEAT_MS = 20 * 3_600_000
+export const RETRO_DAY_TRIES = 3
+
+/** The statuses of a retro that did no work. */
+const UNCOUNTED = [RunStatus.Failed, RunStatus.Limited]
+
+/**
+ * The `runs` rows that count as a retro: one that failed or that its provider refused at the usage
+ * limit does not.
+ */
+export const countedRetro = (sql: postgres.Sql) =>
+  sql`name = ${RETRO_NAME} AND status NOT IN ${sql(UNCOUNTED)}`
 
 /** The retro run's limits, as the old engine's deadline; its last 8 retros cost $0.83–$2.99. */
 export const RETRO_DEADLINE_SEC = 3_600
@@ -114,11 +125,10 @@ export interface RetroDeps {
    * (`readAccountGroupHold`), or null.
    */
   groupHold(cwd: string): Promise<string | null>
-  /**
-   * When the newest run named {@link RETRO_NAME} started, or null. A retro that failed or that its
-   * provider refused at the usage limit does not count: it did no work, so the next one may start.
-   */
+  /** When the newest counted retro ({@link countedRetro}) started, or null. */
   lastRetro(): Promise<Date | null>
+  /** How many failed or usage-limited retros started at or after `since`. */
+  retroTries(since: Date): Promise<number>
   /** Every open lesson kind, most minutes first. */
   kinds(): Promise<LessonGroup[]>
   /** A file's text, or null when it is missing. */
@@ -128,6 +138,8 @@ export interface RetroDeps {
   /** Sets up the run's read-only database role (`ensureRetroRole`); throws when it cannot. */
   ensureRole(): Promise<void>
   now(): Date
+  /** Runs `work` unless another `engine:retro` is under way, then answers null. */
+  alone<T>(work: () => Promise<T>): Promise<T | null>
   /** The engine's state folder, which `{{state}}` names. */
   state: string
   /** The engine update's state file, whose `deployed` commit `{{deployed}}` names. */
@@ -139,12 +151,22 @@ export interface RetroDeps {
   cwd: string
 }
 
-/** The retro's database reads, on the new engine's own tables. */
+/** The retro's database reads and its lock, on the new engine's own tables. */
 export function retroReads(
   sql: postgres.Sql,
   now: () => Date,
-): Pick<RetroDeps, `ownPause` | `groupHold` | `lastRetro`> {
+): Pick<RetroDeps, `ownPause` | `groupHold` | `lastRetro` | `retroTries` | `alone`> {
   return {
+    // Holds one connection while `work` queries on another, so the pool needs two. The key names
+    // the schema, as `lockTick`'s does: an advisory lock spans the database.
+    alone: async <T>(work: () => Promise<T>) => {
+      const outcome = await sql.begin(async (tx) => {
+        const [{ locked }] = await tx<{ locked: boolean }[]>`
+          SELECT pg_try_advisory_xact_lock(hashtext('engine-retro:' || current_schema())) AS locked`
+        return { value: locked ? await work() : null }
+      })
+      return outcome.value as T | null
+    },
     ownPause: () => readOwnPause(sql, now()),
     groupHold: async (cwd) => {
       // A run the start would refuse for its account is not held here: the start says why.
@@ -153,9 +175,14 @@ export function retroReads(
     },
     lastRetro: async () => {
       const [row] = await sql<{ at: Date | null }[]>`
-        SELECT MAX(started_at) AS at FROM runs
-        WHERE name = ${RETRO_NAME} AND status NOT IN (${RunStatus.Failed}, ${RunStatus.Limited})`
+        SELECT MAX(started_at) AS at FROM runs WHERE ${countedRetro(sql)}`
       return row?.at ?? null
+    },
+    retroTries: async (since) => {
+      const [row] = await sql<{ n: number }[]>`
+        SELECT COUNT(*)::int AS n FROM runs
+        WHERE name = ${RETRO_NAME} AND status IN ${sql(UNCOUNTED)} AND started_at >= ${since}`
+      return row.n
     },
   }
 }
@@ -183,22 +210,34 @@ export function retroStop(paused: string | null): string | null {
 }
 
 /**
- * Why the retro starts nothing today, or null, checked in this order: the old engine may run or a
- * deploy runs; the own pause; its account's group reached its daily limit; a retro started within
- * {@link RETRO_REPEAT_MS}. Usage percentages do not stop it.
+ * Why the engine day needs no further retro, or null: a counted one started in it, or one of an
+ * earlier day started so recently that it may still run ({@link RETRO_DEADLINE_SEC}), or
+ * {@link RETRO_DAY_TRIES} tries of the day failed or hit the usage limit.
+ */
+async function doneForToday(deps: RetroDeps): Promise<string | null> {
+  const now = deps.now()
+  const today = localDayBounds(now).start
+  const last = await deps.lastRetro()
+  if (last && (last >= today || now.getTime() - last.getTime() < RETRO_DEADLINE_SEC * 1000)) {
+    return `one already ran at ${last.toISOString()}`
+  }
+  if (await deps.retroTries(today) >= RETRO_DAY_TRIES) {
+    return `${RETRO_DAY_TRIES} tries today failed or hit the usage limit`
+  }
+  return null
+}
+
+/**
+ * Why the retro cannot start now, or null, checked in this order: the old engine may run or a
+ * deploy runs; the own pause; its account's group reached its daily limit. Usage percentages do
+ * not stop it.
  */
 export async function retroStops(deps: RetroDeps): Promise<string | null> {
   const old = await guard(deps)
   if (old) return old
   const paused = retroStop(await deps.ownPause())
   if (paused) return paused
-  const group = await deps.groupHold(deps.cwd)
-  if (group) return group
-  const last = await deps.lastRetro()
-  if (last && deps.now().getTime() - last.getTime() < RETRO_REPEAT_MS) {
-    return `one already ran at ${last.toISOString()}`
-  }
-  return null
+  return await deps.groupHold(deps.cwd)
 }
 
 /** The retro run, in the deployed checkout, on `brief`. */
@@ -215,34 +254,48 @@ const retroInput = (brief: string, cwd: string): StartInput => ({
   brief,
 })
 
+/** {@link main}'s work, on the template at `path`. */
+async function runRetro(path: string, deps: RetroDeps): Promise<RetroOutcome> {
+  const done = await doneForToday(deps)
+  if (done) return { code: 0, text: `retro: ${done}` }
+  const expired = `Expired ${await deps.expire()} lessons.`
+  const stop = await retroStops(deps)
+  if (stop) return { code: 0, text: `${expired}\nretro: ${stop}` }
+  await deps.ensureRole()
+  const template = await deps.readText(path)
+  if (template === null) throw new Error(`no retro template at ${path}`)
+  const update = await deps.readText(deps.updateState).catch((error: Error) => error)
+  const filled = fillInstall(template, deps.cwd)
+    .replaceAll(DEPLOYED_PLACE, deployedLine(update))
+  const brief = retroBrief(filled, {
+    database: `deno task engine:retro-sql "<query>"`,
+    state: deps.state,
+    commands: RETRO_COMMANDS,
+  }, await deps.kinds())
+  const { body, accountUnavailable } = await deps.start(retroInput(brief, deps.cwd))
+  if (!body.success) {
+    if (accountUnavailable) return { code: 0, text: `${expired}\nretro: ${body.error}` }
+    throw new Error(body.error)
+  }
+  return { code: 0, text: `${expired}\nretro: started ${JSON.stringify(body.output)}` }
+}
+
 /**
- * Expires lessons first, as the old retro did, then stops on {@link retroStops} with exit 0, else
- * sets up the run's read-only database role and starts the retro run. A missing
- * `ENGINE_BRIEFS_DIR`, an unreadable template, a failed query, a role it cannot set up or a start
- * that answers a failure is exit code 1.
+ * Holds {@link RetroDeps.alone} from the first check to the start, so two calls at once start one
+ * retro; the second exits with 0. Exits with 0 at once when the day needs no retro
+ * ({@link doneForToday}), before the expiry, so a later pass cannot expire the lessons a running
+ * retro reads. Else it expires lessons, then stops on {@link retroStops} with exit 0, else sets up
+ * the run's read-only database role and starts the retro run. A start refused for an unavailable account is a stop too: the timer tries again. A
+ * missing `ENGINE_BRIEFS_DIR`, an unreadable template, a failed query, a role it cannot set up or
+ * any other failed start is exit code 1.
  */
 export async function main(args: readonly string[], deps: RetroDeps): Promise<RetroOutcome> {
   if (args.length > 0) return { code: 2, text: `usage: engine:retro (it takes no arguments)` }
   try {
     // Checked first, so a unit without it fails on a stopped day too.
     const path = `${briefsDir(deps.env)}/${RETRO_TEMPLATE}`
-    const expired = `Expired ${await deps.expire()} lessons.`
-    const stop = await retroStops(deps)
-    if (stop) return { code: 0, text: `${expired}\nretro: ${stop}` }
-    await deps.ensureRole()
-    const template = await deps.readText(path)
-    if (template === null) throw new Error(`no retro template at ${path}`)
-    const update = await deps.readText(deps.updateState).catch((error: Error) => error)
-    const filled = fillInstall(template, deps.cwd)
-      .replaceAll(DEPLOYED_PLACE, deployedLine(update))
-    const brief = retroBrief(filled, {
-      database: `deno task engine:retro-sql "<query>"`,
-      state: deps.state,
-      commands: RETRO_COMMANDS,
-    }, await deps.kinds())
-    const { body } = await deps.start(retroInput(brief, deps.cwd))
-    if (!body.success) throw new Error(body.error)
-    return { code: 0, text: `${expired}\nretro: started ${JSON.stringify(body.output)}` }
+    return await deps.alone(() => runRetro(path, deps)) ??
+      { code: 0, text: `retro: another start is under way` }
   } catch (error) {
     return { code: 1, text: `the retro could not run: ${(error as Error).message}` }
   }

@@ -6,7 +6,7 @@ reads those lessons, as the old engine's `agent-run lesson` and `agent-run retro
 engine's own `lessons` table; the mirrored `engine_lessons` stays the old engine's. The morning
 report ([engine-report.md](engine-report.md)) groups the open lessons of both tables.
 
-The retro starts one read-only run a day on its brief, through the run lifecycle
+The retro starts one read-only run per engine day on its brief, through the run lifecycle
 ([engine-runs.md](engine-runs.md)). The dispatcher's lead runs carry the open lessons in their
 brief.
 
@@ -106,11 +106,19 @@ ENGINE_BRIEFS_DIR=$PWD/libs/server/engine-lessons deno task engine:retro
 
 The daily retro, in this order:
 
-1. It closes, with reason `expired`, every open lesson of a kind that has no lesson, open or
+1. It first checks whether the engine day (the installation's time zone) still needs a retro, and
+   otherwise prints `retro: <reason>`, expires nothing and exits with 0:
+   - `one already ran at <time>`: a run named `retro`, running or ended, started in the current day,
+     or started less than an hour ago (its deadline, so it may still run). One that failed or that
+     its provider refused at the usage limit does not count;
+   - `3 tries today failed or hit the usage limit`: this caps what a broken retro can cost.
+   - `another start is under way`: a second `engine:retro` holds the lock, which lasts from this
+     check to the start, so two at once start one retro.
+2. It closes, with reason `expired`, every open lesson of a kind that has no lesson, open or
    closed, from the 7 days before the window's end. The window ends a day after the previous
    retro started, or now when that is earlier or no retro ran, so days the machine was off do not
    count.
-2. It checks its stops, in this order, and the first that holds prints `retro: <reason>` and exits
+3. It checks its stops, in this order, and the first that holds prints `retro: <reason>` and exits
    with 0, starting nothing:
    - the old engine's `runs-dashboard.service` is anything but `inactive` or `failed`, or its state
      cannot be read;
@@ -119,12 +127,8 @@ The daily retro, in this order:
      ([engine-pause.md](engine-pause.md#a-failing-account-is-held)). A pause whose `until` has
      passed has ended, and the mirror's pause is not read;
    - the group of the account the retro runs on reached its daily limit today, with the
-     retro's own earlier runs counted for that group ([Daily dollar limits](engine-budget.md));
-   - a run named `retro` started in the last 20 hours, running or ended, unless it failed or
-     its provider refused it at the usage limit: `retro: one already ran at <time>`, so the timer's
-     catch-up after a boot (`Persistent=true`) or a second start by hand does not run it twice,
-     while a retro that did no work does not cost the next day's.
-3. It sets up the run's read-only database role,
+     retro's own earlier runs counted for that group ([Daily dollar limits](engine-budget.md)).
+4. It sets up the run's read-only database role,
    [`engine_retro`](#the-retros-database-access); when it cannot, it exits with 1 and starts
    nothing. It builds the brief: `retro-brief.md` from `ENGINE_BRIEFS_DIR`, with `{{database}}` the
    read-only query command `deno task engine:retro-sql "<query>"` (below), `{{state}}` the engine's
@@ -138,7 +142,7 @@ The daily retro, in this order:
    `{{lessonKinds}}` the kinds a run is told to use, then `## Open lessons by kind` and
    `## Commands`, which names `deno task engine:agent-run` (`note`, `link`, `push` and `lesson`),
    `deno task engine:lesson` and `deno task engine:experiment`.
-4. It starts the run `retro` through the run lifecycle: mode `read`, `opus` at effort `high`, in
+5. It starts the run `retro` through the run lifecycle: mode `read`, `opus` at effort `high`, in
    `~/apps/issuemill`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks
    for nothing, so its allow list (`RETRO_ALLOW` in `retro.ts`) names the commands the brief uses:
    `systemctl --user` and `journalctl --user` reads (no `git`: the start
@@ -149,15 +153,21 @@ The daily retro, in this order:
    read run refuses every command that carries `--body-file` (`SECRET_READS` in `claude-args.ts`),
    so it cannot post with `gh issue create` or `comment` itself.
 
-It prints `Expired <n> lessons.`, then the stop's line or `retro: started {"id":…,"unit":…}`.
+   When the start refuses because the account is unavailable (a usage limit, failing runs or a
+   refused sign-in holds it), it prints the reason after `retro:` and exits with 0, and a later
+   pass of the timer tries again. It does not switch to another account.
+
+Unless the day needs no retro, it prints `Expired <n> lessons.`, then the stop's line or
+`retro: started {"id":…,"unit":…}`.
 `ENGINE_BRIEFS_DIR` is required, an absolute path; without it the retro exits with 1 before it
 expires anything, on a stopped day too. Without the template, when Postgres fails, or when the
-start answers a failure, it exits with 1 as well. It takes no arguments.
+start fails for any reason but an unavailable account, it exits with 1 as well. It takes no
+arguments.
 
 The task may reach only Postgres, read files, write only the runs folder
 (`~/.local/state/issuemill/runs`) and run only `systemctl`, which reads the old engine's
 state, and `systemd-run`, which launches the run's unit. The run lives in that unit with its own
-deadline, so the task returns at once. A daily unit runs it at 00:05:
+deadline, so the task returns at once. A timer runs it every 15 minutes from 00:05:
 [install it](homelab-engine-jobs.md#the-daily-retro).
 
 ### The retro's database access

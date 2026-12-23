@@ -6,10 +6,11 @@ import { expect } from "@std/expect"
  */
 const OWN_POOL = [`infra/scripts/db-migrate.ts`, `infra/scripts/seed-data.ts`]
 
-/** The host scripts whose pass holds a session lock on a reserved connection while it queries. */
+/** The host scripts whose pass holds a lock on a connection of its own while it queries. */
 const LOCKING = [
   `infra/scripts/engine-dispatch.ts`,
   `infra/scripts/engine-import.ts`,
+  `infra/scripts/engine-retro.ts`,
   `infra/scripts/engine-review.ts`,
   `infra/scripts/engine-tick.ts`,
 ]
@@ -33,6 +34,6 @@ Deno.test(`every host script opens its Postgres pool through createHostSql`, asy
   expect(await scriptsMatching(`createHostSql(`)).toContain(`infra/scripts/engine-run.ts`)
 })
 
-Deno.test(`only the scripts that hold a reserved lock connection get a second connection`, async () => {
+Deno.test(`only the scripts that hold a lock connection get a second connection`, async () => {
   expect(await scriptsMatching(`, HOST_LOCK_POOL_MAX)`)).toEqual(LOCKING)
 })

@@ -58,6 +58,22 @@ Deno.test(`each long red main gets a line after the deploys line and before the 
   expect(digestText({ ...QUIET, redMains: [] })).toBe(QUIET_TEXT)
 })
 
+Deno.test(`each missed retro day gets a line after the red mains and before the window`, () => {
+  const redMains = [{
+    since: new Date(Date.UTC(2026, 10, 30, 2, 5)),
+    line: `main of acme/a is red.`,
+  }]
+  expect(digestText({ ...QUIET, redMains, missedRetros: [`2026-12-20`, `2026-12-21`] })).toBe(
+    [
+      `Red main holds merges since 2026-11-30 02:05 UTC: main of acme/a is red.`,
+      `No retro ran on 2026-12-20.`,
+      `No retro ran on 2026-12-21.`,
+      QUIET_TEXT,
+    ].join(`\n`),
+  )
+  expect(digestText({ ...QUIET, missedRetros: [] })).toBe(QUIET_TEXT)
+})
+
 Deno.test(`an empty day says none, the loop is running and gh could not be read`, () => {
   expect(digestText(QUIET)).toBe(QUIET_TEXT)
 })

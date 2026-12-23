@@ -225,6 +225,24 @@ Deno.test(`stopped deploys open the report, and a reader that fails leaves them 
   expect((await main([], w.deps)).text).not.toContain(`Deploys stopped`)
 })
 
+Deno.test(`missed retro days open the report, and a reader that fails leaves them out`, async () => {
+  const w = world(QUIET)
+  const seen: Date[][] = []
+  w.deps.missedRetros = (since, now) => {
+    seen.push([since, now])
+    return Promise.resolve([`2026-12-21`])
+  }
+  const outcome = await main([], w.deps)
+  expect(seen).toEqual([[new Date(NOW.getTime() - 86_400_000), NOW]])
+  expect(outcome.text.split(`\n`)[0]).toBe(`No retro ran on 2026-12-21.`)
+  w.deps.missedRetros = () => Promise.resolve([])
+  const none = await main([`--store`], w.deps)
+  expect(none.text).not.toContain(`No retro ran`)
+  expect(`missedRetros` in w.stored[0].facts).toBe(false)
+  w.deps.missedRetros = () => Promise.reject(new Error(`unreadable`))
+  expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
+})
+
 Deno.test(`long red mains open the report, and a reader that fails leaves them out`, async () => {
   const w = world(QUIET)
   const since = new Date(Date.UTC(2026, 10, 30, 2, 5))

@@ -85,6 +85,9 @@ first, as `Red main holds merges since 2026-11-30 02:05 UTC: main of spy4x/seed 
 spy4x/seed#1636 is queued.`: the streak's start is `since` in `tick_red_mains`, and the fix is
 `running` (a lead run claimed it), `queued`, `held: <the queue's reason>`, `held: not in the
 queue`, or the line says main `has no fix issue yet`. A reader that fails leaves these lines out.
+Then each engine day that ended in the window with no retro gets `No retro ran on 2026-12-21.`,
+oldest first. Failed and usage-limited retros do not count, a day with no earlier counted retro is
+not named, and a reader that fails leaves these lines out.
 Then it gives the window's start, as `Since 2026-11-16 02:00 UTC`, and up to three lines about how the
 window's runs ended:
 
