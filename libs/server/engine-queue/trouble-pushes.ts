@@ -127,8 +127,8 @@ async function pushGhFailures(deps: TroubleDeps, sites: Map<string, string[]>): 
       title: `Engine: ${site}`,
       body: [
         `${site}: ${issues.join(`, `)}.`,
-        `The tick treated the failed read as empty and held or dropped the item; the next push ` +
-        `about this read is tomorrow.`,
+        `The tick skipped each item this pass; it stays queued and is read again on a later ` +
+        `pass. The next push about this read is tomorrow.`,
       ].join(`\n`),
     }, null)
     deps.log(`${LOG} ${site}: ${outcome.detail}`)

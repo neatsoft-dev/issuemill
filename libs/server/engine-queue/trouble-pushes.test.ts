@@ -21,7 +21,11 @@ const decision = (
   issue: string | null = `acme/${project}#1`,
 ): Decision => ({ kind, reason, project, issue, rank: null, waitsOn: [] })
 
-const ghFailed = (project = `shop`) => [decision(DecisionKind.Dropped, SITE, project)]
+/** A pass that skips an item for a failed read and starts another, so no "nothing to start" push. */
+const ghFailed = (project = `shop`) => [
+  decision(DecisionKind.Skipped, SITE, project),
+  decision(DecisionKind.Start, `start`, project, `acme/${project}#9`),
+]
 const allHeld = (project = `shop`) => [
   decision(DecisionKind.Skipped, `shop has 0 of 1 lead runs`, project),
   decision(DecisionKind.Skipped, `shop has 0 of 1 lead runs`, project, `acme/${project}#2`),
@@ -62,6 +66,9 @@ Deno.test(`gh-1: a failed gh read of a live project sends one urgent push and ma
   expect(pushes[0].kind).toBe(PushKind.Urgent)
   expect(pushes[0].title).toBe(`Engine: ${NAMED}`)
   expect(pushes[0].body).toContain(`acme/shop#1`)
+  expect(pushes[0].body).toContain(
+    `The tick skipped each item this pass; it stays queued and is read again on a later pass.`,
+  )
   expect(pushes[0].body).toContain(`next push about this read is tomorrow`)
   expect(marks.get(ghKey(NAMED))).toBe(TODAY)
 })
@@ -103,7 +110,7 @@ Deno.test(`gh-6: a pass without failed gh reads sends no gh push`, async () => {
 
 Deno.test(`gh: two items failing the same read send one push naming both`, async () => {
   const { deps, pushes } = fake()
-  const other = decision(DecisionKind.Dropped, SITE, `shop`, `acme/shop#2`)
+  const other = decision(DecisionKind.Skipped, SITE, `shop`, `acme/shop#2`)
   await troublePushes([...ghFailed(), other], deps)
   expect(pushes).toHaveLength(1)
   expect(pushes[0].body).toContain(`acme/shop#1, acme/shop#2`)
@@ -113,7 +120,7 @@ Deno.test(`gh: each failed read site gets its own push and mark, refs left out`,
   const { deps, marks, pushes } = fake({ live: [`shop`, `seed`] })
   const closes = decision(DecisionKind.Skipped, `gh could not read what spy4x/seed#4 closes`)
   const other = decision(DecisionKind.Skipped, `gh could not read what spy4x/seed#5 closes`)
-  await troublePushes([...ghFailed(), closes, other, decision(DecisionKind.Start, `start`)], deps)
+  await troublePushes([...ghFailed(), closes, other], deps)
   expect(pushes.map((push) => push.title)).toEqual([
     `Engine: ${NAMED}`,
     `Engine: gh could not read what an issue closes`,
@@ -219,7 +226,7 @@ Deno.test(`dry: a nothing-to-start push that did not go out sets no mark`, async
 Deno.test(`no live project reads no mark and sends nothing`, async () => {
   const { deps, pushes } = fake({ live: [] })
   deps.marks.get = () => Promise.reject(new Error(`read a mark`))
-  await troublePushes([...ghFailed(), ...allHeld()], deps)
+  await troublePushes([ghFailed()[0], ...allHeld()], deps)
   expect(pushes).toEqual([])
 })
 
@@ -230,7 +237,7 @@ Deno.test(`err: a pusher that throws logs a line and the other push still runs`,
     calls++
     return Promise.reject(new Error(`ntfy down`))
   }
-  await troublePushes([...ghFailed(), ...allHeld()], deps)
+  await troublePushes([ghFailed()[0], ...allHeld()], deps)
   expect(calls).toBe(2)
   expect(marks.size).toBe(0)
   expect(log).toEqual([
@@ -243,7 +250,7 @@ Deno.test(`err: a store that throws logs a line and throws nothing`, async () =>
   const { deps, log, pushes } = fake()
   deps.marks.get = () => Promise.reject(new Error(`db away`))
   deps.live = () => Promise.resolve(new Set([`shop`]))
-  await troublePushes([...ghFailed(), ...allHeld()], deps)
+  await troublePushes([ghFailed()[0], ...allHeld()], deps)
   expect(pushes).toEqual([])
   expect(log).toEqual([
     `trouble-push: the gh push failed: db away`,

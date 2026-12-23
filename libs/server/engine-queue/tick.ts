@@ -445,8 +445,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * idle-held, or its last runs parked with nothing done (`holds.ts`), checked next; no lead slot;
  * `gh` could not read its issue; its body
  * names more than {@link PIPELINES_MAX} "Needs pipelines" lines, or Woodpecker could not read one;
- * `gh` could not read its blockers or the pull requests it names; a pull request its handoff names
- * still has checks running; or
+ * `gh` could not read its blockers, its parent or the pull requests it names; a pull request its
+ * handoff names still has checks running; or
  * a run started or continued earlier in the pass on its issue), `dropped` (closed or no longer a
  * candidate), `waiting` (on its unmet "Needs pipelines" lines,
  * checked first, else with its blockers and the owner's fresh open pull requests it names; an item
