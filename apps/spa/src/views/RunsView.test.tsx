@@ -33,6 +33,8 @@ const NAMES = [
   `HTMLTextAreaElement`,
   `IntersectionObserver`,
   `getComputedStyle`,
+  `ResizeObserver`,
+  `innerHeight`,
 ] as const
 const own = Object.fromEntries(
   NAMES.map((name) => [name, (globalThis as Record<string, unknown>)[name]]),
@@ -70,6 +72,9 @@ beforeAll(() => {
     IntersectionObserver: window.IntersectionObserver,
     // The table asks whether it scrolls sideways.
     getComputedStyle: window.getComputedStyle.bind(window),
+    // The table keeps only the rows near the viewport.
+    ResizeObserver: window.ResizeObserver,
+    innerHeight: 768,
     fetch: (input: string | URL | Request) => {
       const url = new URL(input instanceof Request ? input.url : input, `http://app.localhost/`)
       if (url.pathname !== `/api/engine/runs`) return Promise.resolve(Response.json({}))
