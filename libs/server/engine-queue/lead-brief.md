@@ -95,7 +95,7 @@ Settle these in the brief:
   scoped test once plus format, lint and type check; run a test file that took over 3 minutes only
   once, even after a fix, then only its failed tests; leave the full check, whole integration files
   and browser tests to CI, saying so in the PR body. Brief reviewers the same. Before
-  review, run any guards task `AGENTS.md` names, loaded or not.
+  review, run the guards task (`AGENTS.md`), loaded or not.
 - Before review, the PR body holds two lists. `New tests`: each new test, run on the old
   code (loaded or not), with its failing assertion, never a missing import or timeout; one that
   cannot fail there (a new module, behaviour kept) gives a red `Mutation:` line instead. `Siblings`:

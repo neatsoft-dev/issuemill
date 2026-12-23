@@ -449,8 +449,8 @@
       "description": "Fails on a new upper bound on a duration measured from the clock in a tracked test file, beyond infra/scripts/clock-check.allow"
     },
     "guards": {
-      "command": "deno task test tests/*.test.ts",
-      "description": "The fast repo-wide guards: the focused-test and clock-bound checks and the top-level tests/*.test.ts. Run before asking for review",
+      "command": "deno task test tests/*.test.ts i18n/i18n.test.ts apps/mpa/site.test.ts apps/mpa/docs-site.test.ts libs/server/engine-runs/harness.test.ts",
+      "description": "The fast repo-wide guards: the focused-test and clock-bound checks, the top-level tests/*.test.ts, and the translation, page, guide and lead-brief checks. Run after the last merge of main, before asking for review",
       "dependencies": ["only:check", "clock:check"]
     },
     "fmt:fix": {
