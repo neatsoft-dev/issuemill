@@ -1617,6 +1617,7 @@ Deno.test(`named pulls come in one query; an issue or a ref GitHub cannot find i
     author: { login: `acme` },
     updatedAt: `2026-12-09T00:00:00Z`,
     closingIssuesReferences: { nodes: [{ number: 5, repository: { nameWithOwner: `acme/shop` } }] },
+    files: { nodes: [{ path: `a/b.ts` }], pageInfo: { hasNextPage: false } },
   })
   fake.namedPulls.set(`acme/seed#4`, {
     state: `MERGED`,
@@ -1624,11 +1625,19 @@ Deno.test(`named pulls come in one query; an issue or a ref GitHub cannot find i
     updatedAt: `2026-12-01T00:00:00Z`,
     closingIssuesReferences: { nodes: [] },
   })
+  // More files than the first 100, and no list at all, both read as unknown.
+  fake.namedPulls.set(`acme/seed#5`, {
+    state: `OPEN`,
+    author: null,
+    updatedAt: `2026-12-01T00:00:00Z`,
+    files: { nodes: [{ path: `a/b.ts` }], pageInfo: { hasNextPage: true } },
+  })
   const pulls = await github.namedPulls([
     `acme/seed#1`,
     `acme/seed#2`,
     `acme/seed#3`,
     `acme/seed#4`,
+    `acme/seed#5`,
   ])
   expect(pulls).toEqual(
     new Map([
@@ -1637,14 +1646,26 @@ Deno.test(`named pulls come in one query; an issue or a ref GitHub cannot find i
         author: `acme`,
         updatedAt: `2026-12-09T00:00:00Z`,
         closes: [`acme/shop#5`],
+        files: [`a/b.ts`],
       }],
       [`acme/seed#4`, {
         state: `MERGED`,
         author: null,
         updatedAt: `2026-12-01T00:00:00Z`,
         closes: [],
+        files: null,
+      }],
+      [`acme/seed#5`, {
+        state: `OPEN`,
+        author: null,
+        updatedAt: `2026-12-01T00:00:00Z`,
+        closes: [],
+        files: null,
       }],
     ]),
+  )
+  expect(fake.calls[0].join(` `)).toContain(
+    `files(first: 100) { nodes { path } pageInfo { hasNextPage } }`,
   )
   expect(fake.calls.length).toBe(1)
 })

@@ -372,13 +372,14 @@ export function textBlockers(body: string, comments: readonly Comment[], own: st
 }
 
 /**
- * The body and the owner's newest {@link COMMENTS_MAX} comments, each cut to {@link TEXT_MAX} with
- * its fenced code blanked: the texts an issue says what it waits on in.
+ * The body and the owner's newest {@link COMMENTS_MAX} comments, each cut to {@link TEXT_MAX} and
+ * passed through `read`, by default blanking its fenced code: the texts an issue says what it waits
+ * on in.
  */
-function ownerTexts(body: string, comments: readonly Comment[]): string[] {
+function ownerTexts(body: string, comments: readonly Comment[], read = unfenced): string[] {
   const owner = install().owner
   const owners = comments.filter((c) => c.author?.login === owner).slice(-COMMENTS_MAX)
-  return [body, ...owners.map((c) => c.body)].map((text) => unfenced(text.slice(0, TEXT_MAX)))
+  return [body, ...owners.map((c) => c.body)].map((text) => read(text.slice(0, TEXT_MAX)))
 }
 
 /** The most refs an issue's text names that the start check reads; the rest are not read. */
@@ -399,6 +400,71 @@ export function namedRefs(body: string, comments: readonly Comment[], own: strin
   return [...new Set(refs)].filter((ref) => ref !== own).slice(0, NAMED_REFS_MAX)
 }
 
+/**
+ * The words that declare a wait: a base ("based on", "stacked") or a blocker ("blocked by",
+ * "needs", "merge after"). "needs to" and "blocked by it" or "by this" (no "PR" after it)
+ * declare nothing.
+ */
+const WAIT_WORDS = String.raw`(?<![a-z])(?:base|based on|stacked|on top of|builds? on|built on|` +
+  String.raw`depends on|branch(?:ed)? from|blocked (?:by|on)` +
+  String.raw`(?![\s*_]+(?:this(?! (?:pr|pull request)\b)|it)(?![a-z]))|` +
+  String.raw`wait(?:s|ing)? on|needs(?![ \t]+to(?![a-z]))|(?:start|land|merge)s? after)(?![a-z])`
+
+/** The first {@link WAIT_WORDS} of a line. */
+const WAIT_PHRASE = new RegExp(WAIT_WORDS, `i`)
+
+/** A line that ends with {@link WAIT_WORDS}: only marks, or "PR" or "pull request", follow them. */
+const WAIT_OPEN = new RegExp(
+  String.raw`${WAIT_WORDS}[^a-z0-9#]*(?:(?:prs?|pull requests?)(?![a-z])[^a-z0-9#]*)?$`,
+  `i`,
+)
+
+/**
+ * The issues and pull requests an issue's text says it waits on or builds on, such as `Base PR: #8`
+ * or `Blocked by PR #8`, in the texts {@link namedRefs} reads: each ref after the first
+ * {@link WAIT_PHRASE} of its line; each ref of the next block, up to its blank line, when the words
+ * end their line ({@link WAIT_OPEN}) or a colon ends it; and a "Needs first:" paragraph's pull
+ * request URLs too. One pass over the lines, so linear.
+ */
+export function declaredWaits(body: string, comments: readonly Comment[], own: string): string[] {
+  return ownerTexts(body, comments).flatMap((raw) => {
+    const text = raw.replace(PULL_URL, ` $1#$2`)
+    // `open`: the block after a phrase has not started yet; `block`: inside it.
+    let open = false
+    let block = false
+    const waits = text.split(`\n`).flatMap((line) => {
+      // `trim`, not `BLANK`: a body's lines may end with `\r`.
+      if (!line.trim()) {
+        block = false
+        return []
+      }
+      block ||= open
+      const phrase = WAIT_PHRASE.exec(line)
+      const rest = block ? line : phrase ? line.slice(phrase.index + phrase[0].length) : ``
+      open = WAIT_OPEN.test(line) || (!!phrase && /:[\s*_]*$/.test(line))
+      return refsIn(rest, own)
+    })
+    return [...needsFirst(text, own), ...waits]
+  })
+}
+
+/**
+ * Whether the body or the owner's comments, fenced code included (a pasted log names files), name
+ * one of `paths`, by its full path or its file name as a whole token: `tick.ts:360` and
+ * `a/tick.ts` name `libs/x/tick.ts`, `mytick.ts` and `tick.ts.snap` do not. A full path holds the
+ * file name after a `/`, so the name is all it looks for.
+ */
+export function namesFile(
+  body: string,
+  comments: readonly Comment[],
+  paths: readonly string[],
+): boolean {
+  if (paths.length === 0) return false
+  const names = paths.map((path) => RegExp.escape(path.slice(path.lastIndexOf(`/`) + 1)))
+  const named = new RegExp(String.raw`(?<![\w$+@~-]|\w\.)(?:${names.join(`|`)})(?!\.?[\w-])`)
+  return ownerTexts(body, comments, (text) => text).some((text) => named.test(text))
+}
+
 /** A pull request an issue names, as `GitHub.namedPulls` reads it. */
 export interface NamedPull {
   /** `OPEN`, `MERGED` or `CLOSED`. */
@@ -408,6 +474,8 @@ export interface NamedPull {
   updatedAt: string
   /** The issues it closes, as `owner/repo#n`. */
   closes: string[]
+  /** The paths it changes; `null` when GitHub gave no list or there are more than 100. */
+  files: string[] | null
 }
 
 /** How long after its last update the owner's open pull request still holds an issue naming it. */
@@ -421,7 +489,8 @@ export const pullFresh = (updatedAt: string, now: Date) =>
  * The pull requests of `pulls` that `own` waits on, sorted: each one open, by the installation's
  * owner, updated within {@link PULL_HOLD_MS} before `now`, and closing no issue that `canon` maps
  * to `own` (that one is a claim on `own`, not a base). A merged, closed, outsider's or stale pull
- * request never holds it.
+ * request never holds it. `cyclicPulls` (`pull-cycles.ts`) then releases the ones whose closed
+ * issue waits on `own`.
  */
 export function pullHolds(
   pulls: ReadonlyMap<string, NamedPull>,

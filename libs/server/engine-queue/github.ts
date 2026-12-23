@@ -945,6 +945,10 @@ const PullNodes = type({
         "closingIssuesReferences?": {
           nodes: type({ number: `number`, repository: { nameWithOwner: `string` } }).array(),
         },
+        "files?": type({
+          nodes: type({ path: `string` }).array(),
+          pageInfo: { hasNextPage: `boolean` },
+        }).or(`null`),
       }).or(`null`),
     }).or(`null`),
   },
@@ -956,7 +960,8 @@ const PullNodes = type({
  */
 function pullQuery(pairs: readonly [repo: string, n: string][]): string {
   const pull = `state author { login } updatedAt ` +
-    `closingIssuesReferences(first: 25) { nodes { number repository { nameWithOwner } } }`
+    `closingIssuesReferences(first: 25) { nodes { number repository { nameWithOwner } } } ` +
+    `files(first: 100) { nodes { path } pageInfo { hasNextPage } }`
   const fields = pairs.map(([repo, n], index) => {
     const [owner, name] = repo.split(`/`)
     return `p${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${
@@ -1789,6 +1794,9 @@ export function ghCli(exec: Exec): GitHub {
           closes: (node.closingIssuesReferences?.nodes ?? []).map((closed) =>
             `${closed.repository.nameWithOwner}#${closed.number}`
           ),
+          files: node.files && !node.files.pageInfo.hasNextPage
+            ? node.files.nodes.map(({ path }) => path)
+            : null,
         })
       }
       return pulls

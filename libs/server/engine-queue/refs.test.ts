@@ -521,6 +521,7 @@ const fresh = (over: Partial<NamedPull> = {}): NamedPull => ({
   author: `acme`,
   updatedAt: new Date(NOW_PULLS.getTime() - DAY).toISOString(),
   closes: [`acme/shop#99`],
+  files: [],
   ...over,
 })
 

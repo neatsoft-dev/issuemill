@@ -353,7 +353,10 @@ Any other database error still fails the whole pass, which starts nothing.
    `engine_runs`) named in `prs` merged (`finished-blockers.ts`): a library issue can stay open on
    the waiting issue's own work. Only such blockers cost a `gh pr view`, and a failed read counts
    as not merged. When the call fails, the pass logs one line, records nothing and queues no item
-   again for its blockers. A new plan never moves a queued item with
+   again for its blockers. Then a row whose reason is the queue's own `blocked by <refs>`, and
+   whose still open refs are all pull requests that would no longer hold it because of such a
+   loop, is queued again (`queued <issue> again: <refs> closes an issue that waits on it`); a
+   wait a run declared stays. A new plan never moves a queued item with
    a merge to finish to `waiting`, and does not drop one with `merge_after` or with merges a parked
    run stored that it no longer lists;
    `merge_stopped` alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no
@@ -506,8 +509,21 @@ Any other database error still fails the whole pass, which starts nothing.
      request merging or closing wakes it like a closed blocker; so does the pull request staying
      open with no update for over 7 days (reason `<refs> untouched for over 7 days`), so an
      abandoned one never holds the item for good. `gh` failing that read skips the
-     item (reason `gh could not read the pull requests it names`). An item with a merge to finish
-     skips this check, the two above and the next one: its gate passed with those issues open;
+     item (reason `gh could not read the pull requests it names`). Such a pull request does not
+     hold the item when an issue it closes is blocked by the item on GitHub, so that each would wait
+     on the other, and two more things are true: the item's texts declare no wait on it, and name
+     none of the files it changes, by path or file name, fenced code included. A declared wait is a
+     blocker line or "Needs first:" paragraph, or the pull request (`#n` or URL) after one of these
+     words on its line, outside fenced code: "blocked by", "blocked on", "wait on", "waits on",
+     "waiting on", "needs", "start after", "land after", "merge after", "base", "based on",
+     "stacked", "on top of", "build on", "builds on", "built on", "depends on", "branch from" or
+     "branched from" (each "after" word with or without a final "s"). "needs to", "blocked by it"
+     and "blocked by this" (unless "PR" or "pull request" follows) are none of these. When the words
+     end their line (only punctuation, or "PR" or "pull request", follows) or a colon ends it, every
+     ref in the next block, up to its blank line, counts too. A pull request with over 100 changed files, or a
+     closed issue whose blockers `gh` cannot read, holds as before (`pull-cycles.ts`). An item with
+     a merge to finish skips this check, the two above and the next one: its gate passed with those
+     issues open;
    - `waiting`, after the blockers and only when nothing above holds it: it is an umbrella whose
      open children all carry `manual`, which only the owner works, so a lead would merge nothing
      (`manual-children.ts`). Its children are its GitHub sub-issues (one REST read, up to 100)

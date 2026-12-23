@@ -5,6 +5,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { emptyParkHeld, HOLD_UNTIL_UNPAUSED, projectHeld } from "@server/engine-queue/holds.ts"
+import { AGENT_REMOVED } from "@server/engine-queue/owner-held.ts"
 import { readInputs, readParked } from "@server/engine-queue/mirror.ts"
 import { MANUAL_CHILDREN } from "@server/engine-queue/manual-children.ts"
 import { unreadClosing } from "@server/engine-queue/overlap.ts"
@@ -436,6 +437,128 @@ Deno.test(`an item whose named pull requests gh cannot read is skipped with a re
       DecisionKind.Skipped,
       UNREAD_PULLS,
     ])
+  })
+})
+
+/**
+ * #1 repairs the owner's open PR #20, which closes #99. `block` makes GitHub say #99 is blocked by
+ * #1, so that each would wait on the other.
+ */
+function repair(body = `Repairs #20.`) {
+  const fake = github(issue(1, [`p1-critical`]))
+  const view = { ...fake.view(issue(1, [`p1-critical`]), SHOP), body }
+  fake.views.set(`${SHOP}#1`, view)
+  fake.views.set(`${SHOP}#20`, fake.view(issue(20), SHOP))
+  fake.namedPulls.set(`${SHOP}#20`, {
+    ...OPEN_PULL,
+    files: { nodes: [{ path: `cn/join.ts` }], pageInfo: { hasNextPage: false } },
+  })
+  const block = () =>
+    fake.blockedBy.set(`${SHOP}#99`, [
+      { number: 1, state: `open`, repository_url: `https://api.github.com/repos/${SHOP}` },
+    ])
+  return { fake, view, block }
+}
+
+const AGAIN = `queued ${SHOP}#1 again: ${SHOP}#20 closes an issue that waits on it`
+const rowStates = async (sql: postgres.Sql) =>
+  (await items(sql)).map((q) => [q.issue, q.status, q.waits_on])
+const WAITS = [[`${SHOP}#1`, QueueStatus.Waiting, [`${SHOP}#20`]]]
+const kinds = (result: TickResult | null) => result?.decisions.map((d) => d.kind)
+
+Deno.test(`an item naming a pull request whose issue waits on it would start`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const { fake, block } = repair()
+    block()
+    expect(kinds(await tick(deps(sql, fake)))).toEqual([DecisionKind.WouldStart])
+  })
+})
+
+Deno.test(`a row waiting on a pull request whose issue waits on it is queued again once, and would start`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const { fake, block } = repair()
+    await tick(deps(sql, fake))
+    expect(await rowStates(sql)).toEqual(WAITS)
+    block()
+    const second = await tick(deps(sql, fake))
+    expect(second?.lines).toContain(AGAIN)
+    expect(kinds(second)).toEqual([DecisionKind.WouldStart])
+    const third = await tick(deps(sql, fake))
+    expect(third?.lines).not.toContain(AGAIN)
+    expect(kinds(third)).toEqual([DecisionKind.WouldStart])
+  })
+})
+
+Deno.test(`an unreadable blocker list of the closed issue keeps the wait until it can be read`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const { fake, block } = repair()
+    block()
+    fake.failing.add(`${SHOP}#99`)
+    await tick(deps(sql, fake))
+    await tick(deps(sql, fake))
+    expect(await rowStates(sql)).toEqual(WAITS)
+    fake.failing.delete(`${SHOP}#99`)
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(AGAIN)
+    expect(kinds(result)).toEqual([DecisionKind.WouldStart])
+  })
+})
+
+Deno.test(`of two pull requests only the one that is no loop holds, and a row on both stays`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const real = {
+      ...OPEN_PULL,
+      closingIssuesReferences: { nodes: [{ number: 98, repository: { nameWithOwner: SHOP } }] },
+    }
+    const { fake, block } = repair(`Repairs #20, after #21.`)
+    fake.views.set(`${SHOP}#21`, fake.view(issue(21), SHOP))
+    fake.namedPulls.set(`${SHOP}#21`, real)
+    await tick(deps(sql, fake))
+    const both = [[`${SHOP}#1`, QueueStatus.Waiting, [`${SHOP}#20`, `${SHOP}#21`]]]
+    expect(await rowStates(sql)).toEqual(both)
+    block()
+    const result = await tick(deps(sql, fake))
+    expect(await rowStates(sql)).toEqual(both)
+    expect(result?.lines.filter((line) => line.includes(`again`))).toEqual([])
+    // Planned afresh, the item waits on the real one only.
+    await sql`DELETE FROM queue_items`
+    await tick(deps(sql, fake))
+    expect(await rowStates(sql)).toEqual([[`${SHOP}#1`, QueueStatus.Waiting, [`${SHOP}#21`]]])
+  })
+})
+
+Deno.test(`an item released from a loop is still not started when claimed or held by the owner`, async () => {
+  await withSchema(async (sql) => {
+    // The owner's hold is read for live projects only.
+    await liveShop(sql)
+    await ownUsage(sql)
+    const { fake, view, block } = repair()
+    await tick(deps(sql, fake))
+    expect(await rowStates(sql)).toEqual(WAITS)
+    block()
+    fake.history.set(`${SHOP}#1`, [{
+      __typename: `UnlabeledEvent`,
+      createdAt: `2026-11-11T05:00:00Z`,
+      label: { name: `manual` },
+    }, {
+      __typename: `IssueComment`,
+      createdAt: `2026-11-11T05:01:00Z`,
+      body: `<!-- agent --> relabelled`,
+      author: { login: `acme` },
+    }])
+    const held = await tick(deps(sql, fake))
+    expect(held?.lines).toContain(AGAIN)
+    expect(kinds(held)).toEqual([DecisionKind.Skipped, DecisionKind.Stopped])
+    expect(held?.decisions[0].reason).toContain(AGENT_REMOVED)
+    fake.history.delete(`${SHOP}#1`)
+    fake.views.set(`${SHOP}#1`, { ...view, labels: [{ name: `in-progress` }] })
+    const claimed = kinds(await tick(deps(sql, fake)))
+    expect(claimed).toContain(DecisionKind.Dropped)
+    expect(claimed).not.toContain(DecisionKind.Start)
   })
 })
 

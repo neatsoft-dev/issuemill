@@ -242,7 +242,7 @@ export async function refreshBlockers(
 }
 
 /** The waiting rows of `rows`, lowest rank first. */
-const waitingByRank = (rows: Rows) =>
+export const waitingByRank = (rows: Rows) =>
   [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
 

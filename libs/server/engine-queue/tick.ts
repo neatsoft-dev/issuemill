@@ -105,6 +105,7 @@ import {
   settledIssues,
 } from "./plan.ts"
 import { planners } from "./planners.ts"
+import { cyclicPulls, requeueCycles } from "./pull-cycles.ts"
 import {
   anotherRunWorks,
   blockedReason,
@@ -290,7 +291,8 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * make it wait, named in the reason. Last, the refs its text names that are no open blocker
  * ({@link namedRefs}) are read in one call, none when there are none, and the owner's fresh open
  * pull requests among them that do not close it ({@link pullHolds}) make it wait too, with its
- * blockers; a failed read skips it. With nothing to wait on, an umbrella whose open children are
+ * blockers; a failed read skips it. One of them whose closed issue waits on the item does not
+ * ({@link cyclicPulls}). With nothing to wait on, an umbrella whose open children are
  * all `manual` waits on them ({@link manualChildren}); a failed read of its children starts it.
  */
 async function check(
@@ -364,7 +366,9 @@ async function check(
   if (named.length > 0) {
     const pulls = await github.namedPulls(named).catch(() => null)
     if (!pulls) return { kind: DecisionKind.Skipped, reason: UNREAD_PULLS }
-    for (const ref of pullHolds(pulls, item.issue, now, canon)) known.add(ref)
+    const holds = pullHolds(pulls, item.issue, now, canon)
+    const cyclic = await cyclicPulls(github, item.issue, view, pulls, holds, canon)
+    for (const ref of holds) if (!cyclic.has(ref)) known.add(ref)
   }
   const waitsOn = [...known].sort()
   if (waitsOn.length > 0) {
@@ -965,6 +969,7 @@ async function buildQueue(
       now,
       finished.finished,
     ),
+    ...await requeueCycles(rows, github, refreshed.states, finished.finished, canon, now),
   ]
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .length
