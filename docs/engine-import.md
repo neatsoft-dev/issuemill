@@ -50,6 +50,9 @@ right after another one changes nothing.
 | `engine_transcript_files` | transcript file        | Offset and modification time take the new value                                                          |
 | `engine_pr_stats`         | linked PR              | `checked_at` takes the new time; the fields read from GitHub take its values, or keep theirs when it failed |
 
+Triggers on `engine_api_calls` keep `engine_api_call_bins`, each session's calls and cost per 15
+minutes, equal to the calls through every write. The overview's daily spend sums those bins.
+
 A fork or a resume copies earlier lines into its new transcript with their `sessionId` field
 unchanged. A message, API call or tool call from such a copied line belongs to the session the line
 names, as in the old engine, whose incremental import always read the original first: the original
