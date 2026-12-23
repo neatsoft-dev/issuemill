@@ -278,7 +278,11 @@ describe("the pull after a hint", () => {
 })
 
 /** A change check over fakes; `sequences` is what the next read of the groups list answers. */
-function checkHarness(open: string | null, settings: string | null = null) {
+function checkHarness(
+  open: string | null,
+  settings: string | null = null,
+  engine?: { refresh(): Promise<void> },
+) {
   const calls: string[] = []
   const sequences: Record<string, string> = { home: "1", team: "5" }
   const groups = signal<readonly { id: string; changeSequence: string }[]>([])
@@ -304,6 +308,7 @@ function checkHarness(open: string | null, settings: string | null = null) {
       refresh: () => Promise.resolve(void calls.push("members")),
     },
     notifications: { refresh: () => Promise.resolve(void calls.push("notifications")) },
+    engine,
   })
   /** Runs one check and returns only what that check read. */
   const run = async (full: boolean) => {
@@ -362,6 +367,38 @@ describe("the change check of a page with no socket", () => {
 
   it("reads the notes on the first check when no full pull came before it", async () => {
     const { run } = checkHarness("team")
+
+    expect(await run(false)).toEqual(["flush", "groups", "notes"])
+  })
+
+  it("reads the open engine pages on every check, though no group's sequence moved", async () => {
+    let reads = 0
+    const { run } = checkHarness(null, null, { refresh: () => Promise.resolve(void reads++) })
+
+    await run(false)
+    await run(false)
+
+    expect(reads).toBe(2)
+  })
+
+  it("ends only once the engine pages are read, so a slow read is never overtaken", async () => {
+    const read = Promise.withResolvers<void>()
+    const { run } = checkHarness(null, null, { refresh: () => read.promise })
+    let ended = false
+
+    const check = run(false).then(() => ended = true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const endedEarly = ended
+    read.resolve()
+    await check
+
+    expect(endedEarly).toBe(false)
+  })
+
+  it("still reads the open group's notes when the engine pages cannot be read", async () => {
+    const { run } = checkHarness("team", null, {
+      refresh: () => Promise.reject(new Error(`unreachable`)),
+    })
 
     expect(await run(false)).toEqual(["flush", "groups", "notes"])
   })
