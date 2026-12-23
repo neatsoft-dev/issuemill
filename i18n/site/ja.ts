@@ -140,8 +140,7 @@ export default {
   "PostFigure.QueueOrder.caption":
     "キュー本来のルールを、すべてのIssueが開いている1つのリポジトリに絞ったものです。選んだ内容はこのページの外に出ません。",
   "PostFigure.QueueOrder.fallback":
-    "記事の例では、#105（p1-critical）が次に開始し、#102（p1-tooling）はマイルストーンを待ち、#103は#104を待ち、#104はキューに入り、#101はマイルストーンに作業がある間は計画に入りません。",
-  "PostFigure.QueueOrder.held": "マイルストーン待ち",
+    "記事の例では、#105（p1-critical）が次に開始し、#103は#104を待ち、#104はキューに入り、#102（p1-tooling）はマイルストーンの後ろに並び、#101はマイルストーンに作業がある間は計画に入りません。",
   "PostFigure.QueueOrder.issue101": "メモをCSVで書き出す",
   "PostFigure.QueueOrder.issue102": "テストスクリプトを速くする",
   "PostFigure.QueueOrder.issue103": "登録ページ",
@@ -167,7 +166,8 @@ export default {
     "バックログ：マイルストーンに開始できる作業がなくなったら計画に入ります。",
   "PostFigure.QueueOrder.why.low": "p4-lowはマイルストーン内でなければキューに入りません。",
   "PostFigure.QueueOrder.why.milestone": "マイルストーン内、古い順。",
-  "PostFigure.QueueOrder.why.tooling": "p1-toolingが2番目。",
+  "PostFigure.QueueOrder.why.tooling":
+    "p1-toolingはマイルストーンの後。マイルストーンが待機中か、先に必要とする場合は前。",
   "PostFigure.WeeklyPace.ahead": { "other": "均等なペースより {points} ポイント先行しています。" },
   "PostFigure.WeeklyPace.behind": { "other": "均等なペースより {points} ポイント遅れています。" },
   "PostFigure.WeeklyPace.caption":
@@ -512,7 +512,7 @@ export default {
     "各アカウントには、ドル建ての1日の上限額があります。週のペースは作業の順位付けに使うだけで、何も止めません。",
   "Dev.queueTitle": "キューが次の Issue を選ぶしくみ",
   "Dev.queueOrder":
-    "キューが読み込むのは、ご自身が作成したオープンな GitHub の Issue だけで、ほかの人が書いた Issue は読み込みません。最初は <code>p1-critical</code> ラベルの Issue です。次に期日が最も早いマイルストーンが来て、<code>p1-tooling</code> ラベルの付いたツールの修正は、その作業が終わるまで待ちます。マイルストーンがなければ、バックログから取ります。",
+    "キューが読み込むのは、ご自身が作成したオープンな GitHub の Issue だけで、ほかの人が書いた Issue は読み込みません。最初は <code>p1-critical</code> ラベルの Issue です。次に期日が最も早いマイルストーンが来ます。<code>p1-tooling</code> ラベルの付いたツールの修正は、マイルストーンが使わない実行枠に入り、マイルストーンが先に必要とする場合はその前に来ます。マイルストーンがなければ、バックログから取ります。",
   "Dev.queuePlan":
     "計画用の実行（これも Claude Code です）が、各リポジトリのバックログの順番を決めます。コードはその順番に沿って選びます。次の計画用の実行までは、新しい Issue の順位はコードが自分で決めます。",
   "Dev.queueBlocked":
@@ -863,7 +863,7 @@ export default {
     "同じページの「配分」で、2つのモードから1つを選びます。配分モードでは、直近24時間で見て、空いた実行枠を重みに応じて分けます。厳密モードでは、設定した順番で割り当てます。",
   "HiwQueue.decidesTitle": "決め方",
   "HiwQueue.decides1":
-    "プロジェクトの中では、重大な作業が最初です。その後に期日が最も近いマイルストーンの Issue、さらに残りのバックログが、計画用の実行が最後に決めた順番で続きます。エージェントが使うツールの修正は、マイルストーンに作業が残っている間は待ちます。ただし、マイルストーンがその修正を必要とする場合は別です。",
+    "プロジェクトの中では、重大な作業が最初です。その後に期日が最も近いマイルストーンの Issue、さらに残りのバックログが、計画用の実行が最後に決めた順番で続きます。エージェントが使うツールの修正は、マイルストーンが使わない実行枠に入り、マイルストーンが先に必要とする場合はその前に来ます。",
   "HiwQueue.decides2":
     "プロジェクトの間では、設定した最長の待ち時間を過ぎたプロジェクトが最初、次に「今日の重点」の印が付いたプロジェクトです。その後、配分モードでは、重みに対する実行時間が最も少ないプロジェクトが続きます。2 つが近いときは、それぞれのアカウントの<pace>週のペース</pace>で決まります。厳密モードでは、設定した順番で決まります。",
   "HiwQueue.decides3":

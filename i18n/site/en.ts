@@ -132,8 +132,7 @@ export default {
   "PostFigure.QueueOrder.caption":
     "The queue's own rule, cut down to one repository where every issue is open. Nothing you set leaves this page.",
   "PostFigure.QueueOrder.fallback":
-    "In the post's case, #105 (p1-critical) starts next, #102 (p1-tooling) waits for the milestone, #103 waits on #104, #104 is queued, and #101 stays out of the plan while the milestone has work.",
-  "PostFigure.QueueOrder.held": "Waits for the milestone",
+    "In the post's case, #105 (p1-critical) starts next, #103 waits on #104, #104 is queued, #102 (p1-tooling) is queued after the milestone, and #101 stays out of the plan while the milestone has work.",
   "PostFigure.QueueOrder.issue101": "Export notes as CSV",
   "PostFigure.QueueOrder.issue102": "Speed up the test script",
   "PostFigure.QueueOrder.issue103": "Sign-up page",
@@ -157,7 +156,8 @@ export default {
   "PostFigure.QueueOrder.why.later": "Backlog: planned once the milestone has nothing to start.",
   "PostFigure.QueueOrder.why.low": "p4-low stays out unless it is in the milestone.",
   "PostFigure.QueueOrder.why.milestone": "In the milestone, oldest first.",
-  "PostFigure.QueueOrder.why.tooling": "p1-tooling goes second.",
+  "PostFigure.QueueOrder.why.tooling":
+    "p1-tooling: after the milestone, unless the milestone waits or needs it first.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "That is {points} point ahead of an even pace.",
     "other": "That is {points} points ahead of an even pace.",
@@ -499,7 +499,7 @@ export default {
     "Each account has a daily limit in dollars. Weekly pace ranks the work and stops nothing.",
   "Dev.queueTitle": "How the queue picks the next issue",
   "Dev.queueOrder":
-    "The queue reads the open GitHub issues you opened yourself, and never an issue someone else wrote. Issues labelled <code>p1-critical</code> go first. Then comes the milestone that is due first, and tooling fixes labelled <code>p1-tooling</code> wait until its work is done. With no milestone, it takes the backlog.",
+    "The queue reads the open GitHub issues you opened yourself, and never an issue someone else wrote. Issues labelled <code>p1-critical</code> go first. Then comes the milestone that is due first. Tooling fixes labelled <code>p1-tooling</code> take the run slots it leaves, and go before it when it needs them first. With no milestone, it takes the backlog.",
   "Dev.queuePlan":
     "A planning run, which is Claude Code too, puts each repository's backlog in order. Code then picks from that order. Until the next planning run, code ranks a new issue by itself.",
   "Dev.queueBlocked":
@@ -845,7 +845,7 @@ export default {
     "Under Sharing on the same page, you choose one of two modes. Share mode splits free runs by weight over the last 24 hours. Strict mode gives them out in the order you set.",
   "HiwQueue.decidesTitle": "How it decides",
   "HiwQueue.decides1":
-    "Inside a project, critical work comes first. Then come the issues of the milestone due soonest, then the rest of the backlog, in the order a planning run last set. Fixes to the tools the agents use wait while the milestone still has work, unless the milestone needs them.",
+    "Inside a project, critical work comes first. Then come the issues of the milestone due soonest, then the rest of the backlog, in the order a planning run last set. Fixes to the tools the agents use take the run slots the milestone leaves free, and go before it when it needs them first.",
   "HiwQueue.decides2":
     "Between projects, one that has waited past the longest wait you set goes first, then the one marked Focus today. Next, in share mode, comes the project that has had the fewest run hours for its weight, and when two are close, the <pace>weekly pace</pace> of their accounts decides. In strict mode, the order you set decides.",
   "HiwQueue.decides3":

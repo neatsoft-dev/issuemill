@@ -14,7 +14,7 @@ import { define } from "../../utils.ts"
 export const DEVELOPERS_PATH = `/developers`
 
 /** The day the page's content last changed. */
-export const DEVELOPERS_UPDATED = `2026-12-02`
+export const DEVELOPERS_UPDATED = `2026-12-23`
 
 /**
  * The properties every run's systemd unit gets, as `libs/server/engine-runs/systemd-runner.ts`

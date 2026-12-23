@@ -28,7 +28,7 @@ export interface ToyIssue {
 /** Why an issue sits where it does: the plan's group, or the reason it is outside the plan. */
 export type Group = `critical` | `tooling` | `milestone` | `backlog` | `later` | `low`
 /** What the queue does with it now. */
-export type State = `next` | `queued` | `waits` | `held` | `out`
+export type State = `next` | `queued` | `waits` | `out`
 
 /** One row of the result. */
 export interface Place {
@@ -49,12 +49,12 @@ export const START: readonly ToyIssue[] = [
 
 /**
  * The queue's rule for one repository with one milestone, where every issue is open: the plan of
- * `buildPlan` and `ordered` (`libs/server/engine-queue/plan.ts`), then the tick's holds. Planned in
- * order: `p1-critical`, `p1-tooling`, the milestone, oldest first in each; the backlog (no
- * milestone, `p2-high`, `p3-medium` or no label) only when the milestone has no issue a run could
- * take. `p4-low` outside the milestone is never queued. A planned issue blocked by an open one
- * waits; a `p1-tooling` issue outside the milestone waits while the milestone has work, unless
- * that work needs it first (`milestone-first.ts`). The first issue left starts next.
+ * `buildPlan` and `ordered` (`libs/server/engine-queue/plan.ts`), then the tick's order
+ * (`milestone-first.ts`). Oldest first in each group: `p1-critical`, the milestone, then
+ * `p1-tooling` outside it, which goes ahead of the milestone when the milestone needs it first or
+ * has no issue a run could take. Only in that last case the backlog follows (no milestone,
+ * `p2-high`, `p3-medium` or no label). The figure leaves `p4-low` outside the milestone out. A
+ * planned issue blocked by an open one waits; the first one that does not wait starts next.
  */
 export function queueOrder(issues: readonly ToyIssue[]): Place[] {
   const byAge = [...issues].sort((a, b) => a.number - b.number)
@@ -70,7 +70,7 @@ export function queueOrder(issues: readonly ToyIssue[]): Place[] {
   const low = rest.filter((issue) => issue.label === `p4-low`)
   const backlog = rest.filter((issue) => issue.label !== `p4-low`)
 
-  // What the milestone needs first, through any chain of blockers, is never held behind it.
+  // What the milestone needs first, through any chain of blockers, stays ahead of it.
   const needed = new Set<number>()
   const work = milestone.map((issue) => issue.blockedBy).filter((n) => n !== null)
   while (work.length > 0) {
@@ -80,20 +80,23 @@ export function queueOrder(issues: readonly ToyIssue[]): Place[] {
     const blocker = issues.find((issue) => issue.number === number)?.blockedBy
     if (blocker !== null && blocker !== undefined) work.push(blocker)
   }
+  const ahead = (issue: ToyIssue) => !milestoneOpen || needed.has(issue.number)
 
   const planned: [ToyIssue, Group][] = [
     ...critical.map((issue): [ToyIssue, Group] => [issue, `critical`]),
-    ...tooling.map((issue): [ToyIssue, Group] => [issue, `tooling`]),
+    ...tooling.filter(ahead).map((issue): [ToyIssue, Group] => [issue, `tooling`]),
     ...milestone.map((issue): [ToyIssue, Group] => [issue, `milestone`]),
+    ...tooling.filter((issue) => !ahead(issue)).map((issue): [ToyIssue, Group] => [
+      issue,
+      `tooling`,
+    ]),
     ...(milestoneOpen ? [] : backlog.map((issue): [ToyIssue, Group] => [issue, `backlog`])),
   ]
   let started = false
   const places = planned.map(([issue, group]): Place => {
     let state: State = `queued`
     if (waits(issue)) state = `waits`
-    else if (group === `tooling` && milestone.length > 0 && !needed.has(issue.number)) {
-      state = `held`
-    } else if (!started) {
+    else if (!started) {
       state = `next`
       started = true
     }
@@ -113,7 +116,6 @@ const TONE: Record<State, BadgeTone> = {
   next: `success`,
   queued: `neutral`,
   waits: `warning`,
-  held: `info`,
   out: `neutral`,
 }
 
@@ -121,7 +123,6 @@ const TONE: Record<State, BadgeTone> = {
 const STATE_KEY: Record<Exclude<State, `waits`>, string> = {
   next: `PostFigure.QueueOrder.next`,
   queued: `PostFigure.QueueOrder.queued`,
-  held: `PostFigure.QueueOrder.held`,
   out: `PostFigure.QueueOrder.out`,
 }
 const GROUP_KEY: Record<Group, string> = {

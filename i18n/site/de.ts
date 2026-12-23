@@ -142,8 +142,7 @@ export default {
   "PostFigure.QueueOrder.caption":
     "Die Regel der Warteschlange selbst, verkleinert auf ein Repository, in dem jedes Issue offen ist. Nichts, was du einstellst, verlässt diese Seite.",
   "PostFigure.QueueOrder.fallback":
-    "Im Beispiel des Beitrags startet #105 (p1-critical) als Nächstes, #102 (p1-tooling) wartet auf den Meilenstein, #103 wartet auf #104, #104 steht in der Schlange, und #101 bleibt außerhalb des Plans, solange der Meilenstein Arbeit hat.",
-  "PostFigure.QueueOrder.held": "Wartet auf den Meilenstein",
+    "Im Beispiel des Beitrags startet #105 (p1-critical) als Nächstes, #103 wartet auf #104, #104 steht in der Schlange, #102 (p1-tooling) steht hinter dem Meilenstein in der Schlange, und #101 bleibt außerhalb des Plans, solange der Meilenstein Arbeit hat.",
   "PostFigure.QueueOrder.issue101": "Notizen als CSV exportieren",
   "PostFigure.QueueOrder.issue102": "Testskript beschleunigen",
   "PostFigure.QueueOrder.issue103": "Registrierungsseite",
@@ -169,7 +168,8 @@ export default {
     "Backlog: geplant, sobald der Meilenstein nichts mehr zu starten hat.",
   "PostFigure.QueueOrder.why.low": "p4-low bleibt draußen, außer es liegt im Meilenstein.",
   "PostFigure.QueueOrder.why.milestone": "Im Meilenstein, das älteste zuerst.",
-  "PostFigure.QueueOrder.why.tooling": "p1-tooling kommt als Zweites.",
+  "PostFigure.QueueOrder.why.tooling":
+    "p1-tooling: nach dem Meilenstein, außer er wartet oder braucht es zuerst.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "Das ist {points} Prozentpunkt vor dem gleichmäßigen Tempo.",
     "other": "Das sind {points} Prozentpunkte vor dem gleichmäßigen Tempo.",
@@ -526,7 +526,7 @@ export default {
     "Jedes Konto hat ein Tageslimit in Dollar. Das Wochentempo ordnet die Arbeit und stoppt nichts.",
   "Dev.queueTitle": "Wie die Queue das nächste Issue wählt",
   "Dev.queueOrder":
-    "Die Queue liest die offenen GitHub-Issues, die du selbst eröffnet hast, und nie ein Issue, das jemand anderes geschrieben hat. Issues mit dem Label <code>p1-critical</code> kommen zuerst. Dann kommt der Meilenstein, der als Erstes fällig ist, und Tooling-Fixes mit dem Label <code>p1-tooling</code> warten, bis seine Arbeit erledigt ist. Ohne Meilenstein nimmt sie das Backlog.",
+    "Die Queue liest die offenen GitHub-Issues, die du selbst eröffnet hast, und nie ein Issue, das jemand anderes geschrieben hat. Issues mit dem Label <code>p1-critical</code> kommen zuerst. Dann kommt der Meilenstein, der als Erstes fällig ist. Tooling-Fixes mit dem Label <code>p1-tooling</code> bekommen die Läufe, die er frei lässt, und kommen vor ihm dran, wenn er sie zuerst braucht. Ohne Meilenstein nimmt die Queue das Backlog.",
   "Dev.queuePlan":
     "Ein Planungslauf, ebenfalls Claude Code, bringt das Backlog jedes Repositorys in eine Reihenfolge. Code wählt dann aus dieser Reihenfolge. Bis zum nächsten Planungslauf ordnet Code ein neues Issue selbst ein.",
   "Dev.queueBlocked":
@@ -880,7 +880,7 @@ export default {
     "Unter „Aufteilung“ auf derselben Seite wählst du einen von zwei Modi. Der Anteilsmodus verteilt freie Läufe nach Gewicht über die letzten 24 Stunden. Der strikte Modus vergibt sie in der Reihenfolge, die du festlegst.",
   "HiwQueue.decidesTitle": "Wie es entscheidet",
   "HiwQueue.decides1":
-    "Innerhalb eines Projekts kommt kritische Arbeit zuerst. Dann kommen die Issues des Meilensteins, der am frühesten fällig ist, dann der Rest des Backlogs, in der Reihenfolge, die ein Planungslauf zuletzt festgelegt hat. Fixes an den Werkzeugen, die die Agenten nutzen, warten, solange der Meilenstein noch Arbeit hat, außer der Meilenstein braucht sie.",
+    "Innerhalb eines Projekts kommt kritische Arbeit zuerst. Dann kommen die Issues des Meilensteins, der am frühesten fällig ist, dann der Rest des Backlogs, in der Reihenfolge, die ein Planungslauf zuletzt festgelegt hat. Fixes an den Werkzeugen, die die Agenten nutzen, bekommen die Läufe, die der Meilenstein frei lässt, und kommen vor ihm dran, wenn er sie zuerst braucht.",
   "HiwQueue.decides2":
     "Zwischen Projekten geht eines, das länger gewartet hat als die festgelegte Höchstwartezeit, zuerst, dann das als „Heute im Fokus“ markierte. Danach kommt im Anteilsmodus das Projekt mit den wenigsten Laufstunden für sein Gewicht; liegen zwei nah beieinander, entscheidet das <pace>Wochentempo</pace> ihrer Konten. Im strikten Modus entscheidet die Reihenfolge, die du festgelegt hast.",
   "HiwQueue.decides3":

@@ -236,7 +236,7 @@ Dev.note	eb609497b68a3b42
 Dev.numbersText	c34d6bc0a7a532a5
 Dev.numbersTitle	6a7e739aae6999d1
 Dev.queueBlocked	17dd56b204d501ef
-Dev.queueOrder	f5e17e25371082b2
+Dev.queueOrder	1f25d165cdf454da
 Dev.queuePlan	02092e226660fc5d
 Dev.queueProjects	fa22df00a3936cc9
 Dev.queueTitle	73376167acceb35e
@@ -428,7 +428,7 @@ HiwNeedsYou.video4	6a6276df5229efdf
 HiwNeedsYou.video5	6f5991e87e827f2d
 HiwNeedsYou.videoTitle	dad6f75d9e139507
 HiwQueue.crumb	0d95744a342b83f9
-HiwQueue.decides1	16e05218e7cf94c8
+HiwQueue.decides1	c9b92db22e4cf7fc
 HiwQueue.decides2	c6b81dd3f243793d
 HiwQueue.decides3	02b5a824849a87fb
 HiwQueue.decidesTitle	a0eaa837d711ab03
@@ -633,8 +633,7 @@ PostFigure.OfflineSyncDemo.waiting	8df7aab0caff981a
 PostFigure.OfflineSyncDemo.write	ab0f84062e482605
 PostFigure.QueueOrder.blockedBy	36931a940259dfe1
 PostFigure.QueueOrder.caption	a4bd4873cf31d0b4
-PostFigure.QueueOrder.fallback	be4707ce07644f58
-PostFigure.QueueOrder.held	4850d609b089522e
+PostFigure.QueueOrder.fallback	ec562e680cd19469
 PostFigure.QueueOrder.issue101	4b2500e6bfc7c471
 PostFigure.QueueOrder.issue102	92d5656bd0592626
 PostFigure.QueueOrder.issue103	ead2f58eb091c480
@@ -658,7 +657,7 @@ PostFigure.QueueOrder.why.critical	135e23084851788f
 PostFigure.QueueOrder.why.later	657988ccbad40c60
 PostFigure.QueueOrder.why.low	31b52b696c31a025
 PostFigure.QueueOrder.why.milestone	836e5c258c891dcc
-PostFigure.QueueOrder.why.tooling	0c845cb78dd2dab0
+PostFigure.QueueOrder.why.tooling	9d4915f2177375b8
 PostFigure.WeeklyPace.ahead	421e909117cf1a85
 PostFigure.WeeklyPace.behind	fdb04bc68e3d730b
 PostFigure.WeeklyPace.caption	ddb49fe54a961cc2

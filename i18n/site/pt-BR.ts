@@ -141,8 +141,7 @@ export default {
   "PostFigure.QueueOrder.caption":
     "A regra da própria fila, reduzida a um repositório em que toda issue está aberta. Nada do que você escolhe sai desta página.",
   "PostFigure.QueueOrder.fallback":
-    "No caso do post, #105 (p1-critical) começa em seguida, #102 (p1-tooling) espera o milestone, #103 espera #104, #104 está na fila e #101 fica fora do plano enquanto o milestone tiver trabalho.",
-  "PostFigure.QueueOrder.held": "Espera o milestone",
+    "No caso do post, #105 (p1-critical) começa em seguida, #103 espera #104, #104 está na fila, #102 (p1-tooling) está na fila depois do milestone e #101 fica fora do plano enquanto o milestone tiver trabalho.",
   "PostFigure.QueueOrder.issue101": "Exportar notas em CSV",
   "PostFigure.QueueOrder.issue102": "Acelerar o script de testes",
   "PostFigure.QueueOrder.issue103": "Página de cadastro",
@@ -167,7 +166,8 @@ export default {
     "Backlog: entra no plano quando o milestone não tem nada para começar.",
   "PostFigure.QueueOrder.why.low": "p4-low fica de fora, a não ser que esteja no milestone.",
   "PostFigure.QueueOrder.why.milestone": "No milestone, a mais antiga primeiro.",
-  "PostFigure.QueueOrder.why.tooling": "p1-tooling vem em segundo.",
+  "PostFigure.QueueOrder.why.tooling":
+    "p1-tooling: depois do milestone, a não ser que ele espere ou precise dela antes.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "É {points} ponto percentual à frente do ritmo constante.",
     "many": "São {points} pontos percentuais à frente do ritmo constante.",
@@ -517,7 +517,7 @@ export default {
     "Cada conta tem um limite diário em dólares. O ritmo semanal ordena o trabalho e não interrompe nada.",
   "Dev.queueTitle": "Como a fila escolhe a próxima issue",
   "Dev.queueOrder":
-    "A fila lê as issues abertas no GitHub que você mesmo abriu, nunca uma issue que outra pessoa escreveu. Issues com o label <code>p1-critical</code> vêm primeiro. Depois vem a milestone com o prazo mais próximo, e as correções de ferramentas com o label <code>p1-tooling</code> esperam até o trabalho dela terminar. Sem milestone, ela pega o backlog.",
+    "A fila lê as issues abertas no GitHub que você mesmo abriu, nunca uma issue que outra pessoa escreveu. Issues com o label <code>p1-critical</code> vêm primeiro. Depois vem a milestone com o prazo mais próximo. As correções de ferramentas com o label <code>p1-tooling</code> ocupam as vagas de execução que a milestone deixa livres e passam na frente quando ela precisa delas primeiro. Sem milestone, a fila pega o backlog.",
   "Dev.queuePlan":
     "Uma execução de planejamento, que também é o Claude Code, coloca o backlog de cada repositório em ordem. Depois, o código escolhe seguindo essa ordem. Até a próxima execução de planejamento, o próprio código classifica cada issue nova.",
   "Dev.queueBlocked":
@@ -874,7 +874,7 @@ export default {
     "Na seção Divisão, na mesma página, você escolhe um de dois modos. O modo de divisão reparte as vagas de execução livres conforme o peso de cada projeto nas últimas 24 horas. O modo estrito distribui essas vagas na ordem que você definiu.",
   "HiwQueue.decidesTitle": "Como ele decide",
   "HiwQueue.decides1":
-    "Dentro de um projeto, o trabalho crítico vem primeiro. Depois vêm as issues da milestone com o prazo mais próximo, e então o resto do backlog, na ordem definida pela última execução de planejamento. Correções nas ferramentas que os agentes usam esperam enquanto a milestone ainda tem trabalho, a não ser que ela precise delas.",
+    "Dentro de um projeto, o trabalho crítico vem primeiro. Depois vêm as issues da milestone com o prazo mais próximo, e então o resto do backlog, na ordem definida pela última execução de planejamento. Correções nas ferramentas que os agentes usam ocupam as vagas de execução que a milestone deixa livres e passam na frente quando ela precisa delas primeiro.",
   "HiwQueue.decides2":
     "Entre projetos, vai primeiro o que esperou mais do que o tempo máximo que você definiu, depois o marcado como Foco de hoje. Em seguida, no modo de divisão, vem o projeto com menos horas de execução para o seu peso; quando dois estão próximos, o <pace>ritmo semanal</pace> das contas deles decide. No modo estrito, decide a ordem que você definiu.",
   "HiwQueue.decides3":

@@ -130,8 +130,7 @@ export default {
   "PostFigure.QueueOrder.caption":
     "队列自己的规则，缩小到一个所有 issue 都未关闭的仓库。你的设置不会离开这个页面。",
   "PostFigure.QueueOrder.fallback":
-    "在文章的例子里，#105（p1-critical）下一个开始，#102（p1-tooling）等里程碑，#103 等 #104，#104 在队列中，而只要里程碑还有工作，#101 就不进计划。",
-  "PostFigure.QueueOrder.held": "等里程碑",
+    "在文章的例子里，#105（p1-critical）下一个开始，#103 等 #104，#104 在队列中，#102（p1-tooling）排在里程碑之后，而只要里程碑还有工作，#101 就不进计划。",
   "PostFigure.QueueOrder.issue101": "把笔记导出为 CSV",
   "PostFigure.QueueOrder.issue102": "加快测试脚本",
   "PostFigure.QueueOrder.issue103": "注册页面",
@@ -155,7 +154,8 @@ export default {
   "PostFigure.QueueOrder.why.later": "待办：等里程碑没有可开始的工作时才进计划。",
   "PostFigure.QueueOrder.why.low": "p4-low 不在里程碑中就不进队列。",
   "PostFigure.QueueOrder.why.milestone": "在里程碑中，最早的在前。",
-  "PostFigure.QueueOrder.why.tooling": "p1-tooling 排第二。",
+  "PostFigure.QueueOrder.why.tooling":
+    "p1-tooling 排在里程碑之后，除非里程碑在等待，或需要先完成它。",
   "PostFigure.WeeklyPace.ahead": { "other": "比匀速快 {points} 个百分点。" },
   "PostFigure.WeeklyPace.behind": { "other": "比匀速慢 {points} 个百分点。" },
   "PostFigure.WeeklyPace.caption":
@@ -468,7 +468,7 @@ export default {
   "Dev.short5": "每个账号都有以美元计的每日预算。每周用量节奏只用来给工作排序，不会叫停任何东西。",
   "Dev.queueTitle": "队列如何挑选下一个 Issue",
   "Dev.queueOrder":
-    "队列只读取你自己创建的、未关闭的 GitHub Issue，从不读取别人写的 Issue。带 <code>p1-critical</code> 标签的 Issue 最先。然后是最早到期的里程碑，带 <code>p1-tooling</code> 标签的工具修复要等它的工作完成。没有里程碑时，就从待办列表中取。",
+    "队列只读取你自己创建的、未关闭的 GitHub Issue，从不读取别人写的 Issue。带 <code>p1-critical</code> 标签的 Issue 最先。然后是最早到期的里程碑。带 <code>p1-tooling</code> 标签的工具修复使用里程碑空出的运行名额；如果里程碑需要先完成这些修复，它们就排在里程碑前面。没有里程碑时，就从待办列表中取。",
   "Dev.queuePlan":
     "规划运行同样是 Claude Code，它为每个仓库的待办列表排好顺序。代码再按这个顺序挑选。在下一次规划运行之前，新 Issue 的位置由代码自己决定。",
   "Dev.queueBlocked":
@@ -786,7 +786,7 @@ export default {
     "在同一页面的“分配”设置里，你可以从两种模式中选一种。分配模式以过去 24 小时为统计范围，按权重分配空出的运行名额；严格模式则按你设定的顺序依次分配。",
   "HiwQueue.decidesTitle": "它如何决定",
   "HiwQueue.decides1":
-    "在一个项目内部，关键工作优先。接下来是最近到期的里程碑中的 Issue，最后是其余的待办事项，按上一次规划运行设定的顺序排列。修复智能体所用工具的任务，会在里程碑还有工作时等待，除非里程碑需要它们。",
+    "在一个项目内部，关键工作优先。接下来是最近到期的里程碑中的 Issue，最后是其余的待办事项，按上一次规划运行设定的顺序排列。修复智能体所用工具的任务使用里程碑空出的运行名额；如果里程碑需要先完成这些修复，它们就排在里程碑前面。",
   "HiwQueue.decides2":
     "在项目之间，等待时间超过你设定上限的项目优先，然后是标为“今天重点”的项目。接着，在分配模式下，按权重计算运行时长最少的项目排在前面；两个项目接近时，由它们各自账号的<pace>每周用量节奏</pace>决定。在严格模式下，由你设定的顺序决定。",
   "HiwQueue.decides3":

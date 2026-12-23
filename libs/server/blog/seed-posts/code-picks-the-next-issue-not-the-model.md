@@ -5,7 +5,7 @@ title: Why code, not a model, picks my next issue
 seoTitle: "Make an AI agent pick the next GitHub issue: use code"
 description: My AI agents never choose their next GitHub issue. A fixed rule in code does it, a model only proposes the order, and blocked issues never start.
 tldr:
-  - "A fixed rule in code picks my agents' next GitHub issue: p1-critical, then p1-tooling, then the current milestone, then the backlog."
+  - "A fixed rule in code picks my agents' next GitHub issue: p1-critical, then the current milestone, then p1-tooling in the slots left, then the backlog."
   - A planning run, which is a model, proposes the order inside each group, and code checks every answer before it counts.
   - An issue blocked by an open issue never starts. Between 12 Nov and 1 Dec 2026, that held 85 issues at least once.
   - You can try the rule on five sample issues further down.
@@ -59,22 +59,28 @@ costs nothing to read.
 
 ## What is the rule, in order?
 
-For each repository I focus on, the queue builds a plan in this order:
+For each repository I focus on, the queue tries issues in this order:
 
 1. `p1-critical` issues: something is broken and it hurts now.
-2. `p1-tooling` issues: an obstacle in my tools that slows every other run.
-3. `p2-high` fixes in my tooling repositories.
-4. The current milestone: the one due first that still has an issue a run could take.
-5. The backlog, only when no milestone has such an issue: issues in no milestone, labelled
-   `p2-high`, `p3-medium` or with no priority label at all.
+2. The current milestone: the one due first that still has an issue a run could take.
+3. `p1-tooling` issues: an obstacle in my tools that slows every other run. They take the run slots
+   the milestone leaves, and go ahead of it only when the milestone needs that fix first.
+4. `p2-high` fixes in my tooling repositories, by the same rule.
+5. The backlog, only when no milestone has an issue a run could take: issues in no milestone,
+   labelled `p2-high`, `p3-medium` or with no priority label at all.
 
-Inside each group the oldest issue goes first, unless a planning run proposed an order. The first
-two groups stay on top whatever that order says. This is the real line from the plan's code:
+A milestone whose issues all wait holds nothing back: the tooling fixes and the backlog can start.
+
+Inside each group the oldest issue goes first, unless a planning run proposed an order.
+`p1-critical` stays on top whatever that order says. This is the real line that tells the queue what
+goes behind the milestone:
 
 ```ts
-/** Sources that stay ahead of every other candidate, in this order, whatever an order says. */
-const FIRST = [`p1`, `p1-tooling`]
+/** The sources of tooling work, which goes behind its project's milestone. */
+const TOOLING = [`p1-tooling`, `tooling`]
 ```
+
+`tooling` is the queue's name for those `p2-high` fixes.
 
 The fifth step surprises people. While the milestone has work a run can start, the backlog is not in
 the plan at all. I want the milestone finished, and an agent with a free slot will happily polish a
@@ -97,8 +103,6 @@ any of these holds it:
 - **A date:** a line such as `Not before: 2026-11-23` in the body holds it until that day in UTC.
 - **A blocker:** GitHub's "blocked by" link to an open issue, or a `Needs first:` line naming one.
 - **Green pipelines it needs:** a `Needs pipelines:` line, until that many have passed.
-- **The milestone:** a `p1-tooling` fix waits while the milestone has work, unless the milestone
-  needs that fix first.
 - **A run already on it:** two runs on one issue, or on a pull request that closes it, is one too
   many.
 - **Runs that did nothing:** an issue whose last runs parked with no pull request is held for an
@@ -116,8 +120,8 @@ same screen. So a planning run, Claude Code with 20 minutes and a $5 spend limit
 answers with an order and the relations it sees between issues.
 
 Then code checks the answer. An order never adds an issue, because the code ignores any issue that
-is not already in the plan. It never moves anything above `p1-critical` or `p1-tooling`. A proposed
-relation is written to GitHub only when it passes code's checks.
+is not already in the plan. It never moves anything above `p1-critical`. A proposed relation is
+written to GitHub only when it passes code's checks.
 
 Between 19 Nov and 1 Dec, 24 planning runs cost $11.86 in all. 14 of them returned an order, and the
 queue applied it. The other 10 returned none, and the queue kept its own order without fuss. Code
@@ -133,9 +137,9 @@ These five issues start in this order:
 | Order | Issue                           | Set to                     | What the queue does                      |
 | ----- | ------------------------------- | -------------------------- | ---------------------------------------- |
 | 1     | #105 Checkout crashes on Safari | `p1-critical`              | Starts next                              |
-| 2     | #102 Speed up the test script   | `p1-tooling`               | Waits for the milestone                  |
-| 3     | #103 Sign-up page               | Milestone, blocked by #104 | Waits on #104                            |
-| 4     | #104 Email verification         | Milestone                  | Queued                                   |
+| 2     | #103 Sign-up page               | Milestone, blocked by #104 | Waits on #104                            |
+| 3     | #104 Email verification         | Milestone                  | Queued                                   |
+| 4     | #102 Speed up the test script   | `p1-tooling`               | Queued, after the milestone              |
 | –     | #101 Export notes as CSV        | `p3-medium`                | Not planned while the milestone has work |
 
 Change a label, tick a milestone box or pick a blocker, and the order follows the same rule as the
@@ -143,6 +147,7 @@ queue's code. Nothing you set leaves the page.
 
 <QueueOrder />
 
-Two things worth trying. Block #104 on #101, and the whole milestone waits, so the backlog comes
-back into the plan. Then block #104 on #102 instead, and the tooling fix stops waiting for the
-milestone, because the milestone needs it first.
+Two things worth trying. Block #104 on #101, and the whole milestone waits. A waiting milestone holds
+nothing back, so the tooling fix moves up to second and the backlog comes back into the plan. Then
+clear that and block #103 on #102 instead: the tooling fix goes ahead of #104, because the milestone
+needs it first.

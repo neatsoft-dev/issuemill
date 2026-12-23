@@ -324,20 +324,20 @@ describe(`QueueOrder`, () => {
   const rows = (issues: readonly ToyIssue[]) =>
     queueOrder(issues).map(({ number, state }) => `${number} ${state}`)
 
-  it(`starts p1-critical first, holds tooling and the backlog behind the milestone, as the post says`, () => {
+  it(`starts p1-critical first, queues tooling after the milestone and leaves the backlog out, as the post says`, () => {
     expect(rows(QUEUE_START)).toEqual([
       `105 next`,
-      `102 held`,
       `103 waits`,
       `104 queued`,
+      `102 queued`,
       `101 out`,
     ])
   })
 
-  it(`plans the backlog, oldest first, once no milestone issue could start`, () => {
+  it(`plans tooling first, then the backlog, oldest first, once no milestone issue could start`, () => {
     expect(rows(set(104, { blockedBy: 101 }))).toEqual([
       `105 next`,
-      `102 held`,
+      `102 queued`,
       `103 waits`,
       `104 waits`,
       `101 queued`,
@@ -355,17 +355,74 @@ describe(`QueueOrder`, () => {
     ])
   })
 
-  it(`never holds a tooling fix the milestone needs first, through a chain of blockers`, () => {
-    expect(rows(set(104, { blockedBy: 102 }))).toContain(`102 queued`)
+  it(`starts a tooling fix next when the whole milestone waits and nothing is critical`, () => {
+    const issues = set(104, { blockedBy: 101 }).map((issue) =>
+      issue.number === 105 ? { ...issue, label: `p4-low` as const } : issue
+    )
+    expect(rows(issues)).toEqual([`102 next`, `103 waits`, `104 waits`, `101 queued`, `105 out`])
+  })
+
+  it(`puts a tooling fix the milestone needs first ahead of it, even when the milestone could start`, () => {
+    expect(rows(set(104, { blockedBy: 102 }))).toEqual([
+      `105 next`,
+      `102 queued`,
+      `103 waits`,
+      `104 waits`,
+      `101 queued`,
+    ])
+    expect(rows(set(103, { blockedBy: 102 }))).toEqual([
+      `105 next`,
+      `102 queued`,
+      `103 waits`,
+      `104 queued`,
+      `101 out`,
+    ])
+  })
+
+  it(`follows a chain of blockers to the tooling fix the milestone needs first`, () => {
+    const chain = set(103, { blockedBy: 105 }).map((issue) =>
+      issue.number === 105 ? { ...issue, label: `p3-medium` as const, blockedBy: 102 } : issue
+    )
+    expect(rows(chain)).toEqual([`102 next`, `103 waits`, `104 queued`, `101 out`, `105 out`])
+  })
+
+  it(`still gives an order when milestone issues block each other`, () => {
+    expect(rows(set(104, { blockedBy: 103 }))).toEqual([
+      `105 next`,
+      `102 queued`,
+      `103 waits`,
+      `104 waits`,
+      `101 queued`,
+    ])
+  })
+
+  it(`keeps a blocked tooling fix after a milestone that could start`, () => {
+    expect(rows(set(102, { blockedBy: 101 }))).toEqual([
+      `105 next`,
+      `103 waits`,
+      `104 queued`,
+      `102 waits`,
+      `101 out`,
+    ])
+  })
+
+  it(`counts a tooling fix in the milestone as milestone work, not behind it`, () => {
+    expect(rows(set(102, { milestone: true }))).toEqual([
+      `105 next`,
+      `102 queued`,
+      `103 waits`,
+      `104 queued`,
+      `101 out`,
+    ])
   })
 
   it(`keeps p4-low out unless it is in the milestone`, () => {
     expect(rows(set(105, { label: `p4-low` }))).toContain(`105 out`)
     expect(rows(set(105, { label: `p4-low`, milestone: true }))).toEqual([
-      `102 held`,
       `103 waits`,
       `104 next`,
       `105 queued`,
+      `102 queued`,
       `101 out`,
     ])
   })
