@@ -300,7 +300,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       id: `run`,
       header: RUNS_TEXT.run,
       render: (run) => (
-        <div class="flex min-w-64 max-w-md flex-col gap-1 max-sm:min-w-0">
+        <div class="flex min-w-52 max-w-md flex-col gap-1 max-sm:min-w-0">
           <Link
             href={runHref(run.id)}
             navigate={navigate}
