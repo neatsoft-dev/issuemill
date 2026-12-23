@@ -1237,18 +1237,20 @@ Only these two tool-free readers can switch. A full queue defers the next reader
 account is eligible, the dispatcher logs that reason and falls back to individual merges
 with the same 30-minute batch cooldown as a failed review.
 The reviews must confirm the combined diff is safe and changes nothing visible. Visible work
-returns to the individual gates. A pass with observations, an alert, an owner request, an injection
-report or refused tool calls still holds the batch. The dispatcher log names the reviewer, the
-reason and the run's page, and never the reviewer's words. Publication takes a turn under the
-same CI queue limit as other PRs. A slow push keeps its repository lock while the pass
-continues. Later passes skip that repository until publication finishes, and shutdown waits for
+returns to the individual gates. A reader's observations do not hold the batch. An alert, an owner
+request, an injection report or refused tool calls do. The dispatcher log names the reviewer, the
+reason or the number of observations and the run's page, and never the reviewer's words. An answer
+with no verdict counts as a failed review, so the changes go on one by one. Publication takes a
+turn under the same CI queue limit as other PRs. A slow push keeps its repository lock while the
+pass continues. Later passes skip that repository until publication finishes, and shutdown waits for
 the result to be saved.
 The dispatcher rechecks the sources and base before publication and again before a
 merge commit on the reviewed head. It closes out each original PR, even after a restart.
 
 A completed code rejection holds the affected source heads in `queue_batches` before any
-individual merge or branch update. The reader names each PR and a file it changed. If the
-dispatcher cannot verify every attribution against the pinned commits, it holds the whole set
+individual merge or branch update. The reader names each PR and a file it changed. A rejection with
+an alert, an owner request, an injection report or refused tool calls holds those heads without
+starting a repair. If the dispatcher cannot verify every attribution against the pinned commits, it holds the whole set
 without starting a repair. A hold follows the exact head even if the branch later rolls back.
 The dispatcher hands a repair lead only the local review ID. The lead must verify the finding
 independently and keep reviewer output private. Project, account, capacity, owner, gate and CI

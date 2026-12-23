@@ -107,6 +107,7 @@ export async function batchReview(
       return fail(`invalid review progress`)
     }
     let pending = false
+    const noted: string[] = []
     let patch: string | undefined
     for (const [index, review] of REVIEWS.entries()) {
       context = `batch review: ${project} ${review.role}`
@@ -141,9 +142,7 @@ export async function batchReview(
         if (!RunAnswer.allows(result) || answerStatus(result) !== run.status) {
           return fail(`invalid output`)
         }
-        const notes = result.noticed.length
         const warnings = [
-          notes && `${notes} observation${notes === 1 ? `` : `s`}`,
           result.injection !== null && `injection report`,
           result.alert !== null && `alert`,
           result.needs_owner !== null && `owner request`,
@@ -166,16 +165,16 @@ export async function batchReview(
           const rejected = [...files.keys()]
           return warnings.length ? { rejected, holdOnly: true } : { rejected }
         }
-        // Older readers could report a completed negative without identifying its sources.
-        if (review.role === `code` && run.status === RunStatus.Failed && result.summary.trim()) {
-          return { rejected: null }
-        }
         const holds = [
           run.status !== RunStatus.Done && `status ${STATUS_NAMES[run.status]}`,
           result.summary !== verdict && `summary mismatch`,
           ...warnings,
         ].filter(Boolean)
         if (holds.length) return fail(`held: ${holds.join(`, `)}`)
+        const notes = result.noticed.length
+        if (notes) {
+          noted.push(`${context}: passed with ${notes} observation${notes === 1 ? `` : `s`}${page}`)
+        }
         continue
       }
       if (poll) return null
@@ -239,7 +238,10 @@ ${patch}`,
       ids.push(started)
       pending = true
     }
-    return pending ? ids.join(`,`) : `passed`
+    if (pending) return ids.join(`,`)
+    // Only here, so a poll that still waits on the other reader never repeats the line.
+    for (const line of noted) starter.log(line)
+    return `passed`
   } catch {
     const failure = fail(stage)
     return launchedCode ?? failure
