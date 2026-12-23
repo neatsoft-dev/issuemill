@@ -196,7 +196,7 @@ keys are ignored.
   open queue items (by the issue's repository), the banner's runs and held groups, "Spend by
   project" and "Slowest steps". "Time lost" groups lessons of every project into one text, and the
   outcomes count every project's runs, so both show only to someone who sees every group and the
-  projects of no group.
+  projects of no group. A read for some groups' projects does not work either of them out.
 - **Totals of your projects:** for anyone who does not see every group, the key figures, the daily
   spend, today's spend and the queue's counts are of their projects only, by a project page's
   rules (the key figures from those projects' runs), and the group limits' sum is of their groups.

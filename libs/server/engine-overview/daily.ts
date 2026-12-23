@@ -82,14 +82,19 @@ export async function readDaily(
   return await readDailyIn(sql, days, null)
 }
 
-/** The sessions of `v_sessions` that started in `span`, oldest first, as {@link SessionSpend}. */
+/**
+ * The sessions of `v_sessions` that started in `span`, oldest first, as {@link SessionSpend}. Their
+ * cost is summed from `engine_api_call_bins`: the view sums every API call and tool call to answer.
+ */
 export async function readSessionSpend(sql: postgres.Sql, span: Span): Promise<SessionSpend[]> {
   const sessions = await sql<(Omit<SessionSpend, `micros`> & { micros: string })[]>`
-    SELECT project, kind, started_at AS "startedAt",
-      COALESCE(ROUND(cost_usd * 1e6), 0)::int8 AS micros
-    FROM v_sessions
-    WHERE started_at >= ${span.since} AND ${before(sql, `started_at`, span.until)}
-    ORDER BY started_at, id`
+    SELECT s.project, k.kind, s.started_at AS "startedAt",
+      COALESCE(SUM(b.micros), 0)::int8 AS micros
+    FROM engine_sessions s JOIN v_session_kind k ON k.id = s.id
+      LEFT JOIN engine_api_call_bins b ON b.session_id = s.id
+    WHERE s.started_at >= ${span.since} AND ${before(sql, `s.started_at`, span.until)}
+    GROUP BY s.id, k.kind
+    ORDER BY s.started_at, s.id`
   return sessions.map((row) => ({ ...row, micros: Number(row.micros) }))
 }
 

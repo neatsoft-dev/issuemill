@@ -8,7 +8,7 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { addDays, zonedDateTime } from "@spy4x/time/tz"
 import { readKpis } from "@server/engine-overview/kpis.ts"
-import { readDaily, readDailyIn } from "@server/engine-overview/daily.ts"
+import { readDaily, readDailyIn, readSessionSpend } from "@server/engine-overview/daily.ts"
 import { localDays } from "@server/engine-overview/days.ts"
 import { readStalls } from "@server/engine-overview/banner.ts"
 import { readRunStats } from "@server/engine-overview/runs.ts"
@@ -395,6 +395,39 @@ Deno.test(`the spend read touches only the API calls of its span's sessions`, as
     expect(spend.result).toEqual([{ project: `p`, micros: 10_000, sessions: 50 }])
     // The 3,000 sessions once and the 50 recent ones' 1,000 calls. `v_sessions` sums all 60,000.
     expect(spend.rows).toBeLessThan(6_000)
+  })
+})
+
+Deno.test(`the session spend read reads no API call, only sessions and bins`, async () => {
+  await withSchema(async (sql) => {
+    // 3,000 sessions with 20 API calls each in two bins, 50 of them started in the span.
+    await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project,
+        started_at)
+      SELECT 's' || n, 's' || n, false, 'p',
+        CASE WHEN n < 50 THEN ${RECENT}::timestamptz ELSE ${ANCIENT}::timestamptz END
+      FROM generate_series(0, 2999) n`
+    await sql`INSERT INTO engine_api_calls (message_id, session_id, at, model, input_tokens,
+        output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
+        cost_micros)
+      SELECT 'm' || n || '-' || i, 's' || n,
+        ${ANCIENT}::timestamptz + make_interval(hours => i % 2), 'opus', 1, 1, 0, 0, 0, 10
+      FROM generate_series(0, 2999) n, generate_series(1, 20) i`
+    await analyze(sql)
+    const { result, rows } = await rowsRead(sql, async (tx) => {
+      await tx`SET LOCAL max_parallel_workers_per_gather = 0`
+      const sessions = await readSessionSpend(tx, { since: daysAgo(7), until: null })
+      await tx`SELECT pg_stat_force_next_flush()`
+      const [{ calls }] = await tx<{ calls: number }[]>`
+        SELECT COALESCE(SUM(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0)::float8 AS calls
+        FROM pg_stat_xact_user_tables
+        WHERE schemaname = current_schema() AND relname = 'engine_api_calls'`
+      return { sessions, calls }
+    })
+    expect(result.sessions.map((session) => session.micros)).toEqual(Array(50).fill(200))
+    // The 3,000 sessions twice (once for their kind) and the 6,000 bins once: 12,008 measured.
+    // `v_sessions` sums all 60,000 calls: 126,004.
+    expect(rows).toBeLessThan(15_000)
+    expect(result.calls).toBe(0)
   })
 })
 

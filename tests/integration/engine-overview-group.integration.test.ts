@@ -402,6 +402,17 @@ Deno.test(`an administrator who selects a group gets its rows and totals plus th
   })
 })
 
+Deno.test(`the overview read for a group works out no time lost and no outcomes`, async () => {
+  await withGroups(async (_, app, { a }) => {
+    const host = await readEngineOverview(app, NOW)
+    const scoped = await readEngineOverview(app, NOW, { groups: new Set([a]), unassigned: false })
+    expect(host.acrossProjects?.timeLost).not.toEqual([])
+    expect(host.acrossProjects?.outcomes).not.toEqual([])
+    expect(scoped.acrossProjects?.timeLost).toEqual([])
+    expect(scoped.acrossProjects?.outcomes).toEqual([])
+  })
+})
+
 Deno.test(`Now of a group that owns no project is empty, with every total zero`, async () => {
   await withGroups(async (sql, app, { empty }) => {
     const id = await member(sql, UserRole.OPERATOR, empty)

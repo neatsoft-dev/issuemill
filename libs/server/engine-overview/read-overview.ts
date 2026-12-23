@@ -52,7 +52,8 @@ import { readWaiting } from "./waiting.ts"
  * before their caps, so other groups' rows never push a viewer's own out, and so are the totals:
  * today's spend, the key figures, the daily spend and the queue's counts, by a project page's
  * rules, and the sum of the limits is of its groups. The rest is read whole: cut it with
- * {@link scopedOverview}. `groups` is the mapping to count by, read in the snapshot when not given.
+ * {@link scopedOverview}. Time lost and the outcomes are not read at all with `scope`: both are
+ * empty. `groups` is the mapping to count by, read in the snapshot when not given.
  */
 export async function readEngineOverview(
   sql: postgres.Sql,
@@ -139,7 +140,9 @@ async function readCards(
       : spendByProject(await readSlugSpend(db, now), projects).get(project)?.micros ?? 0,
     waiting: await readWaiting(db, project),
     queue: await readQueue(db, project, QUEUE_SHOWN, sees),
-    acrossProjects: project === null ? await readAcrossProjects(db, now, projects) : null,
+    acrossProjects: project === null
+      ? await readAcrossProjects(db, now, projects, scope !== null)
+      : null,
   }
 }
 
@@ -348,16 +351,21 @@ export function withoutEndedPause(overview: EngineOverview, now: Date): EngineOv
   return { ...overview, banner: { ...overview.banner, paused: null, pausedUntil: null } }
 }
 
-/** The cards only the overview of all projects shows, as the old dashboard had them. */
+/**
+ * The cards only the overview of all projects shows, as the old dashboard had them. A `scoped` read
+ * is for a viewer who does not see everything, so it skips time lost and the outcomes, which
+ * {@link scopedOverview} would drop.
+ */
 async function readAcrossProjects(
   db: postgres.Sql,
   now: Date,
   projects: string[],
+  scoped: boolean,
 ): Promise<EngineAcrossProjects> {
   return {
     spend: await readSpend(db, now, projects),
-    timeLost: await readTimeLost(db, now),
+    timeLost: scoped ? [] : await readTimeLost(db, now),
     slowSteps: await readSlowSteps(db, now, projects),
-    outcomes: await readOutcomes(db, now),
+    outcomes: scoped ? [] : await readOutcomes(db, now),
   }
 }

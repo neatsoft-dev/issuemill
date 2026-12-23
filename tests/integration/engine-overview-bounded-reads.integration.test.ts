@@ -11,6 +11,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { readSessionSpend } from "@server/engine-overview/daily.ts"
 import { readStalls } from "@server/engine-overview/banner.ts"
 import { readRunStats } from "@server/engine-overview/runs.ts"
 import { readSlugSpendIn } from "@server/engine-overview/spend.ts"
@@ -593,6 +594,70 @@ Deno.test(`the spend read gives v_sessions' cost and session count by slug in a 
           AND (${until}::timestamptz IS NULL OR started_at < ${until})
         GROUP BY project ORDER BY project`
       const read = await readSlugSpendIn(sql, { since: SINCE, until })
+      expect(read).toEqual(view.map((row) => ({ ...row, micros: Number(row.micros) })))
+      expect(read).toEqual(rows)
+    }
+  })
+})
+
+Deno.test(`the session spend read gives v_sessions' rows for each kind of session in a span`, async () => {
+  await withEngineSchema(async (sql) => {
+    // Seconds after SINCE a session started, and its calls as [seconds after SINCE, micros]; the
+    // calls an hour apart fall into bins of their own.
+    const start = async (id: string, at: number | null, calls: [number, number | null][] = []) => {
+      await sql`UPDATE engine_sessions SET started_at = ${at === null ? null : after(at)}
+        WHERE id = ${id}`
+      for (const [second, micros] of calls) await apiCall(sql, id, second, micros)
+    }
+    await session(sql, RUN, `headless`)
+    await start(RUN, 10, [[0, 1_000_001], [1, 2], [3600, 30], [7200, null]])
+    const sub = { parent: RUN, agentType: `reviewer`, agentId: `r` }
+    await session(sql, `sub`, sub)
+    await start(`t-${RUN}:r`, 20, [[0, 5]])
+    // Inserted against the order of their ids, which settles a tie.
+    await session(sql, `tie-b`, `interactive`)
+    await start(`tie-b`, 30, [[0, 12]])
+    await session(sql, `tie-a`, `interactive`)
+    await start(`tie-a`, 30, [[0, 11]])
+    await session(sql, `no-calls`, `interactive`)
+    await start(`no-calls`, 40)
+    await session(sql, `unpriced`, `interactive`)
+    await start(`unpriced`, 0, [[0, null], [3600, null]])
+    // Started before the span, its calls inside it.
+    await session(sql, `before`, `interactive`)
+    await start(`before`, -1, [[10, 7]])
+    await session(sql, `no-start`, `interactive`)
+    await start(`no-start`, null, [[10, 7]])
+    await session(sql, `at-until`, `interactive`)
+    await start(`at-until`, 100, [[100, 9]])
+
+    const row = (kind: string, at: number, micros: number) => ({
+      project: `p`,
+      kind,
+      startedAt: after(at),
+      micros,
+    })
+    const rows = [
+      row(`interactive`, 0, 0),
+      row(`headless`, 10, 1_000_033),
+      row(`subagent`, 20, 5),
+      row(`interactive`, 30, 11),
+      row(`interactive`, 30, 12),
+      row(`interactive`, 40, 0),
+    ]
+    const spans: { since: Date; until: Date | null; rows: typeof rows }[] = [
+      { since: SINCE, until: after(100), rows },
+      { since: SINCE, until: null, rows: [...rows, row(`interactive`, 100, 9)] },
+      { since: after(101), until: null, rows: [] },
+    ]
+    for (const { since, until, rows } of spans) {
+      const view = await sql<{ micros: string }[]>`
+        SELECT project, kind, started_at AS "startedAt",
+          COALESCE(ROUND(cost_usd * 1e6), 0)::int8 AS micros
+        FROM v_sessions WHERE started_at >= ${since}
+          AND (${until}::timestamptz IS NULL OR started_at < ${until})
+        ORDER BY started_at, id`
+      const read = await readSessionSpend(sql, { since, until })
       expect(read).toEqual(view.map((row) => ({ ...row, micros: Number(row.micros) })))
       expect(read).toEqual(rows)
     }
