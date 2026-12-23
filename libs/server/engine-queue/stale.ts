@@ -22,31 +22,31 @@ export const CLAIM_COMMENT_MS = 48 * 3600_000
 const CLAIM_WORDS = /\bworking on it\b|\b(?:session|run) id\b/i
 
 /**
- * Whether `comment` on the issue `ref` (`owner/repo#n`) claims it: the trusted login wrote it,
- * whatever the case of the login, in a claim's words. Nobody else's comment counts.
+ * Whether `comment` on an issue claims it: the trusted login wrote it, whatever the case of the
+ * login, in a claim's words. Nobody else's comment counts.
  */
-export function isClaimComment(ref: string, comment: ClaimActivity[`comments`][number]): boolean {
-  return byOwner(ref, comment.author) && CLAIM_WORDS.test(comment.body)
+export function isClaimComment(comment: ClaimActivity[`comments`][number]): boolean {
+  return byOwner(comment.author) && CLAIM_WORDS.test(comment.body)
 }
 
 /** Only the trusted login can claim work, including in an organisation repository. */
-export function byOwner(_ref: string, login: string | null): boolean {
+export function byOwner(login: string | null): boolean {
   return login?.toLowerCase() === install().owner.toLowerCase()
 }
 
 /**
- * Whether the timeline of the issue `ref` keeps its claim live at `now`: a commit on an open pull
+ * Whether an issue's timeline `activity` keeps its claim live at `now`: a commit on an open pull
  * request the trusted login opened that references it, in any repository, within
  * {@link STALE_CLAIM_MS}, or a claim comment within {@link CLAIM_COMMENT_MS}. Commits of a merged or
  * closed pull request, of anyone else's, or dated after `now` do not count.
  */
-export function liveActivity(ref: string, activity: ClaimActivity, now: Date): boolean {
+export function liveActivity(activity: ClaimActivity, now: Date): boolean {
   // An unreadable date is NaN, and NaN is never older: the claim stays live.
   const newer = (at: string, ms: number) => !(Date.parse(at) < now.getTime() - ms)
   return activity.pulls.some((pr) =>
-    pr.open && byOwner(ref, pr.author) && pr.committedAt !== null &&
+    pr.open && byOwner(pr.author) && pr.committedAt !== null &&
     newer(pr.committedAt, STALE_CLAIM_MS) && !(Date.parse(pr.committedAt) > now.getTime())
-  ) || activity.comments.some((c) => isClaimComment(ref, c) && newer(c.at, CLAIM_COMMENT_MS))
+  ) || activity.comments.some((c) => isClaimComment(c) && newer(c.at, CLAIM_COMMENT_MS))
 }
 
 /** What GitHub answered about one claim, while the issue's `updatedAt` stayed the same. */
@@ -81,7 +81,7 @@ async function isStale(github: GitHub, ref: string, issue: Issue, now: Date): Pr
   const labelLive = reads.label !== undefined && !(reads.label < since)
   if (!labelLive) reads.activity ??= await github.claimActivity(ref)
   memory.set(ref, reads)
-  return !labelLive && !liveActivity(ref, reads.activity!, now)
+  return !labelLive && !liveActivity(reads.activity!, now)
 }
 
 /**

@@ -79,8 +79,8 @@ Deno.test(`the gate searches mapped repositories and trusts only the operator's 
       .toEqual([pr])
     expect(fake.calls[0]).toContain(`--author`)
     expect(fake.calls[0]).not.toContain(`--owner`)
-    expect(byOwner(pr, `team`)).toBe(false)
-    expect(byOwner(pr, `acme`)).toBe(true)
+    expect(byOwner(`team`)).toBe(false)
+    expect(byOwner(`acme`)).toBe(true)
   } finally {
     setInstall(TEST_INSTALL)
   }

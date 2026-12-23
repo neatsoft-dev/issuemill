@@ -3154,6 +3154,34 @@ Deno.test(`recovery skips a PR only with no files, no checks and no failed revie
   }
 })
 
+Deno.test(`recovery starts only on the owner's open PR whose labels it can read`, async () => {
+  const rows = [
+    { name: `the owner's open PR`, changes: {}, starts: 1 },
+    { name: `another author`, changes: { author: { login: `mallory` } }, starts: 0 },
+    { name: `no author`, changes: { author: null }, starts: 0 },
+    { name: `closed`, changes: { state: `CLOSED` }, starts: 0 },
+    { name: `no labels read`, changes: { labels: undefined }, starts: 0 },
+  ]
+  for (const { name, changes, starts } of rows) {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await waitingClaimPr(sql)
+      const started = await sweepClaimPr(sql, NOW, changes, [`a.ts`])
+      expect({ name, starts: started.length }).toEqual({ name, starts })
+    })
+  }
+})
+
+Deno.test(`recovery gives a repair claim back when its run did not start`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await waitingClaimPr(sql)
+    const broken = { leadBrief: () => Promise.resolve(``) }
+    expect(await sweepClaimPr(sql, NOW, {}, [`a.ts`], broken)).toEqual([])
+    expect(await sql`SELECT act FROM ci_red_heads`).toEqual([])
+  })
+})
+
 Deno.test(`recovery repairs a skipped empty PR once a new head changes a file`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
@@ -3320,6 +3348,35 @@ Deno.test(`recovery continues to an older job when the first launch throws`, asy
       new AbortController().signal,
     )
     expect(starts).toEqual([`diagnose ${first}`, `diagnose ${next}`])
+  })
+})
+
+Deno.test(`recovery keeps a job's claim when its start throws, and releases it on a failure`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const threw = uuidV7()
+    const failed = uuidV7()
+    await runRow(sql, threw, RunStatus.Timeout)
+    await runRow(sql, failed, RunStatus.Failed)
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop', name = id::text`
+    await sql`UPDATE runs SET started_at = ${PAST}, ended_at = ${PAST} WHERE id = ${failed}`
+    const starts: string[] = []
+    const { deps } = starter(sql, () => Promise.resolve())
+    deps.start = (input) => {
+      starts.push(input.name)
+      if (input.name === `diagnose ${threw}`) throw new Error(`launch failed`)
+      return Promise.resolve({ code: 1, body: { success: false, error: `no slot` } })
+    }
+    await recover(
+      tickDeps(sql, NOW),
+      deps,
+      { why: () => Promise.resolve(null), take: () => {} },
+      startRoom(sql, deps),
+      new AbortController().signal,
+    )
+    expect(starts).toEqual([`diagnose ${threw}`, `diagnose ${failed}`])
+    const claims = await sql`SELECT key FROM recovery_claims WHERE key LIKE 'run:%'`
+    expect(claims.map(({ key }) => key)).toEqual([`run:${threw}`])
   })
 })
 

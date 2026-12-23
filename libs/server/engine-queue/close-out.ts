@@ -29,8 +29,8 @@ import {
   git,
   namesPath,
   outputTail,
-  ownToolInput,
   parseWorktrees,
+  runsText,
   type Worktree,
 } from "./rescue.ts"
 
@@ -352,12 +352,12 @@ export interface SurveyPorts extends CheckoutPorts {
 
 /**
  * The text that names the folders the running runs use: each one's working folder and its own tool
- * calls ({@link ownToolInput}); `null` when a run's log could not be read, since that run may be
+ * calls ({@link runsText}); `null` when a run's log could not be read, since that run may be
  * using any worktree.
  */
 function takenText(active: readonly ActiveRun[]): string | null {
   if (active.some(({ events }) => events === null)) return null
-  return active.map(({ cwd, events }) => `${cwd}\n${ownToolInput(events ?? ``)}`).join(`\n`)
+  return runsText(active)
 }
 
 /** The PRs of `branch` in `repo` that come from `repo` itself, not from a fork, by the same name. */

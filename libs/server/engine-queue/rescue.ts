@@ -179,6 +179,14 @@ async function pushBlocker(
 }
 
 /**
+ * The text that names the folders the `active` runs use: each one's working folder and its own tool
+ * calls ({@link ownToolInput}). A run whose log could not be read adds only its folder.
+ */
+export function runsText(active: readonly ActiveRun[]): string {
+  return active.map(({ cwd, events }) => `${cwd}\n${ownToolInput(events ?? ``)}`).join(`\n`)
+}
+
+/**
  * Pushes the commits a run with no answer made in its own worktrees, and returns the handoff lines
  * that report it: a `## Unpushed work` heading and one line per worktree, or nothing when there is
  * nothing to say. It never throws: every failure becomes a line.
@@ -208,7 +216,7 @@ export async function rescueUnpushed(
     return [HEADING, `- Could not list the worktrees of ${main}: ${outputTail(list)}`]
   }
   const own = `${run.cwd}\n${ownToolInput(run.events)}`
-  const taken = active.map(({ cwd, events }) => `${cwd}\n${ownToolInput(events ?? ``)}`).join(`\n`)
+  const taken = runsText(active)
   const unread = active.find(({ events }) => events === null)
   const trees = parseWorktrees(list.stdout).slice(1).filter(({ path, branch }) =>
     path && branch && ![`main`, `master`].includes(branch) && namesPath(own, path) &&
