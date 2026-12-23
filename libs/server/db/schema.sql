@@ -1851,9 +1851,9 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE
 RETURN date_bin('15 minutes', at, TIMESTAMPTZ '2000-01-01 00:00Z');
 
 -- Keeps engine_api_call_bins equal to engine_api_calls for every writer, one grouped write per
--- trigger firing. Two upserts at once that both insert and update can deadlock on shared bins; the
--- importer's advisory lock keeps its passes apart. See migration
--- t_2026_12_22_074650_engine_api_call_bins.sql.
+-- trigger firing. Writers queue on engine_api_call_bins_lock, so no two hold bins at once. See
+-- migrations t_2026_12_22_074650_engine_api_call_bins.sql and
+-- t_2026_12_23_130219_engine_api_call_bins_lock.sql.
 CREATE FUNCTION engine_api_call_bins_keep() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -1911,6 +1911,32 @@ CREATE TRIGGER engine_api_calls_bins_delete
 CREATE TRIGGER engine_api_calls_bins_truncate
     AFTER TRUNCATE ON engine_api_calls
     FOR EACH STATEMENT EXECUTE FUNCTION engine_api_call_bins_keep();
+
+-- Queues the writers of engine_api_calls on one lock, taken before the statement holds any row.
+CREATE FUNCTION engine_api_call_bins_lock() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended('engine_api_call_bins:' || TG_TABLE_SCHEMA, 0));
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER engine_api_calls_bins_lock
+    BEFORE INSERT OR UPDATE OR DELETE ON engine_api_calls
+    FOR EACH STATEMENT EXECUTE FUNCTION engine_api_call_bins_lock();
+
+-- Recounts the rollup from the calls, holding off writers but not readers.
+CREATE FUNCTION engine_api_call_bins_rebuild() RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+    LOCK TABLE engine_api_calls IN SHARE ROW EXCLUSIVE MODE;
+    DELETE FROM engine_api_call_bins;
+    INSERT INTO engine_api_call_bins (session_id, bin, calls, micros)
+    SELECT session_id, engine_api_call_bin(at), COUNT(*), SUM(COALESCE(cost_micros, 0))
+    FROM engine_api_calls GROUP BY 1, 2;
+END;
+$$;
 
 CREATE TABLE engine_tool_calls (
     id TEXT PRIMARY KEY,

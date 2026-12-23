@@ -13,36 +13,46 @@ import { applyMigrations, migrationNames } from "./migrations.ts"
 /**
  * `engine_api_call_bins`, the rollup the overview's daily spend reads (spy4x/issuemill#1265), stays
  * equal to the API calls it sums through every kind of write: inserts, the importer's and the
- * mirror's upserts, the mirror's deletes, a TRUNCATE, and the migration's backfill. Each test
- * compares the daily spend with `v_daily_spend`, which sums the calls themselves, and the rollup
- * with a recount of the calls. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`; it fails when
- * they are missing rather than skipping.
+ * mirror's upserts, the mirror's deletes, a TRUNCATE, and the migration's backfill. Two
+ * transactions writing at once both commit, and `engine_api_call_bins_rebuild()` recounts a rollup
+ * that missed writes. Parity is the daily spend against `v_daily_spend`, which sums the calls
+ * themselves, and the rollup against a recount of the calls. Needs `DB_HOST`, `DB_USER`,
+ * `DB_PASS` and `DB_NAME`; it fails when they are missing rather than skipping.
  */
 
 const MIGRATION = `t_2026_12_22_074650_engine_api_call_bins.sql`
 const TZ = TEST_INSTALL.timeZone
 const DAYS = [`2026-11-28`, `2026-11-29`, `2026-11-30`]
 
-/** A schema of its own with `names` applied (every migration by default), dropped afterwards. */
+/**
+ * A schema of its own with `names` applied (every migration by default), dropped afterwards.
+ * `connect` opens one more connection on it.
+ */
 async function withSchema(
-  body: (sql: postgres.Sql) => Promise<void>,
+  body: (sql: postgres.Sql, connect: () => postgres.Sql) => Promise<void>,
   names?: readonly string[],
 ): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
   const schema = `engine_api_call_bins_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 1,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
+  const clients: postgres.Sql[] = []
+  const connect = () => {
+    const client = postgres({
+      ...settings,
+      max: 1,
+      connection: { options: `-c search_path=${schema}` },
+      onnotice: () => {},
+    })
+    clients.push(client)
+    return client
+  }
+  const sql = connect()
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql, names)
-    await body(sql)
+    await body(sql, connect)
   } finally {
-    await sql.end({ timeout: 5 })
+    for (const client of clients) await client.end({ timeout: 5 })
     await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
     await admin.end({ timeout: 5 })
   }
@@ -82,6 +92,65 @@ async function insert(sql: postgres.Sql, calls: readonly Call[]) {
   await sql`INSERT INTO engine_api_calls (message_id, session_id, at, model, input_tokens,
       output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_micros)
     SELECT id, session, at, 'opus', 1, 1, 0, 0, 0, cost FROM ${recordset(sql, calls)}`
+}
+
+/** Upserts `calls` in one statement; a call already there costs its new cost more. */
+async function upsert(sql: postgres.Sql, calls: readonly Call[]) {
+  await sql`INSERT INTO engine_api_calls AS o (message_id, session_id, at, model, input_tokens,
+      output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_micros)
+    SELECT id, session, at, 'opus', 1, 1, 0, 0, 0, cost FROM ${recordset(sql, calls)}
+    ON CONFLICT (message_id) DO UPDATE SET cost_micros = o.cost_micros + excluded.cost_micros`
+}
+
+const rebuild = async (sql: postgres.Sql) => {
+  await sql`SELECT engine_api_call_bins_rebuild()`
+}
+
+/**
+ * Waits until `statement`, sent by the backend `pid`, has either ended or waits on a lock, and
+ * answers which.
+ */
+async function endedOrWaiting(observer: postgres.Sql, pid: number, statement: Promise<unknown>) {
+  let ended = false
+  const end = () => {
+    ended = true
+  }
+  statement.then(end, end)
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    if (ended) return `ended`
+    const rows = await observer`SELECT 1 FROM pg_stat_activity
+      WHERE pid = ${pid} AND wait_event_type = 'Lock'`
+    if (rows.length) return `waiting`
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error(`the statement neither ended nor waited on a lock within 10 seconds`)
+}
+
+/**
+ * Two open transactions that `write` one call per statement: the first writes `a1`, the second
+ * `b1`, then the first `a2` and the second `b2`. Answers how each ended.
+ */
+async function crossWrites(
+  observer: postgres.Sql,
+  connect: () => postgres.Sql,
+  write: (sql: postgres.Sql, calls: readonly Call[]) => Promise<void>,
+  [a1, a2]: readonly [Call, Call],
+  [b1, b2]: readonly [Call, Call],
+) {
+  const a = connect()
+  const b = connect()
+  const [{ pid }] = await b<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`
+  await a`BEGIN`
+  await b`BEGIN`
+  await write(a, [a1])
+  const bFirst = write(b, [b1])
+  await endedOrWaiting(observer, pid, bFirst)
+  const ends = await Promise.allSettled([
+    write(a, [a2]).then(() => a`COMMIT`),
+    bFirst.then(() => write(b, [b2])).then(() => b`COMMIT`),
+  ])
+  return ends.map((end) => end.status === `fulfilled` ? `committed` : String(end.reason))
 }
 
 /** `local` (`HH:MM`) on `day` in `tz`, moved by `minutes`. */
@@ -291,6 +360,86 @@ Deno.test(`a session that becomes a run after its calls were written counts as h
       days: DAYS,
       kinds: { headless: [0, 0, 500] },
     })
+    await expectParity(sql)
+  })
+})
+
+/** Two calls of one new session, an hour apart, so each is in a bin of its own. */
+async function twoCalls(sql: postgres.Sql): Promise<[Call, Call]> {
+  const session = await addSession(sql)
+  return [
+    { id: `one`, session, at: at(DAYS[0], `09:00`), cost: 100 },
+    { id: `two`, session, at: at(DAYS[0], `10:00`), cost: 200 },
+  ]
+}
+
+Deno.test(`two transactions inserting a session's calls in opposite order both commit`, async () => {
+  await withSchema(async (sql, connect) => {
+    const [one, two] = await twoCalls(sql)
+    // Other calls in the same two bins, so the two share only rows of the rollup.
+    const others = [{ ...two, id: `two-b` }, { ...one, id: `one-b` }] as const
+    expect(await crossWrites(sql, connect, insert, [one, two], others))
+      .toEqual([`committed`, `committed`])
+    await expectParity(sql)
+  })
+})
+
+Deno.test(`two transactions upserting the same calls in opposite order both commit`, async () => {
+  await withSchema(async (sql, connect) => {
+    const calls = await twoCalls(sql)
+    await insert(sql, calls)
+    const [one, two] = calls
+    expect(await crossWrites(sql, connect, upsert, calls, [two, one]))
+      .toEqual([`committed`, `committed`])
+    await expectParity(sql)
+  })
+})
+
+Deno.test(`a rebuild repairs a rollup that missed writes, and a rerun leaves it`, async () => {
+  await withSchema(async (sql) => {
+    const { interactive, headless } = await seed(sql)
+    // A replica's writes fire no triggers, so none of these reach the rollup.
+    await sql`BEGIN`
+    await sql`SET LOCAL session_replication_role = replica`
+    await sql`UPDATE engine_api_calls SET cost_micros = cost_micros * 3
+      WHERE message_id = 'c-0-0-0'`
+    // Every call of one session, so its bins are stale.
+    await sql`DELETE FROM engine_api_calls WHERE session_id = ${headless}`
+    await insert(sql, [{ id: `missed`, session: interactive, at: at(DAYS[1], `22:00`), cost: 70 }])
+    await sql`COMMIT`
+    expect(await bins(sql)).not.toEqual(await recount(sql))
+
+    await rebuild(sql)
+    await expectParity(sql)
+    const rebuilt = await bins(sql)
+    await rebuild(sql)
+    expect(await bins(sql)).toEqual(rebuilt)
+
+    // With no calls left, the rebuild leaves no bins.
+    await sql`BEGIN`
+    await sql`SET LOCAL session_replication_role = replica`
+    await sql`DELETE FROM engine_api_calls`
+    await sql`COMMIT`
+    await rebuild(sql)
+    expect(await bins(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a rebuild waits for an open writer and counts its calls`, async () => {
+  await withSchema(async (sql, connect) => {
+    const [one, two] = await twoCalls(sql)
+    await insert(sql, [one])
+    const writer = connect()
+    const rebuilder = connect()
+    const [{ pid }] = await rebuilder<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`
+    await writer`BEGIN`
+    // Into a bin of its own, so only the rebuild's table lock can make it wait.
+    await insert(writer, [two])
+    const rebuilding = rebuild(rebuilder)
+    const state = await endedOrWaiting(sql, pid, rebuilding)
+    await writer`COMMIT`
+    await rebuilding
+    expect(state).toBe(`waiting`)
     await expectParity(sql)
   })
 })

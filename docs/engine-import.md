@@ -52,6 +52,12 @@ right after another one changes nothing.
 
 Triggers on `engine_api_calls` keep `engine_api_call_bins`, each session's calls and cost per 15
 minutes, equal to the calls through every write. The overview's daily spend sums those bins.
+Transactions that write calls queue on one lock. The bins drift only when a write fires no
+triggers: with triggers disabled, or with `session_replication_role = replica`. To recount them:
+
+```sh
+docker exec ringmaster-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT engine_api_call_bins_rebuild()"'
+```
 
 A fork or a resume copies earlier lines into its new transcript with their `sessionId` field
 unchanged. A message, API call or tool call from such a copied line belongs to the session the line
