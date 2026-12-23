@@ -12,7 +12,7 @@ import {
   type SqliteRow,
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
-import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
+import { readAdminOverview, readEngineOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { readGroupScope } from "@server/engine-settings/groups.ts"
 import { type CiWaits, type LessonRecord, timeLostRows } from "@server/engine-overview/time-lost.ts"
@@ -241,6 +241,7 @@ Deno.test(`today, the group limits' sum and the key figures are as of now whatev
     const admin = await member(sql, personal, client)
     const now = new Date(FIXTURE_NOW)
     const overview = await readEngineOverview(app, now)
+    const admins = await readAdminOverview(app, now)
     const [today] = await sql<{ micros: string }[]>`
       SELECT COALESCE(SUM(cost_micros), 0)::text AS micros FROM engine_runs
       WHERE engine_local_day(started_at) = ${TODAY}`
@@ -250,7 +251,7 @@ Deno.test(`today, the group limits' sum and the key figures are as of now whatev
       expect(spend.todayMicros).toBe(Number(today.micros))
       expect(spend.kpis).toEqual(overview.kpis)
       expect(spend.limitsUsd).toBe(300)
-      expect(spend.lastImport).toBe(overview.banner.lastImport)
+      expect(spend.lastImport).toBe(admins.banner.lastImport)
     }
   })
 })

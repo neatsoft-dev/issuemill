@@ -267,7 +267,7 @@ function LoadLine({ overview }: { overview: EngineOverview }): JSX.Element {
   const t = useAppText()
   const running = overview.running.length
   const limit = overview.leadLimit ?? 0
-  const queued = overview.queue.counts.queued ?? 0
+  const queued = overview.queue?.counts.queued ?? 0
   const spend = overview.spend7Micros ?? 0
   const parts = [
     limit > 0
@@ -359,9 +359,9 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   ]
   const unanswered = overview.waiting.rows.length -
     overview.waiting.rows.filter((row) => row.answer !== null).length
-  const queue = queueOrder(overview.queue.open)
+  const queue = queueOrder(overview.queue?.open ?? [])
   const relations = queueRelations(queue, project, t)
-  const recent = overview.runs.slice(0, RECENT_RUNS_SHOWN)
+  const recent = (overview.runs ?? []).slice(0, RECENT_RUNS_SHOWN)
   // The project's page has no answer form: a "Needs you" row opens its run or its GitHub item.
   const needsTargets = waiting.map((row): CursorRow => {
     const { page, github } = waitingTarget(row, runHref)

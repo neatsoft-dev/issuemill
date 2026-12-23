@@ -1,5 +1,5 @@
 import type postgres from "postgres"
-import type { BannerFacts } from "@domain/engine"
+import type { BannerFacts, OverviewBanner } from "@domain/engine"
 import { readPassActivePause } from "@server/engine-queue/own-settings.ts"
 import { type GroupScope, readHeldGroups, readLimitsSum } from "@server/engine-settings/groups.ts"
 import { isoTime } from "./days.ts"
@@ -30,22 +30,17 @@ export async function readStalls(sql: postgres.Sql, since: Date): Promise<Date[]
 }
 
 /**
- * The facts the "Needs you" banner decides from: the pause a pass obeys and its end ({@link readPassActivePause}), the
- * sum of the group limits ({@link readLimitsSum}), the groups held by theirs ({@link readHeldGroups}), the runs and headless stalls of the last 24 hours, and the newest
- * imported session. On a project's page the runs are that project's; with `limits`, the sum is of
- * the groups it sees; everything else is the engine's, as on the old dashboard.
+ * What Now and a project's page show of the engine's state: the pause a pass obeys and its end
+ * ({@link readPassActivePause}), the sum of the group limits ({@link readLimitsSum}) and the groups
+ * held by theirs ({@link readHeldGroups}). With `limits`, the sum is of the groups it sees;
+ * everything else is the engine's, as on the old dashboard.
  */
 export async function readBanner(
   sql: postgres.Sql,
   now: Date,
   todayMicros: number,
-  project: string | null = null,
   limits: GroupScope | null = null,
-): Promise<BannerFacts> {
-  const stalls = await readStalls(sql, new Date(now.getTime() - DAY_MS))
-  // The sessions table, not v_sessions: the view sums every API call to answer.
-  const [last] = await sql<{ at: Date | null }[]>`
-    SELECT MAX(COALESCE(ended_at, started_at)) AS at FROM engine_sessions`
+): Promise<OverviewBanner> {
   const pause = await readPassActivePause(sql, now)
   return {
     now: now.toISOString(),
@@ -54,8 +49,29 @@ export async function readBanner(
     todayMicros,
     limitsUsd: await readLimitsSum(sql, limits),
     held: await readHeldGroups(sql, now),
-    runs: await readRecentRuns(sql, now, project),
+  }
+}
+
+/** The newest imported session's time, as an ISO string; `null` when nothing was imported. */
+export async function readLastImport(sql: postgres.Sql): Promise<string | null> {
+  // The sessions table, not v_sessions: the view sums every API call to answer.
+  const [last] = await sql<{ at: Date | null }[]>`
+    SELECT MAX(COALESCE(ended_at, started_at)) AS at FROM engine_sessions`
+  return isoTime(last?.at ?? null)
+}
+
+/**
+ * What only the admin app's "Needs you" banner decides from too: the runs and headless stalls of
+ * the last 24 hours, and the newest imported session.
+ */
+export async function readBannerDetail(
+  sql: postgres.Sql,
+  now: Date,
+): Promise<Pick<BannerFacts, `runs` | `stalls` | `lastImport`>> {
+  const stalls = await readStalls(sql, new Date(now.getTime() - DAY_MS))
+  return {
+    runs: await readRecentRuns(sql, now),
     stalls: stalls.map((at) => at.toISOString()),
-    lastImport: isoTime(last?.at ?? null),
+    lastImport: await readLastImport(sql),
   }
 }

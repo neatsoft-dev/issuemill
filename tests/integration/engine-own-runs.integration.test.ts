@@ -7,7 +7,7 @@ import { readKpis, readTodayMicros } from "@server/engine-overview/kpis.ts"
 import { readOutcomes } from "@server/engine-overview/outcomes.ts"
 import { readProjectList, readRunningByProject } from "@server/engine-overview/project-list.ts"
 import { readQueue } from "@server/engine-overview/queue.ts"
-import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
+import { readAdminOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { readRecentRuns, readRunning } from "@server/engine-overview/runs.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
@@ -385,7 +385,7 @@ Deno.test(`old and new runs on one day sum up in the spend sum, on Now, on Limit
     await newRun(sql, { status: RunStatus.Done, costMicros: 200, estimateMicros: 999 })
     await newRun(sql, { issue: OTHER_ISSUE, estimateMicros: 30 })
     expect(await spentToday(sql, NOW)).toBe(1_230)
-    const overview = await readEngineOverview(sql, NOW)
+    const overview = await readAdminOverview(sql, NOW)
     expect(overview.todayMicros).toBe(1_230)
     // The Limits page shows the banner's figure (`LimitsView.tsx`).
     expect(overview.banner.todayMicros).toBe(1_230)
@@ -512,10 +512,8 @@ Deno.test(`the banner lists a failed new run of the last 24 hours, not an older 
   await withSchema(async (sql) => {
     const recent = await newRun(sql, { status: RunStatus.Failed, startedAt: hoursAgo(23) })
     await newRun(sql, { status: RunStatus.Failed, startedAt: hoursAgo(25) })
-    for (const project of [null, `shop`]) {
-      expect((await readRecentRuns(sql, NOW, project)).map((run) => [run.id, run.status]))
-        .toEqual([[recent, `failed`]])
-    }
+    expect((await readRecentRuns(sql, NOW)).map((run) => [run.id, run.status]))
+      .toEqual([[recent, `failed`]])
   })
 })
 
@@ -575,7 +573,7 @@ Deno.test(`Now shows a running new run's newest note, and none without one`, asy
 Deno.test(`a mirror with only new-engine runs and no import is not empty`, async () => {
   await withSchema(async (sql) => {
     await newRun(sql, { status: RunStatus.Done })
-    expect((await readEngineOverview(sql, NOW)).empty).toBe(false)
+    expect((await readAdminOverview(sql, NOW)).empty).toBe(false)
     expect((await readEngineSpend(sql, NOW, null)).empty).toBe(false)
   })
 })

@@ -8,6 +8,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { GROUP_LIMIT_SET_EVENT } from "@domain/engine"
 import { UserMFAStatus, UserRole } from "@domain/identity"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
+import { readEngineProject } from "@server/engine-overview/read-overview.ts"
 import {
   readAccountGroupHold,
   readAccountGroups,
@@ -323,7 +324,10 @@ Deno.test(`a group is held once its spend today reaches its limit above 0, by na
     expect(await readHeldGroups(app, NOW)).toEqual([client, past])
     // The banner carries them, on a project's page as on Now.
     expect((await readBanner(app, NOW, 0)).held).toEqual([client, past])
-    expect((await readBanner(app, NOW, 0, `shop`)).held).toEqual([client, past])
+    // A lead limit is what gives `shop` a page here.
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
+      VALUES ('shop', 0, ${NOW})`
+    expect((await readEngineProject(app, NOW, `shop`))?.banner.held).toEqual([client, past])
   })
 })
 

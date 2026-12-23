@@ -10,6 +10,7 @@ import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
 import {
+  type BannerFacts,
   type EngineOverview,
   needsYouCount,
   type RunningRun,
@@ -71,18 +72,13 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     project: null,
     repo: null,
     projects: [`shop`, `ringmaster`],
-    empty: false,
     banner: {
       now: NOW,
       paused: null,
       todayMicros: 42_000_000,
       limitsUsd: 200,
       held: [],
-      runs: [],
-      stalls: [],
-      lastImport: ago(5),
     },
-    todayMicros: 42_000_000,
     kpis: {
       merged7: 8,
       cost7Micros: 250_000_000,
@@ -92,8 +88,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
       runningNow: 1,
       failed7: 0,
     },
-    daily: { days: [], kinds: {} },
-    runs: [],
+    runs: null,
     running: [running()],
     anyLeadLimit: true,
     leadLimit: null,
@@ -101,8 +96,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     account: null,
     review: null,
     waiting: { rows: [], checkedAt: ago(3), failures: [] },
-    queue: { counts: {}, open: [] },
-    acrossProjects: null,
+    queue: null,
     ...over,
   }
 }
@@ -317,10 +311,11 @@ describe(`Now's alarms`, () => {
     const run = { id: RUN_ID, project: `shop`, costMicros: 0, status: `failed`, startedAt: ago(60) }
     await mount({
       overview: overview({
+        // A device's copy saved by an older server still has the banner's runs.
         banner: {
           ...overview().banner,
           runs: [{ ...run, issue: null }, { ...run, id: ASK_RUN, issue: `acme/shop#95` }],
-        },
+        } as BannerFacts,
       }),
     })
     expect(all(`now-alarm`)).toHaveLength(0)
@@ -408,7 +403,7 @@ describe(`Now's alarms`, () => {
           }],
           stalls: [ago(10)],
           lastImport: ago(3 * 24 * 60),
-        },
+        } as BannerFacts,
       }),
     })
     expect(one(`now-alarms`)?.outerHTML ?? null).toBeNull()
@@ -558,7 +553,7 @@ describe(`Now's rows`, () => {
     expect(link().parentElement?.className.split(` `)).toEqual(
       expect.arrayContaining([`sm:col-start-3`, `sm:row-start-1`]),
     )
-    await mount({ overview: overview({ kpis: { ...overview().kpis, merged7: 0 } }) })
+    await mount({ overview: overview({ kpis: { ...overview().kpis!, merged7: 0 } }) })
     expect(one(`now-merged`)).toBeNull()
     expect(link().parentElement?.className.split(` `)).toEqual(
       expect.arrayContaining([`sm:col-start-3`, `sm:row-start-1`]),
@@ -721,7 +716,7 @@ describe(`Now's empty states`, () => {
   it(`shows merged per $100 only when something merged for some spend`, async () => {
     await mount()
     expect(one(`now-merged`)?.textContent).toBe(`Merged per $100, 7 days3.2 · 8 issues for $250.00`)
-    const kpis = overview().kpis
+    const kpis = overview().kpis!
     await mount({ overview: overview({ kpis: { ...kpis, merged7: 0 } }) })
     expect(one(`now-merged`)?.outerHTML ?? null).toBeNull()
     await mount({ overview: overview({ kpis: { ...kpis, cost7Micros: 0 } }) })

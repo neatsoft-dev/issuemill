@@ -11,8 +11,8 @@ import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { Progress } from "@spy4x/preact-ui/progress"
 import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import {
+  type AdminOverview,
   type BannerItem,
-  type EngineOverview,
   heldGroups,
   MICROS_PER_USD,
   needsYou,
@@ -42,7 +42,7 @@ const TAP = `inline-flex min-h-11 items-center sm:min-h-9`
 
 export interface EngineOverviewScreenProps {
   /** The overview, or `null` while it loads or when it could not be read. */
-  overview: EngineOverview | null
+  overview: AdminOverview | null
   /** Why the overview could not be read, or `null`. */
   error: string | null
   /** Reads the overview again. */
@@ -143,7 +143,7 @@ export function EngineOverviewScreen(
 
 function OverviewBody(
   { overview, links, navigate }: {
-    overview: EngineOverview
+    overview: AdminOverview
     links: RunLinks
     navigate?: Navigate
   },
@@ -232,7 +232,7 @@ function ProjectLinks({ pages }: { pages: ProjectPages }): JSX.Element {
  * group limit the sum is 0, so it shows only the amount: "of $0" and a bar would read as a blown
  * budget.
  */
-function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
+function TodayCard({ overview }: { overview: AdminOverview }): JSX.Element {
   const t = useAppText()
   const spent = usdMicros(overview.todayMicros)
   const limitsUsd = overview.banner.limitsUsd
@@ -263,7 +263,7 @@ function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
   )
 }
 
-function NeedsYou({ overview }: { overview: EngineOverview }): JSX.Element {
+function NeedsYou({ overview }: { overview: AdminOverview }): JSX.Element {
   const t = useAppText()
   const banner = needsYou(overview.banner)
   if (!banner) {
@@ -337,7 +337,7 @@ export function perHundred(
   }
 }
 
-function Kpis({ overview }: { overview: EngineOverview }): JSX.Element {
+function Kpis({ overview }: { overview: AdminOverview }): JSX.Element {
   const t = useAppText()
   const k = overview.kpis
   const week = perHundred(k.merged7, k.cost7Micros, t)
@@ -371,7 +371,7 @@ function Kpis({ overview }: { overview: EngineOverview }): JSX.Element {
   )
 }
 
-function DailyCard({ overview }: { overview: EngineOverview }): JSX.Element {
+function DailyCard({ overview }: { overview: AdminOverview }): JSX.Element {
   // The days are the engine's calendar days, so each label is that day as it is written.
   const day = useFormat().utc()
   const t = useAppText()

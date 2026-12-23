@@ -27,9 +27,10 @@ import {
   type SqliteRow,
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { Hono, type MiddlewareHandler } from "hono"
-import type { EngineOverview } from "@domain/engine"
+import type { AdminOverview } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import {
+  readAdminOverview,
   readEngineOverview,
   readEngineProject,
   viewerOverview,
@@ -41,6 +42,7 @@ import type { AdminModuleContext } from "../../apps/api/routes/admin/module.ts"
 import { engineAdminModule } from "../../apps/api/routes/admin/engine.ts"
 import { accountInGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
+import { readDaily } from "@server/engine-overview/daily.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
 import { readRunList, readRunning, readRunPage, readRuns } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
@@ -92,8 +94,14 @@ async function until(check: () => boolean, ms = 5000): Promise<void> {
 Deno.test(`the overview of a mirrored fixture, read through the API's camelCase client, gives the old dashboard's numbers`, async () => {
   await withSchema(async (sql, app) => {
     await mirrored(sql)
-    const overview = await readEngineOverview(app, new Date(FIXTURE_NOW))
-    expect(await readEngineOverview(sql, new Date(FIXTURE_NOW))).toEqual(overview)
+    const overview = await readAdminOverview(app, new Date(FIXTURE_NOW))
+    expect(await readAdminOverview(sql, new Date(FIXTURE_NOW))).toEqual(overview)
+    // Now's read is the same answer without what only the admin app shows.
+    const { empty: _empty, todayMicros: _today, daily: _daily, acrossProjects: _across, ...both } =
+      overview
+    const { runs: _recent, stalls: _stalls, lastImport: _import, ...banner } = overview.banner
+    expect(await readEngineOverview(app, new Date(FIXTURE_NOW)))
+      .toStrictEqual({ ...both, banner, runs: null, queue: null })
 
     expect(overview.now).toBe(FIXTURE_NOW)
     expect(overview.project).toBeNull()
@@ -248,25 +256,31 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     if (!seed) throw new Error(`seed has no page`)
     expect(await readEngineProject(sql, now, `seed`)).toEqual(seed)
 
-    expect([seed.project, seed.projects, seed.empty]).toEqual([
+    expect([seed.project, seed.projects, seed.kpis]).toEqual([
       `seed`,
       [`seed`, `ringmaster`, `caldav-mcp`, `zond`],
-      false,
+      null,
     ])
-    // The engine's own facts stay; the banner's runs are seed's only.
-    expect(seed.todayMicros).toBe(121_250_000)
+    const all = await readAdminOverview(app, now)
+    expect(all.empty).toBe(false)
+    // The engine's own facts stay.
+    expect(seed.banner.todayMicros).toBe(121_250_000)
     expect(seed.banner).toMatchObject({
       paused: `two failed runs in a row`,
       todayMicros: 121_250_000,
       limitsUsd: 0,
       held: [],
+    })
+    expect(all.banner).toMatchObject({
       stalls: [`2026-11-11T20:15:02.250Z`],
       lastImport: `2026-11-11T21:10:00.500Z`,
     })
-    expect(seed.banner.runs.map((run) => [run.id, run.costMicros])).toEqual([
-      [`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, 120_000_000],
-    ])
-    expect(seed.kpis).toEqual({
+    expect(
+      all.banner.runs.filter((run) => run.project === `seed`)
+        .map((run) => [run.id, run.costMicros]),
+    ).toEqual([[`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, 120_000_000]])
+    const only = (project: string) => (name: string) => name === project
+    expect(await readKpis(app, now, only(`seed`))).toEqual({
       merged7: 1,
       cost7Micros: 123_000_000,
       merged30: 1,
@@ -276,13 +290,13 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       failed7: 1,
     })
     // shop's $9 session of the same day is left out.
-    const { days, kinds } = seed.daily
+    const { days, kinds } = await readDaily(app, now, only(`seed`), seed.projects)
     expect([days[0], days[29]]).toEqual([`2026-10-14`, `2026-11-12`])
     const nonZero = (series: number[]) =>
       series.flatMap((micros, i) => micros === 0 ? [] : [[i, micros] as const])
     expect(Object.fromEntries(Object.entries(kinds).map(([kind, v]) => [kind, nonZero(v)])))
       .toEqual({ interactive: [[27, 1_000_000], [29, 2_500_000]], subagent: [[29, 400_000]] })
-    expect(seed.runs.map((run) => [run.id, run.status, run.costMicros])).toEqual([
+    expect(seed.runs!.map((run) => [run.id, run.status, run.costMicros])).toEqual([
       [`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, `failed`, 120_000_000],
       [`01a1b000-0000-7000-8000-000000000004`, `done`, 3_000_000],
     ])
@@ -290,11 +304,11 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       [`blocked`, `acme/seed#7`],
     ])
     expect([seed.waiting.checkedAt, seed.waiting.failures]).toEqual([null, []])
-    expect(seed.queue.counts).toEqual({ blocked: 1 })
-    expect(seed.queue.open.map((item) => item.issue)).toEqual([`acme/seed#7`])
+    expect(seed.queue!.counts).toEqual({ blocked: 1 })
+    expect(seed.queue!.open.map((item) => item.issue)).toEqual([`acme/seed#7`])
 
     const ringmaster = await readEngineProject(app, now, `ringmaster`)
-    expect(ringmaster?.kpis).toEqual({
+    expect(await readKpis(app, now, only(`ringmaster`))).toEqual({
       merged7: 0,
       cost7Micros: 1_250_000,
       merged30: 0,
@@ -303,8 +317,8 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       runningNow: 1,
       failed7: 0,
     })
-    expect(ringmaster?.daily.kinds).toEqual({})
-    expect(ringmaster?.runs.map((run) => [run.title, run.reviewRounds, run.ciWaitSec])).toEqual([
+    expect((await readDaily(app, now, only(`ringmaster`), seed.projects)).kinds).toEqual({})
+    expect(ringmaster!.runs!.map((run) => [run.title, run.reviewRounds, run.ciWaitSec])).toEqual([
       [`Rebuild 15`, 2, 61.6],
     ])
     expect(ringmaster?.waiting.rows.map((row) => [row.kind, row.title, row.reason])).toEqual([
@@ -313,7 +327,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     // The old engine's failed check is frozen, so Now leaves it out.
     expect(ringmaster?.waiting.failures).toEqual([])
     expect(ringmaster?.queue).toMatchObject({ counts: { waiting: 1, done: 2 } })
-    expect(ringmaster?.queue.open.map((item) => item.issue)).toEqual([`acme/ringmaster#62`])
+    expect(ringmaster!.queue!.open.map((item) => item.issue)).toEqual([`acme/ringmaster#62`])
 
     // A registered project with nothing else has an empty page; a name without a page has none.
     const zond = await readEngineProject(app, now, `zond`)
@@ -323,16 +337,20 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       [],
       null,
     ])
-    expect(zond?.empty).toBe(false)
     // A dash in a name: the page names read the session's folder slug as caldav-mcp, not caldav.
     const caldav = await readEngineProject(app, now, `caldav-mcp`)
+    const caldavDaily = await readDaily(app, now, only(`caldav-mcp`), seed.projects)
     expect(
-      Object.entries(caldav?.daily.kinds ?? {}).map(([kind, v]) => [kind, nonZero(v)]),
+      Object.entries(caldavDaily.kinds).map(([kind, v]) => [kind, nonZero(v)]),
     ).toEqual([[`interactive`, [[29, 700_000]]]])
     for (const name of [`shop`, `workspace`, `other`]) {
       expect(await readEngineProject(app, now, name), name).toBeNull()
     }
-    for (const page of [seed, caldav]) expect(page?.acrossProjects).toBeNull()
+    for (const page of [seed, caldav]) {
+      for (const key of [`empty`, `todayMicros`, `daily`, `acrossProjects`]) {
+        expect(page, key).not.toHaveProperty(key)
+      }
+    }
   })
 })
 
@@ -411,13 +429,11 @@ Deno.test(`an administrator who is no member of a group sees none of its project
       return id
     }
     // The admin app's route, as `GET /api/admin/engine/overview` runs it, signed in as `id`.
-    const seen = async (id: number): Promise<EngineOverview> => {
+    const seen = async (id: number): Promise<AdminOverview> => {
       const routes = engineAdminModule.routes({
         sql,
         limit: (async (_c, next) => await next()) satisfies MiddlewareHandler<APIContext>,
         now: () => new Date(FIXTURE_NOW),
-        engineOverview: (scope, groups) =>
-          readEngineOverview(sql, new Date(FIXTURE_NOW), scope, groups),
       } as Partial<AdminModuleContext> as AdminModuleContext)
       const app = new Hono<APIContext>()
         .use(async (c, next) => {
@@ -438,7 +454,7 @@ Deno.test(`an administrator who is no member of a group sees none of its project
   })
 })
 
-Deno.test(`the panel and the admin app share one overview read in flight for a viewer who sees every group, and keep one of its own for any other scope`, async () => {
+Deno.test(`the panel shares one overview read in flight and keeps one per scope, while the admin app reads its own, cut to the same viewer`, async () => {
   await withSchema(async (sql) => {
     await mirrored(sql)
     await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client')`
@@ -472,12 +488,11 @@ Deno.test(`the panel and the admin app share one overview read in flight for a v
     // The panel's overview dependency, wired as `index.ts` wires it.
     const panel = async (id: number) =>
       (await viewerOverview(sql, shared, { id, role: UserRole.ADMIN }, new Date(FIXTURE_NOW)))!
-    const admin = async (id: number): Promise<EngineOverview> => {
+    const admin = async (id: number): Promise<AdminOverview> => {
       const routes = engineAdminModule.routes({
         sql,
         limit: (async (_c, next) => await next()) satisfies MiddlewareHandler<APIContext>,
         now: () => new Date(FIXTURE_NOW),
-        engineOverview: shared,
       } as unknown as AdminModuleContext)
       const app = new Hono<APIContext>()
         .use(async (c, next) => {
@@ -487,30 +502,35 @@ Deno.test(`the panel and the admin app share one overview read in flight for a v
         .route(`/`, routes)
       return await (await app.request(`/engine/overview`)).json()
     }
-    const both = Promise.all([panel(allId), admin(allId)])
-    // A route that reads past the cache never asks it, so the read is released after a second.
-    await until(() => gets === 2, 1000).catch(() => {})
+    const both = Promise.all([panel(allId), panel(allId), admin(allId)])
+    await until(() => gets >= 2, 1000)
     release.resolve()
-    const [panelAll, adminAll] = await both
+    const [panelAll, panelAgain, adminAll] = await both
     expect(gets).toBe(2)
     expect(reads).toBe(1)
+    expect(panelAgain).toEqual(panelAll)
     expect(panelAll.projects).toEqual(adminAll.projects)
     expect(adminAll.projects).toContain(`seed`)
     // A viewer who does not see every group gets the read of its own scope, kept for the next.
-    const [member, outsider] = await Promise.all([panel(memberId), admin(outsiderId)])
+    const [member, outsider] = await Promise.all([panel(memberId), panel(outsiderId)])
     expect([gets, reads]).toEqual([4, 3])
-    expect((await admin(memberId)).projects).toEqual(member.projects)
+    expect((await panel(memberId)).projects).toEqual(member.projects)
     expect([gets, reads]).toEqual([5, 3])
-    expect(member.projects).toEqual([`ringmaster`])
-    expect(member.runs.map((run) => run.project)).not.toContain(`seed`)
-    expect(outsider.projects).toEqual([])
-    expect(outsider.runs.map((run) => run.project)).toEqual([`other`])
+    const adminMember = await admin(memberId)
+    const adminOutsider = await admin(outsiderId)
+    expect([gets, reads]).toEqual([5, 3])
+    expect([member.projects, adminMember.projects]).toEqual([[`ringmaster`], [`ringmaster`]])
+    expect(adminMember.runs.map((run) => run.project)).not.toContain(`seed`)
+    expect([outsider.projects, adminOutsider.projects]).toEqual([[], []])
+    expect(adminOutsider.runs.map((run) => run.project)).toEqual([`other`])
   })
 })
 
 Deno.test(`an empty mirror reads as the first run, with nothing in any card`, async () => {
   await withSchema(async (sql) => {
-    const overview = await readEngineOverview(sql, new Date(FIXTURE_NOW))
+    const overview = await readAdminOverview(sql, new Date(FIXTURE_NOW))
+    const now = await readEngineOverview(sql, new Date(FIXTURE_NOW))
+    expect([now.runs, now.queue, now.kpis?.runsToday]).toEqual([null, null, 0])
     expect(overview.empty).toBe(true)
     expect(overview.runs).toEqual([])
     expect(overview.queue).toEqual({ counts: {}, open: [] })
@@ -528,7 +548,7 @@ Deno.test(`an empty mirror reads as the first run, with nothing in any card`, as
 Deno.test(`the cards across projects count from exactly 7 × 24 hours back, as the old dashboard did`, async () => {
   await withSchema(async (sql, app) => {
     await mirrored(sql, insertAcrossFixture)
-    const overview = await readEngineOverview(app, new Date(FIXTURE_NOW))
+    const overview = await readAdminOverview(app, new Date(FIXTURE_NOW))
     const across = overview.acrossProjects
     if (!across) throw new Error(`the overview has no cards across projects`)
     // The old dashboard's rows for this fixture; zond's $99 session a millisecond too old is out.
@@ -633,9 +653,8 @@ Deno.test(`a mirror with runs but no imported session is not the first run`, asy
   await withSchema(async (sql) => {
     await mirrored(sql, (db) => insertRow(db, `runs`, PROJECT_ROWS.runs[0]))
     const now = new Date(FIXTURE_NOW)
-    const overview = await readEngineOverview(sql, now)
+    const overview = await readAdminOverview(sql, now)
     expect([overview.empty, overview.banner.lastImport]).toEqual([false, null])
-    expect((await readEngineProject(sql, now, `seed`))?.empty).toBe(false)
   })
 })
 
@@ -1071,7 +1090,7 @@ Deno.test(`a project's page reads its 7-day spend from its sessions, as the Proj
     // The session at exactly 7 × 24 hours back counts; the $99 one a millisecond older does not.
     const zond = await readEngineProject(app, now, `zond`)
     expect(zond?.spend7Micros).toBe(300_000)
-    expect(zond?.kpis.cost7Micros).toBe(5_000_000)
+    expect((await readKpis(app, now, (name) => name === `zond`)).cost7Micros).toBe(5_000_000)
     // The overview of all projects has no project to read it for.
     expect((await readEngineOverview(app, now)).spend7Micros).toBeNull()
   })
@@ -1233,7 +1252,7 @@ Deno.test(`Now caps a viewer's runs, running runs and open queue items after cut
       await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
         VALUES (${issue}, ${issue}, 'backlog', ${rank}, 'queued', ${at}, ${at})`
     }
-    const host = await readEngineOverview(sql, at)
+    const host = await readAdminOverview(sql, at)
     expect(host.running.map((one) => one.project)).not.toContain(`seed`)
     expect(host.runs.map((one) => one.project)).not.toContain(`seed`)
     expect(host.queue.open.map((item) => item.issue)).not.toContain(`acme/seed#1`)
@@ -1242,7 +1261,6 @@ Deno.test(`Now caps a viewer's runs, running runs and open queue items after cut
       sql,
       limit: (async (_c, next) => await next()) satisfies MiddlewareHandler<APIContext>,
       now: () => at,
-      engineOverview: (scope, groups) => readEngineOverview(sql, at, scope, groups),
     } as Partial<AdminModuleContext> as AdminModuleContext)
     const app = new Hono<APIContext>()
       .use(async (c, next) => {
@@ -1250,7 +1268,7 @@ Deno.test(`Now caps a viewer's runs, running runs and open queue items after cut
         await next()
       })
       .route(`/`, routes)
-    const seen: EngineOverview = await (await app.request(`/engine/overview`)).json()
+    const seen: AdminOverview = await (await app.request(`/engine/overview`)).json()
     expect(seen.running.map((one) => one.id)).toEqual(ownRunning)
     expect(seen.runs.map((one) => one.project)).toEqual(Array(RUNS_SHOWN).fill(`seed`))
     expect(seen.runs[0].id).toBe(ownRunning[0])

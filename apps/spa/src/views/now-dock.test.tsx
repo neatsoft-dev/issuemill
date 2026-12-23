@@ -93,18 +93,13 @@ async function mount(open: boolean): Promise<void> {
     project: null,
     repo: null,
     projects: [`seed`],
-    empty: false,
     banner: {
       now: NOW,
       paused: null,
       todayMicros: 0,
       limitsUsd: 200,
       held: [],
-      runs: [],
-      stalls: [],
-      lastImport: NOW,
     },
-    todayMicros: 0,
     kpis: {
       merged7: 0,
       cost7Micros: 0,
@@ -114,8 +109,7 @@ async function mount(open: boolean): Promise<void> {
       runningNow: 0,
       failed7: 0,
     },
-    daily: { days: [], kinds: {} },
-    runs: [],
+    runs: null,
     running: [],
     anyLeadLimit: true,
     leadLimit: null,
@@ -123,8 +117,7 @@ async function mount(open: boolean): Promise<void> {
     account: null,
     review: null,
     waiting: { rows: [NEWER, OLDER], checkedAt: NOW, failures: [] },
-    queue: { counts: {}, open: [] },
-    acrossProjects: null,
+    queue: null,
   }
   engineOverviewStore.open = () => () => {}
   engineOverviewStore.overview.value = overview

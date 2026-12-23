@@ -1,10 +1,10 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import type { EngineOverview, EngineRunPage } from "@domain/engine"
+import type { AdminOverview, EngineRunPage } from "@domain/engine"
 import type { AdminFetch } from "../../state.ts"
 import { createEngineRunState, createEngineState } from "./state.ts"
 
-const OVERVIEW = { now: `2026-11-12T10:00:00.000Z`, empty: true } as EngineOverview
+const OVERVIEW = { now: `2026-11-12T10:00:00.000Z`, empty: true } as AdminOverview
 
 describe(`engine admin state`, () => {
   it(`reads the overview from the admin route, and keeps it when a later read fails`, async () => {

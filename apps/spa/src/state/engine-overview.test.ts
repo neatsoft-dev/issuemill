@@ -7,7 +7,7 @@ import { type EngineOverview, needsYouCount } from "@domain/engine"
 import { createEngineOverviewStore, type EngineOverviewRead } from "./engine-overview.ts"
 import { PAUSE_END_SLACK_MS } from "./pause-end.ts"
 
-const OVERVIEW = { now: `2026-11-12T10:00:00.000Z`, empty: true } as EngineOverview
+const OVERVIEW = { now: `2026-11-12T10:00:00.000Z`, project: null } as EngineOverview
 
 /** A store whose reads wait until the test settles them, in any order. */
 function store() {

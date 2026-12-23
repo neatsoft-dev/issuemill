@@ -27,7 +27,7 @@ import { createAdminRoute } from "./+routes.ts"
 import { ADMIN_OUTRANKED, ADMIN_SELF, createAdminUsersRoutes } from "./users.ts"
 import { createAdminStatsRoutes } from "./dashboard.ts"
 import { createAdminEngineRoutes } from "./engine.ts"
-import type { EngineOverview, EngineRunPage } from "@domain/engine"
+import type { AdminOverview, EngineRunPage } from "@domain/engine"
 import { createAdminWebsiteStatsRoutes } from "./stats.ts"
 import { ADMIN_API_MODULES } from "./registry.ts"
 import { CATALOG_DEFAULT_SETTINGS } from "@domain/catalog"
@@ -164,7 +164,7 @@ function buildApp(
 const ENGINE_OVERVIEW = {
   now: "2026-11-12T10:00:00.000Z",
   empty: true,
-} as unknown as EngineOverview
+} as unknown as AdminOverview
 
 /** The one run the fake engine read knows. */
 const ENGINE_RUN = { id: "01a1cc62-8ac8-75b4-ba95-0229c4530ff2", status: "done" } as EngineRunPage

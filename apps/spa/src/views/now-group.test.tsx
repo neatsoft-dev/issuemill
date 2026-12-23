@@ -55,18 +55,13 @@ const overviewOf = (rows: WaitingRow[]): EngineOverview => ({
   project: null,
   repo: null,
   projects: [`seed`],
-  empty: false,
   banner: {
     now: NOW,
     paused: null,
     todayMicros: 0,
     limitsUsd: 200,
     held: [],
-    runs: [],
-    stalls: [],
-    lastImport: NOW,
   },
-  todayMicros: 0,
   kpis: {
     merged7: 0,
     cost7Micros: 0,
@@ -76,8 +71,7 @@ const overviewOf = (rows: WaitingRow[]): EngineOverview => ({
     runningNow: 0,
     failed7: 0,
   },
-  daily: { days: [], kinds: {} },
-  runs: [],
+  runs: null,
   running: [],
   anyLeadLimit: true,
   leadLimit: null,
@@ -85,8 +79,7 @@ const overviewOf = (rows: WaitingRow[]): EngineOverview => ({
   account: null,
   review: null,
   waiting: { rows, checkedAt: NOW, failures: [] },
-  queue: { counts: {}, open: [] },
-  acrossProjects: null,
+  queue: null,
 })
 
 /** What the server holds: Alpha has one question, Beta none, every group both. */

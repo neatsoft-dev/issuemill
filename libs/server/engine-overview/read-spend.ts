@@ -12,11 +12,12 @@ import { type EngineSpend, rangeDays } from "@domain/engine"
 import {
   type GroupScope,
   inScope,
+  readHeldGroups,
   readLimitsSum,
   readProjectGroups,
 } from "@server/engine-settings/groups.ts"
 import { engineTimeZone, slugProject } from "@server/engine-settings/install.ts"
-import { readBanner } from "./banner.ts"
+import { readLastImport } from "./banner.ts"
 import { projectDailySeries, readDailyIn, readSessionSpend } from "./daily.ts"
 import { localDayBounds } from "./days.ts"
 import { projectKpis, readKpis, readTodayMicros } from "./kpis.ts"
@@ -92,7 +93,7 @@ export async function readEngineSpend(
     const todayMicros = seesAll ? await readTodayMicros(db, now) : runs
       .filter((run) => run.startedAt >= start.toISOString() && run.startedAt < end.toISOString())
       .reduce((sum, run) => sum + run.costMicros, 0)
-    const banner = await readBanner(db, now, todayMicros)
+    const lastImport = await readLastImport(db)
     const [{ anyRun }] = await db<{ anyRun: boolean }[]>`
       SELECT EXISTS (SELECT 1 FROM engine_runs) OR EXISTS (SELECT 1 FROM runs) AS "anyRun"`
     const span = days.length === 0 ? null : daysSpan(days)
@@ -102,11 +103,11 @@ export async function readEngineSpend(
       now: now.toISOString(),
       timeZone: engineTimeZone(),
       range,
-      empty: !anyRun && banner.lastImport === null,
+      empty: !anyRun && lastImport === null,
       todayMicros,
       limitsUsd: await readLimitsSum(db, scope),
-      held: banner.held.filter((group) => inScope(scope, group.id)),
-      lastImport: banner.lastImport,
+      held: (await readHeldGroups(db, now)).filter((group) => inScope(scope, group.id)),
+      lastImport,
       kpis: seesAll ? await readKpis(db, now) : projectKpis(runs, now),
       daily: seesAll || span === null
         ? await readDailyIn(db, days)

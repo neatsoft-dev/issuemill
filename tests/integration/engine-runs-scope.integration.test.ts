@@ -3,7 +3,11 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { NO_FILTERS } from "@domain/engine"
 import { UserRole } from "@domain/identity"
-import { readEngineOverview, viewerOverview } from "@server/engine-overview/read-overview.ts"
+import {
+  readAdminOverview,
+  readEngineOverview,
+  viewerOverview,
+} from "@server/engine-overview/read-overview.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { readRunList, readRunPage } from "@server/engine-overview/runs.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
@@ -146,6 +150,13 @@ Deno.test(`only a visible account with a live sign-in hold asks for help, once (
       readEngineOverview(app, NOW, rows, groups)
     const actions = async (at: Date) => (await viewerOverview(app, read, viewer, at))?.signIns ?? []
     expect(await actions(NOW)).toEqual([{ id, account: `own`, name: `Weekly kit` }])
+    const admins = await viewerOverview(
+      app,
+      (rows, groups) => readAdminOverview(app, NOW, rows, groups),
+      viewer,
+      NOW,
+    )
+    expect(admins?.signIns).toEqual([{ id, account: `own`, name: `Weekly kit` }])
     expect((await readEngineRun(app, id, NOW, scope))?.signInAccount).toBe(`own`)
     expect((await readRunList(app, scope)).find((run) => run.id === id)?.signInAccount).toBe(`own`)
     expect(await actions(until)).toEqual([])

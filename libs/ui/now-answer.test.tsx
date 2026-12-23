@@ -59,18 +59,13 @@ function overview(rows: WaitingRow[]): EngineOverview {
     project: null,
     repo: null,
     projects: [`ringmaster`],
-    empty: false,
     banner: {
       now: NOW,
       paused: null,
       todayMicros: 1_000_000,
       limitsUsd: 200,
       held: [],
-      runs: [],
-      stalls: [],
-      lastImport: ago(5),
     },
-    todayMicros: 1_000_000,
     kpis: {
       merged7: 0,
       cost7Micros: 0,
@@ -80,8 +75,7 @@ function overview(rows: WaitingRow[]): EngineOverview {
       runningNow: 0,
       failed7: 0,
     },
-    daily: { days: [], kinds: {} },
-    runs: [],
+    runs: null,
     running: [],
     anyLeadLimit: true,
     leadLimit: null,
@@ -89,8 +83,7 @@ function overview(rows: WaitingRow[]): EngineOverview {
     account: null,
     review: null,
     waiting: { rows, checkedAt: ago(3), failures: [] },
-    queue: { counts: {}, open: [] },
-    acrossProjects: null,
+    queue: null,
   }
 }
 

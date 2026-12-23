@@ -1,7 +1,7 @@
 import { Hono } from "hono"
 import type { MiddlewareHandler } from "hono"
-import type { EngineOverview, EngineRunPage } from "@domain/engine"
-import { viewerOverview } from "@server/engine-overview/read-overview.ts"
+import type { AdminOverview, EngineRunPage } from "@domain/engine"
+import { readAdminOverview, viewerOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { errorResponse } from "../../services/error-response.ts"
 import { type EngineViewer, RUN_NOT_FOUND, runId } from "../engine.ts"
@@ -12,13 +12,13 @@ import type { AdminApiModule } from "./module.ts"
 export interface AdminEngineRouteDependencies {
   limit: MiddlewareHandler<APIContext>
   /** Reads the overview now, cut to the projects of the groups `viewer` sees. */
-  overview(viewer: EngineViewer): Promise<EngineOverview>
+  overview(viewer: EngineViewer): Promise<AdminOverview>
   /** Reads one run's page now; `null` when there is no such run. */
   run(id: string): Promise<EngineRunPage | null>
 }
 
 /**
- * `GET /engine/overview` answers the same {@link EngineOverview} the SPA's dashboard reads, and
+ * `GET /engine/overview` answers an {@link AdminOverview}, read on each request, and
  * `GET /engine/runs/:id` the same {@link EngineRunPage} as its run page: 404 for an id that is no
  * UUID, without a read, and for a run the mirror does not hold.
  */
@@ -40,12 +40,18 @@ export function createAdminEngineRoutes(
 /** The engine module: the overview, cut to the viewer's groups, read-only. */
 export const engineAdminModule: AdminApiModule = {
   id: `engine`,
-  routes: ({ sql, limit, now, engineOverview }) =>
+  routes: ({ sql, limit, now }) =>
     createAdminEngineRoutes({
       limit,
-      // The panel's cached reads, one per scope. No group is selected, so the answer is never
-      // `null`.
-      overview: async (viewer) => (await viewerOverview(sql, engineOverview, viewer, now()))!,
+      // Read uncached: the page is read once when opened, and the route is rate limited. No group
+      // is selected, so the answer is never `null`.
+      overview: async (viewer) =>
+        (await viewerOverview(
+          sql,
+          (scope, groups) => readAdminOverview(sql, now(), scope, groups),
+          viewer,
+          now(),
+        ))!,
       // Every group's run, as the host sees it: the admin run page has no groups yet.
       run: (id) => readEngineRun(sql, id, now(), null),
     }),

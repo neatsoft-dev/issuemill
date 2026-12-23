@@ -16,7 +16,7 @@ when a pass of either changes rows. Each project also has [a page of its own](en
 | SPA, `/projects/:name`             | One project's live page; each row of [Projects](projects-page.md) opens one. |
 | SPA, `/dashboard…`                 | The old addresses, replaced by the matching new one.                  |
 | Rail, "Now"                        | The first entry, with the count of what needs the owner.              |
-| Admin app, `/engine`               | The same overview, read-only, read once when the page opens.          |
+| Admin app, `/engine`               | Now's cards and more, read-only, read once when the page opens.       |
 | `GET /api/engine/overview`         | The SPA's read, cut to your groups, or to one with `?group=<id>`. Anyone below operator gets 404. |
 | `GET /api/engine/projects/:name`   | The SPA's read of a project's page. 404 below operator, too.          |
 | `GET /api/admin/engine/overview`   | The admin app's read, cut to your groups too.                         |
@@ -161,9 +161,14 @@ The admin app's read-only cards have a page of their own: [The admin overview](e
 
 The API reads every card in one read-only transaction, so the cards agree with each other while a
 pass commits. The code is in `libs/server/engine-overview/`, one file per card; a project's page
-runs the same readers with the project's name. A project is worked out in code from a run's issue
-or folder, as the old engine did, so the name is never part of a query: the API checks its shape
-with arktype, and the readers compare it with the names they read.
+runs the same readers with the project's name. The three answers share the rows at work, what waits,
+today's spend and the held groups, though a project's page shows no banner. The slower reads run
+only where they are shown: the daily spend, the stalls, spend by project, time lost, slow steps,
+outcomes and the last day's runs are read for [the admin overview](engine-admin-overview.md) alone,
+the newest runs and the queue for it and a project's page, and the key figures for it and Now. A
+project is worked out in code from a run's issue or folder, as the old engine did, so the name is
+never part of a query: the API checks its shape with arktype, and the readers compare it with the
+names they read.
 
 The JSON columns are untrusted, since the old engine wrote them. So is a lesson's text and a
 tool's name: the API reads a lesson's kind and a tool's name cut to 100 characters, and a lesson's
@@ -184,9 +189,9 @@ runs and the open queue items of their projects only, before their caps (20 runs
 200 queue items), so other groups' rows never push theirs out, and their totals from those projects
 only. The admin app's overview is read and cut the same way.
 
-Both kinds of read are kept in memory (`overview-cache.ts`, [Live updates](#live-updates)) and
-shared by the panel and the admin app. A kept answer belongs to what it was computed from, never to
-a person: the groups in the viewer's scope, whether that scope has the projects of no group, and
+The panel's reads of both kinds are kept in memory (`overview-cache.ts`,
+[Live updates](#live-updates)); the admin app's is read on each request. A kept answer belongs to
+what it was computed from, never to a person: the groups in the viewer's scope, whether that scope has the projects of no group, and
 which group each project is in (one answer serves everyone who sees all). The API reads your groups
 and each project's group on every request, before it looks for a kept answer, so leaving a group or
 moving a project takes effect on the next one.

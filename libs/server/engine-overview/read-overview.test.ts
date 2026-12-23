@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type {
+  AdminOverview,
   BannerRun,
   EngineOverview,
   EngineQueueItem,
@@ -77,7 +78,7 @@ const queueItem = (project: string): EngineQueueItem => ({
 })
 
 /** An overview of all projects with one row of each project in every list that names one. */
-function fullOverview(): EngineOverview {
+function fullOverview(): AdminOverview {
   return {
     now: NOW,
     project: null,
@@ -147,7 +148,7 @@ function fullOverview(): EngineOverview {
 }
 
 /** The projects each list that names one keeps, and whether "Time lost" is kept. */
-function seen(overview: EngineOverview) {
+function seen(overview: AdminOverview) {
   const across = overview.acrossProjects!
   return {
     projects: overview.projects,
@@ -166,7 +167,7 @@ function seen(overview: EngineOverview) {
 }
 
 /** The parts `scopedOverview` leaves as the overview it cuts has them. */
-function engineWide(overview: EngineOverview) {
+function engineWide(overview: AdminOverview) {
   const { kpis, daily, todayMicros, empty, anyLeadLimit, now } = overview
   const { paused, todayMicros: bannerToday, limitsUsd, stalls, lastImport } = overview.banner
   return {
@@ -259,7 +260,7 @@ describe(`scopedOverview`, () => {
   })
 
   it(`cuts an overview with nothing in it to the same empty lists`, () => {
-    const empty: EngineOverview = {
+    const empty: AdminOverview = {
       ...fullOverview(),
       projects: [],
       empty: true,
@@ -286,7 +287,7 @@ describe(`scopedOverview`, () => {
  * `alpha`, of `beta` and of `loose` (no group), whose sources free an issue of `alpha`, of `beta`,
  * and none.
  */
-function linkedOverview(): EngineOverview {
+function linkedOverview(): AdminOverview {
   const links = [`acme/alpha#5`, `acme/beta#6`, `acme/loose#7`]
   const run = (parentIssue: string | null) => ({ ...running(`alpha`), parent: `p`, parentIssue })
   const runs = [`acme/beta#9`, `acme/alpha#8`, null].map(run)
@@ -309,11 +310,11 @@ function linkedOverview(): EngineOverview {
 /** The issues the rows of `overview` link to. */
 function linked(overview: EngineOverview) {
   return {
-    runs: overview.runs.map((run) => run.parentIssue),
+    runs: overview.runs!.map((run) => run.parentIssue),
     running: overview.running.map((run) => run.parentIssue),
-    sources: overview.queue.open.map((item) => item.source),
-    waitsOn: overview.queue.open.map((item) => item.waitsOn),
-    blockers: overview.queue.open.map((item) => item.blockers.map((blocker) => blocker.title)),
+    sources: overview.queue!.open.map((item) => item.source),
+    waitsOn: overview.queue!.open.map((item) => item.waitsOn),
+    blockers: overview.queue!.open.map((item) => item.blockers.map((blocker) => blocker.title)),
   }
 }
 
@@ -366,7 +367,6 @@ describe(`scopedPage`, () => {
   const page = (): EngineOverview => ({
     ...linkedOverview(),
     project: `alpha`,
-    acrossProjects: null,
     account: {
       name: `a@example.com`,
       signedIn: true,

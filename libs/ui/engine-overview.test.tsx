@@ -8,7 +8,7 @@ import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
 import { renderToString } from "preact-render-to-string"
-import type { EngineAcrossProjects, EngineOverview, EngineRun, WaitingRow } from "@domain/engine"
+import type { AdminOverview, EngineAcrossProjects, EngineRun, WaitingRow } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
@@ -62,7 +62,7 @@ const row = (over: Partial<WaitingRow> = {}): WaitingRow => ({
   ...over,
 })
 
-function overview(over: Partial<EngineOverview> = {}): EngineOverview {
+function overview(over: Partial<AdminOverview> = {}): AdminOverview {
   return {
     now: NOW,
     project: null,
@@ -123,7 +123,7 @@ const LINKS = { runHref: (id: string) => `/runs/${id}` }
 const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
 
 function html(
-  data: EngineOverview | null,
+  data: AdminOverview | null,
   error: string | null = null,
   props: Partial<EngineOverviewScreenProps> = {},
 ): string {
@@ -141,7 +141,7 @@ function html(
 }
 
 /** A project page of `seed`, as the API answers it. */
-const seedPage = (over: Partial<EngineOverview> = {}) =>
+const seedPage = (over: Partial<AdminOverview> = {}) =>
   overview({ project: `seed`, projects: [`seed`, `shop`], ...over })
 
 /** The text of the HTML, tags dropped and spaces collapsed. A quoted attribute may hold a `>`. */
@@ -421,7 +421,7 @@ describe(`EngineOverviewScreen`, () => {
 
 describe(`EngineOverviewScreen in another language`, () => {
   /** The overview's text rendered in `en-XA`, whose every catalog message is marked `⟦ ⟧`. */
-  const pseudo = (data: EngineOverview) =>
+  const pseudo = (data: AdminOverview) =>
     text(renderToString(
       <I18nContext.Provider value={PSEUDO}>
         <FormatContext.Provider value={formats}>

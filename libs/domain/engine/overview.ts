@@ -7,16 +7,17 @@ import type { Provider } from "./provider.ts"
 import type { RunMode } from "./run-mode.ts"
 
 /**
- * The overview of all projects, as `GET /api/engine/overview` answers it, or of one project, as
- * `GET /api/engine/projects/:name` does. Times are ISO strings.
+ * What Now shows, as `GET /api/engine/overview` answers it, or one project's page, as
+ * `GET /api/engine/projects/:name` does. Times are ISO strings. The admin app reads more
+ * ({@link AdminOverview}).
  */
 export interface EngineOverview {
   /** The moment the overview was read. */
   now: string
   /**
-   * The project the cards are scoped to; `null` for all projects. A project's page has its own key
-   * figures, runs, spend, queue and waiting rows; the banner's runs are its own too, while the
-   * pause, the group limits' sum, today's spend, the stalls and the last import stay the engine's.
+   * The project the cards are scoped to; `null` for all projects. A project's page has its own
+   * runs, spend, queue and waiting rows, while the pause, the group limits' sum and today's spend
+   * stay the engine's.
    */
   project: string | null
   /**
@@ -26,18 +27,13 @@ export interface EngineOverview {
   repo: string | null
   /** The projects that have a page, most runs first ({@link projectNames}). */
   projects: string[]
-  /** True when the mirror holds no run of any project and no imported session yet. */
-  empty: boolean
-  banner: BannerFacts
+  banner: OverviewBanner
   /** One live sign-in hold per visible account, linked to the job that raised it. */
   signIns?: { id: string; account: string; name: string }[]
-  /** What the lead's runs that started on the engine's local day cost, in micros (millionths of a dollar). */
-  todayMicros: number
-  kpis: EngineKpis
-  /** Spend per day by kind of session, for the last {@link DAILY_DAYS} local days. */
-  daily: EngineDaily
-  /** The last {@link RUNS_SHOWN} lead runs, newest first. */
-  runs: EngineRun[]
+  /** Now's key figures; `null` on a project's page. */
+  kpis: EngineKpis | null
+  /** The last {@link RUNS_SHOWN} lead runs, newest first; `null` on Now. */
+  runs: EngineRun[] | null
   /** Every run with status `running`, newest first, each with its newest progress note. */
   running: RunningRun[]
   /** True when some project's lead limit is above 0, so the lead may start runs. */
@@ -60,8 +56,26 @@ export interface EngineOverview {
    */
   spend7Micros: number | null
   waiting: EngineWaiting
+  /** `null` on Now. */
+  queue: EngineQueue | null
+}
+
+/**
+ * The admin app's overview of all projects, as `GET /api/admin/engine/overview` answers it: Now's,
+ * and the cards only its Engine page shows.
+ */
+export interface AdminOverview extends EngineOverview {
+  /** True when the mirror holds no run of any project and no imported session yet. */
+  empty: boolean
+  banner: BannerFacts
+  /** What the lead's runs that started on the engine's local day cost, in micros (millionths of a dollar). */
+  todayMicros: number
+  kpis: EngineKpis
+  /** Spend per day by kind of session, for the last {@link DAILY_DAYS} local days. */
+  daily: EngineDaily
+  runs: EngineRun[]
   queue: EngineQueue
-  /** The cards across projects; `null` on a project's page, which never shows them. */
+  /** The cards across projects. The server always reads them; the screen shows none for `null`. */
   acrossProjects: EngineAcrossProjects | null
 }
 
@@ -494,8 +508,8 @@ export interface WaitingFailure {
 /** The reason of a blocked queue item that has none. */
 export const BLOCKED_REASON = `Failed twice and needs a look.`
 
-/** Everything the "Needs you" banner decides from. */
-export interface BannerFacts {
+/** The engine's state as Now and a project's page show it. */
+export interface OverviewBanner {
   now: string
   /** Why a pass is paused (`readPassPause`); `null` while the lead runs. */
   paused: string | null
@@ -505,7 +519,7 @@ export interface BannerFacts {
    * older copy: Now shows no end.
    */
   pausedUntil?: string | null
-  /** Today's spend in micros, millionths of a dollar ({@link EngineOverview.todayMicros}). */
+  /** Today's spend in micros, millionths of a dollar ({@link AdminOverview.todayMicros}). */
   todayMicros: number
   /**
    * The sum of the daily limits of the groups that own an account (on Now, of those the reader
@@ -518,6 +532,10 @@ export interface BannerFacts {
    * daily limit, above 0, by name. Engine-wide, even on a project's page.
    */
   held: GroupLimit[]
+}
+
+/** Everything the admin app's "Needs you" banner decides from. */
+export interface BannerFacts extends OverviewBanner {
   /** The runs that started in the last 24 hours. */
   runs: BannerRun[]
   /** End times of the headless stalls of the last 24 hours. */

@@ -531,7 +531,7 @@ function Today(
   { overview, navigate }: { overview: EngineOverview; navigate?: Navigate },
 ): JSX.Element {
   const t = useAppText()
-  const { merged7, cost7Micros } = overview.kpis
+  const { merged7, cost7Micros } = overview.kpis ?? { merged7: 0, cost7Micros: 0 }
   // No merged issue or no spend has no ratio, so the fact hides rather than show a dash.
   const merged = merged7 > 0 && cost7Micros > 0
     ? {

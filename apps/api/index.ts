@@ -427,7 +427,6 @@ app.route(
       resetByAddress: rateLimits.resetByAddress,
       emit,
       now: () => new Date(),
-      engineOverview: overviews.get,
       cursorSecret: config.authCookieSecret,
       cacheConnected: isCacheConnected,
       fileStoreReachable: files.isReachable,

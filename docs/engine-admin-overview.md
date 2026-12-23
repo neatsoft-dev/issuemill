@@ -14,6 +14,10 @@ match the old engine's dashboard.
 | Admin app, `/engine`             | The overview, read-only, read once when the page opens. |
 | `GET /api/admin/engine/overview` | The admin app's read, cut to your groups too.           |
 
+The API reads it on each request and keeps no copy of it. It holds everything
+[Now](engine-overview.md) reads and the cards only this page shows, which Now and a project's page
+do not read.
+
 The admin app has no project pages: it shows the overview with project names as plain text.
 
 ## The cards
