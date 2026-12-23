@@ -1,8 +1,8 @@
 import { batch, signal, useSignal } from "@preact/signals"
-import { useEffect, useRef } from "preact/hooks"
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { useUrlFilters } from "@spy4x/preact-signals/use-url-filters"
-import { Redirect, useLocation } from "wouter-preact"
+import { Redirect, useLocation, useSearchParams } from "wouter-preact"
 import { hasFilters, type RunFilters, type RunPeriod } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
@@ -36,6 +36,9 @@ const SEARCH_PAUSE_MS = 250
 const isPeriod = (value: string | null): value is RunPeriod =>
   PERIODS.some((period) => period.value === value)
 
+/** The period an address's `period` names; all time for none or one that does not exist. */
+const periodOf = (value: string | null): RunPeriod => isPeriod(value) ? value : `all`
+
 /**
  * Wires `/runs` to the runs store and the address. The store reads the first page of the runs the
  * filters keep while the page is open, the next page on "Show more", and again on every hint that
@@ -48,29 +51,26 @@ export function RunsView() {
   const operator = canOpenAdmin(sessionState.value.user?.role)
   const [, navigate] = useLocation()
 
-  const q = useSignal<string | number | null>(``)
-  const status = useSignal<string | number | null>(``)
-  const project = useSignal<string | number | null>(``)
-  const kind = useSignal<string | number | null>(``)
-  const period = useSignal<string | number | null>(`all`)
+  const [search] = useSearchParams()
+  // Taken from the address at once, so the first read already has its search and filters.
+  const q = useSignal<string | number | null>(search.get(`q`) ?? ``)
+  const status = useSignal<string | number | null>(search.get(`status`) ?? ``)
+  const project = useSignal<string | number | null>(search.get(`project`) ?? ``)
+  const kind = useSignal<string | number | null>(search.get(`kind`) ?? ``)
+  const period = useSignal<string | number | null>(periodOf(search.get(`period`)))
   const { clearFilters } = useUrlFilters({
     q: { signal: q, urlParam: `q`, initialValue: `` },
     status: { signal: status, urlParam: `status`, initialValue: `` },
     project: { signal: project, urlParam: `project`, initialValue: `` },
     kind: { signal: kind, urlParam: `kind`, initialValue: `` },
-    period: {
-      signal: period,
-      urlParam: `period`,
-      initialValue: `all`,
-      parser: (value) => isPeriod(value) ? value : `all`,
-    },
+    period: { signal: period, urlParam: `period`, initialValue: `all`, parser: periodOf },
   })
   const filters: RunFilters = {
     q: String(q.value ?? ``),
     status: String(status.value ?? ``).split(`,`).filter(Boolean),
     project: String(project.value ?? ``) || null,
     kind: String(kind.value ?? ``) || null,
-    period: isPeriod(String(period.value)) ? period.value as RunPeriod : `all`,
+    period: periodOf(String(period.value)),
   }
   const format = preferencesState.format.value
   const query: RunsQuery = {
@@ -81,10 +81,11 @@ export function RunsView() {
   const key = JSON.stringify(query)
   const filtered = hasFilters(filters)
 
-  // The query first, so the read the page's opening starts already has it. Typing in the search
-  // waits for a pause, so a word is one read, not one per letter; a menu's choice reads at once.
+  // The query first, so the read the page's opening starts already has it, and before the paint,
+  // so the runs a last visit left for another query are never seen. Typing in the search waits
+  // for a pause, so a word is one read, not one per letter; a menu's choice reads at once.
   const lastQ = useRef<string | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const typed = lastQ.current !== null && lastQ.current !== filters.q
     lastQ.current = filters.q
     if (!typed) return void store.setQuery(query)

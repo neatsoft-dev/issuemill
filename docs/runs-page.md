@@ -26,8 +26,8 @@ when available. A second line shows the recorded cause and whether a retry is sc
 On a phone the title and any failure explanation come first, then
 its status, project, duration and cost on one line (the project shortens to fit). The page loads
 fifty rows at a time: "Show more" under the list, or scrolling to its end, adds the next fifty, and
-focus moves to the first new row after a press. The count above the list is the total the filters
-keep.
+focus moves to the first new row after a press. A press while the list is being read again is kept:
+the next fifty follow when that read ends. The count above the list is the total the filters keep.
 
 Only the rows near the viewport are in the page, so a long list stays light. `j`, `k` and the focus
 after "Show more" still cover every loaded run.
