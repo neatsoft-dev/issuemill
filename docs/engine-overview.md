@@ -97,6 +97,12 @@ GitHub question or manual step, what the issue's body asks
 - every other row, blocked items too: **Mark done** (`e`), with an optional note. An outside
   author's item says "Kept here only. Nothing is posted on an outsider's item."
 
+Every other card also says before submit what the answer does: it is posted as a comment on the
+ask's issue, or, on an ask with no issue, files a new issue in the project once a note is typed,
+and otherwise stays here; an injection report's answer always stays here
+([engine-queue.md, answers](engine-queue.md#answers-posted-on-github) and
+[notes](engine-queue.md#notes-filed-as-issues)).
+
 An answer saves through the command `engine.answer` ([engine-asks.md](engine-asks.md#answers-to-needs-you)),
 the card disabled meanwhile. Saved, the row says so at once and the dock moves to the next
 unanswered row. "Answer saved." or "Marked done." offers **Undo** for 10 seconds: on the dock's

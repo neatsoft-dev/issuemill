@@ -2558,6 +2558,9 @@ export default {
   "AnswerPanel.openOnGitHub": "Ouvrir sur GitHub",
   "AnswerPanel.outsideNotice":
     "Gardé ici seulement. Rien n’est publié sur l’élément d’une personne extérieure.",
+  "AnswerPanel.effectComment": "Publié en commentaire sur {issue}.",
+  "AnswerPanel.effectFile": "Votre note devient une nouvelle issue dans {project}.",
+  "AnswerPanel.effectLocal": "Reste ici. Rien ne part vers GitHub.",
   "AnswerPanel.answerSaved": "Réponse enregistrée.",
   "AnswerPanel.markedDone": "Marqué comme fait.",
   "AnswerPanel.undoHint": "Appuyez sur {key} pour annuler.",
