@@ -70,9 +70,6 @@ export interface ReportCliOutcome {
 export const USAGE =
   `usage: engine:report [--since <duration>] [--store]   (duration: 90, 30m, 2h, 1d)`
 
-/** The title of the old engine's digest push, which the parity report explains. */
-export const DIGEST_TITLE = `Background lead digest`
-
 /** The checked arguments. */
 export interface ReportArgs {
   /** The window's length as given, such as `24h`. */

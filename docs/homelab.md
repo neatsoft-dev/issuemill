@@ -133,7 +133,7 @@ comm -23 \
 When it prints any name, [deploy again](#deploy-again). Compose's `migrate` service applies the
 pending migrations before the API and the worker start. Do not apply them alone: the engine mirror
 that fills the new columns ships with the deploy, so a migrated database with the old code leaves
-them empty and the [parity report](engine-parity.md) compares incomplete data.
+them empty.
 
 The deploy does not restart the engine's jobs. Afterwards,
 [restart the dispatcher](homelab-engine-jobs.md#the-engine-dispatcher) so it loads the new code.

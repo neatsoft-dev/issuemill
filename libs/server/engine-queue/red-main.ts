@@ -167,7 +167,7 @@ const released = (repo: string): Decision => ({
  * decisions whatever the mirror's `issue` and `alerted` say, because the mirror usually first shows
  * a streak after the old tick already filed and alerted in that same tick. A recorded repository
  * the mirror no longer shows went green: its row goes, and one decision records when the streak
- * ended, which the parity report reads as the end of the hold.
+ * ended, and with it the hold.
  */
 export function streakStep(
   mirrored: readonly RedMain[],

@@ -137,8 +137,8 @@ Then, in this order, each section only when it has something:
    (`- Today: $9.10 of $40, held`). A run counts for its project's group, else for the group of
    the account it signed in as, as the [daily limits](engine-budget.md) count it; a new-engine
    run's cost is its estimate until its cost is known. Last, a `No group` section counts the runs
-   and merged issues of no group, when there are any. The parity report compares the text without
-   these sections, which the old engine never wrote.
+   and merged issues of no group, when there are any. The old engine's digests
+   have no such sections.
 9. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
    run reads `(handed to merge)`), cost (a new-engine run's estimate until its cost is known, as
    today's spend counts it), summary, PRs (as `PR owner/repo#n`), notes, what it needs
@@ -170,8 +170,7 @@ issue named only past the cut counts as left out.
 
 There is none. The owner asked on 2026-12-17 that the digest not go to his phone: it needs nothing
 from him, and a push that needs nothing teaches him to ignore the ones that do. The digest is
-stored and read on `/digests`, and `ENGINE_PUSHES_LIVE` does not matter to it. The old engine's
-digest push (title `Background lead digest`) shows in the parity report as explained, not missing.
+stored and read on `/digests`, and `ENGINE_PUSHES_LIVE` does not matter to it.
 
 The daily unit runs `engine:report --since 24h --store` at 09:00 local time
 (`infra/systemd/issuemill-engine-report.timer`, missed runs caught up on boot):

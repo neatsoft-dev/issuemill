@@ -161,8 +161,7 @@ snapshot, and prints one JSON line per view: rows in each (`sqlite`, `postgres`)
 one side has (`onlySqlite`, `onlyPostgres`). A view whose columns differ on the two sides gets
 `columns: { sqlite, postgres }` instead, its rows are not compared, and the comparison goes on with
 the next view. It exits with 1 when any view differs or a query fails. Run it right after a mirror
-pass, before the old engine writes again. The [parity report](engine-parity.md) runs the same
-comparison for one day's report.
+pass, before the old engine writes again.
 
 Rows are compared as multisets, since ties in a view's order may come in any order. Times are
 compared as instants, numbers as numbers, and `v_sessions.models` as a set, since SQLite's
@@ -190,5 +189,4 @@ and peaked as high, since the largest tables dominate.
 
 ## Next
 
-- [Engine parity report](engine-parity.md): the same comparison, with a verdict for one day.
 - [Mirror the old engine's data](engine-mirror.md): run a mirror pass first.

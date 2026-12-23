@@ -237,8 +237,8 @@ Any other database error still fails the whole pass, which starts nothing.
    after the old tick already filed and alerted. A fix issue appearing on a recorded streak is
    stored with no row. The row's `since`, when the streak began, moves only with a new pipeline:
    a new fix issue on the same pipeline keeps it, as main stayed red. A recorded repository the mirror no longer shows went green: its row is
-   deleted and one `would_release` row records when the streak ended, which the
-   [parity report](engine-parity.md#red-main) reads as the end of the hold. Then each `queued` or `waiting` item of the old queue with pending merges gets one
+   deleted and one `would_release` row records when the streak
+   ended, and with it the hold. Then each `queued` or `waiting` item of the old queue with pending merges gets one
    `would_hold_merge` row when a PR of it is in a red repository, unless the item is that
    repository's fix issue. The row is extra: the item keeps its own decision below. Merges that
    are no list, and entries without a string `pr`, count as no PR.
@@ -429,9 +429,8 @@ Any other database error still fails the whole pass, which starts nothing.
    shortest one: `; a wait cycle holds it: a → b → a`, so a lead or the owner breaks it. A lead
    run that ends
    `waiting` with no wait leaves the same in the row's `reason`, before the run's summary. It
-   takes no slot and counts in no total, so the pass ends as it would without the row. The parity
-   report reads it ([engine-parity.md](engine-parity.md)); a live project's is no row, but its
-   `queue_items.skip_reason` ([what a pass writes](#what-a-pass-writes)).
+   takes no slot and counts in no total, so the pass ends as it would without the row. A live
+   project's is no row, but its `queue_items.skip_reason` ([what a pass writes](#what-a-pass-writes)).
    **Each queued item**, the focus's first and each group by rank (on a pass with a live project,
    in the order of [the ranking](#the-ranking)), then gets one row. Inside a project, each
    `p1-tooling` or `tooling` item ranked before the project's last queued `milestone:` item is tried
@@ -597,7 +596,7 @@ The pass writes its decisions to `tick_decisions` in one INSERT, all at the pass
 live project's `skipped` decisions: about 99% of every pass and read by nothing, they are no row.
 A planning refusal stays a row, read to write each refusal once
 ([below](#planning-runs-on-a-live-project)), and so does every skipped decision of a shadow
-project, which the parity and shadow reports read. The pass's output still lists every decision,
+project, which the shadow report reads. The pass's output still lists every decision,
 and the dispatcher reads them all ([Trouble pushes](#trouble-pushes)).
 
 A live project's skip is kept as `queue_items.skip_reason`, set in the same transaction by one
@@ -718,8 +717,7 @@ when its issue is closed or no candidate. The overall ceiling, an exclusive item
 still hold it back.
 
 The dispatcher does not watch these conditions: it keeps polling, so a wake can reach the new engine
-one pass after the old tick acts on it. The parity report explains that delay as the cause
-`WokenFirst` ([engine-parity.md](engine-parity.md)).
+one pass after the old tick acts on it.
 
 In shadow mode, the planning runs and continuations are decisions only: the old engine starts both, and records
 its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` is not ported,
@@ -2834,4 +2832,3 @@ code, and the
 
 - [Compare the shadow tick with the old engine](engine-shadow-report.md): one UTC day.
 - [Engine waiting](engine-waiting.md): what the tick reads as waiting on the owner.
-- [Engine parity report](engine-parity.md): the day's verdict before the old instance stops.

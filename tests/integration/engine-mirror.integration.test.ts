@@ -706,9 +706,7 @@ Deno.test("a view whose columns differ is a difference of its own, and the next 
     db.exec(`DROP VIEW v_goal`)
     db.exec(text.replace(`CREATE VIEW v_goal AS`, `CREATE VIEW v_goal_old AS`))
     db.exec(`CREATE VIEW v_goal AS SELECT *, 0 AS spare FROM v_goal_old`)
-    const result = await compareViews(db, sql, [`v_goal`, `v_tool_stats`], {
-      v_tool_stats: () => true,
-    })
+    const result = await compareViews(db, sql, [`v_goal`, `v_tool_stats`])
     expect(result.error).toBeUndefined()
     expect(result.success).toBe(false)
     const [goal, tools] = result.output
@@ -718,8 +716,6 @@ Deno.test("a view whose columns differ is a difference of its own, and the next 
     expect(tools.view).toBe(`v_tool_stats`)
     expect(tools.columns).toBeUndefined()
     expect(tools.onlySqlite).toEqual([])
-    expect(tools.kept?.sqlite.length).toBe(tools.sqlite)
-    expect(tools.kept?.postgres).toEqual(tools.kept?.sqlite)
     db.close()
   })
 })

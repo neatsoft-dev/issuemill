@@ -34,7 +34,6 @@
     "./libs/server/imports",
     "./libs/server/engine-import",
     "./libs/server/engine-mirror",
-    "./libs/server/engine-parity",
     "./libs/server/engine-overview",
     "./libs/server/engine-run",
     "./libs/server/engine-runs",
@@ -261,10 +260,6 @@
     "engine:chat": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-chat.ts",
       "description": "Runs the chat starter until stopped: every 5 seconds a read run answers each unanswered chat question, at most two at once; --once runs one pass (docs/engine-runs.md)"
-    },
-    "engine:parity": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-parity.ts",
-      "description": "Writes the parity report for one UTC day, read only: every dashboard view on both sides, that day's spend and the queue's differences, explained or not; --day <yyyy-mm-dd>, --markdown for a GitHub comment (docs/engine-parity.md)"
     },
     "engine:compare": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-compare.ts",
@@ -572,7 +567,6 @@
     "@server/imports/": "./libs/server/imports/",
     "@server/engine-import/": "./libs/server/engine-import/",
     "@server/engine-mirror/": "./libs/server/engine-mirror/",
-    "@server/engine-parity/": "./libs/server/engine-parity/",
     "@server/engine-overview/": "./libs/server/engine-overview/",
     "@server/engine-run/": "./libs/server/engine-run/",
     "@server/engine-runs/": "./libs/server/engine-runs/",

@@ -61,8 +61,7 @@ In the JSON, a line only the old engine started also carries `newDecision`: the 
 names, as data (tick, time, kind, rank, and `noSlot` when it was held for a lead slot). A line only
 the new engine chose carries `oldRunningSince`, `newGateSweep`: true when the choice is a gate-sweep
 start, and `oldMergedInCode`: true when the choice is a gate-sweep start and the old queue row has
-pending merges or is `done`. The [parity report](engine-parity.md) reads them to
-mark each difference explained or not.
+pending merges or is `done`.
 
 ## Code
 
@@ -72,5 +71,4 @@ code, and `tests/integration/engine-shadow-report.integration.test.ts` on Postgr
 
 ## Next
 
-- [Engine parity report](engine-parity.md): the day's verdict, built on this comparison.
 - [Engine queue](engine-queue.md): how the tick makes the decisions compared here.

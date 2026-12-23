@@ -124,8 +124,7 @@ export const WATCHING = `the tick watches its pipeline until it settles`
 
 /**
  * How the skip of an item the queue holds as waiting begins, in a pass that never walks it; the
- * tick writes {@link waitsInQueue}, which names the wait. The parity report reads this row to
- * explain an old start of the item (spy4x/ringmaster-prototype#449). Rows written before
+ * tick writes {@link waitsInQueue}, which names the wait. Rows written before
  * spy4x/issuemill#1214 hold the bare text.
  */
 export const WAITS_IN_QUEUE = `it waits in the new queue`
@@ -181,15 +180,13 @@ export const isWaitInQueue = (reason: string) =>
 
 /**
  * How the skip of a parked item whose pipeline still runs begins. The tick writes it only after
- * `check()` passed: no blocker is open, or the item finishes a merge, which no blocker holds. The
- * parity report reads it as the item being free to run.
+ * `check()` passed: no blocker is open, or the item finishes a merge, which no blocker holds.
  */
 export const CHECKS_RUNNING = `checks still running on`
 
 /**
  * Why an item a run already works on is skipped. The tick writes it only after `check()` passed: no
- * blocker is open, or the item finishes a merge, which no blocker holds. The parity report reads it
- * as the item being free to run.
+ * blocker is open, or the item finishes a merge, which no blocker holds.
  */
 export const anotherRunWorks = (issue: string) => `another run works on ${issue}`
 

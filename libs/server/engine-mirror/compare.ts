@@ -69,10 +69,10 @@ const NUMBER_TYPES = new Set([20, 21, 23, 700, 701, 1700])
 const TIMESTAMPTZ = 1184
 
 /** A row as compared: column name to a value in one shared form. */
-export type ViewRow = Record<string, string | number | null>
+type ViewRow = Record<string, string | number | null>
 
 /** One view's line of the report. */
-export interface ViewReport {
+interface ViewReport {
   /** The view, or the Postgres table when tables are compared. */
   view: string
   /** Rows in SQLite and in Postgres. */
@@ -83,12 +83,7 @@ export interface ViewReport {
   onlyPostgres: ViewRow[]
   /** Each side's columns, set only when they differ: the view's rows are then not compared. */
   columns?: { sqlite: string[]; postgres: string[] }
-  /** Every row the caller asked to keep for this view, from each side (see `compareViews`). */
-  kept?: { sqlite: ViewRow[]; postgres: ViewRow[] }
 }
-
-/** Per view, which rows `compareViews` keeps whole in its report, beside the differing ones. */
-export type KeepRows = Record<string, (row: ViewRow) => boolean>
 
 /** The outcome: `success` is false when a view differs or a query fails. */
 export interface CompareResult {
@@ -177,14 +172,12 @@ function shared(row: Record<string, unknown>, kinds: Map<string, Kind>): ViewRow
  * Runs every view in `views` on both databases, SQLite inside one read transaction and Postgres
  * inside one read-only snapshot, and reports each view's differing rows. A SQLite view whose
  * columns are not the Postgres view's is reported with both column lists and no rows compared,
- * and the comparison goes on with the next view. The rows of a view in `keep` that its predicate
- * accepts are reported whole too, from the same snapshot.
+ * and the comparison goes on with the next view.
  */
 export async function compareViews(
   source: SqliteDriver,
   sql: postgres.Sql,
   views: readonly string[] = ENGINE_VIEWS,
-  keep: KeepRows = {},
 ): Promise<CompareResult> {
   try {
     const output = await sql.begin(`isolation level repeatable read read only`, async (tx) => {
@@ -204,14 +197,7 @@ export async function compareViews(
             continue
           }
           const rows = raws.map((raw) => shared(raw, target.kinds))
-          const wanted = keep[view]
-          reports.push({
-            ...counts,
-            ...diffRows(view, rows, target.rows),
-            ...wanted
-              ? { kept: { sqlite: rows.filter(wanted), postgres: target.rows.filter(wanted) } }
-              : {},
-          })
+          reports.push({ ...counts, ...diffRows(view, rows, target.rows) })
         }
         return reports
       } finally {
@@ -229,7 +215,7 @@ export async function compareViews(
 }
 
 /** Whether a view's or table's line shows a difference: rows only one side has, or its columns. */
-export const differs = (report: ViewReport): boolean =>
+const differs = (report: ViewReport): boolean =>
   !!(report.columns || report.onlySqlite.length || report.onlyPostgres.length)
 
 /** The kind a table column is compared as. */
