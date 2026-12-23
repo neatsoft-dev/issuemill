@@ -1073,17 +1073,13 @@ async function settleRed(
     }
     const noRoom = await roomHold(pr, deps)
     if (noRoom) return noRoom
-    if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Lead, pr.item)) return tookHead(head)
-    const started = await deps.startLead({
-      issue: pr.item,
+    const started = await startRepair(pr, RedAct.Lead, `red-ci`, deps, {
       title: pr.title,
       source: RED_SOURCE,
       reason: `${pr.pr} is red: ${reason}${readLog(urls)}`,
       handoff: null,
-    }, `red-ci`)
-    if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, RedAct.Lead)
-    else deps.room.take(pr.item)
-    return started.line
+    })
+    return started?.line ?? tookHead(head)
   }
   if (call.kind === RedKind.Lead) return await lead(call.reason)
   const at = `commits` in main ? deciding(main.commits) : null
@@ -1328,19 +1324,15 @@ async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeS
     }
     const noRoom = await roomHold(pr, deps)
     if (noRoom) return noRoom
-    if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Conflict, pr.item)) return took
-    const started = await deps.startLead({
-      issue: pr.item,
+    const started = await startRepair(pr, RedAct.Conflict, `conflict`, deps, {
       title: pr.title,
       source: CONFLICT_SOURCE,
       reason: `${pr.pr} conflicts with ${base}, and the engine could not merge it in: ` +
         `${merged.why}. Merge ${base} into the branch, resolve the conflict, and run the reviewer ` +
         `gate again on the new head.`,
       handoff: null,
-    }, `conflict`)
-    if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, RedAct.Conflict)
-    else deps.room.take(pr.item)
-    return started.line
+    })
+    return started?.line ?? took
   }
   return deps.updates ? offPass(pr, base, deps, update) : await update()
 }
@@ -1469,18 +1461,14 @@ async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Pr
   if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Stuck)) return took
   const noRoom = await roomHold(pr, deps)
   if (noRoom) return noRoom
-  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Stuck, pr.item)) return took
-  const started = await deps.startLead({
-    issue: pr.item,
+  const started = await startRepair(pr, RedAct.Stuck, `merge-stopped`, deps, {
     title: pr.title,
     source: STUCK_SOURCE,
     reason: `${pr.pr} passed the reviewer gate but merge on green cannot merge it: ${why}. Find ` +
       `what holds it and fix that; a new head needs the reviewer gate again.`,
     handoff: null,
-  }, `merge-stopped`)
-  if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, RedAct.Stuck)
-  else deps.room.take(pr.item)
-  return started.line
+  })
+  return started?.line ?? took
 }
 
 /**
@@ -1663,6 +1651,24 @@ async function roomHold(pr: MergeCandidate, deps: MergeDeps): Promise<string | n
   }
   const full = await deps.room.why(pr.item)
   return full ? `held: no room for a lead run: ${full}` : null
+}
+
+/**
+ * Claims `act` on `pr`'s head and starts a lead run on its item. A run that did not start gives the
+ * claim back; else it takes its room. `null` means the head was already claimed, so none started.
+ */
+export async function startRepair(
+  pr: MergeCandidate,
+  act: RedAct,
+  cause: FollowUpCause,
+  deps: MergeDeps,
+  brief: Omit<BriefItem, `issue`>,
+): Promise<LeadStart | null> {
+  if (!await deps.redHeads.claim(pr.pr, pr.head, act, pr.item)) return null
+  const started = await deps.startLead({ issue: pr.item, ...brief }, cause)
+  if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, act)
+  else deps.room.take(pr.item)
+  return started
 }
 
 /**

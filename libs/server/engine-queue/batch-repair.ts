@@ -3,7 +3,13 @@ import { install, isOwnRef } from "@server/engine-settings/install.ts"
 import { type BatchPorts, type BatchState, MAX_AGE, type Rejection } from "./auto-batch.ts"
 import { sourceHold } from "./batch.ts"
 import { itemOf } from "./gate-sweep.ts"
-import { LeadState, type MergeCandidate, type MergeDeps, RedAct } from "./merge-green.ts"
+import {
+  LeadState,
+  type MergeCandidate,
+  type MergeDeps,
+  RedAct,
+  startRepair,
+} from "./merge-green.ts"
 import { OWNER_LABELS } from "./owner-held.ts"
 import { projectOf, repoOf } from "./refs.ts"
 import { guard } from "./starter.ts"
@@ -99,11 +105,9 @@ export async function repairBatch(
   }
   if (
     !await ports.enabled(projectOf(item), required, [item, pr.pr], true) ||
-    await guard(deps) || deps.signal?.aborted ||
-    !await deps.redHeads.claim(pr.pr, head, RedAct.Lead, item)
+    await guard(deps) || deps.signal?.aborted
   ) return
-  const result = await deps.startLead({
-    issue: item,
+  await startRepair(pr, RedAct.Lead, `red-ci`, deps, {
     title: `Repair a rejected batch source`,
     source: `batch review`,
     reason: `Independent code review rejected ${pr.pr} at ${head} in ${base}..${combined}.`,
@@ -114,7 +118,5 @@ export async function repairBatch(
       `Fix only a confirmed defect on this PR, add a regression test and run the normal checks. ` +
       `Require a fresh independent reviewer gate on the changed head, including design when applicable. ` +
       `Never approve or merge it yourself. Leave publication of the batch and merge to the dispatcher.`,
-  }, `red-ci`)
-  if (result.notStarted) await deps.redHeads.release(pr.pr, head, RedAct.Lead)
-  else deps.room.take(item)
+  })
 }
