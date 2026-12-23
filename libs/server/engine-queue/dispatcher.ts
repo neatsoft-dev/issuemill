@@ -19,6 +19,7 @@ import { batchReview } from "./batch-review.ts"
 import type { ScratchPorts } from "./scratch-tree.ts"
 import type { CheckoutPorts } from "./close-out.ts"
 import { runTick } from "./cli.ts"
+import { failureCategory } from "./failure.ts"
 import { hostMilestoneDeps, milestonePushes } from "./milestone-pushes.ts"
 import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
 import {
@@ -241,7 +242,7 @@ export const PASS_BEAT_LIMIT_MS = 2 * 60 * 60_000
 
 /** Logs a beat that failed; the poll or pass it came from goes on. */
 function beatFailed(deps: DispatcherDeps, error: unknown): void {
-  deps.log(`dispatcher: watchdog not told: ${error instanceof Error ? error.message : error}`)
+  deps.log(`dispatcher: watchdog not told: ${failureCategory(error)}`)
 }
 
 /**
@@ -304,7 +305,7 @@ export function afterChain(
       try {
         await next()
       } catch (error) {
-        log(`dispatcher: merge chain failed: ${error instanceof Error ? error.message : error}`)
+        log(`dispatcher: merge chain failed: ${failureCategory(error)}`)
       }
       next = waiting
       waiting = null
@@ -352,8 +353,7 @@ export function chainRoom(
         const fresh = await read()
         inputs.running = fresh.filter((run) => run.issue === null || !counted.has(run.issue))
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error)
-        return `the running runs could not be read: ${reason}`
+        return `the running runs could not be read: ${failureCategory(error)}`
       }
       // The tick's overlap check saw only its own snapshot, so a run started since is checked here.
       const mine = item.toLowerCase()
@@ -382,7 +382,8 @@ export function chainRoom(
  * {@link PASS_BEAT_LIMIT_MS}, all beats stop until that part ends so the watchdog can restart
  * the dispatcher. The first skipped beat logs one line per hung part.
  * A failed pass is logged and the loop goes on. A failed read is logged once, until a read
- * succeeds again, which logs `dispatcher: signals readable again`, or the error changes.
+ * succeeds again, which logs `dispatcher: signals readable again`, or the failure's category
+ * changes ({@link failureCategory}).
  */
 export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promise<void> {
   const chain = afterChain(deps.log, signal, deps.now)
@@ -410,8 +411,8 @@ async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterCh
   let standby: Standby = []
   let running: Promise<void> | null = null
   let pending = false
-  const failed = (error: unknown) =>
-    deps.log(`dispatcher: ${error instanceof Error ? error.message : String(error)}`)
+  const failed = (operation: string, error: unknown) =>
+    deps.log(`dispatcher: ${operation} failed: ${failureCategory(error)}`)
   const passes = async () => {
     do {
       pending = false
@@ -419,12 +420,12 @@ async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterCh
         const after = await beatingPass(deps, (items) => standby = items)
         if (after) chain.due(after)
       } catch (error) {
-        failed(error)
+        failed(`pass`, error)
       }
     } while (pending && !signal.aborted)
     running = null
   }
-  /** The message of the read failure last logged; undefined while reads succeed. */
+  /** The category of the read failure last logged; undefined while reads succeed. */
   let readFailure: string | undefined
   try {
     while (!signal.aborted) {
@@ -434,20 +435,19 @@ async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterCh
       try {
         await deps.refreshUsage()
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error)
-        deps.log(`dispatcher: usage not refreshed: ${reason}`)
+        deps.log(`dispatcher: usage not refreshed: ${failureCategory(error)}`)
       }
       if (signal.aborted) break
       await deps.pushes?.().catch((error) =>
-        deps.log(`dispatcher: push work failed: ${error instanceof Error ? error.message : error}`)
+        deps.log(`dispatcher: push work failed: ${failureCategory(error)}`)
       )
       let signals: Signals
       try {
         signals = await deps.read()
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        if (message !== readFailure) deps.log(`dispatcher: ${message}`)
-        readFailure = message
+        const category = failureCategory(error)
+        if (category !== readFailure) deps.log(`dispatcher: signals not read: ${category}`)
+        readFailure = category
         if (!signal.aborted) await deps.sleep(POLL_MS)
         continue
       }
@@ -462,7 +462,7 @@ async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterCh
           const current = standby
           for (const start of current) {
             if (signal.aborted || current !== standby) break
-            await start().catch(failed)
+            await start().catch((error) => failed(`standby start`, error))
           }
         }
         if (signal.aborted) break
@@ -534,7 +534,7 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         // The load signals are slow reads, so they come after the transaction.
         return !await heldBy(await readLoadLimits(sql), starter.signals)
       }).catch((error) => {
-        starter.log(`starter: room unreadable: ${error instanceof Error ? error.message : error}`)
+        starter.log(`starter: room unreadable: ${failureCategory(error)}`)
         return false
       })
       if (free) return await start()
@@ -629,7 +629,7 @@ export async function startingPass(
   const stopped = stopping(signal, log)
   if (stopped(`the dead runs`)) return null
   await starter.closeDeadRuns().catch((error) =>
-    log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
+    log(`dispatcher: dead runs not closed: ${failureCategory(error)}`)
   )
   if (stopped(`the red mains`)) return null
   await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, log, ci, deps.signals))
@@ -782,12 +782,12 @@ async function afterPass(
   else {
     if (room && !room.stop && !signal.aborted) {
       await recover(deps, starts, slots, startRoom(deps.sql, starter), signal).catch((error) =>
-        log(`dispatcher: recovery failed: ${error instanceof Error ? error.message : error}`)
+        log(`dispatcher: recovery failed: ${failureCategory(error)}`)
       )
     }
     if (signal.aborted) return
     const bumped = await bumps().catch((error) => [
-      `release bumps not run: ${error instanceof Error ? error.message : error}`,
+      `release bumps not run: ${failureCategory(error)}`,
     ])
     for (const line of bumped) log(`dispatcher: ${line}`)
   }
@@ -813,13 +813,13 @@ async function releaseWait(
   try {
     if ((await liveProjects(sql)).size === 0) return null
   } catch (error) {
-    return `the live projects could not be read: ${error instanceof Error ? error.message : error}`
+    return `the live projects could not be read: ${failureCategory(error)}`
   }
   try {
     const paused = await readOwnPause(sql, now)
     if (paused) return `the engine is paused: ${paused}`
   } catch (error) {
-    return `the pause could not be read: ${error instanceof Error ? error.message : error}`
+    return `the pause could not be read: ${failureCategory(error)}`
   }
   return await guard({
     oldEngineState: () => starter.oldEngineState(),

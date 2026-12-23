@@ -755,16 +755,22 @@ lead slots than its limit, counted as the tick counts them. With a free slot, a 
 change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
 free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror
 copies the old engine every 5 minutes, so a pass can come that much after the old engine's. A
-failed read is one `dispatcher: <error>` line, logged once until a read succeeds again (`dispatcher:
-signals readable again`) or the error changes.
+failed read is one `dispatcher: signals not read: <category>` line, logged once until a read succeeds
+again (`dispatcher: signals readable again`) or the category changes.
+
+When the dispatcher loop or its pass catches an error, the line it logs names the operation and one
+of a fixed set of categories (`failureCategory` in `libs/server/engine-queue/failure.ts`), never the
+error's own text, which can hold private input. A message this codebase wrote for the log
+(`DiagnosticError`), such as `the dispatcher is stopping: …`, is printed as it is. Lines that other
+modules log to the same journal are not covered. To find the cause behind `unexpected error`, run the operation again by hand.
 
 A pass ends once its starts are done. What it leaves, [merge on green](#merge-on-green), the
 release steps and the pushes, runs on the dispatcher's merge chain, so the next pass and its tick
 can start while the last pass's merges run (spy4x/issuemill#1075). One chain runs at a time. A
 chain that is due while another runs waits for it, and a newer pass's chain replaces the waiting
 one, which never runs (`dispatcher: a waiting merge chain is dropped for a newer pass's`), since
-the newer tick read fresher candidates. A chain that fails is one `dispatcher: merge chain failed`
-line, and the next one still runs. On a stop, no chain starts (`dispatcher: stopping, no merge chain
+the newer tick read fresher candidates. A chain that fails is one `dispatcher: merge chain failed:
+<category>` line, and the next one still runs. On a stop, no chain starts (`dispatcher: stopping, no merge chain
 starts`), a waiting one never runs, and the dispatcher exits once the chain in hand finishes.
 
 ### Standby items
@@ -795,7 +801,7 @@ the launch. The conditional queue claim still lets only one starter take the ite
 A standby item is older than the tick that found it, so its fresh check also reads what the tick
 applied to its own starts: it refuses, silently, while the project's idle hold is in force or any
 load hold (CPU pressure, CI backlog) holds, and when the limits or a load signal cannot be read
-(`starter: room unreadable: …`). A tick's own start is not checked again: the tick let a finishing
+(`starter: room unreadable: <category>`). A tick's own start is not checked again: the tick let a finishing
 item through a hold up to its cap, and a standby item waits for the next tick instead. A launch
 holds the lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
 `starter: the launch of <issue> ran past 5 minutes, so the next start goes on` is logged and the next
@@ -803,7 +809,7 @@ start goes on; the slow launch is not cancelled. A continuation is never exclusi
 tick.
 
 Before each read, the dispatcher records the accounts whose token file is non-empty in
-`engine_accounts`; a failed recording is one `dispatcher: accounts not recorded` line, and the
+`engine_accounts`; a failed recording is one `dispatcher: accounts not recorded: <category>` line, and the
 read below still runs. Then, for each Claude account a live project runs on with no reading younger
 than 6 minutes (a run's or its own), it pings that account through its command
 ([Accounts](#accounts)), all such accounts at once:
@@ -822,14 +828,13 @@ another account's read, and is one `dispatcher: usage not refreshed: <account>: 
 (several failed accounts share the line, split by `; `), where the reason is one of these:
 
 - `<command> timed out after 60 s`: the ping was killed.
-- `<command> failed with exit code <n>: <last stderr line>`: it exited non-zero, or never started,
-  with no weekly window in its stream (a weekly window counts whatever the exit code, since at the
-  weekly limit the CLI may exit 1 with the reading printed); the stderr part, at most 200
-  characters, is left out when stderr is empty.
+- `<command> failed with exit code <n>`: it exited non-zero, or never started, with no weekly window
+  in its stream (a weekly window counts whatever the exit code, since at the weekly limit the CLI
+  may exit 1 with the reading printed).
 - `<command> printed no weekly usage`: it exited 0 with no `rate_limit_event` holding a weekly
   window, so the stream's shape changed and the parser needs a look.
 - `no sign-in: <cause>`: the account has no command and no sign-in file the run could use.
-- The error message of a start or a database write that threw.
+- `<category>`: a start or a database write threw ([the categories](#when-a-pass-runs)).
 
 Then it records whether pushes are on and sends the test pushes the API recorded
 ([push state and test pushes](engine-pushes.md#push-state-and-test-pushes)); a failure there is a
@@ -1145,9 +1150,9 @@ the owner chose merge speed over the rare case of two green PRs that break main 
 fix-first rule on a red main then handles. When a repository requires branches to be up to date
 (`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), merge on green merges
 `origin/<base>` into the PR's branch after its repository's merges and moves its gate marker instead.
-Each pass attempts at most one base merge per repository, including conflicts and failures in
-untouched files. Even a failed attempt uses that repository's turn. The update (the merge, the
-push and what follows) runs off the pass, so the pass does not wait for the network: it logs
+Each pass attempts at most one base merge per repository, including conflicts, failures in
+untouched files and `audit` reds. Even a failed attempt uses that repository's turn. The update
+(the merge, the push and what follows) runs off the pass, so the pass does not wait for the network: it logs
 `merging origin/<base> into its branch off the pass`, and the update logs its own last line when it
 ends. A repository with an update in flight gets no other until it ends, and its PRs wait. Each
 pass logs `merge-green: pass took <s> s over <n> PR(s)`, with `, <k> branch update(s) still running`
@@ -1232,18 +1237,20 @@ Only these two tool-free readers can switch. A full queue defers the next reader
 account is eligible, the dispatcher logs that reason and falls back to individual merges
 with the same 30-minute batch cooldown as a failed review.
 The reviews must confirm the combined diff is safe and changes nothing visible. Visible work
-returns to the individual gates. A pass with observations, an alert, an owner request, an injection
-report or refused tool calls still holds the batch. The dispatcher log names the reviewer, the
-reason and the run's page, and never the reviewer's words. Publication takes a turn under the
-same CI queue limit as other PRs. A slow push keeps its repository lock while the pass
-continues. Later passes skip that repository until publication finishes, and shutdown waits for
+returns to the individual gates. A reader's observations do not hold the batch. An alert, an owner
+request, an injection report or refused tool calls do. The dispatcher log names the reviewer, the
+reason or the number of observations and the run's page, and never the reviewer's words. An answer
+with no verdict counts as a failed review, so the changes go on one by one. Publication takes a
+turn under the same CI queue limit as other PRs. A slow push keeps its repository lock while the
+pass continues. Later passes skip that repository until publication finishes, and shutdown waits for
 the result to be saved.
 The dispatcher rechecks the sources and base before publication and again before a
 merge commit on the reviewed head. It closes out each original PR, even after a restart.
 
 A completed code rejection holds the affected source heads in `queue_batches` before any
-individual merge or branch update. The reader names each PR and a file it changed. If the
-dispatcher cannot verify every attribution against the pinned commits, it holds the whole set
+individual merge or branch update. The reader names each PR and a file it changed. A rejection with
+an alert, an owner request, an injection report or refused tool calls holds those heads without
+starting a repair. If the dispatcher cannot verify every attribution against the pinned commits, it holds the whole set
 without starting a repair. A hold follows the exact head even if the branch later rolls back.
 The dispatcher hands a repair lead only the local review ID. The lead must verify the finding
 independently and keep reviewer output private. Project, account, capacity, owner, gate and CI
@@ -1478,13 +1485,15 @@ pipeline, its failed steps are read, service containers left out:
 | Any other pipeline with no failed step listed                                        | A lead run                             |
 | A failed step killed out of memory (exit 137, error `received oom kill`)             | A passing fault, judged first          |
 | Every other step's name has `secrets`, `gitleaks`, `lint`, `fmt`, `format`, `type`   | A lead run, no log read                |
-| A step with no id, a log unread, or a log with no passing fault                      | A lead run, naming its failing tests   |
+| A step with no id, a log unread, or a log with no passing fault (`audit`: below)     | A lead run, naming its failing tests   |
 | A clock miss in a test file the PR changes, or PR files unread or 100 and more       | A lead run                             |
 | An axe-analyze timeout, a UI file or its spec changed, or PR files unread or 100+    | A lead run                             |
 | Every failing check timed out loading the page, in any file                          | The pipelines restarted, once per head |
 | A hung check the PR may own, among those                                             | A lead run                             |
 | Failing tests in known files, one changed by the PR, or PR files unread or 100+      | A lead run                             |
 | Failing tests in untouched files only, main green, default base, first for the PR    | Main merged in, no restart             |
+| Only `audit` steps red, no lockfile changed, main green with `audit` passed (below)  | Main merged in, no restart             |
+| Only `audit` steps red with no passing fault, when main is not merged in             | A lead run, no restart                 |
 | Every log ends on a passing fault, and this head was not restarted                   | The pipelines restarted                |
 | Every log ends on a passing fault, and this head was restarted before                | A lead run                             |
 
@@ -2354,6 +2363,17 @@ is in the head already) or stopped (a fork, a conflict, a refused push) restarts
 before, and its line says why it stopped; a head restarted before goes to a lead run. A red main is
 not touched by this: the red PR is restarted as before. The failure pause holds this merge as it
 holds a restart, and a shadow PR only says it would merge.
+
+A PR red only on `audit` gets this merge too, because a new advisory is fixed in main's lockfile and
+the log names no file. Every failed step must be named `audit` with its log read, at least one log
+must show no passing fault (when all end on one, such as a network fault, they restart as usual, and
+the next advisory red can still merge), and the PR's changed files, read in full, must hold no
+lockfile (`deno.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`,
+`bun.lock` or `bun.lockb`, in any folder). The newest finished commit of main must be green and have
+a pipeline whose `audit` step succeeded, the base must be the default branch, no lead run may hold
+the head, and the PR must not have had main merged in before. Otherwise it goes to a lead run and is
+never restarted. A merge that adds nothing or stopped goes to a lead run too, and keeps its act 11
+row, so no later sweep merges again while that run waits for room.
 
 The lead run starts as a red head's does, with the same room, and its own `ci_red_heads` row (act
 5) once per head: a head a lead run took is not merged again, and a lead run that did not start

@@ -7,6 +7,7 @@ import { createIdempotencyMiddleware, MemoryIdempotencyStore } from "@spy4x/serv
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import {
   type AnswerInput,
+  CHAT_IMAGE_MESSAGES,
   ChatContext,
   ENGINE_CHANGED_MESSAGES,
   ENGINE_ERROR_MESSAGES,
@@ -115,6 +116,8 @@ const MESSAGE_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530d01`
 const CHAT_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530e01`
 const BUSY_CHAT = `01a1cc62-8ac8-75b4-ba95-0229c4530e02`
 const UNKNOWN_CHAT = `01a1cc62-8ac8-75b4-ba95-0229c4530e03`
+const IMAGE_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530e04`
+const UNKNOWN_IMAGE = `01a1cc62-8ac8-75b4-ba95-0229c4530e05`
 const TURN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530e11`
 /** Turns a retry meets: one it retries, one not its chat's last or answered `done`, one with no ended run. */
 const INVALID_TURN = `01a1cc62-8ac8-75b4-ba95-0229c4530e12`
@@ -316,6 +319,9 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     },
     sendChat: (question: ChatQuestion, actor: Audit, scope: GroupScope, at: Date) => {
       chats.push([question, actor, at])
+      if (question.imageId === UNKNOWN_IMAGE || question.imageId === ``) {
+        return Promise.resolve({ outcome: `image_not_found` as const })
+      }
       const sent = { outcome: `sent` as const, chatId: question.chatId ?? CHAT_ID, turnId: TURN_ID }
       if (!inScope(scope, OTHER_GROUP)) {
         if (question.chatId === THEIR_CHAT) {
@@ -1058,7 +1064,13 @@ describe(`engine refusals over POST /api/call`, () => {
     )
     expect(await response.json()).toEqual({ result: { chatId: CHAT_ID, turnId: TURN_ID } })
     expect(chats.map(([question, , at]) => [question, at])).toEqual([[
-      { chatId: null, runId: RUN_ID, context: ChatContext.Run, text: `Why did it stop?` },
+      {
+        chatId: null,
+        runId: RUN_ID,
+        context: ChatContext.Run,
+        imageId: null,
+        text: `Why did it stop?`,
+      },
       NOW,
     ]])
     expect(chats[0][1].userId).toBe(USER)
@@ -1068,11 +1080,48 @@ describe(`engine refusals over POST /api/call`, () => {
       chatId: null,
       runId: null,
       context: ChatContext.None,
+      imageId: null,
       text: `What failed today?`,
     })
     const followUp = await call(`engine.chat.send`, json({ chatId: CHAT_ID, text: `And then?` }))
     expect(await followUp.json()).toEqual({ result: { chatId: CHAT_ID, turnId: TURN_ID } })
-    expect(chats[2][0]).toEqual({ chatId: CHAT_ID, runId: null, context: null, text: `And then?` })
+    expect(chats[2][0]).toEqual({
+      chatId: CHAT_ID,
+      runId: null,
+      context: null,
+      imageId: null,
+      text: `And then?`,
+    })
+  })
+
+  it(`hands a chat question's image id to the store lowercased`, async () => {
+    const { call, chats } = harness()
+    const response = await call(
+      `engine.chat.send`,
+      json({ imageId: IMAGE_ID.toUpperCase(), text: `What is this?` }),
+    )
+    expect(response.status).toBe(200)
+    expect(chats.map(([question]) => question.imageId)).toEqual([IMAGE_ID])
+  })
+
+  it(`answers 404 CHAT_IMAGE_NOT_FOUND for an image the store refuses, and hands it an empty id for one that is no UUID`, async () => {
+    const { call, chats } = harness()
+    const refusedImage = await call(
+      `engine.chat.send`,
+      json({ imageId: UNKNOWN_IMAGE, text: `hi` }),
+    )
+    expect(await refusal(refusedImage)).toMatchObject({
+      ...refused(404, `CHAT_IMAGE_NOT_FOUND`),
+      message: CHAT_IMAGE_MESSAGES.CHAT_IMAGE_NOT_FOUND,
+    })
+    expect(chats.length).toBe(1)
+    for (const imageId of [`42`, 7, null, { toString: 1 }]) {
+      const response = await call(`engine.chat.send`, json({ imageId, text: `hi` }))
+      expect(await refusal(response), JSON.stringify(imageId)).toMatchObject(
+        refused(404, `CHAT_IMAGE_NOT_FOUND`),
+      )
+    }
+    expect(chats.map(([question]) => question.imageId)).toEqual([UNKNOWN_IMAGE, ``, ``, ``, ``])
   })
 
   it(`gives a new chat the context its run and its context name, and a follow-up only the one it names`, async () => {

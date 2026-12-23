@@ -30,13 +30,14 @@ export const chatContextName = (context: ChatContext) => ChatContext[context].to
 /**
  * The payload of `engine.chat.send` (docs/engine-runs.md, "Chat questions"): the owner's question,
  * trimmed to 1 to {@link CHAT_TEXT_MAX} characters, beside an optional `chatId` (a follow-up),
- * `runId` (the run asked about), which the handler reads, and `context` (`none`, `recent` or
- * `run`). Any other key is refused.
+ * `runId` (the run asked about) and `imageId` (an uploaded image to attach), which the handler
+ * reads, and `context` (`none`, `recent` or `run`). Any other key is refused.
  */
 export const ChatSendBody = type({
   "+": `reject`,
   "chatId?": `unknown`,
   "runId?": `unknown`,
+  "imageId?": `unknown`,
   "context?": `"none" | "recent" | "run"`,
   text: type(`string.trim`)
     .to(type(`string`).atLeastLength(1).atMostLength(CHAT_TEXT_MAX).narrow(storable)),
@@ -52,9 +53,14 @@ export const ChatRetryBody = type({ "+": `reject`, turnId: `unknown` })
  * Why a chat question was refused: a body that is no {@link ChatSendBody} or a run other than the
  * chat's, an unknown chat, or a chat whose last question is not answered yet. A retry's `CHAT_INVALID`
  * is a turn that is not its chat's last or was answered `done`; its `CHAT_BUSY`, a turn with no
- * ended run to replace.
+ * ended run to replace. `CHAT_IMAGE_NOT_FOUND` (see {@link ChatImageErrorCode}) refuses a question
+ * whose image is not the asker's own, unattached and unexpired.
  */
-export type ChatErrorCode = `CHAT_INVALID` | `CHAT_NOT_FOUND` | `CHAT_BUSY`
+export type ChatErrorCode =
+  | `CHAT_INVALID`
+  | `CHAT_NOT_FOUND`
+  | `CHAT_BUSY`
+  | `CHAT_IMAGE_NOT_FOUND`
 
 /** The image types a chat question accepts. */
 export const CHAT_IMAGE_TYPES: readonly string[] = [`image/png`, `image/jpeg`, `image/webp`]
@@ -166,6 +172,11 @@ export interface ChatTurn {
   id: string
   text: string
   askedAt: string
+  /**
+   * The image the question carries, named by its id to the person who uploaded it only; `null`
+   * for others and for none.
+   */
+  image: { id: string } | null
   answer: ChatAnswer | null
 }
 

@@ -155,6 +155,7 @@ const ENGINE_ERROR_CODES: Record<
   CHAT_INVALID: "bad_request",
   CHAT_NOT_FOUND: "not_found",
   CHAT_BUSY: "conflict",
+  CHAT_IMAGE_NOT_FOUND: "not_found",
   RUN_NOT_FOUND: "not_found",
   PROJECT_NAME_INVALID: "bad_request",
   PROJECT_EXISTS: "conflict",

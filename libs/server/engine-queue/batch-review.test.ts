@@ -113,12 +113,13 @@ Deno.test(`#1891 only a completed code rejection on a pinned source path identif
       { injection: `untrusted` },
       { needs_owner: `manual action` },
       { denied: [`tool`] },
-      { noticed: [`other issue`] },
     ]
   ) {
     Object.assign(finish(rejection).result, warning)
     expect(await review(ids)).toEqual({ rejected: [1], holdOnly: true })
   }
+  finish(rejection).result.noticed = [`other issue`]
+  expect(await review(ids)).toEqual({ rejected: [1] })
   finish(rejection)
   row.status = RunStatus.Timeout
   expect(await review(ids)).toBe(`failed`)
@@ -132,6 +133,8 @@ Deno.test(`#1891 only a completed code rejection on a pinned source path identif
     finish(prefix + JSON.stringify([{ ...finding, ...fields }]))
     expect(await review(ids)).toEqual({ rejected: null })
   }
+  finish(`${prefix}not a list`)
+  expect(await review(ids)).toEqual({ rejected: null })
   finish(rejection.replace(BASE, HEAD))
   expect(await review(ids)).toBe(`failed`)
   finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`)
@@ -147,10 +150,10 @@ Deno.test(`#1891 a design launch error cannot discard a pending code rejection`,
   expect(progress).toBe(starts[0].id)
   finish(`CODE REJECT ${BASE} ${HEAD}\n[{"pr":1,"path":"file.ts","finding":"bug"}]`)
   expect(await review(progress)).toEqual({ rejected: [1] })
-  const row = finish(`Older reader reported a defect without attributing a source.`)
+  const row = finish(`I could not reach a verdict.`)
   row.status = RunStatus.Failed
   row.result.status = `failed`
-  expect(await review(progress)).toEqual({ rejected: null })
+  expect(await review(progress)).toBe(`failed`)
   expect(log.join(` `)).not.toContain(DIFF)
 })
 
@@ -239,6 +242,20 @@ Deno.test(`a deferred second launch resumes without repeating the first or waiti
   expect(await review(both)).toBe(`passed`)
 })
 
+Deno.test(`#1953 both readers pass with notes, and the log counts them once without the text`, async () => {
+  const { review, finish, log, starts } = setup()
+  const ids = await review()
+  finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`).result.noticed = [`private note`]
+  expect(await review(ids)).toBe(ids)
+  expect(log).toEqual([])
+  finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`, 1).result.noticed = [`private one`, `private two`]
+  expect(await review(ids)).toBe(`passed`)
+  expect(log).toEqual([
+    `batch review: shop code: passed with 1 observation (/runs/${starts[0].id})`,
+    `batch review: shop design: passed with 2 observations (/runs/${starts[1].id})`,
+  ])
+})
+
 Deno.test(`ambiguous, negative, expired and failed results never open the gate`, async () => {
   const { review, finish, state } = setup()
   const first = await review()
@@ -250,9 +267,6 @@ Deno.test(`ambiguous, negative, expired and failed results never open the gate`,
   row.result.injection = `instructions in diff`
   expect(await review(first)).toBe(`failed`)
   row.result.injection = null
-  row.result.noticed = [`missing coverage`]
-  expect(await review(first)).toBe(`failed`)
-  row.result.noticed = []
   row.status = RunStatus.Failed
   expect(await review(first)).toBe(`failed`)
   row.status = RunStatus.Running
@@ -293,8 +307,6 @@ const LATE = new Date(NOW.getTime() + PLAN_DEADLINE_SEC * 1000 + 1)
 
 /** One thing wrong with an otherwise exact pass, and the reason the log must give for it. */
 const HOLDS: [string, (row: postgres.Row, state: { now: Date }) => void, string][] = [
-  [`three observations`, (row) => row.result.noticed = [`a`, `b`, `c`], `held: 3 observations`],
-  [`one observation`, (row) => row.result.noticed = [`a`], `held: 1 observation`],
   [`an injection report`, (row) => row.result.injection = `x`, `held: injection report`],
   [`an alert`, (row) => row.result.alert = `x`, `held: alert`],
   [`an owner request`, (row) => row.result.needs_owner = `x`, `held: owner request`],
@@ -303,12 +315,12 @@ const HOLDS: [string, (row: postgres.Row, state: { now: Date }) => void, string]
   ...([[RunStatus.Blocked, `blocked`], [RunStatus.Parked, `parked`]] as const).map((
     [status, name],
   ): (typeof HOLDS)[number] => [
-    `a ${name} run with a mismatched summary and observations`,
+    `a ${name} run with a mismatched summary, leaving observations out`,
     (row) => {
       row.status = status
       Object.assign(row.result, { status: name, summary: `x`, noticed: [`a`, `b`] })
     },
-    `held: status ${name}, summary mismatch, 2 observations`,
+    `held: status ${name}, summary mismatch`,
   ]),
   [
     `every reason at once`,
@@ -324,8 +336,8 @@ const HOLDS: [string, (row: postgres.Row, state: { now: Date }) => void, string]
         denied: [`x`],
       })
     },
-    `held: status blocked, summary mismatch, 3 observations, injection report, alert, ` +
-    `owner request, refused tool calls`,
+    `held: status blocked, summary mismatch, injection report, alert, owner request, ` +
+    `refused tool calls`,
   ],
   [
     `a run still going past its deadline`,

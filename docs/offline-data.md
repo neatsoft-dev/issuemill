@@ -54,7 +54,8 @@ Every store and view takes its ports from that file. `tests/realtime-removal.tes
 - **Changes:** what triggers a fresh read. An open socket sends hints. Without one, the page reads
   on start, back online, when the tab shows again, after its own write, and every 30 seconds while
   visible. That check (`createChangeCheck`, `state/pull.ts`) reads the open group's notes only
-  when the group's change sequence moved.
+  when the group's change sequence moved. The engine has no such sequence, so the check
+  reads its open pages and the rail badge every time.
 - **Local data:** `localReads` (the level 2 copies), `offlineNotes` and the sync line. With the
   module off, `localReads` reads from the server and keeps nothing, so no store has a second code
   path.

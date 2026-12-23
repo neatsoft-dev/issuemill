@@ -102,9 +102,10 @@ const MARGIN_MS = 2 * 24 * 60 * 60 * 1000
 /**
  * Spend per day by kind of session on `days`, from its first day to `last` included; a `null`
  * `last` has no end, as {@link readDaily} reads. The sums are `v_daily_spend`'s, read from
- * `engine_api_calls` directly: the view groups every call by day before a filter on its day
- * applies, a full scan of all of them (spy4x/issuemill#899). A bound on `at` lets Postgres read
- * only the calls of these days by its index, and `engine_local_day` still decides each call's day.
+ * `engine_api_call_bins`, the calls' micros per session and 15-minute bin that triggers keep: the
+ * calls of 30 days are nearly every call there is, and summing them took about a second
+ * (spy4x/issuemill#1265). A bin never straddles a midnight of any zone, so `engine_local_day` of its
+ * start is the day of each of its calls, and a bound on `bin` reads only these days' bins by index.
  */
 export async function readDailyIn(
   sql: postgres.Sql,
@@ -119,11 +120,11 @@ export async function readDailyIn(
     : new Date(zonedDateTime(addDays(last, 1, tz), `00:00`, tz).getTime() + MARGIN_MS)
   // An exact `int8` sum of micros, where the view's `float8` dollars would drift.
   const rows = await sql<(Omit<DailyRow, `micros`> & { micros: string })[]>`
-    SELECT engine_local_day(a.at) AS day, k.kind, COALESCE(SUM(a.cost_micros), 0)::int8 AS micros
-    FROM engine_api_calls a JOIN v_session_kind k ON k.id = a.session_id
-    WHERE a.at >= ${from} AND ${to === null ? sql`TRUE` : sql`a.at < ${to}`}
-      AND engine_local_day(a.at) >= ${days[0]}
-      AND ${last === null ? sql`TRUE` : sql`engine_local_day(a.at) <= ${last}`}
+    SELECT engine_local_day(b.bin) AS day, k.kind, SUM(b.micros)::int8 AS micros
+    FROM engine_api_call_bins b JOIN v_session_kind k ON k.id = b.session_id
+    WHERE b.bin >= ${from} AND ${to === null ? sql`TRUE` : sql`b.bin < ${to}`}
+      AND engine_local_day(b.bin) >= ${days[0]}
+      AND ${last === null ? sql`TRUE` : sql`engine_local_day(b.bin) <= ${last}`}
     GROUP BY 1, 2 ORDER BY 1, 2`
   return dailySeries(days, rows.map((row) => ({ ...row, micros: Number(row.micros) })))
 }

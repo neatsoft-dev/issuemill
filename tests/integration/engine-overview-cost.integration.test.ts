@@ -1,14 +1,14 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { DAILY_DAYS, type EngineDaily } from "@domain/engine"
+import { DAILY_DAYS } from "@domain/engine"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { addDays, zonedDateTime } from "@spy4x/time/tz"
 import { readKpis } from "@server/engine-overview/kpis.ts"
-import { dailySeries, readDaily, readDailyIn } from "@server/engine-overview/daily.ts"
+import { readDaily, readDailyIn } from "@server/engine-overview/daily.ts"
 import { localDays } from "@server/engine-overview/days.ts"
 import { readStalls } from "@server/engine-overview/banner.ts"
 import { readRunStats } from "@server/engine-overview/runs.ts"
@@ -16,6 +16,7 @@ import { readCiWaitsIn } from "@server/engine-overview/time-lost.ts"
 import { readSlowStepsIn, type StepRecord, toSlowStep } from "@server/engine-overview/slow-steps.ts"
 import { acrossSpan } from "@server/engine-overview/since.ts"
 import { readSlugSpendIn } from "@server/engine-overview/spend.ts"
+import { viewDaily } from "./daily-spend.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 
 /**
@@ -197,8 +198,9 @@ Deno.test(`v_goal_merged and the new v_goal count the merged issues per day the 
 
 /**
  * 3,000 sessions, by `n % 3`: 0 a subagent, 1 headless (a run of the mirror's engine), 2
- * interactive; and `calls` API calls 100 seconds apart back from `NOW`, every 50th unpriced.
- * 340,000 calls, this instance's size, span 393 days.
+ * interactive; and `calls` API calls 100 seconds apart back from `NOW`, every 50th unpriced, in
+ * runs of 18 calls of one session. 340,000 calls, this instance's size, span 393 days; its 32 last
+ * days hold about 6 calls per session and 15-minute bin, a third of the live instance's 18.
  */
 async function seedCalls(sql: postgres.Sql, calls: number) {
   await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project)
@@ -210,7 +212,7 @@ async function seedCalls(sql: postgres.Sql, calls: number) {
     FROM generate_series(1, 2999, 3) n`
   await sql`INSERT INTO engine_api_calls (message_id, session_id, at, model, input_tokens,
       output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_micros)
-    SELECT 'm' || i, md5('s' || (i % 3000))::uuid::text,
+    SELECT 'm' || i, md5('s' || (i / 18 % 3000))::uuid::text,
       ${NOW}::timestamptz - make_interval(secs => i * 100), 'opus', 1, 1, 0, 0, 0,
       CASE WHEN i % 50 = 0 THEN NULL ELSE i % 997 END
     FROM generate_series(1, ${calls}::int4) i`
@@ -239,19 +241,7 @@ async function insertEdges(sql: postgres.Sql, days: readonly string[], tz: strin
   )
 }
 
-/** The daily series the old read took from `v_daily_spend`, for `days` up to `last` included. */
-async function viewDaily(
-  sql: postgres.Sql,
-  days: readonly string[],
-  last: string | null,
-): Promise<EngineDaily> {
-  const rows = await sql<{ day: string; kind: string; micros: string }[]>`
-    SELECT day, kind, COALESCE(ROUND(cost_usd * 1e6), 0)::int8 AS micros FROM v_daily_spend
-    WHERE day >= ${days[0]} AND (${last}::text IS NULL OR day <= ${last})`
-  return dailySeries(days, rows.map((row) => ({ ...row, micros: Number(row.micros) })))
-}
-
-Deno.test(`the daily spend reads only its days' API calls and sums what v_daily_spend does`, async () => {
+Deno.test(`the daily spend reads no API call, only its days' bins, and sums what v_daily_spend does`, async () => {
   await withSchema(async (sql) => {
     const tz = TEST_INSTALL.timeZone
     await sql`INSERT INTO engine_time_zone (zone) VALUES (${tz})
@@ -267,18 +257,19 @@ Deno.test(`the daily spend reads only its days' API calls and sums what v_daily_
       await tx`SET LOCAL max_parallel_workers_per_gather = 0`
       const daily = await readDaily(tx, NOW)
       await tx`SELECT pg_stat_force_next_flush()`
-      return daily
+      const [{ calls }] = await tx<{ calls: number }[]>`
+        SELECT COALESCE(SUM(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0)::float8 AS calls
+        FROM pg_stat_xact_user_tables
+        WHERE schemaname = current_schema() AND relname = 'engine_api_calls'`
+      return { daily, calls }
     })
-    // About 27,600 calls fall in the 30 days and the two before them, each joined to its session
-    // and run by index: some 85,000 rows. `v_daily_spend` groups all 340,000 calls before its day
-    // filter applies.
-    expect(rows).toBeLessThan(120_000)
-    await sql`SELECT pg_stat_clear_snapshot()`
-    const [atIndex] = await sql<{ scans: number }[]>`
-      SELECT idx_scan::int AS scans FROM pg_stat_user_indexes
-      WHERE schemaname = current_schema() AND indexrelname = 'engine_api_calls_at'`
-    expect(atIndex?.scans ?? 0).toBeGreaterThan(0)
-    expect(result).toEqual(await viewDaily(sql, days, null))
+    // Summing the calls themselves reads the 27,600 of the 30 days and the two before them at
+    // least, and `v_daily_spend` all 340,000.
+    expect(result.calls).toBe(0)
+    // 4,626 bins hold those 27,600 calls, read by index, each with its session and runs by index:
+    // 17,375 rows measured. The same join over the calls reads some 85,000.
+    expect(rows).toBeLessThan(25_000)
+    expect(result.daily).toEqual(await viewDaily(sql, days, null))
     expect(await readDailyIn(sql, week)).toEqual(await viewDaily(sql, week, week[6]))
   })
 })

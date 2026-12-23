@@ -8,6 +8,7 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
+  CHAT_IMAGE_EXPIRY_MINUTES,
   CHAT_QUESTION_ASKED_EVENT,
   CHAT_QUESTION_RETRIED_EVENT,
   type ChatContext,
@@ -35,6 +36,11 @@ export interface ChatQuestion {
    * none. A follow-up's must be its chat's.
    */
   context: ChatContext | null
+  /**
+   * The uploaded image to attach to the new turn; `null` for none, and empty for a value that is
+   * no UUID, which names no image.
+   */
+  imageId: string | null
   /** Checked and trimmed already. */
   text: string
 }
@@ -42,7 +48,7 @@ export interface ChatQuestion {
 /** What a chat question came to: the chat's and the new turn's ids, or why nothing was written. */
 export type SendChatOutcome =
   | { outcome: `sent`; chatId: string; turnId: string }
-  | { outcome: `run_not_found` | `chat_not_found` | `run_mismatch` | `busy` }
+  | { outcome: `run_not_found` | `chat_not_found` | `run_mismatch` | `busy` | `image_not_found` }
 
 /**
  * Records `question` at `at`. One transaction writes the chat when it is new, the turn, its
@@ -54,8 +60,12 @@ export type SendChatOutcome =
  * a chat whose starter is deleted takes none), and its run, when it has one, be in `scope`
  * (`chat_not_found`, before any other check, so another's chat or one out of scope tells
  * nothing), a `runId` or `context` given must be the chat's own (`run_mismatch`), and its last turn
- * must be answered, by a run that is not running any more (`busy`). A refusal writes nothing. A
- * retry is caught by the command's idempotency key, not here.
+ * must be answered, by a run that is not running any more (`busy`). An image the question names
+ * is locked after those checks and before any write: it must be `actor`'s own, attached to no
+ * turn and kept no more than {@link CHAT_IMAGE_EXPIRY_MINUTES} before `at`, else `image_not_found`,
+ * so two questions at once cannot both take it. An empty id is no such image, refused at the same
+ * place. The image is attached to the new turn and its id joins the audit row's details. A refusal
+ * writes nothing. A retry is caught by the command's idempotency key, not here.
  */
 export async function sendChat(
   sql: postgres.Sql,
@@ -75,9 +85,6 @@ export async function sendChat(
           return { outcome: `run_not_found` }
         }
       }
-      chatId = uuidV7()
-      await db`INSERT INTO chats (id, run_id, user_id, created_at, context)
-        VALUES (${chatId}, ${question.runId}, ${actor.userId}, ${at}, ${question.context})`
     } else {
       const [chat] = await db<
         ({ runId: string | null; userId: number | null; context: ChatContext } & RunOwner)[]
@@ -104,15 +111,35 @@ export async function sendChat(
         return { outcome: `busy` }
       }
     }
+    if (question.imageId !== null) {
+      // Postgres throws on an empty string cast to uuid, so it is never asked.
+      const [image] = question.imageId === `` ? [] : await db`
+        SELECT 1 FROM chat_images
+         WHERE id = ${question.imageId} AND user_id = ${actor.userId} AND turn_id IS NULL
+           AND created_at >= ${at}::timestamptz
+             - make_interval(mins => ${CHAT_IMAGE_EXPIRY_MINUTES})
+           FOR UPDATE`
+      if (!image) return { outcome: `image_not_found` }
+    }
+    if (chatId === null) {
+      chatId = uuidV7()
+      await db`INSERT INTO chats (id, run_id, user_id, created_at, context)
+        VALUES (${chatId}, ${question.runId}, ${actor.userId}, ${at}, ${question.context})`
+    }
     const turnId = uuidV7()
     await db`INSERT INTO chat_turns (id, chat_id, text, user_id, asked_at)
       VALUES (${turnId}, ${chatId}, ${question.text}, ${actor.userId}, ${at})`
+    const details: Record<string, string> = { chatId, turnId }
+    if (question.imageId !== null) {
+      await db`UPDATE chat_images SET turn_id = ${turnId} WHERE id = ${question.imageId}`
+      details.imageId = question.imageId
+    }
     await db`
       INSERT INTO audit_events (
         event_kind, actor_user_id, request_id, entity_type, entity_id, details
       ) VALUES (
         ${CHAT_QUESTION_ASKED_EVENT}, ${actor.userId}, ${actor.requestId}, ${CHAT_ENTITY},
-        ${chatId}, ${db.json({ chatId, turnId })}
+        ${chatId}, ${db.json(details)}
       )`
     await announceEngineChange(db, question.chatId === null ? 2 : 1)
     return { outcome: `sent`, chatId, turnId }

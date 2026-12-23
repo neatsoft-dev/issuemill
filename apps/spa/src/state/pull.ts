@@ -109,13 +109,14 @@ export interface ChangeCheckDependencies extends PullDependencies {
  * itself: the start, the browser back online, the tab shown again. Otherwise it is the cheap check
  * the timer and the page's own write run: it reads the groups list, which carries every group's
  * change sequence, and reads the open group's notes (and the members of the group whose settings
- * are open) again only when that group's sequence is not the one they were last read at.
+ * are open) again only when that group's sequence is not the one they were last read at. The engine
+ * has no such sequence, so its open pages and the rail badge are read on every check.
  *
  * The sequence kept is the list's, read before the notes: a change that lands between the two
  * reads moves the sequence again, so the next check reads the notes once more and never skips it.
  */
 export function createChangeCheck(dependencies: ChangeCheckDependencies) {
-  const { groups, notes, tags, members } = dependencies
+  const { groups, notes, tags, members, engine } = dependencies
   const pull = createPull(dependencies)
   const stores = [
     ["notes", notes],
@@ -138,6 +139,9 @@ export function createChangeCheck(dependencies: ChangeCheckDependencies) {
       return
     }
     await dependencies.flushOutbox()
+    // The check ends only once this read does: a store drops an answer that a newer read overtook,
+    // so checks that did not wait would never show a read slower than the timer.
+    const engineRead = engine?.refresh().catch(() => {})
     await groups.refresh()
     await Promise.all(stores.map(async ([kind, store]) => {
       const groupId = store.groupId.value
@@ -149,5 +153,6 @@ export function createChangeCheck(dependencies: ChangeCheckDependencies) {
       await store.refresh()
       held.set(kind, { groupId, sequence })
     }))
+    await engineRead
   }
 }

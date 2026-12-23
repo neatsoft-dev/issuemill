@@ -630,6 +630,52 @@ Deno.test(`a red pipeline with a real failure goes to a lead, quoting its failin
   )
 })
 
+/** A `deno audit` that found advisories, on each step of `names`, one pipeline per name. */
+function auditRed(...names: string[]) {
+  const ci = fakeCi()
+  const urls = names.map((name, i) => {
+    ci.pipelines.set(`3/${41 + i}`, pipelineOf([[name, `failure`, 7]]))
+    ci.logs.set(`3/${41 + i}/7`, [`Found 6 vulnerabilities`])
+    return pipelineUrl(41 + i)
+  })
+  const reads: number[] = []
+  const prFiles = () => {
+    reads.push(1)
+    return Promise.resolve([`src/b.ts`])
+  }
+  return { ci, reads, judge: () => judgeRed(ci, REPO, urls, prFiles) }
+}
+
+Deno.test(`pipelines red only on steps named audit are judged audit, reading the PR's files once`, async () => {
+  const { judge, reads } = auditRed(`audit`, `audit`)
+  expect(await judge()).toEqual({
+    kind: RedKind.Audit,
+    reason:
+      `it failed on "audit", "audit"; the log shows no passing fault, so it was not restarted`,
+  })
+  expect(reads).toHaveLength(1)
+})
+
+Deno.test(`one audit log with a passing fault beside one with advisories is judged audit`, async () => {
+  const { judge, ci } = auditRed(`audit`, `audit`)
+  ci.logs.set(`3/41/7`, [`error: ECONNRESET`])
+  expect((await judge()).kind).toBe(RedKind.Audit)
+})
+
+Deno.test(`a step other than one named audit is no audit red, and the PR's files are not read`, async () => {
+  for (const names of [[`audit-extra`], [`audit`, `check`]]) {
+    const { judge, reads } = auditRed(...names)
+    expect((await judge()).kind).toBe(RedKind.Lead)
+    expect(reads).toEqual([])
+  }
+})
+
+Deno.test(`an audit step whose log was not read is no audit red`, async () => {
+  const { judge, ci } = auditRed(`audit`)
+  ci.logs.delete(`3/41/7`)
+  expect((await judge()).kind).toBe(RedKind.Lead)
+})
+
 Deno.test(`one step with a passing fault and one unknown goes to a lead`, async () => {
   const ci = fakeCi()
   ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 7], [`e2e`, `failure`, 8]]))

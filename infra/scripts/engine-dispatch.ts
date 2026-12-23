@@ -45,6 +45,7 @@ import {
   readSignals,
   startingPass,
 } from "../../libs/server/engine-queue/dispatcher.ts"
+import { DiagnosticError } from "../../libs/server/engine-queue/failure.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
 import { pinBumper } from "../../libs/server/engine-queue/pin-bump.ts"
@@ -106,9 +107,12 @@ import { hostCiReads, hostConditionReads, hostSignals, hostTagPipeline } from ".
 export const usageRun =
   (env: EnvReader, exec = runCommand): AccountExec => async (account, argv, { signal }) => {
     const home = env.get(`HOME`)
-    if (!home) throw new Error(`no sign-in: HOME is not set`)
+    if (!home) throw new DiagnosticError(`no sign-in: HOME is not set`)
     const read = await claudeAgent.readSignIn(hostAccountFiles, home, account.account)
-    if (read.signIn === null) throw new Error(`no sign-in: ${read.cause ?? `invalid account`}`)
+    if (read.signIn === null) {
+      // A cause is `readClaudeSignIn`'s own words, never a sign-in file's or an error's text.
+      throw new DiagnosticError(`no sign-in: ${read.cause ?? `invalid account`}`)
+    }
     const signIn = claudeAgent.signInEnv(read.signIn)
     const command = claudeCommand(account.account, !!signIn.ANTHROPIC_API_KEY)
     return await exec([...command, ...argv.slice(2)], {

@@ -10,6 +10,7 @@
 import type postgres from "postgres"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { liveProjects } from "./store.ts"
+import { DiagnosticError, failureCategory } from "./failure.ts"
 import {
   accountOf,
   claudeCommand,
@@ -189,12 +190,11 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
     })
     try {
       const read = await readAccountUsage(deps.run, account)
-      if (!read.success) throw new Error(read.error)
+      if (!read.success) throw new DiagnosticError(read.error)
       await deps.store.save(account.account, read.output, deps.now())
       attempts.set(account.account, { at, failures: 0 })
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
-      throw new Error(`${account.account}: ${reason}`)
+      throw new DiagnosticError(`${account.account}: ${failureCategory(error)}`)
     }
   }
   return async () => {
@@ -206,7 +206,7 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
     const reasons = results.flatMap((result) =>
       result.status === `rejected` ? [(result.reason as Error).message] : []
     )
-    if (reasons.length > 0) throw new Error(reasons.join(`; `))
+    if (reasons.length > 0) throw new DiagnosticError(reasons.join(`; `))
   }
 }
 
@@ -266,8 +266,7 @@ export function usagePoll(deps: UsagePollDeps): () => Promise<void> {
     try {
       await deps.record()
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
-      deps.log(`dispatcher: accounts not recorded: ${reason}`)
+      deps.log(`dispatcher: accounts not recorded: ${failureCategory(error)}`)
     }
     await deps.refresh()
   }
