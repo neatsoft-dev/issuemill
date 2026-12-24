@@ -16,6 +16,7 @@ import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
   type CheckRule,
   checksHold,
+  type ConflictHold,
   currentChecks,
   type Diagnosis,
   type LeadRoom,
@@ -150,6 +151,7 @@ interface Fakes {
   room?: LeadRoom
   merges?: FakeMergeMain
   mainQueue?: Map<string, string>
+  conflictHolds?: Map<string, ConflictHold>
   diagnosed?: Map<string, Diagnosis>
   batches?: BatchPorts
   previousBases?: Map<string, string[]>
@@ -189,6 +191,7 @@ async function run(
     startLead: fakes.leads.startLead,
     mergeMain: merges.mergeMain,
     mainQueue: fakes.mainQueue,
+    conflictHolds: fakes.conflictHolds,
     diagnosed: fakes.diagnosed,
     batches: fakes.batches,
     previousBases: fakes.previousBases,
@@ -5155,6 +5158,193 @@ Deno.test(`a conflict's lead run waits, unrecorded, while its item has an open b
   expect([leads.started, [...heads.rows.keys()]]).toEqual([[], []])
 })
 
+Deno.test(`a held conflict skips mergeMain on unchanged head and main and lets a BEHIND PR update`, async () => {
+  const behindPr = `${REPO}#6`
+  const conflictHolds = new Map<string, ConflictHold>()
+  const merges = fakeMergeMain(stopped(`these files conflict: "a.ts"`))
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    merges,
+    conflictHolds,
+  }
+  const candidates = [
+    candidate({ pr: PR, head: HEAD, item: BLOCKED_ITEM }),
+    candidate({ pr: behindPr, head: OTHER, item: `${REPO}#2` }),
+  ]
+  const setup = (gh: FakeGh, f: Fakes) => {
+    blockedBy(conflicting())(gh, f)
+    gh.mergeViews.set(
+      behindPr,
+      view({ headRefOid: OTHER, comments: [passed(OTHER)], mergeStateStatus: `BEHIND` }),
+    )
+    batch(gh, [
+      snapshot({ mergeable: `CONFLICTING` }, `SUCCESS`),
+      snapshot({ number: 6, head: OTHER, mergeStateStatus: `BEHIND` }, `SUCCESS`),
+    ])
+  }
+  const first = await run(candidates, setup, undefined, fakes)
+  expect(first.log).toContain(BLOCKED)
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+  expect(conflictHolds.has(PR)).toBe(true)
+
+  const second = await run(candidates, setup, undefined, fakes)
+  expect(second.log).toContain(BLOCKED)
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR, behindPr])
+
+  fakes.leads.started.length = 0
+  const third = await run(
+    [candidates[0]],
+    blockedBy(conflicting(), openRest(2, `completed`)),
+    undefined,
+    fakes,
+  )
+  expect(third.leads.started.map(({ issue }) => issue)).toEqual([BLOCKED_ITEM])
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR, behindPr])
+  expect(conflictHolds.has(PR)).toBe(false)
+})
+
+Deno.test(`a conflict held by full room skips mergeMain until room opens and then starts the lead`, async () => {
+  const conflictHolds = new Map<string, ConflictHold>()
+  const merges = fakeMergeMain(stopped(`these files conflict: "a.ts"`))
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    merges,
+    conflictHolds,
+    room: roomOf(0),
+  }
+  const first = await run([candidate()], conflicting(), undefined, fakes)
+  expect(first.log[0]).toContain(`held: no room for a lead run`)
+  expect(merges.calls).toHaveLength(1)
+  expect(conflictHolds.has(PR)).toBe(true)
+
+  const second = await run([candidate()], conflicting(), undefined, fakes)
+  expect(second.log[0]).toContain(`held: no room for a lead run`)
+  expect(merges.calls).toHaveLength(1)
+
+  fakes.room = roomOf(1)
+  const third = await run([candidate()], conflicting(), undefined, fakes)
+  expect(third.leads.started.map(({ issue }) => issue)).toEqual([BLOCKED_ITEM])
+  expect(merges.calls).toHaveLength(1)
+  expect(conflictHolds.has(PR)).toBe(false)
+})
+
+Deno.test(`a held conflict retries mergeMain when main moves and clears the hold on push`, async () => {
+  const conflictHolds = new Map<string, ConflictHold>()
+  const merges = fakeMergeMain(stopped(`these files conflict: "a.ts"`))
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    merges,
+    conflictHolds,
+  }
+  await run([candidate()], blockedBy(conflicting()), undefined, fakes)
+  expect(merges.calls).toHaveLength(1)
+  expect(conflictHolds.has(PR)).toBe(true)
+
+  const pushed = fakeMergeMain({ kind: MainMerged.Pushed, head: OTHER, lock: false })
+  fakes.merges = pushed
+  fakes.gh.mainCommits.set(REPO, [{ oid: `d`.repeat(40), state: `SUCCESS`, contexts: [] }])
+  await run([candidate()], blockedBy(conflicting()), undefined, fakes)
+  expect(pushed.calls).toHaveLength(1)
+  expect(conflictHolds.has(PR)).toBe(false)
+})
+
+Deno.test(`a held conflict is pruned and retried when head changes`, async () => {
+  const conflictHolds = new Map<string, ConflictHold>()
+  const merges = fakeMergeMain(stopped(`these files conflict: "a.ts"`))
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    merges,
+    conflictHolds,
+  }
+  await run([candidate()], blockedBy(conflicting()), undefined, fakes)
+  expect(merges.calls).toHaveLength(1)
+  expect(conflictHolds.get(PR)?.head).toBe(HEAD)
+
+  await run(
+    [candidate({ head: OTHER })],
+    blockedBy(conflicting({ headRefOid: OTHER, comments: [passed(OTHER)] })),
+    undefined,
+    fakes,
+  )
+  expect(merges.calls).toHaveLength(2)
+})
+
+Deno.test(`a conflict on a non-default base branch is not recorded in conflictHolds`, async () => {
+  const conflictHolds = new Map<string, ConflictHold>()
+  const merges = fakeMergeMain(stopped(`these files conflict: "a.ts"`))
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    merges,
+    conflictHolds,
+  }
+  await run(
+    [candidate()],
+    blockedBy(conflicting({ baseRefName: `release` })),
+    undefined,
+    fakes,
+  )
+  expect(merges.calls).toHaveLength(1)
+  expect(conflictHolds.has(PR)).toBe(false)
+
+  await run(
+    [candidate()],
+    blockedBy(conflicting({ baseRefName: `release` })),
+    undefined,
+    fakes,
+  )
+  expect(merges.calls).toHaveLength(2)
+})
+
+Deno.test(`a conflict with unreadable mainCommits is not recorded in conflictHolds`, async () => {
+  const conflictHolds = new Map<string, ConflictHold>()
+  const merges = fakeMergeMain(stopped(`these files conflict: "a.ts"`))
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    merges,
+    conflictHolds,
+  }
+  await run(
+    [candidate()],
+    (gh, f) => {
+      blockedBy(conflicting())(gh, f)
+      gh.mainCommits.delete(REPO)
+    },
+    undefined,
+    fakes,
+  )
+  expect(merges.calls).toHaveLength(1)
+  expect(conflictHolds.has(PR)).toBe(false)
+
+  await run(
+    [candidate()],
+    (gh, f) => {
+      blockedBy(conflicting())(gh, f)
+      gh.mainCommits.delete(REPO)
+    },
+    undefined,
+    fakes,
+  )
+  expect(merges.calls).toHaveLength(2)
+})
+
 Deno.test(`a red head's lead run starts once its item's last blocker is closed`, async () => {
   const { leads } = await run([candidate()], blockedBy(redOn(REAL), openRest(2, `completed`)))
   expect(leads.started.map(({ issue }) => issue)).toEqual([BLOCKED_ITEM])
@@ -7866,6 +8056,13 @@ Deno.test(`a one-repository pass keeps another repository's diagnosis`, async ()
   const diagnosed = new Map([[NEXT, { key: `${HEAD} x`, at: 0 }]])
   await run([candidate()], undefined, undefined, scoped({ diagnosed }))
   expect([...diagnosed.keys()]).toEqual([NEXT])
+})
+
+Deno.test(`a one-repository pass keeps another repository's held conflict and drops its own`, async () => {
+  const hold = { head: OTHER, base: `main`, main: HEAD, why: `conflict` }
+  const conflictHolds = new Map([[NEXT, hold], [PR, hold]])
+  await run([candidate()], undefined, undefined, scoped({ conflictHolds }))
+  expect([...conflictHolds.keys()]).toEqual([NEXT])
 })
 
 Deno.test(`a one-repository pass keeps another repository's deferred heads and batch`, async () => {

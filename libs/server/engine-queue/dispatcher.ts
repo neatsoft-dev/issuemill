@@ -27,6 +27,7 @@ import { liveMains } from "./red-main.ts"
 import { hostMilestoneDeps, milestonePushes } from "./milestone-pushes.ts"
 import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
 import {
+  type ConflictHold,
   type LeadRoom,
   leadRoom,
   type MergeCandidate,
@@ -678,6 +679,7 @@ export async function startingPass(
     }
     replaceStandby?: ReplaceStandby
     mainQueue?: Map<string, string>
+    conflictHolds?: Map<string, ConflictHold>
     previousBases?: Map<string, string[]>
     updates?: Map<string, Promise<void>>
   },
@@ -856,6 +858,7 @@ async function mergePass(
         { line: `lead run not started: no longer room`, notStarted: true },
     mergeMain,
     mainQueue: deps.mainQueue,
+    conflictHolds: deps.conflictHolds,
     diagnosed: diagnosed ?? new Map(),
     previousBases: deps.previousBases,
     updates: deps.updates,

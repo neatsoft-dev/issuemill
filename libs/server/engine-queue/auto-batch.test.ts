@@ -310,6 +310,24 @@ Deno.test(`a rejected source's repair waits, unclaimed, while its item has an op
   await f.pass()
   expect(leads.started).toEqual([])
   expect([...heads.rows.keys()]).toEqual([])
+  expect(f.log).toContain(`merge-green: ${f.candidates[0].pr} held: ${repo}#1 waits on ${repo}#9`)
+})
+
+Deno.test(`a rejected source's repair logs its hold when its item's blockers cannot be read`, async () => {
+  const f = fixture()
+  const leads = fakeLeads()
+  const heads = fakeRedHeads()
+  f.ports.startLead = leads.startLead
+  f.ports.redHeads = heads
+  f.gh.failing.add(`blocked_by ${repo}#1`)
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1] } : codeRun
+  await f.pass()
+  await f.pass()
+  expect(leads.started).toEqual([])
+  expect([...heads.rows.keys()]).toEqual([])
+  expect(f.log).toContain(
+    `merge-green: ${f.candidates[0].pr} held: gh could not read what blocks ${repo}#1`,
+  )
 })
 
 Deno.test(`#1891 a BEHIND repair follows green main despite a stale PR base`, async () => {

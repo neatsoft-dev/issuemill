@@ -705,6 +705,8 @@ export interface RedHeads {
 export interface LeadStart {
   line: string
   notStarted: boolean
+  /** True when a {@link blockerHold} held the repair before starting a lead run. */
+  held?: boolean
 }
 
 /** Whether a lead run on a red pipeline may start this pass, as a queue start would. */
@@ -800,6 +802,14 @@ export interface Diagnosis {
  */
 const DIAGNOSIS_MS = 60 * 60_000
 
+/** A conflicting head whose repair waited on a blocker or full lead room, kept across passes. */
+export interface ConflictHold {
+  head: string
+  base: string
+  main: string
+  why: string
+}
+
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
   batches?: BatchPorts
@@ -826,6 +836,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   mergeMain: MergeMain
   /** Deferred heads in arrival order. Each repository takes its own turn across passes. */
   mainQueue?: Map<string, string>
+  /** Conflicting heads whose repair waits on a blocker or full room, kept across passes. */
+  conflictHolds?: Map<string, ConflictHold>
   /** PRs whose red head awaits diagnosis, kept across dispatcher passes. */
   diagnosed?: Map<string, Diagnosis>
   /** The main tips used by each project's last 20 paced merges, kept across dispatcher passes. */
@@ -1309,38 +1321,96 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
 }
 
 /**
+ * Starts (or holds) a conflict repair run for `pr` after `mergeBase` stopped for `why`.
+ * Records `holdKey` in `conflictHolds` when held by full room, a blocker, or a refused lead start,
+ * checking `defaultBranch` lazily when `verifyDefault` is true, and clears it otherwise.
+ */
+async function repairConflict(
+  pr: MergeCandidate,
+  base: string,
+  why: string,
+  took: string,
+  deps: MergeSweep,
+  holdKey: Omit<ConflictHold, `why`> | undefined,
+  verifyDefault = false,
+): Promise<string> {
+  const record = async (held: boolean) => {
+    if (held && holdKey) {
+      if (
+        !verifyDefault ||
+        holdKey.base === await deps.github.defaultBranch(repoOf(pr.pr)).catch(() => null)
+      ) {
+        deps.conflictHolds?.set(pr.pr, { ...holdKey, why })
+        return
+      }
+    }
+    deps.conflictHolds?.delete(pr.pr)
+  }
+  const noRoom = await roomHold(pr, deps)
+  if (noRoom) {
+    await record(true)
+    return noRoom
+  }
+  const started = await startRepair(pr, RedAct.Conflict, `conflict`, deps, {
+    title: pr.title,
+    source: CONFLICT_SOURCE,
+    reason: `${pr.pr} conflicts with ${base}, and the engine could not merge it in: ` +
+      `${why}. Merge ${base} into the branch, resolve the conflict, and run the reviewer ` +
+      `gate again on the new head.`,
+    handoff: null,
+  })
+  await record(Boolean(started?.notStarted))
+  return started?.line ?? took
+}
+
+/**
  * What to do about `pr`, read fresh as `view`, which GitHub calls `CONFLICTING`: merge its base
  * branch into its branch in code (`merge-main.ts`). A pushed merge keeps the gate, so its comment
  * carries the gate marker of the new head, for the next sweep to find; CI runs on it, and a later
  * sweep merges it on green. A merge that adds nothing holds it. A merge that stopped starts a lead
  * run on its item, as a red head does ({@link settleRed}): when the room allows it, once per head
- * ({@link RedAct.Conflict}). A head a lead run took is not merged again. With `deps.updates`, all
- * this after the repository's turn runs off the pass ({@link offPass}), and the pass gets a line
- * saying so.
+ * ({@link RedAct.Conflict}). A head a lead run took is not merged again. A head whose repair waited
+ * on a blocker or full room with the same default base tip skips `mergeBase` and retries the hold
+ * directly. With `deps.updates`, all this after the repository's turn runs off the pass
+ * ({@link offPass}), and the pass gets a line saying so.
  */
-async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeSweep) {
+async function settleMergeMain(
+  pr: MergeCandidate,
+  view: MergeView,
+  main: MainRead,
+  deps: MergeSweep,
+) {
   const head = pr.head.slice(0, 7)
   const base = `origin/${view.baseRefName}`
   const took = `held: a lead run already took its conflicting head ${head}`
   if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Conflict)) return took
+  const mainTip = `commits` in main ? main.commits[0]?.oid : undefined
+  const remembered = mainTip ? deps.conflictHolds?.get(pr.pr) : undefined
+  if (
+    remembered && mainTip &&
+    remembered.head === pr.head &&
+    remembered.base === view.baseRefName &&
+    remembered.main === mainTip
+  ) {
+    return await repairConflict(pr, base, remembered.why, took, deps, {
+      head: pr.head,
+      base: view.baseRefName,
+      main: mainTip,
+    })
+  }
   if (!deps.mainTurn(pr.pr)) return MAIN_WAIT
   const update = async () => {
     const { merged, line } = await mergeBase(pr, view, `GitHub reported a conflict`, deps)
-    if (line !== null) return line
+    if (line !== null) {
+      deps.conflictHolds?.delete(pr.pr)
+      return line
+    }
     if (merged.kind === MainMerged.Nothing) {
+      deps.conflictHolds?.delete(pr.pr)
       return `held: GitHub says it is CONFLICTING, but ${base} is in its branch at ${head} already`
     }
-    const noRoom = await roomHold(pr, deps)
-    if (noRoom) return noRoom
-    const started = await startRepair(pr, RedAct.Conflict, `conflict`, deps, {
-      title: pr.title,
-      source: CONFLICT_SOURCE,
-      reason: `${pr.pr} conflicts with ${base}, and the engine could not merge it in: ` +
-        `${merged.why}. Merge ${base} into the branch, resolve the conflict, and run the reviewer ` +
-        `gate again on the new head.`,
-      handoff: null,
-    })
-    return started?.line ?? took
+    const holdKey = mainTip ? { head: pr.head, base: view.baseRefName, main: mainTip } : undefined
+    return await repairConflict(pr, base, merged.why, took, deps, holdKey, true)
   }
   return deps.updates ? offPass(pr, base, deps, update) : await update()
 }
@@ -1682,7 +1752,7 @@ export async function startRepair(
 ): Promise<LeadStart | null> {
   // A stuck PR passed its gate and only waits to merge, and a merge never waits for blockers.
   const hold = cause === `merge-stopped` ? null : await blockerHold(deps.github, pr.item)
-  if (hold) return { line: hold, notStarted: true }
+  if (hold) return { line: hold, notStarted: true, held: true }
   // Only now: a claim given back here would burn the head's one retake.
   if (!await deps.redHeads.claim(pr.pr, pr.head, act, pr.item)) return null
   const started = await deps.startLead({ issue: pr.item, ...brief }, cause)
@@ -1840,10 +1910,15 @@ async function snapshotDecision(
       return { line: awaitsDiagnosis(pr.head.slice(0, 7)), checks, pending: false }
     }
   }
-  if (pull.mergeable === `CONFLICTING` && !deps.mainTurn(pr.pr)) {
-    return { line: MAIN_WAIT, checks, pending: false }
+  if (pull.mergeable === `CONFLICTING`) {
+    const remembered = deps.conflictHolds?.get(pr.pr)
+    if (remembered?.head === pr.head) {
+      const main = await readMain(repo, deps)
+      if (`commits` in main && main.commits[0]?.oid === remembered.main) return null
+    }
+    if (!deps.mainTurn(pr.pr)) return { line: MAIN_WAIT, checks, pending: false }
+    if (deferConflict) return Defer.Conflict
   }
-  if (pull.mergeable === `CONFLICTING` && deferConflict) return Defer.Conflict
   if (pull.mergeable !== `MERGEABLE`) return null
   if (isGreen(rollup, pr.checks)) {
     const why = mainHold(await readMain(repo, deps), pr)
@@ -1993,7 +2068,7 @@ async function settlePull(
   }
   if (decided.act === MergeAct.MergeMain) {
     if (defer.includes(Defer.Conflict)) return Defer.Conflict
-    return [`${pr.pr} ${await settleMergeMain(pr, view, deps)}`]
+    return [`${pr.pr} ${await settleMergeMain(pr, view, main, deps)}`]
   }
   if (decided.act === MergeAct.DropWip) {
     const held = await deps.pace(pr.pr, pr.checks.required)
@@ -2163,6 +2238,9 @@ export async function mergeGreen(
   const inScope = (ref: string) => ports.only === undefined || ref.split(`#`)[0] === ports.only
   for (const [ref, head] of queue) {
     if (judged && inScope(ref) && active.get(ref) !== head) queue.delete(ref)
+  }
+  for (const [ref, { head }] of ports.conflictHolds ?? []) {
+    if (judged && inScope(ref) && active.get(ref) !== head) ports.conflictHolds!.delete(ref)
   }
   for (const [ref, { key }] of ports.diagnosed ?? []) {
     if (judged && inScope(ref) && !key.startsWith(`${active.get(ref)} `)) {

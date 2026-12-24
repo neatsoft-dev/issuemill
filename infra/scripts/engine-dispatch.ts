@@ -51,6 +51,7 @@ import {
 import { DiagnosticError } from "../../libs/server/engine-queue/failure.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { watchedRepos } from "../../libs/server/engine-queue/main-watch.ts"
+import type { ConflictHold } from "../../libs/server/engine-queue/merge-green.ts"
 import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
 import { pinBumper } from "../../libs/server/engine-queue/pin-bump.ts"
 import { releaseBumper } from "../../libs/server/engine-queue/release-bump.ts"
@@ -325,6 +326,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       hostLibraryUpgradeDeps(sql, tick.github, console.log, signal),
     )
     const mainQueue = new Map<string, string>()
+    const conflictHolds = new Map<string, ConflictHold>()
     const previousBases = new Map<string, string[]>()
     await dispatch({
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
@@ -333,7 +335,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         read: hostMainPipeline(),
         step: (repo) =>
           mergeStep(repo, {
-            deps: { ...tick, mainQueue, previousBases, updates },
+            deps: { ...tick, mainQueue, conflictHolds, previousBases, updates },
             starter,
             log: console.log,
             ci: hostCiReads(),
@@ -351,7 +353,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         await libraryUpgrades()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
-          { ...tick, replaceStandby, mainQueue, previousBases, updates },
+          { ...tick, replaceStandby, mainQueue, conflictHolds, previousBases, updates },
           starter,
           console.log,
           hostCiReads(),

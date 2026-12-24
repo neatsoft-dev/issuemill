@@ -150,7 +150,7 @@ export async function repairBatch(
     !await ports.enabled(projectOf(item), required, [item, pr.pr], true) ||
     await guard(deps) || deps.signal?.aborted
   ) return
-  await startRepair(pr, RedAct.Lead, `red-ci`, deps, {
+  const started = await startRepair(pr, RedAct.Lead, `red-ci`, deps, {
     title: `Repair a rejected batch source`,
     source: `batch review`,
     reason: `Independent code review rejected ${pr.pr} at ${head} in ${base}..${combined}.`,
@@ -162,4 +162,5 @@ export async function repairBatch(
       `Require a fresh independent reviewer gate on the changed head, including design when applicable. ` +
       `Never approve or merge it yourself. Leave publication of the batch and merge to the dispatcher.`,
   })
+  if (started?.held) deps.log(oneLine(`merge-green: ${pr.pr} ${started.line}`))
 }
