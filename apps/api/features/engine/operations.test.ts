@@ -83,7 +83,7 @@ import {
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
 } from "./handlers.ts"
-import { createEngineOperations } from "./operations.ts"
+import { createEngineOperations, engineOperationsOnBuses } from "./operations.ts"
 
 const NOW = new Date(`2026-11-12T10:00:00.000Z`)
 const USER = 7
@@ -549,29 +549,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const logged: unknown[][] = []
   const route = createCallRoute({
-    operations: createEngineOperations({
-      answer: (command) => bus.execute(command),
-      undoAnswer: (command) => bus.execute(command),
-      stopRun: (command) => bus.execute(command),
-      messageRun: (command) => bus.execute(command),
-      retryChat: (command) => bus.execute(command),
-      sendChat: (command) => bus.execute(command),
-      addProject: (command) => bus.execute(command),
-      setLeadLimit: (command) => bus.execute(command),
-      setGroupLimit: (command) => bus.execute(command),
-      setPause: (command) => bus.execute(command),
-      setProjectLive: (command) => bus.execute(command),
-      setProjectChecks: (command) => bus.execute(command),
-      setProjectStop: (command) => bus.execute(command),
-      setProjectReview: (command) => bus.execute(command),
-      setProjectAccount: (command) => bus.execute(command),
-      setAccountGroup: (command) => bus.execute(command),
-      setProjectGroup: (command) => bus.execute(command),
-      setCeiling: (command) => bus.execute(command),
-      setLoadLimits: (command) => bus.execute(command),
-      setPriorities: (command) => bus.execute(command),
-      requestTestPush: (command) => bus.execute(command),
-    }),
+    operations: engineOperationsOnBuses({ commandBus: bus }),
     mapError: toRequestError,
     log: (...data) => logged.push(data),
     expectedOrigin: WEB_APP_URL,

@@ -130,7 +130,10 @@ copy them. Every route under `/api` refuses a request whose page names another u
 Wire it up:
 
 1. Mount the route in `apps/api/index.ts`, before `/groups`.
-2. Spread the aggregate's operations into `operations` in `apps/api/services/realtimeHub.ts`.
+2. In the aggregate's `operations.ts`, export a function that takes the buses, copying
+   `tagOperationsOnBuses` in `apps/api/features/tags/operations.ts`. Spread its result into
+   `operations` in `apps/api/services/realtimeHub.ts`. The hub holds no per-operation line, so a
+   later command or query of the aggregate leaves the hub alone.
 3. Map its domain error in `toRequestError` (`apps/api/services/realtime.ts`). The client then gets
    `forbidden`, `not_found` or `conflict`, with the domain code and the current version.
 
@@ -182,6 +185,7 @@ list) or 3 offline-writable. [Make an aggregate work offline](aggregate-offline.
 | ------------------------------------------------------- | --------------------------------------------------------------- |
 | `apps/api/features/notes/transports.test.ts`            | Every scenario through the socket and the call route            |
 | `apps/api/features/notes/operations.test.ts`            | Parsing and dispatch of the operations                          |
+| `apps/api/features/operation-buses.test.ts`             | Each operation reaches its own bus: add the aggregate's function and a row per operation |
 | `apps/api/routes/notes.test.ts`, `routes/call.test.ts`  | Parsing and dispatch of the REST routes                         |
 | `tests/integration/notes.integration.test.ts`           | Postgres: one sequence step and outbox row per write, conflicts, paging |
 | `e2e/notes.e2e.ts`                                      | Two members: one edits, the other's tab follows without a reload |

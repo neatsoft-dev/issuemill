@@ -44,6 +44,7 @@ import {
   EngineRunStopCommand,
   type EngineRunStopResult,
 } from "../../cqrs/commands.ts"
+import type { OperationBuses } from "../operation-buses.ts"
 
 /** What the engine operations need from the app: the command bus, one port per command. */
 export interface EngineOperationDependencies {
@@ -68,6 +69,35 @@ export interface EngineOperationDependencies {
   setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
   stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
+}
+
+/** {@link createEngineOperations} with each request dispatched on the command bus. */
+export function engineOperationsOnBuses(
+  { commandBus }: Pick<OperationBuses, "commandBus">,
+): Operations<Actor> {
+  return createEngineOperations({
+    addProject: (command) => commandBus.execute(command),
+    answer: (command) => commandBus.execute(command),
+    messageRun: (command) => commandBus.execute(command),
+    requestTestPush: (command) => commandBus.execute(command),
+    retryChat: (command) => commandBus.execute(command),
+    sendChat: (command) => commandBus.execute(command),
+    setAccountGroup: (command) => commandBus.execute(command),
+    setCeiling: (command) => commandBus.execute(command),
+    setGroupLimit: (command) => commandBus.execute(command),
+    setLeadLimit: (command) => commandBus.execute(command),
+    setLoadLimits: (command) => commandBus.execute(command),
+    setPause: (command) => commandBus.execute(command),
+    setPriorities: (command) => commandBus.execute(command),
+    setProjectAccount: (command) => commandBus.execute(command),
+    setProjectChecks: (command) => commandBus.execute(command),
+    setProjectGroup: (command) => commandBus.execute(command),
+    setProjectLive: (command) => commandBus.execute(command),
+    setProjectReview: (command) => commandBus.execute(command),
+    setProjectStop: (command) => commandBus.execute(command),
+    stopRun: (command) => commandBus.execute(command),
+    undoAnswer: (command) => commandBus.execute(command),
+  })
 }
 
 /**

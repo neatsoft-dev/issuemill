@@ -8,7 +8,6 @@
 
 import type { Hono } from "hono"
 import type { Context, MiddlewareHandler } from "hono"
-import type { CommandBus, QueryBus } from "@spy4x/platform/cqrs"
 import type { Operations } from "@spy4x/realtime/operations"
 import type { Actor } from "@domain/identity"
 import type { LiveApiToken } from "@server/api-tokens/api-tokens.ts"
@@ -17,16 +16,15 @@ import type { APIContext } from "../../_types.ts"
 import { createNotesRoute } from "../../routes/notes.ts"
 import { createTagsRoute } from "../../routes/tags.ts"
 import { createTokenApiRoute, type TokenApiContext } from "../../routes/token-api.ts"
-import { createTagOperations } from "../tags/operations.ts"
+import type { OperationBuses } from "../operation-buses.ts"
+import { tagOperationsOnBuses } from "../tags/operations.ts"
 import { createAttachmentOperations } from "./attachments.ts"
 import type { NoteListDependencies } from "./list.ts"
 import { createNoteOperations } from "./operations.ts"
 import { createNoteWidgetOperations } from "./widgets.ts"
 
 /** What the notes' operations and routes dispatch through. */
-export interface NotesFeatureDependencies {
-  commandBus: Pick<CommandBus, `execute`>
-  queryBus: Pick<QueryBus, `execute`>
+export interface NotesFeatureDependencies extends OperationBuses {
   cursor: NoteListDependencies[`cursor`]
   /** Runs after a note is created: a guest's first note gets the reminder to keep it. */
   noteCreated(userId: number): Promise<void>
@@ -83,13 +81,7 @@ export function createNotesOperations(
       list: (query) => queryBus.execute(query),
       download: (query) => queryBus.execute(query),
     }),
-    ...createTagOperations({
-      create: (command) => commandBus.execute(command),
-      update: (command) => commandBus.execute(command),
-      delete: (command) => commandBus.execute(command),
-      list: (query) => queryBus.execute(query),
-      get: (query) => queryBus.execute(query),
-    }),
+    ...tagOperationsOnBuses({ commandBus, queryBus }),
   }
 }
 

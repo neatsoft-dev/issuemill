@@ -72,7 +72,9 @@ deno test --no-prompt --allow-read=libs/server/db/migrations --allow-run=git \
 2. Copy `apps/api/routes/notes.ts`, keeping only its list (`GET /`) route. Every write goes through
    the operations.
 3. Mount the route in `apps/api/index.ts`, before `/groups`.
-4. Spread your operations into `operations` in `apps/api/services/realtimeHub.ts`.
+4. Export a function that takes the buses from your `operations.ts`, copying `tagOperationsOnBuses`
+   in `apps/api/features/tags/operations.ts`, and spread its result into `operations` in
+   `apps/api/services/realtimeHub.ts`.
 5. Map your domain error in `toRequestError` (`apps/api/services/realtime.ts`).
 
 Check it:

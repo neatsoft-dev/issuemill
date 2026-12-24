@@ -81,7 +81,7 @@ import {
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
 } from "../../apps/api/features/engine/handlers.ts"
-import { createEngineOperations } from "../../apps/api/features/engine/operations.ts"
+import { engineOperationsOnBuses } from "../../apps/api/features/engine/operations.ts"
 import { createCallRoute } from "../../apps/api/routes/call.ts"
 import { toRequestError } from "../../apps/api/services/realtime.ts"
 
@@ -171,29 +171,7 @@ export function engineCalls(
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const route = createCallRoute({
-    operations: createEngineOperations({
-      answer: (command) => bus.execute(command),
-      undoAnswer: (command) => bus.execute(command),
-      stopRun: (command) => bus.execute(command),
-      messageRun: (command) => bus.execute(command),
-      retryChat: (command) => bus.execute(command),
-      sendChat: (command) => bus.execute(command),
-      addProject: (command) => bus.execute(command),
-      setLeadLimit: (command) => bus.execute(command),
-      setPause: (command) => bus.execute(command),
-      setProjectLive: (command) => bus.execute(command),
-      setProjectChecks: (command) => bus.execute(command),
-      setProjectStop: (command) => bus.execute(command),
-      setProjectReview: (command) => bus.execute(command),
-      setProjectAccount: (command) => bus.execute(command),
-      setAccountGroup: (command) => bus.execute(command),
-      setProjectGroup: (command) => bus.execute(command),
-      setGroupLimit: (command) => bus.execute(command),
-      setCeiling: (command) => bus.execute(command),
-      setLoadLimits: (command) => bus.execute(command),
-      setPriorities: (command) => bus.execute(command),
-      requestTestPush: (command) => bus.execute(command),
-    }),
+    operations: engineOperationsOnBuses({ commandBus: bus }),
     mapError: toRequestError,
     log: () => {},
     expectedOrigin: WEB_APP_URL,
