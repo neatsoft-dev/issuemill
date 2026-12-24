@@ -198,6 +198,52 @@ Deno.test("the lock has one holder at a time, is free once disposed, and makes i
   }
 })
 
+Deno.test("a released lock is free even while a forked child still has its file open", async () => {
+  const dir = await Deno.makeTempDir({ dir: "tests", prefix: ".scratch-db-upgrade-" })
+  const proto = Deno.FsFile.prototype
+  const { close, [Symbol.dispose]: dispose } = proto
+  const stillOpen: Deno.FsFile[] = []
+  try {
+    const first = await upgradeLock(dir)
+    expect(first).toBeDefined()
+    // The child shares the open file until it execs, so closing it here closes nothing.
+    proto.close = proto[Symbol.dispose] = function (this: Deno.FsFile) {
+      stillOpen.push(this)
+    }
+    try {
+      first![Symbol.dispose]()
+    } finally {
+      Object.assign(proto, { close, [Symbol.dispose]: dispose })
+    }
+    using second = await upgradeLock(dir)
+    expect(second).toBeDefined()
+  } finally {
+    for (const file of stillOpen) file.close()
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
+Deno.test("a lock whose unlock throws is still freed by closing its file", async () => {
+  const dir = await Deno.makeTempDir({ dir: "tests", prefix: ".scratch-db-upgrade-" })
+  const proto = Deno.FsFile.prototype
+  const { unlockSync } = proto
+  try {
+    const first = await upgradeLock(dir)
+    proto.unlockSync = () => {
+      throw new Error("unlock failed")
+    }
+    try {
+      expect(() => first![Symbol.dispose]()).toThrow("unlock failed")
+    } finally {
+      proto.unlockSync = unlockSync
+    }
+    using second = await upgradeLock(dir)
+    expect(second).toBeDefined()
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
 Deno.test("a second run on an upgraded server changes nothing", async () => {
   for (const state of ["upgraded", "not-needed"] as const) {
     const s = steps({ state })

@@ -680,15 +680,29 @@ export function engineSteps(
 
 /**
  * Takes the one-upgrade-at-a-time lock of `dir`, or resolves with `undefined` when another upgrade
- * holds it. Closing the returned file drops the lock, and so does the system when the process
- * ends, so no lock goes stale. The lock file is never deleted: two runs could then each lock a
- * file of their own.
+ * holds it. Disposing the result unlocks and then closes the file: closing alone is not enough,
+ * because a child being forked shares the open file for a moment and would keep the lock. The
+ * system drops the lock when the process ends, so no lock goes stale. The lock file is never
+ * deleted: two runs could then each lock a file of their own.
  */
-export async function upgradeLock(dir: string = DUMP_DIR): Promise<Deno.FsFile | undefined> {
+export async function upgradeLock(dir: string = DUMP_DIR): Promise<Disposable | undefined> {
   await Deno.mkdir(dir, { recursive: true, mode: 0o700 })
   const file = await Deno.open(`${dir}/lock`, { write: true, create: true, mode: 0o600 })
   try {
-    if (await file.tryLock(true)) return file
+    if (await file.tryLock(true)) {
+      let held = true
+      return {
+        [Symbol.dispose]() {
+          if (!held) return
+          held = false
+          try {
+            file.unlockSync()
+          } finally {
+            file.close()
+          }
+        },
+      }
+    }
   } catch (cause) {
     file.close()
     throw cause
