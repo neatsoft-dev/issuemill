@@ -166,13 +166,15 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   callers and what to reuse ([#1331](https://github.com/spy4x/issuemill/issues/1331)).
 - **The smallest diff.** In the same benchmark, Carbon's 299-line diffs cost it 4.2x Neon's price
   and a lower quality score; every extra line is read by a reviewer and kept forever.
-- **The implementer tier.** Antigravity uses Helium (`flash` / `gemini-helium-medium`) as its
-  default implementer after beating Hydrogen 15–5 on cross-vendor blind votes (`15%` cheaper,
-  `37%` faster). `sonnet` in Claude Code stays on trial until 2026-12-22; the memory repository's
-  `experiments/hydrogen-sonnet-trial/` collects and compares them.
-  `preact-components`, security work and `implementer-xhigh` keep the strong tier, because a
-  defect there costs more than the saving. Blind judges of one vendor favoured their own vendor's
-  work 7–3 and 6–4, so a reviewer from another vendor catches what a same-vendor one forgives.
+- **The implementer tier.** Antigravity's default implementer is Gemini Helium, because it beat
+  Hydrogen 15–5 on cross-vendor blind votes, 15% cheaper and 37% faster. The lead passes
+  `Model: "Gemini Helium (Medium)"` on `invoke_subagent`, because `flash` resolved to Hydrogen in
+  Antigravity 1.6.0. `sonnet` in Claude Code is on trial until 2026-12-22; the memory repository's
+  `experiments/hydrogen-sonnet-trial/` holds the script that compares its cost and first-review
+  pass rate with `opus`. `preact-components`, security work and `implementer-xhigh` keep the strong
+  tier, because a defect there costs more than the saving. Blind judges of one vendor favoured
+  their own vendor's work 7–3 and 6–4, so a reviewer from another vendor catches what a same-vendor
+  one forgives.
 - **No rule change in the issue's PR.** The gate rejects a rule change that rides in the PR it
   unblocks or lacks its decision file.
 - **Checking each claim and stale wording.** A false sentence or stale wording blocks a review as
