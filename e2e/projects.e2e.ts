@@ -9,6 +9,8 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
  * Projects (`/projects`, spy4x/ringmaster#237): a project added here is listed with its lead limit
  * Off; a row and Enter open its page; `c` opens Add project; the page passes axe-core and fits a
  * phone without scrolling sideways, each row's second line on one line even with every fact large.
+ * A name too long for the phone ends in an ellipsis, in English and Arabic, and the table's own box
+ * does not scroll sideways (spy4x/issuemill#2108).
  */
 
 const appBase = "http://app.localhost"
@@ -39,7 +41,101 @@ async function press(page: Page, key: string): Promise<void> {
   await page.keyboard.press(key)
 }
 
+/** A row's name link against the table's scroll box, in px. */
+function nameFit(page: Page, name: string) {
+  return page.locator(`[data-e2e=projects-row-link][href="/projects/${name}"]`).evaluate((link) => {
+    const box = link.closest("table")!.parentElement!
+    const outer = box.getBoundingClientRect()
+    const inner = link.getBoundingClientRect()
+    const text = link.querySelector("bdi")!.firstChild!
+    const range = document.createRange()
+    range.setStart(text, 0)
+    range.setEnd(text, 1)
+    const first = range.getBoundingClientRect()
+    range.selectNodeContents(text)
+    const all = range.getBoundingClientRect()
+    return {
+      startHidden: Math.max(inner.left - first.left, first.right - inner.right),
+      // How far the name sits from the side its row starts on.
+      offStart: getComputedStyle(document.documentElement).direction === "rtl"
+        ? Math.abs(inner.right - all.right)
+        : Math.abs(all.left - inner.left),
+      cut: link.scrollWidth - link.clientWidth,
+      textOverflow: getComputedStyle(link).textOverflow,
+      outside: Math.max(outer.left - inner.left, inner.right - outer.right),
+      tableScroll: box.scrollWidth - box.clientWidth,
+    }
+  })
+}
+
+/**
+ * At both phone widths: the long name keeps its start and ends in an ellipsis on screen, the short
+ * one is whole, on the side its row starts.
+ */
+async function expectNamesFit(
+  page: Page,
+  language: string,
+  dir: string,
+  names: { long: string; short: string },
+): Promise<void> {
+  for (const width of [390, 360]) {
+    const at = `${language} at ${width} px`
+    await page.setViewportSize({ width, height: 900 })
+    await gotoApp(page, `/projects`, page.locator(`a[href="/projects/${names.long}"]`))
+    await expect(page.locator("html")).toHaveAttribute("dir", dir)
+    const fit = await nameFit(page, names.long)
+    expect(fit.tableScroll, `${at}: the table scrolls sideways`).toBeLessThanOrEqual(0)
+    expect(fit.cut, `${at}: the long name is not cut`).toBeGreaterThan(0)
+    expect(fit.textOverflow, `${at}: the long name has no ellipsis`).toBe(`ellipsis`)
+    expect(fit.outside, `${at}: the long name's end is off screen`).toBeLessThanOrEqual(0)
+    expect(fit.startHidden, `${at}: the long name's start is cut off`).toBeLessThanOrEqual(0)
+    const short = await nameFit(page, names.short)
+    expect(short.cut, `${at}: the short name is cut`).toBeLessThanOrEqual(0)
+    expect(short.offStart, `${at}: the short name left its row's side`).toBeLessThanOrEqual(1)
+  }
+}
+
 test.describe("Projects", () => {
+  test("ends a long name in an ellipsis on a phone, in English and Arabic, without the table scrolling", async ({ page, browser, request }) => {
+    test.setTimeout(90_000)
+    const email = `e2e-projects-long-${uuidV7().slice(-8)}@example.com`
+    const long = `probe-en-a-project-with-a-name-that-is-too-long-for-one-line-of-a-phone-screen-${
+      uuidV7().slice(-8)
+    }`
+    const short = `p-${uuidV7().slice(-8)}`
+    try {
+      await signUpAdmin(request, email)
+      const account = `e2e-${uuidV7().slice(-8)}`
+      for (const name of [long, short]) {
+        const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+          data: { name, account, login: email },
+        })
+        expect(checkout.ok(), await checkout.text()).toBe(true)
+      }
+      await signIn(page, email, password)
+      for (const name of [long, short]) {
+        const added = await callOperation(page, appBase, `engine.project.add`, { name, account })
+        expect(added.status(), await added.text()).toBe(200)
+      }
+
+      const names = { long, short }
+      await expectNamesFit(page, `English`, `ltr`, names)
+
+      // Arabic last: signing in with it may change the account's language for the pages above.
+      const context = await browser.newContext({ locale: `ar-EG` })
+      try {
+        await context.addInitScript(() => localStorage.setItem("language", "ar"))
+        const arabic = await context.newPage()
+        await signIn(arabic, email, password)
+        await expectNamesFit(arabic, `Arabic`, `rtl`, names)
+      } finally {
+        await context.close()
+      }
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
   test("lists an added project, opens it by row and by Enter, opens Add project with c, passes axe-core and fits a phone", async ({ page, request }) => {
     // Two widths through axe-core on the dev server and the keyboard outgrow 30 s.
     test.setTimeout(90_000)

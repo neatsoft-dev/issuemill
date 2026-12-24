@@ -1,4 +1,5 @@
 import type { APIRequestContext, Page } from "@playwright/test"
+import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { expect } from "./stack.ts"
 import { gotoApp } from "./app.ts"
 import type { SETUPS } from "./screen-walk.ts"
@@ -55,5 +56,18 @@ export const SETUP_FUNCTIONS: Record<
     })
     expect(opened.ok(), await opened.text()).toBe(true)
     return `/`
+  },
+  /** Projects with a name too long for a phone's line and a short one. */
+  "projects-long-name": async (_page, request, base) => {
+    const suffix = uuidV7().slice(-8)
+    const long = `probe-en-a-project-with-a-name-that-is-too-long-for-one-line-of-a-phone-screen`
+    for (const project of [`${long}-${suffix}`, `p-${suffix}`]) {
+      // A run is enough for a project to have a row.
+      const run = await request.post(`${base}/api/test/engine-run`, {
+        data: { name: `walk-${suffix}`, project },
+      })
+      expect(run.ok(), await run.text()).toBe(true)
+    }
+    return `/projects`
   },
 }

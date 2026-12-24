@@ -50,6 +50,7 @@ dark, at 390, 360 and 1440 px, on the same stack of its own, and prints the fold
 | A page only an administrator can use | `deno task screens /chat --as admin`       |
 | A chat whose answer failed           | `deno task screens --setup chat-failed`    |
 | Now, with a group that stands still  | `deno task screens --setup now-standstill` |
+| Projects, with a long project name | `deno task screens --setup projects-long-name` |
 
 A page that needs data first takes `--setup <name>` in place of the route: the setup seeds the data
 for each language's new account and returns the route to open. To add one, add its name and role to

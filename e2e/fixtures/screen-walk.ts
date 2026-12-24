@@ -38,6 +38,7 @@ export const WIDTHS = [390, 360, 1440] as const
 export const SETUPS = {
   "chat-failed": { role: `admin` },
   "now-standstill": { role: `admin` },
+  "projects-long-name": { role: `admin` },
 } as const
 
 export const WALK_USAGE =

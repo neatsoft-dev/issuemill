@@ -36,8 +36,8 @@ by name.
 
 A 0 in Queued, Needs you or Spend is left out rather than written, so the facts that matter stand
 out. On a phone each row is two lines: the name, then the rest on one line (the Running text
-shortens to fit; a left-out fact takes no room). Every name and number is isolated, so a
-right-to-left language keeps its order.
+shortens to fit; a left-out fact takes no room), and a name too long for its line ends in an
+ellipsis. Every name and number is isolated, so a right-to-left language keeps its order.
 
 With no project at all the page says "No projects yet" and offers Add project. "Add project" is
 the page's one action; `c` opens it too. After the server refuses the page, neither the button nor

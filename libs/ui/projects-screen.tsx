@@ -62,10 +62,12 @@ export const PROJECTS_TEXT = {
 
 /**
  * On a phone only the Project column shows, its second line carrying the rest, so nothing scrolls
- * sideways; every row is positioned, so its name link's `::after` covers the whole row.
+ * sideways; every row is positioned, so its name link's `::after` covers the whole row. The phone's
+ * table has a fixed layout at full width: an auto layout grows to fit a long name, which then is
+ * never cut.
  */
 const TABLE =
-  `[&_tbody_tr]:relative max-sm:[&_th:not(:first-child)]:hidden max-sm:[&_td:not(:first-child)]:hidden max-sm:[&_td]:px-4 max-sm:[&_th]:px-4`
+  `[&_tbody_tr]:relative max-sm:[&_th:not(:first-child)]:hidden max-sm:[&_td:not(:first-child)]:hidden max-sm:[&_td]:px-4 max-sm:[&_th]:px-4 max-sm:[&_table]:w-full max-sm:[&_table]:table-fixed`
 
 export interface ProjectsScreenProps {
   /** Every project, in the API's order; `null` until the first read arrives. */
@@ -242,7 +244,8 @@ function ProjectsTable(
             <Link
               href={projectHref(row.name)}
               navigate={navigate}
-              class={ROW_LINK_ONE_LINE}
+              // A name is Latin: read left to right, so the cut takes its end, not its start.
+              class={`${ROW_LINK_ONE_LINE} max-sm:[direction:ltr] max-sm:rtl:text-right`}
               data-e2e="projects-row-link"
             >
               <bdi>{row.name}</bdi>
