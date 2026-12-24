@@ -72,8 +72,8 @@ Deno.test(`a marker from the future still counts as fresh`, () => {
   )
 })
 
-Deno.test(`a marker 45 minutes old or older is ignored, so a left-behind one never stops the engine`, () => {
-  expect(DEPLOY_MARKER_MAX_MS).toBe(45 * MIN)
+Deno.test(`a marker 135 minutes old or older is ignored, so a left-behind one never stops the engine`, () => {
+  expect(DEPLOY_MARKER_MAX_MS).toBe(135 * MIN)
   expect(deployRefusal(ok(NOW - DEPLOY_MARKER_MAX_MS), NOW)).toBeNull()
   expect(deployRefusal(ok(NOW - 3 * 60 * MIN), NOW)).toBeNull()
 })

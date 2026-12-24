@@ -12,7 +12,9 @@ import {
 import { type ComposePlan, planCompose } from "./compose-plan.ts"
 import { readEnvFile } from "./env-file.ts"
 import {
+  POSTGRES_UPGRADE_NEEDED,
   type PostgresDataFacts,
+  postgresUpgradeNeedsMove,
   postgresUpgradeRefusal,
   readPostgresDataFacts,
 } from "./postgres-data.ts"
@@ -96,10 +98,11 @@ export async function runCompose(args: string[], host: ComposeHost): Promise<num
   }
 
   // The current Postgres has a data directory of its own; never start it empty beside older data.
-  const refusal = postgresUpgradeRefusal(args, await host.facts())
+  const facts = await host.facts()
+  const refusal = postgresUpgradeRefusal(args, facts)
   if (refusal) {
     host.error(refusal)
-    return 1
+    return postgresUpgradeNeedsMove(facts) ? POSTGRES_UPGRADE_NEEDED : 1
   }
 
   // Without the file, a start of the whole project waited about 20 minutes on a fresh worktree

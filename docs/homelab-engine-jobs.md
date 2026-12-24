@@ -449,7 +449,8 @@ installation's `engine:push` from the installation, never from the clone, so a c
 be made or decrypted still sends `issuemill: update stuck`. The pass holds the whole installation
 `.env`, but each command it starts gets only its own variables (`childEnv` in
 `infra/scripts/engine-update.ts`): `PATH` and `HOME`, plus `SSH_AUTH_SOCK` for `git` and the
-deploy, `GH_TOKEN` and the keyring's session bus for `gh`, and `DB_HOST` and `DB_PORT` for the push.
+deploy, `GH_TOKEN` and the keyring's session bus for `gh`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` and
+`DBUS_SESSION_BUS_ADDRESS` for `db:upgrade`, and `DB_HOST` and `DB_PORT` for the push.
 The task reads and writes only `~/.local/share/issuemill` and `~/.local/state/issuemill`, and
 reads the main checkout's age key, whose path `infra/scripts/engine-read-paths.ts key` appends
 from `ENGINE_CODE_ROOT`; a root with a comma or white space adds none, so the pass cannot copy the
@@ -477,6 +478,12 @@ Each pass, `deno task engine:update`:
    cannot fast-forward, or when the commit's checks on GitHub are running, red or missing;
 4. else fast-forwards the clone, runs `deno task env:decrypt` and `deno task deploy`, which
    reloads the units and restarts the dispatcher and the chat starter, and records the commit.
+   When the first deploy exits 42 (`POSTGRES_UPGRADE_NEEDED`: an older Postgres major's data was
+   never moved over, with no newer upgrade and no half-filled new directory), the pass runs
+   `deno task db:upgrade` once from the installation (60-minute limit) and then deploys once more;
+   a rollback, newer-version refusal, or incomplete upgrade exits 1 and never triggers an upgrade.
+   If `db:upgrade` fails, the pass does not retry that commit and sends one urgent push,
+   `issuemill: Postgres upgrade failed`.
    The deploy's last step (`infra/scripts/deploy-units.sh`) also links each unit file in
    `infra/systemd` that is not linked yet and names it; a new timer still needs
    `systemctl --user enable --now <timer>`. It prints a warning, and never fails the deploy, when
@@ -505,9 +512,10 @@ A run unit loads its code from `~/apps/issuemill`, the folder the deploy rewrite
 starts during a deploy. Right before step 4 the pass writes the deploy marker,
 `~/.local/state/issuemill/deploying` (the commit and since when, `deploy-marker.ts`), and
 removes it however the deploy ends; a marker it cannot write deploys nothing that pass. The unit's
-`ExecStopPost=` removes it too, after a pass killed at `TimeoutStartSec=45min` or by `systemctl
-stop`. While the marker is fresh the dispatcher starts and merges nothing
-([engine-queue.md](engine-queue.md#when-a-pass-runs)). A marker 45 minutes old, the unit's own time
+`ExecStopPost=` removes it too, after a pass killed at `TimeoutStartSec=135min` or by `systemctl
+stop`, and runs `deno task db:upgrade --release` if `.db-upgrade/held-writers.json` was left behind.
+While the marker is fresh the dispatcher starts and merges nothing
+([engine-queue.md](engine-queue.md#when-a-pass-runs)). A marker 135 minutes old, the unit's own time
 limit, is ignored, so one left behind never stops the engine for good. A run that ends during a
 deploy can still fail its `finish`; the dispatcher then runs that `finish` itself
 ([engine-runs.md](engine-runs.md)), so the run keeps its answer.

@@ -36,11 +36,14 @@ SuccessExitStatus=3
 # Runs only after a pass that ran, so it ends a failing streak of the OnFailure= handler. The `-`
 # keeps a handler that failed from failing the pass.
 ExecStartPost=-/bin/sh %Y/../scripts/engine-update-failed.sh ok
-# The deploy may take 30 minutes with an image build; the rest of a pass takes a few. The deploy
-# marker expires after the same time (DEPLOY_MARKER_MAX_MS in deploy-marker.ts).
-TimeoutStartSec=45min
+# The deploy may take 30 minutes with an image build, a Postgres upgrade 60 minutes, and the deploy
+# after it 30 minutes; the rest leaves 15 minutes of slack. The deploy marker expires after the same
+# time (DEPLOY_MARKER_MAX_MS in deploy-marker.ts).
+TimeoutStartSec=135min
 # The pass removes the deploy marker itself; this removes it when the pass was killed at the
 # timeout above or by `systemctl stop`, so the dispatcher starts runs again at once. `-`: a failed
 # removal never fails the unit.
 ExecStopPost=-/usr/bin/rm -f %h/.local/state/issuemill/deploying
+# If a pass running `db:upgrade` was killed while engine units were held, release them now.
+ExecStopPost=-/bin/sh %Y/../scripts/engine-db-env.sh /bin/sh -c 'test -f %Y/../../.db-upgrade/held-writers.json && cd %Y/../.. && %h/.deno/bin/deno task --config=%Y/../../deno.jsonc db:upgrade --release'
 Nice=10

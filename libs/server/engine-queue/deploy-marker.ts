@@ -18,10 +18,11 @@ import type { FileSystemPort } from "@spy4x/platform/server/ports"
 import { STATE_DIR } from "@domain/engine"
 
 /**
- * How long a marker counts: the update unit's `TimeoutStartSec=45min`, after which systemd has
- * killed the pass that wrote it. The test next to this file holds the two equal.
+ * How long a marker counts: the update unit's `TimeoutStartSec=135min`, after which systemd has
+ * killed the pass that wrote it (deploy, optional Postgres upgrade, second deploy, slack). The
+ * test next to this file holds the two equal.
  */
-export const DEPLOY_MARKER_MAX_MS = 45 * 60_000
+export const DEPLOY_MARKER_MAX_MS = 135 * 60_000
 
 /** What the marker holds: the commit being deployed and since when, in epoch milliseconds. */
 export const DeployMarker = type({

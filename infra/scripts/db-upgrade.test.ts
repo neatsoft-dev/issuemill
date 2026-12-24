@@ -3,6 +3,7 @@ import {
   addRowCounts,
   compareRowCounts,
   engineSteps,
+  heldWritersFile,
   type Output,
   type RowCounts,
   runUpgrade,
@@ -692,4 +693,22 @@ Deno.test("on a server whose network Compose would recreate, every container is 
   })
   await engineSteps(VALUES, DUMP, unknown).startNewPostgres()
   expect(unknown.ran.filter((line) => line.includes("down"))).toEqual([])
+})
+
+Deno.test("heldWritersFile writes atomically with mode 0600, reads back, and removes cleanly", async () => {
+  const dir = await Deno.makeTempDir({ dir: "tests", prefix: ".scratch-held-writers-" })
+  try {
+    const path = `${dir}/nested/held-writers.json`
+    const file = heldWritersFile(path)
+    expect(await file.read()).toBeNull()
+    await file.write(`{"frozen":[],"services":[],"timers":[]}`)
+    expect(await file.read()).toBe(`{"frozen":[],"services":[],"timers":[]}`)
+    expect((await Deno.stat(path)).mode! & 0o777).toBe(0o600)
+    await file.remove()
+    expect(await file.read()).toBeNull()
+    // Removing a missing file is not an error.
+    await file.remove()
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
 })

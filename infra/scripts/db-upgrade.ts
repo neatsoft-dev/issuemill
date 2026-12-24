@@ -46,12 +46,18 @@
  * @module
  */
 
+import { dirname } from "@std/path"
 import { error, log, success } from "./+lib.ts"
 import { processEnv } from "@spy4x/platform/server/process"
 import { createEnvReader, readEnvVar } from "@spy4x/server/config"
 import { networksToRecreate } from "./compose-checks.ts"
 import { planCompose } from "./compose-plan.ts"
-import { type EngineWriters, engineWriters } from "./engine-writers.ts"
+import {
+  type EngineWriters,
+  engineWriters,
+  type HeldWritersFile,
+  releaseHeldWritersFromFile,
+} from "./engine-writers.ts"
 import { describeEnvFileError, readEnvFile } from "./env-file.ts"
 import {
   CURRENT_MAJOR,
@@ -65,7 +71,36 @@ import {
 
 const ENV_FILE = `./infra/envs/.env`
 const DUMP_DIR = `./.db-upgrade`
+const HELD_WRITERS_PATH = `${DUMP_DIR}/held-writers.json`
 const DOC = `docs/postgres-upgrade.md`
+
+/** Atomic JSON-text store for held engine units, mode 0600, so a killed pass can release them. */
+export function heldWritersFile(path: string = HELD_WRITERS_PATH): HeldWritersFile {
+  const temp = `${path}.tmp`
+  return {
+    async read() {
+      try {
+        return await Deno.readTextFile(path)
+      } catch (cause) {
+        if (cause instanceof Deno.errors.NotFound) return null
+        throw cause
+      }
+    },
+    async write(text) {
+      await Deno.mkdir(dirname(path), { recursive: true, mode: 0o700 })
+      await Deno.writeTextFile(temp, text, { mode: 0o600 })
+      await Deno.rename(temp, path)
+    },
+    async remove() {
+      try {
+        await Deno.remove(path)
+      } catch (cause) {
+        if (cause instanceof Deno.errors.NotFound) return
+        throw cause
+      }
+    },
+  }
+}
 /** The closing comment `pg_dumpall` writes; a dump without it was cut short. */
 const DUMP_END = `-- PostgreSQL database cluster dump complete`
 /** How long row counting and `pg_dumpall` wait for a table lock before failing. */
@@ -739,6 +774,20 @@ function realHost(engine: string): UpgradeHost & { interrupt(): void } {
 }
 
 async function main(): Promise<void> {
+  if (Deno.args.includes(`--release`)) {
+    // Another upgrade holds the lock while it runs: never thaw its units underneath it.
+    using lock = await upgradeLock()
+    if (!lock) return
+    await releaseHeldWritersFromFile({
+      env: (name) => processEnv.get(name),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      interrupted: () => false,
+      now: () => Date.now(),
+      log: unfailing(log),
+      heldFile: heldWritersFile(),
+    })
+    return
+  }
   const stamp = new Date().toISOString().replace(/[:.]/g, `_`)
   const dumpPath = `${DUMP_DIR}/before-postgres-${CURRENT_MAJOR}-${stamp}.sql`
   const signals = [`SIGINT`, `SIGTERM`, `SIGHUP`] as const
@@ -766,6 +815,7 @@ async function main(): Promise<void> {
         interrupted: host.interrupted,
         now: host.now,
         log: host.log,
+        heldFile: heldWritersFile(),
       })
       steps = { ...engineSteps(values, dumpPath, host), ...writers, lock: upgradeLock }
     } catch (err) {

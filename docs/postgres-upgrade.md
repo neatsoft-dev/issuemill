@@ -7,10 +7,13 @@ older Postgres (18, or 16 before that) has to move its data once per major versi
 Who runs it:
 
 - **A product's server** (real people's data) runs the upgrade once, as "The upgrade" below says.
-- **The live engine's host** (the server whose engine runs from the app's folder): a person, or a
-  session in a shell outside the engine's runs, runs it there. A lead run never does: the script
-  refuses to run inside one of the engine's own units, because it would freeze itself. Having the
-  engine update run it is [spy4x/issuemill#2140](https://github.com/spy4x/issuemill/issues/2140).
+- **The live engine's host** (the server whose engine runs from the app's folder): the engine update
+  runs the upgrade once itself when a deploy is refused because an older major's data was never
+  moved over (exit 42), then deploys again. A refusal for a rollback, a newer version's finished
+  upgrade, or a half-finished directory (exit 1) never starts an upgrade. A person, or a shell
+  outside the engine's runs, can still run it by hand. A lead run never does: the script refuses to
+  run inside any engine unit other than `issuemill-engine-update.service`, because it would freeze
+  itself.
 - **The template's live demo** holds nothing that must be kept, so it may be reset instead: delete
   its older data directory and let the demo seed itself again (docs/demo.md).
 
@@ -156,6 +159,12 @@ fails is logged with the command to run by hand, and the others still run.
 
 It ends with the number of rows and tables that matched and how long the apps were down. Run a
 second time, it finds the marker, says "Already upgraded" and changes nothing.
+
+The hold records the units it stopped or froze in `.db-upgrade/held-writers.json` (mode 0600,
+written atomically) as it goes, and removes the file once they are released. If the engine update
+is killed while `db:upgrade` runs, its `ExecStopPost=` runs `deno task db:upgrade --release`, which
+acquires `.db-upgrade/lock` (skipping if another upgrade is active), validates the unit names,
+thaws and starts everything recorded, and removes the file.
 
 The script never renames, writes or deletes an older data directory.
 

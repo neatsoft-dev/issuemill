@@ -1,10 +1,15 @@
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { fakeSpawner } from "../../libs/server/engine-runs/testing/fake-spawner.ts"
-import { engineWriters } from "./engine-writers.ts"
+import {
+  engineWriters,
+  type HeldWritersFile,
+  releaseHeldWritersFromFile,
+} from "./engine-writers.ts"
 
 const DISPATCHER = `issuemill-engine-dispatcher.service`
 const CHAT = `issuemill-engine-chat.service`
+const UPDATE_UNIT = `issuemill-engine-update.service`
 const MIRROR_TIMER = `issuemill-engine-mirror.timer`
 const UPDATE_TIMER = `issuemill-engine-update.timer`
 const MIRROR = `issuemill-engine-mirror.service`
@@ -40,6 +45,7 @@ interface World {
   /** Changes the units just before a freeze. */
   onFreeze?: (units: Record<string, string>, unit: string) => void
   interrupted?: () => boolean
+  heldFile?: HeldWritersFile
 }
 
 /** A user systemd that knows the units given, and what was asked of it. */
@@ -106,6 +112,7 @@ function world(options: World = {}) {
     now: () => clock,
     log: (message) => logs.push(message),
     spawn,
+    heldFile: options.heldFile,
   })
   return { writers, units, done, logs, read, polls: () => polls, clock: () => clock }
 }
@@ -346,4 +353,125 @@ Deno.test(`the db:upgrade task may run only the engine, systemctl and readlink`,
     `-E=HOME,XDG_CONFIG_HOME`,
     `--allow-run=docker,podman,systemctl,readlink`,
   ])
+})
+
+Deno.test(`the engine update unit is allowed by writersRefusal and excluded from jobs only when it is the caller`, async () => {
+  // Caller is issuemill-engine-update.service: allowed by writersRefusal, and excluded from jobs().
+  const fromUpdate = world({
+    whoami: UPDATE_UNIT,
+    units: { ...LIVE, [UPDATE_UNIT]: `activating` },
+  })
+  expect(await fromUpdate.writers.writersRefusal()).toBeUndefined()
+  await fromUpdate.writers.holdWriters()
+  expect(fromUpdate.polls()).toBe(0)
+  expect(fromUpdate.done).toContain(`freeze ${RUN_A}`)
+
+  // Caller is a person's shell: holdWriters STILL waits for issuemill-engine-update.service.
+  const fromShell = world({
+    whoami: `session-3.scope`,
+    units: { ...LIVE, [UPDATE_UNIT]: `activating` },
+    onSleep: (units, poll) => {
+      if (poll === 1) units[UPDATE_UNIT] = `inactive`
+    },
+  })
+  expect(await fromShell.writers.writersRefusal()).toBeUndefined()
+  await fromShell.writers.holdWriters()
+  expect(fromShell.polls()).toBe(1)
+  expect(fromShell.done).toContain(`freeze ${RUN_A}`)
+
+  // Caller is another engine unit (dispatcher or run): still refused.
+  expect(await world({ whoami: DISPATCHER }).writers.writersRefusal()).toContain(DISPATCHER)
+  expect(await world({ whoami: RUN_A }).writers.writersRefusal()).toContain(RUN_A)
+})
+
+function memoryHeldFile(initial: string | null = null) {
+  let content: string | null = initial
+  const writes: string[] = []
+  let removes = 0
+  const file: HeldWritersFile = {
+    read: () => Promise.resolve(content),
+    write: (text) => {
+      content = text
+      writes.push(text)
+      return Promise.resolve()
+    },
+    remove: () => {
+      content = null
+      removes++
+      return Promise.resolve()
+    },
+  }
+  return { file, writes, removes: () => removes, value: () => content }
+}
+
+Deno.test(`holdWriters persists held units as it goes, and releaseWriters removes the file`, async () => {
+  const held = memoryHeldFile()
+  const w = world({ heldFile: held.file })
+  await w.writers.holdWriters()
+  expect(held.writes.length).toBeGreaterThanOrEqual(5)
+  expect(JSON.parse(held.value()!)).toEqual({
+    frozen: [RUN_A, RUN_B],
+    services: [DISPATCHER, CHAT],
+    timers: [MIRROR_TIMER],
+  })
+  await w.writers.releaseWriters()
+  expect(held.value()).toBeNull()
+  expect(held.removes()).toBe(1)
+})
+
+Deno.test(`releaseHeldWritersFromFile thaws and starts valid held units and removes the file`, async () => {
+  const held = memoryHeldFile(JSON.stringify({
+    frozen: [RUN_A],
+    services: [DISPATCHER],
+    timers: [MIRROR_TIMER],
+  }))
+  const done: string[] = []
+  const logs: string[] = []
+  const { spawn } = fakeSpawner(([, ...args]) => {
+    done.push(args.slice(1).join(` `))
+    return {}
+  })
+  await releaseHeldWritersFromFile({
+    env: () => `/home/o`,
+    sleep: () => Promise.resolve(),
+    interrupted: () => false,
+    now: () => 0,
+    log: (m) => logs.push(m),
+    spawn,
+    heldFile: held.file,
+  })
+  expect(done).toEqual([`thaw ${RUN_A}`, `start ${DISPATCHER}`, `start ${MIRROR_TIMER}`])
+  expect(held.value()).toBeNull()
+  expect(held.removes()).toBe(1)
+})
+
+Deno.test(`releaseHeldWritersFromFile rejects invalid JSON or bad unit names, logs, removes the file, and calls no systemctl`, async () => {
+  for (
+    const bad of [
+      `not json`,
+      JSON.stringify({ frozen: [`evil.service`], services: [], timers: [] }),
+      JSON.stringify({ frozen: [], services: [`${DISPATCHER};rm`], timers: [] }),
+    ]
+  ) {
+    const held = memoryHeldFile(bad)
+    const done: string[] = []
+    const logs: string[] = []
+    const { spawn } = fakeSpawner((argv) => {
+      done.push(argv.join(` `))
+      return {}
+    })
+    await releaseHeldWritersFromFile({
+      env: () => `/home/o`,
+      sleep: () => Promise.resolve(),
+      interrupted: () => false,
+      now: () => 0,
+      log: (m) => logs.push(m),
+      spawn,
+      heldFile: held.file,
+    })
+    expect(done).toEqual([])
+    expect(logs.length).toBeGreaterThan(0)
+    expect(held.value()).toBeNull()
+    expect(held.removes()).toBe(1)
+  }
 })

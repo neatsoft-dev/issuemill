@@ -9,6 +9,7 @@ import {
   type DeployMarker,
 } from "../../libs/server/engine-queue/deploy-marker.ts"
 import type { MainCommit } from "../../libs/server/engine-queue/github.ts"
+import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 import {
   afterDeploy,
   afterSkip,
@@ -1464,10 +1465,11 @@ Deno.test(`the deploy marker expires when the update unit kills its pass`, async
   expect(Number.parseInt(timeout) * 60_000).toBe(DEPLOY_MARKER_MAX_MS)
 })
 
-Deno.test(`the update unit removes the deploy marker however its pass ends`, async () => {
+Deno.test(`the update unit removes the deploy marker and releases held writers however its pass ends`, async () => {
   const unit = await Deno.readTextFile(UNIT)
   expect(values(unit, `ExecStopPost`)).toEqual([
     `-/usr/bin/rm -f %h/.local/state/issuemill/deploying`,
+    `-/bin/sh %Y/../scripts/engine-db-env.sh /bin/sh -c 'test -f %Y/../../.db-upgrade/held-writers.json && cd %Y/../.. && %h/.deno/bin/deno task --config=%Y/../../deno.jsonc db:upgrade --release'`,
   ])
 })
 
@@ -1564,4 +1566,116 @@ Deno.test(`any other command gets PATH and HOME only`, async () => {
 Deno.test(`a variable unset in the parent is left out, never set empty`, async () => {
   const env = childEnv([`git`, `fetch`], { get: (name) => name === `PATH` ? `/bin` : undefined })
   expect(env).toEqual({ PATH: `/bin` })
+})
+
+Deno.test(`db:upgrade gets PATH, HOME, XDG_CONFIG_HOME, XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS only`, async () => {
+  const child = await ran([
+    `timeout`,
+    `--kill-after=60s`,
+    `3600s`,
+    `deno`,
+    `task`,
+    `--config=${INSTALL}/deno.jsonc`,
+    `db:upgrade`,
+  ])
+  expect(child).toEqual({
+    clearEnv: true,
+    env: {
+      PATH: `/bin`,
+      HOME: `/h`,
+      DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/bus`,
+      XDG_RUNTIME_DIR: `/run/user/1`,
+    },
+  })
+  const withConfig = childEnv([`deno`, `task`, `db:upgrade`], {
+    get: (name) =>
+      ({ PATH: `/bin`, HOME: `/h`, XDG_CONFIG_HOME: `/cfg`, ENGINE_SECRET: `s` })[name],
+  })
+  expect(withConfig).toEqual({ PATH: `/bin`, HOME: `/h`, XDG_CONFIG_HOME: `/cfg` })
+})
+
+const UPGRADE_CMD =
+  `timeout --kill-after=60s 3600s deno task --config=${INSTALL}/deno.jsonc db:upgrade`
+
+Deno.test(`a deploy refused for unmoved older Postgres runs db:upgrade once in the installation and deploys again`, async () => {
+  let deploys = 0
+  const { deps, ran, cwds, written, markers } = host()
+  const run = deps.run
+  deps.run = (argv, ms, cwd) => {
+    const key = argv.join(` `)
+    if (key === DEPLOY) {
+      ran.push(key)
+      deploys++
+      return Promise.resolve(
+        deploys === 1 ? no(POSTGRES_UPGRADE_NEEDED, `Refusing to start`) : ok(),
+      )
+    }
+    return run(argv, ms, cwd)
+  }
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+  expect(ran.slice(-3)).toEqual([DEPLOY, UPGRADE_CMD, DEPLOY])
+  expect(cwds.get(UPGRADE_CMD)).toBe(INSTALL)
+  expect(written).toEqual([{ deployed: NEW, tried: NEW, failures: 0, held: null }])
+  expect(markers.map(({ op }) => op)).toEqual([`write`, `remove`])
+})
+
+Deno.test(`a second deploy returning POSTGRES_UPGRADE_NEEDED does not run db:upgrade a second time`, async () => {
+  const { deps, ran, written } = host({
+    [DEPLOY]: no(POSTGRES_UPGRADE_NEEDED, `Refusing to start`),
+  })
+  const result = await updatePass(deps)
+  expect(result.success).toBe(false)
+  expect(ran.filter((key) => key === DEPLOY)).toHaveLength(2)
+  expect(ran.filter((key) => key === UPGRADE_CMD)).toHaveLength(1)
+  expect(written.at(-1)?.failures).toBe(1)
+})
+
+Deno.test(`a deploy failing with exit 1 (rollback or newer version) never runs db:upgrade`, async () => {
+  const { deps, ran } = host({ [DEPLOY]: no(1, `Refusing to start: rollback`) })
+  const result = await updatePass(deps)
+  expect(result.success).toBe(false)
+  expect(ran.filter((key) => key === UPGRADE_CMD)).toHaveLength(0)
+})
+
+Deno.test(`a failed db:upgrade skips the commit immediately, does not retry, and sends one urgent push`, async () => {
+  const { deps, ran, written } = host({
+    [DEPLOY]: no(POSTGRES_UPGRADE_NEEDED, `Refusing to start`),
+    [UPGRADE_CMD]: no(1, `restore failed`),
+  })
+  const first = await updatePass(deps)
+  expect(first).toEqual({
+    success: false,
+    error: `deploy of aaaaaaa failed (2 of 2): deno task db:upgrade: restore failed`,
+  })
+  expect(ran.filter((key) => key === DEPLOY)).toHaveLength(1)
+  expect(ran.filter((key) => key === UPGRADE_CMD)).toHaveLength(1)
+  expect(written.at(-1)?.failures).toBe(MAX_FAILURES)
+  const pushes = ran.filter((key) =>
+    key.startsWith(`${PUSH} --urgent --title issuemill: Postgres upgrade failed`)
+  )
+  expect(pushes).toHaveLength(1)
+  expect(pushes[0]).toContain(`aaaaaaa`)
+  expect(pushes[0]).toContain(REPO)
+  expect(pushes[0]).toContain(`skips it until main moves`)
+  // Next pass skips the commit without retrying deploy or db:upgrade.
+  const second = await updatePass(deps)
+  expect(second).toEqual({
+    success: true,
+    output: `deployed nothing: aaaaaaa failed to deploy 2 times; waiting for a newer commit`,
+  })
+  expect(ran.filter((key) => key === DEPLOY)).toHaveLength(1)
+  expect(ran.filter((key) => key === UPGRADE_CMD)).toHaveLength(1)
+  expect(
+    ran.filter((key) =>
+      key.startsWith(`${PUSH} --urgent --title issuemill: Postgres upgrade failed`)
+    ),
+  ).toHaveLength(1)
+})
+
+Deno.test(`afterDeploy with stopNow marks MAX_FAILURES and pushes once`, () => {
+  const fresh: UpdateState = { deployed: OLD, tried: OLD, failures: 0 }
+  expect(afterDeploy(fresh, NEW, false, true)).toEqual({
+    state: { deployed: OLD, tried: NEW, failures: MAX_FAILURES },
+    push: true,
+  })
 })

@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { type ComposeHost, runCompose } from "./compose.ts"
-import type { PostgresDataFacts } from "./postgres-data.ts"
+import { POSTGRES_UPGRADE_NEEDED, type PostgresDataFacts } from "./postgres-data.ts"
 
 const ENV = { ENV: "prod", PROJECT: "app" }
 
@@ -136,11 +136,27 @@ function host(
   }
 }
 
-Deno.test("deno task compose up beside unmoved older Postgres data exits 1 and runs nothing", async () => {
+Deno.test("deno task compose up beside unmoved older Postgres data exits POSTGRES_UPGRADE_NEEDED and runs nothing", async () => {
   const h = host({ source: 18 })
-  expect(await runCompose(["up", "-d", "--build"], h)).toBe(1)
+  expect(await runCompose(["up", "-d", "--build"], h)).toBe(POSTGRES_UPGRADE_NEEDED)
   expect(h.ran).toEqual([])
   expect(h.errors.join("\n")).toContain("deno task db:upgrade")
+})
+
+Deno.test("deno task compose up exits 1 (not POSTGRES_UPGRADE_NEEDED) on rollback, newer upgrade, or incomplete upgrade", async () => {
+  const cases: [string, Partial<PostgresDataFacts>][] = [
+    ["rollback", { source: 18, dataExists: true, markedFrom: 18, markedSourceChanged: true }],
+    ["newer upgrade", { source: 18, newer: 20 }],
+    ["incomplete upgrade", { source: 18, dataExists: true }],
+  ]
+  for (const [label, facts] of cases) {
+    const h = host(facts)
+    expect({ label, code: await runCompose(["up", "-d", "--build"], h) }).toEqual({
+      label,
+      code: 1,
+    })
+    expect(h.ran).toEqual([])
+  }
 })
 
 Deno.test("deno task compose up on a machine with no older Postgres data builds the base image, then runs", async () => {

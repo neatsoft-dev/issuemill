@@ -48,6 +48,7 @@ import { ghCli, type GitHub, type MainCommit, RED } from "../../libs/server/engi
 import { canceled, MAIN_GREEN, UNFINISHED } from "../../libs/server/engine-queue/merge-green.ts"
 import { type ConditionHost, keepPushPipelines } from "../../libs/server/engine-queue/wakes.ts"
 import { accountsFile } from "./engine-run.ts"
+import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 
 /**
  * Fixed permissions for `engine:update`. The task also grants network access to the configured
@@ -81,6 +82,9 @@ const DEADLINE_MS = {
   decrypt: 2 * 60_000,
   // An image build on a loaded host; the unit's TimeoutStartSec leaves room above it.
   deploy: 30 * 60_000,
+  // A Postgres major version upgrade (dump, restore, verify); TimeoutStartSec leaves room above
+  // deploy + upgrade + deploy.
+  upgrade: 60 * 60_000,
   push: 2 * 60_000,
 } as const
 
@@ -301,17 +305,20 @@ export function stoppedDeploys(
 
 /**
  * The state after a deploy of `commit`, and whether to push: once, when its failures reach
- * {@link MAX_FAILURES}. A success clears the failures and the hold; a failure keeps the hold. Pure.
+ * {@link MAX_FAILURES}. A success clears the failures and the hold; a failure keeps the hold. When
+ * `stopNow` is true (a failed Postgres upgrade), failures jump to {@link MAX_FAILURES} so the next
+ * pass skips `commit` instead of retrying the upgrade. Pure.
  */
 export function afterDeploy(
   state: UpdateState,
   commit: string,
   ok: boolean,
+  stopNow = false,
 ): { state: UpdateState; push: boolean } {
   if (ok) {
     return { state: { deployed: commit, tried: commit, failures: 0, held: null }, push: false }
   }
-  const failures = state.tried === commit ? state.failures + 1 : 1
+  const failures = stopNow ? MAX_FAILURES : state.tried === commit ? state.failures + 1 : 1
   return {
     state: { ...state, tried: commit, failures },
     push: failures === MAX_FAILURES,
@@ -470,31 +477,75 @@ async function prepareCheckout(deps: UpdateDeps): Promise<void> {
   if (!result.success) throw new Error(`deno task env:decrypt failed: ${said(result)}`)
 }
 
-/** Fast-forwards to `commit`, decrypts and deploys; answers why it failed, or `null`. */
-async function deploy(deps: UpdateDeps, commit: string): Promise<string | null> {
-  const steps: [argv: string[], ms: number][] = [
+/** What a failed {@link deploy} returned. */
+interface DeployFailure {
+  error: string
+  upgradeFailed: boolean
+}
+
+/**
+ * Fast-forwards to `commit`, decrypts and deploys; answers why it failed, or `null`.
+ * When the first deploy exits with {@link POSTGRES_UPGRADE_NEEDED}, runs `db:upgrade` once from
+ * the installation and deploys once more. Any other exit code (including rollback or newer-version
+ * refusals) never starts an upgrade, and a second deploy refusal never loops into another one.
+ */
+async function deploy(deps: UpdateDeps, commit: string): Promise<DeployFailure | null> {
+  // GNU `timeout` leads a process group of its own and signals all of it at the deadline, so the
+  // deploy's rsync and ssh die too: the abort alone kills only `deno task`, and Deno's group
+  // kill needs the whole --allow-run. The abort comes 30 s after its KILL, only for a `timeout`
+  // that hangs: `timeout` passes the abort's TERM on to its group, but the KILL that follows
+  // kills only `timeout` and would leave its group running.
+  const deployArgv = [
+    `timeout`,
+    `--kill-after=10s`,
+    `${DEADLINE_MS.deploy / 1000}s`,
+    `deno`,
+    `task`,
+    `deploy`,
+  ]
+  const deployMs = DEADLINE_MS.deploy + 40_000
+  const preSteps: [argv: string[], ms: number][] = [
     [[`git`, `merge`, `--ff-only`, `--quiet`, commit], DEADLINE_MS.git],
     [[`deno`, `task`, `env:decrypt`], DEADLINE_MS.decrypt],
-    // GNU `timeout` leads a process group of its own and signals all of it at the deadline, so the
-    // deploy's rsync and ssh die too: the abort alone kills only `deno task`, and Deno's group
-    // kill needs the whole --allow-run. The abort comes 30 s after its KILL, only for a `timeout`
-    // that hangs: `timeout` passes the abort's TERM on to its group, but the KILL that follows
-    // kills only `timeout` and would leave its group running.
-    [
-      [`timeout`, `--kill-after=10s`, `${DEADLINE_MS.deploy / 1000}s`, `deno`, `task`, `deploy`],
-      DEADLINE_MS.deploy + 40_000,
-    ],
   ]
-  for (const [argv, ms] of steps) {
+  for (const [argv, ms] of preSteps) {
     const result = await deps.run(argv, ms)
     const step = withoutTimeout(argv).slice(0, 3).join(` `)
     logStep(deps, step, result.success)
     if (!result.success) {
       logOutput(deps, step, result)
-      return `${step}: ${said(result)}`
+      return { error: `${step}: ${said(result)}`, upgradeFailed: false }
     }
   }
-  return null
+  const first = await deps.run(deployArgv, deployMs)
+  const deployStep = withoutTimeout(deployArgv).slice(0, 3).join(` `)
+  logStep(deps, deployStep, first.success)
+  if (first.success) return null
+  logOutput(deps, deployStep, first)
+  if (first.code !== POSTGRES_UPGRADE_NEEDED) {
+    return { error: `${deployStep}: ${said(first)}`, upgradeFailed: false }
+  }
+  const upgradeArgv = [
+    `timeout`,
+    `--kill-after=60s`,
+    `${DEADLINE_MS.upgrade / 1000}s`,
+    `deno`,
+    `task`,
+    `--config=${deps.installation}/deno.jsonc`,
+    `db:upgrade`,
+  ]
+  const upgrade = await deps.run(upgradeArgv, DEADLINE_MS.upgrade + 90_000, deps.installation)
+  const upgradeStep = `deno task db:upgrade`
+  logStep(deps, upgradeStep, upgrade.success)
+  if (!upgrade.success) {
+    logOutput(deps, upgradeStep, upgrade)
+    return { error: `${upgradeStep}: ${said(upgrade)}`, upgradeFailed: true }
+  }
+  const second = await deps.run(deployArgv, deployMs)
+  logStep(deps, deployStep, second.success)
+  if (second.success) return null
+  logOutput(deps, deployStep, second)
+  return { error: `${deployStep}: ${said(second)}`, upgradeFailed: false }
 }
 
 /** Puts the checkout back on main and logs the step; throws, naming the command, when it fails. */
@@ -610,7 +661,7 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
     const short = action.commit.slice(0, 7)
     // No deploy without the marker: a write that fails throws into the catch below.
     await deps.writeMarker({ commit: action.commit, since: deps.now() })
-    let failed: string | null
+    let failed: DeployFailure | null
     try {
       failed = await deploy(deps, action.commit)
     } finally {
@@ -619,17 +670,24 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
         deps.log(JSON.stringify({ msg: `engine-update marker not removed`, error: message(cause) }))
       )
     }
-    const next = afterDeploy(state, action.commit, failed === null)
+    const next = afterDeploy(state, action.commit, failed === null, failed?.upgradeFailed ?? false)
     await deps.writeState(next.state)
     if (next.push) {
-      const body = `The engine update could not deploy ${short} of ${REPO} ` +
-        `${MAX_FAILURES} times and skips it until main moves. ${READ_WHY}`
-      await push(deps, `--urgent`, `issuemill: deploy failed`, body)
+      if (failed?.upgradeFailed) {
+        const body = `The engine update's Postgres upgrade failed for ${short} of ${REPO} ` +
+          `and skips it until main moves. ${READ_WHY}`
+        await push(deps, `--urgent`, `issuemill: Postgres upgrade failed`, body)
+      } else {
+        const body = `The engine update could not deploy ${short} of ${REPO} ` +
+          `${MAX_FAILURES} times and skips it until main moves. ${READ_WHY}`
+        await push(deps, `--urgent`, `issuemill: deploy failed`, body)
+      }
     }
     if (failed === null) return { success: true, output: `deployed ${short}` }
     return {
       success: false,
-      error: `deploy of ${short} failed (${next.state.failures} of ${MAX_FAILURES}): ${failed}`,
+      error:
+        `deploy of ${short} failed (${next.state.failures} of ${MAX_FAILURES}): ${failed.error}`,
     }
   } catch (error) {
     const failure = message(error)
@@ -691,6 +749,7 @@ const CHILD_ENV: Record<string, string[]> = {
   git: [`SSH_AUTH_SOCK`],
   gh: [`GH_TOKEN`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`],
   deploy: [`SSH_AUTH_SOCK`],
+  "db:upgrade": [`XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`],
   // `--env-file` never overrides a variable already set, so the installation's own `DB_HOST`
   // (the Compose network's) would lose to these two from `engine-db-env.sh`.
   "engine:push": [`DB_HOST`, `DB_PORT`],

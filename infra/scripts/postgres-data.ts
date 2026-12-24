@@ -18,6 +18,13 @@
 
 /** The Postgres major version this project runs: `infra/compose/compose.shared.yml` pins it. */
 export const CURRENT_MAJOR = 19
+/**
+ * Exit code `deno task compose` returns when it refuses a start only because an older Postgres
+ * major's data directory was never moved over (and no newer upgrade finished and no half-filled
+ * current directory exists). Outside rsync (1-35), sysexits (64-78), timeout (124-127), signals
+ * (128+) and ssh (255).
+ */
+export const POSTGRES_UPGRADE_NEEDED = 42
 /** The first version this project ran, whose directory has no version in its name. */
 const FIRST_MAJOR = 16
 
@@ -84,6 +91,16 @@ export interface PostgresDataFacts {
 export function upgradeFinished(facts: PostgresDataFacts): boolean {
   return facts.markedFrom !== undefined &&
     (facts.source === undefined || facts.markedFrom >= facts.source)
+}
+
+/**
+ * Whether `facts` means an older major's data directory was never moved over and no upgrade has
+ * started yet: never true for a newer version's upgrade, a rollback, or an incomplete upgrade
+ * where {@link DATA_DIR} already exists.
+ */
+export function postgresUpgradeNeedsMove(facts: PostgresDataFacts): boolean {
+  return facts.newer === undefined && facts.source !== undefined && !upgradeFinished(facts) &&
+    !facts.dataExists
 }
 
 /**

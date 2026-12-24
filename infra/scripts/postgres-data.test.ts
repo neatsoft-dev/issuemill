@@ -5,6 +5,8 @@ import {
   dataDir,
   type ListNames,
   OLDER_MAJORS,
+  POSTGRES_UPGRADE_NEEDED,
+  postgresUpgradeNeedsMove,
   postgresUpgradeRefusal,
   readPostgresDataFacts,
   type StatModified,
@@ -252,4 +254,36 @@ Deno.test("a machine with no .volumes directory has no newer upgrade", async () 
   const [stat, list] = disk({})
   await expect(list(`./.volumes`)).rejects.toThrow(Deno.errors.NotFound)
   expect((await readPostgresDataFacts(stat, list)).newer).toBeUndefined()
+})
+
+Deno.test("postgresUpgradeNeedsMove is true only for unmoved older data with no newer upgrade and no new directory", async () => {
+  expect(POSTGRES_UPGRADE_NEEDED).toBe(42)
+  const facts = async (times: Record<string, number>, unreadable: string[] = []) =>
+    await readPostgresDataFacts(...disk(times, unreadable))
+  // Unmoved older major (18 or 16) with no current directory.
+  expect(postgresUpgradeNeedsMove(await facts({ [V18]: 100 }))).toBe(true)
+  expect(postgresUpgradeNeedsMove(await facts({ [V16]: 100 }))).toBe(true)
+  // Fresh install or already upgraded.
+  expect(postgresUpgradeNeedsMove(await facts({}))).toBe(false)
+  expect(
+    postgresUpgradeNeedsMove(
+      await facts({ [V18]: 100, [W18]: 100, [DATA_DIR]: 110, [marker(18)]: 130 }),
+    ),
+  ).toBe(false)
+  // Incomplete upgrade (half-filled new directory, or unreadable marker).
+  expect(postgresUpgradeNeedsMove(await facts({ [V18]: 100, [DATA_DIR]: 110 }))).toBe(false)
+  expect(
+    postgresUpgradeNeedsMove(
+      await facts({ [V18]: 100, [DATA_DIR]: 110, [marker(18)]: 130 }, [marker(18)]),
+    ),
+  ).toBe(false)
+  // Rollback (source changed after marker).
+  expect(
+    postgresUpgradeNeedsMove(
+      await facts({ [V18]: 100, [W18]: 131, [DATA_DIR]: 110, [marker(18)]: 130 }),
+    ),
+  ).toBe(false)
+  // Newer version's finished upgrade.
+  expect(postgresUpgradeNeedsMove(await facts(upgradedTo20))).toBe(false)
+  expect(postgresUpgradeNeedsMove(await facts({ [`${V20}/upgraded-from-19`]: 140 }))).toBe(false)
 })

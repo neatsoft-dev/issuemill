@@ -9,6 +9,7 @@
  *
  * @module
  */
+import { type } from "arktype"
 import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
 import { engineUnit, runUnit, UNIT_PREFIX } from "../../libs/domain/engine/machine-names.ts"
 
@@ -16,7 +17,22 @@ const POLL_MS = 5_000
 /** How long a hold waits for jobs, and then again for runs that are starting or ending. */
 const DEADLINE_MS = 15 * 60_000
 const DISPATCHER = engineUnit(`dispatcher`)
+const UPDATE_UNIT = engineUnit(`update`)
 const RUN_PREFIX = runUnit(``).replace(`.service`, ``)
+
+const UNIT_NAME = new RegExp(`^${UNIT_PREFIX}-[a-zA-Z0-9@_.-]+\\.(service|timer)$`)
+const HeldWritersSchema = type({
+  frozen: type(UNIT_NAME).array(),
+  services: type(UNIT_NAME).array(),
+  timers: type(UNIT_NAME).array(),
+})
+
+/** Where held unit names are persisted so a killed pass can still release them. */
+export interface HeldWritersFile {
+  read(): Promise<string | null>
+  write(text: string): Promise<void>
+  remove(): Promise<void>
+}
 
 /** What the hold touches outside itself, replaceable in tests. */
 export interface WriterPorts {
@@ -28,6 +44,7 @@ export interface WriterPorts {
   /** Must not throw: the release reports through it. */
   log(message: string): void
   spawn?: CommandSpawner
+  heldFile?: HeldWritersFile
 }
 
 /** The upgrade's steps that concern the engine's units. */
@@ -54,6 +71,47 @@ export function engineWriters(ports: WriterPorts): EngineWriters {
   const systemctl = (...args: string[]) => run([`systemctl`, `--user`, ...args])
   const why = (result: { stderr: string; code: number }) =>
     result.stderr.trim() || `exit ${result.code}`
+
+  async function whoami(): Promise<string | undefined> {
+    // It fails for a caller that is in no unit of the user manager.
+    const result = await systemctl(`whoami`)
+    const unit = result.stdout.trim()
+    return result.success && unit !== `` ? unit : undefined
+  }
+
+  async function saveHeld(): Promise<void> {
+    if (!ports.heldFile) return
+    await ports.heldFile.write(JSON.stringify({ frozen, services, timers }))
+  }
+
+  async function clearHeld(): Promise<void> {
+    if (!ports.heldFile) return
+    try {
+      await ports.heldFile.remove()
+    } catch (cause) {
+      const text = cause instanceof Error ? cause.message : String(cause)
+      ports.log(`Could not remove held writers file (${text}).`)
+    }
+  }
+
+  async function releaseUnits(
+    thaw: string[],
+    startServices: string[],
+    startTimers: string[],
+  ): Promise<void> {
+    const undo = [
+      ...thaw.map((unit) => [`thaw`, unit]),
+      ...startServices.map((unit) => [`start`, unit]),
+      ...startTimers.map((unit) => [`start`, unit]),
+    ]
+    for (const [verb, unit] of undo) {
+      const result = await systemctl(verb, unit)
+      if (result.success) continue
+      ports.log(
+        `Could not ${verb} ${unit} (${why(result)}). Run: systemctl --user ${verb} ${unit}`,
+      )
+    }
+  }
 
   async function must(...args: string[]): Promise<string> {
     const result = await systemctl(...args)
@@ -97,6 +155,7 @@ export function engineWriters(ports: WriterPorts): EngineWriters {
     for (const { name } of await list(...patterns)) {
       ports.log(`Stopping ${name}...`)
       stopped.push(name)
+      await saveHeld()
       await must(`stop`, name)
     }
   }
@@ -118,12 +177,6 @@ export function engineWriters(ports: WriterPorts): EngineWriters {
     }
   }
 
-  /** The jobs of the timers: every engine service that is not a run. One may be a deploy. */
-  const jobs = async () =>
-    (await list(`${UNIT_PREFIX}-*.service`))
-      .map((unit) => unit.name)
-      .filter((name) => !name.startsWith(RUN_PREFIX))
-
   /**
    * Freezes each run and returns those that cannot be frozen yet: starting or ending ones. It
    * looks again after a run was frozen or ended meanwhile, since that run can have started another.
@@ -137,6 +190,7 @@ export function engineWriters(ports: WriterPorts): EngineWriters {
       const freezer = await must(`show`, `--property=FreezerState`, `--value`, name)
       if (freezer.trim() === `frozen`) continue
       frozen.push(name)
+      await saveHeld()
       const result = await systemctl(`freeze`, name)
       if (result.success) {
         again = true
@@ -148,6 +202,7 @@ export function engineWriters(ports: WriterPorts): EngineWriters {
         throw new Error(`systemctl --user freeze ${name} failed: ${why(result)}`)
       }
       frozen.pop()
+      await saveHeld()
       if (unit) pending.push(name)
       else again = true
     }
@@ -157,34 +212,86 @@ export function engineWriters(ports: WriterPorts): EngineWriters {
   return {
     async writersRefusal() {
       if (!await isEngineHost()) return
-      // It fails for a caller that is in no unit of the user manager.
-      const result = await systemctl(`whoami`)
-      const unit = result.stdout.trim()
-      if (!result.success || !unit.startsWith(`${UNIT_PREFIX}-`)) return
+      const unit = await whoami()
+      if (!unit || !unit.startsWith(`${UNIT_PREFIX}-`) || unit === UPDATE_UNIT) return
       return `This shell runs in ${unit}, one of the engine's own units, so the script would ` +
         `freeze itself or wait for itself. Nothing was changed. Run deno task db:upgrade from a ` +
         `shell outside the engine's runs (docs/postgres-upgrade.md).`
     },
     async holdWriters() {
       if (!await isEngineHost()) return
+      const caller = await whoami()
+      /** The jobs of the timers: every engine service that is not a run. Exclude update only when it is the caller. */
+      const jobs = async () =>
+        (await list(`${UNIT_PREFIX}-*.service`))
+          .map((unit) => unit.name)
+          .filter((name) =>
+            !name.startsWith(RUN_PREFIX) && !(caller === UPDATE_UNIT && name === UPDATE_UNIT)
+          )
       await stop(timers, `${UNIT_PREFIX}-*.timer`)
       await stop(services, DISPATCHER, engineUnit(`chat`))
       await waitFor(jobs)
       await waitFor(freezeRuns)
     },
     async releaseWriters() {
-      const undo = [
-        ...frozen.splice(0).map((unit) => [`thaw`, unit]),
-        ...services.splice(0).map((unit) => [`start`, unit]),
-        ...timers.splice(0).map((unit) => [`start`, unit]),
-      ]
-      for (const [verb, unit] of undo) {
-        const result = await systemctl(verb, unit)
-        if (result.success) continue
-        ports.log(
-          `Could not ${verb} ${unit} (${why(result)}). Run: systemctl --user ${verb} ${unit}`,
-        )
-      }
+      await releaseUnits(frozen.splice(0), services.splice(0), timers.splice(0))
+      await clearHeld()
     },
   }
+}
+
+/**
+ * Releases units recorded in `ports.heldFile` after a killed upgrade pass, validating each unit
+ * name with arktype before calling `systemctl`. Never throws.
+ */
+export async function releaseHeldWritersFromFile(ports: WriterPorts): Promise<void> {
+  if (!ports.heldFile) return
+  const clear = async () => {
+    try {
+      await ports.heldFile!.remove()
+    } catch (cause) {
+      const text = cause instanceof Error ? cause.message : String(cause)
+      ports.log(`Could not remove held writers file (${text}).`)
+    }
+  }
+  let raw: string | null
+  try {
+    raw = await ports.heldFile.read()
+  } catch (cause) {
+    const text = cause instanceof Error ? cause.message : String(cause)
+    ports.log(`Could not read held writers file (${text}).`)
+    return
+  }
+  if (raw === null) return
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    ports.log(`Ignoring invalid held writers file (not JSON).`)
+    await clear()
+    return
+  }
+  const validated = HeldWritersSchema(parsed)
+  if (validated instanceof type.errors) {
+    ports.log(`Ignoring invalid held writers file (${validated.summary}).`)
+    await clear()
+    return
+  }
+  const systemctl = (...args: string[]) =>
+    runCommand([`systemctl`, `--user`, ...args], { spawn: ports.spawn })
+  const why = (result: { stderr: string; code: number }) =>
+    result.stderr.trim() || `exit ${result.code}`
+  const undo = [
+    ...validated.frozen.map((unit) => [`thaw`, unit]),
+    ...validated.services.map((unit) => [`start`, unit]),
+    ...validated.timers.map((unit) => [`start`, unit]),
+  ]
+  for (const [verb, unit] of undo) {
+    const result = await systemctl(verb, unit)
+    if (result.success) continue
+    ports.log(
+      `Could not ${verb} ${unit} (${why(result)}). Run: systemctl --user ${verb} ${unit}`,
+    )
+  }
+  await clear()
 }

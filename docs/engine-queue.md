@@ -982,7 +982,7 @@ JSON on one line prefixed `dispatcher:`. Right after the tick has committed, bef
   pass, with one `starter: refused` line in the log. A pass without a `start` row checks nothing.
 - **No deploy may run.** Then the pass reads the deploy marker the engine update writes while it
   deploys ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). A marker younger
-  than 45 minutes, or one that cannot be read, refuses every start the same way; a missing, older
+  than 135 minutes, or one that cannot be read, refuses every start the same way; a missing, older
   or invalid one allows them, and an invalid one is logged.
 - **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort, in
   `/srv/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
