@@ -1988,6 +1988,34 @@ to an old red pipeline while a cron pipeline on the new head still runs, after t
 the fix issue and deleted the row. A newer failed pipeline, on any commit, files a new issue. A list
 that cannot be read files, with one line. The closed issue gets no comment.
 
+### Seed syncs
+
+An app built on Seed, the template its repository started as, records in `.seed/commit` the last
+Seed commit it took. The further it falls behind, the more its catch-up costs, so the dispatcher
+files a sync issue early. At most once an hour, before a pass, it takes each live project's
+repository whose owner is the installation's (another owner's, such as a client's, is never read),
+reads `.seed/commit` on its default branch and asks GitHub how many commits `spy4x/seed` has past
+it (`libs/server/engine-queue/seed-sync.ts`). A repository without the file is not built on Seed.
+The hour is kept in memory, so a restart checks again. While the engine's own pause is set, nothing
+is read and the hour is not used up.
+
+At 50 commits behind or more, the step lists the owner's open issues of the repository, without the
+search API, whose index lags. A list that fails, or holds 1000 issues and so may be cut, files
+nothing. An issue of the owner's is a sync issue when its body has the line `<!-- seed-sync -->`,
+its title starts with `Seed sync:`, or its title reads as people write one (`chore(seed): sync Seed
+to <commit>`, `sync Seed past …`, `take Seed through <commit>`, `Take Seed's changes up to …`, in any
+letter case, with or without `chore:` or `chore(seed):` before them).
+
+- **None open:** it files `Seed sync: <n> commits behind`, labelled `enhancement` and `p1-tooling`.
+- **The engine's own is open**, its title exactly in that form: once the count passes a higher
+  multiple of 50 than the title's, the title gets the new count. The body is never written, so a
+  lead may narrow it. Of several, only the newest is renamed.
+- **Any other sync issue is open:** it is left alone and nothing is filed.
+
+A count or a list that cannot be read, or a write GitHub refuses, is a log line, and the next
+repository is still checked. The [daily report](engine-report.md#what-the-report-says) shows each
+app's count.
+
 ### Trouble pushes
 
 Near the end of each pass, before the milestone and standstill pushes, the dispatcher reads the
@@ -2853,8 +2881,8 @@ The Priorities page shows each repository's newest done planning run's `order` a
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
 pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
-`live-red-main.ts` reads main of each live project, and `trouble-pushes.ts` sends the trouble
-pushes and `standstill.ts` the standstill pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and
+`live-red-main.ts` reads main of each live project, `seed-sync.ts` files an app's Seed sync, and
+`trouble-pushes.ts` sends the trouble pushes and `standstill.ts` the standstill pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and
 `release-publish.ts`; `release-stop.ts` holds how each of them retries, waits and fails, and
 resolves a failed release, and `landed.ts` settles the item or hands it to a lead. The tick takes no runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may
 run `gh`, `/usr/bin/cat` and `gitleaks` and nothing else (`--allow-run=gh,/usr/bin/cat,gitleaks`),

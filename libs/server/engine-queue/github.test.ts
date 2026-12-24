@@ -2134,3 +2134,94 @@ Deno.test(`a main commit without PR checks keeps GitHub's rollup state`, async (
   expect(await mainChecked([push], { push: `push` }))
     .toEqual({ oid: `a`, state: `FAILURE`, contexts: [push] })
 })
+
+Deno.test(`commitsBehind reads how many commits the head is ahead, or null for an unknown commit`, async () => {
+  const { fake, github } = setup()
+  const commit = `b`.repeat(40)
+  fake.compares.set(`acme/seed:${commit}...HEAD`, `299`)
+  expect(await github.commitsBehind(`acme/seed`, commit)).toBe(299)
+  expect(fake.calls).toEqual([
+    [`gh`, `api`, `repos/acme/seed/compare/${commit}...HEAD`, `--jq`, `.ahead_by`],
+  ])
+  expect(await github.commitsBehind(`acme/seed`, `c`.repeat(40))).toBeNull()
+  const gone = ghCli(() =>
+    Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 410: Gone` })
+  )
+  expect(await gone.commitsBehind(`acme/seed`, commit)).toBeNull()
+})
+
+Deno.test(`commitsBehind throws on another failure or an answer that is no count`, async () => {
+  const { fake, github } = setup()
+  const commit = `b`.repeat(40)
+  for (const answer of [`null`, `-1`, `1.5`, ``]) {
+    fake.compares.set(`acme/seed:${commit}...HEAD`, answer)
+    await expect(github.commitsBehind(`acme/seed`, commit)).rejects.toThrow(
+      `gh api compare answered`,
+    )
+  }
+  fake.failing.add(`acme/seed:${commit}...HEAD`)
+  await expect(github.commitsBehind(`acme/seed`, commit)).rejects.toThrow(
+    `gh api compare failed: HTTP 502`,
+  )
+})
+
+Deno.test(`commitsBehind refuses a malformed repository or commit before any gh call`, async () => {
+  const { fake, github } = setup()
+  await expect(github.commitsBehind(`acme/..`, `b`.repeat(40))).rejects.toThrow(`no owner/repo#n`)
+  for (const sha of [`b`.repeat(39), `B`.repeat(40), `main`]) {
+    await expect(github.commitsBehind(`acme/seed`, sha)).rejects.toThrow(`is no commit sha`)
+  }
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`allOpenIssueTexts lists the owner's open issues with their text, without the search`, async () => {
+  const { fake, github } = setup()
+  fake.issues.set(`acme/shop`, [issue(4)])
+  expect((await github.allOpenIssueTexts(`acme/shop`)).map(({ number }) => number)).toEqual([4])
+  expect(fake.calls).toEqual([[
+    `gh`,
+    `issue`,
+    `list`,
+    `-R`,
+    `acme/shop`,
+    `--state`,
+    `open`,
+    `--author`,
+    `acme`,
+    `--limit`,
+    `1000`,
+    `--json`,
+    `number,title,body,author`,
+  ]])
+})
+
+Deno.test(`renameIssue changes the title only, and throws when GitHub refuses`, async () => {
+  const { fake, github } = setup()
+  fake.issues.set(`acme/shop`, [issue(3)])
+  await github.renameIssue(REF, `New title`)
+  expect(fake.calls).toEqual([
+    [`gh`, `issue`, `edit`, `3`, `-R`, `acme/shop`, `--title`, `New title`],
+  ])
+  expect(fake.issues.get(`acme/shop`)![0].title).toBe(`New title`)
+  fake.refused.add(`title ${REF}`)
+  await expect(github.renameIssue(REF, `Other`)).rejects.toThrow(`gh issue edit failed`)
+  expect(fake.issues.get(`acme/shop`)![0].title).toBe(`New title`)
+})
+
+Deno.test(`a missing p1-tooling label is created with its colour and description`, async () => {
+  const { fake, github } = setup()
+  fake.missingLabels.add(`p1-tooling`)
+  await github.createIssue(`acme/shop`, `T`, `B`, [`p1-tooling`])
+  expect(fake.calls.find(([, a]) => a === `label`)).toEqual([
+    `gh`,
+    `label`,
+    `create`,
+    `p1-tooling`,
+    `-R`,
+    `acme/shop`,
+    `--color`,
+    `E99695`,
+    `--description`,
+    `Obstacle to building: fix or take right after p1-critical`,
+  ])
+})

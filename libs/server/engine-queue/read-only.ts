@@ -60,6 +60,8 @@ export const GITHUB_READS = [
   `issueWithMarker`,
   `pullsOnBranch`,
   `tagContains`,
+  `commitsBehind`,
+  `allOpenIssueTexts`,
 ] as const satisfies readonly (keyof GitHub)[]
 
 /** Every method of {@link GitHub} that changes something on GitHub. */
@@ -79,6 +81,7 @@ export const GITHUB_WRITES = [
   `redeliverPull`,
   `triggerPipeline`,
   `postStatus`,
+  `renameIssue`,
 ] as const satisfies readonly (keyof GitHub)[]
 
 /**

@@ -14,8 +14,9 @@
  * - {@link GitHub.closeIssue}: the close-out of a narrowed issue (`narrowed.ts`) and the end of a
  *   live red main (`live-red-main.ts`);
  * - {@link GitHub.reopenIssue}: a design closed before the owner approved it (`design-approval.ts`);
- * - {@link GitHub.createIssue}: the fix issue of a live red main and an owner's note filed as an
- *   issue (`owner-notes.ts`);
+ * - {@link GitHub.createIssue}: the fix issue of a live red main, an owner's note filed as an
+ *   issue (`owner-notes.ts`) and an app's Seed sync (`seed-sync.ts`);
+ * - {@link GitHub.renameIssue}: the commit count in the title of a Seed sync (`seed-sync.ts`);
  * - {@link GitHub.removeLabel}: the close-out after a merge (`close-out.ts`), an answered decision
  *   or Mark done (`answered.ts`), and an answer posted on GitHub (`answer-comments.ts`);
  * - {@link GitHub.commentIssue}: the close-out after a merge, an answer posted on GitHub, and the
@@ -45,7 +46,16 @@ const LABEL_LOOKS: Record<string, string[]> = {
   "p1-critical": [`--color`, `B60205`, `--description`, `Urgent task or critical bug`],
   "p2-high": [`--color`, `D93F0B`, `--description`, `Needed for a project or consumer app`],
   enhancement: [`--color`, `a2eeef`, `--description`, `New feature or request`],
+  "p1-tooling": [
+    `--color`,
+    `E99695`,
+    `--description`,
+    `Obstacle to building: fix or take right after p1-critical`,
+  ],
 }
+
+/** The most issues {@link GitHub.allOpenIssueTexts} lists. */
+export const ALL_OPEN_MAX = 1000
 
 /** The maximum concurrent GitHub reads in the queue. */
 export const READ_POOL = 8
@@ -1269,6 +1279,19 @@ export interface GitHub {
    */
   tagContains(repo: string, tag: string, commit: string): Promise<boolean | null>
   /**
+   * How many commits `repo`'s default branch has past `commit`, or `null` when GitHub knows no
+   * such commit (404 or 410). Throws on a malformed `repo` or `commit` before any `gh` call, on any
+   * other failure and on an answer that is no count.
+   */
+  commitsBehind(repo: string, commit: string): Promise<number | null>
+  /**
+   * The owner's open issues with their text, at most {@link ALL_OPEN_MAX}, listed without the
+   * search API, whose index lags. That many may be a cut list. Throws when `gh` fails.
+   */
+  allOpenIssueTexts(repo: string): Promise<Texted[]>
+  /** Sets the title of the issue `ref` and nothing else; throws when `gh` fails. */
+  renameIssue(ref: string, title: string): Promise<void>
+  /**
    * Opens a pull request of `repo`'s branch `head` into `base` and answers it as `owner/repo#n`.
    * Throws on a malformed `repo` or branch before any `gh` call, and when `gh` fails or prints no
    * pull request address.
@@ -2361,6 +2384,33 @@ export function ghCli(exec: Exec): GitHub {
       if (status === `identical` || status === `behind`) return true
       if (status === `ahead` || status === `diverged`) return false
       throw new Error(`gh api compare answered ${status.slice(0, 40)}`)
+    },
+    async commitsBehind(repo, commit) {
+      const [checked] = parts(`${repo}#1`)
+      if (!/^[0-9a-f]{40}$/.test(commit)) {
+        throw new Error(`${commit.slice(0, 40)} is no commit sha`)
+      }
+      const argv = [`gh`, `api`, `repos/${checked}/compare/${commit}...HEAD`, `--jq`, `.ahead_by`]
+      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      if (!out.success) {
+        if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
+        throw new Error(`gh api compare failed: ${out.stderr.trim().slice(0, 300)}`)
+      }
+      const count = out.stdout.trim()
+      if (!/^\d{1,9}$/.test(count)) {
+        throw new Error(`gh api compare answered ${count.slice(0, 40)}`)
+      }
+      return Number(count)
+    },
+    async allOpenIssueTexts(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, install().owner]
+      list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, `number,title,body,author`)
+      return (await gh(list, Texted.array())).map(texted)
+    },
+    renameIssue(ref, title) {
+      const [repo, n] = parts(ref)
+      return write([`issue`, `edit`, n, `-R`, repo, `--title`, title])
     },
     async createPull(repo, base, head, title, body) {
       const [checked] = parts(`${repo}#1`)

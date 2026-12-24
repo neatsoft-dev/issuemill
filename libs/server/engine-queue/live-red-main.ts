@@ -356,6 +356,12 @@ export interface LiveRedDeps {
   log(line: string): void
 }
 
+/** The repositories of the live projects, `owner/repo`, in the project list's order. */
+export async function liveRepos(sql: postgres.Sql): Promise<string[]> {
+  const live = await liveProjects(sql)
+  return (await readOwnProjects(sql)).filter((p) => live.has(p.name)).map((p) => p.repo)
+}
+
 /**
  * The deps on this host's Postgres, through `github`. Without `ci` no log is read and
  * without `signals` the CI backlog is unread, so both skips stay off and every red main files.
@@ -371,10 +377,7 @@ export function hostLiveRedDeps(
     github,
     store: sqlRedStore(sql),
     paused: () => readOwnPause(sql),
-    async repos() {
-      const live = await liveProjects(sql)
-      return (await readOwnProjects(sql)).filter((p) => live.has(p.name)).map((p) => p.repo)
-    },
+    repos: () => liveRepos(sql),
     ci,
     ciPending: () => signals ? signals.ciPending() : Promise.resolve(null),
     ciLimit: async () => (await readOwnLoadLimits(sql)).ci,

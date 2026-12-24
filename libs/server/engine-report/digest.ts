@@ -16,6 +16,7 @@ import {
 import { OBSTACLES_MAX } from "./obstacles.ts"
 import { install } from "@server/engine-settings/install.ts"
 import type { Rename } from "@server/engine-queue/aliases.ts"
+import type { SeedLag } from "@server/engine-queue/seed-sync.ts"
 
 /** Run statuses that count as a failed attempt, as in the old engine. */
 export const FAILED = [`failed`, `timeout`, `budget`, `turns`]
@@ -143,6 +144,11 @@ export interface Digest {
   redMains?: { since: Date; line: string }[]
   /** The engine days with no retro, oldest first (`readMissedRetros`); missing when none. */
   missedRetros?: string[]
+  /**
+   * Each app built on Seed with how many of Seed's commits it lacks, `null` when unread
+   * (`readSeedLags`); missing when not read or none.
+   */
+  seedLags?: SeedLag[]
   /** The worktrees with no PR and no commit for 14 days, one line each; missing when not read. */
   worktrees?: string[]
   /**
@@ -392,6 +398,14 @@ function obstacles(d: Digest): string[] {
   return lines.length > 0 ? [``, `Obstacles`, ...lines] : []
 }
 
+/** One line per app built on Seed with how far it is behind, or nothing when none was read. */
+function seedLags(d: Digest): string[] {
+  const behind = (n: number | null) =>
+    n === null ? `could not be read` : n === 0 ? `up to date` : `${n} commit${n === 1 ? `` : `s`}`
+  const lines = (d.seedLags ?? []).map((lag) => `- ${lag.repo}: ${behind(lag.behind)}`)
+  return lines.length > 0 ? [``, `Behind Seed`, ...lines] : []
+}
+
 /** How the window's last load hold reads in the digest, as the old engine words it. */
 export function lastHoldText(last: Digest[`loadHolds`][number]): string {
   if (last.signal === `cpu-pressure`) {
@@ -515,6 +529,9 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
       }
       : {},
     ...d.worktrees ? { worktrees: all(d.worktrees) } : {},
+    ...d.seedLags
+      ? { seedLags: d.seedLags.map((lag) => ({ ...lag, repo: rename(lag.repo) })) }
+      : {},
   }
 }
 
@@ -522,9 +539,9 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
  * The report: since when deploys stopped, each red main that holds merges for long and each day
  * with no retro, when read, then how the lead runs ended, then achievements, spend against the
  * group limits' sum and the goal metric, failures, waiting items with what they wait on, open
- * `p1-tooling` obstacles, bottlenecks, whether the loop is paused, one section per group when they
- * were read, and each run of the window with its notes. What a run wrote is quoted with its id (see
- * {@link quoted}).
+ * `p1-tooling` obstacles, how far each app is behind Seed, bottlenecks, whether the loop is paused,
+ * one section per group when they were read, and each run of the window with its notes. What a run
+ * wrote is quoted with its id (see {@link quoted}).
  */
 export function digestText(d: Digest): string {
   const minute = (at: Date) => `${at.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`
@@ -543,6 +560,7 @@ export function digestText(d: Digest): string {
     ...failures(d),
     ...waiting(d),
     ...obstacles(d),
+    ...seedLags(d),
     ...bottlenecks(d),
     ``,
     d.paused ? `The loop is paused: ${quoted(null, d.paused)}` : `The loop is running.`,

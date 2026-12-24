@@ -185,9 +185,9 @@ export interface FakeGh {
    */
   mainFiles: Map<string, string>
   /**
-   * The status `gh api repos/<repo>/compare/<base>...<head> --jq .status` prints, by
-   * `owner/repo:base...head`, such as `behind`; a missing one fails with a 404, one whose key is
-   * in `failing` with a 502.
+   * What `gh api repos/<repo>/compare/<base>...<head>` prints with `--jq .status` or `.ahead_by`,
+   * by `owner/repo:base...head`, such as `behind` or `3`; a missing one fails with a 404, one whose
+   * key is in `failing` with a 502.
    */
   compares: Map<string, string>
   /**
@@ -196,7 +196,7 @@ export interface FakeGh {
    */
   stepHits: Map<string, unknown[]>
   /**
-   * The writes GitHub refuses, as `edit`, `merge`, `comment`, `label`, `link`, `close` or `reopen`, then a
+   * The writes GitHub refuses, as `title`, `edit`, `merge`, `comment`, `label`, `link`, `close` or `reopen`, then a
    * space and `owner/repo#n`; a GitHub Actions re-run as `rerun owner/repo#<run id>`. A close that goes through sets the issue's view to `CLOSED`. A refused merge
    * prints what `gh` prints for a PR GitHub will not merge.
    */
@@ -711,6 +711,22 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (rest) fake.restIssues.set(ref, { ...rest, state: `open` })
     return done(``)
   }
+  if (args[0] === `issue` && args[1] === `edit` && args[5] === `--title`) {
+    const [n, repo, title] = [args[2], args[4], args[6]]
+    const ref = `${repo}#${n}`
+    if (fake.refused.has(`title ${ref}`) || fake.failing.has(ref)) {
+      return failed(`GitHub refused the title`)
+    }
+    const retitled = <T extends Issue>(issue: T): T =>
+      issue.number === Number(n) ? { ...issue, title } : issue
+    const view = fake.views.get(ref)
+    if (view) fake.views.set(ref, retitled(view))
+    const list = fake.issues.get(repo)
+    if (list) fake.issues.set(repo, list.map(retitled))
+    const rest = fake.restIssues.get(ref)
+    if (rest) fake.restIssues.set(ref, { ...rest, title })
+    return done(``)
+  }
   if (args[0] === `issue` && args[1] === `edit`) {
     const [n, repo, label] = [args[2], args[4], args[6]]
     const ref = `${repo}#${n}`
@@ -909,7 +925,7 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     return file === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(file)
   }
   const compare = /^repos\/([^/]+\/[^/]+)\/compare\/(.+)$/.exec(path)
-  if (compare && args[2] === `--jq` && args[3] === `.status`) {
+  if (compare && args[2] === `--jq` && [`.status`, `.ahead_by`].includes(args[3])) {
     const key = `${compare[1]}:${compare[2]}`
     if (fake.failing.has(key)) return failed(`HTTP 502: Bad Gateway`)
     const status = fake.compares.get(key)

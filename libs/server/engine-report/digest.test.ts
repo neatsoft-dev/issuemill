@@ -373,3 +373,35 @@ Deno.test(`no group sections read adds nothing to the report`, () => {
   expect(groupSections(undefined)).toEqual([])
   expect(digestText({ ...QUIET, groups: [] })).toBe(QUIET_TEXT)
 })
+
+Deno.test(`each app built on Seed gets a line with its lag after the obstacles`, () => {
+  const seedLags = [
+    { repo: `acme/shop`, behind: 299 },
+    { repo: `acme/blog`, behind: 1 },
+    { repo: `acme/api`, behind: 0 },
+    { repo: `acme/site`, behind: null },
+  ]
+  const text = digestText({ ...QUIET, seedLags })
+  const section = [
+    ``,
+    ``,
+    `Behind Seed`,
+    `- acme/shop: 299 commits`,
+    `- acme/blog: 1 commit`,
+    `- acme/api: up to date`,
+    `- acme/site: could not be read`,
+  ].join(`\n`)
+  expect(text).toContain(section)
+  expect(text.replace(section, ``)).toBe(QUIET_TEXT)
+  expect(text.indexOf(`\nObstacles\n`)).toBeLessThan(text.indexOf(`\nBehind Seed\n`))
+  expect(digestText({ ...QUIET, seedLags: [] })).toBe(QUIET_TEXT)
+})
+
+Deno.test(`a renamed repository's Seed lag is shown under its current name`, () => {
+  const seedLags = [{ repo: `acme/shop`, behind: 3 }]
+  expect(renameDigest({ ...QUIET, seedLags }, toStore))
+    .toEqual({
+      ...renameDigest(QUIET, (name) => name),
+      seedLags: [{ repo: `acme/store`, behind: 3 }],
+    })
+})

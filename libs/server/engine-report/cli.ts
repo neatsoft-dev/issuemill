@@ -39,6 +39,8 @@ export interface ReportCliDeps {
   redMains?(now: Date): Promise<NonNullable<Digest[`redMains`]>>
   /** The window's days with no retro (`readMissedRetros`); left out, or on failure, none. */
   missedRetros?(since: Date, now: Date): Promise<string[]>
+  /** Each app's lag behind Seed (`readSeedLags`); left out, or on failure, none. */
+  seedLags?(): Promise<NonNullable<Digest[`seedLags`]>>
   /** The worktrees with no PR and no recent commit (`idleWorktrees`); left out, they are skipped. */
   worktrees?(): Promise<string[]>
   /**
@@ -131,6 +133,7 @@ export async function main(
       .catch(() => undefined)
     const missedRetros = await Promise.resolve().then(() => deps.missedRetros?.(since, now))
       .catch(() => undefined)
+    const seedLags = await Promise.resolve().then(() => deps.seedLags?.()).catch(() => undefined)
     facts = {
       ...read,
       obstacles,
@@ -140,6 +143,7 @@ export async function main(
       ...deploys ? { deploys } : {},
       ...redMains?.length ? { redMains } : {},
       ...missedRetros?.length ? { missedRetros } : {},
+      ...seedLags?.length ? { seedLags } : {},
     }
     shown = rename ? renameDigest(facts, rename) : facts
     text = digestText(shown)

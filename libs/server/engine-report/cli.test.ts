@@ -319,3 +319,15 @@ Deno.test(`the memory checkout's state reaches the report's obstacles`, async ()
     `- the memory checkout has 2 uncommitted changes`,
   )
 })
+
+Deno.test(`each app's Seed lag is stored, and a reader that fails or finds none leaves it out`, async () => {
+  const w = world(QUIET)
+  w.deps.seedLags = () => Promise.resolve([{ repo: `acme/shop`, behind: 299 }])
+  expect((await main([`--store`], w.deps)).text).toContain(`Behind Seed\n- acme/shop: 299 commits`)
+  expect(w.stored[0].facts.seedLags).toEqual([{ repo: `acme/shop`, behind: 299 }])
+  w.deps.seedLags = () => Promise.resolve([])
+  await main([`--store`], w.deps)
+  expect(`seedLags` in w.stored[1].facts).toBe(false)
+  w.deps.seedLags = () => Promise.reject(new Error(`unreadable`))
+  expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
+})
