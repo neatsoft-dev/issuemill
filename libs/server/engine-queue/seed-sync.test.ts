@@ -58,12 +58,14 @@ const lists = (fake: FakeGh) => fake.calls.filter(([, a, b]) => a === `issue` &&
 const after = (argv: string[], flag: string) => argv[argv.indexOf(flag) + 1]
 
 Deno.test(`an app 49 commits behind Seed is read and gets no sync issue`, async () => {
-  const { fake, pass } = setup(49)
+  const { fake, world, pass } = setup(49)
+  openIssue(fake, SHOP, 3, `chore(seed): sync Seed to 354f6fbe`)
   await pass()
   expect(fake.calls.map((argv) => argv[2])).toContain(
     `repos/spy4x/seed/compare/${shaOf(`a`)}...HEAD`,
   )
   expect(writes(fake)).toEqual([])
+  expect(world.log).toEqual([])
 })
 
 Deno.test(`an app 50 commits behind Seed gets a sync issue with its labels and commit`, async () => {
@@ -197,6 +199,57 @@ Deno.test(`the marker in a body marks a sync issue whatever its title says`, asy
   await pass()
   expect(lists(fake).length).toBe(1)
   expect(writes(fake)).toEqual([])
+})
+
+Deno.test(`the marker line counts with CRLF endings and as the last line`, async () => {
+  for (
+    const body of [
+      `<!-- agent -->\r\n<!-- seed-sync -->\r\nmore\r\n`,
+      `<!-- agent -->\n<!-- seed-sync -->`,
+    ]
+  ) {
+    const { fake, pass } = setup(500)
+    openIssue(fake, SHOP, 3, `Catch up with the template`, body)
+    await pass()
+    expect({ body, writes: writes(fake) }).toEqual({ body, writes: [] })
+  }
+})
+
+Deno.test(`a marker that shares its line with other text does not stop the filing`, async () => {
+  for (
+    const body of [
+      `The engine looks for <!-- seed-sync --> in a body.`,
+      `<!-- seed-sync --> is the marker it looks for.`,
+      `> <!-- seed-sync -->`,
+      `The marker is \`<!-- seed-sync -->`,
+    ]
+  ) {
+    const { fake, pass } = setup(500)
+    openIssue(fake, SHOP, 3, `Catch up with the template`, body)
+    await pass()
+    expect({ body, creates: creates(fake).length }).toEqual({ body, creates: 1 })
+  }
+})
+
+Deno.test(`a person's sync issues left in charge are one log line with the highest number`, async () => {
+  const { fake, world, pass } = setup(500)
+  openIssue(fake, SHOP, 4, SYNC_TITLES[0])
+  openIssue(fake, SHOP, 12, SYNC_TITLES[1])
+  openIssue(fake, SHOP, 8, SYNC_TITLES[2])
+  await pass()
+  expect(writes(fake)).toEqual([])
+  expect(world.log).toEqual([`seed-sync: ${SHOP}#12 is taken as its Seed sync; none filed`])
+})
+
+Deno.test(`the engine's own open sync issue is not logged as adopted`, async () => {
+  for (const others of [[], [9]]) {
+    const { fake, world, pass } = setup(99)
+    openIssue(fake, SHOP, 7, `Seed sync: 50 commits behind`)
+    for (const n of others) openIssue(fake, SHOP, n, SYNC_TITLES[0])
+    await pass()
+    expect({ others, writes: writes(fake), log: world.log })
+      .toEqual({ others, writes: [], log: [] })
+  }
 })
 
 Deno.test(`a stranger's issue in the engine's title form neither stops the filing nor is renamed`, async () => {

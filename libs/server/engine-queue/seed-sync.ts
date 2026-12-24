@@ -27,6 +27,8 @@ const EVERY_MS = 60 * 60 * 1000
 const ENGINE_TITLE = /^Seed sync: (\d+) commits behind$/
 /** The body line that marks a sync issue, however its title is rewritten. */
 const MARKER = `<!-- seed-sync -->`
+/** {@link MARKER} as a whole line: an issue that quotes it in a sentence is no sync issue. */
+const MARKER_LINE = new RegExp(`^${MARKER}$`, `m`)
 /** The titles people and leads give a sync issue. */
 const SYNC_TITLE =
   /^(?:Seed sync:|(?:chore(?:\(seed\))?: )?(?:sync Seed (?:to|past)|take Seed through|take Seed's changes up to) )/i
@@ -144,8 +146,8 @@ export function hostSeedSyncDeps(
 /**
  * Files, renames or leaves the sync issue of `repo`. Among the owner's open issues, the newest in
  * the engine's title form follows the count past each higher multiple of {@link SYNC_AT}; any
- * other sync issue is left alone. Its body is never written: a lead may have narrowed it. A failure
- * throws.
+ * other sync issue is left alone, and with none of the engine's the newest is named in the log. Its
+ * body is never written: a lead may have narrowed it. A failure throws.
  */
 async function settle(repo: string, deps: SeedSyncDeps): Promise<void> {
   const log = (line: string) => deps.log(`${SOURCE}: ${line}`)
@@ -161,7 +163,7 @@ async function settle(repo: string, deps: SeedSyncDeps): Promise<void> {
   const owner = install().owner.toLowerCase()
   const syncs = open.filter((issue: Texted) =>
     issue.author?.toLowerCase() === owner &&
-    (issue.body.includes(MARKER) || SYNC_TITLE.test(issue.title))
+    (MARKER_LINE.test(issue.body) || SYNC_TITLE.test(issue.title))
   )
   const title = `Seed sync: ${behind} commits behind`
   if (syncs.length === 0) {
@@ -171,7 +173,10 @@ async function settle(repo: string, deps: SeedSyncDeps): Promise<void> {
   }
   const own = syncs.filter((issue) => ENGINE_TITLE.test(issue.title))
     .sort((a, b) => b.number - a.number)[0]
-  if (!own) return
+  if (!own) {
+    const newest = Math.max(...syncs.map((issue) => issue.number))
+    return log(`${repo}#${newest} is taken as its Seed sync; none filed`)
+  }
   const titled = Number(ENGINE_TITLE.exec(own.title)![1])
   if (Math.floor(behind / SYNC_AT) <= Math.floor(titled / SYNC_AT)) return
   await deps.github.renameIssue(`${repo}#${own.number}`, title)

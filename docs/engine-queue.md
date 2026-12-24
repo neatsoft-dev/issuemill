@@ -2037,16 +2037,18 @@ is read and the hour is not used up.
 
 At 50 commits behind or more, the step lists the owner's open issues of the repository, without the
 search API, whose index lags. A list that fails, or holds 1000 issues and so may be cut, files
-nothing. An issue of the owner's is a sync issue when its body has the line `<!-- seed-sync -->`,
-its title starts with `Seed sync:`, or its title reads as people write one (`chore(seed): sync Seed
-to <commit>`, `sync Seed past …`, `take Seed through <commit>`, `Take Seed's changes up to …`, in any
-letter case, with or without `chore:` or `chore(seed):` before them).
+nothing. An issue of the owner's is a sync issue when its body has `<!-- seed-sync -->` alone on a
+line (a quote inside a sentence does not count), its title starts with `Seed sync:`, or its title
+reads as people write one (`chore(seed): sync Seed to <commit>`, `sync Seed past …`, `take Seed
+through <commit>`, `Take Seed's changes up to …`, in any letter case, with or without `chore:` or
+`chore(seed):` before them).
 
 - **None open:** it files `Seed sync: <n> commits behind`, labelled `enhancement` and `p1-tooling`.
 - **The engine's own is open**, its title exactly in that form: once the count passes a higher
   multiple of 50 than the title's, the title gets the new count. The body is never written, so a
   lead may narrow it. Of several, only the newest is renamed.
-- **Any other sync issue is open:** it is left alone and nothing is filed.
+- **Any other sync issue is open:** it is left alone and nothing is filed. With none of the engine's
+  own open, the log names the newest of them.
 
 A count or a list that cannot be read, or a write GitHub refuses, is a log line, and the next
 repository is still checked. The [daily report](engine-report.md#what-the-report-says) shows each
