@@ -37,6 +37,11 @@ export interface ReportCliDeps {
    * it fails, the report says nothing of them.
    */
   redMains?(now: Date): Promise<NonNullable<Digest[`redMains`]>>
+  /**
+   * The window's long stretches in which a group stood still (`readStretches`); left out, or on
+   * failure, none.
+   */
+  standstills?(since: Date, now: Date): Promise<NonNullable<Digest[`standstills`]>>
   /** The window's days with no retro (`readMissedRetros`); left out, or on failure, none. */
   missedRetros?(since: Date, now: Date): Promise<string[]>
   /** Each app's lag behind Seed (`readSeedLags`); left out, or on failure, none. */
@@ -133,6 +138,8 @@ export async function main(
       .catch(() => undefined)
     const missedRetros = await Promise.resolve().then(() => deps.missedRetros?.(since, now))
       .catch(() => undefined)
+    const standstills = await Promise.resolve().then(() => deps.standstills?.(since, now))
+      .catch(() => undefined)
     const seedLags = await Promise.resolve().then(() => deps.seedLags?.()).catch(() => undefined)
     facts = {
       ...read,
@@ -143,6 +150,7 @@ export async function main(
       ...deploys ? { deploys } : {},
       ...redMains?.length ? { redMains } : {},
       ...missedRetros?.length ? { missedRetros } : {},
+      ...standstills?.length ? { standstills } : {},
       ...seedLags?.length ? { seedLags } : {},
     }
     shown = rename ? renameDigest(facts, rename) : facts

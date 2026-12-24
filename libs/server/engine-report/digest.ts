@@ -14,6 +14,7 @@ import {
   outcomesLine,
 } from "./outcomes.ts"
 import { OBSTACLES_MAX } from "./obstacles.ts"
+import type { DigestStretch } from "./standstills.ts"
 import { install } from "@server/engine-settings/install.ts"
 import type { Rename } from "@server/engine-queue/aliases.ts"
 import type { SeedLag } from "@server/engine-queue/seed-sync.ts"
@@ -142,6 +143,11 @@ export interface Digest {
    * how its fix stands (`readRedMains`); missing when not read or none.
    */
   redMains?: { since: Date; line: string }[]
+  /**
+   * The stretches of 3 hours or more in which a group started nothing, oldest first
+   * (`readStretches`); missing when not read or none.
+   */
+  standstills?: DigestStretch[]
   /** The engine days with no retro, oldest first (`readMissedRetros`); missing when none. */
   missedRetros?: string[]
   /**
@@ -440,6 +446,30 @@ function bottlenecks(d: Digest): string[] {
   return out
 }
 
+/** A time as the report prints it, such as `2026-12-21 13:04 UTC`. */
+function minute(at: Date): string {
+  return `${at.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`
+}
+
+/**
+ * Each long stretch in which a group started nothing, with its times and causes in order; empty
+ * when there are none. A cause can quote an agent, so it is quoted.
+ */
+function standstills(d: Digest): string[] {
+  if (!d.standstills?.length) return []
+  return [
+    ``,
+    `Stood still`,
+    ...d.standstills.map(({ group, startedAt, endedAt, causes }) =>
+      `- Group ${group.replace(/\s+/g, ` `).trim()}, ${
+        endedAt
+          ? `${minute(startedAt)} to ${minute(endedAt)}`
+          : `since ${minute(startedAt)}, still going`
+      }: ${causes.map((cause) => quoted(null, cause)).join(`, then `)}`
+    ),
+  ]
+}
+
 /**
  * One section per group: its header, then its runs, merged issues and spend of the window, then,
  * for a named group, its spend today against its daily limit and whether it is held. A group name
@@ -539,12 +569,11 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
  * The report: since when deploys stopped, each red main that holds merges for long and each day
  * with no retro, when read, then how the lead runs ended, then achievements, spend against the
  * group limits' sum and the goal metric, failures, waiting items with what they wait on, open
- * `p1-tooling` obstacles, how far each app is behind Seed, bottlenecks, whether the loop is paused,
- * one section per group when they were read, and each run of the window with its notes. What a run
- * wrote is quoted with its id (see {@link quoted}).
+ * `p1-tooling` obstacles, how far each app is behind Seed, bottlenecks, the stretches in which a
+ * group stood still, whether the loop is paused, one section per group when they were read, and each
+ * run of the window with its notes. What a run wrote is quoted with its id (see {@link quoted}).
  */
 export function digestText(d: Digest): string {
-  const minute = (at: Date) => `${at.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`
   return [
     ...d.deploys ? [`Deploys stopped since ${minute(d.deploys.since)}: ${d.deploys.why}`] : [],
     ...(d.redMains ?? []).map((red) =>
@@ -562,6 +591,7 @@ export function digestText(d: Digest): string {
     ...obstacles(d),
     ...seedLags(d),
     ...bottlenecks(d),
+    ...standstills(d),
     ``,
     d.paused ? `The loop is paused: ${quoted(null, d.paused)}` : `The loop is running.`,
     ...groupSections(d.groups),

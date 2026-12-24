@@ -2185,8 +2185,8 @@ projects is red, the push adds how its fix issue stands: running, queued, held w
 reason, or not filed yet. A push is recorded only once it was sent, so a failed one is tried again
 next pass. Each change logs one `standstill:` line; an error is one line and the pass goes on. Now
 shows the same stretch while it is open ([engine-overview.md](engine-overview.md#now)); the daily
-digest's list of stretches comes in
-[spy4x/issuemill#920](https://github.com/spy4x/issuemill/issues/920).
+digest lists its window's stretches of three hours or more
+([engine-report.md](engine-report.md#what-the-report-says)).
 
 ### Claims
 

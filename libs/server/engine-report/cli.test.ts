@@ -270,6 +270,33 @@ Deno.test(`long red mains open the report, and a reader that fails leaves them o
   }
 })
 
+Deno.test(`the window's stretches reach the report, and a reader that fails leaves them out`, async () => {
+  const w = world(QUIET)
+  const startedAt = new Date(Date.UTC(2026, 10, 11, 1, 0))
+  const seen: Date[][] = []
+  w.deps.standstills = (since, now) => {
+    seen.push([since, now])
+    return Promise.resolve([{ group: `Acme`, startedAt, endedAt: null, causes: [`paused`] }])
+  }
+  const outcome = await main([`--since`, `6h`], w.deps)
+  expect(seen).toEqual([[new Date(NOW.getTime() - 6 * 3_600_000), NOW]])
+  expect(outcome.text).toContain(
+    `\nStood still\n- Group Acme, since 2026-11-11 01:00 UTC, still going: "paused"\n`,
+  )
+  w.deps.standstills = () => Promise.resolve([])
+  const none = await main([`--store`], w.deps)
+  expect(none.text).not.toContain(`Stood still`)
+  expect(`standstills` in w.stored[0].facts).toBe(false)
+  for (
+    const fail of [() => Promise.reject(new Error(`unreadable`)), () => {
+      throw new Error(`no`)
+    }]
+  ) {
+    w.deps.standstills = fail
+    expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
+  }
+})
+
 /** A reader of names on which `acme/shop` is now `acme/store`. */
 const toStore = () => Promise.resolve(renamer(new Map([[`acme/shop`, `acme/store`]])))
 

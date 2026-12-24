@@ -351,8 +351,10 @@ Deno.test(`text an agent or a person wrote is quoted word for word`, () => {
     blocked: [{ issue: `acme/seed#1`, reason: said, runId: null }],
     obstacles: [{ issue: `acme/seed#2`, title: said }],
     paused: said,
+    standstills: [stretch(`Acme`, `21T13:04`, null, [said])],
   }
   const shown = renameDigest(facts, toStore)
+  expect(shown.standstills).toEqual(facts.standstills)
   expect(shown.runs[0].answer).toEqual(facts.runs[0].answer)
   expect([shown.notes, shown.blocked, shown.obstacles, shown.paused])
     .toEqual([facts.notes, facts.blocked, facts.obstacles, facts.paused])
@@ -367,6 +369,47 @@ Deno.test(`two names of one repository share one heading`, () => {
 
 Deno.test(`a digest with no rename reads the same`, () => {
   expect(digestText(renameDigest(FULL, renamer(new Map())))).toBe(FULL_TEXT)
+})
+
+/** The stretch of `group` from `from` to `to` (still going when `null`), with `causes`. */
+const stretch = (group: string, from: string, to: string | null, causes: string[]) => ({
+  group,
+  startedAt: new Date(`2026-12-${from}:00Z`),
+  endedAt: to === null ? null : new Date(`2026-12-${to}:00Z`),
+  causes,
+})
+
+Deno.test(`each stretch names its group, times and causes in order, after the bottlenecks`, () => {
+  const standstills = [
+    stretch(`NeatSoft`, `21T13:04`, `21T16:28`, [`first cause`, `then this`]),
+    stretch(`Personal`, `24T02:08`, null, [`cause`]),
+  ]
+  const section = [
+    ``,
+    ``,
+    `Stood still`,
+    `- Group NeatSoft, 2026-12-21 13:04 UTC to 2026-12-21 16:28 UTC: "first cause", then "then this"`,
+    `- Group Personal, since 2026-12-24 02:08 UTC, still going: "cause"`,
+  ].join(`\n`)
+  const text = digestText({ ...FULL, standstills })
+  expect(text).toContain(section)
+  expect(text.replace(section, ``)).toBe(FULL_TEXT)
+  expect(text.indexOf(`\nBottlenecks\n`)).toBeLessThan(text.indexOf(`\nStood still\n`))
+  expect(text.indexOf(`\nStood still\n`)).toBeLessThan(text.indexOf(`\nThe loop is `))
+})
+
+Deno.test(`an empty stretch list leaves the section out`, () => {
+  expect(digestText({ ...QUIET, standstills: [] })).toBe(QUIET_TEXT)
+})
+
+Deno.test(`a stretch's group name and causes cannot start a line of their own`, () => {
+  const standstills = [
+    stretch(`Neat\nSoft`, `21T13:04`, null, [`held: "CPU"\n- Group Fake, still going`]),
+  ]
+  expect(digestText({ ...QUIET, standstills }).split(`\n`)).toContain(
+    `- Group Neat Soft, since 2026-12-21 13:04 UTC, still going: ` +
+      `"held: \\"CPU\\" - Group Fake, still going"`,
+  )
 })
 
 Deno.test(`no group sections read adds nothing to the report`, () => {

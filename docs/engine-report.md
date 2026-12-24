@@ -32,7 +32,7 @@ from this instance as well:
   engines, and counts once, as the mirror's.
 - Today's spend and the sum of the group limits (item 2 below), the slowest steps, which the
   [transcript import](engine-import.md) writes (item 6 below), and, while a project is live, the
-  engine's own pause (item 7 below), and the groups with their limits and holds (item 8 below).
+  engine's own pause (item 8 below), and the groups with their limits and holds (item 9 below).
 
 The report goes to no push: the owner reads it in the panel ([The push](#the-push)).
 
@@ -135,9 +135,14 @@ Then, in this order, each section only when it has something:
    read`. A reader that fails leaves the section out. The report files no sync issue.
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
    steps.
-7. Whether the loop is paused, and why: the [engine's own pause](engine-pause.md) while any project
+7. **Stood still**: each stretch of 3 hours or more in which a group
+   [stood still](engine-queue.md#standstill-pushes) during the window, oldest first, with its start,
+   its end or `still going`, and each cause in the order it began, as `- Group Acme, 2026-12-21 13:04
+   UTC to 2026-12-21 16:28 UTC: "first cause", then "second cause"`. A stretch that began before the
+   window keeps its true start. A reader that fails leaves the section out.
+8. Whether the loop is paused, and why: the [engine's own pause](engine-pause.md) while any project
    is live, else the mirrored one.
-8. **Groups**: one section per live group, by name, headed `Group <name>`: its runs of the window,
+9. **Groups**: one section per live group, by name, headed `Group <name>`: its runs of the window,
    its merged issues and what those runs cost (`- 12 runs, 3 merged, $14.20 spent in the window`),
    then its spend today against its own daily limit, with `, held` once the spend has reached it
    (`- Today: $9.10 of $40, held`). A run counts for its project's group, else for the group of
@@ -145,10 +150,10 @@ Then, in this order, each section only when it has something:
    run's cost is its estimate until its cost is known. Last, a `No group` section counts the runs
    and merged issues of no group, when there are any. The old engine's digests have no such
    sections.
-9. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
-   run reads `(handed to merge)`), cost (a new-engine run's estimate until its cost is known, as
-   today's spend counts it), summary, PRs (as `PR owner/repo#n`), notes, what it needs
-   from the owner, a reported injection, and what a running one does now.
+10. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
+    run reads `(handed to merge)`), cost (a new-engine run's estimate until its cost is known, as
+    today's spend counts it), summary, PRs (as `PR owner/repo#n`), notes, what it needs
+    from the owner, a reported injection, and what a running one does now.
 
 Text a run wrote is quoted with its id, on one line, at most 300 characters, so it cannot pass for
 the report's own line.
