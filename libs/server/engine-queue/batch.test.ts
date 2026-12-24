@@ -659,6 +659,8 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
         { isDraft: true },
         { comments: [] },
         { statusCheckRollup: [{ context: `ci`, state: `FAILURE` }] },
+        { mergeable: `MERGEABLE`, mergeStateStatus: `BEHIND` },
+        { mergeable: `MERGEABLE`, mergeStateStatus: `DIRTY` },
         { comments: [...original.comments, { author, body: `<!-- agent -->\nReview failed` }] },
       ]
     ) expect(await status(patch)).toBe(`failed`)

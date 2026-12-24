@@ -121,6 +121,7 @@ export function batchGit(exec: Exec, scratch: ScratchPorts, ci: CiPipelines) {
     if (
       view.state !== `OPEN` || view.isDraft || !view.comments || view.comments.length >= 100 ||
       gatePassedHead(view.comments) !== plan.head || view.mergeable === `CONFLICTING` ||
+      [`BEHIND`, `DIRTY`].includes(view.mergeStateStatus) ||
       checks.some((c) => RED_CHECK.includes(checkState(c)))
     ) return `failed`
     if (
