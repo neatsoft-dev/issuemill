@@ -671,6 +671,13 @@ describe(`Now's rows`, () => {
     )
   })
 
+  it(`draws the first line, then Today's spend, ratio and digests link, in that order`, async () => {
+    await mount()
+    const blocks = [`now-first-line`, `now-group-limits`, `now-merged`, `now-digests`]
+    const drawn = document.querySelectorAll(blocks.map((name) => `[data-e2e="${name}"]`).join())
+    expect([...drawn].map((block) => block.getAttribute(`data-e2e`))).toEqual(blocks)
+  })
+
   it(`turns the bar red while a group is held, below the limits' sum too`, async () => {
     await mount({ overview: overview({ banner: { ...overview().banner, held: [NEATSOFT] } }) })
     expect(barFill()).toContain(`bg-danger`)
