@@ -1541,7 +1541,7 @@ pipeline, its failed steps are read, service containers left out:
 
 | What the pipelines show                                                              | Result                                 |
 | ------------------------------------------------------------------------------------ | -------------------------------------- |
-| A pipeline unread                                                                    | A lead run                             |
+| A pipeline unread                                                                    | Held up to 3 consecutive passes, then a lead run |
 | A pipeline ended `killed` or `canceled` that ran its repository's whole time limit   | A lead run, no log read, no restart    |
 | A pipeline Woodpecker ended `killed` or `canceled`, no step in it `failure`/`error`  | Canceled, no log read                  |
 | Every red pipeline was canceled, and another full run is active                      | Wait for the active run                |

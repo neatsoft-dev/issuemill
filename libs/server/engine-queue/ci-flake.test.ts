@@ -1184,7 +1184,6 @@ Deno.test(`a load step beside a step failing in a file the PR changes goes to a 
 for (
   const [name, setup, urls] of [
     [`a red check that is no Woodpecker pipeline`, () => {}, [`https://github.com/x`]],
-    [`a pipeline that cannot be read`, () => {}, [URL]],
     [`a pipeline with no failed step`, (ci) => ci.pipelines.set(`3/41`, pipelineOf([])), [URL]],
     [
       `a failed step with no id`,
@@ -1204,6 +1203,34 @@ for (
     expect((await judgeRed(ci, REPO, urls)).kind).toBe(RedKind.Lead)
   })
 }
+
+Deno.test(`a pipeline that cannot be read returns Unread`, async () => {
+  const ci = fakeCi()
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
+    kind: RedKind.Unread,
+    reason: `Woodpecker could not read ${URL}`,
+  })
+})
+
+Deno.test(`a second Woodpecker pipeline that cannot be read returns Unread`, async () => {
+  const second = `https://ci.example.com/repos/3/pipeline/42`
+  for (const status of [`canceled`, `failure`]) {
+    const ci = fakeCi()
+    ci.pipelines.set(`3/41`, pipelineOf([[`test`, status, 7]], status))
+    expect(await judgeRed(ci, REPO, [URL, second])).toEqual({
+      kind: RedKind.Unread,
+      reason: `Woodpecker could not read ${second}`,
+    })
+  }
+})
+
+Deno.test(`an unread Woodpecker pipeline beside a non-Woodpecker check goes to a lead`, async () => {
+  const ci = fakeCi()
+  expect(await judgeRed(ci, REPO, [URL, `https://github.com/x`])).toEqual({
+    kind: RedKind.Lead,
+    reason: `a red check runs on a CI the engine cannot restart`,
+  })
+})
 
 // This machine's Woodpecker.
 

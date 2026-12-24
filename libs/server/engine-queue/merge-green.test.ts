@@ -21,6 +21,7 @@ import {
   type Diagnosis,
   type LeadRoom,
   MAX_PENDING_MS,
+  MAX_UNREAD_PIPELINES,
   MergeAct,
   type MergeCandidate,
   mergeCandidates,
@@ -3464,7 +3465,9 @@ Deno.test(`a red PR takes the old path when its pipeline cannot be read or has n
     f.ci.pipelines.delete(`3/41`)
   })
   expect(unread.log.join(`\n`)).not.toContain(`also failed on main`)
-  expect(unread.leads.started.length).toBe(1)
+  expect(unread.log.join(`\n`)).toContain(`held: Woodpecker could not read`)
+  expect(unread.log.join(`\n`)).toContain(`1 of ${MAX_UNREAD_PIPELINES} tries`)
+  expect(unread.leads.started.length).toBe(0)
   const noStep = await run([candidate({ redFix: FIX })], (gh, f) => {
     redOnRedMain([`test`])(gh, f)
     f.ci.pipelines.set(`3/41`, pipelineOf([[`test`, `success`, 7]]))
@@ -7833,7 +7836,19 @@ Deno.test(`#1806 D: a head red only on a wip check is never held on a remembered
       undefined,
       { ...leftBy(true, RedAct.Lead, RedAct.Retaken), diagnosed },
     )
-  const first = await pass()
+  const failed = {
+    commit: HEAD,
+    started: 1,
+    finished: 1797894820,
+    timeout: 60,
+    status: `failure`,
+    workflows: [{
+      name: `wip`,
+      state: `failure`,
+      children: [{ name: `git`, state: `failure`, id: 7 }],
+    }],
+  }
+  const first = await pass(failed)
   expect(first.log).toEqual([AWAITS])
   const second = await pass(canceled)
   expect(mergesOf(second.writes)).toHaveLength(1)
@@ -8024,6 +8039,195 @@ Deno.test(`#1806 a PR the time budget leaves uninspected keeps its place for mai
   )
   expect(log.join(`\n`)).toContain(`1 not inspected`)
   expect([...mainQueue.keys()]).toEqual([PR, six])
+})
+
+Deno.test(`#2170 an unread pipeline holds without starting a lead run or recording restart end`, async () => {
+  const { ci, heads, leads, log } = await run([candidate()], (gh, f) => {
+    gh.mergeViews.set(PR, redView())
+    f.ci.pipelines.delete(`3/41`)
+  })
+  expect(log.join(`\n`)).toContain(
+    `held: Woodpecker could not read ${RED_URL} (1 of ${MAX_UNREAD_PIPELINES} tries at ${
+      HEAD.slice(0, 7)
+    })`,
+  )
+  expect(leads.started).toEqual([])
+  expect(ci.restarts).toEqual([])
+  expect([...heads.ends.entries()]).toEqual([])
+})
+
+Deno.test(`#2170 a canceled wip pipeline unreadable once merges on the next pass`, async () => {
+  const wip = {
+    name: `wip`,
+    state: `skipped`,
+    children: [`git`, `check`, `secrets`].map((name) => ({ name, state: `canceled` })),
+  }
+  const unstarted = {
+    commit: HEAD,
+    started: 0,
+    finished: 1797894820,
+    timeout: 60,
+    status: `canceled`,
+    workflows: [wip],
+  }
+  const rollup = [{ ...RED_WIP, state: `ERROR` }, status(CI), status(BROWSER)]
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  const first = await run(
+    [listed()],
+    (gh) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+    },
+    undefined,
+    fakes,
+  )
+  expect(first.leads.started).toEqual([])
+  expect(first.ci.restarts).toEqual([])
+  expect(first.log.join(`\n`)).toContain(`held: Woodpecker could not read`)
+  expect(first.log.join(`\n`)).toContain(`1 of ${MAX_UNREAD_PIPELINES} tries`)
+
+  const second = await run(
+    [listed()],
+    (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+      ci.pipelines.set(`3/40`, unstarted)
+    },
+    undefined,
+    fakes,
+  )
+  expect(second.writes.some((argv) => argv[2] === `merge`)).toBe(true)
+  expect(second.leads.started).toEqual([])
+  expect(second.ci.restarts).toEqual([])
+  expect(second.heads.rows.has(`${PR}@${HEAD}:${RedAct.PipelineUnread}`)).toBe(false)
+})
+
+Deno.test(`#2170 unread pipelines escalate to a lead run on the ${MAX_UNREAD_PIPELINES}rd consecutive pass`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  await fakes.heads.claim(PR, HEAD, RedAct.Restarted, candidate().item)
+  const setup = (gh: FakeGh) => {
+    gh.mergeViews.set(PR, redView())
+  }
+  const first = await run([candidate()], setup, undefined, fakes)
+  expect(first.leads.started).toEqual([])
+  expect([...first.heads.ends.entries()]).toEqual([])
+  expect(first.log.join(`\n`)).toContain(`1 of ${MAX_UNREAD_PIPELINES} tries`)
+
+  const second = await run([candidate()], setup, undefined, fakes)
+  expect(second.leads.started).toEqual([])
+  expect([...second.heads.ends.entries()]).toEqual([])
+  expect(second.log.join(`\n`)).toContain(`2 of ${MAX_UNREAD_PIPELINES} tries`)
+
+  const third = await run([candidate()], setup, undefined, fakes)
+  expect(third.leads.started.length).toBe(1)
+  expect(third.leads.started[0].reason).toContain(`Woodpecker could not read ${RED_URL}`)
+  expect(third.heads.ends.get(`${PR}@${HEAD}`)).toBe(false)
+})
+
+Deno.test(`#2170 a readable pipeline resets the consecutive unread streak`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  const first = await run(
+    [candidate()],
+    (gh) => {
+      gh.mergeViews.set(PR, redView())
+    },
+    undefined,
+    fakes,
+  )
+  expect(first.log.join(`\n`)).toContain(`1 of ${MAX_UNREAD_PIPELINES} tries`)
+
+  const second = await run(
+    [candidate()],
+    (gh, { ci }) => {
+      gh.mergeViews.set(PR, redView())
+      ci.pipelines.set(`3/41`, {
+        commit: HEAD,
+        status: `canceled`,
+        started: 10,
+        finished: 20,
+        timeout: 60,
+        workflows: [],
+      })
+    },
+    undefined,
+    fakes,
+  )
+  expect(second.ci.restarts.length).toBe(1)
+  expect(second.heads.rows.has(`${PR}@${HEAD}:${RedAct.PipelineUnread}`)).toBe(false)
+
+  const third = await run(
+    [candidate()],
+    (gh, { ci }) => {
+      gh.mergeViews.set(PR, redView())
+      ci.pipelines.delete(`3/41`)
+    },
+    undefined,
+    fakes,
+  )
+  expect(third.leads.started).toEqual([])
+  expect(third.log.join(`\n`)).toContain(`1 of ${MAX_UNREAD_PIPELINES} tries`)
+})
+
+for (
+  const [hold, setup] of [
+    [`red like main`, (gh: FakeGh, f: Fakes) => {
+      redOnRedMain([`test`])(gh, f)
+      batch(gh, [snapshot({}, `FAILURE`, [{ ...status(CI, `FAILURE`), targetUrl: RED_URL }])])
+    }],
+    [`pending`, (gh: FakeGh) => batch(gh, [snapshot()])],
+    [`green under a red main`, (gh: FakeGh) => {
+      gh.mainCommits.set(REPO, redMain())
+      batch(gh, [green()])
+    }],
+  ] as const
+) {
+  Deno.test(`#2170 a batch snapshot hold, ${hold}, resets the consecutive unread streak`, async () => {
+    const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+    await fakes.heads.tally(PR, HEAD, RedAct.PipelineUnread)
+    const { log } = await run([candidate({ redFix: FIX })], setup, undefined, fakes)
+    expect(log.join(`\n`)).toContain(`held: `)
+    expect(mergeReads(fakes.gh, PR)).toBe(0)
+    expect(fakes.heads.rows.has(`${PR}@${HEAD}:${RedAct.PipelineUnread}`)).toBe(false)
+  })
+}
+
+Deno.test(`#2170 a green head GitHub calls UNKNOWN resets the unread streak though its second read never runs`, async () => {
+  const stop = new AbortController()
+  const heads = fakeRedHeads()
+  await heads.tally(PR, HEAD, RedAct.PipelineUnread)
+  await run(
+    [candidate()],
+    (gh) => gh.mergeViews.set(PR, view({ mergeable: `UNKNOWN` })),
+    undefined,
+    {
+      gh: fakeGh(),
+      ci: fakeCi(),
+      heads,
+      leads: fakeLeads(),
+      signal: stop.signal,
+      wait: () => Promise.resolve(stop.abort()),
+    },
+  )
+  expect(heads.rows.has(`${PR}@${HEAD}:${RedAct.PipelineUnread}`)).toBe(false)
+})
+
+Deno.test(`#2170 a red head GitHub first calls UNKNOWN on every pass still gets its lead run`, async () => {
+  const gh = fakeGh()
+  const fakes = {
+    gh,
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    wait: () => Promise.resolve(void gh.mergeViews.set(PR, redView())),
+  }
+  for (let pass = 1; pass <= MAX_UNREAD_PIPELINES; pass++) {
+    expect(fakes.leads.started).toEqual([])
+    await run(
+      [candidate()],
+      () => gh.mergeViews.set(PR, redView({ mergeable: `UNKNOWN` })),
+      undefined,
+      fakes,
+    )
+  }
+  expect(fakes.leads.started.length).toBe(1)
 })
 
 const stoppedHere = () => candidate({ stopped: `broken CI` })

@@ -3313,7 +3313,7 @@ CREATE TABLE ci_red_heads (
     ended_at TIMESTAMPTZ(3),
     green BOOLEAN,
     PRIMARY KEY (pr, head, act),
-    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 12)
+    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 13)
 );
 
 -- How each restarted head ended, for the retro (docs/engine-lessons.md), without refused restarts.

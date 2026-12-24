@@ -136,6 +136,12 @@ const STUCK_SOURCE = `merge-green: stuck`
  */
 export const MAX_MERGE_FAILURES = 12
 
+/**
+ * Consecutive passes on which Woodpecker cannot read a red pipeline before a lead run takes the
+ * head.
+ */
+export const MAX_UNREAD_PIPELINES = 3
+
 /** What `gh pr merge` prints when GitHub refuses the merge because the branch is behind its base. */
 const BEHIND_ERROR = /not up to date|out of date/i
 
@@ -657,6 +663,12 @@ export enum RedAct {
    */
   MainMerged = 11,
   // 12 is retired (spy4x/issuemill#1969) and must not be reused.
+  /**
+   * Woodpecker could not answer for a red pipeline on this head; the row counts consecutive
+   * unreadable passes until {@link MAX_UNREAD_PIPELINES}, when a lead run takes the head.
+   * A read that shows the head not red, or reads its pipelines, resets it.
+   */
+  PipelineUnread = 13,
 }
 
 /** Where the lead run of a red head stands, as {@link RedHeads.lead} reads it. */
@@ -1054,8 +1066,11 @@ async function heldForMain(
  * of a merge that pushed nothing stays. With `deps.updates`, the merge and what follows it run off
  * the pass ({@link offPass}), and the pass gets a line saying so.
  * A PR reserves one CI slot for the merge or restart, including a fallback restart.
- * A red judged here, not a canceled one, ends an earlier restart of the head as red
- * ({@link RedHeads.recordEnd}), whatever follows.
+ * A red judged here, not a canceled one or an unread pipeline still under
+ * {@link MAX_UNREAD_PIPELINES}, ends an earlier restart of the head as red
+ * ({@link RedHeads.recordEnd}), whatever follows. When Woodpecker cannot read a red pipeline,
+ * {@link RedAct.PipelineUnread} counts consecutive unreadable passes and holds the head until
+ * {@link MAX_UNREAD_PIPELINES}, when it starts a lead run; any readable pass resets the count.
  */
 async function settleRed(
   pr: MergeCandidate,
@@ -1066,10 +1081,16 @@ async function settleRed(
 ): Promise<string> {
   const repo = repoOf(pr.pr)
   const onMain = await heldForMain(pr, main, urls, deps)
-  if (onMain !== null) return onMain
+  if (onMain !== null) {
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
+    return onMain
+  }
   // Two full pipelines of one head post one status context, so a red one can hide one that runs.
   const waiting = await awaitFullRun(pr, deps)
-  if (waiting !== null) return waiting
+  if (waiting !== null) {
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
+    return waiting
+  }
   const call = await judgeRed(
     deps.ci,
     repo,
@@ -1078,6 +1099,14 @@ async function settleRed(
     (path) => deps.github.mainFile(repo, path, pr.head),
   )
   const head = pr.head.slice(0, 7)
+  if (call.kind === RedKind.Unread) {
+    const { count } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.PipelineUnread)
+    if (count < MAX_UNREAD_PIPELINES) {
+      return `held: ${call.reason} (${count} of ${MAX_UNREAD_PIPELINES} tries at ${head})`
+    }
+  } else {
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
+  }
   if (call.kind === RedKind.Canceled) return await settleCanceled(pr, call.pipelines, deps)
   // Before any hold for room or CI. A head this sweep restarts has no record yet, so it stays open.
   await deps.redHeads.recordEnd(pr.pr, pr.head, false)
@@ -1101,7 +1130,7 @@ async function settleRed(
     })
     return started?.line ?? tookHead(head)
   }
-  if (call.kind === RedKind.Lead) return await lead(call.reason)
+  if (call.kind === RedKind.Unread || call.kind === RedKind.Lead) return await lead(call.reason)
   const at = `commits` in main ? deciding(main.commits) : null
   const green = `commits` in main && at !== null && main.commits[at].state === MAIN_GREEN
   const restarted = await deps.redHeads.has(pr.pr, pr.head, RedAct.Restarted)
@@ -1933,6 +1962,7 @@ async function snapshotDecision(
       return { line: MAIN_WAIT, checks, pending: false }
     }
     const line = await heldForMain(pr, await readMain(repo, deps), urls, deps)
+    if (line) await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
     return line && { line, checks, pending: false }
   }
   if (
@@ -2005,6 +2035,11 @@ async function settlePull(
   // A running lead holds its head.
   const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item)
   if (lead === LeadState.Live) return [`${pr.pr} ${tookHead(pr.head.slice(0, 7))}`]
+  // Whatever holds a head the snapshot shows not red, its red pipeline is no longer unread in a row.
+  const listed = snapshotRollup(pr.head, deps.snapshots.get(pr.pr))
+  if (defer.includes(Defer.Merge) && listed && !RED.includes(listed.state)) {
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
+  }
   // After two attempts, the recovery sweep owns diagnosis.
   if (lead === LeadState.Ended && !await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken)) {
     const noRoom = await roomHold(pr, deps)
@@ -2041,10 +2076,15 @@ async function settlePull(
   }
   if (defer.includes(Defer.Fresh)) return Defer.Fresh
   const view = await deps.github.mergeView(pr.pr)
+  const rollup = await mergeChecks(view, deps.ci)
+  // Read from the checks: `verdict` holds a red head for other reasons before it calls it red.
+  const red = !rollup.every(isWip) && redChecks(rollup)
+  if (view.headRefOid === pr.head && !red) {
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
+  }
   if (view.mergeable === `UNKNOWN` && defer.includes(Defer.Unknown)) return Defer.Unknown
   const repo = repoOf(pr.pr)
   const main = await readMain(repo, deps)
-  const rollup = await mergeChecks(view, deps.ci)
   if (view.headRefOid === pr.head && !checksHold(rollup, pr.checks)) {
     await deps.redHeads.recordEnd(pr.pr, pr.head, true)
   }

@@ -872,6 +872,11 @@ export enum RedKind {
    * lockfile: main's fix can turn it green, so `merge-green.ts` may merge the base branch in.
    */
   Audit,
+  /**
+   * Woodpecker could not answer for a red pipeline: `merge-green.ts` holds and reads again on
+   * later passes before starting a lead run.
+   */
+  Unread,
 }
 
 /** The call on one PR's red checks. */
@@ -882,6 +887,7 @@ export type RedCall =
   | { kind: RedKind.Canceled; pipelines: PipelineRef[] }
   /** `reason` is for the lead run, when the base branch cannot be merged in. */
   | { kind: RedKind.Audit; reason: string }
+  | { kind: RedKind.Unread; reason: string }
 
 /** A dependency lockfile's path, by its whole name, in any folder. */
 const LOCKFILE =
@@ -1019,9 +1025,11 @@ function untouchedInPr(files: readonly string[], changed: readonly string[] | nu
  * GitHub Actions job of `repo`, their runs' failed jobs are re-run, without a log read: a second red
  * on the same head goes to a lead run (`merge-green.ts`). A mix of GitHub Actions and another CI
  * goes to a lead run. Otherwise each must be a pipeline on the installation's Woodpecker
- * (`ENGINE_WOODPECKER_URL`): a check that is
- * none, a pipeline that cannot be read or lists no failed step, a step with no id and an unreadable
- * log all go to a lead run. A step Woodpecker killed out of memory ({@link oomKilled}) is an `oom`
+ * (`ENGINE_WOODPECKER_URL`): a check that is none, a pipeline that lists no failed step, a step
+ * with no id and an unreadable log all go to a lead run. A pipeline that Woodpecker cannot answer
+ * for returns {@link RedKind.Unread} so `merge-green.ts` holds and reads again before starting a
+ * lead run. A non-Woodpecker check goes to a lead run even beside an unreadable Woodpecker
+ * pipeline. A step Woodpecker killed out of memory ({@link oomKilled}) is an `oom`
  * fault without a log read, and is left out of the next check. A pipeline whose other failed steps
  * are all {@link DETERMINISTIC} goes to a lead run without a log read, as does any log that shows
  * no passing fault, whose failing tests the reason quotes. Only when every other step's log ends
@@ -1058,15 +1066,17 @@ export async function judgeRed(
   if (runs.some((run) => run !== null)) {
     return lead(`its red checks run on GitHub Actions and another CI, so none was restarted`)
   }
+  if (urls.some((url) => !pipelineRef(url))) {
+    return lead(`a red check runs on a CI the engine cannot restart`)
+  }
   const reads: { ref: PipelineRef; steps: Step[] }[] = []
   // By `id/number`: two red workflows of one pipeline name it once.
   const canceled = new Map<string, PipelineRef>()
   for (const url of urls) {
-    const ref = pipelineRef(url)
-    if (!ref) return lead(`a red check runs on a CI the engine cannot restart`)
+    const ref = pipelineRef(url)!
     const pipeline = await ci.pipeline(ref)
     const where = pipelineAddress(url)
-    if (!pipeline) return lead(`Woodpecker could not read ${where}`)
+    if (!pipeline) return { kind: RedKind.Unread, reason: `Woodpecker could not read ${where}` }
     if (timedOut(pipeline)) {
       return lead(
         `${where} ran past its ${pipeline.timeout}-minute time limit, so it was not restarted`,

@@ -2680,6 +2680,16 @@ Deno.test(`a tallied act counts each record and keeps the time of the first`, as
   })
 })
 
+Deno.test(`RedAct.PipelineUnread is accepted by ci_red_heads_act_check`, async () => {
+  await withSchema(async (sql) => {
+    const heads = redHeads(sql, () => NOW)
+    expect(await heads.tally(GATE_PR, GATE_HEAD, RedAct.PipelineUnread)).toEqual({
+      count: 1,
+      since: NOW,
+    })
+  })
+})
+
 Deno.test(`a red head's lead run that ended with any status gives the head back once`, async () => {
   await withSchema(async (sql) => {
     const heads = redHeads(sql, () => NOW)
@@ -2848,6 +2858,7 @@ Deno.test(`#1806 a restarted dispatcher holds a diagnosed head for an hour with 
     const fake = await redAfterTwoLeads(sql)
     await sql`INSERT INTO red_diagnoses (pr, key, at) VALUES ('acme/shop#99', 'gone', ${NOW})`
     const ci = fakeCi()
+    ci.pipelines.set(`3/41`, pipelineOf([[`lint`, `failure`, 7]]))
     const later = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000)
     // The merge's own PR reads: the tick's gate check reads other fields.
     const reads = () => [
