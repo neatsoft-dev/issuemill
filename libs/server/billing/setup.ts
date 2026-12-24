@@ -299,6 +299,13 @@ export function createFakeBilling(
         value: { id: `cs_fake_${uuidV7()}`, url: request.successUrl },
       })
     },
+    // One-time purchases are not sold here; match Stripe's answer when no products are configured.
+    createPurchaseCheckout() {
+      return Promise.resolve({
+        ok: false,
+        error: { code: "unknown_plan", message: "unknown product", status: null },
+      })
+    },
     // Nothing is billed in development, so the change is only answered: the subscription as it
     // would stand, on the Pro plan.
     updateQuantity(request) {
@@ -348,6 +355,21 @@ export function createFakeBilling(
           refunded: done,
         },
       }
+    },
+    readFirstPayment() {
+      return Promise.resolve({ ok: true, value: null })
+    },
+    creditBalance(request) {
+      const currency = request.currency.toUpperCase()
+      return Promise.resolve({
+        ok: true,
+        value: {
+          id: `cbtxn_fake_${uuidV7()}`,
+          amount: request.amount,
+          currency,
+          decimals: currencyDecimals(currency),
+        },
+      })
     },
     refundPayment(request) {
       const again = refunds.get(request.idempotencyKey)

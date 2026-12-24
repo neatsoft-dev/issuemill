@@ -250,6 +250,46 @@ describe("billing configuration", () => {
     })
   })
 
+  it("refuses one-time purchase checkout, reports no first payment, and credits balance in development", async () => {
+    const billing = createFakeBilling("price_dev")
+
+    const purchase = await billing.createPurchaseCheckout({
+      productId: "credits",
+      successUrl: "https://app.example.com/ok",
+      cancelUrl: "https://app.example.com/no",
+    })
+    const firstPayment = await billing.readFirstPayment({ customerId: "cus_fake" })
+    const usdCredit = await billing.creditBalance({
+      customerId: "cus_fake",
+      amount: 500,
+      currency: "usd",
+      idempotencyKey: "credit-usd-1",
+    })
+    const jpyCredit = await billing.creditBalance({
+      customerId: "cus_fake",
+      amount: 1200,
+      currency: "jpy",
+      idempotencyKey: "credit-jpy-1",
+    })
+
+    expect(purchase).toEqual({
+      ok: false,
+      error: { code: "unknown_plan", message: "unknown product", status: null },
+    })
+    expect(firstPayment).toEqual({ ok: true, value: null })
+    expect(usdCredit).toMatchObject({
+      ok: true,
+      value: { amount: 500, currency: "USD", decimals: 2 },
+    })
+    expect(jpyCredit).toMatchObject({
+      ok: true,
+      value: { amount: 1200, currency: "JPY", decimals: 0 },
+    })
+    if (!usdCredit.ok) throw new Error("expected a balance credit")
+    expect(usdCredit.value.id.startsWith("cbtxn_fake_")).toBe(true)
+    expect(isUuid(usdCredit.value.id.slice("cbtxn_fake_".length), 7)).toBe(true)
+  })
+
   it("links a test key to Stripe's test dashboard and a live key to the live one", () => {
     expect(stripeDashboardUrl("sk_test_x")).toBe("https://dashboard.stripe.com/test")
     expect(stripeDashboardUrl("rk_test_x")).toBe("https://dashboard.stripe.com/test")

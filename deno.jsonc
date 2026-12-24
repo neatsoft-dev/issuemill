@@ -628,29 +628,24 @@
     // #endregion Aliases
 
     // #region Dependencies
-    // spy4x/ts-libs 1.143.1, built on postgres.js 4.2.0 (spy4x/issuemill#1121).
+    // spy4x/ts-libs 1.156.0, built on postgres.js 4.2.0 (spy4x/issuemill#1121).
     // hono, postgres and arktype below must stay on the exact versions these packages were
     // published with, or two copies load and their types stop matching.
-    "@spy4x/validation": "jsr:@spy4x/validation@1.143.1",
-    "@spy4x/platform": "jsr:@spy4x/platform@1.148.0",
-    "@spy4x/server": "jsr:@spy4x/server@1.143.1",
-    // Short-term pin: only the Valkey store takes 1.153.1, which retries the first connection
-    // (spy4x/issuemill#1811). The rest of `server` 1.153.1 needs the `subscriber_send_locks` table,
-    // so drop this entry when Seed's migration for it arrives and `server` moves as a whole.
-    "@spy4x/server/kv": "jsr:@spy4x/server@1.153.1/kv",
-    "@spy4x/realtime": "jsr:@spy4x/realtime@1.143.1",
+    "@spy4x/validation": "jsr:@spy4x/validation@1.156.0",
+    "@spy4x/platform": "jsr:@spy4x/platform@1.156.0",
+    "@spy4x/server": "jsr:@spy4x/server@1.156.0",
+    "@spy4x/realtime": "jsr:@spy4x/realtime@1.156.0",
     // The codec an old page still runs, which apps/spa/src/realtime/index.test.ts checks against.
     // Named here, not inline, so `deno install` keeps it in deno.lock.
     "@spy4x/realtime-1.91": "jsr:@spy4x/realtime@1.91.0",
-    "@spy4x/integrations": "jsr:@spy4x/integrations@1.143.1",
-    "@spy4x/email": "jsr:@spy4x/email@1.143.1",
-    "@spy4x/net": "jsr:@spy4x/net@1.143.1",
-    "@spy4x/billing": "jsr:@spy4x/billing@1.143.1",
-    // Ahead of the rest: preact-components 19.4.0 takes it as `^1.153.1`.
-    "@spy4x/time": "jsr:@spy4x/time@1.154.0",
+    "@spy4x/integrations": "jsr:@spy4x/integrations@1.156.0",
+    "@spy4x/email": "jsr:@spy4x/email@1.156.0",
+    "@spy4x/net": "jsr:@spy4x/net@1.156.0",
+    "@spy4x/billing": "jsr:@spy4x/billing@1.156.0",
+    "@spy4x/time": "jsr:@spy4x/time@1.156.0",
     // No app code imports search; preact-ui takes it as `^1.126.0`. Unpinned, it resolves to the
     // newest release, whose own `^` ranges pull a second, newer copy of every package above.
-    "@spy4x/search": "jsr:@spy4x/search@1.143.1",
+    "@spy4x/search": "jsr:@spy4x/search@1.156.0",
 
     // apps/api
     "hono": "jsr:@hono/hono@4.13.8",
@@ -699,7 +694,7 @@
     "@jsr/spy4x__preact-system": "npm:@jsr/spy4x__preact-system@19.4.0",
     // The npm name of `@spy4x/platform` above, for the same reason: every e2e spec takes `uuidV7`
     // from it. It moves with the `@spy4x/*` packages.
-    "@jsr/spy4x__platform": "npm:@jsr/spy4x__platform@1.148.0",
+    "@jsr/spy4x__platform": "npm:@jsr/spy4x__platform@1.156.0",
 
     // shared/types — 2.2.3 matches spy4x/ts-libs and spy4x/preact-components
     // (spy4x/preact-components#121)
