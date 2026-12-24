@@ -87,7 +87,7 @@ export interface EngineDeps {
    * usage reads it from its own files there (`Agent.readLimits`).
    */
   accountFiles: AccountFilesPort
-  /** The docker shim's folder (`infra/bin`), first on every run's `PATH`. */
+  /** The docker and gh shims' folder (`infra/bin`), first on every run's `PATH`. */
   binDir: string
   /** When the machine booted, or `null` when it cannot say. */
   bootedAt(): Promise<Date | null>

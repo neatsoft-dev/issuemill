@@ -334,6 +334,14 @@ Every run, the unit and `claude` alike, gets:
   starts only for those commands, reading anything but writing only the run's folder and running
   only the real docker (`libs/server/engine-runs/docker-label.ts`); any failure keeps the original
   arguments.
+- **The gh shim beside it.** `infra/bin/gh` execs the real `gh` with its arguments unchanged. When
+  neither `GH_TOKEN` nor `GITHUB_TOKEN` is set, it reads `GH_TOKEN` from
+  `~/.config/issuemill/github.env`, the file the engine's units read, and gives it to that `gh`
+  alone, so a locked keyring stops no run. Programs that `gh` starts itself, such as `git` or a
+  pager, inherit the token, as with any use of `GH_TOKEN`. Without the file, or without a token in
+  it, `gh` uses its own login. The shim works outside a run too, because some engine scripts start
+  `gh` with a scrubbed environment. A Codex read run gets no `HOME`, so it gets no login. When the
+  owner's `harness-rules` gh shim is on `PATH`, it still scans each post, once per call.
 - **Container removal at the end.** `finish`, however the run ended, removes every container
   labelled with its id (`docker ps -aq --filter label=agent-run=<id>`, then `docker rm -f`). A
   docker that is missing or fails records one error event, `removing containers failed: …`, and

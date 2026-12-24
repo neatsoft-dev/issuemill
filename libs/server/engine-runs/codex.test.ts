@@ -547,6 +547,12 @@ Deno.test(`a run's environment holds its CODEX_HOME and the gh shim, and no host
   expect(JSON.stringify(env)).not.toContain(`fake-`)
 })
 
+Deno.test(`a Codex read run gets no HOME, where infra/bin/gh would find the GitHub token`, () => {
+  const host = new Map([[`PATH`, `/usr/bin`], [`HOME`, HOME]])
+  const env = childEnv(host, REVIEW, codexAgent, `${HOME}/.config/codex-work`, PATHS)
+  expect(Object.keys(env).sort()).toEqual([`CODEX_HOME`, `LANG`, `LC_ALL`, `PATH`])
+})
+
 const tokenCount = (primary: unknown, secondary: unknown) =>
   JSON.stringify({
     timestamp: `2026-12-01T10:00:00.000Z`,

@@ -1,0 +1,64 @@
+#!/bin/sh
+# agent-run-gh-shim (this marker makes every copy skip the others, so two checkouts' shims on one
+# PATH never exec each other). The `gh` every engine run finds first on its PATH (`start` in
+# libs/server/engine-runs/lifecycle.ts puts this folder there): it execs the real gh, signed in from
+# the token file the engine's units read, so a locked keyring stops no run. Unlike the docker shim it
+# never asks for AGENT_RUN_ID: engine scripts start gh with a scrubbed environment (KEPT_ENV in
+# libs/server/engine-runs/run.ts) and need the login too. Design: docs/engine-runs.md, "Inside a run".
+
+# The owner's harness-rules shim (GH_SHIM_DIR in lifecycle.ts) must run once per call, and it execs
+# the first gh outside its own folder, which can be this one. Before this shim on PATH, it has run;
+# only after, it has not and goes first. Its folder is matched by name, because a Codex read run has
+# no HOME, and taking the folder for the real gh's would make the two exec each other forever.
+ours=
+ran=
+harness=
+real=
+set -f
+IFS=:
+for dir in $PATH; do
+  [ -f "$dir/gh" ] && [ -x "$dir/gh" ] || continue
+  case $dir in
+    */.claude/mods/harness-rules/bin | */.claude/mods/harness-rules/bin/)
+      if [ -z "$ours" ]; then
+        ran=1
+      elif [ -z "$ran" ]; then
+        harness=${harness:-$dir}
+      fi
+      ;;
+    *)
+      if head -c 100 "$dir/gh" | grep -q agent-run-gh-shim; then
+        ours=1
+      else
+        real=${real:-$dir/gh}
+      fi
+      ;;
+  esac
+done
+unset IFS
+if [ -n "$harness" ]; then
+  PATH=$harness:$PATH exec "$harness/gh" "$@"
+fi
+if [ -z "$real" ]; then
+  echo "gh: no gh on PATH besides the agent-run wrapper $0" >&2
+  exit 127
+fi
+
+# From here on a trace would print the token, and only the real gh may get it: builtins only.
+set +x
+file=$HOME/.config/issuemill/github.env
+if [ -z "$GH_TOKEN$GITHUB_TOKEN" ] && [ -n "$HOME" ] && [ -f "$file" ] && [ -r "$file" ]; then
+  # Data in systemd's EnvironmentFile format, never sourced: the last GH_TOKEN line wins.
+  token=
+  while read -r line || [ -n "$line" ]; do
+    case $line in GH_TOKEN=*) token=${line#GH_TOKEN=} ;; esac
+  done <"$file"
+  case $token in
+    \"*\") token=${token#\"} token=${token%\"} ;;
+    \'*\') token=${token#\'} token=${token%\'} ;;
+  esac
+  if [ -n "$token" ]; then
+    export GH_TOKEN="$token"
+  fi
+fi
+exec "$real" "$@"
