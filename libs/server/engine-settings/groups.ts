@@ -324,7 +324,10 @@ export async function readRunAccount(
          AND EXISTS (SELECT 1 FROM engine_accounts p
                       WHERE p.account = ${account} AND p.provider <> ${Provider.Claude})
          AND NOT EXISTS (SELECT 1 FROM engine_account_holds h
-                          WHERE h.account = a.account AND h.until > ${launch.now})`
+                          WHERE h.account = a.account AND h.until > ${launch.now})
+         AND NOT EXISTS (SELECT 1 FROM engine_account_pauses s
+                          WHERE s.account = a.account
+                            AND (s.until IS NULL OR s.until > ${launch.now}))`
     if (available.length === 1 && available[0].account !== account) {
       return { account, problem: null, pool: { claude: available[0].account, available } }
     }

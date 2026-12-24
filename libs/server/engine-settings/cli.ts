@@ -5,7 +5,7 @@
  * - `set <name> <value> [--project <name or repo>] [--group <name>] [--account <name>]
  *   [--until <time>]` changes one setting through its setter in this folder, as the owner, with the
  *   value it has just read as `expected` (`live`, `review`, `checks`, `merge-without-ci`,
- *   `merge-on-green` and `command` take none);
+ *   `merge-on-green` and `command` take none). `--until` ends a `pause` or an `account-pause`;
  * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
  *   moves an account with every project on it into a group.
  *
@@ -33,6 +33,7 @@ import {
   LoadLimitsBody,
   matchesClaudeAccount,
   MICROS_PER_USD,
+  PAUSE_REASON_MAX,
   PAUSE_UNTIL_MAX_DAYS,
   PauseBody,
   type Priorities,
@@ -62,6 +63,7 @@ import {
   readAccountCommands,
   setAccountCommand,
 } from "./account-command.ts"
+import { readAccountPauses, setAccountPause, type SetAccountPauseOutcome } from "./account-pause.ts"
 import type { ProjectActor } from "./add-project.ts"
 import {
   createGroup,
@@ -137,6 +139,8 @@ export interface EngineSettings {
   providers: Record<string, Provider>
   /** The command the usage ping runs as each Claude Code account that has one (`set command`). */
   commands: { account: string; command: string }[]
+  /** The accounts the owner pauses now (`set account-pause`), by name. */
+  accountPauses: { account: string; reason: string; until: string | null }[]
   usage: UsageReading[]
   projects: ProjectSettings[]
   groups: GroupSettings[]
@@ -206,6 +210,15 @@ export interface SettingsStore {
     value: string | null,
     actor: ProjectActor,
   ): Promise<AccountCommandChange>
+  /** Pauses `account` for the reason `value` until `until`, or resumes it with `null`. */
+  setAccountPause(
+    account: string,
+    value: string | null,
+    expected: string | null,
+    actor: ProjectActor,
+    until: Date | null,
+    now: Date,
+  ): Promise<SetAccountPauseOutcome>
   setGroupLimit(
     group: string,
     value: number,
@@ -411,6 +424,15 @@ const projectIn = (state: EngineSettings, name: string) =>
 export const NO_BUDGET = `there is no engine-wide budget any more: each group has its own daily ` +
   `limit; set it with "set group-limit <dollars> --group <name>"`
 
+/**
+ * Whether a pause's end `end` (`null`: none) is ahead of `now`, within
+ * {@link PAUSE_UNTIL_MAX_DAYS} days: the API's check.
+ */
+function endAhead(end: Date | null, now: Date): boolean {
+  const ahead = end === null ? 1 : end.getTime() - now.getTime()
+  return ahead > 0 && ahead <= PAUSE_UNTIL_MAX_DAYS * 86_400_000
+}
+
 /** Every setting by its name. */
 export const SETTINGS: Record<string, Setting> = {
   pause: {
@@ -418,12 +440,8 @@ export const SETTINGS: Record<string, Setting> = {
     async set({ store, state, value, until, actor, now }) {
       const payload = { value: reasonOrOff(value), expected: state.pause.reason, until }
       const body = checked(PauseBody, payload, `PAUSE_INVALID`)
-      // The API's check: an end ahead of now, within PAUSE_UNTIL_MAX_DAYS.
       const end = body.until ?? null
-      const ahead = end === null ? 1 : end.getTime() - now.getTime()
-      if (ahead <= 0 || ahead > PAUSE_UNTIL_MAX_DAYS * 86_400_000) {
-        throw new EngineError(`PAUSE_INVALID`)
-      }
+      if (!endAhead(end, now)) throw new EngineError(`PAUSE_INVALID`)
       const result = await store.setPause(body.value, body.expected, actor, end, now)
       if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
       return result.change
@@ -562,6 +580,29 @@ export const SETTINGS: Record<string, Setting> = {
       return store.setAccountCommand(account, command, actor)
     },
   },
+  "account-pause": {
+    perProject: false,
+    perAccount: true,
+    async set({ store, state, value, account, until, actor, now }) {
+      const expected = state.accountPauses.find((one) => one.account === account)?.reason ?? null
+      if (expected === null && !state.signedIn.includes(account)) {
+        throw new Refusal(`${account} has no sign-in on this machine; nothing was saved`)
+      }
+      const body = PauseBody({ value: reasonOrOff(value), expected, until })
+      if (body instanceof type.errors) throw new Refusal(BAD_ACCOUNT_PAUSE)
+      const end = body.until ?? null
+      if (!endAhead(end, now)) throw new Refusal(BAD_ACCOUNT_PAUSE)
+      const result = await store.setAccountPause(account, body.value, expected, actor, end, now)
+      if (result.outcome === `changed`) {
+        throw new Refusal(
+          `${account}'s pause changed since it was read: it is now ` +
+            (result.current === null ? `not paused` : `paused: ${result.current}`) +
+            `; nothing was saved`,
+        )
+      }
+      return result.change
+    },
+  },
   "group-limit": {
     perProject: false,
     perGroup: true,
@@ -587,6 +628,11 @@ export const BAD_COMMAND = `write a command of 1 to ${ACCOUNT_COMMAND_MAX} chara
 /** Why a command is refused for an account of another coding agent. */
 const NOT_CLAUDE = `the command is only for Claude Code accounts, where the usage ping ` +
   `runs it; nothing was saved`
+
+/** Why an account's pause is refused. */
+const BAD_ACCOUNT_PAUSE = `give a reason of 1 to ${PAUSE_REASON_MAX} characters, and an --until ` +
+  `with a time zone, ahead of now and within ${PAUSE_UNTIL_MAX_DAYS} days, or none; off takes no ` +
+  `--until; nothing was saved`
 
 /** The live group of `state` called `name` (or with that id), or why there is none to pick. */
 function findGroup(state: EngineSettings, name: string): GroupSettings | string {
@@ -666,7 +712,9 @@ export async function main(
   if (!setting.perGroup && group !== null) return fail(`${name} takes no --group`)
   if (setting.perAccount && account === null) return fail(`${name} needs --account <name>`)
   if (!setting.perAccount && account !== null) return fail(`${name} takes no --account`)
-  if (until !== null && name !== `pause`) return fail(`only pause takes --until`)
+  if (until !== null && name !== `pause` && name !== `account-pause`) {
+    return fail(`only pause takes --until, and account-pause for one account`)
+  }
   const userId = await deps.store.owner()
   if (userId === null) return fail(NO_OWNER)
   const state = await deps.store.read(now)
@@ -771,6 +819,11 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
           account,
           command,
         })),
+        accountPauses: [...await readAccountPauses(sql, now)].map(([account, pause]) => ({
+          account,
+          reason: pause.reason,
+          until: pause.until?.toISOString() ?? null,
+        })),
         usage: await readUsage(sql, now),
         projects: await readProjects(sql),
         groups: (await readGroupSummaries(sql, now)).map(({ todayMicros, ...group }) => ({
@@ -797,6 +850,8 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
       // The command line runs on the host as the owner, who sees every group.
       setProjectAccount(sql, project, value, expected, actor, null),
     setAccountCommand: (account, value, actor) => setAccountCommand(sql, account, value, actor),
+    setAccountPause: (account, value, expected, actor, until, now) =>
+      setAccountPause(sql, account, value, expected, actor, until, now),
     setGroupLimit: (group, value, expected, actor, now) =>
       setGroupLimit(sql, group, value, expected, actor, null, now),
     createGroup: (name, ownerId, requestId) => createGroup(sql, name, ownerId, requestId),

@@ -297,8 +297,8 @@ export const chatInput = (
  * for each oldest unanswered turn while fewer than {@link CHAT_RUNNING_MAX} chat runs run, and
  * links it. A start that fails is recorded as a failed run with its reason and linked too, so the
  * owner sees why and can retry the turn (`engine.chat.retry`), and the turn is not tried every
- * pass. No pause or daily budget
- * stops it: the owner asked, and the run's own budget bounds it. Answers one line per start; a
+ * pass. Neither the engine's own pause nor a daily budget stops it, since the owner asked and the
+ * run's own budget bounds it; a pause of its account does. Answers one line per start; a
  * failed query throws.
  */
 export async function chatPass(deps: ChatDeps): Promise<string[]> {

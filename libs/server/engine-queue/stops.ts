@@ -5,7 +5,8 @@
  *
  * @module
  */
-import { failureHold, limitHold, noSignIn, signInHold } from "@domain/engine"
+import { failureHold, limitHold, noSignIn, pauseHold, signInHold } from "@domain/engine"
+import type { AccountPause } from "@server/engine-settings/account-pause.ts"
 import type { Inputs } from "./mirror.ts"
 
 /** An account's hold row (`engine_account_holds`): its end, and whether failed leads set it. */
@@ -22,9 +23,10 @@ export const NO_FOCUS = `no registered project has a lead limit above 0; set one
 
 /**
  * Why nothing of account `account` starts in a pass with a live project at `now`, or
- * `null`, in this order: the host has no sign-in for it (`signedIn` false); `hold` still ahead,
- * after a limit refusal (docs/engine-queue.md, "A refusal at the usage limit") or two failed lead
- * runs (docs/engine-pause.md, "A failing account is held"), each with its own text. Its usage
+ * `null`, in this order: the host has no sign-in for it (`signedIn` false); the owner's `pause` of
+ * it with no end or an end still ahead (docs/engine-pause.md, "Pause one account"); `hold` still
+ * ahead, after a limit refusal (docs/engine-queue.md, "A refusal at the usage limit") or two failed
+ * lead runs (docs/engine-pause.md, "A failing account is held"), each with its own text. Its usage
  * percentages hold nothing (docs/engine-queue.md, "Accounts"). Pure when `now` is passed; it
  * defaults to the clock.
  */
@@ -33,8 +35,12 @@ export function accountStop(
   signedIn: boolean,
   hold: AccountHold | null = null,
   now: Date = new Date(),
+  pause: AccountPause | null = null,
 ): string | null {
   if (!signedIn) return noSignIn(account)
+  if (pause && (!pause.until || pause.until > now)) {
+    return pauseHold(account, pause.reason, pause.until?.toISOString() ?? null)
+  }
   if (!hold || hold.until <= now) return null
   const until = hold.until.toISOString()
   if (hold.signIn) return signInHold(account, until)
@@ -50,7 +56,7 @@ export const noneStarted = (skipped: number) => `${skipped} queued item(s) skipp
 /**
  * Why no lead may start, or `null`, checked in this order: paused; the overall ceiling is reached.
  * Money stops no whole pass: a pass with a live project holds each group's projects at that
- * group's daily limit (`Inputs.groupHolds`), and each account's on its sign-in and hold
+ * group's daily limit (`Inputs.groupHolds`), and each account's on its sign-in, pause and hold
  * ({@link accountStop}, `Inputs.accountHolds`). {@link NO_FOCUS} is the tick's, after the parked runs, as in the old
  * engine.
  */

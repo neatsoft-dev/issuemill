@@ -751,3 +751,36 @@ Deno.test(`group pool releases a quota hold only while an eligible alternative e
     }
   })
 })
+
+// spy4x/issuemill#2125: a pause of the primary permits the fallback exactly as a quota hold does.
+Deno.test(`group pool runs a paused primary's project on another account, unless all are paused`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    const group = await engineGroup(sql)
+    await accountInGroup(sql, `reserve`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
+    const paused = (account: string) =>
+      sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+        VALUES (${account}, 'saving quota', 1)`
+    setInstall({
+      ...TEST_INSTALL,
+      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
+    })
+    try {
+      await paused(`personal`)
+      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
+      await paused(`reserve`)
+      expect((await pass(sql, 2))[0]).toMatchObject({
+        kind: DecisionKind.Skipped,
+        reason:
+          `its account is held: personal is paused: saving quota; it waits until it is resumed`,
+      })
+      await sql`DELETE FROM engine_account_pauses WHERE account = 'reserve'`
+      await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms)
+        VALUES ('personal', ${new Date(NOW.getTime() + 60000)}, ${uuidV7()}, 60000)`
+      expect((await pass(sql, 3))[0].kind).toBe(DecisionKind.Skipped)
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+})

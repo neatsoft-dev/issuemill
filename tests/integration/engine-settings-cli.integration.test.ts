@@ -241,6 +241,28 @@ Deno.test(`engine:settings set command stores an account's command once, the rea
   })
 })
 
+Deno.test(`engine:settings set account-pause pauses one account, the read lists only pauses in force, and off resumes it`, async () => {
+  await withSchema(async (sql) => {
+    const owner = await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('work'), ('personal')`
+    await sql`
+      INSERT INTO engine_account_pauses (account, reason, until, updated_by)
+      VALUES ('personal', 'ended', ${NOW}, ${owner})`
+    const line = `set account-pause saving quota --account work --until 2026-11-28T08:00:00Z`
+    const change = output(await run(sql, line))
+    output(await run(sql, line))
+    const until = `2026-11-28T08:00:00.000Z`
+    expect(change).toEqual({ reason: `saving quota`, previous: null, until })
+    expect(await count(sql, `account.pause_set`)).toBe(1)
+    const pauses = async () => output<{ accountPauses: unknown }>(await run(sql, ``)).accountPauses
+    expect(await pauses()).toEqual([{ account: `work`, reason: `saving quota`, until }])
+
+    output(await run(sql, `set account-pause off --account work`))
+    expect(await pauses()).toEqual([])
+    expect(await count(sql, `account.pause_set`)).toBe(2)
+  })
+})
+
 Deno.test(`engine:settings set review writes one row and one audit row, the read shows it, and off deletes it`, async () => {
   await withSchema(async (sql) => {
     const owner = await account(sql, UserRole.ADMIN)

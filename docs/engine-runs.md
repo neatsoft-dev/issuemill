@@ -175,7 +175,8 @@ selected account. A mismatch stops the run. A held account cannot borrow a tooli
 
 `start` refuses a run of a project with no account (`Project <name> belongs to no group and has no account`), and one whose
 account is not in the project's group (`Account <name> does not belong to the project's group`),
-which only a lost database tie allows ([Groups](engine-projects.md#groups)). It also refuses a run
+which only a lost database tie allows ([Groups](engine-projects.md#groups)). It refuses a run on an
+account the owner paused ([Pause one account](engine-pause.md#pause-one-account)). It also refuses a run
 whose account has no sign-in: it answers `No sign-in for account <name>: <cause>` and leaves no row,
 file or unit. The sign-in is one non-empty file of at most 4 KiB in `~/.config/claude-<name>/`:
 `token`, the subscription's setup token, or `api-key`, an Anthropic API key (it starts with
@@ -661,7 +662,7 @@ sign-in token, a project without an account) records a failed `chat` run with th
 error event and links it, so the owner sees why and can retry (`engine.chat.retry`), and the turn
 is not tried every pass. A read run on an account with a hold that has not ended (a limit refusal
 or two failed leads) is refused the same way, with the hold's message, so a chat never reaches
-the provider while the account is held. No pause and no daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
+the provider while the account is held. A pause of the account ([engine-pause.md](engine-pause.md#pause-one-account)) refuses it too. Neither the engine's own pause nor a daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
 It counts in the spend as every run does. Settling a chat run does nothing: it holds no queue item
 (`settleRun`), and the failure hold counts only lead runs.
 

@@ -54,7 +54,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects whose limit in `v_lead_limits` is above 0, in the priorities' order. |
 | Priorities      | [Project priorities](#set-the-priorities) give the order and "Focus today". Only registered projects have a repository and can enter the focus. |
-| Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
+| Account holds   | `engine_accounts`, `engine_account_pauses` and `engine_account_holds`: an account with no sign-in, one the owner paused ([engine-pause.md](engine-pause.md#pause-one-account)), one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold or a pause. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher. The default is 0. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once, or the defaults. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
@@ -259,7 +259,7 @@ Any other database error still fails the whole pass, which starts nothing.
    another row with that source in the same repository is `queued` or `claimed` with no release yet.
 2. **The stops**, in the old engine's order: paused, the overall ceiling
    reached. No dollar amount stops a whole pass. The first that holds is one `stopped` row, and the pass ends; a ceiling stop still looks for [standby items](#standby-items), writing nothing. No usage
-   percentage stops a pass or holds a project. An account with no sign-in or a refusal still
+   percentage stops a pass or holds a project. An account with no sign-in, a pause or a refusal still
    running holds only its projects, whose items record `its account is held: …`
    ([Accounts](#accounts)). A group whose projects spent its daily
    limit today holds only its projects, which record `its group is held: …`
@@ -886,7 +886,9 @@ the pin bump, so what those would add shows only on the next real pass.
 
 Each live project's account is held on its own, and the other accounts' projects go on. No
 sign-in on the host holds any account's projects (`its account is held: No sign-in for account
-…`). So does a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)).
+…`). So does the owner's pause of the account ([engine-pause.md](engine-pause.md#pause-one-account)),
+and a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)). When several
+apply, the item records the first in that order.
 Usage percentages hold nothing, whatever they read or however old the reading is: each group's
 daily limit decides what runs, and a refusal holds the account its provider refused.
 
@@ -1760,7 +1762,7 @@ not do, because each step there starts a run after the merge.
 Each pass of the dispatcher, after the merges and outside the tick's transaction, because the bump
 and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
 the old engine's `openBump`). With a live project, it and the merge and tag below first read the
-pause and then the start guard ([when a pass runs](#when-a-pass-runs)). While any pause holds
+pause and then the start guard ([when a pass runs](#when-a-pass-runs)). While the engine's own pause holds
 ([engine-pause.md](engine-pause.md)), or the old engine may run, or a fresh deploy marker is there,
 both wait, with one line `dispatcher: release steps wait: <why>`, and touch no row. Of the `queued`
 rows whose issue's

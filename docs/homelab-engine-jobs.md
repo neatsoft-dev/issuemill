@@ -560,7 +560,7 @@ progress finishes; stop it too with `systemctl --user stop issuemill-engine-upda
 shell in the main checkout, with no session. It loads the database settings from the env file as
 `engine:dispatch` does, reaches only Postgres and prints one JSON line. With no arguments it prints
 the settings: the pause, the ceiling, the load limits, the
-priorities, the accounts signed in, each account's last usage reading with its age in minutes and
+priorities, the accounts signed in, the accounts paused now, each account's last usage reading with its age in minutes and
 whether the queue trusts it, each project's live and review switches, required checks, stop, lead limit and
 account, and each
 live group with its accounts, its projects, its daily limit and today's spend. It prints no env
@@ -620,6 +620,16 @@ These take `--project <name or owner/repo>` too:
 `group-limit` takes `--group <name or id>` instead: the group's daily limit in whole dollars, as on
 Limits. There is no `off`: a limit of 0 starts nothing of the group's projects
 ([Daily dollar limits](engine-budget.md)). It is the only dollar limit.
+
+`account-pause` takes `--account <name>` and a reason, optionally with `--until <zoned ISO time>`;
+`off` resumes the account ([engine-pause.md](engine-pause.md#pause-one-account)). The account must
+be signed in on this machine, or paused already. The read lists the pauses in force as
+`accountPauses`.
+
+```sh
+deno task engine:settings set account-pause "Manual work" --account personal --until 2026-12-28T08:00:00Z
+deno task engine:settings set account-pause off --account personal
+```
 
 `command` takes `--account <name>` and accepts only `claude-as <name>` for that same account.
 `off` clears the stored command. The dispatcher still derives the named subscription launcher

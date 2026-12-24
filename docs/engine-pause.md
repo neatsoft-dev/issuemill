@@ -3,7 +3,8 @@
 Pause or resume the new engine in this instance from [Limits](limits-page.md#what-it-shows), which
 sends the command below after a confirmation, or through the API directly. Failed lead runs pause
 nothing: two in a row on one account hold only that account for a while
-([below](#a-failing-account-is-held)).
+([below](#a-failing-account-is-held)). One account can also be paused alone
+([Pause one account](#pause-one-account)).
 
 **You need:** an account with the administrator role and its second factor. Anyone else signed in
 gets 403 `ENGINE_ADMIN_ONLY`, before the payload is read.
@@ -66,6 +67,38 @@ when an end passes, so the SPA's stores for Limits and Now read again one second
 overview the server keeps in memory may be older than the end, so each answer drops a pause whose
 end has come (`withoutEndedPause` in `libs/server/engine-overview/read-overview.ts`).
 
+## Pause one account
+
+To keep one account's quota for manual work, pause that account from a shell on the host. The
+other accounts go on. No page sets this pause.
+
+```sh
+deno task engine:settings set account-pause "Manual work" --account personal
+deno task engine:settings set account-pause "Manual work" --account personal --until 2026-12-28T08:00:00Z
+deno task engine:settings set account-pause off --account personal
+```
+
+The reason and `--until` follow the rules of the engine's pause above, and an end that passed
+resumes the account the same way. Setting another reason or end replaces both, so a set without
+`--until` removes the end. The account must be signed in on the host, or paused already, so an
+account that lost its sign-in can still be resumed.
+
+While the pause lasts, `start` refuses every new run on the account, whatever its mode. Runs already
+going finish. The tick skips the account's projects, whose items stay in the queue and record
+`its account is held: <account> is paused: <reason>; it waits until <time>`, or
+`…; it waits until it is resumed` without an end. In a [group pool](engine-providers.md#group-pools),
+a paused account is passed over like one at its usage limit, so new work goes to the pool's next
+account.
+
+The pause is the account's row in `engine_account_pauses`, apart from the holds below, so no hold
+overwrites or ends it. A change writes an `audit_events` row of kind `account.pause_set`, with
+`{ account, old, new, oldUntil, until }` in `details`, and an engine change notification
+(`setAccountPause` in `libs/server/engine-settings/account-pause.ts`).
+
+A `claude` that does not go through `start` still uses a paused account: the usage reading's ping
+([engine-queue.md](engine-queue.md#accounts)), a dry run of the daily or weekly
+review, and a lead or a person who starts it as that account from a shell.
+
 ## A failing account is held
 
 When a lead run ends `failed`, `timeout`, `budget` or `turns`, and the lead run of the same account
@@ -97,9 +130,9 @@ While the account is held already, for either reason, nothing is written and no 
 `finish` checks this after every run it closes, and so does `status` for a run whose unit died; a
 check that fails leaves the run closed and records an error event (or a log line).
 
-Any pause stops merges ([engine-queue.md](engine-queue.md#merge-on-green)).
+The engine's pause stops merges; a pause of one account does not ([engine-queue.md](engine-queue.md#merge-on-green)).
 
-Any pause also holds releases: no bump PR opens and no release tag is
+The engine's pause also holds releases, and a pause of one account does not: no bump PR opens and no release tag is
 pushed, because a published version cannot be taken back. Each pass logs
 `dispatcher: release steps wait: the engine is paused: <reason>`
 ([engine-queue.md](engine-queue.md#the-releases-bump-pr)).

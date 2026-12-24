@@ -137,6 +137,12 @@ export const ACCOUNT_GROUP_SET_EVENT = `account.group_set`
 export const ACCOUNT_COMMAND_SET_EVENT = `account.command_set`
 
 /**
+ * The audit kind of one account paused or resumed; details `{ account, old, new, oldUntil, until }`,
+ * the reasons and the ends.
+ */
+export const ACCOUNT_PAUSE_SET_EVENT = `account.pause_set`
+
+/**
  * The audit kind of a project moved to a group; details `{ project, old, new, oldAccount,
  * newAccount }`, the groups by id.
  */

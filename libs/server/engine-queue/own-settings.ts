@@ -8,6 +8,7 @@
 import type postgres from "postgres"
 import { accountOf, DEFAULT_ACCOUNT, type LoadLimits, noAccount } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { readRunPools } from "@server/engine-settings/group-pools.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { readGroupHolds } from "@server/engine-settings/groups.ts"
@@ -229,10 +230,17 @@ export async function ownInputs(
   )
   const accounts = new Map(accountRows.map((row) => [row.project, row.account]))
   const held = await readAccountHolds(tx)
+  const pauses = await readAccountPauses(tx, now)
   const pools = await readRunPools(tx, install().groupPools, now)
   const accountHolds = new Map<string, string>()
   for (const account of new Set([DEFAULT_ACCOUNT, ...accounts.values()])) {
-    const hold = accountStop(account, offered.has(account), held.get(account), now)
+    const hold = accountStop(
+      account,
+      offered.has(account),
+      held.get(account),
+      now,
+      pauses.get(account),
+    )
     const pool = pools.get(account)
     if (pool?.available.length) continue
     if (hold !== null) accountHolds.set(account, hold)

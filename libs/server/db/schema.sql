@@ -3123,6 +3123,17 @@ CREATE TABLE engine_account_holds (
     sign_in BOOLEAN NOT NULL DEFAULT false
 );
 
+-- The owner's pause of one account (docs/engine-pause.md, "Pause one account"): no run of it starts
+-- before `until`, or before it is resumed when `until` is NULL. The engine's own holds never write
+-- here.
+CREATE TABLE engine_account_pauses (
+    account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+    reason TEXT NOT NULL CHECK (reason <> ''),
+    until TIMESTAMPTZ(3),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
 -- The new engine's own load-hold limits (docs/engine-queue.md, "Set the load limits"): 0 turns a
 -- limit off. One row at most; without one the default limits hold.
 CREATE TABLE engine_load_limits (

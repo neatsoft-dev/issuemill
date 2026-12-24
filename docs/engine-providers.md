@@ -34,7 +34,8 @@ the set changes. Remove one of the two folders to offer it again.
   single available Claude account in its own group. Its brief and its tool
   limits (`--allowedTools`, `dontAsk`) are Claude Code's. `start` refuses it, with the hold's
   message and no run, while its account has a hold that has not ended (`engine_account_holds`);
-  a write or lead run is not refused by it.
+  a write or lead run is not refused by it. The owner's pause of the account refuses every run
+  ([engine-pause.md](engine-pause.md#pause-one-account)).
 - Only a Claude Code run can continue another run's session: `start` refuses a Codex or
   Antigravity run with `--resume`.
 
@@ -48,14 +49,14 @@ Assign accounts to their group first. Use the group's ID from `engine:settings` 
 ```
 
 Include the project's assigned account and the chosen Claude fallback in the list. On a quota
-hold, new writes and leads take the first available account in list order. A missing sign-in
+hold or a pause, new writes and leads take the first available account in list order. A missing sign-in
 or repeated failures on the primary still stop the project. The dispatcher and launcher ignore
-accounts outside the group, offline accounts and held accounts. Ordinary reads and plans need
+accounts outside the group, offline accounts, held accounts and paused accounts. Ordinary reads and plans need
 the assigned Claude account or the named Claude fallback. No eligible account means no launch. A group budget
 stop still applies. Existing runs keep their account and a resume cannot switch accounts.
 
 Only the dispatcher's independent code and design reviews of a pinned combined patch may use
-Codex for a read. They prefer Claude. When the group's named Claude reviewer has a quota hold,
+Codex for a read. They prefer Claude. When the group's named Claude reviewer has a quota hold or is paused,
 the first eligible Codex account in that pool can read the same patch. A missing pool, a
 sign-in problem or a failure hold cannot authorize this switch. Each review still needs its
 own exact verdict for the pinned base and head.

@@ -39,6 +39,7 @@ import {
   type FollowUpCause,
   limitHold,
   noSignIn,
+  pauseHold,
   Provider,
   PROVIDER_NAMES,
   RunMode,
@@ -46,6 +47,7 @@ import {
   signInHold,
 } from "@domain/engine"
 import { readAccountProvider } from "@server/engine-settings/account.ts"
+import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
@@ -285,9 +287,10 @@ function pathWith(dir: string, path = ``): string {
  * or an explicit account outside a project. A named account must match the placement.
  * It starts that account's agent, except that a read or planning run always runs Claude Code
  * (`runPlacement`). A Codex or Antigravity run cannot continue another run's session, so one asked
- * to is refused. A read or planning run is also refused while its account has a hold
+ * to is refused. A run of any mode is refused while the owner pauses its account
+ * (`engine_account_pauses`). A read or planning run is also refused while its account has a hold
  * (`engine_account_holds`) that has not ended, saying until when: it would only meet the
- * provider's refusal. Writes and leads are not: the queue and the dispatcher hold those back.
+ * provider's refusal. A hold refuses no write or lead: the queue and the dispatcher hold those back.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
   if (
@@ -318,6 +321,10 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   const { account, provider } = placement
   if (input.account && input.account !== account) {
     return fail(`--account does not match the selected project account`)
+  }
+  const pause = (await readAccountPauses(deps.sql, deps.now())).get(account)
+  if (pause) {
+    return unavailable(pauseHold(account, pause.reason, pause.until?.toISOString() ?? null))
   }
   if (pool || input.account) {
     const hold = await readAccountGroupHold(deps.sql, account, deps.now())

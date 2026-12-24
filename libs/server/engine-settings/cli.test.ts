@@ -23,6 +23,7 @@ const settings = (): EngineSettings => ({
   signedIn: [`personal`, `work`],
   providers: { personal: Provider.Claude, work: Provider.Claude },
   commands: [{ account: `personal`, command: `claude-as personal` }],
+  accountPauses: [],
   usage: [{
     account: `personal`,
     session: 40,
@@ -96,6 +97,7 @@ function fakeStore(
       calls.push({ name: `setAccountCommand`, args })
       return Promise.resolve({ set: `setAccountCommand` })
     },
+    setAccountPause: record(`setAccountPause`),
     setGroupLimit: (group: string, value: number, expected: number, ...rest: unknown[]) => {
       calls.push({ name: `setGroupLimit`, args: [group, value, expected, ...rest] })
       const current = options.limitNow ?? expected
@@ -462,4 +464,72 @@ Deno.test(`a command with a control character, of an account not signed in, or w
     expect((outcome.body as { error: string }).error).toContain(error)
     expect(calls).toEqual([])
   }
+})
+
+/** The settings with `personal` paused, which has also lost its sign-in. */
+const pausedSettings = (): EngineSettings => ({
+  ...settings(),
+  signedIn: [`work`],
+  accountPauses: [{ account: `personal`, reason: `saving quota`, until: null }],
+})
+
+// spy4x/issuemill#2125: the owner keeps an account's quota for manual work.
+Deno.test(`account-pause pauses a signed-in account as the owner, with or without an end, and off resumes`, async () => {
+  const { store, calls } = fakeStore({ owner: 7 })
+  const until = `2026-11-28T08:00:00Z`
+  expect((await run(`set account-pause saving quota --account work`, store)).code).toBe(0)
+  expect(
+    (await run(`set account-pause saving quota --account work --until ${until}`, store)).code,
+  ).toBe(0)
+  expect((await run(`set account-pause off --account work`, store)).code).toBe(0)
+  const actor = { userId: 7, requestId: expect.any(String) }
+  expect(calls).toEqual([
+    { name: `setAccountPause`, args: [`work`, `saving quota`, null, actor, null, NOW] },
+    { name: `setAccountPause`, args: [`work`, `saving quota`, null, actor, new Date(until), NOW] },
+    { name: `setAccountPause`, args: [`work`, null, null, actor, null, NOW] },
+  ])
+})
+
+Deno.test(`account-pause resumes a paused account that lost its sign-in, with its reason as expected`, async () => {
+  const { store, calls } = fakeStore({ state: pausedSettings() })
+  expect((await run(`set account-pause off --account personal`, store)).code).toBe(0)
+  expect(calls.map(({ args }) => args.slice(0, 3))).toEqual([[`personal`, null, `saving quota`]])
+})
+
+Deno.test(`account-pause with a bad reason or end, off with an end, or an unknown or missing account exits 1 unwritten`, async () => {
+  const set = (value: string, ...flags: string[]) => [`set`, `account-pause`, value, ...flags]
+  const work = [`--account`, `work`]
+  const cases: [string[], string][] = [
+    [set(`x`, ...work, `--until`, `2026-11-27T20:00:00Z`), `nothing was saved`],
+    [set(`x`, ...work, `--until`, `2027-11-28T20:00:01Z`), `nothing was saved`],
+    [set(`x`, ...work, `--until`, `2026-11-28`), `nothing was saved`],
+    [set(`off`, ...work, `--until`, `2026-11-28T08:00:00Z`), `nothing was saved`],
+    [set(`  `, ...work), `1 to 300 characters`],
+    [set(`x`.repeat(301), ...work), `1 to 300 characters`],
+    [set(`x`, `--account`, `nobody`), `no sign-in on this machine`],
+    [set(`x`), `account-pause needs --account`],
+  ]
+  for (const [args, error] of cases) {
+    const { store, calls } = fakeStore()
+    const outcome = await main(args, { store, now: () => NOW })
+    expect(outcome.code).toBe(1)
+    expect((outcome.body as { error: string }).error).toContain(error)
+    expect(calls).toEqual([])
+  }
+  const { store, calls } = fakeStore()
+  const longest = set(`x`, ...work, `--until`, `2027-11-28T20:00:00Z`)
+  expect((await main(longest, { store, now: () => NOW })).code).toBe(0)
+  expect(calls.length).toBe(1)
+})
+
+Deno.test(`account-pause that changed since the read exits 1 with the account's state now`, async () => {
+  const outcomeNow = async (current: string | null) => {
+    const { store } = fakeStore()
+    store.setAccountPause = () => Promise.resolve({ outcome: `changed`, current })
+    const outcome = await run(`set account-pause x --account work`, store)
+    expect(outcome.code).toBe(1)
+    return (outcome.body as { error: string }).error
+  }
+  expect(await outcomeNow(`saving quota`)).toContain(`now paused: saving quota`)
+  expect(await outcomeNow(null)).toContain(`now not paused`)
 })

@@ -142,6 +142,9 @@ updates the demo in the same PR:
 - **Account commands** (`account_commands`, [engine-queue.md](engine-queue.md#accounts)) are
   wiped like the rest and seeded with nothing: only `engine:settings set command` on the host
   fills it, and a demo server has no Claude sign-in for the usage ping to run as.
+- **Account pauses** (`engine_account_pauses`, [engine-pause.md](engine-pause.md#pause-one-account))
+  are wiped like the rest and seeded with nothing: only `engine:settings set account-pause` on the
+  host fills it.
 - **Account groups** (`account_groups` and `project_accounts.group_id`,
   [engine-projects.md](engine-projects.md#groups)) are wiped like the rest and seeded with nothing:
   with no Claude sign-in and no project, there is no account to put in a group. A seeded group

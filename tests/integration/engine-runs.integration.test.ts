@@ -4003,3 +4003,103 @@ Deno.test(`a group pool cannot resume another Claude account's session after a m
     expect((await start(w.deps, { ...input, resume })).code).not.toBe(0)
   })
 })
+
+/** Pauses `account` until `until` (`null`: no end), as `set account-pause` stores it. */
+const pauseAccount = (sql: postgres.Sql, account: string, until: Date | null = null) =>
+  sql`
+    INSERT INTO engine_account_pauses (account, reason, until, updated_by)
+    VALUES (${account}, 'saving quota', ${until}, 1)`
+
+// spy4x/issuemill#2125: the owner keeps an account's quota for manual work.
+Deno.test(`a run on a paused account is refused in every mode with the pause's reason and leaves nothing, and an ended pause does not refuse`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await pauseAccount(sql, `personal`)
+    const byHand = { ...INPUT, cwd: `/work`, account: `personal` }
+    for (
+      const input of [
+        INPUT,
+        { ...INPUT, mode: RunMode.Write },
+        { ...INPUT, mode: RunMode.Plan },
+        LEAD,
+        byHand,
+      ]
+    ) {
+      expect(await start(w.deps, input)).toMatchObject({
+        accountUnavailable: true,
+        body: {
+          success: false,
+          error: `personal is paused: saving quota; it waits until it is resumed`,
+        },
+      })
+    }
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
+    expect(w.files.files.size).toBe(0)
+    await sql`UPDATE engine_account_pauses SET until = ${T0}`
+    await started(w, LEAD)
+  })
+})
+
+Deno.test(`group pool passes over paused accounts and returns to the primary when its pause ends or is lifted`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const group = await engineGroup(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal'), ('neatsoft')`
+    await accountInGroup(sql, `neatsoft`)
+    setInstall({
+      ...TEST_INSTALL,
+      groupPools: [{
+        group,
+        accounts: [CODEX_ACCOUNT, `neatsoft`, `personal`],
+        claude: `personal`,
+      }],
+    })
+    const placed = async () => (await getRun(sql, await started(w, CODEX_INPUT)))!.account
+    try {
+      await pauseAccount(sql, CODEX_ACCOUNT)
+      expect(await placed()).toBe(`neatsoft`)
+      await pauseAccount(sql, `neatsoft`)
+      expect(await placed()).toBe(`personal`)
+      await sql`UPDATE engine_account_pauses SET until = ${T0} WHERE account = ${CODEX_ACCOUNT}`
+      expect(await placed()).toBe(CODEX_ACCOUNT)
+      await sql`UPDATE engine_account_pauses SET until = NULL`
+      expect(await placed()).toBe(`personal`)
+      await sql`DELETE FROM engine_account_pauses WHERE account = ${CODEX_ACCOUNT}`
+      expect(await placed()).toBe(CODEX_ACCOUNT)
+      // A failure hold forbids the switch, paused or not.
+      await pauseAccount(sql, CODEX_ACCOUNT)
+      await heldBefore(w, 1, 60_000, CODEX_ACCOUNT)
+      expect((await start(w.deps, CODEX_INPUT)).code).not.toBe(0)
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+})
+
+Deno.test(`a pinned batch review runs on Codex while its Claude reviewer is paused, unless that needs a sign-in`, async () => {
+  await withSchema((sql) =>
+    withBatchPool(sql, async (w) => {
+      await pauseAccount(sql, `personal`)
+      expect((await getRun(sql, await started(w, BATCH)))!.account).toBe(CODEX_ACCOUNT)
+      await heldBefore(w, null, 60_000)
+      await sql`UPDATE engine_account_holds SET sign_in = true`
+      expect((await start(w.deps, BATCH)).code).not.toBe(0)
+    })
+  )
+})
+
+Deno.test(`without a pool a Codex project's read does not fall back to a paused Claude account`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
+    const read = { ...CODEX_INPUT, mode: RunMode.Read }
+    await pauseAccount(sql, `personal`)
+    expect((await start(w.deps, read)).body).toEqual({
+      success: false,
+      error: `no eligible account in the group pool for read`,
+    })
+    await sql`UPDATE engine_account_pauses SET until = ${T0}`
+    expect((await getRun(sql, await started(w, read)))!.account).toBe(`personal`)
+  })
+})

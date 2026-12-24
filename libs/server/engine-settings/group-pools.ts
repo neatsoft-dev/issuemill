@@ -14,8 +14,9 @@ export const GroupPools = type({
 
 /**
  * Resolve configured pools for both the queue and the launcher. The database owns membership:
- * listing a name cannot grant access to an account outside the group. Only quota exhaustion
- * permits switching away from a primary, never a failed login or a repeated failure hold.
+ * listing a name cannot grant access to an account outside the group. Only quota exhaustion or the
+ * owner's pause of the account (`engine_account_pauses`) permits switching away from a primary,
+ * never a failed login or a repeated failure hold.
  */
 export async function readRunPools(
   sql: postgres.Sql | postgres.TransactionSql,
@@ -28,15 +29,19 @@ export async function readRunPools(
     account: string
     group: string
     provider: Provider | null
+    /** Held or paused. */
     held: boolean
     failed: boolean
     signIn: boolean
   }[]>`
-    SELECT a.account, a.group_id AS "group", e.provider, h.account IS NOT NULL AS held,
+    SELECT a.account, a.group_id AS "group", e.provider,
+           (h.account IS NOT NULL OR p.account IS NOT NULL) AS held,
            h.failures_wait_ms IS NOT NULL AS failed, h.sign_in IS TRUE AS "signIn"
       FROM account_groups a
       LEFT JOIN engine_accounts e ON e.account = a.account
       LEFT JOIN engine_account_holds h ON h.account = a.account AND h.until > ${now}
+      LEFT JOIN engine_account_pauses p ON p.account = a.account
+           AND (p.until IS NULL OR p.until > ${now})
      WHERE a.group_id = ANY(${settings.map((pool) => pool.group)}::uuid[])`
   const members = new Map(rows.map((row) => [row.account, row]))
   const byGroup = new Map(settings.map((config) => {

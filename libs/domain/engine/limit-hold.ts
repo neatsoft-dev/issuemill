@@ -76,3 +76,7 @@ export const signInHold = (account: string, until: string): string =>
  */
 export const failureHold = (account: string, until: string): string =>
   `two lead runs of ${account} failed in a row; it waits until ${until}`
+
+/** Why an account's projects wait while the owner pauses it, ISO `until`, `null` for no end. */
+export const pauseHold = (account: string, reason: string, until: string | null): string =>
+  `${account} is paused: ${reason}; it waits until ${until ?? `it is resumed`}`

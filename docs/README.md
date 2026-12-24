@@ -140,7 +140,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Daily dollar limits](engine-budget.md): each group's daily limit, the only dollar limit, the
   call that sets it, and what it stops.
 - [Pause the engine](engine-pause.md): the API call that pauses and resumes the new engine, its
-  answers, and who reads it.
+  answers, the command that pauses one account, and who reads them.
 - [A run's page](engine-run-page.md): what `/runs/:id` shows of one run, and how it updates live.
 - [Projects](projects-page.md): what `/projects` lists for each project, its keys, and what its
   read costs.

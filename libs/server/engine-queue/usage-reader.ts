@@ -163,8 +163,8 @@ export interface UsageRefresherDeps {
  * retries in a row failed, then the retries start again; a success resets that count. A time ahead
  * of the clock counts as old. Rejects when the database fails, or after every ping ended when any
  * failed, naming each failed account and its reason; that account keeps its old reading, which
- * goes stale and holds no project: `accountStop` in stops.ts checks only the sign-in and a
- * refusal hold.
+ * goes stale and holds no project: `accountStop` in stops.ts checks only the sign-in, a pause
+ * and a hold.
  */
 export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
   const attempts = new Map<string, { at: Date; failures: number }>()

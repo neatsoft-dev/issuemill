@@ -30,7 +30,7 @@ export interface OfferedAccount {
 export interface ProviderPool {
   claude: string
   available: OfferedAccount[]
-  /** The configured Claude reviewer is out of quota, with no login or failure hold. */
+  /** The configured Claude reviewer is out of quota or paused, with no login or failure hold. */
   claudeQuota?: boolean
 }
 

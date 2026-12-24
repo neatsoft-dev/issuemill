@@ -997,6 +997,24 @@ Deno.test(`a refusal's hold still ahead holds its account, whatever its usage`, 
   })
 })
 
+// spy4x/issuemill#2125: the owner keeps an account's quota for manual work.
+Deno.test(`a paused account's items wait for its pause, not its usage limit, until the pause ends`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await sql`INSERT INTO engine_account_holds (account, until, run_id)
+      VALUES ('personal', ${new Date(NOW.getTime() + 3_600_000)}, ${uuidV7()})`
+    await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+      VALUES ('personal', 'saving quota', 1)`
+    expect(await tickRows(sql)).toEqual(
+      heldOn(`personal is paused: saving quota; it waits until it is resumed`),
+    )
+    await sql`DELETE FROM engine_account_holds`
+    await sql`UPDATE engine_account_pauses SET until = ${NOW}`
+    expect(await tickRows(sql)).toEqual(STARTS)
+  })
+})
+
 Deno.test(`a live project whose account has no sign-in on the host starts nothing, with no fallback`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
@@ -1379,7 +1397,7 @@ Deno.test(`standby: a place on standby counts as a pick, so the other project ge
 })
 
 Deno.test(`with a live project, an own table that cannot be read fails the tick and writes nothing`, async () => {
-  for (const table of [`engine_pause`, `engine_account_holds`]) {
+  for (const table of [`engine_pause`, `engine_account_holds`, `engine_account_pauses`]) {
     await withFreshSchema(async (sql) => {
       await liveShop(sql)
       await sql`DROP TABLE ${sql(table)}`

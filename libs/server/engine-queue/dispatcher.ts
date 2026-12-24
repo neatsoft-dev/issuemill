@@ -687,7 +687,7 @@ interface AfterDeps {
  * tags the releases in flight (`release-tag.ts`) and opens the bump PR of each recorded release
  * that may open one (`release-bump.ts`), outside the tick's transaction, since the checks, the
  * bump and their pushes take minutes; without it no release moves. Both release steps wait, with
- * one logged line, while any pause is in force or the start guard refuses ({@link releaseWait}):
+ * one logged line, while the engine's own pause or the start guard holds ({@link releaseWait}):
  * the old engine may run or a deploy rewrites the live code. Last, the trouble pushes
  * (`trouble-pushes.ts`) and the milestone pushes (`milestone-pushes.ts`), from the focus the tick
  * read and its queue rows, and the standstill push of each group that started nothing for hours
@@ -801,7 +801,7 @@ async function afterPass(
 /**
  * Why the release steps wait this pass, or `null` when they may run, read only with a live
  * project, since only a live project's releases move, and in shadow mode the old engine runs on
- * purpose: any pause in force at `now`, since a release cannot be undone, then the start guard
+ * purpose: the engine's own pause at `now`, since a release cannot be undone, then the start guard
  * (`guard`, `starter.ts`). An unreadable project list or pause waits too.
  */
 async function releaseWait(
