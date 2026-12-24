@@ -32,6 +32,7 @@ import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
   type EngineOverview,
   type EngineQueueItem,
@@ -73,9 +74,6 @@ import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
 import { LEAD_LIMIT_MAX, queueOrder, RECENT_RUNS_SHOWN } from "./project-text.ts"
 import { type QueueRelations, queueRelations } from "./project-relations.ts"
-
-/** A link alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
 
 /**
  * Under an account notice: with its block's `gap-2` it makes 32 px, the same as the space above it
@@ -185,7 +183,7 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
         <div class="flex max-w-prose flex-col gap-4" data-e2e="project-missing">
           <p class="wrap-anywhere" dir="auto">{t.t(`Project.notFoundBody`, { name: project })}</p>
           <Link
-            class={`${LINK} ${TAP} inline-flex items-center self-start`}
+            class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center self-start`}
             href={PROJECT_NEW_PATH}
             navigate={navigate}
           >
@@ -487,7 +485,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
               <Link
                 href={runsOf(project)}
                 navigate={navigate}
-                class={`${LINK} ${TAP} inline-flex items-center`}
+                class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
                 aria-label={t.t(`Project.viewAllLabel`, { name: projectLabel(project) })}
                 data-e2e="project-view-all"
               >
@@ -606,7 +604,7 @@ function Review(
             <Button
               type="submit"
               variant="secondary"
-              class={TAP}
+              class={TOUCH_HEIGHT}
               disabled={!online || onReview === undefined}
               busy={pending}
               id={`${REVIEW_ID}-toggle`}
@@ -772,7 +770,7 @@ function Account(
           <div>
             <Button
               variant="primary"
-              class={TAP}
+              class={TOUCH_HEIGHT}
               disabled={inert || pending !== null || choice === undefined}
               onClick={() => {
                 if (choice === undefined) return
@@ -885,7 +883,7 @@ function Relations(
         />
         <details class="group/relations" data-e2e="project-relations-list">
           <summary
-            class={`${TAP} flex w-fit cursor-pointer items-center rounded-xs text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`}
+            class={`${TOUCH_HEIGHT} flex w-fit cursor-pointer items-center rounded-xs text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`}
           >
             {t.t(`Project.showAsList`)}
             <IconChevronDown

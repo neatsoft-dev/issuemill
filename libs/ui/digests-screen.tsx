@@ -21,6 +21,7 @@ import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageHeader, TOUCH_TARGET } from "@spy4x/preact-ui/page-header"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { type DigestPage, type DigestRow, issueUrl, prLink } from "@domain/engine"
 import {
   AgentText,
@@ -62,9 +63,6 @@ export const DIGESTS_TEXT = {
 
 /** Where "Show more" stands: nothing asked, reading, or the last one failed. */
 export type DigestsMoreState = `idle` | `loading` | `failed`
-
-/** A link or button alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
 
 /** The widths of a digest's skeleton text lines, so they read as a ragged paragraph. */
 const LINE_WIDTHS = [`w-3/4`, `w-full`, `w-5/6`, `w-2/3`]
@@ -263,7 +261,7 @@ function DigestList(props: DigestsScreenProps & { digests: DigestRow[] }): JSX.E
               : null}
             <Button
               variant="secondary"
-              class={`${TAP} min-w-48`}
+              class={`${TOUCH_HEIGHT} min-w-48`}
               busy={props.more === `loading`}
               busyLabel={DIGESTS_TEXT.loadingMore}
               onClick={() => {
@@ -422,7 +420,7 @@ function DigestBody(
   },
 ): JSX.Element {
   const format = useFormat()
-  const step = `${LINK} ${TAP} inline-flex items-center`
+  const step = `${LINK} ${TOUCH_HEIGHT} inline-flex items-center`
   return (
     <>
       {digest.summary

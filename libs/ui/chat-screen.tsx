@@ -41,7 +41,7 @@ import {
   type ChatTurn,
   type EngineChat,
 } from "@domain/engine"
-import { AgentText, LINK, ReadFailure } from "./engine-parts.tsx"
+import { AgentText, LINK, ReadFailure, ROW_LINK } from "./engine-parts.tsx"
 import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
 import { type Message, messageText } from "./message.ts"
@@ -125,10 +125,6 @@ export interface ChatScreenProps extends ChatAskProps, ChatHistoryProps {
   /** Why the last retry was refused: the API's words, or `null` words for none. */
   retryError: { message: string | null } | null
 }
-
-/** A row's whole area is its link, through a stretched `::after`, as on Runs. */
-const ROW_LINK =
-  `font-medium line-clamp-2 wrap-anywhere after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
 
 /** Whether `chat` waits on an answer: its last question has no run yet, or its run still runs. */
 export const chatBusy = (chat: EngineChat): boolean => {

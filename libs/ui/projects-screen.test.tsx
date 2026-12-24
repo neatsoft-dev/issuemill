@@ -206,10 +206,13 @@ describe(`Projects' rows`, () => {
     )
   })
 
-  it(`links each row to its project's page, the name encoded`, async () => {
+  it(`links each whole row to its project's page, the name encoded and cut to one line`, async () => {
     const calls = await mount()
     const links = [...document.querySelectorAll(`[data-e2e="projects-row-link"]`)]
     expect(links[3].getAttribute(`href`)).toBe(`/projects/a%20b%23c`)
+    const classes = links[0].className.split(` `)
+    expect(classes).toEqual(expect.arrayContaining([`after:absolute`, `truncate`]))
+    expect(classes).not.toContain(`line-clamp-2`)
     await act(() => (links[0] as unknown as HTMLElement).click())
     expect(calls.navigated).toEqual([`/projects/shop`])
   })

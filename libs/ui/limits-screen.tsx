@@ -35,6 +35,7 @@ import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
 import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
 import { Tooltip } from "@spy4x/preact-ui/tooltip"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
   type AccountUsage,
   type AccountWeek,
@@ -54,7 +55,7 @@ import {
   usdToMicros,
 } from "@domain/engine"
 import { centsMicros, usd } from "./engine-overview-text.ts"
-import { LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
+import { INLINE_ROW_LINK, LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
 import { type LimitsPushes, PUSH_TEST_BUTTON, PushesList } from "./limits-pushes.tsx"
@@ -64,16 +65,6 @@ import { pauseEndLabel, SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
 import type { LeadLimitState } from "./project-screen.tsx"
 import { LEAD_LIMIT_MAX } from "./project-text.ts"
-
-/** A link or button alone on its line, or inline: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
-
-/**
- * A link inside a row: accent, underlined on hover (ui-layout "Links inside rows"). The accent text
- * utility is `text-primary`: the theme has no `text-accent`.
- */
-export const ROW_LINK =
-  `rounded-xs text-primary underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
 
 /** The start of every group limit field's `data-e2e`, which `j` and `k` look for. */
 const GROUP_LIMIT_EDIT = `limits-group-limit-`
@@ -355,7 +346,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             value={G.limitsValue}
             action={
               <Link
-                class={`${ROW_LINK} ${TAP} inline-flex items-center`}
+                class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
                 href={RINGMASTER_PATHS.allGroups}
                 navigate={props.navigate}
               >
@@ -369,7 +360,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             value={t.t(`Priorities.limitsValue`)}
             action={
               <Link
-                class={`${ROW_LINK} ${TAP} inline-flex items-center`}
+                class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
                 href={RINGMASTER_PATHS.priorities}
                 navigate={props.navigate}
               >
@@ -590,7 +581,7 @@ function EngineList(
         action={
           <Button
             variant="secondary"
-            class={TAP}
+            class={TOUCH_HEIGHT}
             disabled={lock !== null}
             onClick={() => onOpen({ kind: paused ? `resume` : `pause` })}
             aria-describedby={describedBy(lock, pauseMessage, `${PAUSE_BUTTON}-message`)}
@@ -1023,7 +1014,7 @@ function AccountList(
                       <Button
                         variant="secondary"
                         size="sm"
-                        class={TAP}
+                        class={TOUCH_HEIGHT}
                         disabled
                         aria-label={T.assignGroupFor(account.name)}
                         aria-describedby={lock}
@@ -1036,7 +1027,7 @@ function AccountList(
                       <Dropdown
                         trigger={T.assignGroup}
                         triggerLabel={T.assignGroupFor(account.name)}
-                        triggerClasses={`${buttonClasses(`secondary`, `sm`)} ${TAP}`}
+                        triggerClasses={`${buttonClasses(`secondary`, `sm`)} ${TOUCH_HEIGHT}`}
                         triggerDataE2E={`limits-account-assign-${account.name}`}
                       >
                         {groups.map((group) => (
@@ -1107,7 +1098,7 @@ function LeadList(
           headingLevel={3}
           action={
             <Link
-              class={`${LINK} ${TAP} inline-flex items-center`}
+              class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
               href={PROJECT_NEW_PATH}
               navigate={navigate}
             >
@@ -1165,7 +1156,7 @@ function LeadRow(
             {/* On a phone the link wraps under the count, so the dot would end a line alone. */}
             <span aria-hidden="true" class="hidden sm:inline">·</span>
             <Link
-              class={`${ROW_LINK} ${TAP} inline-flex items-center`}
+              class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
               href={projectHref(project.name)}
               navigate={navigate}
               aria-label={T.viewProjectLabel(name)}
@@ -1180,7 +1171,7 @@ function LeadRow(
             dataE2E="limits-lead-changed"
           />
           {/* The label makes the word a touch target too: a click on it presses the switch. */}
-          <label class={`${TAP} inline-flex w-fit cursor-pointer items-center gap-2`}>
+          <label class={`${TOUCH_HEIGHT} inline-flex w-fit cursor-pointer items-center gap-2`}>
             <ToggleSwitch
               id={switchId}
               value={project.live}
@@ -1475,7 +1466,7 @@ function LoadList(
         action={
           <Button
             variant="secondary"
-            class={TAP}
+            class={TOUCH_HEIGHT}
             disabled={lock !== null}
             onClick={() => onOpen({ kind: `load` })}
             aria-label={T.loadOpenLabel}

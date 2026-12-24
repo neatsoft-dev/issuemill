@@ -17,16 +17,14 @@ import { Link } from "@spy4x/preact-ui/link"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { SettingGroup } from "@spy4x/preact-ui/setting-row"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { type AccountUsage, type GroupLimit, type GroupRef, reachedLimit } from "@domain/engine"
 import { ALL_GROUPS_TEXT as T } from "./all-groups-text.ts"
-import { OfflineCopy, OfflinePage, SpentToday } from "./engine-parts.tsx"
+import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, SpentToday } from "./engine-parts.tsx"
 import { CursorRowBox, ROW } from "./engine-rows.tsx"
-import { AccountStatsLines, Loading, ReadError, ROW_LINK } from "./limits-screen.tsx"
+import { AccountStatsLines, Loading, ReadError } from "./limits-screen.tsx"
 import { LIMITS_TEXT as L } from "./limits-text.ts"
 import { RINGMASTER_PATHS } from "./progressive.tsx"
-
-/** A link alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
 
 /** What the page shows, from one unscoped read of the projects list. */
 export interface AllGroupsRead {
@@ -201,7 +199,7 @@ function GroupSection(
           >
             {T.emptyGroup}
             <Link
-              class={`${ROW_LINK} ${TAP} inline-flex items-center`}
+              class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
               href={RINGMASTER_PATHS.limits}
               navigate={() => onOpen(group?.id ?? null)}
             >

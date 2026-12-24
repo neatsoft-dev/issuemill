@@ -25,6 +25,7 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { PeriodStepper } from "@spy4x/preact-ui/period-stepper"
 import { Table } from "@spy4x/preact-ui/table"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import type { Formatters } from "@spy4x/time/format"
 import { type Period, periodLabel } from "@spy4x/time/period"
 import { isoDateInTz } from "@spy4x/time/tz"
@@ -47,9 +48,6 @@ import {
 } from "./engine-parts.tsx"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
-
-/** A link or button alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
 
 /** One hue for every bar: each list ranks one measure, so a colour per rank would say nothing. */
 const ONE_HUE = [DEFAULT_CHART_PALETTE[0]]
@@ -247,7 +245,7 @@ function KeyFigures(
           locale={format.locale}
         />
         <Link
-          class={`${LINK} ${TAP} inline-flex items-center self-start text-sm`}
+          class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center self-start text-sm`}
           href={RINGMASTER_PATHS.limits}
           navigate={navigate}
           data-e2e="spend-limits-link"
@@ -420,7 +418,7 @@ function Daily(
       />
       <details class="group/numbers mt-4" data-e2e="spend-daily-numbers">
         {/* The chevron stands in for the marker a flex summary loses, and turns when it opens. */}
-        <summary class={`${TAP} flex cursor-pointer items-center text-sm font-medium`}>
+        <summary class={`${TOUCH_HEIGHT} flex cursor-pointer items-center text-sm font-medium`}>
           {t.t(`Spend.dailyNumbers`)}
           <IconChevronDown
             aria-hidden="true"
@@ -463,7 +461,7 @@ function TimeLostTable({ spend, month }: { spend: EngineSpend; month: string }):
     ].filter(Boolean).join(` · `)
   return (
     <details class="group/lost" data-e2e="spend-time-lost">
-      <summary class={`${TAP} flex cursor-pointer items-center gap-2`}>
+      <summary class={`${TOUCH_HEIGHT} flex cursor-pointer items-center gap-2`}>
         <h2 class="pc-h2">{t.t(`Spend.timeLostTitle`)}</h2>
         <IconChevronDown
           aria-hidden="true"

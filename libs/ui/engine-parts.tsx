@@ -14,6 +14,7 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import { Progress } from "@spy4x/preact-ui/progress"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { issueUrl, prLink, usdToMicros } from "@domain/engine"
 import {
   issueNumber,
@@ -81,9 +82,6 @@ export function useWhen(): (at: string) => string {
 /** U+00A0, named: the character itself is invisible in source. */
 export const NO_BREAK_SPACE = String.fromCodePoint(0xa0)
 
-/** A button alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
-
 /**
  * A page's read that failed: its words in a box as wide as the column, its text at the start edge,
  * and Try again under the box's start edge, not under a centred narrower box. `dataE2E` hooks the
@@ -107,7 +105,7 @@ export function ReadFailure(
         dataE2E={boxDataE2E}
         class="mx-0 max-w-none self-stretch text-start"
       />
-      <Button variant="secondary" onClick={onRetry} class={TAP} data-e2e={retryDataE2E}>
+      <Button variant="secondary" onClick={onRetry} class={TOUCH_HEIGHT} data-e2e={retryDataE2E}>
         {retryLabel}
       </Button>
     </div>
@@ -118,12 +116,26 @@ export function ReadFailure(
 export const LINK =
   `rounded-xs underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
 
+/** What the two row links below share: the stretched `::after` and its focus ring. */
+const ROW_LINK_BASE =
+  `font-medium after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
+
 /**
  * A row's title link that makes the whole row its target, through a stretched `::after`: the row
- * must be positioned (`relative`). Runs' table and the digest list draw their rows with it.
+ * must be positioned (`relative`). Runs' table, the digest list and the chat list draw their rows
+ * with it.
  */
-export const ROW_LINK =
-  `font-medium line-clamp-2 wrap-anywhere after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
+export const ROW_LINK = `${ROW_LINK_BASE} line-clamp-2 wrap-anywhere`
+
+/** {@link ROW_LINK} for a name cut to one line, as in the Projects table. */
+export const ROW_LINK_ONE_LINE = `${ROW_LINK_BASE} truncate`
+
+/**
+ * A link inside a row: accent, underlined on hover (ui-layout "Links inside rows"). The accent text
+ * utility is `text-primary`: the theme has no `text-accent`.
+ */
+export const INLINE_ROW_LINK =
+  `rounded-xs text-primary underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
 
 /**
  * The issue as "#12", or "seed#12" when its repository is not `from`'s, linked to GitHub when it

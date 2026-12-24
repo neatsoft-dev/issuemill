@@ -18,10 +18,11 @@ import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconPlus } from "@spy4x/preact-icons"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import type { Formatters } from "@spy4x/time/format"
 import type { AccountUsage, ProjectListRow } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
-import { OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
+import { OfflineCopy, OfflinePage, ReadFailure, ROW_LINK_ONE_LINE } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH } from "./progressive.tsx"
 import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
@@ -59,19 +60,12 @@ export const PROJECTS_TEXT = {
   noAccount: `No account`,
 } as const
 
-/** A link or button alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
-
 /**
  * On a phone only the Project column shows, its second line carrying the rest, so nothing scrolls
  * sideways; every row is positioned, so its name link's `::after` covers the whole row.
  */
 const TABLE =
   `[&_tbody_tr]:relative max-sm:[&_th:not(:first-child)]:hidden max-sm:[&_td:not(:first-child)]:hidden max-sm:[&_td]:px-4 max-sm:[&_th]:px-4`
-
-/** The name link: the whole row is its target, through a stretched `::after`. */
-const ROW_LINK =
-  `font-medium truncate after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
 
 export interface ProjectsScreenProps {
   /** Every project, in the API's order; `null` until the first read arrives. */
@@ -190,7 +184,7 @@ export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
                 <Button
                   href={PROJECT_NEW_PATH}
                   navigate={navigate}
-                  class={TAP}
+                  class={TOUCH_HEIGHT}
                   data-e2e="projects-empty-add"
                 >
                   {PROJECT_ADD_TEXT.title}
@@ -248,7 +242,7 @@ function ProjectsTable(
             <Link
               href={projectHref(row.name)}
               navigate={navigate}
-              class={ROW_LINK}
+              class={ROW_LINK_ONE_LINE}
               data-e2e="projects-row-link"
             >
               <bdi>{row.name}</bdi>

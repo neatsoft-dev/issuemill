@@ -26,6 +26,7 @@ import { SegmentedControl } from "@spy4x/preact-ui/segmented-control"
 import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
 import { SortableList } from "@spy4x/preact-ui/sortable-list"
 import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
   issueUrl,
   MAX_WAIT_HOURS,
@@ -41,9 +42,6 @@ import { useAppText } from "./i18n.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type PrioritiesDraft, savedPosition, savedWeight, weightOf } from "./priorities-draft.ts"
 import { type Navigate, PROJECT_NEW_PATH, runPath, ScreenForm } from "./progressive.tsx"
-
-/** A link or button alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
 
 /** A 44 px icon button, and the empty slot that stands in for one at an end of the list. */
 const MOVE = `size-11 shrink-0`
@@ -292,7 +290,7 @@ function PrioritiesForm(
                       />
                       {/* The label makes the switch's tap target as tall as a finger. */}
                       <label
-                        class={`${TAP} ms-auto inline-flex shrink-0 cursor-pointer items-center sm:ms-0`}
+                        class={`${TOUCH_HEIGHT} ms-auto inline-flex shrink-0 cursor-pointer items-center sm:ms-0`}
                       >
                         <ToggleSwitch
                           id={focusId(item.id)}
@@ -324,7 +322,7 @@ function PrioritiesForm(
               <Button
                 type="button"
                 variant="secondary"
-                class={`${TAP} w-full sm:w-auto`}
+                class={`${TOUCH_HEIGHT} w-full sm:w-auto`}
                 onClick={props.onDiscard}
                 data-e2e="priorities-discard"
               >
@@ -334,7 +332,7 @@ function PrioritiesForm(
                 ? (
                   <Button
                     type="submit"
-                    class={`${TAP} w-full sm:w-auto`}
+                    class={`${TOUCH_HEIGHT} w-full sm:w-auto`}
                     data-e2e="priorities-save"
                   >
                     {pending ? t.t(`Priorities.saving`) : t.t(`Priorities.save`)}
@@ -488,7 +486,7 @@ function Plans({ plans, navigate }: { plans: PlanOrder[]; navigate?: Navigate })
               <details key={plan.runId} class="group/plan" data-e2e="priorities-plan">
                 {/* The chevron stands in for the marker a flex summary loses, and turns when it opens. */}
                 <summary
-                  class={`${TAP} flex cursor-pointer items-center gap-2 px-4 py-3 sm:px-6 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus`}
+                  class={`${TOUCH_HEIGHT} flex cursor-pointer items-center gap-2 px-4 py-3 sm:px-6 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus`}
                 >
                   <span class="min-w-0 flex-1 wrap-anywhere">
                     <bdi class="font-medium" translate={false}>{plan.repo}</bdi>
@@ -504,7 +502,7 @@ function Plans({ plans, navigate }: { plans: PlanOrder[]; navigate?: Navigate })
                 </summary>
                 <div class="flex flex-col gap-2 px-4 pb-4 sm:px-6">
                   <Link
-                    class={`${LINK} ${TAP} inline-flex w-fit items-center`}
+                    class={`${LINK} ${TOUCH_HEIGHT} inline-flex w-fit items-center`}
                     href={runPath(plan.runId)}
                     navigate={navigate}
                   >
@@ -514,7 +512,7 @@ function Plans({ plans, navigate }: { plans: PlanOrder[]; navigate?: Navigate })
                     {plan.order.map((ref) => (
                       <li key={ref}>
                         <a
-                          class={`${LINK} ${TAP} inline-flex max-w-full items-center wrap-anywhere`}
+                          class={`${LINK} ${TOUCH_HEIGHT} inline-flex max-w-full items-center wrap-anywhere`}
                           href={issueUrl(ref) ?? undefined}
                           translate={false}
                         >
@@ -544,7 +542,7 @@ function Empty({ navigate }: { navigate?: Navigate }): JSX.Element {
         headingLevel={2}
         action={
           <Link
-            class={`${LINK} ${TAP} inline-flex items-center`}
+            class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
             href={PROJECT_NEW_PATH}
             navigate={navigate}
           >

@@ -976,7 +976,7 @@ describe(`The group limits`, () => {
     expect(groupButton(OWN)?.getAttribute(`aria-label`)).toBe(
       `Change Clients's daily limit, now $50`,
     )
-    // The field gives its button the 44 px phone target (`TAP`).
+    // The field gives its button the 44 px phone target (`TOUCH_HEIGHT`).
     expect(one(groupLimitEdit(OWN))?.className).toContain(`[&>button]:min-h-11`)
   })
 

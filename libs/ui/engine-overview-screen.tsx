@@ -10,6 +10,7 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { Progress } from "@spy4x/preact-ui/progress"
 import { WidgetCard } from "@spy4x/preact-ui/widget-card"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
   type AdminOverview,
   type BannerItem,
@@ -20,7 +21,7 @@ import {
   usdToMicros,
 } from "@domain/engine"
 import { EngineAcrossCards } from "./engine-overview-across.tsx"
-import { ReadFailure, spendTone } from "./engine-parts.tsx"
+import { LINK, ReadFailure, spendTone } from "./engine-parts.tsx"
 import {
   EngineQueueTable,
   EngineRunsTable,
@@ -32,13 +33,6 @@ import {
 import { kindName, queueCounts, runNameAt, usd, usdMicros } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
-
-/** The house focus ring for a link in running text. */
-const LINK =
-  `rounded-xs underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
-
-/** A link on its own line, not in running text: the house touch target (ui-layout rule 8). */
-const TAP = `inline-flex min-h-11 items-center sm:min-h-9`
 
 export interface EngineOverviewScreenProps {
   /** The overview, or `null` while it loads or when it could not be read. */
@@ -102,7 +96,11 @@ export function EngineOverviewScreen(
         />
         <div class="flex max-w-prose flex-col gap-4" data-e2e="engine-project-missing">
           <p class="wrap-anywhere">{t.t(`EngineOverview.notFoundBody`, { name: project })}</p>
-          <Link class={`${LINK} ${TAP} self-start`} href={RINGMASTER_PATHS.now} navigate={navigate}>
+          <Link
+            class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center self-start`}
+            href={RINGMASTER_PATHS.now}
+            navigate={navigate}
+          >
             {t.t(`EngineOverview.allProjects`)}
           </Link>
         </div>
@@ -219,7 +217,11 @@ function ProjectLinks({ pages }: { pages: ProjectPages }): JSX.Element {
       <ul class="flex flex-wrap gap-x-4 gap-y-2">
         {pages.pages.map((name) => (
           <li key={name} class="wrap-anywhere">
-            <ProjectName name={name} pages={pages} class={`${LINK} ${TAP}`} />
+            <ProjectName
+              name={name}
+              pages={pages}
+              class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+            />
           </li>
         ))}
       </ul>

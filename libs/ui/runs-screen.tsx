@@ -21,6 +21,7 @@ import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
   type EngineRunList,
   failedJob,
@@ -79,9 +80,6 @@ export const RUNS_TEXT = {
 
 /** Where "Show more" stands: nothing asked, reading, or the last one failed. */
 export type RunsMoreState = `idle` | `loading` | `failed`
-
-/** A link alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
 
 /**
  * On a phone only the Run column shows, its second line carrying the rest, so nothing scrolls
@@ -413,7 +411,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
               headingLevel={2}
               inset
               action={
-                <Button variant="secondary" onClick={onClear} class={TAP}>
+                <Button variant="secondary" onClick={onClear} class={TOUCH_HEIGHT}>
                   {RUNS_TEXT.clear}
                 </Button>
               }
@@ -466,7 +464,7 @@ function ShowMore(
         : null}
       <Button
         variant="secondary"
-        class={`${TAP} min-w-48`}
+        class={`${TOUCH_HEIGHT} min-w-48`}
         busy={more === `loading`}
         busyLabel={RUNS_TEXT.loadingMore}
         onClick={() => {
