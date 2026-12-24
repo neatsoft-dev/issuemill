@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { RunMode } from "@domain/engine"
@@ -148,7 +149,7 @@ Deno.test(`#2012 oversized, unsupported or unreadable context falls back to the 
 
 Deno.test(`#2012 unsafe surrounding code stops both launches without retrying a smaller patch`, async () => {
   const { review, starts, contexts, log } = setup(DIFF + ` unsafe context\n`)
-  expect(await review()).toBe(`failed`)
+  expect(await review()).toBe(`unavailable`)
   expect(starts).toEqual([])
   expect(contexts).toEqual([`-U80`])
   expect(log).toEqual([`batch review: shop code: secret scan did not pass`])
@@ -184,7 +185,7 @@ Deno.test(`#1891 only a completed code rejection on a pinned source path identif
   row.result.summary = prefix + JSON.stringify([finding, { ...finding, pr: 2, path: `two.ts` }])
   expect(await review(ids)).toEqual({ rejected: [1, 2] })
   row.result.subtype = `error`
-  expect(await review(ids)).toBe(`failed`)
+  expect(await review(ids)).toBe(`unavailable`)
   for (const fields of [{ pr: 2 }, { pr: 3 }, { path: `elsewhere` }, { finding: ` ` }]) {
     finish(prefix + JSON.stringify([{ ...finding, ...fields }]))
     expect(await review(ids)).toEqual({ rejected: null })
@@ -216,7 +217,7 @@ Deno.test(`#1891 a design launch error cannot discard a pending code rejection`,
 Deno.test(`#1797 a missing read account is distinct from a reviewer rejection`, async () => {
   const { review, starts, state, finish, log } = setup()
   state.unavailable = true
-  expect(await review()).toBe(`failed`)
+  expect(await review()).toBe(`unavailable`)
   expect(starts).toEqual([])
   expect(log).toEqual([`batch review: shop code: no eligible reviewer account`])
   state.unavailable = false
@@ -232,15 +233,15 @@ Deno.test(`#1797 a missing read account is distinct from a reviewer rejection`, 
 Deno.test(`batch failures report only the stage, never the patch or launcher error`, async () => {
   const { review, state, log } = setup()
   state.diff = `unsupported patch`
-  expect(await review()).toBe(`failed`)
+  expect(await review()).toBe(`unavailable`)
   state.diff = DIFF
   state.safe = false
-  expect(await review()).toBe(`failed`)
+  expect(await review()).toBe(`unavailable`)
   state.safe = true
   state.refused = true
-  expect(await review()).toBe(`failed`)
+  expect(await review()).toBe(`unavailable`)
   state.throws = true
-  expect(await review()).toBe(`failed`)
+  expect(await review()).toBe(`unavailable`)
   expect(log).toEqual([
     `batch review: shop code: unsupported diff`,
     `batch review: shop code: secret scan did not pass`,
@@ -256,7 +257,7 @@ Deno.test(`both independent reviews must pass for the same project, base and com
   expect(await review(first)).toBe(first)
   expect(starts[0].brief).toContain(DIFF)
   const code = finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`)
-  expect(await review(first, HEAD, BASE)).toBe(`failed`)
+  expect(await review(first, HEAD, BASE)).toBe(`unavailable`)
   const second = await review(first)
   expect(starts.length).toBe(2)
   expect(starts[0].id).not.toBe(starts[1].id)
@@ -273,10 +274,10 @@ Deno.test(`both independent reviews must pass for the same project, base and com
   finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`, 1)
   expect(await review(second)).toBe(`passed`)
   code.issue = `acme/shop#1`
-  expect(await review(second)).toBe(`failed`)
+  expect(await review(second)).toBe(`unavailable`)
   code.issue = null
   code.cwd = `/home/u/sync/code/other`
-  expect(await review(second)).toBe(`failed`)
+  expect(await review(second)).toBe(`unavailable`)
 })
 
 Deno.test(`a deferred second launch resumes without repeating the first or waiting for it`, async () => {
@@ -328,7 +329,7 @@ Deno.test(`ambiguous, negative, expired and failed results never open the gate`,
   row.status = RunStatus.Running
   state.now = new Date(NOW.getTime() + 3_600_000)
   expect(await review(first)).toBe(`failed`)
-  expect(await review(`passed`)).toBe(`failed`)
+  expect(await review(`passed`)).toBe(`unavailable`)
 })
 
 Deno.test(`no room defers review and unsafe or incomplete patches never reach a reviewer`, async () => {
@@ -337,7 +338,7 @@ Deno.test(`no room defers review and unsafe or incomplete patches never reach a 
   expect(await review()).toBeNull()
   state.slots = 2
   state.safe = false
-  expect(await review()).toBe(`failed`)
+  expect(await review()).toBe(`unavailable`)
   state.safe = true
   for (
     const diff of [
@@ -352,7 +353,7 @@ Deno.test(`no room defers review and unsafe or incomplete patches never reach a 
     ]
   ) {
     state.diff = diff
-    expect(await review()).toBe(`failed`)
+    expect(await review()).toBe(`unavailable`)
   }
   expect(starts).toEqual([])
 })
@@ -446,6 +447,17 @@ const HOLDS: [string, (row: postgres.Row, state: { now: Date }) => void, string]
   ],
 ]
 
+/** The reasons above that say nothing about the change, so the same heads are asked again. */
+const UNAVAILABLE = [
+  `run ended limited`,
+  `run ended stopped`,
+  `run ended failed`,
+  `run ended done`,
+  `run mismatch`,
+  `run lookup failed`,
+  `invalid run times`,
+]
+
 for (const [index, role] of ROLES.entries()) {
   for (const [name, edit, reason] of HOLDS) {
     Deno.test(`#1916 the ${role} review log names ${name} and links the run`, async () => {
@@ -453,7 +465,7 @@ for (const [index, role] of ROLES.entries()) {
       const ids = await review()
       for (let before = 0; before < index; before++) finish(PASSES[before], before)
       edit(finish(PASSES[index], index), state)
-      expect(await review(ids)).toBe(`failed`)
+      expect(await review(ids)).toBe(UNAVAILABLE.includes(reason) ? `unavailable` : `failed`)
       expect(log).toEqual([`batch review: shop ${role}: ${reason} (/runs/${starts[index].id})`])
     })
   }
@@ -476,7 +488,7 @@ for (const [index, role] of ROLES.entries()) {
     delete row.result.noticed
     expect(await review(ids)).toBe(`failed`)
     row.result.subtype = `MARK-subtype`
-    expect(await review(ids)).toBe(`failed`)
+    expect(await review(ids)).toBe(`unavailable`)
     expect(log.length).toBe(3)
     expect(log.join(`\n`)).not.toContain(`MARK`)
   })
@@ -497,11 +509,51 @@ Deno.test(`#1916 a second reviewer that never started is logged without the firs
   const progress = await review()
   finish(PASSES[0])
   log.length = 0
-  expect(await review(progress)).toBe(`failed`)
+  expect(await review(progress)).toBe(`unavailable`)
   state.safe = false
-  expect(await review(progress)).toBe(`failed`)
+  expect(await review(progress)).toBe(`unavailable`)
   expect(log).toEqual([
     `batch review: shop design: launch error`,
     `batch review: shop design: secret scan did not pass`,
   ])
+})
+
+/** Makes the next read of `target[key]` throw. */
+function broken(target: object, key: string) {
+  Object.defineProperty(target, key, {
+    get() {
+      throw Error(`private`)
+    },
+  })
+}
+
+Deno.test(`#2061 invalid input answers unavailable`, async () => {
+  const { review, log } = setup()
+  expect(await review(null, `main`)).toBe(`unavailable`)
+  expect(log).toEqual([`batch review: invalid input`])
+})
+
+Deno.test(`#2061 an unavailable checkout answers unavailable`, async () => {
+  const { review, log } = setup()
+  setInstall({ ...TEST_INSTALL, projects: new Map([[`shop`, `acme/shop`]]) })
+  try {
+    expect(await review()).toBe(`unavailable`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+  expect(log).toEqual([`batch review: shop: checkout unavailable`])
+})
+
+Deno.test(`#2061 a failed diff read answers unavailable`, async () => {
+  const { review, state, log } = setup(null)
+  broken(state, `diff`)
+  expect(await review()).toBe(`unavailable`)
+  expect(log).toEqual([`batch review: shop code: diff read failed`])
+})
+
+Deno.test(`#2061 failed launch checks answer unavailable`, async () => {
+  const { review, state, log } = setup()
+  broken(state, `slots`)
+  expect(await review()).toBe(`unavailable`)
+  expect(log).toEqual([`batch review: shop code: launch checks failed`])
 })

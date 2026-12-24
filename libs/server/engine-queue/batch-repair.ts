@@ -1,6 +1,14 @@
 /** Consume only pinned code verdicts, before singles can act on a source. */
 import { install, isOwnRef } from "@server/engine-settings/install.ts"
-import { type BatchPorts, type BatchState, MAX_AGE, type Rejection } from "./auto-batch.ts"
+import {
+  type BatchPorts,
+  type BatchState,
+  type Kept,
+  type Leftover,
+  MAX_AGE,
+  type Rejection,
+  RETRY_AFTER,
+} from "./auto-batch.ts"
 import { sourceHold } from "./batch.ts"
 import { itemOf } from "./gate-sweep.ts"
 import {
@@ -12,12 +20,13 @@ import {
 } from "./merge-green.ts"
 import { OWNER_LABELS } from "./owner-held.ts"
 import { projectOf, repoOf } from "./refs.ts"
-import { guard } from "./starter.ts"
+import { guard, oneLine } from "./starter.ts"
 
 /**
  * Poll before expiry, source churn or loss of eligibility could discard a negative verdict.
- * Save the quarantine before cleaning up or attempting a lead. Never store reviewer text here.
- * A rejection keeps the plan's left-out change and gives it the same turn a merged batch does.
+ * Save the quarantine and the batch to retire before any cleanup or lead. Never store reviewer
+ * text here. A rejection keeps the plan's left-out change and gives it the same turn a merged
+ * batch does.
  */
 export async function pollBatch(
   ports: BatchPorts,
@@ -27,7 +36,8 @@ export async function pollBatch(
   now: Date,
 ): Promise<BatchState | null> {
   if (
-    !(`plan` in state) || !state.review || state.review === `passed` || state.review === `failed`
+    !(`plan` in state) || !state.review ||
+    [`passed`, `failed`, `unavailable`].includes(state.review)
   ) {
     return state
   }
@@ -53,15 +63,48 @@ export async function pollBatch(
       repairable: targets.length > 0 && !answer.holdOnly,
     })
   }
-  const { turn } = state
-  const next = turn
-    ? { rejected, retryAt: now.getTime() + MAX_AGE, turn }
-    : { rejected, retryAt: 0 }
+  const { turn, refused } = state
+  const cleanup = [...state.cleanup ?? [], { plan, pr: state.pr }]
+  const kept = { rejected, cleanup, refused }
+  const next = turn ? { ...kept, retryAt: now.getTime() + MAX_AGE, turn } : { ...kept, retryAt: 0 }
   await save(next)
-  if (await ports.enabled(project, state.required, state.sources.map((s) => s.pr))) {
-    await ports.git.cleanup(plan, null)
-  }
   return next
+}
+
+/**
+ * Retire the batches given up on. A source's run does not delay this, and a failed cleanup waits
+ * before its next try rather than throwing, so it cannot take every pass or block singles. A
+ * stopped or paused project keeps them.
+ */
+export async function retireBatches(
+  ports: BatchPorts,
+  repo: string,
+  kept: Kept,
+  state: BatchState,
+  save: (state: BatchState) => Promise<void>,
+  now: Date,
+  log: (line: string) => void,
+) {
+  if (!kept.cleanup || !await ports.enabled(repo.split(`/`)[1], null, [])) return
+  for (const left of kept.cleanup) {
+    // A newer batch on the same branch owns it now, and cleans up itself.
+    const taken = `plan` in state && state.plan.branch === left.plan.branch
+    if (!taken) {
+      if (now.getTime() < (left.after ?? 0)) continue
+      try {
+        await ports.git.cleanup(left.plan, left.pr)
+      } catch (error) {
+        const why = error instanceof Error ? error.message : error
+        log(oneLine(`merge-green: ${repo} batch: cleanup of ${left.plan.branch} failed: ${why}`))
+        left.after = now.getTime() + RETRY_AFTER
+        await save(state)
+        continue
+      }
+    }
+    const rest: Leftover[] = kept.cleanup!.filter((other) => other !== left)
+    kept.cleanup = rest.length ? rest : undefined
+    await save(state)
+  }
 }
 
 /** The ordinary red-head claim survives a crash, and permits only one retry after a run ends. */

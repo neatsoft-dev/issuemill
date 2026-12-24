@@ -2,6 +2,7 @@
 import type postgres from "postgres"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import type { batchGit, BatchPlan } from "./batch-git.ts"
+import { retireBatches } from "./batch-repair.ts"
 import type { ReviewResult } from "./batch-review.ts"
 import type { MergedPull } from "./close-out.ts"
 import type { MergeCandidate } from "./merge-green.ts"
@@ -41,16 +42,35 @@ export interface Rejection extends Turn {
   repairable: boolean
 }
 
-export type BatchState = (Active | { retryAt: number; turn?: Turn }) & {
-  rejected?: Rejection[]
+/** A batch given up on and not yet retired: the next cleanup waits until `after`. */
+export interface Leftover {
+  plan: BatchPlan
+  pr: number | null
+  after?: number
 }
+
+/** What a repository's state keeps through every save, whether a plan or a cooldown. */
+export interface Kept {
+  rejected?: Rejection[]
+  cleanup?: Leftover[]
+  /** The `pr@head` set of the last combined review that failed. */
+  refused?: string[]
+}
+
+export type BatchState = (Active | { retryAt: number; turn?: Turn }) & Kept
 type Save = (state: BatchState | null) => Promise<void>
 type Lane = (state: BatchState | null, save: Save) => Promise<void>
 
 export interface BatchPorts {
   pending(): Promise<string[]>
   locked(repo: string, run: Lane): Promise<void>
-  enabled(project: string, required: string[], items: string[], repair?: boolean): Promise<boolean>
+  /** `required` null does not compare the project's required checks. */
+  enabled(
+    project: string,
+    required: string[] | null,
+    items: string[],
+    repair?: boolean,
+  ): Promise<boolean>
   git: ReturnType<typeof batchGit>
   review(
     project: string,
@@ -70,7 +90,7 @@ export function batchStore(db: postgres.ReservedSql, now: () => Date) {
       const rows = await db<{ repo: string }[]>`SELECT repo FROM queue_batches b
         JOIN queue_projects p ON p.project = split_part(b.repo, '/', 2)
         JOIN project_accounts a ON a.project = p.project
-        WHERE state ? 'plan' AND NOT shadow AND merge_on_green
+        WHERE (state ? 'plan' OR state ? 'cleanup') AND NOT shadow AND merge_on_green
           AND NOT EXISTS (SELECT FROM project_stops s WHERE s.project = p.project)
           AND NOT EXISTS (SELECT FROM engine_pause WHERE until IS NULL OR until > ${now()})`
       return rows.map(({ repo }) => repo)
@@ -95,10 +115,10 @@ export function batchStore(db: postgres.ReservedSql, now: () => Date) {
         await db`SELECT pg_advisory_unlock(hashtextextended(${key},0))`
       }
     },
-    async enabled(project: string, required: string[], items: string[], repair = false) {
+    async enabled(project: string, required: string[] | null, items: string[], repair = false) {
       const rows = await db`SELECT 1 FROM queue_projects p JOIN project_accounts USING (project)
         WHERE project = ${project} AND NOT shadow AND merge_on_green
-          AND required_checks = ${required}::text[]
+          AND (${required}::text[] IS NULL OR required_checks = ${required}::text[])
           AND NOT EXISTS (SELECT FROM project_stops WHERE project = p.project)
           AND NOT EXISTS (SELECT FROM engine_pause WHERE until IS NULL OR until > ${now()})
           AND (NOT ${repair} OR NOT EXISTS (SELECT FROM asks WHERE issue = ANY(${items}::text[])
@@ -112,6 +132,8 @@ export function batchStore(db: postgres.ReservedSql, now: () => Date) {
 
 interface Sweep {
   repo: string
+  /** Changed in place; the lane's `save` persists it. */
+  kept: Kept
   publishing(): void
   ready: MergeCandidate[]
   /** The PRs this pass has not settled: `ready`, and those GitHub cannot judge yet. */
@@ -130,7 +152,7 @@ interface Sweep {
 }
 
 export const MAX_AGE = 2 * 60 * 60_000
-const RETRY_AFTER = 30 * 60_000
+export const RETRY_AFTER = 30 * 60_000
 
 /**
  * True reserves this pass for the batch. A failed, stale or expired batch gives singles a turn
@@ -142,7 +164,7 @@ export async function autoBatch(
   save: Save,
   sweep: Sweep,
 ): Promise<boolean> {
-  const { repo, ready, inspect, now } = sweep
+  const { repo, kept, ready, inspect, now } = sweep
   const project = repo.split(`/`)[1]
   const log = (message: string) => sweep.log(`merge-green: ${repo} batch: ${message}`)
   if (state && `retryAt` in state) {
@@ -189,9 +211,11 @@ export async function autoBatch(
     if (!batch) await save({ retryAt: now().getTime() + RETRY_AFTER })
     return !await enabled()
   }
+  const members = (plan: BatchPlan) => plan.included.map(({ pr, head }) => `${pr}@${head}`)
   const release = async (why: string, merged = false) => {
     log(why)
     if (!await enabled()) return true
+    if (batch?.review === `failed`) kept.refused = members(batch.plan)
     if (batch) {
       if (merged) {
         for (const source of batch.sources) await sweep.close(source)
@@ -291,12 +315,21 @@ export async function autoBatch(
     batch.sources = plan.included.map(({ pr }) => sources.get(pr)!)
     await save(batch)
     if (batch.review !== `passed`) {
-      if (batch.review === `failed`) return await release(`combined review failed`)
+      if (batch.review === `failed` || batch.review === `unavailable`) {
+        return await release(`combined review ${batch.review}`)
+      }
+      const refused = new Set(kept.refused)
+      if (
+        !batch.review && refused.size === plan.included.length &&
+        members(plan).every((member) => refused.has(member))
+      ) return await release(`combined review already failed on these heads`)
       const result = await ports.review(project, plan, batch.review)
       // Existing code runs are polled under the lane lock before singles can act.
       if (result && typeof result !== `string`) return true
       batch.review = result
-      if (batch.review === `failed`) return await release(`combined review failed`)
+      if (batch.review === `failed` || batch.review === `unavailable`) {
+        return await release(`combined review ${batch.review}`)
+      }
       await save(batch)
       if (batch.review !== `passed`) {
         log(`waiting for combined review`)
@@ -351,8 +384,10 @@ export async function autoBatch(
       return true
     }
     if (!await enabled()) return true
-    await save({ retryAt: now().getTime() + RETRY_AFTER })
-    await git.cleanup(batch.plan, batch.pr)
+    kept.cleanup = [...kept.cleanup ?? [], { plan: batch.plan, pr: batch.pr }]
+    const cooldown = { retryAt: now().getTime() + RETRY_AFTER }
+    await save(cooldown)
+    await retireBatches(ports, repo, kept, cooldown, save, now(), sweep.log)
     // A detached publication still owns the lock. Singles must run on a fresh pass.
     return publishing || await fallback()
   }

@@ -18,8 +18,8 @@
 import type { FollowUpCause } from "@domain/engine"
 import { install } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
-import { autoBatch, type BatchPorts, type BatchState } from "./auto-batch.ts"
-import { pollBatch, repairBatch } from "./batch-repair.ts"
+import { autoBatch, type BatchPorts, type BatchState, type Kept } from "./auto-batch.ts"
+import { pollBatch, repairBatch, retireBatches } from "./batch-repair.ts"
 import {
   canceledWip,
   type CiPipelines,
@@ -2247,13 +2247,23 @@ export async function mergeGreen(
     save: (state: BatchState | null) => Promise<void>,
     publishing: () => void,
   ) => {
-    if (deps.batches && state) {
-      state = await pollBatch(deps.batches, repo, state, save, deps.now())
-      if (!state) return
-      const rejected = state.rejected
+    const kept: Kept = {}
+    if (deps.batches) {
+      if (state) {
+        state = await pollBatch(deps.batches, repo, state, save, deps.now())
+        if (!state) return
+      }
+      const { rejected, cleanup, refused } = state ?? {}
+      Object.assign(kept, { rejected, cleanup, refused })
+      const persist = save
+      save = (next) =>
+        persist(
+          next || Object.values(kept).some(Boolean) ? { ...next ?? { retryAt: 0 }, ...kept } : null,
+        )
+      if (state && !deps.signal?.aborted) {
+        await retireBatches(deps.batches, repo, kept, state, save, deps.now(), deps.log)
+      }
       if (rejected?.length) {
-        const persist = save
-        save = (next) => persist({ ...next ?? { retryAt: 0 }, rejected })
         const byHead = new Map(rejected.map((r) => [`${r.pr}@${r.head}`, r]))
         const allowed = []
         for (const pr of open) {
@@ -2378,6 +2388,7 @@ export async function mergeGreen(
       if (
         await autoBatch(deps.batches, state, save, {
           repo,
+          kept,
           publishing,
           ready,
           unsettled: remaining,

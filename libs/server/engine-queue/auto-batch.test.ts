@@ -1289,3 +1289,257 @@ Deno.test(`without a saved batch, a failed inspection skips that PR as before`, 
   await f.pass()
   expect(f.events).toEqual([`plan`, `review:null`])
 })
+
+const cleanups = (f: ReturnType<typeof fixture>) => f.events.filter((e) => e === `cleanup`).length
+const reviews = (f: ReturnType<typeof fixture>) => f.events.filter((e) => e.startsWith(`review:`))
+const leftovers = (f: ReturnType<typeof fixture>) => f.stored()?.cleanup ?? []
+
+/** The next `times` cleanups fail. */
+function cleanupFails(f: ReturnType<typeof fixture>, times = 1) {
+  f.batches.git.cleanup = async () => {
+    f.events.push(`cleanup`)
+    if (times-- > 0) throw Error(`cleanup down`)
+  }
+}
+
+/** The base check fails until the batch is given up on the third failure. */
+async function giveUp(f: ReturnType<typeof fixture>) {
+  f.batches.git.valid = async () => {
+    throw Error(`fetch down`)
+  }
+  for (let i = 0; i < 4; i++) await f.pass()
+}
+
+/** The first review starts a run, and every read of it answers `verdict`. */
+function answers(
+  f: ReturnType<typeof fixture>,
+  verdict: `failed` | `unavailable` | { rejected: number[] },
+) {
+  f.batches.review = async (_, __, previous) => {
+    f.events.push(`review:${previous}`)
+    return previous ? verdict : codeRun
+  }
+}
+
+Deno.test(`#2061 a failed cleanup after three failures is retried after 30 minutes`, async () => {
+  const f = fixture()
+  cleanupFails(f)
+  await giveUp(f)
+  expect(merged(f)).toContain(1)
+  expect(leftovers(f).map(({ plan }) => plan)).toEqual([f.plan])
+  f.candidates.length = 0
+  f.at(29)
+  await f.pass()
+  expect(cleanups(f)).toBe(1)
+  f.at(30)
+  await f.pass()
+  expect(cleanups(f)).toBe(2)
+  expect(leftovers(f)).toEqual([])
+  await f.pass()
+  expect(cleanups(f)).toBe(2)
+})
+
+Deno.test(`#2061 a failed cleanup of a rejected batch is retried and the rejection stays`, async () => {
+  const f = fixture()
+  answers(f, { rejected: [1] })
+  cleanupFails(f)
+  await f.pass()
+  await f.pass()
+  expect(merged(f)).toEqual([2])
+  f.candidates.length = 0
+  f.at(29)
+  await f.pass()
+  expect(cleanups(f)).toBe(1)
+  f.at(30)
+  await f.pass()
+  expect(cleanups(f)).toBe(2)
+  expect(leftovers(f)).toEqual([])
+  expect(f.stored()?.rejected?.map(({ pr }) => pr)).toEqual([`${repo}#1`])
+})
+
+Deno.test(`#2061 a batch rejected while its project is stopped is cleaned up after the stop`, async () => {
+  const f = fixture()
+  answers(f, { rejected: [1] })
+  await f.pass()
+  f.batches.enabled = async () => false
+  await f.pass()
+  expect(cleanups(f)).toBe(0)
+  expect(leftovers(f)).toHaveLength(1)
+  f.batches.enabled = async () => true
+  await f.pass()
+  expect(cleanups(f)).toBe(1)
+  expect(leftovers(f)).toEqual([])
+})
+
+Deno.test(`#2061 a run on a source does not put off the cleanup of a rejected batch`, async () => {
+  const f = fixture()
+  answers(f, { rejected: [1] })
+  await f.pass()
+  f.batches.enabled = async (_, __, items) => items.length === 0
+  await f.pass()
+  expect(cleanups(f)).toBe(1)
+  expect(leftovers(f)).toEqual([])
+})
+
+Deno.test(`#2061 the rejection and its cleanup are saved before the cleanup starts`, async () => {
+  const f = fixture()
+  answers(f, { rejected: [1] })
+  let saved: BatchState | null = null
+  f.batches.git.cleanup = async () => {
+    saved = JSON.parse(JSON.stringify(f.stored()))
+    throw Error(`crash`)
+  }
+  await f.pass()
+  await f.pass()
+  expect(saved).toMatchObject({
+    rejected: [{ pr: `${repo}#1` }],
+    cleanup: [{ plan: f.plan, pr: null }],
+  })
+})
+
+Deno.test(`#2061 a leftover survives the saves of a newer batch`, async () => {
+  const f = fixture()
+  const valid = f.batches.git.valid
+  cleanupFails(f, Infinity)
+  await giveUp(f)
+  const { branch } = f.plan
+  f.plan.branch = `batch/newer`
+  f.batches.git.valid = valid
+  f.at(30)
+  await f.pass()
+  await f.pass()
+  expect(f.stored()).toMatchObject({ plan: { branch: `batch/newer` }, pr: 3 })
+  expect(leftovers(f).map(({ plan }) => plan.branch)).toEqual([branch])
+})
+
+Deno.test(`#2061 a newer batch on the same branch takes over its leftover`, async () => {
+  const f = fixture()
+  const valid = f.batches.git.valid
+  cleanupFails(f, Infinity)
+  await giveUp(f)
+  f.batches.git.valid = valid
+  f.at(30)
+  await f.pass()
+  expect(cleanups(f)).toBe(2)
+  f.at(60)
+  await f.pass()
+  expect(cleanups(f)).toBe(2)
+  expect(leftovers(f)).toEqual([])
+  expect(f.stored()).toMatchObject({ plan: { branch: f.plan.branch } })
+})
+
+Deno.test(`#2061 a failed review is not repeated for the same heads after the cooldown`, async () => {
+  const f = fixture()
+  answers(f, `failed`)
+  await f.pass()
+  await f.pass()
+  f.events.length = 0
+  f.at(30)
+  await f.pass()
+  expect(reviews(f)).toEqual([])
+  f.candidates.reverse()
+  f.plan.included.reverse()
+  f.at(60)
+  await f.pass()
+  expect(reviews(f)).toEqual([])
+  expect(f.events).toEqual([`plan`, `cleanup`, `plan`, `cleanup`])
+})
+
+Deno.test(`#2061 a changed head is reviewed again after a failed review`, async () => {
+  const f = fixture()
+  answers(f, `failed`)
+  await f.pass()
+  await f.pass()
+  f.events.length = 0
+  const oid = `e`.repeat(40)
+  moveHead(f, f.candidates[0], oid)
+  f.plan.included[0].head = oid
+  f.at(30)
+  await f.pass()
+  expect(reviews(f)).toEqual([`review:null`])
+})
+
+Deno.test(`#2061 a batch without one of the failed members is reviewed`, async () => {
+  const f = fixture()
+  append(f, `feature`)
+  f.plan.included.push({ pr: 4, head: f.candidates[2].head })
+  answers(f, `failed`)
+  await f.pass()
+  await f.pass()
+  f.events.length = 0
+  f.plan.included.pop()
+  f.at(30)
+  await f.pass()
+  expect(reviews(f)).toEqual([`review:null`])
+})
+
+Deno.test(`#2061 a review that never started is asked for again after the cooldown`, async () => {
+  const f = fixture()
+  f.batches.review = async (_, __, previous) => {
+    f.events.push(`review:${previous}`)
+    return `unavailable`
+  }
+  await f.pass()
+  f.at(30)
+  await f.pass()
+  expect(reviews(f)).toEqual([`review:null`, `review:null`])
+})
+
+Deno.test(`#2061 a reader outage after a reader started is reviewed again after the cooldown`, async () => {
+  const f = fixture()
+  answers(f, `unavailable`)
+  await f.pass()
+  await f.pass()
+  f.events.length = 0
+  f.at(30)
+  await f.pass()
+  expect(reviews(f)).toEqual([`review:null`])
+  expect(f.stored()?.refused).toBeUndefined()
+})
+
+Deno.test(`#2061 an unavailable review whose cleanup fails is released on the next pass`, async () => {
+  const f = fixture()
+  answers(f, `unavailable`)
+  cleanupFails(f)
+  await f.pass()
+  await f.pass()
+  f.events.length = 0
+  await f.pass()
+  expect(f.events).toEqual([`cleanup`])
+  expect(f.stored()).toMatchObject({ retryAt: expect.any(Number) })
+  expect(f.stored()?.refused).toBeUndefined()
+})
+
+Deno.test(`#2061 a rejection keeps the failed heads and an older leftover`, async () => {
+  const f = fixture()
+  answers(f, `failed`)
+  cleanupFails(f, Infinity)
+  for (let i = 0; i < 4; i++) await f.pass()
+  const refused = f.stored()?.refused
+  expect(refused).toHaveLength(2)
+  const older = f.plan.branch
+  const oid = `e`.repeat(40)
+  moveHead(f, f.candidates[0], oid)
+  f.plan.included[0].head = oid
+  f.plan.branch = `batch/${oid}`
+  answers(f, { rejected: [1] })
+  f.at(30)
+  await f.pass()
+  await f.pass()
+  expect(leftovers(f).map(({ plan }) => plan.branch)).toEqual([older, f.plan.branch])
+  expect(f.stored()?.refused).toEqual(refused)
+})
+
+Deno.test(`#2061 a failed review stays remembered when its cleanup fails three times`, async () => {
+  const f = fixture()
+  answers(f, `failed`)
+  cleanupFails(f, 4)
+  for (let i = 0; i < 4; i++) await f.pass()
+  expect(f.stored()?.refused).toEqual(f.plan.included.map(({ pr, head }) => `${pr}@${head}`))
+  expect(leftovers(f)).toHaveLength(1)
+  f.events.length = 0
+  f.at(30)
+  await f.pass()
+  expect(reviews(f)).toEqual([])
+  expect(leftovers(f)).toEqual([])
+})

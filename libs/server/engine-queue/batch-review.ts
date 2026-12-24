@@ -48,12 +48,17 @@ browser design review on the individual PRs, which cannot be performed here.`,
   },
 ]
 
+/**
+ * Run ids while reading, `null` with no room, `passed`, or a code rejection. `failed`: a reader
+ * answered without a pass, or used up its time, turns or budget. `unavailable`: anything else
+ * that stopped the review, which says nothing about the change.
+ */
 export type ReviewResult = string | null | { rejected: number[] | null; holdOnly?: boolean }
 
 /**
  * Progress is the ordered run ids. Recheck every verdict on every sweep, including after a restart.
  * Polling reads existing runs without starting another. A code rejection with no reliable
- * attribution holds the sources without authorizing a write. Operational failures give no gate.
+ * attribution holds the sources without authorizing a write. No failure gives a gate.
  */
 export async function batchReview(
   sql: postgres.Sql,
@@ -73,9 +78,9 @@ export async function batchReview(
   let stage = `invalid input`
   let launchedCode: string | null = null
   let page = ``
-  const fail = (reason: string) => {
+  const fail = (reason: string, answered = false) => {
     starter.log(`${context}: ${reason}${page}`)
-    return `failed` as const
+    return answered ? `failed` as const : `unavailable` as const
   }
   try {
     if (!RepositoryName.allows(project) || !OID.test(base) || !OID.test(head)) return fail(stage)
@@ -124,7 +129,7 @@ export async function batchReview(
         ) return fail(`run mismatch`)
         const deadline = run.startedAt.getTime() + PLAN_DEADLINE_SEC * 1000
         if (run.status === RunStatus.Running) {
-          if (starter.now().getTime() >= deadline) return fail(`review expired`)
+          if (starter.now().getTime() >= deadline) return fail(`review expired`, true)
           if (poll) return previous
           pending = true
           continue
@@ -132,15 +137,18 @@ export async function batchReview(
         const result = run.result
         const denied = result?.denied
         if (run.status === RunStatus.Timeout || (run.endedAt?.getTime() ?? 0) > deadline) {
-          return fail(`review expired`)
+          return fail(`review expired`, true)
         }
         if (!run.endedAt || run.endedAt < run.startedAt) return fail(`invalid run times`)
         if (
           [RunStatus.Stopped, RunStatus.Budget, RunStatus.Turns, RunStatus.Limited]
             .includes(run.status) || !result || result.subtype !== `success`
-        ) return fail(`run ended ${STATUS_NAMES[run.status]}`)
+        ) {
+          const spent = [RunStatus.Budget, RunStatus.Turns].includes(run.status)
+          return fail(`run ended ${STATUS_NAMES[run.status]}`, spent)
+        }
         if (!RunAnswer.allows(result) || answerStatus(result) !== run.status) {
-          return fail(`invalid output`)
+          return fail(`invalid output`, true)
         }
         const warnings = [
           result.injection !== null && `injection report`,
@@ -170,7 +178,7 @@ export async function batchReview(
           result.summary !== verdict && `summary mismatch`,
           ...warnings,
         ].filter(Boolean)
-        if (holds.length) return fail(`held: ${holds.join(`, `)}`)
+        if (holds.length) return fail(`held: ${holds.join(`, `)}`, true)
         const notes = result.noticed.length
         if (notes) {
           noted.push(`${context}: passed with ${notes} observation${notes === 1 ? `` : `s`}${page}`)
@@ -241,7 +249,7 @@ ${patch}`,
         if (body.success) return id
         return fail(accountUnavailable ? `no eligible reviewer account` : `launch refused`)
       })
-      if (started === `failed`) return launchedCode ?? `failed`
+      if (started === `unavailable`) return launchedCode ?? `unavailable`
       if (!started) return ids.join(`,`) || null
       if (review.role === `code`) launchedCode = started
       ids.push(started)

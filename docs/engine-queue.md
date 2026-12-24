@@ -1295,6 +1295,17 @@ A reader outage, an unsupported or stale plan, or two hours without landing rele
 merges. Three operational failures do the same. After any of these, the dispatcher waits 30
 minutes before trying another batch in that repository. If the merge request may have landed, the dispatcher keeps
 the saved sources through status outages until it can confirm the outcome and finish close-out.
+
+If the PR and branch of a rejected batch, or of one given up after three operational failures,
+cannot be retired, the dispatcher tries again every 30 minutes, also with no source left and after
+a stop or pause ends.
+
+A combined review is remembered as failed when a reader answered without a pass, or used up its
+time, turns or budget. It is not repeated for the same PR heads, even when the base has moved; a
+changed head or a different set of PRs is reviewed. Any other failure is an outage, for example no
+eligible account or a reader that hit its quota, was stopped or crashed. The same heads are then
+reviewed again after the cooldown.
+
 A manual batch still follows the steps below.
 
 1. [Stop the project](engine-projects.md#stop-a-project) with a reason such as `reviewed batch`.
