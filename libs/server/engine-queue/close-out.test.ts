@@ -631,6 +631,182 @@ rigTest(
   },
 )
 
+/** The close-out's lines for the worktree at `path` when nothing keeps it. */
+const removed = (path: string) => [
+  `removed the worktree ${path}`,
+  `deleted the branch ${BRANCH}`,
+]
+
+rigTest(
+  `after a merge, an ignored file named like a cache folder keeps the worktree`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `dist`)
+    await put(path, `dist`, `only copy`)
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, `dist`)])
+  },
+)
+
+// The main checkout's `has` holds the same text as the worktree's `ignored`, but is not its copy.
+for (
+  const [name, has, ignored, pattern, kept] of [
+    [`folder where main has a file`, `data`, `data/data`, `data/`, `data/`],
+    [`file where main has a folder`, `rev/rev`, `rev`, `rev`, `rev`],
+  ]
+) {
+  rigTest(`after a merge, an ignored ${name} keeps the worktree`, async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, pattern)
+    await put(r.main, has, `same`)
+    await put(path, ignored, `same`)
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, kept)])
+  })
+}
+
+for (
+  const [file, pattern, kept] of [
+    [`infra/x.local`, `*.local`, `infra/x.local`],
+    [`infra/samples/one.csv`, `samples/`, `infra/samples/`],
+  ]
+) {
+  rigTest(
+    `an ignored ${kept} main reaches by a parent link into the worktree keeps it`,
+    async (r) => {
+      const { path } = await r.worktree()
+      const head = await ignore(path, pattern)
+      await put(path, file, `only copy`)
+      await Deno.symlink(join(path, `infra`), join(r.main, `infra`))
+      expect(await closeMerged(r, head)).toEqual([keptFor(path, kept)])
+    },
+  )
+}
+
+rigTest(
+  `an ignored folder main reaches by a parent link keeps the worktree, whatever its own git says`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `samples/`)
+    await put(path, `infra/samples/one.csv`, `only copy`)
+    await git(join(path, `infra/samples`), `init`, `-q`)
+    await git(join(path, `infra/samples`), `config`, `core.worktree`, r.main)
+    await Deno.symlink(join(path, `infra`), join(r.main, `infra`))
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, `infra/samples/`)])
+  },
+)
+
+rigTest(
+  `an ignored file main reaches by a link to another of its folders does not keep the worktree`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `*.local`)
+    await put(r.main, `real/x.local`, `same`)
+    await Deno.symlink(`real`, join(r.main, `infra`))
+    await put(path, `infra/x.local`, `same`)
+    expect(await closeMerged(r, head)).toEqual(removed(path))
+  },
+)
+
+rigTest(
+  `copies in a main checkout that is itself reached through a link do not keep the worktree`,
+  async (r) => {
+    await Deno.rename(r.main, `${r.main}-real`)
+    await Deno.symlink(`${r.main}-real`, r.main)
+    const { path } = await r.worktree()
+    const head = await ignore(path, `*.local`, `samples/`)
+    for (const root of [r.main, path]) {
+      await put(root, `settings.local`, `same`)
+      await put(root, `samples/one.csv`, `same`)
+    }
+    expect(await closeMerged(r, head)).toEqual(removed(path))
+  },
+)
+
+for (
+  const [kind, make] of [
+    [`folder`, (age: string) => put(age, `inner`, `dummy`)],
+    [`link`, (age: string) => Deno.symlink(`elsewhere`, age)],
+  ] as const
+) {
+  rigTest(`a tracked ${kind} named as the encrypted copy keeps the worktree`, async (r) => {
+    const { path } = await r.worktree()
+    await Deno.mkdir(join(path, `infra`))
+    await make(join(path, `infra`, `.env.prod.age`))
+    await git(path, `add`, `infra`)
+    const head = await ignore(path, `.env.prod`)
+    await put(path, `infra/.env.prod`, `dummy`)
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, `infra/.env.prod`)])
+  })
+}
+
+rigTest(
+  `an ignored file whose name git could read as a pattern is not covered by another .age file`,
+  async (r) => {
+    const { path } = await r.worktree()
+    await put(path, `x.age`, `dummy encrypted text`)
+    await git(path, `add`, `x.age`)
+    const head = await ignore(path, `x`)
+    await put(path, `:/x`, `only copy`)
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, `:/x`)])
+  },
+)
+
+/** Puts `00.local` up to `count` files, not included, in main and in the worktree at `path`. */
+async function copies(r: Rig, path: string, from: number, count: number) {
+  for (let i = from; i < count; i++) {
+    const file = `${String(i).padStart(2, `0`)}.local`
+    await put(r.main, file, `same`)
+    await put(path, file, `same`)
+  }
+}
+
+rigTest(`after a merge, 50 ignored files with copies do not keep the worktree`, async (r) => {
+  const { path } = await r.worktree()
+  const head = await ignore(path, `*.local`)
+  await copies(r, path, 0, 50)
+  expect(await closeMerged(r, head)).toEqual(removed(path))
+})
+
+rigTest(`more than 50 ignored files keep the worktree without being compared`, async (r) => {
+  const { path } = await r.worktree()
+  const head = await ignore(path, `*.local`)
+  const gitCalls: number[] = []
+  let from = 0
+  for (const count of [51, 80]) {
+    await copies(r, path, from, count)
+    from = count
+    const before = r.calls.length
+    expect(await closeMerged(r, head)).toEqual([
+      `${keptFor(path, `00.local, 01.local, 02.local and ${count - 3} more`)}, ` +
+      `too many to compare`,
+    ])
+    gitCalls.push(r.calls.length - before)
+  }
+  expect(gitCalls[1]).toBe(gitCalls[0])
+})
+
+// A git that fails proves nothing, whatever it printed.
+for (
+  const [command, prepare, inMain] of [
+    [`--is-inside-work-tree`, (path: string) => ignore(path, `.env.prod`), true],
+    [`hash-object`, (path: string) => ignore(path, `.env.prod`), true],
+    [`ls-tree`, encrypted, false],
+  ] as const
+) {
+  rigTest(`a git ${command} that fails keeps the worktree`, async (r) => {
+    const { path } = await r.worktree()
+    const head = await prepare(path)
+    for (const root of inMain ? [r.main, path] : [path]) {
+      await put(root, `infra/.env.prod`, `dummy`)
+    }
+    const exec: Exec = async (argv, options) => {
+      const result = await r.ports.exec(argv, options)
+      return argv.includes(command) ? { ...result, success: false, code: 128 } : result
+    }
+    const lines = await closeOut(ghCli(fakeGh().exec), { ...r.ports, exec }, merged(head, []))
+    expect(lines).toEqual([keptFor(path, `infra/.env.prod`)])
+  })
+}
+
 rigTest(
   `the sweep removes a merged worktree whose ignored files exist elsewhere`,
   async (r) => {

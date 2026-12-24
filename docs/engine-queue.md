@@ -1659,15 +1659,20 @@ An uncommitted or untracked file keeps it, and so does a `git status` that canno
 git-ignored file, such as a raw recording or a hand-made `.env`, keeps it too, and the line names up
 to three of them. An ignored path does not count when one of these holds:
 
-- a build, an install, a test or a lint run makes it again: it lies in a folder named
+- a build, an install, a test or a lint run makes it again: it is, or lies in, a folder named
   `node_modules`, `_fresh`, `dist`, `.venv`, `__pycache__`, `.deno`, `.cache`, `.pytest_cache`,
-  `.ruff_cache`, `test-results`, `playwright-report`, `.jscpd-report` or `.lighthouseci`, in a folder
-  whose name ends in `.egg-info`, or in `e2e/report` or `e2e/results`. A `report` or `results` folder
-  anywhere else counts;
-- the main checkout has the same file or folder at the same path, byte for byte;
-- it is a file whose encrypted copy, the same path with `.age` added, is tracked in the worktree's
-  commit, so it was decrypted from that copy. The two are not compared: an edit to the decrypted file
-  that nobody encrypted again is lost with the worktree. This limit is known and accepted.
+  `.ruff_cache`, `test-results`, `playwright-report`, `.jscpd-report` or `.lighthouseci`, a folder
+  whose name ends in `.egg-info`, or the folder `e2e/report` or `e2e/results`. A file or a link with
+  such a name counts, and so does a `report` or `results` folder anywhere else;
+- the main checkout has the same at the same path, byte for byte: a file for a file, a folder for a
+  folder, and not one that a link in the main checkout leads to inside the worktree;
+- it is a file whose encrypted copy, the same path with `.age` added, is tracked as a file in the
+  worktree's commit, so it was decrypted from that copy. The two are not compared: an edit to the
+  decrypted file that nobody encrypted again is lost with the worktree. This limit is known and
+  accepted.
+
+More than 50 ignored paths that no run makes again keep the worktree without any being compared,
+and the line says there are too many to compare.
 
 It removes the worktree with `git worktree remove`, never `--force`, so git itself refuses one with
 changes. That deletes the worktree's ignored files too, which is why the rule above looks at them.

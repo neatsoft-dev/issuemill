@@ -14,7 +14,7 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { basename, join } from "@std/path"
+import { basename, dirname, join } from "@std/path"
 import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-json"
 import { processId } from "@spy4x/platform/server/process"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
@@ -255,28 +255,49 @@ const REBUILDABLE_PATH = /\.egg-info\/|(^|\/)e2e\/(report|results)\//
 /** How many kept ignored paths a line names. */
 const NAMED_PATHS = 3
 
+/** The most ignored paths of a worktree that are compared with their copies. */
+const MAX_COMPARED = 50
+
 /**
  * The ignored paths in `git status --porcelain -z --ignored=matching` output that no
- * {@link REBUILDABLE} or {@link REBUILDABLE_PATH} folder holds. Pure.
+ * {@link REBUILDABLE} or {@link REBUILDABLE_PATH} folder holds. A file or link with such a name is
+ * not a folder, so it is reported. Pure.
  */
 export function unrebuildable(statusZ: string): string[] {
   return statusZ.split(`\0`).filter((entry) => entry.startsWith(`!! `)).map((entry) =>
     entry.slice(3)
   ).filter((path) =>
     !REBUILDABLE_PATH.test(path) &&
-    !path.split(`/`).some((part) => (REBUILDABLE as readonly string[]).includes(part))
+    // git ends a folder with `/`, so the last part is never a folder's name.
+    !path.split(`/`).slice(0, -1).some((part) => (REBUILDABLE as readonly string[]).includes(part))
   )
 }
 
 /**
+ * Whether the folder `dir`, its links followed, lies outside the worktree at `tree`; `false` when
+ * git cannot say. Both folders of the call are named, so no repository's own settings decide.
+ */
+async function outside(exec: Exec, main: string, tree: string, dir: string): Promise<boolean> {
+  const inside = await git(exec, dir, [
+    `--git-dir=${main}/.git`,
+    `--work-tree=${tree}`,
+    `rev-parse`,
+    `--is-inside-work-tree`,
+  ])
+  return inside.success && inside.stdout.trim() === `false`
+}
+
+/**
  * Whether the ignored `path` of the worktree at `tree` exists elsewhere: the checkout at `main` has
- * the same file or folder there, or the worktree's commit has the encrypted copy the file was
- * decrypted from, `<path>.age`. The two are not compared, so an edit to the decrypted file that
- * nobody encrypted again is lost with the worktree: a known, accepted limit.
+ * the same file or folder there, {@link outside} the worktree, or `path` is a file and the
+ * worktree's commit tracks the encrypted copy it was decrypted from, `<path>.age`, as a file. The
+ * two are not compared, so an edit to the decrypted file that nobody encrypted again is lost with
+ * the worktree: a known, accepted limit.
  */
 async function existsElsewhere(exec: Exec, main: string, tree: string, path: string) {
   // Without the trailing slash: with it, git would follow a link in `main` to this very folder.
   const bare = path.replace(/\/$/, ``)
+  const folder = bare !== path
   // In `/`, outside any repository, whose filters and line-ending rules would hide a difference.
   const same = await git(exec, `/`, [
     `diff`,
@@ -286,15 +307,35 @@ async function existsElsewhere(exec: Exec, main: string, tree: string, path: str
     `${main}/${bare}`,
     `${tree}/${bare}`,
   ])
-  if (same.success) return true
-  return bare === path && (await git(exec, tree, [`cat-file`, `-e`, `HEAD:${path}.age`])).success
+  // The same text is not yet a copy. `diff` pairs a file with a folder's file of its name, so main
+  // must have the same kind; and it follows parent links, so main's must not lead into the worktree.
+  if (
+    same.success &&
+    await outside(exec, main, tree, `${main}/${folder ? bare : dirname(bare)}`) &&
+    // `hash-object` fails on a folder.
+    (folder ||
+      (await git(exec, `/`, [`hash-object`, `--no-filters`, `--`, `${main}/${bare}`])).success)
+  ) return true
+  if (folder) return false
+  // Literal: a path that starts with `:` would otherwise name another file.
+  const age = await git(exec, tree, [`--literal-pathspecs`, `ls-tree`, `HEAD`, `--`, `${path}.age`])
+  // Mode 100…: a file, not a folder or a link.
+  return age.success && age.stdout.startsWith(`100`)
+}
+
+/** The line that keeps a worktree for its ignored `files`, naming the first few. */
+function ignoredWhy(files: string[]): string {
+  const more = files.length > NAMED_PATHS ? ` and ${files.length - NAMED_PATHS} more` : ``
+  return `it has ignored files no build makes again: ` +
+    `${files.slice(0, NAMED_PATHS).join(`, `)}${more}`
 }
 
 /**
  * Why the files in the worktree at `path` of the checkout at `main` keep it, or `null` when none
  * does: a change, an untracked file, or an ignored one that no build makes again
  * ({@link unrebuildable}) and that does not exist elsewhere ({@link existsElsewhere}). Ignored files
- * count because `git worktree remove` deletes them without asking.
+ * count because `git worktree remove` deletes them without asking. More than {@link MAX_COMPARED}
+ * of them keep it uncompared, which bounds the git calls.
  */
 async function dirtyWhy(ports: CheckoutPorts, main: string, path: string): Promise<string | null> {
   const status = await git(ports.exec, path, [`status`, `--porcelain`, `-z`, `--ignored=matching`])
@@ -302,14 +343,14 @@ async function dirtyWhy(ports: CheckoutPorts, main: string, path: string): Promi
   if (status.stdout.split(`\0`).some((entry) => entry && !entry.startsWith(`!! `))) {
     return `it has uncommitted or untracked files`
   }
+  const ignored = unrebuildable(status.stdout)
+  if (!ignored.length) return null
+  if (ignored.length > MAX_COMPARED) return `${ignoredWhy(ignored)}, too many to compare`
   const kept: string[] = []
-  for (const file of unrebuildable(status.stdout)) {
+  for (const file of ignored) {
     if (!await existsElsewhere(ports.exec, main, path, file)) kept.push(file)
   }
-  if (!kept.length) return null
-  const more = kept.length > NAMED_PATHS ? ` and ${kept.length - NAMED_PATHS} more` : ``
-  return `it has ignored files no build makes again: ` +
-    `${kept.slice(0, NAMED_PATHS).join(`, `)}${more}`
+  return kept.length ? ignoredWhy(kept) : null
 }
 
 /** The fields the sweep reads of the PRs of a branch. */
