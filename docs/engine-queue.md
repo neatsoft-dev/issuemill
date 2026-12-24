@@ -359,6 +359,8 @@ Any other database error still fails the whole pass, which starts nothing.
    again for its blockers. Then a row whose reason is the queue's own `blocked by <refs>`, and
    whose still open refs are all pull requests that would no longer hold it because of such a
    loop, is queued again (`queued <issue> again: <refs> closes an issue that waits on it`); a
+   `p1-tooling` row whose pull requests no run works on is queued the same way
+   (`queued <issue> again: no run is working on <refs>`); a
    wait a run declared stays. A new plan never moves a queued item with
    a merge to finish to `waiting`, and does not drop one with `merge_after` or with merges a parked
    run stored that it no longer lists;
@@ -537,9 +539,15 @@ Any other database error still fails the whole pass, which starts nothing.
      "branched from" (each "after" word with or without a final "s"). "needs to", "blocked by it"
      and "blocked by this" (unless "PR" or "pull request" follows) are none of these. When the words
      end their line (only punctuation, or "PR" or "pull request", follows) or a colon ends it, every
-     ref in the next block, up to its blank line, counts too. A pull request with over 100 changed
+     ref in the next block, up to its blank line, counts too. So do the refs between "after",
+     "once" or "until" and "lands", "merges", "is merged", "has merged" or "has landed" on one line
+     ("after #8 lands"; a list may use the plural, as in "after PRs #7 and #8 merge"), when only
+     refs, commas, "and", "PR(s)" or "pull request(s)" stand between the two. A pull request with
+     over 100 changed
      files (unless the owner calls the item independent of it), or a closed issue whose blockers
-     `gh` cannot read, holds as before (`pull-cycles.ts`). An item with
+     `gh` cannot read, holds as before (`pull-cycles.ts`). An item labelled `p1-tooling` is held by
+     fewer: a pull request its texts declare no wait on holds it only while a run works on that
+     pull request or on an issue it closes, and then by the rules above. An item with
      a merge to finish skips this check, the two above and the next one: its gate passed with those
      issues open;
    - `waiting`, after the blockers and only when nothing above holds it: it is an umbrella whose

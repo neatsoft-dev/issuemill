@@ -474,9 +474,9 @@ Deno.test(`an item whose named pull requests gh cannot read is skipped with a re
  * #1 repairs the owner's open PR #20, which closes #99. `block` makes GitHub say #99 is blocked by
  * #1, so that each would wait on the other.
  */
-function repair(body = `Repairs #20.`) {
-  const fake = github(issue(1, [`p1-critical`]))
-  const view = { ...fake.view(issue(1, [`p1-critical`]), SHOP), body }
+function repair(body = `Repairs #20.`, label = `p1-critical`) {
+  const fake = github(issue(1, [label]))
+  const view = { ...fake.view(issue(1, [label]), SHOP), body }
   fake.views.set(`${SHOP}#1`, view)
   fake.views.set(`${SHOP}#20`, fake.view(issue(20), SHOP))
   fake.namedPulls.set(`${SHOP}#20`, {
@@ -589,6 +589,68 @@ Deno.test(`an item released from a loop is still not started when claimed or hel
     const claimed = kinds(await tick(deps(sql, fake)))
     expect(claimed).toContain(DecisionKind.Dropped)
     expect(claimed).not.toContain(DecisionKind.Start)
+  })
+})
+
+const IDLE_AGAIN = `queued ${SHOP}#1 again: no run is working on ${SHOP}#20`
+const tooling = () => repair(`Repairs #20.`, `p1-tooling`)
+
+Deno.test(`a p1-tooling item naming an idle pull request would start, a p1-critical one waits`, async () => {
+  const cases: [string, DecisionKind][] = [
+    [`p1-tooling`, DecisionKind.WouldStart],
+    [`p1-critical`, DecisionKind.Waiting],
+  ]
+  for (const [label, kind] of cases) {
+    await withSchema(async (sql) => {
+      await project(sql, SHOP, 1)
+      const { fake } = repair(`Repairs #20.`, label)
+      expect([label, kinds(await tick(deps(sql, fake)))?.[0]]).toEqual([label, kind])
+    })
+  }
+})
+
+Deno.test(`a p1-tooling row waits while a run works on its pull request's issue, then is queued again`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 2)
+    await run(sql, { mode: 1, issue: `${SHOP}#99` })
+    const { fake } = tooling()
+    await tick(deps(sql, fake))
+    expect(await rowStates(sql)).toEqual(WAITS)
+    await sql`DELETE FROM engine_runs`
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(IDLE_AGAIN)
+    expect(kinds(result)).toEqual([DecisionKind.WouldStart])
+  })
+})
+
+Deno.test(`a p1-tooling item waits on a pull request whose issue starts earlier in the pass`, async () => {
+  await withSchema(async (sql) => {
+    // Three slots: the planning run of the pass takes one.
+    await project(sql, SHOP, 3)
+    const { fake } = tooling()
+    const both = github(issue(99, [`p1-critical`]), issue(1, [`p1-tooling`]))
+    for (const [ref, view] of fake.views) both.views.set(ref, view)
+    both.namedPulls = fake.namedPulls
+    const result = await tick(deps(sql, both))
+    const onIssues = result?.decisions.filter((d) => d.issue !== null)
+    expect(onIssues?.map((d) => [d.issue, d.kind]).slice(0, 2)).toEqual([
+      [`${SHOP}#99`, DecisionKind.WouldStart],
+      [`${SHOP}#1`, DecisionKind.Waiting],
+    ])
+  })
+})
+
+Deno.test(`a p1-tooling item naming an idle pull request waits on an open blocker GitHub lists`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const { fake } = tooling()
+    // Planned and startable first, so that the start check is what reads the blocker.
+    await tick(deps(sql, fake))
+    fake.blockedBy.set(`${SHOP}#1`, [
+      { number: 50, state: `open`, repository_url: `https://api.github.com/repos/${SHOP}` },
+    ])
+    await tick(deps(sql, fake))
+    expect(await rowStates(sql)).toEqual([[`${SHOP}#1`, QueueStatus.Waiting, [`${SHOP}#50`]]])
   })
 })
 

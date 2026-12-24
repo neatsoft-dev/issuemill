@@ -420,12 +420,27 @@ const WAIT_OPEN = new RegExp(
   `i`,
 )
 
+/** One ref of {@link AFTER_MERGED}'s list, after "PR(s)", "pull request(s)" or nothing. */
+const LISTED_REF = String.raw`(?:(?:prs?|pull requests?)[ \t]+)?${REF}`
+
+/**
+ * "after #8 lands", "once #8 is merged", "until #7 and #8 merge": group 1 is the refs, joined by
+ * commas or "and". The verb is in the present, so `Broke after #8 landed` is no wait. Each further
+ * ref needs a comma or "and", so one list is split only one way: linear.
+ */
+const AFTER_MERGED = new RegExp(
+  String.raw`(?<![a-z])(?:after|once|until)[ \t]+(${LISTED_REF}` +
+    String.raw`(?:(?:[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+)${LISTED_REF})*)` +
+    String.raw`[ \t]+(?:lands?|merges?|(?:is|are) merged|(?:has|have) (?:merged|landed))(?![a-z])`,
+  `gi`,
+)
+
 /**
  * The issues and pull requests an issue's text says it waits on or builds on, such as `Base PR: #8`
  * or `Blocked by PR #8`, in the texts {@link namedRefs} reads: each ref after the first
  * {@link WAIT_PHRASE} of its line; each ref of the next block, up to its blank line, when the words
- * end their line ({@link WAIT_OPEN}) or a colon ends it; and a "Needs first:" paragraph's pull
- * request URLs too. One pass over the lines, so linear.
+ * end their line ({@link WAIT_OPEN}) or a colon ends it; each ref of an {@link AFTER_MERGED} list;
+ * and a "Needs first:" paragraph's pull request URLs too. One pass over the lines, so linear.
  */
 export function declaredWaits(body: string, comments: readonly Comment[], own: string): string[] {
   return ownerTexts(body, comments).flatMap((raw) => {
@@ -443,7 +458,8 @@ export function declaredWaits(body: string, comments: readonly Comment[], own: s
       const phrase = WAIT_PHRASE.exec(line)
       const rest = block ? line : phrase ? line.slice(phrase.index + phrase[0].length) : ``
       open = WAIT_OPEN.test(line) || (!!phrase && /:[\s*_]*$/.test(line))
-      return refsIn(rest, own)
+      const after = [...line.matchAll(AFTER_MERGED)].flatMap(([, refs]) => refsIn(refs, own))
+      return [...refsIn(rest, own), ...after]
     })
     return [...needsFirst(text, own), ...waits]
   })

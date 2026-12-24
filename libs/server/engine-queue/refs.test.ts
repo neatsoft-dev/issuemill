@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   COMMENTS_MAX,
+  declaredWaits,
   JSR_REF,
   NAMED_REFS_MAX,
   type NamedPull,
@@ -502,6 +503,13 @@ Deno.test(`namedRefs reads #n, owner/repo#n and pull URLs in the body and the ow
     `acme/store#5`,
     `acme/shop#8`,
   ])
+})
+
+Deno.test(`a 100,000 character line of almost-waits is read to the one real wait`, () => {
+  for (const almost of [`after #8 `, `after #8 and `, `after #8, `]) {
+    const line = `after #9 lands, ${almost.repeat(Math.ceil(100_000 / almost.length))}`
+    expect([almost, declaredWaits(line, [], `acme/shop#3`)]).toEqual([almost, [`acme/shop#9`]])
+  }
 })
 
 Deno.test(`namedRefs keeps only the first ${NAMED_REFS_MAX} refs in text order`, () => {

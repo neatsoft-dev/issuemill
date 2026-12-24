@@ -86,7 +86,7 @@ import {
   readOnce,
 } from "./load-hold.ts"
 import { type MergeCandidate, mergeCandidates, type RoomState } from "./merge-green.ts"
-import { type Inputs, type ParkedRun, readInputs, runProject } from "./mirror.ts"
+import { type Inputs, type ParkedRun, readInputs, type RunningRun, runProject } from "./mirror.ts"
 import { milestoneFirst } from "./milestone-first.ts"
 import { otherRunOverlap } from "./overlap.ts"
 import { ownerHold } from "./owner-held.ts"
@@ -295,8 +295,9 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * ({@link namedRefs}) are read in one call, none when there are none, and the owner's fresh open
  * pull requests among them that do not close it ({@link pullHolds}) make it wait too, with its
  * blockers; a failed read skips it. One of them whose closed issue waits on the item may not
- * ({@link cyclicPulls}); when only the files it may share keep it, the reason says how to start
- * the item ({@link blockedReason}). With nothing to wait on, an umbrella whose open children are
+ * ({@link cyclicPulls}, which reads `runs`, the runs working now); when only the files it may
+ * share keep it, the reason says how to start the item ({@link blockedReason}). With nothing to
+ * wait on, an umbrella whose open children are
  * all `manual` waits on them ({@link manualChildren}); a failed read of its children starts it.
  */
 async function check(
@@ -307,6 +308,7 @@ async function check(
   now: Date,
   direct: boolean,
   canon: Canon,
+  runs: readonly Pick<Slot, `issue`>[],
 ): Promise<{ kind: DecisionKind; reason: string; waitsOn?: string[] } | { stale: boolean }> {
   const view = await github.viewIssue(item.issue).catch(() => null)
   if (!view) return { kind: DecisionKind.Skipped, reason: `gh could not read it` }
@@ -376,7 +378,7 @@ async function check(
     const pulls = await github.namedPulls(named).catch(() => null)
     if (!pulls) return { kind: DecisionKind.Skipped, reason: UNREAD_PULLS }
     const holds = pullHolds(pulls, item.issue, now, canon)
-    const cyclic = await cyclicPulls(github, item.issue, view, pulls, holds, canon)
+    const cyclic = await cyclicPulls(github, item.issue, view, pulls, holds, canon, runs)
     unsure = cyclic.unsure
     for (const ref of holds) if (!cyclic.released.has(ref)) known.add(ref)
   }
@@ -701,6 +703,7 @@ async function onePass(
         pacing: headroom ??
           ciPacingReason(inputs.loadLimits.ci, (await signals.readBacklog()).pending),
         overlap,
+        running: inputs.running,
         lines,
         standby,
       }, decide)
@@ -876,6 +879,7 @@ async function stoppedStandby(
       headroom: hold ? null : await headroomHold(inputs.loadLimits, at.signals),
       pacing: null,
       overlap,
+      running: inputs.running,
       lines: [],
       standby,
       only: true,
@@ -984,7 +988,15 @@ async function buildQueue(
       now,
       finished.finished,
     ),
-    ...await requeueCycles(rows, github, refreshed.states, finished.finished, canon, now),
+    ...await requeueCycles(
+      rows,
+      github,
+      refreshed.states,
+      finished.finished,
+      canon,
+      now,
+      inputs.running,
+    ),
   ]
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .length
@@ -1049,6 +1061,8 @@ interface PassState {
   pacing: string | null
   /** Why a running run already works on an item, or `null` ({@link otherRunOverlap}). */
   overlap: (issue: string) => Promise<string | null>
+  /** The runs of either engine that are still running. */
+  running: readonly RunningRun[]
   /** The pass's output lines, for a read that failed open. */
   lines: string[]
   /** Where the walk puts the items it keeps on standby ({@link TickResult.standby}). */
@@ -1347,7 +1361,10 @@ async function startCheck(
   // Its issue closed with the merge, and the run only does the steps after it.
   const found = finishesAfterMerge(item)
     ? { stale: false }
-    : await check(github, state.conditions, item, ours, state.now, at.direct, state.canon)
+    : await check(github, state.conditions, item, ours, state.now, at.direct, state.canon, [
+      ...state.running,
+      ...slots,
+    ])
   if (`kind` in found) {
     const waitsOn = found.kind === DecisionKind.Skipped ? [] : found.waitsOn ?? []
     return { decision: { kind: found.kind, reason: found.reason, ...of(item), waitsOn }, lines }

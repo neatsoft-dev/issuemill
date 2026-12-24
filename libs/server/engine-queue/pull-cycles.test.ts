@@ -42,6 +42,9 @@ async function released(
     pull?: Partial<NamedPull>
     blocked?: Record<string, string[] | Error>
     canon?: (ref: string) => string
+    labels?: string[]
+    running?: (string | null)[]
+    github?: ReturnType<typeof gh>
   } = {},
 ): Promise<boolean> {
   return await verdict(over) === `released`
@@ -51,14 +54,19 @@ type Over = NonNullable<Parameters<typeof released>[0]>
 
 /** What `cyclicPulls` makes of P: released, unsure (only the files keep it) or plain held. */
 async function verdict(over: Over = {}): Promise<`released` | `unsure` | `held`> {
-  const view = { body: over.body ?? `Repairs #8.`, comments: over.comments ?? [] }
+  const view = {
+    body: over.body ?? `Repairs #8.`,
+    comments: over.comments ?? [],
+    labels: (over.labels ?? []).map((name) => ({ name })),
+  }
   const found = await cyclicPulls(
-    gh(over.blocked),
+    over.github ?? gh(over.blocked),
     B,
     view,
     new Map([[P, pull(over.pull)]]),
     [P],
     over.canon ?? asIs,
+    (over.running ?? []).map((issue) => ({ issue })),
   )
   return found.released.has(P) ? `released` : found.unsure.has(P) ? `unsure` : `held`
 }
@@ -297,6 +305,14 @@ Deno.test(`a pull request the item says it waits on holds, by URL or by words`, 
     `Start after #8 merges.`,
     `It lands after #8.`,
     `Merge after #8.`,
+    `Measure it after ${url} lands, before adding a worker cap.`,
+    `Do it once PR #8 is merged.`,
+    `Wait until pull request #8 has merged.`,
+    `Run it after #8 has landed.`,
+    `Run it after #9 and #8 merge.`,
+    `Run it after #8, #9 and #10 are merged.`,
+    `Do it after PRs #7 and #8 merge.`,
+    `Do it after pull requests #7 and #8 merge.`,
   ]
   for (const body of bodies) {
     expect([body, await released({ body })]).toEqual([body, false])
@@ -330,6 +346,11 @@ Deno.test(`words that only look like a wait do not hold`, async () => {
     `#5 is blocked by this repair of #8`,
     `This is blocked by it, see #8`,
     `Fails after #8`,
+    `Broke after #8 landed`,
+    `#8 fails after the last merge`,
+    `Fails after #8\nlands nowhere`,
+    `Hereafter #8 lands`,
+    `After #8 landslides`,
   ]
   for (const body of bodies) {
     expect([body, await released({ body })]).toEqual([body, true])
@@ -388,10 +409,75 @@ Deno.test(`blockers are read once per issue, and only for pull requests the text
     [P, pull()],
     [`acme/shop#9`, pull()],
   ])
-  const view = { body: `Blocked by #7`, comments: [] }
-  const cyclic = await cyclicPulls(github, B, view, pulls, [...pulls.keys()], asIs)
+  const view = { body: `Blocked by #7`, comments: [], labels: [] }
+  const cyclic = await cyclicPulls(github, B, view, pulls, [...pulls.keys()], asIs, [])
   expect([...cyclic.released]).toEqual([P, `acme/shop#9`])
   expect(github.reads).toEqual([`acme/shop#60`, A])
+})
+
+const TOOLING = [`p1-tooling`]
+const NOT_LOOP = {}
+/** acme/shop's old name, which {@link renamed} brings under the new one. */
+const renamed = (ref: string) => ref.replace(`acme/store#`, `acme/shop#`)
+
+// label, what else holds or runs, result
+const TOOLING_CASES: [string, Over, `released` | `unsure` | `held`][] = [
+  [`no label, no run, no loop`, { blocked: NOT_LOOP }, `held`],
+  [`no run, no loop`, { labels: TOOLING, blocked: NOT_LOOP }, `released`],
+  [`no run, P names a changed file`, { labels: TOOLING, body: `Fix tick.ts of #8.` }, `released`],
+  [`no run, P's files unknown`, { labels: TOOLING, pull: { files: null } }, `released`],
+  [
+    `runs on other issues or none`,
+    { labels: TOOLING, running: [`acme/shop#44`, null], blocked: NOT_LOOP },
+    `released`,
+  ],
+  [`run on an issue P closes`, { labels: TOOLING, running: [A], blocked: NOT_LOOP }, `held`],
+  [`run on P`, { labels: TOOLING, running: [P], blocked: NOT_LOOP }, `held`],
+  [
+    `run on P in another letter case`,
+    { labels: TOOLING, running: [`ACME/Shop#8`], blocked: NOT_LOOP },
+    `held`,
+  ],
+  [
+    `run on P under the repository's old name`,
+    { labels: TOOLING, running: [`acme/store#8`], canon: renamed, blocked: NOT_LOOP },
+    `held`,
+  ],
+  [`declared blocker`, { labels: TOOLING, body: `Blocked by #8` }, `held`],
+  [`declared base`, { labels: TOOLING, body: `This is stacked on #8.` }, `held`],
+  [`run on P, in a loop, files apart`, { labels: TOOLING, running: [P] }, `released`],
+  [
+    `run on P, in a loop, files shared`,
+    { labels: TOOLING, running: [P], body: `Fix tick.ts of #8.` },
+    `unsure`,
+  ],
+  [
+    `run on P, blockers unread`,
+    { labels: TOOLING, running: [P], blocked: { [A]: new Error(`HTTP 502`) } },
+    `held`,
+  ],
+]
+
+for (const [name, over, want] of TOOLING_CASES) {
+  Deno.test(`p1-tooling holds: ${name} is ${want}`, async () => {
+    expect(await verdict(over)).toBe(want)
+  })
+}
+
+Deno.test(`an idle pull request releases a p1-tooling item without a blocker read`, async () => {
+  const github = gh()
+  expect(await verdict({ labels: TOOLING, github })).toBe(`released`)
+  expect(github.reads).toEqual([])
+})
+
+Deno.test(`of two pull requests only the one a run works on holds a p1-tooling item`, async () => {
+  const written = `acme/shop#9`
+  const pulls = new Map([[P, pull()], [written, pull({ closes: [`acme/shop#90`] })]])
+  const view = { body: `Repairs #8 and #9.`, comments: [], labels: [{ name: `p1-tooling` }] }
+  const found = await cyclicPulls(gh({}), B, view, pulls, [...pulls.keys()], asIs, [
+    { issue: `acme/shop#90` },
+  ])
+  expect([...found.released]).toEqual([P])
 })
 
 const row = (over: Partial<QueueItem> = {}): QueueItem => ({
@@ -413,6 +499,8 @@ async function requeue(
     namedPulls?: () => Promise<Map<string, NamedPull>>
     viewIssue?: () => Promise<{ body: string; comments: ReturnType<typeof owner>[] }>
     blocked?: Record<string, string[] | Error>
+    labels?: string[]
+    running?: (string | null)[]
   } = {},
 ) {
   const rows = { items: new Map([[item.issue, item]]), changed: new Set<string>() }
@@ -422,7 +510,9 @@ async function requeue(
     openBlockedBy: (ref: string) => (calls.push(`blockedBy`), blockers.openBlockedBy(ref)),
     viewIssue: (): never => {
       calls.push(`view`)
-      return (over.viewIssue?.() ?? Promise.resolve({ body: ``, comments: [] })) as never
+      const labels = (over.labels ?? []).map((name) => ({ name }))
+      const view = over.viewIssue?.() ?? Promise.resolve({ body: ``, comments: [] })
+      return view.then((found) => ({ ...found, labels })) as never
     },
     namedPulls: () => {
       calls.push(`pulls`)
@@ -439,9 +529,37 @@ async function requeue(
     over.finished ?? new Map(),
     asIs,
     NOW,
+    (over.running ?? []).map((issue) => ({ issue })),
   )
   return { lines, item, changed: [...rows.changed], calls }
 }
+
+const IDLE_AGAIN = (refs: string) => `queued ${B} again: no run is working on ${refs}`
+
+Deno.test(`a p1-tooling row on an idle pull request is queued again and says why`, async () => {
+  const { lines, item, calls } = await requeue(row(), { labels: TOOLING, blocked: {} })
+  expect(lines).toEqual([IDLE_AGAIN(P)])
+  expect(item).toMatchObject({ status: QueueStatus.Queued, reason: null, waitsOn: [] })
+  expect(calls).toEqual([`pulls`, `view`])
+})
+
+Deno.test(`a p1-tooling row stays while a run works on its pull request's issue`, async () => {
+  const { item } = await requeue(row(), { labels: TOOLING, running: [A], blocked: {} })
+  expect(item).toMatchObject(stays)
+})
+
+Deno.test(`a p1-tooling row on a loop and an idle pull request names the idle one`, async () => {
+  const other = `acme/shop#9`
+  const open = { open: true, title: `P`, updatedAt: UPDATED }
+  const { lines } = await requeue(row({ waitsOn: [P, other] }), {
+    labels: TOOLING,
+    running: [P],
+    states: new Map([[P, open], [other, open]]),
+    namedPulls: () =>
+      Promise.resolve(new Map([[P, pull()], [other, pull({ closes: [`acme/shop#90`] })]])),
+  })
+  expect(lines).toEqual([IDLE_AGAIN(other)])
+})
 
 const stays = { status: QueueStatus.Waiting, waitsOn: [P] }
 
