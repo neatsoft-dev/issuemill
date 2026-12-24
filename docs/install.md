@@ -148,7 +148,8 @@ mkdir -p ~/.config/issuemill
 
 Lead runs use `gh`'s own login; the units use `github.env`
 ([homelab-engine-jobs.md](homelab-engine-jobs.md)). Write the file again after each
-`gh auth login`.
+`gh auth login`. If the keyring locks during a run, see
+[When the keyring locks during a run](homelab-engine-jobs.md#when-the-keyring-locks-during-a-run).
 
 ## 8. Clone your first project
 

@@ -55,7 +55,45 @@ Check that a unit signs in without the keyring; it prints `spy4x`:
 systemd-run --user --wait --pipe -p EnvironmentFile="$HOME/.config/issuemill/github.env" gh api user --jq .login
 ```
 
-Lead runs start from an empty environment and still use the keyring.
+Lead runs start from an empty environment and still use the keyring. If it locks while they run,
+follow the steps below.
+
+### When the keyring locks during a run
+
+A `gh` command hangs for minutes or answers `HTTP 401`, while `git push` over SSH still works. Two
+read-only commands, each with a deadline, tell the cause:
+
+```sh
+busctl --user --timeout=5 get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked
+curl -sS -m 10 -o /dev/null -w '%{http_code}\n' https://api.github.com/
+```
+
+The first prints `b true` when the keyring is locked and `b false` when it is unlocked. The second
+needs no sign-in and prints `200` when the GitHub API is up. An error, a timeout or a 5xx code means
+a GitHub outage: wait, because the steps below will not help.
+
+With the keyring locked, run `gh` with the units' token. First check the account; this prints
+`spy4x`:
+
+```sh
+(unset GH_TOKEN; . ~/.config/issuemill/github.env && export GH_TOKEN="${GH_TOKEN:?missing from github.env}" && timeout 60 gh api user --jq .login)
+```
+
+Then run the command that was stuck in the same form. For example, to update a pull request:
+
+```sh
+(unset GH_TOKEN; . ~/.config/issuemill/github.env && export GH_TOKEN="${GH_TOKEN:?missing from github.env}" && timeout 60 gh pr edit <n> --repo <owner>/<repo> --body-file <file>)
+```
+
+The parentheses keep the token in the environment of that one command, off its argument list, out of
+the logs and away from the rest of the run. Never print the file, and never export the token for the
+whole run. `gh` is still found on `PATH`, so the harness's `gh` wrapper keeps checking posts and
+merges.
+
+A missing file or an empty token fails at once, before `gh` starts, with a line that names the cause.
+A `gh` that hangs is stopped after 60 seconds with exit code 124. In either case, end the run and ask
+the owner to unlock the wallet, or to
+[write the file again](#github-sign-in-after-a-reboot).
 
 ## The engine dispatcher
 
