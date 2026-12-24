@@ -4,7 +4,7 @@
  * prints one JSON line per view with the rows only one side has (docs/engine-mirror-views.md). Exits
  * with 1 when any view differs or a query fails.
  *
- * With `--tables`, it compares the transcript tables row by row instead (docs/engine-import.md,
+ * With `--tables`, it compares the transcript tables row by row instead (docs/engine-mirror.md,
  * "Check parity").
  *
  * @module

@@ -25,7 +25,7 @@ import { ISSUE_REF, projectOf, TEXT_MAX, underRepo } from "./refs.ts"
 export const SWEEP_EVERY_MS = 10 * 60_000
 
 /** What starts every decision reason the gate sweep writes, and its lines. */
-export const GATE_SOURCE = `gate-sweep`
+const GATE_SOURCE = `gate-sweep`
 
 /** The marker a passed reviewer gate leaves in the owner's `<!-- agent -->` PR comment. */
 const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/

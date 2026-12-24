@@ -148,9 +148,6 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
             newReason: `would_start, rank 2: next in the queue: backlog`,
             oldReason: `old queue: gate-sweep, rank 0, queued, merges pending; ` +
               `already running in the old engine since 2026-11-11T22:00:00.000Z`,
-            oldRunningSince: `2026-11-11T22:00:00.000Z`,
-            newGateSweep: false,
-            oldMergedInCode: false,
           }],
           onlyOld: [{
             issue: `acme/shop#3`,
@@ -161,14 +158,6 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
             newReason:
               `waiting, rank 2: blocked by acme/shop#4 (waits on acme/shop#4) (row at ${DAY}T05:00:00.000Z)`,
             oldReason: `not in the old queue`,
-            newDecision: {
-              tickId: expect.any(String),
-              at: `${DAY}T05:00:00.000Z`,
-              project: `shop`,
-              kind: DecisionKind.Waiting,
-              rank: 2,
-              noSlot: null,
-            },
           }],
           oldStartsOutside: 2,
         }],

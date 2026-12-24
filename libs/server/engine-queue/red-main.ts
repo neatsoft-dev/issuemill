@@ -50,28 +50,6 @@ export function pendingPrs(merges: unknown): string[] {
 const redReason = ({ repo, pipeline, issue }: RedMain) =>
   `main of ${repo} is red (pipeline ${pipeline})${issue ? `; fix issue ${issue}` : ``}`
 
-/** The title of the old engine's urgent push for a new red streak of `repo` (`owner/repo`). */
-export const redMainTitle = (repo: string) => `Red main: ${repo}`
-
-const REPO = String.raw`[\w.-]+/[\w.-]+`
-const IS_RED = String.raw`is red \(pipeline \d+\)(?:; fix issue \S+)?$`
-const ALERTED = new RegExp(String.raw`^would alert: main of (${REPO}) ${IS_RED}`)
-const RELEASED = new RegExp(String.raw`^would release merges: main of (${REPO}) is green$`)
-const HELD = new RegExp(String.raw`^held merge of ((${REPO})#\d+): main of \2 ${IS_RED}`)
-
-/** The `owner/repo` a `WouldAlert` reason names, or `null` for any other text. */
-export const alertedRepo = (reason: string) => ALERTED.exec(reason)?.[1] ?? null
-
-/** The `owner/repo` a `WouldRelease` reason names, or `null` for any other text. */
-export const releasedRepo = (reason: string) => RELEASED.exec(reason)?.[1] ?? null
-
-/**
- * The `owner/repo#n` a `WouldHoldMerge` reason holds, or `null` when the reason does not read so:
- * the PR comes from `engine_queue.merges`, which is untrusted, and only the part before its `#` was
- * ever checked.
- */
-export const heldPr = (reason: string) => HELD.exec(reason)?.[1] ?? null
-
 /**
  * The hold on the item `issue` whose pending merges are `prs`, or `null`: the old `heldBy`. The
  * first PR in a red repository holds it, unless that repository's fix issue is this item, so the

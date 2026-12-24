@@ -142,8 +142,8 @@ Then, in this order, each section only when it has something:
    (`- Today: $9.10 of $40, held`). A run counts for its project's group, else for the group of
    the account it signed in as, as the [daily limits](engine-budget.md) count it; a new-engine
    run's cost is its estimate until its cost is known. Last, a `No group` section counts the runs
-   and merged issues of no group, when there are any. The old engine's digests
-   have no such sections.
+   and merged issues of no group, when there are any. The old engine's digests have no such
+   sections.
 9. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
    run reads `(handed to merge)`), cost (a new-engine run's estimate until its cost is known, as
    today's spend counts it), summary, PRs (as `PR owner/repo#n`), notes, what it needs

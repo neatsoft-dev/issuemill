@@ -2,7 +2,7 @@
  * Runs every dashboard view on the old engine's SQLite file and on the mirror's Postgres, and
  * reports the rows that differ (docs/engine-mirror-views.md, "Compare the views"), leaving out
  * the columns and rows Postgres gives differently by design. Compares the transcript tables row
- * by row too (docs/engine-import.md, "Check parity").
+ * by row too (docs/engine-mirror.md, "Check parity").
  *
  * @module
  */

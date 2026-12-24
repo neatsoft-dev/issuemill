@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import { isWaitInQueue, waitCycle, WAITS_IN_QUEUE, waitsInQueue } from "./queue.ts"
+import { waitCycle, waitsInQueue } from "./queue.ts"
 
 Deno.test(`a waiting item that names nothing waits until its issue changes or for 24 hours`, () => {
   expect(waitsInQueue([])).toBe(
@@ -24,15 +24,6 @@ Deno.test(`a waiting item on a wait cycle names the cycle after its waits`, () =
     `it waits in the new queue on acme/seed#2; a wait cycle holds it: ` +
       `acme/seed#1 → acme/seed#2 → acme/seed#1`,
   )
-  expect(isWaitInQueue(reason)).toBe(true)
-})
-
-Deno.test(`a wait in the queue is the bare reason or one that names the wait, nothing else`, () => {
-  expect(isWaitInQueue(WAITS_IN_QUEUE)).toBe(true)
-  expect(isWaitInQueue(waitsInQueue([`acme/seed#4`]))).toBe(true)
-  expect(isWaitInQueue(waitsInQueue([]))).toBe(true)
-  expect(isWaitInQueue(`${WAITS_IN_QUEUE}x`)).toBe(false)
-  expect(isWaitInQueue(`no queued item`)).toBe(false)
 })
 
 const IM = `spy4x/issuemill`

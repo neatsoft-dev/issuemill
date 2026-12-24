@@ -229,19 +229,20 @@ Any other database error still fails the whole pass, which starts nothing.
    before them too. This step covers the repositories in shadow mode only: a live project's red
    main is the dispatcher's ([a red main of a live project](#a-red-main-of-a-live-project)), so
    its mirrored row is ignored and its `tick_red_mains` row is never rewritten or deleted here.
-   While the pass is paused (by the own pause with a live project, else by the
-   old engine's) this step does nothing at all: no row, and `tick_red_mains` stays as it is. Otherwise it compares the mirrored `engine_red_mains` with
-   `tick_red_mains`. A repository with no recorded row, another pipeline, or a recorded fix issue
-   the mirror no longer shows opens a new streak: one `would_file_fix` and one `would_alert` row,
-   whatever the mirror's `issue` and `alerted` say, because the mirror usually first shows a streak
-   after the old tick already filed and alerted. A fix issue appearing on a recorded streak is
-   stored with no row. The row's `since`, when the streak began, moves only with a new pipeline:
-   a new fix issue on the same pipeline keeps it, as main stayed red. A recorded repository the mirror no longer shows went green: its row is
-   deleted and one `would_release` row records when the streak
-   ended, and with it the hold. Then each `queued` or `waiting` item of the old queue with pending merges gets one
-   `would_hold_merge` row when a PR of it is in a red repository, unless the item is that
-   repository's fix issue. The row is extra: the item keeps its own decision below. Merges that
-   are no list, and entries without a string `pr`, count as no PR.
+   While the pass is paused (by the own pause with a live project, else by the old engine's) this
+   step does nothing at all: no row, and `tick_red_mains` stays as it is. Otherwise it compares the
+   mirrored `engine_red_mains` with `tick_red_mains`. A repository with no recorded row, another
+   pipeline, or a recorded fix issue the mirror no longer shows opens a new streak: one
+   `would_file_fix` and one `would_alert` row, whatever the mirror's `issue` and `alerted` say,
+   because the mirror usually first shows a streak after the old tick already filed and alerted. A
+   fix issue appearing on a recorded streak is stored with no row. The row's `since`, when the
+   streak began, moves only with a new pipeline: a new fix issue on the same pipeline keeps it, as
+   main stayed red. A recorded repository the mirror no longer shows went green: its row is deleted
+   and one `would_release` row records when the streak ended, and with it the hold. Then each
+   `queued` or `waiting` item of the old queue with pending merges gets one `would_hold_merge` row
+   when a PR of it is in a red repository, unless the item is that repository's fix issue. The row
+   is extra: the item keeps its own decision below. Merges that are no list, and entries without a
+   string `pr`, count as no PR.
 
    **The releases** come right after, under the same condition: while the pass is paused there
    is no row and `tick_release_steps` stays as it is. Each stage of a mirrored release that

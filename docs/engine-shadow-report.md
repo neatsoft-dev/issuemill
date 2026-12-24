@@ -57,12 +57,6 @@ For an issue only the new engine chose, it also says whether the old engine was 
 the issue then, the usual reason. The mirrored start events are cut to 300 characters and hold no
 reason, so the report does not read them.
 
-In the JSON, a line only the old engine started also carries `newDecision`: the row its reason
-names, as data (tick, time, kind, rank, and `noSlot` when it was held for a lead slot). A line only
-the new engine chose carries `oldRunningSince`, `newGateSweep`: true when the choice is a gate-sweep
-start, and `oldMergedInCode`: true when the choice is a gate-sweep start and the old queue row has
-pending merges or is `done`.
-
 ## Code
 
 `libs/server/engine-queue/shadow-report.ts` builds the comparison, and `shadow-report-cli.ts` is

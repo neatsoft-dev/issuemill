@@ -6,9 +6,7 @@
  * @module
  */
 import { KINDS } from "./cli.ts"
-import { GATE_SOURCE } from "./gate-sweep.ts"
 import { CONTINUE_KINDS, DecisionKind, START_KINDS } from "./queue.ts"
-import { type NoSlot, noSlotIn } from "./room.ts"
 
 /** A new decision this long after the old start of the same issue still counts as both. */
 export const MATCH_SLACK_MS = 10 * 60_000
@@ -56,28 +54,6 @@ export interface ReportInputs {
   queue: OldQueueEntry[]
 }
 
-/** The decision row a line's `newReason` names, as data, for a reader that classifies the line. */
-export interface DecisionRef {
-  tickId: string
-  /** ISO. */
-  at: string
-  project: string | null
-  kind: DecisionKind
-  rank: number | null
-  /** Why the row's run had no lead slot, when its reason is exactly such a reason (`noSlotIn`). */
-  noSlot: NoSlot | null
-}
-
-/** {@link DecisionRef} of `row`. */
-export const decisionRef = (row: DecisionRow): DecisionRef => ({
-  tickId: row.tickId,
-  at: row.at.toISOString(),
-  project: row.project,
-  kind: row.kind,
-  rank: row.rank,
-  noSlot: noSlotIn(row.reason, row.project),
-})
-
 /** One issue in a bucket. */
 interface ReportLine {
   issue: string
@@ -93,17 +69,6 @@ interface ReportLine {
   newReason: string
   /** The old engine's reason: its queue entry, and what it did with the issue before. */
   oldReason: string
-  /** Only-old lines: the row `newReason` names, or `null` when it says `no decision row`. */
-  newDecision?: DecisionRef | null
-  /** Only-new lines: since when the old engine ran the issue when the new one chose it, ISO. */
-  oldRunningSince?: string | null
-  /** Only-new lines: the new engine's choice is a gate-sweep start. */
-  newGateSweep?: boolean
-  /**
-   * Only-new lines: the new engine's choice is a gate-sweep start and the old queue row has pending
-   * merges or is `done`, so the old engine merges the PR in code, without a run.
-   */
-  oldMergedInCode?: boolean
 }
 
 /** One project's buckets. */
@@ -228,8 +193,6 @@ export function compareDay(inputs: ReportInputs): Report {
       continue
     }
     const run = running(issue, at)
-    const entry = queue.get(issue)
-    const gateSweep = pick.reason.startsWith(GATE_SOURCE)
     of(pick.project ?? run?.project ?? `other`).onlyNew.push({
       issue,
       newAt: pick.at.toISOString(),
@@ -243,9 +206,6 @@ export function compareDay(inputs: ReportInputs): Report {
           ? `already running in the old engine since ${run.startedAt.toISOString()}`
           : `not running in the old engine`,
       ].join(`; `),
-      oldRunningSince: run ? run.startedAt.toISOString() : null,
-      newGateSweep: gateSweep,
-      oldMergedInCode: gateSweep && (!!entry?.merging || entry?.status === `done`),
     })
   }
   for (const [issue, starts] of old) {
@@ -263,7 +223,6 @@ export function compareDay(inputs: ReportInputs): Report {
         ? `${decisionText(decision)} (row at ${decision.at.toISOString()})`
         : `no decision row`,
       oldReason: oldReason(issue, at).join(`; `),
-      newDecision: decision && decisionRef(decision),
     })
   }
   for (const [project, count] of outside) of(project).oldStartsOutside = count

@@ -1,7 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { DecisionKind } from "./queue.ts"
-import { NoSlot } from "./room.ts"
 import {
   compareDay,
   type DecisionRow,
@@ -171,14 +170,6 @@ Deno.test(`an only-old issue's skipped row is its reason`, () => {
   expect(out.onlyOld[0].newReason).toBe(
     `skipped, rank 1: seed has 2 of 2 lead runs (row at ${DAY}T05:00:00.000Z)`,
   )
-  expect(out.onlyOld[0].newDecision).toEqual({
-    tickId: `tick-05:00`,
-    at: `${DAY}T05:00:00.000Z`,
-    project: `seed`,
-    kind: DecisionKind.Skipped,
-    rank: 1,
-    noSlot: NoSlot.Project,
-  })
 })
 
 Deno.test(`an only-old issue without a row takes a stopped row of the tick before it`, () => {
@@ -186,13 +177,10 @@ Deno.test(`an only-old issue without a row takes a stopped row of the tick befor
     run(`05:01`),
   ]))
   expect(all.onlyOld[0].newReason).toBe(`stopped: paused (row at ${DAY}T05:00:00.000Z)`)
-  expect(all.onlyOld[0].newDecision?.kind).toBe(DecisionKind.Stopped)
-  expect(all.onlyOld[0].newDecision?.noSlot).toBe(null)
   const own = seed(report([stopped(`05:00`, `seed`), stopped(`05:00`, `shop`)], [run(`05:00`)]))
   expect(own.onlyOld[0].newReason).toBe(`stopped: paused (row at ${DAY}T05:00:00.000Z)`)
   const other = seed(report([stopped(`05:00`, `shop`), stopped(`06:00`)], [run(`05:00`)]))
   expect(other.onlyOld[0].newReason).toBe(`no decision row`)
-  expect(other.onlyOld[0].newDecision).toBe(null)
 })
 
 Deno.test(`an only-old issue with no decision row at all says so`, () => {
@@ -226,8 +214,8 @@ Deno.test(`a start after a parked run and a later done run reads the done run`, 
 Deno.test(`an old start after the window's last decision stays outside and is not running`, () => {
   const out = seed(report([decision(`05:00`), LAST], [run(`09:00`)]))
   expect([out.both, out.oldStartsOutside]).toEqual([[], 1])
-  expect(out.onlyNew.map((line) => [line.oldReason, line.oldRunningSince])).toEqual([
-    [`not in the old queue; not running in the old engine`, null],
+  expect(out.onlyNew.map((line) => line.oldReason)).toEqual([
+    `not in the old queue; not running in the old engine`,
   ])
 })
 
@@ -255,10 +243,6 @@ Deno.test(`an issue only the new engine chose says whether the old engine was ru
     ],
     [`${SEED}#2`, `not in the old queue; not running in the old engine`],
   ])
-  expect(out.onlyNew.map((line) => line.oldRunningSince)).toEqual([
-    `2026-11-11T23:00:00.000Z`,
-    null,
-  ])
 })
 
 const GATE =
@@ -276,29 +260,6 @@ Deno.test(`the old reason says when the old queue row has merges pending`, () =>
   expect(out.onlyNew[0].oldReason).toBe(
     `old queue: gate-sweep, rank 0, queued, merges pending; not running in the old engine`,
   )
-})
-
-Deno.test(`a gate-sweep start the old engine merges in code, without a run, says so`, () => {
-  const issues = [1, 2, 3, 4, 5].map((n) => `${SEED}#${n}`)
-  const out = seed(report(
-    [
-      decision(`05:00`, { issue: issues[0], reason: GATE }),
-      decision(`05:00`, { issue: issues[1], reason: GATE }),
-      decision(`05:00`, { issue: issues[2], reason: GATE }),
-      decision(`05:00`, { issue: issues[3], reason: GATE }),
-      decision(`05:00`, { issue: issues[4] }),
-    ],
-    [],
-    [
-      { ...entry(issues[0]), status: `queued`, merging: true },
-      { ...entry(issues[1]), status: `done` },
-      { ...entry(issues[2]), status: `queued` },
-      { ...entry(issues[4]), status: `queued`, merging: true },
-    ],
-  ))
-  // Merging, done, queued without merges, not in the old queue, not a gate-sweep start.
-  expect(out.onlyNew.map((line) => line.oldMergedInCode)).toEqual([true, true, false, false, false])
-  expect(out.onlyNew.map((line) => line.newGateSweep)).toEqual([true, true, true, true, false])
 })
 
 Deno.test(`a day without tick decisions is an empty report that says so`, () => {

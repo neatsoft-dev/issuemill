@@ -127,7 +127,7 @@ export const WATCHING = `the tick watches its pipeline until it settles`
  * tick writes {@link waitsInQueue}, which names the wait. Rows written before
  * spy4x/issuemill#1214 hold the bare text.
  */
-export const WAITS_IN_QUEUE = `it waits in the new queue`
+const WAITS_IN_QUEUE = `it waits in the new queue`
 
 /**
  * Why a waiting item is skipped: {@link WAITS_IN_QUEUE} and what it waits on, as stored, or, when
@@ -173,10 +173,6 @@ export function waitCycle(
   }
   return null
 }
-
-/** Whether `reason` is a skip for a wait in the queue: bare, as old rows hold it, or named. */
-export const isWaitInQueue = (reason: string) =>
-  reason === WAITS_IN_QUEUE || reason.startsWith(`${WAITS_IN_QUEUE} `)
 
 /**
  * How the skip of a parked item whose pipeline still runs begins. The tick writes it only after
