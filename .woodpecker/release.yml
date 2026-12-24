@@ -119,7 +119,7 @@ steps:
     # /changelog and its docs' dates: the MPA image is built without .git. It runs repository code
     # (deno task changelog), so it holds no secret, like the build steps. The clone holds the whole
     # history, so the task fetches nothing; it fails rather than write an empty changelog.
-    image: antonshubin/template-ci-tools:81f16f7f1b3ba8d3c035c99e7261b997a7cfb755c45bac2bac04d9745c83c4ae@sha256:905507a26f9ccc07bdadf5b9ddc87e71a4561073c891371a1ccbc0ff7b75e67b
+    image: antonshubin/template-ci-tools:0cac38e202615a573abaf56738208d3d479fd6d8e647c5baf79dd699bd2addcd@sha256:cea4df9136d8eaa5b799b4a5c068f1bccf16271b4667ecca97ac1cff32ceb09e
     depends_on: [guard]
     commands:
       - deno task changelog

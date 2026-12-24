@@ -21,7 +21,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `db:migrate`                 | Applies the SQL migrations in `libs/server/db/migrations`                                       |
 | `db:seed`                    | Adds the demo data and the development administrator                                           |
 | `db:reset`                   | Drops, migrates and seeds a development database (`ENV=dev` only)                               |
-| `db:upgrade-18`              | Once per server: moves the data from Postgres 16 to 18 ([guide](postgres-18-upgrade.md))        |
+| `db:upgrade`                 | Once per server and major version: moves the data to the current Postgres ([guide](postgres-upgrade.md)) |
 | **Issuemill engine** | |
 | `engine:settings` | Prints settings or changes them as the owner, including account groups ([guide](homelab-engine-jobs.md#read-and-change-the-settings)) |
 | `engine:mirror`              | One pass of the engine mirror from the old SQLite file ([guide](engine-mirror.md))              |

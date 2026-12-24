@@ -230,7 +230,7 @@ export const GROUPS: TestGroup[] = [
   },
   {
     flags: [
-      `--allow-read=infra/compose,infra/postgres,infra/envs/.env.example,infra/scripts/e2e-local.sh,.woodpecker/ci.yml,.woodpecker/ci-browser.yml,docs/handoff.md,docs/woodpecker-ci-setup.md`,
+      `--allow-read=infra/compose,infra/postgres,infra/ci/tools.dockerfile,infra/envs/.env.example,infra/scripts/e2e-local.sh,tests/engine-systemd/proof.sh,.woodpecker/ci.yml,.woodpecker/ci-browser.yml,docs/handoff.md,docs/woodpecker-ci-setup.md`,
     ],
     paths: [`tests/compose-postgres.test.ts`],
   },

@@ -30,7 +30,7 @@ steps:
     # their own; the tools image has git. On a pull request, `deno task test` also diffs the head
     # against the target branch the clone fetched and runs only the test files whose imports reach
     # a change (`relatedFlags` in infra/scripts/test.ts), and fails when git cannot.
-    image: antonshubin/template-ci-tools:81f16f7f1b3ba8d3c035c99e7261b997a7cfb755c45bac2bac04d9745c83c4ae@sha256:905507a26f9ccc07bdadf5b9ddc87e71a4561073c891371a1ccbc0ff7b75e67b
+    image: antonshubin/template-ci-tools:0cac38e202615a573abaf56738208d3d479fd6d8e647c5baf79dd699bd2addcd@sha256:cea4df9136d8eaa5b799b4a5c068f1bccf16271b4667ecca97ac1cff32ceb09e
     commands:
       - |
           target="refs/remotes/origin/$${CI_COMMIT_TARGET_BRANCH:-}"

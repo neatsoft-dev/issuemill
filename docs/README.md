@@ -110,7 +110,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Run the load tests](load-tests.md): run the k6 scenarios and build a large test group.
 - [Run the browser tests](browser-tests.md): the Playwright specs in e2e/, and which of them CI
   runs.
-- [Postgres 18 upgrade](postgres-18-upgrade.md): once per server that ran Postgres 16.
+- [Postgres upgrade](postgres-upgrade.md): once per server and major version, from Postgres 18 or 16.
 
 ## Concepts
 

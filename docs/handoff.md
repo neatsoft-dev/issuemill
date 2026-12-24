@@ -249,7 +249,7 @@ trap 'docker stop "$NAME" "$NAME-kv" >/dev/null' EXIT
 docker run -d --rm --name "$NAME" --pids-limit=500 --memory=3g \
   --tmpfs /var/lib/postgresql:size=2g \
   -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$PASS" -e POSTGRES_DB=template_test \
-  -p 127.0.0.1::5432 postgres:18.6-alpine \
+  -p 127.0.0.1::5432 postgres:19.0-alpine \
   -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_wal_size=256MB
 docker run -d --rm --name "$NAME-kv" --pids-limit=500 --memory=1g \
   -e REDISCLI_AUTH="$PASS" -p 127.0.0.1::6379 --tmpfs /data:size=256m \
@@ -275,8 +275,8 @@ website and admin app); fix the migration and deploy again. A deploy
 (`compose up -d --build`, in `infra/scripts/deploy.ts`) stops and removes the old API and worker
 before `migrate` runs, and starts the new ones only after it exits with 0, so the API is down for as
 long as the migration runs. Old code never runs against the migrated database. A server that still
-holds Postgres 16 data refuses to start until `deno task db:upgrade-18` has moved it:
-[postgres-18-upgrade.md](postgres-18-upgrade.md).
+holds an older Postgres major version's data refuses to start until `deno task db:upgrade` has
+moved it: [postgres-upgrade.md](postgres-upgrade.md).
 
 To run the API for real outside compose you also need Valkey (`valkey-server --requirepass
 <KV_PASSWORD>`; the API refuses to start without `KV_PASSWORD` and sends it with `AUTH`),

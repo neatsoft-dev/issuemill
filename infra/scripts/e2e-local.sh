@@ -258,14 +258,14 @@ if [ "$SERVICES" = containers ]; then
   KV_PASSWORD=$(openssl rand -hex 24)
   log "starting $PG_NAME and $KV_NAME with $CONTAINER"
   # Both keep their data in memory, inside the `--memory` cap. Postgres' mount is the image's
-  # volume, the parent of PGDATA (/var/lib/postgresql/18/docker). `max_wal_size` is a target, not
+  # volume, the parent of PGDATA (/var/lib/postgresql/19/docker). `max_wal_size` is a target, not
   # a hard cap: at the default 1 GB the log alone could fill the mount, and Postgres would panic.
   CONTAINERS+=("$PG_NAME")
   timeout 300 bash "$WITHOUT_SLOT" "$CONTAINER" run --detach --name "$PG_NAME" \
     --pids-limit=500 --memory=2g \
     -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$DB_PASS" -e POSTGRES_DB=template_e2e \
     --tmpfs /var/lib/postgresql:size=1g \
-    -p 127.0.0.1::5432 docker.io/library/postgres:18.6-alpine \
+    -p 127.0.0.1::5432 docker.io/library/postgres:19.0-alpine \
     postgres -c max_wal_size=256MB >/dev/null
   CONTAINERS+=("$KV_NAME")
   # REDISCLI_AUTH lets the `valkey-cli ping` below authenticate.

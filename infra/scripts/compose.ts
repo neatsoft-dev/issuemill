@@ -95,7 +95,7 @@ export async function runCompose(args: string[], host: ComposeHost): Promise<num
     }
   }
 
-  // Postgres 18 has a data directory of its own; never start it empty beside unmoved 16 data.
+  // The current Postgres has a data directory of its own; never start it empty beside older data.
   const refusal = postgresUpgradeRefusal(args, await host.facts())
   if (refusal) {
     host.error(refusal)

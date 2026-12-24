@@ -106,7 +106,7 @@ the host with it.
   also needs the squash commit's entry. A real secret is revoked first: removing it from the
   history does not help once it is public.
 - `integration` runs `deno task test:integration --parallel --no-check`, four test files at a
-  time, without type-checking them again after `check`, against a throw-away `postgres:18.6-alpine`
+  time, without type-checking them again after `check`, against a throw-away `postgres:19.0-alpine`
   service (user `tester`, password `ci-throwaway`, database `template_test`, reachable as host
   `postgres`) and a `valkey/valkey:8.1` service (password `ci-throwaway`, host `valkey`). It waits
   over TCP for both servers, see docs/handoff.md trap 3. The Postgres service runs with `fsync`,
