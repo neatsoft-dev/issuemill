@@ -511,7 +511,7 @@ Deno.test(`after a group held by its limit is renamed, the next read of Now show
         await nowOf(app, owner, UserRole.OPERATOR, null, cache),
         await nowOf(app, admin, UserRole.ADMIN, null, cache),
       ]
-      return reads.map(({ overview }) => overview!.banner.held.find(({ id }) => id === a)?.name)
+      return reads.map(({ overview }) => overview!.banner?.held.find(({ id }) => id === a)?.name)
     }
     let timer: ReturnType<typeof setTimeout> | undefined
     let hint!: () => void
