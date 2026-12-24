@@ -37,7 +37,7 @@ next issue. A plain rule does:
 3. `p1-tooling` (obstacles in my tools) in the run slots the milestone leaves, or ahead of it when
    the milestone needs that fix first.
 4. The backlog, only once the milestone has nothing to start: no milestone, `p2-high`, `p3-medium`
-   or unlabelled.
+   or unlabelled, then `p4-low` and `p5-someday`.
 
 Before a run starts, it is held for: a GitHub "blocked by" link to an open issue, a `Not before:`
 date in the body, labels like `needs-decision`, an author who isn't me, or another run already on

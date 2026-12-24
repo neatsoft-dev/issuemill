@@ -359,7 +359,7 @@ describe(`QueueOrder`, () => {
     const issues = set(104, { blockedBy: 101 }).map((issue) =>
       issue.number === 105 ? { ...issue, label: `p4-low` as const } : issue
     )
-    expect(rows(issues)).toEqual([`102 next`, `103 waits`, `104 waits`, `101 queued`, `105 out`])
+    expect(rows(issues)).toEqual([`102 next`, `103 waits`, `104 waits`, `101 queued`, `105 queued`])
   })
 
   it(`puts a tooling fix the milestone needs first ahead of it, even when the milestone could start`, () => {
@@ -379,12 +379,22 @@ describe(`QueueOrder`, () => {
     ])
   })
 
-  it(`follows a chain of blockers to the tooling fix the milestone needs first`, () => {
+  it(`follows a chain of blockers through planned issues to the tooling fix`, () => {
     const chain = set(103, { blockedBy: 105 }).map((issue) =>
-      issue.number === 105 ? { ...issue, label: `p3-medium` as const, blockedBy: 102 } : issue
+      issue.number === 105 ? { ...issue, blockedBy: 102 } : issue
     )
-    expect(rows(chain)).toEqual([`102 next`, `103 waits`, `104 queued`, `101 out`, `105 out`])
+    expect(rows(chain)).toEqual([`105 waits`, `102 next`, `103 waits`, `104 queued`, `101 out`])
   })
+
+  for (const blocked of [103, 104]) {
+    it(`ends #${blocked}'s chain of blockers at an issue outside the plan`, () => {
+      const chain = set(103, { blockedBy: null }).map((issue) => {
+        if (issue.number === blocked) return { ...issue, blockedBy: 101 }
+        return issue.number === 101 ? { ...issue, blockedBy: 102 } : issue
+      })
+      expect(queueOrder(chain).map((place) => place.number)).toEqual([105, 103, 104, 102, 101])
+    })
+  }
 
   it(`still gives an order when milestone issues block each other`, () => {
     expect(rows(set(104, { blockedBy: 103 }))).toEqual([
@@ -416,8 +426,11 @@ describe(`QueueOrder`, () => {
     ])
   })
 
-  it(`keeps p4-low out unless it is in the milestone`, () => {
-    expect(rows(set(105, { label: `p4-low` }))).toContain(`105 out`)
+  /** The START case with some issues changed. */
+  const patch = (changes: Record<number, Partial<ToyIssue>>) =>
+    QUEUE_START.map((issue) => ({ ...issue, ...changes[issue.number] }))
+
+  it(`plans p4-low in the milestone at its milestone place, by age`, () => {
     expect(rows(set(105, { label: `p4-low`, milestone: true }))).toEqual([
       `103 waits`,
       `104 next`,
@@ -427,11 +440,69 @@ describe(`QueueOrder`, () => {
     ])
   })
 
-  it(`keeps p4-low out of the backlog even when the milestone has nothing to start`, () => {
-    const stuck = set(104, { blockedBy: 101 }).map((issue) =>
-      issue.number === 101 ? { ...issue, label: `p4-low` as const } : issue
-    )
-    expect(rows(stuck).filter((row) => row.startsWith(`101 `))).toEqual([`101 out`])
+  it(`leaves p4-low out, after the other backlog, while the milestone has open work`, () => {
+    const issues = patch({ 101: { label: `p4-low` }, 105: { label: `p3-medium` } })
+    expect(rows(issues)).toEqual([`103 waits`, `104 next`, `102 queued`, `105 out`, `101 out`])
+  })
+
+  it(`plans p4-low after the rest of the backlog once the whole milestone waits`, () => {
+    const issues = patch({
+      101: { label: `p4-low` },
+      104: { blockedBy: 101 },
+      105: { label: `p3-medium` },
+    })
+    expect(rows(issues)).toEqual([
+      `102 next`,
+      `103 waits`,
+      `104 waits`,
+      `105 queued`,
+      `101 queued`,
+    ])
+  })
+
+  it(`plans p4-low after the rest of the backlog when there is no milestone`, () => {
+    const issues = patch({ 101: { label: `p4-low` }, 105: { label: `p3-medium` } })
+      .map((issue) => ({ ...issue, milestone: false }))
+    expect(rows(issues)).toEqual([
+      `102 next`,
+      `103 waits`,
+      `104 queued`,
+      `105 queued`,
+      `101 queued`,
+    ])
+  })
+
+  it(`ranks a p1-tooling issue in the milestone ahead of an older sibling, behind p1-critical`, () => {
+    const issues = patch({ 103: { blockedBy: null }, 104: { label: `p1-tooling` } })
+    expect(rows(issues)).toEqual([
+      `105 next`,
+      `104 queued`,
+      `103 queued`,
+      `102 queued`,
+      `101 out`,
+    ])
+  })
+
+  it(`keeps a blocked p1-tooling issue first in a milestone with open work`, () => {
+    const issues = patch({ 103: { blockedBy: null }, 104: { label: `p1-tooling`, blockedBy: 101 } })
+    expect(rows(issues)).toEqual([
+      `105 next`,
+      `104 waits`,
+      `103 queued`,
+      `102 queued`,
+      `101 out`,
+    ])
+  })
+
+  it(`ranks a milestone's p1-tooling issue among all tooling by age once the whole milestone waits`, () => {
+    const issues = patch({ 104: { label: `p1-tooling`, blockedBy: 101 } })
+    expect(rows(issues)).toEqual([
+      `105 next`,
+      `102 queued`,
+      `104 waits`,
+      `103 waits`,
+      `101 queued`,
+    ])
   })
 
   it(`draws the post's order without JavaScript, and its feed sentence names it`, () => {
@@ -445,6 +516,45 @@ describe(`QueueOrder`, () => {
     expect(html).toContain(`Next to start: #105.`)
     expect(html.indexOf(`#105 Checkout`)).toBeLessThan(html.indexOf(`#101 Export`))
     expect(queueFallback({}, siteTranslator(`en`))).toContain(`#105 (p1-critical) starts next`)
+  })
+})
+
+describe(`QueueOrder's pinned line`, () => {
+  /** The pinned line of the figure drawn with `blockers` (issue → its blocker) set in its case. */
+  const line = (blockers: Record<number, number> = {}, language: `en` | `ar` = `en`) => {
+    const before = QUEUE_START.map((issue) => issue.blockedBy)
+    // The figure starts from START's own objects, so a change to them is what a reader's pick is.
+    for (const issue of QUEUE_START) issue.blockedBy = blockers[issue.number] ?? issue.blockedBy
+    try {
+      const html = renderToString(
+        <QueueOrder
+          figure={{ id: `queue-order`, language, messages: figureCatalog(language) }}
+        />,
+      )
+      return html.match(/data-pinned-result[^>]*>([^<]*)</)?.[1]
+    } finally {
+      QUEUE_START.forEach((issue, index) => issue.blockedBy = before[index])
+    }
+  }
+
+  it(`names the next issue and the whole order, and both of the post's suggestions change it`, () => {
+    expect(line()).toBe(`Next to start: #105. Order: #105, #103, #104, #102.`)
+    expect(line({ 104: 101 })).toBe(
+      `Next to start: #105. Order: #105, #102, #103, #104, #101.`,
+    )
+    // The second suggestion: #104 is clear again and #103 waits on #102 instead.
+    expect(line({ 103: 102 })).toBe(`Next to start: #105. Order: #105, #102, #103, #104.`)
+  })
+
+  it(`keeps the order right to left in Arabic, through the translator's isolate`, () => {
+    expect(line({}, `ar`)).toContain(`\u2068\u200f#105, #103, #104, #102\u2069`)
+    expect(line()).not.toContain(`\u200f`)
+  })
+
+  it(`gives the order when nothing can start`, () => {
+    expect(line({ 101: 102, 102: 105, 104: 103, 105: 102 })).toBe(
+      `Nothing can start: every planned issue waits. Order: #105, #102, #103, #104, #101.`,
+    )
   })
 })
 

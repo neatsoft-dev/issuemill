@@ -152,22 +152,23 @@ export default {
   "PostFigure.QueueOrder.milestone": "No milestone",
   "PostFigure.QueueOrder.next": "Começa em seguida",
   "PostFigure.QueueOrder.noLabel": "Sem prioridade",
-  "PostFigure.QueueOrder.none": "Nada pode começar: toda issue do plano espera.",
+  "PostFigure.QueueOrder.none": "Nada pode começar: toda issue do plano espera. Ordem: {order}.",
   "PostFigure.QueueOrder.nothing": "Nada",
   "PostFigure.QueueOrder.order": "A fila, em ordem",
   "PostFigure.QueueOrder.out": "Fora do plano",
   "PostFigure.QueueOrder.queued": "Na fila",
-  "PostFigure.QueueOrder.status": "Próxima a começar: #{issue}.",
+  "PostFigure.QueueOrder.status": "Próxima a começar: #{issue}. Ordem: {order}.",
   "PostFigure.QueueOrder.title": "Teste a regra da fila em cinco issues",
   "PostFigure.QueueOrder.waits": "Espera #{issue}",
   "PostFigure.QueueOrder.why.backlog": "Backlog, a mais antiga primeiro.",
   "PostFigure.QueueOrder.why.critical": "p1-critical vem primeiro.",
   "PostFigure.QueueOrder.why.later":
     "Backlog: entra no plano quando o milestone não tem nada para começar.",
-  "PostFigure.QueueOrder.why.low": "p4-low fica de fora, a não ser que esteja no milestone.",
-  "PostFigure.QueueOrder.why.milestone": "No milestone, a mais antiga primeiro.",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low: depois do resto do backlog, quando o milestone não tem mais nada para começar.",
+  "PostFigure.QueueOrder.why.milestone": "No milestone: p1-tooling primeiro, depois a mais antiga.",
   "PostFigure.QueueOrder.why.tooling":
-    "p1-tooling: depois do milestone, a não ser que ele espere ou precise dela antes.",
+    "p1-tooling: depois do milestone, a não ser que o milestone inteiro espere ou precise dela antes.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "É {points} ponto percentual à frente do ritmo constante.",
     "many": "São {points} pontos percentuais à frente do ritmo constante.",
@@ -517,7 +518,7 @@ export default {
     "Cada conta tem um limite diário em dólares. O ritmo semanal ordena o trabalho e não interrompe nada.",
   "Dev.queueTitle": "Como a fila escolhe a próxima issue",
   "Dev.queueOrder":
-    "A fila lê as issues abertas no GitHub que você mesmo abriu, nunca uma issue que outra pessoa escreveu. Issues com o label <code>p1-critical</code> vêm primeiro. Depois vem a milestone com o prazo mais próximo. As correções de ferramentas com o label <code>p1-tooling</code> ocupam as vagas de execução que a milestone deixa livres e passam na frente quando ela precisa delas primeiro. Sem milestone, a fila pega o backlog.",
+    "A fila lê as issues abertas no GitHub que você mesmo abriu, nunca uma issue que outra pessoa escreveu. Issues com o label <code>p1-critical</code> vêm primeiro. Depois vem o milestone com o prazo mais próximo. As correções de ferramentas com o label <code>p1-tooling</code> ocupam as vagas de execução que o milestone deixa livres e passam na frente quando ele precisa delas primeiro. Sem milestone, a fila pega o backlog.",
   "Dev.queuePlan":
     "Uma execução de planejamento, que também é o Claude Code, coloca o backlog de cada repositório em ordem. Depois, o código escolhe seguindo essa ordem. Até a próxima execução de planejamento, o próprio código classifica cada issue nova.",
   "Dev.queueBlocked":
@@ -816,7 +817,7 @@ export default {
     "Uma tarefa que precisa da sua escolha espera por você, e toda manhã um relatório curto conta o que aconteceu.",
   "Hiw.queueTitle": "A fila: o que vem a seguir",
   "Hiw.queueText":
-    "As issues do GitHub abertas nos seus projetos viram tarefas, exceto as de baixa prioridade fora de uma milestone e as marcadas como aguardando você. Um código, não um modelo de IA, coloca as tarefas em ordem: primeiro o trabalho crítico, depois a milestone com o prazo mais próximo, depois o resto do backlog. Uma tarefa bloqueada por outra tarefa aberta espera até que essa seja fechada.",
+    "As issues do GitHub abertas nos seus projetos viram tarefas, exceto as marcadas como aguardando você. Um código, não um modelo de IA, coloca as tarefas em ordem: primeiro o trabalho crítico, depois o milestone com o prazo mais próximo, depois o resto do backlog, com as de baixa prioridade por último. Uma tarefa bloqueada por outra tarefa aberta espera até que essa seja fechada.",
   "Hiw.queueLink": "Como a fila funciona",
   "Hiw.runTitle": "A execução: um agente faz o trabalho",
   "Hiw.runText":
@@ -866,7 +867,7 @@ export default {
   "HiwQueue.crumb": "A fila",
   "HiwQueue.h1": "Como o {site} escolhe a próxima tarefa",
   "HiwQueue.lead":
-    "Um código, não um modelo de IA, decide qual <issue>issue do GitHub</issue> vem a seguir: pelos labels, pela milestone a que ela pertence e pelas issues que a bloqueiam. Só uma <run>execução</run> trabalha em uma issue de cada vez.",
+    "Um código, não um modelo de IA, decide qual <issue>issue do GitHub</issue> vem a seguir: pelos labels, pelo milestone a que ela pertence e pelas issues que a bloqueiam. Só uma <run>execução</run> trabalha em uma issue de cada vez.",
   "HiwQueue.seeTitle": "O que você vê",
   "HiwQueue.see1":
     "A página Prioridades do painel define como seus projetos dividem o trabalho. Cada projeto recebe um peso de 0 a 10, e você pode marcar um como “Foco de hoje” para colocá-lo em primeiro. Você também escolhe o tempo máximo que um projeto pode esperar a vez dele: seis horas, a menos que você mude.",
@@ -874,7 +875,7 @@ export default {
     "Na seção Divisão, na mesma página, você escolhe um de dois modos. O modo de divisão reparte as vagas de execução livres conforme o peso de cada projeto nas últimas 24 horas. O modo estrito distribui essas vagas na ordem que você definiu.",
   "HiwQueue.decidesTitle": "Como ele decide",
   "HiwQueue.decides1":
-    "Dentro de um projeto, o trabalho crítico vem primeiro. Depois vêm as issues da milestone com o prazo mais próximo, e então o resto do backlog, na ordem definida pela última execução de planejamento. Correções nas ferramentas que os agentes usam ocupam as vagas de execução que a milestone deixa livres e passam na frente quando ela precisa delas primeiro.",
+    "Dentro de um projeto, o trabalho crítico vem primeiro. Depois vêm as issues do milestone com o prazo mais próximo, e então o resto do backlog, na ordem definida pela última execução de planejamento. Correções nas ferramentas que os agentes usam ocupam as vagas de execução que o milestone deixa livres e passam na frente quando ele precisa delas primeiro.",
   "HiwQueue.decides2":
     "Entre projetos, vai primeiro o que esperou mais do que o tempo máximo que você definiu, depois o marcado como Foco de hoje. Em seguida, no modo de divisão, vem o projeto com menos horas de execução para o seu peso; quando dois estão próximos, o <pace>ritmo semanal</pace> das contas deles decide. No modo estrito, decide a ordem que você definiu.",
   "HiwQueue.decides3":
@@ -893,7 +894,7 @@ export default {
   "HiwQueue.video2":
     "A página Prioridades lista os projetos na ordem em que você quer vê-los feitos: shop, ringmaster, seed, ts-libs e preact-components. Um botão “Foco de hoje” ao lado de cada um coloca esse projeto em primeiro até a meia-noite.",
   "HiwQueue.video3":
-    "A página do projeto seed lista a fila dele, e cada tarefa diz por que está ali. Um bug marcado como crítico, “Password reset link expires at once”, vem primeiro. Depois “Invite teammates by link”, do marco Teams. Depois “Export notes as Markdown”, do backlog.",
+    "A página do projeto seed lista a fila dele, e cada tarefa diz por que está ali. Um bug marcado como crítico, “Password reset link expires at once”, vem primeiro. Depois “Invite teammates by link”, do milestone Teams. Depois “Export notes as Markdown”, do backlog.",
   "HiwQueue.video4":
     "De volta a Prioridades, seed sobe para o topo da lista e a ordem é salva. A página diz que seed recebe a próxima execução livre.",
   "HiwQueue.video5":

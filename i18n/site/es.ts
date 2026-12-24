@@ -152,22 +152,24 @@ export default {
   "PostFigure.QueueOrder.milestone": "En el hito",
   "PostFigure.QueueOrder.next": "Empieza la siguiente",
   "PostFigure.QueueOrder.noLabel": "Sin prioridad",
-  "PostFigure.QueueOrder.none": "Nada puede empezar: todas las issues del plan esperan.",
+  "PostFigure.QueueOrder.none":
+    "Nada puede empezar: todas las issues del plan esperan. Orden: {order}.",
   "PostFigure.QueueOrder.nothing": "Nada",
   "PostFigure.QueueOrder.order": "La cola, en orden",
   "PostFigure.QueueOrder.out": "Fuera del plan",
   "PostFigure.QueueOrder.queued": "En cola",
-  "PostFigure.QueueOrder.status": "La siguiente en empezar: #{issue}.",
+  "PostFigure.QueueOrder.status": "La siguiente en empezar: #{issue}. Orden: {order}.",
   "PostFigure.QueueOrder.title": "Prueba la regla de la cola con cinco issues",
   "PostFigure.QueueOrder.waits": "Espera a #{issue}",
   "PostFigure.QueueOrder.why.backlog": "Backlog, la más antigua primero.",
   "PostFigure.QueueOrder.why.critical": "p1-critical va primero.",
   "PostFigure.QueueOrder.why.later":
     "Backlog: entra en el plan cuando el hito no tiene nada que empezar.",
-  "PostFigure.QueueOrder.why.low": "p4-low queda fuera salvo que esté en el hito.",
-  "PostFigure.QueueOrder.why.milestone": "En el hito, la más antigua primero.",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low: después del resto del backlog, cuando el hito ya no tiene nada que empezar.",
+  "PostFigure.QueueOrder.why.milestone": "En el hito: primero p1-tooling, luego la más antigua.",
   "PostFigure.QueueOrder.why.tooling":
-    "p1-tooling: después del hito, salvo que el hito espere o la necesite antes.",
+    "p1-tooling: después del hito, salvo que el hito entero espere o la necesite antes.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "Vas {points} punto porcentual por delante del ritmo constante.",
     "many": "Vas {points} puntos porcentuales por delante del ritmo constante.",
@@ -816,7 +818,7 @@ export default {
     "Una tarea que necesita tu decisión te espera, y cada mañana un breve informe cuenta qué pasó.",
   "Hiw.queueTitle": "La cola: qué va después",
   "Hiw.queueText":
-    "Las issues de GitHub abiertas en tus proyectos se convierten en tareas, salvo las de baja prioridad fuera de un hito y las marcadas como pendientes de ti. Un programa, no un modelo de IA, las pone en orden: primero el trabajo crítico, luego el hito que vence antes y después el resto del backlog. Una tarea bloqueada por otra tarea abierta espera hasta que esa se cierre.",
+    "Las issues de GitHub abiertas en tus proyectos se convierten en tareas, salvo las marcadas como pendientes de ti. Un programa, no un modelo de IA, las pone en orden: primero el trabajo crítico, luego el hito que vence antes y después el resto del backlog, con las de baja prioridad al final. Una tarea bloqueada por otra tarea abierta espera hasta que esa se cierre.",
   "Hiw.queueLink": "Cómo funciona la cola",
   "Hiw.runTitle": "La ejecución: un agente hace el trabajo",
   "Hiw.runText":

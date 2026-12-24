@@ -18,7 +18,7 @@ import type { Language } from "@domain/identity"
 export const HOW_IT_WORKS_PATH = `/how-it-works`
 
 /** The day the words of these pages last changed: their byline and the sitemap's `lastmod`. */
-export const HOW_IT_WORKS_UPDATED = `2026-12-23`
+export const HOW_IT_WORKS_UPDATED = `2026-12-24`
 
 /** One step on `/how-it-works`: its anchor, heading, text and, when it has one, its topic page. */
 export interface HowItWorksStep {

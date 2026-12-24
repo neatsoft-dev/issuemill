@@ -143,21 +143,22 @@ export default {
   "PostFigure.QueueOrder.milestone": "In the milestone",
   "PostFigure.QueueOrder.next": "Starts next",
   "PostFigure.QueueOrder.noLabel": "No priority",
-  "PostFigure.QueueOrder.none": "Nothing can start: every planned issue waits.",
+  "PostFigure.QueueOrder.none": "Nothing can start: every planned issue waits. Order: {order}.",
   "PostFigure.QueueOrder.nothing": "Nothing",
   "PostFigure.QueueOrder.order": "The queue, in order",
   "PostFigure.QueueOrder.out": "Not planned",
   "PostFigure.QueueOrder.queued": "Queued",
-  "PostFigure.QueueOrder.status": "Next to start: #{issue}.",
+  "PostFigure.QueueOrder.status": "Next to start: #{issue}. Order: {order}.",
   "PostFigure.QueueOrder.title": "Try the queue's rule on five issues",
   "PostFigure.QueueOrder.waits": "Waits on #{issue}",
   "PostFigure.QueueOrder.why.backlog": "Backlog, oldest first.",
   "PostFigure.QueueOrder.why.critical": "p1-critical goes first.",
   "PostFigure.QueueOrder.why.later": "Backlog: planned once the milestone has nothing to start.",
-  "PostFigure.QueueOrder.why.low": "p4-low stays out unless it is in the milestone.",
-  "PostFigure.QueueOrder.why.milestone": "In the milestone, oldest first.",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low: after the rest of the backlog, once the milestone has nothing to start.",
+  "PostFigure.QueueOrder.why.milestone": "In the milestone: p1-tooling first, then oldest first.",
   "PostFigure.QueueOrder.why.tooling":
-    "p1-tooling: after the milestone, unless the milestone waits or needs it first.",
+    "p1-tooling: after the milestone, unless the whole milestone waits or needs it first.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "That is {points} point ahead of an even pace.",
     "other": "That is {points} points ahead of an even pace.",
@@ -788,7 +789,7 @@ export default {
     "A task that needs your choice waits for you, and each morning a short report says what happened.",
   "Hiw.queueTitle": "The queue: what comes next",
   "Hiw.queueText":
-    "Open GitHub issues in your projects become tasks, except low-priority ones outside a milestone and ones marked as waiting for you. Code, not an AI model, puts them in order: critical work first, then the milestone due soonest, then the rest of the backlog. A task blocked by another open task waits until that one is closed.",
+    "Open GitHub issues in your projects become tasks, except ones marked as waiting for you. Code, not an AI model, puts them in order: critical work first, then the milestone due soonest, then the rest of the backlog, low-priority issues last. A task blocked by another open task waits until that one is closed.",
   "Hiw.queueLink": "How the queue works",
   "Hiw.runTitle": "The run: an agent does the work",
   "Hiw.runText":

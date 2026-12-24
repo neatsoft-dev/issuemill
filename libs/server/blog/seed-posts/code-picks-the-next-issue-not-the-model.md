@@ -67,7 +67,8 @@ For each repository I focus on, the queue tries issues in this order:
    the milestone leaves, and go ahead of it only when the milestone needs that fix first.
 4. `p2-high` fixes in my tooling repositories, by the same rule.
 5. The backlog, only when no milestone has an issue a run could take: issues in no milestone,
-   labelled `p2-high`, `p3-medium` or with no priority label at all.
+   labelled `p2-high`, `p3-medium` or with no priority label at all, then `p4-low`, then
+   `p5-someday`.
 
 A milestone whose issues all wait holds nothing back: the tooling fixes and the backlog can start.
 
@@ -97,7 +98,7 @@ Being first in the plan is not enough. Before a run starts, the queue checks the
 any of these holds it:
 
 - **A label that says "not now":** `manual`, `needs-decision` or `in-progress` keeps an issue out
-  everywhere; `p4-low` and `p5-someday` keep it out unless it is in the milestone.
+  everywhere.
 - **An author who is not me:** only issues I opened can start a run. A stranger's issue is text, and
   text is not an instruction.
 - **A date:** a line such as `Not before: 2026-11-23` in the body holds it until that day in UTC.

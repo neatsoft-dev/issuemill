@@ -143,32 +143,37 @@ export default {
   "PostFigure.QueueOrder.caption":
     "La règle de la file elle-même, réduite à un dépôt où toutes les issues sont ouvertes. Rien de ce que vous réglez ne quitte cette page.",
   "PostFigure.QueueOrder.fallback":
-    "Dans le cas de l’article, #105 (p1-critical) démarre ensuite, #103 attend #104, #104 est dans la file, #102 (p1-tooling) est dans la file après le jalon, et #101 reste hors du plan tant que le jalon a du travail.",
+    "Dans le cas de l’article, #105 (p1-critical) démarre ensuite, #103 attend #104, #104 est dans la file, #102 (p1-tooling) est dans la file après le milestone, et #101 reste hors du plan tant que le milestone a du travail.",
   "PostFigure.QueueOrder.issue101": "Exporter les notes en CSV",
   "PostFigure.QueueOrder.issue102": "Accélérer le script de tests",
   "PostFigure.QueueOrder.issue103": "Page d’inscription",
   "PostFigure.QueueOrder.issue104": "Vérification de l’e-mail",
   "PostFigure.QueueOrder.issue105": "Le paiement plante sur Safari",
   "PostFigure.QueueOrder.label": "Label",
-  "PostFigure.QueueOrder.lead": "Changez un label, le jalon ou un blocage, et regardez l’ordre.",
-  "PostFigure.QueueOrder.milestone": "Dans le jalon",
+  "PostFigure.QueueOrder.lead":
+    "Changez un label, le milestone ou un blocage, et regardez l’ordre.",
+  "PostFigure.QueueOrder.milestone": "Dans le milestone",
   "PostFigure.QueueOrder.next": "Démarre ensuite",
   "PostFigure.QueueOrder.noLabel": "Sans priorité",
-  "PostFigure.QueueOrder.none": "Rien ne peut démarrer : chaque issue du plan attend.",
+  "PostFigure.QueueOrder.none":
+    "Rien ne peut démarrer : chaque issue du plan attend. Ordre : {order}.",
   "PostFigure.QueueOrder.nothing": "Rien",
   "PostFigure.QueueOrder.order": "La file, dans l’ordre",
   "PostFigure.QueueOrder.out": "Hors du plan",
   "PostFigure.QueueOrder.queued": "Dans la file",
-  "PostFigure.QueueOrder.status": "Prochaine à démarrer : #{issue}.",
+  "PostFigure.QueueOrder.status": "Prochaine à démarrer : #{issue}. Ordre : {order}.",
   "PostFigure.QueueOrder.title": "Essayez la règle de la file sur cinq issues",
   "PostFigure.QueueOrder.waits": "Attend #{issue}",
   "PostFigure.QueueOrder.why.backlog": "Backlog, la plus ancienne d’abord.",
   "PostFigure.QueueOrder.why.critical": "p1-critical passe en premier.",
-  "PostFigure.QueueOrder.why.later": "Backlog : planifiée quand le jalon n’a plus rien à démarrer.",
-  "PostFigure.QueueOrder.why.low": "p4-low reste dehors, sauf dans le jalon.",
-  "PostFigure.QueueOrder.why.milestone": "Dans le jalon, la plus ancienne d’abord.",
+  "PostFigure.QueueOrder.why.later":
+    "Backlog : planifiée quand le milestone n’a plus rien à démarrer.",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low : après le reste du backlog, quand le milestone n’a plus rien à démarrer.",
+  "PostFigure.QueueOrder.why.milestone":
+    "Dans le milestone : p1-tooling d’abord, puis la plus ancienne.",
   "PostFigure.QueueOrder.why.tooling":
-    "p1-tooling passe après le jalon, sauf si le jalon attend ou en a besoin d’abord.",
+    "p1-tooling : après le milestone, sauf si tout le milestone attend ou s’il a d’abord besoin de ce correctif.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "Soit {points} point d’avance sur un rythme régulier.",
     "many": "Soit {points} points d’avance sur un rythme régulier.",
@@ -527,7 +532,7 @@ export default {
     "Chaque compte a un plafond quotidien en dollars. Le rythme hebdomadaire classe le travail et n’arrête rien.",
   "Dev.queueTitle": "Comment la file choisit l’issue suivante",
   "Dev.queueOrder":
-    "La file lit les issues GitHub ouvertes que vous avez ouvertes vous-même, jamais une issue écrite par quelqu’un d’autre. Les issues avec le label <code>p1-critical</code> passent d’abord. Vient ensuite la milestone dont l’échéance arrive en premier. Les correctifs d’outillage avec le label <code>p1-tooling</code> prennent les places d’exécution qu’elle laisse libres, et passent avant elle quand elle en a besoin d’abord. Sans milestone, la file prend le backlog.",
+    "La file lit les issues GitHub ouvertes que vous avez ouvertes vous-même, jamais une issue écrite par quelqu’un d’autre. Les issues avec le label <code>p1-critical</code> passent d’abord. Vient ensuite le milestone dont l’échéance arrive en premier. Les correctifs d’outillage avec le label <code>p1-tooling</code> prennent les places d’exécution qu’il laisse libres, et passent avant lui quand il en a besoin d’abord. Sans milestone, la file prend le backlog.",
   "Dev.queuePlan":
     "Une exécution de planification, elle aussi Claude Code, ordonne le backlog de chaque dépôt. Du code choisit ensuite dans cet ordre. Jusqu’à l’exécution de planification suivante, le code classe lui-même toute nouvelle issue.",
   "Dev.queueBlocked":
@@ -828,7 +833,7 @@ export default {
     "Une tâche qui demande votre choix vous attend, et chaque matin un court rapport dit ce qui s’est passé.",
   "Hiw.queueTitle": "La file d’attente : ce qui vient ensuite",
   "Hiw.queueText":
-    "Les issues GitHub ouvertes dans vos projets deviennent des tâches, sauf celles de faible priorité hors milestone et celles marquées comme en attente de vous. C’est du code, pas un modèle d’IA, qui les met en ordre : d’abord le travail critique, puis la milestone la plus proche de son échéance, puis le reste du backlog. Une tâche bloquée par une autre tâche ouverte attend que celle-ci soit fermée.",
+    "Les issues GitHub ouvertes dans vos projets deviennent des tâches, sauf celles marquées comme en attente de vous. C’est du code, pas un modèle d’IA, qui les met en ordre : d’abord le travail critique, puis le milestone le plus proche de son échéance, puis le reste du backlog, les issues de faible priorité en dernier. Une tâche bloquée par une autre tâche ouverte attend que celle-ci soit fermée.",
   "Hiw.queueLink": "Comment marche la file d’attente",
   "Hiw.runTitle": "L’exécution : un agent fait le travail",
   "Hiw.runText":
@@ -878,7 +883,7 @@ export default {
   "HiwQueue.crumb": "La file d’attente",
   "HiwQueue.h1": "Comment {site} choisit la tâche suivante",
   "HiwQueue.lead":
-    "C’est du code, pas un modèle d’IA, qui décide quelle <issue>issue GitHub</issue> vient ensuite : d’après ses labels, la milestone dont elle fait partie et les issues qui la bloquent. Une seule <run>exécution</run> à la fois travaille sur une issue.",
+    "C’est du code, pas un modèle d’IA, qui décide quelle <issue>issue GitHub</issue> vient ensuite : d’après ses labels, le milestone dont elle fait partie et les issues qui la bloquent. Une seule <run>exécution</run> à la fois travaille sur une issue.",
   "HiwQueue.seeTitle": "Ce que vous voyez",
   "HiwQueue.see1":
     "La page Priorités du tableau de bord règle la façon dont vos projets se partagent le travail. Chaque projet reçoit un poids de 0 à 10, et vous pouvez en marquer un « Focus du jour » pour le faire passer en premier. Vous choisissez aussi l’attente maximale d’un projet avant son tour : six heures si vous ne changez rien.",
@@ -886,7 +891,7 @@ export default {
     "Dans la section Partage de la même page, vous choisissez entre deux modes. Le mode partage répartit les exécutions disponibles selon le poids de chaque projet, sur les dernières 24 heures. Le mode strict les attribue dans l’ordre que vous avez fixé.",
   "HiwQueue.decidesTitle": "Comment il décide",
   "HiwQueue.decides1":
-    "Dans un projet, le travail critique passe d’abord. Viennent ensuite les issues de la milestone la plus proche de son échéance, puis le reste du backlog, dans l’ordre fixé par la dernière exécution de planification. Les correctifs des outils qu’utilisent les agents prennent les places d’exécution que la milestone laisse libres, et passent avant elle quand elle en a besoin d’abord.",
+    "Dans un projet, le travail critique passe d’abord. Viennent ensuite les issues du milestone le plus proche de son échéance, puis le reste du backlog, dans l’ordre fixé par la dernière exécution de planification. Les correctifs des outils qu’utilisent les agents prennent les places d’exécution que le milestone laisse libres, et passent avant lui quand il en a besoin d’abord.",
   "HiwQueue.decides2":
     "Entre projets, celui qui a attendu plus longtemps que l’attente maximale fixée passe d’abord, puis celui marqué Focus du jour. Ensuite, en mode partage, vient le projet qui a eu le moins d’heures d’exécution pour son poids ; quand deux sont proches, le <pace>rythme hebdomadaire</pace> de leurs comptes les départage. En mode strict, c’est l’ordre que vous avez fixé qui décide.",
   "HiwQueue.decides3":
@@ -906,7 +911,7 @@ export default {
   "HiwQueue.video2":
     "La page Priorités liste les projets dans l’ordre où vous voulez les voir faits : shop, ringmaster, seed, ts-libs et preact-components. Un interrupteur « Focus du jour » à côté de chacun le place en tête jusqu’à minuit.",
   "HiwQueue.video3":
-    "La page du projet seed liste sa file, et chaque tâche dit pourquoi elle s’y trouve. Un bug marqué critique, « Password reset link expires at once », passe en premier. Puis « Invite teammates by link », du jalon Teams. Puis « Export notes as Markdown », du backlog.",
+    "La page du projet seed liste sa file, et chaque tâche dit pourquoi elle s’y trouve. Un bug marqué critique, « Password reset link expires at once », passe en premier. Puis « Invite teammates by link », du milestone Teams. Puis « Export notes as Markdown », du backlog.",
   "HiwQueue.video4":
     "De retour sur Priorités, seed monte en tête de la liste et l’ordre est enregistré. La page indique que seed obtient la prochaine exécution libre.",
   "HiwQueue.video5":

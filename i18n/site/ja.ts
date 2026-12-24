@@ -152,22 +152,24 @@ export default {
   "PostFigure.QueueOrder.milestone": "マイルストーン内",
   "PostFigure.QueueOrder.next": "次に開始",
   "PostFigure.QueueOrder.noLabel": "優先度なし",
-  "PostFigure.QueueOrder.none": "開始できるものはありません。計画中のIssueはすべて待機中です。",
+  "PostFigure.QueueOrder.none":
+    "開始できるものはありません。計画中のIssueはすべて待機中です。順番：{order}",
   "PostFigure.QueueOrder.nothing": "なし",
   "PostFigure.QueueOrder.order": "キューの順番",
   "PostFigure.QueueOrder.out": "計画外",
   "PostFigure.QueueOrder.queued": "キュー内",
-  "PostFigure.QueueOrder.status": "次に開始：#{issue}",
+  "PostFigure.QueueOrder.status": "次に開始：#{issue}。順番：{order}",
   "PostFigure.QueueOrder.title": "5つのIssueでキューのルールを試す",
   "PostFigure.QueueOrder.waits": "#{issue}を待機",
   "PostFigure.QueueOrder.why.backlog": "バックログ、古い順。",
   "PostFigure.QueueOrder.why.critical": "p1-criticalが最初。",
   "PostFigure.QueueOrder.why.later":
     "バックログ：マイルストーンに開始できる作業がなくなったら計画に入ります。",
-  "PostFigure.QueueOrder.why.low": "p4-lowはマイルストーン内でなければキューに入りません。",
-  "PostFigure.QueueOrder.why.milestone": "マイルストーン内、古い順。",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low：マイルストーンに開始できるものがなくなったら、残りのバックログの後。",
+  "PostFigure.QueueOrder.why.milestone": "マイルストーン内：p1-toolingが先、次に古い順。",
   "PostFigure.QueueOrder.why.tooling":
-    "p1-toolingはマイルストーンの後。マイルストーンが待機中か、先に必要とする場合は前。",
+    "p1-toolingはマイルストーンの後。マイルストーン全体が待機中か、先に必要とする場合は前。",
   "PostFigure.WeeklyPace.ahead": { "other": "均等なペースより {points} ポイント先行しています。" },
   "PostFigure.WeeklyPace.behind": { "other": "均等なペースより {points} ポイント遅れています。" },
   "PostFigure.WeeklyPace.caption":
@@ -806,7 +808,7 @@ export default {
     "お客様の選択が必要なタスクはお客様を待ちます。毎朝、何があったかを短いレポートでお伝えします。",
   "Hiw.queueTitle": "キュー：次に何をするか",
   "Hiw.queueText":
-    "プロジェクトにある未解決の GitHub の Issue はタスクになります。ただし、マイルストーン外の優先度が低いものと、お客様の対応待ちの印が付いたものは除きます。順番を決めるのは AI モデルではなくコードです。重大な作業が最初、次に期日が最も近いマイルストーン、その後に残りのバックログです。別の未解決のタスクにブロックされたタスクは、そのタスクが閉じるまで待ちます。",
+    "プロジェクトにある未解決の GitHub の Issue はタスクになります。ただし、お客様の対応待ちの印が付いたものは除きます。順番を決めるのは AI モデルではなくコードです。重大な作業が最初、次に期日が最も近いマイルストーン、その後に残りのバックログで、優先度が低いものは最後です。別の未解決のタスクにブロックされたタスクは、そのタスクが閉じるまで待ちます。",
   "Hiw.queueLink": "キューの仕組み",
   "Hiw.runTitle": "実行：エージェントが作業する",
   "Hiw.runText":

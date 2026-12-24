@@ -150,21 +150,22 @@ export default {
   "PostFigure.QueueOrder.milestone": "ضمن المرحلة",
   "PostFigure.QueueOrder.next": "تبدأ تاليًا",
   "PostFigure.QueueOrder.noLabel": "بلا أولوية",
-  "PostFigure.QueueOrder.none": "لا شيء يمكنه البدء: كل مهام الخطة تنتظر.",
+  "PostFigure.QueueOrder.none": "لا شيء يمكنه البدء: كل مهام الخطة تنتظر. الترتيب: {order}.",
   "PostFigure.QueueOrder.nothing": "لا شيء",
   "PostFigure.QueueOrder.order": "الطابور بالترتيب",
   "PostFigure.QueueOrder.out": "خارج الخطة",
   "PostFigure.QueueOrder.queued": "في الطابور",
-  "PostFigure.QueueOrder.status": "التالية في البدء: #{issue}.",
+  "PostFigure.QueueOrder.status": "التالية في البدء: #{issue}. الترتيب: {order}.",
   "PostFigure.QueueOrder.title": "جرّب قاعدة الطابور على خمس مهام",
   "PostFigure.QueueOrder.waits": "تنتظر #{issue}",
   "PostFigure.QueueOrder.why.backlog": "قائمة الانتظار، الأقدم أولًا.",
   "PostFigure.QueueOrder.why.critical": "p1-critical أولًا.",
   "PostFigure.QueueOrder.why.later": "قائمة الانتظار: تدخل الخطة حين لا يبقى في المرحلة ما يبدأ.",
-  "PostFigure.QueueOrder.why.low": "p4-low تبقى خارجًا إلا إذا كانت ضمن المرحلة.",
-  "PostFigure.QueueOrder.why.milestone": "ضمن المرحلة، الأقدم أولًا.",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low: بعد بقية قائمة المهام، عندما لا يبقى في المرحلة ما يمكن بدؤه.",
+  "PostFigure.QueueOrder.why.milestone": "ضمن المرحلة: p1-tooling أولًا، ثم الأقدم أولًا.",
   "PostFigure.QueueOrder.why.tooling":
-    "p1-tooling بعد المرحلة، إلا إذا كانت المرحلة تنتظر أو تحتاج إليها أولًا.",
+    "p1-tooling بعد المرحلة، إلا إذا كانت المرحلة كلها تنتظر أو تحتاج إليها أولًا.",
   "PostFigure.WeeklyPace.ahead": {
     "zero": "أي أنك تسبق الوتيرة المتساوية بـ {points} نقطة مئوية.",
     "one": "أي أنك تسبق الوتيرة المتساوية بـ {points} نقطة مئوية.",
@@ -782,7 +783,7 @@ export default {
   "Hiw.short5": "المهمة التي تحتاج إلى اختيارك تنتظرك، وكل صباح يخبرك تقرير قصير بما حدث.",
   "Hiw.queueTitle": "الطابور: ما الذي يأتي تاليًا",
   "Hiw.queueText":
-    "تصبح مسائل GitHub المفتوحة في مشاريعك مهام، باستثناء المسائل منخفضة الأولوية خارج أي مرحلة والمسائل التي تحمل علامة أنها تنتظرك. والكود، لا نموذج ذكاء اصطناعي، هو من يرتّبها: العمل الحرج أولًا، ثم المرحلة الأقرب موعدًا، ثم بقية قائمة المهام. والمهمة التي تعيقها مهمة أخرى مفتوحة تنتظر حتى تُغلق تلك.",
+    "تصبح مسائل GitHub المفتوحة في مشاريعك مهام، باستثناء المسائل التي تحمل علامة أنها تنتظرك. والكود، لا نموذج ذكاء اصطناعي، هو من يرتّبها: العمل الحرج أولًا، ثم المرحلة الأقرب موعدًا، ثم بقية قائمة المهام، والمسائل منخفضة الأولوية في آخرها. والمهمة التي تعيقها مهمة أخرى مفتوحة تنتظر حتى تُغلق تلك.",
   "Hiw.queueLink": "كيف يعمل الطابور",
   "Hiw.runTitle": "التشغيل: وكيل ينجز العمل",
   "Hiw.runText":

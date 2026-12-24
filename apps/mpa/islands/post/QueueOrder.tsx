@@ -50,47 +50,52 @@ export const START: readonly ToyIssue[] = [
 /**
  * The queue's rule for one repository with one milestone, where every issue is open: the plan of
  * `buildPlan` and `ordered` (`libs/server/engine-queue/plan.ts`), then the tick's order
- * (`milestone-first.ts`). Oldest first in each group: `p1-critical`, the milestone, then
- * `p1-tooling` outside it, which goes ahead of the milestone when the milestone needs it first or
- * has no issue a run could take. Only in that last case the backlog follows (no milestone,
- * `p2-high`, `p3-medium` or no label). The figure leaves `p4-low` outside the milestone out. A
- * planned issue blocked by an open one waits; the first one that does not wait starts next.
+ * (`milestone-first.ts`). Oldest first in each group: `p1-critical`; the milestone, its
+ * `p1-tooling` issues first; then `p1-tooling` outside it, which goes ahead of the milestone when
+ * the milestone needs it first. Once the milestone has no issue a run could take, `p1-tooling` in
+ * and outside it goes ahead of it, and the backlog follows (no milestone, `p2-high`, `p3-medium`
+ * or no label, then `p4-low`). A planned issue blocked by an open one waits; the first one that does
+ * not wait starts next.
  */
 export function queueOrder(issues: readonly ToyIssue[]): Place[] {
   const byAge = [...issues].sort((a, b) => a.number - b.number)
   const waits = (issue: ToyIssue) => issue.blockedBy !== null
+  const isTooling = (issue: ToyIssue) => issue.label === `p1-tooling`
   const critical = byAge.filter((issue) => issue.label === `p1-critical`)
-  const tooling = byAge.filter((issue) => issue.label === `p1-tooling` && !issue.milestone)
-  // A `p1-tooling` issue in the milestone is milestone work; a `p1-critical` one is planned first.
+  // A `p1-critical` issue in the milestone is planned first and is not the milestone's open work.
   const milestone = byAge.filter((issue) => issue.milestone && issue.label !== `p1-critical`)
-  const rest = byAge.filter((issue) =>
-    !issue.milestone && issue.label !== `p1-critical` && issue.label !== `p1-tooling`
-  )
   const milestoneOpen = milestone.some((issue) => !waits(issue))
+  const tooling = byAge.filter((issue) => isTooling(issue) && !(issue.milestone && milestoneOpen))
+  const work = milestoneOpen
+    ? milestone.toSorted((a, b) => Number(isTooling(b)) - Number(isTooling(a)))
+    : milestone.filter((issue) => !isTooling(issue))
+  const rest = byAge.filter((issue) =>
+    !issue.milestone && issue.label !== `p1-critical` && !isTooling(issue)
+  )
   const low = rest.filter((issue) => issue.label === `p4-low`)
   const backlog = rest.filter((issue) => issue.label !== `p4-low`)
 
   // What the milestone needs first, through any chain of blockers, stays ahead of it.
   const needed = new Set<number>()
-  const work = milestone.map((issue) => issue.blockedBy).filter((n) => n !== null)
-  while (work.length > 0) {
-    const number = work.pop()!
+  const chain = milestone.map((issue) => issue.blockedBy).filter((n) => n !== null)
+  while (chain.length > 0) {
+    const number = chain.pop()!
     if (needed.has(number)) continue
     needed.add(number)
-    const blocker = issues.find((issue) => issue.number === number)?.blockedBy
-    if (blocker !== null && blocker !== undefined) work.push(blocker)
+    const blocker = byAge.find((issue) => issue.number === number)!
+    // The queue has no row for an issue outside its plan, so the chain ends there.
+    if (!rest.includes(blocker) && blocker.blockedBy !== null) chain.push(blocker.blockedBy)
   }
   const ahead = (issue: ToyIssue) => !milestoneOpen || needed.has(issue.number)
 
-  const planned: [ToyIssue, Group][] = [
-    ...critical.map((issue): [ToyIssue, Group] => [issue, `critical`]),
-    ...tooling.filter(ahead).map((issue): [ToyIssue, Group] => [issue, `tooling`]),
-    ...milestone.map((issue): [ToyIssue, Group] => [issue, `milestone`]),
-    ...tooling.filter((issue) => !ahead(issue)).map((issue): [ToyIssue, Group] => [
-      issue,
-      `tooling`,
-    ]),
-    ...(milestoneOpen ? [] : backlog.map((issue): [ToyIssue, Group] => [issue, `backlog`])),
+  const group = (list: ToyIssue[], name: Group) =>
+    list.map((issue): [ToyIssue, Group] => [issue, name])
+  const planned = [
+    ...group(critical, `critical`),
+    ...group(tooling.filter(ahead), `tooling`),
+    ...group(work, `milestone`),
+    ...group(tooling.filter((issue) => !ahead(issue)), `tooling`),
+    ...(milestoneOpen ? [] : [...group(backlog, `backlog`), ...group(low, `low`)]),
   ]
   let started = false
   const places = planned.map(([issue, group]): Place => {
@@ -104,7 +109,8 @@ export function queueOrder(issues: readonly ToyIssue[]): Place[] {
   })
   const outside = (list: ToyIssue[], group: Group) =>
     list.map((issue): Place => ({ number: issue.number, group, state: `out`, blockedBy: null }))
-  return [...places, ...(milestoneOpen ? outside(backlog, `later`) : []), ...outside(low, `low`)]
+  if (!milestoneOpen) return places
+  return [...places, ...outside(backlog, `later`), ...outside(low, `low`)]
 }
 
 /** The RSS feed's sentence: the order of the post's case. */
@@ -151,6 +157,10 @@ export default function QueueOrder({ figure }: { figure: FigureFrame }): JSX.Ele
   const [issues, setIssues] = useState<readonly ToyIssue[]>(START)
   const places = queueOrder(issues)
   const next = places.find((place) => place.state === `next`)
+  // Numbers alone have no direction: without the right-to-left mark, the translator's isolate
+  // lays the list out left to right, backwards for an Arabic reader.
+  const order = (t.dir === `rtl` ? `\u200f` : ``) +
+    places.filter((place) => place.state !== `out`).map((place) => `#${place.number}`).join(`, `)
   const title = (number: number) => `#${number} ${t.t(ISSUE_KEY[number])}`
   const change = (number: number, patch: Partial<ToyIssue>) =>
     setIssues((current) =>
@@ -233,8 +243,8 @@ export default function QueueOrder({ figure }: { figure: FigureFrame }): JSX.Ele
             class="sticky bottom-0 -mx-4 border-t border-subtle bg-surface px-4 py-3 text-sm font-medium text-foreground sm:-mx-6 sm:px-6"
           >
             {next === undefined
-              ? t.t(`PostFigure.QueueOrder.none`)
-              : t.t(`PostFigure.QueueOrder.status`, { issue: String(next.number) })}
+              ? t.t(`PostFigure.QueueOrder.none`, { order })
+              : t.t(`PostFigure.QueueOrder.status`, { issue: String(next.number), order })}
           </p>
         </>
       }

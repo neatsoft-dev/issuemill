@@ -152,21 +152,22 @@ export default {
   "PostFigure.QueueOrder.milestone": "В майлстоуне",
   "PostFigure.QueueOrder.next": "Стартует следующей",
   "PostFigure.QueueOrder.noLabel": "Без приоритета",
-  "PostFigure.QueueOrder.none": "Стартовать нечему: все задачи плана ждут.",
+  "PostFigure.QueueOrder.none": "Стартовать нечему: все задачи плана ждут. Порядок: {order}.",
   "PostFigure.QueueOrder.nothing": "Ничего",
   "PostFigure.QueueOrder.order": "Очередь по порядку",
   "PostFigure.QueueOrder.out": "Не в плане",
   "PostFigure.QueueOrder.queued": "В очереди",
-  "PostFigure.QueueOrder.status": "Следующей стартует #{issue}.",
+  "PostFigure.QueueOrder.status": "Следующей стартует #{issue}. Порядок: {order}.",
   "PostFigure.QueueOrder.title": "Правило очереди на пяти задачах",
   "PostFigure.QueueOrder.waits": "Ждёт #{issue}",
   "PostFigure.QueueOrder.why.backlog": "Бэклог, сначала старые.",
   "PostFigure.QueueOrder.why.critical": "p1-critical идёт первой.",
   "PostFigure.QueueOrder.why.later": "Бэклог: попадёт в план, когда майлстоуну нечего стартовать.",
-  "PostFigure.QueueOrder.why.low": "p4-low не попадает в очередь вне майлстоуна.",
-  "PostFigure.QueueOrder.why.milestone": "В майлстоуне, сначала старые.",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low: после остального бэклога, когда в майлстоуне нечего запускать.",
+  "PostFigure.QueueOrder.why.milestone": "В майлстоуне: сначала p1-tooling, затем старые.",
   "PostFigure.QueueOrder.why.tooling":
-    "p1-tooling идёт после майлстоуна, кроме случаев, когда он ждёт или сначала ему нужна она.",
+    "p1-tooling идёт после майлстоуна. Раньше него — только если весь майлстоун ждёт или это исправление нужно ему в первую очередь.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "Это на {points} п. п. впереди ровного темпа.",
     "few": "Это на {points} п. п. впереди ровного темпа.",
@@ -811,7 +812,7 @@ export default {
     "Задача, которой нужен ваш выбор, ждёт вас, а каждое утро короткий отчёт рассказывает, что произошло.",
   "Hiw.queueTitle": "Очередь: что будет дальше",
   "Hiw.queueText":
-    "Открытые задачи на GitHub в ваших проектах становятся работой для агентов, кроме задач с низким приоритетом вне майлстоуна и задач, помеченных как ждущие вас. Порядок задаёт код, а не ИИ-модель: сначала критичная работа, затем майлстоун с ближайшим сроком, затем остальной бэклог. Задача, заблокированная другой открытой задачей, ждёт, пока та не будет закрыта.",
+    "Открытые задачи на GitHub в ваших проектах становятся работой для агентов, кроме задач, помеченных как ждущие вас. Порядок задаёт код, а не ИИ-модель: сначала критичная работа, затем майлстоун с ближайшим сроком, затем остальной бэклог, задачи с низким приоритетом — в конце. Задача, заблокированная другой открытой задачей, ждёт, пока та не будет закрыта.",
   "Hiw.queueLink": "Как работает очередь",
   "Hiw.runTitle": "Запуск: агент делает работу",
   "Hiw.runText":

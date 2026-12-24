@@ -154,22 +154,25 @@ export default {
   "PostFigure.QueueOrder.milestone": "Im Meilenstein",
   "PostFigure.QueueOrder.next": "Startet als Nächstes",
   "PostFigure.QueueOrder.noLabel": "Keine Priorität",
-  "PostFigure.QueueOrder.none": "Nichts kann starten: Jedes geplante Issue wartet.",
+  "PostFigure.QueueOrder.none":
+    "Nichts kann starten: Jedes geplante Issue wartet. Reihenfolge: {order}.",
   "PostFigure.QueueOrder.nothing": "Nichts",
   "PostFigure.QueueOrder.order": "Die Warteschlange, der Reihe nach",
   "PostFigure.QueueOrder.out": "Nicht geplant",
   "PostFigure.QueueOrder.queued": "In der Schlange",
-  "PostFigure.QueueOrder.status": "Als Nächstes startet #{issue}.",
+  "PostFigure.QueueOrder.status": "Als Nächstes startet #{issue}. Reihenfolge: {order}.",
   "PostFigure.QueueOrder.title": "Die Regel der Warteschlange an fünf Issues",
   "PostFigure.QueueOrder.waits": "Wartet auf #{issue}",
   "PostFigure.QueueOrder.why.backlog": "Backlog, das älteste zuerst.",
   "PostFigure.QueueOrder.why.critical": "p1-critical kommt zuerst.",
   "PostFigure.QueueOrder.why.later":
     "Backlog: geplant, sobald der Meilenstein nichts mehr zu starten hat.",
-  "PostFigure.QueueOrder.why.low": "p4-low bleibt draußen, außer es liegt im Meilenstein.",
-  "PostFigure.QueueOrder.why.milestone": "Im Meilenstein, das älteste zuerst.",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low: nach dem übrigen Backlog, sobald der Meilenstein nichts zu starten hat.",
+  "PostFigure.QueueOrder.why.milestone":
+    "Im Meilenstein: zuerst p1-tooling, dann das älteste zuerst.",
   "PostFigure.QueueOrder.why.tooling":
-    "p1-tooling: nach dem Meilenstein, außer er wartet oder braucht es zuerst.",
+    "p1-tooling: nach dem Meilenstein, außer der ganze Meilenstein wartet oder braucht es zuerst.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "Das ist {points} Prozentpunkt vor dem gleichmäßigen Tempo.",
     "other": "Das sind {points} Prozentpunkte vor dem gleichmäßigen Tempo.",
@@ -822,7 +825,7 @@ export default {
     "Eine Aufgabe, die deine Entscheidung braucht, wartet auf dich, und jeden Morgen sagt ein kurzer Bericht, was passiert ist.",
   "Hiw.queueTitle": "Die Warteschlange: was als Nächstes kommt",
   "Hiw.queueText":
-    "Offene GitHub-Issues in deinen Projekten werden zu Aufgaben, außer solchen mit niedriger Priorität außerhalb eines Meilensteins und solchen, die als „wartet auf dich“ markiert sind. Code, kein KI-Modell, bringt sie in eine Reihenfolge: zuerst kritische Arbeit, dann der Meilenstein, der am frühesten fällig ist, dann der Rest des Backlogs. Eine Aufgabe, die von einer anderen offenen Aufgabe blockiert wird, wartet, bis diese geschlossen ist.",
+    "Offene GitHub-Issues in deinen Projekten werden zu Aufgaben, außer solchen, die als „wartet auf dich“ markiert sind. Code, kein KI-Modell, bringt sie in eine Reihenfolge: zuerst kritische Arbeit, dann der Meilenstein, der am frühesten fällig ist, dann der Rest des Backlogs, Issues mit niedriger Priorität zuletzt. Eine Aufgabe, die von einer anderen offenen Aufgabe blockiert wird, wartet, bis diese geschlossen ist.",
   "Hiw.queueLink": "So funktioniert die Warteschlange",
   "Hiw.runTitle": "Der Lauf: ein Agent erledigt die Arbeit",
   "Hiw.runText":

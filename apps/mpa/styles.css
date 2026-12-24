@@ -31,7 +31,7 @@ html {
    that Tab just moved to, since the browser scrolls it only to the bottom edge. Reserving the
    line's height keeps the focused control above it. */
 html:has([data-pinned-result]) {
-  scroll-padding-bottom: 4rem;
+  scroll-padding-bottom: 6rem;
 }
 
 /* A faint 32 px line grid behind the hero, fading out downwards. Decoration only. */
