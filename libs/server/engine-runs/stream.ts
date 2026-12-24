@@ -11,7 +11,7 @@
  */
 import { type } from "arktype"
 import { type RunOutcome, toOutcome } from "./answer.ts"
-import type { Call } from "./cost.ts"
+import { type Call, callTokens } from "./cost.ts"
 import { parse, tokens } from "./lines.ts"
 import type { UsageReading, UsageWindow } from "./usage.ts"
 
@@ -58,6 +58,13 @@ const Assistant = type({
     "usage?": Usage,
     "content?": `unknown[]`,
   },
+})
+
+/** The stream's first line; it names the run's model by its full id. */
+const Init = type({
+  type: `'system'`,
+  subtype: `'init'`,
+  model: `0 < string <= 200`,
 })
 
 /** Thinking the run's own model did; it names no model and comes before its message. */
@@ -128,7 +135,7 @@ export interface StreamFacts {
 export interface StreamState {
   /** Claude Code's thinking tokens whose message has not come yet. */
   thinking?: number
-  /** The model Antigravity's `init` line named. */
+  /** The model the `init` line named, Claude Code's or Antigravity's. */
   model?: string
   /** Whether Codex's last message so far was prose or the answer. */
   lastMessage?: `prose` | `answer`
@@ -159,6 +166,7 @@ export function readEvents(
 ): StreamFacts {
   const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null, limits: null }
   let thinking = state?.thinking ?? 0
+  let runModel = state?.model
   for (const line of lines) {
     if (!line.trim()) continue
     const value = parse(line)
@@ -173,6 +181,11 @@ export function readEvents(
       const windows = limits.rate_limit_info.unifiedWindows ?? {}
       const reading = { session: window(windows.five_hour), weekly: window(windows.seven_day) }
       if (reading.session || reading.weekly) facts.limits = reading
+      continue
+    }
+    const init = Init(value)
+    if (!(init instanceof type.errors)) {
+      runModel = init.model
       continue
     }
     const thought = ThinkingTokens(value)
@@ -211,9 +224,16 @@ export function readEvents(
       output = Math.round(chars / OWN_CHARS_PER_TOKEN) + thinking
       thinking = 0
     }
-    if (output) facts.calls.push({ model, usage: { output_tokens: output } })
+    if (!output) continue
+    const call: Call = { model, usage: { output_tokens: output } }
+    // The message's prompt sets the output's rate too.
+    if (usage) call.prompt = callTokens(usage).prompt
+    facts.calls.push(call)
   }
-  if (thinking) facts.state = { thinking }
+  const carried: StreamState = {}
+  if (thinking) carried.thinking = thinking
+  if (runModel) carried.model = runModel
+  if (thinking || runModel) facts.state = carried
   return facts
 }
 

@@ -1179,7 +1179,7 @@ Deno.test(`a run killed at its deadline is recorded as timeout with the estimate
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
-    // Opus 5.5 output at $20 a million: 1000 tokens is $0.02. The same call twice counts once.
+    // 5,000 input tokens (output * 5) at $4 a million is $0.02. The same call twice counts once.
     w.files.append(runFiles(RUNS_DIR, id).events, `${spendLine(`msg_1`, 1000)}\n`.repeat(2))
     w.env.set(`SERVICE_RESULT`, `timeout`)
     await finish(w.deps, id)
@@ -1187,6 +1187,48 @@ Deno.test(`a run killed at its deadline is recorded as timeout with the estimate
     expect(run.status).toBe(RunStatus.Timeout)
     expect(run.costMicros).toBe(20_000)
     expect(run.result).toBeNull()
+  })
+})
+
+/** The stream's first line, naming a model priced unlike the one `spendLine` uses. */
+const INIT = JSON.stringify({ type: `system`, subtype: `init`, model: `claude-sonnet-5-6` })
+const THOUGHT = JSON.stringify({
+  type: `system`,
+  subtype: `thinking_tokens`,
+  estimated_tokens_delta: 500,
+})
+
+Deno.test(`finish adds thinking still pending to the estimate, at the init line's model, once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const events = runFiles(RUNS_DIR, id).events
+    w.files.append(events, `${INIT}\n${spendLine(`msg_1`, 1000)}\n`)
+    await ingest(sql, w.files, id, events, w.deps.now, false)
+    w.files.append(events, `${THOUGHT}\n`)
+    w.env.set(`SERVICE_RESULT`, `timeout`)
+    await finish(w.deps, id)
+    // The call's $0.02, and 500 thinking tokens at Sonnet 5.6's $10 a million.
+    expect((await getRun(sql, id))!.costMicros).toBe(25_000)
+    await finish(w.deps, id)
+    expect((await getRun(sql, id))!.costMicros).toBe(25_000)
+  })
+})
+
+Deno.test(`pending thinking adds nothing without a named model or over the CLI's own cost`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    for (
+      const [lines, cost] of [
+        [[spendLine(`msg_1`, 1000), THOUGHT], 20_000],
+        [[INIT, spendLine(`msg_1`, 1000), THOUGHT, resultLine()], 12_300],
+      ] as const
+    ) {
+      const id = await started(w)
+      w.files.append(runFiles(RUNS_DIR, id).events, `${lines.join(`\n`)}\n`)
+      await finish(w.deps, id)
+      expect((await getRun(sql, id))!.costMicros).toBe(cost)
+    }
   })
 })
 

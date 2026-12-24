@@ -29,6 +29,7 @@ import { holdAccount, type LimitRefusal, readRunRefusal } from "./limit-refusal.
 import type { RunFilesPort } from "./files.ts"
 import { type Harness, rulesThenBrief, runProject } from "./harness.ts"
 import { BRIEF_MAX_BYTES } from "./flags.ts"
+import { callMicros } from "./cost.ts"
 import { ingest } from "./ingest.ts"
 import type { StreamState } from "./stream.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
@@ -955,7 +956,13 @@ export async function finish(
     return null
   })
   const status = designRefused ? RunStatus.Failed : computed
-  const estimate = ingested?.estimate.micros ?? 0
+  // Thinking whose message never came is in no call yet. That message's prompt is unknown, so it
+  // is priced at the short-prompt rate, at the init line's model: `run.model` is only an alias.
+  const stream = ingested?.stream
+  const pending = stream?.model && stream.thinking
+    ? callMicros(stream.model, { output_tokens: stream.thinking })
+    : 0
+  const estimate = (ingested?.estimate.micros ?? 0) + pending
   // A cost that cannot be read never keeps the run open: the estimate stands alone then.
   const children = await readChildCost(deps, run).catch((error) => {
     deps.log(`finish: the subagents' cost of ${id} was not read: ${(error as Error).message}`)

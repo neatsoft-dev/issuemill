@@ -97,6 +97,8 @@ Deno.test(`the Claude agent reads its stream's facts, and none from a line that 
       model: `claude-opus-4-7`,
       // 18 characters of text, "Bash" and its 43 of input, halved, and the 7 pending thinking.
       usage: { output_tokens: 40 },
+      // The message's own prompt picks the output's rate.
+      prompt: 10,
     }],
     outcome: null,
     limits: null,
