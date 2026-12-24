@@ -112,8 +112,9 @@ Then, in this order, each section only when it has something:
    and how many done issues were features, split steps and dependencies.
 3. **Failures**: failed, timed-out, over-budget and out-of-turns runs, and the blocked issues.
 4. **Waiting**: the waiting issues with their PRs and what they wait on. A blocker the database
-   knows is closed reads `spy4x/seed#4 (closed)`: it is done in either queue, or the newest state a
-   link recorded of it (`issue_links`, the mirror's `engine_issue_links`) is closed. The report asks
+   knows is closed reads `spy4x/seed#4 (closed)`: it is done in either queue, or a link recorded it
+   closed. The newest link of this engine (`issue_links`) wins, and the mirror's
+   `engine_issue_links` count only when this engine has none. The report asks
    GitHub nothing for this: each tick records the state of every issue a waiting item of the new queue
    waits on ([engine-queue.md](engine-queue.md)), so such a blocker closed on GitHub reads as
    closed from the next tick on. One of the old engine's waiting items still reads as open until

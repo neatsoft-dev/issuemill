@@ -18,8 +18,8 @@ One pass, every 5 minutes from a systemd timer ([homelab-engine-data.md](homelab
 3. Checks every row against its column types. One bad row fails the pass, and the error names its
    table and key.
 4. In one Postgres transaction, deletes the rows whose key left SQLite, then inserts new rows and
-   updates the rows that differ. An unchanged row is not rewritten. In the same transaction it
-   fills the empty PR fields from `pr_stats` (below).
+   updates the rows that differ. An unchanged row is neither rewritten nor locked. In the same
+   transaction it fills the empty PR fields from `pr_stats` (below).
 5. Prints one JSON line per table: rows in SQLite (`source`), rows in Postgres after the pass
    (`target`), and how many were `inserted`, `updated` and `deleted`. The `pr_stats` line
    counts the rows filled in `updated`; its `inserted` and `deleted` are always 0.

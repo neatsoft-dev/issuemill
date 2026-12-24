@@ -61,7 +61,8 @@ outside the pass's transaction (so the `gh` calls hold no lock on the queue):
    minutes old, or while another pass holds the read's session lock. The
    [dispatcher](engine-queue.md#when-a-pass-runs) runs a pass at least every 10 minutes.
 2. **Each repository**, one after another: its rows replace the old ones (only those that differ are
-   written), its asks are mirrored and its check time is stored, in one transaction. A failed read
+   written), its asks are mirrored and its check time is stored, in one transaction. A second save of
+   the same project waits for the first one to end. A failed read
    (`gh` failed, timed out or
    answered an unexpected shape) stores its error in `waiting_checks` and keeps the repository's
    old rows and asks.
@@ -97,8 +98,8 @@ and the cut lists in `errors`. Visible rows still open or update asks, and the c
 An unanswered ask takes the row's current options and context,
 so an edited issue body shows on the next read. An ask the owner answered, on GitHub or with a live (not undone) answer on Now, neither opens
 again nor takes new options or context; one answered on Now stays open while its row is there, and
-the tick posts the answer on the issue. An ask already as its row says is not written, so
-a second read of the same GitHub state changes nothing.
+the tick posts the answer on the issue. An ask that would stay as it is is neither written nor
+locked, so a second read of the same GitHub state writes no ask.
 
 ## Stale decisions
 

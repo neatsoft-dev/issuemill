@@ -335,8 +335,9 @@ export async function readDigest(
         ) u ORDER BY updated_at, issue COLLATE "C"`
     const blocked = checked(`engine_queue`, QueueRows, await held(`blocked`, QueueStatus.Blocked))
     const waiting = checked(`engine_queue`, QueueRows, await held(`waiting`, QueueStatus.Waiting))
-    // A blocker is closed when its issue is done in either queue, or when the newest state a link
-    // recorded of it says so: the report asks GitHub nothing.
+    // A blocker is closed when its issue is done in either queue, or when a link recorded it closed:
+    // the report asks GitHub nothing. This engine's link wins over the mirrored one, whatever their
+    // times, as its `at` is when it last changed; within one table the newest wins.
     const refs = [...new Set(waiting.flatMap((row) => waitsOnOf(row.waits_on)))]
     const closed = new Set(
       checked(
@@ -349,14 +350,14 @@ export async function readDigest(
               OR EXISTS (SELECT 1 FROM engine_queue d
                           WHERE lower(d.issue) = lower(ref) AND d.status = 'done')
               OR NOT (SELECT s.open FROM (
-                    SELECT l.open, l.at FROM issue_links l
+                    SELECT l.open, l.at, 0 AS mirrored FROM issue_links l
                      WHERE lower(l.to_issue) = lower(ref) AND l.kind = 'blocked_by'
                        AND l.at < ${now}
                     UNION ALL
-                    SELECT l.open, l.seen_at FROM engine_issue_links l
+                    SELECT l.open, l.seen_at, 1 FROM engine_issue_links l
                      WHERE lower(l.to_issue) = lower(ref) AND l.kind = 'blocked_by'
                        AND l.open IS NOT NULL AND l.seen_at < ${now}
-                  ) s ORDER BY s.at DESC LIMIT 1)`,
+                  ) s ORDER BY s.mirrored, s.at DESC LIMIT 1)`,
       ).map((row) => row.ref),
     )
     // The open lessons of both engines: the new engine writes `lessons`, the mirror holds the old

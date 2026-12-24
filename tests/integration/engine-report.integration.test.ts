@@ -1011,6 +1011,24 @@ Deno.test(`a blocker's newer related link, in either engine's table, never reope
   })
 })
 
+Deno.test(`this engine's blocker link wins over a newer mirrored one, which stands alone`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    const item = { issue: `acme/seed#20`, waitsOn: [`acme/seed#21`, `acme/seed#22`] }
+    await ownItem(sql, item.issue, 2, { waitsOn: item.waitsOn })
+    // `at` is when the link last changed, so an untouched own link can be older than the frozen copy.
+    await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+      VALUES (${item.issue}, 'acme/seed#21', 'blocked_by', false, ${at(`11T00:00`)})`
+    for (const [to, open] of [[`acme/seed#21`, true], [`acme/seed#22`, false]] as const) {
+      await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at)
+        VALUES (${item.issue}, ${to}, 'blocked_by', ${open}, ${at(`12T00:00`)})`
+    }
+    expect((await readDigest(sql, SINCE, NOW)).waiting.map((w) => w.waitsOn)).toEqual([
+      [`acme/seed#21${CLOSED_MARK}`, `acme/seed#22${CLOSED_MARK}`],
+    ])
+  })
+})
+
 Deno.test(`an issue the old engine finished stays merged when the new queue only dropped it`, async () => {
   await withSchema(async (sql) => {
     await liveProject(sql, `seed`)

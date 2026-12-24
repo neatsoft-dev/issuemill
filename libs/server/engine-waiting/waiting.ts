@@ -230,13 +230,18 @@ const rowKey = (row: WaitingRow) =>
 
 /**
  * Makes `project`'s `waiting` rows those of `items`, the first one of each URL. A row that stays the
- * same in every column is not written. Answers how many rows it deleted and inserted.
+ * same in every column is not written. A second save of the project waits until the first one's
+ * transaction ends, so it compares against what that one wrote. Answers how many rows it deleted and
+ * inserted.
  */
 async function saveWaiting(
   tx: postgres.TransactionSql,
   project: string,
   items: readonly WaitingItem[],
 ): Promise<number> {
+  // `checkWaiting`'s session lock is lost with its connection, while the save goes on.
+  await tx`SELECT pg_advisory_xact_lock(
+    hashtext('engine-waiting-save:' || current_schema() || ':' || ${project}))`
   const wanted = new Map<string, WaitingRow>()
   for (const { kind, title, url, reason, author, since } of items) {
     if (wanted.has(url)) continue
@@ -295,8 +300,9 @@ export const contextOf = (row: WaitingItem): string =>
  * unanswered opens again, and only a complete read closes GitHub asks missing from `rows`.
  * An unanswered ask takes the row's current options and context. An ask the owner answered stays
  * as it is: one answered on GitHub (`answered_at`) or on Now (a live, not undone `ask_answers`
- * row) neither opens again nor takes new options or context. An ask already as the row says is not written, so a second identical read changes
- * nothing. Answers how many asks it opened or changed, and how many it closed.
+ * row) neither opens again nor takes new options or context. An ask that would stay as it is is
+ * neither written nor locked, so a second identical read writes nothing. Answers how many asks it
+ * opened or changed, and how many it closed.
  */
 export async function syncGithubAsks(
   sql: postgres.Sql | postgres.TransactionSql,
@@ -318,10 +324,19 @@ export async function syncGithubAsks(
     )
     keep.add(`${source}\n${question}`)
     const options = sql.json(optionsOf(row))
+    // An upsert locks the row it conflicts with, which is a write too, so ask first. The conflict's
+    // own condition stays: an answer can arrive between the two.
     const written = await sql`INSERT INTO asks
         (id, project, issue, run_id, source, kind, question, options, context, url, created_at)
-      VALUES (${uuidV7()}, ${project}, ${refOfUrl(row.url)}, NULL, ${source}, ${row.kind},
-        ${question}, ${options}, ${contextOf(row)}, ${row.url}, ${new Date(row.since)})
+      SELECT ${uuidV7()}::uuid, ${project}::text, ${refOfUrl(row.url)}::text, NULL::uuid,
+        ${source}::text, ${row.kind}::text, ${question}::text, ${options}::jsonb,
+        ${contextOf(row)}::text, ${row.url}::text, ${new Date(row.since)}::timestamptz
+      WHERE NOT EXISTS (SELECT 1 FROM asks a
+        WHERE a.source = ${source} AND a.kind = ${row.kind} AND a.question = ${question}
+          AND (a.answered_at IS NOT NULL
+            OR EXISTS (SELECT 1 FROM ask_answers w WHERE w.ask_id = a.id AND w.undone_at IS NULL)
+            OR (a.closed_at IS NULL AND a.options = ${options}::jsonb
+              AND a.context = ${contextOf(row)}::text)))
       ON CONFLICT (source, kind, question) DO UPDATE
         SET closed_at = NULL, options = excluded.options, context = excluded.context
       WHERE asks.answered_at IS NULL

@@ -10,6 +10,8 @@ import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { tick } from "@server/engine-queue/tick.ts"
 import { checkWaiting, REASONS, WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
+import type { WaitingItem } from "@server/engine-waiting/classify.ts"
+import { syncGithubAsks } from "@server/engine-waiting/waiting.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -915,6 +917,111 @@ Deno.test(`a paused tick still reads GitHub for the list and prints what it did`
       stale: 0,
       errors: [],
     })
+  })
+})
+
+/** A question as a read hands it to {@link syncGithubAsks}, with `text` as its body's question. */
+const question = (text: string): WaitingItem => ({
+  project: `shop`,
+  kind: `question`,
+  title: `Issue 2`,
+  url: url(SHOP, `issues`, 2),
+  reason: REASONS.question,
+  author: `acme`,
+  since: UPDATED,
+  options: [],
+  text,
+})
+
+for (
+  const [name, answer, readAgain] of [
+    [`an open unchanged ask`, null, `Which?`],
+    [
+      `an ask answered on GitHub`,
+      (sql: postgres.Sql) =>
+        sql`UPDATE asks SET answer = 'done', answered_at = ${NOW}, closed_at = ${NOW}`,
+      `Which, now?`,
+    ],
+    [
+      `an ask answered on Now`,
+      async (sql: postgres.Sql) => {
+        const [ask] = await sql`SELECT id FROM asks`
+        await doneOnNow(sql, ask.id)
+      },
+      `Which, now?`,
+    ],
+  ] as const
+) {
+  Deno.test(`a second sync of ${name} writes and locks nothing`, async () => {
+    await withSchema(async (sql) => {
+      await syncGithubAsks(sql, `shop`, [question(`Which?`)], NOW, true)
+      await answer?.(sql)
+
+      const xid = await sql.begin(async (tx) => {
+        await syncGithubAsks(tx, `shop`, [question(readAgain)], later(1), true)
+        const [row] = await tx`SELECT pg_current_xact_id_if_assigned()::text AS xid`
+        return row.xid
+      })
+
+      // A transaction gets an id with its first write or row lock.
+      expect(xid).toBeNull()
+    })
+  })
+}
+
+/** Waits until `count` sessions of this schema wait on a lock, for at most 10 seconds. */
+async function untilBlocked(admin: postgres.Sql, schema: string, count: number) {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const [{ blocked }] = await admin`SELECT COUNT(*)::int AS blocked FROM pg_stat_activity
+      WHERE application_name = ${schema} AND wait_event_type = 'Lock'`
+    if (blocked >= count) return
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error(`${count} sessions never waited on a lock`)
+}
+
+Deno.test(`two overlapping saves of one project both succeed`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    await project(sql, SHOP)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    fake.waitingIssues.get(SHOP)!.push(ghIssue(SHOP, 6, [`manual`]))
+    const due = later(WAITING_EVERY_MS)
+
+    let release!: () => void
+    const released = new Promise<void>((resolve) => release = resolve)
+    let locked!: () => void
+    const isLocked = new Promise<void>((resolve) => locked = resolve)
+    // Holds SHOP's check row, so the first save stops after it wrote its `waiting` rows.
+    const holder = app.begin(async (tx) => {
+      await tx`SELECT 1 FROM waiting_checks WHERE repo = ${SHOP} FOR UPDATE`
+      locked()
+      await released
+    })
+    await isLocked
+    const saves = [checkWaiting(deps(sql, fake), due)]
+    try {
+      await untilBlocked(app, schema, 1)
+      // The first read's lock connection drops, so a second read starts while it still saves.
+      const dropped = await app`SELECT pg_terminate_backend(pid, 10000) AS ok FROM pg_locks
+        WHERE locktype = 'advisory' AND granted
+          AND objid = (hashtext('engine-waiting:' || current_schema())::bigint & 4294967295)::oid`
+      expect(dropped.map((row) => row.ok)).toEqual([true])
+      saves.push(checkWaiting(deps(sql, fake), due))
+      await untilBlocked(app, schema, 2)
+    } finally {
+      release()
+      await holder
+    }
+    const outcomes = await Promise.all(saves)
+
+    expect(
+      outcomes.flatMap((outcome) => outcome.errors).filter((e) => e.includes(`could not read`)),
+    ).toEqual([])
+    const urls = (await waitingRows(sql)).map((row) => row[3])
+    expect(urls.filter((u) => u === url(SHOP, `issues`, 6))).toEqual([url(SHOP, `issues`, 6)])
+    expect(new Set(urls).size).toBe(urls.length)
   })
 })
 

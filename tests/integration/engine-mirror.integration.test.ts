@@ -43,13 +43,19 @@ async function pass(db: DatabaseSync, sql: postgres.Sql): Promise<Record<string,
   return Object.fromEntries(result.output.map((line) => [line.table, line]))
 }
 
-/** Every engine table's rows with each row's `xmin`, the transaction that last wrote it. */
-async function contents(sql: postgres.Sql): Promise<Record<string, unknown[]>> {
+/**
+ * Every engine table's rows with each row's `marks`: by default `xmin`, the transaction that last
+ * wrote it.
+ */
+async function contents(
+  sql: postgres.Sql,
+  marks = `xmin::text AS xmin`,
+): Promise<Record<string, unknown[]>> {
   const all: Record<string, unknown[]> = {}
   for (const spec of OLD_ENGINE_TABLES) {
     const order = spec.key.map((name) => `"${name}"`).join(`, `)
     all[spec.target] = await sql.unsafe(
-      `SELECT xmin::text AS xmin, * FROM "${spec.target}" ORDER BY ${order}`,
+      `SELECT ${marks}, * FROM "${spec.target}" ORDER BY ${order}`,
     )
   }
   return all
@@ -131,6 +137,25 @@ Deno.test("a second pass right after the first changes nothing and rewrites no r
     const report = await pass(db, sql)
     expect(changed(report)).toEqual([])
     expect(await contents(sql)).toEqual(before)
+    db.close()
+  })
+})
+
+Deno.test("a second pass locks no row of any engine table", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+    // A row lock sets `xmax` and writes a log record; a rewrite moves `ctid` and `xmin` too.
+    const marks = `ctid::text, xmin::text, xmax::text`
+    const before = await contents(sql, marks)
+
+    await pass(db, sql)
+
+    const after = await contents(sql, marks)
+    for (const spec of OLD_ENGINE_TABLES) {
+      expect([spec.target, after[spec.target]]).toEqual([spec.target, before[spec.target]])
+    }
     db.close()
   })
 })
@@ -666,6 +691,21 @@ Deno.test("a row mirrored before its cause and title existed gets them on the ne
     expect(report.issue_links).toMatchObject({ inserted: 0, updated: 1, deleted: 0 })
     expect(await sql`SELECT cause FROM engine_runs`).toEqual([{ cause: `merge` }])
     expect(await sql`SELECT title FROM engine_issue_links`).toEqual([{ title: `The first step` }])
+    db.close()
+  })
+})
+
+Deno.test("a value the old engine cleared is cleared on the next pass", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+
+    db.exec(`UPDATE runs SET cause = NULL`)
+    const report = await pass(db, sql)
+
+    expect(report.runs).toMatchObject({ inserted: 0, updated: 1, deleted: 0 })
+    expect(await sql`SELECT cause FROM engine_runs WHERE cause IS NOT NULL`).toEqual([])
     db.close()
   })
 })
