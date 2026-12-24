@@ -41,7 +41,8 @@ dispatcher, the engine update, the transcript import, the daily report and the n
 the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`.
 
 Write the file once, while logged in, and again after each `gh auth login` or `gh auth refresh`,
-which replace the token. `printf` is a shell builtin, so the token never shows in `ps`, and the
+which replace the token. Run it in your own shell, never inside a run, whose `gh` answers with the
+token already in the file. `printf` is a shell builtin, so the token never shows in `ps`, and the
 `umask` keeps the file readable by this user alone:
 
 ```sh
@@ -55,8 +56,9 @@ Check that a unit signs in without the keyring; it prints `spy4x`:
 systemd-run --user --wait --pipe -p EnvironmentFile="$HOME/.config/issuemill/github.env" gh api user --jq .login
 ```
 
-Lead runs start from an empty environment and still use the keyring. If it locks while they run,
-follow the steps below.
+Runs sign in from the same file: the `gh` first on their `PATH`, `infra/bin/gh`, reads it for each
+call ([engine-runs.md](engine-runs.md#inside-a-run)), so a locked keyring does not stop them. Without
+the file they use the keyring too, and the steps below help.
 
 ### When the keyring locks during a run
 
@@ -69,11 +71,22 @@ curl -sS -m 10 -o /dev/null -w '%{http_code}\n' https://api.github.com/
 ```
 
 The first prints `b true` when the keyring is locked and `b false` when it is unlocked. The second
-needs no sign-in and prints `200` when the GitHub API is up. An error, a timeout or a 5xx code means
-a GitHub outage: wait, because the steps below will not help.
+needs no sign-in and prints `200` when the GitHub API is up. A 5xx code means a GitHub outage. An
+error or a timeout (`000`) means a GitHub outage or a fault in this host's own network. To tell them
+apart, ask a site that does not depend on GitHub:
 
-With the keyring locked, run `gh` with the units' token. First check the account; this prints
-`spy4x`:
+```sh
+curl -sS -m 10 -o /dev/null -w '%{http_code}\n' https://example.com/
+```
+
+When that fails too, the host's network is down; otherwise the fault is GitHub's. In both cases wait,
+because the steps below will not help.
+
+When the API is up and `gh` still answers `HTTP 401` with the keyring unlocked, or inside a run that
+has the file, go to [When GitHub refuses the token](#when-github-refuses-the-token).
+
+With the keyring locked and no login from the file, as in a shell outside a run, run `gh` with the
+units' token. First check the account; this prints `spy4x`:
 
 ```sh
 (unset GH_TOKEN; . ~/.config/issuemill/github.env && export GH_TOKEN="${GH_TOKEN:?missing from github.env}" && timeout 60 gh api user --jq .login)
@@ -94,6 +107,24 @@ A missing file or an empty token fails at once, before `gh` starts, with a line 
 A `gh` that hangs is stopped after 60 seconds with exit code 124. In either case, end the run and ask
 the owner to unlock the wallet, or to
 [write the file again](#github-sign-in-after-a-reboot).
+
+### When GitHub refuses the token
+
+`HTTP 401` with the API up and the keyring unlocked means that a token was replaced or revoked: the
+one in the file, or the one `gh` keeps itself. A run uses the file's token even when `gh`'s own is
+good. Two commands tell which one is refused, without printing either; each prints `spy4x` when its
+token works:
+
+```sh
+(unset GH_TOKEN; . ~/.config/issuemill/github.env && export GH_TOKEN="${GH_TOKEN:?missing from github.env}" && timeout 60 gh api user --jq .login)
+env -u GH_TOKEN -u GITHUB_TOKEN timeout 60 /usr/bin/gh api user --jq .login
+```
+
+- **Only the first is refused:** the file is out of date. The owner
+  [writes it again](#github-sign-in-after-a-reboot).
+- **The second is refused:** the owner signs in with `gh auth login`, then writes the file again.
+
+A run cannot fix either, so it ends and asks the owner.
 
 ## The engine dispatcher
 
