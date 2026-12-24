@@ -125,7 +125,7 @@ Settle these in the brief:
 The issue is one of these kinds → read its rules in `{{install}}/docs/engine-lead-brief.md`,
 "By kind of change", and put them in the brief: a `design` issue, a flaky
 test, an end-to-end test, a port, a parser or decision logic, a screen, a change a person sees,
-focus, keyboard, form validation, overflow or layout, a parity rule, code moved into another
+focus, keyboard, form validation, overflow or layout, code moved into another
 process, a demo video, a library bump, a generated file, a size budget or a renamed test, a library
 child, a library proposal, a new member of an exported `ts-libs` or `preact-components` type.
 

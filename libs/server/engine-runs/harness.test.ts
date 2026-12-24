@@ -85,7 +85,6 @@ const LEAD_BRIEF_KINDS = [
   `A screen`,
   `A change a person sees`,
   `Focus, keyboard, form validation, overflow or layout`,
-  `A parity rule`,
   `Code moved into another process`,
   `A demo video`,
   `A library bump`,

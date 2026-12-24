@@ -21,9 +21,9 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **An end-to-end test** (any change that adds or edits one): claim a mutation red on its
   target assertion, never a timeout, after two runs, or one when the host is loaded. Create
   sign-up's test data through the real sign-up path.
-- **A port, a parser or decision logic** (a parity rule, code that acts unattended): for a port,
-  the lead's brief lists every check of the old code path, read top to bottom. For decision logic, a
-  port included, it holds a table of every state of each input and its expected result, one test per
+- **A port, a parser or decision logic** (code that acts unattended): for a port, the
+  lead's brief lists every check of the old code path, read top to bottom. For decision logic, a port
+  included, it holds a table of every state of each input and its expected result, one test per
   row. A parser's table lists every output shape it meets, including failures no test covers (a file
   that fails to load).
 - **A screen:** the rules of the repository's `docs/design/ui-layout.md` it must meet, quoted by
@@ -55,9 +55,6 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   or anchored element must not cover, because `toBeInViewport` passes on a covered one.
   `expectFitsInLanguages` runs on each translated element with limited space, in every language the
   app ships. "Layout checks" in `docs/app-checks.md` of `preact-components` describes both.
-- **A parity rule:** run the parity report once before the first review, end to end, on a day that
-  holds a real parked item ("Write the report" in `docs/engine-parity.md` of `ringmaster-next`), and
-  put that item's lines, or that it lists none, in the PR body.
 - **Code moved into another process:** run it once before review under that process's exact
   permissions (its task's Deno flags, user and environment), with the command and output in the PR
   body.
@@ -219,12 +216,11 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **Production data fixes.** The owner's answer to `decision` brings the issue back to a run.
 - **Per-kind rules.** The design gate rejects what the 390 and 360 px walk shows and a rule the
   implementer was never told, most often right-to-left layout, a long value or another user of a
-  changed style; a temporary walk spec costs a run about 40 minutes; real data shows
-  the unexplained start a parity fixture misses; narrower permissions can make moved code fail
-  silently while tests with wider ones pass; a recording that dies on a stale step loses its whole
-  length; the smoke set misses screens outside it; a library defect found after the release costs
-  another library PR, release and bump; Deno keeps loading the published version while any pin
-  differs; a required type member breaks every app's type check on its next bump; a pinned
+  changed style; a temporary walk spec costs a run about 40 minutes; narrower permissions can make
+  moved code fail silently while tests with wider ones pass; a recording that dies on a stale step
+  loses its whole length; the smoke set misses screens outside it; a library defect found after the
+  release costs another library PR, release and bump; Deno keeps loading the published version while
+  any pin differs; a required type member breaks every app's type check on its next bump; a pinned
   `ts-libs` version blocks the app until both libraries are released; a flaky test's repeat runs of
   whole suites under load hold a lead slot for over an hour; a library bump, a generated file, a
   size budget and a renamed test each fail a check the scoped tests never run, and CI finding it
