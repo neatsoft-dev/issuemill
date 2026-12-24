@@ -21,6 +21,11 @@ when:
   - event: push
     branch: main
 
+# Route `now/<slug>` pull requests to the reserved `!lane=now/` CI lanes; other PRs match
+# general `lane=*` agents, and push/tag/cron events leave CI_COMMIT_SOURCE_BRANCH empty.
+labels:
+  lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}"
+
 steps:
   deploy:
     image: antonshubin/template-ci-tools:0cac38e202615a573abaf56738208d3d479fd6d8e647c5baf79dd699bd2addcd@sha256:cea4df9136d8eaa5b799b4a5c068f1bccf16271b4667ecca97ac1cff32ceb09e
