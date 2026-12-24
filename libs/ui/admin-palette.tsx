@@ -68,7 +68,8 @@ export function AdminSearchPalette(props: AdminSearchPaletteProps): JSX.Element 
   }, select)
   const shown = new Set(props.goTo.map((entry) => entry.id))
   const filter = (rows: readonly AdminPaletteOption[], query: string) => [
-    ...matchOptions(rows, query, rows.length),
+    // 19.4.0 publishes the limit's type as `50` (spy4x/preact-components#2385); any number works.
+    ...matchOptions(rows, query, rows.length as 50),
     ...adminFindCommands(t, query, shown),
   ]
 

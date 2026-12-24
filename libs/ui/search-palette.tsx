@@ -221,7 +221,8 @@ export function SearchPalette(props: SearchPaletteProps): JSX.Element {
     // Groups and commands are ranked together, so the strongest match of either is highlighted
     // first; the palette lists each heading where its first row falls.
     const rows = [...groupRows, ...paletteCommands(context(t), select)]
-    const matched = matchOptions(rows, text, rows.length)
+    // 19.4.0 publishes the limit's type as `50` (spy4x/preact-components#2385); any number works.
+    const matched = matchOptions(rows, text, rows.length as 50)
     // A stale answer is dropped by the palette; its words must not replace the current ones.
     if (!signal.aborted) {
       setEmpty(asksNotes ? emptyLabel(t, text, answer.onDevice) : shortQueryLabel(t))

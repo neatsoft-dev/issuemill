@@ -656,7 +656,7 @@ function StandstillLine(
             variant="secondary"
             href={RINGMASTER_PATHS.runs}
             navigate={navigate}
-            class={TAP}
+            class={TOUCH_HEIGHT}
           >
             {t.t(`Now.openRuns`)}
           </Button>
@@ -673,7 +673,7 @@ function StandstillLine(
               <span>{t.t(`Now.redMain`, { repo: isolate(repo) })}</span>
               {fix
                 ? (
-                  <a class={`${LINK} ${TAP} inline-flex items-center`} href={fix}>
+                  <a class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`} href={fix}>
                     {t.t(`Now.openFix`, { issue: isolate(issue.split(`/`).pop()!) })}
                   </a>
                 )
