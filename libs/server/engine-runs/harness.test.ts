@@ -87,6 +87,7 @@ const LEAD_BRIEF_KINDS = [
   `Focus, keyboard, form validation, overflow or layout`,
   `Code moved into another process`,
   `A demo video`,
+  `A change that uses a shared library`,
   `A library bump`,
   `A generated file, a size budget or a renamed test`,
   `A library child`,

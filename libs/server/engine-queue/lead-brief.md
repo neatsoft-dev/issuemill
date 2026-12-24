@@ -9,7 +9,7 @@ is merged issues per $100 spent, without hurting quality. `agent-run` below is
 `deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -R -W --allow-run {{install}}/infra/scripts/engine-facts.ts`.
 
 A skill or agent this brief names is the installed one, else the installation's rules define it.
-Why each rule below exists: `{{install}}/docs/engine-lead-brief.md`.
+Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 
 ## How to work
 
@@ -33,7 +33,7 @@ Why each rule below exists: `{{install}}/docs/engine-lead-brief.md`.
 
 - Size the issue before any implementer starts. Check that every library version and API it names
   exists; a missing one is the first step. Work that needs more than one PR, or changes more than
-  one module or package, splits into steps of one PR each, a deeply wired part (billing, uploads)
+  one module or package, splits into one-PR steps, a deeply wired part (billing, uploads)
   its own step. Narrow this issue to the first step (its body links the rest). File each later step
   with this issue's milestone and labels except `in-progress`, its body starting right after
   `<!-- agent -->` with `Step of <owner/repo#n>`, link each to the step before it with
@@ -126,8 +126,9 @@ The issue is one of these kinds → read its rules in `{{install}}/docs/engine-l
 "By kind of change", and put them in the brief: a `design` issue, a flaky
 test, an end-to-end test, a port, a parser or decision logic, a screen, a change a person sees,
 focus, keyboard, form validation, overflow or layout, code moved into another
-process, a demo video, a library bump, a generated file, a size budget or a renamed test, a library
-child, a library proposal, a new member of an exported `ts-libs` or `preact-components` type.
+process, a demo video, a change that uses a shared library, a library bump, a generated file, a size
+budget or a renamed test, a library child, a library proposal, a new member of an exported `ts-libs`
+or `preact-components` type.
 
 ### Review and merge
 
@@ -179,7 +180,7 @@ child, a library proposal, a new member of an exported `ts-libs` or `preact-comp
 
 - Log progress with `agent-run note "<text>"`, one line each: at the start, at each merge (the
   link), and when stuck (what and why).
-- Record lost time or tokens with measured numbers:
+- Record lost time or tokens, measured:
   `agent-run lesson --kind <kind> --minutes <n> --tokens <n> "<what happened and what would have
   avoided it>"`. The kind is one of
   ci-wait, ci-red, flaky-test, merge-conflict, slow-implementer, slow-review, slow-test,

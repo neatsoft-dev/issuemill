@@ -60,6 +60,25 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   body.
 - **A demo video:** run its recipe's browser steps once against the dev stack before the full
   recording, and check each shot-list item against what the screen renders in that state.
+- **A change that uses a shared library** (`ts-libs`, `preact-components`), unless the issue is
+  itself the upgrade or its open PR already carries the bump: before an implementer starts, compare
+  the released version the change needs with the one the app pins on `origin/main`. The app is
+  behind → read the library's changelog or releases between the two. A new major version or an
+  `### Upgrade` note makes the upgrade an issue of its own. Neither → in a scratch worktree at the
+  needed version, type-check the app and run the unit tests that import the library; a failure the
+  bump causes also makes it an issue of its own. None of these → bump the pin in this issue's PR.
+  For an upgrade of its own, `<library>` being the library's repository name:
+  1. Find the app's open upgrade issue by the marker below or by its title, in any form
+     [engine-queue.md](engine-queue.md), "Library upgrades", lists. The version in its title is
+     lower than the needed one → raise it there.
+  2. None open → file `Library upgrade: <library> <version>` in the app's repository, labelled
+     `enhancement` and `p1-tooling`, its body starting with `<!-- agent -->` and
+     `<!-- library-upgrade <owner/repo> -->`, each alone on its line, with the library's repository
+     in the second. The engine then takes it for the library's upgrade and files no second one. An
+     upgrade issue at that version or past it closed as not planned is the owner's no: file nothing
+     and end `blocked` with `decision`.
+  3. Run `agent-run link <issue> --blocked-by <upgrade issue>` and end `waiting` with the upgrade
+     issue in `waits_on`. The queue holds this issue until the upgrade issue closes.
 - **A library bump** (a lockfile merge that raises a version counts): before review, run every
   test file that imports the library, integration tests included, found with `git grep`, then the
   full check. A `preact-components` bump also runs the e2e specs of every screen that uses a
@@ -112,6 +131,10 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   library raised since that pin, and an app that cannot take one wakes on the release with nothing
   to do: two such runs cost 40 minutes in one week
   ([#1337](https://github.com/spy4x/issuemill/issues/1337)).
+- **An upgrade as an issue of its own.** Five of the seven library waits in the week to 2026-12-23,
+  189 minutes, were an upgrade found halfway through a feature
+  ([#2079](https://github.com/spy4x/issuemill/issues/2079)). A bump that breaks nothing stays in the
+  feature's PR, because a wait costs a second run.
 - **`needs-consumer` on a library proposal.** Each repeat run on a proposal no issue waits on
   costs a run and ends `failed`.
 - **A merged PR that references the issue.** A fix PR without a `Closes #n` line leaves its issue
