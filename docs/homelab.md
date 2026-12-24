@@ -142,11 +142,11 @@ The deploy does not restart the engine's jobs. Afterwards,
 
 Seed's `backup` profile ([Backups](backups.md)) stays off here: it needs an S3 bucket away from the
 server, and there is none. Instead the homelab's nightly backup on this machine (rostok's runner,
-19:00 local, from root's crontab) saves the database (`.volumes/postgres18`), the file store
-(`.volumes/garage`) and the web push keys (`infra/configs/vapid.json`) into the restic repository
-`/home/spy4x/sync/backups/ringmaster-next`, which Syncthing copies to the other machines. It stops
-`ringmaster-db` and `ringmaster-garage` for about 20 seconds; the API and the worker reconnect. The
-env file is not in it: it is `infra/envs/.env.prod.age` in this repository.
+19:00 local, from root's crontab) saves the database (`.volumes/postgres<version>`, the one in use),
+the file store (`.volumes/garage`) and the web push keys (`infra/configs/vapid.json`) into the
+restic repository `/home/spy4x/sync/backups/ringmaster-next`, which Syncthing copies to the other
+machines. It stops `ringmaster-db` and `ringmaster-garage` for about 20 seconds; the API and the
+worker reconnect. The env file is not in it: it is `infra/envs/.env.prod.age` in this repository.
 
 The config and the restore steps are in the `homelab` repository:
 `servers/portable/configs/backup/ringmaster-next.backup.ts` and `docs/servers/portable.md`,
