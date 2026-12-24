@@ -160,7 +160,12 @@ fi
 parts='lint:check fmt:check ts:check only:check clock:check test'
 
 logs=$(mktemp -d) || exit 1
-trap 'find "$logs" -delete' EXIT
+cleanup() {
+  [ -n "${logs:-}" ] && [ -d "$logs" ] && find "${logs:?}" -delete 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'cleanup; trap - INT; kill -INT $$' INT
+trap 'cleanup; trap - TERM; kill -TERM $$' TERM
 
 # Runs one part: its output to the terminal and $logs/<part>.log, its exit code to
 # $logs/<part>.status, since a pipeline exits with its last command's code.

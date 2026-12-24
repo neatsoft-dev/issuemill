@@ -53,6 +53,12 @@ if [ "$1" = install ]; then
   [ "$(grep -c '^install' "$FAKE_DENO_LOG")" -gt "$FAKE_DENO_INSTALL_FAILS" ]
   exit
 fi
+if [ -n "$FAKE_DENO_SIGNAL" ] && [ "$2" = fmt:check ]; then
+  if [ -n "\${TMPDIR:-}" ]; then ls -1 "$TMPDIR" > "$FAKE_HOOK_BEFORE_FILE"; fi
+  kill "-$FAKE_DENO_SIGNAL" "$(cat "$FAKE_HOOK_PID_FILE")"
+  /bin/sleep 0.2
+  exit 0
+fi
 [ -n "$FAKE_DENO_EDIT" ] && echo edited >> "$FAKE_DENO_EDIT"
 # As a test making a scratch repository does: with the hook's GIT_DIR it hits the pushing one.
 git init -q "$FAKE_DENO_SCRATCH" || exit 98
@@ -155,6 +161,12 @@ interface Repo {
   cache: string
   /** Makes the fake `deno upgrade` fail from now on, as a failed download does. */
   failUpgrade(): void
+  /** The private TMPDIR passed to pushes. */
+  tmpDir: string
+  /** The hook file path, so a test can switch its shell interpreter. */
+  hookPath: string
+  /** Builds the environment used for pushes. */
+  env(extra?: Record<string, string>): Record<string, string>
 }
 
 /** A work tree whose `main` is pushed to a bare remote, with the hook installed afterwards. */
@@ -172,6 +184,9 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     await Deno.writeTextFile(timeoutLog, ``)
     let timeoutKills = 0
     await Deno.copyFile(HOOK, `${dir}/hooks/pre-push`)
+    const tmpDir = `${dir}/tmp`
+    await Deno.mkdir(tmpDir)
+    const hookPath = `${dir}/hooks/pre-push`
     const log = `${dir}/deno.log`
     await Deno.writeTextFile(log, ``)
     const argsLog = `${dir}/deno-args.log`
@@ -186,39 +201,46 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     let upgradeFails = ``
     const cache = `${dir}/cache`
 
+    const env = (extra: Record<string, string> = {}) => ({
+      PATH: `${dir}/bin:${Deno.env.get(`PATH`)}`,
+      HOME: dir,
+      TMPDIR: tmpDir,
+      GIT_CONFIG_NOSYSTEM: `1`,
+      GIT_CONFIG_GLOBAL: `/dev/null`,
+      GIT_AUTHOR_NAME: `Test`,
+      GIT_AUTHOR_EMAIL: `test@example.com`,
+      GIT_COMMITTER_NAME: `Test`,
+      GIT_COMMITTER_EMAIL: `test@example.com`,
+      FAKE_DENO_LOG: log,
+      FAKE_DENO_ARGS_LOG: argsLog,
+      FAKE_DENO_STATUS: `0`,
+      FAKE_DENO_EDIT: ``,
+      FAKE_DENO_SCRATCH: `${dir}/scratch`,
+      FAKE_DENO_INSTALL_FAILS: String(installFails),
+      FAKE_SLEEP_LOG: sleepLog,
+      FAKE_TIMEOUT_LOG: timeoutLog,
+      FAKE_TIMEOUT_KILLS: String(timeoutKills),
+      FAKE_DENO_RED: red.task,
+      FAKE_DENO_RED_OUTPUT: red.output,
+      HEAVY_SH: `${dir}/bin/heavy`,
+      FAKE_HEAVY_LOG: heavyLog,
+      FAKE_HEAVY_EXIT: limiterExit,
+      FULL_CHECK: fullCheck,
+      PRE_PUSH_PART_SECONDS: partSeconds,
+      XDG_CACHE_HOME: cache,
+      FAKE_DENO_UPGRADE_FAILS: upgradeFails,
+      ...extra,
+    })
+
     const run = async (cwd: string, args: string[], checkStatus = 0, editDuringCheck = ``) => {
       const { code, stdout, stderr } = await new Deno.Command(`git`, {
         args,
         cwd,
         clearEnv: true,
-        env: {
-          PATH: `${dir}/bin:${Deno.env.get(`PATH`)}`,
-          HOME: dir,
-          GIT_CONFIG_NOSYSTEM: `1`,
-          GIT_CONFIG_GLOBAL: `/dev/null`,
-          GIT_AUTHOR_NAME: `Test`,
-          GIT_AUTHOR_EMAIL: `test@example.com`,
-          GIT_COMMITTER_NAME: `Test`,
-          GIT_COMMITTER_EMAIL: `test@example.com`,
-          FAKE_DENO_LOG: log,
-          FAKE_DENO_ARGS_LOG: argsLog,
+        env: env({
           FAKE_DENO_STATUS: String(checkStatus),
           FAKE_DENO_EDIT: editDuringCheck,
-          FAKE_DENO_SCRATCH: `${dir}/scratch`,
-          FAKE_DENO_INSTALL_FAILS: String(installFails),
-          FAKE_SLEEP_LOG: sleepLog,
-          FAKE_TIMEOUT_LOG: timeoutLog,
-          FAKE_TIMEOUT_KILLS: String(timeoutKills),
-          FAKE_DENO_RED: red.task,
-          FAKE_DENO_RED_OUTPUT: red.output,
-          HEAVY_SH: `${dir}/bin/heavy`,
-          FAKE_HEAVY_LOG: heavyLog,
-          FAKE_HEAVY_EXIT: limiterExit,
-          FULL_CHECK: fullCheck,
-          PRE_PUSH_PART_SECONDS: partSeconds,
-          XDG_CACHE_HOME: cache,
-          FAKE_DENO_UPGRADE_FAILS: upgradeFails,
-        },
+        }),
       }).output()
       const decoder = new TextDecoder()
       return { code, output: decoder.decode(stdout) + decoder.decode(stderr) }
@@ -283,6 +305,9 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
       failUpgrade: () => {
         upgradeFails = `1`
       },
+      tmpDir,
+      hookPath,
+      env,
     })
   } finally {
     await Deno.remove(dir, { recursive: true })
@@ -1121,4 +1146,61 @@ Deno.test(`a failed download of the pinned Deno checks on the host one and says 
       `pre-push: this host runs Deno 2.9.9; the repository pins 2.9.7 (DENO_VERSION), but its` +
         ` download failed, so the check runs on 2.9.9.`,
     )
+  }))
+
+async function pushSignaled(repo: Repo, signal: `TERM` | `INT`) {
+  const hookPidFile = `${repo.tmpDir}.hook-pid`
+  const beforeFile = `${repo.tmpDir}.before`
+  // Fedora's /bin/sh is bash, which runs EXIT traps on SIGTERM; dash matches Alpine ash in CI.
+  let shebang = `#!/bin/sh`
+  try {
+    await Deno.stat(`/usr/bin/dash`)
+    shebang = `#!/usr/bin/env dash`
+  } catch {
+    // Fall back to /bin/sh where dash is absent (for example, Alpine CI).
+  }
+  const source = await Deno.readTextFile(repo.hookPath)
+  await Deno.writeTextFile(
+    repo.hookPath,
+    source.replace(/^#!\/bin\/sh/, `${shebang}\necho "$$$$" > "$FAKE_HOOK_PID_FILE"`),
+    { mode: 0o755 },
+  )
+
+  await repo.git([`switch`, `-qc`, `feature`])
+  await commitFiles(repo, [`a.ts`])
+
+  const { code } = await new Deno.Command(`git`, {
+    args: [`push`, `origin`, `feature`],
+    cwd: repo.work,
+    clearEnv: true,
+    env: repo.env({
+      FAKE_DENO_SIGNAL: signal,
+      FAKE_HOOK_PID_FILE: hookPidFile,
+      FAKE_HOOK_BEFORE_FILE: beforeFile,
+    }),
+    stdout: `null`,
+    stderr: `null`,
+  }).output()
+
+  const before = (await Deno.readTextFile(beforeFile)).split(`\n`).filter(Boolean)
+  const after = await Array.fromAsync(Deno.readDir(repo.tmpDir), (entry) => entry.name)
+  return { code, before, after, remote: await repo.remoteSha(`feature`) }
+}
+
+Deno.test(`a push killed with SIGTERM removes its temp log folder`, () =>
+  withRepo(async (repo) => {
+    const result = await pushSignaled(repo, `TERM`)
+    expect(result.before.length).toBeGreaterThan(0)
+    expect(result.code).not.toBe(0)
+    expect(result.remote).toBe(``)
+    expect(result.after).toEqual([])
+  }))
+
+Deno.test(`a push killed with SIGINT removes its temp log folder`, () =>
+  withRepo(async (repo) => {
+    const result = await pushSignaled(repo, `INT`)
+    expect(result.before.length).toBeGreaterThan(0)
+    expect(result.code).not.toBe(0)
+    expect(result.remote).toBe(``)
+    expect(result.after).toEqual([])
   }))

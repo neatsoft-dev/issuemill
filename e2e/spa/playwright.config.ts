@@ -23,5 +23,5 @@ export default defineConfig({
   testMatch: /.*\.spa\.ts/,
   outputDir: "../results/spa",
   timeout: 60_000,
-  reporter: [["list"]],
+  reporter: [["../fixtures/reporter.ts"], ["list"]],
 })

@@ -22,4 +22,5 @@ export default defineConfig({
   // only later.
   timeout: 60_000,
   expect: { timeout: 10_000 },
+  reporter: [["./e2e/fixtures/reporter.ts"], ["html", { open: "never" }], ["list"]],
 })

@@ -20,5 +20,5 @@ export default defineConfig({
   testDir: ".",
   testMatch: /.*\.mpa\.ts/,
   outputDir: "../results/mpa",
-  reporter: [["list"]],
+  reporter: [["../fixtures/reporter.ts"], ["list"]],
 })

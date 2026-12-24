@@ -559,6 +559,7 @@ export default defineConfig({
   // base 30 s per test, 5 s per assertion and 10 s per action or navigation (\`use\` above).
   timeout: 60_000,
   expect: { timeout: 10_000 },
+  reporter: [["$ROOT/e2e/fixtures/reporter.ts", { fromDir: "$COPY_DIR", toDir: "$ROOT/e2e" }], ["html", { open: "never" }], ["list"]],
 })
 CONFIG
 
