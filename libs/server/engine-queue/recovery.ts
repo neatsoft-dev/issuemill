@@ -106,7 +106,7 @@ export async function recover(
   const candidates = await sql<{ url: string }[]>`
     SELECT url FROM waiting WHERE kind IN ('gate-failed', 'no-green-check')
     UNION SELECT 'https://github.com/' || replace(pr, '#', '/pull/') FROM ci_red_heads
-      WHERE act IN (${RedAct.Retaken}, ${RedAct.Asked})
+      WHERE act = ${RedAct.Retaken}
     UNION SELECT 'https://github.com/' || replace(pr, '#', '/pull/') FROM ci_red_heads h
       WHERE act = ${RedAct.Conflict} AND EXISTS (SELECT 1 FROM queue_items
         WHERE status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting})
@@ -131,7 +131,6 @@ export async function recover(
       const refs = [item, pr]
       const hold = await sql`SELECT 1 FROM asks WHERE issue = ANY(${refs}::text[])
         AND closed_at IS NULL AND answered_at IS NULL AND kind IN ('action','decision','manual','question')
-        AND question NOT LIKE '% is still red at % after two lead runs: push a fix or merge it by hand'
         LIMIT 1`
       if (hold.length || (pr !== item && await room.why(item))) continue
       if (pr !== item && !mayWorkOn(await github.viewIssue(item))) continue
@@ -161,8 +160,7 @@ export async function recover(
       ) continue
       const state = stuck ? LeadState.None : await heads.lead(pr, head, item)
       if (state === LeadState.Live) continue
-      const diagnose = state === LeadState.Asked ||
-        (state === LeadState.Ended && await heads.has(pr, head, RedAct.Retaken))
+      const diagnose = state === LeadState.Ended && await heads.has(pr, head, RedAct.Retaken)
       // Merge on green manages restarts and live gate-passed PRs until both repairs ended.
       if (!stuck && !diagnose && gatePassedHead(comments) === head) continue
       // A diagnosis and a stuck conflict get one run per head, whatever claims merge on green has.

@@ -2285,12 +2285,11 @@ function batch(fake: FakeGh, nodes: unknown[], reads: string[] = []) {
   }
 }
 
-Deno.test(`#1566 a mixed batch skips live leads and refreshes a legacy ask separately`, async () => {
+Deno.test(`#1566 a mixed batch skips live leads and reads a closed PR fresh`, async () => {
   const reads: string[] = []
   const pulls = [5, 6, 7].map((n) => candidate({ pr: `${REPO}#${n}` }))
   const { fake } = await run(pulls, (gh, { heads }) => {
     void heads.claim(pulls[1].pr, HEAD, RedAct.Lead, pulls[1].item)
-    void heads.claim(pulls[2].pr, HEAD, RedAct.Asked, pulls[2].item)
     gh.mergeViews.set(pulls[2].pr, view({ state: `CLOSED` }))
     batch(gh, [snapshot()], reads)
   })
@@ -2336,27 +2335,13 @@ Deno.test(`#1806 pending holds clean up four at once and the pass waits for them
   expect(log).toHaveLength(6)
 })
 
-Deno.test(`#1806 an owner-asked head its snapshot holds needs no PR read, cleanup or clock`, async () => {
-  const cleanup: string[] = []
-  const { fake, heads, log } = await run([candidate()], (gh, { heads, ci }) => {
-    void heads.claim(PR, HEAD, RedAct.Asked, candidate().item)
-    batch(gh, [snapshot()])
-    ci.cancelRedundantPipelines = (repo) => {
-      cleanup.push(repo)
-      return Promise.resolve([])
-    }
-  })
-  expect(fake.calls).toEqual([])
-  expect(cleanup).toEqual([])
-  expect(heads.rows.size).toBe(1)
-  expect(log).toEqual([expect.stringContaining(`the owner was asked about its red head`)])
-})
-
-Deno.test(`#1806 an owner-asked head that turned green is read fresh and merged`, async () => {
-  const { writes } = await run([candidate()], (gh, { heads }) => {
-    void heads.claim(PR, HEAD, RedAct.Asked, candidate().item)
-    batch(gh, [snapshot({}, `SUCCESS`)])
-  })
+Deno.test(`#1806 a head that turned green after two ended runs is read fresh and merged`, async () => {
+  const { writes } = await run(
+    [candidate()],
+    (gh) => batch(gh, [snapshot({}, `SUCCESS`)]),
+    undefined,
+    leftBy(true, RedAct.Lead, RedAct.Retaken),
+  )
   expect(writes).toEqual([mergeOf()])
 })
 
@@ -4587,7 +4572,6 @@ const actionsSnapshot = (rollup: ReturnType<typeof job>[]) =>
 const FOREVER = new Promise<void>(() => {})
 
 const REPLACED_HEADS = [
-  [`the owner was asked about`, [RedAct.Asked]],
   [`awaits diagnosis`, [RedAct.Lead, RedAct.Retaken]],
 ] as const
 
@@ -6095,12 +6079,12 @@ Deno.test(`a head still red after two runs waits for diagnosis without an owner 
   expect(leads.started).toEqual([])
 })
 
-Deno.test(`a green rerun on a legacy red alert can merge after the same gate and checks`, async () => {
+Deno.test(`a green rerun after two ended runs merges with no batch snapshot`, async () => {
   const { writes } = await run(
     [candidate()],
     undefined,
     undefined,
-    leftBy(true, RedAct.Lead, RedAct.Retaken, RedAct.Asked),
+    leftBy(true, RedAct.Lead, RedAct.Retaken),
   )
   expect(writes).toEqual([mergeOf()])
 })
@@ -6126,8 +6110,8 @@ Deno.test(`an explicit CI approval requirement starts no repair`, async () => {
   expect(writes).toEqual([])
 })
 
-Deno.test(`a new head after the owner was asked takes the normal path`, async () => {
-  const fakes = leftBy(true, RedAct.Lead, RedAct.Retaken, RedAct.Asked)
+Deno.test(`a new head after two ended lead runs takes the normal path`, async () => {
+  const fakes = leftBy(true, RedAct.Lead, RedAct.Retaken)
   const { leads, log } = await run(
     [candidate({ head: OTHER })],
     (gh, f) => {
@@ -6931,23 +6915,17 @@ Deno.test(`#1806 B: PRs behind a slow PR are settled from snapshots, and an unre
   expect(viewed(second.fake)).toEqual([`8`, `9`])
 })
 
-Deno.test(`#1806 C: an owner-asked red head needs no PR read, whatever mergeable says`, async () => {
-  for (const mergeable of [`UNKNOWN`, `CONFLICTING`, `MERGEABLE`]) {
-    const { fake, log } = await run([candidate()], (gh, { heads }) => {
-      void heads.claim(PR, HEAD, RedAct.Asked, candidate().item)
-      batch(gh, [snapshot({ mergeable }, `FAILURE`)])
-    })
-    expect(viewed(fake)).toEqual([])
-    expect(log).toEqual([expect.stringContaining(`the owner was asked about its red head`)])
-  }
-})
-
-Deno.test(`#1806 an owner-asked head red only on its wip check is read fresh`, async () => {
-  const { fake } = await run([listed()], (gh, { heads }) => {
-    void heads.claim(PR, HEAD, RedAct.Asked, candidate().item)
-    batch(gh, [snapshot({}, `FAILURE`, [RED_WIP, status(CI), status(BROWSER)])])
-    gh.mainCommits.set(REPO, redMain())
-  })
+Deno.test(`#1806 a diagnosed head red only on its wip check is read fresh`, async () => {
+  const diagnosed = new Map([[PR, { key: `${HEAD} ${pipelineUrl(40)}`, at: ROOM_NOW.getTime() }]])
+  const { fake } = await run(
+    [listed()],
+    (gh) => {
+      batch(gh, [snapshot({}, `FAILURE`, [RED_WIP, status(CI), status(BROWSER)])])
+      gh.mainCommits.set(REPO, redMain())
+    },
+    undefined,
+    { ...leftBy(true, RedAct.Lead, RedAct.Retaken), diagnosed },
+  )
   expect(mergeReads(fake, PR)).toBe(1)
 })
 

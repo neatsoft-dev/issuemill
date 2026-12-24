@@ -98,7 +98,6 @@ export function fakeRedHeads(
     rows,
     ended: false,
     lead(pr, head) {
-      if (rows.has(of(pr, head, RedAct.Asked))) return Promise.resolve(LeadState.Asked)
       if (!rows.has(of(pr, head, RedAct.Lead))) return Promise.resolve(LeadState.None)
       return Promise.resolve(this.ended ? LeadState.Ended : LeadState.Live)
     },

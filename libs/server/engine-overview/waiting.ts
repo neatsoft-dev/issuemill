@@ -236,11 +236,6 @@ export function waitingRows(
       if (kind === `action` && /^The dispatcher (queued|resumed)\b/.test(title)) return false
       if (kind === `decision` && title.startsWith(`Should the background lead build `)) return false
     }
-    if (
-      kind === `action` &&
-      /^[^/\s]+\/[^#\s]+#\d+ is still red at [a-f0-9]+ after two lead runs: push a fix or merge it by hand$/
-        .test(title)
-    ) return false
     if (kind === `blocked` && /^(failed|timeout|budget|turns): no answer$/.test(reason)) {
       return false
     }

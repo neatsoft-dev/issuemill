@@ -13,7 +13,6 @@ import { DETAIL_MAX, LABEL_MAX } from "@domain/engine"
 // The asks entry point loads answers.ts, which imports this module through settings and gate-sweep.
 import { clipQuestion } from "@server/engine-asks/ask.ts"
 import {
-  checkState,
   type GitHub,
   readRepos,
   WAITING_ISSUES_LIMIT,
@@ -359,20 +358,13 @@ export async function closeGoneRedActions(
 ): Promise<number> {
   if (!rechecked && pulls.length >= WAITING_PULLS_LIMIT) return 0
   const open = pulls.map((pull) => `${repo}#${pull.number}`)
-  const active = pulls.filter((pull) =>
-    !pull.statusCheckRollup?.length ||
-    !pull.statusCheckRollup.every((check) => checkState(check) === `SUCCESS`)
-  )
-    .map((pull) => `${repo}#${pull.number}`)
   const closed = await sql`UPDATE asks SET closed_at = ${at}
     WHERE kind = 'action' AND closed_at IS NULL AND starts_with(issue, ${`${repo}#`})
       AND EXISTS (SELECT 1 FROM runs r
         WHERE asks.source = 'run:' || r.id AND r.cause = 'red-ci'
           AND EXISTS (SELECT 1 FROM ci_red_heads h WHERE h.item = r.issue)
           AND NOT EXISTS (SELECT 1 FROM ci_red_heads h
-            WHERE h.item = r.issue AND h.pr = ANY(${open}::text[])
-              AND (asks.question NOT LIKE '% is still red at % after two lead runs: push a fix or merge it by hand'
-                OR h.pr = ANY(${active}::text[]))))
+            WHERE h.item = r.issue AND h.pr = ANY(${open}::text[])))
     RETURNING id`
   return closed.length
 }

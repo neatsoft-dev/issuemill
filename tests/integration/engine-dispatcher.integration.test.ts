@@ -2700,7 +2700,7 @@ Deno.test(`a red head's lead run that ended with any status gives the head back 
   })
 })
 
-Deno.test(`a red head's lead state is none, live, ended or asked`, async () => {
+Deno.test(`a red head's lead state is none, live or ended`, async () => {
   await withSchema(async (sql) => {
     const heads = redHeads(sql, () => NOW)
     const state = () => heads.lead(GATE_PR, GATE_HEAD, GATE_PR)
@@ -2719,8 +2719,6 @@ Deno.test(`a red head's lead state is none, live, ended or asked`, async () => {
     expect(await state()).toBe(LeadState.Live)
     await sql`UPDATE runs SET started_at = ${NOW}`
     expect(await state()).toBe(LeadState.Ended)
-    await heads.claim(GATE_PR, GATE_HEAD, RedAct.Asked, GATE_PR)
-    expect(await state()).toBe(LeadState.Asked)
     expect(await heads.lead(GATE_PR, `f`.repeat(40), GATE_PR)).toBe(LeadState.None)
   })
 })

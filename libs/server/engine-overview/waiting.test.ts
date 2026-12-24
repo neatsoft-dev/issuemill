@@ -52,11 +52,6 @@ describe(`waitingRows`, () => {
       ask({ kind: `no-green-check`, question: required }),
       ask({ kind: `gate-failed` }),
       ask({ kind: `gate-failed`, question: repeated }),
-      ask({
-        kind: `action`,
-        question:
-          `acme/shop#7 is still red at abc1234 after two lead runs: push a fix or merge it by hand`,
-      }),
       ask({ kind: `action`, question: approval }),
     ], [blocked({ reason: `failed: no answer` }), blocked({ reason: `timeout: no answer` })])
     expect(rows.map((row) => row.title)).toEqual([required, repeated, approval])

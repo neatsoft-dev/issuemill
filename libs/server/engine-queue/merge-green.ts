@@ -121,9 +121,8 @@ function superseded(commits: readonly MainCommit[], i: number): boolean {
 /** The source a lead run started on a red pipeline names. */
 const RED_SOURCE = `merge-green: red pipeline`
 
-/** The holds of a red head a lead run took, or the owner was asked about, at `head`. */
+/** The holds of a red head a lead run took, at `head`. */
 const tookHead = (head: string) => `held: a lead run already took its red head ${head}`
-const askedHead = (head: string) => `held: the owner was asked about its red head ${head}`
 const awaitsDiagnosis = (head: string) => `held: red head ${head} awaits diagnosis`
 
 /** The source a lead run started on a conflict names. */
@@ -667,8 +666,7 @@ export enum RedAct {
    * restart and lead path, and a later `audit` red goes to a lead run.
    */
   MainMerged = 11,
-  /** The owner was asked about a head still red after its second lead run ended. */
-  Asked = 12,
+  // 12 is retired (spy4x/issuemill#1969) and must not be reused.
 }
 
 /** Where the lead run of a red head stands, as {@link RedHeads.lead} reads it. */
@@ -679,8 +677,6 @@ export enum LeadState {
   Live,
   /** The newest lead run since it took the head has ended. */
   Ended,
-  /** The owner was asked about the head. */
-  Asked,
 }
 
 /** How often an act on a head was recorded, and when first. */
@@ -1813,14 +1809,6 @@ async function snapshotDecision(
   const rollup = snapshotRollup(pr.head, pull)
   if (!rollup) return null
   const { checks } = rollup
-  if (lead === LeadState.Asked) {
-    const red = checks.filter((check) => RED_CHECK.includes(checkState(check)))
-    if (red.length) {
-      return staysRed(checks)
-        ? { line: askedHead(pr.head.slice(0, 7)), checks, pending: false }
-        : null
-    }
-  }
   // A conflict is fixed before a red check, so a conflicting head needs more than its diagnosis.
   if (lead === LeadState.Ended && pull.mergeable !== `CONFLICTING`) {
     const key = redKey(pr.head, checks)
@@ -1918,7 +1906,7 @@ async function settlePull(
   behindUpdated = new Set<string>(),
   outOfDate = false,
 ): Promise<string[] | Defer> {
-  // A running lead holds its head. A historical owner alert must not hide a green rerun.
+  // A running lead holds its head.
   const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item)
   if (lead === LeadState.Live) return [`${pr.pr} ${tookHead(pr.head.slice(0, 7))}`]
   // After two attempts, the recovery sweep owns diagnosis.
@@ -1938,8 +1926,6 @@ async function settlePull(
     const snapshot = await snapshotDecision(pr, deps, defer.includes(Defer.Conflict), lead)
     if (typeof snapshot === `number`) return snapshot
     if (snapshot) {
-      // A head the owner was asked about only ever merges, so any other hold needs no fresh read.
-      if (lead === LeadState.Asked) return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
       // The PR ahead may give main's turn up on its own read, so this one is decided after it.
       if (
         snapshot.line === MAIN_WAIT && defer.includes(Defer.Fresh) &&
@@ -1964,9 +1950,6 @@ async function settlePull(
   const main = await readMain(repo, deps)
   const rollup = await mergeChecks(view, deps.ci)
   const decided = verdict(pr, { ...view, statusCheckRollup: rollup }, main)
-  if (lead === LeadState.Asked && decided.act !== MergeAct.Merge) {
-    return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
-  }
   // Clean up on the first read only. A deferred green batch head had no pending checks.
   if (
     defer.includes(Defer.Merge) && view.state === `OPEN` &&

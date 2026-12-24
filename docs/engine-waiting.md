@@ -117,7 +117,7 @@ way. An action of a run that ended `done`, or in any other status, stays open wh
 
 A lead run for failed CI (`red-ci`) can start without a queue item. The absence of a queue row
 does not retire an approval. The tick closes the action once all its recorded PRs are merged
-or closed. It can also retire the old manual-merge request when all checks turn green.
+or closed.
 
 An ask that names no issue stays open: nothing tells when it moved on. A run's asks name the run's
 issue ([engine-asks.md](engine-asks.md#what-finish-records)), so only the ask of a run without one

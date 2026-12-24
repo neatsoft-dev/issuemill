@@ -80,7 +80,7 @@ export async function repairBatch(
   ) return
   const leads = await deps.redHeads.lead(pr.pr, head, item)
   if (
-    leads === LeadState.Live || leads === LeadState.Asked ||
+    leads === LeadState.Live ||
     // A refused retry releases Lead but leaves Retaken. Only an ended retry used its slot.
     (leads === LeadState.Ended && await deps.redHeads.has(pr.pr, head, RedAct.Retaken))
   ) return

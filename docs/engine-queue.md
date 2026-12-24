@@ -1032,9 +1032,7 @@ included, and no conflict), and a fresh read decides the merge; any other waits 
 read of its own. After a push to main GitHub often answers `UNKNOWN` at first, so
 the pass asks again about those PRs alone, at most twice and starting no further read 7 seconds
 after it began. A failed batch or an error on one PR leaves the other results usable, and a failed
-re-read keeps the first answer. The pass rechecks lead ownership before using a snapshot. A head
-the owner was asked about is held with no separate read, cleanup or pending clock when its snapshot
-would hold it or shows a failed check that a fresh read keeps, whatever `mergeable` says. A fresh
+re-read keeps the first answer. The pass rechecks lead ownership before using a snapshot. A fresh
 read can drop a wip check, and a GitHub Actions run with a cancelled check when the head has a newer
 Actions run, so a head red only on those is read fresh. A red head that awaits diagnosis is held
 from its snapshot while its head and failed check addresses stay the same and every check is

@@ -552,17 +552,14 @@ export async function savePlan(
  */
 export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
   async lead(pr, head, item) {
-    const [row] = await sql<
-      { asked: boolean | null; led: boolean | null; status: RunStatus | null }[]
-    >`
-      SELECT bool_or(act = ${RedAct.Asked}) AS asked, bool_or(act = ${RedAct.Lead}) AS led,
+    const [row] = await sql<{ led: boolean | null; status: RunStatus | null }[]>`
+      SELECT bool_or(act = ${RedAct.Lead}) AS led,
         (SELECT status FROM runs WHERE issue = ${item} AND mode = ${RunMode.Lead}
           AND started_at >= (SELECT at FROM ci_red_heads
             WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Lead})
           ORDER BY started_at DESC LIMIT 1) AS status
       FROM ci_red_heads
-      WHERE pr = ${pr} AND head = ${head} AND act IN (${RedAct.Asked}, ${RedAct.Lead})`
-    if (row.asked) return LeadState.Asked
+      WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Lead}`
     if (!row.led) return LeadState.None
     return row.status !== null && row.status !== RunStatus.Running
       ? LeadState.Ended
