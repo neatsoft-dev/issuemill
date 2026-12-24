@@ -329,6 +329,22 @@ Deno.test(`a green bump PR of a repository whose merge_on_green is off stays ope
   })
 })
 
+Deno.test(`a green bump PR of a repository with no project row stays open and its release untouched`, async () => {
+  await withSchema(async (sql) => {
+    await sql`DELETE FROM queue_projects WHERE project = 'preact-components'`
+    const id = await release(sql, `bump-pr`)
+    const before = await row(sql, id)
+    const gh = fakeGh()
+    greenPr(gh)
+    const h = host(gh)
+    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
+      `release of ${UI} 1.5.0: ${PR} held: merging on green is off for this project`,
+    ])
+    expect(await row(sql, id)).toEqual(before)
+    expect([h.merges(), h.checks(), h.pushes()]).toEqual([0, 0, 0])
+  })
+})
+
 Deno.test(`a second pass after a crash after the merge or after the tag push merges and tags nothing twice`, async () => {
   await withSchema(async (sql) => {
     const id = await release(sql, `bump-pr`)
