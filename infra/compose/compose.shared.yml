@@ -396,8 +396,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: ${POSTGRES_EXPORTER_CPU_LIMIT}
-          memory: '${POSTGRES_EXPORTER_MEM_LIMIT}'
+          cpus: '${POSTGRES_EXPORTER_CPU_LIMIT:-1}'
+          memory: '${POSTGRES_EXPORTER_MEM_LIMIT:-512m}'
     depends_on:
       - db
 
@@ -541,14 +541,14 @@ services:
       # The VictoriaMetrics and VictoriaLogs data sources.
       - ../../infra/configs/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro,Z
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASS}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASS:-}
       # Grafana has no built-in VictoriaLogs data source; it downloads this plugin at first start.
       - GF_PLUGINS_PREINSTALL_SYNC=victoriametrics-logs-datasource@0.32.0
     deploy:
       resources:
         limits:
-          cpus: ${GRAFANA_CPU_LIMIT}
-          memory: '${GRAFANA_MEM_LIMIT}'
+          cpus: '${GRAFANA_CPU_LIMIT:-1}'
+          memory: '${GRAFANA_MEM_LIMIT:-512m}'
     logging:
       driver: json-file
       options:
@@ -571,7 +571,8 @@ services:
   # nodeexporter and cadvisor watch the whole host (its CPU, disk and network, and every
   # container's resources). On a shared server that duplicates the host's own monitoring, so they
   # start only with the `host-monitoring` profile: add it to COMPOSE_PROFILES in the env file.
-  # vmagent still lists their scrape jobs and shows them as down while they are off.
+  # vmagent still lists their scrape jobs and shows them as down while they are off. In
+  # development vmagent is off without `monitoring` or `telemetry`, so add one of them too.
   nodeexporter:
     container_name: ${PROJECT}-nodeexporter
     profiles: [host-monitoring]
@@ -590,8 +591,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: ${NODEEXPORTER_CPU_LIMIT}
-          memory: '${NODEEXPORTER_MEM_LIMIT}'
+          cpus: '${NODEEXPORTER_CPU_LIMIT:-1}'
+          memory: '${NODEEXPORTER_MEM_LIMIT:-512m}'
     logging:
       driver: json-file
       options:
@@ -612,8 +613,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: ${CADVISOR_CPU_LIMIT}
-          memory: '${CADVISOR_MEM_LIMIT}'
+          cpus: '${CADVISOR_CPU_LIMIT:-1}'
+          memory: '${CADVISOR_MEM_LIMIT:-512m}'
     logging:
       driver: json-file
       options:
@@ -815,6 +816,8 @@ services:
       - DB_NAME=${DB_NAME}
       - AUTH_COOKIE_SECRET=${AUTH_COOKIE_SECRET}
       - AUTH_PEPPER=${AUTH_PEPPER}
+      # The public demo (docs/demo.md): its public admin account signs in on the admin host only.
+      - DEMO_MODE=${DEMO_MODE:-}
       - DEV_EMAIL=${DEV_EMAIL}
       - DOMAIN=${DOMAIN}
       - TIMEZONE=${TIMEZONE}
@@ -1057,6 +1060,7 @@ services:
       - SPA_ERROR_REPORT_DSN=${SPA_ERROR_REPORT_DSN:-}
       - SPA_REALTIME=${SPA_REALTIME:-}
       - SPA_OFFLINE=${SPA_OFFLINE:-}
+      - SPA_NOTES=${SPA_NOTES:-}
       # The public demo (docs/demo.md) shows its line on the sign-in and sign-up pages.
       - SPA_DEMO=${DEMO_MODE:-}
       - SPA_GUEST=${GUEST_MODE:-}

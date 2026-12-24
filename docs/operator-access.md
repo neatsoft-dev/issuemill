@@ -50,7 +50,7 @@ and above open the admin app.
 Each change writes an audit row on the person naming `cli:user-role`.
 
 An administrator is made only by `operator:create`, by `user:role <address> administrator`, by the
-development seed, or on the public demo by `DEMO_ADMIN_PASSWORD` ([The public demo](demo.md)).
+development seed, or by the public demo's reset ([The public demo](demo.md)).
 
 ## Admin consoles
 

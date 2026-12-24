@@ -236,6 +236,37 @@ describe("the API's app", () => {
     expect((await app.request("http://admin.local/api/%6eotifications")).status).toBe(404)
   })
 
+  it("keeps the public demo's admin account from the engine, the socket, tokens and MCP on every host", async () => {
+    const reached: string[] = []
+    const app = await createApiApp({
+      write: () => {},
+      parseAuth: async (c, next) => {
+        c.set("auth", buildAuthData({ user: { id: 42 } }))
+        await next()
+      },
+      isProxyPeer: noProxy,
+      adminHost: "admin.local",
+      isPublicDemoAdmin: (userId) => Promise.resolve(userId === 42),
+    })
+    app.all("*", (c) => {
+      reached.push(c.req.path)
+      return c.json({ success: true })
+    })
+    const statusOn = async (host: string, method: string, path: string) =>
+      (await app.request(`http://${host}/api${path}`, { method })).status
+
+    for (const path of ["/engine/projects", "/engine/runs/1/stop", "/ws", "/tokens", "/mcp"]) {
+      for (const method of ["GET", "POST"]) {
+        expect([path, method, await statusOn("app.local", method, path)])
+          .toEqual([path, method, 401])
+        expect([path, method, await statusOn("admin.local", method, path)])
+          .toEqual([path, method, 404])
+      }
+    }
+    expect(reached).toEqual([])
+    expect(await statusOn("admin.local", "GET", "/admin/users")).toBe(200)
+  })
+
   it("answers 404 to sign-up on every host without the SPA, and keeps the admin host's sign-in", async () => {
     const app = await createApiApp({
       write: () => {},

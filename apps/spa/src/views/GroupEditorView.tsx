@@ -22,7 +22,7 @@ import { GroupBillingView } from "./BillingViews.tsx"
 import { GroupActivityView } from "./GroupActivityView.tsx"
 import { toasts } from "../state/toasts.ts"
 import { isSpaPath } from "./spa-paths.ts"
-import { currentLayer } from "../modules.ts"
+import { currentLayer, notesOn } from "../modules.ts"
 import { isolate } from "@spy4x/preact-ui/bdi"
 
 const network = createOnlineStatus()
@@ -288,7 +288,7 @@ function ExistingGroup({ groupId, tab }: { groupId: string; tab: GroupTab }) {
           navigate(SCREEN_PATHS.groups)
         })}
       moveTargets={moveTargetsOf(store.groups.value, groupId)}
-      onMoveAll={(toGroupId) => void store.moveAll(groupId, toGroupId)}
+      onMoveAll={notesOn() ? (toGroupId) => void store.moveAll(groupId, toGroupId) : undefined}
       movingAll={working?.groupId === groupId && working.action === "moveAll"}
       moveAllError={failure?.action === "moveAll" ? failure.message : null}
       moveAllResult={movedAll &&

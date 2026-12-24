@@ -66,6 +66,7 @@ import {
   requestDataExport,
 } from "@server/auth/data-export.ts"
 import { createAdminRoute } from "./routes/admin/+routes.ts"
+import { isRestrictedInDemo, retirePublicDemoAdmin } from "./services/demo-admin.ts"
 import { adminModuleRoutes } from "./routes/admin/registry.ts"
 import { createAdminOwnPreferencesRoute } from "./routes/admin/own-preferences.ts"
 import { preferencesDefinition } from "@domain/identity"
@@ -168,6 +169,13 @@ const errorReporter = createErrorReporter({
   maxPerSession: 100,
   windowMs: 60 * 60 * 1000,
 })
+// The public demo's admin account (docs/demo.md) is looked up on each request: the nightly reset
+// gives it a new id. Off the demo no request looks it up: it is retired here, before the API
+// answers anything, and a failure stops the start.
+if (!config.demo) await retirePublicDemoAdmin(db)
+const isPublicDemoAdmin = config.demo
+  ? (userId: number) => isRestrictedInDemo(sql, userId)
+  : undefined
 // Every route stands behind the security headers, the base middleware and the page-user check
 // (`./app.ts`).
 const app = await createApiApp({
@@ -177,6 +185,7 @@ const app = await createApiApp({
   reportError: (error, context) => void errorReporter.report(error, context),
   adminHost: config.adminDomain,
   spa: config.spa,
+  isPublicDemoAdmin,
   isProxyPeer: createProxyPeers({
     hosts: config.proxyHosts.length > 0 ? config.proxyHosts : DEFAULT_PROXY_HOSTS,
     onError: (host, error) => log(`error: could not look up the proxy ${host}`, error),
@@ -243,6 +252,7 @@ app.route(
     }),
     emailCodeFailures: createEmailCodeFailures({ sql }),
     requestEmailCode: (userId, email) => enqueueEmailCodeMail(sql, userId, email),
+    demo: config.demo ? { adminHost: config.adminDomain } : null,
   }),
 )
 app.route(
@@ -445,6 +455,7 @@ app.route(
           preferencesDefinition.resolve(await db.preferences.store.read(String(userId))),
       }),
     ),
+    isPublicDemoAdmin,
   }),
 )
 // Awaited here so a missing VAPID keys file stops the API at start-up, not at the first push call.

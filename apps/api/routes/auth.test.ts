@@ -20,6 +20,8 @@ import { PASSWORD_LOCK_POLICY } from "../services/password-failures.ts"
 import { PasswordLockedError } from "../services/password-locked.ts"
 import type { RateLimitStore } from "@spy4x/platform/rate-limit"
 import { createAuthRoute } from "./auth.ts"
+import { DEMO_ADMIN_ELSEWHERE } from "../middlewares/admin-host.ts"
+import { PUBLIC_DEMO_ADMIN } from "@server/auth/demo-accounts.ts"
 import { apiError } from "../_testing/api-error.ts"
 import {
   anonymousRoutes,
@@ -758,5 +760,135 @@ describe("password/check budgets around the device cookie (#77)", () => {
     expect(response.status).toBe(500)
     expect(calls).toEqual([])
     expect(passwordFailureCalls).toEqual([])
+  })
+})
+
+describe("auth routes on the public demo (docs/demo.md)", () => {
+  /** The request's own host, so the test's same-origin headers still pass the mutation guard. */
+  const HERE = new URL(API_URL).host
+  const demoLogin = { login: ` Demo-Admin@Example.com `, password: PUBLIC_DEMO_ADMIN.password }
+  const checkPassword = (
+    app: ReturnType<typeof buildApp>["app"],
+    body: unknown,
+    headers: Record<string, string> = {},
+  ) =>
+    app.request(`${API_URL}/auth/password/check`, {
+      method: "POST",
+      headers: {
+        ...sameOriginWithoutCookieHeaders,
+        "content-type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    })
+
+  it("publishes the public admin account only while the demo is on", async () => {
+    const off = buildApp(null).app
+    const on = buildApp(null, { demo: { adminHost: HERE } }).app
+
+    expect(await (await off.request(`${API_URL}/auth/demo`)).json()).toEqual({ admin: null })
+    expect(await (await on.request(`${API_URL}/auth/demo`)).json()).toEqual({
+      admin: { email: PUBLIC_DEMO_ADMIN.email, password: PUBLIC_DEMO_ADMIN.password },
+    })
+  })
+
+  it("refuses the public admin account's sign-in outside the admin host, password unchecked", async () => {
+    for (const adminHost of [`admin.example.com`, null]) {
+      const { app, calls } = buildApp(null, { demo: { adminHost } })
+      const response = await checkPassword(app, demoLogin)
+
+      expect(response.status).toBe(403)
+      expect(await apiError(response)).toMatchObject({
+        message: DEMO_ADMIN_ELSEWHERE,
+        reason: "DEMO_ADMIN_ELSEWHERE",
+      })
+      expect(calls).toEqual([])
+    }
+  })
+
+  it("signs the public admin account in on the admin host, with no lock on its name", async () => {
+    const { app, passwordFailureCalls } = buildApp(null, {
+      demo: { adminHost: HERE },
+      passwordLockedForMs: 60_000,
+    })
+
+    expect((await checkPassword(app, demoLogin)).status).toBe(200)
+    expect(passwordFailureCalls).toEqual([])
+  })
+
+  it("gives the public admin account no device cookie", async () => {
+    const { app } = buildApp(null, { demo: { adminHost: HERE } })
+    const response = await checkPassword(app, demoLogin)
+
+    expect(response.status).toBe(200)
+    expect(response.headers.getSetCookie().filter((line) => line.startsWith("sign_in_device=")))
+      .toEqual([])
+  })
+
+  it("spends the address's strict budget on every try at the public admin account", async () => {
+    for (const adminHost of [HERE, `admin.example.com`]) {
+      const { app, calls } = buildApp(null, {
+        demo: { adminHost },
+        rateLimits: createAuthRateLimits({
+          windowMs: 60_000,
+          strictLimit: 3,
+          limit: 1_000,
+          otpWindowMs: 900_000,
+          otpLimit: 1_000,
+          store: memoryStore,
+          onStoreError: () => {},
+        }),
+      })
+      const statuses: number[] = []
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const response = await checkPassword(app, demoLogin, { "x-real-ip": "192.0.2.1" })
+        statuses.push(response.status)
+      }
+
+      const allowed = adminHost === HERE ? 200 : 403
+      expect(statuses).toEqual([allowed, allowed, allowed, 429])
+      expect(calls.length).toBe(adminHost === HERE ? 3 : 0)
+    }
+  })
+
+  it("answers a wrong password for the public admin account with 401 and counts nothing", async () => {
+    const { app, passwordFailureCalls } = buildApp(null, {
+      demo: { adminHost: HERE },
+      succeed: false,
+    })
+
+    expect((await checkPassword(app, demoLogin)).status).toBe(401)
+    expect(passwordFailureCalls).toEqual([])
+  })
+
+  it("refuses the public admin account's published password while the demo is off, unchecked", async () => {
+    const { app, calls, passwordFailureCalls } = buildApp(null, {
+      demo: null,
+      rateLimits: createAuthRateLimits({
+        windowMs: 60_000,
+        strictLimit: 3,
+        limit: 1_000,
+        otpWindowMs: 900_000,
+        otpLimit: 1_000,
+        store: memoryStore,
+        onStoreError: () => {},
+      }),
+    })
+    const statuses: number[] = []
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const response = await checkPassword(app, demoLogin, { "x-real-ip": "192.0.2.1" })
+      statuses.push(response.status)
+      expect(response.headers.getSetCookie()).toEqual([])
+    }
+
+    expect(statuses).toEqual([401, 401, 401, 429])
+    expect(calls).toEqual([])
+    expect(passwordFailureCalls).toEqual([])
+  })
+
+  it("treats other names as usual on the demo", async () => {
+    const other = buildApp(null, { demo: { adminHost: `admin.example.com` } })
+    expect((await checkPassword(other.app, credentials)).status).toBe(200)
+    expect(other.passwordFailureCalls).toEqual([`begin`, `refund`])
   })
 })

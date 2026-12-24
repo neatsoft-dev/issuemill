@@ -21,8 +21,8 @@ default, never a value to keep for a secret.
 | `DEV_EMAIL`            | The contact address sent with web push messages. The API refuses to start without it.                        | `dev@example.com`  |                                                |
 | `DENO_LOG`             | How much the API and the worker log: `info`, or `debug`, which logs every request.                           | `info`             | [Load tests](load-tests.md)                    |
 | `COMPOSE_BAKE`         | Docker Compose's own setting: build the images with Bake.                                                    | `true`             |                                                |
-| `COMPOSE_PROFILES`     | The optional parts Compose starts, comma-separated. The profiles are below.                                  | `files` |                                                |
-| `MPA_DOMAIN`           | The website's host, with the `mpa` profile. The API links to it; empty without the website.                   | empty              | [The three apps](apps.md#deploy-the-website)   |
+| `COMPOSE_PROFILES`     | The optional parts Compose starts, comma-separated. The profiles are below.                                  | `files`            |                                                |
+| `MPA_DOMAIN`           | The website's host, with the `mpa` profile. The API and the worker link to it; empty without the website.    | empty              | [The three apps](apps.md#deploy-the-website)   |
 | `MPA_REDIRECT_RULE`    | Production only: a Traefik rule for hosts redirected to `MPA_DOMAIN`. Empty matches nothing.                 | empty              | [Certificates](certificates.md)                |
 | `MPA_UMAMI_ORIGIN`     | The website's self-hosted Umami. Set both Umami values or neither.                                           | empty              | [Analytics](analytics.md)                      |
 | `MPA_UMAMI_WEBSITE_ID` | The website's id in that Umami. It is public.                                                                | empty              | [Analytics](analytics.md)                      |
@@ -122,9 +122,8 @@ To send to another server, use `telemetry` instead of `monitoring` and set the t
 
 ### Container limits
 
-Each monitoring container has a CPU and a memory limit. The first six pairs below are optional:
-the values shown are Compose's defaults. The last four have no default, so keep them in the env
-file.
+Each monitoring container has a CPU and a memory limit. Every pair below is optional: the values
+shown are Compose's defaults.
 
 | Containers (CPU, memory limit)                               | Value         |
 | ------------------------------------------------------------ | ------------- |
@@ -156,7 +155,7 @@ file.
 | `AUTH_PEPPER`                            | Mixed into every password hash. At least 32 characters.                                           | secret           | [Deploy](deploy.md#the-env-file)          |
 | `SEED_PASSWORD`                          | The development administrator's password for `db:seed` and `db:reset`, 8 to 50 characters.        | secret           | [Development](development.md)             |
 | `DEMO_MODE`                              | `true` runs the public demo: a nightly wipe and sample data. Never with real users.               | empty            | [The public demo](demo.md)                |
-| `DEMO_ADMIN_PASSWORD`                    | With `DEMO_MODE=true`, the password of `admin@example.com` after every reset. Unset: no operator. | empty            | [The public demo](demo.md)                |
+| `DEMO_ADMIN_PASSWORD`                    | With `DEMO_MODE=true`, the password of `admin@example.com` after every reset. Unset: only the public administrator. | empty            | [The public demo](demo.md)                |
 | `GUEST_MODE`                             | "Try it now" without signing up. On unless `false`.                                               | empty            | [Guests](guests.md)                       |
 | `SIGN_UP`                                | `open`: anyone may make an account. `invite`: only invited people; also turns guests off.          | empty            | [Deploy](deploy.md#who-may-sign-up)       |
 | `SPA`                                    | The signed-in app. On unless `false`, which also closes sign-up.                                  | empty            | [The three apps](apps.md#without-the-spa) |
@@ -262,6 +261,7 @@ routes answer 404. Register `https://<DOMAIN>/api/auth/google/callback`, or `/gi
 | `SPA_ERROR_REPORT_DSN`           | The same for the browser. Public; the SPA container reads it on start, so a restart applies it.     | [The stack](stack.md#error-tracking) |
 | `SPA_REALTIME`                   | `false` or `0` turns the WebSocket off: the page uses HTTP and checks for changes every 30 seconds. | [Offline](offline.md)                |
 | `SPA_OFFLINE`                    | `false` or `0` turns the offline layer off: no device copy and no queue of writes.                  | [Offline](offline.md)                |
+| `SPA_NOTES`                      | `false` or `0` hides the notes screens. Set it together with the API's `NOTES=false`.               |                                      |
 | `SPA_CPU_LIMIT`, `SPA_MEM_LIMIT` | The SPA container's limits. Example: `4`, `4G`, which the development Vite server needs.            |                                      |
 | `ADMIN_DEV_MEM_LIMIT` | The development admin container's memory limit, for its Vite server. `1G` when empty. |  |
 

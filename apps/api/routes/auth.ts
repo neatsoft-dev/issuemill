@@ -19,6 +19,8 @@ import { passwordFailureSubject } from "@api/services/password-failures.ts"
 import { deviceFailureSubject, type SignInDevice } from "@api/services/sign-in-device.ts"
 import { PasswordLockedError, passwordLockedMessage } from "@api/services/password-locked.ts"
 import { errorResponse, validationResponse } from "../services/error-response.ts"
+import { DEMO_ADMIN_ELSEWHERE, isAdminHost } from "../middlewares/admin-host.ts"
+import { isPublicDemoAdminLogin, PUBLIC_DEMO_ADMIN } from "@server/auth/demo-accounts.ts"
 import { authSignInSchema } from "@domain/identity"
 import { signInAnswer, signUpClosed, tooMany } from "./auth-answers.ts"
 import { SignUpClosedError } from "@api/services/sign-up-gate.ts"
@@ -56,6 +58,19 @@ export interface AuthRouteDependencies {
   emailCodeFailures: Lockout
   /** Queues a mail with a new code for `email`, the address the user's account must prove. */
   requestEmailCode(userId: number, email: string): Promise<void>
+  /**
+   * The public demo (docs/demo.md), or `null` when it is off: the admin app's host, where the
+   * public admin account ({@link PUBLIC_DEMO_ADMIN}) signs in. Elsewhere, and
+   * everywhere while the demo is off, its sign-in is refused, and the admin host gate
+   * (`createAdminHostGate`) answers its session 401 on any other host.
+   */
+  demo?: { adminHost: string | null } | null
+}
+
+/** What `GET /auth/demo` publishes on the demo: the public admin account's address and password. */
+const DEMO_ADMIN_CREDENTIALS = {
+  email: PUBLIC_DEMO_ADMIN.email,
+  password: PUBLIC_DEMO_ADMIN.password,
 }
 
 /** The answer when a device has spent its sign-in budget (`rateLimits.deviceSignIn`). */
@@ -86,7 +101,8 @@ async function behind(
 
 /** The `/auth` routes of the password sign-in, each flow mounted in the order its gate needs. */
 export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
-  const { signIn, emit, mutationGuards, rateLimits, passwordFailures, signInDevice } = deps
+  const { signIn, emit, mutationGuards, rateLimits, passwordFailures, signInDevice, demo = null } =
+    deps
   const { isAuthenticated1FA, isAuthenticated2FA } = signIn.auth
   return new Hono<APIContext>()
     // A password check of a signed-in step while the account is locked, and a step that would
@@ -96,6 +112,8 @@ export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
       if (!(error instanceof PasswordLockedError)) throw error
       return tooMany(c, error.retryAfterMs, passwordLockedMessage(error.retryAfterMs))
     })
+    // The public demo's admin account, for the admin app's sign-in page: published, no secret.
+    .get(`/demo`, rateLimits.normal, (c) => c.json({ admin: demo ? DEMO_ADMIN_CREDENTIALS : null }))
     .post(`/sign-out`, mutationGuards.anonymous, rateLimits.normal, async (c) => {
       const authData = c.get("auth")
       await signIn.signOut(c)
@@ -129,6 +147,22 @@ export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
         (error: unknown) => ({ parsed: null, error }),
       )
       const credentials = read.parsed?.data
+      if (credentials && isPublicDemoAdminLogin(credentials.login)) {
+        // Its password is published, so it gets no lock and no device cookie: a visitor's wrong
+        // guesses must not lock the others out, and knowing it proves nothing about a device. Only
+        // the strict budget of the network address holds. With the demo off nobody signs in to it.
+        return await behind(c, rateLimits.strictByIp, async () => {
+          if (!demo) return wrongPassword(c)
+          if (!isAdminHost(c.req.url, demo.adminHost)) {
+            return errorResponse(c, `forbidden`, {
+              message: DEMO_ADMIN_ELSEWHERE,
+              reason: `DEMO_ADMIN_ELSEWHERE`,
+            })
+          }
+          const signedIn = await signIn.signIn(c, credentials.login, credentials.password)
+          return signedIn ? signInAnswer(c, signedIn) : wrongPassword(c)
+        })
+      }
       const deviceId = credentials ? await signInDevice.recognise(c, credentials.login) : null
       if (credentials && deviceId !== null) {
         const decision = await rateLimits.deviceSignIn(deviceId)

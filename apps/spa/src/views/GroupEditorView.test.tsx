@@ -7,6 +7,7 @@ import { GroupRole } from "@domain/groups"
 import { GroupTab } from "@ui/group-editor-screen.tsx"
 import { createTranslator } from "@spy4x/platform/universal/i18n"
 import appEn from "@i18n/app/en.ts"
+import { configureModules } from "../modules.ts"
 import { billingStore } from "../state/billing.ts"
 import { groupsStore } from "../state/groups.ts"
 import { invitationsStore } from "../state/invitations.ts"
@@ -49,6 +50,7 @@ const render = (groupId: string | null, tab = GroupTab.GENERAL) =>
 
 describe("GroupEditorView", () => {
   afterEach(() => {
+    configureModules({})
     groupsStore.reset()
     membersStore.reset()
     billingStore.reset()
@@ -74,6 +76,14 @@ describe("GroupEditorView", () => {
 
     expect(html).toContain("Secret Team")
     expect(html).toContain("Admin")
+  })
+
+  it("offers to move everything to another group only while the notes are on", () => {
+    groupsStore.groups.value = [known, { ...known, id: strangerId, name: "Other Team" }]
+
+    expect(render(known.id)).toContain(`data-e2e="group-move-all-open"`)
+    configureModules({ notes: false })
+    expect(render(known.id)).not.toContain(`data-e2e="group-move-all-open"`)
   })
 
   it("draws the create page with empty fields and Create group for no group id", () => {

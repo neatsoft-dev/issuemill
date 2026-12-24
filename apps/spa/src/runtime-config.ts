@@ -7,7 +7,8 @@ import { loadRuntimeConfig as loadConfigFile } from "@spy4x/platform/browser/run
  * is optional: a missing one means "the default". A key not named here is dropped.
  *
  * `realtime` and `offline` switch the WebSocket module and the local-data module off when they are
- * `false` (`apps/spa/src/modules.ts`, ADR 003); both run by default. `demo` is `true` only while
+ * `false` (`apps/spa/src/modules.ts`, ADR 003); both run by default. `notes` turns the notes
+ * example off in the same way, with the API's `NOTES=false` (docs/settings.md). `demo` is `true` only while
  * the public demo is on (docs/demo.md); any other value leaves it off. `guest` is `false` only
  * when guest accounts are off (docs/guests.md); "Try it now" shows otherwise. `signUp` is `false`
  * only for the text `invite`, when an account needs an invitation (docs/deploy.md, "Who may sign
@@ -19,6 +20,7 @@ const RuntimeConfigSchema = type({
   "errorReportDsn?": "string",
   "realtime?": moduleSwitch("realtime"),
   "offline?": moduleSwitch("offline"),
+  "notes?": moduleSwitch("notes"),
   "demo?": type("unknown").pipe((value): boolean => String(value) === "true"),
   "guest?": type("unknown").pipe((value): boolean => String(value).toLowerCase() !== "false"),
   "signUp?": type("unknown").pipe((value): boolean => value !== "invite"),

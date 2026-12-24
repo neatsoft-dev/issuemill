@@ -45,6 +45,8 @@ const REASONS: Record<ErrorReason, true> = {
   CHAT_IMAGE_UNREADABLE: true,
   CHAT_INVALID: true,
   CHAT_NOT_FOUND: true,
+  DEMO_ADMIN_ELSEWHERE: true,
+  DEMO_REFUSED: true,
   ENGINE_ADMIN_ONLY: true,
   expired: true,
   FILE_CONTENT: true,

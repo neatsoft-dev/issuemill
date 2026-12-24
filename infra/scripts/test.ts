@@ -190,6 +190,7 @@ export const GROUPS: TestGroup[] = [
       `tests/api-error-shape.test.ts`,
       `tests/api-spa-switch.test.ts`,
       `tests/api-notes-switch.test.ts`,
+      `tests/api-demo-admin-switch.test.ts`,
       `tests/api-handler-registration.test.ts`,
     ],
   },
@@ -226,6 +227,7 @@ export const GROUPS: TestGroup[] = [
       `tests/compose-host-redirects.test.ts`,
       `tests/compose-runtime.test.ts`,
       `tests/compose-deno-dir.test.ts`,
+      `tests/compose-profiles.test.ts`,
     ],
   },
   {

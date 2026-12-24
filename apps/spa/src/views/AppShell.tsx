@@ -5,6 +5,7 @@ import { matchRoute, useLocation, useRouter, useSearch } from "wouter-preact"
 import { canMutateNotes } from "@domain/groups"
 import { canOpenAdmin, pictureUrl, shownPictureId } from "@domain/identity"
 import {
+  homePath,
   NOTE_PATHS,
   profilePath,
   PROJECT_NEW_PATH,
@@ -41,10 +42,10 @@ import {
   RUNS_SEARCH_COMMAND,
   spaShortcutRows,
 } from "./shortcuts.ts"
-import { SPA_ROUTE_PATHS } from "./spa-paths.ts"
+import { spaRoutePaths } from "./spa-paths.ts"
 import { hasFinePointer, singleKeys, useShortcuts } from "@platform/shortcuts.ts"
 import type { SessionUser } from "../state/session.ts"
-import { reviewConflicts, type UnsentWait, watchUnsentChanges } from "../modules.ts"
+import { notesOn, reviewConflicts, type UnsentWait, watchUnsentChanges } from "../modules.ts"
 import { signOutRedirect } from "./sign-in-gate.ts"
 import { languageChoice } from "./language-choice.ts"
 import { UnsentSignOut } from "./UnsentSignOut.tsx"
@@ -173,12 +174,12 @@ function useSignOut(guest: boolean): { onSignOut: () => void; dialog: ComponentC
           onReview={(groupId) => {
             close()
             // The notes page of that group shows the conflicts with their choices; focus lands on
-            // them.
+            // them. With the notes off there is no such page: the app's first page opens.
             if (groupId) {
               reviewConflicts(groupId)
               void selectionStore.select(groupId)
             }
-            navigate(NOTE_PATHS.list)
+            navigate(homePath(notesOn()))
           }}
         />
       )
@@ -237,7 +238,8 @@ function NewNoteLayer({ navigate }: { navigate: (href: string) => void }) {
  * Wires the signed-in `AppFrame` to this app's router, stores and `signOut`: Now's count of what
  * needs the owner, the name and address for the account menu, the command palette, the keyboard
  * shortcuts and, for the operator, the decision dock. The New note dialog
- * stays mounted for Seed's notes pages, which open it themselves.
+ * stays mounted for Seed's notes pages, which open it themselves. With the notes off (`notesOn`)
+ * it is not mounted, and no note page is routed.
  */
 export function AppShell(
   { user, wsStatus, children }: {
@@ -250,7 +252,8 @@ export function AppShell(
   // An address no route answers shows the not-found page, which belongs to no section, so the rail
   // marks no entry there (`/limits/x/y` is not inside Limits).
   const { parser } = useRouter()
-  const routed = SPA_ROUTE_PATHS.some((path) => matchRoute(parser, path, location)[0])
+  const notes = notesOn()
+  const routed = spaRoutePaths(notes).some((path) => matchRoute(parser, path, location)[0])
   const t = useAppText()
   const guest = isGuestSession(user)
   const operator = canOpenAdmin(user.role)
@@ -300,7 +303,7 @@ export function AppShell(
           pageCommands={pageCommands(t, {
             overview: Boolean(overviewPageActions.value),
             benchmark: Boolean(benchmarkPageActions.value),
-            noteEditor: noteEditorPageActions.value,
+            noteEditor: notes ? noteEditorPageActions.value : null,
             now: nowPageActions.value?.rows,
             runs: runsPageActions.value,
             project: projectPageActions.value,
@@ -369,7 +372,7 @@ export function AppShell(
           onClose={() => guestRefusal.value = null}
         />
       )}
-      <NewNoteLayer navigate={navigate} />
+      {notes && <NewNoteLayer navigate={navigate} />}
       {operator && <DecisionDockView />}
     </AppFrame>
   )

@@ -55,11 +55,41 @@ Defined in `infra/compose/`:
 - **node-exporter, cAdvisor** - watch the whole host (CPU, disk, network, every container's
   resources). Behind the `host-monitoring` compose profile, off by default so a shared server
   does not get a second copy of its own monitoring. vmagent keeps their scrape jobs and shows
-  them as down while they are off.
+  them as down while they are off. In development vmagent is off too, so `host-monitoring` goes
+  with `monitoring` or `telemetry` there; alone it starts exporters nothing reads.
 - Images are pinned to a version tag, and PgBouncer's to a digest too, since every query passes
   through it; change a pin on purpose, not by a moving `latest`. The one moving tag is the nginx
   base of the SPA and admin images (`nginx-unprivileged:stable-alpine`).
 - Traefik router, service and middleware names all end in `-${PROJECT}`.
+
+## Optional parts
+
+The app needs only Postgres, PgBouncer, Valkey, the migration, the API, the worker and the SPA, the
+must-haves. Every other part has up to three modes, picked in the env file: **bundled**
+(this project runs it), **external** (the project uses an instance elsewhere, such as a stack
+shared by several projects on the host) and **off** (nothing of it runs and nothing retries).
+Monitoring has no "off" in production: vmagent, Vector, its socket proxy and the Postgres exporter
+always run there, whatever the profiles say.
+
+| Part | Bundled | External | Off |
+| ---- | ------- | -------- | --- |
+| Monitoring ("Monitoring" below) | `monitoring` in `COMPOSE_PROFILES`; `VM_REMOTE_WRITE_URL=` and `VLOGS_URL=` empty | `telemetry` in `COMPOSE_PROFILES`, not `monitoring`; `VM_REMOTE_WRITE_URL=https://…/api/v1/write`, `VLOGS_URL=https://…` and their user names and passwords | development only: neither `monitoring` nor `telemetry` |
+| Host metrics (node-exporter, cAdvisor) | `host-monitoring`, in development next to `monitoring` or `telemetry` | leave `host-monitoring` out; the host's own exporters report it | leave `host-monitoring` out |
+| Error tracking ("Error tracking" below) | not in Compose | `ERROR_REPORT_DSN=https://…` and `SPA_ERROR_REPORT_DSN=https://…` | both empty |
+| Files ([files.md](files.md)) | `files` in `COMPOSE_PROFILES`; `S3_ENDPOINT=`, `S3_PUBLIC_ENDPOINT=`, `S3_BUCKET=` empty | leave `files` out; the six `S3_*` settings name the store | not yet: see below |
+| Backup ([backups.md](backups.md)) | `backup` in `COMPOSE_PROFILES`; `BACKUP_RESTIC_REPOSITORY=…`, `BACKUP_RESTIC_PASSWORD=…` | none | leave `backup` out |
+| Traefik | `deno task proxy:start` (`compose.proxy.yml`); `deno task dev` starts it too | a container named `traefik` already on the `proxy` network | none: the apps need a proxy |
+| Website ([apps.md](apps.md)) | `mpa` in `COMPOSE_PROFILES`; `MPA_DOMAIN=…` | none | leave `mpa` out |
+| Admin app ([apps.md](apps.md)) | `admin` in `COMPOSE_PROFILES`; `ADMIN_DOMAIN=…` | none | leave `admin` out |
+
+The lines of a part left out may stay in the env file or go, since every one of them has a default.
+`tests/compose-profiles.test.ts` holds each profile to the services it starts.
+
+**Files have no "off" yet.** Without the `files` profile and without another store, the API starts,
+but its health route waits two seconds for a store that does not answer and reports
+`"files": false`. The container's health probe gives up at the same two seconds, so the API turns
+unhealthy and Traefik stops routing to it: the SPA loads, and every `/api` call answers 404. Keep
+the bundled Garage or name another store until the API can run without one.
 
 ## Database connections
 
@@ -151,6 +181,7 @@ so an unclean kill loses up to about two minutes of it.
 **External**: use `telemetry` instead of `monitoring` in `COMPOSE_PROFILES` and name the other server:
 
 ```sh
+COMPOSE_PROFILES=telemetry
 VM_REMOTE_WRITE_URL=https://metrics.example.com/api/v1/write
 VM_REMOTE_WRITE_USERNAME=...
 VM_REMOTE_WRITE_PASSWORD=...
@@ -160,9 +191,9 @@ VLOGS_PASSWORD=...
 ```
 
 The user names and passwords are HTTP basic auth; leave them empty for a server that asks for
-none. A password may hold any character. None of the five bundled containers starts; but Compose
-does not stop one that is already running when its profile is turned off, so a project that ran
-the bundled mode before removes them once, by name:
+none. A password may hold any character. Only the collectors start, none of the five bundled
+containers; but Compose does not stop one that is already running when its profile is turned off,
+so a project that ran the bundled mode before removes them once, by name:
 
 ```sh
 deno task compose rm --stop --force victoriametrics victorialogs vmalert alertmanager grafana
@@ -369,7 +400,8 @@ baked into the build; the container writes them to `/config.json` when it starts
 - **The allow list:** `apps/spa/public-env.allow` names the only container variables that reach the
   file (`SPA_ENV` as `env`, `SPA_ERROR_REPORT_DSN` as `errorReportDsn`, and the module switches
   `SPA_REALTIME` as `realtime` and `SPA_OFFLINE` as `offline`; `docs/offline.md`, "Switching a
-  module off"; `SPA_DEMO` as `demo`, set from `DEMO_MODE`; `docs/demo.md`; `SPA_GUEST` as `guest`,
+  module off"; `SPA_NOTES` as `notes`, set with the API's `NOTES`; `docs/settings.md`; `SPA_DEMO`
+  as `demo`, set from `DEMO_MODE`; `docs/demo.md`; `SPA_GUEST` as `guest`,
   set from `GUEST_MODE`; `docs/guests.md`; `SPA_SIGN_UP` as `signUp`, set from `SIGN_UP`;
   `docs/deploy.md`, "Who may sign up"; and `SPA_SITE` as `site`, set from `MPA_DOMAIN`). Anything
   else in the container's environment is ignored. The file goes to every visitor's browser, so list

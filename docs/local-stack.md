@@ -71,8 +71,10 @@ stop the stack with `deno task compose down` before removing `monitoring` and `t
 | `host-monitoring` | node-exporter and cAdvisor. They watch the whole machine, so they are off        |
 | `admin`, `mpa`    | The admin app and the public website ([the three apps](apps.md))                 |
 
-With `telemetry`, set `VM_REMOTE_WRITE_URL` and `VLOGS_URL` to send metrics and logs to a
-monitoring server you already have. [The stack guide](stack.md#monitoring) describes both modes.
+With `telemetry` instead of `monitoring`, set `VM_REMOTE_WRITE_URL` and `VLOGS_URL` to send
+metrics and logs to a monitoring server you already have; with neither, nothing is collected here,
+while production always collects. [The stack guide](stack.md#optional-parts) lists the modes of
+every optional part.
 Grafana's sign-in is in [Admin consoles](operator-access.md#admin-consoles).
 
 ## Migrations

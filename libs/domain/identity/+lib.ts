@@ -417,7 +417,8 @@ export enum AuthAuditEventType {
   /**
    * An operator blocked the person: every session ended and no sign-in is let in.
    * `identifier` names the operator (`operator:<id>`). An operator ending all of a person's
-   * sessions writes {@link SESSIONS_ENDED} with the same `identifier`.
+   * sessions writes {@link SESSIONS_ENDED} with the same `identifier`. `demo-mode-off` is no
+   * operator: the API blocked the public demo's administrator (docs/demo.md).
    */
   USER_BLOCKED = 16,
   /** An operator unblocked the person. `identifier` names the operator, as for `USER_BLOCKED`. */
