@@ -4,6 +4,7 @@ import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { OLD_ENGINE_UNIT } from "@server/engine-queue/starter.ts"
+import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import {
   type CommandAnswer,
   dryArgs,
@@ -42,9 +43,17 @@ interface Facts {
   signals?: CommandAnswer
   start?: Outcome
   answer?: CommandAnswer
+  /** When the newest review run of each checkout started. */
+  lastStarts?: Record<string, Date>
+  /** What a start throws. */
+  startThrows?: string
+  /** What reading the projects throws. */
+  reviewsThrows?: string
+  push?: PushOutcome
 }
 
 interface Calls {
+  pushes: Push[]
   starts: StartInput[]
   signals: { cwd: string; out: string }[]
   asks: { args: string[]; brief: string; cwd: string }[]
@@ -56,9 +65,9 @@ interface Calls {
 
 /** The review over fakes. */
 function deps(facts: Facts = {}): { deps: ReviewDeps; calls: Calls } {
-  const calls: Calls = { starts: [], signals: [], asks: [], exists: [], order: [] }
+  const calls: Calls = { pushes: [], starts: [], signals: [], asks: [], exists: [], order: [] }
   const text = (path: string): string | null => {
-    const project = PROJECTS.find((name) => path.startsWith(`${cwdOf(name)}/`))
+    const project = [...PROJECTS, `apex`, `mill`].find((name) => path.startsWith(`${cwdOf(name)}/`))
     if (!project || (facts.briefless ?? []).includes(project)) return null
     if (path === `${cwdOf(project)}/${SIGNALS_BRIEF}`) return BRIEF
     if (path === `${cwdOf(project)}/.signals/2026-12-02/signals.md`) return SUMMARY
@@ -76,7 +85,15 @@ function deps(facts: Facts = {}): { deps: ReviewDeps; calls: Calls } {
         return Promise.resolve(facts.lastReview?.[cwd] ?? null)
       },
       dayCost: () => Promise.resolve(facts.dayCost ?? 0),
-      reviews: () => Promise.resolve(facts.reviews ?? PROJECTS),
+      reviews: () =>
+        facts.reviewsThrows
+          ? Promise.reject(new Error(facts.reviewsThrows))
+          : Promise.resolve(facts.reviews ?? PROJECTS),
+      lastStarts: () => Promise.resolve(new Map(Object.entries(facts.lastStarts ?? {}))),
+      push: (push) => {
+        calls.pushes.push(push)
+        return Promise.resolve(facts.push ?? { sent: true, detail: `sent to ENGINE_NTFY_TOPIC` })
+      },
       readText: (path) => Promise.resolve(text(path)),
       exists: (path) => {
         calls.exists.push(path)
@@ -89,6 +106,7 @@ function deps(facts: Facts = {}): { deps: ReviewDeps; calls: Calls } {
       start: (input) => {
         calls.starts.push(input)
         calls.order.push(`start ${input.cwd}`)
+        if (facts.startThrows) return Promise.reject(new Error(facts.startThrows))
         return Promise.resolve(facts.start ?? STARTED)
       },
       exclusive: async (project, fn) => {
@@ -209,6 +227,7 @@ Deno.test(`the old engine, a deploy or the engine's pause stops every review, wi
     expect(outcome.text.startsWith(`review: `)).toBe(true)
     expect(calls.starts).toEqual([])
     expect(calls.signals).toEqual([])
+    expect(calls.pushes).toEqual([])
   }
 })
 
@@ -224,6 +243,7 @@ Deno.test(`a project's group hold, or a review there in the last 20 hours, skips
   })
   expect(calls.starts).toEqual([])
   expect(calls.signals).toEqual([])
+  expect(calls.pushes).toEqual([])
 })
 
 Deno.test(`a review that started 21 hours ago lets the next one start`, async () => {
@@ -242,8 +262,25 @@ Deno.test(`the day's review spend stops a review whose budget would pass the cap
   const over = deps({ dayCost: REVIEW_DAY_BUDGET_MICROS - REVIEW_BUDGET_MICROS + 1 })
   const outcome = await main([], over.deps)
   expect(outcome.code).toBe(0)
-  expect(outcome.text).toContain(`review seed: the reviews of the last 24 hours cost $4.00 of $6`)
+  expect(outcome.text).toContain(`review seed: today's reviews cost $4.00 of $6`)
   expect(over.calls.starts).toEqual([])
+  expect(over.calls.pushes).toEqual([])
+})
+
+Deno.test(`a secret cut in half by a failed signals task's excerpt is masked`, async () => {
+  const text = `postgres://app:${`hunter2`.repeat(20)}@db.example.com/app ${`x `.repeat(100)}`
+  const { deps: d, calls } = deps({ reviews: [`seed`], signals: { code: 1, text } })
+  await main([], d)
+  expect(calls.pushes[0].body).toContain(`x x x`)
+  expect(calls.pushes[0].body).not.toContain(`hunter2`)
+})
+
+Deno.test(`a secret whose label padding pushes far from the end of a failed signals task's output is masked`, async () => {
+  const text = `authorization: bearer hunter2hunter2${` `.repeat(3_979)}\nfailed`
+  const { deps: d, calls } = deps({ reviews: [`seed`], signals: { code: 1, text } })
+  await main([], d)
+  expect(calls.pushes[0].body).toContain(`failed`)
+  expect(calls.pushes[0].body).not.toContain(`hunter2`)
 })
 
 Deno.test(`a missing checkout, a checkout without the brief, a failed signals task or a refused start is exit 1, after the other projects had their turn`, async () => {
@@ -279,6 +316,7 @@ Deno.test(`no project with its review on starts nothing, with exit 0`, async () 
   const { deps: d, calls } = deps({ reviews: [] })
   expect(await main([], d)).toEqual({ code: 0, text: `review: no project has its review on` })
   expect(calls.starts).toEqual([])
+  expect(calls.pushes).toEqual([])
 })
 
 Deno.test(`a dry run writes the bundle, asks claude with read tools only, in the project's checkout, and starts no run`, async () => {
@@ -337,5 +375,113 @@ Deno.test(`refuses unknown arguments or a bad project, with exit 2, and runs not
     expect(calls.starts).toEqual([])
     expect(calls.signals).toEqual([])
     expect(calls.asks).toEqual([])
+    expect(calls.pushes).toEqual([])
   }
+})
+
+/** The one notice a daily job sends for the lines of the reviews that could not start. */
+const notice = (...lines: string[]): Push => ({
+  kind: PushKind.Notice,
+  title: `Daily review could not start`,
+  body: lines.join(`\n`),
+})
+
+Deno.test(`each way a project's review cannot start sends one notice naming the project and the reason`, async () => {
+  const ledger = cwdOf(`ledger`)
+  for (
+    const [facts, line] of [
+      [{ reviews: [`../x`] }, `review ../x: refused: not a project name`],
+      [{ missing: [ledger] }, `review ledger: could not start: no checkout at ${ledger}`],
+      [
+        { briefless: [`ledger`] },
+        `review ledger: could not start: no ${SIGNALS_BRIEF} in ${ledger}: ` +
+        `take Seed's self-improving feature first`,
+      ],
+      [
+        { signals: { code: 1, text: `no collector` } },
+        `review ledger: could not start: deno task signals exited 1: no collector`,
+      ],
+      [
+        { start: { code: 1, body: { success: false, error: `no account` } } },
+        `review ledger: could not start: no account`,
+      ],
+      [{ startThrows: `no runner` }, `review ledger: could not start: no runner`],
+    ] as [Facts, string][]
+  ) {
+    const { deps: d, calls } = deps({ reviews: [`ledger`], ...facts })
+    expect((await main([], d)).code).toBe(1)
+    expect(calls.pushes).toEqual([notice(line)])
+  }
+})
+
+Deno.test(`two reviews that could not start share one notice, which leaves out the started one`, async () => {
+  const { deps: d, calls } = deps({
+    reviews: [`apex`, `ledger`, `seed`],
+    missing: [cwdOf(`apex`), cwdOf(`seed`)],
+  })
+  expect((await main([], d)).code).toBe(1)
+  expect(calls.starts.length).toBe(1)
+  expect(calls.pushes).toEqual([
+    notice(
+      `review apex: could not start: no checkout at ${cwdOf(`apex`)}`,
+      `review seed: could not start: no checkout at ${cwdOf(`seed`)}`,
+    ),
+  ])
+})
+
+Deno.test(`a day on which every review starts sends no notice`, async () => {
+  const { deps: d, calls } = deps()
+  expect((await main([], d)).code).toBe(0)
+  expect(calls.pushes).toEqual([])
+})
+
+Deno.test(`a notice that does not go out adds one last line saying why, and the job still exits 1`, async () => {
+  const { deps: d } = deps({
+    reviews: [`ledger`],
+    missing: [cwdOf(`ledger`)],
+    push: { sent: false, detail: `ntfy is down` },
+  })
+  expect(await main([], d)).toEqual({
+    code: 1,
+    text: `review ledger: could not start: no checkout at ${cwdOf(`ledger`)}\n` +
+      `review: the owner was not told: ntfy is down`,
+  })
+})
+
+Deno.test(`a daily job that fails as a whole sends its line, and a dry run that fails sends none`, async () => {
+  const daily = deps({ reviewsThrows: `the database is gone` })
+  expect((await main([], daily.deps)).code).toBe(1)
+  expect(daily.calls.pushes).toEqual([notice(`the review could not run: the database is gone`)])
+  const dryRun = deps()
+  dryRun.deps.signals = () => Promise.reject(new Error(`no deno`))
+  expect((await main([`--dry-run`, `seed`], dryRun.deps)).code).toBe(1)
+  expect(dryRun.calls.pushes).toEqual([])
+})
+
+Deno.test(`reviews start with the never reviewed project, then the oldest review, ties by name`, async () => {
+  const { deps: d, calls } = deps({
+    reviews: [`apex`, `ledger`, `mill`, `seed`],
+    lastStarts: {
+      [cwdOf(`apex`)]: new Date(NOW.getTime() - 24 * HOUR),
+      [cwdOf(`ledger`)]: new Date(NOW.getTime() - 48 * HOUR),
+      [cwdOf(`mill`)]: new Date(NOW.getTime() - 48 * HOUR),
+    },
+  })
+  await main([], d)
+  expect(calls.starts.map((input) => input.cwd)).toEqual(
+    [`seed`, `ledger`, `mill`, `apex`].map(cwdOf),
+  )
+})
+
+Deno.test(`a name that is not a slug is refused before the others are ordered, and builds no path`, async () => {
+  const { deps: d, calls } = deps({
+    reviews: [`../x`, `ledger`, `seed`],
+    lastStarts: { [cwdOf(`ledger`)]: new Date(NOW.getTime() - 24 * HOUR) },
+  })
+  expect((await main([], d)).text).toBe(
+    `review ../x: refused: not a project name\n` +
+      `review seed: started {"id":"r1","unit":"u1"}\n` +
+      `review ledger: started {"id":"r1","unit":"u1"}`,
+  )
+  expect(calls.exists.some((path) => path.includes(`..`))).toBe(false)
 })

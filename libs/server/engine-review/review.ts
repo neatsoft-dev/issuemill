@@ -4,7 +4,8 @@
  * `infra/agents/self-improve.md` tells an agent what to file. This is only its trigger: for each
  * project whose review is on, it runs that checkout's signals task itself, so no setting or token
  * reaches a run, then starts one read run in the checkout on the checkout's brief, unless a stop
- * holds. The run's filing and commenting rules name the product's own repository (two gaps in
+ * holds. Projects go oldest review first. A review that cannot start is sent to the owner in one
+ * notice. The run's filing and commenting rules name the product's own repository (two gaps in
  * docs/engine-review.md, "Tools"). One project's check
  * and start hold a lock, so two jobs at once start one review. `--dry-run <project>` does the same
  * with `claude` in the foreground and read-only tools, starting no run; it is the owner's own
@@ -19,12 +20,15 @@ import { type } from "arktype"
 import { guard } from "@server/engine-queue/starter.ts"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
+import { localDayBounds } from "@server/engine-overview/days.ts"
 import { checkoutOf, ownerRepo } from "@server/engine-settings/install.ts"
 import { INSTALL_DIR, runProject } from "@server/engine-runs/harness.ts"
 import { retroStop } from "@server/engine-lessons/retro.ts"
+import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { READ_RUN_REFUSED } from "@server/engine-runs/claude-args.ts"
+import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 
 /** The brief a Seed product ships for its agent, relative to its checkout. */
 export const SIGNALS_BRIEF = `infra/agents/self-improve.md`
@@ -44,7 +48,7 @@ export const REVIEW_MAX_TURNS = 60
 export const SIGNALS_TIMEOUT_MS = 5 * 60_000
 
 /**
- * All review runs of the last 24 hours together may cost this much; a running one counts at its
+ * All review runs of one engine day together may cost this much; a running one counts at its
  * budget. Past it, no review starts.
  */
 export const REVIEW_DAY_BUDGET_MICROS = 6_000_000
@@ -118,8 +122,10 @@ export interface ReviewDeps {
   groupHold(cwd: string): Promise<string | null>
   /** When the newest review in `cwd` that did not fail or hit the usage limit started, or null. */
   lastReview(cwd: string): Promise<Date | null>
-  /** What the review runs of the last 24 hours cost, a running one at its budget, in micros. */
+  /** What the review runs of this engine day cost, a running one at its budget, in micros. */
   dayCost(): Promise<number>
+  /** When the newest review run of each checkout started, whatever its status. */
+  lastStarts(): Promise<Map<string, Date>>
   /** Every project whose review is on. */
   reviews(): Promise<string[]>
   /** A file's text, or null when it is missing. */
@@ -134,6 +140,8 @@ export interface ReviewDeps {
   exclusive<T>(project: string, fn: () => Promise<T>): Promise<T>
   /** Runs `claude -p` in `cwd` with `args` and `brief` as its prompt, for a dry run. */
   ask(args: string[], brief: string, cwd: string): Promise<CommandAnswer>
+  /** Tells the owner that a review could not start. */
+  push(push: Push): Promise<PushOutcome>
   now(): Date
   home: string
 }
@@ -153,7 +161,10 @@ const REVIEW_JOB_LOCK = 4_900_724
 export function reviewReads(
   sql: postgres.Sql,
   now: () => Date,
-): Pick<ReviewDeps, `ownPause` | `groupHold` | `lastReview` | `dayCost` | `exclusive`> {
+): Pick<
+  ReviewDeps,
+  `ownPause` | `groupHold` | `lastReview` | `lastStarts` | `dayCost` | `exclusive`
+> {
   const marked = () =>
     sql`name = ${REVIEW_NAME} AND mode = ${RunMode.Read} AND allow @> ${[pushRule()]}::text[]`
   return {
@@ -176,7 +187,14 @@ export function reviewReads(
       return account === null ? null : await readAccountGroupHold(sql, account, now())
     },
     lastReview: (cwd) => lastRunOf(sql, marked(), cwd),
-    dayCost: () => costSince(sql, marked(), new Date(now().getTime() - 86_400_000)),
+    lastStarts: async () => {
+      const rows = await sql<{ cwd: string; at: Date }[]>`
+        SELECT cwd, MAX(started_at) AS at FROM runs WHERE ${marked()} GROUP BY cwd`
+      return new Map(rows.map((row) => [row.cwd, row.at]))
+    },
+    // Not the last 24 hours: yesterday's runs would still count when the timer fires, all the more
+    // after a job caught up late.
+    dayCost: () => costSince(sql, marked(), localDayBounds(now()).start),
   }
 }
 
@@ -228,7 +246,7 @@ export async function projectStop(deps: ReviewDeps, cwd: string): Promise<string
   }
   const spent = await deps.dayCost()
   if (spent + REVIEW_BUDGET_MICROS > REVIEW_DAY_BUDGET_MICROS) {
-    return `the reviews of the last 24 hours cost $${(spent / 1_000_000).toFixed(2)} of ` +
+    return `today's reviews cost $${(spent / 1_000_000).toFixed(2)} of ` +
       `$${REVIEW_DAY_BUDGET_MICROS / 1_000_000}`
   }
   return null
@@ -333,8 +351,15 @@ export function reviewArgs(args: readonly string[]): ReviewArgs {
   return ProjectName(args[1]) instanceof type.errors ? { refused: USAGE } : { dry: args[1] }
 }
 
-/** The last 300 characters of a failed command's output, on one line. */
-const tail = (text: string): string => text.replace(/\s+/g, ` `).trim().slice(-300)
+/**
+ * The last 300 characters of a failed command's output, on one line, secrets masked before the cut,
+ * which could hide half of one from the notice's scan. `scrubCommand` keeps 4000 characters at most,
+ * so white space shrinks first: padding cannot push a secret's label out of them.
+ */
+const tail = (text: string): string => {
+  const short = text.trim().replace(/\s+/g, (space) => space.includes(`\n`) ? `\n` : ` `)
+  return scrubCommand(short.slice(-4_000)).replace(/\s+/g, ` `).slice(-300)
+}
 
 /**
  * Gets `project`'s brief and today's bundle ready: the checkout and its brief must exist, and its
@@ -362,13 +387,44 @@ async function prepare(
   return { cwd, brief: reviewBrief(brief, { project, repo, date, out, push, dry }) }
 }
 
+/** The notice a review job sends: its title, and the word its own output lines start with. */
+export interface FaultNotice {
+  title: string
+  prefix: `review` | `direction`
+}
+
+const DAILY_NOTICE: FaultNotice = { title: `Daily review could not start`, prefix: `review` }
+
+/**
+ * Sends the owner one notice naming `faults`, a job's lines for what could not start, when there
+ * are any. A notice that did not go out adds one last line to `answer`.
+ */
+export async function tellOwner(
+  deps: Pick<ReviewDeps, `push`>,
+  notice: FaultNotice,
+  answer: CommandAnswer,
+  faults: string[],
+): Promise<CommandAnswer> {
+  if (faults.length === 0) return answer
+  const { sent, detail } = await deps.push({
+    kind: PushKind.Notice,
+    title: notice.title,
+    body: faults.join(`\n`),
+  })
+  return sent
+    ? answer
+    : { ...answer, text: `${answer.text}\n${notice.prefix}: the owner was not told: ${detail}` }
+}
+
 /**
  * The daily job: stops on {@link engineStop} with exit 0; else, for each project whose review is
  * on, skips it on {@link projectStop}, or gets its brief and bundle ready and starts its run, all
  * inside {@link ReviewDeps.exclusive}, so a second job waits and then sees this one's run. One line
- * per project. A name that is not a project's slug (`../x`, `a/b`) is refused before any path is
- * built from it. Such a name, a checkout without the feature, a failed signals task or a failed
- * start is exit 1, after the other projects had their turn.
+ * per project. A name that is not a project's slug (`../x`, `a/b`) is refused first, before any
+ * path is built from it; the others go by their newest review run, never reviewed first, then
+ * oldest, ties in the order {@link ReviewDeps.reviews} gave. Such a name, a checkout without the
+ * feature, a failed signals task or a failed start is exit 1, after the other projects had their
+ * turn, and their lines go to the owner in one notice ({@link tellOwner}).
  */
 async function live(deps: ReviewDeps): Promise<CommandAnswer> {
   const stop = await engineStop(deps)
@@ -376,13 +432,19 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
   const projects = await deps.reviews()
   if (projects.length === 0) return { code: 0, text: `review: no project has its review on` }
   const lines: string[] = []
-  let code = 0
-  for (const project of projects) {
-    if (ProjectName(project) instanceof type.errors) {
-      lines.push(`review ${project}: refused: not a project name`)
-      code = 1
-      continue
-    }
+  const faults: string[] = []
+  const fault = (line: string) => {
+    lines.push(line)
+    faults.push(line)
+  }
+  const named = projects.filter((project) => {
+    if (!(ProjectName(project) instanceof type.errors)) return true
+    fault(`review ${project}: refused: not a project name`)
+    return false
+  })
+  const starts = await deps.lastStarts()
+  const startedAt = (project: string) => starts.get(projectCheckout(project))?.getTime() ?? 0
+  for (const project of named.sort((a, b) => startedAt(a) - startedAt(b))) {
     try {
       lines.push(
         await deps.exclusive(project, async () => {
@@ -397,11 +459,11 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
         }),
       )
     } catch (error) {
-      lines.push(`review ${project}: could not start: ${(error as Error).message}`)
-      code = 1
+      fault(`review ${project}: could not start: ${(error as Error).message}`)
     }
   }
-  return { code, text: lines.join(`\n`) }
+  const answer = { code: faults.length ? 1 : 0, text: lines.join(`\n`) }
+  return tellOwner(deps, DAILY_NOTICE, answer, faults)
 }
 
 /** A dry run: the bundle, then what `claude` would file. Starts and files nothing. */
@@ -433,6 +495,7 @@ export async function main(args: readonly string[], deps: ReviewDeps): Promise<C
   try {
     return `live` in parsed ? await live(deps) : await dry(deps, parsed.dry)
   } catch (error) {
-    return { code: 1, text: `the review could not run: ${(error as Error).message}` }
+    const line = `the review could not run: ${(error as Error).message}`
+    return tellOwner(deps, DAILY_NOTICE, { code: 1, text: line }, `live` in parsed ? [line] : [])
   }
 }

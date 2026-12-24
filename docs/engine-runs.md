@@ -262,10 +262,10 @@ account tokens file) is sent to, so it must be a bare https origin: a path, a qu
 plain http stops every engine command at its start. The load hold reads its backlog; the engine
 watches, reads and restarts only pipelines at `<origin>/repos/<id>/pipeline/<n>`, resends a lost
 webhook only of a hook that posts there, and the lead brief names it in its `watch` example. The
-`engine:tick`, `engine:dispatch` and `engine:direction-review` tasks add its host to their network
-permission (`infra/scripts/engine-net-hosts.ts`). Without it the CI backlog never holds a pass (CPU
-pressure still does), no pipeline address is recognised, nothing asks Woodpecker anything, and merge on
-green resends no webhook.
+`engine:tick`, `engine:dispatch`, `engine:review` and `engine:direction-review` tasks add its host to
+their network permission (`infra/scripts/engine-net-hosts.ts`). Without it the CI backlog never
+holds a pass (CPU pressure still does), no pipeline address is recognised, nothing asks Woodpecker
+anything, and merge on green resends no webhook.
 
 The engine's day (today's spend, the daily limits, "Focus today", the Spend page's months and the
 views' `engine_local_day`) is a calendar day in `ENGINE_TIME_ZONE`. At its start the API stores

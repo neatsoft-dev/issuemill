@@ -220,7 +220,8 @@ A systemd user timer runs the daily product review at 07:00 every day
 it runs the project checkout's `deno task signals` and starts one read-only run in that checkout on
 the checkout's own brief, in a unit of its own with a 30-minute deadline. Each signals task may
 take 5 minutes, so the job's unit allows 30. What a product's signals read is set in that
-product's checkout, in `infra/envs/.env.signals`, not in the engine's env file.
+product's checkout, in `infra/envs/.env.signals`, not in the engine's env file. When a review
+cannot start, the job sends you one [notice](engine-pushes.md) naming the project and the reason.
 From a shell, turn it on with `deno task engine:settings set review on --project seed`
 ([settings](#read-and-change-the-settings)).
 

@@ -92,7 +92,8 @@ function review(
     deployRefusal: () => Promise.resolve(null),
     ...reviewReads(sql, () => now),
     reviews: () => readProjectReviews(sql),
-    readText: (path) => Promise.resolve(path === `${SEED}/${SIGNALS_BRIEF}` ? BRIEF : null),
+    readText: (path) => Promise.resolve(path.endsWith(`/${SIGNALS_BRIEF}`) ? BRIEF : null),
+    push: () => Promise.resolve({ sent: true, detail: `sent` }),
     exists: () => Promise.resolve(true),
     signals,
     start: (input) => start(engine(sql, now, files), input),
@@ -131,14 +132,15 @@ Deno.test(`the last review counts only review runs in that checkout that did not
   })
 })
 
-Deno.test(`the day's review cost sums finished reviews' cost and running ones' budget, for 24 hours`, async () => {
+Deno.test(`the day's review cost sums finished reviews' cost and running ones' budget, from the engine day's start`, async () => {
   await withSchema(async (sql) => {
     await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
     const { dayCost } = reviewReads(sql, () => T0)
     expect(await dayCost()).toBe(0)
     await run(sql, { at: new Date(T0.getTime() - HOUR), status: RunStatus.Done, cost: 700_000 })
     await run(sql, { at: new Date(T0.getTime() - 2 * HOUR) })
-    await run(sql, { at: new Date(T0.getTime() - 25 * HOUR), status: RunStatus.Done, cost: 9 })
+    // T0 is 07:00 in the installation's zone, so this one ran late yesterday evening.
+    await run(sql, { at: new Date(T0.getTime() - 8 * HOUR), status: RunStatus.Done, cost: 9 })
     await run(sql, { name: `retro`, at: T0, status: RunStatus.Done, cost: 5_000_000 })
     expect(await dayCost()).toBe(700_000 + REVIEW_BUDGET_MICROS)
   })
@@ -284,5 +286,74 @@ Deno.test(`the job starts one review run in the project's checkout, then holds i
       code: 0,
       text: `review seed: one already ran at ${T0.toISOString()}`,
     })
+  })
+})
+
+Deno.test(`the last start of each checkout's review counts a newer failed or limited run, and no other run`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
+    await onAccount(sql, `ledger`, DEFAULT_ACCOUNT)
+    const { lastStarts } = reviewReads(sql, () => T0)
+    const ledger = `${TEST_INSTALL.codeRoot}/ledger`
+    const ago = (hours: number) => new Date(T0.getTime() - hours * HOUR)
+    expect(await lastStarts()).toEqual(new Map())
+    await run(sql, { at: ago(50), status: RunStatus.Done })
+    await run(sql, { at: ago(30), status: RunStatus.Failed })
+    await run(sql, { cwd: ledger, at: ago(40), status: RunStatus.Limited })
+    await run(sql, { name: `retro`, at: ago(1) })
+    await run(sql, { cwd: ledger, at: ago(1), mode: RunMode.Write })
+    expect(await lastStarts()).toEqual(new Map([[SEED, ago(30)], [ledger, ago(40)]]))
+  })
+})
+
+/** Four projects with their review on, and one daily job at a time over them. */
+async function withFourProjects(
+  check: (day: (at: Date) => Promise<string[]>) => Promise<void>,
+): Promise<void> {
+  await withSchema(async (sql) => {
+    const projects = [`apex`, `ledger`, `mill`, `seed`]
+    for (const project of projects) {
+      await onAccount(sql, project, DEFAULT_ACCOUNT)
+      await sql`INSERT INTO project_reviews (project, updated_by) VALUES (${project}, 1)`
+    }
+    /** One daily job at `at`: each line's project and whether it started, then its runs finish. */
+    await check(async (at) => {
+      const { text } = await review(sql, at)
+      await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = started_at,
+        cost_micros = ${REVIEW_BUDGET_MICROS} WHERE status = ${RunStatus.Running}`
+      return text.replace(/started \{.*\}/g, `started`)
+        .replace(/one already ran at .*/g, `already ran`)
+        .replace(/today's reviews cost .*/g, `no money left`).split(`\n`)
+    })
+  })
+}
+
+Deno.test(`with the day's money for three of four projects, the next day starts with the one skipped`, async () => {
+  await withFourProjects(async (day) => {
+    // The timer fires at 07:00 (T0) and the runs start seconds later.
+    expect(await day(new Date(T0.getTime() + 5_000))).toEqual([
+      `review apex: started`,
+      `review ledger: started`,
+      `review mill: started`,
+      `review seed: no money left`,
+    ])
+    expect(await day(new Date(T0.getTime() + 24 * HOUR))).toEqual([
+      `review seed: started`,
+      `review apex: started`,
+      `review ledger: started`,
+      `review mill: no money left`,
+    ])
+  })
+})
+
+Deno.test(`after a job caught up at noon, the next morning still reviews the project it skipped`, async () => {
+  await withFourProjects(async (day) => {
+    expect((await day(new Date(T0.getTime() + 5 * HOUR))).at(-1)).toBe(`review seed: no money left`)
+    expect(await day(new Date(T0.getTime() + 24 * HOUR))).toEqual([
+      `review seed: started`,
+      `review apex: already ran`,
+      `review ledger: already ran`,
+      `review mill: already ran`,
+    ])
   })
 })

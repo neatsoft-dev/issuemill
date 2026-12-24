@@ -5,7 +5,9 @@
  * `deno task signals`, in its checkout) and, for a dry run only, `claude` in the foreground. Both
  * `deno` and `claude` get a cleared environment, so the database password never reaches a
  * product's task or an agent; `claude` also gets the sign-in of the account a real read run
- * there uses. Prints the outcome and exits with its code.
+ * there uses. When a review cannot start, the daily job sends the owner one ntfy notice
+ * (docs/engine-pushes.md), so it also runs `gitleaks` on the text and reaches the hosts
+ * `engine-net-hosts.ts` names. Prints the outcome and exits with its code.
  *
  * @module
  */
@@ -39,10 +41,10 @@ import type postgres from "postgres"
 export const PERMISSIONS = [
   `--no-prompt`,
   `-E`,
-  `-N=$DB_HOST:$DB_PORT`,
+  `-N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts)`,
   `-R`,
   `-W=$HOME/${RUNS_DIR}`,
-  `--allow-run=systemctl,systemd-run,deno,claude,claude-as`,
+  `--allow-run=systemctl,systemd-run,deno,claude,claude-as,gitleaks`,
 ] as const
 
 /** How long the read of the old engine's state may take. */
@@ -176,6 +178,7 @@ export async function main(args: string[]): Promise<number> {
       signals: (cwd, out) =>
         answer([`deno`, `task`, `signals`, `--days`, `1`, `--out`, out], cwd, SIGNALS_TIMEOUT_MS),
       start: (input) => start(engine, input),
+      push: (push) => engine.push(push, null),
       ask: (argv, brief, cwd) =>
         askSignedIn(sql, engine.signIn, argv, brief, cwd, REVIEW_DEADLINE_SEC * 1000),
       now,

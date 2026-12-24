@@ -24,6 +24,12 @@ The job runs from the timer `issuemill-engine-review.timer` at 07:00 local time,
 
 ## What the job does for each project
 
+The job takes the projects oldest review first: one never reviewed goes first, then the one whose
+newest review run started longest ago, and equal ones by name. A failed or usage-limited run counts
+here (unlike in stop 4), so a project whose runs keep failing does not go first every day. So when
+the day's money covers fewer projects than are on, a skipped one goes first the next day, also after
+a job caught up late (the timer starts a missed job once the machine is back).
+
 1. Refuses a project name that is not a short slug (one with `/`, or one that starts with `.`,
    such as `..`), before it builds any path from it; that is exit 1.
 2. Takes the project's lock, so a second job started at the same moment waits, then sees this
@@ -78,8 +84,9 @@ Checked in this order; the first that holds wins.
 3. The project's group reached its daily limit: that project is skipped.
 4. A review of that project started in the last 20 hours and did not fail or hit the usage limit:
    that project is skipped.
-5. The reviews of the last 24 hours cost so much that this one's $2 budget would pass $6 (a running
-   review counts at its budget): that project is skipped.
+5. The reviews started since midnight, in the engine's time zone, cost so much that this one's $2
+   budget would pass $6 (a running review counts at its budget): that project is skipped. It is not
+   the last 24 hours, because yesterday's runs would still count at 07:00 today.
 
 Stops 4 and 5 count review runs only: runs named `review`, in read mode, that carry the review's
 push rule (`engine:agent-run push`). Another run that happens to be named `review` does not count.
@@ -90,6 +97,17 @@ so it does not count toward the $6.
 A refused project name, a project with no checkout or no brief, a signals task that fails, or a
 start the lifecycle refuses (no account, say) prints its line and makes the job exit 1, after the
 other projects had their turn.
+
+The job then sends the owner one [notice](engine-pushes.md), `Daily review could not start`, with
+those lines, one per line; a failed signals task's line holds the last 300 characters of its output,
+secrets masked.
+A daily job that starts and then fails as a whole (the database read fails, say) sends its one line
+the same way. A failure before the job starts, such as a missing or invalid setting, sends nothing
+and reaches only the journal. A stop, a skipped project, a day with no project on, a dry run and a
+usage error send nothing either. A notice that did not go out adds a last line,
+`review: the owner was not told: <reason>`. A notice goes out once per title per engine day, so a
+second failing run that day prints that line with the reason `held: this notice already went out
+today`.
 
 ## `engine:review`
 
@@ -117,5 +135,6 @@ Run it on the host from the deployed checkout:
 cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --dry-run seed
 ```
 
-The task reaches only the database, writes only the runs folder and runs only `systemctl`,
-`systemd-run`, `deno` and `claude`.
+The task reaches only the database and the hosts `infra/scripts/engine-net-hosts.ts` names (the
+push server and Woodpecker), writes only the runs folder and runs only `systemctl`, `systemd-run`,
+`deno`, `claude` (or `claude-as`) and `gitleaks`, which scans the notice before it is sent.

@@ -17,17 +17,18 @@ import { type } from "arktype"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import { memoryDir } from "@server/engine-report/memory.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
-import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import {
   type CommandAnswer,
   costSince,
   dryArgs,
   engineStop,
+  type FaultNotice,
   lastRunOf,
   pushCommand,
   REVIEW_READ_ALLOW,
   type ReviewDeps,
   reviewReads,
+  tellOwner,
 } from "./review.ts"
 
 /** The procedure every direction run follows, before the runner's notes and the file. */
@@ -71,6 +72,7 @@ export interface DirectionDeps extends
     | `exists`
     | `start`
     | `ask`
+    | `push`
     | `now`
   > {
   /** When the newest direction review in `cwd` that did not fail or hit the usage limit started. */
@@ -79,8 +81,6 @@ export interface DirectionDeps extends
   weekCost(): Promise<number>
   /** Runs `git` with `args`. */
   git(args: string[]): Promise<CommandAnswer>
-  /** Tells the owner that a review could not start. */
-  push(push: Push): Promise<PushOutcome>
 }
 
 /** The direction review's database reads. */
@@ -324,24 +324,9 @@ export const directionInput = (
   startNote: `direction review of ${id} (${KIND_NAMES[ready.kind]})`,
 })
 
-/**
- * Sends the owner one notice naming `faults`, the weekly job's lines for what could not start, when
- * there are any. A notice that did not go out adds one last line to `answer`.
- */
-async function tellOwner(
-  deps: DirectionDeps,
-  answer: CommandAnswer,
-  faults: string[],
-): Promise<CommandAnswer> {
-  if (faults.length === 0) return answer
-  const { sent, detail } = await deps.push({
-    kind: PushKind.Notice,
-    title: `Direction review could not start`,
-    body: faults.join(`\n`),
-  })
-  return sent
-    ? answer
-    : { ...answer, text: `${answer.text}\ndirection: the owner was not told: ${detail}` }
+const WEEKLY_NOTICE: FaultNotice = {
+  title: `Direction review could not start`,
+  prefix: `direction`,
 }
 
 /**
@@ -383,7 +368,8 @@ async function live(deps: DirectionDeps): Promise<CommandAnswer> {
       fault(`${at}: could not start: ${(error as Error).message}`)
     }
   }
-  return tellOwner(deps, { code: faults.length ? 1 : 0, text: lines.join(`\n`) }, faults)
+  const answer = { code: faults.length ? 1 : 0, text: lines.join(`\n`) }
+  return tellOwner(deps, WEEKLY_NOTICE, answer, faults)
 }
 
 /** A dry run of file `id`: what `claude` would file. Starts and files nothing. */
@@ -416,6 +402,7 @@ export async function main(args: readonly string[], deps: DirectionDeps): Promis
     return `live` in parsed ? await live(deps) : await dry(deps, parsed.dry)
   } catch (error) {
     const line = `the direction review could not run: ${(error as Error).message}`
-    return tellOwner(deps, { code: 1, text: line }, `live` in parsed ? [line] : [])
+    const faults = `live` in parsed ? [line] : []
+    return tellOwner(deps, WEEKLY_NOTICE, { code: 1, text: line }, faults)
   }
 }

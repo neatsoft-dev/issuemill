@@ -7,21 +7,26 @@ import type { RunAccount } from "../../libs/server/engine-settings/groups.ts"
 import type { SignInReading } from "../../libs/server/engine-runs/account-token.ts"
 import { Provider } from "../../libs/domain/engine/provider.ts"
 
-Deno.test(`the engine:review task reaches only the database, writes only the runs folder and runs only systemctl, systemd-run, deno and the two Claude launchers`, async () => {
+/** The substitution that appends the ntfy server's host, as `engine:tick` has it. */
+const NET_HOSTS =
+  `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts)`
+
+Deno.test(`the engine:review task reaches only the database and the hosts engine-net-hosts.ts names, writes only the runs folder and runs only systemctl, systemd-run, deno, the two Claude launchers and gitleaks`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const words = config.tasks[`engine:review`].command.replace(/--env-file=\$\(.*?\) /, ``)
-    .split(` `)
+  // The substitution holds spaces, so it is shortened before the command is split on them.
+  const words = config.tasks[`engine:review`].command
+    .replace(NET_HOSTS, `<net-hosts>`).replace(/--env-file=\$\(.*?\) /, ``).split(` `)
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
-  expect(flags).toEqual([...PERMISSIONS])
+  expect(flags).toEqual(PERMISSIONS.map((flag) => flag.replace(NET_HOSTS, `<net-hosts>`)))
   expect(flags).toEqual([
     `--no-prompt`,
     `-E`,
-    `-N=$DB_HOST:$DB_PORT`,
+    `-N=$DB_HOST:$DB_PORT<net-hosts>`,
     `-R`,
     `-W=$HOME/.local/state/issuemill/runs`,
-    `--allow-run=systemctl,systemd-run,deno,claude,claude-as`,
+    `--allow-run=systemctl,systemd-run,deno,claude,claude-as,gitleaks`,
   ])
 })
 
