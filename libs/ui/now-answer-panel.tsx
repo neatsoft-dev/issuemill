@@ -15,6 +15,7 @@ import { ariaKeyShortcutList, useApplePlatform } from "@spy4x/preact-ui/hotkeys"
 import { Kbd, keyFaces } from "@spy4x/preact-ui/kbd"
 import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
+import { TOUCH_HEIGHT, TOUCH_TARGET } from "@spy4x/preact-ui/touch-target"
 import { githubHref, issueUrl, waitingKey, type WaitingRow } from "@domain/engine"
 import { issueNumber, waitingBadge } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
@@ -116,7 +117,7 @@ export function MoveButton(
       aria-label={label}
       title={title}
       aria-keyshortcuts={ariaKeyShortcutList(shown, apple)}
-      class="min-h-11 min-w-11 gap-2 px-2 sm:min-h-9 sm:min-w-9"
+      class={`gap-2 px-2 ${TOUCH_TARGET}`}
       disabled={disabled}
       onClick={onClick}
       data-e2e={e2e}
@@ -159,7 +160,7 @@ export function AnswerStatusLine(
   const line = useRef<HTMLParagraphElement>(null)
   return (
     // Out of the layout while empty, yet still in the page, so the live region is never remounted.
-    <div class={status === null ? `sr-only` : `flex min-h-11 items-center gap-2 sm:min-h-9`}>
+    <div class={status === null ? `sr-only` : `flex items-center gap-2 ${TOUCH_HEIGHT}`}>
       <p
         ref={line}
         role="status"
@@ -174,7 +175,7 @@ export function AnswerStatusLine(
         ? (
           <Button
             variant="ghost"
-            class="min-h-11 sm:min-h-9"
+            class={TOUCH_HEIGHT}
             onClick={() => {
               line.current?.focus()
               onUndo()
@@ -285,8 +286,13 @@ function AnswerMeta(
   // The duration stays English until spy4x/ringmaster#539; only its "… ago" is translated.
   parts.push(t.t(`AnswerPanel.ago`, { time: age(now - Date.parse(row.since)) }))
   if (github !== null) {
+    // `brief`, it is the line's only link, so a stretched `::after` makes it easier to hit. A full
+    // line can wrap, and the taller area would cover the run link on the line above.
+    const area = brief
+      ? ` relative inline-block after:absolute after:inset-x-0 after:-inset-y-3 sm:after:-inset-y-2`
+      : ``
     parts.push(
-      <a href={github} target="_blank" rel="noopener noreferrer" class="pc-link">
+      <a href={github} target="_blank" rel="noopener noreferrer" class={`pc-link${area}`}>
         {t.t(`AnswerPanel.openOnGitHub`)}
       </a>,
     )

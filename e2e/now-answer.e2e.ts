@@ -10,7 +10,8 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
  * next expands a collapsed dock, and `a` on an open one outlines it (without a fade under
  * reduced motion) with its question focused. A row opens the dock on that row, `1` and `e` answer,
  * and Ctrl+Z (⌘Z on a Mac) takes back one answer, not two. On a phone the dock opens on a tapped
- * row, offers Undo itself, covers neither Answer next nor the page, and has no axe-core violation.
+ * row, offers Undo itself, covers neither Answer next nor the page, opens GitHub on a
+ * tap just above its link's text, and has no axe-core violation.
  * The command palette finds an ask by an alias (spy4x/ringmaster#252) and opens the dock on it.
  * After `j j j`, Tab into the rows moves the highlight to the focused row, so only one shows.
  */
@@ -227,6 +228,7 @@ test.describe("answering on Now", () => {
         await openAsk(request, {
           kind: `question`,
           question: `Which database ${tag}?`,
+          issue: `spy4x/seed#1`,
           context: `For the session store.`,
           minutesAgo: 43_200,
         }),
@@ -257,6 +259,18 @@ test.describe("answering on Now", () => {
       await expect(question).toBeVisible()
       await toggle.tap()
       await expect(toggle).toHaveAttribute(`aria-expanded`, `false`)
+
+      // A tap just above the text of "Open on GitHub" still opens the issue.
+      await context.route(`https://github.com/**`, (route) => route.fulfill({ body: `` }))
+      await row.tap()
+      await expect(question).toHaveText(`Which database ${tag}?`)
+      const link = (await dock.getByRole(`link`, { name: `Open on GitHub` }).boundingBox())!
+      const opened = page.waitForEvent(`popup`, { timeout: 10_000 })
+      await page.touchscreen.tap(link.x + link.width / 2, link.y - 8)
+      const issue = await opened
+      expect(issue.url()).toBe(`https://github.com/spy4x/seed/issues/1`)
+      await issue.close()
+      await toggle.tap()
 
       const answerQuestion = async () => {
         await row.tap()

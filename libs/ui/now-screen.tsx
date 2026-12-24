@@ -139,6 +139,7 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
             options={[{ value: `all`, label: t.t(`Now.allGroups`) }]}
             value={allGroups.pressed ? [`all`] : []}
             onChange={allGroups.onToggle}
+            class="sm:[&>button]:min-h-9"
           />
         </div>
       )}

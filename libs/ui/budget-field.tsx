@@ -114,6 +114,7 @@ export function BudgetField(
         // The button's own padding lines its amount up with the label; 44 px on a phone. The open
         // field is as wide as a four-digit budget needs, never the row's width (ui-layout rule 6),
         // and its error wraps under it instead of crushing the label beside it.
+        // `TOUCH_HEIGHT` cannot reach the child: Tailwind reads only literal class names.
         class={`min-w-0 font-medium has-[input]:w-32 [&>button]:min-h-11 sm:[&>button]:min-h-9`}
       />
     </span>

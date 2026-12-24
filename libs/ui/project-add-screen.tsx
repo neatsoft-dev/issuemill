@@ -8,6 +8,7 @@ import { Stack } from "@spy4x/preact-ui/layout"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { type Navigate, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
 import type { Provider } from "@domain/engine"
 import { AccountLabel } from "./account-label.tsx"
@@ -196,14 +197,14 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                 href={RINGMASTER_PATHS.projects}
                 navigate={navigate}
                 variant="ghost"
-                class="min-h-11 w-full sm:min-h-9 sm:w-auto"
+                class={`w-full sm:w-auto ${TOUCH_HEIGHT}`}
                 data-e2e="project-add-cancel"
               >
                 {TEXT.cancel}
               </Button>
               <Button
                 type="submit"
-                class="min-h-11 w-full sm:min-h-9 sm:w-auto"
+                class={`w-full sm:w-auto ${TOUCH_HEIGHT}`}
                 data-e2e="project-add-submit"
                 busy={pending}
                 busyLabel={TEXT.submitting}

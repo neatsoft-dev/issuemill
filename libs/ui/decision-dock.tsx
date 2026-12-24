@@ -20,6 +20,7 @@ import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { IconArrowDown, IconArrowUp } from "@spy4x/preact-icons"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { waitingKey, type WaitingRow } from "@domain/engine"
 import { issueNumber, WAITING_KIND_ORDER, waitingBadge } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
@@ -456,7 +457,7 @@ function RunLink(
       href={runHref(row.runId)}
       navigate={navigate}
       title={t.t(`DecisionDock.openRun`)}
-      class="pc-link inline-flex min-h-11 min-w-0 items-center text-sm font-medium wrap-anywhere sm:min-h-9"
+      class={`pc-link inline-flex min-w-0 items-center text-sm font-medium wrap-anywhere ${TOUCH_HEIGHT}`}
       data-e2e="decision-dock-run"
     >
       {text}

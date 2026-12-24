@@ -372,6 +372,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     <>
       <Problem {...props} />
       <div ref={bar} data-e2e="runs-filters">
+        {/* The library makes search, filters and clear all 32 px from `sm`, so they match. */}
         <FilterBar
           search={{
             value: filters.q,

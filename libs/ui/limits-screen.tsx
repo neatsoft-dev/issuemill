@@ -755,7 +755,7 @@ function GroupLimitList(
  * taller box.
  */
 const RESET_TRIGGER =
-  `min-h-11 -my-4 items-center sm:min-h-9 sm:-my-3 focus-visible:ring-0 focus-visible:ring-offset-0`
+  `-my-4 items-center sm:-my-3 focus-visible:ring-0 focus-visible:ring-offset-0 ${TOUCH_HEIGHT}`
 
 /**
  * Where the hidden tooltip sits, since it still takes up room and can make the page scroll

@@ -32,6 +32,7 @@ import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import { Timeline, type TimelineItem } from "@spy4x/preact-ui/timeline"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { Kbd } from "@spy4x/preact-ui/kbd"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import {
   type EngineRunPage,
@@ -506,7 +507,7 @@ function WrappingUp(
           busy={props.pending}
           busyLabel={t.t(`RunStop.stopping`)}
           onClick={props.onStopNow}
-          class="min-h-11 sm:min-h-9"
+          class={TOUCH_HEIGHT}
           data-e2e="engine-run-stop-now"
         >
           {t.t(`RunStop.now`)}
@@ -1129,7 +1130,7 @@ function MessageComposer(
         ? (
           <Button
             variant="secondary"
-            class="min-h-11 sm:min-h-9"
+            class={TOUCH_HEIGHT}
             onClick={() => onCopy(props.draft.trim())}
             data-e2e="engine-run-message-error-copy"
           >
@@ -1192,7 +1193,7 @@ function EndedDraft(props: { draft: string; onCopy?: (text: string) => void }): 
         ? (
           <Button
             variant="secondary"
-            class="min-h-11 sm:min-h-9"
+            class={TOUCH_HEIGHT}
             onClick={() => props.onCopy?.(props.draft.trim())}
             data-e2e="engine-run-message-copy"
           >

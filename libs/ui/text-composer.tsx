@@ -13,6 +13,7 @@ import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Field } from "@spy4x/preact-ui/field"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Textarea } from "@spy4x/preact-ui/input"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { useAppText } from "./i18n.ts"
 import { ScreenForm } from "./progressive.tsx"
 
@@ -103,7 +104,7 @@ export function TextComposer(props: TextComposerProps): JSX.Element {
       <p class="hidden text-xs leading-6 text-muted pointer-fine:block">{props.keys}</p>
       <Button
         type="submit"
-        class="w-full min-h-11 sm:w-auto sm:min-h-9"
+        class={`w-full sm:w-auto ${TOUCH_HEIGHT}`}
         data-e2e={props.dataE2E.submit}
       >
         {props.pending ? props.submitting : props.submit}

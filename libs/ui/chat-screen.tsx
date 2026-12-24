@@ -32,6 +32,7 @@ import { Modal } from "@spy4x/preact-ui/modal"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { SegmentedControl } from "@spy4x/preact-ui/segmented-control"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
+import { TOUCH_HEIGHT, TOUCH_TARGET } from "@spy4x/preact-ui/touch-target"
 import {
   CHAT_IMAGE_TYPES,
   CHAT_TEXT_MAX,
@@ -544,7 +545,7 @@ function Turn(
                 variant="secondary"
                 onClick={onRetry}
                 disabled={retry.retrying}
-                class="min-h-11 w-fit sm:min-h-9"
+                class={`w-fit ${TOUCH_HEIGHT}`}
                 data-e2e="chat-retry"
               >
                 {retry.retrying ? t.t(`Chat.retryingTurn`) : t.t(`Chat.retryTurn`)}
@@ -646,7 +647,9 @@ function Answer(
         ? (
           <details class="group/tools text-sm" data-e2e="chat-tools">
             {/* The chevron stands in for the marker a flex summary loses, and turns when it opens. */}
-            <summary class="flex min-h-11 w-fit cursor-pointer items-center gap-1 sm:min-h-9 rounded-xs text-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus">
+            <summary
+              class={`flex w-fit cursor-pointer items-center gap-1 ${TOUCH_HEIGHT} rounded-xs text-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus`}
+            >
               {t.t(`Chat.tools`, { count: answer.tools.length })}
               <IconChevronDown
                 aria-hidden="true"
@@ -681,7 +684,7 @@ function Answer(
         <Link
           href={runHref(answer.runId)}
           navigate={navigate}
-          class={`${LINK} inline-flex min-h-11 items-center text-accent sm:min-h-9`}
+          class={`${LINK} inline-flex items-center text-accent ${TOUCH_HEIGHT}`}
           data-e2e="chat-answer-run"
         >
           {t.t(`Chat.openRun`)}
@@ -721,7 +724,7 @@ function ImageRow(
       <Button
         type="button"
         variant="ghost"
-        class="min-h-11 min-w-11 shrink-0 justify-center sm:min-h-9 sm:min-w-9"
+        class={`shrink-0 ${TOUCH_TARGET}`}
         aria-label={t.t(`Chat.removeImage`)}
         onClick={(event) => onRemove(event.currentTarget)}
       >
@@ -840,7 +843,7 @@ function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): 
           <Button
             type="button"
             variant="secondary"
-            class="w-full min-h-11 sm:w-auto sm:min-h-9 sm:self-end"
+            class={`w-full sm:w-auto sm:self-end ${TOUCH_HEIGHT}`}
             data-e2e="chat-upload-cancel"
             onClick={cancelUpload}
           >

@@ -854,7 +854,7 @@ const QUEUE_LINK =
 
 /** An issue it waits on, above the row's link, in a box a finger can hit. */
 const WAITS_ON_LINK =
-  `relative inline-flex min-h-11 min-w-11 items-center justify-center sm:min-h-9 sm:min-w-0`
+  `relative inline-flex min-w-11 items-center justify-center sm:min-w-0 ${TOUCH_HEIGHT}`
 
 /**
  * Which open issues block which queue items: the blocker to finish first, the graph, which scrolls
