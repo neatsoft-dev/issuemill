@@ -1516,6 +1516,8 @@ pipeline, its failed steps are read, service containers left out:
 | An axe-analyze timeout, a UI file or its spec changed, or PR files unread or 100+    | A lead run                             |
 | Every failing check timed out loading the page, in any file                          | The pipelines restarted, once per head |
 | A hung check the PR may own, among those                                             | A lead run                             |
+| A test run cut off by the runner's time limit, no failed test in its log             | The pipelines restarted, once per head |
+| A test run cut off by the runner's time limit, a failed test anywhere in its log     | A lead run                             |
 | Failing tests in known files, one changed by the PR, or PR files unread or 100+      | A lead run                             |
 | Failing tests in untouched files only, main green, default base, first for the PR    | Main merged in, no restart             |
 | Only `audit` steps red, no lockfile changed, main green with `audit` passed (below)  | Main merged in, no restart             |
@@ -1532,7 +1534,10 @@ refused connection or a wrong package checksum anywhere in the log is a real fai
 but for the kinds of failed test below. An
 uncaught `TimeoutError` whose stack frames all lie inside Deno (`ext:`), as when a smoke or e2e
 step's server misses its boot deadline under load, is a timeout too; one frame of the project's
-own code makes it a real failure. One
+own code makes it a real failure. The
+test runner's own line `Timed out after <n>s: deno …` in those last 50 lines is a timeout as well,
+but only when no line of the whole log, however old, shows a failed test, step or test file, or a
+real failure; with one, it goes to a lead run, whatever else the last lines show. One
 kind of failed test is a passing fault too, a clock miss: every failing test in Deno's `ERRORS`
 block missed a time bound (`Expected 1910.45 to be lower than 1000`, a bound of 100 or more or a
 fraction) or read a countdown one second late (`retryAfter: "59"` for `"60"`, a multiple of 60 or

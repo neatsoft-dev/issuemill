@@ -225,6 +225,95 @@ for (
   })
 }
 
+// The test runner's own time limit, which cuts `deno test` off before it prints a summary.
+
+const RUNNER_TIMEOUT =
+  `Timed out after 1800s: deno test --no-prompt -E -N --parallel --no-check tests/integration`
+const PASSED = `./tests/integration/db.test.ts => reads a row ... ok (12ms)`
+
+Deno.test(`a test run cut off by the runner's time limit, with no failed test, is a timeout`, () => {
+  expect(classifyLog([PASSED, RUNNER_TIMEOUT])).toEqual({ fault: `timeout`, tests: [] })
+})
+
+Deno.test(`a cut-off unit group that lists its unfinished tests is a timeout`, () => {
+  const lines = [PASSED, RUNNER_TIMEOUT, `Unfinished tests:`, `  reads a row`, `  writes a row`]
+  expect(classifyLog(lines)).toEqual({ fault: `timeout`, tests: [] })
+})
+
+for (
+  const [name, line] of [
+    [`a test`, `bad one ... FAILED (445µs)`],
+    [
+      `a parallel test`,
+      `\x1b[0m\x1b[38;5;245m./a.test.ts => \x1b[0mbad one ... \x1b[0m\x1b[31mFAILED\x1b[0m ` +
+      `\x1b[0m\x1b[38;5;245m(560µs)\x1b[0m`,
+    ],
+    [`a step`, `  inner bad ... \x1b[0m\x1b[31mFAILED\x1b[0m (0ms)`],
+    [`a parallel step`, `./b.test.ts => outer ... inner bad ... FAILED (0ms)`],
+    [`a test failed by its step`, `outer ... FAILED (due to 1 failed step) (584µs)`],
+    [
+      `a file that threw`,
+      `\x1b[0mUncaught error from ./bad.test.ts \x1b[0m\x1b[31mFAILED\x1b[0m`,
+    ],
+  ]
+) {
+  Deno.test(`a cut-off test run after ${name} failed is no passing fault`, () => {
+    expect(classifyLog([line, PASSED, RUNNER_TIMEOUT]).fault).toBeNull()
+  })
+}
+
+Deno.test(`a test that failed over 2000 lines before the cut-off is no passing fault`, () => {
+  const lines = [`bad one ... FAILED (445µs)`, ...Array(2100).fill(PASSED), RUNNER_TIMEOUT]
+  expect(classifyLog(logLines(lines.map(encode))).fault).toBeNull()
+})
+
+Deno.test(`a real failure over 2000 lines before the cut-off is no passing fault`, () => {
+  const lines = [`Connection refused (os error 111)`, ...Array(2100).fill(PASSED), RUNNER_TIMEOUT]
+  expect(classifyLog(logLines(lines.map(encode))).fault).toBeNull()
+})
+
+Deno.test(`a cut-off test run with a failed test is no network fault either`, () => {
+  const lines = [`bad one ... FAILED (445µs)`, `ECONNRESET`, RUNNER_TIMEOUT]
+  expect(classifyLog(lines).fault).toBeNull()
+})
+
+for (
+  const [name, line] of [
+    [`a plain failure`, `error: AssertionError: Values are not equal.`],
+    [`a clock miss`, `error: AssertionError: Expected 1910.45 to be lower than 1000`],
+  ]
+) {
+  Deno.test(`a cut-off test group next to a finished one with ${name} is no passing fault`, () => {
+    const lines = [...denoLog([`lock`, [line]]), RUNNER_TIMEOUT]
+    expect(classifyLog(lines)).toEqual({ fault: null, tests: [`lock`] })
+  })
+}
+
+Deno.test(`the runner's time limit far above the end is no passing fault`, () => {
+  expect(classifyLog([RUNNER_TIMEOUT, ...Array(60).fill(PASSED)]).fault).toBeNull()
+})
+
+Deno.test(`a passing test named after failures leaves a cut-off run a timeout`, () => {
+  const lines = [`a FAILED job runs again ... ok (5ms)`, RUNNER_TIMEOUT]
+  expect(classifyLog(lines).fault).toBe(`timeout`)
+})
+
+Deno.test(`a log without the runner's time limit judges only its newest 2000 lines`, () => {
+  const lines = [`error: Test failed`, ...Array(2100).fill(PASSED), `ECONNRESET`]
+  expect(classifyLog(logLines(lines.map(encode))).fault).toBe(`network`)
+})
+
+Deno.test(`a red pipeline whose test run the runner cut off is restarted`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 7]]))
+  ci.logs.set(`3/41/7`, [PASSED, RUNNER_TIMEOUT])
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`timeout`],
+  })
+})
+
 // axe-core's analyze past Playwright's test timeout.
 
 const AXE = axeTimeout.lines

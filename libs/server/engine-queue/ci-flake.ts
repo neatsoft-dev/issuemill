@@ -11,7 +11,7 @@
  * every failing test lies in a test file the PR does not change.
  *
  * Log text and step names come from a build, so they are untrusted: every pattern here is linear,
- * every line, count and name is cut to a fixed size, and whatever a reason quotes is JSON-quoted
+ * every line and name is cut to a fixed size, and whatever a reason quotes is JSON-quoted
  * with `<!--` broken up, so it cannot pose as a gate marker in a comment. Woodpecker is read and
  * restarted only through {@link CiPipelines}; the token never leaves its `Authorization` header.
  *
@@ -71,7 +71,10 @@ export interface LogReading {
   hung?: string[]
 }
 
-/** The newest log lines read, and the characters kept of each. */
+/**
+ * The newest log lines judged (only the search for a failed test in a run the runner cut off reads
+ * older ones), and the characters kept of each.
+ */
 const MAX_LINES = 2000
 const MAX_LINE = 2000
 /** A UTF-16 unit takes at most 3 bytes of UTF-8, so 4 base64 characters always cover it. */
@@ -173,6 +176,15 @@ const FAULTS: [CiFault, RegExp][] = [
   [`lighthouse`, LIGHTHOUSE_PERFORMANCE],
 ]
 
+/** The test runner's own line (`infra/scripts/test.ts`) when it stops `deno` at its time limit. */
+const RUNNER_TIMEOUT = /(?:^|[\s\]])Timed out after \d{1,6}s: deno /
+/**
+ * A failed test, step or test file as `deno test` prints it while it runs, which is all a run cut
+ * off before its summaries shows of a failure.
+ */
+const FAILED_TEST =
+  / \.\.\. FAILED(?: \(due to \d{1,6} failed steps?\))? \([^()]{1,20}\)$|^Uncaught error from .+ FAILED$/
+
 /** Deno's last words on an uncaught error, and on one that is a fired `AbortSignal.timeout`. */
 const UNCAUGHT = /(?:^|[\s\]])error: Uncaught\b/
 const UNCAUGHT_TIMEOUT = /(?:^|[\s\]])error: Uncaught (?:\(in promise\) )?TimeoutError\b/
@@ -208,13 +220,17 @@ function decodeLine(data: unknown): string {
 }
 
 /**
- * The newest lines of Woodpecker's answer for a step log, an array of `{ data: <base64 line> }`.
- * Any other answer has no lines, which {@link classifyLog} reads as no proof of a passing fault.
+ * Every line of Woodpecker's answer for a step log, an array of `{ data: <base64 line> }`, each cut
+ * in length. Any other answer has no lines, which {@link classifyLog} reads as no proof of a passing
+ * fault.
  */
 export function logLines(answer: unknown): string[] {
   if (!Array.isArray(answer)) return []
-  return answer.slice(-MAX_LINES).map((entry) => decodeLine(entry?.data))
+  return answer.map((entry) => decodeLine(entry?.data))
 }
+
+/** A log line cut to size, without its colour codes and trailing space. */
+const cleanLine = (line: string) => line.slice(0, MAX_LINE).replace(ANSI, ``).trimEnd()
 
 /**
  * `text` as a JSON string with its control characters dropped, cut to `max` characters and with
@@ -511,12 +527,21 @@ function denoTimeout(tail: readonly string[]): boolean {
  * {@link MAX_LINES} lines wins, and a passing fault counts only in the last {@link TAIL} non-empty
  * lines, since the fatal error comes last and retried noise before it proves nothing. An uncaught
  * `TimeoutError` with only Deno's own frames there ({@link denoTimeout}) is a `timeout` fault.
+ *
+ * The test runner's time-limit line ({@link RUNNER_TIMEOUT}) in that tail is judged before all of
+ * these: it is a `timeout` fault, unless any line of the whole log, however old, shows a failed test
+ * ({@link FAILED_TEST}) or a real failure: then the log has no fault, whatever else it shows.
  */
 export function classifyLog(lines: readonly string[]): LogReading {
-  const clean = lines.slice(-MAX_LINES).map((line) =>
-    line.slice(0, MAX_LINE).replace(ANSI, ``).trimEnd()
-  )
+  const clean = lines.slice(-MAX_LINES).map(cleanLine)
   const tests = failingTests(clean)
+  const tail = clean.filter(Boolean).slice(-TAIL)
+  if (tail.some((line) => RUNNER_TIMEOUT.test(line))) {
+    const failed = lines.map(cleanLine).some((line) =>
+      FAILED_TEST.test(line) || isRealFailure(line)
+    )
+    return { fault: failed ? null : `timeout`, tests }
+  }
   const files = clockMissFiles(clean, tests)
   if (files) return { fault: `timing`, tests, files }
   const specs = axeTimeoutSpecs(clean, tests)
@@ -540,7 +565,6 @@ export function classifyLog(lines: readonly string[]): LogReading {
     }
   }
   if (clean.some(isRealFailure)) return { fault: null, tests }
-  const tail = clean.filter(Boolean).slice(-TAIL)
   const fault = FAULTS.find(([, signature]) => tail.some((line) => signature.test(line)))
   return { fault: fault?.[0] ?? (denoTimeout(tail) ? `timeout` : null), tests }
 }
@@ -642,7 +666,7 @@ export interface CiPipelines {
    * that cannot be read leaves `timeout` out.
    */
   pipeline(ref: PipelineRef): Promise<Pipeline | null>
-  /** The newest lines of one step's log ({@link logLines}), or `null` when it cannot be read. */
+  /** The lines of one step's log ({@link logLines}), or `null` when it cannot be read. */
   stepLog(ref: PipelineRef, step: number): Promise<string[] | null>
   /** Restarts the pipeline; false when Woodpecker did not take it. */
   restart(ref: PipelineRef): Promise<boolean>
