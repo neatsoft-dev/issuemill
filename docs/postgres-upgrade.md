@@ -78,7 +78,10 @@ In the 16 to 18 rehearsal (87 MB, 110,562 rows in 40 tables) that was 31 seconds
 restore grow with the data, so expect roughly proportionally more.
 
 Run step 2 inside `tmux` or `screen`, so a lost SSH connection does not interrupt it. Do not run
-`deno task compose down` before it: the script dumps from the running old Postgres container.
+`deno task compose down` before it: the script dumps from the running old Postgres container. Do not
+run `deno task db:upgrade` while a backup is running either: `infra/backup/backup.sh` writes
+`backup_status` when it finishes, which can change row counts during the copy. When the `backup`
+profile is on, check `deno task compose logs --tail 20 backup` first and wait for it to finish.
 
 If the server's `infra/envs/.env` sets a `DB_MEM_LIMIT` larger than the example's 2048 MB, set the
 five `DB_SHARED_BUFFERS`-style variables listed under it in `infra/envs/.env.example` before step
@@ -125,10 +128,11 @@ an upgrade runs.
    the script ends, or the row counts may differ and fail the upgrade.
 3. Stops the API and the worker.
 4. Counts the rows of every table in every database and dumps the whole server with `pg_dumpall`
-   into `.db-upgrade/before-postgres-19-<time>.sql`, readable by you only. If the count or the
-   dump fails, or the dump is cut short, it starts the API and the worker again and stops:
-   nothing else was changed. What the failed dump wrote stays beside it as `….sql.partial`; it is
-   not a backup and can be deleted.
+   into `.db-upgrade/before-postgres-19-<time>.sql`, readable by you only. Both wait at most 30
+   seconds for a table lock, so another session holding one fails the upgrade cleanly instead of
+   hanging. If the count or the dump fails, or the dump is cut short, it starts the API and the
+   worker again and stops: nothing else was changed. What the failed dump wrote stays beside it as
+   `….sql.partial`; it is not a backup and can be deleted.
 5. Stops the old Postgres and starts Postgres 19 on the new, empty `.volumes/postgres19`, and
    checks that it answers as 19. On a server whose project network was made from an older
    definition (one last deployed before the fixed subnet was removed), Compose has to recreate
@@ -160,11 +164,13 @@ The script never renames, writes or deletes an older data directory.
 - **"Another `deno task db:upgrade` is already running in this folder"**: this run changed nothing.
   Wait for the other one to end.
 - **Before Postgres 19 started** (the message ends "Nothing was changed"): the server is as it
-  was, on the old Postgres, with the apps running. Fix the cause and run the upgrade again.
+  was, on the old Postgres, with the apps running. That includes a 30-second lock timeout during
+  row counting or `pg_dumpall`. Fix the cause and run the upgrade again.
 - **After Postgres 19 started** (the message says "The upgrade failed"): the database, the API and
   the worker are stopped (on a server whose network had to be recreated, every container of the
   project is removed), and `deno task compose up` is still refused, so the half-filled database
-  is never served. Roll back as below to bring the app back, then find the cause.
+  is never served. If the message says the database could not be stopped, stop the database first
+  (`docker stop <PROJECT>-db`). Roll back as below to bring the app back, then find the cause.
 - **"The data is on Postgres 19 … but the apps did not start"**: the move is done and marked; a
   migration or an app failed afterwards. Read its log (`deno task compose logs migrate`), fix it
   and run `deno task compose up -d`.

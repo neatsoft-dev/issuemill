@@ -68,6 +68,8 @@ const DUMP_DIR = `./.db-upgrade`
 const DOC = `docs/postgres-upgrade.md`
 /** The closing comment `pg_dumpall` writes; a dump without it was cut short. */
 const DUMP_END = `-- PostgreSQL database cluster dump complete`
+/** How long row counting and `pg_dumpall` wait for a table lock before failing. */
+export const LOCK_TIMEOUT_MS = 30_000
 
 /** Rows per table, keyed `<database>/<schema>.<table>`. */
 export type RowCounts = Record<string, number>
@@ -399,15 +401,16 @@ export async function runUpgrade(given: UpgradeSteps): Promise<UpgradeReport> {
     }
     await steps.mark(from)
   } catch (cause) {
+    let state = `The database, the API and the worker are stopped, and ${source} is untouched. ` +
+      `Roll back as ${DOC} says ("When it fails").`
     try {
       await steps.stopDatabase()
     } catch (stopError) {
-      steps.log(`Could not stop the database: ${describe(stopError)}`)
+      state = `The API and the worker are stopped, but the database could not be stopped ` +
+        `(${describe(stopError)}). ${source} is untouched. Stop the database before rolling ` +
+        `back as ${DOC} says ("When it fails").`
     }
-    throw new UpgradeFailedError(
-      `${describe(cause)}\nThe upgrade failed. The database, the API and the worker are ` +
-        `stopped, and ${source} is untouched. Roll back as ${DOC} says ("When it fails").`,
-    )
+    throw new UpgradeFailedError(`${describe(cause)}\nThe upgrade failed. ${state}`)
   }
 
   steps.log(`Row counts match. Applying migrations and starting the apps...`)
@@ -504,8 +507,25 @@ export function engineSteps(
 
   /** Runs one statement and returns its rows as text. */
   async function query(database: string, sql: string): Promise<string> {
-    const result = await host.capture(psql(database, `-v`, `ON_ERROR_STOP=1`, `-At`, `-c`, sql))
+    const result = await host.capture(
+      psql(
+        database,
+        `-v`,
+        `ON_ERROR_STOP=1`,
+        `-qAt`,
+        `-c`,
+        `set lock_timeout = '${LOCK_TIMEOUT_MS}ms'`,
+        `-c`,
+        sql,
+      ),
+    )
     if (result.code !== 0) {
+      if (/lock timeout/i.test(result.stderr)) {
+        throw new Error(
+          `Could not read ${database}: another session held a lock on a table for more than ` +
+            `${LOCK_TIMEOUT_MS / 1000} s (${result.stderr.trim()})`,
+        )
+      }
       throw new Error(`psql failed in ${container} (exit ${result.code}): ${result.stderr.trim()}`)
     }
     return result.stdout
@@ -558,7 +578,7 @@ export function engineSteps(
     async dump() {
       // Readable by its owner only: the dump holds every row and the roles' password hashes.
       const code = await host.toFile(
-        [`exec`, container, `pg_dumpall`, `-U`, dbUser],
+        [`exec`, container, `pg_dumpall`, `-U`, dbUser, `--lock-wait-timeout=${LOCK_TIMEOUT_MS}`],
         dumpPath,
         0o600,
       )

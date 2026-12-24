@@ -341,8 +341,27 @@ Deno.test("a row count that differs after the restore fails the upgrade and serv
 Deno.test("a failed restore stops the database and neither marks nor starts the apps", async () => {
   for (const fail of ["startNewPostgres", "restore"]) {
     const s = steps({ fail })
-    await expect(runUpgrade(s)).rejects.toThrow(`${fail} broke\nThe upgrade failed`)
+    const failure = await runUpgrade(s).catch((error) => error)
+    expect(failure).toBeInstanceOf(UpgradeFailedError)
+    expect(failure.message).toContain(`${fail} broke\nThe upgrade failed`)
+    expect(failure.message).toContain("The database, the API and the worker are stopped")
     expect(s.calls.slice(-2)).toEqual(["stopDatabase", "releaseWriters"])
+    expect(s.calls).not.toContain("mark")
+    expect(s.calls).not.toContain("startEverything")
+  }
+})
+
+Deno.test("a failed database stop after a failed restore is reported as failed and still releases writers and lock", async () => {
+  for (const fail of ["startNewPostgres", "restore"]) {
+    const s = steps({ fail: [fail, "stopDatabase"] })
+    const failure = await runUpgrade(s).catch((error) => error)
+    expect(failure).toBeInstanceOf(UpgradeFailedError)
+    expect(failure.message).toContain(`${fail} broke`)
+    expect(failure.message).toContain("stopDatabase broke")
+    expect(failure.message).toContain("could not be stopped")
+    expect(failure.message).not.toContain("The database, the API and the worker are stopped")
+    expect(s.calls.slice(-2)).toEqual(["stopDatabase", "releaseWriters"])
+    expect(s.locks).toEqual(["locked", "unlocked after releaseWriters"])
     expect(s.calls).not.toContain("mark")
     expect(s.calls).not.toContain("startEverything")
   }
@@ -525,10 +544,39 @@ function host(
   }
 }
 
+Deno.test("countRows sets a 30 s lock timeout quietly and reports a lock timeout clearly", async () => {
+  const h = host({
+    capture: (line) =>
+      line.includes("pg_database") ? { stdout: "app\n" } : { stdout: "public.notes\t12\n" },
+  })
+  expect(await engineSteps(VALUES, DUMP, h).countRows()).toEqual({ "app/public.notes": 12 })
+  expect(h.ran).toEqual([
+    "exec -i shop-db psql -X -U owner -d app -v ON_ERROR_STOP=1 -qAt -c set lock_timeout = '30000ms' -c select datname from pg_database where not datistemplate order by 1",
+    "exec -i shop-db psql -X -U owner -d app -v ON_ERROR_STOP=1 -qAt -c set lock_timeout = '30000ms' -c select format('%I.%I', schemaname, tablename) || E'\\t' || (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from %I.%I', schemaname, tablename), false, true, '')))[1]::text from pg_tables where schemaname not in ('pg_catalog', 'information_schema') order by 1",
+  ])
+
+  const locked = host({
+    capture: (line) =>
+      line.includes("pg_database")
+        ? { stdout: "app\n" }
+        : { code: 1, stderr: "ERROR:  canceling statement due to lock timeout\n" },
+  })
+  await expect(engineSteps(VALUES, DUMP, locked).countRows()).rejects.toThrow(
+    "Could not read app: another session held a lock on a table for more than 30 s (ERROR:  canceling statement due to lock timeout)",
+  )
+
+  const broken = host({
+    capture: () => ({ code: 2, stderr: "psql: error: connection lost\n" }),
+  })
+  await expect(engineSteps(VALUES, DUMP, broken).countRows()).rejects.toThrow(
+    "psql failed in shop-db (exit 2): psql: error: connection lost",
+  )
+})
+
 Deno.test("a whole dump is written with pg_dumpall to a file only its owner can read", async () => {
   const h = host()
   await engineSteps(VALUES, DUMP, h).dump()
-  expect(h.ran).toEqual(["exec shop-db pg_dumpall -U owner"])
+  expect(h.ran).toEqual(["exec shop-db pg_dumpall -U owner --lock-wait-timeout=30000"])
   expect(h.files).toEqual([`${DUMP} 600`])
 })
 
