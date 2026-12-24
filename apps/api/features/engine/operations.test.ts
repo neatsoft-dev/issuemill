@@ -36,6 +36,7 @@ import {
 } from "../../_testing/mutation-requests.ts"
 import {
   EngineAccountGroupCommand,
+  EngineAccountPauseSetCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
@@ -62,6 +63,7 @@ import { createCallRoute } from "../../routes/call.ts"
 import { toRequestError } from "../../services/realtime.ts"
 import {
   createEngineAccountGroupHandler,
+  createEngineAccountPauseSetHandler,
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineCeilingSetHandler,
@@ -187,6 +189,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const groupLimitSets: [string, number, number, Audit, Date][] = []
   const groupLimits = new Map([[OWN_GROUP, 300], [SPARE_GROUP, 0], [OTHER_GROUP, 50]])
   const pauseSets: [string | null, string | null, Audit, Date | null, Date][] = []
+  const accountPauses = new Map<string, { reason: string; until: Date | null }>()
   const liveSets: [string, boolean, Audit][] = []
   const checkSets: [string, { required: string[]; withoutCi: boolean }, Audit][] = []
   const stopSets: [string, string | null, string | null, Audit][] = []
@@ -414,6 +417,33 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       const outcome = value === current ? `unchanged` as const : `set` as const
       return Promise.resolve({ outcome, change })
     },
+    setAccountPause: (
+      account: string,
+      value: string | null,
+      expected: string | null,
+      _actor: Audit,
+      until: Date | null,
+      _at: Date,
+      scope: GroupScope,
+    ) => {
+      const group = accountGroups.get(account) ?? null
+      if (!inScope(scope, group)) return Promise.resolve({ outcome: `not_found` as const })
+      const active = accountPauses.get(account)
+      if (!group && !active && !offered.has(account)) {
+        return Promise.resolve({ outcome: `not_found` as const })
+      }
+      const current = active?.reason ?? null
+      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
+      const nextUntil = value === null ? null : until
+      if (value === null) accountPauses.delete(account)
+      else accountPauses.set(account, { reason: value, until: nextUntil })
+      const change = { reason: value, previous: current, until: nextUntil?.toISOString() ?? null }
+      const outcome =
+        value === current && (active?.until?.getTime() ?? null) === (nextUntil?.getTime() ?? null)
+          ? `unchanged` as const
+          : `set` as const
+      return Promise.resolve({ outcome, change })
+    },
     setProjectLive: (name: string, value: boolean, actor: Audit) => {
       liveSets.push([name, value, actor])
       if (!limits.has(name)) return Promise.resolve({ outcome: `not_found` as const })
@@ -536,6 +566,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
+  bus.register(
+    EngineAccountPauseSetCommand,
+    createEngineAccountPauseSetHandler(dependencies),
+  )
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineProjectChecksCommand, createEngineProjectChecksHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
@@ -652,6 +686,7 @@ describe(`engine operations`, () => {
       setLeadLimit: () => Promise.reject(new Error(`not sent`)),
       setGroupLimit: () => Promise.reject(new Error(`not sent`)),
       setPause: () => Promise.reject(new Error(`not sent`)),
+      setAccountPause: () => Promise.reject(new Error(`not sent`)),
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
       setProjectChecks: () => Promise.reject(new Error(`not sent`)),
       setProjectStop: () => Promise.reject(new Error(`not sent`)),
@@ -674,6 +709,7 @@ describe(`engine operations`, () => {
       [`engine.project.add`, `command`],
       [`engine.project.lead-limit`, `command`],
       [`engine.pause.set`, `command`],
+      [`engine.account_pause.set`, `command`],
       [`engine.project.live`, `command`],
       [`engine.project.checks`, `command`],
       [`engine.project.stop`, `command`],
@@ -2453,5 +2489,76 @@ describe(`engine.push.test over POST /api/call`, () => {
         .toMatchObject(refused(400, `PUSH_TEST_INVALID`))
     }
     expect(testPushes).toEqual([])
+  })
+})
+
+describe(`engine.account_pause.set over POST /api/call`, () => {
+  it(`pauses and resumes an in-scope account, trims the reason, and replays idempotent retries`, async () => {
+    const { call } = harness()
+    const until = `2026-11-12T12:00:00.000Z`
+    const body = json({ account: `personal`, value: `  Manual work  `, expected: null, until })
+    const first = await call(`engine.account_pause.set`, body, `acct-pause-1`)
+    expect(first.status).toBe(200)
+    const firstJson = await first.json()
+    expect(firstJson).toEqual({
+      result: { reason: `Manual work`, previous: null, until },
+    })
+    const replay = await (await call(`engine.account_pause.set`, body, `acct-pause-1`)).json()
+    expect(replay).toEqual(firstJson)
+
+    const resumed = await call(
+      `engine.account_pause.set`,
+      json({ account: `personal`, value: null, expected: `Manual work` }),
+    )
+    expect(await resumed.json()).toEqual({
+      result: { reason: null, previous: `Manual work`, until: null },
+    })
+  })
+
+  it(`answers 409 PAUSE_CHANGED on mismatch, 404 GROUP_NOT_FOUND out of scope, 400 PAUSE_INVALID on bad input, and 403 ENGINE_ADMIN_ONLY for non-admins`, async () => {
+    const { call } = harness()
+    await call(
+      `engine.account_pause.set`,
+      json({ account: `personal`, value: `away`, expected: null }),
+    )
+    expect(
+      await refusal(
+        await call(
+          `engine.account_pause.set`,
+          json({ account: `personal`, value: `other`, expected: null }),
+        ),
+      ),
+    ).toMatchObject({ status: 409, code: `conflict`, reason: `PAUSE_CHANGED` })
+
+    expect(
+      await refusal(
+        await call(
+          `engine.account_pause.set`,
+          json({ account: `outsider`, value: `x`, expected: null }),
+        ),
+      ),
+    ).toMatchObject(refused(404, `GROUP_NOT_FOUND`))
+
+    for (
+      const bad of [
+        json({ account: `BAD!`, value: `x`, expected: null }),
+        json({ account: `personal`, value: `   `, expected: null }),
+        json({ account: `personal`, value: null, expected: null, until: NOW.toISOString() }),
+        json({ account: `personal`, value: `x`, expected: null, until: NOW.toISOString() }),
+      ]
+    ) {
+      expect(await refusal(await call(`engine.account_pause.set`, bad)), bad)
+        .toMatchObject(refused(400, `PAUSE_INVALID`))
+    }
+
+    const op = harness(UserRole.OPERATOR)
+    expect(
+      await refusal(
+        await op.call(
+          `engine.account_pause.set`,
+          json({ account: `personal`, value: `x`, expected: null }),
+        ),
+      ),
+    ).toMatchObject(refused(403, `ENGINE_ADMIN_ONLY`))
   })
 })

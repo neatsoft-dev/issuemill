@@ -26,7 +26,7 @@ import { Field } from "@spy4x/preact-ui/field"
 import { useFormat, When } from "@spy4x/preact-ui/format"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Input } from "@spy4x/preact-ui/input"
-import { Stack } from "@spy4x/preact-ui/layout"
+import { Cluster, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
@@ -91,6 +91,12 @@ export const leadLimitId = (name: string): string => `limits-lead-${encodeURICom
 /** `data-e2e` of the pause button, which reads "Pause…" or "Resume". */
 export const PAUSE_BUTTON = `limits-pause`
 
+/** The start of every account's Pause/Resume button's `data-e2e`, which `j` and `k` look for. */
+export const ACCOUNT_PAUSE_PREFIX = `limits-account-pause-`
+
+/** `data-e2e` of account `name`'s Pause/Resume button. */
+export const accountPauseButton = (name: string): string => `${ACCOUNT_PAUSE_PREFIX}${name}`
+
 /** The id of the lead ceiling's spinbutton, which focus returns to after its Undo. */
 export const CEILING_ID = `limits-ceiling`
 
@@ -119,6 +125,8 @@ export type LimitsEngine = Pick<
 type LimitsDialog =
   | { kind: `pause` }
   | { kind: `resume` }
+  | { kind: `accountPause`; name: string; resetAt: string | null }
+  | { kind: `accountResume`; name: string }
   | { kind: `load` }
   | { kind: `live`; name: string; live: boolean }
 
@@ -147,6 +155,10 @@ export interface LimitsScreenProps {
    * answered either way; the dialog closes then.
    */
   onPause: (reason: string | null, until?: string | null) => Promise<void>
+  /** Pauses or resumes one account after its dialog confirmed. */
+  onAccountPause?: (account: string, reason: string | null, until?: string | null) => Promise<void>
+  /** Why `account`'s last pause or resume was not saved, or `null`. */
+  accountPauseMessageOf?: (account: string) => string | null
   /** The clock the pause dialog's end and the status's "today" read. Default: the device's. */
   now?: () => Date
   /** Where the lead ceiling stands while the page changes it. */
@@ -309,7 +321,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                   description={T.accountsHelp}
                   dataE2E="limits-accounts"
                 >
-                  <AccountList {...locked} accounts={props.accounts} />
+                  <AccountList {...locked} accounts={props.accounts} onOpen={setDialog} />
                 </SettingGroup>
               )
               : null}
@@ -379,6 +391,18 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             onClose={() => setDialog(null)}
           />
         )
+        : dialog.kind === `accountPause`
+        ? (props.onAccountPause
+          ? (
+            <PauseDialog
+              account={dialog.name}
+              resetAt={dialog.resetAt}
+              onPause={(reason, until) => props.onAccountPause!(dialog.name, reason, until)}
+              now={props.now ?? deviceNow}
+              onClose={() => setDialog(null)}
+            />
+          )
+          : null)
         : dialog.kind === `load`
         ? (engine?.loadLimits
           ? (
@@ -396,6 +420,8 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             onConfirm={() =>
               dialog.kind === `resume`
                 ? props.onPause(null)
+                : dialog.kind === `accountResume`
+                ? props.onAccountPause!(dialog.name, null)
                 : props.onLive(dialog.name, dialog.live)}
             onClose={() => setDialog(null)}
           />
@@ -423,18 +449,25 @@ function useConfirm(onConfirm: () => Promise<void>, onClose: () => void) {
 /** "Resume the engine?" or "Set shop live?": no input, one confirm. */
 function ConfirmChange(
   { dialog, onConfirm, onClose }: {
-    dialog: Exclude<LimitsDialog, { kind: `pause` | `load` }>
+    dialog: Exclude<LimitsDialog, { kind: `pause` | `accountPause` | `load` }>
     onConfirm: () => Promise<void>
     onClose: () => void
   },
 ): JSX.Element {
   const { busy, run } = useConfirm(onConfirm, onClose)
   const name = dialog.kind === `live` ? projectLabel(dialog.name) : ``
-  const [title, message, confirm] = dialog.kind === `resume`
-    ? [T.resumeTitle, T.resumeBody, T.resumeConfirm]
+  const [title, message, confirm, e2e] = dialog.kind === `resume`
+    ? [T.resumeTitle, T.resumeBody, T.resumeConfirm, `limits-resume-dialog`]
+    : dialog.kind === `accountResume`
+    ? [
+      T.accountResumeTitle(dialog.name),
+      T.accountResumeBody,
+      T.resumeConfirm,
+      `limits-account-resume-dialog`,
+    ]
     : dialog.live
-    ? [T.liveTitle(name), T.liveBody, T.liveConfirm]
-    : [T.liveOffTitle(name), T.liveOffBody, T.liveOffConfirm]
+    ? [T.liveTitle(name), T.liveBody, T.liveConfirm, `limits-live-dialog`]
+    : [T.liveOffTitle(name), T.liveOffBody, T.liveOffConfirm, `limits-live-dialog`]
   return (
     <ConfirmDialog
       title={title}
@@ -444,7 +477,7 @@ function ConfirmChange(
       busy={busy}
       onConfirm={run}
       onCancel={onClose}
-      dataE2E={dialog.kind === `resume` ? `limits-resume-dialog` : `limits-live-dialog`}
+      dataE2E={e2e}
       confirmDataE2E="limits-dialog-confirm"
       cancelDataE2E="limits-dialog-cancel"
     />
@@ -479,33 +512,76 @@ export function pauseEndAt(choice: string, now: Date): string | null {
  * the engine resumes on its own ({@link LIMITS_TEXT.pauseEnds}), counted from `now` at confirm.
  */
 function PauseDialog(
-  { onPause, now, onClose }: {
+  { account, resetAt = null, onPause, now, onClose }: {
+    account?: string
+    resetAt?: string | null
     onPause: (reason: string, until: string | null) => Promise<void>
     now: () => Date
     onClose: () => void
   },
 ): JSX.Element {
+  const format = useFormat()
+  const [openedAt] = useState(now)
   const [reason, setReason] = useState(``)
   const [end, setEnd] = useState(PAUSE_END_DEFAULT)
+  const [endError, setEndError] = useState<string | null>(null)
   const [tried, setTried] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   const trimmed = reason.trim()
   const problem = trimmed === ``
-    ? T.reasonEmpty
+    ? (account ? T.accountReasonEmpty(account) : T.reasonEmpty)
     : trimmed.length > PAUSE_REASON_MAX
     ? T.reasonLong(PAUSE_REASON_MAX)
     : null
-  const { busy, run } = useConfirm(() => onPause(trimmed, pauseEndAt(end, now())), onClose)
+  const resetAhead = resetAt !== null && Date.parse(resetAt) > openedAt.getTime()
+  const untilOf = (at: Date) => end === `reset` ? resetAt : pauseEndAt(end, at)
+  const { busy, run } = useConfirm(() => onPause(trimmed, untilOf(now())), onClose)
+  const options = T.pauseEnds.flatMap((option) => {
+    const item = {
+      value: option.value,
+      label: option.label as string | JSX.Element,
+      disabled: busy,
+      inputAttributes: { "data-e2e": `limits-pause-end-${option.value}` },
+    }
+    if (option.value === `never` && resetAhead && resetAt) {
+      return [
+        {
+          value: `reset`,
+          label: (
+            <span>
+              {T.pauseEndWeeklyResetLead}
+              <time dir="auto" dateTime={resetAt}>
+                {pauseEndLabel(format, resetAt, openedAt)}
+              </time>
+              {`)`}
+            </span>
+          ),
+          disabled: busy,
+          inputAttributes: { "data-e2e": `limits-pause-end-reset` },
+        },
+        item,
+      ]
+    }
+    return [item]
+  })
   return (
     <ConfirmDialog
-      title={T.pauseTitle}
+      title={account ? T.accountPauseTitle(account) : T.pauseTitle}
       confirmLabel={T.pauseConfirm}
       cancelLabel={T.cancel}
       busy={busy}
       onConfirm={() => {
         setTried(true)
-        if (problem === null) run()
-        else field.current?.focus()
+        if (problem !== null) {
+          field.current?.focus()
+          return
+        }
+        if (end === `reset` && resetAt !== null && Date.parse(resetAt) <= now().getTime()) {
+          setEndError(T.pauseEndResetPassed)
+          return
+        }
+        setEndError(null)
+        run()
       }}
       onCancel={onClose}
       dataE2E="limits-pause-dialog"
@@ -513,7 +589,9 @@ function PauseDialog(
       cancelDataE2E="limits-dialog-cancel"
     >
       <Stack gap="md">
-        <p dir="auto" data-e2e="limits-pause-body">{T.pauseBody}</p>
+        <p dir="auto" data-e2e="limits-pause-body">
+          {account ? T.accountPauseBody : T.pauseBody}
+        </p>
         <Field id={REASON_ID} label={T.reasonLabel} error={tried ? problem : null} required>
           <Input
             ref={field}
@@ -528,14 +606,19 @@ function PauseDialog(
           legendClass="pc-label mb-2"
           name="limits-pause-end"
           value={end}
-          onChange={setEnd}
-          options={T.pauseEnds.map((option) => ({
-            value: option.value,
-            label: option.label,
-            disabled: busy,
-            inputAttributes: { "data-e2e": `limits-pause-end-${option.value}` },
-          }))}
+          onChange={(next) => {
+            setEnd(next)
+            setEndError(null)
+          }}
+          options={options}
         />
+        {endError === null
+          ? null
+          : (
+            <p class="text-sm text-danger" role="alert" data-e2e="limits-pause-end-error">
+              {endError}
+            </p>
+          )}
       </Stack>
     </ConfirmDialog>
   )
@@ -628,15 +711,15 @@ function EngineList(
 
 /**
  * Focuses the next (`by` 1) or previous (-1) limit on the page, in page order: the pause button,
- * the ceiling's stepper, "Send a test push", the load limits' Change button, each group limit's edit button, then each
- * project's stepper. The live switches
+ * the ceiling's stepper, "Send a test push", the load limits' Change button, each account's Pause
+ * or Resume button, each group limit's edit button, then each project's stepper. The live switches
  * are left to Tab. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
  */
 function moveFocus(page: HTMLElement | null, by: 1 | -1): void {
   if (!page) return
   const controls = [
     ...page.querySelectorAll<HTMLElement>(
-      `[data-e2e="${PAUSE_BUTTON}"]:not(:disabled), [data-e2e="${PUSH_TEST_BUTTON}"]:not(:disabled), [data-e2e="${LOAD_BUTTON}"]:not(:disabled), [data-e2e^="${GROUP_LIMIT_EDIT}"] button:not(:disabled), [role="spinbutton"]`,
+      `[data-e2e="${PAUSE_BUTTON}"]:not(:disabled), [data-e2e="${PUSH_TEST_BUTTON}"]:not(:disabled), [data-e2e="${LOAD_BUTTON}"]:not(:disabled), button[data-e2e^="${ACCOUNT_PAUSE_PREFIX}"]:not(:disabled), [data-e2e^="${GROUP_LIMIT_EDIT}"] button:not(:disabled), [role="spinbutton"]`,
     ),
   ]
   if (controls.length === 0) return
@@ -887,10 +970,22 @@ export function AccountStatsLines(
  * tone: they stop nothing.
  */
 function AccountList(
-  { accounts, groups = [], groupLimits = [], onAssignAccount, assignMessage = null, lock }:
+  {
+    accounts,
+    groups = [],
+    groupLimits = [],
+    onAssignAccount,
+    assignMessage = null,
+    onAccountPause,
+    accountPauseMessageOf,
+    now,
+    lock,
+    onOpen,
+  }:
     & Locked
     & {
       accounts: readonly AccountUsage[]
+      onOpen: (dialog: LimitsDialog) => void
     },
 ): JSX.Element {
   const format = useFormat()
@@ -911,6 +1006,72 @@ function AccountList(
         {accounts.map((account) => {
           const usage = account.usage
           const warning = account.signedIn ? null : T.accountNoSignIn
+          const paused = account.pause ?? null
+          const pauseBtnId = accountPauseButton(account.name)
+          const accountPauseMessage = accountPauseMessageOf?.(account.name) ?? null
+          const assignButton = account.group === null && onAssignAccount && groups.length > 0
+            ? (lock !== null
+              ? (
+                // The menu's trigger cannot be disabled, and a menu of greyed items says
+                // nothing about why: a disabled button points at the line that does.
+                <Button
+                  variant="secondary"
+                  size="md"
+                  class={TOUCH_HEIGHT}
+                  disabled
+                  aria-label={T.assignGroupFor(account.name)}
+                  aria-describedby={lock}
+                  data-e2e={`limits-account-assign-${account.name}`}
+                >
+                  {T.assignGroup}
+                </Button>
+              )
+              : (
+                <Dropdown
+                  trigger={T.assignGroup}
+                  triggerLabel={T.assignGroupFor(account.name)}
+                  triggerClasses={`${buttonClasses(`secondary`, `md`)} ${TOUCH_HEIGHT}`}
+                  triggerDataE2E={`limits-account-assign-${account.name}`}
+                >
+                  {groups.map((group) => (
+                    <DropdownItem
+                      key={group.id}
+                      dataE2E={`limits-account-assign-group`}
+                      onClick={() => {
+                        assigned.current = account.name
+                        onAssignAccount(account.name, group.id)
+                      }}
+                    >
+                      <bdi>{group.name}</bdi>
+                    </DropdownItem>
+                  ))}
+                </Dropdown>
+              ))
+            : null
+          const pauseButton = onAccountPause
+            ? (
+              <Button
+                variant="secondary"
+                class={TOUCH_HEIGHT}
+                disabled={lock !== null}
+                onClick={() =>
+                  onOpen(
+                    paused !== null ? { kind: `accountResume`, name: account.name } : {
+                      kind: `accountPause`,
+                      name: account.name,
+                      resetAt: account.week?.resetsAt ?? null,
+                    },
+                  )}
+                aria-label={paused !== null
+                  ? T.accountResumeFor(account.name)
+                  : T.accountPauseOpenFor(account.name)}
+                aria-describedby={describedBy(lock, accountPauseMessage, `${pauseBtnId}-message`)}
+                data-e2e={pauseBtnId}
+              >
+                {paused !== null ? T.resume : T.pauseOpen}
+              </Button>
+            )
+            : null
           return (
             <SettingRow
               key={account.name}
@@ -924,6 +1085,31 @@ function AccountList(
                         {T.accountAgent(account.provider)}
                       </span>
                     )}
+                  {paused === null ? null : (
+                    <span
+                      class="text-sm text-warning wrap-anywhere"
+                      dir="auto"
+                      data-e2e="limits-account-pause"
+                    >
+                      {paused.until
+                        ? (
+                          <>
+                            {`${T.pausedUntil} `}
+                            <time dir="auto" dateTime={paused.until}>
+                              {pauseEndLabel(format, paused.until, (now ?? deviceNow)())}
+                            </time>
+                            {`: `}
+                            <bdi>{paused.reason}</bdi>
+                          </>
+                        )
+                        : (
+                          <>
+                            {`${T.pausedPrefix} `}
+                            <bdi>{paused.reason}</bdi>
+                          </>
+                        )}
+                    </span>
+                  )}
                   {usage === null
                     ? (warning === null
                       ? (
@@ -943,7 +1129,7 @@ function AccountList(
                     )}
                   <AccountPaceLine week={account.week} />
                   <AccountStatsLines account={account} groupLimits={groupLimits} />
-                  {account.hold === null
+                  {paused !== null || account.hold === null
                     ? null
                     : (
                       <span class="text-sm text-warning" dir="auto" data-e2e="limits-account-hold">
@@ -970,13 +1156,26 @@ function AccountList(
                   )}
                   {account.group === null
                     ? (
-                      <span
-                        class="text-sm text-danger"
-                        dir="auto"
-                        data-e2e="limits-account-no-group"
-                      >
-                        {T.accountNoGroup}
-                      </span>
+                      <>
+                        <span
+                          class="text-sm text-danger"
+                          dir="auto"
+                          data-e2e="limits-account-no-group"
+                        >
+                          {T.accountNoGroup}
+                        </span>
+                        {onAssignAccount && groups.length === 0
+                          ? (
+                            <span
+                              class="text-sm text-muted"
+                              dir="auto"
+                              data-e2e="limits-assign-no-groups"
+                            >
+                              {T.assignNoGroups}
+                            </span>
+                          )
+                          : null}
+                      </>
                     )
                     : (
                       <span
@@ -993,57 +1192,23 @@ function AccountList(
                       ? T.accountNoProjects
                       : <ProjectNames names={account.projects} />}
                   </span>
+                  {accountPauseMessage === null ? null : (
+                    <span id={`${pauseBtnId}-message`}>
+                      <ErrorState
+                        message={accountPauseMessage}
+                        class="mx-0 max-w-none text-start"
+                        dataE2E="limits-account-pause-message"
+                      />
+                    </span>
+                  )}
                 </span>
               }
-              action={account.group === null && onAssignAccount
+              action={assignButton || pauseButton
                 ? (
-                  groups.length === 0
-                    ? (
-                      <span
-                        class="text-sm text-muted"
-                        dir="auto"
-                        data-e2e="limits-assign-no-groups"
-                      >
-                        {T.assignNoGroups}
-                      </span>
-                    )
-                    : lock !== null
-                    ? (
-                      // The menu's trigger cannot be disabled, and a menu of greyed items says
-                      // nothing about why: a disabled button points at the line that does.
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        class={TOUCH_HEIGHT}
-                        disabled
-                        aria-label={T.assignGroupFor(account.name)}
-                        aria-describedby={lock}
-                        data-e2e={`limits-account-assign-${account.name}`}
-                      >
-                        {T.assignGroup}
-                      </Button>
-                    )
-                    : (
-                      <Dropdown
-                        trigger={T.assignGroup}
-                        triggerLabel={T.assignGroupFor(account.name)}
-                        triggerClasses={`${buttonClasses(`secondary`, `sm`)} ${TOUCH_HEIGHT}`}
-                        triggerDataE2E={`limits-account-assign-${account.name}`}
-                      >
-                        {groups.map((group) => (
-                          <DropdownItem
-                            key={group.id}
-                            dataE2E={`limits-account-assign-group`}
-                            onClick={() => {
-                              assigned.current = account.name
-                              onAssignAccount(account.name, group.id)
-                            }}
-                          >
-                            <bdi>{group.name}</bdi>
-                          </DropdownItem>
-                        ))}
-                      </Dropdown>
-                    )
+                  <Cluster gap="sm">
+                    {assignButton}
+                    {pauseButton}
+                  </Cluster>
                 )
                 : undefined}
               stack

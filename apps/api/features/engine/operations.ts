@@ -19,6 +19,7 @@ import type { Actor } from "@domain/identity"
 import type { Operations } from "@spy4x/realtime/operations"
 import {
   EngineAccountGroupCommand,
+  EngineAccountPauseSetCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
@@ -55,6 +56,7 @@ export interface EngineOperationDependencies {
   retryChat(command: EngineChatRetryCommand): Promise<EngineChatSendResult>
   sendChat(command: EngineChatSendCommand): Promise<EngineChatSendResult>
   setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
+  setAccountPause(command: EngineAccountPauseSetCommand): Promise<PauseChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
   setGroupLimit(command: EngineGroupLimitCommand): Promise<GroupLimitChange>
   setLeadLimit(command: EngineProjectLeadLimitCommand): Promise<LeadLimitChange>
@@ -83,6 +85,7 @@ export function engineOperationsOnBuses(
     retryChat: (command) => commandBus.execute(command),
     sendChat: (command) => commandBus.execute(command),
     setAccountGroup: (command) => commandBus.execute(command),
+    setAccountPause: (command) => commandBus.execute(command),
     setCeiling: (command) => commandBus.execute(command),
     setGroupLimit: (command) => commandBus.execute(command),
     setLeadLimit: (command) => commandBus.execute(command),
@@ -171,6 +174,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setPause(
           new EnginePauseSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.account_pause.set": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setAccountPause(
+          new EngineAccountPauseSetCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.project.live": {

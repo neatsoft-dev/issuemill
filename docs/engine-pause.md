@@ -69,8 +69,8 @@ end has come (`withoutEndedPause` in `libs/server/engine-overview/read-overview.
 
 ## Pause one account
 
-To keep one account's quota for manual work, pause that account from a shell on the host. The
-other accounts go on. No page sets this pause.
+To keep one account's quota for manual work, pause that account from [Limits](limits-page.md#what-it-shows) (`engine.account_pause.set`) or from a shell on the host. The
+other accounts go on.
 
 ```sh
 deno task engine:settings set account-pause "Manual work" --account personal

@@ -10,6 +10,7 @@ import {
 } from "@domain/engine"
 import { ownUsage, readAccountHolds } from "@server/engine-queue/own-settings.ts"
 import { readAccountProviders, readProjectAccounts } from "@server/engine-settings/account.ts"
+import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { type GroupScope, inScope, readAccountGroups } from "@server/engine-settings/groups.ts"
 import { accountStats, readAccountRuns } from "./account-stats.ts"
 
@@ -52,8 +53,9 @@ export async function readAccountUsage(
       .map((row) => [row.account, row]),
   )
   const holds = await readAccountHolds(db)
+  const pauses = await readAccountPauses(db, now)
   const used = names.flatMap((project) => accountOf(accounts, project) ?? [])
-  const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used, ...groups.keys()])
+  const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used, ...groups.keys(), ...pauses.keys()])
   const seen = [...all].filter((name) => inScope(scope, groups.get(name)?.id ?? null))
   const stats = accountStats(seen, await readAccountRuns(db, now), accounts)
   return seen.sort().map((name) => {
@@ -69,6 +71,7 @@ export async function readAccountUsage(
     const hold = held && held.until > now
       ? { until: held.until.toISOString(), failures: held.failures, signIn: held.signIn }
       : null
+    const paused = pauses.get(name)
     return {
       name,
       signedIn: offered.has(name),
@@ -83,6 +86,7 @@ export async function readAccountUsage(
           hold.until,
         ),
       },
+      pause: paused ? { reason: paused.reason, until: paused.until?.toISOString() ?? null } : null,
       stats: stats.get(name)!,
       week: row ? accountWeek(row.weekly, row.weeklyResetsAt, now) : null,
     }

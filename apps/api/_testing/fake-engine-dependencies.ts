@@ -24,6 +24,7 @@ export function fakeEngineDependencies(
     scopeOf: missing(`scopeOf`),
     sendChat: missing(`sendChat`),
     setAccountGroup: missing(`setAccountGroup`),
+    setAccountPause: missing(`setAccountPause`),
     setCeiling: missing(`setCeiling`),
     setGroupLimit: missing(`setGroupLimit`),
     setLeadLimit: missing(`setLeadLimit`),

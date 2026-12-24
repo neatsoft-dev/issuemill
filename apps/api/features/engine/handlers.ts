@@ -2,6 +2,7 @@ import { type } from "arktype"
 import {
   AccountBody,
   AccountGroupBody,
+  AccountPauseBody,
   AddProjectBody,
   AnswerBody,
   type AnswerInput,
@@ -51,6 +52,7 @@ import type {
   SetProjectGroupOutcome,
 } from "@server/engine-settings/groups.ts"
 import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
+import type { SetAccountPauseOutcome } from "@server/engine-settings/account-pause.ts"
 import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
 import type { SetProjectLiveOutcome } from "@server/engine-settings/live.ts"
 import type { SetProjectChecksOutcome } from "@server/engine-settings/checks.ts"
@@ -61,6 +63,7 @@ import type { SetLoadLimitsOutcome } from "@server/engine-settings/load-limits.t
 import type { SetPrioritiesOutcome } from "@server/engine-settings/priorities.ts"
 import type {
   EngineAccountGroupCommand,
+  EngineAccountPauseSetCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
@@ -151,6 +154,19 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     scope: GroupScope,
   ): Promise<SetAccountGroupOutcome>
+  /**
+   * Pauses `account` for `value` until `until` (`null`: no end), or resumes it on `null`, when the
+   * reason in force at `at` is `expected`; an account outside `scope` is `not_found`.
+   */
+  setAccountPause(
+    account: string,
+    value: string | null,
+    expected: string | null,
+    actor: AnswerActor,
+    until: Date | null,
+    at: Date,
+    scope: GroupScope,
+  ): Promise<SetAccountPauseOutcome>
   /** Sets the own lead ceiling to `value` (0 for none) when it is `expected` now. */
   setCeiling(value: number, expected: number, actor: AnswerActor): Promise<SetCeilingOutcome>
   /**
@@ -785,6 +801,43 @@ export function createEnginePauseSetHandler(
       throw new EngineError(`PAUSE_INVALID`)
     }
     const result = await dependencies.setPause(body.value, body.expected, actor, until, at)
+    if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/**
+ * `engine.account_pause.set`: pauses one account or resumes it with an `AccountPauseBody`
+ * `{ account, value, expected, until? }` and answers the `PauseChange`. An account outside the
+ * writer's scope, or unknown, is `GROUP_NOT_FOUND` before checking `expected`; a payload that is
+ * no `AccountPauseBody`, or an `until` not ahead within {@link PAUSE_UNTIL_MAX_DAYS} days, is
+ * `PAUSE_INVALID`; a reason that is not `expected` now is `PAUSE_CHANGED` with the reason now.
+ */
+export function createEngineAccountPauseSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineAccountPauseSetCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = AccountPauseBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`PAUSE_INVALID`)
+    const at = now()
+    const until = body.until ?? null
+    const ahead = until === null ? 1 : until.getTime() - at.getTime()
+    if (ahead <= 0 || ahead > PAUSE_UNTIL_MAX_DAYS * 86_400_000) {
+      throw new EngineError(`PAUSE_INVALID`)
+    }
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.setAccountPause(
+      body.account,
+      body.value,
+      body.expected,
+      actor,
+      until,
+      at,
+      scope,
+    )
+    if (result.outcome === `not_found`) throw new EngineError(`GROUP_NOT_FOUND`)
     if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
     return result.change
   }

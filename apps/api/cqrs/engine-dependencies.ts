@@ -14,6 +14,7 @@ import {
   setProjectGroup,
 } from "@server/engine-settings/groups.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
+import { setAccountPause } from "@server/engine-settings/account-pause.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { setProjectLive } from "@server/engine-settings/live.ts"
 import { setProjectChecks } from "@server/engine-settings/checks.ts"
@@ -42,6 +43,8 @@ export const engineDependencies: EngineHandlerDependencies = {
   sendChat: (question, actor, scope, at) => sendChat(sql, question, actor, scope, at),
   setAccountGroup: (account, group, expected, actor, scope) =>
     setAccountGroup(sql, account, group, expected, actor, scope),
+  setAccountPause: (account, value, expected, actor, until, at, scope) =>
+    setAccountPause(sql, account, value, expected, actor, until, at, scope),
   setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
   setGroupLimit: (group, value, expected, actor, scope, at) =>
     setGroupLimit(sql, group, value, expected, actor, scope, at),

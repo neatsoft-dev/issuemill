@@ -1,4 +1,5 @@
 import { type } from "arktype"
+import { AccountName } from "./account.ts"
 
 /** The audit kind of a pause set from the API; its details are `{ old, new, oldUntil, until }`. */
 export const PAUSE_SET_EVENT = `engine.pause_set`
@@ -41,6 +42,17 @@ export const HoldReason = type(`string.trim`)
  */
 export const PauseBody = type({
   "+": `reject`,
+  value: HoldReason.or(`null`),
+  expected: `string | null`,
+  "until?": type(`string`).narrow(zoned).pipe((text) => new Date(text)).or(`null`),
+}).narrow((body) => body.value !== null || body.until == null)
+
+/**
+ * The payload of `engine.account_pause.set`: {@link PauseBody} plus the account name.
+ */
+export const AccountPauseBody = type({
+  "+": `reject`,
+  account: AccountName,
   value: HoldReason.or(`null`),
   expected: `string | null`,
   "until?": type(`string`).narrow(zoned).pipe((text) => new Date(text)).or(`null`),

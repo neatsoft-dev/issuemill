@@ -24,6 +24,7 @@ import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, SpentToday } from "./engine-
 import { CursorRowBox, ROW } from "./engine-rows.tsx"
 import { AccountStatsLines, Loading, ReadError } from "./limits-screen.tsx"
 import { LIMITS_TEXT as L } from "./limits-text.ts"
+import { pauseEndLabel } from "./now-text.ts"
 import { RINGMASTER_PATHS } from "./progressive.tsx"
 
 /** What the page shows, from one unscoped read of the projects list. */
@@ -51,6 +52,8 @@ export interface AllGroupsScreenProps {
   readAt: string | null
   /** Opens Limits with `group` chosen (`null`: an account of no group, Limits as it is). */
   onOpen: (group: string | null) => void
+  /** The clock used for relative pause end times. Default: the device's. */
+  now?: () => Date
   /** Whether single-key shortcuts (`j`, `k`) are on. */
   singleKeys?: boolean
 }
@@ -64,14 +67,16 @@ function groupHold(limit: GroupLimit | undefined): string | null {
 
 /**
  * How many accounts of `read` are held, and of how many: an account is held when it has no
- * sign-in, a usage refusal holds it, or its group is at its limit or has none set.
+ * sign-in, an owner pause or a usage refusal holds it, or its group is at its limit or has none
+ * set.
  */
 export function heldAccounts(read: AllGroupsRead): { held: number; total: number } {
-  const held = read.accounts.filter((account) =>
-    !account.signedIn || account.hold !== null ||
-    (account.group !== null &&
-      groupHold(read.groupLimits.find((limit) => limit.id === account.group?.id)) !== null)
-  ).length
+  const held =
+    read.accounts.filter((account) =>
+      !account.signedIn || account.pause != null || account.hold !== null ||
+      (account.group !== null &&
+        groupHold(read.groupLimits.find((limit) => limit.id === account.group?.id)) !== null)
+    ).length
   return { held, total: read.accounts.length }
 }
 
@@ -144,6 +149,7 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
             limits={read.groupLimits}
             first={firsts[i]}
             cursor={cursor}
+            now={props.now ?? (() => new Date())}
             onOpen={onOpen}
           />
         ))}
@@ -165,11 +171,12 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
 
 /** One group's section: its spend and hold, then its accounts or how to add the first one. */
 function GroupSection(
-  { section, limits, first, cursor, onOpen }: {
+  { section, limits, first, cursor, now, onOpen }: {
     section: Section
     limits: readonly GroupLimit[]
     first: number
     cursor: ReturnType<typeof useRowCursor>
+    now: () => Date
     onOpen: (group: string | null) => void
   },
 ): JSX.Element {
@@ -215,6 +222,7 @@ function GroupSection(
                 account={account}
                 limits={limits}
                 cursor={cursor.rowProps(first + i)}
+                now={now}
                 onOpen={() => onOpen(group?.id ?? null)}
               />
             ))}
@@ -230,18 +238,20 @@ function GroupSection(
  * The link is named by where it leads; the hold and the lines describe it.
  */
 function AccountRow(
-  { account, limits, cursor, onOpen }: {
+  { account, limits, cursor, now, onOpen }: {
     account: AccountUsage
     limits: readonly GroupLimit[]
     cursor: ReturnType<ReturnType<typeof useRowCursor>[`rowProps`]>
+    now: () => Date
     onOpen: () => void
   },
 ): JSX.Element {
   const format = useFormat()
   const id = `all-groups-${account.group?.id ?? `none`}-${encodeURIComponent(account.name)}`
+  const paused = account.pause ?? null
   const described = [
     account.signedIn ? null : `${id}-sign-in`,
-    account.hold === null ? null : `${id}-hold`,
+    paused !== null ? `${id}-pause` : account.hold === null ? null : `${id}-hold`,
     account.group === null ? `${id}-no-group` : null,
     account.stats ? `${id}-stats` : null,
   ].filter(Boolean).join(` `)
@@ -267,23 +277,52 @@ function AccountRow(
             {L.accountNoSignIn}
           </span>
         )}
-        {account.hold === null ? null : (
-          <span
-            id={`${id}-hold`}
-            dir="auto"
-            class="text-sm text-warning"
-            data-e2e="all-groups-hold"
-          >
-            {`${
-              account.hold.signIn
-                ? L.accountSignInHeld
-                : account.hold.failures
-                ? L.accountFailHeld
-                : L.accountHeld
-            } `}
-            <time dateTime={account.hold.until}>{format.dateTime(account.hold.until)}</time>.
-          </span>
-        )}
+        {paused !== null
+          ? (
+            <span
+              id={`${id}-pause`}
+              dir="auto"
+              class="text-sm text-warning wrap-anywhere"
+              data-e2e="all-groups-pause"
+            >
+              {paused.until
+                ? (
+                  <>
+                    {`${L.pausedUntil} `}
+                    <time dir="auto" dateTime={paused.until}>
+                      {pauseEndLabel(format, paused.until, now())}
+                    </time>
+                    {`: `}
+                    <bdi>{paused.reason}</bdi>
+                  </>
+                )
+                : (
+                  <>
+                    {`${L.pausedPrefix} `}
+                    <bdi>{paused.reason}</bdi>
+                  </>
+                )}
+            </span>
+          )
+          : account.hold === null
+          ? null
+          : (
+            <span
+              id={`${id}-hold`}
+              dir="auto"
+              class="text-sm text-warning"
+              data-e2e="all-groups-hold"
+            >
+              {`${
+                account.hold.signIn
+                  ? L.accountSignInHeld
+                  : account.hold.failures
+                  ? L.accountFailHeld
+                  : L.accountHeld
+              } `}
+              <time dateTime={account.hold.until}>{format.dateTime(account.hold.until)}</time>.
+            </span>
+          )}
         {account.group === null
           ? (
             <span

@@ -283,6 +283,35 @@ describe(`AllGroupsScreen`, () => {
       expect(subtitle()).toBe(`1 of 2 accounts held`)
     })
 
+    it(`shows a paused account's reason and end instead of its usage hold, and counts it held once`, async () => {
+      const until = `2026-11-29T14:00:00.000Z`
+      await mount({
+        now: () => new Date(`2026-11-29T10:00:00.000Z`),
+        read: {
+          ...READ,
+          accounts: [
+            account(`work`, CLIENT, {
+              pause: { reason: `Manual work`, until },
+              hold: { until, reason: `usage limit`, failures: false, signIn: false },
+            }),
+            account(`home`, PERSONAL, {
+              pause: { reason: `Quota check`, until: null },
+            }),
+          ],
+        },
+      })
+      const pauses = all(`all-groups-pause`).map(clean)
+      expect(pauses).toEqual([
+        `Paused until 14:00: Manual work`,
+        `Paused: Quota check`,
+      ])
+      expect(all(`all-groups-hold`)).toHaveLength(0)
+      const links = [...document.querySelectorAll(`[data-e2e="all-groups-row"] a`)]
+      expect(links[0].getAttribute(`aria-describedby`)).toContain(`-pause`)
+      expect(links[0].getAttribute(`aria-describedby`)).not.toContain(`-hold`)
+      expect(subtitle()).toBe(`2 of 2 accounts held`)
+    })
+
     it(`says a refused sign-in holds an account, not a usage limit`, async () => {
       const until = `2026-11-29T14:00:00.000Z`
       await mount({

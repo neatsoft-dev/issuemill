@@ -54,6 +54,15 @@ export interface LimitsEngineDependencies {
   setPause: (
     body: { value: string | null; expected: string | null; until?: string | null },
   ) => Promise<PauseChange>
+  /** The command `engine.account_pause.set`; a refusal rejects with `RealtimeRequestError`. */
+  setAccountPause?: (
+    body: {
+      account: string
+      value: string | null
+      expected: string | null
+      until?: string | null
+    },
+  ) => Promise<PauseChange>
   /** The command `engine.ceiling.set`; a refusal rejects with `RealtimeRequestError`. */
   setCeiling: (body: { value: number; expected: number }) => Promise<CeilingChange>
   /** The command `engine.project.live`; a refusal rejects with `RealtimeRequestError`. */
@@ -61,17 +70,36 @@ export interface LimitsEngineDependencies {
   /** The command `engine.load_limits.set`; a refusal rejects with `RealtimeRequestError`. */
   setLoadLimits: (body: { value: LoadLimits; expected: LoadLimits }) => Promise<LoadLimitsChange>
   /**
-   * A pause, ceiling, load limits or live switch the API confirmed, or the ceiling or load limits
-   * a 409 named, for the read to show.
+   * A pause, account pause, ceiling, load limits or live switch the API confirmed, or the ceiling
+   * or load limits a 409 named, for the read to show.
    */
-  applied: (change: Partial<EngineSettings> | { name: string; live: boolean }) => void
+  applied: (
+    change:
+      | Partial<EngineSettings>
+      | { name: string; live: boolean }
+      | { account: string; pause: { reason: string; until: string | null } | null },
+  ) => void
   /** Reads the settings again, for a refusal that does not name all of what changed. */
   refresh: () => void
 }
 
 /** Puts `change` into the projects read, if it holds one. */
-function applyEngine(change: Partial<EngineSettings> | { name: string; live: boolean }): void {
+function applyEngine(
+  change:
+    | Partial<EngineSettings>
+    | { name: string; live: boolean }
+    | { account: string; pause: { reason: string; until: string | null } | null },
+): void {
   const store = engineProjectsStore
+  if (`account` in change) {
+    const list = store.accounts.peek()
+    if (list.some((item) => item.name === change.account)) {
+      store.accounts.value = list.map((item) =>
+        item.name === change.account ? { ...item, pause: change.pause } : item
+      )
+    }
+    return
+  }
   if (`name` in change) {
     const rows = store.projects.peek()
     if (rows?.some((row) => row.name === change.name)) {
@@ -88,6 +116,7 @@ function applyEngine(change: Partial<EngineSettings> | { name: string; live: boo
 /** The Limits page's engine-wide writes over the API, with what landed put into its read. */
 export const limitsEngineHttp: LimitsEngineDependencies = {
   setPause: (body) => callCommand(`engine.pause.set`, body),
+  setAccountPause: (body) => callCommand(`engine.account_pause.set`, body),
   setCeiling: (body) => callCommand(`engine.ceiling.set`, body),
   setLive: (body) => callCommand(`engine.project.live`, body),
   setLoadLimits: (body) => callCommand(`engine.load_limits.set`, body),
@@ -300,6 +329,53 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     return message
   }
 
+  const accountPauseMessages = new Map<string, Signal<string | null>>()
+
+  /** Why `account`'s last pause or resume was not saved, or `null`. */
+  function accountPauseMessage(account: string): Signal<string | null> {
+    let message = accountPauseMessages.get(account)
+    if (!message) accountPauseMessages.set(account, message = signal<string | null>(null))
+    return message
+  }
+
+  /**
+   * Pauses `account` for `value` until `until` (`null`: no end), or resumes it on `null`, over
+   * `expected`. A 409 refreshes the read so the new reason and end show together.
+   */
+  async function changeAccountPause(
+    account: string,
+    value: string | null,
+    expected: string | null,
+    until: string | null = null,
+  ): Promise<void> {
+    const message = accountPauseMessage(account)
+    message.value = null
+    try {
+      const change = await (engine.setAccountPause ?? limitsEngineHttp.setAccountPause!)({
+        account,
+        value,
+        expected,
+        until: value === null ? null : until,
+      })
+      engine.applied({
+        account,
+        pause: change.reason === null ? null : { reason: change.reason, until: change.until },
+      })
+      if (disposed) return
+      ports.toast({
+        id: LIMITS_ENGINE_TOAST,
+        title: change.reason === null
+          ? LIMITS_TEXT.accountResumed(account)
+          : LIMITS_TEXT.accountPaused(account),
+        body: change.reason ?? LIMITS_TEXT.accountResumeBody,
+        dataE2E: `limits-account-pause-toast`,
+      })
+    } catch (cause) {
+      if (cause instanceof RealtimeRequestError && cause.code === `conflict`) engine.refresh()
+      if (!disposed) message.value = refusal(cause, LIMITS_TEXT.accountPauseFailed).message
+    }
+  }
+
   /**
    * Turns Live on or off for `name`. A refusal shows the API's words under its row, or
    * that the server failed (see `refusal`).
@@ -413,6 +489,8 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     changeCeiling,
     pauseMessage,
     changePause,
+    accountPauseMessage,
+    changeAccountPause,
     liveMessage,
     changeLive,
     loadLimitsMessage,

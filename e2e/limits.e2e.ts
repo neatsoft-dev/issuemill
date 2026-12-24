@@ -117,6 +117,8 @@ test.describe("the Limits page", () => {
       // may sort before these, so the steps are counted by place in the list (the ceiling is the
       // first spinbutton).
       const pauseButton = page.locator("[data-e2e=limits-pause]")
+      const accountPauseButtons = page.locator("button[data-e2e^=limits-account-pause-]")
+      const accountPauseBtn = page.locator(`[data-e2e=limits-account-pause-${account}]`)
       // The admin's group owns the account the projects run on, so its limit is listed.
       const groupLimitButton = page.locator("[data-e2e^=limits-group-limit-] button")
       const steppers = page.getByRole("spinbutton")
@@ -127,6 +129,16 @@ test.describe("the Limits page", () => {
       await expect(steppers.nth(0)).toBeFocused()
       await page.keyboard.press("j")
       await expect(page.locator("[data-e2e=limits-load-change]")).toBeFocused()
+      const pauseCount = await accountPauseButtons.count()
+      expect(pauseCount).toBeGreaterThanOrEqual(1)
+      let sawAccount = false
+      for (let i = 0; i < pauseCount; i++) {
+        await page.keyboard.press("j")
+        if (await accountPauseBtn.evaluate((el) => el === document.activeElement)) {
+          sawAccount = true
+        }
+      }
+      expect(sawAccount, `j stepped through ${account}'s pause button`).toBe(true)
       await page.keyboard.press("j")
       await expect(groupLimitButton).toBeFocused()
       await page.keyboard.press("j")
@@ -726,6 +738,67 @@ test.describe("the Limits page", () => {
           })
         }
       }
+      await cleanup(request, email)
+    }
+  })
+
+  test("an account pauses with a reason and weekly reset, survives reload, resumes, and passes axe-core at 390 px", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const email = `e2e-limits-acct-pause-${uuidV7().slice(-8)}@example.com`
+    const account = `e2e-${uuidV7().slice(-8)}`
+    try {
+      await signUpAdmin(request, email)
+      const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+        data: { name: `e2e-${uuidV7().slice(-8)}`, account, login: email },
+      })
+      expect(checkout.ok(), await checkout.text()).toBe(true)
+      const usage = await request.post(`${appBase}/api/test/engine-usage`, {
+        data: { account, session: 10, weekly: 40, weeklyResetsInHours: 30 },
+      })
+      expect(usage.ok(), await usage.text()).toBe(true)
+      await signIn(page, email, password)
+      await page.setViewportSize({ width: 390, height: 1200 })
+      await gotoApp(page, `/limits`, page.locator(`[data-e2e=limits-account-pause-${account}]`))
+
+      const row = page.locator("[data-e2e=limits-account-row]").filter({ hasText: account })
+      const pauseBtn = page.locator(`[data-e2e=limits-account-pause-${account}]`)
+      await expect(pauseBtn).toHaveText("Pause…")
+      await pauseBtn.click()
+      const dialog = page.locator("[data-e2e=limits-pause-dialog]")
+      await expect(dialog).toBeVisible()
+      await expect(dialog.getByRole("heading")).toHaveText(`Pause ${account}?`)
+      const resetChip = page.locator("[data-e2e=limits-pause-end-reset]")
+      await expect(resetChip).toBeVisible()
+      await page.locator("[data-e2e=limits-pause-reason]").fill("  e2e: manual work  ")
+      await resetChip.check()
+      await page.locator("[data-e2e=limits-dialog-confirm]").click()
+      await expect(dialog).toBeHidden()
+      await expect(page.locator("[data-e2e=limits-account-pause-toast]")).toContainText(
+        `${account} paused.`,
+      )
+      await expect(row.locator("[data-e2e=limits-account-pause]")).toHaveText(
+        /^Paused until .+: e2e: manual work$/,
+      )
+      await expect(pauseBtn).toHaveText("Resume")
+      expect(await violationsInMain(page), `Limits paused account at 390 px`).toEqual([])
+      expect(await overflow(page), `Limits scrolls sideways at 390 px`).toBeLessThanOrEqual(0)
+
+      await page.reload()
+      await expect(row.locator("[data-e2e=limits-account-pause]")).toHaveText(
+        /^Paused until .+: e2e: manual work$/,
+      )
+
+      await pauseBtn.click()
+      const resumeDialog = page.locator("[data-e2e=limits-account-resume-dialog]")
+      await expect(resumeDialog).toBeVisible()
+      await page.locator("[data-e2e=limits-dialog-confirm]").click()
+      await expect(resumeDialog).toBeHidden()
+      await expect(page.locator("[data-e2e=limits-account-pause-toast]")).toContainText(
+        `${account} resumed.`,
+      )
+      await expect(row.locator("[data-e2e=limits-account-pause]")).toHaveCount(0)
+      await expect(pauseBtn).toHaveText("Pause…")
+    } finally {
       await cleanup(request, email)
     }
   })

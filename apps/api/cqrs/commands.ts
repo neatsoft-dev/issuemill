@@ -229,6 +229,12 @@ export class EnginePauseSetCommand implements Command<EngineWritePayload, PauseC
   constructor(public data: EngineWritePayload) {}
 }
 
+/** An administrator pauses or resumes one account (docs/engine-pause.md). */
+export class EngineAccountPauseSetCommand implements Command<EngineWritePayload, PauseChange> {
+  __resultType?: PauseChange
+  constructor(public data: EngineWritePayload) {}
+}
+
 /** An administrator turns Live on or off for a project (docs/engine-projects.md). */
 export class EngineProjectLiveCommand implements Command<EngineWritePayload, ProjectLiveChange> {
   __resultType?: ProjectLiveChange

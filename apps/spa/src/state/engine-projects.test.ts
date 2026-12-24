@@ -393,4 +393,46 @@ describe(`engine projects store, a timed pause`, () => {
     await time.tickAsync(2 * 60 * 60_000)
     expect(pending).toHaveLength(1)
   })
+
+  it(`drops only the ended account pause when it passes, leaving future engine and account pauses`, async () => {
+    using time = new FakeTime(NOW)
+    const { data, pending } = store()
+    data.open()
+    const later = new Date(NOW + 2 * 60 * 60_000).toISOString()
+    pending[0]({
+      ok: true,
+      projects: [ROW],
+      pause: `engine`,
+      pauseUntil: later,
+      ceiling: 0,
+      accounts: [
+        {
+          name: `alpha`,
+          signedIn: true,
+          group: null,
+          projects: [],
+          usage: null,
+          hold: null,
+          pause: { reason: `ending`, until: END },
+        },
+        {
+          name: `beta`,
+          signedIn: true,
+          group: null,
+          projects: [],
+          usage: null,
+          hold: null,
+          pause: { reason: `staying`, until: later },
+        },
+      ],
+    })
+    await time.tickAsync(0)
+    await time.tickAsync(Date.parse(END) - NOW + PAUSE_END_SLACK_MS)
+    expect(data.engine.value).toMatchObject({ pause: `engine`, pauseUntil: later })
+    expect(data.accounts.value.map((a) => [a.name, a.pause])).toEqual([
+      [`alpha`, null],
+      [`beta`, { reason: `staying`, until: later }],
+    ])
+    expect(pending).toHaveLength(2)
+  })
 })

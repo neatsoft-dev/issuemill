@@ -39,6 +39,7 @@ import { entitlementGate } from "@api/cqrs/entitlements.ts"
 import { useCommandMiddleware } from "@api/cqrs/command-middleware.ts"
 import {
   EngineAccountGroupCommand,
+  EngineAccountPauseSetCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
@@ -208,6 +209,7 @@ import {
 import { billingDependencies } from "./billing-dependencies.ts"
 import {
   createEngineAccountGroupHandler,
+  createEngineAccountPauseSetHandler,
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineCeilingSetHandler,
@@ -350,6 +352,10 @@ commandBus.register(
 )
 commandBus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(engineDependencies))
 commandBus.register(EnginePauseSetCommand, createEnginePauseSetHandler(engineDependencies))
+commandBus.register(
+  EngineAccountPauseSetCommand,
+  createEngineAccountPauseSetHandler(engineDependencies),
+)
 commandBus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(engineDependencies))
 commandBus.register(
   EngineProjectChecksCommand,

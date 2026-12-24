@@ -6,10 +6,10 @@
  * @module
  */
 import type postgres from "postgres"
-import { ACCOUNT_PAUSE_SET_EVENT, type PauseChange } from "@domain/engine"
+import { ACCOUNT_PAUSE_SET_EVENT, DEFAULT_ACCOUNT, type PauseChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import type { ProjectActor } from "./add-project.ts"
-import { ACCOUNT_ENTITY } from "./groups.ts"
+import { ACCOUNT_ENTITY, type GroupScope, inScope } from "./groups.ts"
 
 /** An account's pause: its reason and its end, `null` for none. */
 export interface AccountPause {
@@ -17,10 +17,11 @@ export interface AccountPause {
   until: Date | null
 }
 
-/** What a set came to: the change (or no change), or the reason in force instead. */
+/** What a set came to: the change (or no change), not found in scope, or the reason in force instead. */
 export type SetAccountPauseOutcome =
   | { outcome: `set` | `unchanged`; change: PauseChange }
   | { outcome: `changed`; current: string | null }
+  | { outcome: `not_found` }
 
 /** Any number, so two sets run one after the other. */
 const ACCOUNT_PAUSE_LOCK = 4_902_125
@@ -57,12 +58,29 @@ export async function setAccountPause(
   actor: ProjectActor,
   until: Date | null = null,
   at = new Date(),
+  scope: GroupScope | null = null,
 ): Promise<SetAccountPauseOutcome> {
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     // Read committed: every read after the lock sees what the set before it committed.
     await db`SELECT pg_advisory_xact_lock(${ACCOUNT_PAUSE_LOCK})`
     const active = (await readAccountPauses(db, at)).get(account)
+    if (scope !== null) {
+      const [groupRow] = await db<{ group: string }[]>`
+        SELECT g.id AS "group" FROM account_groups a
+          JOIN groups g ON g.id = a.group_id
+         WHERE a.account = ${account} AND g.deleted_at IS NULL`
+      const groupId = groupRow?.group ?? null
+      if (!inScope(scope, groupId)) return { outcome: `not_found` }
+      if (!groupRow && !active && account !== DEFAULT_ACCOUNT) {
+        const [known] = await db`
+          SELECT 1 FROM engine_accounts WHERE account = ${account}
+          UNION ALL
+          SELECT 1 FROM project_accounts WHERE account = ${account}
+          LIMIT 1`
+        if (!known) return { outcome: `not_found` }
+      }
+    }
     const current = active?.reason ?? null
     if (current !== expected) return { outcome: `changed`, current }
     const oldUntil = iso(active?.until ?? null)

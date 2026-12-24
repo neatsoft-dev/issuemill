@@ -158,12 +158,32 @@ export function createEngineProjectsStore(
     }
   }
 
-  const pauseUntil = computed(() => engine.value?.pauseUntil)
+  const pauseUntil = computed(() => {
+    const ends = [
+      engine.value?.pauseUntil,
+      ...accounts.value.map((account) => account.pause?.until),
+    ].filter((end): end is string => typeof end === `string`)
+    if (ends.length === 0) return undefined
+    return ends.reduce((earliest, current) =>
+      Date.parse(current) < Date.parse(earliest) ? current : earliest
+    )
+  })
 
   /** A timed pause's end passed while a page is open: show it ended, then read what holds now. */
   function pauseEnded(): void {
+    const now = Date.now()
     const settings = engine.peek()
-    if (settings?.pauseUntil) engine.value = { ...settings, pause: null, pauseUntil: null }
+    if (settings?.pauseUntil && Date.parse(settings.pauseUntil) <= now) {
+      engine.value = { ...settings, pause: null, pauseUntil: null }
+    }
+    const list = accounts.peek()
+    if (list.some((account) => account.pause?.until && Date.parse(account.pause.until) <= now)) {
+      accounts.value = list.map((account) =>
+        account.pause?.until && Date.parse(account.pause.until) <= now
+          ? { ...account, pause: null }
+          : account
+      )
+    }
     void refresh()
   }
 

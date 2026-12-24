@@ -19,7 +19,7 @@ The admin app has no All groups page: its counterpart waits for the owner's word
 ## What it shows
 
 - **The title "All groups" and the verdict under it:** "Nothing is held", or "2 of 5 accounts
-  held". An account counts as held when it has no sign-in on this machine, its agent refused it at
+  held". An account counts as held when it has no sign-in on this machine, it is paused by the owner, its agent refused it at
   its usage limit or two of its lead runs failed in a row and the hold is still in force, or its group is at its daily limit or has none
   set. The verdict shows only over the server's answer: never while the page loads, after a failed
   read, offline, over the device's copy (whose numbers may be old), or when the read lists no

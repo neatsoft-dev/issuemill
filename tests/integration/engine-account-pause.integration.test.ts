@@ -8,6 +8,8 @@ import { holdOnTwoFailures } from "@server/engine-runs/failure-pause.ts"
 import { holdAccount } from "@server/engine-runs/limit-refusal.ts"
 import { type Run, RunStatus } from "@server/engine-runs/run.ts"
 import { readAccountPauses, setAccountPause } from "@server/engine-settings/account-pause.ts"
+import { readAccountUsage } from "@server/engine-overview/accounts.ts"
+import { inScope } from "@domain/engine"
 import { hintsDuring } from "./engine-hints.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -195,5 +197,77 @@ Deno.test(`automatic holds written and deleted on a paused account leave its pau
     await holdOnTwoFailures(sql, () => Promise.reject(new Error(`no push`)), lead, NOW)
     expect(await sql`SELECT account FROM engine_account_holds`).toEqual([])
     expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a scoped pause hides out-of-scope and unknown accounts and never leaks their pause`, async () => {
+  await withSchema(async (sql) => {
+    const userId = await owner(sql)
+    const groupA = uuidV7()
+    const groupB = uuidV7()
+    await sql`INSERT INTO groups (id, name, owner_user_id) VALUES (${groupA}, 'A', ${userId}), (${groupB}, 'B', ${userId})`
+    await sql`INSERT INTO account_groups (account, group_id, updated_by) VALUES ('acct-a', ${groupA}, ${userId}), ('acct-b', ${groupB}, ${userId})`
+    const actor = { userId, requestId: REQUEST }
+    // Pause acct-b as the host (scope null).
+    await setAccountPause(sql, `acct-b`, `secret reason`, null, actor, after(HOUR), NOW)
+    const scopeA = { groups: new Set([groupA]), unassigned: false }
+
+    // Member of A can pause acct-a.
+    expect(await setAccountPause(sql, `acct-a`, `mine`, null, actor, null, NOW, scopeA))
+      .toEqual({ outcome: `set`, change: { reason: `mine`, previous: null, until: null } })
+
+    // Member of A gets not_found for acct-b even with matching or wrong expected.
+    expect(await setAccountPause(sql, `acct-b`, `x`, `secret reason`, actor, null, NOW, scopeA))
+      .toEqual({ outcome: `not_found` })
+    expect(await setAccountPause(sql, `acct-b`, null, null, actor, null, NOW, scopeA))
+      .toEqual({ outcome: `not_found` })
+
+    // Unassigned account (personal): refused without unassigned scope, allowed with it.
+    expect(await setAccountPause(sql, `personal`, `x`, null, actor, null, NOW, scopeA))
+      .toEqual({ outcome: `not_found` })
+    expect(
+      await setAccountPause(
+        sql,
+        `personal`,
+        `x`,
+        null,
+        actor,
+        null,
+        NOW,
+        { groups: new Set([groupA]), unassigned: true },
+      ),
+    ).toEqual({ outcome: `set`, change: { reason: `x`, previous: null, until: null } })
+
+    // Unknown account is not_found even with unassigned scope.
+    expect(
+      await setAccountPause(
+        sql,
+        `unknown-acct`,
+        `x`,
+        null,
+        actor,
+        null,
+        NOW,
+        { groups: new Set([groupA]), unassigned: true },
+      ),
+    ).toEqual({ outcome: `not_found` })
+
+    // readAccountUsage returns pause for in-scope accounts, hides acct-b from scopeA,
+    // and includes a paused account that lost its sign-in.
+    const rowsA = await readAccountUsage(sql, [], NOW, scopeA)
+    expect(rowsA.map((r) => r.name)).toEqual([`acct-a`])
+    expect(rowsA[0].signedIn).toBe(false)
+    expect(rowsA[0].pause).toEqual({ reason: `mine`, until: null })
+
+    const allRows = await readAccountUsage(sql, [], NOW, null)
+    expect(allRows.find((r) => r.name === `acct-b`)?.pause).toEqual({
+      reason: `secret reason`,
+      until: after(HOUR).toISOString(),
+    })
+    expect(allRows.find((r) => r.name === `personal`)?.pause).toEqual({
+      reason: `x`,
+      until: null,
+    })
+    expect(inScope(scopeA, groupB)).toBe(false)
   })
 })

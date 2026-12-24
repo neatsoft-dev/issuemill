@@ -104,7 +104,21 @@ export const LIMITS_TEXT = {
     `Couldn't change the group's daily limit. Check your connection, then try again.`,
   accountsTitle: `Accounts`,
   accountsHelp:
-    `Each account's session and weekly usage, for your information: each group's daily limit decides what runs. When an account hits its usage limit, its projects start nothing new until the time its row shows; the others go on.`,
+    `Each account's session and weekly usage, for your information: each group's daily limit decides what runs. When an account hits its usage limit, its projects start nothing new until the time its row shows; the others go on. Pause stops new runs on an account; runs already going finish.`,
+  pausedPrefix: `Paused:`,
+  accountPauseOpenFor: (name: string) => `Pause ${name}`,
+  accountResumeFor: (name: string) => `Resume ${name}`,
+  accountPauseTitle: (name: string) => `Pause ${name}?`,
+  accountPauseBody:
+    `No new run starts on this account while it's paused. Runs already going finish. If its group has other accounts, new work moves to the next one.`,
+  accountReasonEmpty: (name: string) => `Say why you pause ${name}.`,
+  pauseEndWeeklyResetLead: `Weekly reset (`,
+  pauseEndResetPassed: `That weekly reset already passed. Pick another resume time.`,
+  accountResumeTitle: (name: string) => `Resume ${name}?`,
+  accountResumeBody: `New runs can start on this account again.`,
+  accountPaused: (name: string) => `${name} paused.`,
+  accountResumed: (name: string) => `${name} resumed.`,
+  accountPauseFailed: `Couldn't change the account's pause. Check your connection, then try again.`,
   /** The coding agent an account is signed in to, as the row names it: "Agent: Codex". */
   accountAgent: (provider: Provider) => `Agent: ${AGENT_NAMES[provider]}`,
   accountUsage: (session: number, weekly: number) => `Session ${session}% · week ${weekly}%`,

@@ -227,6 +227,11 @@ export interface AccountUsage {
    * failed lead runs, else a limit refusal's; `signIn`: its provider refused the sign-in.
    */
   hold: { until: string; reason: string; failures: boolean; signIn: boolean } | null
+  /**
+   * The owner's pause on it now, with its end, ISO 8601 (`null`: until resumed); `null` when not
+   * paused, absent from an older server.
+   */
+  pause?: { reason: string; until: string | null } | null
   /** Its runs, merged PRs and spend today and in 7 days; absent from an older server: no line. */
   stats?: AccountStats
   /**

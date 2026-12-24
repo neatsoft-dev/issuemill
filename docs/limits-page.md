@@ -21,6 +21,7 @@ change needs the administrator role (an operator or supervisor gets 403 `ENGINE_
 | The command `engine.group.limit`              | Sets one group's daily limit ([engine-budget.md](engine-budget.md#a-groups-daily-limit)). |
 | The command `engine.project.lead-limit`       | Sets one project's lead limit ([engine-projects.md](engine-projects.md#set-the-lead-limit)). |
 | The command `engine.pause.set`                | Pauses or resumes the engine ([engine-pause.md](engine-pause.md)).                       |
+| The command `engine.account_pause.set`        | Pauses or resumes one account ([engine-pause.md](engine-pause.md#pause-one-account)).    |
 | The command `engine.ceiling.set`              | Sets the lead ceiling ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)).    |
 | The command `engine.load_limits.set`          | Sets the five load-hold limits ([engine-queue.md](engine-queue.md#set-the-load-limits)). |
 | The command `engine.project.live`             | Turns Live on or off for one project ([engine-projects.md](engine-projects.md#set-a-project-live)). |
@@ -91,8 +92,12 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   merge pull requests as the settings allow. Turning it off asks "Turn off Live for <project>?"
   and stops new runs and merges. Existing runs can finish. Cancel leaves the switch unchanged.
   After a change, the toast says "<project> is live." or "Live is off for <project>."
-- **Accounts**: one read-only row per account with a sign-in or a project. A signed-in account's
-  row first names its agent: "Agent: Codex" (Claude Code, Codex or Antigravity). Then come its
+- **Accounts**: one row per account with a sign-in, a project or a pause. A signed-in account's
+  row first names its agent: "Agent: Codex" (Claude Code, Codex or Antigravity). Each row has a
+  "Pause…" button (or "Resume" while paused) that opens the same pause dialog with an extra
+  "Weekly reset (<when>)" resume choice whenever the account has a future weekly reset; while
+  paused, the row shows "Paused: <reason>" or "Paused until <when>: <reason>" in place of any
+  automatic hold. Then come its
   session and weekly usage and when it was read, its projects, and a danger line when it has no
   sign-in, which holds its projects. The usage is information: no percentage holds anything, and
   99% reads as calmly as 10%. An account with no current reading (none, 15 minutes old or more, or

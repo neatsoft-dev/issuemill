@@ -2309,3 +2309,153 @@ describe(`The Pushes group`, () => {
     expect(focused()).toBe(nameOf(ceiling()))
   })
 })
+
+describe(`Pausing an account`, () => {
+  const NOW = new Date(`2026-11-29T10:00:00.000Z`)
+  const RESET = `2026-11-30T08:00:00.000Z`
+  const PAST_RESET = `2026-11-29T09:00:00.000Z`
+  const baseAccount = (over: Record<string, unknown> = {}) => ({
+    name: `personal`,
+    signedIn: true,
+    group: { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d01`, name: `Personal` },
+    projects: [],
+    usage: null,
+    hold: null,
+    pause: null,
+    week: null,
+    ...over,
+  })
+
+  const fillReason = async (value: string) => {
+    const input = reason()
+    if (!input) throw new Error(`pause reason input missing`)
+    await act(() => {
+      input.value = value
+      input.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+  }
+
+  it(`pauses with the weekly reset chip when in the future, and omits it when absent or past`, async () => {
+    const calls: { account: string; reason: string | null; until?: string | null }[] = []
+    await mount({
+      now: () => NOW,
+      accounts: [baseAccount({ week: { resetsAt: RESET, left: 20, pace: -1 } })],
+      onAccountPause: (account, reasonText, until) => {
+        calls.push({ account, reason: reasonText, until })
+        return Promise.resolve()
+      },
+    })
+    const btn = document.querySelector<HTMLButtonElement>(
+      `[data-e2e="limits-account-pause-personal"]`,
+    )
+    expect(btn?.textContent?.trim()).toBe(`Pause…`)
+    await click(btn)
+    const resetChip = document.querySelector<HTMLInputElement>(
+      `[data-e2e="limits-pause-end-reset"]`,
+    )
+    expect(resetChip).not.toBeNull()
+    await fillReason(`Manual work`)
+    await click(resetChip)
+    await click(document.querySelector<HTMLButtonElement>(`[data-e2e="limits-dialog-confirm"]`))
+    expect(calls).toEqual([{ account: `personal`, reason: `Manual work`, until: RESET }])
+
+    await mount({
+      now: () => NOW,
+      accounts: [baseAccount({ week: { resetsAt: PAST_RESET, left: 0, pace: 0 } })],
+      onAccountPause: () => Promise.resolve(),
+    })
+    await click(
+      document.querySelector<HTMLButtonElement>(`[data-e2e="limits-account-pause-personal"]`),
+    )
+    expect(document.querySelector(`[data-e2e="limits-pause-end-reset"]`)).toBeNull()
+  })
+
+  it(`shows an error and stays open if the chosen weekly reset passed before confirm`, async () => {
+    let clock = NOW
+    const calls: unknown[] = []
+    await mount({
+      now: () => clock,
+      accounts: [baseAccount({ week: { resetsAt: RESET, left: 20, pace: -1 } })],
+      onAccountPause: (account, reasonText, until) => {
+        calls.push({ account, reason: reasonText, until })
+        return Promise.resolve()
+      },
+    })
+    await click(
+      document.querySelector<HTMLButtonElement>(`[data-e2e="limits-account-pause-personal"]`),
+    )
+    await fillReason(`Manual work`)
+    await click(document.querySelector<HTMLInputElement>(`[data-e2e="limits-pause-end-reset"]`))
+    clock = new Date(RESET)
+    await click(document.querySelector<HTMLButtonElement>(`[data-e2e="limits-dialog-confirm"]`))
+    expect(text(`limits-pause-end-error`)).toBe(
+      `That weekly reset already passed. Pick another resume time.`,
+    )
+    expect(calls).toEqual([])
+  })
+
+  it(`shows the pause line replacing any usage hold, keeps no-sign-in warning, and resumes on confirm`, async () => {
+    const calls: { account: string; reason: string | null; until?: string | null }[] = []
+    await mount({
+      now: () => NOW,
+      accounts: [
+        baseAccount({
+          signedIn: false,
+          hold: { until: RESET, reason: `usage limit`, failures: false, signIn: false },
+          pause: { reason: `Manual work`, until: RESET },
+        }),
+      ],
+      onAccountPause: (account, reasonText, until) => {
+        calls.push({ account, reason: reasonText, until })
+        return Promise.resolve()
+      },
+    })
+    expect(text(`limits-account-pause`)).toContain(`Paused until`)
+    expect(text(`limits-account-pause`)).toContain(`Manual work`)
+    expect(document.querySelector(`[data-e2e="limits-account-hold"]`)).toBeNull()
+    expect(document.querySelector(`[data-e2e="limits-account-warning"]`)).not.toBeNull()
+
+    const btn = document.querySelector<HTMLButtonElement>(
+      `[data-e2e="limits-account-pause-personal"]`,
+    )
+    expect(btn?.textContent?.trim()).toBe(`Resume`)
+    await click(btn)
+    expect(document.querySelector(`[data-e2e="limits-account-resume-dialog"]`)).not.toBeNull()
+    await click(document.querySelector<HTMLButtonElement>(`[data-e2e="limits-dialog-confirm"]`))
+    expect(calls).toEqual([{ account: `personal`, reason: null, until: undefined }])
+  })
+
+  it(`wires per-row error with aria-describedby, disables offline/over copy, and steps with j/k`, async () => {
+    await mount({
+      now: () => NOW,
+      accounts: [baseAccount()],
+      onAccountPause: () => Promise.resolve(),
+      accountPauseMessageOf: (name) => name === `personal` ? `Changed elsewhere.` : null,
+    })
+    const btn = document.querySelector<HTMLButtonElement>(
+      `[data-e2e="limits-account-pause-personal"]`,
+    )
+    expect(text(`limits-account-pause-message`)).toBe(`Changed elsewhere.`)
+    expect(btn?.getAttribute(`aria-describedby`)).toBe(`limits-account-pause-personal-message`)
+
+    // Engine pause -> lead ceiling -> account pause button (skipping the per-row error alert).
+    await press(`j`)
+    await press(`j`)
+    await press(`j`)
+    expect(focused()).toBe(nameOf(btn))
+    await press(`k`)
+    expect(focused()).toBe(`Lead ceiling`)
+
+    await mount({
+      now: () => NOW,
+      online: false,
+      accounts: [baseAccount()],
+      onAccountPause: () => Promise.resolve(),
+    })
+    const offBtn = document.querySelector<HTMLButtonElement>(
+      `[data-e2e="limits-account-pause-personal"]`,
+    )
+    expect(offBtn?.disabled).toBe(true)
+    expect(offBtn?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
+  })
+})

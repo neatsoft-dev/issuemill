@@ -533,3 +533,11 @@ Deno.test(`account-pause that changed since the read exits 1 with the account's 
   expect(await outcomeNow(`saving quota`)).toContain(`now paused: saving quota`)
   expect(await outcomeNow(null)).toContain(`now not paused`)
 })
+
+Deno.test(`account-pause that returns not_found exits 1 with a refusal`, async () => {
+  const { store } = fakeStore()
+  store.setAccountPause = () => Promise.resolve({ outcome: `not_found` })
+  const outcome = await run(`set account-pause x --account work`, store)
+  expect(outcome.code).toBe(1)
+  expect((outcome.body as { error: string }).error).toContain(`work was not found`)
+})

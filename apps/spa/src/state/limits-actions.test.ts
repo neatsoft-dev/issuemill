@@ -711,4 +711,116 @@ describe(`The Limits page's writes`, () => {
       engineProjectsStore.reset()
     }
   })
+
+  it(`sends an account pause to engine.account_pause.set and applies it to that account only`, async () => {
+    const END = `2026-11-30T18:30:00.000Z`
+    const sent = await overHttp(() => Response.json({ result: {} }), async () => {
+      await limitsEngineHttp.setAccountPause!({
+        account: `alpha`,
+        value: `Manual work`,
+        expected: null,
+        until: END,
+      })
+    })
+    expect(sent.map(({ path, body }) => [path, body])).toEqual([
+      [
+        `/api/call/engine.account_pause.set`,
+        { account: `alpha`, value: `Manual work`, expected: null, until: END },
+      ],
+    ])
+    expect(sent[0].key).toMatch(UUID_V7)
+    engineProjectsStore.accounts.value = [
+      {
+        name: `alpha`,
+        signedIn: true,
+        group: null,
+        projects: [],
+        usage: null,
+        hold: null,
+        pause: null,
+      },
+      {
+        name: `beta`,
+        signedIn: true,
+        group: null,
+        projects: [],
+        usage: null,
+        hold: null,
+        pause: null,
+      },
+    ]
+    try {
+      limitsEngineHttp.applied({
+        account: `alpha`,
+        pause: { reason: `Manual work`, until: END },
+      })
+      expect(engineProjectsStore.accounts.value.map((a) => [a.name, a.pause])).toEqual([
+        [`alpha`, { reason: `Manual work`, until: END }],
+        [`beta`, null],
+      ])
+    } finally {
+      engineProjectsStore.reset()
+    }
+  })
+
+  it(`changeAccountPause toasts on pause/resume, refreshes on 409, and records per-account errors`, async () => {
+    const END = `2026-11-30T18:30:00.000Z`
+    const toasts: unknown[] = []
+    const applied: unknown[] = []
+    let refreshed = 0
+    let mode: `ok` | `resume` | `conflict` | `fail` = `ok`
+    const page = createLimitsPage({
+      toast: (toast) => toasts.push(toast),
+      focusLeadLimit: () => {},
+      engine: {
+        ...limitsEngineHttp,
+        setAccountPause: () => {
+          if (mode === `ok`) {
+            return Promise.resolve({ reason: `Manual work`, previous: null, until: END })
+          }
+          if (mode === `resume`) {
+            return Promise.resolve({ reason: null, previous: `Manual work`, until: null })
+          }
+          if (mode === `conflict`) {
+            return Promise.reject(
+              new RealtimeRequestError(`conflict`, `Already paused.`, { current: `other` }),
+            )
+          }
+          return Promise.reject(new RealtimeRequestError(`bad_request`, `Bad reason.`))
+        },
+        applied: (change) => applied.push(change),
+        refresh: () => {
+          refreshed++
+        },
+      },
+    })
+    await page.changeAccountPause(`alpha`, `Manual work`, null, END)
+    expect(applied).toEqual([{ account: `alpha`, pause: { reason: `Manual work`, until: END } }])
+    expect(toasts).toMatchObject([{
+      id: LIMITS_ENGINE_TOAST,
+      title: `alpha paused.`,
+      body: `Manual work`,
+      dataE2E: `limits-account-pause-toast`,
+    }])
+
+    mode = `resume`
+    await page.changeAccountPause(`alpha`, null, `Manual work`, null)
+    expect(applied.at(-1)).toEqual({ account: `alpha`, pause: null })
+    expect(toasts.at(-1)).toMatchObject({
+      title: `alpha resumed.`,
+      dataE2E: `limits-account-pause-toast`,
+    })
+
+    mode = `conflict`
+    await page.changeAccountPause(`alpha`, `mine`, null, null)
+    expect(refreshed).toBe(1)
+    expect(page.accountPauseMessage(`alpha`).value).toBe(`Already paused.`)
+    expect(page.accountPauseMessage(`beta`).value).toBeNull()
+
+    mode = `fail`
+    await page.changeAccountPause(`alpha`, `x`, `other`, null)
+    expect(page.accountPauseMessage(`alpha`).value).toBe(`Bad reason.`)
+    expect(refreshed).toBe(1)
+    page.dispose()
+  })
 })

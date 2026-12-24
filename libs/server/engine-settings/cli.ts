@@ -593,6 +593,9 @@ export const SETTINGS: Record<string, Setting> = {
       const end = body.until ?? null
       if (!endAhead(end, now)) throw new Refusal(BAD_ACCOUNT_PAUSE)
       const result = await store.setAccountPause(account, body.value, expected, actor, end, now)
+      if (result.outcome === `not_found`) {
+        throw new Refusal(`${account} was not found; nothing was saved`)
+      }
       if (result.outcome === `changed`) {
         throw new Refusal(
           `${account}'s pause changed since it was read: it is now ` +
