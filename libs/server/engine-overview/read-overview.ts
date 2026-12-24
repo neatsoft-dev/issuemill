@@ -40,6 +40,7 @@ import { QUEUE_SHOWN, readQueue } from "./queue.ts"
 import { readRunning, readRuns } from "./runs.ts"
 import { readSlowSteps } from "./slow-steps.ts"
 import { readSlugSpend, readSpend, spendByProject } from "./spend.ts"
+import { readStandstills } from "./standstills.ts"
 import { readTimeLost } from "./time-lost.ts"
 import { readWaiting } from "./waiting.ts"
 
@@ -67,10 +68,12 @@ export async function readEngineOverview(
     const projects = await readProjectNames(db)
     const banner = await readBanner(db, now, await readTodayMicros(db, now, sees), scope)
     const { cards } = await readCards(db, now, null, projects, scope, sees)
+    const standstills = await readStandstills(db, now)
     return {
       ...cards,
       projects,
       banner,
+      standstills,
       kpis: await readKpis(db, now, sees),
       runs: null,
       queue: null,
@@ -242,7 +245,8 @@ const HIDDEN_ISSUE = `another group's issue`
  * does not see, by `groups`, dropped: a run's parent issue becomes `null`, a blocker or an issue
  * waited on leaves its list, and a source that frees such an issue (`unblock:<issue>`) becomes
  * empty, and such an issue in a queue item's or a waiting row's reason reads {@link HIDDEN_ISSUE},
- * so the row names neither its number nor its title. A linked issue's project is its
+ * so the row names neither its number nor its title. So does a standstill's cause, and the unseen
+ * fix of a red main it lists becomes `null`. A linked issue's project is its
  * repository, matched to `groups` without regard to letter case, as GitHub matches repositories.
  */
 function withoutUnseenLinks<T extends EngineOverview>(
@@ -260,9 +264,19 @@ function withoutUnseenLinks<T extends EngineOverview>(
     run.parentIssue === null || seesIssue(run.parentIssue) ? run : { ...run, parentIssue: null }
   const cutText = (text: string) =>
     text.replace(/[\w.-]+\/[\w.-]+#\d+/g, (issue) => seesIssue(issue) ? issue : HIDDEN_ISSUE)
-  const { queue, waiting } = overview
+  const { queue, waiting, standstills } = overview
   return {
     ...overview,
+    ...(standstills && {
+      standstills: standstills.map((stretch) => ({
+        ...stretch,
+        cause: cutText(stretch.cause),
+        redMains: stretch.redMains.map(({ repo, issue }) => ({
+          repo,
+          issue: issue !== null && seesIssue(issue) ? issue : null,
+        })),
+      })),
+    }),
     runs: overview.runs && overview.runs.map(cutParent),
     waiting: {
       ...waiting,
@@ -303,9 +317,12 @@ export function scopedOverview<T extends EngineOverview>(
 ): T {
   if (scope === null) return overview
   const { sees, seesAll } = projectScope(scope, groups)
-  const { banner, waiting, queue } = overview
+  const { banner, waiting, queue, standstills } = overview
   const cut: T = {
     ...overview,
+    ...(standstills && {
+      standstills: standstills.filter((stretch) => inScope(scope, stretch.group.id)),
+    }),
     projects: overview.projects && overview.projects.filter(sees),
     banner: banner &&
       { ...banner, held: banner.held.filter((group) => inScope(scope, group.id)) },

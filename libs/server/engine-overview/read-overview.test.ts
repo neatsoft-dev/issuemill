@@ -8,6 +8,7 @@ import type {
   EngineQueueItem,
   GroupScope,
   RunningRun,
+  Standstill,
   WaitingRow,
 } from "@domain/engine"
 import type { ProjectGroup } from "@server/engine-settings/groups.ts"
@@ -360,6 +361,46 @@ describe(`scopedOverview's links to other groups' issues (#1139)`, () => {
     overview.runs = [{ ...overview.runs[0], parentIssue: `Acme/Beta#9` }]
     const scoped = scopedOverview(overview, memberOfA(true), GROUPS)
     expect(scoped.runs.map((run) => run.parentIssue)).toEqual([null])
+  })
+})
+
+/** An open stretch of `group`, whose cause and red mains name an issue of each {@link GROUPS} project. */
+const standstill = (id: string, group: string): Standstill => ({
+  id,
+  group: { id: group, name: `Group ${id}` },
+  startedAt: NOW,
+  cause: `blocked by acme/alpha#5, acme/beta#6`,
+  ceiling: false,
+  redMains: [
+    { repo: `acme/alpha`, issue: `acme/alpha#5` },
+    { repo: `acme/alpha-site`, issue: `acme/beta#6` },
+    { repo: `acme/alpha-docs`, issue: null },
+  ],
+})
+
+describe(`scopedOverview's groups that stand still (#919)`, () => {
+  const overview = () => ({
+    ...fullOverview(),
+    standstills: [standstill(`one`, A), standstill(`two`, B)],
+  })
+
+  it(`keeps only the lines of the viewer's groups`, () => {
+    const lines = (scope: GroupScope) =>
+      scopedOverview(overview(), scope, GROUPS).standstills?.map((line) => line.id)
+    expect(lines(memberOfA(false))).toEqual([`one`])
+    expect(lines({ groups: new Set([B]), unassigned: true })).toEqual([`two`])
+    expect(lines({ groups: new Set(), unassigned: true })).toEqual([])
+    expect(lines({ groups: new Set([A, B]), unassigned: true })).toEqual([`one`, `two`])
+  })
+
+  it(`hides another group's issue in the cause and in a red main's fix`, () => {
+    const [line] = scopedOverview(overview(), memberOfA(false), GROUPS).standstills!
+    expect(line.cause).toBe(`blocked by acme/alpha#5, another group's issue`)
+    expect(line.redMains).toEqual([
+      { repo: `acme/alpha`, issue: `acme/alpha#5` },
+      { repo: `acme/alpha-site`, issue: null },
+      { repo: `acme/alpha-docs`, issue: null },
+    ])
   })
 })
 

@@ -2569,6 +2569,10 @@ export default {
   "Now.groupHeldBody":
     "As execuções em andamento terminam; os projetos do grupo não iniciam nada novo até a meia-noite no relógio do motor.",
   "Now.openLimits": "Abrir Limites",
+  "Now.standstill": "{group} não inicia nada há {length}",
+  "Now.redMain": "A main está vermelha em {repo}.",
+  "Now.openFix": "Abrir a correção, {issue}",
+  "Now.openRuns": "Abrir Execuções",
   "Now.paused": "O lead está pausado",
   "Now.pausedBody": "Nenhuma execução nova começa enquanto ele estiver pausado.",
   "Now.resumesAt": "Volta às <value>{time}</value>.",

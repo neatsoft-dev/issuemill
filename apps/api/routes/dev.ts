@@ -10,6 +10,7 @@ import { GroupRole } from "@domain/groups"
 import { AccountName, ProjectName, RepositoryName, RunMode } from "@domain/engine"
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { causeKey } from "@server/engine-queue/standstill.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -113,6 +114,10 @@ export interface DevRouteDeps {
  * records one, and announces the change. A decision needs `options` (`{ label, detail }`); `context`,
  * `project` (`seed` by default), `issue`, `runId` and `minutesAgo` are optional. It answers `{ id }`.
  * `POST /engine-ask/close` with `{ id }` closes it again, so a spec leaves no row behind.
+ * `POST /engine-standstill` with `{ group, hoursAgo, cause }` opens a stretch in which that group
+ * has started nothing for `hoursAgo` hours, as the dispatcher's standstill step records one, ending
+ * the one it had open, and announces the change. It answers `{ id }`, or 404 for no such group.
+ * `POST /engine-standstill/end` with `{ id }` ends it and announces the change.
  * `POST /engine-chat/answer` with `{ turnId, summary, costMicros }` answers a chat question that
  * no run answers yet, as the chat starter and a finished read-only run would: a done run with the
  * turn's id, that `summary` as its answer and one `tool` call when given, linked to the turn, and
@@ -445,6 +450,45 @@ export function createDevRoute(deps: DevRouteDeps) {
       })
       return c.json({ success: true })
     })
+    // What the dispatcher's standstill step records (docs/engine-queue.md, "Standstill pushes").
+    .post("/engine-standstill", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineStandstillSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const { group, hoursAgo, cause } = validation.data
+      const id = uuidV7()
+      const opened = await deps.sql.begin(async (tx) => {
+        // A group has at most one open stretch, so one a stopped spec left behind makes room.
+        await tx`
+          UPDATE engine_standstills SET ended_at = NOW()
+          WHERE group_id = ${group} AND ended_at IS NULL`
+        const rows = await tx`
+          INSERT INTO engine_standstills (id, group_id, started_at)
+          SELECT ${id}, id, NOW() - make_interval(hours => ${hoursAgo})
+          FROM groups WHERE id = ${group} AND deleted_at IS NULL RETURNING id`
+        if (rows.length === 0) return false
+        await tx`
+          INSERT INTO engine_standstill_causes (id, standstill_id, key, text, began_at)
+          VALUES (${uuidV7()}, ${id}, ${causeKey(cause)}, ${cause},
+            NOW() - make_interval(hours => ${hoursAgo}))`
+        await announceEngineChange(tx, 1)
+        return true
+      })
+      if (!opened) return errorResponse(c, `not_found`, { message: "No such group" })
+      return c.json({ id })
+    })
+    .post("/engine-standstill/end", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineStandstillEndSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      await deps.sql.begin(async (tx) => {
+        const rows = await tx`
+          UPDATE engine_standstills SET ended_at = NOW()
+          WHERE id = ${validation.data.id} AND ended_at IS NULL RETURNING id`
+        await announceEngineChange(tx, rows.length)
+      })
+      return c.json({ success: true })
+    })
     // What the chat starter and a finished read-only run leave behind (docs/engine-runs.md). With
     // `failed` the run ended `failed` with that error and no answer; `launched` adds the start event
     // a run that began has, which a run no provider could take lacks (the chat read's `unavailable`).
@@ -743,6 +787,16 @@ const engineAskSchema = type({
 
 /** The body of `POST /engine-ask/close`. */
 const engineAskCloseSchema = type({ id: "string.uuid" })
+
+/** The body of `POST /engine-standstill`: at most 30 days back, a cause as long as the step's. */
+const engineStandstillSchema = type({
+  group: "string.uuid",
+  hoursAgo: "0 <= number.integer <= 720",
+  cause: "0 < string <= 500",
+})
+
+/** The body of `POST /engine-standstill/end`. */
+const engineStandstillEndSchema = type({ id: "string.uuid" })
 
 /**
  * The body of `POST /engine-chat/answer`: the turn, its answer (required unless `failed`), its cost

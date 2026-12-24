@@ -54,6 +54,14 @@ every app language; durations stay English until #539):
    who can see both the account and the run gets the request. It counts once in the first line
    and rail. A successful later run on the account or an expired hold removes the request.
    Failures alone stay in Runs. A run that cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.
+   After the alarms, as warnings, comes each group that has stood still for three hours or more
+   ([Standstill pushes](engine-queue.md#standstill-pushes)), longest first: "NeatSoft has started
+   nothing for 4 h" and the newest cause as the engine wrote it, in English. When the machine's
+   ceiling holds it, **Open Runs** shows the running runs of the groups you see. Each of the group's live
+   projects with a red main adds "main is red in spy4x/seed." and, once its fix issue is filed,
+   a link such as **Open the fix, seed#912**. The line goes when the stretch ends. It informs, so "Needs you" does not count
+   it; a paused group keeps its line beside the pause banner
+   (`readStandstills`, `libs/server/engine-overview/standstills.ts`).
 4. **Banners** over the lists, as warnings: the pause a pass obeys with its reason, which is the
    [engine's own pause](engine-pause.md) while any project is live (none once its end has passed), else the mirrored one (no button,
    so it is no red alarm: `engine.pause.set` lifts the own pause, and `agent-run unpause` on the old
@@ -207,8 +215,8 @@ keys are ignored.
 
 - **Cut to your groups:** everything that names a project, an issue or a group: the project list,
   the runs and the running runs, the waiting rows, the failed GitHub checks (by repository), the
-  open queue items (by the issue's repository), the banner's runs and held groups, "Spend by
-  project" and "Slowest steps". "Time lost" groups lessons of every project into one text, and the
+  open queue items (by the issue's repository), the banner's runs and held groups, the groups that
+  stand still, "Spend by project" and "Slowest steps". "Time lost" groups lessons of every project into one text, and the
   outcomes count every project's runs, so both show only to someone who sees every group and the
   projects of no group. A read for some groups' projects does not work either of them out.
 - **Totals of your projects:** for anyone who does not see every group, the key figures, the daily
@@ -217,7 +225,7 @@ keys are ignored.
 - **Links cut too:** a row you see names no issue of another group's project, by the issue's
   repository: a run's parent issue, a queue item's blockers and the issues it waits on, and the
   issue an `unblock` item frees are dropped, and such an issue in a queue item's or a waiting row's
-  reason reads "another group's issue", on Now and on a project's page.
+  reason, or in a standstill's cause, reads "another group's issue", on Now and on a project's page.
 - **A project's page:** a member of its group gets that project's own rows, and only the groups
   they see to move it to. The answer holds no list of projects and no banner, so no pause, no held
   groups, no engine-wide spend and no sum of the group limits, whoever asks.
@@ -244,7 +252,8 @@ project's page never sends `group`.
 1. A mirror or import pass that changed rows, "Add project", a lead limit or group limit set, an
    answer or Undo on "Needs you", and a run's start, note, read of its events, usage reading and
    end ([engine-runs.md](engine-runs.md#units-and-state)), and the queue's tick pass, red-main and
-   release writes ([engine-queue.md](engine-queue.md#what-a-pass-writes)) and a waiting read that
+   release writes ([engine-queue.md](engine-queue.md#what-a-pass-writes)), a standstill's new cause,
+   push and end ([engine-queue.md](engine-queue.md#standstill-pushes)) and a waiting read that
    changed rows ([engine-waiting.md](engine-waiting.md#the-tick-step)) send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The first notice or Postgres subscription starts a one-second window. Later notices join it
    without extending it. The API discards the kept overviews and project pages, then sends one hint

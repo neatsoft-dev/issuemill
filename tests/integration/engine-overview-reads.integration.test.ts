@@ -14,6 +14,7 @@ import {
   viewerOverview,
 } from "@server/engine-overview/read-overview.ts"
 import { FIXTURE_NOW, insertProjectFixture } from "@server/engine-overview/testing/fixture.ts"
+import { sqlStandstillStore, STANDSTILL_PUSH_MS } from "@server/engine-queue/standstill.ts"
 import type { GroupScope } from "@server/engine-settings/groups.ts"
 import {
   accountInGroup,
@@ -45,6 +46,9 @@ const READS = {
   outcomes: /SELECT status, COUNT\(\*\)::int4 AS runs/,
   "newest runs": /r\.cost_micros AS "costMicros", r\.title FROM/,
   queue: /SELECT issue, status FROM/,
+  /** Now's only; the red mains only while a group stands still. */
+  standstills: /FROM engine_standstills/,
+  "red mains": /FROM tick_red_mains/,
   /** The key figures of every project, and of the projects a narrowed read keeps. */
   "key figures": /FROM v_goal_merged/,
   "key figures of some projects": /FROM (engine_)?runs WHERE TRUE/,
@@ -128,7 +132,26 @@ Deno.test(`the host's Now sends no statement for what only the admin app draws`,
   await recorded(async (_sql, record) => {
     const admin = await record((db) => readAdminOverview(db, NOW))
     expect(admin).toEqual([...ADMIN_ONLY, "key figures"])
-    expect(await record((db) => readEngineOverview(db, NOW))).toEqual(["key figures"])
+    expect(await record((db) => readEngineOverview(db, NOW))).toEqual([
+      "standstills",
+      "key figures",
+    ])
+  })
+})
+
+Deno.test(`Now reads the red mains only while a group stands still, and the admin app never`, async () => {
+  await recorded(async (sql, record) => {
+    await sqlStandstillStore(sql, () => NOW).start(
+      await engineGroup(sql),
+      new Date(NOW.getTime() - STANDSTILL_PUSH_MS),
+      { key: `held`, text: `held` },
+    )
+    expect(await record((db) => readEngineOverview(db, NOW))).toEqual([
+      "standstills",
+      "red mains",
+      "key figures",
+    ])
+    expect(await record((db) => readAdminOverview(db, NOW))).toEqual([...ADMIN_ONLY, "key figures"])
   })
 })
 
@@ -165,7 +188,7 @@ Deno.test(`Now of a narrowed viewer and of a selected group sends no statement f
           selected,
         )
       )
-      expect(now).toEqual(["key figures of some projects"])
+      expect(now).toEqual(["standstills", "key figures of some projects"])
     }
   })
 })

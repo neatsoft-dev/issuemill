@@ -2337,6 +2337,10 @@ export default {
   "Now.groupHeldBody":
     "進行中の実行はそのまま完了しますが、プロジェクトはエンジンの時計で深夜0時まで新しい実行を始めません。",
   "Now.openLimits": "上限を開く",
+  "Now.standstill": "{group}は{length}、新しい実行を始めていません",
+  "Now.redMain": "{repo}の main のチェックが失敗しています。",
+  "Now.openFix": "修正を開く：{issue}",
+  "Now.openRuns": "実行を開く",
   "Now.paused": "リードは一時停止中です",
   "Now.pausedBody": "一時停止中は新しい実行を始めません。",
   "Now.resumesAt": "<value>{time}</value>に再開します。",

@@ -10,7 +10,8 @@ import { signUpAdmin, signUpWithCode } from "./fixtures/sign-up.ts"
  * "Needs you" lists, it passes axe-core in light and dark at 390 and 1440 px, 36 things that need
  * the owner fit one desktop screen, the keyboard walks its rows, and a run the mirror adds shows up
  * without a reload, carried by the database notification and the socket's hint. A project's page
- * (`/projects/:name`) does the same. An operator below admin (role 2) lands on Now too, which lists
+ * (`/projects/:name`) does the same. A group that stands still shows with its cause until its
+ * stretch ends. An operator below admin (role 2) lands on Now too, which lists
  * no waiting issue outside their groups and offers no answer on one. The old `/dashboard`
  * addresses redirect, and Projects, Runs, Spend and Limits open from the rail.
  */
@@ -254,6 +255,44 @@ test.describe("the operator's Now", () => {
       await expect(page.getByText(`No project is called "no-such-project".`)).toBeVisible()
     } finally {
       await unblock(request)
+      await cleanup(request, email)
+    }
+  })
+
+  test("a group that stands still shows with its cause, and leaves without a reload once the stretch ends", async ({ page, request }) => {
+    const email = `e2e-standstill-${uuidV7().slice(-8)}@example.com`
+    let stretch: string | undefined
+    const end = () =>
+      request.post(`${appBase}/api/test/engine-standstill/end`, { data: { id: stretch } })
+    try {
+      await signUpAdmin(request, email)
+      // A run of `seed`, so Now has a project to show.
+      await addSeedRun(request)
+      await signIn(page, email, password)
+      await expect(page).toHaveURL(`/`)
+      await expect(page.locator("[data-e2e=now-first-line]")).toBeVisible()
+      const selected = await page.request.get(`${appBase}/api/groups/selected`)
+      const { groupId } = await selected.json() as { groupId: string }
+      // Another spec's group could stand still too on a shared stack: this one's cause is its own.
+      const cause = `waits for ${nextIssue()} to merge`
+      const line = page.locator("[data-e2e=now-standstill]").filter({ hasText: cause })
+      await expect(line).toHaveCount(0)
+
+      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
+      await page.evaluate(() => Object.assign(window, { stayedOpen: true }))
+      const opened = await request.post(`${appBase}/api/test/engine-standstill`, {
+        data: { group: groupId, hoursAgo: 4, cause },
+      })
+      expect(opened.ok(), await opened.text()).toBe(true)
+      stretch = ((await opened.json()) as { id: string }).id
+      await expect(line).toContainText("has started nothing for 4 h")
+
+      const ended = await end()
+      expect(ended.ok(), await ended.text()).toBe(true)
+      await expect(line).toHaveCount(0)
+      expect(await page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen)).toBe(true)
+    } finally {
+      if (stretch) await end()
       await cleanup(request, email)
     }
   })

@@ -12,6 +12,7 @@
 import type postgres from "postgres"
 import { isoDateInTz } from "@spy4x/time/tz"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { engineTimeZone } from "@server/engine-settings/install.ts"
@@ -282,8 +283,15 @@ export async function standstill(
   }
 }
 
-/** {@link StandstillStore} on this host's Postgres. */
+/**
+ * {@link StandstillStore} on this host's Postgres. What changes a line on Now (a new cause, a push,
+ * the end) tells the open pages in the write's transaction. `start` tells nobody: Now shows a
+ * stretch once it is {@link STANDSTILL_PUSH_MS} old, when `markPushed` records its push.
+ */
 export function sqlStandstillStore(sql: postgres.Sql, now: () => Date): StandstillStore {
+  const announced = async (write: (tx: postgres.TransactionSql) => postgres.PendingQuery<[]>) => {
+    await sql.begin(async (tx) => await announceEngineChange(tx, (await write(tx)).count))
+  }
   return {
     live: () => liveProjects(sql),
     groups: () => readProjectGroups(sql),
@@ -338,18 +346,22 @@ export function sqlStandstillStore(sql: postgres.Sql, now: () => Date): Standsti
     },
     addCause: async (stretchId, cause, at) => {
       const id = uuidV7()
-      await sql`
+      await announced((tx) =>
+        tx`
         INSERT INTO engine_standstill_causes (id, standstill_id, key, text, began_at)
         VALUES (${id}, ${stretchId}, ${cause.key}, ${cause.text}, ${at})`
+      )
       return id
     },
-    markPushed: async (causeId, at) => {
-      await sql`UPDATE engine_standstill_causes SET pushed_at = ${at} WHERE id = ${causeId}`
-    },
-    end: async (stretchId, at) => {
-      await sql`
+    markPushed: (causeId, at) =>
+      announced((tx) =>
+        tx`UPDATE engine_standstill_causes SET pushed_at = ${at} WHERE id = ${causeId}`
+      ),
+    end: (stretchId, at) =>
+      announced((tx) =>
+        tx`
         UPDATE engine_standstills SET ended_at = ${at} WHERE id = ${stretchId} AND ended_at IS NULL`
-    },
+      ),
   }
 }
 

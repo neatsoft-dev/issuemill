@@ -2095,9 +2095,9 @@ names its cause and since when, in the engine's time zone. Each cause is pushed 
 a new cause sends one, a cause that comes back sends none. When main of one of the group's live
 projects is red, the push adds how its fix issue stands: running, queued, held with the queue's
 reason, or not filed yet. A push is recorded only once it was sent, so a failed one is tried again
-next pass. Each change logs one `standstill:` line; an error is one line and the pass goes on. The
-Now page line and the daily digest's list of stretches come in
-[spy4x/issuemill#919](https://github.com/spy4x/issuemill/issues/919) and
+next pass. Each change logs one `standstill:` line; an error is one line and the pass goes on. Now
+shows the same stretch while it is open ([engine-overview.md](engine-overview.md#now)); the daily
+digest's list of stretches comes in
 [spy4x/issuemill#920](https://github.com/spy4x/issuemill/issues/920).
 
 ### Claims

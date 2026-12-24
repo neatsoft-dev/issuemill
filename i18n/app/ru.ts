@@ -2661,6 +2661,10 @@ export default {
   "Now.groupHeldBody":
     "Уже идущие запуски доработают; новые в её проектах не начнутся до полуночи по часам движка.",
   "Now.openLimits": "Открыть лимиты",
+  "Now.standstill": "{group}: новых запусков нет уже {length}",
+  "Now.redMain": "В {repo} не проходят проверки main.",
+  "Now.openFix": "Открыть исправление, {issue}",
+  "Now.openRuns": "Открыть запуски",
   "Now.paused": "Лид на паузе",
   "Now.pausedBody": "Пока он на паузе, новые запуски не начинаются.",
   "Now.resumesAt": "Продолжит в <value>{time}</value>.",

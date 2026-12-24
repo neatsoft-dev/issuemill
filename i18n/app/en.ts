@@ -2393,6 +2393,10 @@ export default {
   "Now.groupHeldBody":
     "Its runs already going finish; its projects start nothing new until midnight on the engine's clock.",
   "Now.openLimits": "Open Limits",
+  "Now.standstill": "{group} has started nothing for {length}",
+  "Now.redMain": "main is red in {repo}.",
+  "Now.openFix": "Open the fix, {issue}",
+  "Now.openRuns": "Open Runs",
   "Now.paused": "The lead is paused",
   "Now.pausedBody": "No new run starts while it is paused.",
   "Now.resumesAt": "Resumes at <value>{time}</value>.",

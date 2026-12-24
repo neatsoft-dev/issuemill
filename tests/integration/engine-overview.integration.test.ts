@@ -96,12 +96,12 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
     await mirrored(sql)
     const overview = await readAdminOverview(app, new Date(FIXTURE_NOW))
     expect(await readAdminOverview(sql, new Date(FIXTURE_NOW))).toEqual(overview)
-    // Now's read is the same answer without what only the admin app shows.
+    // Now's read is the same answer without what only the admin app shows, plus the standstills.
     const { empty: _empty, todayMicros: _today, daily: _daily, acrossProjects: _across, ...both } =
       overview
     const { runs: _recent, stalls: _stalls, lastImport: _import, ...banner } = overview.banner
     expect(await readEngineOverview(app, new Date(FIXTURE_NOW)))
-      .toStrictEqual({ ...both, banner, runs: null, queue: null })
+      .toStrictEqual({ ...both, banner, standstills: [], runs: null, queue: null })
 
     expect(overview.now).toBe(FIXTURE_NOW)
     expect(overview.project).toBeNull()

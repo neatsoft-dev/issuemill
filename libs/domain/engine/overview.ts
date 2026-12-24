@@ -33,6 +33,11 @@ export interface EngineOverview {
   banner: OverviewBanner | null
   /** One live sign-in hold per visible account, linked to the job that raised it. */
   signIns?: { id: string; account: string; name: string }[]
+  /**
+   * The groups that stand still now, oldest first; absent on a project's page, in the admin app's
+   * overview and from an older server.
+   */
+  standstills?: Standstill[]
   /** Now's key figures; `null` on a project's page. */
   kpis: EngineKpis | null
   /** The last {@link RUNS_SHOWN} lead runs, newest first; `null` on Now. */
@@ -61,6 +66,23 @@ export interface EngineOverview {
   waiting: EngineWaiting
   /** `null` on Now. */
   queue: EngineQueue | null
+}
+
+/**
+ * An open stretch in which a group with queued work and room under its daily limit started no lead
+ * run, old enough for its push (docs/engine-queue.md, "Standstill pushes").
+ */
+export interface Standstill {
+  id: string
+  group: GroupRef
+  /** When the group last could have started work and did not. */
+  startedAt: string
+  /** The newest cause, in the engine's words. */
+  cause: string
+  /** Whether {@link cause} is the overall ceiling of lead runs, so a running run must end first. */
+  ceiling: boolean
+  /** The red mains of the group's live projects, each with the issue that fixes it, if any. */
+  redMains: { repo: string; issue: string | null }[]
 }
 
 /**

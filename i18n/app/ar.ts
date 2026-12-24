@@ -2728,6 +2728,10 @@ export default {
   "Now.groupHeldBody":
     "تكتمل تشغيلاتها الجارية، ولا تبدأ مشاريعها أي شيء جديد حتى منتصف الليل بتوقيت المحرك.",
   "Now.openLimits": "فتح الحدود",
+  "Now.standstill": "لم تبدأ {group} أي تشغيل منذ {length}",
+  "Now.redMain": "فحوصات main فاشلة في {repo}.",
+  "Now.openFix": "فتح الإصلاح، {issue}",
+  "Now.openRuns": "فتح التشغيلات",
   "Now.paused": "القائد متوقف مؤقتًا",
   "Now.pausedBody": "لا يبدأ أي تشغيل جديد ما دام متوقفًا.",
   "Now.resumesAt": "يُستأنف عند <value>{time}</value>.",

@@ -51,6 +51,8 @@ Deno.test("--setup with no route takes the setup's role and names the folder aft
     role: `admin`,
     out: `${ROOT}/spa-chat-failed-20261201T101500Z`,
   })
+  expect(parseWalkArgs([`--setup`, `now-standstill`], ROOT, NOW))
+    .toMatchObject({ setup: `now-standstill`, app: `spa`, role: `admin` })
 })
 
 Deno.test("--setup refuses an unknown name, no name, a role too low and a route as well", () => {

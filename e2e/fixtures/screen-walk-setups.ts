@@ -31,4 +31,29 @@ export const SETUP_FUNCTIONS: Record<
     expect(answered.ok(), await answered.text()).toBe(true)
     return `/chat/${chatId}`
   },
+  /** Now with a group that stands still: a long group name and a long cause. */
+  "now-standstill": async (page, request, base) => {
+    const selected = await page.request.get(`${base}/api/groups/selected`)
+    const { groupId } = await selected.json() as { groupId: string }
+    const renamed = await page.request.patch(`${base}/api/groups/${groupId}`, {
+      headers: { origin: base, "sec-fetch-site": `same-origin` },
+      data: { name: `NeatSoft client projects, maintenance and support for 2026` },
+    })
+    expect(renamed.ok(), await renamed.text()).toBe(true)
+    // A run of `seed`, so Now has a project to show.
+    const run = await request.post(`${base}/api/test/engine-run`, {
+      data: { name: `walk-${groupId.slice(-8)}` },
+    })
+    expect(run.ok(), await run.text()).toBe(true)
+    const opened = await request.post(`${base}/api/test/engine-standstill`, {
+      data: {
+        group: groupId,
+        hoursAgo: 69,
+        cause: `waits for spy4x/issuemill#2043, spy4x/issuemill#2047 and spy4x/issuemill#2054 to ` +
+          `merge, and its files overlap apps/spa/src/state/now-scope.ts of a run still going`,
+      },
+    })
+    expect(opened.ok(), await opened.text()).toBe(true)
+    return `/`
+  },
 }

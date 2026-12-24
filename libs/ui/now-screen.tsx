@@ -26,12 +26,13 @@ import {
   type EngineOverview,
   heldGroups,
   issueUrl,
+  type Standstill,
   unansweredCount,
   waitingKey,
   type WaitingRow,
 } from "@domain/engine"
 import type { ConnectionStatus } from "./frame.tsx"
-import { centsMicros, usd } from "./engine-overview-text.ts"
+import { centsMicros, duration, usd } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { Rich } from "@spy4x/preact-ui/i18n"
@@ -369,6 +370,7 @@ function NowBody(
   }
 
   const alarms = nowAlarms(overview)
+  const standstills = overview.standstills ?? []
   const banners = nowBanners(overview)
   const remaining = waiting.length - shown.length
   return (
@@ -387,11 +389,19 @@ function NowBody(
           />
         )
         : null}
-      {alarms.length > 0 || banners.length > 0
+      {alarms.length > 0 || standstills.length > 0 || banners.length > 0
         ? (
           <div class="flex flex-col gap-2" data-e2e="now-alarms">
             {alarms.map((alarm) => (
               <Alarm key={alarmKey(alarm)} alarm={alarm} runHref={runHref} navigate={navigate} />
+            ))}
+            {standstills.map((stretch) => (
+              <StandstillLine
+                key={stretch.id}
+                stretch={stretch}
+                now={overview.now}
+                navigate={navigate}
+              />
             ))}
             {banners.map((banner) =>
               banner.kind === `paused`
@@ -617,6 +627,61 @@ function Alarm(
       data-e2e="now-alarm"
     >
       <bdi class="wrap-anywhere">{alarm.name}</bdi>
+    </Notice>
+  )
+}
+
+/**
+ * A group that stands still (docs/engine-queue.md, "Standstill pushes"): for how many whole hours
+ * by the overview's own `now`, why, and a link where the way out is known. It informs, so it is no
+ * task and "Needs you" does not count it.
+ */
+function StandstillLine(
+  { stretch, now, navigate }: { stretch: Standstill; now: string; navigate?: Navigate },
+): JSX.Element {
+  const t = useAppText()
+  const hours = Math.floor((Date.parse(now) - Date.parse(stretch.startedAt)) / 3600_000)
+  return (
+    <Notice
+      tone="warning"
+      class="wrap-anywhere"
+      title={t.t(`Now.standstill`, {
+        group: isolate(stretch.group.name),
+        // The number and its unit stay on one line.
+        length: duration(hours * 3600, t.language).replace(/\s/g, `\u00a0`),
+      })}
+      action={stretch.ceiling
+        ? (
+          <Button
+            variant="secondary"
+            href={RINGMASTER_PATHS.runs}
+            navigate={navigate}
+            class={TAP}
+          >
+            {t.t(`Now.openRuns`)}
+          </Button>
+        )
+        : undefined}
+      data-e2e="now-standstill"
+    >
+      <AlarmBody>
+        <span class="whitespace-pre-wrap wrap-anywhere" dir="auto">{stretch.cause}</span>
+        {stretch.redMains.map(({ repo, issue }) => {
+          const fix = issue && issueUrl(issue)
+          return (
+            <span key={repo} class="flex flex-wrap items-center gap-x-2">
+              <span>{t.t(`Now.redMain`, { repo: isolate(repo) })}</span>
+              {fix
+                ? (
+                  <a class={`${LINK} ${TAP} inline-flex items-center`} href={fix}>
+                    {t.t(`Now.openFix`, { issue: isolate(issue.split(`/`).pop()!) })}
+                  </a>
+                )
+                : null}
+            </span>
+          )
+        })}
+      </AlarmBody>
     </Notice>
   )
 }

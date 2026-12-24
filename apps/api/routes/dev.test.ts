@@ -730,6 +730,81 @@ Deno.test("the engine ask close route closes only an open e2e ask", async () => 
   expect(queries[0].values).toEqual([id])
 })
 
+const STANDSTILL = {
+  group: `01900000-0000-7000-8000-0000000000b1`,
+  hoursAgo: 5,
+  cause: `3 of 4 lead runs are active overall`,
+}
+
+Deno.test("the standstill routes refuse outside development and a body out of bounds, and write nothing", async () => {
+  for (const path of [`/engine-standstill`, `/engine-standstill/end`]) {
+    const outside = await devRoute(true, false).request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(path.endsWith(`end`) ? { id: STANDSTILL.group } : STANDSTILL),
+    })
+    expect(outside.status, path).toBe(403)
+  }
+  for (
+    const body of [
+      { ...STANDSTILL, group: `Personal` },
+      { ...STANDSTILL, hoursAgo: -1 },
+      { ...STANDSTILL, hoursAgo: 1.5 },
+      { ...STANDSTILL, hoursAgo: 721 },
+      { ...STANDSTILL, cause: `` },
+      { ...STANDSTILL, cause: `x`.repeat(501) },
+    ]
+  ) {
+    const { status, queries } = await postEngineRun(body, `/engine-standstill`)
+    expect([status, queries], JSON.stringify(body)).toEqual([400, []])
+  }
+  const { status, queries } = await postEngineRun({ id: `x` }, `/engine-standstill/end`)
+  expect([status, queries]).toEqual([400, []])
+})
+
+Deno.test("the standstill route ends the group's open stretch, opens one with its cause and tells every dashboard", async () => {
+  const { status, queries, answer } = await postEngineRun(
+    STANDSTILL,
+    `/engine-standstill`,
+    [[], [{ id: `new` }]],
+  )
+  expect(status).toBe(200)
+  expect(queries).toHaveLength(4)
+  const [ended, opened, cause, hint] = queries
+  expect(ended.text).toContain(`SET ended_at = NOW() WHERE group_id = $1 AND ended_at IS NULL`)
+  expect(ended.values).toEqual([STANDSTILL.group])
+  const [id, hoursAgo, group] = opened.values
+  expect(answer).toEqual({ id })
+  expect([hoursAgo, group]).toEqual([5, STANDSTILL.group])
+  expect(cause.values.slice(1)).toEqual([
+    id,
+    `# of # lead runs are active overall`,
+    STANDSTILL.cause,
+    5,
+  ])
+  expect(hint.text).toContain(`pg_notify`)
+})
+
+Deno.test("the standstill route answers 404 for a group that is missing or deleted", async () => {
+  const { status, queries } = await postEngineRun(STANDSTILL, `/engine-standstill`)
+  expect([status, queries.length]).toEqual([404, 2])
+  expect(queries[1].text).toContain(`deleted_at IS NULL`)
+})
+
+Deno.test("the standstill end route ends only an open stretch and tells the dashboards only then", async () => {
+  for (const [rows, hints] of [[[{ id: STANDSTILL.group }], 1], [[], 0]] as const) {
+    const { status, queries } = await postEngineRun(
+      { id: STANDSTILL.group },
+      `/engine-standstill/end`,
+      [[...rows]],
+    )
+    expect(status).toBe(200)
+    expect(queries[0].text).toContain(`WHERE id = $1 AND ended_at IS NULL`)
+    expect(queries[0].values).toEqual([STANDSTILL.group])
+    expect(queries.filter((query) => query.text.includes(`pg_notify`))).toHaveLength(hints)
+  }
+})
+
 Deno.test("the unblock route marks only the given blocked queue items done", async () => {
   const { status, queries } = await postEngineRun(
     { issues: ["spy4x/seed#1000001", "spy4x/seed#1000002"] },

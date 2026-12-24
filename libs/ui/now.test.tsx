@@ -15,12 +15,14 @@ import {
   needsYouCount,
   type OverviewBanner,
   type RunningRun,
+  type Standstill,
   type WaitingRow,
 } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
+import { duration } from "./engine-overview-text.ts"
 import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
 import { age, firstLine, SKELETON_DELAY_MS } from "./now-text.ts"
@@ -197,6 +199,23 @@ const PERSONAL = {
   todayMicros: 410_000_000,
 }
 
+/** NeatSoft, standing still for three hours, as the server lists it. */
+const standstill = (over: Partial<Standstill> = {}): Standstill => ({
+  id: over.group?.id ?? NEATSOFT.id,
+  group: { id: NEATSOFT.id, name: NEATSOFT.name },
+  startedAt: ago(3 * 60),
+  cause: `waits for acme/shop#5 to merge`,
+  ceiling: false,
+  redMains: [],
+  ...over,
+})
+
+/** The page's one line of a group that stands still. */
+const standstillLine = () => {
+  expect(all(`now-standstill`)).toHaveLength(1)
+  return one(`now-standstill`)!
+}
+
 /** Presses a key on `target`, as a keyboard with `code` under it would. */
 async function press(
   key: string,
@@ -309,6 +328,94 @@ describe(`Now's alarms`, () => {
     const held = all(`now-held`)
     expect(held.map((alarm) => alarm.textContent?.includes(`Personal`))).toEqual([false, true])
     expect(held[1].compareDocumentPosition(one(`now-alarm`)!) & 4).toBe(4)
+  })
+
+  it(`says how long each group has started nothing and why, as a warning that is no task (#919)`, async () => {
+    await mount({
+      overview: overview({
+        banner: { ...overview().banner, held: [PERSONAL], paused: `deploy` },
+        standstills: [
+          standstill({ startedAt: ago(69 * 60 + 50) }),
+          standstill({ group: { id: PERSONAL.id, name: `Personal` }, cause: `held: CPU` }),
+        ],
+      }),
+    })
+    expect(all(`now-standstill`)).toHaveLength(2)
+    const [first, second] = all(`now-standstill`)
+    expect(first.textContent).toBe(
+      `⁨NeatSoft⁩ has started nothing for 69\u00a0hwaits for acme/shop#5 to merge`,
+    )
+    expect(second.textContent).toBe(`⁨Personal⁩ has started nothing for 3\u00a0hheld: CPU`)
+    expect(all(`now-standstill`).flatMap((line) => [...line.querySelectorAll(`a`)])).toEqual([])
+    // After the alarms, before the banners.
+    expect([...one(`now-alarms`)!.children].map((child) => child.getAttribute(`data-e2e`)))
+      .toEqual([`now-held`, `now-standstill`, `now-standstill`, `now-paused`])
+  })
+
+  it(`leaves the first line and "Needs you" as they are while a group stands still`, async () => {
+    const still = overview({ standstills: [standstill()] })
+    expect(needsYouCount(still)).toBe(needsYouCount(overview()))
+    await mount()
+    const before = one(`now-first-line`)!.textContent
+    await mount({ overview: still })
+    expect(all(`now-standstill`)).toHaveLength(1)
+    expect(one(`now-first-line`)!.textContent).toBe(before)
+  })
+
+  it(`shows no line when no group stands still or the server is older`, async () => {
+    for (const standstills of [[], undefined]) {
+      await mount({ overview: overview({ standstills }) })
+      expect(all(`now-standstill`)).toHaveLength(0)
+      expect(one(`now-alarms`)).toBeNull()
+    }
+  })
+
+  it(`links the overall ceiling to Runs, where the runs that must end are`, async () => {
+    const calls = await mount({
+      overview: overview({
+        standstills: [
+          standstill({ cause: `3 of 3 lead runs are active overall`, ceiling: true }),
+        ],
+      }),
+    })
+    const [link, ...others] = standstillLine().querySelectorAll(`a`)
+    expect(others).toHaveLength(0)
+    expect([link.textContent, link.getAttribute(`href`)]).toEqual([`Open Runs`, `/runs`])
+    expect(link.className.split(` `)).toContain(`min-h-11`)
+    await act(() => link.click())
+    expect(calls.navigated).toEqual([`/runs`])
+  })
+
+  it(`names each red main, with a link to its fix when there is one`, async () => {
+    await mount({
+      overview: overview({
+        standstills: [
+          standstill({
+            redMains: [{ repo: `acme/shop`, issue: `acme/shop#9` }, {
+              repo: `acme/site`,
+              issue: null,
+            }],
+          }),
+        ],
+      }),
+    })
+    const line = standstillLine()
+    expect(line.textContent).toContain(`main is red in ⁨acme/shop⁩.`)
+    expect(line.textContent).toMatch(/main is red in ⁨acme\/site⁩\.$/)
+    expect([...line.querySelectorAll(`a`)].map((link) => link.getAttribute(`href`)))
+      .toEqual([`https://github.com/acme/shop/issues/9`])
+    const link = line.querySelector(`a`)!
+    // Two red mains give two links, so each names its issue; alone on its line it is a 44 px target.
+    expect(link.textContent).toBe(`Open the fix, ⁨shop#9⁩`)
+    expect(link.className).toContain(`min-h-11`)
+  })
+
+  it(`words the length in the reader's language and keeps the English cause in its own direction`, async () => {
+    await mount({ overview: overview({ standstills: [standstill()] }) }, ARABIC)
+    const line = standstillLine()
+    expect(line.textContent).toContain(duration(3 * 3600, `ar`).replace(/\s/g, `\u00a0`))
+    expect(line.textContent).not.toContain(`3\u00a0h`)
+    expect(line.querySelector(`[dir="auto"]`)!.textContent).toBe(`waits for acme/shop#5 to merge`)
   })
 
   it(`keeps technical failures in Runs, even when a job has no issue (#1779)`, async () => {

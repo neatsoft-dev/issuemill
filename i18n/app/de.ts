@@ -2532,6 +2532,10 @@ export default {
   "Now.groupHeldBody":
     "Ihre laufenden Läufe werden fertig; ihre Projekte starten bis Mitternacht nach der Uhr der Engine nichts Neues.",
   "Now.openLimits": "Limits öffnen",
+  "Now.standstill": "{group} hat seit {length} nichts gestartet",
+  "Now.redMain": "main ist in {repo} rot.",
+  "Now.openFix": "Korrektur öffnen, {issue}",
+  "Now.openRuns": "Läufe öffnen",
   "Now.paused": "Der Lead ist pausiert",
   "Now.pausedBody": "Solange er pausiert ist, startet kein neuer Lauf.",
   "Now.resumesAt": "Geht um <value>{time}</value> weiter.",
