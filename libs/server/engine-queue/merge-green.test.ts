@@ -5122,6 +5122,67 @@ Deno.test(`a conflict's lead run waits, unrecorded, while there is no room`, asy
   expect([leads.started, [...heads.rows.keys()]]).toEqual([[], []])
 })
 
+// A repair run waits while an issue on its item's GitHub blocked-by list is open.
+
+const BLOCKED_ITEM = `${REPO}#1`
+const BLOCKED = `merge-green: ${PR} held: ${BLOCKED_ITEM} waits on ${REPO}#2`
+
+/** `setup`, with `blocker` on the blocked-by list of {@link BLOCKED_ITEM}. */
+const blockedBy =
+  (setup: (gh: FakeGh, fakes: Fakes) => void, blocker = openRest(2)) =>
+  (gh: FakeGh, fakes: Fakes) => {
+    setup(gh, fakes)
+    gh.blockedBy.set(BLOCKED_ITEM, [blocker])
+  }
+
+Deno.test(`a red head's lead run waits, unrecorded, while its item has an open blocker`, async () => {
+  const { heads, leads, log } = await run([candidate()], blockedBy(redOn(REAL)))
+  expect(log).toEqual([BLOCKED])
+  expect([leads.started, [...heads.rows.keys()]]).toEqual([[], []])
+})
+
+Deno.test(`a conflict's lead run waits, unrecorded, while its item has an open blocker`, async () => {
+  const fakes = mergingTo(stopped(`these files conflict: "a.ts"`))
+  const { heads, leads, log } = await run(
+    [candidate()],
+    blockedBy(conflicting()),
+    undefined,
+    fakes,
+  )
+  expect(log).toEqual([BLOCKED])
+  expect([leads.started, [...heads.rows.keys()]]).toEqual([[], []])
+})
+
+Deno.test(`a red head's lead run starts once its item's last blocker is closed`, async () => {
+  const { leads } = await run([candidate()], blockedBy(redOn(REAL), openRest(2, `completed`)))
+  expect(leads.started.map(({ issue }) => issue)).toEqual([BLOCKED_ITEM])
+})
+
+Deno.test(`a red head's lead run waits, unrecorded, when its item's blockers cannot be read`, async () => {
+  const { heads, leads, log } = await run([candidate()], (gh, fakes) => {
+    redOn(REAL)(gh, fakes)
+    gh.failing.add(BLOCKED_ITEM)
+  })
+  expect(log).toEqual([`merge-green: ${PR} held: gh could not read what blocks ${BLOCKED_ITEM}`])
+  expect([leads.started, [...heads.rows.keys()]]).toEqual([[], []])
+})
+
+Deno.test(`a stuck PR's lead run starts while its item has an open blocker`, async () => {
+  const fakes = sweepWith(fakeRedHeads(pendingSince(1)))
+  const { leads } = await run([candidate()], blockedBy(pendingView), undefined, fakes)
+  expect(leads.started.map(({ issue }) => issue)).toEqual([BLOCKED_ITEM])
+})
+
+Deno.test(`a blocked head whose first lead run ended keeps its second run for later`, async () => {
+  const fakes = leftBy(true, RedAct.Lead)
+  await run([candidate()], blockedBy(redOn(REAL)), undefined, fakes)
+  expect(fakes.leads.started).toEqual([])
+  expect([...fakes.heads.rows.keys()]).toEqual([row(RedAct.Lead)])
+  await run([candidate()], blockedBy(redOn(REAL), openRest(2, `completed`)), undefined, fakes)
+  expect(fakes.leads.started.length).toBe(1)
+  expect(fakes.heads.rows.has(row(RedAct.Retaken))).toBe(true)
+})
+
 Deno.test(`a gate comment GitHub refuses after the push is one line, and the next PR still merges`, async () => {
   const next = `acme/rostok#6`
   const { log } = await run([candidate(), candidate({ pr: next })], (gh) => {

@@ -1633,6 +1633,13 @@ A changed head has its own limit. All the usual review and merge checks still ap
 It skips a PR with no changed files, no checks and no failed review, because CI may skip
 an empty change, leaving nothing to repair. When the files cannot be read, it does not skip.
 
+A red-CI, conflict, recovery or diagnosis run waits while an issue on its issue's GitHub
+blocked-by list is open, and starts on a later pass or sweep once the last one closes. A list that
+cannot be read holds it too. A held head takes no claim and writes no row, so it keeps its second
+repair run. This covers the sweep's failed jobs that name an issue; one the queue claimed goes back
+to the queue, which checks blockers itself. The stuck lead run does not wait: its PR passed the
+gate and only waits to merge, and a merge never waits for blockers.
+
 The same sweep diagnoses recent failed jobs outside that repair path, including failed jobs
 without an issue when the checkout identifies a live project. It uses the project's checkout
 and account. It looks back seven days and excludes later attempts, jobs waiting on the owner,

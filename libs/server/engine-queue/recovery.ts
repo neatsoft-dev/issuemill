@@ -16,7 +16,7 @@ import { OWNER_LABELS } from "./owner-held.ts"
 import { gatePassedHead, isBatch, itemOf } from "./gate-sweep.ts"
 import type { startRoom } from "./dispatcher.ts"
 import { checkState, type MergeView } from "./github.ts"
-import { type LeadRoom, LeadState, readLog, RedAct, redChecks } from "./merge-green.ts"
+import { blockerHold, type LeadRoom, LeadState, readLog, RedAct, redChecks } from "./merge-green.ts"
 import { MAX_ATTEMPTS, QueueStatus } from "./queue.ts"
 import { ISSUE_REF, projectOf } from "./refs.ts"
 import {
@@ -56,6 +56,7 @@ interface Claim {
  * uses its registered checkout, never the original process's command or working directory.
  * A hand-off whose conflict run ended with the PR still conflicting gets one more run per head,
  * passed gate or not.
+ * No run starts on an issue while its blocked-by list holds it ({@link blockerHold}).
  */
 export async function recover(
   { sql, github, now }: TickDeps,
@@ -163,6 +164,11 @@ export async function recover(
       const diagnose = state === LeadState.Ended && await heads.has(pr, head, RedAct.Retaken)
       // Merge on green manages restarts and live gate-passed PRs until both repairs ended.
       if (!stuck && !diagnose && gatePassedHead(comments) === head) continue
+      const blocked = await blockerHold(github, item)
+      if (blocked) {
+        starter.log(`recovery: ${pr} ${blocked}`)
+        continue
+      }
       // A diagnosis and a stuck conflict get one run per head, whatever claims merge on green has.
       const once = stuck || diagnose
       const cause = stuck ? `conflict` : `red-ci`
@@ -261,6 +267,12 @@ export async function recover(
           WHERE issue = ${job.issue} AND run_id = ${job.id} AND status = ${QueueStatus.Blocked}
           AND attempts = ${MAX_ATTEMPTS} AND NOT EXISTS (SELECT 1 FROM asks
             WHERE issue = ${job.issue} AND closed_at IS NULL AND answered_at IS NULL)`
+          continue
+        }
+        // Not for a claimed job above: the queue checks its blockers before it starts it again.
+        const blocked = await blockerHold(github, job.issue)
+        if (blocked) {
+          starter.log(`recovery: job ${job.id} ${blocked}`)
           continue
         }
       }

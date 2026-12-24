@@ -3029,6 +3029,7 @@ async function sweepClaimPr(
   {
     signal = new AbortController().signal,
     why = (_pr: string): Promise<string | null> => Promise.resolve(null),
+    setup = (_fake: ReturnType<typeof gatePassedGh>): void => {},
   } = {},
 ) {
   const fake = gatePassedGh()
@@ -3039,6 +3040,7 @@ async function sweepClaimPr(
     ...changes,
   })
   if (files) fake.pullFiles.set(GATE_PR, { files: files.map((path) => ({ path })) })
+  setup(fake)
   const started: StartInput[] = []
   const { deps } = starter(sql, (input) => {
     started.push(input)
@@ -3317,6 +3319,113 @@ Deno.test(`recovery leaves a conflicting PR alone without an ended run on a live
       expect({ name, starts: started.length }).toEqual({ name, starts: 0 })
     })
   }
+})
+
+/** A {@link sweepClaimPr} option: `acme/shop#4` on the blocked-by list of {@link ISSUE}. */
+const BLOCKED = {
+  setup: (fake: ReturnType<typeof gatePassedGh>) =>
+    void fake.blockedBy.set(ISSUE, [{
+      number: 4,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/acme/shop`,
+    }]),
+}
+
+/** The claims a sweep holds, apart from its own turn. */
+const repairClaims = async (sql: postgres.Sql) =>
+  (await sql<{ key: string }[]>`SELECT key FROM recovery_claims WHERE key <> 'sweep'`)
+    .map(({ key }) => key)
+
+const headActs = async (sql: postgres.Sql) =>
+  (await sql<{ act: RedAct }[]>`SELECT act FROM ci_red_heads ORDER BY act`).map(({ act }) => act)
+
+Deno.test(`recovery holds a blocked PR's repair unclaimed, repairs the next, and returns to it`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await sql`UPDATE project_lead_limits SET max_leads = 5, updated_by = 1`
+    await waitingClaimPr(sql)
+    await sql`INSERT INTO waiting (project, kind, title, url, reason, author, since)
+      VALUES ('shop', 'no-green-check', 'PR', 'https://github.com/acme/shop/pull/90',
+        'No green check', 'acme', ${NOW})`
+    const setup = (fake: ReturnType<typeof gatePassedGh>) => {
+      BLOCKED.setup(fake)
+      fake.mergeViews.set(`acme/shop#90`, {
+        ...fake.mergeViews.get(GATE_PR) as object,
+        closingIssuesReferences: [],
+      })
+    }
+    const closes = { closingIssuesReferences: CONFLICTING.closingIssuesReferences }
+    const first = await sweepClaimPr(sql, NOW, closes, [`a.ts`], {}, { setup })
+    expect(first.map(({ issue }) => issue)).toEqual([`acme/shop#90`])
+    expect((await sql`SELECT pr FROM ci_red_heads`).map(({ pr }) => pr)).toEqual([`acme/shop#90`])
+    expect(await repairClaims(sql)).toEqual([])
+    expect(await sql`SELECT at FROM recovery_claims WHERE key = 'sweep'`).toEqual([{ at: NOW }])
+    await sql`DELETE FROM waiting WHERE url LIKE '%/90'`
+    const later = await sweepClaimPr(sql, LATER_SWEEP, closes, [`a.ts`])
+    expect(later.map(({ issue }) => issue)).toEqual([ISSUE])
+  })
+})
+
+Deno.test(`recovery diagnoses a blocked head with no checks only after its blocker closes`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    for (const act of [RedAct.Lead, RedAct.Retaken]) {
+      await sql`INSERT INTO ci_red_heads (pr, head, act, at, item)
+        VALUES (${GATE_PR}, ${GATE_HEAD}, ${act}, ${NOW}, ${ISSUE})`
+      const id = uuidV7()
+      await runRow(sql, id, RunStatus.Waiting)
+      await sql`UPDATE runs SET issue = ${ISSUE}, cause = 'red-ci' WHERE id = ${id}`
+    }
+    const closes = { closingIssuesReferences: CONFLICTING.closingIssuesReferences }
+    expect(await sweepClaimPr(sql, NOW, closes, [`a.ts`], {}, BLOCKED)).toEqual([])
+    expect(await repairClaims(sql)).toEqual([])
+    const started = await sweepClaimPr(sql, LATER_SWEEP, closes, [`a.ts`])
+    expect(started.map(({ issue }) => issue)).toEqual([ISSUE])
+    expect(started[0].brief).toContain(`Diagnose the root cause`)
+  })
+})
+
+Deno.test(`recovery holds a stuck conflict while its item has an open blocker`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql)
+    expect(await sweepClaimPr(sql, NOW, CONFLICTING, undefined, {}, BLOCKED)).toEqual([])
+    expect(await repairClaims(sql)).toEqual([])
+    expect(await headActs(sql)).toEqual([RedAct.Conflict])
+  })
+})
+
+Deno.test(`recovery holds a blocked issue's failed job and still diagnoses a job with no issue`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const blocked = uuidV7()
+    const free = uuidV7()
+    await runRow(sql, blocked, RunStatus.Failed)
+    await runRow(sql, free, RunStatus.Failed)
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop', name = id::text`
+    await sql`UPDATE runs SET issue = ${ISSUE} WHERE id = ${blocked}`
+    await sql`UPDATE runs SET started_at = ${PAST}, ended_at = ${PAST} WHERE id = ${free}`
+    const lines: string[] = []
+    const log = (line: string) => void lines.push(line)
+    const started = await sweepClaimPr(sql, NOW, {}, undefined, { log }, BLOCKED)
+    expect(started.map(({ name }) => name)).toEqual([`diagnose ${free}`])
+    expect(await repairClaims(sql)).toEqual([`run:${free}`])
+    expect(lines).toContain(`recovery: job ${blocked} held: ${ISSUE} waits on acme/shop#4`)
+  })
+})
+
+Deno.test(`recovery holds a repair when the item's blockers cannot be read`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await waitingClaimPr(sql)
+    const closes = { closingIssuesReferences: CONFLICTING.closingIssuesReferences }
+    const lines: string[] = []
+    const log = (line: string) => void lines.push(line)
+    const setup = (fake: ReturnType<typeof gatePassedGh>) =>
+      void fake.failing.add(`blocked_by ${ISSUE}`)
+    expect(await sweepClaimPr(sql, NOW, closes, [`a.ts`], { log }, { setup })).toEqual([])
+    expect(lines).toContain(`recovery: ${GATE_PR} held: gh could not read what blocks ${ISSUE}`)
+    expect([await headActs(sql), await repairClaims(sql)]).toEqual([[], []])
+  })
 })
 
 Deno.test(`recovery continues to an older job when the first launch throws`, async () => {

@@ -296,6 +296,22 @@ Deno.test(`#1891 a warned rejection holds only the affected head and authorizes 
   expect(leads.started).toEqual([])
 })
 
+Deno.test(`a rejected source's repair waits, unclaimed, while its item has an open blocker`, async () => {
+  const f = fixture()
+  const leads = fakeLeads()
+  const heads = fakeRedHeads()
+  f.ports.startLead = leads.startLead
+  f.ports.redHeads = heads
+  f.gh.blockedBy.set(`${repo}#1`, [
+    { number: 9, state: `open`, repository_url: `https://api.github.com/repos/${repo}` },
+  ])
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1] } : codeRun
+  await f.pass()
+  await f.pass()
+  expect(leads.started).toEqual([])
+  expect([...heads.rows.keys()]).toEqual([])
+})
+
 Deno.test(`#1891 a BEHIND repair follows green main despite a stale PR base`, async () => {
   const f = fixture()
   const leads = fakeLeads()

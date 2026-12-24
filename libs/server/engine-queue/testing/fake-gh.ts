@@ -223,7 +223,7 @@ export interface FakeGh {
    * not here answers as an issue when `views` has it, else as one GitHub cannot find.
    */
   namedPulls: Map<string, unknown>
-  /** Refs and repositories whose every command fails. */
+  /** Refs and repositories whose every command fails; `blocked_by <ref>` fails that list alone. */
   failing: Set<string>
   /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
   raw: Map<string, string>
@@ -973,6 +973,8 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (relation) {
     const ref = `${relation[1]}#${relation[2]}`
     if (fake.failing.has(ref)) return failed(`HTTP 502`)
+    const blockers = relation[3] === `dependencies/blocked_by`
+    if (blockers && fake.failing.has(`blocked_by ${ref}`)) return failed(`HTTP 502`)
     if (relation[3] === `parent`) {
       const parent = fake.parents.get(ref)
       return parent ? json(parent) : failed(`HTTP 404: Not Found`)

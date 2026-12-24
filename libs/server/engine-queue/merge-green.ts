@@ -1651,8 +1651,22 @@ async function roomHold(pr: MergeCandidate, deps: MergeDeps): Promise<string | n
 }
 
 /**
+ * Why no repair run starts on `item` while an issue on its GitHub blocked-by list is open, or
+ * could not be read, as a log line; else `null`.
+ */
+export async function blockerHold(
+  github: Pick<GitHub, `openBlockedBy`>,
+  item: string,
+): Promise<string | null> {
+  const open = await github.openBlockedBy(item).catch(() => null)
+  if (!open) return `held: gh could not read what blocks ${item}`
+  return open.length ? `held: ${item} waits on ${open.join(`, `)}` : null
+}
+
+/**
  * Claims `act` on `pr`'s head and starts a lead run on its item. A run that did not start gives the
  * claim back; else it takes its room. `null` means the head was already claimed, so none started.
+ * A {@link blockerHold} takes no claim and starts none.
  */
 export async function startRepair(
   pr: MergeCandidate,
@@ -1661,6 +1675,10 @@ export async function startRepair(
   deps: MergeDeps,
   brief: Omit<BriefItem, `issue`>,
 ): Promise<LeadStart | null> {
+  // A stuck PR passed its gate and only waits to merge, and a merge never waits for blockers.
+  const hold = cause === `merge-stopped` ? null : await blockerHold(deps.github, pr.item)
+  if (hold) return { line: hold, notStarted: true }
+  // Only now: a claim given back here would burn the head's one retake.
   if (!await deps.redHeads.claim(pr.pr, pr.head, act, pr.item)) return null
   const started = await deps.startLead({ issue: pr.item, ...brief }, cause)
   if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, act)
