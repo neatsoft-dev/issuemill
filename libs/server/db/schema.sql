@@ -3289,8 +3289,21 @@ CREATE TABLE ci_red_heads (
     -- The queue item the act was claimed for, so a red-CI run's action without a queue row closes
     -- once that item's PRs left the open list (docs/engine-waiting.md). Null on older rows.
     item TEXT,
+    -- On an act 1 row: when the restarted head's checks were first seen finished, and whether they
+    -- were green. Null while the engine has seen no end.
+    ended_at TIMESTAMPTZ(3),
+    green BOOLEAN,
     PRIMARY KEY (pr, head, act),
     CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 12)
+);
+
+-- How each restarted head ended, for the retro (docs/engine-lessons.md), without refused restarts.
+-- The retro's role reads this view, not the table, so it shows no other column or act.
+CREATE VIEW v_restarted_heads WITH (security_barrier) AS
+SELECT pr, head, at AS restarted_at, ended_at, green FROM ci_red_heads h
+WHERE act = 1 AND NOT EXISTS (
+    SELECT 1 FROM ci_red_heads refused
+    WHERE refused.pr = h.pr AND refused.head = h.head AND refused.act = 3
 );
 
 -- spy4x/issuemill#1806: merge on green's "awaits diagnosis" answers, so a restart of the dispatcher

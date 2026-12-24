@@ -225,6 +225,18 @@ the server: a query outlives the client, and the run's one-hour deadline, up to 
 With the timeout undone, nothing but its end or a superuser's `pg_cancel_backend` stops it; the
 temporary-file limit still holds.
 
+The role reads how restarted red heads ended from the view `v_restarted_heads`, never from its table
+`ci_red_heads` ([A red pipeline](engine-queue.md#a-red-pipeline) says what is recorded). The count
+per day:
+
+```sql
+SELECT (restarted_at AT TIME ZONE 'UTC')::date AS day,
+  count(*) FILTER (WHERE green) AS green,
+  count(*) FILTER (WHERE NOT green) AS red,
+  count(*) FILTER (WHERE green IS NULL) AS unseen
+FROM v_restarted_heads GROUP BY day ORDER BY day
+```
+
 ## engine:issue
 
 ```sh

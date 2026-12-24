@@ -691,6 +691,11 @@ export interface RedHeads {
   release(pr: string, head: string, act: RedAct): Promise<void>
   /** Records `act` on `pr` at `head` once more, and answers how often and since when. */
   tally(pr: string, head: string, act: RedAct): Promise<Tally>
+  /**
+   * Records that the checks of `pr` at `head` ended, `green` or red. Only the first end after a
+   * restart ({@link RedAct.Restarted}) counts; a head never restarted writes nothing.
+   */
+  recordEnd(pr: string, head: string, green: boolean): Promise<void>
 }
 
 /**
@@ -1024,6 +1029,8 @@ async function heldForMain(
  * of a merge that pushed nothing stays. With `deps.updates`, the merge and what follows it run off
  * the pass ({@link offPass}), and the pass gets a line saying so.
  * A PR reserves one CI slot for the merge or restart, including a fallback restart.
+ * A red judged here, not a canceled one, ends an earlier restart of the head as red
+ * ({@link RedHeads.recordEnd}), whatever follows.
  */
 async function settleRed(
   pr: MergeCandidate,
@@ -1047,6 +1054,8 @@ async function settleRed(
   )
   const head = pr.head.slice(0, 7)
   if (call.kind === RedKind.Canceled) return await settleCanceled(pr, call.pipelines, deps)
+  // Before any hold for room or CI. A head this sweep restarts has no record yet, so it stays open.
+  await deps.redHeads.recordEnd(pr.pr, pr.head, false)
   const lead = async (reason: string): Promise<string> => {
     if (
       await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken) &&
@@ -1789,6 +1798,8 @@ async function snapshotDecision(
   ) return null
   const rollup = snapshotRollup(pr.head, pull)
   if (!rollup) return null
+  // A red main can hold a green head for days before any fresh read.
+  if (isGreen(rollup, pr.checks)) await deps.redHeads.recordEnd(pr.pr, pr.head, true)
   const { checks } = rollup
   // A conflict is fixed before a red check, so a conflicting head needs more than its diagnosis.
   if (lead === LeadState.Ended && pull.mergeable !== `CONFLICTING`) {
@@ -1928,6 +1939,9 @@ async function settlePull(
   const repo = repoOf(pr.pr)
   const main = await readMain(repo, deps)
   const rollup = await mergeChecks(view, deps.ci)
+  if (view.headRefOid === pr.head && !checksHold(rollup, pr.checks)) {
+    await deps.redHeads.recordEnd(pr.pr, pr.head, true)
+  }
   const decided = verdict(pr, { ...view, statusCheckRollup: rollup }, main)
   // Clean up on the first read only. A deferred green batch head had no pending checks.
   if (

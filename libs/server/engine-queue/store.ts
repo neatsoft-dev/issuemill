@@ -601,6 +601,10 @@ export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
       RETURNING count, at`
     return { count: row.count, since: row.at }
   },
+  async recordEnd(pr, head, green) {
+    await sql`UPDATE ci_red_heads SET ended_at = ${now()}, green = ${green}
+      WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Restarted} AND ended_at IS NULL`
+  },
 })
 
 /** The projects set off shadow mode; every other project is in it. */

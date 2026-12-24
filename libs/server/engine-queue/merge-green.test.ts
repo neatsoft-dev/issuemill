@@ -4189,6 +4189,104 @@ Deno.test(`after a refused restart the lead run is told the restart was refused`
   ])
 })
 
+// How a restarted head ended (docs/engine-queue.md, "A red pipeline"; spy4x/issuemill#2076).
+
+/** One sweep over {@link PR}, its head restarted 11 minutes ago, and first `ended` when given. */
+async function sweepRestarted(setup: (gh: FakeGh, fakes: Fakes) => void, ended?: boolean) {
+  const heads = fakeRedHeads(() => new Date(ROOM_NOW.getTime() - STALE_STATUS_AFTER_MS - 60_000))
+  await heads.claim(PR, HEAD, RedAct.Restarted, `acme/rostok#1`)
+  if (ended !== undefined) await heads.recordEnd(PR, HEAD, ended)
+  return await run([candidate()], setup, undefined, sweepWith(heads))
+}
+const redAgain = redOn([`error: ECONNRESET`])
+const ended = (green: boolean) => [[`${PR}@${HEAD}`, green]]
+
+Deno.test(`a restarted head green in its snapshot is recorded green while a red main holds it`, async () => {
+  const { fake, heads, writes } = await sweepRestarted((gh) => {
+    gh.mainCommits.set(REPO, redMain())
+    batch(gh, [green()])
+  })
+  expect(mergeReads(fake, PR)).toBe(0)
+  expect(writes).toEqual([])
+  expect([...heads.ends]).toEqual(ended(true))
+})
+
+Deno.test(`a restarted head pending in its snapshot is recorded green by the fresh read that merges it`, async () => {
+  const { heads, writes } = await sweepRestarted((gh, { heads }) => {
+    void heads.tally(PR, HEAD, RedAct.Pending)
+    batch(gh, [snapshot()])
+  })
+  expect(writes).toEqual([mergeOf()])
+  expect([...heads.ends]).toEqual(ended(true))
+})
+
+Deno.test(`a restarted head green but conflicting is recorded green before main is merged in`, async () => {
+  const { heads } = await sweepRestarted((gh) => {
+    gh.mergeViews.set(PR, view({ mergeable: `CONFLICTING` }))
+    batch(gh, [green({ mergeable: `CONFLICTING` })])
+  })
+  expect([...heads.ends]).toEqual(ended(true))
+})
+
+Deno.test(`a restarted head red again is recorded red when its lead run starts`, async () => {
+  const { heads, leads } = await sweepRestarted(redAgain)
+  expect(leads.started.length).toBe(1)
+  expect([...heads.ends]).toEqual(ended(false))
+})
+
+Deno.test(`a restarted head red again is recorded red when a lead run has no room`, async () => {
+  const { heads, leads } = await sweepRestarted((gh, fakes) => {
+    redAgain(gh, fakes)
+    fakes.room = { why: () => Promise.resolve(`full`), take: () => {} }
+  })
+  expect(leads.started).toEqual([])
+  expect([...heads.ends]).toEqual(ended(false))
+})
+
+const wipOnly = [status(`ci/woodpecker/pr/wip`)]
+for (
+  const [name, setup] of [
+    [`canceled again`, canceledOn],
+    [`still pending`, pendingView],
+    [`red beside an active full run`, (gh, fakes) => {
+      redAgain(gh, fakes)
+      fakes.ci.activeFull = () => Promise.resolve(`running`)
+    }],
+    [`green on its wip check only`, (gh) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: wipOnly }))
+      batch(gh, [snapshot({}, `SUCCESS`, wipOnly)])
+    }],
+    [
+      `replaced by a green new push`,
+      (gh) => void gh.mergeViews.set(PR, view({ headRefOid: OTHER, comments: [passed(OTHER)] })),
+    ],
+  ] as [string, (gh: FakeGh, fakes: Fakes) => void][]
+) {
+  Deno.test(`a restarted head ${name} has no recorded end`, async () => {
+    expect([...(await sweepRestarted(setup)).heads.ends]).toEqual([])
+  })
+}
+
+Deno.test(`a green head never restarted has no recorded end`, async () => {
+  const { heads, writes } = await run([candidate()], (gh) => batch(gh, [green()]))
+  expect(writes).toEqual([mergeOf()])
+  expect([...heads.ends]).toEqual([])
+})
+
+Deno.test(`a red head has no recorded end in the sweep that restarts it`, async () => {
+  const { ci, heads } = await run([candidate()], redAgain)
+  expect(ci.restarts).toEqual([`3/41`])
+  expect([...heads.ends]).toEqual([])
+})
+
+for (const first of [true, false]) {
+  const [was, now] = first ? [`green`, `red`] : [`red`, `green`]
+  Deno.test(`a restarted head that ended ${was} stays ${was} when it is ${now} later`, async () => {
+    const { heads } = await sweepRestarted(first ? redAgain : () => {}, first)
+    expect([...heads.ends]).toEqual(ended(first))
+  })
+}
+
 // A GitHub Actions run a newer run of its workflow replaced (docs/engine-queue.md).
 
 const runUrl = (run: number, repo = REPO) => `https://github.com/${repo}/actions/runs/${run}/job/1`

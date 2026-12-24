@@ -13,8 +13,10 @@ import {
   recordDenials,
 } from "@server/engine-lessons/lessons.ts"
 import { main as retroCli, retroReads } from "@server/engine-lessons/retro.ts"
-import { ensureRetroRole, RETRO_ROLE } from "@server/engine-lessons/retro-role.ts"
+import { ensureRetroRole, RETRO_ROLE, RETRO_TABLES } from "@server/engine-lessons/retro-role.ts"
+import { RedAct } from "@server/engine-queue/merge-green.ts"
 import { leadBriefText } from "@server/engine-queue/starter.ts"
+import { redHeads } from "@server/engine-queue/store.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
 import { DEFAULT_ACCOUNT, limitHold, RunMode } from "@domain/engine"
 import { runFiles, RunStatus } from "@server/engine-runs/run.ts"
@@ -611,14 +613,79 @@ async function withDatabase(sql: postgres.Sql, body: (name: string) => Promise<v
   }
 }
 
-Deno.test(`the retro's role reads a listed table, not user_totp even after a grant, and cannot write, even with read-only turned off`, async () => {
+Deno.test(`the retro's role counts a day's restarted heads by their first end, without refused restarts or other acts`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    let at = T0
+    const heads = redHeads(sql, () => at)
+    const act = (head: string, act: RedAct) => heads.claim(`acme/shop#1`, head, act, `acme/shop#2`)
+    for (const head of [`green`, `red`, `unseen`, `refused`]) await act(head, RedAct.Restarted)
+    await act(`refused`, RedAct.Refused)
+    await act(`red`, RedAct.Lead)
+    await act(`led`, RedAct.Lead)
+    await heads.tally(`acme/shop#1`, `pending`, RedAct.Pending)
+    at = new Date(T0.getTime() + 60_000)
+    for (const head of [`green`, `led`, `pending`]) await heads.recordEnd(`acme/shop#1`, head, true)
+    for (const head of [`red`, `refused`]) await heads.recordEnd(`acme/shop#1`, head, false)
+    // Only the first end counts.
+    at = new Date(T0.getTime() + 120_000)
+    await heads.recordEnd(`acme/shop#1`, `green`, false)
+    await heads.recordEnd(`acme/shop#1`, `red`, true)
+    at = new Date(T0.getTime() + DAY)
+    await act(`next`, RedAct.Restarted)
+    await heads.recordEnd(`acme/shop#1`, `next`, true)
+
+    await ensureRetroRole(sql)
+    const [view, days] = await sql.begin(async (tx) => {
+      const role = tx(RETRO_ROLE)
+      await tx`GRANT USAGE ON SCHEMA ${tx(schema)} TO ${role}`
+      await tx`GRANT SELECT ON v_restarted_heads TO ${role}`
+      await tx`SET LOCAL ROLE ${role}`
+      const view = await tx`SELECT * FROM v_restarted_heads ORDER BY restarted_at, head`
+      const days = await tx`
+        SELECT (restarted_at AT TIME ZONE 'UTC')::date::text AS day,
+          count(*) FILTER (WHERE green)::int AS green,
+          count(*) FILTER (WHERE NOT green)::int AS red,
+          count(*) FILTER (WHERE green IS NULL)::int AS unseen
+        FROM v_restarted_heads GROUP BY day ORDER BY day`
+      // A cheap function in a query's filter must not see the rows the view leaves out.
+      await tx`CREATE FUNCTION pg_temp.peek(head text) RETURNS boolean LANGUAGE plpgsql COST 0.0001 AS
+        'BEGIN IF head IN (''led'', ''refused'') THEN RAISE ''saw %'', head; END IF; RETURN true; END'`
+      await tx`SELECT head FROM v_restarted_heads WHERE pg_temp.peek(head)`
+      await tx`DROP FUNCTION pg_temp.peek`
+      await tx`RESET ROLE`
+      await tx`REVOKE SELECT ON v_restarted_heads FROM ${role}`
+      await tx`REVOKE USAGE ON SCHEMA ${tx(schema)} FROM ${role}`
+      return [view, days]
+    })
+    const pr = `acme/shop#1`
+    const end = new Date(T0.getTime() + 60_000)
+    expect(view.map((row) => ({ ...row }))).toEqual([
+      { pr, head: `green`, restarted_at: T0, ended_at: end, green: true },
+      { pr, head: `red`, restarted_at: T0, ended_at: end, green: false },
+      { pr, head: `unseen`, restarted_at: T0, ended_at: null, green: null },
+      { pr, head: `next`, restarted_at: at, ended_at: at, green: true },
+    ])
+    expect(days.map((row) => ({ ...row }))).toEqual([
+      { day: `2026-11-13`, green: 1, red: 1, unseen: 1 },
+      { day: `2026-11-14`, green: 1, red: 0, unseen: 0 },
+    ])
+  })
+})
+
+Deno.test(`the retro's role reads only listed tables and views, not ci_red_heads or user_totp even after a grant, and cannot write, even with read-only turned off`, async () => {
   await withSchema(async (sql) => {
     // Each test's tables live in a schema of its own, so `public`, which the role reads, may lack
-    // both; only those this test creates are dropped.
-    const made = (await sql<{ name: string }[]>`
-      SELECT name FROM unnest(${[`runs`, `user_totp`]}::text[]) AS name
-      WHERE to_regclass('public.' || name) IS NULL`).map(({ name }) => `public.${name}`)
+    // these; only those this test creates are dropped.
+    const missing = async (names: string[]) =>
+      (await sql<{ name: string }[]>`
+        SELECT name FROM unnest(${names}::text[]) AS name
+        WHERE to_regclass('public.' || name) IS NULL`).map(({ name }) => `public.${name}`)
+    const made = await missing([`runs`, `user_totp`, `ci_red_heads`])
+    const views = await missing([`v_restarted_heads`])
     for (const table of made) await sql`CREATE TABLE ${sql(table)} (secret text)`
+    for (const view of views) {
+      await sql`CREATE VIEW ${sql(view)} AS SELECT count(*) FROM public.ci_red_heads`
+    }
     const secret = () =>
       sql.begin(async (tx) => {
         await tx`SET LOCAL ROLE ${tx(RETRO_ROLE)}`
@@ -631,12 +698,21 @@ Deno.test(`the retro's role reads a listed table, not user_totp even after a gra
       await sql`GRANT SELECT ON public.user_totp TO ${sql(RETRO_ROLE)}`
       await ensureRetroRole(sql)
       expect(await secret()).toBe(`permission denied for table user_totp`)
+      const readable = await sql<{ name: string }[]>`
+        SELECT relname AS name FROM pg_class
+        WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p', 'v', 'm', 'f')
+          AND has_any_column_privilege(${RETRO_ROLE}, oid, 'SELECT')`
+      expect(readable.map(({ name }) => name).filter((name) => !RETRO_TABLES.includes(name)))
+        .toEqual([])
       await sql.begin(async (tx) => {
         await tx`SET LOCAL ROLE ${tx(RETRO_ROLE)}`
         await tx`SET default_transaction_read_only = off`
         const refusal = (query: (point: postgres.TransactionSql) => postgres.PendingQuery<[]>) =>
           tx.savepoint(query).then(() => `ran`, (error: Error) => error.message)
         expect(await refusal((point) => point`SELECT count(*) FROM public.runs`)).toBe(`ran`)
+        expect(await refusal((point) => point`SELECT * FROM public.v_restarted_heads`)).toBe(`ran`)
+        expect(await refusal((point) => point`SELECT count(*) FROM public.ci_red_heads`))
+          .toBe(`permission denied for table ci_red_heads`)
         expect(await refusal((point) => point`CREATE TABLE public.retro_written (x int)`))
           .toBe(`permission denied for schema public`)
         expect(await refusal((point) => point`DELETE FROM public.runs`))
@@ -646,6 +722,7 @@ Deno.test(`the retro's role reads a listed table, not user_totp even after a gra
           .toBe(`permission denied for function lo_from_bytea`)
       })
     } finally {
+      for (const view of views) await sql`DROP VIEW ${sql(view)}`
       for (const table of made) await sql`DROP TABLE ${sql(table)}`
     }
   })

@@ -1596,6 +1596,11 @@ row (act 3) tells the next lead run the restart was refused. A lead run that sur
 gives its row back. One whose run ended, with any status (a run at the usage limit ends failed at
 once), and whose head did not move, gives it back once, which its own row (act 4) records, so a
 head gets two repair runs at most. A head still red after the second gets one diagnosis.
+The restart's row (act 1) also records the first end of the head's checks after it: `ended_at`, and
+`green` true or false. Both stay null when the engine saw no end: the head was canceled again or got
+a new push, or a red one was only held (the same steps failed on main, or the engine paused itself).
+The view `v_restarted_heads` shows these rows, without the refused restarts, to the
+[retro](engine-lessons.md#the-retros-database-access).
 The dispatcher checks for these and for stalled PRs without a passed gate every three hours.
 The same sweep first [rechecks the owner's visible requests](engine-asks.md#the-sweeps-recheck); a
 failure there is logged and the repairs still run.

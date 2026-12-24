@@ -88,14 +88,17 @@ export function fakeCi(): FakeCi {
  * under `pr@head:act`, with its count and the time `now()` it was first written. A tally makes
  * the row that `has` sees and that stops a later `claim`. A test sets `ended` when the lead run
  * since the lead row ended; a `claim` of a lead row that gives it back once makes it false again.
+ * `ends` holds whether each restarted `pr@head` first ended green.
  */
 export function fakeRedHeads(
   now: () => Date = () => ROOM_NOW,
-): RedHeads & { rows: Map<string, Tally>; ended: boolean } {
+): RedHeads & { rows: Map<string, Tally>; ends: Map<string, boolean>; ended: boolean } {
   const rows = new Map<string, Tally>()
+  const ends = new Map<string, boolean>()
   const of = (pr: string, head: string, act: RedAct) => `${pr}@${head}:${act}`
   return {
     rows,
+    ends,
     ended: false,
     lead(pr, head) {
       if (!rows.has(of(pr, head, RedAct.Lead))) return Promise.resolve(LeadState.None)
@@ -125,6 +128,11 @@ export function fakeRedHeads(
       return Promise.resolve()
     },
     has: (pr, head, act) => Promise.resolve(rows.has(of(pr, head, act))),
+    recordEnd(pr, head, green) {
+      const key = `${pr}@${head}`
+      if (rows.has(of(pr, head, RedAct.Restarted)) && !ends.has(key)) ends.set(key, green)
+      return Promise.resolve()
+    },
   }
 }
 

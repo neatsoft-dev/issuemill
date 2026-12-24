@@ -52,7 +52,11 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    each still started), `tick_red_mains` and `red_main_streaks` (the history of ended streaks),
    `lessons` and `engine_usage`; and the views `v_goal`,
    `v_output`, `v_slow_steps`, `v_waste`, `v_stalls` and `v_tool_stats`, which the session import
-   feeds. `v_slow_steps` names a `run_id` only for the old engine's runs. The tables `engine_runs`,
+   feeds. `v_slow_steps` names a `run_id` only for the old engine's runs. `v_restarted_heads` has
+   one row per PR head whose red checks the engine restarted, for any cause, not only flaky tests:
+   `green` is true when they then went green, false when red again, and null when the engine saw no
+   end (canceled, a new push, still running, red but only held, or restarted before ends were
+   recorded); it keeps the rows of closed PRs 30 days. The tables `engine_runs`,
    `engine_queue`, `engine_lessons`, `engine_load_holds` and `engine_red_mains` are the old
    engine's, frozen at the switch on 2026-11-19: read them only as history before that day. Then
    read the other open lessons below, grouped by kind. Skip `deno task engine:report`: it prints
