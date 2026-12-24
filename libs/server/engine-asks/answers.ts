@@ -46,9 +46,10 @@ export const ANSWER_ENTITY = `ask_answer`
  * rule {@link readWaiting} lists rows by, and has no live answer. In one transaction it writes the
  * answer, its `ask.answered` or `ask.done` audit row and a change notice that refreshes open
  * dashboards; every refusal writes nothing. Two answers to one row at once: the partial unique
- * index lets one insert and the other comes to `answered_already`. A row of a project of a group
+ * index keeps one and the other comes to `answered_already`. A row of a project of a group
  * outside `scope` (docs/engine-projects.md, "Groups"; `null`, the host's, sees all) is
- * `not_waiting`, answered or not.
+ * `not_waiting`, answered or not. An answer to an ask that a sync (`syncGithubAsks`) is changing
+ * waits for it and is judged against the new row.
  */
 export async function answerRow(
   sql: postgres.Sql,
@@ -61,6 +62,8 @@ export async function answerRow(
     const { askId, issue, since, option } = `askId` in input
       ? { askId: input.askId, issue: null, since: null, option: input.option }
       : { askId: null, issue: input.issue, since: input.since, option: undefined }
+    // Its own statement, so the read below is newer than a sync it waited for.
+    if (askId !== null) await db`SELECT 1 FROM asks WHERE id = ${askId} FOR UPDATE`
     const { rows } = await readWaiting(db)
     const row = rows.find((row) =>
       askId !== null

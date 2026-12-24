@@ -99,7 +99,9 @@ An unanswered ask takes the row's current options and context,
 so an edited issue body shows on the next read. An ask the owner answered, on GitHub or with a live (not undone) answer on Now, neither opens
 again nor takes new options or context; one answered on Now stays open while its row is there, and
 the tick posts the answer on the issue. An ask that would stay as it is is neither written nor
-locked, so a second read of the same GitHub state writes no ask.
+locked, so a second read of the same GitHub state writes no ask. An ask that would change is
+locked before the check for an answer, so an answer on Now that commits during that wait keeps it.
+A sync updates only an ask it locked: after an Undo that lands meanwhile, the next read updates it.
 
 ## Stale decisions
 

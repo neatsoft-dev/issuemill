@@ -235,7 +235,9 @@ blocked item the owner saw, from `t_2026_12_21_090700_ask_answers_blocked_reason
 address, the option's label and the note's length (never its text), and an engine change
 notification, so open dashboards read their data again. A partial unique index keeps one live
 answer per row. The table has no foreign key to the mirrored tables, which the mirror deletes and
-rewrites, and the mirror never writes it.
+rewrites, and the mirror never writes it. An answer to an ask of this instance's `asks` locks the
+ask first, so it waits for a sync that is changing the ask and is judged against the new options
+([engine-waiting.md](engine-waiting.md)).
 
 ## Next
 

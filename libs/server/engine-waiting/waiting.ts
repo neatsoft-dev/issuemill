@@ -303,9 +303,14 @@ export const contextOf = (row: WaitingItem): string =>
  * row) neither opens again nor takes new options or context. An ask that would stay as it is is
  * neither written nor locked, so a second identical read writes nothing. Answers how many asks it
  * opened or changed, and how many it closed.
+ *
+ * `sql` is a transaction: an ask that would change stays locked until it ends, and `answerRow`
+ * takes the same lock, so an answer lands before the change or is judged against it. An ask it did
+ * not lock it never updates: after an Undo that lands meanwhile, the next read does. The caller
+ * lets one sync of a project run at a time ({@link saveWaiting}'s lock).
  */
 export async function syncGithubAsks(
-  sql: postgres.Sql | postgres.TransactionSql,
+  sql: postgres.TransactionSql,
   project: string,
   rows: readonly WaitingItem[],
   at: Date,
@@ -324,26 +329,29 @@ export async function syncGithubAsks(
     )
     keep.add(`${source}\n${question}`)
     const options = sql.json(optionsOf(row))
-    // An upsert locks the row it conflicts with, which is a write too, so ask first. The conflict's
-    // own condition stays: an answer can arrive between the two.
-    const written = await sql`INSERT INTO asks
-        (id, project, issue, run_id, source, kind, question, options, context, url, created_at)
-      SELECT ${uuidV7()}::uuid, ${project}::text, ${refOfUrl(row.url)}::text, NULL::uuid,
-        ${source}::text, ${row.kind}::text, ${question}::text, ${options}::jsonb,
-        ${contextOf(row)}::text, ${row.url}::text, ${new Date(row.since)}::timestamptz
-      WHERE NOT EXISTS (SELECT 1 FROM asks a
-        WHERE a.source = ${source} AND a.kind = ${row.kind} AND a.question = ${question}
-          AND (a.answered_at IS NOT NULL
-            OR EXISTS (SELECT 1 FROM ask_answers w WHERE w.ask_id = a.id AND w.undone_at IS NULL)
-            OR (a.closed_at IS NULL AND a.options = ${options}::jsonb
-              AND a.context = ${contextOf(row)}::text)))
-      ON CONFLICT (source, kind, question) DO UPDATE
-        SET closed_at = NULL, options = excluded.options, context = excluded.context
-      WHERE asks.answered_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM ask_answers w WHERE w.ask_id = asks.id AND w.undone_at IS NULL)
-        AND (asks.closed_at IS NOT NULL
-        OR asks.options <> excluded.options OR asks.context <> excluded.context)
-      RETURNING id`
+    const context = contextOf(row)
+    // Only an ask locked here is updated. Under READ COMMITTED a statement that waited for a row
+    // lock still reads other tables as they were before the wait, so it can miss an answer
+    // committed meanwhile: the update below is a new statement and sees it.
+    const [changing] = await sql<{ id: string }[]>`SELECT a.id FROM asks a
+      WHERE a.source = ${source} AND a.kind = ${row.kind} AND a.question = ${question}
+        AND a.answered_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM ask_answers w WHERE w.ask_id = a.id AND w.undone_at IS NULL)
+        AND (a.closed_at IS NOT NULL OR a.options <> ${options}::jsonb
+          OR a.context <> ${context}::text)
+      FOR UPDATE OF a`
+    // `DO NOTHING` neither writes nor locks an ask that is there already.
+    const written = changing
+      ? await sql`UPDATE asks SET closed_at = NULL, options = ${options}, context = ${context}
+          WHERE id = ${changing.id} AND NOT EXISTS
+            (SELECT 1 FROM ask_answers w WHERE w.ask_id = asks.id AND w.undone_at IS NULL)
+          RETURNING id`
+      : await sql`INSERT INTO asks
+          (id, project, issue, run_id, source, kind, question, options, context, url, created_at)
+        VALUES (${uuidV7()}, ${project}, ${refOfUrl(row.url)}, NULL, ${source}, ${row.kind},
+          ${question}, ${options}, ${context}, ${row.url}, ${new Date(row.since)})
+        ON CONFLICT (source, kind, question) DO NOTHING
+        RETURNING id`
     opened += written.length
   }
   const open = await sql<{ id: string; source: string; question: string }[]>`

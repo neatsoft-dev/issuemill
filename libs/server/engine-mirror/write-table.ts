@@ -46,8 +46,9 @@ export function deleteSql(spec: TableSpec): string {
  * Inserts the rows in `$1` and updates a row whose key exists only when one of its values differs.
  * An unchanged row is filtered out before the insert, so it is neither rewritten, locked nor
  * counted: `ON CONFLICT ... DO UPDATE` locks every row it meets, and each lock is written to the
- * log. No other writer may change the table meanwhile (`mirrorEngine` holds `MIRROR_LOCK`). Each
- * returned row says whether it was new.
+ * log. `mirrorEngine` holds `MIRROR_LOCK`, but the transcript import (`importSince`) can still
+ * insert `import_since` into `engine_meta` during a pass: that row then conflicts and takes the
+ * mirror's value, so the result is still right. Each returned row says whether it was new.
  */
 export function upsertSql(spec: TableSpec): string {
   const names = spec.columns.map((column) => column.name)

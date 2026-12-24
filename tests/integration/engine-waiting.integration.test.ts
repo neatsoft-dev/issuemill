@@ -2,6 +2,8 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { UserRole } from "@domain/identity"
+import { answerRow } from "@server/engine-asks/+lib.ts"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
@@ -556,7 +558,11 @@ Deno.test(`an item that left closes its ask, and one that comes back unanswered 
 })
 
 /** Stores a Done on Now for ask `id`, undone at `undoneAt` when given, as answers and Undo do. */
-const doneOnNow = (sql: postgres.Sql, id: string, undoneAt: Date | null = null) =>
+const doneOnNow = (
+  sql: postgres.Sql | postgres.TransactionSql,
+  id: string,
+  undoneAt: Date | null = null,
+) =>
   sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by, undone_at)
     VALUES (${uuidV7()}, ${id}, 'done', 1, ${undoneAt})`
 
@@ -954,7 +960,7 @@ for (
 ) {
   Deno.test(`a second sync of ${name} writes and locks nothing`, async () => {
     await withSchema(async (sql) => {
-      await syncGithubAsks(sql, `shop`, [question(`Which?`)], NOW, true)
+      await sql.begin((tx) => syncGithubAsks(tx, `shop`, [question(`Which?`)], NOW, true))
       await answer?.(sql)
 
       const xid = await sql.begin(async (tx) => {
@@ -980,6 +986,140 @@ async function untilBlocked(admin: postgres.Sql, schema: string, count: number) 
   }
   throw new Error(`${count} sessions never waited on a lock`)
 }
+
+const AB = [{ label: `A`, detail: `` }, { label: `B`, detail: `` }]
+const CD = [{ label: `C`, detail: `` }, { label: `D`, detail: `` }]
+
+/** The one ask's parts a sync may write. */
+const askState = async (sql: postgres.Sql) =>
+  (await sql`SELECT options, context, closed_at FROM asks`)[0]
+
+for (
+  const [name, closedAt, next] of [
+    [`options alone changed`, null, { ...question(`Which?`), options: CD }],
+    [`context alone changed`, null, { ...question(`Which, now?`), options: AB }],
+    [`closed ask came back`, NOW, { ...question(`Which?`), options: AB }],
+  ] as const
+) {
+  Deno.test(`an answer on Now wins over a waiting sync: ${name}`, async () => {
+    await withSchema(async (sql, app, schema) => {
+      const first = { ...question(`Which?`), options: AB }
+      await sql.begin((tx) => syncGithubAsks(tx, `shop`, [first], NOW, true))
+      await sql`UPDATE asks SET closed_at = ${closedAt}`
+      const before = await askState(sql)
+      const [{ id }] = await sql`SELECT id FROM asks`
+
+      let release!: () => void
+      const released = new Promise<void>((resolve) => release = resolve)
+      let locked!: () => void
+      const isLocked = new Promise<void>((resolve) => locked = resolve)
+      // Holds the ask's row and answers it only once the sync waits for that row.
+      const holder = app.begin(async (tx) => {
+        await tx`SELECT 1 FROM asks WHERE id = ${id} FOR UPDATE`
+        locked()
+        await released
+        await doneOnNow(tx, id)
+      })
+      await isLocked
+      const sync = sql.begin((tx) => syncGithubAsks(tx, `shop`, [next], later(1), true))
+      try {
+        await untilBlocked(app, schema, 1)
+      } finally {
+        release()
+        await holder
+      }
+
+      expect((await sync).opened).toBe(0)
+      expect(await askState(sql)).toEqual(before)
+    })
+  })
+}
+
+Deno.test(`a sync whose row differs in options alone updates them`, async () => {
+  await withSchema(async (sql) => {
+    const first = { ...question(`Which?`), options: AB }
+    await sql.begin((tx) => syncGithubAsks(tx, `shop`, [first], NOW, true))
+
+    const synced = await sql.begin((tx) =>
+      syncGithubAsks(tx, `shop`, [{ ...question(`Which?`), options: CD }], later(1), true)
+    )
+
+    expect(synced.opened).toBe(1)
+    expect((await askState(sql)).options).toEqual(CD)
+  })
+})
+
+Deno.test(`a sync that did not lock an ask leaves it alone when Undo lands meanwhile`, async () => {
+  await withSchema(async (sql, app) => {
+    const first = { ...question(`Which?`), options: AB }
+    await sql.begin((tx) => syncGithubAsks(tx, `shop`, [first], NOW, true))
+    const [{ id }] = await sql`SELECT id FROM asks`
+    await doneOnNow(sql, id)
+    const before = await askState(sql)
+    const next = { ...question(`Which?`), options: CD }
+
+    const synced = await sql.begin((tx) => {
+      let queries = 0
+      // Commits the Undo on another connection just before the sync's second query.
+      const undoing = new Proxy(tx, {
+        apply(target, self, args) {
+          const run = () => Reflect.apply(target, self, args)
+          // Only tagged templates are queries.
+          if (!args[0]?.raw || ++queries !== 2) return run()
+          return app`UPDATE ask_answers SET undone_at = ${later(1)}`.then(run)
+        },
+      })
+      return syncGithubAsks(undoing, `shop`, [next], later(1), true)
+    })
+
+    expect(synced.opened).toBe(0)
+    expect(await askState(sql)).toEqual(before)
+    const again = await sql.begin((tx) => syncGithubAsks(tx, `shop`, [next], later(2), true))
+    expect(again.opened).toBe(1)
+    expect((await askState(sql)).options).toEqual(CD)
+  })
+})
+
+Deno.test(`an answer that waits for a sync is judged against the new options`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    await project(sql, SHOP)
+    const first = { ...question(`Which?`), options: AB }
+    await sql.begin((tx) => syncGithubAsks(tx, `shop`, [first], NOW, true))
+    const [{ id }] = await sql`SELECT id FROM asks`
+    const [{ userId }] = await sql`
+      WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+      INSERT INTO users (id, first_name, last_name, role)
+      SELECT id, 'Test', 'Operator', ${UserRole.ADMIN} FROM auth_user RETURNING id AS "userId"`
+
+    let release!: () => void
+    const released = new Promise<void>((resolve) => release = resolve)
+    let written!: () => void
+    const isWritten = new Promise<void>((resolve) => written = resolve)
+    // A sync that has written the new options and not committed yet.
+    const sync = sql.begin(async (tx) => {
+      await syncGithubAsks(tx, `shop`, [{ ...question(`Which?`), options: CD }], later(1), true)
+      written()
+      await released
+    })
+    await isWritten
+    const answer = answerRow(
+      app,
+      { askId: id, option: 0, optionLabel: `A` },
+      { userId, requestId: null },
+      null,
+    )
+    try {
+      // An answer that does not wait ends this at once; the outcome tells.
+      await Promise.race([untilBlocked(app, schema, 1), answer])
+    } finally {
+      release()
+      await sync
+    }
+
+    expect(await answer).toEqual({ outcome: `option_invalid` })
+    expect(await sql`SELECT id FROM ask_answers`).toHaveLength(0)
+  })
+})
 
 Deno.test(`two overlapping saves of one project both succeed`, async () => {
   await withSchema(async (sql, app, schema) => {
