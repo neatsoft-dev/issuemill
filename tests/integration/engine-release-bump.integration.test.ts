@@ -117,6 +117,8 @@ function bumper(sql: postgres.Sql, gh: FakeGh, shipped = false) {
 const SOURCE_VIEW = {
   state: `MERGED`,
   headRefOid: `e`.repeat(40),
+  headRefName: `fix/a-bug`,
+  baseRefName: `main`,
   author: { login: `acme` },
   title: `fix: a bug`,
   isDraft: false,
@@ -284,12 +286,14 @@ Deno.test(`a rerun after a crash between the push and the PR opens one PR and bu
   await withSchema(async (sql) => {
     const id = await release(sql, UI, `queued`)
     const gh = fakeGh()
-    gh.failing.add(UI)
+    gh.refused.add(`create-pull ${UI}`)
     const { bumps, calls } = bumper(sql, gh)
-    expect(await bumps()).toEqual([`release of ${UI} 1.5.0: could not list its pull requests`])
+    expect(await bumps()).toEqual([
+      `release of ${UI} stopped at queued (attempt 1 of 3): gh pr create failed: GitHub refused the pull request`,
+    ])
     expect(await row(sql, id)).toMatchObject({ stage: `queued`, version: `1.5.0`, head: HEAD })
     const before = calls.length
-    gh.failing.delete(UI)
+    gh.refused.delete(`create-pull ${UI}`)
     expect(await bumps()).toEqual([`release of ${UI} 1.5.0: opened ${UI}#1`])
     // The rerun only reads the release tags for the body's floors: no bump, commit or push.
     expect(calls.slice(before).map((argv) => argv.slice(-3))).toEqual([[
@@ -299,6 +303,30 @@ Deno.test(`a rerun after a crash between the push and the PR opens one PR and bu
     ]])
     expect(gh.createdPulls.length).toBe(1)
     expect(await row(sql, id)).toMatchObject({ stage: `bump-pr`, pr: `${UI}#1` })
+  })
+})
+
+Deno.test(`one pass follows the owner's open bump PR of the same version and opens none`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, UI, `queued`)
+    const gh = fakeGh()
+    gh.titledPulls.set(UI, [{
+      number: 7,
+      title: `[WIP] chore: release 1.5.0`,
+      author: { login: `acme` },
+      headRefName: `chore/release-1-5-0`,
+      headRefOid: HEAD,
+      isCrossRepository: false,
+    }])
+    const { bumps, calls } = bumper(sql, gh)
+    expect(await bumps()).toEqual([`release of ${UI} 1.5.0: follows ${UI}#7`])
+    expect(await row(sql, id)).toMatchObject({
+      stage: `bump-pr`,
+      version: `1.5.0`,
+      pr: `${UI}#7`,
+      head: HEAD,
+    })
+    expect([calls, gh.createdPulls]).toEqual([[], []])
   })
 })
 

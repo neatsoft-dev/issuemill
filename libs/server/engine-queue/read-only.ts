@@ -59,6 +59,7 @@ export const GITHUB_READS = [
   `closingPulls`,
   `issueWithMarker`,
   `pullsOnBranch`,
+  `openPullsTitled`,
   `tagContains`,
   `commitsBehind`,
   `allOpenIssueTexts`,

@@ -23,6 +23,7 @@ import {
   REPO_IDENTITY_JQ,
   REPO_NAME_JQ,
   TITLED_FIELDS,
+  TITLED_PR_FIELDS,
   WAITING_ISSUE_FIELDS,
   WAITING_PR_FIELDS,
   woodpeckerHooksJq,
@@ -234,6 +235,11 @@ export interface FakeGh {
    */
   branchPulls: Map<string, unknown[]>
   /**
+   * The open pull requests into main by repository, as `TITLED_PR_FIELDS` asks for them; none when
+   * missing, and a repository in `failing` makes the read fail.
+   */
+  titledPulls: Map<string, unknown[]>
+  /**
    * The pull requests `gh pr create` opened, in order, numbered after the highest number of the
    * repository in `branchPulls` and here. `create-pull <repo>` in `refused` makes it fail there,
    * and a repository in `noPullUrl` gets an answer with no pull request address.
@@ -349,6 +355,7 @@ export function fakeGh(): FakeGh {
     raw: new Map(),
     closingPulls: new Map(),
     branchPulls: new Map(),
+    titledPulls: new Map(),
     createdPulls: [],
     bumpViews: new Map(),
     pullFiles: new Map(),
@@ -555,6 +562,10 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(
       fake.branchPulls.get(`${repo}:${branch}`) ?? [],
     )
+  }
+  if (args[0] === `pr` && args[1] === `list` && args.includes(TITLED_PR_FIELDS)) {
+    const repo = args[3]
+    return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.titledPulls.get(repo) ?? [])
   }
   if (args[0] === `pr` && args[1] === `create`) {
     const repo = args[3]

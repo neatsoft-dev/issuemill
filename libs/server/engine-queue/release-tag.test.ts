@@ -102,6 +102,8 @@ const before = (ms: number) => new Date(NOW.getTime() - ms)
 const view = (over: Record<string, unknown> = {}) => ({
   state: `OPEN`,
   headRefOid: HEAD,
+  headRefName: `release/v1.4.3`,
+  baseRefName: `main`,
   author: { login: `acme` },
   title: `chore: release 1.4.3`,
   isDraft: false,
@@ -783,4 +785,114 @@ Deno.test(`a malformed merge commit, version, tag or repository fails the releas
       r.state.saved = {}
     }
     expect(r.state.log.filter((line) => !line.startsWith(`save`))).toEqual([])
+  }))
+
+// --- bump-pr → checks, a followed bump PR on another branch ---
+
+/** {@link view} of a bump PR a session opened on its own branch, since pushed to. */
+const followed = (over: Record<string, unknown> = {}) =>
+  view({ headRefName: `chore/release-1-4-3`, headRefOid: OTHER, ...over })
+
+Deno.test(`a followed bump PR whose head moved is merged at the new head and moves to checks`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, followed())
+    r.gh.squashes.set(PR, r.squash)
+    expect(await r.merge()).toEqual([`${NAME}: merged ${PR} as ${r.squash}`])
+    expect(r.merges()[0].slice(-2)).toEqual([`--match-head-commit`, OTHER])
+    expect(r.state.saved).toEqual({ merged: r.squash })
+  }))
+
+Deno.test(`a followed bump PR merged at another head is adopted with its squash commit`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, followed({ state: `MERGED`, mergeCommit: { oid: r.squash } }))
+    expect(await r.merge()).toEqual([`${NAME}: adopted the merge of ${PR} as ${r.squash}`])
+    expect(r.state.saved).toEqual({ merged: r.squash })
+  }))
+
+Deno.test(`a followed bump PR still [WIP] or a draft waits, 24 hours at most`, () =>
+  withRig(async (r) => {
+    const cases = [
+      [{ title: `[WIP] chore: release 1.4.3` }, `the title of ${PR} starts with [WIP]`],
+      [{ isDraft: true }, `${PR} is a draft`],
+    ] as const
+    for (const [over, why] of cases) {
+      r.gh.bumpViews.set(PR, followed(over))
+      r.state.saved = {}
+      expect(await r.merge({ since: before(PENDING_MS + 3_600_000) })).toEqual([
+        `${NAME} waits: ${why}`,
+      ])
+      expect(r.state.saved).toEqual({})
+      await r.merge({ since: before(QUEUE_MS) })
+      expect(r.state.saved).toEqual({
+        failed: `the bump-pr step stopped: ${why} after 24 hours`,
+      })
+    }
+    expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`a followed bump PR GitHub holds for a settled reason still waits 24 hours`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, followed({ mergeable: `CONFLICTING` }))
+    await r.merge({ since: before(PENDING_MS) })
+    expect(r.state.saved).toEqual({})
+    expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`a followed bump PR retitled to another version fails the release, open or merged`, () =>
+  withRig(async (r) => {
+    for (const state of [`OPEN`, `MERGED`]) {
+      r.state.saved = {}
+      r.gh.bumpViews.set(
+        PR,
+        followed({ state, title: `chore: release 1.5.0`, mergeCommit: { oid: r.squash } }),
+      )
+      await r.merge()
+      expect(r.state.saved).toEqual({
+        failed: `the bump-pr step stopped: the title of ${PR} is no longer chore: release 1.4.3`,
+      })
+    }
+    expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`a followed bump PR moved to a target other than main fails the release, open or merged`, () =>
+  withRig(async (r) => {
+    for (const state of [`OPEN`, `MERGED`]) {
+      r.state.saved = {}
+      r.gh.bumpViews.set(
+        PR,
+        followed({ state, baseRefName: `maintenance`, mergeCommit: { oid: r.squash } }),
+      )
+      await r.merge()
+      expect(r.state.saved).toEqual({
+        failed: `the bump-pr step stopped: ${PR} no longer targets main`,
+      })
+    }
+    expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`a followed bump PR that is closed, an outsider's or red fails the release`, () =>
+  withRig(async (r) => {
+    const cases = [
+      [{ state: `CLOSED` }, `${PR} was closed unmerged`],
+      [{ author: { login: `mallory` } }, `the author of ${PR} is not acme`],
+      [
+        { statusCheckRollup: [{ name: `ci`, conclusion: `FAILURE` }] },
+        `red checks on ${PR}: 1 check(s)`,
+      ],
+    ] as const
+    for (const [over, why] of cases) {
+      r.state.saved = {}
+      r.gh.bumpViews.set(PR, followed(over))
+      await r.merge()
+      expect(r.state.saved).toEqual({ failed: `the bump-pr step stopped: ${why}` })
+    }
+    expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`a followed bump PR is held while the project's merging on green is off`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, followed())
+    expect(await r.merge({ checks: NO_RULE })).toEqual([`${NAME}: ${PR} held: ${MERGING_OFF}`])
+    expect(r.state.saved).toEqual({})
+    expect(r.merges()).toEqual([])
   }))

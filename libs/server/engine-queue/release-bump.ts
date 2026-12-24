@@ -4,7 +4,9 @@
  * version from JSR's latest of the recipe's first package plus its level, the recipe's `bump` runs
  * in the scratch worktree of `scratch-tree.ts` at `origin/main`, its change is committed as
  * `chore: release <version>`, pushed to `release/v<version>` and opened as a pull request; the row
- * then moves to `bump-pr`. The body of a pull request it opens lists the dependency floors (the
+ * then moves to `bump-pr`. When an open pull request of the owner's on another branch already
+ * carries the subject, with or without `[WIP]`, the row follows that one instead: no second pull
+ * request opens. The body of a pull request it opens lists the dependency floors (the
  * `npm:` and `jsr:` entries of `deno.jsonc` and every `deno.json` below it) the bump changes since the last
  * release tag on origin, majors first ({@link readFloors}); a read that fails says so and never
  * stops the bump. Before it saves a version, it asks GitHub whether the tag of JSR's
@@ -15,7 +17,9 @@
  * Each part is saved as soon as it is done, so a rerun never repeats it: the version first, then
  * the pushed head, before any pull request call. A rerun adopts a pushed branch whose tip is the
  * bump commit, and a pull request on the branch at the saved head, so a crash never opens a second
- * one. Every save is guarded by the row still being `queued`. A stop at any step is retried on the
+ * one. The other branches' pull requests are looked up before the bump and again right before a
+ * pull request opens, since a bump takes minutes. Every save is guarded by the row still being
+ * `queued`. A stop at any step is retried on the
  * next pass, up to `MAX_ATTEMPTS` times, and a JSR or pull request list it cannot read waits up to
  * `PENDING_MS`; past either, or at a stop no retry fixes, the row is `failed` (`release-stop.ts`).
  *
@@ -111,7 +115,10 @@ export interface BumpSaves extends StopSaves {
 /** What a bump needs from the host. */
 export interface BumpPorts {
   scratch: ScratchPorts
-  github: Pick<GitHub, `bumpView` | `tagContains` | `pullsOnBranch` | `createPull`>
+  github: Pick<
+    GitHub,
+    `bumpView` | `tagContains` | `pullsOnBranch` | `openPullsTitled` | `createPull`
+  >
   fetch: (input: string, init: RequestInit) => Promise<Response>
   saves: BumpSaves
   now: () => Date
@@ -205,6 +212,9 @@ export function sqlBumpSaves(sql: postgres.Sql, now: () => Date): BumpSaves {
 
 /** The bump commit's subject, which also marks a pushed branch as the tick's own. */
 export const bumpSubject = (version: string): string => `chore: release ${version}`
+
+/** The branch the tick pushes the bump of `version` to; a bump PR on another one is followed. */
+export const releaseBranch = (version: string): string => `release/v${version}`
 
 /** One `npm:` or `jsr:` entry of a manifest that differs between two releases. */
 export interface Floor {
@@ -446,7 +456,9 @@ async function shippedIn(
 /**
  * Moves the `queued` release `r` to `bump-pr`, from wherever an earlier pass left it, or to `done`
  * when the latest published version already holds its fix ({@link shippedIn}), and answers what
- * happened, in lines. Never throws: a JSR, merge commit, compare or pull request list it cannot
+ * happened, in lines. An open bump PR of the same version on another branch is followed: the row
+ * moves to `bump-pr` with it, and no second one opens. Never throws: a JSR, merge commit, compare
+ * or pull request list it cannot
  * read is a wait, which fails the row past `PENDING_MS`; a branch the tick did not push or a malformed saved version
  * fails it at once, and a stop at any other step is retried, up to `MAX_ATTEMPTS` times
  * (`release-stop.ts`).
@@ -483,9 +495,31 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
       row = { ...row, since: null }
     }
     if (!VERSION.test(version)) throw new FinalStop(`the saved version is no x.y.z`)
-    const branch = `release/v${version}`
+    const branch = releaseBranch(version)
+    const subject = bumpSubject(version)
+    const name = `release of ${r.repo} ${version}`
+    const unlisted = () => {
+      const why = `could not list its pull requests`
+      return wait(why, `${name}: ${why}`)
+    }
+    /** Follows the oldest open bump PR of this version on another branch, or `null` with none. */
+    const follow = async () => {
+      let titled
+      try {
+        titled = await github.openPullsTitled(r.repo, subject)
+      } catch {
+        return await unlisted()
+      }
+      const other = titled.find((pull) => pull.headRefName !== branch)
+      if (!other) return null
+      const pr = `${r.repo}#${other.number}`
+      if (!await saves.opened(r.id, pr, other.headRefOid)) return moved
+      return [`${name}: follows ${pr}`]
+    }
     let head = r.head
     if (head === null) {
+      const followed = await follow()
+      if (followed) return followed
       head = await pushedHead(ports.scratch, r, version, branch)
       if (!await saves.head(r.id, head)) return moved
       row = { ...row, since: null }
@@ -494,19 +528,22 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
     try {
       pulls = await github.pullsOnBranch(r.repo, branch)
     } catch {
-      const why = `could not list its pull requests`
-      return await wait(why, `release of ${r.repo} ${version}: ${why}`)
+      return await unlisted()
     }
     const found = pulls.find((pull) => pull.headRefOid === head)
+    if (!found) {
+      const followed = await follow()
+      if (followed) return followed
+    }
     const pr = found ? `${r.repo}#${found.number}` : await github.createPull(
       r.repo,
       `main`,
       branch,
-      bumpSubject(version),
+      subject,
       bumpBody(r.issue, await readFloors(ports.scratch, r, version, branch, head)),
     )
     if (!await saves.opened(r.id, pr, head)) return moved
-    return [`release of ${r.repo} ${version}: opened ${pr}`]
+    return [`${name}: opened ${pr}`]
   } catch (error) {
     return await stopRelease(saves, row, `queued`, error)
   }

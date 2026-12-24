@@ -1744,18 +1744,26 @@ project is live, the oldest of each repository opens, by `created_at` and then `
 release of that repository is in `bump-pr`, `checks`, `tag-build` or `publish`; repositories go
 one after another, in name order. A `failed` row of the repository holds it too, until it is
 resolved ([a stopped release](#a-stopped-release)). Each part is saved as soon as it is done,
-every save only while the row is still `queued`, so a rerun never repeats it:
+every save only while the row is still `queued`, so a rerun never repeats it.
+
+A session may have opened the version's bump PR itself. An open PR into `main` by `ENGINE_OWNER`,
+from the repository's own branch other than `release/v<version>`, titled `chore: release <version>`
+with or without `[WIP] `, is followed: the oldest one becomes the row's `pr` at its head,
+`stage = 'bump-pr'`, `release of <repo> <version>: follows <pr>`, and no second PR opens. It is
+looked up before the bump (no `head` yet) and again right before a PR opens:
 
 | The row                                              | What the pass does                                                                        |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | No `version`                                         | Reads `latest` of the recipe's first `jsr` package from `https://jsr.io/<name>/meta.json`, adds the level and saves it; unreadable → `release of <repo> waits: …`, a wait |
 | No `version`, the tag of `latest` contains the fix   | Before saving a version, reads the merge commit of `source` (`gh pr view`) and asks GitHub whether the recipe's `tag` of `latest` contains it (`gh api repos/<repo>/compare/<tag>...<commit>`: `identical` or `behind`). If so: `stage = 'done'`, `version = latest`, `error` cleared, `attempts = 0`, `since` now, and `release of <repo>: <source> already shipped in <latest>, settled done without a bump`; no bump, push or PR. A source with no merge commit or a tag GitHub does not have opens the bump as before, since a later pass would read the same; a read that fails is a wait |
+| No `head`, a PR to follow                            | Follows it: no bump, push or PR                                                           |
 | No `head`, no `release/v<version>` on origin         | In a scratch worktree at `origin/main`: the recipe's `bump` with `{version}` filled (argv, under `timeout 600s`), `git add -A`, a commit `chore: release <version>`, a push that is never forced; saves the commit as `head` |
 | No `head`, the branch's tip is `chore: release <version>` | Adopts that tip as `head`: a crash after the push. No bump, no push                 |
 | No `head`, the branch holds another commit           | Fails: the tick never overwrites a branch it did not push                                 |
 | A `head`, a PR on the branch at that head, any state | Adopts it                                                                                 |
-| A `head`, no PR on the branch at that head           | Opens one into `main`, titled `chore: release <version>`; its body ends with a "Dependency floors" line: the `npm:`/`jsr:` entries of `deno.jsonc` and `*/deno.json` that differ between the highest earlier release tag on origin and the branch (majors first, at most 50), `none`, or `could not be read (<why>)`, which never stops the bump. An adopted PR reads nothing |
-| The PR list cannot be read                           | One line; the row keeps its `head` for the next pass, a wait                              |
+| A `head`, no PR on the branch at it, a PR to follow  | Follows it, and opens none                                                                |
+| A `head`, neither of those                           | Opens one into `main`, titled `chore: release <version>`; its body ends with a "Dependency floors" line: the `npm:`/`jsr:` entries of `deno.jsonc` and `*/deno.json` that differ between the highest earlier release tag on origin and the branch (majors first, at most 50), `none`, or `could not be read (<why>)`, which never stops the bump. An adopted PR reads nothing |
+| A PR list cannot be read                             | One line; the row keeps its `head`, if any, for the next pass, a wait                     |
 | The PR adopted or opened                             | `stage = 'bump-pr'`, `pr`, `bump = {"pr", "head"}`, `error` cleared, `attempts = 0`, `since` now |
 
 A stop at any other step (the bump fails, runs out of time or changes no file, the push or the PR's
@@ -1776,7 +1784,7 @@ pass that does not move its row in one of three ways (`release-stop.ts`). Each f
 | A retry: a failed fetch, bump, push, PR creation or merge          | Saves `error` and `attempts + 1`, logs `release of <repo> stopped at <stage> (attempt <n> of 3): <why>`; the third fails the release |
 | Final: no retry fixes it (a red or failed check, a closed PR, a moved head, a tag at another commit, malformed saved data) | `stage = 'failed'` at once                                          |
 | A wait: GitHub, JSR or Woodpecker has not answered or settled yet | One line or none, row untouched; the first wait of a row with no `since` starts the clock                                   |
-| A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` (24 hours while a check of its PR runs, or GitHub gives no settled answer about the PR) and `checks`, 3 hours at `tag-build` (24 hours while its found pipeline is created, pending, running or unreadable), 30 minutes at `publish` |
+| A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` (24 hours while a check of its PR runs, GitHub gives no settled answer about the PR, or the PR is a followed one) and `checks`, 3 hours at `tag-build` (24 hours while its found pipeline is created, pending, running or unreadable), 30 minutes at `publish` |
 
 The dispatcher's idle pass runs every 5 minutes and passes run on events too, so a retry runs
 within minutes and three retries take about a quarter of an hour.
@@ -1792,12 +1800,18 @@ In the same pass, before the bumps, the dispatcher moves each release of a live 
 `checkAndTag`), so one pass can merge a bump PR and tag it. It waits out the old engine or a deploy
 as the bump does. Every save is guarded by the row still
 being in the stage it was read in. The bump PR is read with
-`gh pr view --json state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
+`gh pr view --json state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
 and its checks as merge on green reads them, under the merge switch and required checks of the released
 repository's own project, never those of the project whose issue asked; no gate comment is
-needed, since the tick made the PR, and main's state does not hold it, since the recipe's checks
+needed, since the PR is the tick's or `ENGINE_OWNER`'s own version bump, and main's state does not
+hold it, since the recipe's checks
 run on the merged commit. An open bump PR GraphQL calls `UNKNOWN` takes the REST read's `mergeable`, as
 merge on green's read does; a merged or closed one asks no REST read.
+
+A followed PR (its branch is not `release/v<version>`) differs from the table in four ways. Its
+head may move: it is merged, or adopted, at the head just read. As a draft or `[WIP]` it waits.
+Every wait is up to 24 hours. A title that is no longer `chore: release <version>`, with or without
+`[WIP] `, or a target other than `main` fails it, open or merged.
 
 | `bump-pr`, the PR                                     | What the pass does                                                                |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------- |

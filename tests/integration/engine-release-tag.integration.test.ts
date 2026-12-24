@@ -87,6 +87,8 @@ function greenPr(gh: FakeGh): void {
   gh.bumpViews.set(PR, {
     state: `OPEN`,
     headRefOid: HEAD,
+    headRefName: `release/v1.5.0`,
+    baseRefName: `main`,
     author: { login: `acme` },
     title: `chore: release 1.5.0`,
     isDraft: false,
@@ -398,6 +400,28 @@ Deno.test(`a red bump PR fails the release with the reason saved`, async () => {
       stage: `failed`,
       error: `the bump-pr step stopped: red checks on ${PR}: https://ci/1`,
     })
+    expect(h.merges()).toBe(0)
+  })
+})
+
+Deno.test(`a release that followed a PR its session pushed to and merged ends at tag-build`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `bump-pr`)
+    const gh = fakeGh()
+    greenPr(gh)
+    gh.bumpViews.set(PR, {
+      ...gh.bumpViews.get(PR) as Record<string, unknown>,
+      state: `MERGED`,
+      headRefName: `chore/release-1-5-0`,
+      headRefOid: `d`.repeat(40),
+      mergeCommit: { oid: SQUASH },
+    })
+    const h = host(gh)
+    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
+      `release of ${UI} 1.5.0: adopted the merge of ${PR} as ${SQUASH}`,
+      `release of ${UI} 1.5.0: checked and pushed v1.5.0 at ${SQUASH}`,
+    ])
+    expect(await row(sql, id)).toMatchObject({ stage: `tag-build`, merge_commit: SQUASH })
     expect(h.merges()).toBe(0)
   })
 })

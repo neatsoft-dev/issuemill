@@ -1,10 +1,12 @@
 /**
  * The second step of a recorded release (docs/engine-queue.md, "The release's merge and tag"),
  * ported from the old engine's `mergeBump` and `checkAndTag` (`src/release.ts`). A `bump-pr` row
- * whose bump PR is green at the head the bump pushed is squash-merged there, and its squash commit
+ * whose bump PR is green at the head the bump saved is squash-merged there, and its squash commit
  * saved as the row moves to `checks`. A `checks` row runs each recipe check in the scratch
  * worktree of `scratch-tree.ts` at that commit, then pushes the tag `recipe.tag` on it, and moves
- * to `tag-build`. It runs in the dispatcher after the tick commits, before the bump of the next
+ * to `tag-build`. A bump PR on another branch than the tick's is a followed one, opened by the
+ * owner's session: it is merged at the head just read, and waits while it is a draft or `[WIP]`.
+ * It runs in the dispatcher after the tick commits, before the bump of the next
  * release (`release-bump.ts`), so neither the checks nor the push holds a transaction open.
  *
  * A rerun never repeats a part: a bump PR GitHub shows merged is adopted with its squash commit,
@@ -27,7 +29,7 @@
 import { join } from "@std/path"
 import type postgres from "postgres"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
-import { checkState, type GitHub } from "./github.ts"
+import { checkState, type GitHub, isTitled } from "./github.ts"
 import {
   type CheckRule,
   checksHold,
@@ -38,7 +40,7 @@ import {
 } from "./merge-green.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
-import { checkRepo, SHA, VERSION } from "./release-bump.ts"
+import { bumpSubject, checkRepo, releaseBranch, SHA, VERSION } from "./release-bump.ts"
 import {
   announcing,
   failRelease,
@@ -157,8 +159,9 @@ const squashOf = (view: { state: string; mergeCommit: { oid: string } | null }) 
   view.state === `MERGED` && SHA.test(view.mergeCommit?.oid ?? ``) ? view.mergeCommit!.oid : null
 
 /**
- * Moves the `bump-pr` release `r` to `checks` and answers what happened, in lines. A bump PR
- * GitHub shows merged at the saved head is adopted; an open one is squash-merged at that head when
+ * Moves the `bump-pr` release `r` to `checks` and answers what happened, in lines. A bump PR on
+ * the tick's own branch that GitHub shows merged at the saved head is adopted; an open one is
+ * squash-merged at that head when
  * its checks are green, then read again for its squash commit. While its repository's merging on
  * green is off (`r.checks.merging`), an open one is only a line and the row stays as it is, so the
  * release waits for a person to merge it, however long that takes. Never throws. A conflict and a
@@ -167,13 +170,20 @@ const squashOf = (view: { state: string; mergeCommit: { oid: string } | null }) 
  * `QUEUE_MS`: a check may sit in a long CI queue, and one vague answer meanwhile says nothing about
  * it. A refused merge is retried, up to `MAX_ATTEMPTS` times; a closed PR, a moved head, a PR the
  * tick would not merge and a red check fail it at once.
+ *
+ * A followed PR (on another branch than {@link releaseBranch}) differs: its head may move, and it
+ * is merged or adopted at the head just read; as a draft or `[WIP]` it waits; every wait is up to
+ * `QUEUE_MS`, since its session may take `[WIP]` off hours later; a title that no longer is this
+ * version's bump subject, with or without `[WIP]`, or a target other than main fails it, merged or
+ * not.
  */
 export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<string[]> {
   const { github, saves } = ports
   const name = `release of ${r.repo} ${r.version}`
   const moved = [`${name} left bump-pr meanwhile`]
+  let followed = false
   const wait = (why: string, line = `${name} waits: ${why}`, limit?: Limit) =>
-    waitRelease(saves, r, `bump-pr`, ports.now(), why, [line], limit)
+    waitRelease(saves, r, `bump-pr`, ports.now(), why, [line], followed ? QUEUE_LIMIT : limit)
   try {
     if (!r.pr || !SHA.test(r.head ?? ``)) throw new Error(`the saved PR or head is unreadable`)
     const [pr, head] = [r.pr, r.head!]
@@ -184,7 +194,14 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
       return await wait(`could not read ${pr}`, `${name}: could not read ${pr}`, QUEUE_LIMIT)
     }
     if (view.state === `CLOSED`) throw new Error(`${pr} was closed unmerged`)
-    if (view.headRefOid !== head) {
+    followed = view.headRefName !== releaseBranch(r.version ?? ``)
+    const subject = bumpSubject(r.version ?? ``)
+    // Its session can retarget it to another version, and the tag would then name the wrong one.
+    if (followed && !isTitled(view.title, subject)) {
+      throw new Error(`the title of ${pr} is no longer ${subject}`)
+    }
+    if (followed && view.baseRefName !== `main`) throw new Error(`${pr} no longer targets main`)
+    if (!followed && view.headRefOid !== head) {
       throw new Error(`the head of ${pr} moved from ${head} to ${view.headRefOid.slice(0, 40)}`)
     }
     if (view.state === `MERGED`) {
@@ -202,8 +219,15 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
     if (view.author?.login !== install().owner) {
       throw new Error(`the author of ${pr} is not ${install().owner}`)
     }
-    if (view.isDraft) throw new Error(`${pr} is a draft`)
-    if (view.title.startsWith(`[WIP]`)) throw new Error(`the title of ${pr} starts with [WIP]`)
+    const unready = view.isDraft
+      ? `${pr} is a draft`
+      : view.title.startsWith(`[WIP]`)
+      ? `the title of ${pr} starts with [WIP]`
+      : null
+    if (unready) {
+      if (followed) return await wait(unready)
+      throw new Error(unready)
+    }
     if (view.mergeable !== `MERGEABLE`) {
       const limit = view.mergeable === `UNKNOWN` ? QUEUE_LIMIT : undefined
       return await wait(`GitHub says ${pr} is ${view.mergeable.slice(0, 40)}`, undefined, limit)
@@ -220,7 +244,8 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
       return await wait(hold, undefined, running ? QUEUE_LIMIT : undefined)
     }
     try {
-      await github.mergePull(pr, head)
+      // The head just read: the saved one for the tick's own PR, else wherever its session is.
+      await github.mergePull(pr, view.headRefOid)
     } catch (error) {
       return await retryRelease(saves, r, `bump-pr`, reason(error))
     }

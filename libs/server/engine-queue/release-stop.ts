@@ -31,7 +31,7 @@ export const WATCH_MS = 3 * 60 * 60 * 1000
 /**
  * How long a release may wait on a tag pipeline Woodpecker lists as created, pending or running,
  * or on a check of its bump PR that has not ended: a long CI queue can hold one pending for hours
- * before it starts (spy4x/issuemill#1361, #1977).
+ * before it starts (spy4x/issuemill#1361, #1977). A followed bump PR's every wait may last as long.
  */
 export const QUEUE_MS = 24 * 60 * 60 * 1000
 /** How long a release may wait for JSR to show its version: the old `MAX_PUBLISH_MS`. */

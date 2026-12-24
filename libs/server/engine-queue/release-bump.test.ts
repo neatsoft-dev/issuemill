@@ -40,6 +40,8 @@ const COMPARE = `${REPO}:v1.4.2...${FIX}`
 const SOURCE_VIEW = {
   state: `MERGED`,
   headRefOid: `e`.repeat(40),
+  headRefName: `fix/a-bug`,
+  baseRefName: `main`,
   author: { login: `acme` },
   title: `fix: a bug`,
   isDraft: false,
@@ -896,3 +898,119 @@ Deno.test(`a saved head that is not the branch tip leaves the floors unread, and
     await r.cleanup()
   }
 })
+
+// --- another open bump PR of the same version ---
+
+/** An open PR into main as `gh pr list` answers it: the owner's bump of 1.4.3 on a branch of its own. */
+const titled = (over: Record<string, unknown> = {}) => ({
+  number: 7,
+  title: `chore: release 1.4.3`,
+  author: { login: `acme` },
+  headRefName: `chore/release-1-4-3`,
+  headRefOid: `b`.repeat(40),
+  isCrossRepository: false,
+  ...over,
+})
+
+/** Runs `body` on a fresh {@link rig} whose repository holds `open`, removed afterwards. */
+async function withOpen(
+  open: unknown[],
+  body: (r: Awaited<ReturnType<typeof rig>>) => Promise<void>,
+): Promise<void> {
+  const r = await rig()
+  try {
+    r.gh.titledPulls.set(REPO, open)
+    await body(r)
+  } finally {
+    await r.cleanup()
+  }
+}
+
+/** The answer of a release that follows the owner's PR `number`. */
+const follows = (number: number) => [`release of ${REPO} 1.4.3: follows ${REPO}#${number}`]
+
+Deno.test(`an open bump PR of the version on another branch is followed, with no bump and no second PR`, () =>
+  withOpen([titled()], async (r) => {
+    expect(await r.open()).toEqual(follows(7))
+    expect(r.state.saved).toEqual({ version: `1.4.3`, opened: `${REPO}#7 ${`b`.repeat(40)}` })
+    expect(r.state.log.some((line) => line.startsWith(`git`) || line.startsWith(`timeout`)))
+      .toBe(false)
+    expect(r.gh.createdPulls).toEqual([])
+  }))
+
+Deno.test(`a [WIP] bump PR of the version is followed`, () =>
+  withOpen([titled({ title: `[WIP] chore: release 1.4.3` })], async (r) => {
+    expect(await r.open()).toEqual(follows(7))
+    expect(r.gh.createdPulls).toEqual([])
+  }))
+
+Deno.test(`an outsider's, a fork's or another version's PR is not followed: the engine opens its own`, async () => {
+  const others = [
+    { author: { login: `mallory` } },
+    { isCrossRepository: true },
+    { title: `chore: release 1.4.4` },
+    { title: `chore: release 1.4.30` },
+  ]
+  for (const over of others) {
+    await withOpen([titled(over)], async (r) => {
+      await r.open()
+      expect(r.gh.createdPulls.map((pull) => pull.head)).toEqual([`release/v1.4.3`])
+    })
+  }
+})
+
+Deno.test(`a listed PR on the engine's own branch is left to the saved head's rules`, () =>
+  withOpen([titled({ headRefName: `release/v1.4.3` })], async (r) => {
+    expect(await r.open()).toEqual([`release of ${REPO} 1.4.3: opened ${REPO}#1`])
+  }))
+
+Deno.test(`an unreadable list of open PRs waits on the release's clock and runs no bump`, () =>
+  withOpen([], async (r) => {
+    r.gh.failing.add(REPO)
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: could not list its pull requests`,
+    ])
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(r.state.log.some((line) => line.startsWith(`git`) || line.startsWith(`timeout`)))
+      .toBe(false)
+  }))
+
+Deno.test(`of two other bump PRs of the version the oldest is followed`, () =>
+  withOpen([titled({ number: 12 }), titled({ number: 9 })], async (r) => {
+    expect(await r.open()).toEqual(follows(9))
+  }))
+
+Deno.test(`a release that left queued meanwhile follows no PR`, () =>
+  withOpen([titled()], async (r) => {
+    r.state.queued = false
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} left queued meanwhile, so no bump opens`,
+    ])
+  }))
+
+Deno.test(`a saved head with no PR of its own follows the open bump PR on another branch`, () =>
+  withOpen([titled()], async (r) => {
+    expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual(follows(7))
+    expect(r.gh.createdPulls).toEqual([])
+  }))
+
+Deno.test(`a PR on the engine's branch at the saved head is adopted even with another one open`, () =>
+  withOpen([titled()], async (r) => {
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
+      { number: 8, headRefOid: SHA, isCrossRepository: false },
+    ])
+    expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#8`,
+    ])
+  }))
+
+Deno.test(`a bump PR opened while the bump ran is followed, and the engine opens none`, () =>
+  withOpen([], async (r) => {
+    const bump = r.state.bump
+    r.state.bump = (dir, version) => {
+      r.gh.titledPulls.set(REPO, [titled()])
+      return bump(dir, version)
+    }
+    expect(await r.open()).toEqual(follows(7))
+    expect(r.gh.createdPulls).toEqual([])
+  }))

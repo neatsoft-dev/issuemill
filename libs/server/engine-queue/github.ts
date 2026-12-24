@@ -370,7 +370,7 @@ function firstParentChain<T extends { oid: string; parents: { nodes: { oid: stri
 
 /** The fields the merge of a release's bump PR reads of it (`BumpView`). */
 export const BUMP_PR_FIELDS =
-  `state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
+  `state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
 
 /** A release's bump PR as its merge reads it; `mergeCommit` is `null` until it merges. */
 export const BumpView = MergeView.pick(
@@ -381,7 +381,11 @@ export const BumpView = MergeView.pick(
   `isDraft`,
   `mergeable`,
   `statusCheckRollup`,
-).and({ mergeCommit: type({ oid: `string` }).or(`null`) })
+).and({
+  headRefName: `string`,
+  baseRefName: `string`,
+  mergeCommit: type({ oid: `string` }).or(`null`),
+})
 export type BumpView = typeof BumpView.infer
 
 /** A pull request's changed files as {@link GitHub.pullFiles} reads them. */
@@ -445,6 +449,30 @@ export interface BranchPull {
   number: number
   headRefOid: string
 }
+
+/** The fields {@link GitHub.openPullsTitled} reads of the open pull requests into main. */
+export const TITLED_PR_FIELDS = `number,title,author,headRefName,headRefOid,isCrossRepository`
+
+/** An open pull request as `gh pr list --json <TITLED_PR_FIELDS>` gives it. */
+const TitledPullRow = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  author: Login,
+  headRefName: `string`,
+  headRefOid: `string`,
+  isCrossRepository: `boolean`,
+})
+
+/** A pull request as {@link GitHub.openPullsTitled} gives it. */
+export interface TitledPull {
+  number: number
+  headRefName: string
+  headRefOid: string
+}
+
+/** Whether a pull request's `title` is `wanted`, with or without `[WIP] ` before it. */
+export const isTitled = (title: string, wanted: string): boolean =>
+  title === wanted || title === `[WIP] ${wanted}`
 
 /** The fields the close-out of a narrowed issue reads of the issues that name it (`StepHit`). */
 export const STEP_HIT_FIELDS = `number,body,author`
@@ -1271,6 +1299,14 @@ export interface GitHub {
    * `branch` before any `gh` call, and when `gh` fails or answers another shape.
    */
   pullsOnBranch(repo: string, branch: string): Promise<BranchPull[]>
+  /**
+   * The owner's open pull requests into main of `repo` whose title is `title` or `[WIP] <title>`,
+   * from the repository's own branches, oldest (lowest number) first. It lists up to 1000 open
+   * ones and filters them here, with no `--author` or `--search`: either goes through GitHub's
+   * search index, which lags behind a pull request just opened. Throws on a malformed `repo` before
+   * any `gh` call, and when `gh` fails or answers another shape.
+   */
+  openPullsTitled(repo: string, title: string): Promise<TitledPull[]>
   /**
    * Whether the tag `tag` of `repo` contains the commit `commit`, by GitHub's compare of the two:
    * `true` when the tag is at the commit or past it, `false` when the commit is newer or on
@@ -2364,6 +2400,20 @@ export function ghCli(exec: Exec): GitHub {
       )
       return found.filter((pull) => !pull.isCrossRepository)
         .map(({ number, headRefOid }) => ({ number, headRefOid }))
+    },
+    async openPullsTitled(repo, title) {
+      const [checked] = parts(`${repo}#1`)
+      const list = [`pr`, `list`, `-R`, checked, `--base`, `main`, `--state`, `open`]
+      const found = await gh(
+        [...list, `--limit`, `1000`, `--json`, TITLED_PR_FIELDS],
+        TitledPullRow.array(),
+      )
+      return found.filter((pull) =>
+        isTitled(pull.title, title) && pull.author?.login === install().owner &&
+        !pull.isCrossRepository
+      )
+        .sort((a, b) => a.number - b.number)
+        .map(({ number, headRefName, headRefOid }) => ({ number, headRefName, headRefOid }))
     },
     async tagContains(repo, tag, commit) {
       const [checked] = parts(`${repo}#1`)

@@ -855,6 +855,8 @@ Deno.test(`a PR's changed files that cannot be read, or are of another shape, ar
 const BUMP_VIEW = {
   state: `MERGED`,
   headRefOid: `a`.repeat(40),
+  headRefName: `release/v1.2.3`,
+  baseRefName: `main`,
   author: { login: `acme` },
   title: `chore: release 1.2.3`,
   isDraft: false,
@@ -875,7 +877,7 @@ Deno.test(`a bump PR's read asks for its state, head, checks and merge commit`, 
     `-R`,
     `acme/shop`,
     `--json`,
-    `state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`,
+    `state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`,
   ]])
   fake.bumpViews.set(REF, { ...BUMP_VIEW, state: `OPEN`, mergeCommit: null })
   expect((await github.bumpView(REF)).mergeCommit).toBeNull()
@@ -1494,6 +1496,51 @@ Deno.test(`pullsOnBranch refuses a malformed repository or branch before any gh 
   await expect(github.pullsOnBranch(`acme/shop`, `--state=x`)).rejects.toThrow(
     `no branch name`,
   )
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`openPullsTitled lists the owner's open PRs into main with the title, [WIP] or not, oldest first`, async () => {
+  const { fake, github } = setup()
+  const title = `chore: release 1.2.3`
+  const pull = (number: number, over: Record<string, unknown> = {}) => ({
+    number,
+    title,
+    author: { login: `acme` },
+    headRefName: `chore/release-${number}`,
+    headRefOid: `a`.repeat(40),
+    isCrossRepository: false,
+    ...over,
+  })
+  fake.titledPulls.set(`acme/shop`, [
+    pull(9, { title: `[WIP] ${title}` }),
+    pull(4),
+    pull(3, { author: { login: `mallory` } }),
+    pull(2, { isCrossRepository: true }),
+    pull(1, { title: `${title}0` }),
+  ])
+  expect((await github.openPullsTitled(`acme/shop`, title)).map((found) => found.number))
+    .toEqual([4, 9])
+  expect(fake.calls[0]).toEqual([
+    `gh`,
+    `pr`,
+    `list`,
+    `-R`,
+    `acme/shop`,
+    `--base`,
+    `main`,
+    `--state`,
+    `open`,
+    `--limit`,
+    `1000`,
+    `--json`,
+    `number,title,author,headRefName,headRefOid,isCrossRepository`,
+  ])
+  fake.titledPulls.set(`acme/shop`, [{ number: `4` }])
+  await expect(github.openPullsTitled(`acme/shop`, title)).rejects.toThrow(`unexpected shape`)
+  fake.failing.add(`acme/shop`)
+  await expect(github.openPullsTitled(`acme/shop`, title)).rejects.toThrow(`gh pr list failed`)
+  fake.calls.length = 0
+  await expect(github.openPullsTitled(`..`, title)).rejects.toThrow(`no owner/repo#n`)
   expect(fake.calls).toEqual([])
 })
 
