@@ -3,6 +3,7 @@ import {
   CURRENT_MAJOR,
   DATA_DIR,
   dataDir,
+  type ListNames,
   OLDER_MAJORS,
   postgresUpgradeRefusal,
   readPostgresDataFacts,
@@ -16,16 +17,31 @@ const V18 = dataDir(18)
 const W18 = `${V18}/18/docker`
 const marker = (from: number) => `${DATA_DIR}/${upgradeMarker(from)}`
 
-/** A disk that holds `times` (path to seconds); `unreadable` paths answer "permission denied". */
-const disk = (times: Record<string, number>, unreadable: string[] = []): StatModified => (path) => {
-  if (unreadable.includes(path)) return Promise.reject(new Deno.errors.PermissionDenied(path))
-  if (!(path in times)) return Promise.reject(new Deno.errors.NotFound(path))
-  return Promise.resolve({ mtime: new Date(times[path] * 1000) })
+/**
+ * A disk that holds `times` (path to seconds); `unreadable` paths answer "permission denied". A
+ * directory lists what the paths below it name.
+ */
+function disk(times: Record<string, number>, unreadable: string[] = []): [StatModified, ListNames] {
+  const stat: StatModified = (path) => {
+    if (unreadable.includes(path)) return Promise.reject(new Deno.errors.PermissionDenied(path))
+    if (!(path in times)) return Promise.reject(new Deno.errors.NotFound(path))
+    return Promise.resolve({ mtime: new Date(times[path] * 1000) })
+  }
+  const list: ListNames = (dir) => {
+    if (unreadable.includes(dir)) return Promise.reject(new Deno.errors.PermissionDenied(dir))
+    const names = Object.keys(times).filter((path) => path.startsWith(`${dir}/`))
+      .map((path) => path.slice(dir.length + 1).split(`/`)[0])
+    if (names.length === 0 && !(dir in times)) {
+      return Promise.reject(new Deno.errors.NotFound(dir))
+    }
+    return Promise.resolve([...new Set(names)])
+  }
+  return [stat, list]
 }
 
 /** What `deno task compose <args>` answers on that disk. */
-async function refusalOn(stat: StatModified, args = [`up`, `-d`, `--build`]) {
-  return postgresUpgradeRefusal(args, await readPostgresDataFacts(stat))
+async function refusalOn(on: ReturnType<typeof disk>, args = [`up`, `-d`, `--build`]) {
+  return postgresUpgradeRefusal(args, await readPostgresDataFacts(...on))
 }
 
 Deno.test("the directories and the marker are named after the versions, 16 without one", () => {
@@ -153,7 +169,7 @@ Deno.test("commands that start nothing run beside unmoved data", async () => {
 
 Deno.test("a marker that cannot be read counts as missing, so the start is refused", async () => {
   const dirs = { [V18]: 100, [DATA_DIR]: 110, [marker(18)]: 130 }
-  const facts = await readPostgresDataFacts(disk(dirs, [marker(18)]))
+  const facts = await readPostgresDataFacts(...disk(dirs, [marker(18)]))
   expect(facts).toEqual({
     source: 18,
     dataExists: true,
@@ -164,6 +180,76 @@ Deno.test("a marker that cannot be read counts as missing, so the start is refus
 })
 
 Deno.test("an error other than missing or unreadable is not swallowed", async () => {
-  const broken: StatModified = () => Promise.reject(new Error(`disk on fire`))
+  const broken = () => Promise.reject(new Error(`disk on fire`))
   await expect(readPostgresDataFacts(broken)).rejects.toThrow(`disk on fire`)
+  const [stat] = disk({})
+  await expect(readPostgresDataFacts(stat, broken)).rejects.toThrow(`disk on fire`)
+  const insideNewer = (path: string) =>
+    path === `./.volumes` ? Promise.resolve([`postgres20`]) : broken()
+  await expect(readPostgresDataFacts(stat, insideNewer)).rejects.toThrow(`disk on fire`)
+})
+
+const V20 = dataDir(20)
+/** A server whose upgrade to Postgres 20 finished, running this version's older commit. */
+const upgradedTo20 = { [V18]: 100, [W18]: 100, [`${V20}/upgraded-from-19`]: 140 }
+
+Deno.test("a newer Postgres with a finished upgrade refuses every starting command", async () => {
+  // With no older directory, with unmoved older data, and after this version's own upgrade.
+  for (
+    const times of [
+      { [`${V20}/upgraded-from-19`]: 140 },
+      upgradedTo20,
+      { ...upgradedTo20, [DATA_DIR]: 110, [marker(18)]: 130 },
+    ]
+  ) {
+    for (const command of [`up`, `start`, `restart`, `run`, `create`, `scale`, `watch`]) {
+      const refusal = await refusalOn(disk(times), [command])
+      expect(refusal).toContain(`Refusing to start: Postgres 20's upgrade finished here`)
+      expect(refusal).toContain(`this version runs Postgres 19`)
+      expect(refusal).toContain(`the data from before the upgrade`)
+      expect(refusal).toContain(`Nothing was changed`)
+      expect(refusal).toContain(`move ${V20} away`)
+      expect(refusal).toContain(`docs/postgres-upgrade.md, "Rolling back"`)
+    }
+  }
+})
+
+Deno.test("the newest of several finished upgrades is the one named", async () => {
+  const times = { [`${V20}/upgraded-from-19`]: 1, [`${dataDir(21)}/upgraded-from-20`]: 2 }
+  expect(await refusalOn(disk(times))).toContain(`Postgres 21's upgrade finished here`)
+})
+
+Deno.test("commands that start nothing run beside a newer finished upgrade", async () => {
+  for (const args of [[`ps`], [`logs`, `db`], [`stop`], [`down`], [`build`]]) {
+    expect({ args, refusal: await refusalOn(disk(upgradedTo20), args) }).toEqual({
+      args,
+      refusal: undefined,
+    })
+  }
+})
+
+Deno.test("a newer directory with no marker is a failed upgrade, which may be rolled back", async () => {
+  const times = { [V20]: 140, [`${V20}/20/docker`]: 140, [DATA_DIR]: 110 }
+  expect(await refusalOn(disk(times))).toBeUndefined()
+})
+
+Deno.test("set-aside directories and older versions never count as a newer upgrade", async () => {
+  const times = {
+    [`${V20}-rolled-back-2026-12-24/upgraded-from-19`]: 1,
+    [`${V20}-failed-2026-12-24/upgraded-from-19`]: 1,
+    [`${DATA_DIR}/upgraded-from-18`]: 130,
+  }
+  expect(await refusalOn(disk(times))).toBeUndefined()
+})
+
+Deno.test("a newer directory that cannot be read cannot prove no upgrade, so it is refused", async () => {
+  const refusal = await refusalOn(disk({ [V20]: 140 }, [V20]))
+  expect(refusal).toContain(`Postgres 20's upgrade finished here`)
+  expect(refusal).toContain(`cannot be read`)
+})
+
+Deno.test("a machine with no .volumes directory has no newer upgrade", async () => {
+  const [stat, list] = disk({})
+  await expect(list(`./.volumes`)).rejects.toThrow(Deno.errors.NotFound)
+  expect((await readPostgresDataFacts(stat, list)).newer).toBeUndefined()
 })

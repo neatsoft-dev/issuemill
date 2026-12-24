@@ -13,21 +13,29 @@
  * across any number of versions:
  *
  * 1. Fetch the new Postgres image and build the others, while everything still runs.
- * 2. Stop the API and the worker, so nothing writes any more. The outage starts here.
- * 3. Count the rows of every table and dump the whole server with `pg_dumpall` into
+ * 2. On the engine's host, hold what writes to the database outside Compose: stop the engine's
+ *    timers, dispatcher and chat starter, wait for its jobs and freeze its runs
+ *    (engine-writers.ts). Elsewhere this does nothing.
+ * 3. Stop the API and the worker. The outage starts here.
+ * 4. Count the rows of every table and dump the whole server with `pg_dumpall` into
  *    `.db-upgrade/`. When either fails, or the run is interrupted, the API and the worker start
  *    again and nothing changed.
- * 4. Stop the old Postgres and start the new one on {@link DATA_DIR}; the source directory is not
+ * 5. Stop the old Postgres and start the new one on {@link DATA_DIR}; the source directory is not
  *    mounted any more and is never written, renamed or deleted. On a server whose project network
  *    Compose would recreate, every container of the project is removed first (the network cannot
- *    go while one runs on it); step 7 creates them again.
- * 5. Restore the dump, count the rows again and compare. Any difference fails the upgrade.
- * 6. Write the marker, naming the source version, that lets `deno task compose` start the
+ *    go while one runs on it); step 8 creates them again.
+ * 6. Restore the dump, count the rows again and compare. Any difference fails the upgrade.
+ * 7. Write the marker, naming the source version, that lets `deno task compose` start the
  *    database from now on.
- * 7. Start everything: the `migrate` service applies pending migrations, then the API and the
+ * 8. Start everything: the `migrate` service applies pending migrations, then the API and the
  *    worker start. The outage ends here.
  *
- * A second run finds the marker, says so and changes nothing. A run that fails after step 3
+ * What step 2 held is released on every way out once it began: after step 8, and after any failure
+ * or interruption. On the engine's host the script refuses, before step 1, to run inside one of the
+ * engine's own units.
+ *
+ * Only one run at a time: a second one started meanwhile is refused (the lock `.db-upgrade/lock`).
+ * A run after a finished one finds the marker and changes nothing. A run that fails after step 4
  * leaves the new Postgres stopped and the apps down, and `deno task compose up` refused, so a
  * half-restored database is never served.
  *
@@ -39,9 +47,11 @@
  */
 
 import { error, log, success } from "./+lib.ts"
+import { processEnv } from "@spy4x/platform/server/process"
 import { createEnvReader, readEnvVar } from "@spy4x/server/config"
 import { networksToRecreate } from "./compose-checks.ts"
 import { planCompose } from "./compose-plan.ts"
+import { type EngineWriters, engineWriters } from "./engine-writers.ts"
 import { describeEnvFileError, readEnvFile } from "./env-file.ts"
 import {
   CURRENT_MAJOR,
@@ -132,6 +142,8 @@ export function unexpectedRestoreErrors(
 export type UpgradeState =
   /** The source directory's version runs and no current directory exists: the upgrade can run. */
   | `ready`
+  /** A newer version's upgrade finished here: the data of this one and older ones is stale. */
+  | `newer`
   /** The marker is there: an earlier run finished. */
   | `upgraded`
   /** The marker is there but its source version ran after it was written: a rollback. */
@@ -152,6 +164,8 @@ export interface UpgradeCheck {
   from: number | undefined
   /** The running server's major version, `undefined` when it does not answer. */
   running: number | undefined
+  /** The newer version whose upgrade finished here, when one did. */
+  newer?: number
 }
 
 /**
@@ -163,6 +177,7 @@ export function upgradeCheck(facts: PostgresDataFacts, running: number | undefin
   const from = finished ? facts.markedFrom : facts.source
   const runsCurrent = running !== undefined && running >= CURRENT_MAJOR
   const state = (): UpgradeState => {
+    if (facts.newer !== undefined) return `newer`
     if (finished) {
       if (facts.markedSourceChanged) return `rolled-back`
       return running === undefined || runsCurrent ? `upgraded` : `rolled-back`
@@ -175,14 +190,16 @@ export function upgradeCheck(facts: PostgresDataFacts, running: number | undefin
     // The dump must come from the data the source directory holds, not from some other server.
     return running === facts.source ? `ready` : `mismatch`
   }
-  return { state: state(), from, running }
+  return { state: state(), from, running, newer: facts.newer }
 }
 
 /**
  * The upgrade's steps, replaceable so the order and the failure paths are tested without a
  * server.
  */
-export interface UpgradeSteps {
+export interface UpgradeSteps extends EngineWriters {
+  /** Takes the one-upgrade-at-a-time lock; `undefined` when another upgrade holds it. */
+  lock(): Promise<Disposable | undefined>
   state(): Promise<UpgradeCheck>
   /** Downloads the new Postgres image; nothing running changes. */
   pull(): Promise<void>
@@ -229,9 +246,13 @@ export interface UpgradeReport {
 }
 
 /** Why a state other than `ready` must not run the upgrade. */
-function refusal({ state, from, running }: UpgradeCheck): string {
+function refusal({ state, from, running, newer }: UpgradeCheck): string {
   const old = from === undefined ? `the old Postgres` : `Postgres ${from}`
   switch (state) {
+    case `newer`:
+      return `Postgres ${newer}'s upgrade finished here (${dataDir(newer!)} holds its marker, or ` +
+        `cannot be read), so older data directories are stale. Nothing was changed. Deploy a ` +
+        `version that runs Postgres ${newer}, or roll back as ${DOC} says ("Rolling back").`
     case `incomplete`:
       return `${DATA_DIR} exists but an upgrade never finished in it, so it may hold part of the ` +
         `data. Nothing was changed. Roll back or start over as ${DOC} says ("When it fails").`
@@ -279,17 +300,30 @@ export function unfailing<T extends unknown[]>(print: (...args: T) => void): (..
  * Once the old Postgres is being stopped the run goes on to its end, because every later stopping
  * point leaves the server without a database to serve.
  *
- * @throws {UpgradeFailedError} When a state refuses the upgrade or the image cannot be fetched
- *   or built (nothing has run), when the count or the dump fails or the run is interrupted (the
- *   apps run again, nothing else changed), or when a later step fails (the new Postgres and the
- *   apps are stopped, the old directory is untouched).
+ * One upgrade runs at a time: the lock is taken before anything else and held until the writers
+ * are released.
+ *
+ * @throws {UpgradeFailedError} When another upgrade holds the lock, a state refuses the upgrade or
+ *   the image cannot be fetched or built (nothing has run), when the count or the dump fails or
+ *   the run is interrupted (the apps run again, nothing else changed), or when a later step fails
+ *   (the new Postgres and the apps are stopped, the old directory is untouched).
  */
 export async function runUpgrade(given: UpgradeSteps): Promise<UpgradeReport> {
   const steps: UpgradeSteps = { ...given, log: unfailing(given.log) }
+  // Two runs side by side could thaw each other's runs, and the engine would write during the copy.
+  using lock = await steps.lock()
+  if (!lock) {
+    throw new UpgradeFailedError(
+      `Another \`deno task db:upgrade\` is already running in this folder. Nothing was changed. ` +
+        `Wait for it to end.`,
+    )
+  }
   const check = await steps.state()
   const { state, from } = check
   if (state === `upgraded` || state === `not-needed`) return { changed: false, state, from }
   if (state !== `ready` || from === undefined) throw new UpgradeFailedError(refusal(check))
+  const insideEngine = await steps.writersRefusal()
+  if (insideEngine !== undefined) throw new UpgradeFailedError(insideEngine)
   const source = dataDir(from)
   const stopIfInterrupted = () => {
     if (steps.interrupted()) throw new Error(INTERRUPTED)
@@ -307,6 +341,17 @@ export async function runUpgrade(given: UpgradeSteps): Promise<UpgradeReport> {
     stopIfInterrupted()
     steps.log(`Building the images...`)
     await steps.build()
+    stopIfInterrupted()
+  } catch (cause) {
+    throw new UpgradeFailedError(
+      `${reason(cause)}\nNothing was changed: Postgres ${from}, the API and the worker still run.`,
+    )
+  }
+
+  // Released on every way out from here on, after whatever the step below does about the apps.
+  await using _writers = { [Symbol.asyncDispose]: () => steps.releaseWriters() }
+  try {
+    await steps.holdWriters()
     stopIfInterrupted()
   } catch (cause) {
     throw new UpgradeFailedError(
@@ -427,7 +472,7 @@ export function engineSteps(
   values: Record<string, string>,
   dumpPath: string,
   host: UpgradeHost,
-): UpgradeSteps {
+): Omit<UpgradeSteps, keyof EngineWriters | `lock`> {
   const env = createEnvReader(values)
   const read = (name: string) => readEnvVar(env, name)
   const container = `${read(`PROJECT`)}-db`
@@ -578,6 +623,24 @@ export function engineSteps(
   }
 }
 
+/**
+ * Takes the one-upgrade-at-a-time lock of `dir`, or resolves with `undefined` when another upgrade
+ * holds it. Closing the returned file drops the lock, and so does the system when the process
+ * ends, so no lock goes stale. The lock file is never deleted: two runs could then each lock a
+ * file of their own.
+ */
+export async function upgradeLock(dir: string = DUMP_DIR): Promise<Deno.FsFile | undefined> {
+  await Deno.mkdir(dir, { recursive: true, mode: 0o700 })
+  const file = await Deno.open(`${dir}/lock`, { write: true, create: true, mode: 0o600 })
+  try {
+    if (await file.tryLock(true)) return file
+  } catch (cause) {
+    file.close()
+    throw cause
+  }
+  file.close()
+}
+
 /** The host the script runs on. `interrupt` is for the signal handlers. */
 function realHost(engine: string): UpgradeHost & { interrupt(): void } {
   let interrupted = false
@@ -677,7 +740,14 @@ async function main(): Promise<void> {
         say(`Interrupted. Before the old Postgres stops, the run stops and the apps start again;`)
         say(`after that it goes on to its end. Please wait.`)
       }
-      steps = engineSteps(values, dumpPath, host)
+      const writers = engineWriters({
+        env: (name) => processEnv.get(name),
+        sleep: host.sleep,
+        interrupted: host.interrupted,
+        now: host.now,
+        log: host.log,
+      })
+      steps = { ...engineSteps(values, dumpPath, host), ...writers, lock: upgradeLock }
     } catch (err) {
       throw new UpgradeFailedError(describeEnvFileError(err, ENV_FILE))
     }

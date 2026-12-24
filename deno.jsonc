@@ -419,7 +419,7 @@
       "description": "Runs Compose for the project; refuses a start when a host port it needs is taken"
     },
     "db:upgrade": {
-      "command": "deno run -R=./infra,./.volumes,./.db-upgrade -W=./.db-upgrade --allow-run=docker,podman ./infra/scripts/db-upgrade.ts",
+      "command": "deno run -R=./infra,./.volumes,./.db-upgrade -W=./.db-upgrade -E=HOME,XDG_CONFIG_HOME --allow-run=docker,podman,systemctl,readlink ./infra/scripts/db-upgrade.ts",
       "description": "Once per server and Postgres major version: moves the data from the older version to the current one (docs/postgres-upgrade.md)"
     },
     "proxy:network": {

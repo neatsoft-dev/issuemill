@@ -11,6 +11,7 @@ import {
   upgradeCheck,
   UpgradeFailedError,
   type UpgradeHost,
+  upgradeLock,
   type UpgradeState,
   type UpgradeSteps,
 } from "./db-upgrade.ts"
@@ -28,9 +29,12 @@ function steps(
     fail?: string | string[]
     after?: RowCounts
     interruptDuring?: string
+    insideEngine?: string
   } = {},
-): UpgradeSteps & { calls: string[]; marked: number[] } {
+): UpgradeSteps & { calls: string[]; marked: number[]; locks: string[] } {
   const calls: string[] = []
+  // Apart from `calls`; an unlock names the step called last before it.
+  const locks: string[] = []
   const marked: number[] = []
   let counted = 0
   let clock = 1000
@@ -44,9 +48,22 @@ function steps(
   return {
     calls,
     marked,
+    locks,
+    lock: () => {
+      locks.push("locked")
+      return Promise.resolve({
+        [Symbol.dispose]: () => void locks.push(`unlocked after ${calls.at(-1) ?? "nothing"}`),
+      })
+    },
     state: () => Promise.resolve({ state: options.state ?? "ready", from: 18, running: 18 }),
     pull: step("pull"),
     build: step("build"),
+    writersRefusal: async () => {
+      await step("writersRefusal")()
+      return options.insideEngine
+    },
+    holdWriters: step("holdWriters"),
+    releaseWriters: step("releaseWriters"),
     stopApps: step("stopApps"),
     startApps: step("startApps"),
     countRows: async () => {
@@ -72,8 +89,10 @@ Deno.test("fetches and builds, stops the apps, dumps, moves to the new Postgres,
   const s = steps()
   const report = await runUpgrade(s)
   expect(s.calls).toEqual([
+    "writersRefusal",
     "pull",
     "build",
+    "holdWriters",
     "stopApps",
     "countRows",
     "dump",
@@ -82,6 +101,7 @@ Deno.test("fetches and builds, stops the apps, dumps, moves to the new Postgres,
     "countRows",
     "mark",
     "startEverything",
+    "releaseWriters",
   ])
   expect(s.marked).toEqual([18])
   expect(report).toEqual({
@@ -92,6 +112,89 @@ Deno.test("fetches and builds, stops the apps, dumps, moves to the new Postgres,
     tables: 2,
     rows: 127,
   })
+})
+
+Deno.test("an upgrade refuses while another holds the lock, before it even looks at the server", async () => {
+  const s = steps()
+  let looked = false
+  const run = runUpgrade({
+    ...s,
+    lock: () => Promise.resolve(undefined),
+    state: () => {
+      looked = true
+      return s.state()
+    },
+  })
+  await expect(run).rejects.toThrow(
+    "Another `deno task db:upgrade` is already running in this folder. Nothing was changed.",
+  )
+  expect(looked).toBe(false)
+  expect(s.calls).toEqual([])
+})
+
+Deno.test("of two upgrades started at once on one lock only one proceeds, and a later run gets in", async () => {
+  const dir = await Deno.makeTempDir({ dir: "tests", prefix: ".scratch-db-upgrade-" })
+  try {
+    const gate = Promise.withResolvers<void>()
+    let holds = 0
+    const start = () => {
+      const held = Promise.withResolvers<void>()
+      const outcome = runUpgrade({
+        ...steps(),
+        lock: () => upgradeLock(dir),
+        holdWriters: () => {
+          holds++
+          held.resolve()
+          return gate.promise
+        },
+      }).then(() => "upgraded", (error: Error) => error.message)
+      return { outcome, heldOrEnded: Promise.race([held.promise, outcome]) }
+    }
+    const runs = [start(), start()]
+    await Promise.all(runs.map((run) => run.heldOrEnded))
+    const holdsAtOnce = holds
+    gate.resolve()
+    const outcomes = await Promise.all(runs.map((run) => run.outcome))
+    expect(holdsAtOnce).toBe(1)
+    expect(outcomes.filter((outcome) => outcome === "upgraded")).toHaveLength(1)
+    expect(outcomes.join()).toContain("already running")
+    expect(await start().outcome).toBe("upgraded")
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
+Deno.test("the lock is released after the writers, on success and after a failed hold or restore", async () => {
+  for (const fail of [[], "holdWriters", "restore"]) {
+    const s = steps({ fail })
+    await runUpgrade(s).catch(() => {})
+    expect(s.locks).toEqual(["locked", "unlocked after releaseWriters"])
+  }
+})
+
+Deno.test("the lock is released when the state refuses or there is nothing to do", async () => {
+  for (const state of ["upgraded", "not-needed", "incomplete"] as const) {
+    const s = steps({ state })
+    await runUpgrade(s).catch(() => {})
+    expect(s.locks).toEqual(["locked", "unlocked after nothing"])
+  }
+})
+
+Deno.test("the lock has one holder at a time, is free once disposed, and makes its directory", async () => {
+  const root = await Deno.makeTempDir({ dir: "tests", prefix: ".scratch-db-upgrade-" })
+  try {
+    const dir = `${root}/missing`
+    using first = await upgradeLock(dir)
+    expect(first).toBeDefined()
+    using second = await upgradeLock(dir)
+    expect(second).toBeUndefined()
+    first![Symbol.dispose]()
+    using third = await upgradeLock(dir)
+    expect(third).toBeDefined()
+    expect((await Deno.stat(dir)).isDirectory).toBe(true)
+  } finally {
+    await Deno.remove(root, { recursive: true })
+  }
 })
 
 Deno.test("a second run on an upgraded server changes nothing", async () => {
@@ -136,8 +239,8 @@ Deno.test("an interruption before the old Postgres stops starts the apps again a
   for (const interruptDuring of ["stopApps", "countRows", "dump"]) {
     const s = steps({ interruptDuring })
     await expect(runUpgrade(s)).rejects.toThrow("Interrupted")
-    // The step that was running ends, then the apps start; no other step runs.
-    expect(s.calls.slice(-2)).toEqual([interruptDuring, "startApps"])
+    // The step that was running ends, then the apps start and the writers are released.
+    expect(s.calls.slice(-3)).toEqual([interruptDuring, "startApps", "releaseWriters"])
     expect(s.calls).not.toContain("startNewPostgres")
   }
 })
@@ -149,21 +252,21 @@ Deno.test("an interruption on a terminal that is gone still starts the apps agai
     throw new Error("Input/output error (os error 5)")
   }
   await expect(runUpgrade(s)).rejects.toThrow("Interrupted")
-  expect(s.calls.slice(-2)).toEqual(["dump", "startApps"])
+  expect(s.calls.slice(-3)).toEqual(["dump", "startApps", "releaseWriters"])
 })
 
 Deno.test("a dump that Ctrl-C broke is reported as an interruption, with the dump's own error", async () => {
   const s = steps({ interruptDuring: "dump", fail: "dump" })
   const failure = await runUpgrade(s).catch((error) => error)
   expect(failure.message).toContain("Interrupted before the old Postgres was stopped. dump broke")
-  expect(s.calls.slice(-2)).toEqual(["dump", "startApps"])
+  expect(s.calls.slice(-3)).toEqual(["dump", "startApps", "releaseWriters"])
 })
 
 Deno.test("an interruption after the old Postgres stopped does not stop the upgrade half-way", async () => {
   for (const interruptDuring of ["startNewPostgres", "restore", "mark"]) {
     const s = steps({ interruptDuring })
     expect((await runUpgrade(s)).changed).toBe(true)
-    expect(s.calls.slice(-2)).toEqual(["mark", "startEverything"])
+    expect(s.calls.slice(-3)).toEqual(["mark", "startEverything", "releaseWriters"])
   }
 })
 
@@ -180,6 +283,39 @@ Deno.test("apps that do not start after the move fail the run and say the data i
   await expect(runUpgrade(s)).rejects.toThrow("startEverything broke\nThe data is on Postgres 19")
   expect(s.calls).toContain("mark")
   expect(s.calls).not.toContain("stopDatabase")
+  expect(s.calls.slice(-2)).toEqual(["startEverything", "releaseWriters"])
+})
+
+Deno.test("a shell inside the engine's units is refused before anything is fetched", async () => {
+  const s = steps({ insideEngine: "This shell runs in a run. Nothing was changed." })
+  await expect(runUpgrade(s)).rejects.toThrow("This shell runs in a run")
+  expect(s.calls).toEqual(["writersRefusal"])
+})
+
+Deno.test("a hold that fails releases what it took and stops nothing of the app", async () => {
+  const s = steps({ fail: "holdWriters" })
+  const failure = await runUpgrade(s).catch((error) => error)
+  expect(failure).toBeInstanceOf(UpgradeFailedError)
+  expect(failure.message).toContain(
+    "holdWriters broke\nNothing was changed: Postgres 18, the API and the worker still run.",
+  )
+  expect(s.calls.slice(-3)).toEqual(["build", "holdWriters", "releaseWriters"])
+})
+
+Deno.test("an interruption during the hold releases the writers and stops nothing of the app", async () => {
+  const s = steps({ interruptDuring: "holdWriters" })
+  await expect(runUpgrade(s)).rejects.toThrow("Interrupted")
+  expect(s.calls.slice(-2)).toEqual(["holdWriters", "releaseWriters"])
+})
+
+Deno.test("the outage is counted from after the hold", async () => {
+  const s = steps()
+  const hold = s.holdWriters
+  s.holdWriters = () => {
+    for (let i = 0; i < 10; i++) s.now()
+    return hold()
+  }
+  expect((await runUpgrade(s)).downtimeMs).toBe(2500)
 })
 
 Deno.test("a failed dump leaves the old Postgres running and starts the apps again", async () => {
@@ -188,7 +324,7 @@ Deno.test("a failed dump leaves the old Postgres running and starts the apps aga
     await expect(runUpgrade(s)).rejects.toThrow(
       `${fail} broke\nNothing was changed: Postgres 18 still runs on ./.volumes/postgres18`,
     )
-    expect(s.calls.slice(-1)).toEqual(["startApps"])
+    expect(s.calls.slice(-2)).toEqual(["startApps", "releaseWriters"])
     expect(s.calls).not.toContain("startNewPostgres")
     expect(s.calls).not.toContain("mark")
   }
@@ -197,7 +333,7 @@ Deno.test("a failed dump leaves the old Postgres running and starts the apps aga
 Deno.test("a row count that differs after the restore fails the upgrade and serves nothing", async () => {
   const s = steps({ after: { ...COUNTS, "app/public.notes": 119 } })
   await expect(runUpgrade(s)).rejects.toThrow("app/public.notes: 120 rows before, 119 after")
-  expect(s.calls.slice(-2)).toEqual(["countRows", "stopDatabase"])
+  expect(s.calls.slice(-3)).toEqual(["countRows", "stopDatabase", "releaseWriters"])
   expect(s.calls).not.toContain("mark")
   expect(s.calls).not.toContain("startEverything")
 })
@@ -206,7 +342,7 @@ Deno.test("a failed restore stops the database and neither marks nor starts the 
   for (const fail of ["startNewPostgres", "restore"]) {
     const s = steps({ fail })
     await expect(runUpgrade(s)).rejects.toThrow(`${fail} broke\nThe upgrade failed`)
-    expect(s.calls.slice(-1)).toEqual(["stopDatabase"])
+    expect(s.calls.slice(-2)).toEqual(["stopDatabase", "releaseWriters"])
     expect(s.calls).not.toContain("mark")
     expect(s.calls).not.toContain("startEverything")
   }
@@ -288,6 +424,23 @@ Deno.test("only the version the newest older directory holds may be dumped", () 
   // A stale 16 directory beside 18 is not the source: Postgres 16 answering is some other server.
   expect(upgradeCheck(facts, 16)).toEqual({ state: "mismatch", from: 18, running: 16 })
   expect(upgradeCheck({ ...facts, source: undefined }, 18).state).toBe("mismatch")
+})
+
+Deno.test("a server upgraded to a newer version is never upgraded from its old data", async () => {
+  const facts: PostgresDataFacts = {
+    source: 18,
+    dataExists: false,
+    markedFrom: undefined,
+    markedSourceChanged: false,
+    newer: 20,
+  }
+  // An old commit started Postgres 18 again after a direct upgrade from 18 to 20.
+  const check = upgradeCheck(facts, 18)
+  expect(check.state).toBe("newer")
+  const given = { ...steps(), state: () => Promise.resolve(check) }
+  await expect(runUpgrade(given)).rejects.toThrow("Postgres 20's upgrade finished here")
+  expect(given.calls).toEqual([])
+  expect(upgradeCheck({ ...facts, dataExists: true, markedFrom: 18 }, 19).state).toBe("newer")
 })
 
 Deno.test("a rolled-back server is never reported as upgraded, whatever runs now", () => {

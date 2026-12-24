@@ -7,6 +7,10 @@ older Postgres (18, or 16 before that) has to move its data once per major versi
 Who runs it:
 
 - **A product's server** (real people's data) runs the upgrade once, as "The upgrade" below says.
+- **The live engine's host** (the server whose engine runs from the app's folder): a person, or a
+  session in a shell outside the engine's runs, runs it there. A lead run never does: the script
+  refuses to run inside one of the engine's own units, because it would freeze itself. Having the
+  engine update run it is [spy4x/issuemill#2140](https://github.com/spy4x/issuemill/issues/2140).
 - **The template's live demo** holds nothing that must be kept, so it may be reset instead: delete
   its older data directory and let the demo seed itself again (docs/demo.md).
 
@@ -46,10 +50,30 @@ The same check refuses after a rollback, with a message that says "Postgres 18 m
 again": see
 "Rolling back".
 
+It also refuses the other way round, when a version that runs an older Postgres is deployed onto a
+server whose upgrade to a newer one finished: the older Postgres would start on its old directory
+and serve the data from before the upgrade. A newer directory counts when it holds an
+`upgraded-from-…` marker, or cannot be read; one without a marker is a failed upgrade, and one that
+was renamed (`postgres20-rolled-back-…`) never counts. `deno task db:upgrade` refuses there too.
+
+```text
+Refusing to start: Postgres 20's upgrade finished here
+(./.volumes/postgres20 holds its marker, or cannot be read to prove it does not), and
+this version runs Postgres 19. Starting it would serve
+the data from before the upgrade. Nothing was changed.
+```
+
+The check is part of the version that is deployed. A commit older than the one that added it, which
+includes every version that runs Postgres 18 or older, has no such check: deployed onto an upgraded
+server, it starts the old Postgres. Never deploy one except to roll back on purpose.
+
 ## The upgrade
 
 It needs free disk space for one plain-text dump and one new data directory, each about the size
 of the database. The app is down from the moment the API and the worker stop until they are back.
+On the engine's host the engine also stands still from a little before that until the run ends,
+and the script waits up to 15 minutes for the engine's running jobs, then up to 15 more for runs
+that are just starting or ending, before it stops the app.
 In the 16 to 18 rehearsal (87 MB, 110,562 rows in 40 tables) that was 31 seconds; a dump and a
 restore grow with the data, so expect roughly proportionally more.
 
@@ -82,31 +106,49 @@ five `DB_SHARED_BUFFERS`-style variables listed under it in `infra/envs/.env.exa
 
 What the script does, in order (`infra/scripts/db-upgrade.ts`). Before step 1 it checks that the
 running database answers as the version of the source directory; a different version would dump
-some other data, so it stops with "Nothing was changed".
+some other data, so it stops with "Nothing was changed". Only one upgrade runs at a time: a second
+one refuses with "Nothing was changed". The lock is `.db-upgrade/lock`, which the system drops when
+the script ends or is killed, so there is never a stale lock to remove; do not delete the file while
+an upgrade runs.
 
 1. Fetches the Postgres 19 image and builds the others while everything still runs. If the image
    cannot be fetched, it stops here and nothing was changed.
-2. Stops the API and the worker, so nothing writes any more.
-3. Counts the rows of every table in every database and dumps the whole server with `pg_dumpall`
+2. On the engine's host, holds what writes to the database outside Compose
+   (`infra/scripts/engine-writers.ts`): it stops the engine's active timers, then the dispatcher and
+   the chat starter (the dispatcher may take 5 minutes to finish its pass), waits up to 15 minutes
+   for the timers' jobs to end (one may be a deploy, so none is stopped), then freezes each run with
+   `systemctl --user freeze`. A run that is just starting or ending is waited for, up to 15 minutes
+   more. If any of this fails, or takes too long, the hold is undone and the run ends with "Nothing
+   was changed". The host is the engine's when the linked `issuemill-engine-dispatcher.service` is
+   the one in the app's folder, the rule `deploy-units.sh` uses; elsewhere this step does nothing.
+   The hold does not cover commands typed by hand: start no run and change no engine setting until
+   the script ends, or the row counts may differ and fail the upgrade.
+3. Stops the API and the worker.
+4. Counts the rows of every table in every database and dumps the whole server with `pg_dumpall`
    into `.db-upgrade/before-postgres-19-<time>.sql`, readable by you only. If the count or the
    dump fails, or the dump is cut short, it starts the API and the worker again and stops:
    nothing else was changed. What the failed dump wrote stays beside it as `….sql.partial`; it is
    not a backup and can be deleted.
-4. Stops the old Postgres and starts Postgres 19 on the new, empty `.volumes/postgres19`, and
+5. Stops the old Postgres and starts Postgres 19 on the new, empty `.volumes/postgres19`, and
    checks that it answers as 19. On a server whose project network was made from an older
    definition (one last deployed before the fixed subnet was removed), Compose has to recreate
    that network and cannot while any container runs on it, so the script removes every container
-   of the project first: the SPA and the rest are down too from here until step 7, which creates
+   of the project first: the SPA and the rest are down too from here until step 8, which creates
    them all again.
-5. Restores the dump and counts the rows again. A table that is missing or extra, or a count that
+6. Restores the dump and counts the rows again. A table that is missing or extra, or a count that
    differs, fails the upgrade. So does any restore error other than the two a fresh server always
    gives (its own role and database exist already). The restore rebuilds every index and
    recomputes every stored generated column, so notes search (`notes.search_vector`) finds the
    same notes as before; `infra/backup/restore.test.sh` checks that.
-6. Writes a marker naming the source, such as `.volumes/postgres19/upgraded-from-18`. From here on
+7. Writes a marker naming the source, such as `.volumes/postgres19/upgraded-from-18`. From here on
    `deno task compose` starts the database again.
-7. Runs `compose up -d`: the `migrate` service applies the pending migrations, then the API, the
+8. Runs `compose up -d`: the `migrate` service applies the pending migrations, then the API, the
    worker and everything else start.
+
+On the engine's host the script then releases what step 2 held, on success and after any failure or
+interruption: it thaws the runs, starts the dispatcher and the chat starter, then the timers. Only
+what it stopped or froze is touched, so a timer that was off stays off. A step of the release that
+fails is logged with the command to run by hand, and the others still run.
 
 It ends with the number of rows and tables that matched and how long the apps were down. Run a
 second time, it finds the marker, says "Already upgraded" and changes nothing.
@@ -115,6 +157,8 @@ The script never renames, writes or deletes an older data directory.
 
 ## When it fails
 
+- **"Another `deno task db:upgrade` is already running in this folder"**: this run changed nothing.
+  Wait for the other one to end.
 - **Before Postgres 19 started** (the message ends "Nothing was changed"): the server is as it
   was, on the old Postgres, with the apps running. Fix the cause and run the upgrade again.
 - **After Postgres 19 started** (the message says "The upgrade failed"): the database, the API and
@@ -127,6 +171,12 @@ The script never renames, writes or deletes an older data directory.
 - **"The database answers as Postgres …, but the newest older data directory … holds …"**: the
   running container is not the one the source directory belongs to. Start the old containers as
   below, then run the upgrade again.
+- **On the engine's host, "Could not thaw …" or "Could not start …"**: the release could not undo
+  that part of the hold. Run the command the line gives.
+- **"This shell runs in …, one of the engine's own units"**: run the upgrade from a shell outside
+  the engine's runs.
+- **"Still running after 15 minutes: …"**: a job of the engine did not end. Nothing was changed; run
+  the upgrade again once it has.
 
 ### When the run is interrupted
 
@@ -140,8 +190,20 @@ Ctrl-C, or a signal from a closed terminal, is handled like this:
   failed" above.
 
 When the script itself was killed, or the server went down, nothing put the apps back, and the
-dump it was writing in `.db-upgrade` is partial although its name ends in `.sql`: delete it. Find
-where the run stopped:
+dump it was writing in `.db-upgrade` is partial although its name ends in `.sql`: delete it.
+
+On the engine's host nothing released the hold either (after a restart of the server no run is
+frozen and the enabled units are started again). Undo it by hand once the database is back, as
+below: thaw the runs first, then start the dispatcher, the chat starter and the timers.
+
+```bash
+systemctl --user thaw 'issuemill-run-*.service'
+systemctl --user start issuemill-engine-dispatcher.service issuemill-engine-chat.service
+systemctl --user list-unit-files --state=enabled 'issuemill-*.timer'
+systemctl --user start <each timer it lists>
+```
+
+Find where the run stopped:
 
 ```bash
 deno task compose ps --all
@@ -168,8 +230,20 @@ Rolling back is starting the old Postgres on its own directory again, which is w
 version's Compose file does. Everything written to Postgres 19 since the upgrade is lost: the old
 directory holds the data as it was when the API and the worker stopped.
 
-On your machine, deploy the last commit before the upgrade. A deploy from an older commit replaces
-every newer file on the server, the Compose file included.
+First, on the server, in the app's directory, stop the app and move the new data directory away. An
+older commit that has the check is refused while `.volumes/postgres19` holds its upgrade marker (see
+"Why a deploy alone is not enough"). On the engine's host, before this, stop the engine's timers,
+dispatcher and chat starter, wait for its jobs to end and freeze its runs with
+`systemctl --user freeze 'issuemill-run-*.service'`, or they keep using the app. After the deploy,
+undo it as "When the run is interrupted" says.
+
+```bash
+deno task compose stop
+sudo mv .volumes/postgres19 .volumes/postgres19-rolled-back-$(date +%F)
+```
+
+Then, on your machine, deploy the last commit before the upgrade. A deploy from an older commit
+replaces every newer file on the server, the Compose file included.
 
 ```bash
 git switch --detach <last commit that ran the old Postgres>
@@ -182,7 +256,12 @@ rows it had before the upgrade.
 
 ### Upgrading again after a rollback
 
-`.volumes/postgres19` still holds the copy from before the rollback, and its marker. Postgres
+With `.volumes/postgres19` moved away as above, upgrading again is the same as the first time:
+deploy this version, which stops at "Starting the app", and run `deno task db:upgrade`.
+
+A server can also be rolled back with that directory left in place: by a commit older than the
+newer-upgrade check, or by starting the old containers by hand. Then `.volumes/postgres19` still
+holds the copy from before the rollback, and its marker. Postgres
 creates and removes `postmaster.pid` in its data directory each time it starts and stops, which
 moves that directory's modification time. Postgres 18 keeps its data in
 `.volumes/postgres18/18/docker` (Compose mounts `.volumes/postgres18` at `/var/lib/postgresql`),

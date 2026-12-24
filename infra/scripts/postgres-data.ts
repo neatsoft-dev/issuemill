@@ -1,7 +1,7 @@
 /**
  * Where Postgres keeps its data on the host, and the check that stops `deno task compose` from
  * starting the current Postgres empty beside an older version's data directory that was never
- * moved over, or on a copy that a rollback has made stale.
+ * moved over, on a copy that a rollback has made stale, or after an upgrade to a newer version.
  *
  * A new Postgres major version cannot open an older one's data directory, so the Compose file
  * gives each major version a directory of its own. Without this check a deploy on a server that
@@ -69,6 +69,11 @@ export interface PostgresDataFacts {
    * it ran, the server was rolled back, and the current directory misses everything written since.
    */
   markedSourceChanged: boolean
+  /**
+   * The newest version after the current one whose directory holds an upgrade marker, or cannot be
+   * read to prove it holds none: this server was upgraded past the version these files run.
+   */
+  newer?: number
 }
 
 /**
@@ -89,21 +94,33 @@ const STARTING_COMMANDS = [`up`, `start`, `restart`, `run`, `create`, `scale`, `
 
 /**
  * The reason `deno task compose <args>` must not run, or `undefined` when it may. It refuses a
- * command that can start the database in two cases: an older directory exists and no upgrade from
- * it has finished (the current Postgres would start empty), or the upgrade finished and the
- * version it came from may have run again afterwards (the current Postgres would serve the copy
- * from before the rollback). A machine with no older directory (a fresh install) and one whose
- * owner removed the source after the upgrade are never refused, and neither is a command that starts nothing
- * (`ps`, `logs`, `stop`, `down`, `build`).
+ * command that can start the database in three cases: an upgrade to a newer version finished here
+ * (the current Postgres would serve the data from before it), an older directory exists and no
+ * upgrade from it has finished (the current Postgres would start empty), or the upgrade finished
+ * and the version it came from may have run again afterwards (the current Postgres would serve the
+ * copy from before the rollback). Without a newer upgrade, a machine with no older directory (a
+ * fresh install) and one whose owner removed the source after the upgrade are never refused. A
+ * command that starts nothing (`ps`, `logs`, `stop`, `down`, `build`) never is.
  */
 export function postgresUpgradeRefusal(
   args: string[],
   facts: PostgresDataFacts,
 ): string | undefined {
+  if (!args.some((arg) => STARTING_COMMANDS.includes(arg))) return undefined
+  if (facts.newer !== undefined) {
+    return [
+      `Refusing to start: Postgres ${facts.newer}'s upgrade finished here`,
+      `(${dataDir(facts.newer)} holds its marker, or cannot be read to prove it does not), and`,
+      `this version runs Postgres ${CURRENT_MAJOR}. Starting it would serve`,
+      `the data from before the upgrade. Nothing was changed.`,
+      `- Deploy a version that runs Postgres ${facts.newer}.`,
+      `- To roll back on purpose: move ${dataDir(facts.newer)} away`,
+      `  (docs/postgres-upgrade.md, "Rolling back").`,
+    ].join(`\n`)
+  }
   if (facts.source === undefined) return undefined
   const finished = upgradeFinished(facts)
   if (finished && !facts.markedSourceChanged) return undefined
-  if (!args.some((arg) => STARTING_COMMANDS.includes(arg))) return undefined
   if (finished) {
     const from = facts.markedFrom!
     return [
@@ -130,6 +147,11 @@ export function postgresUpgradeRefusal(
 /** The part of `Deno.stat` the facts need; replaceable in tests. */
 export type StatModified = (path: string) => Promise<{ mtime: Date | null }>
 
+/** The names in a directory, the part of `Deno.readDir` the facts need; replaceable in tests. */
+export type ListNames = (path: string) => Promise<string[]>
+
+const listNames: ListNames = (path) => Array.fromAsync(Deno.readDir(path), (entry) => entry.name)
+
 /** When `path` was last modified, or `undefined` when it is missing or cannot be read. */
 async function modified(stat: StatModified, path: string): Promise<Date | undefined> {
   try {
@@ -147,6 +169,35 @@ async function modified(stat: StatModified, path: string): Promise<Date | undefi
 }
 
 /**
+ * The newest version after the current one whose upgrade finished here, or cannot be proven not
+ * to have: {@link PostgresDataFacts.newer}. Only a directory with exactly a data directory's name
+ * counts, so one set aside (`postgres20-rolled-back-…`) does not; one without a marker is a failed
+ * upgrade, which rolling back must work from.
+ */
+async function newerUpgrade(list: ListNames): Promise<number | undefined> {
+  let names: string[]
+  try {
+    names = await list(`./.volumes`)
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return undefined
+    throw error
+  }
+  const newer = names.map((name) => Number(/^postgres(\d+)$/.exec(name)?.[1]))
+    .filter((major) => major > CURRENT_MAJOR)
+    .sort((a, b) => b - a)
+  for (const major of newer) {
+    try {
+      const files = await list(dataDir(major))
+      if (files.some((file) => /^upgraded-from-\d+$/.test(file))) return major
+    } catch (error) {
+      if (error instanceof Deno.errors.PermissionDenied) return major
+      throw error
+    }
+  }
+  return undefined
+}
+
+/**
  * Reads the facts from the working directory, which every script takes to be the app's root.
  *
  * Postgres creates `postmaster.pid` in its data directory when it starts and removes it when it
@@ -160,6 +211,7 @@ async function modified(stat: StatModified, path: string): Promise<Date | undefi
  */
 export async function readPostgresDataFacts(
   stat: StatModified = Deno.stat,
+  list: ListNames = listNames,
 ): Promise<PostgresDataFacts> {
   let source: number | undefined
   for (const major of OLDER_MAJORS) {
@@ -187,5 +239,6 @@ export async function readPostgresDataFacts(
     dataExists: (await modified(stat, DATA_DIR)) !== undefined,
     markedFrom,
     markedSourceChanged,
+    newer: await newerUpgrade(list),
   }
 }

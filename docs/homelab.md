@@ -114,6 +114,13 @@ cd /home/spy4x/apps/issuemill &&
   docker restart ringmaster-api ringmaster-worker
 ```
 
+### Upgrade Postgres
+
+A merge that raises the Postgres major version makes every deploy stop at "Starting the app" until
+`deno task db:upgrade` has run in `/home/spy4x/apps/issuemill`. A person runs it, or a session in a
+shell outside the engine's runs, never a lead run. The script holds the engine while it runs:
+[Moving a server to a new Postgres major version](postgres-upgrade.md).
+
 ### After a merge that adds a migration
 
 A merge to `main` reaches this instance through the engine update's next pass, within about five
