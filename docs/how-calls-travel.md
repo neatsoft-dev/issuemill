@@ -33,7 +33,8 @@ An edit of a note's title, from one tab until another tab of a member shows it.
 7. **Worker.** The main lane of the worker's outbox processors (`libs/server/jobs/wiring.ts`,
    [jobs.md](jobs.md#lanes)) reads the committed row and announces it with `pg_notify` on the
    `group_change` channel (`libs/server/groups/group-change-notify.ts`).
-8. **Hint.** The API listens on that channel (`apps/api/services/group-news.ts`) and
+8. **Hint.** The API listens on that channel (`apps/api/services/group-news.ts`), discards its
+   kept overviews and project pages, and
    `notifyGroupChange` (`apps/api/services/realtime.ts`) sends a `change.hint` with the sequence to
    every member's open socket.
 9. **Pull.** The other tab's socket module (`apps/spa/src/realtime/index.ts`) takes the hint and

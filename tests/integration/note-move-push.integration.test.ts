@@ -83,7 +83,10 @@ Deno.test("members of both groups hear that a note moved", async () => {
       sockets.set(userId, socket)
     }
     const news = onlyGroups(realtime, [source, target])
-    const stop = await listenForGroupNews(sql, news.target, () => {})
+    const stop = await listenForGroupNews(sql, news.target, () => {}, {
+      overview: { invalidate() {} },
+      projects: { invalidate() {} },
+    })
     try {
       await notes.move({ fromGroupId: source, toGroupId: target, noteIds: [noteId] }, editor, null)
       const sequences = await sql<{ id: string; sequence: string }[]>`

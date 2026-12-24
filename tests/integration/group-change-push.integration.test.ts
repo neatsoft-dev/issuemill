@@ -17,6 +17,7 @@ interface IdRow extends postgres.Row {
 }
 
 const SETTLE_MS = 5_000
+const NO_KEPT_PAGES = { overview: { invalidate() {} }, projects: { invalidate() {} } }
 
 // NOTIFY is database-wide, not schema-wide. Other integration files run in parallel against the
 // same database, so a listener also hears other processes' changes.
@@ -174,7 +175,7 @@ Deno.test("a committed group change reaches its members' sockets as a hint", asy
       }
       const groupId = uuidV7()
       const news = onlyGroup(realtime, groupId)
-      const stop = await listenForGroupNews(sql, news.target, () => {})
+      const stop = await listenForGroupNews(sql, news.target, () => {}, NO_KEPT_PAGES)
       try {
         await repository.create({ id: groupId, name: "Members only" }, owner)
         await processor.drainOnce()
@@ -225,7 +226,7 @@ Deno.test("a member who loses a group keeps the socket and gets no hint for it a
     realtime.attach(memberSocket, buildAuthData({ user: { id: member } }))
     // The API's listeners, as apps/api/index.ts starts them, kept to this test's group.
     const { target, announced, lost } = onlyGroup(realtime, groupId)
-    const stop = await listenForGroupNews(sql, target, () => {})
+    const stop = await listenForGroupNews(sql, target, () => {}, NO_KEPT_PAGES)
     const hint = (sequence: number) => ({
       kind: "change.hint",
       groupId,

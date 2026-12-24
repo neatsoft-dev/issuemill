@@ -264,6 +264,9 @@ project's page never sends `group`.
    while one of the two is open; Runs reads `/api/engine/runs` and a run's page its run again the
    same way.
 
+A group change, such as a rename, also drops the kept overviews and project pages, which show group
+names. It sends no `engine` hint.
+
 A reconnecting socket pulls everything, the dashboard included, so a change missed while offline
 shows up. There is no polling.
 

@@ -717,13 +717,12 @@ if (config.isDev) {
   )
 }
 
-// Group changes and access losses announced by Postgres become hints on the open sockets.
-await listenForGroupNews(listenSql, realtime, log)
+const keptPages = { overview: overviews, projects: projectOverviews }
+// Group changes and access losses announced by Postgres become hints on the open sockets; a change
+// discards the kept pages first.
+await listenForGroupNews(listenSql, realtime, log, keptPages)
 // A batch of engine changes discards the kept pages and becomes a hint.
-await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log, {
-  overview: overviews,
-  projects: projectOverviews,
-})
+await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log, keptPages)
 // A change to a person's inbox becomes a hint on their sockets; the page reads the count.
 await listenForInboxNews(listenSql, realtime)
 // A picture the worker made ready or refused becomes a hint; the page reads the profile.

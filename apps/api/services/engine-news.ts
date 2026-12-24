@@ -7,6 +7,12 @@ import type { Realtime } from "./realtime.ts"
 /** The part of {@link Realtime} the engine listener calls. */
 export type EngineNewsTarget = Pick<Realtime, "notifyEngineChange">
 
+/** The API's kept pages, which news of a change discards. */
+export interface KeptPages {
+  overview: Pick<FreshCache<unknown>, `invalidate`>
+  projects: Pick<FreshCache<unknown>, `invalidate`>
+}
+
 /** The ids of the people who may read the engine: operators and above, not blocked or deleted. */
 export async function engineReaders(sql: postgres.Sql): Promise<number[]> {
   const rows = await sql<{ id: number }[]>`
@@ -26,10 +32,7 @@ export async function listenForEngineNews(
   readers: () => Promise<number[]>,
   realtime: EngineNewsTarget,
   log: (...data: unknown[]) => void,
-  { overview, projects }: {
-    overview: Pick<FreshCache<unknown>, `invalidate`>
-    projects: Pick<FreshCache<unknown>, `invalidate`>
-  },
+  { overview, projects }: KeptPages,
 ): Promise<() => Promise<void>> {
   let timer: ReturnType<typeof setTimeout> | undefined
   let running = false

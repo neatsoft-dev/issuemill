@@ -3,7 +3,13 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type AdminOverview, DAILY_DAYS, type EngineOverview } from "@domain/engine"
+import { GroupRole } from "@domain/groups"
 import { UserRole } from "@domain/identity"
+import { NotifyStatus } from "@spy4x/realtime"
+import { OutboxProcessor, PostgresOutboxRepository } from "@spy4x/server/outbox"
+import { GroupChangeNotifier } from "@server/groups/group-change-notify.ts"
+import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
+import { listenForGroupNews } from "../../apps/api/services/group-news.ts"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import {
@@ -34,6 +40,7 @@ import {
 } from "@server/engine-overview/testing/fixture.ts"
 import {
   accountInGroup,
+  ENGINE_GROUP,
   engineGroup,
   joinEngineGroup,
   onAccount,
@@ -490,5 +497,51 @@ Deno.test(`Now of a group that owns no project is empty, with every total zero`,
     expect([admin.todayMicros, admin.banner.todayMicros, admin.banner.limitsUsd]).toEqual([0, 0, 0])
     expect(Object.values(admin.kpis).every((value) => value === 0)).toBe(true)
     expect(admin.daily.kinds).toEqual({})
+  })
+})
+
+Deno.test(`after a group held by its limit is renamed, the next read of Now shows the new name`, async () => {
+  await withGroups(async (sql, app, { a, b, empty }) => {
+    const owner = await member(sql, UserRole.OPERATOR, a)
+    await sql`UPDATE group_members SET role = ${GroupRole.ADMIN} WHERE user_id = ${owner}`
+    const admin = await member(sql, UserRole.ADMIN, a, b, empty)
+    const cache = countedCache(app)
+    const heldNames = async () => {
+      const reads = [
+        await nowOf(app, owner, UserRole.OPERATOR, null, cache),
+        await nowOf(app, admin, UserRole.ADMIN, null, cache),
+      ]
+      return reads.map(({ overview }) => overview!.banner.held.find(({ id }) => id === a)?.name)
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let hint!: () => void
+    const hinted = new Promise<void>((resolve, reject) => {
+      hint = resolve
+      timer = setTimeout(() => reject(new Error(`no hint arrived`)), 5_000)
+    })
+    // NOTIFY is database-wide: another test file's group changes arrive here too.
+    const stop = await listenForGroupNews(
+      app,
+      {
+        notifyGroupChange(groupId) {
+          if (groupId === a) hint()
+          return Promise.resolve(NotifyStatus.NoRecipients)
+        },
+        notifyAccessLoss: () => 0,
+      },
+      () => {},
+      { overview: cache, projects: { invalidate: () => {} } },
+    )
+    try {
+      expect(await heldNames()).toEqual([ENGINE_GROUP, ENGINE_GROUP])
+      await new PostgresGroupRepository(app).rename(a, `Renamed`, owner)
+      await new OutboxProcessor(new PostgresOutboxRepository(app), new GroupChangeNotifier(app))
+        .drainOnce()
+      await hinted
+      expect(await heldNames()).toEqual([`Renamed`, `Renamed`])
+    } finally {
+      clearTimeout(timer)
+      await stop()
+    }
   })
 })
