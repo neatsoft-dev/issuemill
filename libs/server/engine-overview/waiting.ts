@@ -43,6 +43,8 @@ export interface AskRecord {
   options: unknown
   context: string
   url: string | null
+  /** Who recorded it (`run:<id>`, `ask:…`, `github:…`, a bare run id in the old mirror). */
+  source: string
   createdAt: Date
 }
 
@@ -142,7 +144,10 @@ export function firstPushAt(
 /**
  * Owner requests without agent failures, triaged requests or copies of the same step,
  * oldest first; asks come before blocked items of the same moment. A decision whose options are
- * not valid is left out. Each row carries its first ask push ({@link firstPushAt}) and its live
+ * not valid is left out. A blocked item is left out when its run has an own decision or action
+ * listed; an `engine:ask` one (source `ask:`) does not stand for it. Of the same unanswered action
+ * twice, the kept copy is an own action of a run holding a blocked item, else any own action, else
+ * the oldest. Each row carries its first ask push ({@link firstPushAt}) and its live
  * answer from `answers`: an ask's by its id, a blocked item's by its issue and the `since` it was
  * blocked at or the reason it was blocked with ({@link sameReason}), so an item blocked again later
  * for another reason waits unanswered.
@@ -171,6 +176,8 @@ export function waitingRows(
   ]))
   const rows: WaitingRow[] = []
   const asked = new Set<string>()
+  // Asks raised with `engine:ask`: they stand for no blocked item and lose to an own copy.
+  const raised = new Set<string>()
   for (const ask of asks) {
     const decision = ask.kind === `decision`
       ? decisionOf(ask.question, ask.options, ask.context)
@@ -178,7 +185,8 @@ export function waitingRows(
     if (ask.kind === `decision` && decision === null) continue
     // A GitHub question's options, parsed from its issue body, are offered as a decision's are.
     const choices = decision?.options ?? (ask.kind === `question` ? choicesOf(ask.options) : [])
-    if (ask.runId && (ask.kind === `decision` || ask.kind === `action`)) asked.add(ask.runId)
+    if (ask.source.startsWith(`ask:`)) raised.add(ask.id)
+    else if (ask.runId && (ask.kind === `decision` || ask.kind === `action`)) asked.add(ask.runId)
     rows.push({
       project: ask.project,
       kind: ask.kind,
@@ -256,7 +264,18 @@ export function waitingRows(
   const manual = new Map(
     candidates.filter((row) => row.kind === `manual`).map((row) => [step(row), row.reason]),
   )
-  const actions = new Set<string>()
+  // Of the same action twice, the copy whose Mark done releases the issue: an own action of a run
+  // that holds a blocked item, then any own action, then an `engine:ask` one.
+  const holding = new Set(blocked.map((item) => item.runId))
+  const rank = (row: WaitingRow) =>
+    raised.has(row.askId!) ? 0 : row.runId && holding.has(row.runId) ? 2 : 1
+  const actionKey = (row: WaitingRow) => JSON.stringify([step(row), row.reason])
+  const actions = new Map<string, WaitingRow>()
+  for (const row of candidates) {
+    if (row.answer || !row.issue || row.kind !== `action`) continue
+    const kept = actions.get(actionKey(row))
+    if (!kept || rank(row) > rank(kept)) actions.set(actionKey(row), row)
+  }
   return candidates.filter((row) => {
     if (row.answer || !row.issue || (row.kind !== `action` && row.kind !== `blocked`)) return true
     const reason = manual.get(step(row))
@@ -266,11 +285,7 @@ export function waitingRows(
     ) {
       return false
     }
-    if (row.kind === `blocked`) return true
-    const key = JSON.stringify([step(row), row.reason])
-    if (actions.has(key)) return false
-    actions.add(key)
-    return true
+    return row.kind === `blocked` || actions.get(actionKey(row)) === row
   }).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
 }
 
@@ -302,7 +317,7 @@ export async function readWaiting(
     (project === null || name === project) && (sees === undefined || sees(name))
   const mirrored = await sql<AskRecord[]>`
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
-      a.created_at AS "createdAt"
+      a.source, a.created_at AS "createdAt"
     FROM engine_asks a
     WHERE a.closed_at IS NULL AND a.source NOT LIKE 'github:%'
       AND NOT EXISTS (SELECT 1 FROM asks o WHERE o.id = a.id)
@@ -312,7 +327,7 @@ export async function readWaiting(
     ORDER BY a.created_at, a.id`
   const own = await sql<AskRecord[]>`
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
-      a.created_at AS "createdAt"
+      a.source, a.created_at AS "createdAt"
     FROM asks a
     WHERE a.closed_at IS NULL AND (a.source LIKE 'github:%' OR a.source LIKE 'ask:%'
       OR (a.kind IN ('action', 'injection') AND a.source = 'run:' || a.run_id::text)

@@ -24,16 +24,17 @@ export const REFUSAL = `design not approved: `
 const REOPENED = `design not approved (reopened): `
 
 /**
- * Where the current decision of an issue stands: `none` when no earlier lead run asked one,
- * `unanswered` without a live answer, `approved` for the first option, `changes` for another
+ * Where the current decision of an issue stands: `none` when no earlier lead run's own answer asked
+ * one, `unanswered` without a live answer, `approved` for the first option, `changes` for another
  * option, and `note` for a live note that picked none.
  */
 export type DesignState = `none` | `unanswered` | `approved` | `changes` | `note`
 
 /**
- * The state of the newest decision ask of a lead run on `issue` that started before `startedAt`,
- * so an Approve on an older decision is never read. The live answer is the one not undone; an
- * answer that `applyAnswers` has not yet applied still counts.
+ * The state of the newest decision that a lead run on `issue`, started before `startedAt`, asked
+ * in its own answer, so an Approve on an older decision is never read. A decision raised with
+ * `engine:ask` is not read. The live answer is the one not undone; an answer that `applyAnswers`
+ * has not yet applied still counts.
  */
 export async function readDesignState(
   sql: postgres.Sql,
@@ -47,7 +48,7 @@ export async function readDesignState(
       AND lower(r.issue) = lower(${issue}) AND r.started_at < ${startedAt}
     LEFT JOIN ask_answers ans ON ans.ask_id = a.id AND ans.undone_at IS NULL
       AND ans.kind = 'answer'
-    WHERE a.kind = 'decision'
+    WHERE a.kind = 'decision' AND a.source = 'run:' || a.run_id::text
     ORDER BY a.created_at DESC, a.id DESC LIMIT 1`
   if (!row) return `none`
   if (!row.answered) return `unanswered`

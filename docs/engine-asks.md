@@ -11,7 +11,8 @@ The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHu
 `ask:…`) and every run's open injection report (the next tick after its
 answer is settled closes these two,
 [Answered session asks](engine-queue.md#answered-session-asks)), a run's own open action, which stands for
-the item blocked on that run, and a run's own decision while its item is blocked on that run. The
+the item blocked on that run, and a run's own decision while its item is blocked on that run. An ask
+raised by `engine:ask` stands for no blocked item: the item stays listed beside it. The
 old engine is switched off, so its GitHub asks are frozen and the new engine's stand for them. Its
 blocked queue items are a live project's `queue_items` (status blocked) and any other project's
 `engine_queue` rows, never both: a live project is one whose `queue_projects` row is out of shadow
@@ -106,7 +107,10 @@ It leaves missing checks, single review failures, the automatic red-head action 
 without an answer to the agents. A specific repeated review question or CI approval stays visible.
 A stopped project defers dispatcher routing and background lead build requests until it resumes.
 A manual issue takes precedence over copies with the same project, issue and title unless they
-give a different reason. Identical actions on that issue with the same context appear once.
+give a different reason. Identical unanswered actions on that issue with the same context appear
+once. The copy shown is the one whose Mark done releases the issue: a run's own action over one
+raised by `engine:ask`, and among own actions the one of a run that holds a blocked item. Otherwise
+the oldest copy shows.
 Live answers stay available for Undo.
 
 ### The sweep's recheck

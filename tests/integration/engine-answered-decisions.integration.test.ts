@@ -5,7 +5,7 @@ import { UserRole } from "@domain/identity"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { type AnswerActor, answerRow, undoAnswer } from "@server/engine-asks/+lib.ts"
+import { type AnswerActor, answerRow, recordAsk, undoAnswer } from "@server/engine-asks/+lib.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import {
@@ -419,6 +419,46 @@ Deno.test(`Now lists a run's open decision blocked on it, a run's open action, a
     })
     expect((await readWaiting(app, `shop`)).rows).toHaveLength(4)
     expect((await readWaiting(app, `seed`)).rows).toHaveLength(0)
+  })
+})
+
+/** Takes `shop` out of shadow mode, so Now reads its blocked items from `queue_items`. */
+const liveShop = (sql: postgres.Sql) =>
+  sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('shop', FALSE, ${NOW})`
+
+Deno.test(`Now keeps a blocked item listed beside its run's engine:ask decision`, async () => {
+  await withSchema(async (sql, app) => {
+    await liveShop(sql)
+    const made = await scene(sql, { answer: null, source: `ask:{run}` })
+    const { rows } = await readWaiting(app)
+    expect(rows.map((row) => [row.kind, row.issue, row.askId])).toEqual([
+      [`decision`, made.issue, made.askId],
+      [`blocked`, made.issue, null],
+    ])
+  })
+})
+
+Deno.test(`Mark done on the one listed copy of a run's action releases its item`, async () => {
+  await withSchema(async (sql, app) => {
+    await liveShop(sql)
+    const made = await scene(sql, { answer: null, kind: `action` })
+    const copy = await recordAsk(sql, new Date(`2026-11-19T08:00:00.000Z`), {
+      project: `shop`,
+      issue: made.issue,
+      runId: made.runId,
+      source: `ask:${made.runId}`,
+      kind: `action`,
+      question: QUESTION,
+      options: [],
+      context: `CI is green`,
+    })
+    expect(copy).not.toBeNull()
+    const { rows } = await readWaiting(app)
+    expect(rows.map((row) => row.kind)).toEqual([`action`])
+    const answered = await answerRow(app, { askId: rows[0].askId! }, await operator(sql), null)
+    expect(answered.outcome).toBe(`answered`)
+    await markDone(sql)
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
   })
 })
 

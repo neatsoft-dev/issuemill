@@ -30,6 +30,7 @@ const ask = (id: string, over: Partial<AskRecord>): AskRecord => ({
   options: [],
   context: `Context ${id}`,
   url: null,
+  source: `run:${RUN}`,
   createdAt: at(Number.parseInt(id, 16) % 24),
   ...over,
 })

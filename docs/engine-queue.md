@@ -2466,12 +2466,12 @@ branch's name never reaches the reason.
 Any answer to a decision queues its item again, a note alone included, so the engine, not the next
 run, holds the line on a design: its build issues are blocked by the design issue on GitHub, and
 they start when it closes. A lead run of an issue labelled `design` **for which a design decision
-was asked**, that is, when an earlier lead run of the issue recorded a `decision` ask, ends `done`
-only when the current decision has a live answer that picked its first option, Approve, with or
-without a note (`design-approval.ts`). The current decision is the newest `decision` ask of a lead
-run on the issue that started before the finishing run, so an Approve on an older decision is
-never read. An issue never asked a decision is not gated, so a `design` issue that needs none works
-as any other.
+was asked**, that is, when an earlier lead run of the issue recorded a `decision` ask in its own
+answer, ends `done` only when the current decision has a live answer that picked its first option,
+Approve, with or without a note (`design-approval.ts`). The current decision is the newest such ask
+of a lead run on the issue that started before the finishing run, so an Approve on an older decision
+is never read. A decision raised with `engine:ask` is not read, whatever its answer. An issue never
+asked a decision is not gated, so a `design` issue that needs none works as any other.
 
 Otherwise `finish` stores the run `failed`, not `done`, with an error event and a reason starting
 `design not approved: ` and one of `the decision has no answer` (an undone answer, a Retry or a

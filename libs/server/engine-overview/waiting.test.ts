@@ -29,6 +29,7 @@ const ask = (over: Partial<AskRecord> = {}): AskRecord => ({
   options: [{ label: `A`, detail: `` }],
   context: `Some context`,
   url: null,
+  source: `run:${RUN}`,
   createdAt: at(2),
   ...over,
 })
@@ -139,6 +140,64 @@ describe(`waitingRows`, () => {
     expect(
       waitingRows([ask({ kind: `question` })], [blocked({ runId: RUN })]).map((row) => row.kind),
     ).toEqual([`blocked`, `question`])
+  })
+
+  it(`keeps a blocked item listed beside its run's engine:ask decision or action`, () => {
+    for (const kind of [`decision`, `action`]) {
+      const rows = waitingRows(
+        [ask({ kind, source: `ask:${RUN}` })],
+        [blocked({ runId: RUN })],
+      )
+      expect(rows.map((row) => row.kind)).toEqual([`blocked`, kind])
+    }
+  })
+
+  it(`hides a blocked item whose run has an own and an engine:ask action, listing both`, () => {
+    const rows = waitingRows([
+      ask({ kind: `action`, question: `Rotate the key`, source: `ask:${RUN}` }),
+      ask({ kind: `action`, question: `Sign in`, createdAt: at(3) }),
+    ], [blocked({ runId: RUN })])
+    expect(rows.map((row) => row.title)).toEqual([`Rotate the key`, `Sign in`])
+  })
+
+  /** An open action of `runId`, raised at `hour` by `source`; its id ends in `id`. */
+  const action = (id: string, hour: number, source: string, runId: string | null = RUN) =>
+    ask({ id, kind: `action`, runId, source, createdAt: at(hour) })
+  /** The asks listed when `copies` of one action wait and `held` names the blocked item's run. */
+  const kept = (copies: AskRecord[], held: string | null = null) =>
+    waitingRows(copies, held === null ? [] : [blocked({ runId: held })])
+      .flatMap((row) => row.askId ?? [])
+
+  it(`keeps a run's own action over an older engine:ask copy of the same run`, () => {
+    expect(kept([action(`ask`, 2, `ask:${RUN}`), action(`own`, 3, `run:${RUN}`)]))
+      .toEqual([`own`])
+  })
+
+  it(`keeps a run's own action over a newer engine:ask copy`, () => {
+    expect(kept([action(`own`, 2, `run:${RUN}`), action(`ask`, 3, `ask:${RUN}`)]))
+      .toEqual([`own`])
+  })
+
+  it(`keeps a run's own action over an older session copy`, () => {
+    expect(kept([action(`session`, 2, `ask:session`, null), action(`own`, 3, `run:${RUN}`)]))
+      .toEqual([`own`])
+  })
+
+  it(`keeps the older of two engine:ask copies`, () => {
+    expect(kept([action(`old`, 2, `ask:session`, null), action(`new`, 3, `ask:${RUN}`)]))
+      .toEqual([`old`])
+  })
+
+  it(`keeps the own action of the run that holds the blocked item`, () => {
+    expect(kept([
+      action(`a`, 2, `run:${RUN}`),
+      action(`b`, 3, `run:${OTHER_RUN}`, OTHER_RUN),
+    ], OTHER_RUN)).toEqual([`b`])
+  })
+
+  it(`keeps the older of two own actions when neither run holds a blocked item`, () => {
+    expect(kept([action(`a`, 2, `run:${RUN}`), action(`b`, 3, `run:${OTHER_RUN}`, OTHER_RUN)]))
+      .toEqual([`a`])
   })
 
   it(`does not let an invalid decision hide its blocked item`, () => {

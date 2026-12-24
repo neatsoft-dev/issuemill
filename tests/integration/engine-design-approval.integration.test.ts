@@ -55,12 +55,21 @@ async function earlierLead(sql: postgres.Sql, issue: string, agoMs: number): Pro
   return id
 }
 
-/** A decision ask of run `runId` created `agoMs` before {@link T0}, kind `kind`; answers its id. */
-async function askOf(sql: postgres.Sql, runId: string, agoMs: number, kind = `decision`) {
+/**
+ * A decision ask of run `runId` created `agoMs` before {@link T0}, kind `kind`, recorded by the
+ * run's own answer (`by` `run`) or raised by `engine:ask` (`by` `ask`); answers its id.
+ */
+async function askOf(
+  sql: postgres.Sql,
+  runId: string,
+  agoMs: number,
+  kind = `decision`,
+  by: `run` | `ask` = `run`,
+) {
   const id = uuidV7()
   await sql`INSERT INTO asks (id, project, issue, run_id, source, kind, question, options,
       created_at)
-    VALUES (${id}, 'shop', ${ISSUE}, ${runId}, ${`run:${runId}`}, ${kind}, ${`Design ${id}?`},
+    VALUES (${id}, 'shop', ${ISSUE}, ${runId}, ${`${by}:${runId}`}, ${kind}, ${`Design ${id}?`},
       ${sql.json(OPTIONS)}, ${new Date(T0.getTime() - agoMs)})`
   return id
 }
@@ -142,6 +151,52 @@ Deno.test(`only a decision ask of a lead run of the same issue counts`, async ()
     expect(await stateNow(sql)).toBe(`none`)
   })
 })
+
+/**
+ * What an earlier lead run's own decision and a later `engine:ask` one leave the gate reading:
+ * the answers' option indexes, `null` for no answer and `undefined` for no own decision.
+ */
+const STAND_INS = [
+  {
+    name: `an engine:ask approval is no design approval when the run asked none`,
+    own: undefined,
+    ask: 0,
+    state: `none`,
+  },
+  {
+    name: `a newer engine:ask approval does not answer the run's open decision`,
+    own: null,
+    ask: 0,
+    state: `unanswered`,
+  },
+  {
+    name: `a newer engine:ask approval does not overrule asked changes`,
+    own: 1,
+    ask: 0,
+    state: `changes`,
+  },
+  {
+    name: `a newer open engine:ask decision leaves the run's approval standing`,
+    own: 0,
+    ask: null,
+    state: `approved`,
+  },
+] as const
+
+for (const { name, own, ask, state } of STAND_INS) {
+  Deno.test(name, async () => {
+    await withSchema(async (sql) => {
+      const run = await earlierLead(sql, ISSUE, 2 * HOUR)
+      if (own !== undefined) {
+        const id = await askOf(sql, run, 2 * HOUR)
+        if (own !== null) await answerTo(sql, id, { index: own })
+      }
+      const raised = await askOf(sql, run, HOUR, `decision`, `ask`)
+      if (ask !== null) await answerTo(sql, raised, { index: ask })
+      expect(await stateNow(sql)).toBe(state)
+    })
+  })
+}
 
 /** The engine over fakes with the real gate and settle, and a `claude` whose answer is `done`. */
 function world(
