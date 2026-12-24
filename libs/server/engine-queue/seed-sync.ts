@@ -11,8 +11,7 @@
 import type postgres from "postgres"
 import { install } from "@server/engine-settings/install.ts"
 import { ALL_OPEN_MAX, type GitHub, type Texted } from "./github.ts"
-import { liveRepos } from "./live-red-main.ts"
-import { readOwnPause } from "./own-settings.ts"
+import { eachRepo, hostHourlyDeps, hourly, type HourlyDeps, messageOf } from "./hourly.ts"
 
 /** What starts every line the step logs. */
 const SOURCE = `seed-sync`
@@ -20,8 +19,6 @@ const SOURCE = `seed-sync`
 const SEED_REPO = `spy4x/seed`
 /** The fewest commits behind Seed that get a sync issue, and the step at which its title follows. */
 export const SYNC_AT = 50
-/** The least time between two starts of the step. */
-const EVERY_MS = 60 * 60 * 1000
 
 /** The title the engine files and renames. */
 const ENGINE_TITLE = /^Seed sync: (\d+) commits behind$/
@@ -45,8 +42,6 @@ type Lag = { commit: string; behind: number } | { behind: null; why: string }
 
 /** The reads a lag needs. */
 type LagReads = Pick<GitHub, `mainFile` | `commitsBehind`>
-
-const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 /**
  * The lag of `repo`, or `null` when it is not built on Seed. A repository of another owner, such as
@@ -113,17 +108,8 @@ the work starts. If you split the work into steps, start each step's title with 
 }
 
 /** What the step needs from the machine. */
-export interface SeedSyncDeps {
+export interface SeedSyncDeps extends HourlyDeps {
   github: LagReads & Pick<GitHub, `allOpenIssueTexts` | `createIssue` | `renameIssue`>
-  /** Why the own pause holds the engine, or `null`. */
-  paused(): Promise<string | null>
-  /** The repositories of the live projects, `owner/repo`, any owner's. */
-  repos(): Promise<string[]>
-  /** Now, in epoch milliseconds. */
-  now(): number
-  log(line: string): void
-  /** Once aborted, no further app is started. */
-  signal: AbortSignal
 }
 
 /** The deps on this host's Postgres, through `github`. */
@@ -133,14 +119,7 @@ export function hostSeedSyncDeps(
   log: (line: string) => void,
   signal: AbortSignal,
 ): SeedSyncDeps {
-  return {
-    github,
-    paused: () => readOwnPause(sql),
-    repos: () => liveRepos(sql),
-    now: () => Date.now(),
-    log,
-    signal,
-  }
+  return { github, ...hostHourlyDeps(sql, log, signal) }
 }
 
 /**
@@ -184,30 +163,13 @@ async function settle(repo: string, deps: SeedSyncDeps): Promise<void> {
 }
 
 /**
- * The step a pass awaits: every live repository, one after another, at most once an hour. The hour
- * is kept in memory, so a restart checks again. While the own pause is set nothing is read and the
- * hour is not used up. One repository's failure is a log line and never stops the next. Never
- * throws.
+ * The step a pass awaits, at most once an hour (`hourly.ts`): every live repository, one after
+ * another. One repository's failure is a log line and never stops the next. Never throws.
  */
 export function hourlySeedSyncs(deps: SeedSyncDeps): () => Promise<void> {
-  let last: number | null = null
-  return async () => {
-    const now = deps.now()
-    // A clock moved back leaves `last` ahead of `now`, which must not hold the step.
-    if (last !== null && last <= now && now - last < EVERY_MS) return
-    let repos: string[]
-    try {
-      if (await deps.paused()) return
-      repos = await deps.repos()
-    } catch (error) {
-      return deps.log(`${SOURCE}: live projects not read: ${messageOf(error)}`)
-    }
-    last = now
-    for (const repo of repos) {
-      if (deps.signal.aborted) return
-      await settle(repo, deps).catch((error) =>
-        deps.log(`${SOURCE}: ${repo} failed: ${messageOf(error)}`)
-      )
-    }
-  }
+  return hourly(
+    SOURCE,
+    deps,
+    (repos) => eachRepo(SOURCE, deps, repos, (repo) => settle(repo, deps)),
+  )
 }

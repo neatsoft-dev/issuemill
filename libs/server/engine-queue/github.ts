@@ -15,8 +15,10 @@
  *   live red main (`live-red-main.ts`);
  * - {@link GitHub.reopenIssue}: a design closed before the owner approved it (`design-approval.ts`);
  * - {@link GitHub.createIssue}: the fix issue of a live red main, an owner's note filed as an
- *   issue (`owner-notes.ts`) and an app's Seed sync (`seed-sync.ts`);
- * - {@link GitHub.renameIssue}: the commit count in the title of a Seed sync (`seed-sync.ts`);
+ *   issue (`owner-notes.ts`), an app's Seed sync (`seed-sync.ts`) and library upgrade
+ *   (`library-upgrade.ts`);
+ * - {@link GitHub.renameIssue}: the commit count in the title of a Seed sync (`seed-sync.ts`) and
+ *   the version in a library upgrade's (`library-upgrade.ts`);
  * - {@link GitHub.removeLabel}: the close-out after a merge (`close-out.ts`), an answered decision
  *   or Mark done (`answered.ts`), and an answer posted on GitHub (`answer-comments.ts`);
  * - {@link GitHub.commentIssue}: the close-out after a merge, an answer posted on GitHub, and the

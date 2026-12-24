@@ -2065,6 +2065,36 @@ A count or a list that cannot be read, or a write GitHub refuses, is a log line,
 repository is still checked. The [daily report](engine-report.md#what-the-report-says) shows each
 app's count.
 
+### Library upgrades
+
+A feature that finds halfway through that it needs a big library upgrade loses hours, so the
+dispatcher files the upgrade as its own issue. At most once an hour, before a pass, it reads each
+live project's repository whose owner is the installation's, with the pause and the hour as in Seed
+syncs (`libs/server/engine-queue/library-upgrade.ts`).
+
+A repository with a release recipe, `.ringmaster/release.json`, is a library. Its newest version is
+what JSR has for the first package of the recipe, and its upgrade notes are the `## x.y.z` sections
+of `CHANGELOG.md` with a `### Upgrade` heading. Every other repository is an app of it when an entry
+of `imports` in its root `deno.json` or `deno.jsonc` has a package of the recipe as its key and pins
+that package at an exact version. The lowest such pin counts; a key under another name and a range
+do not. The upgrade's target is the higher of the newest version's new major (`19.0.0`) and the
+newest noted version above the pin, up to the newest on JSR. With neither, nothing is filed.
+
+An issue of the owner's is this library's upgrade when its body has
+`<!-- library-upgrade <owner/repo> -->` alone on a line, or its title starts with
+`Library upgrade: <name>` or reads `build(deps): take <name>` (also `chore(deps)`, `bump` and a `!`
+before the colon), in any letter case.
+
+- **None open:** it files `Library upgrade: <name> <target>`, labelled `enhancement` and
+  `p1-tooling`, unless an issue of that title at the target or past it was closed as not planned
+  or as a duplicate.
+- **The engine's own is open**, its title exactly in that form: a higher target renames the newest.
+  The body is never written.
+- **Any other upgrade issue of the library is open:** it is left alone and nothing is filed.
+
+A recipe, a version, a manifest or a list that cannot be read, or a write GitHub refuses, is a log
+line, and the next library or app is still checked.
+
 ### Trouble pushes
 
 Near the end of each pass, before the milestone and standstill pushes, the dispatcher reads the
@@ -2929,8 +2959,8 @@ The Priorities page shows each repository's newest done planning run's `order` a
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
 pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
-`live-red-main.ts` reads main of each live project, `seed-sync.ts` files an app's Seed sync, and
-`trouble-pushes.ts` sends the trouble pushes and `standstill.ts` the standstill pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and
+`live-red-main.ts` reads main of each live project, `seed-sync.ts` files an app's Seed sync,
+`library-upgrade.ts` its library upgrades, and `trouble-pushes.ts` sends the trouble pushes and `standstill.ts` the standstill pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and
 `release-publish.ts`; `release-stop.ts` holds how each of them retries, waits and fails, and
 resolves a failed release, and `landed.ts` settles the item or hands it to a lead. The tick takes no runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may
 run `gh`, `/usr/bin/cat` and `gitleaks` and nothing else (`--allow-run=gh,/usr/bin/cat,gitleaks`),

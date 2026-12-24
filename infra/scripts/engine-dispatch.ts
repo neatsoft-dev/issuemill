@@ -21,7 +21,8 @@
  * minutes for the pass's first 2 hours. All beats stop while a merge chain part runs past 2 hours
  * ({@link watchdogBeat}, {@link loopDeps}). Once a day, before a pass, it sweeps the worktrees
  * of ended PRs (`close-out.ts`, `sweepWorktrees`). Once an hour, before a pass, it files a Seed
- * sync for an app far behind (`seed-sync.ts`). Each poll, pass or none, it records whether pushes
+ * sync for an app far behind (`seed-sync.ts`) and a library upgrade for an app that misses one
+ * (`library-upgrade.ts`). Each poll, pass or none, it records whether pushes
  * are on and sends the test pushes the API recorded
  * (`engine-pushes/state.ts`, docs/engine-pushes.md, "Push state and test pushes").
  *
@@ -55,6 +56,10 @@ import { releasePublisher } from "../../libs/server/engine-queue/release-publish
 import { releaseResolver } from "../../libs/server/engine-queue/release-stop.ts"
 import { releaseTagger } from "../../libs/server/engine-queue/release-tag.ts"
 import { runtimeScratchFiles, scrubbedRun } from "../../libs/server/engine-queue/scratch-tree.ts"
+import {
+  hostLibraryUpgradeDeps,
+  hourlyLibraryUpgrades,
+} from "../../libs/server/engine-queue/library-upgrade.ts"
 import { hostSeedSyncDeps, hourlySeedSyncs } from "../../libs/server/engine-queue/seed-sync.ts"
 import {
   LEAD_BRIEF_FILE,
@@ -308,6 +313,9 @@ export async function main(signal: AbortSignal): Promise<number> {
     const seedSyncs = hourlySeedSyncs(
       hostSeedSyncDeps(sql, tick.github, console.log, signal),
     )
+    const libraryUpgrades = hourlyLibraryUpgrades(
+      hostLibraryUpgradeDeps(sql, tick.github, console.log, signal),
+    )
     const mainQueue = new Map<string, string>()
     const previousBases = new Map<string, string[]>()
     await dispatch({
@@ -317,6 +325,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       pass: async (replaceStandby) => {
         for (const line of await sweep()) console.log(`sweep: ${line}`)
         await seedSyncs()
+        await libraryUpgrades()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
           { ...tick, replaceStandby, mainQueue, previousBases, updates },
