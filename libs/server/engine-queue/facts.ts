@@ -10,12 +10,15 @@
  * `|`, `;`, `&`, `<`, `>`, `$` or backtick is refused, and a lead that needs a pipe writes
  * `bash -c '…'` itself. Every output is masked by `scrubCommand` and each fact's section passes the
  * engine's secret scan before anything reaches GitHub; a section the scan flags stops the write and
- * is named.
+ * is named. So does a fact that proves nothing: a failed command or empty output, or, for a command
+ * the facts file starts with `! ` to expect that, a success with output; and any command that timed
+ * out, was killed or did not start.
  *
  * Only the text between {@link BEGIN} and {@link END} changes; the rest of the body stays byte for
  * byte. A body without the markers gets the block appended. Before any fact runs, a body whose
- * "What changed" or "Checks" bullet names no fact of the file (`(fact: <name>)`, or `(fact: none)`),
- * or whose Checks bullet is not labelled with the head (`(at <short head>)`), is refused.
+ * "What changed" or "Checks" bullet names no fact of the file (`(fact: <name>)`, or `(fact: none)`
+ * under "What changed" only), or whose Checks bullet is not labelled with the head
+ * (`(at <short head>)`), is refused.
  *
  * @module
  */
@@ -72,6 +75,8 @@ export interface Fact {
   name: string
   command: string
   argv: string[]
+  /** The command starts with `! `: a non-zero exit or empty output is what it should give. */
+  expectsNothing: boolean
 }
 
 /** A fact after its command ran. */
@@ -79,6 +84,8 @@ export interface FactResult extends Fact {
   /** `exit <n>`, `timed out after <s> s`, `killed by <signal>` or `did not start: <why>`. */
   status: string
   output: string
+  /** Why the run proves nothing, as the refusal says it; absent when it does. */
+  unproven?: string
 }
 
 /** The fields `gh pr view` reads. */
@@ -88,11 +95,15 @@ const Pull = type({ author: { login: `string` }, headRefOid: `string`, body: `st
 const SHELL_SYNTAX = /[|;&<>$`]/
 /** Glob characters; unquoted, a shell would expand them, and here they would stay literal. */
 const GLOB = /[*?[]/
+/** The characters a backslash escapes inside double quotes, as in a shell. */
+const DOUBLE_QUOTED_ESCAPES = new Set([`"`, `\\`, `$`, `\``])
 
 /**
  * Splits one command into its argument list as a shell would for plain words: whitespace
- * separates, `'…'` is literal, `"…"` keeps `\"` and `\\` escapes, a backslash outside quotes
- * escapes the next character. Throws on an unclosed quote and on unquoted shell syntax or glob.
+ * separates, `'…'` is literal, `"…"` drops the backslash before `"`, `\`, `$` and a backtick and
+ * keeps it before anything else, a backslash outside quotes escapes the next character. An
+ * unescaped `$` or backtick inside quotes stays literal. Throws on an unclosed quote and on
+ * unquoted shell syntax or glob.
  */
 export function splitCommand(command: string): string[] {
   const argv: string[] = []
@@ -109,7 +120,7 @@ export function splitCommand(command: string): string[] {
     } else if (c === `"`) {
       started = true
       for (i++; i < command.length && command[i] !== `"`; i++) {
-        if (command[i] === `\\` && (command[i + 1] === `"` || command[i + 1] === `\\`)) i++
+        if (command[i] === `\\` && DOUBLE_QUOTED_ESCAPES.has(command[i + 1])) i++
         word += command[i]
       }
       if (i >= command.length) throw new Error(`unclosed " quote`)
@@ -136,7 +147,9 @@ export function splitCommand(command: string): string[] {
 /**
  * The facts of a facts file: one `name: command` per line, the name before the first colon followed
  * by a space or tab, so a name may hold a colon (`hooks:install task`). Blank lines and lines
- * starting with `#` are skipped. Throws naming the line of the first bad one.
+ * starting with `#` are skipped. A command starting with `!` and whitespace expects nothing
+ * ({@link Fact.expectsNothing}): `command` keeps the `!`, `argv` does not. Throws naming the line of
+ * the first bad one.
  */
 export function parseFacts(text: string): Fact[] {
   const facts: Fact[] = []
@@ -149,9 +162,11 @@ export function parseFacts(text: string): Fact[] {
     if (colon < 0 || !name || !command) {
       throw new Error(`line ${index + 1}: expected "name: command"`)
     }
+    if (command === `!`) throw new Error(`line ${index + 1}: no command after "!"`)
+    const expectsNothing = /^!\s/.test(command)
     try {
-      const argv = splitCommand(command)
-      facts.push({ name, command, argv })
+      const argv = splitCommand(expectsNothing ? command.slice(1) : command)
+      facts.push({ name, command, argv, expectsNothing })
     } catch (error) {
       throw new Error(`line ${index + 1}: ${(error as Error).message}`)
     }
@@ -310,11 +325,11 @@ function withoutInlineCode(text: string): string {
 /**
  * What a reviewer would reject in the "What changed" and "Checks" sections of `body`, one text per
  * problem (none: fine). Every list item there must carry `(fact: <name>)` for a name in `names`, or
- * `(fact: none)`; every Checks item must also carry `(at <sha>)`, a prefix of `head`. A section runs
- * to the next heading. The Facts block, fenced code and inline code are skipped; a fence closes
- * only on its own character, as long as its opener. An item goes on past blank lines while the next
- * line is indented under its marker, and a fenced block indented under it does not end it. Cost is
- * linear in the text.
+ * `(fact: none)` under "What changed"; a Checks item may not say `(fact: none)`, and must also carry
+ * `(at <sha>)`, a prefix of `head`. A section runs to the next heading. The Facts block, fenced
+ * code and inline code are skipped; a fence closes only on its own character, as long as its opener.
+ * An item goes on past blank lines while the next line is indented under its marker, and a fenced
+ * block indented under it does not end it. Cost is linear in the text.
  */
 export function checkClaims(body: string, names: ReadonlySet<string>, head: string): string[] {
   const bullets: { section: string; lines: string[] }[] = []
@@ -363,6 +378,12 @@ export function checkClaims(body: string, names: ReadonlySet<string>, head: stri
       }
     }
     if (section !== `Checks`) continue
+    if (refs.includes(`none`)) {
+      problems.push(
+        `${said} says (fact: none): save the check's output to a file and name a fact that ` +
+          `prints its end; put what was not run in a sentence, not a list item`,
+      )
+    }
     const labels = [...text.matchAll(COMMIT_LABEL)].map((m) => m[1].toLowerCase())
     if (!labels.length) problems.push(`${said} has no (at <short head>) label`)
     for (const label of labels) {
@@ -374,12 +395,33 @@ export function checkClaims(body: string, names: ReadonlySet<string>, head: stri
   return problems
 }
 
-/** Runs `fact` in `cwd` and records its status and combined output. */
+/**
+ * Why the run `out` of `fact` proves nothing, or undefined when it does. A command that did not
+ * finish (`timedOut`, killed, not started) never proves anything, marked or not.
+ */
+function unproven(
+  fact: Fact,
+  out: RunCommandResult,
+  timedOut: boolean,
+  status: string,
+): string | undefined {
+  if (timedOut || out.signal || out.error) return status
+  const failed = out.code !== 0
+  const printed = stripEscapes(out.stdout + out.stderr).trim() !== ``
+  if (fact.expectsNothing) {
+    return !failed && printed ? `exit 0 with output, though marked "!"` : undefined
+  }
+  if (failed) return status
+  return printed ? undefined : `exit 0, no output`
+}
+
+/** Runs `fact` in `cwd` and records its status, combined output and whether it proves anything. */
 async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactResult> {
   const ms = deps.factTimeoutMs ?? FACT_TIMEOUT_MS
   const timeout = AbortSignal.timeout(ms)
   const out = await deps.exec(fact.argv, { cwd, signal: timeout, clean: true })
-  const status = out.signal && timeout.aborted
+  // A command that trapped the timeout's signal exits by itself, so the signal alone does not tell.
+  const status = timeout.aborted
     ? `timed out after ${ms / 1000} s`
     : out.signal
     ? `killed by ${out.signal}`
@@ -388,7 +430,12 @@ async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactRe
     : `exit ${out.code}`
   const stderr = out.error ? `` : out.stderr.trimEnd()
   const output = [out.stdout.trimEnd(), stderr && `stderr:\n${stderr}`].filter(Boolean).join(`\n`)
-  return { ...fact, status, output: tailOutput(stripEscapes(output)) }
+  return {
+    ...fact,
+    status,
+    output: tailOutput(stripEscapes(output)),
+    unproven: unproven(fact, out, timeout.aborted, status),
+  }
 }
 
 /** The command's outcome: what it prints and its exit code. */
@@ -445,7 +492,8 @@ function parseArgs(args: string[]): { pr: number; file: string; worktree?: strin
  * nothing, when the file is tracked in the worktree, the PR's author is not the owner (`ENGINE_OWNER`), the
  * worktree's HEAD is not the PR's head or has uncommitted changes, the markers are broken, a
  * "What changed" or "Checks" bullet is unbacked or stale ({@link checkClaims}), the secret scan
- * flags a fact, or the PR changed while the facts ran.
+ * flags a fact, a fact proves nothing (every fact has run first; each bad one is named with its
+ * status, never its output), or the PR changed while the facts ran.
  */
 export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcome> {
   const parsed = parseArgs(args)
@@ -484,12 +532,21 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
 
     const sections: string[] = []
     const flagged: string[] = []
+    const empty: string[] = []
     for (const fact of facts) {
-      const section = renderFact(await runFact(fact, tree, deps))
+      const result = await runFact(fact, tree, deps)
+      const section = renderFact(result)
       if (!await deps.scan(section)) flagged.push(fact.name)
+      if (result.unproven) empty.push(`${fact.name}: ${result.unproven}`)
       sections.push(section)
     }
     if (flagged.length) return refuse(`the secret scan flagged: ${flagged.join(`, `)}`)
+    if (empty.length) {
+      return refuse(
+        `these facts prove nothing (start the command with "! " when a failure or no output is ` +
+          `expected):\n- ${empty.join(`\n- `)}`,
+      )
+    }
 
     const now = await viewPull(deps, pr, repo)
     if (now.headRefOid !== pull.headRefOid || now.body !== pull.body) {

@@ -110,7 +110,7 @@ Settle these in the brief:
 - Before reporting, re-read every claim in the PR body and new comments against
   code or a measurement, give each fact its own line in the facts file, and grep
   every path and test name. Each "What changed" or "Checks" bullet ends with
-  `(fact: <name>)` or `(fact: none)`; a Checks bullet also with `(at <short head>)`. Grep the
+  `(fact: <name>)` or `(fact: none)`; a Checks bullet with a name and `(at <short head>)`. Grep the
   docs for the issue number and lists now untrue, docs and comments for the replaced behaviour's
   names and phrases; fix each hit in the same PR. After a conflict,
   check each comment still sits above its line.

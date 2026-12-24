@@ -402,13 +402,16 @@ deno task engine:facts 603 ~/notes/facts-603.txt --worktree /srv/code/worktrees/
 
 The facts file is the lead's own, outside every worktree: one `name: command` per line, the name
 before the first colon followed by a space or tab, so a name may hold a colon
-(`hooks:install task`); blank lines and lines starting with `#` are skipped.
+(`hooks:install task`); blank lines and lines starting with `#` are skipped. A command starting with
+`! `, as in a shell, says that a non-zero exit or empty output is expected; the written block shows
+the `!`, and `!` with no command after it is a bad line.
 
 ```text
 # facts for ringmaster#543
 task exists: grep -n engine:facts deno.jsonc
 head: git log -1 --format=%H
 first lines: bash -c 'grep -n BEGIN libs/server/engine-queue/facts.ts | head -3'
+no caller left: ! git grep -n oldName -- apps
 ```
 
 The command runs each fact in the worktree (`--worktree`, else the folder it was called from), one
@@ -423,8 +426,8 @@ lines within 3,000 characters. They are masked together with the four non-blank 
 cut, so a secret whose name is cut away from its value is still hidden. A marker counts only on a line of
 its own, so a sentence that names it is left alone. The first run appends the block; later runs
 replace only what lies between the markers, so the rest of the body stays byte for byte. It prints one line and exits 0 when it
-wrote, 1 with `facts not written: <reason>` when it refused (a claims refusal adds one line per
-problem):
+wrote, 1 with `facts not written: <reason>` when it refused (a refusal of claims or of facts that
+prove nothing adds one line per problem):
 
 - **The facts file is tracked in the worktree.** The PR's own branch would then supply the commands.
   The commands come only from the lead's local file, never from the PR body or any GitHub text,
@@ -434,10 +437,17 @@ problem):
   output would not be the head's.
 - **A line is not `name: command`, or a command holds an unquoted `|`, `;`, `&`, `<`, `>`, `$`,
   backtick, or glob `*`, `?` or `[`.** No shell runs a command: it is split into words, `'…'` and
-  `"…"` quoting as a shell would, so a glob would stay literal. A fact that needs a pipe or a glob
+  `"…"` quoting as a shell would, so a glob would stay literal. Inside `"…"` a backslash is dropped
+  before `"`, `\`, `$` and a backtick and kept before anything else (`\n`, `\.`, `\|`); an
+  unescaped `$` or backtick there stays literal. A fact that needs a pipe or a glob
   is written `bash -c '…'` by the lead, in the local file only.
 - **The secret scan flags a fact**, named in the reason. Every command and output is masked with
   `scrubCommand` from `@spy4x/platform` first, then each fact passes `gitleaks`, as a push does.
+- **A fact proves nothing.** A command without `!` exited non-zero, or exited 0 and printed nothing
+  (whitespace and terminal colours are nothing). A command with `!` exited 0 and printed something.
+  Either kind timed out, was killed or did not start: it never finished, so `!` does not accept it.
+  Every fact runs first; the reason then names each bad one with its status, never its output. The
+  secret scan's refusal comes before this one.
 - **The PR body has broken markers**, or the PR's head or body changed while the facts ran.
 - **A claim in the body is unbacked or stale.** The reason is `the body's claims need fixing:`
   and one line per problem; no fact has run yet (see below).
@@ -447,9 +457,12 @@ problem):
 Before it runs anything, the command reads the body's "What changed" and "Checks" sections: a
 heading of any level with exactly that text (`## Checks ##` and `## **Checks**` do not count), in
 any case, up to the next heading. Every list item there (nested ones too, its continuation lines
-included) must name the fact it rests on, as `(fact: <name>)` with a name from the facts file, or
-`(fact: none)` when there is nothing to check. One marker holds one name: use a marker for each
-fact, since `(fact: a, b)` is one unknown name.
+included) must name the fact it rests on, as `(fact: <name>)` with a name from the facts file. A
+"What changed" item may say `(fact: none)` when there is nothing to check; a Checks item may not.
+Save the check's output to a file and name a fact that prints its end, and put what was not run in
+a sentence, not a list item. A check that ran longer than 180 seconds is backed the same way: a
+fact that prints the end of its saved log. One marker holds one name: use a marker for each fact,
+since `(fact: a, b)` is one unknown name.
 Every Checks item must also say which commit it ran on with `(at <sha>)`, 7 to 40 hex characters
 that start the PR's head, so a fix commit or a merge of `main` forces the results to be rerun or
 relabelled. The Facts block and fenced code are skipped, and a body with neither heading passes.
@@ -464,8 +477,8 @@ relabelled. The Facts block and fenced code are skipped, and a body with neither
 - `deno task test libs/server/engine-queue/facts.test.ts`: 48 passed (fact: facts-tests) (at 1a2b3c4)
 ```
 
-A fact whose command fails is written with its exit code: that is a fact too, and it still backs a
-claim. The lead fixes the body and reruns until the command exits 0, before a reviewer starts.
+A command that fails or prints nothing backs no claim unless its line starts with `! `. The lead
+fixes the body or the facts file and reruns until `engine:facts` exits 0, before a reviewer starts.
 
 ## From the API
 

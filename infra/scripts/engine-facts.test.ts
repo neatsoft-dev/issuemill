@@ -1,8 +1,18 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
+import { runCommand } from "@spy4x/platform/server/run-command"
+import { parseFacts } from "../../libs/server/engine-queue/facts.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { FACT_ENV_NAMES, factEnv, PERMISSIONS } from "./engine-facts.ts"
+
+Deno.test(`a double-quoted search for a word in escaped backticks finds its line`, async () => {
+  const [fact] = parseFacts(
+    `found: git grep -h "as \\\`engine-facts\\\`" -- docs/engine-runs.md`,
+  )
+  const out = await runCommand(fact.argv)
+  expect(out.stdout).toContain(`as \`engine-facts\``)
+})
 
 Deno.test(`the engine:facts task holds exactly the permissions its script names`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
