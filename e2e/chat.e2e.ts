@@ -220,6 +220,28 @@ test.describe("the chat", () => {
       await row.getByRole(`button`, { name: `Remove image` }).click()
       await expect(row).toHaveCount(0)
 
+      // Ask while the upload is held: "Cancel upload" is one Tab away, and nothing is sent.
+      const held = Promise.withResolvers<void>()
+      await page.route(`**/api/engine/chat-images`, async (route) => {
+        await held.promise
+        await route.continue()
+      }, { times: 1 })
+      await input.fill(`Never sent, ${tag}`)
+      await picker.setInputFiles(file)
+      await page.locator("[data-e2e=chat-ask]").click()
+      const cancel = page.getByRole(`button`, { name: `Cancel upload` })
+      await expect(cancel).toBeVisible()
+      await page.keyboard.press(`Tab`)
+      await expect(cancel).toBeFocused()
+      await page.keyboard.press(`Enter`)
+      await expect(cancel).toHaveCount(0)
+      await expect(input).toBeFocused()
+      await expect(input).toHaveValue(`Never sent, ${tag}`)
+      await expect(row).toHaveCount(0)
+      await expect(page).toHaveURL(/\/chat$/)
+      expect(await violationsInMain(page), `a cancelled upload at 390 px`).toEqual([])
+      held.resolve()
+
       // Pasted into the question, without text in the clipboard.
       await input.fill(`What is in this picture, ${tag}?`)
       await input.evaluate((field, data) => {

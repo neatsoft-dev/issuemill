@@ -807,6 +807,86 @@ describe(`attach an image`, () => {
     expect(removed).toBe(1)
   })
 
+  const cancelUpload = () => one(`chat-upload-cancel`) as unknown as HTMLButtonElement | null
+  const uploading = { id: null, uploading: true }
+
+  async function cancel() {
+    expect(cancelUpload()).not.toBeNull()
+    await act(() => cancelUpload()!.click())
+  }
+
+  for (const [pending, upload] of [[true, false], [false, true], [false, false]]) {
+    it(`draws no Cancel upload with pending ${pending} and uploading ${upload}`, async () => {
+      await mount(newChat({ pending, image: { id: IMAGE, uploading: upload } }))
+      expect(cancelUpload()).toBeNull()
+    })
+  }
+
+  it(`offers Cancel upload, outside the disabled form, while a question waits for it`, async () => {
+    let removed = 0
+    await mount(newChat({ pending: true, image: uploading, onRemoveImage: () => removed++ }))
+    expect(cancelUpload()?.textContent).toBe(`Cancel upload`)
+    expect(cancelUpload()?.closest(`fieldset[disabled]`)).toBeNull()
+    expect(said()).toBe(
+      `Your question will be sent once the image uploads. To stop, use Cancel upload.`,
+    )
+    await cancel()
+    expect(removed).toBe(1)
+  })
+
+  for (
+    const [name, left] of [
+      [`no earlier image`, null],
+      [`the earlier image back`, { id: IMAGE, uploading: false }],
+    ] as const
+  ) {
+    it(`says the upload was cancelled, with ${name}, and focuses the question`, async () => {
+      await mount(newChat({ pending: true, image: uploading }))
+      await cancel()
+      await mount(newChat({ pending: false, image: left }))
+      expect(document.activeElement).toBe(input())
+      expect(said()).toBe(`Upload cancelled. Nothing was sent.`)
+    })
+  }
+
+  /** A new chat whose upload, waited for by a question, was just cancelled. */
+  async function cancelled(): Promise<string[]> {
+    await mount(newChat({ pending: true, image: uploading }))
+    await cancel()
+    return await mount(newChat())
+  }
+
+  it(`stops saying the upload was cancelled once an image is attached again`, async () => {
+    await cancelled()
+    await paste(``, [file(`b.png`, `image/png`)])
+    expect(said()).toBe(`Image attached`)
+  })
+
+  it(`stops saying the upload was cancelled once the question is asked again`, async () => {
+    const asked = await cancelled()
+    await type(`Why?`)
+    await submit()
+    expect(asked).toEqual([`Why?`])
+    expect(said()).toBe(``)
+  })
+
+  it(`says the image was removed by the row's button after an earlier cancel`, async () => {
+    await mount(newChat({ pending: true, image: uploading }))
+    await cancel()
+    await mount(newChat({ image: { id: IMAGE, uploading: false } }))
+    await act(() => remove().click())
+    await mount(newChat())
+    expect(said()).toBe(`Image removed`)
+  })
+
+  it(`says in the question's hint that an image can be pasted`, async () => {
+    await mount(newChat())
+    const [first] = input().getAttribute(`aria-describedby`)!.split(` `)
+    expect(document.getElementById(first)?.textContent).toBe(
+      `The answer is read-only. It changes nothing. You can also paste an image here.`,
+    )
+  })
+
   it(`moves focus to the attach button when the image is removed, and says so`, async () => {
     await mount(newChat())
     await paste(``, [file(`b.png`, `image/png`)])

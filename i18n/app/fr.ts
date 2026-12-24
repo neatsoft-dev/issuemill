@@ -2335,7 +2335,8 @@ export default {
   "Chat.thisRun": "cette exécution",
   "Chat.question": "Votre question",
   "Chat.followUp": "Question de suivi",
-  "Chat.hint": "La réponse est en lecture seule. Elle ne modifie rien.",
+  "Chat.hint":
+    "La réponse est en lecture seule. Elle ne modifie rien. Vous pouvez aussi coller une image ici.",
   "Chat.keys": "<send>Ctrl Entrée</send> pour envoyer",
   "Chat.ask": "Demander",
   "Chat.asking": "Envoi…",
@@ -2389,15 +2390,19 @@ export default {
   "Chat.attachImage": "Joindre une image",
   "Chat.replaceImage": "Remplacer l’image",
   "Chat.removeImage": "Retirer l’image",
-  "Chat.imageUploading": "Envoi de l’image…",
+  "Chat.imageUploading": "Importation de l’image…",
   "Chat.imageAttached": "Image jointe",
   "Chat.imageRemoved": "Image retirée",
+  "Chat.cancelUpload": "Annuler l’importation",
+  "Chat.askWaits":
+    "Votre question partira dès que l’image sera importée. Pour arrêter, utilisez « Annuler l’importation ».",
+  "Chat.uploadCancelled": "Importation annulée. Rien n’est parti.",
   "Chat.imageUploadFailed":
-    "Impossible d’envoyer l’image. Vérifiez votre connexion, puis joignez-la à nouveau.",
+    "Impossible d’importer l’image. Vérifiez votre connexion, puis joignez-la à nouveau.",
   "Chat.imageNotSent":
-    "L’image n’a pas été envoyée, rien n’est donc parti. Joignez-la à nouveau ou posez la question sans elle.",
-  "Chat.imageExpired":
-    "L’image a expiré au bout d’une heure, rien n’est donc parti. Joignez-la à nouveau ou posez la question sans elle.",
+    "L’image n’a pas été importée, rien n’est donc parti. Joignez-la à nouveau ou posez la question sans elle.",
+  "Chat.imageGone":
+    "Cette image n’est plus utilisable, rien n’est donc parti cette fois. Si vous avez déjà posé cette question, cherchez-la dans vos chats. Sinon, joignez à nouveau l’image ou posez la question sans elle.",
   "Chat.viewImage": "Voir l’image",
   "Chat.turnImage": "Image jointe à la question",
   "Chat.imageBroken": "Impossible de charger l’image.",

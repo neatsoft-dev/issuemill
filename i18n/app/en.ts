@@ -2101,7 +2101,7 @@ export default {
   "Chat.thisRun": "this run",
   "Chat.question": "Your question",
   "Chat.followUp": "Follow-up question",
-  "Chat.hint": "The answer is read-only. It changes nothing.",
+  "Chat.hint": "The answer is read-only. It changes nothing. You can also paste an image here.",
   "Chat.keys": "<send>Ctrl Enter</send> asks",
   "Chat.ask": "Ask",
   "Chat.asking": "Asking…",
@@ -2156,12 +2156,15 @@ export default {
   "Chat.imageUploading": "Uploading image…",
   "Chat.imageAttached": "Image attached",
   "Chat.imageRemoved": "Image removed",
+  "Chat.cancelUpload": "Cancel upload",
+  "Chat.askWaits": "Your question will be sent once the image uploads. To stop, use Cancel upload.",
+  "Chat.uploadCancelled": "Upload cancelled. Nothing was sent.",
   "Chat.imageUploadFailed":
     "Couldn't upload the image. Check your connection, then attach it again.",
   "Chat.imageNotSent":
     "The image didn't upload, so nothing was sent. Attach it again, or ask without it.",
-  "Chat.imageExpired":
-    "The image expired after an hour, so nothing was sent. Attach it again, or ask without it.",
+  "Chat.imageGone":
+    "This image can no longer be used, so nothing was sent just now. If you already asked this, look for it in your chats. If not, attach the image again, or ask without it.",
   "Chat.viewImage": "View image",
   "Chat.turnImage": "Image attached to the question",
   "Chat.imageBroken": "Couldn't load the image.",

@@ -2043,7 +2043,7 @@ export default {
   "Chat.thisRun": "この実行",
   "Chat.question": "質問",
   "Chat.followUp": "追加の質問",
-  "Chat.hint": "回答は読み取り専用です。何も変更しません。",
+  "Chat.hint": "回答は読み取り専用です。何も変更しません。ここに画像を貼り付けることもできます。",
   "Chat.keys": "<send>Ctrl Enter</send> で質問",
   "Chat.ask": "質問する",
   "Chat.asking": "送信中…",
@@ -2096,12 +2096,16 @@ export default {
   "Chat.imageUploading": "画像をアップロード中…",
   "Chat.imageAttached": "画像を添付しました",
   "Chat.imageRemoved": "画像を削除しました",
+  "Chat.cancelUpload": "アップロードをキャンセル",
+  "Chat.askWaits":
+    "画像のアップロードが終わると質問を送信します。中止するには「アップロードをキャンセル」を使ってください。",
+  "Chat.uploadCancelled": "アップロードをキャンセルしました。何も送信していません。",
   "Chat.imageUploadFailed":
     "画像をアップロードできませんでした。接続を確認して、もう一度添付してください。",
   "Chat.imageNotSent":
     "画像をアップロードできなかったため、何も送信していません。もう一度添付するか、画像なしで質問してください。",
-  "Chat.imageExpired":
-    "画像は1時間で期限切れになったため、何も送信していません。もう一度添付するか、画像なしで質問してください。",
+  "Chat.imageGone":
+    "この画像は使えなくなったため、今回は何も送信していません。すでに同じ質問をした場合は、チャットから探してください。まだの場合は、画像をもう一度添付するか、画像なしで質問してください。",
   "Chat.viewImage": "画像を表示",
   "Chat.turnImage": "質問に添付した画像",
   "Chat.imageBroken": "画像を読み込めませんでした。",

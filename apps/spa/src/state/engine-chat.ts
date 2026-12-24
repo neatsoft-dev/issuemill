@@ -160,8 +160,13 @@ export function createEngineChatStore(
   /** The draft's image, which stays while the person moves between chat pages, like its text. */
   const image = signal<ChatImageDraft | null>(null)
   const imageError = signal<Message | null>(null)
-  /** The upload in flight; `done` answers why it failed, or `null`. */
-  let upload: { abort: AbortController; done: Promise<ChatImageRefusal | null> } | null = null
+  /**
+   * The upload in flight; `done` answers why it failed, `aborted` when it was cancelled or
+   * replaced, or `null` once the image is stored.
+   */
+  let upload:
+    | { abort: AbortController; done: Promise<ChatImageRefusal | `aborted` | null> }
+    | null = null
   /** Counts sign-outs: what was started before the last one changes nothing. */
   let session = 0
   let target: ChatTarget | null = null
@@ -303,7 +308,7 @@ export function createEngineChatStore(
       if (abort.signal.aborted) {
         // A late answer never wins. After a sign-out nothing is sent, a DELETE included.
         if (result.ok && started === session) discard(result.id)
-        return null
+        return `aborted`
       }
       upload = null
       if (result.ok) {
@@ -318,8 +323,12 @@ export function createEngineChatStore(
     upload = { abort, done }
   }
 
-  /** Cancels the upload in flight, which keeps an earlier image, or else drops the stored one. */
+  /**
+   * Cancels the upload in flight, which keeps an earlier image, or else drops the stored one. With
+   * a question on its way and no upload in flight it does nothing: that question carries the image.
+   */
   function removeImage(): void {
+    if (!upload && sending.peek()) return
     imageError.value = null
     const id = image.peek()?.id ?? null
     if (upload) {
@@ -336,8 +345,9 @@ export function createEngineChatStore(
    * Asks `text`: a follow-up in the open chat, or a new chat in the new chat page's context.
    * Refuses a second question while one is on its way. A recorded question reads the open chat
    * again; a refusal keeps the API's words in `sendError`, and no answer at all keeps `null` words.
-   * An upload in flight is waited for, and its failure asks nothing; the question carries the
-   * stored image, whose own failures show in `imageError`.
+   * An upload in flight is waited for, and its failure or cancel asks nothing; the question
+   * carries the stored image, whose own failures show in `imageError`. An image the server says is
+   * gone is dropped, and the page still open is read again.
    */
   async function send(text: string): Promise<ChatSent> {
     const open = target
@@ -347,7 +357,7 @@ export function createEngineChatStore(
     const started = session
     try {
       const failed = upload && await upload.done
-      if (started !== session) return null
+      if (started !== session || failed === `aborted`) return null
       if (failed) {
         if (failed.message === null) imageError.value = `Chat.imageNotSent`
         return null
@@ -374,7 +384,8 @@ export function createEngineChatStore(
         : undefined
       if (code === `CHAT_IMAGE_NOT_FOUND`) {
         image.value = null
-        imageError.value = `Chat.imageExpired`
+        imageError.value = `Chat.imageGone`
+        void refresh()
         return null
       }
       sendError.value = {

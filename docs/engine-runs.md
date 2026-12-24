@@ -589,7 +589,10 @@ with an image gets `Read` alone, and is refused its checkout and Claude Code's s
 A retried turn's image is written again, into the new run's folder.
 
 On the Chat screen, "Attach image" or a paste without text uploads the image at once, and Ask waits
-for that upload. A turn with an image shows its preview, which opens full size.
+for that upload. "Cancel upload" stops it while Ask waits: nothing is sent, the question stays and an
+earlier image comes back. When the server no longer accepts the image (it expired, or a question
+already holds it), the screen drops it, says to look in your chats or attach it again, and reads the
+open page again. A turn with an image shows its preview, which opens full size.
 
 The chat starter answers each question (`deno task engine:chat`, the systemd user service
 `issuemill-engine-chat.service`, installed as

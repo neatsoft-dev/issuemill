@@ -744,15 +744,24 @@ function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): 
   const t = useAppText()
   const { image } = props
   const [removed, setRemoved] = useState(false)
+  const [cancelled, setCancelled] = useState(false)
+  // A question waits for this upload, so the disabled form cannot offer its own Remove.
+  const waiting = props.pending && image?.uploading === true
   const error = messageText(t, props.imageError)
   const attach = (file: File) => {
     setRemoved(false)
+    setCancelled(false)
     props.onImage(file)
   }
   const remove = (row: Element) => {
     // Focus leaves the row before it goes; the attach button is in the same form.
     row.closest(`form`)?.querySelector<HTMLElement>(`#${ATTACH_ID}`)?.focus()
     setRemoved(true)
+    setCancelled(false)
+    props.onRemoveImage()
+  }
+  const cancelUpload = () => {
+    setCancelled(true)
     props.onRemoveImage()
   }
   // A clipboard with text pastes as text: documents and spreadsheets copy a picture beside it.
@@ -765,60 +774,84 @@ function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): 
     event.preventDefault()
     attach(file)
   }
-  const announce = image
+  const announce = waiting
+    ? t.t(`Chat.askWaits`)
+    : cancelled
+    ? t.t(`Chat.uploadCancelled`)
+    : image
     ? t.t(image.uploading ? `Chat.imageUploading` : `Chat.imageAttached`)
     : removed
     ? t.t(`Chat.imageRemoved`)
     : undefined
   return (
-    <TextComposer
-      id="chat-question"
-      label={props.label}
-      hint={t.t(`Chat.hint`)}
-      keys={<Rich parts={t.parts(`Chat.keys`)} tags={{ send: () => <Kbd keys="mod+enter" /> }} />}
-      submit={t.t(`Chat.ask`)}
-      submitting={t.t(`Chat.asking`)}
-      empty={t.t(`Chat.empty`)}
-      max={CHAT_TEXT_MAX}
-      draft={props.draft}
-      onDraft={props.onDraft}
-      onSend={props.onAsk}
-      pending={props.pending}
-      error={props.sendError ? props.sendError.message ?? t.t(`Chat.sendFailed`) : null}
-      autofocus={props.autofocus}
-      announce={announce}
-      onPaste={paste}
-      attachment={image || error
+    <div class="flex flex-col gap-3">
+      <TextComposer
+        id="chat-question"
+        label={props.label}
+        hint={t.t(`Chat.hint`)}
+        keys={<Rich parts={t.parts(`Chat.keys`)} tags={{ send: () => <Kbd keys="mod+enter" /> }} />}
+        submit={t.t(`Chat.ask`)}
+        submitting={t.t(`Chat.asking`)}
+        empty={t.t(`Chat.empty`)}
+        max={CHAT_TEXT_MAX}
+        draft={props.draft}
+        onDraft={props.onDraft}
+        onSend={(question) => {
+          setCancelled(false)
+          props.onAsk(question)
+        }}
+        pending={props.pending}
+        error={props.sendError ? props.sendError.message ?? t.t(`Chat.sendFailed`) : null}
+        autofocus={props.autofocus}
+        announce={announce}
+        onPaste={paste}
+        attachment={image || error
+          ? (
+            <div class="flex flex-col gap-2">
+              {image
+                ? <ImageRow image={image} imageSrc={props.imageSrc} onRemove={remove} />
+                : null}
+              {error
+                ? (
+                  <p id={ERROR_ID} role="alert" class="text-sm text-danger wrap-anywhere">
+                    {error}
+                  </p>
+                )
+                : null}
+            </div>
+          )
+          : null}
+        footerStart={
+          <FileInput
+            id={ATTACH_ID}
+            appearance="button"
+            accept={CHAT_IMAGE_TYPES.join(`,`)}
+            label={t.t(image ? `Chat.replaceImage` : `Chat.attachImage`)}
+            aria-describedby={error ? ERROR_ID : undefined}
+            onFiles={([file]) => attach(file)}
+            onReject={([refused]) => attach(refused.file)}
+          />
+        }
+        dataE2E={{
+          form: `chat-form`,
+          input: `chat-input`,
+          submit: `chat-ask`,
+          error: `chat-send-error`,
+        }}
+      />
+      {waiting
         ? (
-          <div class="flex flex-col gap-2">
-            {image ? <ImageRow image={image} imageSrc={props.imageSrc} onRemove={remove} /> : null}
-            {error
-              ? (
-                <p id={ERROR_ID} role="alert" class="text-sm text-danger wrap-anywhere">
-                  {error}
-                </p>
-              )
-              : null}
-          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            class="w-full min-h-11 sm:w-auto sm:min-h-9 sm:self-end"
+            data-e2e="chat-upload-cancel"
+            onClick={cancelUpload}
+          >
+            {t.t(`Chat.cancelUpload`)}
+          </Button>
         )
         : null}
-      footerStart={
-        <FileInput
-          id={ATTACH_ID}
-          appearance="button"
-          accept={CHAT_IMAGE_TYPES.join(`,`)}
-          label={t.t(image ? `Chat.replaceImage` : `Chat.attachImage`)}
-          aria-describedby={error ? ERROR_ID : undefined}
-          onFiles={([file]) => attach(file)}
-          onReject={([refused]) => attach(refused.file)}
-        />
-      }
-      dataE2E={{
-        form: `chat-form`,
-        input: `chat-input`,
-        submit: `chat-ask`,
-        error: `chat-send-error`,
-      }}
-    />
+    </div>
   )
 }

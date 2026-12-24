@@ -2217,7 +2217,8 @@ export default {
   "Chat.thisRun": "diesem Lauf",
   "Chat.question": "Deine Frage",
   "Chat.followUp": "Nachfrage",
-  "Chat.hint": "Die Antwort ist nur lesend. Sie ändert nichts.",
+  "Chat.hint":
+    "Die Antwort ist nur lesend. Sie ändert nichts. Du kannst hier auch ein Bild einfügen.",
   "Chat.keys": "<send>Ctrl Enter</send> fragt",
   "Chat.ask": "Fragen",
   "Chat.asking": "Wird gesendet…",
@@ -2275,12 +2276,16 @@ export default {
   "Chat.imageUploading": "Bild wird hochgeladen…",
   "Chat.imageAttached": "Bild angehängt",
   "Chat.imageRemoved": "Bild entfernt",
+  "Chat.cancelUpload": "Upload abbrechen",
+  "Chat.askWaits":
+    "Deine Frage wird gesendet, sobald das Bild hochgeladen ist. Zum Stoppen nutze „Upload abbrechen“.",
+  "Chat.uploadCancelled": "Upload abgebrochen. Nichts wurde gesendet.",
   "Chat.imageUploadFailed":
     "Das Bild konnte nicht hochgeladen werden. Prüf deine Verbindung und häng es noch einmal an.",
   "Chat.imageNotSent":
     "Das Bild wurde nicht hochgeladen, deshalb wurde nichts gesendet. Häng es noch einmal an oder frag ohne Bild.",
-  "Chat.imageExpired":
-    "Das Bild ist nach einer Stunde abgelaufen, deshalb wurde nichts gesendet. Häng es noch einmal an oder frag ohne Bild.",
+  "Chat.imageGone":
+    "Dieses Bild kann nicht mehr verwendet werden, deshalb wurde gerade nichts gesendet. Wenn du das schon gefragt hast, such in deinen Chats danach. Wenn nicht, häng das Bild noch einmal an oder frag ohne Bild.",
   "Chat.viewImage": "Bild ansehen",
   "Chat.turnImage": "Bild zur Frage",
   "Chat.imageBroken": "Das Bild konnte nicht geladen werden.",

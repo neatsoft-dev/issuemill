@@ -2280,7 +2280,8 @@ export default {
   "Chat.thisRun": "esta ejecución",
   "Chat.question": "Tu pregunta",
   "Chat.followUp": "Otra pregunta",
-  "Chat.hint": "La respuesta es de solo lectura. No cambia nada.",
+  "Chat.hint":
+    "La respuesta es de solo lectura. No cambia nada. También puedes pegar una imagen aquí.",
   "Chat.keys": "<send>Ctrl Enter</send> pregunta",
   "Chat.ask": "Preguntar",
   "Chat.asking": "Enviando…",
@@ -2337,11 +2338,15 @@ export default {
   "Chat.imageUploading": "Subiendo imagen…",
   "Chat.imageAttached": "Imagen adjunta",
   "Chat.imageRemoved": "Imagen quitada",
+  "Chat.cancelUpload": "Cancelar subida",
+  "Chat.askWaits":
+    "Tu pregunta se enviará cuando se suba la imagen. Para detenerlo, usa «Cancelar subida».",
+  "Chat.uploadCancelled": "Subida cancelada. No se envió nada.",
   "Chat.imageUploadFailed": "No se pudo subir la imagen. Revisa tu conexión y vuelve a adjuntarla.",
   "Chat.imageNotSent":
     "La imagen no se subió, así que no se envió nada. Vuelve a adjuntarla o pregunta sin ella.",
-  "Chat.imageExpired":
-    "La imagen caducó después de una hora, así que no se envió nada. Vuelve a adjuntarla o pregunta sin ella.",
+  "Chat.imageGone":
+    "Esta imagen ya no se puede usar, así que ahora no se envió nada. Si ya hiciste esta pregunta, búscala en tus chats. Si no, vuelve a adjuntar la imagen o pregunta sin ella.",
   "Chat.viewImage": "Ver imagen",
   "Chat.turnImage": "Imagen adjunta a la pregunta",
   "Chat.imageBroken": "No se pudo cargar la imagen.",

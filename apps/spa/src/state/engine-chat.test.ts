@@ -434,9 +434,45 @@ describe(`engine chat store`, () => {
     })
   }
 
-  it(`drops an expired image and says so instead of a send error`, async () => {
-    const { data, sends } = await attached()
+  for (const earlier of [false, true]) {
+    it(
+      `asks nothing when the awaited upload is cancelled, ${
+        earlier ? `bringing the earlier image back` : `with no earlier image`
+      }`,
+      async () => {
+        const { data, sends, uploads } = earlier ? await attached() : store()
+        data.open({ chat: A })
+        data.attach(png())
+        const sent = data.send(`What is this?`)
+        data.removeImage()
+        // An aborted request ends with a rejection.
+        uploads.at(-1)!.lost()
+        await tick()
+        expect(sends).toHaveLength(0)
+        expect(await sent).toBeNull()
+        expect(data.image.value).toEqual(earlier ? { id: IMG1, uploading: false } : null)
+        expect(data.imageError.value).toBeNull()
+        expect(data.sendError.value).toBeNull()
+        expect(data.sending.value).toBe(false)
+      },
+    )
+  }
+
+  it(`keeps the image of a question on its way when Remove arrives late`, async () => {
+    const { data, sends, deleted } = await attached()
     const sent = data.send(`What is this?`)
+    await tick()
+    data.removeImage()
+    expect(deleted).toEqual([])
+    expect(data.image.value).toEqual({ id: IMG1, uploading: false })
+    sends[0].settle()
+    await sent
+  })
+
+  it(`drops an image that is gone, says so and reads the open chat again`, async () => {
+    const { data, chats, sends } = await attached()
+    const sent = data.send(`What is this?`)
+    const reads = chats.length
     await tick()
     sends[0].refuse(
       new RealtimeRequestError(`not_found`, `There's no such image.`, {
@@ -445,8 +481,9 @@ describe(`engine chat store`, () => {
     )
     expect(await sent).toBeNull()
     expect(data.image.value).toBeNull()
-    expect(data.imageError.value).toBe(`Chat.imageExpired`)
+    expect(data.imageError.value).toBe(`Chat.imageGone`)
     expect(data.sendError.value).toBeNull()
+    expect(chats).toHaveLength(reads + 1)
   })
 
   it(`keeps the image when the question is refused for another reason`, async () => {
@@ -495,5 +532,34 @@ describe(`engine chat store`, () => {
     expect(await sent).toBeNull()
     expect(data.sendError.value).toBeNull()
     expect(data.asked.value).toBeNull()
+  })
+
+  it(`changes nothing when a question succeeds after sign-out`, async () => {
+    const { data, sends, uploads } = store()
+    data.open({ chat: A })
+    const sent = data.send(`One`)
+    await tick()
+    data.reset()
+    data.open({ chat: A })
+    data.attach(png())
+    uploads[0].stored(IMG2)
+    await tick()
+    sends[0].settle()
+    expect(await sent).toBeNull()
+    expect(data.asked.value).toBeNull()
+    expect(data.image.value).toEqual({ id: IMG2, uploading: false })
+  })
+
+  it(`stays sending for a new session's question when an old one ends`, async () => {
+    const { data, sends } = store()
+    data.open({ chat: A })
+    const old = data.send(`One`)
+    await tick()
+    data.reset()
+    data.open({ chat: A })
+    void data.send(`Two`)
+    sends[0].settle()
+    await old
+    expect(data.sending.value).toBe(true)
   })
 })
