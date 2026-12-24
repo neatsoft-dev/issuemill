@@ -230,8 +230,9 @@ const outboxLane = (kinds: OutboxKindFilter) =>
     shareResults,
     autoPost,
     catalogPages,
-    // The API reads the same switch: with the notes off, no import job creates a note.
-    readNotesSetup(processEnv),
+    // The API reads the same switch: with the notes off, no import job creates a note, and a data
+    // export holds no notes.
+    notes,
     // Where a message from the website's contact page reaches the owner (docs/contact.md).
     readContactSetup(processEnv),
     kinds,

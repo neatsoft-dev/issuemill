@@ -1,10 +1,12 @@
-import type { ComponentChildren, JSX } from "preact"
+import type { ComponentChildren, JSX, RefObject } from "preact"
+import { useRef } from "preact/hooks"
 import {
   IconAdjustmentsHorizontal,
   IconChatBubble,
   IconDollar,
   IconFolder,
   IconPlayCircle,
+  IconSearch,
   IconZap,
 } from "@spy4x/preact-icons"
 import {
@@ -12,6 +14,7 @@ import {
   type AppShellConnection,
   type AppShellItem,
 } from "@spy4x/preact-system/app-shell"
+import { RailEntry, type RailItem } from "@spy4x/preact-system/rail"
 import { IconIssuemill } from "./brand-icon.tsx"
 import { BrandMark } from "@spy4x/preact-ui/brand-mark"
 import { Button } from "@spy4x/preact-ui/button"
@@ -28,6 +31,7 @@ import {
   ScreenForm,
 } from "./progressive.tsx"
 import { ShortcutsList, type ShortcutsProps } from "./shortcuts.tsx"
+import { openSearch, searchHotkeys } from "./search-palette.tsx"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { useAppText } from "./i18n.ts"
 
@@ -124,6 +128,58 @@ export interface FrameTheme {
  */
 export function displayName(user: FrameUser, fallback = "User"): string {
   return `${user.firstName} ${user.lastName}`.trim() || user.email || fallback
+}
+
+/**
+ * The search's entry, drawn by the library as the rail's other cells and the sheet's other rows. It
+ * names the palette's keys, so the rail's tooltip reads "Search (Ctrl K)" and a screen reader hears
+ * them; the palette binds them itself. `/` is named only while the single keys are on.
+ */
+function searchEntry(slashKey: boolean, label: string): RailItem {
+  return { key: "search", label, Icon: IconSearch, keyshortcuts: searchHotkeys(slashKey) }
+}
+
+/** The "Search" entries of {@link useSearchEntries}, and the ref of the palette's container. */
+export interface SearchEntries {
+  /** The container the palette is drawn in, once, inside the shell's page column. */
+  root: RefObject<HTMLDivElement>
+  /** The rail's cell. */
+  rail: JSX.Element
+  /** The phone Account sheet's row. */
+  sheet: JSX.Element
+}
+
+/**
+ * The "Search" entries a signed-in shell draws in its rail and in the phone's Account sheet, both
+ * opening the palette drawn inside `root` ({@link openSearch}). Choosing it in the sheet closes the
+ * sheet, which gives focus back to "Account", and then opens the palette; closing the palette
+ * gives focus back to "Account" again.
+ */
+export function useSearchEntries(slashKey: boolean, label: string): SearchEntries {
+  const root = useRef<HTMLDivElement>(null)
+  const sheetRow = useRef<HTMLDivElement>(null)
+  const item = searchEntry(slashKey, label)
+  const open = () => openSearch(root.current)
+  const openFromSheet = () => {
+    const sheet = sheetRow.current?.closest("dialog")
+    if (!sheet?.open) return open()
+    // The entry closes the sheet after this; the palette opens once it has, so the sheet's own
+    // close handler, which focuses "Account", runs first and the palette's field keeps focus.
+    sheet.addEventListener("close", open, { once: true })
+  }
+  return {
+    root,
+    rail: (
+      <div data-e2e="shell-search-rail">
+        <RailEntry item={item} place="rail" navigate={open} />
+      </div>
+    ),
+    sheet: (
+      <div ref={sheetRow} data-e2e="shell-search-sheet">
+        <RailEntry item={item} place="sheet" navigate={openFromSheet} />
+      </div>
+    ),
+  }
 }
 
 /** An app's keyboard shortcuts, as the frame draws them; see {@link ShortcutsList}. */

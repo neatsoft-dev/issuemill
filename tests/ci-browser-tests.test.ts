@@ -784,11 +784,7 @@ Deno.test("a release waits for both CI workflows, and a deploy on a push for ci 
   // A tag runs both; a push to main runs no ci-browser, which a deploy must not wait for.
   const dependsOn = async (path: string) => list((await workflow(path)).depends_on)
   expect(await dependsOn(`.woodpecker/release.yml`)).toEqual([`ci`, `ci-browser`])
-  // deploy.yml.example is off and has no `depends_on`: its header tells whoever turns it on what
-  // to add.
-  const example = `.woodpecker/deploy.yml.example`
-  const told = /top-level `depends_on: \[([^\]]*)\]`/.exec(await read(example))?.[1]
-  expect({ depends_on: await dependsOn(example), told }).toEqual({ depends_on: [], told: `ci` })
+  expect(await dependsOn(`.woodpecker/deploy.yml.example`)).toEqual([`ci`])
 })
 
 Deno.test("every deno install in every workflow file gets three attempts of at most five minutes each", async () => {

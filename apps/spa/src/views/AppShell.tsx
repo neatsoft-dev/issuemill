@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact"
 import { useEffect, useMemo, useRef } from "preact/hooks"
 import { useSignal } from "@preact/signals"
-import { useLocation, useSearch } from "wouter-preact"
+import { matchRoute, useLocation, useRouter, useSearch } from "wouter-preact"
 import { canMutateNotes } from "@domain/groups"
 import { canOpenAdmin, pictureUrl, shownPictureId } from "@domain/identity"
 import {
@@ -36,10 +36,12 @@ import {
   RUN_PR_COMMAND,
   RUN_PREVIOUS_COMMAND,
   RUN_STOP_COMMAND,
+  runNoteCommand,
   RUNS_CLEAR_COMMAND,
   RUNS_SEARCH_COMMAND,
   spaShortcutRows,
 } from "./shortcuts.ts"
+import { SPA_ROUTE_PATHS } from "./spa-paths.ts"
 import { hasFinePointer, singleKeys, useShortcuts } from "@platform/shortcuts.ts"
 import type { SessionUser } from "../state/session.ts"
 import { reviewConflicts, type UnsentWait, watchUnsentChanges } from "../modules.ts"
@@ -58,7 +60,7 @@ import { benchmarkPageActions, demoMode } from "../state/demo.ts"
 import { guestRefusal } from "../state/guest-refusal.ts"
 import { GuestRefusalDialog } from "@ui/guest-profile.tsx"
 import { overviewPageActions } from "./OverviewView.tsx"
-import { noteEditorPageActions } from "./NoteEditorView.tsx"
+import { noteEditorPageActions, noteLeaveGuard } from "./NoteEditorView.tsx"
 import { nowPageActions } from "./NowView.tsx"
 import { DecisionDockView, dockActions } from "./DecisionDockView.tsx"
 import { projectPageActions } from "./ProjectView.tsx"
@@ -71,7 +73,9 @@ function runPageCommand(id: string): void {
   const actions = overviewPageActions.value
   if (id === "overview-range") actions?.openRange()
   if (id === "overview-customise") actions?.openCustomise()
-  if (id === "note-attach") noteEditorPageActions.value?.attach()
+  runNoteCommand(id, noteEditorPageActions.value)
+  if (id === "benchmark-run") benchmarkPageActions.value?.run()
+  if (id === "benchmark-copy") benchmarkPageActions.value?.copy()
   const now = nowPageActions.value
   if (id === "now-next") {
     const next = now?.rows.find((row) => row.answer === null)
@@ -243,6 +247,10 @@ export function AppShell(
   },
 ) {
   const [location, navigate] = useLocation()
+  // An address no route answers shows the not-found page, which belongs to no section, so the rail
+  // marks no entry there (`/limits/x/y` is not inside Limits).
+  const { parser } = useRouter()
+  const routed = SPA_ROUTE_PATHS.some((path) => matchRoute(parser, path, location)[0])
   const t = useAppText()
   const guest = isGuestSession(user)
   const operator = canOpenAdmin(user.role)
@@ -279,18 +287,25 @@ export function AppShell(
     if (choice.kind === "sign-out") return onSignOut()
     runPageCommand(choice.id)
   }
+  const switchGroup = (groupId: string) =>
+    noteLeaveGuard.navigate(() => {
+      void selectionStore.select(groupId)
+      // An open note belongs to the group just left.
+      if (location.startsWith(`${NOTE_PATHS.list}/`)) navigate(NOTE_PATHS.list)
+    })
   return (
     <AppFrame
       palette={
         <AppPalette
           pageCommands={pageCommands(t, {
             overview: Boolean(overviewPageActions.value),
-            noteEditor: Boolean(noteEditorPageActions.value),
+            benchmark: Boolean(benchmarkPageActions.value),
+            noteEditor: noteEditorPageActions.value,
             now: nowPageActions.value?.rows,
             runs: runsPageActions.value,
             project: projectPageActions.value,
             run: runPageActions.value,
-          })}
+          }, rows)}
           onSelect={choose}
           singleKeys={singleKeys.on.value}
         />
@@ -310,7 +325,7 @@ export function AppShell(
       groupPicker={{
         groups: groupsStore.groups.value,
         selectedId: selectionStore.groupId.value,
-        onSelect: (groupId) => void selectionStore.select(groupId),
+        onSelect: switchGroup,
       }}
       user={{
         // With no name and no address the menu would read "User"; a guest is named for what it is.
@@ -339,7 +354,7 @@ export function AppShell(
         : <EmailBanner status={emailStore.status.value} navigate={navigate} />}
       connection={wsStatus}
       needsYou={operator ? needsYouCount(needsYouStore.overview.value) : 0}
-      currentPath={location}
+      currentPath={routed ? location : undefined}
       wide={location === RINGMASTER_PATHS.runs || location === RINGMASTER_PATHS.projects}
       navigate={navigate}
       onSignOut={onSignOut}

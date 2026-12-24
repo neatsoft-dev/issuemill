@@ -1,0 +1,327 @@
+/**
+ * Leaving an open note from code, in a browser DOM (happy-dom): the signed-in shell around the real
+ * note editor and stores. Duplicate and the rail's group picker both leave the note, so with
+ * unsaved text each asks first, and "Stay" changes nothing. Every read gets a refusal and the
+ * copy's create is faked, so the page never reaches a server.
+ */
+import "@preact/signals"
+import { expect } from "@std/expect"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "@std/testing/bdd"
+import { Window } from "happy-dom"
+import { render } from "preact"
+import { act } from "preact/test-utils"
+import { Router, useLocation } from "wouter-preact"
+import { memoryLocation } from "wouter-preact/memory-location"
+import { GroupRole } from "@domain/groups"
+import { UserMFAStatus, UserRole } from "@domain/identity"
+import { groupsStore } from "../state/groups.ts"
+import { type NoteItem, notesStore } from "../state/notes.ts"
+import { selectionStore } from "../state/selection.ts"
+import { sessionState } from "../state/session.ts"
+import { AppShell } from "./AppShell.tsx"
+import { noteEditorPageActions, NoteEditorView } from "./NoteEditorView.tsx"
+import { runNoteCommand } from "./shortcuts.ts"
+
+const window = new Window({ url: `http://app.localhost/notes` })
+const NAMES = [
+  `window`,
+  `document`,
+  `location`,
+  `history`,
+  `getComputedStyle`,
+  `requestAnimationFrame`,
+  `cancelAnimationFrame`,
+  `HTMLElement`,
+  `HTMLAnchorElement`,
+  `Element`,
+  `Node`,
+  `ResizeObserver`,
+  `localStorage`,
+  `fetch`,
+] as const
+const own = Object.getOwnPropertyDescriptors(globalThis) as Record<string, PropertyDescriptor>
+const signedOut = sessionState.value
+const realCreate = notesStore.quickCreate
+
+const HOME = `01900000-0000-7000-8000-0000000000a1`
+const WORK = `01900000-0000-7000-8000-0000000000a2`
+const NOTE = `01900000-0000-7000-8000-0000000000b1`
+
+const saved: NoteItem = {
+  id: NOTE,
+  groupId: HOME,
+  title: `Groceries`,
+  body: `Milk`,
+  tagIds: [],
+  version: 1,
+  changeSequence: `1`,
+  createdByUserId: 1,
+  updatedByUserId: 1,
+  createdAt: `2026-10-01T00:00:00.000Z`,
+  updatedAt: `2026-10-01T00:00:00.000Z`,
+} as NoteItem
+
+const user = {
+  id: 1,
+  firstName: `Ada`,
+  lastName: `Lovelace`,
+  mfa: UserMFAStatus.NOT_CONFIGURED,
+  role: UserRole.VIEWER,
+  createdAt: new Date(`2026-10-01T00:00:00Z`),
+  updatedAt: new Date(`2026-10-01T00:00:00Z`),
+  deletedAt: null,
+  lastLoginAt: new Date(`2026-10-01T00:00:00Z`),
+}
+
+let root: HTMLElement | null = null
+let path: () => string = () => ``
+/** The copies the page asked for. */
+let created: { title: string; body?: string }[] = []
+/** What a copy's create waits for, as it would for a slow server. */
+let server: Promise<void> = Promise.resolve()
+
+beforeAll(() => {
+  const refuse = () =>
+    Promise.resolve(Response.json({ error: { code: `NO`, message: `No` } }, { status: 503 }))
+  for (const name of NAMES) {
+    const value = (window as unknown as Record<string, unknown>)[name]
+    Object.defineProperty(globalThis, name, {
+      value: name === `fetch`
+        ? refuse
+        : name === `window`
+        ? window
+        : typeof value === `function` && !/^[A-Z]/.test(name)
+        ? value.bind(window)
+        : value,
+      configurable: true,
+      writable: true,
+    })
+  }
+  Object.assign(notesStore, {
+    quickCreate: async (input: { groupId: string; id: string; title: string; body?: string }) => {
+      created.push({ title: input.title, body: input.body })
+      await server
+      const note = { ...saved, ...input } as NoteItem
+      notesStore.notes.value = [note, ...notesStore.notes.value]
+      return { note }
+    },
+  })
+})
+
+beforeEach(() => {
+  created = []
+  server = Promise.resolve()
+  sessionState.value = { ...signedOut, isReady: true, user }
+  groupsStore.groups.value = [[HOME, `Home`], [WORK, `Work`]].map(([id, name]) => ({
+    id,
+    name,
+    role: GroupRole.OWNER,
+    authorizationRevision: `1`,
+    changeSequence: `1`,
+    updatedAt: `2026-10-01T00:00:00.000Z`,
+  }))
+  groupsStore.loading.value = false
+  selectionStore.groupId.value = HOME
+  // The group is open already, so the editor finds the note without a read.
+  notesStore.groupId.value = HOME
+  notesStore.notes.value = [saved]
+})
+
+afterEach(async () => {
+  if (root) await act(() => render(null, root!))
+  root?.remove()
+  root = null
+  notesStore.reset()
+  notesStore.discardDraft()
+  groupsStore.reset()
+  selectionStore.groupId.value = null
+  sessionState.value = signedOut
+})
+
+afterAll(async () => {
+  notesStore.quickCreate = realCreate
+  for (const name of NAMES) {
+    if (own[name]) Object.defineProperty(globalThis, name, own[name])
+    else delete (globalThis as Record<string, unknown>)[name]
+  }
+  await window.happyDOM.close()
+})
+
+/** The note's page or, anywhere else, nothing: what `app.tsx` routes these addresses to. */
+function Page() {
+  const [at] = useLocation()
+  if (at === `/notes/new`) return <NoteEditorView />
+  return at.startsWith(`/notes/`) ? <NoteEditorView noteId={at.slice(`/notes/`.length)} /> : null
+}
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+async function openPage(at: string): Promise<void> {
+  const memory = memoryLocation({ path: at, record: true })
+  path = () => memory.history.at(-1)!
+  root = window.document.createElement(`div`) as unknown as HTMLElement
+  window.document.body.appendChild(root as never)
+  await act(() =>
+    render(
+      <Router hook={memory.hook}>
+        <AppShell user={user} wsStatus="open">
+          <Page />
+        </AppShell>
+      </Router>,
+      root!,
+    )
+  )
+  await settle()
+}
+
+function find<T extends HTMLElement = HTMLElement>(selector: string): T {
+  const found = document.querySelector<T>(selector)
+  if (!found) throw new Error(`the page shows no ${selector}`)
+  return found
+}
+
+const title = () => find<HTMLInputElement>(`[data-e2e=note-title]`)
+
+async function typeTitle(value: string): Promise<void> {
+  title().value = value
+  await act(() => {
+    title().dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+  })
+}
+
+/** Runs the palette's Duplicate as the palette does: the command, then its dialog's `close`. */
+async function duplicate(): Promise<void> {
+  await act(() => {
+    runNoteCommand(`note-duplicate`, noteEditorPageActions.value)
+    document.dispatchEvent(new window.Event(`close`) as unknown as Event)
+  })
+  await settle()
+}
+
+async function click(target: HTMLElement): Promise<void> {
+  await act(() => target.click())
+  await settle()
+}
+
+async function chooseWork(): Promise<void> {
+  await click(find(`[data-e2e=group-picker]`))
+  await click(find(`[data-e2e=group-picker-${WORK}]`))
+}
+
+const question = () => document.querySelector(`[role=alertdialog]`)
+
+/** Answers "Leave without saving?" with the button called `name`. */
+async function answer(name: `Stay` | `Leave`): Promise<void> {
+  const buttons = [...find(`[role=alertdialog]`).querySelectorAll<HTMLElement>(`button`)]
+  await click(buttons.find((button) => button.textContent?.trim() === name)!)
+}
+
+describe(`Duplicate on an open note`, () => {
+  it(`copies nothing and keeps the unsaved text when the person stays`, async () => {
+    await openPage(`/notes/${NOTE}`)
+    await typeTitle(`Groceries for Friday`)
+
+    await duplicate()
+    expect(question()).not.toBeNull()
+    expect(created).toEqual([])
+    await answer(`Stay`)
+
+    expect(created).toEqual([])
+    expect(path()).toBe(`/notes/${NOTE}`)
+    expect(title().value).toBe(`Groceries for Friday`)
+  })
+
+  it(`copies the saved note and opens the copy when the person discards the unsaved text`, async () => {
+    await openPage(`/notes/${NOTE}`)
+    await typeTitle(`Groceries for Friday`)
+
+    await duplicate()
+    await answer(`Leave`)
+
+    expect(created).toEqual([{ title: `Groceries (copy)`, body: `Milk` }])
+    expect(path()).not.toBe(`/notes/${NOTE}`)
+    expect(title().value).toBe(`Groceries (copy)`)
+  })
+
+  it(`copies at once with nothing unsaved`, async () => {
+    await openPage(`/notes/${NOTE}`)
+
+    await duplicate()
+
+    expect(question()).toBeNull()
+    expect(title().value).toBe(`Groceries (copy)`)
+  })
+
+  for (const [name, first] of [[`a saved note`, null], [`discarded text`, `Old thought`]]) {
+    it(`asks before losing text typed while the copy of ${name} is being made`, async () => {
+      const slow = Promise.withResolvers<void>()
+      server = slow.promise
+      await openPage(`/notes/${NOTE}`)
+      if (first) await typeTitle(first)
+      await duplicate()
+      if (first) await answer(`Leave`)
+
+      await typeTitle(`Typed while waiting`)
+      slow.resolve()
+      await settle()
+
+      expect(question()).not.toBeNull()
+      expect(path()).toBe(`/notes/${NOTE}`)
+      await answer(`Stay`)
+      expect(title().value).toBe(`Typed while waiting`)
+    })
+  }
+})
+
+describe(`Choosing another group`, () => {
+  for (const [name, at] of [[`an open note`, `/notes/${NOTE}`], [`a new note`, `/notes/new`]]) {
+    it(`keeps the group and the unsaved text of ${name} when the person stays`, async () => {
+      await openPage(at)
+      await typeTitle(`Half a thought`)
+
+      await chooseWork()
+      expect(question()).not.toBeNull()
+      expect(selectionStore.groupId.value).toBe(HOME)
+      await answer(`Stay`)
+
+      expect(selectionStore.groupId.value).toBe(HOME)
+      expect(path()).toBe(at)
+      expect(title().value).toBe(`Half a thought`)
+    })
+
+    it(`switches and shows the list when the person discards the unsaved text of ${name}`, async () => {
+      await openPage(at)
+      await typeTitle(`Half a thought`)
+
+      await chooseWork()
+      await answer(`Leave`)
+
+      expect(selectionStore.groupId.value).toBe(WORK)
+      expect(path()).toBe(`/notes`)
+    })
+  }
+
+  it(`switches at once with nothing unsaved`, async () => {
+    await openPage(`/notes/${NOTE}`)
+
+    await chooseWork()
+
+    expect(question()).toBeNull()
+    expect(selectionStore.groupId.value).toBe(WORK)
+    expect(path()).toBe(`/notes`)
+  })
+
+  it(`only switches, with no question, on a page that is not a note`, async () => {
+    await openPage(`/tags`)
+
+    await chooseWork()
+
+    expect(question()).toBeNull()
+    expect(selectionStore.groupId.value).toBe(WORK)
+    expect(path()).toBe(`/tags`)
+  })
+})

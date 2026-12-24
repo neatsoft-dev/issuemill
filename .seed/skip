@@ -30,7 +30,11 @@ apps/mpa/feature-posts.test.ts
 apps/mpa/features-data.tsx
 apps/mpa/hire.ts
 apps/mpa/home-badge.test.ts
+apps/mpa/islands/checklist-actions.tsx
+apps/mpa/islands/launch-checklist.tsx
 apps/mpa/islands/videos.tsx
+apps/mpa/launch-checklist.test.ts
+apps/mpa/launch-checklist.ts
 apps/mpa/lighthouse/lighthouserc.json
 apps/mpa/loops.ts
 apps/mpa/media
@@ -45,6 +49,7 @@ apps/mpa/routes/[[lang]]/features
 apps/mpa/routes/[[lang]]/features.tsx
 apps/mpa/routes/[[lang]]/pricing.tsx
 apps/mpa/routes/[[lang]]/privacy.tsx
+apps/mpa/routes/[[lang]]/saas-launch-checklist.tsx
 apps/mpa/routes/[[lang]]/terms.tsx
 apps/mpa/routes/catalog
 apps/mpa/routes/features
@@ -69,12 +74,16 @@ apps/spa/public/favicon.svg
 apps/spa/public/img/android
 apps/spa/public/img/pwa
 apps/spa/src/views/HomeView.test.ts
+apps/spa/src/views/palette-choice.test.ts
+apps/spa/src/views/palette-choice.ts
 docs/design/brief.md
 docs/start-a-product.md
 e2e/mpa/admin.mpa.ts
 e2e/mpa/compare.mpa.ts
 e2e/mpa/features.mpa.ts
+e2e/mpa/launch-checklist.mpa.ts
 e2e/mpa/mvp.mpa.ts
+e2e/palette-commands.e2e.ts
 e2e/search-offline.e2e.ts
 i18n/site
 infra/envs/.env.age

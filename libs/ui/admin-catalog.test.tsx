@@ -757,7 +757,7 @@ describe("the item editor", () => {
       .toBe(`/api/admin/catalog/photos/${PHOTOS[0]}/full`)
   })
 
-  it("opens no lightbox for a photo still being prepared", async () => {
+  it("shows a zoom glyph on a photo that opens, and no lightbox or glyph on one being prepared", async () => {
     const preparing = { ...ITEM_SAVED.photos[1], state: "preparing" as const }
     await mount(
       <ItemEditor calls={[]} item={{ ...ITEM_SAVED, photos: [ITEM_SAVED.photos[0], preparing] }} />,
@@ -766,6 +766,11 @@ describe("the item editor", () => {
     expect(rows.map((row) => row.querySelector("[data-e2e=catalog-item-photo-open]") !== null))
       .toEqual([true, false])
     expect(rows[1].textContent).toContain("Preparing")
+    // The zoom glyph says "opens full size" on a phone too, so only a photo that opens wears it.
+    expect(rows.map((row) => row.querySelector("[data-e2e=catalog-item-photo-zoom]") !== null))
+      .toEqual([true, false])
+    expect(rows[0].querySelector("[data-e2e=catalog-item-photo-zoom]")!.getAttribute("aria-hidden"))
+      .toBe("true")
   })
 
   it("gives the stock boxes and the small buttons a 44px tap area on a phone", async () => {

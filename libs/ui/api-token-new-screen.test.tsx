@@ -171,6 +171,49 @@ describe("ApiTokenNewScreen", () => {
     expect(find("[data-e2e=api-token-create]").textContent).toBe("Create token")
   })
 
+  it("offers the group, access and expiry as single choices, and sends each pick as its value", async () => {
+    const calls: unknown[][] = []
+    const other = "7b6d8d6c-1af5-4f04-8ae4-b1ee5d111003"
+    await mount(
+      <ApiTokenNewScreen
+        {...pageProps(calls, {
+          groups: [{ id: groupId, name: "Personal" }, { id: other, name: "Acme" }],
+        })}
+      />,
+    )
+    const groups = { group: "groupId", access: "access", expiry: "expiresInDays" }
+    for (const [hook, name] of Object.entries(groups)) {
+      const box = find(`[data-e2e=api-token-${hook}]`)
+      const radios = [...box.querySelectorAll<HTMLInputElement>("input[type=radio]")]
+      expect(radios.length).toBeGreaterThan(1)
+      // Each radio sits inside its label, so a press anywhere on the choice picks it.
+      expect(radios.every((radio) => radio.closest("label") !== null && radio.name === name))
+        .toBe(true)
+    }
+    expect(
+      [...document.querySelectorAll<HTMLInputElement>("[name=access]")].map((r) => r.checked),
+    ).toEqual([true, false])
+
+    await act(() => find<HTMLInputElement>(`[name=groupId][value='${other}']`).click())
+    await act(() => find<HTMLInputElement>("[name=access][value='2']").click())
+    await act(() => find<HTMLInputElement>("[name=expiresInDays][value=never]").click())
+    await act(() => find<HTMLInputElement>("[name=expiresInDays][value='30']").click())
+    expect(calls).toEqual([
+      ["value", "groupId", other],
+      ["value", "access", ApiTokenAccess.WRITE],
+      ["value", "expiresInDays", null],
+      ["value", "expiresInDays", 30],
+    ])
+  })
+
+  it("gives a long group name in full, in its choice's text and tooltip", async () => {
+    const long = "A".repeat(100)
+    await mount(<ApiTokenNewScreen {...pageProps([], { groups: [{ id: groupId, name: long }] })} />)
+    const name = find("[data-e2e=api-token-group] label bdi")
+    expect(name.getAttribute("title")).toBe(long)
+    expect(name.textContent).toBe(long)
+  })
+
   it("leaves through Cancel to API tokens without creating anything", async () => {
     const calls: unknown[][] = []
     await mount(<ApiTokenNewScreen {...pageProps(calls)} />)

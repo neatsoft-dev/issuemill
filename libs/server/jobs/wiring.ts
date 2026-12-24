@@ -24,6 +24,7 @@ import {
   SLOW_JOB_KINDS,
 } from "./registry.ts"
 import type { ServerFiles } from "../files/files.ts"
+import { NOTES_ON } from "../notes/setup.ts"
 
 /**
  * The worker's outbox lanes, one processor each (docs/jobs.md, "Lanes"): the image jobs, the bulk
@@ -73,7 +74,8 @@ export const OUTBOX_LANES: readonly OutboxKindFilter[] = [
  * `crosspost`, a live post is cross-posted to Dev.to once; without it, it is skipped.
  * `fetcher` is how `blog.publish` asks the website whether a post is live; tests pass a fake.
  * With `shareResults`, the hourly `blog.share-results` job reads each posted copy's numbers;
- * without it, that job reads nothing.
+ * without it, that job reads nothing. With `notes` off (`NOTES=false`), a data export holds no
+ * notes, attachments or tags.
  *
  * `lane` limits the rows this processor claims to one of {@link OUTBOX_LANES}, so the worker runs
  * one processor per lane side by side. Without it, the processor claims every row.
@@ -98,7 +100,7 @@ export function createOutboxProcessor(
   shareResults: JobDeps["shareResults"] = null,
   autoPost: JobDeps["autoPost"] = undefined,
   catalogPages: JobDeps["catalogPages"] = undefined,
-  notes: JobDeps["notes"] = undefined,
+  notes: JobDeps["notes"] = NOTES_ON,
   contact: JobDeps["contact"] = undefined,
   lane?: OutboxKindFilter,
 ): OutboxProcessor {

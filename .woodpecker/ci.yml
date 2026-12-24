@@ -19,8 +19,8 @@
 # green on the head, keeps such a head from merging. Putting `[WIP]` back without a push runs
 # nothing and keeps the head's earlier statuses.
 #
-# Woodpecker reads every `*.yml` in this folder as its own workflow. Deploys are not wired up: see
-# `deploy.yml.example` and docs/woodpecker-ci-setup.md.
+# Woodpecker reads every `*.yml` in this folder as its own workflow. A product turns on deploys on
+# every push to main by copying `deploy.yml.example` (docs/woodpecker-ci-setup.md).
 #
 # Deno 2.9.7 is the version the repository uses (`DENO_VERSION` in infra/envs/.env.example and
 # Dockerfile.base).
