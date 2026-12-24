@@ -804,7 +804,10 @@ decision it would have got. An item is checked for standby as if its slot were f
 item, a project in shadow mode or with a lead limit of 0, a pause, the load hold (a finishing item still passes up to the
 hold's cap), a closed or blocked issue, another run on it, and every other reason the walk skips an
 item for still leave it out. The walk checks at most 4
-items for standby (`STANDBY_TRIES`), so it adds at most that many items' GitHub reads to a pass. A
+items for standby (`STANDBY_TRIES`), so it adds at most that many items' GitHub reads to a pass.
+Projects share those 4: after 2 tries in one project that kept nothing (`STANDBY_PROJECT_TRIES`), the
+walk checks no more of its items and goes on to the next project. A kept item uses up a try, but does
+not count towards those 2. A
 full ceiling no longer ends the walk at once: it writes its `stopped` row as before, then the walk
 goes on only to find standby items, skipping a shadow project's item before any read. A pass the
 ceiling stops before its walk looks for them, unless the focus is empty, among the queue rows it

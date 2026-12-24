@@ -1543,16 +1543,117 @@ Deno.test(`standby: of three items that would start after the ceiling only the f
   })
 })
 
-Deno.test(`standby: the walk tries four items at most, so a fifth that would start is not kept`, async () => {
+Deno.test(`standby: one project's third item is not kept behind two that would not start`, async () => {
   await withSchema(async (sql) => {
     await liveUnderCeiling(sql)
-    const fake = github(P1(1), P1(2), P1(3), P1(4), P1(5), P1(6))
-    for (const n of [2, 3, 4, 5]) {
+    const fake = github(P1(1), P1(2), P1(3), P1(4))
+    for (const n of [2, 3]) {
       fake.views.set(`${SHOP}#${n}`, { ...fake.view(P1(n), SHOP), state: `CLOSED` })
     }
     const result = await tick(deps(sql, fake))
     expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
     expect(result?.standby).toEqual([])
+  })
+})
+
+/** Shop before seed in the order, both live and signed in, each with lead limit `leads`. */
+async function liveShopThenSeed(sql: postgres.Sql, leads = 5) {
+  await liveShop(sql, leads)
+  await project(sql, SEED, leads, 1)
+  await planned(sql, SEED)
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES ('seed', FALSE, ${NOW})`
+  await ownUsage(sql)
+}
+
+/** The same two projects with the only lead slot busy, and `refs` queued in that order. */
+async function busyWithQueued(sql: postgres.Sql, ...refs: string[]) {
+  await liveShopThenSeed(sql)
+  await ownCeiling(sql, 1)
+  await leadIn(sql, `other`)
+  for (const [at, ref] of refs.entries()) {
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
+        updated_at)
+      VALUES (${uuidV7()}, ${ref}, ${ref.split(/[/#]/)[1]}, 't', 'p1', ${at + 1},
+        ${QueueStatus.Queued}, ${NOW}, ${NOW})`
+  }
+}
+
+/** Gives each of `refs` an open pull request that closes it, so no run starts for it. */
+function cover(fake: FakeGh, ...refs: string[]) {
+  for (const ref of refs) {
+    fake.closedBy.set(ref, [{
+      number: 9,
+      state: `OPEN`,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+      author: { login: `acme` },
+      repository: { nameWithOwner: ref.split(`#`)[0] },
+    }])
+  }
+}
+
+/** The GitHub calls `fake` got about the repository `repo`. */
+const callsOn = (fake: FakeGh, repo: string) =>
+  fake.calls.filter((argv) => argv.includes(repo) || argv.includes(`name=${repo.split(`/`)[1]}`))
+
+Deno.test(`standby: four held items of the first project leave room for the next one's ready item`, async () => {
+  await withSchema(async (sql) => {
+    const shop = [1, 2, 3, 4].map((n) => `${SHOP}#${n}`)
+    await busyWithQueued(sql, ...shop, `${SEED}#1`)
+    const fake = open(github(P1(1), P1(2), P1(3), P1(4)), SEED, P1(1))
+    cover(fake, ...shop)
+    const result = await tick(deps(sql, fake))
+    expect(await held(sql)).toEqual([[DecisionKind.Stopped, null, `a lead run is active`]])
+    expect(rowsOf(result?.standby)).toEqual([[DecisionKind.Start, `${SEED}#1`, START]])
+  })
+})
+
+Deno.test(`standby: two held items in each of two projects end the tries before a third project`, async () => {
+  await withSchema(async (sql) => {
+    const covered = [`${SHOP}#1`, `${SHOP}#2`, `${SEED}#1`, `${SEED}#2`]
+    await busyWithQueued(sql, ...covered, `${OKO}#1`)
+    await project(sql, OKO, 5, 2)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('oko', FALSE, ${NOW})`
+    const fake = open(open(github(P1(1), P1(2)), SEED, P1(1), P1(2)), OKO, P1(1))
+    cover(fake, ...covered)
+    const result = await tick(deps(sql, fake))
+    expect(result?.standby).toEqual([])
+    expect(callsOn(fake, SEED).length).toBeGreaterThan(0)
+    expect(callsOn(fake, OKO)).toEqual([])
+  })
+})
+
+Deno.test(`standby: a kept item does not count against its project's tries`, async () => {
+  await withSchema(async (sql) => {
+    await busyWithQueued(sql, ...[1, 2, 3].map((n) => `${SHOP}#${n}`))
+    const fake = github(P1(1), P1(2), P1(3))
+    cover(fake, `${SHOP}#1`)
+    const result = await tick(deps(sql, fake))
+    expect(rowsOf(result?.standby)).toEqual([
+      [DecisionKind.Start, `${SHOP}#2`, START],
+      [DecisionKind.Start, `${SHOP}#3`, START],
+    ])
+  })
+})
+
+Deno.test(`standby: at their lead limits, one project's held items leave the next one's ready item`, async () => {
+  await withSchema(async (sql) => {
+    await liveShopThenSeed(sql, 1)
+    await ownCeiling(sql, 10)
+    await leadIn(sql, `shop`)
+    await leadIn(sql, `seed`)
+    const fake = open(github(P1(1), P1(2), P1(3), P1(4)), SEED, P1(1))
+    cover(fake, ...[1, 2, 3, 4].map((n) => `${SHOP}#${n}`))
+    const result = await tick(deps(sql, fake))
+    expect(rowsOf(result?.decisions).filter(([kind]) => kind === DecisionKind.Skipped)).toEqual([
+      ...[1, 2, 3, 4].map(
+        (n) => [DecisionKind.Skipped, `${SHOP}#${n}`, `shop has 1 of 1 lead runs`],
+      ),
+      [DecisionKind.Skipped, `${SEED}#1`, `seed has 1 of 1 lead runs`],
+    ])
+    expect(rowsOf(result?.standby)).toEqual([[DecisionKind.Start, `${SEED}#1`, START]])
   })
 })
 

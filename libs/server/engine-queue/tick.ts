@@ -214,6 +214,12 @@ export const HEADROOM_START_CAP = 2
  */
 export const STANDBY_TRIES = 4
 
+/**
+ * The most tries that keep nothing in one project, after which the walk goes on to the next
+ * project for standby.
+ */
+const STANDBY_PROJECT_TRIES = 2
+
 /** What the tick needs. */
 export interface TickDeps {
   sql: postgres.Sql
@@ -465,7 +471,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * continue, and a pass that would start no queued item ends with a `stopped` row. A live project's
  * queued item that only the ceiling or its project's lead limit held back, and that passes every
  * check a start goes through, is kept on standby: up to {@link STANDBY_MAX}, after at most
- * {@link STANDBY_TRIES} tries, read-only (docs/engine-queue.md, "Standby items"). Answers `null`
+ * {@link STANDBY_TRIES} tries, of which {@link STANDBY_PROJECT_TRIES} per project may keep nothing,
+ * read-only (docs/engine-queue.md, "Standby items"). Answers `null`
  * when another tick holds the lock.
  * Throws, writing nothing, when the mirror or a GitHub list cannot be read, or when
  * `deps.signal` has aborted before the pass saves its rows.
@@ -1099,7 +1106,8 @@ function passEnd(
  * gives the `milestoneFirst` order: see {@link tick}. The ranking charges a project only for an
  * item put in `state.started` or on standby. An item that only a full ceiling or its live
  * project's lead limit holds back is checked as if its slot were free ({@link standbyStart}) and, when it would start, added to
- * `state.standby`, at most {@link STANDBY_MAX} items after at most {@link STANDBY_TRIES} tries. A
+ * `state.standby`, at most {@link STANDBY_MAX} items after at most {@link STANDBY_TRIES} tries, and
+ * none more in a project after {@link STANDBY_PROJECT_TRIES} of its tries kept nothing. A
  * full ceiling writes its `stopped` row, then the walk goes on in standby-only mode
  * (`state.only` starts it there): every check still applies, and nothing is decided, changed or
  * counted.
@@ -1166,6 +1174,8 @@ async function pass(
   const standby: QueueItem[] = []
   const checks = new Map<string, boolean>()
   let tries = 0
+  // Tries that kept nothing, by project.
+  const failed = new Map<string, number>()
   for (const item of queued) {
     if (only && (standby.length >= STANDBY_MAX || tries >= STANDBY_TRIES)) break
     // Before the old queue's requeue read: only a live project's item can be kept.
@@ -1281,7 +1291,8 @@ async function pass(
         !item.exclusive &&
         (inputs.limits.get(item.project) ?? 0) > 0 &&
         noSlotIn(room.why, item.project) !== null && standby.length < STANDBY_MAX &&
-        tries < STANDBY_TRIES && (!loadHeld ||
+        tries < STANDBY_TRIES && (failed.get(item.project) ?? 0) < STANDBY_PROJECT_TRIES &&
+        (!loadHeld ||
           loadHeld.finishing + loadHeld.letThrough.length + standby.length < loadHeld.cap)
       if (kept) {
         tries++
@@ -1289,7 +1300,7 @@ async function pass(
         if (start) {
           standby.push(item)
           state.standby.push(start)
-        }
+        } else failed.set(item.project, (failed.get(item.project) ?? 0) + 1)
       }
       continue
     }
