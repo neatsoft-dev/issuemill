@@ -3505,6 +3505,68 @@ Deno.test(`a red PR takes the old path when main is green or unread`, async () =
   }
 })
 
+const WIP_URL = pipelineUrl(42)
+const WIP_STATUS = `ci/woodpecker/pr/wip`
+
+/**
+ * {@link PR} red on its `wip` run (42, failing `light`) and its full run (41, failing `full`; an
+ * empty list leaves that run green), red main at 50 failing `onMain` in `ci`.
+ */
+const redWipOnRedMain =
+  (full: string[], light: string[], onMain = [`check`]) => (gh: FakeGh, f: Fakes) => {
+    redOnRedMain(full, onMain)(gh, f)
+    const checks = [
+      { ...status(CI, full.length ? `FAILURE` : `SUCCESS`), targetUrl: RED_URL },
+      { ...status(WIP_STATUS, `FAILURE`), targetUrl: WIP_URL },
+    ]
+    gh.mergeViews.set(PR, redView({ statusCheckRollup: checks }))
+    const wip = pipelineOf(light.map((name) => [name, `failure`, 7]))
+    const workflows = wip.workflows!.map((workflow) => ({ ...workflow, name: `wip` }))
+    f.ci.pipelines.set(`3/42`, { ...wip, workflows })
+  }
+const HELD_WIP_ON_MAIN = HELD_ON_MAIN.replace(`"ci/test"`, `"ci/check", "wip/check"`)
+
+Deno.test(`a red PR whose wip and full runs fail a step main failed is held`, async () => {
+  const { ci, leads, log } = await run(
+    [candidate({ redFix: FIX })],
+    redWipOnRedMain([`check`], [`check`]),
+  )
+  expect(log).toEqual([HELD_WIP_ON_MAIN])
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toEqual([])
+})
+
+Deno.test(`a batch snapshot holds a head whose wip and full runs fail a step main failed`, async () => {
+  const { fake, log, writes } = await run([candidate({ redFix: FIX })], (gh, f) => {
+    redWipOnRedMain([`check`], [`check`])(gh, f)
+    batch(gh, [snapshot({}, `FAILURE`, [
+      { ...status(CI, `FAILURE`), targetUrl: RED_URL },
+      { ...status(WIP_STATUS, `FAILURE`), targetUrl: WIP_URL },
+    ])])
+  })
+  expect(log).toEqual([HELD_WIP_ON_MAIN])
+  expect(mergeReads(fake, PR)).toBe(0)
+  expect(writes).toEqual([])
+})
+
+for (
+  const [name, full, light, onMain] of [
+    [`its wip run fails a step main did not`, [`check`], [`secrets`], [`check`]],
+    [`only its wip run is red`, [], [`check`], [`check`]],
+    [`its full run fails a step main did not`, [`lint`], [`check`], [`check`]],
+    [`main's step name only ends like the wip one`, [`test`], [`check`], [`test`, `precheck`]],
+  ] as [string, string[], string[], string[]][]
+) {
+  Deno.test(`a red PR takes the old path on a red main when ${name}`, async () => {
+    const { ci, leads, log } = await run(
+      [candidate({ redFix: FIX })],
+      redWipOnRedMain(full, light, onMain),
+    )
+    expect(log.join(`\n`)).not.toContain(`also failed on main`)
+    expect(ci.restarts.length + leads.started.length).toBeGreaterThan(0)
+  })
+}
+
 /** A failing test in `a.test.ts`, a file {@link untouchedBy} leaves alone: an `untouched` fault. */
 const UNTOUCHED_LOG = [
   `a passing test ... ok (3ms)`,

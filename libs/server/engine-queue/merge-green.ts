@@ -979,8 +979,10 @@ async function auditPassed(ci: CiPipelines, { contexts }: MainCommit): Promise<b
 /**
  * The hold for a red `pr` whose every failed Woodpecker step, at `urls`, also failed on the
  * deciding red commit of main, or `null`: a restart or a lead run cannot help it, since the fix
- * must land on main first. Any doubt, such as an unread or non-Woodpecker pipeline, a step main did
- * not fail, or the fix PR itself, gives `null`.
+ * must land on main first. Steps compare as `<workflow>/<step>`, except that main never runs the
+ * `wip` workflow: beside a failed step of another workflow, a failed `wip` step counts when main
+ * failed a step of that name in any workflow. Any doubt, such as an unread or non-Woodpecker
+ * pipeline, a step main did not fail, or the fix PR itself, gives `null`.
  */
 async function heldForMain(
   pr: MergeCandidate,
@@ -999,7 +1001,13 @@ async function heldForMain(
   if (!failed) return null
   mainFailures.set(main.commits[at], failed)
   const mine = await redStepsAt(ci, urls)
-  if (!mine || ![...mine].every((step) => failed.has(step))) return null
+  if (!mine) return null
+  // The `wip` workflow runs the full run's steps under its own name, and main never runs it.
+  const full = [...mine].some((step) => !step.startsWith(`wip/`))
+  const onMain = (step: string) =>
+    failed.has(step) || full && step.startsWith(`wip/`) &&
+      [...failed].some((other) => other.slice(other.indexOf(`/`)) === step.slice(`wip`.length))
+  if (![...mine].every(onMain)) return null
   const names = [...mine].map((step) => quote(step, MAX_STEP_NAME)).join(`, `)
   const fix = pr.redFix ? `fix issue ${pr.redFix}` : `no fix issue yet`
   return `held: its failed steps ${names} also failed on main at ${oid.slice(0, 7)}; ${fix}`

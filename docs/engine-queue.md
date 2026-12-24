@@ -1503,10 +1503,13 @@ A gate-passed PR whose checks all finished with one failed is judged by where it
 Before any of that, a PR whose every failed Woodpecker step (`<workflow>/<step>`) also failed on
 the deciding red commit of main is held with `held: its failed steps … also failed on main at
 <commit>; fix issue <issue>` (`no fix issue yet` when there is none): a restart or a lead run cannot
-help until the fix lands on main. The fix PR itself, a main or PR pipeline that cannot be read or
-has no failed step, any non-Woodpecker check and any step main did not fail take the rules below. The comparison is by step,
-not by test, so a PR's own failure in the same step waits too, and the next sweep after main turns
-green judges it as usual.
+help until the fix lands on main. Main never runs the `wip` workflow, so a failed `wip` step also
+counts when main failed a step of the same name in any workflow, but only beside a failed step of
+another workflow: a PR whose only failed steps are `wip` ones is compared as written. The fix PR
+itself, a main or PR pipeline that cannot be read or has no failed step, any non-Woodpecker check
+and any step main did not fail take the rules below. The comparison is by step, not by test, so a
+PR's own failure in the same step waits too, and the next sweep after main turns green judges it as
+usual.
 
 A lead run's reason names the failed checks' links, so it reads their logs first: up to five plain
 `https` links of at most 300 characters each, or GitHub's checks tab when no link is plain, since
