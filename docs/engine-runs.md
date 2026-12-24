@@ -63,7 +63,9 @@ message's prompt is not in the stream; with no `init` model saved it adds nothin
 own status), `failed` (no valid result), `timeout` (killed at the deadline), `budget` (spent
 `--budget-usd`), `turns` (used `--max-turns`), `limited` (refused at its account's usage limit,
 [below](#a-refusal-at-the-usage-limit)) or `stopped` (`stop`, a shutdown, or a unit gone since
-before the machine's last boot).
+before the machine's last boot). A Codex [batch review](engine-providers.md#codex)'s answer counts
+only after a successful exit and a whole stream: without both it ends as a run with no answer does,
+so a shutdown or restart that cut it off ends it `stopped`.
 
 **Read mode** (`--mode read`) runs with `--permission-mode dontAsk` and refuses `Edit`, `Write`
 and `NotebookEdit`; `--allow` adds tools it may use without asking. It keeps the read tools (`Read`,
@@ -95,8 +97,9 @@ A run can also be stopped from the API: [From the API](#from-the-api).
 
 When systemd refuses or misses a stop, the supervisor is still running: 30 s after the Stop event
 it asks systemd again, every few seconds, without a new event. This covers a stop from the command
-line or the API, the budget stop and an overdue graceful stop. A refused stop is one
-`supervise.step_failed` line in the unit's journal.
+line or the API, the budget stop and an overdue graceful stop. A refused stop is a
+`supervise.step_failed` line in the unit's journal. Of the refused resends, the first is logged and
+then one every 10 minutes, though systemd is still asked every few seconds.
 
 `wait` exits with 124 when the run still runs at its timeout. `status` and the dispatcher close a
 row whose unit is gone without a `finish`: they run the `finish` it missed, with the unit's systemd
@@ -108,7 +111,8 @@ or an answer it ends as `finalStatus` decides
 `turns`, `stopped` while the machine shuts down or when the run started before the machine's last
 boot (the `btime` of `/proc/stat`), else `failed`. A `stopped` run counts toward no
 [failure hold](engine-pause.md#a-failing-account-is-held). A `finish` that throws before it closes
-the row leaves it `stopped` after a stop or a restart, else `failed`. The End event says
+the row leaves it `stopped` after a stop or a restart, else `failed`, with the cost stored already
+or else the stored estimate. The End event says
 `unit gone without finish`. A row under a minute old, or one whose unit systemd cannot report,
 stays `running`.
 

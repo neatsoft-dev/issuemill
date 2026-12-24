@@ -61,6 +61,7 @@ import {
   runFiles,
   RunStatus,
   STATUS_NAMES,
+  STOP_LOG_SEC,
   STOP_POLL_MS,
   STOP_RESEND_SEC,
   unitName,
@@ -780,13 +781,14 @@ async function askWrapUp(deps: EngineDeps, run: Run): Promise<void> {
  * followed yet stops the unit at once, without waiting, since this runs inside it; a graceful stop
  * writes the wrap-up flag with the time it was asked, once per supervisor (`flag.written`). The
  * same text the CLI's `stop` writes, so writing it again changes nothing. A supervisor still here
- * {@link STOP_RESEND_SEC} after a stop asks systemd to stop its unit again, with no new event. One
- * query.
+ * {@link STOP_RESEND_SEC} after a stop asks systemd to stop its unit again, with no new event. The
+ * first refused resend of a supervisor is logged, then one each {@link STOP_LOG_SEC}
+ * (`flag.refusalLoggedAt`). One query.
  */
 export async function stopCheck(
   deps: EngineDeps,
   id: string,
-  flag: { written: boolean },
+  flag: { written: boolean; refusalLoggedAt?: number },
 ): Promise<void> {
   const rows = await deps.sql<{ kind: number; at: Date; detail: string }[]>`
     SELECT DISTINCT ON (kind) kind, at, detail FROM run_events
@@ -798,7 +800,11 @@ export async function stopCheck(
   if (stop) {
     if (deps.now().getTime() - stop.at.getTime() < STOP_RESEND_SEC * 1000) return
     const sent = await deps.runner.stop(id, { wait: false })
-    logStopFailure(deps, id, `stop-check`, sent.success ? null : sent.error ?? STOP_FAILED)
+    if (sent.success) return
+    const at = deps.now().getTime()
+    if (at - (flag.refusalLoggedAt ?? -Infinity) < STOP_LOG_SEC * 1000) return
+    flag.refusalLoggedAt = at
+    logStopFailure(deps, id, `stop-check`, sent.error ?? STOP_FAILED)
     return
   }
   const now = latest(RunEventKind.StopNowRequest)
@@ -888,7 +894,8 @@ async function deniedOf(
  * run was refused, moves the queue item the run claimed, and holds the run's account for a while
  * after two of its lead runs failed in a row ({@link holdOnTwoFailures}). A run with no result, no
  * stop and no timeout that was cut off by a shutdown or a restart of the machine ends stopped. A
- * second call changes and sends nothing.
+ * Codex batch review has no result here without a successful exit and a whole stream. A second call
+ * changes and sends nothing.
  *
  * @param gone what {@link activeRuns} knows of a unit that ended without its `finish`, when it
  *   finishes the run instead: systemd's `result` replaces `SERVICE_RESULT`, `restarted` says the
@@ -920,9 +927,12 @@ export async function finish(
   // run wrote its answer first: then the answer and its status stand.
   const overBudget = !agent.enforcesBudget && stop !== null && stop.detail.startsWith(BUDGET_STOP)
   const stopped = stop !== null && !overBudget
-  const result = overBudget && !answerStatus(run.result)
-    ? { subtype: `error_max_budget_usd` }
-    : run.result
+  // A Codex batch review's answer counts only after a successful exit and a whole stream: a partial
+  // verdict cannot open a combined review gate. A cut-off stream stores a failed outcome, and
+  // systemd says `success` for a unit stopped by SIGTERM or collected after a reboot.
+  const review = run.provider === Provider.Codex && run.mode === RunMode.Read
+  const answer = review && (systemd !== `success` || !answerStatus(run.result)) ? null : run.result
+  const result = overBudget && !answerStatus(answer) ? { subtype: `error_max_budget_usd` } : answer
   // A run cut off by a reboot or shutdown ends stopped, so it costs its issue no attempt.
   const unanswered = !result && !stopped && systemd !== `timeout`
   const restarted = unanswered && gone?.restarted === true
@@ -938,16 +948,7 @@ export async function finish(
     paths.stderr,
   )
     .catch(() => null)
-  // A partial verdict before an unsuccessful exit cannot open a combined review gate.
-  const failedReader = run.provider === Provider.Codex && run.mode === RunMode.Read &&
-    systemd !== `success`
-  const computed = finalStatus(
-    systemd,
-    failedReader ? null : result,
-    stopped,
-    shutdown,
-    refusal !== null,
-  )
+  const computed = finalStatus(systemd, result, stopped, shutdown, refusal !== null)
   // A done design run the owner has not approved is stored failed. A check that throws keeps the
   // run done: the run's own answer stands, and an Error event says the check failed.
   let designError: string | null = null
@@ -1114,10 +1115,11 @@ function logStopFailure(
  * gets the {@link finish} it missed, with the unit's systemd result and whether the machine booted
  * since the run started, so its cost and containers are seen to and an answer it left in its events
  * still counts, pushes and asks. A finish that throws or fails is logged, and a row it left running
- * is closed here: as stopped when a stop was asked or the machine restarted, else as failed. Such a
- * row's queue item moves on and it counts toward its account's failure hold
- * ({@link holdOnTwoFailures}); a failure of either is logged and the next row still goes on. A row
- * under a minute old, or one whose unit systemd cannot report, is kept rather than guessed.
+ * is closed here: as stopped when a stop was asked or the machine restarted, else as failed, with
+ * its stored cost or else its stored estimate ({@link closeRun}). Such a row's queue item moves on
+ * and it counts toward its account's failure hold ({@link holdOnTwoFailures}); a failure of either
+ * is logged and the next row still goes on. A row under a minute old, or one whose unit systemd
+ * cannot report, is kept rather than guessed.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   const active: Run[] = []

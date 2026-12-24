@@ -270,9 +270,10 @@ export async function saveIngest(
 }
 
 /**
- * Ends run `id` with `status` and, when given, its cost. Only a running run changes, so a second
- * call leaves the first one's answer; answers whether this call ended it. The call that ends it
- * announces the change (`announceEngineChange`), so an open page shows the run's end and its
+ * Ends run `id` with `status` and, when given, its cost (`null` included); without one, the cost
+ * stored already stays, else the stored estimate becomes it. Only a running run changes, so a
+ * second call leaves the first one's answer; answers whether this call ended it. The call that ends
+ * it announces the change (`announceEngineChange`), so an open page shows the run's end and its
  * answer, which the final ingest saved just before, without a reload.
  */
 export async function closeRun(
@@ -282,7 +283,9 @@ export async function closeRun(
   at: Date,
   costMicros?: number | null,
 ): Promise<boolean> {
-  const cost = costMicros === undefined ? sql`cost_micros` : sql`${costMicros}`
+  const cost = costMicros === undefined
+    ? sql`COALESCE(cost_micros, NULLIF(estimate_micros, 0))`
+    : sql`${costMicros}`
   return await sql.begin(async (tx) => {
     const done = await tx`UPDATE runs SET status = ${status}, ended_at = ${at},
       cost_micros = ${cost} WHERE id = ${id} AND status = ${RunStatus.Running}`

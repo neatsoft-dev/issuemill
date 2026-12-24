@@ -1056,6 +1056,46 @@ Deno.test(`an overdue graceful stop that systemd refused is logged and sent agai
   })
 })
 
+Deno.test(`a stop refused for an hour is asked every time and logged 7 times, the first one at once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.runner.stopResult = { success: false, error: STOP_ERROR }
+    await recordStop(sql, id, true, `api stop now by user 7`, w.deps.now())
+    const flag = { written: false }
+    await stopCheck(w.deps, id, flag)
+    expect(w.logged).toHaveLength(1)
+    for (let poll = 1; poll < 720; poll++) {
+      w.clock.at += STOP_POLL_MS
+      await stopCheck(w.deps, id, flag)
+    }
+    // The first ask, then every poll from 30 s on.
+    expect(w.runner.stopped).toHaveLength(1 + 714)
+    // The first ask, then the resends at 30 s and every 10 min after it.
+    expect(w.logged.map((line) => JSON.parse(line))).toEqual(
+      Array(7).fill(stopFailed(id, `stop-check`)),
+    )
+  })
+})
+
+Deno.test(`a first refused resend is logged after an accepted stop, and an accepted one logs nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    await recordStop(sql, id, true, `api stop now by user 7`, w.deps.now())
+    const flag = { written: false }
+    await stopCheck(w.deps, id, flag)
+    w.clock.at += 30_000
+    await stopCheck(w.deps, id, flag)
+    expect(w.runner.stopped).toHaveLength(2)
+    expect(w.logged).toEqual([])
+    w.runner.stopResult = { success: false, error: STOP_ERROR }
+    w.clock.at += STOP_POLL_MS
+    await stopCheck(w.deps, id, flag)
+    expect(w.logged.map((line) => JSON.parse(line))).toEqual([stopFailed(id, `stop-check`)])
+  })
+})
+
 Deno.test(`the stop check writes the wrap-up flag of a graceful stop asked from the API, once`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -1989,6 +2029,42 @@ Deno.test(`a run from before the boot whose finish throws is still closed as sto
     expect(w.settled.map((run) => run.status)).toEqual([RunStatus.Stopped])
     expect(w.logged.map((line) => JSON.parse(line))).toEqual([
       { level: `error`, event: `run.finish_failed`, runId: id, message: `docker hung up` },
+    ])
+  })
+})
+
+Deno.test(`a stopped run whose finish throws keeps its stored cost, else its estimate`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const estimated = await started(w)
+    const silent = await started(w)
+    const reported = await started(w)
+    const spend = `${spendLine(`msg_1`, 100)}\n`
+    w.files.append(runFiles(RUNS_DIR, estimated).events, spend)
+    w.files.append(runFiles(RUNS_DIR, reported).events, `${spend}${resultLine()}\n`)
+    for (const id of [estimated, silent, reported]) {
+      await watchOnce(w.deps, (await getRun(sql, id))!)
+      await recordStop(sql, id, true, `api stop now by user 7`, w.deps.now())
+      await stopCheck(w.deps, id, { written: false })
+      w.runner.states.set(id, { alive: false, result: `success` })
+    }
+    w.docker.answer = () => {
+      throw new Error(`docker hung up`)
+    }
+    w.clock.at = T0.getTime() + 61_000
+    expect(await activeRuns(w.deps)).toEqual([])
+    const estimate = await estimateOf(sql, estimated)
+    expect(estimate).toBeGreaterThan(0)
+    expect(await estimateOf(sql, reported)).not.toBe(12_300)
+    const costs = []
+    for (const id of [estimated, silent, reported]) {
+      const run = (await getRun(sql, id))!
+      costs.push([run.status, run.costMicros])
+    }
+    expect(costs).toEqual([
+      [RunStatus.Stopped, estimate],
+      [RunStatus.Stopped, null],
+      [RunStatus.Stopped, 12_300],
     ])
   })
 })
@@ -3004,6 +3080,18 @@ Deno.test(`the supervisor stops a Codex run whose estimate passes its budget, an
   })
 })
 
+Deno.test(`a budget stop that systemd refused is logged`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, { ...CODEX_INPUT, model: `opus`, budgetMicros: 100_000 })
+    w.runner.stopResult = { success: false, error: STOP_ERROR }
+    // 15,000 tokens: $0.12, over the $0.10 budget.
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(15_000, ``))
+    await watchOnce(w.deps, (await getRun(sql, id))!)
+    expect(w.logged.map((line) => JSON.parse(line))).toEqual([stopFailed(id, `ingest`)])
+  })
+})
+
 /** A sign-in read that throws, as a host whose sign-in files cannot be read. */
 const unreadable = () => Promise.reject(new Error(`the host's files are away`))
 
@@ -3689,6 +3777,52 @@ Deno.test(`#1854 batch reviews prefer Claude then run Codex isolated on quota th
         expect(run.costMicros).toBeGreaterThan(0)
         expect(run.status).toBe(result === `success` ? RunStatus.Done : RunStatus.Failed)
       }
+    })
+  )
+})
+
+Deno.test(`a Codex batch review's answer counts only after a successful exit and a whole stream`, async () => {
+  await withSchema((sql) =>
+    withBatchPool(sql, async (w) => {
+      await heldBefore(w, null, 3_600_000)
+      const usage = { input_tokens: 15_000, cached_input_tokens: 0, output_tokens: 0 }
+      const begun = [
+        JSON.stringify({ type: `thread.started`, thread_id: uuidV7() }),
+        JSON.stringify({ type: `turn.started` }),
+        answerLine,
+      ].join(`\n`) + `\n`
+      const end = JSON.stringify({ type: `turn.completed`, usage })
+      const events = { complete: `${begun}${end}\n`, cut: begun + end.slice(0, 20), none: `` }
+      type Cut = `nothing` | `shutdown` | `restart` | `budget stop`
+      const rows: [string, keyof typeof events, Cut, RunStatus][] = [
+        [`success`, `complete`, `nothing`, RunStatus.Done],
+        [`success`, `complete`, `shutdown`, RunStatus.Done],
+        [`success`, `complete`, `restart`, RunStatus.Done],
+        [`signal`, `complete`, `nothing`, RunStatus.Failed],
+        [`signal`, `complete`, `shutdown`, RunStatus.Stopped],
+        [`signal`, `cut`, `shutdown`, RunStatus.Stopped],
+        [`success`, `cut`, `shutdown`, RunStatus.Stopped],
+        [`success`, `cut`, `restart`, RunStatus.Stopped],
+        [`success`, `cut`, `nothing`, RunStatus.Failed],
+        [`success`, `none`, `restart`, RunStatus.Stopped],
+        [`timeout`, `complete`, `shutdown`, RunStatus.Timeout],
+        [`exit-code`, `complete`, `budget stop`, RunStatus.Budget],
+      ]
+      const got: typeof rows = []
+      for (const [systemd, stream, cut] of rows) {
+        w.clock.at = T0.getTime()
+        const id = await started(w, { ...BATCH, budgetMicros: 100_000 })
+        expect((await getRun(sql, id))!.provider).toBe(Provider.Codex)
+        w.files.append(runFiles(RUNS_DIR, id).events, events[stream])
+        if (cut === `budget stop`) await watchOnce(w.deps, (await getRun(sql, id))!)
+        w.shutdown.down = cut === `shutdown`
+        w.boot.at = cut === `restart` ? new Date(T0.getTime() + 30_000) : null
+        // A restart leaves a collected unit, which reports `success` and runs no `finish`.
+        if (cut === `restart`) await goneAfterMinute(w, id)
+        else await finished(w, id, systemd)
+        got.push([systemd, stream, cut, (await getRun(sql, id))!.status])
+      }
+      expect(got).toEqual(rows)
     })
   )
 })
