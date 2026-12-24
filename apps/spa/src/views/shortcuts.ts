@@ -463,7 +463,7 @@ export function pageCommands(
   rows: readonly ShortcutRow[],
 ): PageCommand[] | undefined {
   const note = open.noteEditor
-  const commands:
+  const own:
     | readonly { id: string; label: string; aliases?: readonly string[] }[]
     | undefined = open.overview
       ? OVERVIEW_COMMANDS
@@ -472,14 +472,21 @@ export function pageCommands(
       : note
       ? NOTE_COMMANDS.filter((command) => note[command.action])
       : undefined
-  if (!commands && open.now) return nowCommands(t, open.now)
-  if (!commands && open.runs) return runsCommands(t, open.runs.filtered)
-  if (!commands && open.project) return projectCommands(t, open.project.stopAll)
-  if (!commands && open.run) return runCommands(t, open.run)
-  return commands?.map((command) => ({
-    id: command.id,
-    label: t.t(command.label),
-    aliases: [englishText(command.label), ...command.aliases ?? []],
-    kbd: rows.find((row) => row.description === command.label)?.keys,
-  }))
+  const commands: PageCommand[] | undefined = own
+    ? own.map((command) => ({
+      id: command.id,
+      label: t.t(command.label),
+      aliases: [englishText(command.label), ...command.aliases ?? []],
+    }))
+    : open.now
+    ? nowCommands(t, open.now)
+    : open.runs
+    ? runsCommands(t, open.runs.filtered)
+    : open.project
+    ? projectCommands(t, open.project.stopAll)
+    : open.run
+    ? runCommands(t, open.run)
+    : undefined
+  const keys = new Map(rows.map((row) => [t.t(row.description), row.keys]))
+  return commands?.map((command) => ({ ...command, kbd: keys.get(command.label) }))
 }

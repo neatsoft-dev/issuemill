@@ -4,6 +4,7 @@ import {
   type CommandPaletteLabels,
   type CommandPaletteOption,
 } from "@spy4x/preact-ui/command-palette"
+import { isSingleKey } from "@spy4x/preact-ui/hotkeys"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { CHAT_PATH, PROJECT_NEW_PATH, RINGMASTER_PATHS, SCREEN_PATHS } from "./progressive.tsx"
 import type { PageCommand } from "./search-palette.tsx"
@@ -145,6 +146,7 @@ export function paletteOptions(
       id: `command-${command.id}`,
       label: command.label,
       aliases: command.aliases,
+      kbd: command.kbd && (singleKeys || !isSingleKey(command.kbd)) ? command.kbd : undefined,
       group: t.t(`Shortcuts.page`),
       choice: { kind: `command`, id: command.id },
     })),

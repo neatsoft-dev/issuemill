@@ -6,6 +6,8 @@ import { createTranslator } from "@spy4x/platform/universal/i18n"
 import app from "@i18n/app/en.ts"
 import appRu from "@i18n/app/ru.ts"
 import type { WaitingRow } from "@domain/engine"
+import { LANGUAGES } from "@domain/identity"
+import { importCatalog } from "../../../../i18n/stamp.ts"
 import {
   ASK_LABEL_CHARS,
   ASK_WORD_CHARS,
@@ -537,5 +539,110 @@ describe("a run's page's keys and commands", () => {
     expect(ids({ pr: PR, issue: null, live: false })).toEqual([RUN_PR_COMMAND])
     expect(ids({ pr: null, issue: null, live: true })).toEqual([RUN_FOLLOW_COMMAND])
     expect(pageCommands(RU, { ...closed, run: null }, [])).toBeUndefined()
+  })
+})
+
+describe("the keys the palette shows beside a page's commands", () => {
+  const closed = { overview: false, benchmark: false, noteEditor: null }
+  const none = () => {}
+  const run = {
+    pr: `https://github.com/spy4x/seed/pull/3`,
+    issue: `https://github.com/spy4x/seed/issues/2`,
+    live: true,
+    message: true,
+    ask: true,
+    stop: true,
+    previous: true,
+    next: true,
+  }
+  /** Each page: what is open, the shortcut rows' ports, and each command's id and key. */
+  const pages: [
+    string,
+    Omit<Parameters<typeof spaShortcutRows>[0], "navigate" | "openShortcuts">,
+    Partial<Parameters<typeof pageCommands>[1]>,
+    [string, string | undefined][],
+  ][] = [
+    [
+      "the overview",
+      { overviewPage: { openRange: none, openCustomise: none } },
+      { overview: true },
+      [["overview-range", "d"], ["overview-customise", "c"]],
+    ],
+    [
+      "the benchmark",
+      { benchmarkPage: { run: none, copy: none } },
+      { benchmark: true },
+      [["benchmark-run", "r"], ["benchmark-copy", "c"]],
+    ],
+    [
+      "Now",
+      { nowPage: true },
+      { now: [waiting(1, `decision`), waiting(3, `blocked`)] },
+      [
+        ["now-next", "a"],
+        [`${NOW_ASK_COMMAND}${waiting(1, `decision`).askId}`, undefined],
+        [`${NOW_ASK_COMMAND}blocked:acme/ringmaster#3:${waiting(3, `blocked`).since}`, undefined],
+      ],
+    ],
+    [
+      "Runs",
+      { runsPage: true },
+      { runs: { filtered: true } },
+      [[RUNS_SEARCH_COMMAND, "f"], [RUNS_CLEAR_COMMAND, "x"]],
+    ],
+    [
+      "a project",
+      { projectPage: true },
+      { project: { stopAll: true } },
+      [[PROJECT_LEAD_LIMIT_COMMAND, "l"], [PROJECT_STOP_ALL_COMMAND, undefined]],
+    ],
+    [
+      "a run",
+      { runPage: true },
+      { run },
+      [
+        [RUN_MESSAGE_COMMAND, "m"],
+        [RUN_PR_COMMAND, "p"],
+        [RUN_ISSUE_COMMAND, "i"],
+        [RUN_FOLLOW_COMMAND, "."],
+        [RUN_STOP_COMMAND, "s"],
+        [RUN_ASK_COMMAND, undefined],
+        [RUN_PREVIOUS_COMMAND, "["],
+        [RUN_NEXT_COMMAND, "]"],
+      ],
+    ],
+    [
+      "a note, none of whose commands has a shortcut row",
+      {},
+      { noteEditor: all },
+      ["attach", "duplicate", "move", "copy-link", "delete"]
+        .map((name) => [`note-${name}`, undefined]),
+    ],
+  ]
+
+  for (const [page, ports, open, expected] of pages) {
+    // In every shipped language, so two rows that translate alike cannot swap keys unseen.
+    it(`are those of the shortcut rows on ${page}, in every language`, async () => {
+      const list = spaShortcutRows({ navigate: none, openShortcuts: none, ...ports })
+      for (const language of LANGUAGES) {
+        const t = createTranslator({
+          language,
+          catalogs: [{
+            source: app,
+            translation: await importCatalog(`./app/${language}.ts`, `app/${language}.ts`),
+          }],
+        })
+        const commands = pageCommands(t, { ...closed, ...open }, list)!
+        expect([language, commands.map((c) => [c.id, c.kbd])]).toEqual([language, expected])
+      }
+    })
+  }
+
+  it("include a note command's key once it has a shortcut row", () => {
+    const row = { keys: `d`, description: `AppShell.duplicateNote`, group: SHORTCUT_GROUPS.page }
+    const commands = pageCommands(RU, { ...closed, noteEditor: all }, [row])!
+    expect(commands.filter((c) => c.kbd).map((c) => [c.id, c.kbd])).toEqual([
+      ["note-duplicate", "d"],
+    ])
   })
 })
