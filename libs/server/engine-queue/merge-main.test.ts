@@ -442,7 +442,6 @@ Deno.test(`#1460: a conflicting squash includes the PR's line and changes the ne
       redFix: null,
       builtFor: null,
       checks: { ...NO_RULE, merging: true },
-      failurePause: null,
       stopped: null,
     }], {
       github: ghCli(gh.exec),

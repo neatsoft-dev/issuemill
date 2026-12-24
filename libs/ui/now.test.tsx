@@ -450,12 +450,12 @@ describe(`Now's alarms`, () => {
 
   it(`shows the lead's pause as a warning, not a red alarm, since this page cannot resume it`, async () => {
     await mount({
-      overview: overview({ banner: { ...overview().banner, paused: `two failed runs in a row` } }),
+      overview: overview({ banner: { ...overview().banner, paused: `moving to a new server` } }),
     })
     expect(all(`now-alarm`).length).toBe(0)
     const [alarm] = all(`now-paused`)
     expect(alarm.textContent).toContain(`The lead is paused`)
-    expect(alarm.textContent).toContain(`two failed runs in a row`)
+    expect(alarm.textContent).toContain(`moving to a new server`)
     expect(alarm.querySelectorAll(`a, button`).length).toBe(0)
     expect(alarm.className).toContain(`warning`)
     expect(alarm.className).not.toContain(`danger`)
@@ -489,7 +489,7 @@ describe(`Now's alarms`, () => {
       overview: overview({
         banner: {
           ...overview().banner,
-          paused: `two failed runs in a row`,
+          paused: `moving to a new server`,
         },
         signIns: [{ id: RUN_ID, account: `Work`, name: `Weekly recording kit` }],
         waiting: { ...overview().waiting, checkedAt: ago(16) },

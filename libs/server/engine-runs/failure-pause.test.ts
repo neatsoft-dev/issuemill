@@ -1,34 +1,11 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { PushKind } from "@server/engine-pushes/+lib.ts"
-import {
-  failureHoldPush,
-  failurePauseReason,
-  isFailurePause,
-  nextFailureWait,
-  pauseStopsMerges,
-} from "./failure-pause.ts"
+import { failureHoldPush, nextFailureWait } from "./failure-pause.ts"
 import { RunStatus } from "./run.ts"
 
 const LAST = `0195f0a0-0000-7000-8000-000000000002`
 const FIRST = `0195f0a0-0000-7000-8000-000000000001`
-
-Deno.test(`the failure pause's reason names the last failed run`, () => {
-  expect(failurePauseReason(LAST)).toBe(`two lead runs failed in a row, the last ${LAST}`)
-})
-
-Deno.test(`only the engine's own failure pause counts as one`, () => {
-  expect(isFailurePause(failurePauseReason(LAST))).toBe(true)
-  expect(isFailurePause(`owner away`)).toBe(false)
-  expect(isFailurePause(`not ${failurePauseReason(LAST)}`)).toBe(false)
-  expect(isFailurePause(null)).toBe(false)
-})
-
-Deno.test(`every pause but the failure pause stops merges, and no pause stops none`, () => {
-  expect(pauseStopsMerges(`owner away`)).toBe(true)
-  expect(pauseStopsMerges(failurePauseReason(LAST))).toBe(false)
-  expect(pauseStopsMerges(null)).toBe(false)
-})
 
 const MINUTE = 60_000
 

@@ -6,9 +6,6 @@
  * again after it, up to 4 hours, so a fault that passes costs minutes and one that stays costs few
  * runs.
  *
- * Before spy4x/issuemill#937 the engine paused itself instead; {@link failurePauseReason} and the
- * checks on it stay for such a pause written before the deploy, which nothing writes any more.
- *
  * @module
  */
 import type postgres from "postgres"
@@ -49,34 +46,6 @@ export function nextFailureWait(before: number | null): number {
 
 /** One ended lead run, as the streak reads it. */
 export type EndedLead = Pick<Run, `id` | `issue` | `status`>
-
-/**
- * The pause reason the engine wrote after two failed lead runs, the last of them `lastId`, before
- * spy4x/issuemill#937. Nothing writes it any more: failed leads now hold only their account
- * ({@link holdOnTwoFailures}). It stays so such a pause still in force after the deploy is read
- * as before.
- */
-export function failurePauseReason(lastId: string): string {
-  return `two lead runs failed in a row, the last ${lastId}`
-}
-
-/**
- * Whether `reason` is a pause the engine set itself ({@link failurePauseReason}), told apart from
- * the owner's by its text. Such a pause still lets merge on green merge (docs/engine-pause.md).
- * Nothing writes one any more; one written before spy4x/issuemill#937 ends by itself.
- */
-export function isFailurePause(reason: string | null): boolean {
-  return reason?.startsWith(failurePauseReason(``)) ?? false
-}
-
-/**
- * Whether a pass paused for `reason` merges nothing: any pause but the engine's own failure pause,
- * which nothing writes any more ({@link failurePauseReason}). The gate sweep and merge on green
- * both ask this, so the two never disagree.
- */
-export function pauseStopsMerges(reason: string | null): boolean {
-  return reason !== null && !isFailurePause(reason)
-}
 
 /**
  * The urgent push that says the engine held `account`: why, both runs, and when its leads start

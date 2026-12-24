@@ -167,7 +167,7 @@ export const LIMITS_TEXT = {
   /** In a project's row, which holds two settings, each line names its own. */
   leadLimitChangedBy: `Lead limit changed by`,
   liveChangedBy: `Live changed by`,
-  /** Who, when the engine made the change itself (an old failure pause). */
+  /** Who, when no signed-in person made the change, such as a script. */
   byEngine: `the engine`,
   /** Who, when the account that made it was deleted since. */
   byDeleted: `a deleted account`,

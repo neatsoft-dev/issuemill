@@ -24,11 +24,13 @@ export interface UsageReading {
  * A window the reading leaves out keeps the stored one while that has not reset by `at`, and reads
  * 0 after; a window without a reset time keeps the stored reset time while it lies after `at`.
  *
- * The event has no time of its own, so a late-read reading is told apart by its windows: within
- * one window usage only grows. A reading is older, and leaves the row untouched, when a window it
- * carries with a reset time resets before the stored one, or at the same time with a lower
- * percent. An equal reading is saved, so `read_at` stays fresh. A saved reading announces the change
- * (`announceEngineChange`), at the commit when `sql` is a transaction; an older one announces nothing.
+ * `at` is when the reading was read, not when the provider reported it: newer events carry
+ * `written_at`, older ones no time, and nothing here reads it. So a late-read reading is told apart
+ * by its windows: within one window usage only grows. A reading is older, and leaves the row
+ * untouched, when a window it carries with a reset time resets before the stored one, or at the
+ * same time with a lower percent. An equal reading is saved, so `read_at` stays fresh. A saved
+ * reading announces the change (`announceEngineChange`), at the commit when `sql` is a transaction;
+ * an older one announces nothing.
  */
 export async function saveUsage(
   sql: postgres.Sql | postgres.TransactionSql,

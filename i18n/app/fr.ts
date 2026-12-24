@@ -2734,7 +2734,8 @@ export default {
   },
   "EngineOverview.noneRunning": "Aucune en cours",
   "EngineOverview.failed7": "Exécutions échouées, 7 jours",
-  "EngineOverview.failedHint": "2 échecs d’affilée mettent le lead en pause",
+  "EngineOverview.failedHint":
+    "2 échecs consécutifs du lead sur un même compte mettent ce compte en pause",
   "EngineOverview.runsTitle": "Exécutions du lead",
   "EngineOverview.runsCaption": "Les 20 dernières, les plus récentes en premier",
   "EngineOverview.runColumn": "Exécution",

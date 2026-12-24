@@ -1,12 +1,11 @@
 /**
  * A run Anthropic refused at its usage limit, as the lines of its `events.jsonl`. It is a
- * reconstruction, not a recorded run: none of the ~1,400 runs on the engine's host (the old
- * engine's `~/.local/state/agent-run` and this engine's runs directory) was refused at its limit,
- * so no `rejected` event exists there. Its `rate_limit_event` lines copy the shape of the real
- * `allowed` and `allowed_warning` events those runs hold, with `status` set to `rejected`; its
- * result's words are the ones the Claude Code 2.1.331 binary carries for the limit ("You've hit
- * your session limit", with the reset after "·"), on an error result shaped like the real
- * API-error result one of those runs ended with (`subtype` `success`, `is_error` true).
+ * reconstruction, not a recorded run, made before any refusal was recorded on the engine's host.
+ * Its `rate_limit_event` lines copy the shape of real `allowed` and `allowed_warning` events that
+ * runs there held, with `status` set to `rejected`; its result's words are the ones the Claude Code
+ * 2.1.331 binary carries for the limit ("You've hit your session limit", with the reset after "·"),
+ * on an error result shaped like the real API-error result one of those runs ended with (`subtype`
+ * `success`, `is_error` true).
  *
  * The events' own `uuid` field is left out: nothing reads it, and the repository's UUID guard
  * reads that key as an import of the npm package of the same name. A module rather than a `.jsonl` file, so the tests that use

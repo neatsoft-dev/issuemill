@@ -19,7 +19,6 @@ import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import { accountInGroup, engineGroup, onAccount, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import {
@@ -1033,7 +1032,7 @@ Deno.test(`personal refused at its usage limit holds only its own projects`, asy
   })
 })
 
-// spy4x/issuemill#937: failed leads on one account paused every account.
+// spy4x/issuemill#937: failed leads on one account hold no other account.
 Deno.test(`personal held after two failed lead runs holds only its own projects, and says so`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
@@ -1462,18 +1461,6 @@ Deno.test(`a failed gate search keeps its reservation also when a pause begins`,
     const fake = github()
     fake.search = null
     await tick(searching(sql, fake, () => ownPause(sql)))
-    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
-  })
-})
-
-Deno.test(`under an old failure pause the gate sweep stays usable`, async () => {
-  await withSchema(async (sql) => {
-    await liveShop(sql)
-    await ownUsage(sql)
-    await sql`INSERT INTO engine_pause (reason) VALUES (${failurePauseReason(uuidV7())})`
-    await sweepDue(sql)
-    const result = await tick(deps(sql, gatePassed(github())))
-    expect(result?.sweptAt).toEqual(NOW)
     expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
   })
 })

@@ -186,7 +186,7 @@ describe(`EngineOverviewScreen`, () => {
     const markup = text(html(overview({
       banner: {
         ...overview().banner,
-        paused: `two failures`,
+        paused: `moving to a new server`,
         todayMicros: 250_000_000,
         runs: [{
           id: RUN_ID,
@@ -200,7 +200,7 @@ describe(`EngineOverviewScreen`, () => {
     })))
     expect(markup).toContain(`Alarms`)
     expect(markup).toContain(
-      `The lead is paused: two failures. No new lead starts until the pause is lifted.`,
+      `The lead is paused: moving to a new server. No new lead starts until the pause is lifted.`,
     )
     expect(markup).not.toContain(`agent-run unpause`)
     expect(markup).not.toContain(`is spent`)

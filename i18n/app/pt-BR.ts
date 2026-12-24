@@ -2650,7 +2650,8 @@ export default {
   },
   "EngineOverview.noneRunning": "Nenhuma em andamento",
   "EngineOverview.failed7": "Execuções com falha, 7 dias",
-  "EngineOverview.failedHint": "2 seguidas pausam o lead",
+  "EngineOverview.failedHint":
+    "2 execuções do lead com falha seguidas numa conta pausam essa conta",
   "EngineOverview.runsTitle": "Execuções do lead",
   "EngineOverview.runsCaption": "Últimas 20, das mais recentes para as mais antigas",
   "EngineOverview.runColumn": "Execução",

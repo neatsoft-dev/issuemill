@@ -8,9 +8,9 @@
  *
  * Claude Code says so twice in its `stream-json` output: a `rate_limit_event` whose
  * `rate_limit_info.status` is `rejected`, with the window's `resetsAt` in Unix seconds, and a
- * `result` event with `is_error` whose text reads "You've hit your … limit". No real refusal was
- * recorded on the engine's host yet; `testing/limit-refusal.ts` is a reconstruction
- * (its module says from what).
+ * `result` event with `is_error` whose text reads "You've hit your … limit". Real refusals recorded
+ * on the engine's host read this way; `testing/limit-refusal.ts` is a reconstruction made before
+ * any was recorded (its module says from what).
  *
  * @module
  */
@@ -60,20 +60,17 @@ const ErrorResult = type({ type: `'result'`, is_error: `true`, result: `string` 
 /** The words Claude Code uses when the limit refused a request, in its current and older forms. */
 const LIMIT_TEXT = /hit your (?:[\w-]+ )?limit|usage limit reached/i
 
-/** The Unix time an older "Claude AI usage limit reached|<seconds>" result ends with. */
-const LEGACY_RESET = /limit reached\|(\d{9,11})\s*$/i
-
 const fromSeconds = (value: number | undefined): Date | null =>
   value === undefined ? null : new Date(value * 1000)
 
 /**
  * The refusal `lines` show, or `null`: the last `rejected` `rate_limit_event` or the last error
- * result in the limit's words decides that there was one. Its reset is the rejected event's, else
- * the one an older result's text ends with; the weekly reset is the newest any `rate_limit_event`
- * of the lines named. A rejected event followed by a later allowed one is no refusal: the run went
- * on. A line that is an API error with status 401 or 403 is a sign-in refusal (`signIn`, no reset),
- * which a later `rate_limit_event` or error result in the limit's words replaces and a later normal
- * assistant message ends.
+ * result in the limit's words decides that there was one. Its reset is the rejected event's, or
+ * `null` without one; the weekly reset is the newest any `rate_limit_event` of the lines named. A
+ * rejected event followed by a later allowed one is no refusal: the run went on. A line that is an
+ * API error with status 401 or 403 is a sign-in refusal (`signIn`, no reset), which a later
+ * `rate_limit_event` or error result in the limit's words replaces and a later normal assistant
+ * message ends.
  */
 export function readRefusal(lines: readonly string[]): LimitRefusal | null {
   let refused = false
@@ -107,8 +104,6 @@ export function readRefusal(lines: readonly string[]): LimitRefusal | null {
     if (result instanceof type.errors || !LIMIT_TEXT.test(result.result)) continue
     refused = true
     signIn = false
-    const legacy = LEGACY_RESET.exec(result.result)
-    if (legacy) resetsAt = fromSeconds(Number(legacy[1]))
   }
   return refused ? { resetsAt, weeklyReset, signIn } : null
 }

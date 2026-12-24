@@ -23,8 +23,8 @@ interface ChangeRow {
  * transaction), in one query: per event kind, and per project for the lead limit and live switch;
  * of two rows at the same instant the higher id wins. `by` is the person's name, else the first
  * sign-in address of that user, as the group activity log names an actor; `null` when the row has
- * no actor any more. `engine` is a row with neither actor nor request: the engine's own failure
- * pause. A row whose user was deleted keeps its request, so it reads as a deleted account. Lead
+ * no actor any more. `engine` is a row with neither actor nor request, such as a script's change.
+ * A row whose user was deleted keeps its request, so it reads as a deleted account. Lead
  * limit and live rows are kept only for the projects `sees` lets through, also one without a page:
  * the page only looks up its own rows.
  */

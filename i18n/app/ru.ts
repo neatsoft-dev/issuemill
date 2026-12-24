@@ -2747,7 +2747,8 @@ export default {
   },
   "EngineOverview.noneRunning": "Сейчас ничего не идёт",
   "EngineOverview.failed7": "Неудачные запуски, 7 дней",
-  "EngineOverview.failedHint": "2 подряд ставят лида на паузу",
+  "EngineOverview.failedHint":
+    "2 неудачных запуска лида подряд на одном аккаунте ставят этот аккаунт на паузу",
   "EngineOverview.runsTitle": "Запуски лида",
   "EngineOverview.runsCaption": "Последние 20, сначала новые",
   "EngineOverview.runColumn": "Запуск",

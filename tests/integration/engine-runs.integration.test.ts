@@ -2298,7 +2298,7 @@ Deno.test(`a failed lead of one account and then one of another hold neither, an
   })
 })
 
-// spy4x/issuemill#932: a short network fault paused the engine for a day, and its push was lost.
+// spy4x/issuemill#932: a short network fault stopped leads for a day, and its push was lost.
 Deno.test(`an account's leads that fail again after a wait double it, and from an hour on each wait sends an urgent push naming it`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -2571,6 +2571,15 @@ Deno.test(`a refusal that names no reset holds its account until the session res
       VALUES ('personal', 97, 60, ${T0}, ${session}, ${weekly})`
     const id = await endedLead(w, `spy4x/seed#1`, `exit-code`, LIMIT_WORDS)
     expect(await holds(sql)).toEqual([{ account: `personal`, until: session, runId: id }])
+  })
+})
+
+Deno.test(`a refusal that names no reset holds its account an hour when no usage was read`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await endedLead(w, `spy4x/seed#1`, `exit-code`, LIMIT_WORDS)
+    const until = new Date(w.clock.at + 3_600_000)
+    expect(await holds(sql)).toEqual([{ account: `personal`, until, runId: id }])
   })
 })
 

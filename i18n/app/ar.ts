@@ -2821,7 +2821,7 @@ export default {
   },
   "EngineOverview.noneRunning": "لا شيء قيد التنفيذ",
   "EngineOverview.failed7": "التشغيلات الفاشلة، آخر 7 أيام",
-  "EngineOverview.failedHint": "فشلان متتاليان يوقفان القائد مؤقتًا",
+  "EngineOverview.failedHint": "فشل تشغيلين متتاليين للقائد بحساب واحد يوقف الحساب مؤقتًا",
   "EngineOverview.runsTitle": "تشغيلات القائد",
   "EngineOverview.runsCaption": "آخر 20، الأحدث أولًا",
   "EngineOverview.runColumn": "التشغيل",

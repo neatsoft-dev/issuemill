@@ -296,11 +296,11 @@ filled next to `{{install}}`. The owner's own values are in `infra/envs/.env.pro
 `finish` reads the last 256 KiB of the run's `events.jsonl` (`limit-refusal.ts`). A run is
 refused when its last `rate_limit_event` has `rate_limit_info.status` `rejected`, or its error
 result reads "hit your … limit" or "usage limit reached". The reset is that event's
-`resetsAt` (Unix seconds), or the `|<seconds>` an older result ends with; the weekly reset is its
+`resetsAt` (Unix seconds), and a result alone names none; the weekly reset is its
 `unifiedWindows.seven_day.resetsAt`. A refused run that would have ended `failed` ends `limited`
-instead and holds its account ([engine queue](engine-queue.md#a-refusal-at-the-usage-limit)). No
-refusal has been recorded on the engine's host yet: the test fixture
-(`testing/limit-refusal.ts`) is a reconstruction, and its module says from what. Codex and
+instead and holds its account ([engine queue](engine-queue.md#a-refusal-at-the-usage-limit)). The
+test fixture (`testing/limit-refusal.ts`) is a reconstruction made before any refusal was recorded
+on the engine's host, and its module says from what. Codex and
 Antigravity runs read their refusals differently ([engine-providers.md](engine-providers.md)).
 
 A refusal of the sign-in reads the same way and ends `limited` too (spy4x/issuemill#1717): the

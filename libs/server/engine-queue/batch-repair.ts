@@ -75,7 +75,7 @@ export async function repairBatch(
   const { run, base, combined } = rejection
   if (
     !rejection.repairable || !isOwnRef(pr.pr) || !isOwnRef(item) ||
-    !pr.checks.merging || pr.failurePause || deps.signal?.aborted ||
+    !pr.checks.merging || deps.signal?.aborted ||
     await deps.room.why(item) || (item !== pr.pr && await deps.room.why(pr.pr))
   ) return
   const leads = await deps.redHeads.lead(pr.pr, head, item)

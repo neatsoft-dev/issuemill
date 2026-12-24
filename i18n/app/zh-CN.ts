@@ -2213,7 +2213,7 @@ export default {
   },
   "EngineOverview.noneRunning": "当前没有运行",
   "EngineOverview.failed7": "失败的运行，7 天",
-  "EngineOverview.failedHint": "连续失败 2 次会暂停 lead",
+  "EngineOverview.failedHint": "同一账号 lead 运行连续失败 2 次，该账号先暂停",
   "EngineOverview.runsTitle": "lead 运行",
   "EngineOverview.runsCaption": "最近 20 次，最新的在前",
   "EngineOverview.runColumn": "运行",

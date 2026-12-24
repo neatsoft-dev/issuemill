@@ -2671,7 +2671,7 @@ export default {
   },
   "EngineOverview.noneRunning": "Ninguna en curso",
   "EngineOverview.failed7": "Ejecuciones fallidas, 7 días",
-  "EngineOverview.failedHint": "2 seguidas pausan el lead",
+  "EngineOverview.failedHint": "2 ejecuciones fallidas seguidas del lead en una cuenta la pausan",
   "EngineOverview.runsTitle": "Ejecuciones del lead",
   "EngineOverview.runsCaption": "Las últimas 20, de la más reciente a la más antigua",
   "EngineOverview.runColumn": "Ejecución",

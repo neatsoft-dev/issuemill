@@ -32,7 +32,6 @@ function fixture() {
     passedAt: `2026-12-01T00:00:00Z`,
     checks: { required, merging: true, withoutCi: false },
     stopped: null,
-    failurePause: null,
     fixesRedMain: false,
     redFix: null,
     builtFor: null,
@@ -274,9 +273,6 @@ Deno.test(`#1891 no room or owner hold defers repair, a refused start gives the 
   f.batches.enabled = async () => false
   await f.pass()
   f.batches.enabled = async () => true
-  pr.failurePause = `held`
-  await f.pass()
-  pr.failurePause = null
   expect(leads.started).toEqual([])
   await f.pass()
   await f.pass()
@@ -866,8 +862,8 @@ Deno.test(`a plan cannot substitute a different source head for review`, async (
   expect(f.singles().length).toBeGreaterThan(0)
 })
 
-Deno.test(`lead ownership, disabled merging, red main and failure pauses preclude batching`, async () => {
-  for (const reason of [`lead`, `disabled`, `red`, `pause`, `stop`, `issue`]) {
+Deno.test(`lead ownership, disabled merging and red main preclude batching`, async () => {
+  for (const reason of [`lead`, `disabled`, `red`, `stop`, `issue`]) {
     const f = fixture()
     const pr = f.candidates[0]
     if (reason === `lead`) await f.ports.redHeads.claim(pr.pr, pr.head, RedAct.Lead, pr.item)
@@ -875,7 +871,6 @@ Deno.test(`lead ownership, disabled merging, red main and failure pauses preclud
     if (reason === `red`) {
       f.gh.mainCommits.set(repo, [{ oid: base, state: `FAILURE`, contexts: [] }])
     }
-    if (reason === `pause`) pr.failurePause = `held`
     if (reason === `stop`) pr.stopped = `maintenance`
     if (reason === `issue`) pr.builtFor = `${repo}#42`
     await f.pass()

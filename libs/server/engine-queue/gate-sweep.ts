@@ -13,7 +13,6 @@
  * @module
  */
 import type postgres from "postgres"
-import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { install, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
 import { type GateView, type GitHub, OPEN_PULLS_MAX } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
@@ -244,8 +243,7 @@ export async function findGatePassed(
 
 /**
  * The GitHub half, as of `now`, outside any transaction: skipped while the pass is paused (the own
- * pause with a live project, else the old engine's), unless an old pause the engine set itself
- * after failed lead runs holds it ({@link pauseStopsMerges}), or when the last sweep started under
+ * pause with a live project, else the old engine's), or when the last sweep started under
  * {@link SWEEP_EVERY_MS} ago. The sweep's time is stored first,
  * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
  * Only the winner gets `reserved`, so a tick that stops, or finds the merges paused, can give its
@@ -262,7 +260,7 @@ export async function sweepGates(
   let reserved = false
   let registered: string[]
   try {
-    if (pauseStopsMerges(await readPassPause(deps.sql))) return { found: [], lines: [] }
+    if (await readPassPause(deps.sql) !== null) return { found: [], lines: [] }
     const since = new Date(now.getTime() - SWEEP_EVERY_MS)
     const won = await deps.sql`INSERT INTO gate_sweep (swept_at) VALUES (${now})
       ON CONFLICT (id) DO UPDATE SET swept_at = excluded.swept_at

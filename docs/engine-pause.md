@@ -97,15 +97,9 @@ While the account is held already, for either reason, nothing is written and no 
 `finish` checks this after every run it closes, and so does `status` for a run whose unit died; a
 check that fails leaves the run closed and records an error event (or a log line).
 
-Before that issue the engine paused itself instead, with the reason
-`two lead runs failed in a row, the last <run id>`. Nothing writes that pause any more; one set
-before the deploy ends by itself within 4 hours. Until then merge on green keeps merging
-gate-passed PRs whose checks are green under it, because a merge spends no budget, while
-everything that starts work waits (`isFailurePause` in
-`libs/server/engine-runs/failure-pause.ts`, [engine-queue.md](engine-queue.md#merge-on-green)).
-Any pause you set stops merges too.
+Any pause stops merges ([engine-queue.md](engine-queue.md#merge-on-green)).
 
-Any pause, yours or an old one of the engine, also holds releases: no bump PR opens and no release tag is
+Any pause also holds releases: no bump PR opens and no release tag is
 pushed, because a published version cannot be taken back. Each pass logs
 `dispatcher: release steps wait: the engine is paused: <reason>`
 ([engine-queue.md](engine-queue.md#the-releases-bump-pr)).

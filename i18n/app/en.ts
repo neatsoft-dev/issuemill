@@ -2467,7 +2467,7 @@ export default {
   },
   "EngineOverview.noneRunning": "None running",
   "EngineOverview.failed7": "Failed runs, 7 days",
-  "EngineOverview.failedHint": "2 in a row pause the lead",
+  "EngineOverview.failedHint": "2 lead runs in a row on one account hold it",
   "EngineOverview.runsTitle": "Lead runs",
   "EngineOverview.runsCaption": "Last 20, newest first",
   "EngineOverview.runColumn": "Run",

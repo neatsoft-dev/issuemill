@@ -145,12 +145,9 @@ pass; what it did is the output's `waiting`.
 
 Then, also outside the transaction, **the gate sweep** reads GitHub, as the old engine's
 `adoptGatePassed` does, at most every 10 minutes and never while the pass is paused (by the own
-pause with a live project, else by the old engine's). The one exception is an old pause the engine
-set itself after two failed lead runs, before it held only the failing account
-([engine-pause.md](engine-pause.md#a-failing-account-is-held)): the sweep still runs then, so merge
-on green can merge. It
-stores the sweep's time first, so an overlapping tick reads nothing, then lists every open PR the
-owner opened in an owner repository (`gh search prs`, at most 1,000, GitHub search's maximum) and reads each one (`gh pr
+pause with a live project, else by the old engine's). It stores the sweep's time first, so an
+overlapping tick reads nothing, then lists every open PR the owner opened in an owner repository
+(`gh search prs`, at most 1,000, GitHub search's maximum) and reads each one (`gh pr
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
 with a `<!-- gate-passed <commit> -->` marker names its head commit, with no newer agent comment
 saying the gate failed; comments by other accounts and the owner's unmarked ones do not count.
@@ -1002,12 +999,7 @@ after reserving its own starts, so a lead run merge on green starts takes no slo
 needs; each merge that wants a lead run counts the runs running at that moment, read again, since
 a later pass may have started some, and an unreadable read holds the run. Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
 happens inside the tick's transaction. The tick hands over a PR only when the pass is not paused,
-no running run holds its item, and the pass did not just decide to start a run on that item. An old
-failure pause the engine set itself, before it held only the failing account, is the exception to "not paused": a merge costs no budget, so a
-gate-passed PR still drops `[WIP]` and merges then. Anything that starts work stays held: a red PR
-gets no restart and no lead run, and a conflicting PR gets no merge of main. Its line says
-`held: the engine paused itself, so it starts no work: <reason>`. A stuck PR finds no room for a
-lead run, since the pause stops the pass. A pause the owner sets still stops every merge.
+no running run holds its item, and the pass did not just decide to start a run on that item.
 Only PRs of active projects enter merge review.
 
 Each project has its own merge switch (`queue_projects.merge_on_green`), off on a new project, so
@@ -1734,10 +1726,10 @@ not do, because each step there starts a run after the merge.
 Each pass of the dispatcher, after the merges and outside the tick's transaction, because the bump
 and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
 the old engine's `openBump`). With a live project, it and the merge and tag below first read the
-pause and then the start guard ([when a pass runs](#when-a-pass-runs)). While any pause holds,
-the owner's or an old one of the engine ([engine-pause.md](engine-pause.md#a-failing-account-is-held)),
-or the old engine may run, or a fresh deploy marker is there, both wait, with one line
-`dispatcher: release steps wait: <why>`, and touch no row. Of the `queued` rows whose issue's
+pause and then the start guard ([when a pass runs](#when-a-pass-runs)). While any pause holds
+([engine-pause.md](engine-pause.md)), or the old engine may run, or a fresh deploy marker is there,
+both wait, with one line `dispatcher: release steps wait: <why>`, and touch no row. Of the `queued`
+rows whose issue's
 project is live, the oldest of each repository opens, by `created_at` and then `id`, unless a
 release of that repository is in `bump-pr`, `checks`, `tag-build` or `publish`; repositories go
 one after another, in name order. A `failed` row of the repository holds it too, until it is
@@ -2442,8 +2434,7 @@ red restarts and goes to a lead run. The comment says the checks failed only in 
 PR does not change while main is green, and the rest is as above. A merge that adds nothing (main
 is in the head already) or stopped (a fork, a conflict, a refused push) restarts the pipelines as
 before, and its line says why it stopped; a head restarted before goes to a lead run. A red main is
-not touched by this: the red PR is restarted as before. The failure pause holds this merge as it
-holds a restart, and a shadow PR only says it would merge.
+not touched by this: the red PR is restarted as before. A shadow PR only says it would merge.
 
 A PR red only on `audit` gets this merge too, because a new advisory is fixed in main's lockfile and
 the log names no file. Every failed step must be named `audit` with its log read, at least one log

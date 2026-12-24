@@ -472,7 +472,7 @@ export default {
   "Security.stopLimit":
     "<b>Plafonds quotidiens.</b> Chaque compte a un <limit>plafond quotidien</limit> en dollars. Une fois qu’il est atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain ; une exécution déjà en cours va jusqu’au bout. Un nouveau compte démarre à 0 $, donc rien ne tourne tant que vous ne fixez pas de plafond.",
   "Security.stopPause":
-    "<b>Pause.</b> La page Limites met les nouvelles exécutions en pause, jusqu’à une heure que vous choisissez ou jusqu’à ce que vous repreniez. {site} se met aussi en pause tout seul un moment quand deux exécutions lead échouent d’affilée, puis réessaie, et vous prévient si elles continuent d’échouer.",
+    "<b>Pause.</b> La page Limites met les nouvelles exécutions en pause, jusqu’à une heure que vous choisissez ou jusqu’à ce que vous repreniez. Quand deux exécutions lead échouent d’affilée sur un même compte, {site} n’en lance plus de nouvelle sur ce compte pendant un moment, puis réessaie, et vous prévient si les échecs continuent.",
   "Security.stopNow":
     "<b>Arrêt.</b> La page d’une exécution permet de l’arrêter tout de suite, ou de lui demander de conclure dans les 10 minutes.",
   "Security.reviewTitle": "Le relecteur, la CI, et ce qu’ils peuvent manquer",

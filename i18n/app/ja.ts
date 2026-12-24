@@ -2407,7 +2407,8 @@ export default {
   },
   "EngineOverview.noneRunning": "実行中のものはありません",
   "EngineOverview.failed7": "失敗した実行（7日間）",
-  "EngineOverview.failedHint": "2回続けて失敗するとリードが一時停止します",
+  "EngineOverview.failedHint":
+    "同一アカウントでリードの実行が2回連続失敗すると、そのアカウントを一時停止",
   "EngineOverview.runsTitle": "リードの実行",
   "EngineOverview.runsCaption": "直近20件、新しい順",
   "EngineOverview.runColumn": "実行",

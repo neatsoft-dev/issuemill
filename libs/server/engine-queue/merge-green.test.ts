@@ -2,7 +2,6 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { groupLimitStop } from "@domain/engine"
-import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import type { CheckoutPorts } from "./close-out.ts"
 import {
   DELIVERY_PULL_JQ,
@@ -73,7 +72,6 @@ const PR = `acme/rostok#5`
 const REPO = `acme/rostok`
 const NEXT = `acme/ringmaster#7`
 const GREEN_MAIN: MainCommit[] = [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }]
-const FAILURE_PAUSE = failurePauseReason(`0195f0a0-0000-7000-8000-000000000002`)
 
 /** A merge of main that answers `answer` and records every PR it was asked to merge. */
 function fakeMergeMain(answer: MainMerge = { kind: MainMerged.Pushed, head: OTHER, lock: false }) {
@@ -125,7 +123,6 @@ const candidate = (over: Partial<MergeCandidate> = {}): MergeCandidate => ({
   redFix: null,
   builtFor: null,
   checks: MERGING,
-  failurePause: null,
   stopped: null,
   ...over,
 })
@@ -383,7 +380,6 @@ Deno.test(`a PR of a live project is handed over`, () => {
       redFix: null,
       builtFor: null,
       checks: NO_RULE,
-      failurePause: null,
       stopped: null,
     },
   ])
@@ -442,21 +438,6 @@ Deno.test(`a renamed repository's PR is built for the item whose stored merge na
 
 Deno.test(`a pass the owner paused hands over no PR`, () => {
   expect(mergeCandidates([found], inputs({ paused: `owner away` }), LIVE, [])).toEqual([])
-})
-
-Deno.test(`a pass the engine paused after failed lead runs hands over its PRs, marked`, () => {
-  const paused = inputs({ paused: FAILURE_PAUSE })
-  expect(mergeCandidates([found], paused, LIVE, [])).toEqual([
-    {
-      ...found,
-      fixesRedMain: false,
-      redFix: null,
-      builtFor: null,
-      checks: NO_RULE,
-      failurePause: FAILURE_PAUSE,
-      stopped: null,
-    },
-  ])
 })
 
 Deno.test(`a live PR reads the engine's own red main, never the mirrored one`, () => {
@@ -4703,53 +4684,6 @@ Deno.test(`a red PR waits, unrecorded, while the engine is paused`, async () => 
   ])
 })
 
-// An old failure pause the engine set itself (docs/engine-pause.md, "A failing account is held").
-
-/** The fakes of a pass the engine paused itself, its room stopped as the tick stops it. */
-const failurePaused = (over: Partial<Fakes> = {}): Fakes => ({
-  gh: fakeGh(),
-  ci: fakeCi(),
-  heads: fakeRedHeads(),
-  leads: fakeLeads(),
-  room: roomOf(9, { stop: stopReason(inputs({ paused: FAILURE_PAUSE })) }),
-  ...over,
-})
-
-Deno.test(`a green PR merges while the engine is paused after failed lead runs`, async () => {
-  const pr = candidate({ failurePause: FAILURE_PAUSE })
-  const { leads, log, writes } = await run([pr], undefined, undefined, failurePaused())
-  expect(writes).toEqual([mergeOf()])
-  expect(leads.started).toEqual([])
-  expect(log[0]).toBe(`merge-green: ${PR} merged at aaaaaaa`)
-})
-
-Deno.test(`a red PR is neither restarted nor given a lead run during a failure pause`, async () => {
-  const pr = candidate({ failurePause: FAILURE_PAUSE })
-  const { ci, heads, leads, log } = await run(
-    [pr],
-    redOn([`error: ECONNRESET`]),
-    undefined,
-    failurePaused(),
-  )
-  expect(ci.restarts).toEqual([])
-  expect(leads.started).toEqual([])
-  expect(heads.rows.size).toBe(0)
-  expect(log).toEqual([
-    `merge-green: ${PR} held: the engine paused itself, so it starts no work: ${FAILURE_PAUSE}`,
-  ])
-})
-
-Deno.test(`a conflicting PR gets no merge of main during a failure pause`, async () => {
-  const pr = candidate({ failurePause: FAILURE_PAUSE })
-  const fakes = failurePaused({ merges: fakeMergeMain() })
-  const { leads, log, merges } = await run([pr], conflicting(), undefined, fakes)
-  expect(merges.calls).toEqual([])
-  expect(leads.started).toEqual([])
-  expect(log).toEqual([
-    `merge-green: ${PR} held: the engine paused itself, so it starts no work: ${FAILURE_PAUSE}`,
-  ])
-})
-
 Deno.test(`red PRs of one project start no more lead runs than its limit`, async () => {
   const second = `acme/rostok#6`
   const fakes = {
@@ -5421,22 +5355,6 @@ Deno.test(`a main commit red only past its first 100 checks, under an unfinished
   expect(log).toEqual([`merge-green: ${PR} held: main is red at ddddddd`])
 })
 
-Deno.test(`a PR red on GitHub Actions gets no re-run and no lead run during a failure pause`, async () => {
-  const pr = candidate({ failurePause: FAILURE_PAUSE })
-  const { fake, heads, leads, log } = await run(
-    [pr],
-    (gh) => gh.mergeViews.set(PR, actionsRedView()),
-    undefined,
-    failurePaused(),
-  )
-  expect(reruns(fake)).toEqual([])
-  expect(leads.started).toEqual([])
-  expect(heads.rows.size).toBe(0)
-  expect(log).toEqual([
-    `merge-green: ${PR} held: the engine paused itself, so it starts no work: ${FAILURE_PAUSE}`,
-  ])
-})
-
 Deno.test(`a sweep that reposts one stale status while another workflow is queued keeps its pending clock`, async () => {
   const { fake, heads, leads, log } = await staleSweep(
     PAST_STUCK,
@@ -5850,13 +5768,7 @@ Deno.test(`a BEHIND PR whose checks are red or pending, or whose main is red, do
   expect(fixPr.merges.calls.map((call) => call.pr)).toEqual([PR])
 })
 
-Deno.test(`a BEHIND PR held by failure pause, issue closure, or merging off behaves safely`, async () => {
-  const paused = await run([candidate({ failurePause: FAILURE_PAUSE })], behind())
-  expect(paused.merges.calls).toEqual([])
-  expect(paused.log).toEqual([
-    `merge-green: ${PR} held: the engine paused itself, so it starts no work: ${FAILURE_PAUSE}`,
-  ])
-
+Deno.test(`a BEHIND PR held by issue closure or merging off behaves safely`, async () => {
   const closedIssue = await run([candidate()], (gh) => {
     behind({ closingIssuesReferences: [closingRef(1)] })(gh)
     gh.restIssues.set(`${REPO}#1`, openRest(1, `not_planned`))
@@ -6147,25 +6059,18 @@ Deno.test(`a second lead run waits for room with no read beyond the batch (#1488
 
 // A head whose first lead run ended and that the batch read finds green needs no lead run.
 
-for (
-  const [name, pr, room] of [
-    [`no room`, candidate(), roomOf(0)],
-    [`a failure pause`, candidate({ failurePause: FAILURE_PAUSE }), failurePaused().room],
-  ] as const
-) {
-  Deno.test(`a green head whose first lead run ended merges during ${name}`, async () => {
-    const fakes = { ...leftBy(true, RedAct.Lead), room }
-    const { leads, log, writes } = await run(
-      [pr],
-      (gh) => batch(gh, [snapshot({}, `SUCCESS`)]),
-      undefined,
-      fakes,
-    )
-    expect(writes).toEqual([mergeOf()])
-    expect(leads.started).toEqual([])
-    expect(log[0]).toBe(`merge-green: ${PR} merged at aaaaaaa`)
-  })
-}
+Deno.test(`a green head whose first lead run ended merges during no room`, async () => {
+  const fakes = { ...leftBy(true, RedAct.Lead), room: roomOf(0) }
+  const { leads, log, writes } = await run(
+    [candidate()],
+    (gh) => batch(gh, [snapshot({}, `SUCCESS`)]),
+    undefined,
+    fakes,
+  )
+  expect(writes).toEqual([mergeOf()])
+  expect(leads.started).toEqual([])
+  expect(log[0]).toBe(`merge-green: ${PR} merged at aaaaaaa`)
+})
 
 const green = (over = {}) => snapshot(over, `SUCCESS`)
 
@@ -6239,17 +6144,6 @@ Deno.test(`without room a green head merges and a red one is held`, async () => 
   expect(writes).toEqual([mergeOf()])
   expect(log).toContain(`merge-green: ${second} ${NO_ROOM}`)
   expect(viewed(fake)).not.toContain(`6`)
-})
-
-Deno.test(`a red head whose first lead run ended names the failure pause, not a lack of room`, async () => {
-  const fakes = { ...leftBy(true, RedAct.Lead), room: failurePaused().room }
-  const pr = candidate({ failurePause: FAILURE_PAUSE })
-  const { heads, leads, log } = await run([pr], redOn(REAL), undefined, fakes)
-  expect(log).toEqual([
-    `merge-green: ${PR} held: the engine paused itself, so it starts no work: ${FAILURE_PAUSE}`,
-  ])
-  expect(leads.started).toEqual([])
-  expect(heads.rows.has(row(RedAct.Retaken))).toBe(false)
 })
 
 Deno.test(`a pending wip waits for cleanup after the title change`, async () => {

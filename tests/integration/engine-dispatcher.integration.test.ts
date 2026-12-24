@@ -54,7 +54,6 @@ import {
 } from "@server/engine-queue/usage-reader.ts"
 import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
-import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import { readEvents } from "@server/engine-runs/stream.ts"
@@ -3791,15 +3790,6 @@ Deno.test(`a pass runs no release step while the owner's pause holds and logs wh
     const { calls, log } = await passWithPause(sql, `owner away`, null)
     expect(calls).toBe(0)
     expect(log).toContain(`dispatcher: release steps wait: the engine is paused: owner away`)
-  })
-})
-
-Deno.test(`a pass runs no release step during the engine's failure pause`, async () => {
-  await withSchema(async (sql) => {
-    const reason = failurePauseReason(`run-7`)
-    const { calls, log } = await passWithPause(sql, reason, null)
-    expect(calls).toBe(0)
-    expect(log).toContain(`dispatcher: release steps wait: the engine is paused: ${reason}`)
   })
 })
 

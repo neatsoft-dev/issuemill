@@ -58,11 +58,6 @@ describe(`A refusal at the usage limit`, () => {
     }
   })
 
-  it(`takes the reset an older "usage limit reached|<seconds>" result ends with`, () => {
-    expect(readRefusal([allowed, errorResult(`Claude AI usage limit reached|1793960400`)]))
-      .toEqual({ resetsAt: seconds(1793960400), weeklyReset: seconds(1794337200), signIn: false })
-  })
-
   it(`is none for an allowed run, another error, or a rejected event a later allowed one followed`, () => {
     expect(readRefusal([allowed])).toBeNull()
     expect(readRefusal([errorResult(`API Error: getaddrinfo EAI_AGAIN api.anthropic.com`)]))

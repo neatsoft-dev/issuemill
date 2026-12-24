@@ -54,7 +54,6 @@ import { coveredHold } from "./covered.ts"
 import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
 import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
-import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import { type GitHub, readRepos } from "./github.ts"
 import { manualChildren } from "./manual-children.ts"
@@ -799,9 +798,7 @@ async function onePass(
       waiting,
       toMerge,
       unread: swept.unread ?? [],
-      sweptAt: reads?.swept.reserved && !reads.swept.failed && !pauseStopsMerges(inputs.paused)
-        ? now
-        : null,
+      sweptAt: reads?.swept.reserved && !reads.swept.failed && inputs.paused === null ? now : null,
       room,
       focus: read,
       hold,

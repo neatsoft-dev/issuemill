@@ -447,7 +447,7 @@ export default {
   "Security.stopLimit":
     "<b>Daily limits.</b> Each account has a <limit>daily limit</limit> in dollars. Once it is reached, no new run starts on that account until the next day; a run already going finishes. A new account starts at $0, so nothing runs until you set a limit.",
   "Security.stopPause":
-    "<b>Pause.</b> The Limits page pauses new runs, until a time you pick or until you resume. {site} also pauses itself for a while when two lead runs in a row fail, then tries again, and tells you if they keep failing.",
+    "<b>Pause.</b> The Limits page pauses new runs, until a time you pick or until you resume. When two lead runs in a row fail on one account, {site} starts no new lead run on that account for a while, then tries again, and tells you if they keep failing.",
   "Security.stopNow":
     "<b>Stop.</b> A run's page can stop it now, or ask it to wrap up within 10 minutes.",
   "Security.reviewTitle": "The reviewer, CI, and what they can miss",

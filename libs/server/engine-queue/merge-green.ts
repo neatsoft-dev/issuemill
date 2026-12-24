@@ -16,7 +16,6 @@
  * @module
  */
 import type { FollowUpCause } from "@domain/engine"
-import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
 import { autoBatch, type BatchPorts, type BatchState } from "./auto-batch.ts"
@@ -231,13 +230,6 @@ export interface MergeCandidate extends GatePassed {
   /** Its project's rule for the checks on its head. */
   checks: CheckRule
   /**
-   * The engine's own failure pause in force (`failure-pause.ts`), or `null`; nothing writes one
-   * any more, but one written before the account hold can last up to 4 hours. While it holds, the
-   * PR may still drop `[WIP]` and merge, but nothing that starts work runs: no pipeline restart,
-   * no merge of its base branch and no lead run.
-   */
-  failurePause: string | null
-  /**
    * Why the owner stopped its project (`project_stops`, docs/engine-projects.md, "Stop a
    * project"), or `null`. A stop holds the PR: merge on green reads nothing for it.
    */
@@ -245,10 +237,9 @@ export interface MergeCandidate extends GatePassed {
 }
 
 /**
- * The PRs of `found` this pass may judge: none while paused by any pause but the engine's own
- * failure pause ({@link pauseStopsMerges}), and only those whose item no running
- * run holds and no run is about to hold, which a `start` or `continue` decision of this pass says.
- * Only PRs of active projects qualify. `items` are the queue's rows, read for
+ * The PRs of `found` this pass may judge: none while the pass is paused, and only those whose item
+ * no running run holds and no run is about to hold, which a `start` or `continue` decision of this
+ * pass says. Only PRs of active projects qualify. `items` are the queue's rows, read for
  * {@link MergeCandidate.builtFor}. The engine tracks red mains in `tick_red_mains` (`own`).
  * Each PR gets its project's rule from `rules`, else {@link NO_RULE}, and its project's stop from
  * `inputs.stops` ({@link MergeCandidate.stopped}).
@@ -262,7 +253,7 @@ export function mergeCandidates(
   own: readonly RedMain[] = [],
   rules: ReadonlyMap<string, CheckRule> = new Map(),
 ): MergeCandidate[] {
-  if (pauseStopsMerges(inputs.paused)) return []
+  if (inputs.paused !== null) return []
   const starting = new Set(
     decisions.filter(({ kind }) => kind === DecisionKind.Start || kind === DecisionKind.Continue)
       .map(({ issue }) => issue),
@@ -296,7 +287,6 @@ export function mergeCandidates(
         redFix,
         builtFor: builtFor(pr),
         checks: rules.get(projectOf(pr.item)) ?? NO_RULE,
-        failurePause: inputs.paused,
         stopped: inputs.stops.get(projectOf(pr.item)) ?? null,
       }
     })
@@ -1637,14 +1627,8 @@ function pipelineMoves(pipeline: Pipeline, head: string, now: Date) {
 const behindHeld = (repo: string) =>
   `held: waiting for another behind PR in ${repo} to update first`
 
-/**
- * Why no lead run starts on `pr`'s item now, as a log line, or `null`: the engine's failure pause
- * first (the room answers it as its stop, which is no lack of room), else the room's reason.
- */
+/** Why no lead run starts on `pr`'s item now, as a log line, or `null`: the room's reason. */
 async function roomHold(pr: MergeCandidate, deps: MergeDeps): Promise<string | null> {
-  if (pr.failurePause) {
-    return `held: the engine paused itself, so it starts no work: ${pr.failurePause}`
-  }
   const full = await deps.room.why(pr.item)
   return full ? `held: no room for a lead run: ${full}` : null
 }
@@ -1680,9 +1664,6 @@ async function settleBehindPull(
 ): Promise<string[]> {
   const repo = repoOf(pr.pr)
   if (behindUpdated.has(repo)) return [`${pr.pr} ${behindHeld(repo)}`]
-  if (pr.failurePause) {
-    return [`${pr.pr} held: the engine paused itself, so it starts no work: ${pr.failurePause}`]
-  }
   const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
   const why = await issuesHold(deps, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
@@ -1817,7 +1798,7 @@ async function snapshotDecision(
       return { line: awaitsDiagnosis(pr.head.slice(0, 7)), checks, pending: false }
     }
   }
-  if (pull.mergeable === `CONFLICTING` && !pr.failurePause && !deps.mainTurn(pr.pr)) {
+  if (pull.mergeable === `CONFLICTING` && !deps.mainTurn(pr.pr)) {
     return { line: MAIN_WAIT, checks, pending: false }
   }
   if (pull.mergeable === `CONFLICTING` && deferConflict) return Defer.Conflict
@@ -1827,7 +1808,7 @@ async function snapshotDecision(
     if (why) return { line: `held: ${why}`, checks, pending: false }
     return pull.mergeStateStatus === `BEHIND` ? Defer.Behind : Defer.Merge
   }
-  if (RED.includes(rollup.state) && !checks.every(isWip) && !pr.failurePause) {
+  if (RED.includes(rollup.state) && !checks.every(isWip)) {
     const urls = staysRed(checks) ? redChecks(checks) : null
     if (!urls) return null
     // Only a previous diagnosis can tell us this red head is waiting for a base merge.
@@ -1889,9 +1870,7 @@ async function startCleanup(pr: MergeCandidate, checks: Rollup, deps: MergeSweep
  * even when that lacks main's newest commits unless GitHub calls its `mergeStateStatus` `BEHIND`.
  * A live head its checks hold past {@link MAX_PENDING_MS}, counted from the first sweep that saw them
  * hold it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times ({@link mergeRefused}),
- * goes to {@link settleStuck}; any other failed merge only holds it. During the engine's failure
- * pause ({@link MergeCandidate.failurePause}) a red, conflicting, behind or stuck PR is only held,
- * and the line names the pause, not a lack of room. A failure throws
+ * goes to {@link settleStuck}; any other failed merge only holds it. A failure throws
  * for {@link mergeGreen} to log. A read `defer` lists answers that {@link Defer} instead of acting,
  * for {@link mergeGreen} to read `pr` again later: one GitHub calls `UNKNOWN`, one that would
  * merge, or one that is `BEHIND`, before any issue read. When `outOfDate` is true, an earlier merge
@@ -1964,12 +1943,6 @@ async function settlePull(
     if (!decided.checks) return [`${pr.pr} ${line}`]
     return [`${pr.pr} ${await holdChecks(pr, decided.why, line, deps, rollup, pending)}`]
   }
-  // A restart or a merge of main is new work, which the failure pause holds; a merge is not.
-  const starts = decided.act === MergeAct.Red || decided.act === MergeAct.MergeMain ||
-    decided.act === MergeAct.Behind
-  if (starts && pr.failurePause) {
-    return [`${pr.pr} held: the engine paused itself, so it starts no work: ${pr.failurePause}`]
-  }
   if (decided.act === MergeAct.Red) {
     return [`${pr.pr} ${await settleRed(pr, view, main, decided.urls, deps)}`]
   }
@@ -2002,9 +1975,6 @@ async function settlePull(
   if (error !== null) {
     if (BEHIND_ERROR.test(error)) {
       if (defer.includes(Defer.Behind)) return Defer.OutOfDate
-      if (pr.failurePause) {
-        return [`${pr.pr} held: the engine paused itself, so it starts no work: ${pr.failurePause}`]
-      }
       return [`${pr.pr} ${await settleBehind(pr, view, deps, behindUpdated)}`]
     }
     if (!mergeRefused(error)) return [`${pr.pr} held: gh could not merge it, not counted: ${error}`]

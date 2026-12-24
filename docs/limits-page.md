@@ -118,8 +118,8 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
 - **Who changed it last**: under the pause, the ceiling and the load limits, a small muted line
   "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
   switch, "Live changed by …". The name is the person's first and last name, else their sign-in
-  address; "the engine" when nobody made it (an old pause the engine set itself after failed runs), and "a
-  deleted account" when the account is gone. When is relative ("3 days ago"), the exact time on
+  address; "the engine" when nobody made it (a script's change, for example), and "a deleted
+  account" when the account is gone. When is relative ("3 days ago"), the exact time on
   hover. A setting never changed in this instance has no line.
 - **All groups**, before the last row: a row "Runs, spend and holds of every group" with the
   link "View all groups" to [All groups](all-groups-page.md), every group at once.
@@ -162,7 +162,7 @@ its setter writes in the same transaction (`changes.loadLimits` from `engine.loa
 one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). The lead limit and live changes come only for
 the projects of every group the person is in, plus those of no group for an administrator; the
 pause, ceiling and load limits changes come for all. A row with
-neither actor nor request is the engine's own; one whose actor was deleted keeps its request and
+neither actor nor request, such as a script's change, shows as the engine's; one whose actor was deleted keeps its request and
 reads as a deleted account. Of two rows at the same instant the higher id wins.
 `tests/integration/engine-setting-changes.integration.test.ts` covers it against a real Postgres.
 An older server sends no `changes`, and the page then shows no line. Each save is one request; the page's savers are made when it opens and dropped when it

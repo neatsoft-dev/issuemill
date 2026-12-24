@@ -463,9 +463,9 @@ Deno.test(`the own pause stops the retro after the expiry, whatever its text; th
       code: 0,
       text: `Expired 1 lessons.\nretro: paused: paused by hand`,
     })
-    await sql`UPDATE engine_pause SET reason = 'two tick runs failed in a row'`
+    await sql`UPDATE engine_pause SET reason = 'moving to a new server'`
     expect((await retro(sql).run()).text).toBe(
-      `Expired 0 lessons.\nretro: paused: two tick runs failed in a row`,
+      `Expired 0 lessons.\nretro: paused: moving to a new server`,
     )
     expect((await sql`SELECT COUNT(*)::int AS n FROM runs`)[0].n).toBe(0)
   })

@@ -2608,7 +2608,8 @@ export default {
   },
   "EngineOverview.noneRunning": "Keiner läuft gerade",
   "EngineOverview.failed7": "Fehlgeschlagene Läufe, 7 Tage",
-  "EngineOverview.failedHint": "2 in Folge pausieren den Lead",
+  "EngineOverview.failedHint":
+    "2 fehlgeschlagene Lead-Läufe in Folge auf demselben Konto pausieren dieses Konto",
   "EngineOverview.runsTitle": "Lead-Läufe",
   "EngineOverview.runsCaption": "Die letzten 20, neueste zuerst",
   "EngineOverview.runColumn": "Lauf",

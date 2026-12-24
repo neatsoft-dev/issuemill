@@ -59,7 +59,7 @@ export const OVERVIEW_ROWS: Record<string, SqliteRow[]> = {
     checked_at: `2026-11-11T20:40:00.000Z`,
     error: `HTTP 502`,
   }],
-  meta: [{ key: `paused`, value: `two failed runs in a row` }],
+  meta: [{ key: `paused`, value: `moving to a new server` }],
 }
 
 /** The old engine's database the overview's parity is pinned on. */

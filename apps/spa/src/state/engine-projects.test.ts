@@ -106,7 +106,7 @@ describe(`engine projects store`, () => {
       leadLimit: {},
       live: {},
     }
-    pending[0]({ ok: true, projects: [ROW], pause: `two runs failed`, ceiling: 0, changes })
+    pending[0]({ ok: true, projects: [ROW], pause: `moving to a new server`, ceiling: 0, changes })
     await tick()
     expect(data.changes.value).toEqual(changes)
     void data.refresh()

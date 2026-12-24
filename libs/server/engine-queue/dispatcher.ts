@@ -801,9 +801,8 @@ async function afterPass(
 /**
  * Why the release steps wait this pass, or `null` when they may run, read only with a live
  * project, since only a live project's releases move, and in shadow mode the old engine runs on
- * purpose: any pause in force at `now`, the owner's or the engine's own failure pause, since a
- * release cannot be undone, then the start guard (`guard`, `starter.ts`). An unreadable project
- * list or pause waits too.
+ * purpose: any pause in force at `now`, since a release cannot be undone, then the start guard
+ * (`guard`, `starter.ts`). An unreadable project list or pause waits too.
  */
 async function releaseWait(
   sql: postgres.Sql,

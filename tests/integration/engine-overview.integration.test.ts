@@ -111,7 +111,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
     expect(Number.isSafeInteger(overview.todayMicros)).toBe(true)
     expect(overview.banner).toEqual({
       now: FIXTURE_NOW,
-      paused: `two failed runs in a row`,
+      paused: `moving to a new server`,
       pausedUntil: null,
       todayMicros: 121_250_000,
       limitsUsd: 0,
@@ -267,7 +267,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     expect(all.empty).toBe(false)
     expect(all.projects).toEqual([`seed`, `ringmaster`, `caldav-mcp`, `zond`])
     expect(all.banner).toMatchObject({
-      paused: `two failed runs in a row`,
+      paused: `moving to a new server`,
       todayMicros: 121_250_000,
       limitsUsd: 0,
       held: [],

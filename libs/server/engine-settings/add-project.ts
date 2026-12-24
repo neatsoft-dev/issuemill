@@ -15,7 +15,7 @@ import { ownerRepo } from "./install.ts"
 
 /**
  * Who writes, for the audit row: the signed-in operator and the request, or `null` for both when
- * the engine writes on its own (it paused itself after two failed lead runs before it held only the failing account).
+ * no signed-in person makes the write, as when a script sets a pause.
  */
 export interface ProjectActor {
   userId: number | null

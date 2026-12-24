@@ -208,9 +208,7 @@ export async function autoBatch(
     return merged || await fallback()
   }
   try {
-    const eligible = ready.filter((pr) =>
-      pr.checks.merging && pr.checks.required.length && !pr.failurePause
-    )
+    const eligible = ready.filter((pr) => pr.checks.merging && pr.checks.required.length)
     if (batch?.pr) {
       const status = await git.status(batch.plan, batch.pr, batch.required)
       if (status === `held`) return await hold(batch)
