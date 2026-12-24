@@ -48,21 +48,34 @@ for (const path of PAGES) {
   })
 }
 
+const SETTINGS_GUIDE = "/docs/settings"
+
+/**
+ * How long a settings guide test may take. axe-core's colour contrast rule measures about 790 texts
+ * there, against about 220 in the deploy guide, so on a busy CI host the scan ran past Playwright's
+ * 30 s (spy4x/issuemill#2156). With the browser's CPU slowed eight times the test takes 41 to 49 s.
+ */
+const SETTINGS_SCAN_TIMEOUT_MS = 120_000
+
 // The dark theme needs the theme script, so these run with JavaScript, in both colour schemes.
+// The settings guide takes each theme and each width once, not all four pairs: its scan is the
+// slowest by far, and the other guides check every pair with the same styles.
 for (
   const path of [
     "/changelog",
     "/docs",
     "/docs/start-with-issuemill",
     "/docs/deploy",
-    "/docs/settings",
+    SETTINGS_GUIDE,
     "/pricing",
     "/privacy",
   ]
 ) {
   for (const colorScheme of ["light", "dark"] as const) {
-    for (const width of [390, 1440]) {
+    const settingsWidths = colorScheme === "light" ? [390] : [1440]
+    for (const width of path === SETTINGS_GUIDE ? settingsWidths : [390, 1440]) {
       test(`${path} has no accessibility violations in the ${colorScheme} theme at ${width} px`, async ({ page }) => {
+        if (path === SETTINGS_GUIDE) test.setTimeout(SETTINGS_SCAN_TIMEOUT_MS)
         await page.setViewportSize({ width, height: 900 })
         await page.emulateMedia({ colorScheme })
         await page.goto(path)
