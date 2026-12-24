@@ -1250,3 +1250,151 @@ Deno.test(`a launch that hangs past its deadline lets the next start run, with o
   await time.tickAsync(LAUNCH_DEADLINE_MS * 2)
   expect(log.length).toBe(1)
 })
+
+/** A chain whose log goes to `seen`, with its abort. */
+function steppedChain() {
+  const seen: string[] = []
+  const controller = new AbortController()
+  let now = 0
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => ++now)
+  return { seen, controller, chain }
+}
+
+Deno.test(`an idle merge chain runs a repository's step at once, and counts it as busy`, async () => {
+  const { seen, chain } = steppedChain()
+  const step = blocked(`step a`, seen)
+  chain.step(`acme/a`, step.after)
+  seen.push(`step returned`)
+  expect(chain.busySince()).toBe(1)
+  step.release()
+  await chain.settled()
+  expect(seen).toEqual([`step a starts`, `step returned`, `step a ends`])
+  expect(chain.busySince()).toBe(null)
+})
+
+Deno.test(`a waiting step and a waiting full pass never replace each other, and steps run first`, async () => {
+  for (const passFirst of [true, false]) {
+    const { seen, chain } = steppedChain()
+    const merges = blocked(`merges`, seen)
+    chain.due(merges.after)
+    if (passFirst) chain.due(ran(`pass`, seen))
+    chain.step(`acme/a`, ran(`step a`, seen))
+    if (!passFirst) chain.due(ran(`pass`, seen))
+    chain.step(`acme/b`, ran(`step b`, seen))
+    await settle()
+    expect(seen).toEqual([`merges starts`])
+    merges.release()
+    await chain.settled()
+    expect(seen).toEqual([
+      `merges starts`,
+      `merges ends`,
+      `step a runs`,
+      `step b runs`,
+      `pass runs`,
+    ])
+  }
+})
+
+Deno.test(`a repository's second waiting step takes the first one's place`, async () => {
+  const { seen, chain } = steppedChain()
+  const merges = blocked(`merges`, seen)
+  chain.due(merges.after)
+  chain.step(`acme/a`, ran(`old step`, seen))
+  chain.step(`acme/a`, ran(`new step`, seen))
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([`merges starts`, `merges ends`, `new step runs`])
+})
+
+Deno.test(`a step that fails is logged and the next part runs`, async () => {
+  const { seen, chain } = steppedChain()
+  chain.step(`acme/a`, () => Promise.reject(secret()))
+  chain.due(ran(`pass`, seen))
+  await chain.settled()
+  expect(seen).toEqual([`dispatcher: merge chain failed: unexpected error`, `pass runs`])
+})
+
+Deno.test(`after an abort no step starts, and waiting ones are dropped with one line`, async () => {
+  const { seen, controller, chain } = steppedChain()
+  const merges = blocked(`merges`, seen)
+  chain.due(merges.after)
+  chain.step(`acme/a`, ran(`step a`, seen))
+  chain.step(`acme/b`, ran(`step b`, seen))
+  controller.abort()
+  chain.step(`acme/c`, ran(`step c`, seen))
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([
+    `merges starts`,
+    `dispatcher: stopping, no merge chain starts`,
+    `merges ends`,
+    `dispatcher: stopping, the waiting merge chain never runs`,
+  ])
+})
+
+Deno.test(`the loop watches main each poll, steps a passed repository, and waits for the read at the end`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const last = Promise.withResolvers<null>()
+  let reads = 0
+  let returned = false
+  let now = 0
+  const loop = dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals([], false)),
+    pass: () => Promise.resolve(),
+    mains: {
+      repos: () => Promise.resolve([`acme/a`]),
+      read: () => ++reads < 3 ? Promise.resolve({ number: 4, status: `success` }) : last.promise,
+      step: (repo) => {
+        seen.push(`step ${repo}`)
+        return Promise.resolve()
+      },
+    },
+    now: () => now,
+    sleep: async () => {
+      await settle()
+      now += POLL_MS
+      if (now >= 4 * POLL_MS) controller.abort()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal).then(() => returned = true)
+  await settle()
+  await settle()
+  await settle()
+  await settle()
+  await settle()
+  expect(seen).toEqual([`step acme/a`])
+  expect(reads).toBe(3)
+  expect(returned).toBe(false)
+  last.resolve(null)
+  await loop
+})
+
+Deno.test(`a merge step that rejects is logged by the chain and stepped again`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  let now = 0
+  let steps = 0
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals([], false)),
+    pass: () => Promise.resolve(),
+    mains: {
+      repos: () => Promise.resolve([`acme/a`]),
+      read: () => Promise.resolve({ number: 4, status: `success` }),
+      step: () => {
+        seen.push(`step`)
+        return ++steps === 1 ? Promise.reject(secret()) : Promise.resolve()
+      },
+    },
+    now: () => now,
+    sleep: async () => {
+      await settle()
+      now += POLL_MS
+      if (now >= 6 * POLL_MS) controller.abort()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal)
+  expect(seen).toEqual([`step`, `dispatcher: merge chain failed: unexpected error`, `step`])
+})

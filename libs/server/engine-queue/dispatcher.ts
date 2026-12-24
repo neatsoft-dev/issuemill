@@ -19,12 +19,18 @@ import { batchReview } from "./batch-review.ts"
 import type { ScratchPorts } from "./scratch-tree.ts"
 import type { CheckoutPorts } from "./close-out.ts"
 import { runTick } from "./cli.ts"
-import { failureCategory } from "./failure.ts"
+import { DiagnosticError, failureCategory } from "./failure.ts"
+import { mainWatch, type MainWatchPorts } from "./main-watch.ts"
+import { findGatePassed, sweptProjects } from "./gate-sweep.ts"
+import { withoutLiveOldQueue } from "./carry-over.ts"
+import { liveMains } from "./red-main.ts"
 import { hostMilestoneDeps, milestonePushes } from "./milestone-pushes.ts"
 import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
 import {
   type LeadRoom,
   leadRoom,
+  type MergeCandidate,
+  mergeCandidates,
   type MergeDeps,
   mergeGreen,
   NO_ROOM,
@@ -33,6 +39,7 @@ import {
 import { MainMerged, type MergeMain } from "./merge-main.ts"
 import {
   ceilingOf,
+  readInputs,
   readRunningRows,
   type RunningRow,
   type RunningRun,
@@ -44,7 +51,13 @@ import { heldBy } from "./load-hold.ts"
 import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { idleHold } from "./holds.ts"
 import { readOwnIdleHolds } from "./idle-hold.ts"
-import { readOwnCeiling, readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
+import {
+  ownInputs,
+  readOwnCeiling,
+  readOwnLimits,
+  readOwnPause,
+  readOwnProjects,
+} from "./own-settings.ts"
 import { ceilingFull, noLeadRoom } from "./room.ts"
 import { hostStandstillDeps, standstill } from "./standstill.ts"
 import { guard, startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
@@ -55,9 +68,17 @@ import {
   DecisionKind,
   QueueStatus,
 } from "./queue.ts"
-import { liveProjects, readDiagnoses, readItems, redHeads, saveDiagnoses } from "./store.ts"
+import {
+  checkRules,
+  liveProjects,
+  readDiagnoses,
+  readItems,
+  readRedStreaks,
+  redHeads,
+  saveDiagnoses,
+} from "./store.ts"
 import type { TickDeps } from "./tick.ts"
-import { stoppingGitHub } from "./read-only.ts"
+import { notingGitHub, stoppingGitHub } from "./read-only.ts"
 import { hostTroubleDeps, troublePushes } from "./trouble-pushes.ts"
 
 /**
@@ -219,6 +240,11 @@ export interface DispatcherDeps {
   read(): Promise<Signals>
   /** Run one pass to its end, and answer the after part it leaves for the merge chain, if any. */
   pass(replace: ReplaceStandby): Promise<AfterPass | null | void>
+  /**
+   * The watch on main's push pipelines (`main-watch.ts`), polled on every poll, and the merge step
+   * it queues on the merge chain; without it, only passes merge.
+   */
+  mains?: Pick<MainWatchPorts, `repos` | `read`> & { step(repo: string): Promise<void> }
   now(): number
   /** Waits `ms`, or less when the loop's signal aborts. */
   sleep(ms: number): Promise<void>
@@ -277,6 +303,8 @@ export type AfterPass = () => Promise<void>
 export interface AfterChain {
   /** Runs `after` now when the chain is idle, else keeps it waiting for the one that runs. */
   due(after: AfterPass): void
+  /** Runs `run`, one repository's merge step, now when the chain is idle, else keeps it waiting. */
+  step(repo: string, run: AfterPass): void
   /** Resolves once no after part runs or waits. */
   settled(): Promise<void>
   /** When the after part in hand started, by the chain's clock; `null` while the chain is idle. */
@@ -284,12 +312,14 @@ export interface AfterChain {
 }
 
 /**
- * Runs the after parts of passes one at a time. One due while another runs waits for it; a newer
- * one replaces the waiting one, which never runs, with one logged line, since the newer tick read
- * fresher candidates. A failed after part is logged and the next one still runs. Once `signal`
- * aborts, no after part starts: one due then, or waiting then, is dropped with one logged line,
- * and the one in hand finishes. `now` times each after part from its own start, a waiting one
- * from the moment it runs.
+ * Runs the after parts of passes, and the merge steps, one at a time. One due while another runs
+ * waits for it. A newer pass's after part replaces the waiting one, which never runs, with one
+ * logged line, since the newer tick read fresher candidates. A step waits beside it, since a pass
+ * without a due sweep merges nothing: a repository has one waiting step, the newest, and waiting
+ * steps run before the waiting after part. A failed part is logged and the next one still runs.
+ * Once `signal` aborts, no part starts: one due then, or waiting then, is dropped with one logged
+ * line, and the one in hand finishes. `now` times each part from its own start, a waiting one from
+ * the moment it runs.
  */
 export function afterChain(
   log: (text: string) => void,
@@ -298,7 +328,18 @@ export function afterChain(
 ): AfterChain {
   let running: Promise<void> | null = null
   let waiting: AfterPass | null = null
+  const steps = new Map<string, AfterPass>()
   let since: number | null = null
+  /** Takes the next part to run: the oldest waiting step, else the waiting after part. */
+  const take = () => {
+    for (const [repo, step] of steps) {
+      steps.delete(repo)
+      return step
+    }
+    const after = waiting
+    waiting = null
+    return after
+  }
   const drain = async (first: AfterPass) => {
     for (let next: AfterPass | null = first; next;) {
       since = now()
@@ -307,26 +348,30 @@ export function afterChain(
       } catch (error) {
         log(`dispatcher: merge chain failed: ${failureCategory(error)}`)
       }
-      next = waiting
-      waiting = null
+      next = take()
       if (next && signal.aborted) {
         log(`dispatcher: stopping, the waiting merge chain never runs`)
-        next = null
+        steps.clear()
+        waiting = next = null
       }
     }
     running = null
     since = null
   }
+  /** Runs `part` when the chain is idle, else has `keep` hold it; neither once aborted. */
+  const queue = (part: AfterPass, keep: () => void) => {
+    if (signal.aborted) return log(`dispatcher: stopping, no merge chain starts`)
+    if (running) keep()
+    else running = drain(part)
+  }
   return {
     busySince: () => since,
+    step: (repo, run) => queue(run, () => steps.set(repo, run)),
     due(after) {
-      if (signal.aborted) return log(`dispatcher: stopping, no merge chain starts`)
-      if (!running) {
-        running = drain(after)
-        return
-      }
-      if (waiting) log(`dispatcher: a waiting merge chain is dropped for a newer pass's`)
-      waiting = after
+      queue(after, () => {
+        if (waiting) log(`dispatcher: a waiting merge chain is dropped for a newer pass's`)
+        waiting = after
+      })
     },
     settled: () => running ?? Promise.resolve(),
   }
@@ -398,15 +443,33 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
     told = since
     return Promise.resolve()
   })
+  const { mains } = deps
+  const watch = mains && mainWatch({
+    repos: mains.repos,
+    read: mains.read,
+    step: (repo, failed) =>
+      chain.step(repo, () =>
+        mains.step(repo).catch((error) => {
+          failed()
+          throw error
+        })),
+    log: deps.log,
+  })
   try {
-    await polling({ ...deps, beat }, signal, chain)
+    await polling({ ...deps, beat }, signal, chain, watch)
   } finally {
+    await watch?.settled()
     await chain.settled()
   }
 }
 
 /** The poll loop of {@link dispatch}, which hands each pass's after part to `chain`. */
-async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterChain) {
+async function polling(
+  deps: DispatcherDeps,
+  signal: AbortSignal,
+  chain: AfterChain,
+  watch?: ReturnType<typeof mainWatch>,
+) {
   let memo = START
   let standby: Standby = []
   let running: Promise<void> | null = null
@@ -438,6 +501,7 @@ async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterCh
         deps.log(`dispatcher: usage not refreshed: ${failureCategory(error)}`)
       }
       if (signal.aborted) break
+      watch?.poll()
       await deps.pushes?.().catch((error) =>
         deps.log(`dispatcher: push work failed: ${failureCategory(error)}`)
       )
@@ -701,9 +765,69 @@ async function afterPass(
   const stopped = stopping(signal, log)
   if (stopped(`the merges`)) return
   const running = async () => (await readRunningRows(deps.sql)).map(runningRunOf)
+  const slots = room ? chainRoom(room, running) : NO_ROOM
+  const deploying = await mergePass(toMerge, {
+    deps,
+    starter,
+    starts,
+    log,
+    ci,
+    mergeMain,
+    checkouts,
+    signal,
+  }, {
+    room: slots,
+    unread,
+    batched: !!tick.sweptAt,
+  })
+  if (deploying && tick.sweptAt) {
+    await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`
+  }
+  if (stopped(`the release steps`)) return
+  const wait = await releaseWait(deps.sql, starter, deps.now())
+  if (wait) log(`dispatcher: release steps wait: ${wait}`)
+  else {
+    if (room && !room.stop && !signal.aborted) {
+      await recover(deps, starts, slots, startRoom(deps.sql, starter), signal).catch((error) =>
+        log(`dispatcher: recovery failed: ${failureCategory(error)}`)
+      )
+    }
+    if (signal.aborted) return
+    const bumped = await bumps().catch((error) => [
+      `release bumps not run: ${failureCategory(error)}`,
+    ])
+    for (const line of bumped) log(`dispatcher: ${line}`)
+  }
+  if (stopped(`the trouble pushes`)) return
+  await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), hold)
+  if (stopped(`the milestone pushes`)) return
+  await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
+  await standstill(decisions, room, hostStandstillDeps(deps.sql, push, deps.now, log))
+}
+
+/** What a merge pass needs of {@link AfterDeps}. */
+type MergeParts = Pick<
+  AfterDeps,
+  `deps` | `starter` | `starts` | `log` | `ci` | `mergeMain` | `checkouts` | `signal`
+>
+
+/**
+ * Merge on green over `toMerge`, with the ports of this host and the diagnoses read and saved. A
+ * `batched` pass also runs the batches when the dispatcher has them. Answers whether the start
+ * guard refused for a deploy.
+ */
+async function mergePass(
+  toMerge: readonly MergeCandidate[],
+  { deps, starter, starts, log, ci, mergeMain, checkouts, signal }: MergeParts,
+  { room, unread, batched, only }: {
+    room: LeadRoom
+    unread: readonly string[]
+    batched: boolean
+    only?: string
+  },
+): Promise<boolean> {
   // A read failure keeps the normal cooldown, as does an active old engine.
   let deploying = false
-  const slots = room ? chainRoom(room, running) : NO_ROOM
   // Kept in the database, so a restart does not diagnose every red head again. Saved only after a
   // read that worked: an empty map from a failed one would wipe the table.
   const diagnosed = await readDiagnoses(deps.sql).catch((error) => {
@@ -720,7 +844,7 @@ async function afterPass(
     },
     ci,
     redHeads: redHeads(deps.sql, deps.now),
-    room: slots,
+    room,
     startLead: async (item, cause) =>
       await startRoom(deps.sql, starter)(
         { project: projectOf(item.issue), issue: item.issue },
@@ -740,8 +864,9 @@ async function afterPass(
     wait: (ms) => delay(ms, { signal }).catch(() => {}),
     signal,
     log,
+    only,
   }
-  if (deps.batch && checkouts && tick.sweptAt) {
+  if (deps.batch && checkouts && batched) {
     using session = await deps.batch.reserve()
     const lock = session.sql
     await mergeGreen(toMerge, {
@@ -773,29 +898,60 @@ async function afterPass(
       log(`dispatcher: diagnoses not saved: ${error instanceof Error ? error.message : error}`)
     )
   }
-  if (deploying && tick.sweptAt) {
-    await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`
+  return deploying
+}
+
+/** What {@link mergeStep} takes: {@link startingPass}'s arguments of the same names. */
+export type StepDeps = Omit<MergeParts, `starts`>
+
+/**
+ * One repository's merge step (docs/engine-queue.md, "Merge on green"), run when its main's push
+ * pipeline passed: reads that repository's gate-passed PRs, judges them on the queue as it is now,
+ * and merges on green as a pass does, starting no lead run. It leaves the gate sweep's clock alone,
+ * adopts nothing and runs no release step or push. After merging what it could, it throws when a
+ * GitHub call failed, so the watch on main tries it again. A stopped one does not, nor one in which
+ * GitHub refused a merge, since another try would count that refusal again.
+ */
+export async function mergeStep(repo: string, at: StepDeps): Promise<void> {
+  const { deps, log, signal } = at
+  log(`dispatcher: main's check passed in ${repo}, merge step for it`)
+  let failed = false
+  let refused = false
+  const github = notingGitHub(deps.github, (refusal) => refusal ? refused = true : failed = true)
+  const sweep = await findGatePassed(
+    stoppingGitHub(github, signal),
+    await sweptProjects(deps.sql),
+    repo,
+  )
+  for (const line of sweep.lines) log(`dispatcher: ${line}`)
+  const toMerge = await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
+    const now = deps.now()
+    const live = await liveProjects(tx)
+    const mirrored = await readInputs(tx, now, live.size > 0)
+    const inputs = live.size > 0
+      ? withoutLiveOldQueue(await ownInputs(tx, mirrored, now, live), live)
+      : mirrored
+    return mergeCandidates(
+      sweep.found,
+      inputs,
+      live,
+      [],
+      await readItems(tx, now),
+      liveMains(await readRedStreaks(tx), live),
+      await checkRules(tx),
+    )
+  })
+  if (toMerge.length && !signal.aborted) {
+    await mergePass(toMerge, { ...at, deps: { ...deps, github }, starts: at.starter }, {
+      room: NO_ROOM,
+      unread: sweep.unread ?? [],
+      batched: true,
+      only: repo,
+    })
   }
-  if (stopped(`the release steps`)) return
-  const wait = await releaseWait(deps.sql, starter, deps.now())
-  if (wait) log(`dispatcher: release steps wait: ${wait}`)
-  else {
-    if (room && !room.stop && !signal.aborted) {
-      await recover(deps, starts, slots, startRoom(deps.sql, starter), signal).catch((error) =>
-        log(`dispatcher: recovery failed: ${failureCategory(error)}`)
-      )
-    }
-    if (signal.aborted) return
-    const bumped = await bumps().catch((error) => [
-      `release bumps not run: ${failureCategory(error)}`,
-    ])
-    for (const line of bumped) log(`dispatcher: ${line}`)
+  if ((failed || sweep.lines.length) && !refused && !signal.aborted) {
+    throw new DiagnosticError(`a GitHub call failed in the merge step for ${repo}`)
   }
-  if (stopped(`the trouble pushes`)) return
-  await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), hold)
-  if (stopped(`the milestone pushes`)) return
-  await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
-  await standstill(decisions, room, hostStandstillDeps(deps.sql, push, deps.now, log))
 }
 
 /**

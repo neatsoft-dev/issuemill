@@ -1,0 +1,121 @@
+/**
+ * The watch on main's push pipeline (docs/engine-queue.md, "When a pass runs"): on each dispatcher
+ * poll it reads the newest one of every repository that merges on green, and once it has passed
+ * queues a merge step for that repository, so the next ready PR does not wait for a gate sweep.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { failureCategory } from "./failure.ts"
+import { readOwnPause } from "./own-settings.ts"
+
+/** The newest push pipeline on a repository's main. */
+export interface MainPipeline {
+  number: number
+  status: string
+}
+
+/** The most merge steps one passed pipeline queues while GitHub fails them. */
+export const STEP_TRIES = 3
+
+/** What the watch remembers of one repository. */
+export interface MainMemory {
+  /** The pipeline seen passed once. */
+  seen: number | null
+  /** The pipeline a merge step was queued for; `null` again once a failed step is to be retried. */
+  done: number | null
+  /** The steps queued for `seen`. */
+  tries: number
+}
+
+/**
+ * Whether `read` queues a merge step, and the next memory. A passed pipeline queues one on the
+ * second poll that sees it, since its status can reach GitHub a moment after Woodpecker finishes.
+ * A new pipeline number starts its count of tries again.
+ */
+export function judgeMain(
+  memory: MainMemory,
+  read: MainPipeline | null,
+): { step: boolean; memory: MainMemory } {
+  if (read?.status !== `success` || memory.done === read.number) return { step: false, memory }
+  if (memory.seen !== read.number) {
+    return { step: false, memory: { ...memory, seen: read.number, tries: 0 } }
+  }
+  return { step: true, memory: { ...memory, done: read.number, tries: memory.tries + 1 } }
+}
+
+/** What the watch needs from the machine. */
+export interface MainWatchPorts {
+  /** The repositories to watch now: none while the engine is paused. */
+  repos(): Promise<string[]>
+  /** The newest push pipeline on `repo`'s main, or `null`. */
+  read(repo: string): Promise<MainPipeline | null>
+  /** Queues a merge step for `repo`, which calls `failed` when it is to be tried again. */
+  step(repo: string, failed: () => void): void
+  log(text: string): void
+}
+
+/**
+ * The watch: one `poll` per dispatcher poll. It returns at once, so a slow Woodpecker delays no
+ * poll, and a poll that finds the last one still reading does nothing. `settled` resolves once no
+ * read is in flight. A failed step is queued again while its pipeline is still the newest passed
+ * one, {@link STEP_TRIES} times in all. A failed read is logged once per repository until its
+ * category changes, and holds back no other repository.
+ */
+export function mainWatch(ports: MainWatchPorts) {
+  const memory = new Map<string, MainMemory>()
+  // Per repository; the empty key is the list of them.
+  const failures = new Map<string, string>()
+  let running: Promise<void> | null = null
+  const failed = (key: string, what: string, error: unknown) => {
+    const category = failureCategory(error)
+    if (category !== failures.get(key)) ports.log(`dispatcher: ${what} not watched: ${category}`)
+    failures.set(key, category)
+  }
+  /** Lets the next poll queue pipeline `number` of `repo` again, within its tries. */
+  const retry = (repo: string, number: number) => {
+    const now = memory.get(repo)
+    if (now?.done === number && now.tries < STEP_TRIES) memory.set(repo, { ...now, done: null })
+  }
+  const watchOne = async (repo: string) => {
+    try {
+      const read = await ports.read(repo)
+      const next = judgeMain(memory.get(repo) ?? { seen: null, done: null, tries: 0 }, read)
+      memory.set(repo, next.memory)
+      const { done } = next.memory
+      if (next.step) ports.step(repo, () => retry(repo, done!))
+      failures.delete(repo)
+    } catch (error) {
+      failed(repo, `main of ${repo}`, error)
+    }
+  }
+  const watch = async () => {
+    try {
+      const repos = await ports.repos()
+      failures.delete(``)
+      await Promise.all(repos.map(watchOne))
+    } catch (error) {
+      failed(``, `main`, error)
+    }
+  }
+  return {
+    poll() {
+      running ??= watch().finally(() => running = null)
+    },
+    settled: (): Promise<void> => running ?? Promise.resolve(),
+  }
+}
+
+/**
+ * The repositories of `owner` whose main the watch reads: live projects that merge on green and are
+ * not stopped, and none while the own pause is in force.
+ */
+export async function watchedRepos(sql: postgres.Sql, owner: string, now = new Date()) {
+  if (await readOwnPause(sql, now)) return []
+  const rows = await sql<{ project: string }[]>`
+    SELECT project FROM queue_projects
+     WHERE NOT shadow AND merge_on_green
+       AND project NOT IN (SELECT project FROM project_stops)
+     ORDER BY project`
+  return rows.map((row) => `${owner}/${row.project}`)
+}

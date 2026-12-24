@@ -7,10 +7,13 @@ import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
 import { main as tickCli, runTick } from "@server/engine-queue/cli.ts"
 import {
   batchSessions,
+  mergeStep,
   readSignals,
   startingPass as passUntilStarts,
   startRoom,
 } from "@server/engine-queue/dispatcher.ts"
+import type { GitHub } from "@server/engine-queue/github.ts"
+import { mainWatch, watchedRepos } from "@server/engine-queue/main-watch.ts"
 import { recover } from "@server/engine-queue/recovery.ts"
 import type { ScratchPorts } from "@server/engine-queue/scratch-tree.ts"
 import { ghCli, MERGE_PR_FIELDS } from "@server/engine-queue/github.ts"
@@ -4457,5 +4460,173 @@ Deno.test(`a failed gate search keeps a saved batch and waits out the cooldown`,
     expect(await pass.saved()).toEqual([pass.state])
     expect(pass.writes()).toEqual([])
     expect(await pass.swept()).toEqual([NOW])
+  })
+})
+
+const OTHER_PR = `acme/ringmaster#4`
+
+Deno.test(`main passing merges its own repository's PR before the next sweep, and no other's`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await project(sql, `acme/ringmaster`, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
+      VALUES ('ringmaster', FALSE, TRUE, ${NOW})`
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
+    const fake = gatePassedGh()
+    fake.search!.push({ number: 4, repository: { nameWithOwner: `acme/ringmaster` }, url: `x` })
+    fake.gateViews.set(OTHER_PR, fake.gateViews.get(GATE_PR)!)
+    fake.mergeViews.set(OTHER_PR, fake.mergeViews.get(GATE_PR)!)
+    fake.mainCommits.set(`acme/ringmaster`, fake.mainCommits.get(`acme/shop`)!)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const mainQueue = new Map([[OTHER_PR, GATE_HEAD]])
+    const log: string[] = []
+    const stepped: Promise<void>[] = []
+    const watch = mainWatch({
+      repos: () => watchedRepos(sql, `acme`, NOW),
+      read: (repo) =>
+        Promise.resolve({ number: 3, status: repo === `acme/shop` ? `success` : `running` }),
+      step: (repo) =>
+        void stepped.push(mergeStep(repo, {
+          deps: { ...tickDeps(sql, NOW), github: ghCli(fake.exec), mainQueue },
+          starter: deps,
+          log: (line) => log.push(line),
+          ci: fakeCi(),
+          mergeMain: () => Promise.reject(new Error(`no merge of main`)),
+          checkouts: null,
+          signal: new AbortController().signal,
+        })),
+      log: (line) => log.push(line),
+    })
+    for (let poll = 0; poll < 3; poll++) {
+      watch.poll()
+      await watch.settled()
+    }
+    await Promise.all(stepped)
+    expect(log).toContain(`dispatcher: main's check passed in acme/shop, merge step for it`)
+    expect(fake.calls.filter(isMerge).map((argv) => argv[3])).toEqual([`9`])
+    expect([...mainQueue.keys()]).toEqual([OTHER_PR])
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
+  })
+})
+
+Deno.test(`only an active project that merges on green is watched, and a pause or stop merges nothing`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = gatePassedGh()
+    const { deps } = starter(sql, () => Promise.resolve())
+    const step = () =>
+      mergeStep(`acme/shop`, {
+        deps: { ...tickDeps(sql, NOW), github: ghCli(fake.exec) },
+        starter: deps,
+        log: () => {},
+        ci: fakeCi(),
+        mergeMain: () => Promise.reject(new Error(`no merge of main`)),
+        checkouts: null,
+        signal: new AbortController().signal,
+      })
+    expect(await watchedRepos(sql, `acme`, NOW)).toEqual([`acme/shop`])
+
+    await sql`UPDATE queue_projects SET merge_on_green = FALSE`
+    expect(await watchedRepos(sql, `acme`, NOW)).toEqual([])
+    await sql`UPDATE queue_projects SET merge_on_green = TRUE, shadow = TRUE`
+    expect(await watchedRepos(sql, `acme`, NOW)).toEqual([])
+    await sql`UPDATE queue_projects SET shadow = FALSE`
+
+    await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
+    expect(await watchedRepos(sql, `acme`, NOW)).toEqual([])
+    await step()
+    await sql`DELETE FROM engine_pause`
+
+    await sql`INSERT INTO project_stops (project, reason, updated_by) VALUES ('shop', 'held', 1)`
+    expect(await watchedRepos(sql, `acme`, NOW)).toEqual([])
+    await step()
+    expect(fake.calls.filter(isMerge)).toEqual([])
+  })
+})
+
+/** The watch over a green main of acme/shop, its step run and its failure noted as \`dispatch\` does. */
+async function watchedShop(sql: postgres.Sql, github: GitHub, signal: AbortSignal) {
+  await liveShop(sql)
+  await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
+  const { deps } = starter(sql, () => Promise.resolve())
+  const step = () =>
+    mergeStep(`acme/shop`, {
+      deps: { ...tickDeps(sql, NOW), github },
+      starter: deps,
+      log: () => {},
+      ci: fakeCi(),
+      mergeMain: () => Promise.reject(new Error(`no merge of main`)),
+      checkouts: null,
+      signal,
+    })
+  const stepped: Promise<void>[] = []
+  const watch = mainWatch({
+    repos: () => watchedRepos(sql, `acme`, NOW),
+    read: () => Promise.resolve({ number: 3, status: `success` }),
+    step: (_, failed) => void stepped.push(step().catch(failed)),
+    log: () => {},
+  })
+  const polls = async (count: number) => {
+    for (let poll = 0; poll < count; poll++) {
+      watch.poll()
+      await watch.settled()
+      await Promise.all(stepped)
+    }
+  }
+  return { step, polls }
+}
+
+Deno.test(`a step whose PR search failed is tried again and merges before the next sweep`, async () => {
+  await withSchema(async (sql) => {
+    const fake = gatePassedGh()
+    const found = fake.search
+    fake.search = null
+    const { polls } = await watchedShop(sql, ghCli(fake.exec), new AbortController().signal)
+    await polls(2)
+    expect(fake.calls.filter(isMerge)).toEqual([])
+    fake.search = found
+    await polls(1)
+    expect(fake.calls.filter(isMerge).map((argv) => argv[3])).toEqual([`9`])
+  })
+})
+
+Deno.test(`a step whose read of main's commits failed is tried again and merges`, async () => {
+  await withSchema(async (sql) => {
+    const fake = gatePassedGh()
+    const inner = ghCli(fake.exec)
+    let failures = 1
+    const github: GitHub = {
+      ...inner,
+      mainCommits: (...args) =>
+        failures-- > 0 ? Promise.reject(new Error(`HTTP 502`)) : inner.mainCommits(...args),
+    }
+    const { polls } = await watchedShop(sql, github, new AbortController().signal)
+    await polls(2)
+    expect(fake.calls.filter(isMerge)).toEqual([])
+    await polls(1)
+    expect(fake.calls.filter(isMerge).map((argv) => argv[3])).toEqual([`9`])
+  })
+})
+
+Deno.test(`a step in which GitHub refused a merge is not tried again, though a read failed too`, async () => {
+  await withSchema(async (sql) => {
+    const fake = gatePassedGh()
+    fake.mergeErrors.set(GATE_PR, `Pull request #9 is not mergeable`)
+    const github: GitHub = {
+      ...ghCli(fake.exec),
+      mergeSnapshots: () => Promise.reject(new Error(`HTTP 502`)),
+    }
+    const { polls } = await watchedShop(sql, github, new AbortController().signal)
+    await polls(4)
+    expect(fake.calls.filter(isMerge)).toHaveLength(1)
+  })
+})
+
+Deno.test(`a step stopped by the dispatcher's signal does not throw`, async () => {
+  await withSchema(async (sql) => {
+    const stop = new AbortController()
+    stop.abort()
+    const { step } = await watchedShop(sql, ghCli(gatePassedGh().exec), stop.signal)
+    await step()
   })
 })

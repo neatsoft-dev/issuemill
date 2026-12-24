@@ -172,11 +172,13 @@ async function registeredNames(
  * over. A PR of a repository GitHub renamed is found under the name its `registered` project has
  * ({@link registeredNames}), so the red main, rules and queue items stored under that name match
  * it. A failed read of one PR is a line, names that PR in `unread`, and the rest go on; a failed
- * search is a line. Never throws.
+ * search is a line. With `only`, a registered repository, only its PRs are read, and no `open`
+ * list is answered, since it would not name every open PR. Never throws.
  */
 export async function findGatePassed(
   github: GitHub,
   registered: readonly string[] = [],
+  only?: string,
 ): Promise<SweepFound> {
   const out: SweepFound = { found: [], lines: [] }
   let hits
@@ -186,13 +188,17 @@ export async function findGatePassed(
     out.lines.push(`${GATE_SOURCE} could not list the open PRs: ${message(error)}`)
     return { ...out, failed: true }
   }
-  const own = hits.filter((hit) => {
+  let own = hits.filter((hit) => {
     const pr = `${hit.repository.nameWithOwner}#${hit.number}`
     return ISSUE_REF.test(pr) && isOwnRef(pr)
   })
   const listed = new Set(own.map((hit) => hit.repository.nameWithOwner))
   const names = await registeredNames(github, listed, registered, out.lines)
-  if (hits.length < OPEN_PULLS_MAX && !out.lines.length) out.open = []
+  if (only !== undefined) {
+    own = own.filter(({ repository: { nameWithOwner } }) =>
+      (names.get(nameWithOwner) ?? nameWithOwner) === only
+    )
+  } else if (hits.length < OPEN_PULLS_MAX && !out.lines.length) out.open = []
   let views = new Map<string, GateView | Error | null>()
   for (const [i, hit] of own.entries()) {
     if (i % GATES_PER_QUERY === 0 && own.length > 1) {
@@ -241,6 +247,15 @@ export async function findGatePassed(
   return out
 }
 
+/** The registered project names, those off shadow mode first ({@link findGatePassed}). */
+export async function sweptProjects(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<string[]> {
+  const rows = await sql<{ project: string }[]>`
+    SELECT project FROM queue_projects ORDER BY shadow, project`
+  return rows.map((row) => row.project)
+}
+
 /**
  * The GitHub half, as of `now`, outside any transaction: skipped while the pass is paused (the own
  * pause with a live project, else the old engine's), or when the last sweep started under
@@ -268,9 +283,7 @@ export async function sweepGates(
       RETURNING swept_at`
     if (won.length === 0) return { found: [], lines: [] }
     reserved = true
-    const rows = await deps.sql<{ project: string }[]>`
-      SELECT project FROM queue_projects ORDER BY shadow, project`
-    registered = rows.map((row) => row.project)
+    registered = await sweptProjects(deps.sql)
   } catch (error) {
     const lines = [`${GATE_SOURCE} failed: ${message(error)}`]
     return { reserved, failed: true, found: [], lines }

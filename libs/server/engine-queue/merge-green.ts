@@ -803,6 +803,11 @@ const DIAGNOSIS_MS = 60 * 60_000
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
   batches?: BatchPorts
+  /**
+   * The one repository this pass merges in: nothing kept of another one is pruned, cleared or
+   * given a lane. Without it, every repository's.
+   */
+  only?: string
   /** PRs this pass's sweep listed but could not read: a saved batch holding one waits. */
   unread?: readonly string[]
   /** Deferred PRs keyed by ref and saved batches keyed by repository, oldest first. */
@@ -2154,9 +2159,15 @@ export async function mergeGreen(
   const active = new Map(open.map((pr) => [pr.pr, pr.head]))
   // A tick between sweeps passes no candidates, which says nothing about any PR.
   const judged = candidates.length > 0
-  for (const [ref, head] of queue) if (judged && active.get(ref) !== head) queue.delete(ref)
+  // A PR ref, or a repository with a saved batch, of a repository this pass may change.
+  const inScope = (ref: string) => ports.only === undefined || ref.split(`#`)[0] === ports.only
+  for (const [ref, head] of queue) {
+    if (judged && inScope(ref) && active.get(ref) !== head) queue.delete(ref)
+  }
   for (const [ref, { key }] of ports.diagnosed ?? []) {
-    if (judged && !key.startsWith(`${active.get(ref)} `)) ports.diagnosed!.delete(ref)
+    if (judged && inScope(ref) && !key.startsWith(`${active.get(ref)} `)) {
+      ports.diagnosed!.delete(ref)
+    }
   }
   const reserved = new Map<string, Set<string>>()
   const rank = new Map<string, number>()
@@ -2217,16 +2228,16 @@ export async function mergeGreen(
   for (const [project, { count, why }] of held) {
     deps.log(oneLine(`${SOURCE}: held ${count} PR(s) of ${project}: ${projectStopped(why)}`))
   }
-  const pending = await deps.batches?.pending() ?? []
+  const pending = (await deps.batches?.pending() ?? []).filter(inScope)
   const saved = new Set(pending)
   for (const [ref, head] of deferred) {
-    if (active.get(ref) !== head && !saved.has(ref)) deferred.delete(ref)
+    if (inScope(ref) && active.get(ref) !== head && !saved.has(ref)) deferred.delete(ref)
   }
   if (open.length === 0 && !pending.length) return
   const refused = await guard(deps)
   if (refused) {
     deps.log(oneLine(`${SOURCE}: refused ${open.length} PR(s): ${refused}`))
-    queue.clear()
+    for (const ref of queue.keys()) if (inScope(ref)) queue.delete(ref)
     return
   }
   // Prefetch only heads no live lead run holds. settlePull checks ownership again before using it.
@@ -2534,7 +2545,7 @@ export async function mergeGreen(
     yieldLane()
   }
   const lanes = new Map<string, MergeCandidate[]>()
-  for (const ref of deferred.keys()) lanes.set(ref.split(`#`)[0], [])
+  for (const ref of deferred.keys()) if (inScope(ref)) lanes.set(ref.split(`#`)[0], [])
   for (const [repo, prs] of Map.groupBy(open, (pr) => repoOf(pr.pr))) lanes.set(repo, prs)
   for (const repo of pending) if (!lanes.has(repo)) lanes.set(repo, [])
   const runLane = async (repo: string, prs: MergeCandidate[]) => {
@@ -2584,7 +2595,9 @@ export async function mergeGreen(
     )
     return
   }
-  for (const ref of queue.keys()) if (judged && !waiting.has(ref)) queue.delete(ref)
+  for (const ref of queue.keys()) {
+    if (judged && inScope(ref) && !waiting.has(ref)) queue.delete(ref)
+  }
 }
 
 /** Why {@link settlePull} answered without acting, for {@link mergeGreen} to act on later. */

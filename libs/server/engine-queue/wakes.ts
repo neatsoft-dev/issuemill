@@ -31,6 +31,7 @@ import {
   startDateReason,
   TEXT_MAX,
 } from "./refs.ts"
+import type { MainPipeline } from "./main-watch.ts"
 import type { PinBump } from "./pin-bump.ts"
 import { keptLine, liveProjects, unlessChanged } from "./store.ts"
 
@@ -765,3 +766,28 @@ export function mergeRunOf(issue: string, wakes: Wakes, runs: MergeRuns): MergeR
 
 /** The `would_start` reason of a woken item, or `null` when nothing woke it. */
 export const wokenReason = (wake: Wake | undefined) => wake ? `woken: ${wake.why}` : null
+
+/**
+ * The newest push pipeline on `repo`'s main among Woodpecker's last 10, or `null` when none is
+ * listed, there is no token, or a read fails (see {@link woodpecker}) or has another shape.
+ */
+export async function mainPipeline(
+  host: ConditionHost,
+  repo: string,
+): Promise<MainPipeline | null> {
+  try {
+    const token = await tokenOf(host)
+    if (!token) return null
+    const found = await pipelineRepo(host, token, repo)
+    if (found instanceof type.errors) return null
+    const path = `repos/${found.id}/pipelines?event=push&branch=main&perPage=10`
+    const list = PipelinePage(await woodpecker(host, token, path))
+    if (list instanceof type.errors) return null
+    const [newest] = list
+      .filter(({ event, ref }) => event === `push` && ref === `refs/heads/main`)
+      .sort((a, b) => b.number - a.number)
+    return newest?.status ? { number: newest.number, status: newest.status } : null
+  } catch {
+    return null
+  }
+}

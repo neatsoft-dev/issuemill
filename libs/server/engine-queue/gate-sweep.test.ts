@@ -441,3 +441,17 @@ Deno.test(`a renamed repository's unread PR is named under the registered name`,
 Deno.test(`a sweep that reads every PR has no unread key`, async () => {
   expect(`unread` in await find(github({ [PR]: view() }))).toBe(false)
 })
+
+Deno.test(`a sweep for one repository reads only its PRs and lists no open ones`, async () => {
+  const other = `acme/seed#9`
+  const fake = github({ [PR]: view(), [other]: view() })
+  const result = await findGatePassed(ghCli(fake.exec), [`rostok`, `seed`], `acme/rostok`)
+  expect(result).toEqual({ found: [expect.objectContaining({ pr: PR })], lines: [] })
+  expect(fake.calls.filter((argv) => argv.join(` `).includes(`seed`))).toEqual([])
+})
+
+Deno.test(`a sweep for a renamed repository takes the name the engine registers`, async () => {
+  const fake = renamed()
+  const result = await findGatePassed(ghCli(fake.exec), [`tally`], `acme/tally`)
+  expect(result.found.map(({ pr }) => pr)).toEqual([`acme/tally#485`])
+})

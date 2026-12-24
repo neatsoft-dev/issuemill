@@ -142,6 +142,7 @@ const listed = (over: Partial<MergeCandidate> = {}) =>
 interface Fakes {
   now?: () => Date
   deferred?: Map<string, string>
+  only?: string
   gh: FakeGh
   ci: ReturnType<typeof fakeCi>
   heads: ReturnType<typeof fakeRedHeads>
@@ -193,6 +194,7 @@ async function run(
     previousBases: fakes.previousBases,
     updates: fakes.updates,
     deferred: fakes.deferred,
+    only: fakes.only,
     checkouts: fakes.checkouts ?? null,
     now: fakes.now ?? (() => ROOM_NOW),
     wait: fakes.wait ?? (() => Promise.resolve()),
@@ -7832,4 +7834,71 @@ Deno.test(`#1806 a PR the time budget leaves uninspected keeps its place for mai
   )
   expect(log.join(`\n`)).toContain(`1 not inspected`)
   expect([...mainQueue.keys()]).toEqual([PR, six])
+})
+
+const stoppedHere = () => candidate({ stopped: `broken CI` })
+const scoped = (over: Partial<Fakes> = {}): Fakes => ({
+  gh: fakeGh(),
+  ci: fakeCi(),
+  heads: fakeRedHeads(),
+  leads: fakeLeads(),
+  only: REPO,
+  ...over,
+})
+/** Batch ports that record each lane locked, and run none. */
+const recordedLanes = (locked: string[], pending: string[] = []) =>
+  ({
+    pending: () => Promise.resolve(pending),
+    locked: (repo) => {
+      locked.push(repo)
+      return Promise.resolve()
+    },
+    enabled: () => Promise.resolve(false),
+  }) as Partial<BatchPorts> as BatchPorts
+
+Deno.test(`a one-repository pass keeps another repository's place in main's queue when it starts`, async () => {
+  const mainQueue = new Map([[NEXT, HEAD], [PR, OTHER]])
+  await run([stoppedHere()], undefined, undefined, scoped({ mainQueue }))
+  expect([...mainQueue.keys()]).toEqual([NEXT])
+})
+
+Deno.test(`a one-repository pass keeps another repository's diagnosis`, async () => {
+  const diagnosed = new Map([[NEXT, { key: `${HEAD} x`, at: 0 }]])
+  await run([candidate()], undefined, undefined, scoped({ diagnosed }))
+  expect([...diagnosed.keys()]).toEqual([NEXT])
+})
+
+Deno.test(`a one-repository pass keeps another repository's deferred heads and batch`, async () => {
+  const deferred = new Map([[NEXT, HEAD], [`acme/ringmaster`, HEAD]])
+  await run([stoppedHere()], undefined, undefined, scoped({ deferred }))
+  expect([...deferred.keys()]).toEqual([NEXT, `acme/ringmaster`])
+})
+
+Deno.test(`a one-repository pass opens no lane for another repository's deferred head`, async () => {
+  const locked: string[] = []
+  const deferred = new Map([[NEXT, HEAD]])
+  const batches = recordedLanes(locked)
+  await run([candidate()], undefined, undefined, scoped({ deferred, batches }))
+  expect(locked).toEqual([REPO])
+})
+
+Deno.test(`a one-repository pass opens no lane for another repository's saved batch`, async () => {
+  const locked: string[] = []
+  const batches = recordedLanes(locked, [`acme/ringmaster`])
+  await run([candidate()], undefined, undefined, scoped({ batches }))
+  expect(locked).toEqual([REPO])
+})
+
+Deno.test(`a refused one-repository pass drops only its own places in main's queue`, async () => {
+  const mainQueue = new Map([[NEXT, HEAD], [PR, HEAD]])
+  const active = () => Promise.resolve(`active\n`)
+  await run([candidate()], undefined, active, scoped({ mainQueue }))
+  expect([...mainQueue.keys()]).toEqual([NEXT])
+})
+
+Deno.test(`a one-repository pass keeps another repository's place in main's queue when it ends`, async () => {
+  const mainQueue = new Map([[NEXT, HEAD]])
+  const { writes } = await run([candidate()], undefined, undefined, scoped({ mainQueue }))
+  expect(writes).toEqual([mergeOf()])
+  expect([...mainQueue.keys()]).toEqual([NEXT])
 })

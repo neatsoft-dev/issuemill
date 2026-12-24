@@ -1,6 +1,12 @@
 import { expect } from "@std/expect"
 import { ghCli, type GitHub } from "./github.ts"
-import { GITHUB_READS, GITHUB_WRITES, readOnlyGitHub, stoppingGitHub } from "./read-only.ts"
+import {
+  GITHUB_READS,
+  GITHUB_WRITES,
+  notingGitHub,
+  readOnlyGitHub,
+  stoppingGitHub,
+} from "./read-only.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 
 const reads = new Set<string>(GITHUB_READS)
@@ -99,3 +105,25 @@ Deno.test(`a read-only GitHub is not thenable`, () => {
   const github = readOnlyGitHub(ghCli(fakeGh().exec))
   expect((github as unknown as { then?: unknown }).then).toBeUndefined()
 })
+
+for (
+  const [what, name, rejection, notes] of [
+    [`a read that answers`, `viewIssue`, null, []],
+    [`a read that rejects`, `viewIssue`, `HTTP 502`, [false]],
+    [`a merge GitHub refuses`, `mergePull`, `Pull Request is not mergeable`, [true]],
+    [`a merge that fails on the network`, `mergePull`, `HTTP 502`, [false]],
+    [`another write that rejects`, `commentPull`, `HTTP 502`, []],
+  ] as const
+) {
+  Deno.test(`a noting GitHub notes ${notes.length ? `` : `nothing for `}${what}`, async () => {
+    const error = rejection === null ? null : new Error(rejection)
+    const call = () => error ? Promise.reject(error) : Promise.resolve(`answer`)
+    const noted: boolean[] = []
+    const github = notingGitHub({ [name]: call } as unknown as GitHub, (refused) => {
+      noted.push(refused)
+    })
+    const got = await method(github, name)(`acme/rostok#1`).catch((thrown) => thrown)
+    expect(got).toBe(error ?? `answer`)
+    expect(noted).toEqual([...notes])
+  })
+}

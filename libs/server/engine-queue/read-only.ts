@@ -1,12 +1,14 @@
 /**
  * The GitHub port of a dry pass (`dryTick`, docs/engine-queue.md, "Dry run"): reads go through,
  * every other method is refused before it reaches `gh`. Also the GitHub port of a pass that stops
- * at a signal ({@link stoppingGitHub}), which refuses the reads instead.
+ * at a signal ({@link stoppingGitHub}), which refuses the reads instead, and the port that notes a
+ * failed call ({@link notingGitHub}).
  *
  * @module
  */
 import type { GitHub } from "./github.ts"
 import { DiagnosticError } from "./failure.ts"
+import { mergeRefused } from "./merge-green.ts"
 
 /**
  * Every method of {@link GitHub} that only reads. A method missing here is refused, so a write
@@ -119,6 +121,30 @@ export function stoppingGitHub(github: GitHub, signal: AbortSignal): GitHub {
       if (!signal.aborted || !reads.has(key)) return value
       return () =>
         Promise.reject(new DiagnosticError(`the dispatcher is stopping: ${String(key)} not read`))
+    },
+  })
+}
+
+/**
+ * `github` that calls `noted` when a merge or a method on {@link GITHUB_READS} rejects, with whether
+ * it was GitHub refusing a merge for the PR ({@link mergeRefused}). The caller still gets the same
+ * rejection, and every other method passes through untouched.
+ */
+export function notingGitHub(github: GitHub, noted: (refused: boolean) => void): GitHub {
+  const reads = new Set<string | symbol>(GITHUB_READS)
+  return new Proxy(github, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver)
+      if (!reads.has(key) && key !== `mergePull`) return value
+      return async (...args: unknown[]) => {
+        try {
+          return await Reflect.apply(value as (...args: unknown[]) => unknown, target, args)
+        } catch (error) {
+          const text = error instanceof Error ? error.message : String(error)
+          noted(key === `mergePull` && mergeRefused(text))
+          throw error
+        }
+      }
     },
   })
 }

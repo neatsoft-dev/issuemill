@@ -13,6 +13,7 @@ import {
   hostConditions,
   JSR_TIMEOUT_MS,
   keepPushPipelines,
+  mainPipeline,
   MAX_WATCH_MS,
   mergeRunOf,
   PIPELINE_PAGES,
@@ -853,4 +854,39 @@ Deno.test(`an item the queue's own requeue queued first takes the bump's note`, 
   applyWakes(rows, wakesOf(wake({ note: `bumped` })))
   expect(rows.items.get(ISSUE)?.reason).toBe(`bumped`)
   expect([...rows.changed]).toEqual([ISSUE])
+})
+
+const MAIN_LIST = `https://ci.example.com/api/repos/15/pipelines?event=push&branch=main&perPage=10`
+const mainOf = (rows: unknown) => (url: string) =>
+  url === LOOKUP ? json({ id: 15 }) : url === MAIN_LIST ? json(rows) : json([], 404)
+const onMain = (number: number, over = {}) => ({
+  number,
+  event: `push`,
+  status: `success`,
+  ref: `refs/heads/main`,
+  ...over,
+})
+
+Deno.test(`main's pipeline is the highest numbered push to main`, async () => {
+  const { calls, host } = hostOf(mainOf([
+    onMain(50),
+    onMain(52, { status: `running` }),
+    onMain(54, { event: `tag` }),
+    onMain(53, { ref: `refs/heads/other` }),
+  ]))
+  expect(await mainPipeline(host, `acme/seed`)).toEqual({ number: 52, status: `running` })
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, MAIN_LIST])
+})
+
+Deno.test(`main's pipeline is null when none is listed or the read fails`, async () => {
+  const answers = [
+    mainOf([]),
+    mainOf({ number: 51 }),
+    mainOf([onMain(51, { status: undefined })]),
+    (url: string) => url === LOOKUP ? json({ id: 15 }, 404) : json([]),
+    () => Promise.reject(new TypeError(`refused`)),
+  ]
+  for (const answer of answers) {
+    expect(await mainPipeline(hostOf(answer).host, `acme/seed`)).toBe(null)
+  }
 })

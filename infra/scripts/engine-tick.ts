@@ -25,6 +25,7 @@ import {
   type ConditionHost,
   type ConditionReads,
   hostConditions,
+  mainPipeline,
   tagPipeline,
 } from "../../libs/server/engine-queue/wakes.ts"
 import { install } from "../../libs/server/engine-settings/install.ts"
@@ -82,6 +83,12 @@ export const hostConditionReads = (): ConditionReads => hostConditions(condition
 export const hostTagPipeline = () => {
   const host = conditionHost()
   return (repo: string, tag: string) => tagPipeline(host, repo, tag)
+}
+
+/** This host's read of the newest push pipeline on a repository's main, for the dispatcher. */
+export const hostMainPipeline = () => {
+  const host = conditionHost()
+  return (repo: string) => mainPipeline(host, repo)
 }
 
 /** This host's Woodpecker, for merge on green's red pipelines in the dispatcher. */

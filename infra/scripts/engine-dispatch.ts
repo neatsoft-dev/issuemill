@@ -44,11 +44,13 @@ import {
   batchSessions,
   dispatch,
   type DispatcherDeps,
+  mergeStep,
   readSignals,
   startingPass,
 } from "../../libs/server/engine-queue/dispatcher.ts"
 import { DiagnosticError } from "../../libs/server/engine-queue/failure.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
+import { watchedRepos } from "../../libs/server/engine-queue/main-watch.ts"
 import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
 import { pinBumper } from "../../libs/server/engine-queue/pin-bump.ts"
 import { releaseBumper } from "../../libs/server/engine-queue/release-bump.ts"
@@ -91,7 +93,7 @@ import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/+lib.ts"
 import { activeRuns, keptEnv, start } from "../../libs/server/engine-runs/lifecycle.ts"
-import { warnOwnerCasing } from "../../libs/server/engine-settings/install.ts"
+import { install, warnOwnerCasing } from "../../libs/server/engine-settings/install.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import {
   clearEnvSpawner,
@@ -104,7 +106,13 @@ import {
   readEvents,
   runsDir,
 } from "./engine-run.ts"
-import { hostCiReads, hostConditionReads, hostSignals, hostTagPipeline } from "./engine-tick.ts"
+import {
+  hostCiReads,
+  hostConditionReads,
+  hostMainPipeline,
+  hostSignals,
+  hostTagPipeline,
+} from "./engine-tick.ts"
 
 /**
  * How the usage ping runs on this host: with only the engine's kept variables of `env`
@@ -319,6 +327,21 @@ export async function main(signal: AbortSignal): Promise<number> {
     const mainQueue = new Map<string, string>()
     const previousBases = new Map<string, string[]>()
     await dispatch({
+      // Merge steps share the maps the passes keep, so neither redoes the other's work.
+      mains: {
+        repos: () => watchedRepos(sql, install().owner),
+        read: hostMainPipeline(),
+        step: (repo) =>
+          mergeStep(repo, {
+            deps: { ...tick, mainQueue, previousBases, updates },
+            starter,
+            log: console.log,
+            ci: hostCiReads(),
+            mergeMain: mergeMainer(scratch),
+            checkouts: { exec, home },
+            signal,
+          }),
+      },
       refreshUsage: usagePoll({ record: recordAccounts, refresh, log: console.error }),
       pushes,
       read: () => readSignals(sql),

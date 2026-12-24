@@ -793,11 +793,27 @@ modules log to the same journal are not covered. To find the cause behind `unexp
 A pass ends once its starts are done. What it leaves, [merge on green](#merge-on-green), the
 release steps and the pushes, runs on the dispatcher's merge chain, so the next pass and its tick
 can start while the last pass's merges run (spy4x/issuemill#1075). One chain runs at a time. A
-chain that is due while another runs waits for it, and a newer pass's chain replaces the waiting
-one, which never runs (`dispatcher: a waiting merge chain is dropped for a newer pass's`), since
-the newer tick read fresher candidates. A chain that fails is one `dispatcher: merge chain failed:
-<category>` line, and the next one still runs. On a stop, no chain starts (`dispatcher: stopping, no merge chain
-starts`), a waiting one never runs, and the dispatcher exits once the chain in hand finishes.
+chain that is due while another runs waits for it, and a newer pass's chain replaces a waiting
+pass's chain, which never runs (`dispatcher: a waiting merge chain is dropped for a newer pass's`),
+since the newer tick read fresher candidates. A chain that fails is one `dispatcher: merge chain
+failed: <category>` line, and the next one still runs. On a stop, no chain starts (`dispatcher:
+stopping, no merge chain starts`), a waiting one never runs, and the dispatcher exits once the chain
+in hand finishes.
+
+The dispatcher also merges as soon as main passes. Every 15 seconds, unless the engine is paused, it
+reads from the local Woodpecker the newest push pipeline on `main` of each live project that has
+merge on green on and no stop. On the second poll that sees the same newest pipeline passed (the
+wait gives Woodpecker time to post the status to GitHub), it runs a merge step for that repository
+alone: it reads that repository's gate-passed PRs and merges them by the rules below, with no tick,
+no release steps and no pushes, and starts no lead run (`dispatcher: main's check passed in <repo>,
+merge step for it`). A step in which GitHub failed is tried again on the next polls, 3 tries in all,
+then the next pass takes over. One in which GitHub refused a merge is not, so a PR's refusal counts
+once. After a restart the dispatcher has seen nothing, so a pipeline that passed earlier starts one
+step too, and a check that finished meanwhile is not lost. A step runs on the same merge chain, so
+two merge parts never run at once: it waits for the chain in hand and runs before a waiting pass's
+chain, and neither replaces the other. A read that fails or finds no pipeline is tried again at the
+next poll. Two limits remain: a step can wait for the chain in hand, about a minute, longer with
+release steps, and a PR that turns green after main passed waits for the next pass.
 
 ### Standby items
 
@@ -1154,7 +1170,8 @@ that was itself replaced replaces nothing. The newer runs' checks then decide, a
 release's bump PR.
 
 When `ci/woodpecker/push/ci` appears on any commit read of main, the dispatcher
-merges at most one PR per pass for that repository. It refreshes main before merging and waits
+merges at most one PR per pass or merge step ([When a pass runs](#when-a-pass-runs)) for that
+repository. It refreshes main before merging and waits
 for that push check to pass on main's newest commit. It reads the branch tip on its own before
 each merge and holds while the history and the tip differ. The PR's recorded base commit is not
 used, since GitHub leaves it behind main; a PR into another branch is held alone. Only a reviewed
