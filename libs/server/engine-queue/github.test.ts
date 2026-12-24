@@ -1023,8 +1023,8 @@ Deno.test(`an open issue is found by its title's start, only when the owner open
   expect(await github.openIssueByTitle(`acme/shop`, `Red main:`, `acme`)).toBe(
     `acme/shop#5`,
   )
-  expect(fake.calls[0]).toContain(`--author`)
-  expect(fake.calls[0]).toContain(`"Red main:" in:title`)
+  expect(fake.calls[1]).toContain(`--author`)
+  expect(fake.calls[1]).toContain(`"Red main:" in:title`)
   fake.issues.set(`acme/shop`, [titled(8, `Red main: x`, `stranger`)])
   expect(await github.openIssueByTitle(`acme/shop`, `Red main:`, `acme`)).toBeNull()
   fake.failing.add(`acme/shop`)
@@ -1129,7 +1129,7 @@ Deno.test(`an issue with a marker is found only when the owner opened it, by its
     { number: 5, body: `x\n${marker}\n`, author: { login: `acme` } },
   ])
   expect(await github.issueWithMarker(`acme/shop`, marker)).toBe(`acme/shop#5`)
-  expect(fake.calls[0]).toEqual([
+  expect(fake.calls[1]).toEqual([
     `gh`,
     `issue`,
     `list`,
@@ -1345,7 +1345,7 @@ Deno.test(`the step search looks for the issue in every body of its repository, 
   const hits = [{ number: 4, body: `Step of #3`, author: { login: `acme` } }]
   fake.stepHits.set(`acme/shop`, hits)
   expect(await github.stepIssues(REF)).toEqual(hits)
-  expect(fake.calls).toEqual([[
+  expect(fake.calls.slice(1)).toEqual([[
     `gh`,
     `issue`,
     `list`,
@@ -1852,6 +1852,79 @@ Deno.test(`closed issue texts reject when the repository's current name cannot b
   await expect(github.closedIssueTexts(`acme/shop`, `Red main:`, `acme`)).rejects.toThrow(
     `gh api failed`,
   )
+})
+
+/**
+ * {@link setup} with `acme/shop` renamed to `acme/store`, holding `hits`. As on GitHub, a search
+ * under the old name finds nothing and gives no error.
+ */
+function renamedSearch(hits: unknown[]) {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  for (const [repo, found] of [[`acme/shop`, []], [`acme/store`, hits]] as const) {
+    fake.issues.set(repo, found as ReturnType<typeof issue>[])
+    fake.stepHits.set(repo, [...found])
+  }
+  const list = () => fake.calls.find(([, a, b]) => a === `issue` && b === `list`)!
+  return { fake, github, list }
+}
+
+const NOTE_ID = `019a0000-0000-7000-8000-000000000002`
+const NOTE = `<!-- owner-note ${NOTE_ID} -->`
+
+Deno.test(`an open issue of a renamed repository is found by title under its current name`, async () => {
+  const hit = { ...issue(5), title: `Red main: x`, author: { login: `acme` } }
+  const { github, list } = renamedSearch([hit])
+  const found = await github.openIssueByTitle(`acme/shop`, `Red main:`, `acme`)
+  expect([found, list()[4]]).toEqual([`acme/shop#5`, `acme/store`])
+})
+
+Deno.test(`open issues naming a test in a renamed repository are searched under its current name`, async () => {
+  const hit = { number: 5, title: `Red main: x`, body: `fails`, author: { login: `acme` } }
+  const { github, list } = renamedSearch([hit])
+  const found = await github.openIssueTexts(`acme/shop`, `adds two numbers`)
+  expect([found.map(({ number }) => number), list()[4]]).toEqual([[5], `acme/store`])
+})
+
+Deno.test(`a marked issue of a renamed repository is found under its current name`, async () => {
+  const { github, list } = renamedSearch([{ number: 5, body: NOTE, author: { login: `acme` } }])
+  const found = await github.issueWithMarker(`acme/shop`, NOTE)
+  expect([found, list()[4]]).toEqual([`acme/shop#5`, `acme/store`])
+})
+
+Deno.test(`the step search of a renamed repository asks for either name under the current one`, async () => {
+  const hits = [{ number: 4, body: `Step of #3`, author: { login: `acme` } }]
+  const { github, list } = renamedSearch(hits)
+  expect(await github.stepIssues(REF)).toEqual(hits)
+  expect([list()[4], list()[8]]).toEqual([
+    `acme/store`,
+    `"acme/store#3" OR "acme/shop#3" in:body`,
+  ])
+})
+
+Deno.test(`each search rejects when the repository's current name cannot be read`, async () => {
+  const searches: ((github: ReturnType<typeof ghCli>) => Promise<unknown>)[] = [
+    (github) => github.openIssueByTitle(`acme/shop`, `Red main:`, `acme`),
+    (github) => github.openIssueTexts(`acme/shop`, `adds two numbers`),
+    (github) => github.issueWithMarker(`acme/shop`, NOTE),
+    (github) => github.stepIssues(REF),
+  ]
+  for (const search of searches) {
+    const { fake, github } = renamedSearch([])
+    fake.failing.add(`acme/shop`)
+    await expect(search(github)).rejects.toThrow(`gh api failed`)
+  }
+})
+
+Deno.test(`an unsafe test name or a marker with no UUID calls no gh`, async () => {
+  const { fake, github } = setup()
+  await expect(github.openIssueTexts(`acme/shop`, `a "quoted" name`)).rejects.toThrow(
+    `cannot safely search`,
+  )
+  await expect(github.issueWithMarker(`acme/shop`, `<!-- owner-note x -->`)).rejects.toThrow(
+    `holds no UUID`,
+  )
+  expect(fake.calls).toEqual([])
 })
 
 Deno.test(`issue text reads one issue by number and throws when gh fails`, async () => {

@@ -27,16 +27,25 @@ const linesOf = (body: string) => body.slice(0, TEXT_MAX).split(/\r\n|\r|\n/)
 /**
  * Whether the merged PR whose body is `body` finished the narrowed issue `issue`: an issue by the
  * owner among `hits` has a later-step line naming it (the search only filters, {@link stepOf}
- * decides), and no line of `body` naming it says work is left ({@link WORK_LEFT}). Pure.
+ * decides), and no line of `body` naming it says work is left ({@link WORK_LEFT}). A ref under
+ * `listedAs`, the current name of `issue`'s repository, names it too; case is ignored, as on
+ * GitHub. `issue` is never its own later step. Pure.
  */
-export function scopeFinished(issue: string, body: string, hits: readonly StepHit[]): boolean {
+export function scopeFinished(
+  issue: string,
+  body: string,
+  hits: readonly StepHit[],
+  listedAs: string,
+): boolean {
   const repo = repoOf(issue)
+  const own = [issue, `${listedAs}${issue.slice(repo.length)}`].map((ref) => ref.toLowerCase())
+  const names = (refs: string[]) => refs.some((ref) => own.includes(ref.toLowerCase()))
   const narrowed = hits.some((hit) =>
-    hit.author?.login === install().owner &&
-    stepOf(hit.body ?? ``, `${repo}#${hit.number}`).includes(issue)
+    hit.author?.login === install().owner && `${repo}#${hit.number}` !== issue &&
+    names(stepOf(hit.body ?? ``, `${repo}#${hit.number}`))
   )
   if (!narrowed) return false
-  const naming = linesOf(body).filter((line) => refsIn(line, issue).includes(issue))
+  const naming = linesOf(body).filter((line) => names(refsIn(line, issue)))
   return naming.length > 0 && !naming.some((line) => WORK_LEFT.test(line))
 }
 
@@ -58,7 +67,7 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
  * issue or a read or the close failed; a failure keeps the issue open.
  */
 export async function closeNarrowed(
-  github: Pick<GitHub, `isOpenIssue` | `stepIssues` | `closeIssue`>,
+  github: Pick<GitHub, `isOpenIssue` | `repoName` | `stepIssues` | `closeIssue`>,
   pr: string,
   issue: string | null,
   body: string | null | undefined,
@@ -66,7 +75,8 @@ export async function closeNarrowed(
   if (!issue || !body || issue === pr || repoOf(issue) !== repoOf(pr)) return []
   try {
     if (!await github.isOpenIssue(issue)) return []
-    if (!scopeFinished(issue, body, await github.stepIssues(issue))) return []
+    const listedAs = await github.repoName(repoOf(issue))
+    if (!scopeFinished(issue, body, await github.stepIssues(issue), listedAs)) return []
     await github.closeIssue(issue, closingComment(pr))
     return [`closed ${issue}: ${pr} finished its narrowed scope`]
   } catch (error) {

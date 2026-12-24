@@ -79,7 +79,7 @@ Deno.test(`a note on an ask with no issue is filed with its labels, quoted and m
     `--label`,
     `enhancement`,
   ]])
-  expect(gh.calls[0]).toContain(`"${ID}" in:body`)
+  expect(gh.calls[1]).toContain(`"${ID}" in:body`)
   expect(filed.has(ID)).toBe(true)
 })
 

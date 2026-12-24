@@ -1232,7 +1232,8 @@ export interface GitHub {
   rerunFailed(repo: string, run: string): Promise<void>
   /**
    * The issues of `ref`'s repository, open or closed, whose body GitHub's search finds `ref` in,
-   * at most 100. Only a filter: the caller reads each body itself.
+   * at most 100. Only a filter: the caller reads each body itself. Searches under the repository's
+   * current name, and in a renamed repository for `ref` under either name. Throws when `gh` fails.
    */
   stepIssues(ref: string): Promise<StepHit[]>
   /** Closes the issue `ref` as completed with the comment `body`; throws when `gh` fails. */
@@ -1241,12 +1242,14 @@ export interface GitHub {
   reopenIssue(ref: string, body: string): Promise<void>
   /**
    * The newest open issue of `repo` that `author` opened and whose title starts with `prefix`, as
-   * `owner/repo#n`, or `null`; GitHub's title search is only a filter. Throws when `gh` fails.
+   * `owner/repo#n`, or `null`; GitHub's title search is only a filter. Searches under the
+   * repository's current name and answers under `repo`. Throws when `gh` fails.
    */
   openIssueByTitle(repo: string, prefix: string, author: string): Promise<string | null>
   /**
    * The owner's newest 100 open issues plus one to detect truncation, optionally filtered by a test
-   * name. Throws on an unsafe query or when `gh` fails. The caller checks the returned text.
+   * name, which is searched under the repository's current name. Throws on an unsafe query or when
+   * `gh` fails. The caller checks the returned text.
    */
   openIssueTexts(repo: string, test?: string): Promise<Texted[]>
   /**
@@ -1294,8 +1297,8 @@ export interface GitHub {
   /**
    * An issue of `repo`, open or closed, that the owner (the owner (`ENGINE_OWNER`)) opened and whose body holds
    * `marker`, as `owner/repo#n`, or `null`; an outsider's issue never counts. Only the UUID in
-   * `marker` goes into GitHub's search, which is only a filter. Throws when `marker` holds no UUID
-   * and when `gh` fails.
+   * `marker` goes into GitHub's search, which is only a filter. Searches under the repository's
+   * current name and answers under `repo`. Throws when `marker` holds no UUID and when `gh` fails.
    */
   issueWithMarker(repo: string, marker: string): Promise<string | null>
   /**
@@ -2118,18 +2121,21 @@ export function ghCli(exec: Exec): GitHub {
       if (!/^\d{1,20}$/.test(run)) throw new Error(`${run.slice(0, 40)} is no run id`)
       await write([`run`, `rerun`, run, `--repo`, checked, `--failed`])
     },
-    stepIssues(ref) {
-      const [repo] = parts(ref)
-      return gh(
+    async stepIssues(ref) {
+      const [repo, n] = parts(ref)
+      const listedAs = await currentName(repo)
+      // A renamed repository's bodies hold either name.
+      const names = listedAs === repo ? `"${ref}"` : `"${listedAs}#${n}" OR "${ref}"`
+      return await gh(
         [
           `issue`,
           `list`,
           `-R`,
-          repo,
+          listedAs,
           `--state`,
           `all`,
           `--search`,
-          `"${ref}" in:body`,
+          `${names} in:body`,
           `--limit`,
           `100`,
           `--json`,
@@ -2153,7 +2159,7 @@ export function ghCli(exec: Exec): GitHub {
           `issue`,
           `list`,
           `-R`,
-          checked,
+          await currentName(checked),
           `--state`,
           `open`,
           `--author`,
@@ -2181,6 +2187,7 @@ export function ghCli(exec: Exec): GitHub {
         if (test.length > 200 || /["\\\p{Cc}]/u.test(test) || !/[\p{L}\p{N}]/u.test(test)) {
           throw new Error(`cannot safely search older issues by failing test name`)
         }
+        list[3] = await currentName(checked) // The value of `-R`.
         list.push(`--search`, `"${test}" in:title,body`)
       }
       return (await gh([...list, `--json`, `number,title,body,author`], Texted.array()))
@@ -2371,7 +2378,7 @@ export function ghCli(exec: Exec): GitHub {
           `issue`,
           `list`,
           `-R`,
-          checked,
+          await currentName(checked),
           `--state`,
           `all`,
           `--search`,

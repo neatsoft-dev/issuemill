@@ -116,6 +116,64 @@ Deno.test(`a failed search keeps the issue open with a line`, async () => {
   expect(closes(fake).length).toBe(0)
 })
 
+/**
+ * {@link narrowedFake} with the repository renamed to `acme/store` and a later step with `body`.
+ * As on GitHub, a search under the old name finds nothing and gives no error.
+ */
+function renamedFake(body?: string): FakeGh {
+  return narrowedFake((fake) => {
+    fake.renames.set(REPO, `acme/store`)
+    fake.stepHits.set(REPO, [])
+    fake.stepHits.set(`acme/store`, [step(body)])
+  })
+}
+
+for (const line of [`Step of acme/store#5`, `Step of acme/shop#5`, `Step of #5`]) {
+  Deno.test(`a renamed repository's narrowed issue with a "${line}" step is closed`, async () => {
+    const fake = renamedFake(line)
+    expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)).toHaveLength(1)
+    expect(closes(fake).map((argv) => argv[5])).toEqual([REPO])
+  })
+}
+
+Deno.test(`a step of another repository's issue leaves a renamed repository's issue open`, async () => {
+  const fake = renamedFake(`Step of acme/other#5`)
+  expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)).toEqual([])
+  expect(closes(fake)).toEqual([])
+})
+
+Deno.test(`a PR that names a renamed repository's issue only by its current name closes it`, async () => {
+  const fake = renamedFake()
+  const body = `Narrows acme/store#5 to its first step.`
+  expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, body)).toHaveLength(1)
+  expect(closes(fake)).toHaveLength(1)
+})
+
+for (const ref of [`acme/store#5`, `Acme/Store#5`, `Acme/Shop#5`]) {
+  Deno.test(`a "Refs ${ref}" line keeps a renamed repository's issue open`, async () => {
+    const fake = renamedFake()
+    const body = `Narrows #5.\nRefs ${ref}`
+    expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, body)).toEqual([])
+    expect(closes(fake)).toEqual([])
+  })
+}
+
+Deno.test(`a renamed repository's issue that names itself as a step stays open`, async () => {
+  const fake = renamedFake()
+  fake.stepHits.set(`acme/store`, [{ ...step(`Step of acme/store#5`), number: 5 }])
+  expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)).toEqual([])
+  expect(closes(fake)).toEqual([])
+})
+
+Deno.test(`an unreadable current name keeps the narrowed issue open with a line`, async () => {
+  const fake = renamedFake()
+  fake.failing.add(REPO)
+  expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)).toEqual([
+    `${ISSUE} stays open: gh api failed: HTTP 502: Bad Gateway`,
+  ])
+  expect(closes(fake)).toEqual([])
+})
+
 Deno.test(`a refused close is a line`, async () => {
   const fake = narrowedFake((fake) => fake.refused.add(`close ${ISSUE}`))
   const [line] = await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)

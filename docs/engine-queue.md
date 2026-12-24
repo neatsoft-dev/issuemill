@@ -129,8 +129,11 @@ twice, once under each name, and a blocker under the new name looked like anothe
 - The ids and the moved rows are written in the pass's save step, at its end; until then the pass
   works with the rows under their registered names.
 
-The [red-main step](#a-red-main-of-a-live-project)'s search for closed fix issues also uses the
-current name, since GitHub's search answers an empty list for an old one.
+The queue's issue searches (`gh issue list --search`) also use the current name, since GitHub's
+search answers an empty list for an old one, with no error: the
+[red-main step](#a-red-main-of-a-live-project)'s open and closed fix issues, the search for an owner's
+note already filed and the step search of the [close-out](#merge-on-green). Their answers keep the
+registered name, and the step search finds bodies that name the issue under either name.
 
 The daily report and the merge log also show the current name; queue rows, scheduling and stored
 facts keep the registered one. The [daily report](engine-report.md#what-the-report-says) reads each
@@ -1218,8 +1221,9 @@ the main checkout or run an `after-merge` task.
 
 Right after the close-out, the pass may close the issue the PR was built for (`narrowed.ts`). An issue
 narrowed to its first step has later steps that are issues of their own, whose bodies start with
-`Step of <ref>` or `Step 2 of <ref>`. Its first step's PR closes no issue on GitHub, so the issue
-stays open after the merge. The issue the PR was built for is the queue item whose stored `merge`
+`Step of <ref>` or `Step 2 of <ref>`. A `<ref>` here, and in the PR's body below, may use the
+repository's current name or the registered one. Its first step's PR closes no issue on GitHub, so
+the issue stays open after the merge. The issue the PR was built for is the queue item whose stored `merge`
 entries name the PR; a PR no item names closes nothing. That issue is closed as completed, with an
 `<!-- agent -->` comment naming the PR, when all of these hold:
 
