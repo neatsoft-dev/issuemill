@@ -10,14 +10,20 @@
  * @module
  */
 import { delay } from "@std/async/delay"
-import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
+import type postgres from "postgres"
+import {
+  type EnvReader,
+  exitProcess,
+  processArgs,
+  processEnv,
+} from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { idleWorktrees, sweptRepos } from "../../libs/server/engine-queue/close-out.ts"
 import { readCurrentNames } from "../../libs/server/engine-queue/aliases.ts"
 import { type Exec, ghCli } from "../../libs/server/engine-queue/github.ts"
 import { liveRepos } from "../../libs/server/engine-queue/live-red-main.ts"
 import { readSeedLags } from "../../libs/server/engine-queue/seed-sync.ts"
-import { main as reportCli } from "../../libs/server/engine-report/cli.ts"
+import { main as reportCli, type ReportCliDeps } from "../../libs/server/engine-report/cli.ts"
 import { readGroupSections } from "../../libs/server/engine-report/groups.ts"
 import { memoryDir, readMemory } from "../../libs/server/engine-report/memory.ts"
 import { readMissedRetros } from "../../libs/server/engine-report/missed-retros.ts"
@@ -49,6 +55,48 @@ export const PERMISSIONS = [
   `--allow-run=gh,gitleaks,git,systemctl,systemd-run`,
 ] as const
 
+/** The daily report command's ports on this host. */
+export function hostReportDeps(
+  sql: postgres.Sql,
+  exec: Exec,
+  env: EnvReader = processEnv,
+): ReportCliDeps {
+  return {
+    now: () => new Date(),
+    read: (since, now) => readDigest(sql, since, now),
+    obstacles: () => readObstacles(exec),
+    memory: () => readMemory(exec, memoryDir()),
+    worktrees: async () => {
+      const home = env.get(`HOME`)
+      if (!home) return [`the worktrees could not be read: HOME is not set`]
+      return idleWorktrees({ exec, home, now: () => new Date(), repos: () => sweptRepos(sql) })
+    },
+    groups: (since, now, done) => readGroupSections(sql, since, now, done),
+    deploys: async () => {
+      const state = await readUpdateState(runtimeFileSystem, updatePaths(env).state)
+      const stopped = stoppedDeploys(state, Date.now())
+      return stopped && { since: new Date(stopped.since), why: stopped.why }
+    },
+    redMains: (now) => readRedMains(sql, now),
+    missedRetros: (since, now) => readMissedRetros(sql, since, now),
+    standstills: (since, now) => readStretches(sql, since, now),
+    seedLags: async () => readSeedLags(ghCli(exec), await liveRepos(sql)),
+    names: () => readCurrentNames(sql, exec),
+    store: (digest) => storeDigest(sql, digest),
+    summarise: (facts) => {
+      const engine = hostEngineDeps(sql, env)
+      return digestSummary({
+        start: (input) => start(engine, input),
+        run: (id) => getRun(sql, id),
+        now: () => new Date(),
+        sleep: (ms) => delay(ms),
+        cwd: INSTALL_DIR,
+        log: (line) => console.error(line),
+      }, facts)
+    },
+  }
+}
+
 /** Prints the report for `args` and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
   const sql = createHostSql(processEnv)
@@ -58,40 +106,7 @@ export async function main(args: string[]): Promise<number> {
   }
   try {
     const exec: Exec = (argv, { signal }) => runCommand(argv, { signal })
-    const outcome = await reportCli(args, {
-      now: () => new Date(),
-      read: (since, now) => readDigest(sql, since, now),
-      obstacles: () => readObstacles(exec),
-      memory: () => readMemory(exec, memoryDir()),
-      worktrees: async () => {
-        const home = processEnv.get(`HOME`)
-        if (!home) return [`the worktrees could not be read: HOME is not set`]
-        return idleWorktrees({ exec, home, now: () => new Date(), repos: () => sweptRepos(sql) })
-      },
-      groups: (since, now, done) => readGroupSections(sql, since, now, done),
-      deploys: async () => {
-        const state = await readUpdateState(runtimeFileSystem, updatePaths(processEnv).state)
-        const stopped = stoppedDeploys(state, Date.now())
-        return stopped && { since: new Date(stopped.since), why: stopped.why }
-      },
-      redMains: (now) => readRedMains(sql, now),
-      missedRetros: (since, now) => readMissedRetros(sql, since, now),
-      standstills: (since, now) => readStretches(sql, since, now),
-      seedLags: async () => readSeedLags(ghCli(exec), await liveRepos(sql)),
-      names: () => readCurrentNames(sql, exec),
-      store: (digest) => storeDigest(sql, digest),
-      summarise: (facts) => {
-        const engine = hostEngineDeps(sql, processEnv)
-        return digestSummary({
-          start: (input) => start(engine, input),
-          run: (id) => getRun(sql, id),
-          now: () => new Date(),
-          sleep: (ms) => delay(ms),
-          cwd: INSTALL_DIR,
-          log: (line) => console.error(line),
-        }, facts)
-      },
-    })
+    const outcome = await reportCli(args, hostReportDeps(sql, exec))
     console.log(outcome.text)
     return outcome.code
   } finally {

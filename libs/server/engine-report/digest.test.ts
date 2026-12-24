@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import {
   type Digest,
@@ -117,6 +118,43 @@ Deno.test(`a dirty, behind or unreadable memory checkout is an obstacle`, () => 
   )
   expect(memoryLine(undefined)).toBeNull()
   expect(memoryLine({ dirty: 0, behind: 0 })).toBeNull()
+})
+
+Deno.test(`a memory checkout outside the default folder is named in its obstacle line`, () => {
+  const custom = `/srv/notes/memory`
+  const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
+  const base = {
+    ENGINE_OWNER: `acme`,
+    ENGINE_CODE_ROOT: `/home/u/sync/code`,
+    ENGINE_WOODPECKER_URL: `https://ci.example.com`,
+  }
+  try {
+    setInstall(readInstall(env({ ...base, ENGINE_MEMORY_DIR: custom })))
+    const memory = `the memory checkout ${custom}`
+    const cases: [Digest[`memory`], string][] = [
+      [{ dirty: 1, behind: 0 }, `${memory} has 1 uncommitted change`],
+      [{ dirty: 0, behind: 1 }, `${memory} is 1 commit behind origin/main`],
+      [
+        { dirty: 2, behind: 3 },
+        `${memory} has 2 uncommitted changes and is 3 commits behind origin/main`,
+      ],
+      [null, `${memory} could not be read`],
+    ]
+    for (const [state, line] of cases) {
+      expect(memoryLine(state)).toBe(line)
+      expect(digestText({ ...QUIET, obstacles: [], memory: state })).toContain(
+        `\n\nObstacles\n- ${line}\n`,
+      )
+    }
+    expect(memoryLine(undefined)).toBeNull()
+    expect(memoryLine({ dirty: 0, behind: 0 })).toBeNull()
+
+    setInstall(readInstall(env(base)))
+    expect(memoryLine({ dirty: 1, behind: 0 })).toBe(`the memory checkout has 1 uncommitted change`)
+    expect(memoryLine(null)).toBe(`the memory checkout could not be read`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
 })
 
 Deno.test(`a list past the limit shows the limit and says it was cut`, () => {

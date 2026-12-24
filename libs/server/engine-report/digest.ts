@@ -190,17 +190,22 @@ export interface MemoryState {
 
 /**
  * The obstacle line for the memory checkout, naming only the counts above zero; `null` when it is
- * clean and current, or was not read.
+ * clean and current, or was not read. Names `ENGINE_MEMORY_DIR` when it points outside the default
+ * `<codeRoot>/memory` folder.
  */
 export function memoryLine(memory: MemoryState | null | undefined): string | null {
   if (memory === undefined) return null
-  if (memory === null) return `the memory checkout could not be read`
+  const { codeRoot, memoryDir } = install()
+  const subject = memoryDir === `${codeRoot}/memory`
+    ? `the memory checkout`
+    : `the memory checkout ${memoryDir}`
+  if (memory === null) return `${subject} could not be read`
   const { dirty, behind } = memory
   const parts = [
     dirty > 0 ? `has ${dirty} uncommitted ${dirty === 1 ? `change` : `changes`}` : null,
     behind > 0 ? `is ${behind} ${behind === 1 ? `commit` : `commits`} behind origin/main` : null,
   ].filter(Boolean)
-  return parts.length > 0 ? `the memory checkout ${parts.join(` and `)}` : null
+  return parts.length > 0 ? `${subject} ${parts.join(` and `)}` : null
 }
 
 /** `$12.34` from millionths of a dollar; `$?` for an unknown cost. */
