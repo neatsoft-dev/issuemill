@@ -1248,11 +1248,14 @@ export interface GitHub {
    */
   openIssueTexts(repo: string, test?: string): Promise<Texted[]>
   /**
-   * The 30 issues of `repo` that `author` opened, that were closed and whose title may start with
-   * `prefix`, with their text and close time; GitHub's title search is only a filter, so the caller
-   * filters. Throws when `gh` fails.
+   * The 30 newest issues of `repo` that `author` opened, that were closed and whose title may start
+   * with `prefix`, with their text and close time; GitHub's title search is only a filter, so the
+   * caller filters. Searches under the repository's current name, since GitHub's search answers an
+   * empty list for an old one. Throws when `gh` fails.
    */
   closedIssueTexts(repo: string, prefix: string, author: string): Promise<Texted[]>
+  /** The issue `ref` (`owner/repo#n`) with its text and close time. Throws when `gh` fails. */
+  issueText(ref: string): Promise<Texted>
   /**
    * The newest 50 merged PRs of `repo` with their text and merge time, any author, without the
    * search API; the caller filters. Throws when `gh` fails.
@@ -2188,13 +2191,13 @@ export function ghCli(exec: Exec): GitHub {
           `issue`,
           `list`,
           `-R`,
-          checked,
+          await currentName(checked),
           `--state`,
           `closed`,
           `--author`,
           author,
           `--search`,
-          `"${prefix}" in:title`,
+          `"${prefix}" in:title sort:created-desc`,
           `--limit`,
           `30`,
           `--json`,
@@ -2202,6 +2205,9 @@ export function ghCli(exec: Exec): GitHub {
         ],
         Texted.array(),
       )).map(texted)
+    },
+    async issueText(ref) {
+      return texted(await gh(view(ref, `number,title,body,author,closedAt`), Texted))
     },
     async mergedPullTexts(repo) {
       const [checked] = parts(`${repo}#1`)

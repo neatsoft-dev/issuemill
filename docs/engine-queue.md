@@ -129,6 +129,9 @@ twice, once under each name, and a blocker under the new name looked like anothe
 - The ids and the moved rows are written in the pass's save step, at its end; until then the pass
   works with the rows under their registered names.
 
+The [red-main step](#a-red-main-of-a-live-project)'s search for closed fix issues also uses the
+current name, since GitHub's search answers an empty list for an old one.
+
 The daily report and the merge log also show the current name; queue rows, scheduling and stored
 facts keep the registered one. The [daily report](engine-report.md#what-the-report-says) reads each
 registered repository's id and current name (`readCurrentNames`), and keeps the registered name when
@@ -2012,17 +2015,25 @@ files as the table's first row says.
   issue or PR by anyone else never counts, so nobody else can silence the filer. A list that
   cannot be read files, with one line.
 
-A red main whose pipeline a fix issue closed lately is not filed again. When no open `Red main:`
-issue is adopted, the step reads the owner's 30 newest closed issues whose title matches `Red
-main:` (`gh issue list --state closed`) and takes the newest that the owner opened, whose title
-starts with `Red main:`, that closed in the last 24 hours and whose body has the line `- Pipeline:
-<the red pipeline's address>` (the line `- Newest red commit: <sha>` when no check named a link),
-compared as a whole line, so `.../pipeline/2797/1` never matches `.../pipeline/27971/1`. That
-issue is the row's issue, nothing is filed and the step logs one line; the next pass finds it again
-for as long as it closed less than 24 hours ago. This covers a main whose deciding commit falls back
-to an old red pipeline while a cron pipeline on the new head still runs, after the green main closed
-the fix issue and deleted the row. A newer failed pipeline, on any commit, files a new issue. A list
-that cannot be read files, with one line. The closed issue gets no comment.
+A red main whose pipeline a fix issue closed lately is not filed again. Such an issue covers the
+red main when the owner opened it, its title starts with `Red main:`, it closed in the last 24 hours
+and its body has the line `- Pipeline: <the red pipeline's address>` (the line `- Newest red commit:
+<sha>` when no check named a link), compared as a whole line, so `.../pipeline/2797/1` never matches
+`.../pipeline/27971/1`. When no open `Red main:` issue is adopted, the step first reads by number
+the fix issues in `red_main_streaks`, of the open streak and of the streaks that ended in the last
+24 hours, newest streak first, and takes the first that covers. A read by number works under a
+repository's old name. When none covers, it searches the owner's 30 newest closed issues whose title
+matches `Red main:` (`gh issue list --state closed`, under the repository's current name, sorted by
+creation) and takes the covering one with the highest number. The covering issue is the row's issue,
+nothing is filed and the step logs one line; the next pass finds it again for as long as it closed
+less than 24 hours ago. This covers a fix just merged, which closed its issue while main stays red
+until the fix's own pipeline passes, and a main whose deciding commit falls back to an old red
+pipeline while a cron pipeline on the new head still runs, after the green main closed the fix issue
+and deleted the row. A newer failed pipeline, on any commit, files a new issue. A streak's issue that
+cannot be read logs one line, and the next streak's issue is tried; streaks that cannot be read log
+one line, and the search decides. A search that cannot be read logs one line and covers nothing, so
+the check for a spec already being fixed decides whether one is filed. The closed issue gets no
+comment.
 
 ### Seed syncs
 

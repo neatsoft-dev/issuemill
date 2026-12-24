@@ -8,7 +8,9 @@
  * repeat: the row is claimed first, and an open fix issue is adopted before one is filed. A red
  * main only on CI load ({@link loadOnly}), one whose failing tests the owner's open issue or
  * just-merged PR names ({@link namingIssue}, {@link namingPull}), and one whose pipeline a fix issue
- * closed in the last 24 hours already names ({@link coveringIssue}) file no issue. Outcomes are log lines; nothing throws out of a pass.
+ * closed in the last 24 hours already names ({@link coveringIssue}) file no issue; that closed issue
+ * is read by number from recent streaks first, then searched for. Outcomes are log lines; nothing
+ * throws out of a pass.
  *
  * @module
  */
@@ -289,6 +291,11 @@ export interface RedStore {
   claim(main: RedMain): Promise<void>
   setIssue(repo: string, issue: string): Promise<void>
   remove(repo: string): Promise<void>
+  /**
+   * The fix issues of `repo`'s open streak and of the streaks that ended in the last 24 hours,
+   * newest streak first; a streak without one is left out.
+   */
+  recentIssues(repo: string): Promise<string[]>
 }
 
 /** {@link RedStore} on Postgres. */
@@ -325,6 +332,14 @@ export const sqlRedStore = (sql: postgres.Sql): RedStore => ({
       await announceEngineChange(tx, result.count)
     })
   },
+  async recentIssues(repo) {
+    const rows = await sql<{ issue: string }[]>`
+      SELECT issue FROM red_main_streaks
+      WHERE repo = ${repo} AND issue IS NOT NULL
+        AND (ended_at IS NULL OR ended_at >= now() - INTERVAL '24 hours')
+      ORDER BY started_at DESC`
+    return rows.map((row) => row.issue)
+  },
 })
 
 /** What the step needs from the machine. */
@@ -335,6 +350,7 @@ export interface LiveRedDeps {
     | `issueState`
     | `openIssueByTitle`
     | `closedIssueTexts`
+    | `issueText`
     | `openIssueTexts`
     | `mergedPullTexts`
     | `createIssue`
@@ -467,7 +483,9 @@ interface Filed {
 /**
  * The fix issue of `red`: an open `Red main:` issue the owner opened is adopted; else the owner's
  * `Red main:` issue closed in the last 24 hours that names the same pipeline ({@link coveringIssue})
- * is the row's issue and nothing is filed; else, with failing `tests`, the owner's newest open issue naming them all is adopted, and the owner's PR naming them
+ * is the row's issue and nothing is filed. That closed issue is looked for first by number among
+ * the fix issues of recent streaks ({@link RedStore.recentIssues}), then in GitHub's closed search.
+ * Else, with failing `tests`, the owner's newest open issue naming them all is adopted, and the owner's PR naming them
  * all merged in the last 24 hours as a commit newer than the red one files nothing; else one is
  * filed. A failed initial list files. A cut list needs a complete search before filing.
  */
@@ -482,11 +500,26 @@ async function fileFix(
   const owner = install().owner
   const open = await github.openIssueByTitle(repo, FIX_TITLE, owner)
   if (open) return { issue: open, line: `adopted fix issue ${open} for main of ${repo}` }
-  const closed = await github.closedIssueTexts(repo, FIX_TITLE, owner).catch((error) => {
-    log(`closed fix issues of ${repo} not read, filing: ${messageOf(error)}`)
+  const recent = await deps.store.recentIssues(repo).catch((error) => {
+    log(`recent fix issues of ${repo} not read: ${messageOf(error)}`)
     return []
   })
-  const covering = coveringIssue(red, closed, owner, deps.now())
+  let covering: Texted | null = null
+  for (const ref of recent) {
+    const found = await github.issueText(ref).catch((error) => {
+      log(`fix issue ${ref} not read: ${messageOf(error)}`)
+      return null
+    })
+    covering = found && coveringIssue(red, [found], owner, deps.now())
+    if (covering) break
+  }
+  if (!covering) {
+    const closed = await github.closedIssueTexts(repo, FIX_TITLE, owner).catch((error) => {
+      log(`closed fix issues of ${repo} not read: ${messageOf(error)}`)
+      return []
+    })
+    covering = coveringIssue(red, closed, owner, deps.now())
+  }
   if (covering) {
     const issue = `${repo}#${covering.number}`
     const at = new Date(Date.parse(covering.closedAt!)).toISOString()

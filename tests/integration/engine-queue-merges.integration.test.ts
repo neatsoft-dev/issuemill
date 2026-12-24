@@ -346,6 +346,24 @@ Deno.test(`a live red main's claim, fix issue and removal are one ended streak i
   })
 })
 
+Deno.test(`recent fix issues are the open streak's and those of streaks ended in the last 24 hours, newest first`, async () => {
+  await withSchema(async (sql) => {
+    const store = sqlRedStore(sql)
+    const streak = async (repo: string, issue: string | null, end: boolean) => {
+      await store.claim({ repo, pipeline: 12, issue })
+      if (end) await store.remove(repo)
+    }
+    await streak(SEED, `${SEED}#1`, true)
+    await sql`UPDATE red_main_streaks SET started_at = now() - INTERVAL '26 hours',
+      ended_at = now() - INTERVAL '25 hours'`
+    await streak(SEED, `${SEED}#2`, true)
+    await streak(SEED, null, true)
+    await streak(SHOP, `${SHOP}#3`, false)
+    await streak(SEED, `${SEED}#4`, false)
+    expect(await store.recentIssues(SEED)).toEqual([`${SEED}#4`, `${SEED}#2`])
+  })
+})
+
 Deno.test(`claiming a live red main twice keeps one open streak`, async () => {
   await withSchema(async (sql) => {
     const store = sqlRedStore(sql)

@@ -1811,7 +1811,7 @@ Deno.test(`closed issue texts list the author's closed issues matching the title
     { number: 9, ...text, body: `names a pipeline`, closedAt: `2026-12-15T10:00:00Z` },
     { number: 8, ...text, body: ``, closedAt: null },
   ])
-  expect(fake.calls[0]).toEqual([
+  expect(fake.calls[1]).toEqual([
     `gh`,
     `issue`,
     `list`,
@@ -1822,7 +1822,7 @@ Deno.test(`closed issue texts list the author's closed issues matching the title
     `--author`,
     `acme`,
     `--search`,
-    `"Red main:" in:title`,
+    `"Red main:" in:title sort:created-desc`,
     `--limit`,
     `30`,
     `--json`,
@@ -1833,6 +1833,60 @@ Deno.test(`closed issue texts list the author's closed issues matching the title
   await expect(github.closedIssueTexts(`acme/shop`, `Red main:`, `acme`)).rejects.toThrow(
     `gh issue list failed`,
   )
+})
+
+Deno.test(`closed issue texts of a renamed repository search its current name, newest first`, async () => {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  fake.raw.set(`issue list -R acme/store`, `[]`)
+  fake.raw.set(`issue list -R acme/shop`, `[]`)
+  await github.closedIssueTexts(`acme/shop`, `Red main:`, `acme`)
+  const list = fake.calls.find(([, a, b]) => a === `issue` && b === `list`)!
+  expect([list[4], list[10]]).toEqual([`acme/store`, `"Red main:" in:title sort:created-desc`])
+})
+
+Deno.test(`closed issue texts reject when the repository's current name cannot be read`, async () => {
+  const { fake, github } = setup()
+  fake.raw.set(`issue list -R acme/shop`, `[]`)
+  fake.failing.add(`acme/shop`)
+  await expect(github.closedIssueTexts(`acme/shop`, `Red main:`, `acme`)).rejects.toThrow(
+    `gh api failed`,
+  )
+})
+
+Deno.test(`issue text reads one issue by number and throws when gh fails`, async () => {
+  const { fake, github } = setup()
+  fake.raw.set(
+    `issue view 9 -R`,
+    JSON.stringify({
+      number: 9,
+      title: `Red main: ci failed`,
+      body: `names a pipeline`,
+      author: { login: `acme` },
+      closedAt: `2026-12-15T10:00:00Z`,
+    }),
+  )
+  expect(await github.issueText(`acme/shop#9`)).toEqual({
+    number: 9,
+    title: `Red main: ci failed`,
+    body: `names a pipeline`,
+    author: `acme`,
+    mergedAt: null,
+    closedAt: `2026-12-15T10:00:00Z`,
+    mergeCommit: null,
+  })
+  expect(fake.calls[0]).toEqual([
+    `gh`,
+    `issue`,
+    `view`,
+    `9`,
+    `-R`,
+    `acme/shop`,
+    `--json`,
+    `number,title,body,author,closedAt`,
+  ])
+  fake.raw.clear()
+  await expect(github.issueText(`acme/shop#9`)).rejects.toThrow(`gh issue view failed`)
 })
 
 Deno.test(`merged pull texts list the newest 50 merged PRs with their merge time and commit`, async () => {

@@ -44,8 +44,14 @@ const greenCommit = (): MainCommit => ({
 const RED_MAIN = [redCommit(), redCommit(OLDER_RED), greenCommit()]
 const GREEN_MAIN = [greenCommit(), redCommit()]
 
-/** A store over a map, so each test sees the rows a pass left. */
-function memoryStore(rows: RedMain[] = []): RedStore & { rows: Map<string, RedMain> } {
+/**
+ * A store over a map, so each test sees the rows a pass left. A row is the open streak, and `ended`
+ * the fix issues of the streaks that ended lately, newest first.
+ */
+function memoryStore(
+  rows: RedMain[] = [],
+  ended: string[] = [],
+): RedStore & { rows: Map<string, RedMain> } {
   const map = new Map(rows.map((row) => [row.repo, { ...row }]))
   const update = (repo: string, change: Partial<RedMain>) => {
     const row = map.get(repo)
@@ -63,6 +69,10 @@ function memoryStore(rows: RedMain[] = []): RedStore & { rows: Map<string, RedMa
     remove(repo) {
       map.delete(repo)
       return Promise.resolve()
+    },
+    recentIssues(repo) {
+      const open = map.get(repo)?.issue
+      return Promise.resolve(open ? [open, ...ended] : [...ended])
     },
   }
 }
@@ -85,12 +95,13 @@ function setup(
     pending?: number | null
     limit?: number
     github?: Partial<LiveRedDeps[`github`]>
+    ended?: string[]
   } = {},
 ): Setup {
   const fake = fakeGh()
   fake.issues.set(REPO, [])
   if (main) fake.mainCommits.set(REPO, main)
-  const store = memoryStore(rows)
+  const store = memoryStore(rows, over.ended)
   const pushes: Push[] = []
   const log: string[] = []
   return {
@@ -1161,12 +1172,110 @@ Deno.test(`a red main whose closed fix issues cannot be read files and logs it`,
   const s = setup(RED_MAIN, [], { github: covering(new Error(`HTTP 502`)) })
   await s.pass()
   expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
-  expect(s.log).toContainEqual(`red-main: closed fix issues of ${REPO} not read, filing: HTTP 502`)
+  expect(s.log).toContainEqual(`red-main: closed fix issues of ${REPO} not read: HTTP 502`)
+})
+
+/**
+ * GitHub with `issues` readable by number and a closed search that answers `searched`, empty as
+ * it is under a repository's old name.
+ */
+const byNumber = (issues: Texted[], searched: Texted[] = []) => ({
+  closedIssueTexts: () => Promise.resolve(searched),
+  issueText: (ref: string) => {
+    const found = issues.find((one) => ref === `${REPO}#${one.number}`)
+    return found ? Promise.resolve(found) : Promise.reject(new Error(`HTTP 502`))
+  },
+})
+
+const covered = (n: number) =>
+  `red-main: fix issue ${REPO}#${n}, closed 2026-12-15T11:00:00.000Z, already covers ${PIPELINE} of main of ${REPO}; nothing filed`
+
+Deno.test(`a red main whose open streak names a closed fix issue for the pipeline files none when the search answers nothing`, async () => {
+  const s = setup(RED_MAIN, [row({ issue: `${REPO}#948` })], {
+    github: byNumber([closedFix(948)]),
+  })
+  openIssue(s.fake, 948, `Red main: ci failed on main at aaaaaaa`, `closed`)
+  await s.pass()
+  expect(writes(s.fake)).toEqual([])
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#948` }))
+  expect(s.log).toContainEqual(covered(948))
+})
+
+Deno.test(`a red main whose lately ended streak names a covering fix issue claims the row with it`, async () => {
+  const s = setup(RED_MAIN, [], { ended: [`${REPO}#948`], github: byNumber([closedFix(948)]) })
+  await s.pass()
+  expect(writes(s.fake)).toEqual([])
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#948` }))
+  expect(s.log).toContainEqual(covered(948))
+})
+
+Deno.test(`a red main on a newer pipeline than the recent streak's fix issue files a new one`, async () => {
+  const older = `- Pipeline: https://ci.example.com/repos/19/pipeline/1100/1`
+  const s = setup(RED_MAIN, [], {
+    ended: [`${REPO}#948`],
+    github: byNumber([closedFix(948, { body: older })]),
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
+  expect(writes(s.fake).length).toBe(1)
+})
+
+Deno.test(`a red main files when the recent streak's fix issue closed 25 hours ago`, async () => {
+  const closedAt = new Date(NOW - 25 * HOUR).toISOString()
+  const s = setup(RED_MAIN, [], {
+    ended: [`${REPO}#948`],
+    github: byNumber([closedFix(948, { closedAt })]),
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
+})
+
+Deno.test(`of two recent streaks the one whose fix issue covers is recorded`, async () => {
+  const s = setup(RED_MAIN, [], {
+    ended: [`${REPO}#950`, `${REPO}#948`],
+    github: byNumber([closedFix(950, { body: `no pipeline line` }), closedFix(948)]),
+  })
+  await s.pass()
+  expect(writes(s.fake)).toEqual([])
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#948` }))
+})
+
+Deno.test(`an unread recent fix issue is logged and a covering search hit still files none`, async () => {
+  const s = setup(RED_MAIN, [], {
+    ended: [`${REPO}#950`],
+    github: byNumber([], [closedFix(948)]),
+  })
+  await s.pass()
+  expect(s.log).toContainEqual(`red-main: fix issue ${REPO}#950 not read: HTTP 502`)
+  expect(writes(s.fake)).toEqual([])
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#948` }))
+})
+
+Deno.test(`an unread recent fix issue is logged and an empty search files`, async () => {
+  const s = setup(RED_MAIN, [], { ended: [`${REPO}#950`], github: byNumber([]) })
+  await s.pass()
+  expect(s.log).toContainEqual(`red-main: fix issue ${REPO}#950 not read: HTTP 502`)
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
+})
+
+Deno.test(`unread recent streaks are logged and the search still decides`, async () => {
+  const s = setup(RED_MAIN, [], { github: byNumber([], [closedFix(948)]) })
+  s.store.recentIssues = () => Promise.reject(new Error(`connection lost`))
+  await s.pass()
+  expect(s.log).toContainEqual(
+    `red-main: recent fix issues of ${REPO} not read: connection lost`,
+  )
+  expect(writes(s.fake)).toEqual([])
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#948` }))
 })
 
 Deno.test(`an open fix issue is adopted without reading the closed ones`, async () => {
   const s = setup(RED_MAIN, [], {
-    github: { closedIssueTexts: () => Promise.reject(new Error(`must not be read`)) },
+    ended: [`${REPO}#948`],
+    github: {
+      closedIssueTexts: () => Promise.reject(new Error(`must not be read`)),
+      issueText: () => Promise.reject(new Error(`must not be read`)),
+    },
   })
   openIssue(s.fake, 40, `Red main: ci failed on main at 1234567`)
   await s.pass()
