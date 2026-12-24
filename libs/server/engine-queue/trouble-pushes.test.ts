@@ -6,7 +6,16 @@ import { type Decision, DecisionKind } from "./queue.ts"
 import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
 import { projectHeld } from "./holds.ts"
 import type { LoadHold } from "./load-hold.ts"
-import { CI_STUCK_KEY, DRY_KEY, ghKey, type TroubleDeps, troublePushes } from "./trouble-pushes.ts"
+import {
+  type ActiveHandoff,
+  CI_STUCK_KEY,
+  DRY_KEY,
+  ghKey,
+  handoffKey,
+  STALE_HANDOFF_MS,
+  type TroubleDeps,
+  troublePushes,
+} from "./trouble-pushes.ts"
 
 const NOW = new Date(`2026-11-20T05:00:00.000Z`)
 const TODAY = localDayBounds(NOW).start.toISOString()
@@ -35,7 +44,12 @@ const allHeld = (project = `shop`) => [
 
 /** Fake deps with marks in a map; `sent` says whether the fake pusher's push went out. */
 function fake(
-  options: { live?: string[]; lead?: boolean; sent?: boolean } = {},
+  options: {
+    live?: string[]
+    lead?: boolean
+    sent?: boolean
+    activeHandoffs?: readonly ActiveHandoff[]
+  } = {},
 ) {
   const marks = new Map<string, string>()
   const pushes: Push[] = []
@@ -48,6 +62,7 @@ function fake(
     },
     live: () => Promise.resolve(new Set(options.live ?? [`shop`])),
     leadActive: () => Promise.resolve(options.lead ?? false),
+    activeHandoffs: () => Promise.resolve(options.activeHandoffs ?? []),
     push: (push): Promise<PushOutcome> => {
       pushes.push(push)
       const sent = options.sent ?? true
@@ -369,4 +384,196 @@ Deno.test(`ci-8: a pass that read no backlog leaves the episode as it is`, async
   expect(marks.get(CI_STUCK_KEY)).toBe(EPISODE)
   await passAt(deps, 61, ci(50))
   expect(pushes).toHaveLength(1)
+})
+
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+
+const handoff = (
+  ageMs: number,
+  overrides: Partial<ActiveHandoff> = {},
+): ActiveHandoff => ({
+  issue: `acme/shop#42`,
+  project: `shop`,
+  merges: [{ pr: `acme/shop#99`, head: `abc123` }],
+  updatedAt: new Date(NOW.getTime() - ageMs),
+  ...overrides,
+})
+
+Deno.test(`handoff-1: advancing updated_at does not reset the 2-day clock`, async () => {
+  const { deps, marks, pushes, log } = fake()
+  const merges = [{ pr: `acme/shop#99`, head: `abc123` }, { pr: `acme/shop#100`, head: `def456` }]
+  const at = (ms: number) => {
+    const t = new Date(NOW.getTime() + ms)
+    deps.now = () => t
+    deps.activeHandoffs = () => Promise.resolve([handoff(0, { merges, updatedAt: t })])
+  }
+  at(0)
+  await troublePushes([], deps)
+  expect(pushes).toEqual([])
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#42`))!)).toEqual({
+    fingerprint: `acme/shop#100@def456,acme/shop#99@abc123`,
+    since: NOW.toISOString(),
+    pushed: false,
+  })
+
+  // Simulate replan() resetting updated_at every 36 hours.
+  at(36 * HOUR)
+  await troublePushes([], deps)
+  expect(pushes).toEqual([])
+
+  at(STALE_HANDOFF_MS)
+  await troublePushes([], deps)
+  expect(pushes).toHaveLength(1)
+  expect(pushes[0].kind).toBe(PushKind.Ask)
+  expect(pushes[0].title).toBe(`Engine: merge hand-off stuck on acme/shop#42`)
+  expect(pushes[0].body).toContain(`acme/shop#42`)
+  expect(pushes[0].body).toContain(`acme/shop#99, acme/shop#100`)
+  expect(pushes[0].body).toContain(NOW.toISOString())
+  expect(pushes[0].body).toContain(`2 days`)
+  expect(pushes[0].body).toContain(`This push is sent once for this hand-off.`)
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#42`))!).pushed).toBe(true)
+  expect(log).toEqual([`trouble-push: stale hand-off acme/shop#42: sent`])
+})
+
+Deno.test(`handoff-2: after pushing, advancing updated_at sends no second push`, async () => {
+  const stale = handoff(STALE_HANDOFF_MS + MINUTE)
+  const { deps, marks, pushes } = fake({ activeHandoffs: [stale] })
+  await troublePushes([], deps)
+  expect(pushes).toHaveLength(1)
+
+  // Simulate replan() / syncExclusive moving updated_at forward.
+  deps.activeHandoffs = () => Promise.resolve([handoff(0, { updatedAt: NOW })])
+  await troublePushes([], deps)
+  expect(pushes).toHaveLength(1)
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#42`))!)).toEqual({
+    fingerprint: `acme/shop#99@abc123`,
+    since: stale.updatedAt.toISOString(),
+    pushed: true,
+  })
+})
+
+Deno.test(`handoff-3: a new PR or head resets the episode and alerts once again`, async () => {
+  const older = handoff(3 * DAY, { merges: [{ pr: `acme/shop#99`, head: `aaa111` }] })
+  const { deps, marks, pushes } = fake({ activeHandoffs: [older] })
+  await troublePushes([], deps)
+  expect(pushes).toHaveLength(1)
+
+  // New head on the same PR with fresh updated_at starts a new 2-day episode.
+  const newHead = handoff(0, { merges: [{ pr: `acme/shop#99`, head: `bbb222` }], updatedAt: NOW })
+  deps.activeHandoffs = () => Promise.resolve([newHead])
+  await troublePushes([], deps)
+  expect(pushes).toHaveLength(1)
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#42`))!)).toEqual({
+    fingerprint: `acme/shop#99@bbb222`,
+    since: NOW.toISOString(),
+    pushed: false,
+  })
+
+  deps.now = () => new Date(NOW.getTime() + STALE_HANDOFF_MS)
+  await troublePushes([], deps)
+  expect(pushes).toHaveLength(2)
+
+  // A different PR already 2 days old alerts immediately.
+  const newPrTime = new Date(NOW.getTime() + STALE_HANDOFF_MS - 2 * DAY)
+  const newPr = handoff(0, {
+    merges: [{ pr: `acme/shop#101`, head: `ccc333` }],
+    updatedAt: newPrTime,
+  })
+  deps.activeHandoffs = () => Promise.resolve([newPr])
+  await troublePushes([], deps)
+  expect(pushes).toHaveLength(3)
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#42`))!).pushed).toBe(true)
+})
+
+Deno.test(`handoff-4: an already-stale hand-off alerts immediately on first sight`, async () => {
+  const stale = handoff(3 * DAY)
+  const { deps, marks, pushes } = fake({ activeHandoffs: [stale] })
+  await troublePushes([], deps)
+  expect(pushes).toHaveLength(1)
+  expect(pushes[0].body).toContain(`3 days`)
+  expect(pushes[0].body).toContain(stale.updatedAt.toISOString())
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#42`))!).pushed).toBe(true)
+})
+
+Deno.test(`handoff-5: a hand-off younger than 2 days records its episode and waits`, async () => {
+  const young = handoff(STALE_HANDOFF_MS - 1)
+  const { deps, marks, pushes } = fake({ activeHandoffs: [young] })
+  await troublePushes([], deps)
+  expect(pushes).toEqual([])
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#42`))!)).toEqual({
+    fingerprint: `acme/shop#99@abc123`,
+    since: young.updatedAt.toISOString(),
+    pushed: false,
+  })
+})
+
+Deno.test(`handoff-6: shadow project sends nothing; empty live skips activeHandoffs`, async () => {
+  const shadow = handoff(3 * DAY, { project: `oko`, issue: `acme/oko#7` })
+  const { deps, pushes } = fake({ activeHandoffs: [shadow] })
+  await troublePushes([], deps)
+  expect(pushes).toEqual([])
+
+  let called = false
+  const empty = fake({ live: [] })
+  empty.deps.activeHandoffs = () => {
+    called = true
+    return Promise.resolve([handoff(3 * DAY)])
+  }
+  await troublePushes([], empty.deps)
+  expect(called).toBe(false)
+  expect(empty.pushes).toEqual([])
+})
+
+Deno.test(`handoff-7: a hand-off with empty merges sends nothing`, async () => {
+  const { deps, pushes } = fake({ activeHandoffs: [handoff(3 * DAY, { merges: [] })] })
+  await troublePushes([], deps)
+  expect(pushes).toEqual([])
+})
+
+Deno.test(`handoff-8: a failed push preserves since across replans and retries`, async () => {
+  const stale = handoff(3 * DAY)
+  const { deps, marks, pushes } = fake({ sent: false, activeHandoffs: [stale] })
+  await troublePushes([], deps)
+  expect(pushes).toHaveLength(1)
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#42`))!)).toEqual({
+    fingerprint: `acme/shop#99@abc123`,
+    since: stale.updatedAt.toISOString(),
+    pushed: false,
+  })
+
+  // Simulate replan() resetting updated_at before the retry pass.
+  deps.activeHandoffs = () => Promise.resolve([handoff(0, { updatedAt: NOW })])
+  await troublePushes([], deps)
+  expect(pushes).toHaveLength(2)
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#42`))!).pushed).toBe(false)
+})
+
+Deno.test(`handoff-9: two stale hand-offs push independently; throwing fails open`, async () => {
+  const first = handoff(3 * DAY, {
+    issue: `acme/shop#1`,
+    merges: [{ pr: `acme/shop#11`, head: `h1` }],
+  })
+  const second = handoff(4 * DAY, {
+    issue: `acme/shop#2`,
+    merges: [{ pr: `acme/shop#22`, head: `h2` }],
+  })
+  const { deps, marks, pushes } = fake({ activeHandoffs: [first, second] })
+  await troublePushes([], deps)
+  expect(pushes.map((p) => p.title)).toEqual([
+    `Engine: merge hand-off stuck on acme/shop#1`,
+    `Engine: merge hand-off stuck on acme/shop#2`,
+  ])
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#1`))!).since).toBe(
+    first.updatedAt.toISOString(),
+  )
+  expect(JSON.parse(marks.get(handoffKey(`acme/shop#2`))!).since).toBe(
+    second.updatedAt.toISOString(),
+  )
+
+  const failing = fake()
+  failing.deps.activeHandoffs = () => Promise.reject(new Error(`db away`))
+  await troublePushes([ghFailed()[0], ...allHeld()], failing.deps)
+  expect(failing.pushes).toHaveLength(2)
+  expect(failing.log.at(-1)).toBe(`trouble-push: the stale hand-off push failed: db away`)
 })

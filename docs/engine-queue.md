@@ -2131,7 +2131,7 @@ line, and the next library or app is still checked.
 ### Trouble pushes
 
 Near the end of each pass, before the milestone and standstill pushes, the dispatcher reads the
-tick's decisions and its load hold for three kinds of trouble (`trouble-pushes.ts`); the first two
+tick's decisions and its load hold for four kinds of trouble (`trouble-pushes.ts`); the first two
 are ported from the old engine's `pushGhFailures` and `dryPush`. Only live projects count, because
 the old engine still sends its two pushes for the projects in shadow mode; with no live project
 nothing is sent, and the `ci_stuck` mark below is cleared, so an old episode never decides the next
@@ -2158,10 +2158,19 @@ one.
   the next held pass starts a new hour. One push
   per episode: `ci_stuck` keeps the episode (its lowest count, when it got there, and whether the
   push went out), so a restart sends no second one. This push is new: the old engine has none.
+- **Stale merge hand-off:** a queued or waiting row of a live project with at least one pull
+  request in `merges` has kept the same hand-off (PRs and heads) for two days. One push of kind ask
+  names the issue, its pull requests, since when it has waited and how many whole days. Its mark,
+  `stale_handoff:<issue>`, holds `{ fingerprint, since, pushed }`, so unrelated
+  `queue_items.updated_at` changes (such as replans) neither reset the two-day clock nor send a
+  second push, while a new hand-off on the same issue starts a fresh episode.
+
 Each push's mark (`gh_failed:<site>` holding the day's start, `dry_pushed` holding when it went
-out, `ci_stuck` marked pushed) is written to `tick_push_marks` only once the push was sent, so a failed push is tried again
-next pass. Each push logs one `trouble-push:` line; an error of the pusher or the store is one line
-and the pass goes on.
+out, `ci_stuck` marked pushed, `stale_handoff:<issue>` holding its episode) is written to
+`tick_push_marks` only once the push was sent, except that a stale hand-off's episode is saved with
+`pushed: false` before two days elapse (or when a brand-new stale push fails) so later replans do
+not reset its clock. Each push logs one `trouble-push:` line; an error of the pusher or the store is
+one line and the pass goes on.
 
 ### Milestone pushes
 
@@ -2904,7 +2913,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 | `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after`; the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](#the-releases-build-and-publish)) |
 | `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
-| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
+| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `ci_stuck`, `stale_handoff:<issue>`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
 `continue`, and its planning runs get `plan` ([below](#planning-runs-on-a-live-project)).

@@ -3758,6 +3758,76 @@ Deno.test(`the trouble pushes keep their marks in tick_push_marks`, async () => 
   })
 })
 
+Deno.test(`the trouble pushes read stale merge hand-offs of live projects only`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const before = new Date(NOW.getTime() - 2 * 86_400_000)
+    const older = new Date(before.getTime() - 3_600_000)
+    const newer = new Date(before.getTime() + 1_000)
+    const merges = (pr: string) => [{ pr, head: `abc123` }]
+    const addRow = async (
+      issue: string,
+      project: string,
+      status: QueueStatus,
+      rowMerges: unknown,
+      updatedAt: Date,
+    ) => {
+      const claim = status === QueueStatus.Claimed
+      await sql`INSERT INTO queue_items
+          (id, issue, project, title, source, rank, status, planned_at, updated_at, merges,
+            run_id, lease_until)
+        VALUES (${uuidV7()}, ${issue}, ${project}, ${issue}, 'p1', 1, ${status}, ${updatedAt},
+          ${updatedAt}, ${rowMerges === null ? null : sql.json(rowMerges as never)},
+          ${claim ? uuidV7() : null}, ${claim ? new Date(NOW.getTime() + 3_600_000) : null})`
+    }
+    await addRow(`acme/shop#1`, `shop`, QueueStatus.Queued, merges(`acme/shop#11`), older)
+    await addRow(`acme/shop#2`, `shop`, QueueStatus.Waiting, merges(`acme/shop#22`), before)
+    await addRow(`acme/shop#3`, `shop`, QueueStatus.Done, merges(`acme/shop#33`), older)
+    await addRow(`acme/shop#4`, `shop`, QueueStatus.Blocked, merges(`acme/shop#44`), older)
+    await addRow(`acme/shop#5`, `shop`, QueueStatus.Dropped, merges(`acme/shop#55`), older)
+    await addRow(`acme/shop#6`, `shop`, QueueStatus.Claimed, merges(`acme/shop#66`), older)
+    await addRow(`acme/shop#7`, `shop`, QueueStatus.Queued, [], older)
+    await addRow(`acme/shop#8`, `shop`, QueueStatus.Queued, null, older)
+    await addRow(`acme/oko#9`, `oko`, QueueStatus.Queued, merges(`acme/oko#99`), older)
+    await addRow(`acme/shop#10`, `shop`, QueueStatus.Queued, merges(`acme/shop#100`), newer)
+    await addRow(`acme/shop#11`, `shop`, QueueStatus.Queued, `not-an-array`, older)
+    await addRow(`acme/shop#12`, `shop`, QueueStatus.Queued, { pr: `acme/shop#88` }, older)
+    await addRow(
+      `acme/shop#13`,
+      `shop`,
+      QueueStatus.Queued,
+      [{ head: `abc` }, { pr: `` }, { pr: 123 }],
+      older,
+    )
+    await addRow(`acme/shop#14`, `shop`, QueueStatus.Queued, `null`, older)
+    await sql`UPDATE queue_items SET merges = 'null'::jsonb WHERE issue = 'acme/shop#14'`
+
+    const deps = hostTroubleDeps(sql, () => Promise.reject(), () => NOW, () => {})
+    const live = await deps.live()
+    expect(await deps.activeHandoffs(new Set())).toEqual([])
+    expect(await deps.activeHandoffs(live)).toEqual([
+      {
+        issue: `acme/shop#1`,
+        project: `shop`,
+        merges: [{ pr: `acme/shop#11`, head: `abc123` }],
+        updatedAt: older,
+      },
+      {
+        issue: `acme/shop#2`,
+        project: `shop`,
+        merges: [{ pr: `acme/shop#22`, head: `abc123` }],
+        updatedAt: before,
+      },
+      {
+        issue: `acme/shop#10`,
+        project: `shop`,
+        merges: [{ pr: `acme/shop#100`, head: `abc123` }],
+        updatedAt: newer,
+      },
+    ])
+  })
+})
+
 Deno.test(`the milestone pushes keep their marks in tick_push_marks`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
