@@ -31,9 +31,9 @@ owner's password manager; the engine update copies it into its own clone when it
 Nothing of Issuemill or its proxy listens beyond loopback: not for the internet, the home network
 or the VPN. The path of a request:
 
-1. Cloudflare DNS points the app and admin hosts and their old names at the cloud server, which passes
-   them through (SNI) to Pangolin.
-2. Pangolin sends the request down the newt tunnel to `https://127.0.0.1:443` on portable. It asks
+1. Cloudflare DNS points the app and admin hosts and their old names at the server `gcp-sg-1`, where
+   Pangolin answers on ports 80 and 443.
+2. Pangolin sends the request down the newt tunnel to `https://127.0.0.1:443` on this machine. It asks
    for no sign-in of its own on these hosts (`sso-enabled: false`), so MCP clients reach
    `/api/mcp` with their API token alone ([mcp.md](mcp.md#claude-desktop)).
 3. There the machine's shared Seed Traefik, container `traefik` on the `proxy` network, routes by
@@ -57,10 +57,10 @@ from the SPA, the admin app and the newsletter mails lead nowhere. Its visits co
 Umami, `https://stats.antonshubin.com`, as the website "Issuemill" (`MPA_UMAMI_ORIGIN` and
 `MPA_UMAMI_WEBSITE_ID`, [Analytics](analytics.md)).
 
-All of it is declared in the `homelab` repository: `servers/portable/configs/newt/blueprint.yaml`
-(the Pangolin resources, with SSO off for the SPA and the admin app), `servers/cloud/configs/traefik/dynamic/02-pangolin.yml`
-(the SNI routes) and `servers/home/configs/gatus.yml` (the uptime checks).
-`servers/portable/configs/newt/README.md` lists the steps outside that repository.
+Most of it is declared in the `homelab` repository: `servers/mini/configs/newt/blueprint.yaml`
+(the Pangolin resources, with SSO off for the SPA and the admin app), `servers/tower/configs/gatus.yml`
+(the uptime checks of the app and the admin app) and `servers/cloud/configs/gatus.yml` (the
+website's). `servers/mini/configs/newt/README.md` lists the steps outside that repository.
 
 Every request reaches the API from the same address, because no hop carries the client's own, so
 the per-address rate limits are one budget for every visitor
@@ -77,8 +77,8 @@ so a stolen cookie gets no more guesses than a name does. A browser without a wo
 The shared Traefik is the one every Seed development stack on this machine uses. It runs from the
 directory above, with `PROXY_HTTPS_HOST_PORT=127.0.0.1:443` and `PROXY_HTTP_HOST_PORT=127.0.0.1:80`,
 so it answers on loopback only. **It must stay on loopback**: on `0.0.0.0` anyone on the same
-network as this machine (home, a café's Wi-Fi, the VPN) reaches both hosts directly, without the
-cloud server and Pangolin in between. Check it:
+network as this machine (home, a café's Wi-Fi, the VPN) reaches both hosts directly, without
+Pangolin in between. Check it:
 
 ```sh
 sudo ss -ltnp | grep -E ':(80|443) '   # every line must show 127.0.0.1
@@ -117,9 +117,11 @@ cd /home/spy4x/apps/issuemill &&
 ### Upgrade Postgres
 
 A merge that raises the Postgres major version makes every deploy stop at "Starting the app" until
-`deno task db:upgrade` has run in `/home/spy4x/apps/issuemill`. A person runs it, or a session in a
-shell outside the engine's runs, never a lead run. The script holds the engine while it runs:
-[Moving a server to a new Postgres major version](postgres-upgrade.md).
+`deno task db:upgrade` has run in `/home/spy4x/apps/issuemill`. The engine update runs it by itself,
+once, and then deploys again; if it fails, it sends an urgent push
+([The engine update](homelab-engine-jobs.md#the-engine-update)). A person, or a session in a shell
+outside the engine's runs, can still run it by hand, never a lead run. The script holds the engine
+while it runs: [Moving a server to a new Postgres major version](postgres-upgrade.md).
 
 ### After a merge that adds a migration
 
@@ -155,17 +157,26 @@ restic repository `/home/spy4x/sync/backups/ringmaster-next`, which Syncthing co
 machines. It stops `ringmaster-db` and `ringmaster-garage` for about 20 seconds; the API and the
 worker reconnect. The env file is not in it: it is `infra/envs/.env.prod.age` in this repository.
 
-The config and the restore steps are in the `homelab` repository:
-`servers/portable/configs/backup/ringmaster-next.backup.ts` and `docs/servers/portable.md`,
-"ringmaster-next backed up by the runner". Restore by hand, as written there, not with rostok's
+Two things report trouble, both to the owner's ntfy topic for backups:
+
+- **A backup that failed**: the runner itself, right after its run.
+- **A backup that did not run**: `backup-watch`, a user timer on this machine at 19:30. It writes the
+  time of the last successful backup into the `backup_status` table, which the admin's System page
+  shows, and pushes when that time is more than 48 hours old. When it cannot read the runner's log
+  or the database, it pushes that it could not tell. Its log: `journalctl --user -u backup-watch`.
+
+The config, the watch and the restore steps are in the `homelab` repository:
+`servers/mini/configs/backup/ringmaster-next.backup.ts`, `servers/mini/configs/backup/backup-watch.ts`
+and `docs/servers/mini.md`, "Restore". Restore by hand, as written there, not with rostok's
 `restore.ts`, which does not work for this stack (spy4x/rostok#578). List the snapshots:
 
 ```sh
 sudo -n sh -c '. /home/spy4x/rostok/backup/.env && RESTIC_PASSWORD="$BACKUPS_PASSWORD" restic -r /home/spy4x/sync/backups/ringmaster-next snapshots'
 ```
 
-To restore one in place, follow the steps in that section of `docs/servers/portable.md`. They
-were rehearsed on 2026-11-12 on the live stack, and the original data was put back afterwards.
+The steps restore a snapshot of the running Postgres version, and one made before a major upgrade.
+Both were rehearsed on 2026-12-25 beside the live stack, on copies; holding the engine and starting
+the app again were not part of it.
 
 ## The operator
 
