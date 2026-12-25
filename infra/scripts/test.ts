@@ -509,6 +509,10 @@ export const RUN_ALL = [
   `infra/scripts/test.ts`,
   `infra/scripts/test-integration.ts`,
   `infra/scripts/test-locks.ts`,
+  `infra/bin`,
+  `infra/scripts/account-shim.sh`,
+  `infra/scripts/engine-db-env.sh`,
+  `tests/engine-systemd/checkout.sh`,
 ]
 
 /** Whether a change to `path` runs every test. */

@@ -1,6 +1,6 @@
 /**
  * `deno task test:integration`: the integration tests, against your Postgres and Valkey, with
- * `ENV=test` and the read grants they need.
+ * `ENV=test` and the read and run grants they need.
  *
  * - No paths: runs every file in `tests/integration`. On a Woodpecker pull request, only those
  *   whose imports reach a change (`relatedFlags` in `test.ts`), and says how many it skipped.
@@ -33,6 +33,8 @@ export function integrationArgs(args: string[], related: string[] = []): string[
     `--no-prompt`,
     `-E`,
     `-N`,
+    // engine-account-shim.integration.test.ts runs the real shim.
+    `--allow-run=sh`,
     `-R=${READS.map((path) => `./${path}`).join(`,`)}`,
     ...flags,
     ...paths.length ? paths : [...related, FOLDER],

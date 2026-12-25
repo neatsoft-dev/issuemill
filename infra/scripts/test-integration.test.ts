@@ -7,6 +7,7 @@ const BASE = [
   `--no-prompt`,
   `-E`,
   `-N`,
+  `--allow-run=sh`,
   `-R=./libs/server/db/migrations,./libs/server/db/schema.sql,./libs/server/blog/seed-posts`,
 ]
 const FILE = `tests/integration/notes.integration.test.ts`
@@ -45,4 +46,15 @@ Deno.test("limits the folder to the files a change reaches, never a path it is g
 
 Deno.test("runs every integration test when a file they read from disk changes", () => {
   for (const path of READS) expect(runsAll(path)).toBe(true)
+})
+
+Deno.test("runs every integration test when a file of the account shim's run changes", () => {
+  for (
+    const path of [
+      `infra/bin/claude-as`,
+      `infra/scripts/account-shim.sh`,
+      `infra/scripts/engine-db-env.sh`,
+      `tests/engine-systemd/checkout.sh`,
+    ]
+  ) expect(runsAll(path)).toBe(true)
 })

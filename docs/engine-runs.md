@@ -847,11 +847,16 @@ rollback still need ([homelab-engine-jobs.md](homelab-engine-jobs.md#cutover-to-
 ## The systemd proof
 
 `deno task test:engine-systemd` runs on the host only, never in `check`. It fails when
-`systemd-run --user` or Docker is missing. With a throwaway Postgres and a fake `claude-as` first on
-the `PATH`, it proves that a short run ends `done` with its cost and answer in Postgres and its
-unit gone, that a run with a 5s deadline is killed with its child process and recorded as `timeout`,
-and that a run in a missing folder is recorded as `failed` at once. It removes its units, container
-and folder on exit.
+`systemd-run --user` or Docker is missing. With a throwaway Postgres, it proves that a short run
+ends `done` with its cost and answer in Postgres and its unit gone, that a run with a 20s deadline
+is killed with its child process and recorded as `timeout`, and that a run in a missing folder is
+recorded as `failed` at once. It removes its units, container and folder on exit.
+
+Its fake `claude-as` sits behind the real [account shim](#inside-a-run), so the account check runs
+too. The shim asks the database of its own checkout's `infra/envs/.env`, so the proof runs the
+engine from a stand-in checkout (`tests/engine-systemd/checkout.sh`): a temporary folder with links
+to the repository's other top-level entries. Its `infra` holds only copies of `infra/bin` and
+`infra/scripts`, and an env file naming the throwaway Postgres.
 
 ## Next
 
