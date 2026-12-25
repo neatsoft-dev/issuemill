@@ -1,4 +1,4 @@
-import { LABEL_MAX, projectOf } from "@domain/engine"
+import { LABEL_MAX, projectOf, type WaitingRow } from "@domain/engine"
 import { type GroupScope, inScope } from "@server/engine-settings/groups.ts"
 
 /** Each project's group; a project absent from it belongs to none. */
@@ -105,5 +105,36 @@ export function issueScope(
     seesIssue: (issue) => seesName(projectOf(issue, ``, ``)),
     cutText,
     cutLabel: (label) => cutText(label).slice(0, LABEL_MAX),
+  }
+}
+
+/**
+ * A "Needs you" row with each issue the viewer does not see replaced in its texts, and its address
+ * or issue `null` when it is one. `cutLabel` must be that of the row's own project, as `answerRow`
+ * cuts the label an answer posts.
+ */
+export function cutRow(
+  row: WaitingRow,
+  { cutText, cutLabel }: Pick<IssueScope, `cutText` | `cutLabel`>,
+): WaitingRow {
+  const keptOrNull = (entry: string | null) =>
+    entry !== null && cutText(entry) === entry ? entry : null
+  const { answer } = row
+  return {
+    ...row,
+    title: cutText(row.title),
+    url: keptOrNull(row.url),
+    issue: keptOrNull(row.issue),
+    reason: cutText(row.reason),
+    context: cutText(row.context),
+    options: row.options.map(({ label, detail }) => ({
+      label: cutLabel(label),
+      detail: cutText(detail),
+    })),
+    answer: answer && {
+      ...answer,
+      option: answer.option === null ? null : cutLabel(answer.option),
+      note: answer.note === null ? null : cutText(answer.note),
+    },
   }
 }

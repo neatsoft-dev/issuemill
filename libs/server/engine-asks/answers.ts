@@ -56,9 +56,9 @@ export const ANSWER_ENTITY = `ask_answer`
  * index keeps one and the other comes to `answered_already`. A row of a project of a group
  * outside `scope` (docs/engine-projects.md, "Groups"; `null`, the host's, sees all) is
  * `not_waiting`, answered or not. An answer to an ask that a sync (`syncGithubAsks`) is changing
- * waits for it and is judged against the new row. An option may be named by its label as the run's
- * page cut it for `scope` ({@link issueScope}); the full label is stored, and the answer returned
- * has the cut one.
+ * waits for it and is judged against the new row. An option may be named by its label as Now, a
+ * project's page or the run's page cut it for `scope` ({@link issueScope}); the full label is
+ * stored, and the answer returned has the cut one.
  */
 export async function answerRow(
   sql: postgres.Sql,

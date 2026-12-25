@@ -35,7 +35,13 @@ import { readDaily } from "./daily.ts"
 import { readKpis, readTodayMicros } from "./kpis.ts"
 import { readOutcomes } from "./outcomes.ts"
 import { readProjectNames } from "./projects.ts"
-import { type IssueScope, issueScope, type ProjectGroupIds, projectScope } from "./project-scope.ts"
+import {
+  cutRow,
+  type IssueScope,
+  issueScope,
+  type ProjectGroupIds,
+  projectScope,
+} from "./project-scope.ts"
 import { QUEUE_SHOWN, readQueue } from "./queue.ts"
 import { readRunning, readRuns } from "./runs.ts"
 import { readSlowSteps } from "./slow-steps.ts"
@@ -218,10 +224,10 @@ async function readAccount(
 
 /**
  * `page`, a project's page read for the host (scope `null`), as `scope` may see it: `null` when it
- * does not see the project's group, else with only the groups it sees to move to and its rows'
- * links to issues of projects it does not see dropped, by `groups` and `names`, every project with
- * a page ({@link withoutUnseenLinks}). So one cached read serves every viewer. A `null` scope, the
- * host's, gets `page` itself.
+ * does not see the project's group, else with only the groups it sees to move to and the issues of
+ * projects it does not see cut from its rows' links and texts, by `groups` and `names`, every
+ * project with a page ({@link withoutUnseenLinks}). So one cached read serves every viewer. A
+ * `null` scope, the host's, gets `page` itself.
  */
 export function scopedPage(
   page: EngineOverview | null,
@@ -234,24 +240,44 @@ export function scopedPage(
   const choices = page.account.groups.filter((group) => inScope(scope, group.id))
   return withoutUnseenLinks(
     { ...page, account: { ...page.account, groups: choices } },
-    issueScope(scope, groups, names),
+    scope,
+    groups,
+    names,
   )
 }
 
 /**
- * `overview` with every link its runs and open queue items make to an issue the viewer does not
- * see, by {@link issueScope}, dropped: a run's parent issue becomes `null`, a blocker or an issue
- * waited on leaves its list, and a source that frees such an issue (`unblock:<issue>`) becomes
- * empty, and such an issue in a queue item's or a waiting row's reason or a standstill's cause is
- * cut from the text, so the row names neither its number nor its title. The unseen fix of a red
- * main a standstill lists becomes `null`.
+ * `overview` with every link its rows make to an issue `scope` does not see dropped, by
+ * {@link issueScope} with the row's own project as the one always seen: a run's parent issue
+ * becomes `null`, a blocker or an issue waited on leaves its list, and a source that frees such an
+ * issue (`unblock:<issue>`) becomes empty. Such an issue is replaced in a run's name, title and
+ * note, in every text of a waiting row ({@link cutRow}), in a queue item's title, source, reason,
+ * skip and blockers' titles, and in a standstill's cause. The unseen fix of a red main a standstill lists
+ * becomes `null`. The waiting rows are cut by `reader` instead: an answer to one is checked by the
+ * label its writer's whole scope shows (`answerRow`), whatever group they selected.
  */
 function withoutUnseenLinks<T extends EngineOverview>(
   overview: T,
-  { seesIssue, cutText }: IssueScope,
+  scope: GroupScope,
+  groups: ProjectGroupIds,
+  names: readonly string[],
+  reader: GroupScope = scope,
 ): T {
-  const cutParent = <T extends EngineRun>(run: T): T =>
-    run.parentIssue === null || seesIssue(run.parentIssue) ? run : { ...run, parentIssue: null }
+  const { seesIssue, cutText } = issueScope(scope, groups, names)
+  const scopeOf = (project: string) => issueScope(scope, groups, names, project)
+  const cutOrNull = (text: string | null, { cutText }: IssueScope) =>
+    text === null ? null : cutText(text)
+  const cutRun = <T extends EngineRun>(run: T): T => {
+    const own = scopeOf(run.project)
+    return {
+      ...run,
+      name: own.cutText(run.name),
+      title: cutOrNull(run.title, own),
+      parentIssue: run.parentIssue !== null && own.seesIssue(run.parentIssue)
+        ? run.parentIssue
+        : null,
+    }
+  }
   const { queue, waiting, standstills } = overview
   return {
     ...overview,
@@ -265,23 +291,32 @@ function withoutUnseenLinks<T extends EngineOverview>(
         })),
       })),
     }),
-    runs: overview.runs && overview.runs.map(cutParent),
+    runs: overview.runs && overview.runs.map(cutRun),
     waiting: {
       ...waiting,
-      rows: waiting.rows.map((row) => ({ ...row, reason: cutText(row.reason) })),
+      rows: waiting.rows.map((row) => cutRow(row, issueScope(reader, groups, names, row.project))),
     },
-    running: overview.running.map(cutParent),
+    running: overview.running.map((run) => ({
+      ...cutRun(run),
+      note: cutOrNull(run.note, scopeOf(run.project)),
+    })),
     queue: queue && {
       ...queue,
-      open: queue.open.map((item) => ({
-        ...item,
-        source: item.source.startsWith(`unblock:`) && !seesIssue(item.source.slice(8))
-          ? ``
-          : item.source,
-        reason: item.reason === null ? null : cutText(item.reason),
-        waitsOn: item.waitsOn.filter(seesIssue),
-        blockers: item.blockers.filter((blocker) => seesIssue(blocker.issue)),
-      })),
+      open: queue.open.map((item) => {
+        const own = scopeOf(projectOf(item.issue, ``, ``))
+        return {
+          ...item,
+          title: own.cutText(item.title),
+          source: item.source.startsWith(`unblock:`) && !own.seesIssue(item.source.slice(8))
+            ? ``
+            : own.cutText(item.source),
+          reason: cutOrNull(item.reason, own),
+          skipped: cutOrNull(item.skipped, own),
+          waitsOn: item.waitsOn.filter(own.seesIssue),
+          blockers: item.blockers.filter(({ issue }) => own.seesIssue(issue))
+            .map(({ issue, title }) => ({ issue, title: cutOrNull(title, own) })),
+        }
+      }),
     },
   }
 }
@@ -292,16 +327,18 @@ function withoutUnseenLinks<T extends EngineOverview>(
  * (docs/engine-overview.md, "Who sees what"). Every row that names a project, an issue or a group
  * keeps only the projects of groups `scope` sees, by `groups` (a project absent from it belongs to
  * no group); a failed check's repository counts as the project of its name, a queue item's issue
- * as the project of its repository. The rows kept link to no issue of a project `scope` does not
+ * as the project of its repository. The rows kept name no issue of a project `scope` does not
  * see ({@link withoutUnseenLinks}). "Time lost" carries agents' text from any project, and the
  * outcomes count every project's issues, so both are kept only for a scope that sees every group
  * and no group. The other numbers are left as `overview` has them: read with `scope`, they are
- * already its own. A `null` scope, the host's, gets `overview` itself.
+ * already its own. A `null` scope, the host's, gets `overview` itself. `reader` is the viewer's
+ * whole scope when `scope` is one group they selected: a waiting row names every issue it sees.
  */
 export function scopedOverview<T extends EngineOverview>(
   overview: T,
   scope: GroupScope | null,
   groups: ReadonlyMap<string, ProjectGroup>,
+  reader: GroupScope | null = scope,
 ): T {
   if (scope === null) return overview
   const { sees, seesAll } = projectScope(scope, groups)
@@ -326,7 +363,10 @@ export function scopedOverview<T extends EngineOverview>(
   }
   return withoutUnseenLinks(
     isAdmin(cut) ? withoutUnseenAdminRows(cut, sees, seesAll) : cut,
-    issueScope(scope, groups, overview.projects ?? []),
+    scope,
+    groups,
+    overview.projects ?? [],
+    reader ?? scope,
   )
 }
 
@@ -356,8 +396,9 @@ function withoutUnseenAdminRows<T extends AdminOverview>(
 
 /**
  * Now for `viewer`, cut to the groups it sees now, or to `group`'s rows (plus those of no group
- * for an administrator) when given ({@link readSelectedScope}); `null` when `viewer` is no member
- * of `group`, read before anything else. The overview comes from `kept`, the SPA's cache or the
+ * for an administrator) when given ({@link readSelectedScope}), whose waiting rows still name the
+ * issues of every group it sees; `null` when `viewer` is no member of `group`, read before
+ * anything else. The overview comes from `kept`, the SPA's cache or the
  * admin app's read: a scope that sees every group gets the host's, with the engine's totals; any
  * other one of its own projects and their totals, read before the caps, so other groups' rows never
  * push its own out. The scope and each project's group are read per request and never cached, and a
@@ -370,14 +411,16 @@ export async function viewerOverview<T extends EngineOverview>(
   now: Date,
   group: string | null = null,
 ): Promise<T | null> {
-  const scope = (await readSelectedScope(sql, viewer.id, viewer.role, group))?.rows
-  if (scope === undefined) return null
+  const selected = await readSelectedScope(sql, viewer.id, viewer.role, group)
+  if (selected === null) return null
+  const scope = selected.rows
   const groups = await readProjectGroups(sql)
   const overview = withoutEndedPause(
     scopedOverview(
       await kept(projectScope(scope, groups).seesAll ? null : scope, groups),
       scope,
       groups,
+      selected.choices,
     ),
     now,
   )

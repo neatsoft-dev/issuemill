@@ -224,8 +224,14 @@ keys are ignored.
   rules (the key figures from those projects' runs), and the group limits' sum is of their groups.
 - **Links cut too:** a row you see names no issue of another group's project, by the issue's
   repository: a run's parent issue, a queue item's blockers and the issues it waits on, and the
-  issue an `unblock` item frees are dropped, and such an issue in a queue item's or a waiting row's
-  reason, or in a standstill's cause, reads "another group's issue", on Now and on a project's page.
+  issue an `unblock` item frees are dropped, as are a waiting row's address and issue when they
+  point to one. In a run's name, title and activity line, in every text of a waiting row, in a queue
+  item's title, source, reason, skip and blockers' titles, and in a standstill's cause, such an
+  issue reads "another group's issue", on Now, in the admin overview and on a project's page. The row's own
+  project always shows. An option shortened this way is answered by the label shown and stored in
+  full ([engine-asks.md](engine-asks.md#answers-to-needs-you)). With one group selected, a waiting
+  row still names the issues of every group you are in, so its label is the one an answer accepts;
+  every other row is cut as for a member of that group alone.
   Such a text may name it as `owner/repo#n`, by its GitHub address or API path, or, when `repo` is a
   known project, as `repo#n`, `repo: #n`, `repo PR n`, `#n in repo` or a command's `--repo
   owner/repo`. GitHub ignores a name's letter case and Issuemill's projects do not: the exact name

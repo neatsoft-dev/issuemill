@@ -5,9 +5,16 @@ import { UserRole } from "@domain/identity"
 import { type AnswerInput, ENGINE_ERROR_MESSAGES } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { answerRow, undoAnswer } from "@server/engine-asks/+lib.ts"
+import { readEngineOverview, viewerOverview } from "@server/engine-overview/read-overview.ts"
 import { QueueStatus } from "@server/engine-queue/+lib.ts"
 import { type EngineCallAnswer, engineCalls } from "./engine-calls.ts"
-import { accountInGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
+import {
+  accountInGroup,
+  engineGroup,
+  joinEngineGroup,
+  onAccount,
+  otherGroup,
+} from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -203,6 +210,48 @@ Deno.test(`an option whose label the run's page shortened is answered by that la
       expect(audit[0].details.option).toBe(label)
     })
   }
+})
+
+Deno.test(`an option whose label Now shortened is answered by that label, and stored in full (#2093)`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await shopAdministrator(sql)
+    const label = `Wait for acme/site#6`
+    const askId = await shopDecision(sql, label)
+    const now = await viewerOverview(
+      app,
+      (scope, groups) => readEngineOverview(app, NOW, scope, groups),
+      { id: admin, role: UserRole.ADMIN },
+      NOW,
+    )
+    const optionLabel = now!.waiting.rows[0].options[0].label
+    expect(optionLabel).toBe(`Wait for another group's issue`)
+    const response = await api(app, admin).answer({ askId, option: 0, optionLabel })
+    expect(response.status).toBe(200)
+    expect((await written(sql)).answers[0].option_label).toBe(label)
+  })
+})
+
+Deno.test(`with one group selected, Now names in a decision the issues of the reader's other groups, and its label is accepted (#2093)`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await shopAdministrator(sql)
+    const group = await engineGroup(sql)
+    const label = `Wait for acme/site#6`
+    const askId = await shopDecision(sql, label)
+    const shown = async () =>
+      (await viewerOverview(
+        app,
+        (scope, groups) => readEngineOverview(app, NOW, scope, groups),
+        { id: admin, role: UserRole.ADMIN },
+        NOW,
+        group,
+      ))!.waiting.rows[0].options[0].label
+    expect(await shown()).toBe(`Wait for another group's issue`)
+    await joinEngineGroup(sql, admin, await otherGroup(sql))
+    expect(await shown()).toBe(label)
+    const response = await api(app, admin).answer({ askId, option: 0, optionLabel: await shown() })
+    expect(response.status).toBe(200)
+    expect((await written(sql)).answers[0].option_label).toBe(label)
+  })
 })
 
 Deno.test(`a shortened label longer than a label may be is answered as the page cut it (#2045)`, async () => {

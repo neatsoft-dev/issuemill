@@ -1,5 +1,5 @@
-import type { EngineRunPage, WaitingRow } from "@domain/engine"
-import { issueScope, type ProjectGroupIds } from "@server/engine-overview/project-scope.ts"
+import type { EngineRunPage } from "@domain/engine"
+import { cutRow, issueScope, type ProjectGroupIds } from "@server/engine-overview/project-scope.ts"
 import type { GroupScope } from "@server/engine-settings/groups.ts"
 
 /**
@@ -17,11 +17,8 @@ export function scopedRun(
   names: readonly string[],
 ): EngineRunPage {
   const { seesName, cutText } = issueScope(scope, groups, names, page.project)
-  const cutLabel = (row: WaitingRow, label: string) =>
-    issueScope(scope, groups, names, row.project).cutLabel(label)
   const cut = <T extends string | null>(text: T) => (text === null ? text : cutText(text)) as T
   const kept = (entry: string) => cutText(entry) === entry
-  const keptOrNull = (entry: string | null) => entry !== null && kept(entry) ? entry : null
   const { report, parent } = page
   return {
     ...page,
@@ -46,7 +43,7 @@ export function scopedRun(
     },
     parent: parent && {
       ...parent,
-      issue: keptOrNull(parent.issue),
+      issue: parent.issue !== null && kept(parent.issue) ? parent.issue : null,
     },
     events: page.events.map((event) => ({ ...event, detail: cutText(event.detail) })),
     lessons: page.lessons.map((lesson) => ({
@@ -55,23 +52,10 @@ export function scopedRun(
       detail: cutText(lesson.detail),
     })),
     links: page.links.filter((link) => kept(link.issue)),
-    needsYou: page.needsYou.filter((row) => seesName(row.project)).map((row) => ({
-      ...row,
-      title: cutText(row.title),
-      url: keptOrNull(row.url),
-      issue: keptOrNull(row.issue),
-      reason: cutText(row.reason),
-      context: cutText(row.context),
-      options: row.options.map((option) => ({
-        label: cutLabel(row, option.label),
-        detail: cutText(option.detail),
-      })),
-      answer: row.answer && {
-        ...row.answer,
-        option: row.answer.option === null ? null : cutLabel(row, row.answer.option),
-        note: cut(row.answer.note),
-      },
-    })),
+    needsYou: page.needsYou.filter((row) => seesName(row.project)).map((row) => {
+      const { cutLabel } = issueScope(scope, groups, names, row.project)
+      return cutRow(row, { cutText, cutLabel })
+    }),
     messages: page.messages.map((message) => ({ ...message, text: cutText(message.text) })),
   }
 }
