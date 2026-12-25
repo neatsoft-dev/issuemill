@@ -34,10 +34,37 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install } from "@server/engine-settings/install.ts"
 import { ISSUE_REF, type NamedPull, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
-import { DiagnosticError } from "./failure.ts"
+import { DiagnosticError, GhError } from "./failure.ts"
 
 /** Runs one command; the tick's only way to start a process. */
 export type Exec = (argv: string[], options: { signal: AbortSignal }) => Promise<RunCommandResult>
+
+/** What a failed `gh` call's stderr says of its cause; the first match wins. */
+const GH_CAUSES: [RegExp, string][] = [
+  [/rate limit|\bHTTP 429\b/i, `GitHub: rate limited`],
+  [/\bHTTP 401\b|Bad credentials|gh auth login/i, `GitHub: not signed in`],
+  [/\bHTTP 404\b|Could not resolve to a/i, `GitHub: not found or no access`],
+  [/\bHTTP 403\b/i, `GitHub: access refused`],
+  [/\bHTTP 5\d\d\b/i, `GitHub: server error`],
+  [
+    /error connecting|\b(dial|lookup|TLS|i\/o timeout|connection (reset|refused))\b/i,
+    `GitHub: not reached`,
+  ],
+]
+
+/**
+ * The error of the failed call `command`: its message carries the start of what `gh` printed, its
+ * category only a fixed cause for the journal, matched on all of it.
+ */
+function ghFailed(
+  command: string,
+  { stderr, signal }: Pick<RunCommandResult, `stderr` | `signal`>,
+): GhError {
+  const cause = signal
+    ? `GitHub: timed out`
+    : GH_CAUSES.find(([pattern]) => pattern.test(stderr))?.[1] ?? `GitHub: call failed`
+  return new GhError(`${command} failed: ${stderr.trim().slice(0, 300)}`, cause)
+}
 
 /** How long one `gh` call may take before it is killed. */
 export const GH_TIMEOUT_MS = 60_000
@@ -1427,7 +1454,7 @@ export function ghCli(exec: Exec): GitHub {
   ): Promise<T[]> => {
     const name = `gh ${args.slice(0, 2).join(` `)}`
     const out = await exec([`gh`, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw new Error(`${name} failed: ${out.stderr.trim().slice(0, 300)}`)
+    if (!out.success) throw ghFailed(name, out)
     const texts = lines ? out.stdout.split(`\n`).filter((line) => line.trim()) : [out.stdout]
     return texts.map((text) => {
       let data: unknown
@@ -1468,7 +1495,7 @@ export function ghCli(exec: Exec): GitHub {
   const write = async (args: string[]): Promise<void> => {
     const out = await exec([`gh`, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
     if (out.success) return
-    throw new Error(`gh ${args.slice(0, 2).join(` `)} failed: ${out.stderr.trim().slice(0, 300)}`)
+    throw ghFailed(`gh ${args.slice(0, 2).join(` `)}`, out)
   }
   /**
    * A pull request's `mergeable`: GraphQL's `graphql` unless it is `UNKNOWN`, which can last hours
@@ -1485,7 +1512,7 @@ export function ghCli(exec: Exec): GitHub {
     const [checked] = parts(`${repo}#1`)
     const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, REPO_NAME_JQ]
     const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+    if (!out.success) throw ghFailed(`gh api`, out)
     const name = out.stdout.trim()
     if (!ISSUE_REF.test(`${name}#1`)) {
       throw new Error(`gh api answered the repository "${name.slice(0, 40)}"`)
@@ -1496,7 +1523,7 @@ export function ghCli(exec: Exec): GitHub {
     const [checked] = parts(`${repo}#1`)
     const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, REPO_IDENTITY_JQ]
     const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+    if (!out.success) throw ghFailed(`gh api`, out)
     const answer = out.stdout.trim()
     const [, id, name] = answer.match(/^(\d+) ([\w.-]+\/[\w.-]+)$/) ?? []
     if (!id) throw new Error(`gh api answered the repository "${answer.slice(0, 40)}"`)
@@ -1506,7 +1533,7 @@ export function ghCli(exec: Exec): GitHub {
     const [checked] = parts(`${repo}#1`)
     const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, `.default_branch`]
     const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+    if (!out.success) throw ghFailed(`gh api`, out)
     const branch = out.stdout.trim()
     if (!branch) throw new Error(`gh api answered no default branch`)
     return branch
@@ -1855,7 +1882,7 @@ export function ghCli(exec: Exec): GitHub {
       try {
         answer = BlockerNodes(JSON.parse(out.stdout))
       } catch {
-        throw new Error(`gh api graphql failed: ${out.stderr.trim().slice(0, 300)}`)
+        throw ghFailed(`gh api graphql`, out)
       }
       if (answer instanceof type.errors) {
         throw new Error(
@@ -1891,7 +1918,7 @@ export function ghCli(exec: Exec): GitHub {
       try {
         answer = PullNodes(JSON.parse(out.stdout))
       } catch {
-        throw new Error(`gh api graphql failed: ${out.stderr.trim().slice(0, 300)}`)
+        throw ghFailed(`gh api graphql`, out)
       }
       if (answer instanceof type.errors) {
         throw new Error(
@@ -1921,7 +1948,7 @@ export function ghCli(exec: Exec): GitHub {
       const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
       if (!out.success) {
         if (/\bHTTP (404|410)\b/.test(out.stderr)) return `gone`
-        throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+        throw ghFailed(`gh api`, out)
       }
       const state = out.stdout.trim()
       if (state === `open` || state === `closed`) return state
@@ -2148,7 +2175,7 @@ export function ghCli(exec: Exec): GitHub {
       const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
       if (out.success) return out.stdout
       if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
-      throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+      throw ghFailed(`gh api`, out)
     },
     dropWip(ref, title) {
       const [repo, n] = parts(ref)
@@ -2283,7 +2310,7 @@ export function ghCli(exec: Exec): GitHub {
         if (!out.success && /label/i.test(out.stderr)) out = await run(create)
       }
       if (!out.success) {
-        throw new Error(`gh issue create failed: ${out.stderr.trim().slice(0, 300)}`)
+        throw ghFailed(`gh issue create`, out)
       }
       const number = /\/issues\/(\d+)\s*$/.exec(out.stdout)?.[1]
       if (!number) throw new Error(`gh issue create printed no issue address`)
@@ -2361,7 +2388,7 @@ export function ghCli(exec: Exec): GitHub {
       const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
       if (!out.success) {
         if (/\bHTTP (404|410)\b/.test(out.stderr)) return { state: `gone`, reason: null }
-        throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+        throw ghFailed(`gh api`, out)
       }
       const answer = /^(open|closed) ?([a-z_]*)$/.exec(out.stdout.trim())
       if (!answer) throw new Error(`gh api answered the state "${out.stdout.trim().slice(0, 40)}"`)
@@ -2488,20 +2515,18 @@ export function ghCli(exec: Exec): GitHub {
         const argv = [`gh`, `api`, `repos/${checked}/${path}`, `--jq`, jq]
         return await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
       }
-      const failure = (what: string, stderr: string) =>
-        new Error(`gh api ${what} failed: ${stderr.trim().slice(0, 300)}`)
       const compared = await read(
         `compare/${base}...${sha(head)}`,
         `.base_commit.sha, .merge_base_commit.sha`,
       )
-      if (!compared.success) throw failure(`compare`, compared.stderr)
+      if (!compared.success) throw ghFailed(`gh api compare`, compared)
       const [tip = ``, fork = ``] = compared.stdout.trim().split(`\n`)
       if (sha(tip) === sha(fork)) return []
       const workflows = async (at: string) => {
         const out = await read(`contents/.github/workflows?ref=${at}`, `.[].path`)
         if (out.success) return out.stdout.split(`\n`).filter((path) => /\.ya?ml$/.test(path))
         if (/\bHTTP 404\b/.test(out.stderr)) return []
-        throw failure(`contents`, out.stderr)
+        throw ghFailed(`gh api contents`, out)
       }
       const old = new Set(await workflows(fork))
       return (await workflows(tip)).filter((path) => !old.has(path))
@@ -2519,7 +2544,7 @@ export function ghCli(exec: Exec): GitHub {
       const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
       if (!out.success) {
         if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
-        throw new Error(`gh api compare failed: ${out.stderr.trim().slice(0, 300)}`)
+        throw ghFailed(`gh api compare`, out)
       }
       const status = out.stdout.trim()
       if (status === `identical` || status === `behind`) return true
@@ -2535,7 +2560,7 @@ export function ghCli(exec: Exec): GitHub {
       const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
       if (!out.success) {
         if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
-        throw new Error(`gh api compare failed: ${out.stderr.trim().slice(0, 300)}`)
+        throw ghFailed(`gh api compare`, out)
       }
       const count = out.stdout.trim()
       if (!/^\d{1,9}$/.test(count)) {
@@ -2561,7 +2586,7 @@ export function ghCli(exec: Exec): GitHub {
       const out = await exec([...argv, `--title`, title, `--body`, body], {
         signal: AbortSignal.timeout(GH_TIMEOUT_MS),
       })
-      if (!out.success) throw new Error(`gh pr create failed: ${out.stderr.trim().slice(0, 300)}`)
+      if (!out.success) throw ghFailed(`gh pr create`, out)
       const number = /\/pull\/(\d+)\s*$/.exec(out.stdout)?.[1]
       if (!number) throw new Error(`gh pr create printed no pull request address`)
       return `${checked}#${number}`

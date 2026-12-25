@@ -832,7 +832,13 @@ When the dispatcher loop or its pass catches an error, the line it logs names th
 of a fixed set of categories (`failureCategory` in `libs/server/engine-queue/failure.ts`), never the
 error's own text, which can hold private input. A message this codebase wrote for the log
 (`DiagnosticError`), such as `the dispatcher is stopping: …`, is printed as it is. Lines that other
-modules log to the same journal are not covered. To find the cause behind `unexpected error`, run the operation again by hand.
+modules log to the same journal are not covered. A failed `gh` call names its cause: `GitHub: rate
+limited`, `timed out`, `not signed in`, `not found or no access`, `access refused`, `server error`,
+`not reached`, or `call failed` when `gh` printed nothing known. To find the cause behind
+`unexpected error` or `GitHub: call failed`, run the operation again by hand.
+
+When no tick has committed for an hour, the dispatcher sends one urgent push
+([trouble pushes](#trouble-pushes)).
 
 A pass ends once its starts are done. What it leaves, [merge on green](#merge-on-green), the
 release steps and the pushes, runs on the dispatcher's merge chain, so the next pass and its tick
@@ -842,7 +848,9 @@ pass's chain, which never runs (`dispatcher: a waiting merge chain is dropped fo
 since the newer tick read fresher candidates. A chain that fails is one `dispatcher: merge chain
 failed: <category>` line, and the next one still runs. On a stop, no chain starts (`dispatcher:
 stopping, no merge chain starts`), a waiting one never runs, and the dispatcher exits once the chain
-in hand finishes.
+in hand finishes. Merges that throw are one `dispatcher: merge step failed: <category>` line, and
+the release steps and the pushes still run. When the check before the release steps throws, those
+steps wait for the next pass and the pushes still run.
 
 The dispatcher also merges as soon as main passes. Every 15 seconds, unless the engine is paused, it
 reads from the local Woodpecker the newest push pipeline on `main` of each live project that has
@@ -2360,6 +2368,13 @@ out, `ci_stuck` marked pushed, `stale_handoff:<issue>` holding its episode) is w
 not reset its clock. Each push logs one `trouble-push:` line; an error of the pusher or the store is
 one line and the pass goes on.
 
+A failed tick has no decisions, so none of these can tell that every pass fails. The dispatcher's
+loop sends that push itself (`tick-outage.ts`): one urgent push, `Engine: no pass works`, with the
+last cause, once no tick has committed for an hour and ticks, passes or signal reads have kept
+failing for 10 minutes. A skipped tick and a stop count as neither. The mark `no_tick` holds when it
+went out, so a restart sends no second one; a tick that commits ends the outage. A push that did not
+go out is tried again, at most every 5 minutes. Its lines start with `tick-outage:`.
+
 ### Milestone pushes
 
 Right after the trouble pushes, the dispatcher reads the focus repositories the tick read this pass
@@ -3136,7 +3151,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 | `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after`; the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](#the-releases-build-and-publish)) |
 | `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
-| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `ci_stuck`, `stale_handoff:<issue>`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
+| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `ci_stuck`, `stale_handoff:<issue>`, `no_tick`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
 `continue`, and its planning runs get `plan` ([below](#planning-runs-on-a-live-project)).
@@ -3226,7 +3241,7 @@ pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, `close
 holds a run after a merge while `main` is not green, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
 `live-red-main.ts` reads main of each live project, `seed-sync.ts` files an app's Seed sync,
-`library-upgrade.ts` its library upgrades, and `trouble-pushes.ts` sends the trouble pushes and `standstill.ts` the standstill pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and
+`library-upgrade.ts` its library upgrades, and `trouble-pushes.ts` sends the trouble pushes, `tick-outage.ts` the one when no tick commits, and `standstill.ts` the standstill pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and
 `release-publish.ts`; `release-stop.ts` holds how each of them retries, waits and fails, and
 resolves a failed release, and `landed.ts` settles the item or hands it to a lead. The tick takes no runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may
 run `gh`, `/usr/bin/cat` and `gitleaks` and nothing else (`--allow-run=gh,/usr/bin/cat,gitleaks`),

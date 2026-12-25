@@ -9,6 +9,7 @@ import {
   READ_POOL,
   REPO_IDENTITY_JQ,
 } from "./github.ts"
+import { failureCategory } from "./failure.ts"
 import { type FakeGh, fakeGh, fakeRepoId } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
@@ -2474,4 +2475,84 @@ Deno.test(`workflowsGained refuses a malformed repository, base, head or answere
   const bad = workflows([], [], TIP, `main`)
   await expect(bad.gained()).rejects.toThrow(`commit sha`)
   expect(bad.fake.calls).toHaveLength(1)
+})
+
+// What the journal says of a failed `gh` call (docs/engine-queue.md, "When a pass runs").
+const PRIVATE = `private-value-2279`
+const GH_FAILURES: [string, string, string][] = [
+  [`a 429`, `gh: ${PRIVATE} (HTTP 429)`, `GitHub: rate limited`],
+  [`a rate limit`, `GraphQL: API rate limit exceeded for ${PRIVATE}`, `GitHub: rate limited`],
+  [
+    `a 403 that names a rate limit`,
+    `gh: You have exceeded a secondary rate limit. ${PRIVATE} (HTTP 403)`,
+    `GitHub: rate limited`,
+  ],
+  [
+    `a 401`,
+    `HTTP 401: Bad credentials (https://api.github.com/graphql) ${PRIVATE}\n` +
+    `Try authenticating with:  gh auth login -h github.com`,
+    `GitHub: not signed in`,
+  ],
+  [`bad credentials`, `gh: Bad credentials ${PRIVATE}`, `GitHub: not signed in`],
+  [
+    `no sign-in at all`,
+    `${PRIVATE}: to get started with GitHub CLI, please run:  gh auth login`,
+    `GitHub: not signed in`,
+  ],
+  [`a 404`, `gh: Not Found ${PRIVATE} (HTTP 404)`, `GitHub: not found or no access`],
+  [
+    `an unknown repository`,
+    `GraphQL: Could not resolve to a Repository with the name '${PRIVATE}'.`,
+    `GitHub: not found or no access`,
+  ],
+  [`a 403`, `gh: Resource not accessible ${PRIVATE} (HTTP 403)`, `GitHub: access refused`],
+  [`a 502`, `HTTP 502: Bad Gateway ${PRIVATE}`, `GitHub: server error`],
+  [
+    `no connection`,
+    `error connecting to api.github.com ${PRIVATE}\ncheck your internet connection`,
+    `GitHub: not reached`,
+  ],
+  [
+    `a failed lookup`,
+    `Get "https://${PRIVATE}": dial tcp: lookup api.github.com: no such host`,
+    `GitHub: not reached`,
+  ],
+  [`a TLS failure`, `${PRIVATE}: net/http: TLS handshake timeout`, `GitHub: not reached`],
+  [`a network timeout`, `read tcp ${PRIVATE}: i/o timeout`, `GitHub: not reached`],
+  [
+    `a reset connection`,
+    `read tcp ${PRIVATE}: read: connection reset by peer`,
+    `GitHub: not reached`,
+  ],
+  [`anything else`, `HTTP 422: ${PRIVATE}`, `GitHub: call failed`],
+  [`no text`, ``, `GitHub: call failed`],
+  [
+    `a cause past the 300 characters the message keeps`,
+    `${PRIVATE} ${`x`.repeat(300)} HTTP 401`,
+    `GitHub: not signed in`,
+  ],
+]
+
+for (const [name, stderr, category] of GH_FAILURES) {
+  Deno.test(`a gh call that fails with ${name} is logged as "${category}", its message unchanged`, async () => {
+    const github = ghCli(() => Promise.resolve({ success: false, code: 1, stdout: ``, stderr }))
+    const error = await github.listIssues(`acme/shop`).catch((error) => error)
+    expect(error.message).toBe(`gh issue list failed: ${stderr.trim().slice(0, 300)}`)
+    expect(failureCategory(error)).toBe(category)
+  })
+}
+
+Deno.test(`a gh call killed at its deadline is logged as timed out, whatever it printed`, async () => {
+  const github = ghCli(() =>
+    Promise.resolve({
+      success: false,
+      code: 143,
+      stdout: ``,
+      stderr: `HTTP 502: ${PRIVATE}`,
+      signal: `SIGTERM` as const,
+    })
+  )
+  const error = await github.listIssues(`acme/shop`).catch((error) => error)
+  expect(error.message).toBe(`gh issue list failed: HTTP 502: ${PRIVATE}`)
+  expect(failureCategory(error)).toBe(`GitHub: timed out`)
 })

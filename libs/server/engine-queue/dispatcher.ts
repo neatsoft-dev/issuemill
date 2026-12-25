@@ -79,6 +79,7 @@ import {
   saveDiagnoses,
 } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
+import type { TickOutage } from "./tick-outage.ts"
 import { notingGitHub, stoppingGitHub } from "./read-only.ts"
 import { hostTroubleDeps, troublePushes } from "./trouble-pushes.ts"
 
@@ -258,6 +259,8 @@ export interface DispatcherDeps {
    * or without `beat`, a pass beats nobody.
    */
   every?(ms: number, fn: () => void): () => void
+  /** Told of each pass that throws and each failed read, until the loop's signal aborts. */
+  outage?: Pick<TickOutage, `failed`>
 }
 
 /** How often a pass in flight beats the watchdog, well inside the unit's 30-minute `WatchdogSec`. */
@@ -430,7 +433,8 @@ export function chainRoom(
  * the dispatcher. The first skipped beat logs one line per hung part.
  * A failed pass is logged and the loop goes on. A failed read is logged once, until a read
  * succeeds again, which logs `dispatcher: signals readable again`, or the failure's category
- * changes ({@link failureCategory}).
+ * changes ({@link failureCategory}). `outage` is told of each failed pass and of each failed read,
+ * logged or not, but of none once `signal` aborted, since a stop is no failure.
  */
 export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promise<void> {
   const chain = afterChain(deps.log, signal, deps.now)
@@ -486,6 +490,7 @@ async function polling(
         if (after) chain.due(after)
       } catch (error) {
         failed(`pass`, error)
+        if (!signal.aborted) await deps.outage?.failed(failureCategory(error))
       }
     } while (pending && !signal.aborted)
     running = null
@@ -514,6 +519,7 @@ async function polling(
         const category = failureCategory(error)
         if (category !== readFailure) deps.log(`dispatcher: signals not read: ${category}`)
         readFailure = category
+        if (!signal.aborted) await deps.outage?.failed(category)
         if (!signal.aborted) await deps.sleep(POLL_MS)
         continue
       }
@@ -659,10 +665,11 @@ export function batchSessions<T extends { release(): void }>(
  * the merges see a fresh red main, then a tick with
  * `deps`, logged as one short line (`tickLine`, `cli.ts`), then, with the tick committed, the
  * lead runs it decided to start. The briefs reuse the load signals the tick read, so a pass reads
- * each at most once. The pass then ends and answers its after part ({@link afterPass}): the merges,
- * the release steps and the pushes, which the dispatcher runs on its merge chain
- * ({@link afterChain}), so the next pass need not wait for them. It answers `null` when it stopped
- * before its starts.
+ * each at most once. `outage` is told of a tick that committed or failed, not of one skipped for
+ * another tick or stopped by `signal`. The pass then ends and answers its after part
+ * ({@link afterPass}): the merges, the release steps and the pushes, which the dispatcher runs on
+ * its merge chain ({@link afterChain}), so the next pass need not wait for them. It answers `null`
+ * when it stopped before its starts.
  *
  * Once `signal` aborts (the unit's SIGTERM), the pass, and its after part, start no further phase
  * and log one line naming the phase skipped. The phase in hand finishes: a tick refuses its
@@ -683,6 +690,7 @@ export async function startingPass(
     conflictHolds?: Map<string, ConflictHold>
     previousBases?: Map<string, string[]>
     updates?: Map<string, Promise<void>>
+    outage?: TickOutage
   },
   starter: StarterDeps,
   log: (text: string) => void,
@@ -703,6 +711,8 @@ export async function startingPass(
   if (stopped(`the tick`)) return null
   const tick = await runTick({ ...deps, github: stoppingGitHub(deps.github, signal), signal })
   log(`dispatcher: ${tick.line}`)
+  if (tick.committed) deps.outage?.good()
+  else if (tick.failure !== null && !signal.aborted) await deps.outage?.failed(tick.failure)
   // The briefs reuse the tick's reads, so a pass reads each load signal at most once.
   const starts = tick.signals ? { ...starter, signals: tick.signals } : starter
   if (stopped(`the starts`)) return null
@@ -755,9 +765,10 @@ interface AfterDeps {
  * that may open one (`release-bump.ts`), outside the tick's transactions, since the checks, the
  * bump and their pushes take minutes; without it no release moves. Both release steps wait, with
  * one logged line, while the engine's own pause or the start guard holds ({@link releaseWait}):
- * the old engine may run or a deploy rewrites the live code. Last, the trouble pushes
- * (`trouble-pushes.ts`) and the milestone pushes (`milestone-pushes.ts`), from the focus the tick
- * read and its queue rows, and the standstill push of each group that started nothing for hours
+ * the old engine may run or a deploy rewrites the live code. They wait too when that check throws.
+ * Merges that throw are one line, so neither keeps the pushes from going out. Last, the trouble
+ * pushes (`trouble-pushes.ts`) and the milestone pushes (`milestone-pushes.ts`), from the focus the
+ * tick read and its queue rows, and the standstill push of each group that started nothing for hours
  * (`standstill.ts`), through `push`. Without `push` no push goes out, and each pass tries it again.
  */
 async function afterPass(
@@ -769,25 +780,31 @@ async function afterPass(
   if (stopped(`the merges`)) return
   const running = async () => (await readRunningRows(deps.sql)).map(runningRunOf)
   const slots = room ? chainRoom(room, running) : NO_ROOM
-  const deploying = await mergePass(toMerge, {
-    deps,
-    starter,
-    starts,
-    log,
-    ci,
-    mergeMain,
-    checkouts,
-    signal,
-  }, {
-    room: slots,
-    unread,
-    batched: !!tick.sweptAt,
-  })
-  if (deploying && tick.sweptAt) {
-    await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`
+  try {
+    const deploying = await mergePass(toMerge, {
+      deps,
+      starter,
+      starts,
+      log,
+      ci,
+      mergeMain,
+      checkouts,
+      signal,
+    }, {
+      room: slots,
+      unread,
+      batched: !!tick.sweptAt,
+    })
+    if (deploying && tick.sweptAt) {
+      await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`
+    }
+  } catch (error) {
+    log(`dispatcher: merge step failed: ${failureCategory(error)}`)
   }
   if (stopped(`the release steps`)) return
-  const wait = await releaseWait(deps.sql, starter, deps.now())
+  const wait = await releaseWait(deps.sql, starter, deps.now()).catch((error) =>
+    `they could not be checked: ${failureCategory(error)}`
+  )
   if (wait) log(`dispatcher: release steps wait: ${wait}`)
   else {
     if (room && !room.stop && !signal.aborted) {

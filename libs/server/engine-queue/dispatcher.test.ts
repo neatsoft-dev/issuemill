@@ -25,6 +25,7 @@ import {
 } from "./dispatcher.ts"
 import type { RoomState } from "./merge-green.ts"
 import type { StarterDeps } from "./starter.ts"
+import type { TickOutage } from "./tick-outage.ts"
 import { anotherRunWorks } from "./queue.ts"
 import { ceilingReached } from "./room.ts"
 import { inputs, running as runningRun } from "./testing/inputs.ts"
@@ -529,8 +530,13 @@ Deno.test(`each poll does its push work, even one with no pass, and a failure is
 /**
  * Runs one poll per entry of `reads`: a code makes that read fail with a {@link secret} of that
  * code, `null` reads free signals. Returns the log; a pass that throws `passError` logs it too.
+ * `outage` is told of the failures.
  */
-async function readLog(reads: (string | null)[], passError?: string): Promise<string[]> {
+async function readLog(
+  reads: (string | null)[],
+  passError?: string,
+  outage?: TickOutage,
+): Promise<string[]> {
   const controller = new AbortController()
   const log: string[] = []
   let now = 0
@@ -549,6 +555,7 @@ async function readLog(reads: (string | null)[], passError?: string): Promise<st
       return Promise.resolve()
     },
     log: (text) => log.push(text),
+    outage,
   }, controller.signal)
   return log
 }
@@ -592,6 +599,55 @@ Deno.test(`a failed pass is logged and does not hide a read failure of its categ
     `dispatcher: pass failed: not found`,
     NOT_FOUND,
   ])
+})
+
+/** An outage that notes the causes it is told; a good tick is no part of the loop. */
+function outageLog() {
+  const causes: string[] = []
+  const outage: TickOutage = {
+    good: () => {
+      throw new Error(`the loop reports no good tick`)
+    },
+    failed: (cause) => {
+      causes.push(cause)
+      return Promise.resolve()
+    },
+  }
+  return { causes, outage }
+}
+
+Deno.test(`every failed read counts towards an outage, also one the log leaves out`, async () => {
+  const { causes, outage } = outageLog()
+  const log = await readLog([`ENOENT`, `ENOENT`, `ECONNRESET`, null], undefined, outage)
+  expect(log).toEqual([NOT_FOUND, NO_CONNECTION, `dispatcher: signals readable again`])
+  expect(causes).toEqual([`not found`, `not found`, `connection failed`])
+})
+
+Deno.test(`a pass that throws counts towards an outage`, async () => {
+  const { causes, outage } = outageLog()
+  await readLog([null, null, null], `ENOENT`, outage)
+  expect(causes).toEqual([`not found`])
+})
+
+Deno.test(`a read and a pass that fail once the loop is stopped count towards no outage`, async () => {
+  const { causes, outage } = outageLog()
+  expect(await readLog([`ENOENT`], undefined, outage)).toEqual([NOT_FOUND])
+  const controller = new AbortController()
+  const log: string[] = []
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals([])),
+    pass: () => {
+      controller.abort()
+      return Promise.reject(secret(`ENOENT`))
+    },
+    now: () => 0,
+    sleep: () => Promise.resolve(),
+    log: (text) => log.push(text),
+    outage,
+  }, controller.signal)
+  expect(log).toEqual([`dispatcher: pass failed: not found`])
+  expect(causes).toEqual([])
 })
 
 Deno.test(`a standby start that throws is logged by category, and the loop goes on`, async () => {

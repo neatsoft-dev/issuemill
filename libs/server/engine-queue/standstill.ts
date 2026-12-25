@@ -157,7 +157,7 @@ export function fixLine(
 }
 
 /** `at` in the engine's zone: `HH:MM`, with its date when it is not `now`'s engine day. */
-function localTime(at: Date, now: Date): string {
+export function localTime(at: Date, now: Date): string {
   const zone = engineTimeZone()
   const time = new Intl.DateTimeFormat(`en-GB`, {
     timeZone: zone,

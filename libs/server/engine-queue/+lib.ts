@@ -246,6 +246,7 @@ export {
   type TickResult,
   UNREAD_PULLS,
 } from "./tick.ts"
+export { hostTickOutage } from "./tick-outage.ts"
 export { CI_STUCK_KEY, hostTroubleDeps, sqlMarks } from "./trouble-pushes.ts"
 export {
   type AccountExec,

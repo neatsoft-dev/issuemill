@@ -18,6 +18,7 @@ import {
   giveBackItem,
   giveBackParked,
   hostMilestoneDeps,
+  hostTickOutage,
   hostTroubleDeps,
   insertDecisions,
   LEAD_LEASE_MS,
@@ -64,6 +65,7 @@ import {
   usageRefresher,
   usageStore,
   watchedRepos,
+  withTickLock,
 } from "@server/engine-queue/+lib.ts"
 import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
@@ -5235,6 +5237,205 @@ Deno.test(`a pass stopped during a merge, after its starts, finishes it and runs
     expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
     expect(pass.started.map((input) => input.issue)).toEqual([ISSUE])
     expect(pass.bumped).toBe(false)
+  })
+})
+
+// The outage push (docs/engine-queue.md, "Trouble pushes"): what each pass tells of its tick.
+
+/** An outage that notes what it is told, in order. */
+function outageLog() {
+  const told: string[] = []
+  return {
+    told,
+    outage: {
+      good: () => void told.push(`good`),
+      failed: (cause: string) => {
+        told.push(cause)
+        return Promise.resolve()
+      },
+    },
+  }
+}
+
+Deno.test(`a pass whose tick commits reports a good tick`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `acme/shop`, 1)
+    const { told, outage } = outageLog()
+    const { deps } = starter(sql, () => Promise.resolve())
+    await passUntilStarts({ ...tickDeps(sql, NOW), outage }, deps, () => {})
+    expect(told).toEqual([`good`])
+  })
+})
+
+Deno.test(`a pass GitHub refuses the focus read of reports a failed tick with GitHub's cause`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `acme/shop`, 1)
+    const fake = shopGh()
+    const github = ghCli((argv, options) =>
+      argv[1] === `issue` && argv[2] === `list`
+        ? Promise.resolve({
+          success: false,
+          code: 1,
+          stdout: ``,
+          stderr: `HTTP 401: Bad credentials (https://api.github.com/graphql)`,
+        })
+        : fake.exec(argv, options)
+    )
+    const { told, outage } = outageLog()
+    const log: string[] = []
+    const { deps } = starter(sql, () => Promise.resolve())
+    await passUntilStarts({ ...tickDeps(sql, NOW), github, outage }, deps, (text) => log.push(text))
+    expect(log).toEqual([`dispatcher: tick failed: GitHub: not signed in`])
+    expect(told).toEqual([`GitHub: not signed in`])
+  })
+})
+
+Deno.test(`a pass whose tick another tick holds back reports neither a good nor a failed one`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `acme/shop`, 1)
+    const { told, outage } = outageLog()
+    const log: string[] = []
+    const { deps } = starter(sql, () => Promise.resolve())
+    await withTickLock(sql, async () => {
+      await passUntilStarts({ ...tickDeps(sql, NOW), outage }, deps, (text) => log.push(text))
+    }, () => {})
+    expect(log).toEqual([`dispatcher: tick skipped: another tick runs`])
+    expect(told).toEqual([])
+  })
+})
+
+Deno.test(`a pass stopped during its tick reports neither a good nor a failed one`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `acme/shop`, 1)
+    const fake = shopGh()
+    const stop = new AbortController()
+    const github = ghCli((argv, options) => {
+      if (argv[1] === `issue` && argv[2] === `list`) stop.abort()
+      return fake.exec(argv, options)
+    })
+    const { told, outage } = outageLog()
+    const log: string[] = []
+    const { deps } = starter(sql, () => Promise.resolve())
+    await passUntilStarts(
+      { ...tickDeps(sql, NOW), github, outage },
+      deps,
+      (text) => log.push(text),
+      undefined,
+      undefined,
+      undefined,
+      null,
+      undefined,
+      stop.signal,
+    )
+    expect(log[0]).toMatch(/^dispatcher: tick failed: .*stopping/)
+    expect(told).toEqual([])
+  })
+})
+
+Deno.test(`the outage push counts from the newest tick in tick_passes, and a restart sends no second one`, async () => {
+  await withSchema(async (sql) => {
+    const ago = (min: number) => new Date(NOW.getTime() - min * 60_000)
+    for (const at of [ago(300), ago(50), ago(200)]) {
+      await sql`INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts)
+        VALUES (${uuidV7()}, ${at}, 1, '{}')`
+    }
+    const pushes: Push[] = []
+    const push: Pusher = (sent) => {
+      pushes.push(sent)
+      return Promise.resolve({ sent: true, detail: `sent` })
+    }
+    const log: string[] = []
+    /** A dispatcher that starts at `from` and fails every minute until `to`, minutes after NOW. */
+    const failing = async (from: number, to: number) => {
+      let now = ago(-from)
+      const outage = hostTickOutage(sql, push, () => now, (text) => log.push(text))
+      for (let min = from; min <= to; min++) {
+        now = ago(-min)
+        await outage.failed(`GitHub: not signed in`)
+      }
+    }
+    // The newest tick is 50 minutes old, so its hour is over at minute 10, the streak's too.
+    await failing(0, 9)
+    expect(pushes).toEqual([])
+    await failing(0, 10)
+    expect(pushes.length).toBe(1)
+    expect(await sqlMarks(sql).get(`no_tick`)).toBe(ago(-10).toISOString())
+    await failing(11, 60)
+    expect(pushes.length).toBe(1)
+    expect(log).toEqual([`tick-outage: push: sent`])
+  })
+})
+
+/**
+ * The after part of a live pass that could not read what blocks its one queued issue, so it owes a
+ * trouble push and its group stands still; `broken` changes what the after part finds.
+ */
+async function troubledAfterPass(
+  sql: postgres.Sql,
+  extra: { batch?: Parameters<typeof passUntilStarts>[0][`batch`] },
+  broken: (deps: StarterDeps) => void = () => {},
+) {
+  await liveShop(sql)
+  await freshUsage(sql, NOW)
+  const fake = shopGh()
+  fake.failing.add(`blocked_by ${ISSUE}`)
+  const log: string[] = []
+  const pushes: string[] = []
+  let bumped = false
+  const { deps } = starter(sql, () => Promise.resolve())
+  const after = await passUntilStarts(
+    { ...tickDeps(sql, NOW), github: ghCli(fake.exec), ...extra },
+    deps,
+    (text) => log.push(text),
+    undefined,
+    (push) => {
+      pushes.push(push.title)
+      return Promise.resolve({ sent: true, detail: `sent` })
+    },
+    undefined,
+    { exec: fake.exec, home: `/home/me` },
+    () => {
+      bumped = true
+      return Promise.resolve([])
+    },
+  )
+  broken(deps)
+  await after!()
+  return { log, pushes, bumped }
+}
+
+Deno.test(`a merge step that throws is logged, and the release steps, trouble and standstill pushes still run`, async () => {
+  await withSchema(async (sql) => {
+    const { log, pushes, bumped } = await troubledAfterPass(sql, {
+      batch: {
+        reserve: () => Promise.reject(new Error(`private-value-2279`)),
+        scratch: {} as ScratchPorts,
+        publications: new Map(),
+        deferred: new Map(),
+      },
+    })
+    expect(log).toContain(`dispatcher: merge step failed: unexpected error`)
+    expect(log.join(`\n`)).not.toContain(`private-value-2279`)
+    expect(bumped).toBe(true)
+    expect(pushes.length).toBeGreaterThan(0)
+    expect(log.some((line) => line.startsWith(`standstill: `) && line.includes(`opened: `)))
+      .toBe(true)
+  })
+})
+
+Deno.test(`a release step check that throws runs no release step, and the pushes still run`, async () => {
+  await withSchema(async (sql) => {
+    const { log, pushes, bumped } = await troubledAfterPass(sql, {}, (deps) => {
+      // An error with no text at all, so the guard's own catch throws while it words its answer.
+      deps.deployRefusal = () => Promise.reject(Object.create(null))
+    })
+    expect(log).toContain(
+      `dispatcher: release steps wait: they could not be checked: code or data fault`,
+    )
+    expect(bumped).toBe(false)
+    expect(pushes.length).toBeGreaterThan(0)
+    expect(log.some((line) => line.startsWith(`standstill: `) && line.includes(`opened: `)))
+      .toBe(true)
   })
 })
 

@@ -54,6 +54,7 @@ import {
   giveBackParked,
   hostLibraryUpgradeDeps,
   hostSeedSyncDeps,
+  hostTickOutage,
   hourlyLibraryUpgrades,
   hourlySeedSyncs,
   jsrLatest,
@@ -289,6 +290,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     ]
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)
+    const outage = hostTickOutage(sql, push, () => new Date(), console.error)
     const pushes = async () => {
       await pushStatePoll({
         env: processEnv,
@@ -357,6 +359,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       },
       refreshUsage: usagePoll({ record: recordAccounts, refresh, log: console.error }),
       pushes,
+      outage,
       read: () => readSignals(sql),
       pass: async (replaceStandby) => {
         for (const line of await sweep()) console.log(`sweep: ${line}`)
@@ -364,7 +367,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         await libraryUpgrades()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
-          { ...tick, replaceStandby, mainQueue, conflictHolds, previousBases, updates },
+          { ...tick, replaceStandby, mainQueue, conflictHolds, previousBases, updates, outage },
           starter,
           console.log,
           hostCiReads(),
