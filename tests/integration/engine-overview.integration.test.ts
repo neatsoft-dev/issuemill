@@ -82,10 +82,10 @@ async function mirrored(sql: postgres.Sql, insert = insertOverviewFixture) {
 }
 
 /** Waits until `check` holds, for at most `ms`; the notification arrives on its own connection. */
-async function until(check: () => boolean, ms = 5000): Promise<void> {
+async function until(check: () => boolean, ms = 30_000): Promise<void> {
   const deadline = Date.now() + ms
   while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out after ${ms} ms`)
+    if (Date.now() > deadline) throw new Error(`timed out after ${ms} ms waiting for ${check}`)
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
 }
@@ -501,7 +501,7 @@ Deno.test(`the panel shares one overview read in flight and keeps one per scope,
       return await (await app.request(`/engine/overview`)).json()
     }
     const both = Promise.all([panel(allId), panel(allId), admin(allId)])
-    await until(() => gets >= 2, 1000)
+    await until(() => gets >= 2)
     release.resolve()
     const [panelAll, panelAgain, adminAll] = await both
     expect(gets).toBe(2)

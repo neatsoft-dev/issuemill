@@ -339,9 +339,9 @@ export const GROUPS: TestGroup[] = [
     paths: [`tests/e2e-local-slot.test.ts`],
   },
   // The process-group spawner starts real detached children and signals their groups, which Deno
-  // allows only with the whole `--allow-run`.
+  // allows only with the whole `--allow-run`. Its scripts write their pids to a file in /tmp.
   {
-    flags: [`--allow-run`],
+    flags: [`--allow-run`, `--allow-read=/tmp`, `--allow-write=/tmp`],
     paths: [`infra/scripts/process-group.test.ts`],
   },
   // The update's failed handler runs under sh with a fake deno, in a temporary home, and the units'

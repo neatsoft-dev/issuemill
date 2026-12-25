@@ -2,9 +2,7 @@
 # one line per test file: the count, then the path. These existed when the check came
 # (spy4x/issuemill#1192); a file over its count fails the check. Lower a count when a fix removes
 # a bound, and never raise one: count the work (calls, rows, bytes) instead of timing it.
-3 infra/scripts/process-group.test.ts
 1 libs/domain/notes/+lib.test.ts
-1 libs/server/engine-queue/pin-bump.test.ts
 5 libs/server/engine-queue/refs.test.ts
 1 libs/ui/digests-screen.test.tsx
 1 libs/ui/happy-dom.test.tsx

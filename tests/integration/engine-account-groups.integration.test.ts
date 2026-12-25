@@ -28,6 +28,7 @@ import {
   otherGroup,
 } from "./engine-groups.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Groups own accounts and projects (docs/engine-projects.md, "Groups"), on a real Postgres:
@@ -40,32 +41,9 @@ import { applyMigrations, migrationNames } from "./migrations.ts"
 const NOW = new Date(`2026-11-28T10:00:00.000Z`)
 const MIGRATION = `t_2026_11_27_221054_group_accounts.sql`
 
-/**
- * Runs `body` on a fresh schema with the migrations before {@link MIGRATION} applied, or every
- * migration when `all`: `sql` as the scripts connect, `app` as the API does (camel).
- */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-  all = true,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_account_groups_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = migrationNames()
-    await applyMigrations(sql, all ? names : names.slice(0, names.indexOf(MIGRATION)))
-    await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4, appMax: 4 })
+/** The migrations before {@link MIGRATION}. */
+const BEFORE = migrationNames().slice(0, migrationNames().indexOf(MIGRATION))
 
 /** A person of `role`, as the users table holds them. */
 async function person(sql: postgres.Sql, role: UserRole): Promise<number> {
@@ -118,7 +96,7 @@ const AFTER = {
 }
 
 Deno.test(`the migration puts every account and project in the owner's group, each project on the account it had`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const owner = await person(sql, UserRole.ADMIN)
     const member = await person(sql, UserRole.VIEWER)
     // A group of someone else, older than the owner's, must not be picked.
@@ -133,11 +111,11 @@ Deno.test(`the migration puts every account and project in the owner's group, ea
       { name: `Other` },
       { name: `Personal` },
     ])
-  }, false)
+  }, BEFORE)
 })
 
 Deno.test(`the migration makes the owner a Personal group when they own none`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const owner = await person(sql, UserRole.ADMIN)
     await liveShaped(sql)
     await applyMigrations(sql, [MIGRATION])
@@ -149,14 +127,14 @@ Deno.test(`the migration makes the owner a Personal group when they own none`, a
     ).toEqual([
       { name: `Personal`, owner_user_id: owner, user_id: owner, role: 4 },
     ])
-  }, false)
+  }, BEFORE)
 })
 
 Deno.test(`the migration refuses engine data with no administrator to own it`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await liveShaped(sql)
     await expect(applyMigrations(sql, [MIGRATION])).rejects.toThrow(`no administrator`)
-  }, false)
+  }, BEFORE)
 })
 
 Deno.test(`the database refuses a project on an account of another group`, async () => {

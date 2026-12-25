@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { GROUP_LIMIT_SET_EVENT } from "@domain/engine"
@@ -31,6 +29,7 @@ import {
   otherGroup,
 } from "./engine-groups.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Each group's daily limit (docs/engine-budget.md, "A group's daily limit"), on a real Postgres:
@@ -44,32 +43,9 @@ import { applyMigrations, migrationNames } from "./migrations.ts"
 const NOW = new Date(`2026-11-28T10:00:00.000Z`)
 const MIGRATION = `t_2026_11_28_005316_group_daily_limits.sql`
 
-/**
- * Runs `body` on a fresh schema with the migrations before {@link MIGRATION} applied, or every
- * migration when `all`: `sql` as the scripts connect, `app` as the API does (camel).
- */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-  all = true,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_group_limits_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = migrationNames()
-    await applyMigrations(sql, all ? names : names.slice(0, names.indexOf(MIGRATION)))
-    await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4, appMax: 4 })
+/** The migrations before {@link MIGRATION}. */
+const BEFORE = migrationNames().slice(0, migrationNames().indexOf(MIGRATION))
 
 /** A person of `role`, as the users table holds them. */
 async function person(sql: postgres.Sql, role: UserRole): Promise<number> {
@@ -122,7 +98,7 @@ Deno.test(`the migration gives every existing group the engine-wide budget in fo
     [`$300 with nothing set`, () => Promise.resolve(), 300],
   ]
   for (const [name, before, usd] of cases) {
-    await withSchema(async (sql) => {
+    await withFreshSchema(async (sql) => {
       const owner = await person(sql, UserRole.ADMIN)
       const member = await person(sql, UserRole.VIEWER)
       await group(sql, `Personal`, owner)
@@ -133,7 +109,7 @@ Deno.test(`the migration gives every existing group the engine-wide budget in fo
         { name: `Client`, usd, updated_by: member },
         { name: `Personal`, usd, updated_by: owner },
       ])
-    }, false)
+    }, BEFORE)
   }
 })
 

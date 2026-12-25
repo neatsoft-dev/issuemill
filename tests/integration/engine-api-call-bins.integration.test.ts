@@ -9,6 +9,7 @@ import { zonedDateTime } from "@spy4x/time/tz"
 import { readDailyIn } from "@server/engine-overview/daily.ts"
 import { viewDaily } from "./daily-spend.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * `engine_api_call_bins`, the rollup the overview's daily spend reads (spy4x/issuemill#1265), stays
@@ -24,38 +25,30 @@ const MIGRATION = `t_2026_12_22_074650_engine_api_call_bins.sql`
 const TZ = TEST_INSTALL.timeZone
 const DAYS = [`2026-11-28`, `2026-11-29`, `2026-11-30`]
 
-/**
- * A schema of its own with `names` applied (every migration by default), dropped afterwards.
- * `connect` opens one more connection on it.
- */
-async function withSchema(
+const { withSchema, withFreshSchema } = migratedSchema({ max: 1 })
+
+/** {@link withSchema}, whose `connect` opens one more connection on the case's schema. */
+async function withConnections(
   body: (sql: postgres.Sql, connect: () => postgres.Sql) => Promise<void>,
-  names?: readonly string[],
 ): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_api_call_bins_test_${uuidV7().replaceAll(`-`, ``)}`
-  const clients: postgres.Sql[] = []
-  const connect = () => {
-    const client = postgres({
-      ...settings,
-      max: 1,
-      connection: { options: `-c search_path=${schema}` },
-      onnotice: () => {},
-    })
-    clients.push(client)
-    return client
-  }
-  const sql = connect()
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, names)
-    await body(sql, connect)
-  } finally {
-    for (const client of clients) await client.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
+  await withSchema(async (sql, _app, schema) => {
+    const clients: postgres.Sql[] = []
+    const connect = () => {
+      const client = postgres({
+        ...buildPostgresOptions(requireDbConnection()),
+        max: 1,
+        connection: { options: `-c search_path=${schema}` },
+        onnotice: () => {},
+      })
+      clients.push(client)
+      return client
+    }
+    try {
+      await body(sql, connect)
+    } finally {
+      for (const client of clients) await client.end({ timeout: 5 })
+    }
+  })
 }
 
 /** A session that is interactive, or a subagent's when `subagent`; answers its id. */
@@ -338,7 +331,7 @@ Deno.test(`the migration counts the calls written before it`, async () => {
   const names = migrationNames()
   expect(names).toContain(MIGRATION)
   const before = names.slice(0, names.indexOf(MIGRATION))
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await seed(sql)
     await applyMigrations(sql, names.slice(names.indexOf(MIGRATION)))
     expect((await bins(sql)).length).toBeGreaterThan(0)
@@ -374,7 +367,7 @@ async function twoCalls(sql: postgres.Sql): Promise<[Call, Call]> {
 }
 
 Deno.test(`two transactions inserting a session's calls in opposite order both commit`, async () => {
-  await withSchema(async (sql, connect) => {
+  await withConnections(async (sql, connect) => {
     const [one, two] = await twoCalls(sql)
     // Other calls in the same two bins, so the two share only rows of the rollup.
     const others = [{ ...two, id: `two-b` }, { ...one, id: `one-b` }] as const
@@ -385,7 +378,7 @@ Deno.test(`two transactions inserting a session's calls in opposite order both c
 })
 
 Deno.test(`two transactions upserting the same calls in opposite order both commit`, async () => {
-  await withSchema(async (sql, connect) => {
+  await withConnections(async (sql, connect) => {
     const calls = await twoCalls(sql)
     await insert(sql, calls)
     const [one, two] = calls
@@ -426,7 +419,7 @@ Deno.test(`a rebuild repairs a rollup that missed writes, and a rerun leaves it`
 })
 
 Deno.test(`a rebuild waits for an open writer and counts its calls`, async () => {
-  await withSchema(async (sql, connect) => {
+  await withConnections(async (sql, connect) => {
     const [one, two] = await twoCalls(sql)
     await insert(sql, [one])
     const writer = connect()

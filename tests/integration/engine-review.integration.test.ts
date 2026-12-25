@@ -205,6 +205,21 @@ Deno.test(`a run named review that is not a review run (write mode, or no review
   })
 })
 
+/**
+ * Waits until `check` holds while `first` runs. Throws the error of `first`, or `never` when it
+ * ends or 30 s pass without `check` holding.
+ */
+async function whileRunning(first: Promise<unknown>, check: () => boolean, never: string) {
+  const deadline = Date.now() + 30_000
+  while (!check()) {
+    const ended = await Promise.race([
+      first.then(() => true),
+      new Promise<boolean>((ok) => setTimeout(() => ok(false), 10)),
+    ])
+    if (!check() && (ended || Date.now() > deadline)) throw new Error(never)
+  }
+}
+
 Deno.test(`two reviews of one project run one after the other inside the lock`, async () => {
   await withSchema(async (sql) => {
     const { exclusive } = reviewReads(sql, () => T0)
@@ -216,7 +231,11 @@ Deno.test(`two reviews of one project run one after the other inside the lock`, 
       await held
       order.push(`first out`)
     })
-    while (order.length === 0) await new Promise((resolve) => setTimeout(resolve, 10))
+    await whileRunning(first, () => order.length > 0, `the first review never entered the lock`)
+      .catch((error) => {
+        release()
+        throw error
+      })
     const second = exclusive(`seed`, () => Promise.resolve(order.push(`second in`)))
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(order).toEqual([`first in`])
@@ -236,7 +255,11 @@ Deno.test(`reviews of different projects do not wait on each other`, async () =>
       entered = true
       await held
     })
-    while (!entered) await new Promise((resolve) => setTimeout(resolve, 10))
+    await whileRunning(first, () => entered, `the held review never entered the lock`)
+      .catch((error) => {
+        release()
+        throw error
+      })
     expect(await exclusive(`ledger`, () => Promise.resolve(`ran`))).toBe(`ran`)
     release()
     await first

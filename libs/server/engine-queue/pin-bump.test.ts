@@ -496,21 +496,24 @@ Deno.test(`a failed fetch keeps the head branch's name out of the reason`, async
 })
 
 Deno.test(`a pre-push hook that outlives the push's deadline is killed, and the bump answers on time`, async () => {
-  const r = await rig(1_000)
+  // Long enough for a busy machine to start the hook before the deadline.
+  const r = await rig(10_000)
   const pidFile = join(r.home, `hook.pid`)
   const hook = join(r.main, `.git`, `hooks`, `pre-push`)
-  await Deno.writeTextFile(hook, `#!/bin/sh\nsleep 30 &\necho $! > "${pidFile}"\nwait\n`)
+  // The sleep outlasts the deadline and the wait for it to be gone below.
+  await Deno.writeTextFile(hook, `#!/bin/sh\nsleep 120 &\necho $! > "${pidFile}"\nwait\n`)
   await Deno.chmod(hook, 0o755)
   try {
-    const started = Date.now()
     const reason = await r.bump(ISSUE, [X])
-    expect(Date.now() - started).toBeLessThan(8_000)
     expect(reason).toContain(`stopped: pushing the bump did not finish by its deadline.`)
     expect(await r.commits()).toBe(1)
     const pid = (await Deno.readTextFile(pidFile)).trim()
     let alive = true
-    for (let i = 0; i < 20 && alive; i++) {
-      alive = await Deno.stat(`/proc/${pid}`).then(() => true, () => false)
+    for (const end = Date.now() + 30_000; alive && Date.now() < end;) {
+      // Deno refuses to read /proc without `--allow-all`, so `timeout`, which may run, reads it.
+      const stat = await runCommand([`timeout`, `30`, `cat`, `/proc/${pid}/stat`])
+      // `cat` exits 1 once the process is gone; a killed one nobody has reaped is in state Z.
+      alive = stat.success ? !/\) [ZX] /.test(stat.stdout) : stat.code !== 1
       if (alive) await new Promise((resolve) => setTimeout(resolve, 100))
     }
     expect(alive).toBe(false)

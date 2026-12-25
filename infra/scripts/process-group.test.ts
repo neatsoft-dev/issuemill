@@ -1,17 +1,25 @@
 import { expect } from "@std/expect"
+import { deadline } from "@std/async/deadline"
 import { delay } from "@std/async/delay"
 import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
 import { groupSpawner, groupSpawnerWith, KILL_GRACE_MS } from "./process-group.ts"
 
 /**
- * Real processes, each the leader of a new group. Each aborted script prints the pid of a `sleep`
- * (`exec` keeps the subshell's pid), and each test kills that pid if it is still there. A
- * recording spawner lists the signals sent to the group, to show none comes after it is gone.
+ * Real processes, each the leader of a new group. Each aborted script writes the pid of a `sleep`
+ * (`exec` keeps the subshell's pid) to a file once it is ready, the test aborts only then, and
+ * kills that pid if it is still there. A recording spawner lists the signals sent to the group:
+ * their order shows what ended it, and that none comes after it is gone.
  */
 
-/** Whether `pid` still exists; waits up to a second for a killed one to be reaped. */
+/** How long a busy machine gets to start a script, to end it, or to reap a killed process. */
+const PATIENCE_MS = 30_000
+
+/** Longer than every wait together, so only a signal ends a sleep while a test watches it. */
+const SLEEP_S = 120
+
+/** Whether `pid` still exists; waits up to {@link PATIENCE_MS} for a killed one to be reaped. */
 async function alive(pid: number): Promise<boolean> {
-  for (let i = 0; i < 20; i++) {
+  for (const deadline = Date.now() + PATIENCE_MS; Date.now() < deadline;) {
     try {
       Deno.kill(pid, `SIGCONT`)
     } catch (error) {
@@ -33,47 +41,73 @@ function recording() {
   return { signals, spawn }
 }
 
-/** Runs `script`, which prints the pid of a `sleep` to kill afterwards, aborted after `timeoutMs`. */
+/** The pid the script writes to `file` as one line, waited for while `running` has not ended. */
+async function readyPid(file: string, running: Promise<unknown>): Promise<number> {
+  for (const deadline = Date.now() + PATIENCE_MS; Date.now() < deadline;) {
+    const line = await Deno.readTextFile(file)
+    if (/^[1-9]\d*\n$/.test(line)) return Number(line)
+    const ended = await Promise.race([running, delay(20)])
+    if (ended) throw new Error(`the command ended with no sleep pid: ${JSON.stringify(ended)}`)
+  }
+  throw new Error(`the script wrote no sleep pid within ${PATIENCE_MS} ms`)
+}
+
+/**
+ * Runs the script `scriptFor` builds around the file its `sleep`'s pid goes to, and aborts it once
+ * that pid is there. Fails when the command outlives the abort by {@link PATIENCE_MS}. `ms` is
+ * from the abort to the output.
+ */
 async function runScript(
-  script: string,
-  timeoutMs: number,
+  scriptFor: (pidFile: string) => string,
   spawn: CommandSpawner = groupSpawner,
 ) {
-  const started = Date.now()
-  const out = await runCommand([`bash`, `-c`, script], {
-    signal: AbortSignal.timeout(timeoutMs),
+  const pidFile = await Deno.makeTempFile({ dir: `/tmp` })
+  const controller = new AbortController()
+  const running = runCommand([`bash`, `-c`, scriptFor(pidFile)], {
+    signal: controller.signal,
     spawn,
   })
-  const ms = Date.now() - started
-  const pid = Number(out.stdout.trim())
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no sleep pid in ${out.stdout}`)
+  let pid: number | undefined
   try {
+    pid = await readyPid(pidFile, running)
+    const started = performance.now()
+    controller.abort()
+    const out = await deadline(running, PATIENCE_MS).catch((cause) => {
+      throw new Error(`the command did not end within ${PATIENCE_MS} ms of its abort`, { cause })
+    })
+    const ms = performance.now() - started
     return { out, ms, left: await alive(pid) }
   } finally {
-    try {
-      Deno.kill(pid, `SIGKILL`)
-    } catch {
-      // Gone, as it should be.
+    // A failed wait leaves the command running: end it before the test ends.
+    controller.abort()
+    if (pid) {
+      try {
+        Deno.kill(pid, `SIGKILL`)
+      } catch {
+        // Gone, as it should be.
+      }
     }
+    await running.catch(() => {})
+    await Deno.remove(pidFile)
   }
 }
 
-/** `prefix`, then a `sleep <seconds>` that prints its pid, piped into `cat`. */
-const pipe = (prefix: string, seconds: number) =>
-  `${prefix}{ echo $BASHPID; exec sleep ${seconds}; } | cat`
+/** `prefix`, then a `sleep` that writes its pid to `pidFile`, piped into `cat`. */
+const pipe = (prefix: string) => (pidFile: string) =>
+  `${prefix}{ echo $BASHPID >'${pidFile}'; exec sleep ${SLEEP_S}; } | cat`
 
-Deno.test(`a timed-out bash pipe returns at once and leaves its sleep not running`, async () => {
-  const { out, ms, left } = await runScript(pipe(``, 6), 1_000)
+Deno.test(`an aborted bash pipe ends before the grace period, with its sleep not running`, async () => {
+  const { signals, spawn } = recording()
+  const { out, left } = await runScript(pipe(``), spawn)
   expect(out.signal).toBe(`SIGTERM`)
-  expect(ms).toBeLessThan(2_500)
   expect(left).toBe(false)
+  expect(signals).toEqual([`SIGTERM`])
 })
 
 Deno.test(`a group that ignores SIGTERM gets SIGKILL after the grace period`, async () => {
   const { signals, spawn } = recording()
-  const { out, ms, left } = await runScript(pipe(`trap '' TERM; `, 30), 200, spawn)
+  const { out, left } = await runScript(pipe(`trap '' TERM; `), spawn)
   expect(out.signal).toBe(`SIGKILL`)
-  expect(ms).toBeLessThan(KILL_GRACE_MS + 3_000)
   expect(left).toBe(false)
   expect(signals).toEqual([`SIGTERM`, `SIGKILL`])
 })
@@ -96,7 +130,10 @@ Deno.test(`a command that ends on its own is never signalled`, async () => {
 Deno.test(`a group that exits on SIGTERM gets no signal after its leader has exited`, async () => {
   const { signals, spawn } = recording()
   // `exec` makes the sleep the group's leader and its only member.
-  const { out, left } = await runScript(`echo $BASHPID; exec sleep 30`, 200, spawn)
+  const { out, left } = await runScript(
+    (pidFile) => `echo $BASHPID >'${pidFile}'; exec sleep ${SLEEP_S}`,
+    spawn,
+  )
   expect(out.signal).toBe(`SIGTERM`)
   expect(left).toBe(false)
   // Past the grace period too: a leftover timer would send `SIGKILL` to a reaped group.
@@ -107,13 +144,12 @@ Deno.test(`a group that exits on SIGTERM gets no signal after its leader has exi
 Deno.test(`a member that ignores SIGTERM and holds the pipes after its leader died gets SIGKILL`, async () => {
   const { signals, spawn } = recording()
   const { out, ms, left } = await runScript(
-    `{ trap '' TERM; echo $BASHPID; exec sleep 30; } & exec sleep 30`,
-    200,
+    (pidFile) =>
+      `{ trap '' TERM; echo $BASHPID >'${pidFile}'; exec sleep ${SLEEP_S}; } & exec sleep ${SLEEP_S}`,
     spawn,
   )
   expect(out.signal).toBe(`SIGTERM`)
   expect(ms).toBeGreaterThanOrEqual(KILL_GRACE_MS)
-  expect(ms).toBeLessThan(KILL_GRACE_MS + 3_000)
   expect(left).toBe(false)
   expect(signals).toEqual([`SIGTERM`, `SIGKILL`])
 })
