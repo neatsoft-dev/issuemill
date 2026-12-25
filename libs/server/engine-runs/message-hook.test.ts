@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { AGY_HOOKS, agyHookScript } from "./agy.ts"
-import { fetchHookCommand, messageHookCommand } from "./claude-args.ts"
+import { fetchHookCommand, filingHookCommand, messageHookCommand } from "./claude-args.ts"
 import { messageFile, messageText } from "./message-request.ts"
 
 /** Runs `args` in `sh` with `stdin`; a hook that exits without reading it breaks the pipe. */
@@ -226,10 +226,10 @@ Deno.test(`the owner's hooks.json entry in the docs is the one the engine expect
 
 const HOST = `example.com`
 
-/** Runs the fetch hook with `sh -c` and `stdin` as Claude Code does: its exit code and outputs. */
-async function runFetchHook(stdin: string) {
+/** Runs a hook with `sh -c` and `stdin` as Claude Code does: its exit code and its two outputs. */
+async function runToolHook(command: string, stdin: string) {
   const child = new Deno.Command(`sh`, {
-    args: [`-c`, fetchHookCommand([HOST])],
+    args: [`-c`, command],
     stdin: `piped`,
     stdout: `piped`,
     stderr: `piped`,
@@ -242,15 +242,18 @@ async function runFetchHook(stdin: string) {
   return { code: out.code, stdout: decode(out.stdout), stderr: decode(out.stderr) }
 }
 
-/** The compact JSON Claude Code sends the hook before a `WebFetch`. */
-const fetchCall = (toolInput: Record<string, string>) =>
+const runFetchHook = (stdin: string) => runToolHook(fetchHookCommand([HOST]), stdin)
+
+/** The compact JSON Claude Code sends the hook before a call of `tool`. */
+const toolCall = (tool: string, toolInput: Record<string, string>) =>
   JSON.stringify({
     session_id: `s`,
     permission_mode: `dontAsk`,
     hook_event_name: `PreToolUse`,
-    tool_name: `WebFetch`,
+    tool_name: tool,
     tool_input: toolInput,
   })
+const fetchCall = (toolInput: Record<string, string>) => toolCall(`WebFetch`, toolInput)
 
 Deno.test(`the fetch hook lets a page on the product's host through, saying nothing`, async () => {
   for (const url of [`https://${HOST}`, `https://${HOST}/`, `https://${HOST}/pricing?x=1`]) {
@@ -286,5 +289,120 @@ Deno.test(`the fetch hook refuses every other address, with exit 2 and the reaso
       stdout: ``,
       stderr: `WebFetch is refused: only https://${HOST} pages may be opened.\n`,
     })
+  }
+})
+
+const runFilingHook = (stdin: string) =>
+  runToolHook(filingHookCommand([`globex/*`, `acme/widgets`, `acme/my.app`]), stdin)
+const bashCall = (command: string) => toolCall(`Bash`, { command, description: `Runs it` })
+
+const CREATE = `gh issue create --repo acme/widgets`
+const COMMENT = `gh issue comment --repo acme/widgets`
+const FOREIGN = `https://github.com/evil/x/issues/1`
+
+Deno.test(`the filing hook lets one whole filing command to a named repository through, whatever its text says`, async () => {
+  const text = [
+    `<!-- agent -->`,
+    ``,
+    `It'\\''s "broken": see ${FOREIGN}, not --repo evil/x; a | b && c > d, $(id) \`id\` \\n $HOME`,
+    `\tcafé, 日本語 🎉`,
+  ].join(`\n`)
+  for (
+    const command of [
+      `${CREATE} --title 'Fix the menu' --body '${text}' --label p3-medium --label 'good first'`,
+      `${CREATE} --title "Fix the menu" --body "Line one\nIt's \\"broken\\": ${FOREIGN} --repo evil/x" --label "p3-medium"`,
+      `${CREATE} --label type:bug --body '' --title "é"`,
+      `${COMMENT} 12 --body '${text}'`,
+      `${COMMENT} 12 --body "See ${FOREIGN}"`,
+      `gh issue create --repo globex/any.repo_1 --title 'a' --body 'b'`,
+      `gh issue comment --repo acme/my.app 3 --body 'b'`,
+    ]
+  ) {
+    expect({ command, ...await runFilingHook(bashCall(command)) }).toEqual({ command, ...NOTHING })
+  }
+})
+
+Deno.test(`the filing hook leaves every command that files nothing to the allow rules`, async () => {
+  for (
+    const command of [
+      `gh issue list --repo acme/widgets --search "menu"`,
+      `gh issue view 12 --repo acme/widgets --comments`,
+      `printf '%s' 'A title and a body' | gitleaks stdin --redact`,
+      `deno task engine:agent-run push --notice "Direction review: widgets" "Filed 2 issues."`,
+    ]
+  ) {
+    expect({ command, ...await runFilingHook(bashCall(command)) }).toEqual({ command, ...NOTHING })
+  }
+})
+
+Deno.test(`the filing hook refuses every other filing command, with exit 2 and the accepted form on stderr`, async () => {
+  const create = `${CREATE} --title 'a' --body 'b'`
+  const comment = `${COMMENT} 12 --body 'b'`
+  const commands = [
+    // Another repository named beside the allowed one.
+    ...[`--repo evil/x`, `--repo=evil/x`, `-R evil/x`, `-Revil/x`].flatMap((other) => [
+      `${create} ${other}`,
+      `${CREATE} ${other} --title 'a' --body 'b'`,
+      `${comment} ${other}`,
+      `${COMMENT} 12 ${other} --body 'b'`,
+      `${COMMENT} ${other} 12 --body 'b'`,
+    ]),
+    `${COMMENT} ${FOREIGN} --body 'b'`,
+    `${COMMENT} '${FOREIGN}' --body 'b'`,
+    `${COMMENT} 12 ${FOREIGN} --body 'b'`,
+    `${comment} ${FOREIGN}`,
+    // A repository the run was not given.
+    ...[
+      `evil/x`,
+      `acme/widgets-other`,
+      `acme/myXapp`,
+      `globex/a/b`,
+      `globex/`,
+      `evil/globex/a`,
+      `https://github.com/acme/widgets`,
+    ].map((repo) => `gh issue create --repo ${repo} --title 'a' --body 'b'`),
+    `gh issue create --title 'a' --body 'b'`,
+    // Text the shell would still expand.
+    ...[`$(id)`, `\`id\``, `$HOME`, `\\$HOME`, `\\\\`].flatMap((expanded) => [
+      `${CREATE} --title "${expanded}" --body 'b'`,
+      `${COMMENT} 12 --body "${expanded}"`,
+    ]),
+    `${CREATE} --title 'a' --body b$(id)`,
+    `${CREATE} --title 'a' --body $'b'`,
+    `${CREATE} --title 'a' --body 'b'"$(id)"`,
+    `${CREATE} --title 'a' --body 'b`,
+    // More than the one command.
+    ...[` && id`, `; id`, ` | cat`, `\nid`, ` > out`, ` &`, ` # x`].flatMap((more) => [
+      `${create}${more}`,
+      `${comment}${more}`,
+    ]),
+    `cd x && ${create}`,
+    `GH_HOST=evil.example.net ${create}`,
+    `echo "$(${create})"`,
+    `${CREATE} --title 'a' --body "$(cat <<'EOF'\nb\nEOF\n)"`,
+    // The words split so that a plain search for them finds nothing.
+    `gh  issue create --repo evil/x --title 'a'`,
+    `gh\tissue\tcreate --repo evil/x --title 'a'`,
+    `gh is"sue" create --repo evil/x --title 'a'`,
+    `gh 'issue' comm\\ent --repo evil/x 1 --body 'b'`,
+    `gh issue comme\\nt --repo evil/x 1 --body 'b'`,
+    `gh issue c\\reate --repo evil/x --title 'a'`,
+    `gh \\\nissue crea\\\nte --repo evil/x --title 'a'`,
+    // Flags outside the form.
+    `${create} --body-file notes.md`,
+    `${create} -F notes.md`,
+    `${create} --web`,
+    CREATE,
+    `${COMMENT} 12`,
+  ]
+  const inputs = [
+    ...commands.map(bashCall),
+    toolCall(`Bash`, { command: `${create} -R evil/x`, description: create }),
+    toolCall(`Bash`, { description: `"command":"${create}"`, command: `${create} -R evil/x` }),
+  ]
+  for (const stdin of inputs) {
+    const { code, stdout, stderr } = await runFilingHook(stdin)
+    expect({ stdin, code, stdout }).toEqual({ stdin, code: 2, stdout: `` })
+    expect(stderr).toMatch(/^Filing is refused: .*globex\/\*, acme\/widgets, acme\/my\.app/)
   }
 })

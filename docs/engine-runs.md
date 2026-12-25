@@ -83,7 +83,9 @@ and with `noTools` it gets `Read` alone, its checkout and Claude Code's saved se
 ([Chat questions](#chat-questions)). A read run whose `--allow` holds a rule
 `WebFetch(domain:<host>)` also gets a `PreToolUse` hook that refuses every `WebFetch` outside
 `https://<host>` of such rules, because Claude Code opens some documentation hosts whatever the
-rules say ([the daily review](engine-review.md#the-run)). **Write mode** runs with
+rules say ([the daily review](engine-review.md#the-run)). One whose `--allow` holds a rule
+`Bash(gh issue create --repo <repo> *)` gets a `PreToolUse` hook that refuses every filing command
+that is not one plain command to such a repository ([the direction review](engine-direction-review.md#text-that-tries-to-steer-the-run)). **Write mode** runs with
 `bypassPermissions`. **Lead mode** runs with `bypassPermissions` too, and is the only mode that
 gets the handoff advice. Every mode but read leaves out `Workflow` and `ScheduleWakeup`
 (`UNUSABLE_TOOLS`): a headless run can use neither, and their schemas cost tokens on every call. Only the dispatcher starts a lead run: `--mode` takes `read` or `write`.

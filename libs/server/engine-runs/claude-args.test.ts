@@ -4,6 +4,7 @@ import {
   claudeArgs,
   deadlineWrapText,
   fetchHookCommand,
+  filingHookCommand,
   handoffText,
   HEADLESS_RULE,
   hookSettings,
@@ -63,6 +64,38 @@ Deno.test(`a read run allowed to fetch one host also gets the hook that holds it
   })
   expect(settings({ allow: [`Read(./**)`] })).toEqual(plain)
   expect(settings({ allow, mode: RunMode.Write })).toEqual(plain)
+})
+
+Deno.test(`a read run with a direction review's filing rules gets the hook that holds filing to their repositories, and no other run does`, () => {
+  const plain = hookSettings(FLAG, MESSAGES)
+  const settings = (run: Partial<typeof RUN>) =>
+    JSON.parse(after(claudeArgs({ ...RUN, ...run }, FLAG, MESSAGES, null), `--settings`)).hooks
+  const allow = [
+    `Bash(gh issue create --repo globex/* *)`,
+    `Bash(gh issue comment --repo globex/* *)`,
+    `Bash(gh issue create --repo acme/widgets *)`,
+    `Bash(gh issue comment --repo acme/widgets *)`,
+  ]
+  const command = filingHookCommand([`globex/*`, `acme/widgets`])
+  const filing = { matcher: `Bash`, hooks: [{ type: `command`, command }] }
+  expect(settings({ allow })).toEqual({ ...plain.hooks, PreToolUse: [filing] })
+  const both = settings({ allow: [...allow, `WebFetch(domain:example.com)`] })
+  expect(both.PostToolUse).toEqual(plain.hooks.PostToolUse)
+  expect(both.PreToolUse).toEqual([
+    {
+      matcher: `WebFetch`,
+      hooks: [{ type: `command`, command: fetchHookCommand([`example.com`]) }],
+    },
+    filing,
+  ])
+  const daily = [
+    `Bash(gh issue create --repo acme/widgets:*)`,
+    `Bash(gh issue comment --repo acme/widgets:*)`,
+  ]
+  expect(settings({ allow: daily })).toEqual(plain.hooks)
+  for (const mode of [RunMode.Write, RunMode.Lead, RunMode.Plan]) {
+    expect(settings({ allow, mode })).toEqual(plain.hooks)
+  }
 })
 
 Deno.test(`a read run with nothing allowed passes no allowed tools`, () => {

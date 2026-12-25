@@ -1,7 +1,8 @@
 /**
  * How the supervisor runs Claude Code for a run: the `claude -p` arguments, the hook that carries
- * a graceful stop and the owner's messages to the model, the hook that holds a read run's
- * `WebFetch` to its allowed hosts, and the texts the stop hook shows.
+ * a graceful stop and the owner's messages to the model, the hooks that hold a read run's
+ * `WebFetch` to its allowed hosts and its filing to its allowed repositories, and the texts the
+ * stop hook shows.
  *
  * @module
  */
@@ -117,13 +118,59 @@ export function fetchHooks(hosts: readonly string[]) {
   return { PreToolUse: [{ matcher: `WebFetch`, hooks }] }
 }
 
-/** {@link hookSettings}, plus {@link fetchHooks} for a read run whose `allow` names fetch hosts. */
+/**
+ * A direction review's rule for filing in one `owner/repo` or `owner/*`, which it captures. The
+ * daily review's rules end in `:*` instead, so its runs do not get {@link filingHookCommand}.
+ */
+const FILING_RULE = /^Bash\(gh issue create --repo (\S+) \*\)$/
+
+/**
+ * The hook before a `Bash` call of a run that may file only in `repos`. The allow rules see only
+ * how a command starts, while `gh` also honours a later `--repo` or `-R` and posts to whatever
+ * repository an issue URL names. So a call passes when its command is, as a whole, one
+ * `gh issue create` or `gh issue comment` in the form `refusal` below gives, with no text the shell
+ * would expand; any other call whose letters spell one of the two is refused with exit 2; the rest
+ * is left to the allow rules. It reads the raw bytes of the compact JSON on standard input, where a
+ * quote inside a string is `\"`, so no description can forge the `command` key.
+ */
+export function filingHookCommand(repos: readonly string[]): string {
+  const repo = repos
+    .map((entry) => entry.replaceAll(`.`, `\\.`).replace(/\/\*$/, `/[A-Za-z0-9._-]+`)).join(`|`)
+  // Both kinds of shell string, as JSON writes them: a newline is `\n`, a backslash `\\`.
+  const single = String.raw`'([^'"\\]|\\[nrt"\\]|'\\\\'')*'`
+  const double = String.raw`\\"([^"$\`\\]|\\[nrt]|\\\\\\")*\\"`
+  const text = `(${single}|${double})`
+  const label = `(${text}|[A-Za-z0-9][A-Za-z0-9._:/-]*)`
+  const create = `create --repo (${repo})( --(title|body) ${text}| --label ${label})+`
+  const comment = `comment --repo (${repo}) [0-9]+ --body ${text}`
+  const refusal = `Filing is refused: run one command alone, ` +
+    `gh issue create --repo R --title '…' --body '…' --label L or ` +
+    `gh issue comment --repo R <number> --body '…', with R one of: ${repos.join(`, `)}. ` +
+    `Quote the text inline: no $(…), heredoc or pipe, and no other flag or issue URL.`
+  const accepted = quoted(`"command":"gh issue (${create}|${comment})"`)
+  return `export LC_ALL=C; i=$(cat); printf %s "$i" | grep -qE ${accepted} && exit 0; ` +
+    // An escaped backslash goes first, so the `n` of a shell `\n` stays a letter.
+    `printf %s "$i" | sed 's/\\\\[nrt\\]//g' | tr -cd a-z | ` +
+    `grep -qE 'ghissue(create|comment)' || exit 0; echo ${quoted(refusal)} >&2; exit 2`
+}
+
+/**
+ * {@link hookSettings}, plus, for a read run, {@link fetchHooks} when its `allow` names fetch hosts
+ * and {@link filingHookCommand} when it holds a direction review's filing rules.
+ */
 function runSettings(run: Run, stopFlag: string, messagesDir: string) {
-  const settings = hookSettings(stopFlag, messagesDir)
-  const hosts = run.mode === RunMode.Read
-    ? run.allow.flatMap((rule) => FETCH_RULE.exec(rule)?.[1] ?? [])
-    : []
-  return hosts.length ? { hooks: { ...settings.hooks, ...fetchHooks(hosts) } } : settings
+  const { hooks } = hookSettings(stopFlag, messagesDir)
+  const captured = (rule: RegExp) =>
+    run.mode === RunMode.Read ? run.allow.flatMap((entry) => rule.exec(entry)?.[1] ?? []) : []
+  const hosts = captured(FETCH_RULE)
+  const repos = captured(FILING_RULE)
+  const PreToolUse = [
+    ...(hosts.length ? fetchHooks(hosts).PreToolUse : []),
+    ...(repos.length
+      ? [{ matcher: `Bash`, hooks: [{ type: `command`, command: filingHookCommand(repos) }] }]
+      : []),
+  ]
+  return { hooks: PreToolUse.length ? { ...hooks, PreToolUse } : hooks }
 }
 
 /**
