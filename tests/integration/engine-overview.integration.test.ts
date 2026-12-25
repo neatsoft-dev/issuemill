@@ -281,9 +281,10 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     ).toEqual([[`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, 120_000_000]])
     const only = (project: string) => (name: string) => name === project
     expect(await readKpis(app, now, only(`seed`))).toEqual({
-      merged7: 1,
+      // Its run ended done, but no queue holds its issue as done, so it is not merged, as overall.
+      merged7: 0,
       cost7Micros: 123_000_000,
-      merged30: 1,
+      merged30: 0,
       cost30Micros: 123_000_000,
       runsToday: 1,
       runningNow: 0,
@@ -309,9 +310,10 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
 
     const ringmaster = await readEngineProject(app, now, `ringmaster`)
     expect(await readKpis(app, now, only(`ringmaster`))).toEqual({
-      merged7: 0,
+      // The mirrored queue holds #49 and #50 as done, so they are merged, run or no run.
+      merged7: 2,
       cost7Micros: 1_250_000,
-      merged30: 0,
+      merged30: 2,
       cost30Micros: 1_250_000,
       runsToday: 1,
       runningNow: 1,

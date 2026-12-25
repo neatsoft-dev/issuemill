@@ -50,7 +50,7 @@ const READS = {
   standstills: /FROM engine_standstills/,
   "red mains": /FROM tick_red_mains/,
   /** The key figures of every project, and of the projects a narrowed read keeps. */
-  "key figures": /FROM v_goal_merged/,
+  "key figures": /AS "cost30Micros"\s+FROM engine_runs/,
   "key figures of some projects": /FROM (engine_)?runs WHERE TRUE/,
 }
 

@@ -57,9 +57,10 @@ import { readWaiting } from "./waiting.ts"
  * Every column with an underscore is read under a camelCase alias, so the rows look the same
  * through the API's `postgres.camel` client and through a plain one.
  * With `scope`, the running runs are of the projects it sees before their cap, so other groups'
- * rows never push a viewer's own out, and so are the totals: today's spend and the key figures, by
- * a project page's rules, and the sum of the limits is of its groups. The rest is read whole: cut it with
- * {@link scopedOverview}. `groups` is the mapping to count by, read in the snapshot when not given.
+ * rows never push a viewer's own out, and so are the totals: today's spend and the key figures
+ * ({@link readKpis}), and the sum of the limits is of its groups. The rest is read whole: cut it
+ * with {@link scopedOverview}. `groups` is the mapping to count by, read in the snapshot when not
+ * given.
  */
 export async function readEngineOverview(
   sql: postgres.Sql,

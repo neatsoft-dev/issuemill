@@ -18,48 +18,62 @@ const fact = (over: Partial<RunFact> = {}): RunFact => ({
   ...over,
 })
 
+const NONE = { merged7: 0, merged30: 0 }
+
 describe(`projectKpis`, () => {
-  it(`counts distinct issues of done runs as merged, and every run's cost, over 7 and 30 days`, () => {
-    const kpis = projectKpis([
-      fact(),
-      fact({ startedAt: hoursAgo(2) }),
-      fact({ issue: null, costMicros: 3_000_000 }),
-      fact({ issue: `spy4x/seed#2`, status: `failed`, costMicros: 4_000_000 }),
-      fact({ issue: `spy4x/seed#3`, startedAt: hoursAgo(8 * 24), costMicros: 10_000_000 }),
-      fact({ issue: `spy4x/seed#4`, startedAt: hoursAgo(31 * 24), costMicros: 100_000_000 }),
-    ], NOW)
+  it(`takes the merged counts it is given, and counts every run's cost over 7 and 30 engine days`, () => {
+    const kpis = projectKpis(
+      [
+        fact(),
+        fact({ startedAt: hoursAgo(2) }),
+        fact({ issue: null, costMicros: 3_000_000 }),
+        fact({ issue: `spy4x/seed#2`, status: `failed`, costMicros: 4_000_000 }),
+        fact({ issue: `spy4x/seed#3`, startedAt: hoursAgo(8 * 24), costMicros: 10_000_000 }),
+        fact({ issue: `spy4x/seed#4`, startedAt: hoursAgo(31 * 24), costMicros: 100_000_000 }),
+      ],
+      { merged7: 5, merged30: 6 },
+      NOW,
+    )
     expect(kpis).toMatchObject({
-      merged7: 1,
+      merged7: 5,
       cost7Micros: 11_000_000,
-      merged30: 2,
+      merged30: 6,
       cost30Micros: 21_000_000,
     })
   })
 
   it(`sums costs as exact integer micros, where float dollars would drift`, () => {
-    const kpis = projectKpis([
-      fact({ costMicros: 100_000 }),
-      fact({ costMicros: 200_000 }),
-    ], NOW)
+    const kpis = projectKpis(
+      [
+        fact({ costMicros: 100_000 }),
+        fact({ costMicros: 200_000 }),
+      ],
+      NONE,
+      NOW,
+    )
     expect([kpis.cost7Micros, kpis.cost30Micros]).toEqual([300_000, 300_000])
     // Why: the same costs as dollars sum to 0.30000000000000004.
     expect(0.1 + 0.2).not.toBe(0.3)
   })
 
   it(`counts runs from the start of the engine day, running ones, and failures of 7 × 24 hours`, () => {
-    const kpis = projectKpis([
-      fact({ status: `running` }),
-      fact({ startedAt: hoursAgo(11), status: `timeout` }),
-      fact({ startedAt: hoursAgo(9), status: `budget` }),
-      fact({ startedAt: hoursAgo(7 * 24 - 1), status: `turns` }),
-      fact({ startedAt: hoursAgo(7 * 24 + 1), status: `failed` }),
-      fact({ startedAt: hoursAgo(40 * 24), status: `running` }),
-    ], NOW)
+    const kpis = projectKpis(
+      [
+        fact({ status: `running` }),
+        fact({ startedAt: hoursAgo(11), status: `timeout` }),
+        fact({ startedAt: hoursAgo(9), status: `budget` }),
+        fact({ startedAt: hoursAgo(7 * 24 - 1), status: `turns` }),
+        fact({ startedAt: hoursAgo(7 * 24 + 1), status: `failed` }),
+        fact({ startedAt: hoursAgo(40 * 24), status: `running` }),
+      ],
+      NONE,
+      NOW,
+    )
     expect(kpis).toMatchObject({ runsToday: 2, runningNow: 2, failed7: 3 })
   })
 
   it(`reads zeros for a project without runs`, () => {
-    expect(projectKpis([], NOW)).toEqual({
+    expect(projectKpis([], NONE, NOW)).toEqual({
       merged7: 0,
       cost7Micros: 0,
       merged30: 0,

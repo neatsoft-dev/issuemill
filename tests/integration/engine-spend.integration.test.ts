@@ -411,14 +411,13 @@ Deno.test(`an administrator in one group sees its projects and those of no group
     expect(spend.todayMicros).toBe(host.todayMicros - ZOND_RUN.cost_micros)
     const [week] = await sql<{ micros: string }[]>`
       SELECT COALESCE(SUM(cost_micros), 0)::text AS micros FROM engine_runs
-      WHERE started_at >= ${new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)}
-        AND id <> ${ZOND_RUN.id}`
+      WHERE engine_local_day(started_at) >= '2026-11-06' AND id <> ${ZOND_RUN.id}`
     expect(spend.kpis.cost7Micros).toBe(Number(week.micros))
     expect([spend.held.map((group) => group.id), spend.limitsUsd]).toEqual([[seed], 100])
   })
 })
 
-Deno.test(`an operator in one group sees only its projects, in rows and totals, by the project page's rules`, async () => {
+Deno.test(`an operator in one group sees only its projects, in rows and totals`, async () => {
   await withTwoGroups(async (sql, app, { seed }) => {
     const operator = await member(sql, seed)
     const kpis = await readKpis(app, new Date(FIXTURE_NOW), (project) => project === `seed`)

@@ -223,8 +223,10 @@ keys are ignored.
   outcomes count every project's runs, so both show only to someone who sees every group and the
   projects of no group. A read for some groups' projects does not work either of them out.
 - **Totals of your projects:** for anyone who does not see every group, the key figures, the daily
-  spend, today's spend and the queue's counts are of their projects only, by a project page's
-  rules (the key figures from those projects' runs), and the group limits' sum is of their groups.
+  spend, today's spend and the queue's counts are of their projects only, and the group limits'
+  sum is of their groups. Their merged issues are the overall figure's, cut to those projects by
+  each issue's repository; their cost comes from those projects' runs, over the same 7 and 30
+  engine days.
 - **Links cut too:** a row you see names no issue of another group's project, by the issue's
   repository: a run's parent issue, a queue item's blockers and the issues it waits on, and the
   issue an `unblock` item frees are dropped, as are a waiting row's address and issue when they

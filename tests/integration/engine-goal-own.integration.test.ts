@@ -1,6 +1,10 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { readKpis } from "@server/engine-overview/kpis.ts"
+import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
+import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -8,7 +12,8 @@ import { migratedSchema } from "./migrated-schema.ts"
  * the mirror's `engine_*` ones, a run or an issue in both once (docs/engine-mirror.md); `v_output`
  * counts the PRs the new engine opened or names as headless, and `v_goal` puts an issue on the day
  * its PR merged and counts red periods; `v_pr_stats` maps the repository renamed on 2026-11-28,
- * which `v_red_main` and `v_goal` read (docs/engine-mirror-views.md). Needs
+ * which `v_red_main` and `v_goal` read (docs/engine-mirror-views.md). The key figures' merged
+ * counts, overall and per group, read the same issues as `v_goal`. Needs
  * `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`; it fails when they are missing rather than
  * skipping.
  */
@@ -30,6 +35,7 @@ async function ownRun(
     estimateMicros?: number
     result?: postgres.JSONValue
     issue?: string
+    startedAt?: Date
   } = {},
 ): Promise<string> {
   const id = over.id ?? uuidV7()
@@ -37,7 +43,7 @@ async function ownRun(
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
       max_turns, started_at, ended_at, status, cost_micros, estimate_micros, result, issue)
     VALUES (${id}, 'lead', ${over.mode ?? 3}, 'opus', 'medium', '/home/me/sync/code', 600,
-      1000000, 10, ${NOON}, ${status === 1 ? null : NOON}, ${status},
+      1000000, 10, ${over.startedAt ?? NOON}, ${status === 1 ? null : NOON}, ${status},
       ${over.costMicros === undefined ? 1_000_000 : over.costMicros}, ${over.estimateMicros ?? 0},
       ${over.result === undefined ? null : sql.json(over.result)}, ${over.issue ?? null})`
   return id
@@ -664,5 +670,114 @@ Deno.test(`an issue naming spy4x/ringmaster#n lands on this repository's #n, not
     const prototype = { repo: RINGMASTER, mergedAt: noonOf(`2026-11-17`) }
     await pr(sql, 7, { ...prototype, checkedAt: BEFORE_CUTOVER })
     expect(await issueDays(sql)).toEqual([{ day: `2026-11-25`, merged_issues: 1 }])
+  })
+})
+
+/** The merged counts Spend shows someone in `groups`; `null` is the host, who sees everything. */
+async function spendMerged(app: postgres.Sql, now: Date, groups: string[] | null) {
+  const scope = groups === null ? null : { groups: new Set(groups), unassigned: false }
+  const { kpis } = await readEngineSpend(app, now, null, scope)
+  return { merged7: kpis.merged7, merged30: kpis.merged30 }
+}
+
+/** An hour after `NOON`, the instant the key figures below are read. */
+const LATER = new Date(NOON.getTime() + 3_600_000)
+
+/** A live item dropped as closed with a parked run's merges: the engine merged, no later run. */
+async function engineMerged(sql: postgres.Sql, issue: string) {
+  await ownRun(sql, { issue, status: 3 })
+  const merges = [{ pr: prUrl(1), head: `abc` }]
+  await ownItem(sql, issue, { status: 3, reason: `closed`, lastRunStatus: 3, merges })
+}
+
+Deno.test(`a parked run's PR the engine merged, with no later run, counts for the issue's group`, async () => {
+  await withSchema(async (sql, app) => {
+    await project(sql, `ringmaster-next`, false)
+    await onAccount(sql, `ringmaster-next`, `personal`)
+    await engineMerged(sql, `spy4x/ringmaster-next#1`)
+    const one = { merged7: 1, merged30: 1 }
+    expect(await spendMerged(app, LATER, [await engineGroup(sql)])).toEqual(one)
+    expect(await readKpis(app, LATER, (name) => name === `ringmaster-next`)).toMatchObject(one)
+    expect(await readKpis(app, LATER)).toMatchObject(one)
+    expect(await readKpis(app, LATER, (name) => name === `seed`))
+      .toMatchObject({ merged7: 0, merged30: 0 })
+  })
+})
+
+Deno.test(`with every issue in some group, the groups' merged counts add up to the overall ones`, async () => {
+  await withSchema(async (sql, app) => {
+    const mine = await engineGroup(sql)
+    const client = await otherGroup(sql)
+    await accountInGroup(sql, `client`, client)
+    await onAccount(sql, `ringmaster-next`, `personal`)
+    await onAccount(sql, `seed`, `client`)
+    await project(sql, `ringmaster-next`, false)
+    await project(sql, `seed`, false)
+    await engineMerged(sql, `spy4x/ringmaster-next#1`)
+    // In both queues, in another letter case: once, under the new queue's project name.
+    await ownRun(sql, { issue: `spy4x/ringmaster-next#2` })
+    await ownItem(sql, `spy4x/ringmaster-next#2`)
+    await mirroredDone(sql, `Spy4x/RingMaster-next#2`)
+    // A run that ended done whose issue is still queued: merged for nobody.
+    await ownRun(sql, { issue: `spy4x/ringmaster-next#3` })
+    await ownItem(sql, `spy4x/ringmaster-next#3`, { status: 1 })
+    await mirroredDone(sql, `spy4x/seed#1`)
+    await engineMerged(sql, `spy4x/seed#2`)
+    expect({
+      overall: await spendMerged(app, LATER, null),
+      mine: await spendMerged(app, LATER, [mine]),
+      client: await spendMerged(app, LATER, [client]),
+    }).toEqual({
+      overall: { merged7: 4, merged30: 4 },
+      mine: { merged7: 2, merged30: 2 },
+      client: { merged7: 2, merged30: 2 },
+    })
+  })
+})
+
+Deno.test(`an issue of a project in no group counts overall and for no group, but for an administrator's "no group"`, async () => {
+  await withSchema(async (sql, app) => {
+    const mine = await engineGroup(sql)
+    await onAccount(sql, `ringmaster-next`, `personal`)
+    await mirroredDone(sql, `spy4x/seed#1`)
+    const counted = async (groups: Set<string>, unassigned: boolean) =>
+      (await readEngineSpend(app, LATER, null, { groups, unassigned })).kpis.merged7
+    expect([
+      (await readKpis(app, LATER)).merged7,
+      await counted(new Set([mine]), false),
+      await counted(new Set(), true),
+    ]).toEqual([1, 0, 1])
+  })
+})
+
+Deno.test(`a group's merged counts and cost cover the same 7 and 30 engine days as the overall ones`, async () => {
+  await withSchema(async (sql, app) => {
+    await project(sql, `ringmaster-next`, false)
+    await onAccount(sql, `ringmaster-next`, `personal`)
+    // The first of the 7 and of the 30 engine days that end on `DAY`, and the day before each.
+    const days = [`2026-11-14`, `2026-11-13`, `2026-10-22`, `2026-10-21`]
+    for (const [i, day] of days.entries()) {
+      await ownItem(sql, `spy4x/ringmaster-next#${i + 1}`, { updatedAt: noonOf(day) })
+    }
+    // A run at the first instant of each first day, and a minute before it: that minute is still
+    // inside the last 7 or 30 × 24 hours.
+    const starts = [
+      `2026-11-13T17:00:00.000Z`,
+      `2026-11-13T16:59:00.000Z`,
+      `2026-10-21T17:00:00.000Z`,
+      `2026-10-21T16:59:00.000Z`,
+    ]
+    for (const [i, start] of starts.entries()) {
+      await ownRun(sql, {
+        issue: `spy4x/ringmaster-next#9`,
+        startedAt: new Date(start),
+        costMicros: 10 ** i,
+      })
+    }
+    const expected = { merged7: 1, cost7Micros: 1, merged30: 3, cost30Micros: 111 }
+    const scope = { groups: new Set([await engineGroup(sql)]), unassigned: false }
+    expect((await readEngineSpend(app, NOON, null, scope)).kpis).toMatchObject(expected)
+    expect(await readKpis(app, NOON, () => true)).toMatchObject(expected)
+    expect(await readKpis(app, NOON)).toMatchObject(expected)
   })
 })

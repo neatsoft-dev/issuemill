@@ -1,10 +1,10 @@
 import type postgres from "postgres"
+import { zonedDateTime } from "@spy4x/time/tz"
 import { type EngineKpis, FAILED_STATUSES } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { codeProject, engineTimeZone } from "@server/engine-settings/install.ts"
 import { localDayBounds, localDays } from "./days.ts"
 import { readNewRunFacts, readRunFacts, type RunFact } from "./runs.ts"
-
-const DAY_MS = 24 * 60 * 60 * 1000
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -40,14 +40,34 @@ export async function readTodayMicros(
   return Number(row.micros)
 }
 
+/** How many issues were merged over the last 7 and 30 engine days. */
+export type MergedCounts = Pick<EngineKpis, `merged7` | `merged30`>
+
 /**
- * The key figures: merged issues (`v_goal_merged`, the days `v_goal` counts them on, without the
- * cost of the rest of `v_goal`) and spend in micros over 7 and 30 engine days, runs started today,
- * runs running now, and runs that ended badly in the last 7 × 24 hours. `v_goal_merged` has no
- * project, so the figures of the projects `counts` keeps come from their runs instead
- * ({@link projectKpis}). The new engine's runs count in the spend, the runs started today, the runs
- * running now and the failed runs, and in every figure of such projects. The overall merged figures
- * count both engines' issues, as `v_goal` does.
+ * The merged issues of both engines over the last 7 and 30 engine days, from
+ * `v_goal_merged_issues`, the rows `v_goal` counts, on the days it counts them. With `counts`,
+ * only the issues of the projects it keeps, by each issue's repository.
+ */
+export async function readMergedCounts(
+  sql: postgres.Sql,
+  now: Date,
+  counts?: (project: string) => boolean,
+): Promise<MergedCounts> {
+  const days = localDays(now, 30)
+  const rows = await sql<{ issue: string; day: string }[]>`
+    SELECT issue, day FROM v_goal_merged_issues WHERE day >= ${days[0]}`
+  const kept = counts === undefined
+    ? [...rows]
+    : rows.filter((row) => counts(codeProject(row.issue, ``)))
+  return { merged7: kept.filter((row) => row.day >= days[23]).length, merged30: kept.length }
+}
+
+/**
+ * The key figures: merged issues ({@link readMergedCounts}) and spend in micros over 7 and 30
+ * engine days, runs started today, runs running now, and runs that ended badly in the last
+ * 7 × 24 hours. With `counts`, the figures are of the projects it keeps, all but the merged issues
+ * from their runs ({@link projectKpis}). The new engine's runs count in the spend, the runs started
+ * today, the runs running now and the failed runs, and in every such figure of those projects.
  */
 export async function readKpis(
   sql: postgres.Sql,
@@ -56,14 +76,11 @@ export async function readKpis(
 ): Promise<EngineKpis> {
   if (counts !== undefined) {
     const runs = [...await readRunFacts(sql), ...await readNewRunFacts(sql)]
-    return projectKpis(runs.filter((run) => counts(run.project)), now)
+    const merged = await readMergedCounts(sql, now, counts)
+    return projectKpis(runs.filter((run) => counts(run.project)), merged, now)
   }
   const days = localDays(now, 30)
-  const [goal] = await sql<{ merged7: number; merged30: number }[]>`
-    SELECT
-      COALESCE(SUM(merged_issues) FILTER (WHERE day >= ${days[23]}), 0)::float8 AS merged7,
-      COALESCE(SUM(merged_issues), 0)::float8 AS merged30
-    FROM v_goal_merged WHERE day >= ${days[0]}`
+  const merged = await readMergedCounts(sql, now)
   // Spend sums `cost_micros` by the same engine day `v_goal` groups it by, as an exact `int8`.
   const [runs] = await sql<
     { today: number; running: number; failed: number; cost7Micros: string; cost30Micros: string }[]
@@ -92,9 +109,9 @@ export async function readKpis(
         FILTER (WHERE engine_local_day(started_at) >= ${days[0]}), 0)::int8 AS "cost30Micros"
     FROM runs`
   return {
-    merged7: goal.merged7,
+    merged7: merged.merged7,
     cost7Micros: Number(runs.cost7Micros) + Number(own.cost7Micros),
-    merged30: goal.merged30,
+    merged30: merged.merged30,
     cost30Micros: Number(runs.cost30Micros) + Number(own.cost30Micros),
     runsToday: runs.today + own.today,
     runningNow: runs.running + own.running,
@@ -103,28 +120,27 @@ export async function readKpis(
 }
 
 /**
- * A project's key figures from its runs, as the old engine computes them: merged issues are the
- * distinct issues of its runs that ended `done`, cost is what its runs cost, both over the last
- * 7 and 30 × 24 hours; runs today count from the start of the engine day.
+ * Some projects' key figures: `merged`, their merged issues ({@link readMergedCounts}), and from
+ * their `runs` the cost over the same 7 and 30 engine days, the runs started today, those running
+ * now and those that ended badly in the last 7 × 24 hours.
  */
-export function projectKpis(runs: readonly RunFact[], now: Date): EngineKpis {
-  const since = (days: number) => {
-    const from = new Date(now.getTime() - days * DAY_MS).toISOString()
-    return runs.filter((run) => run.startedAt >= from)
-  }
-  const merged = (list: RunFact[]) =>
-    new Set(list.filter((run) => run.status === `done` && run.issue).map((run) => run.issue)).size
-  const cost = (list: RunFact[]) => list.reduce((sum, run) => sum + run.costMicros, 0)
-  const today = localDayBounds(now).start.toISOString()
-  const week = since(7)
-  const month = since(30)
+export function projectKpis(
+  runs: readonly RunFact[],
+  merged: MergedCounts,
+  now: Date,
+): EngineKpis {
+  const startedSince = (from: Date) => runs.filter((run) => run.startedAt >= from.toISOString())
+  const cost = (days: number) =>
+    startedSince(zonedDateTime(localDays(now, days)[0], `00:00`, engineTimeZone()))
+      .reduce((sum, run) => sum + run.costMicros, 0)
   return {
-    merged7: merged(week),
-    cost7Micros: cost(week),
-    merged30: merged(month),
-    cost30Micros: cost(month),
-    runsToday: runs.filter((run) => run.startedAt >= today).length,
+    merged7: merged.merged7,
+    cost7Micros: cost(7),
+    merged30: merged.merged30,
+    cost30Micros: cost(30),
+    runsToday: startedSince(localDayBounds(now).start).length,
     runningNow: runs.filter((run) => run.status === `running`).length,
-    failed7: week.filter((run) => FAILED_STATUSES.includes(run.status)).length,
+    failed7: startedSince(new Date(now.getTime() - WEEK_MS))
+      .filter((run) => FAILED_STATUSES.includes(run.status)).length,
   }
 }

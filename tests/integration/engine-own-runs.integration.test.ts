@@ -411,7 +411,8 @@ Deno.test(`the key figures add the new engine's spend, runs today and running ru
     expect(await readKpis(sql, NOW, (project) => project === `shop`)).toMatchObject({
       cost7Micros: 1_230,
       cost30Micros: 1_230,
-      merged7: 1,
+      // A run that ended done is not a merged issue until a queue holds the issue as done.
+      merged7: 0,
       runsToday: 3,
       runningNow: 2,
     })

@@ -126,14 +126,21 @@ Migration `t_2026_12_04_221358_goal_merged_view.sql` adds `v_goal_merged` (`day`
 ([spy4x/ringmaster#875](https://github.com/spy4x/ringmaster/issues/875)). It finds each
 new-engine issue's merged PRs in one join instead of a subquery per queue item, which took 11.8
 seconds on this instance's rows. Every column, type and row of `v_goal` stays as it was. The
-overview's key figures read `v_goal_merged`, so they no longer compute the whole of `v_goal`.
-`engine:compare` does not compare it, since the old file has no such view.
+overview's key figures no longer compute the whole of `v_goal`. `engine:compare` does not compare
+it, since the old file has no such view.
 
 Migration `t_2026_12_06_211134_goal_merged_done_closed.sql` also counts a row dropped as closed
 whose last run ended done
 ([spy4x/ringmaster#474](https://github.com/spy4x/ringmaster/issues/474)). A lead run that ends
 done while GitHub still shows its issue open requeues the item, and the next tick drops it as
 closed; before, such a row counted only with merges on it. Columns and types stay as they were.
+
+Migration `t_2026_12_25_221635_goal_merged_issues.sql` adds `v_goal_merged_issues` (`issue`,
+`day`), one row per merged issue, and `v_goal_merged` counts its rows, so `v_goal_merged` and
+`v_goal` keep every column, type and row
+([spy4x/issuemill#2284](https://github.com/spy4x/issuemill/issues/2284)). The overview's key
+figures read these rows, overall and per group, so both count the same issues on the same engine
+days.
 
 Three functions give SQLite's results:
 
