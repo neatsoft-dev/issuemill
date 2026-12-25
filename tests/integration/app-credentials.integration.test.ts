@@ -144,6 +144,9 @@ Deno.test("a person holds at most the cap of credentials, even when creates race
         VALUES (${uuidV7()}, ${ada.userId}, 'Filler', ${REDIRECT}, ${"0".repeat(64)})
       `
     }
+    // Each create also records the person as seen, without waiting for it. Already seen, the person
+    // is skipped, so that write never waits for their lock and never counts as a create below.
+    await app.db.userSeen.touch(ada.userId)
     // No insert gets through until every create waits: without the person's lock, each of them has
     // counted the same nine by then.
     const answers = await sql.begin(async (tx) => {
