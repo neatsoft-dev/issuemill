@@ -515,7 +515,26 @@ Deno.test(`account-pause pauses a signed-in account as the owner, with or withou
 Deno.test(`account-pause resumes a paused account that lost its sign-in, with its reason as expected`, async () => {
   const { store, calls } = fakeStore({ state: pausedSettings() })
   expect((await run(`set account-pause off --account personal`, store)).code).toBe(0)
-  expect(calls.map(({ args }) => args.slice(0, 3))).toEqual([[`personal`, null, `saving quota`]])
+  expect(calls.map(({ args }) => args.slice(0, 3))).toEqual([
+    [`personal`, null, { reason: `saving quota`, until: null }],
+  ])
+})
+
+// spy4x/issuemill#2222: the server compares the end too, so the CLI sends the one it read.
+Deno.test(`pause off over a timed pause expects the reason and the end it read`, async () => {
+  const until = `2026-11-28T08:00:00.000Z`
+  const state = { ...settings(), pause: { reason: `busy`, until } }
+  const { store, calls } = fakeStore({ state })
+  expect((await run(`set pause off`, store)).code).toBe(0)
+  expect(calls.map(({ args }) => args[1])).toEqual([{ reason: `busy`, until: new Date(until) }])
+})
+
+Deno.test(`account-pause off over a timed pause expects the reason and the end it read`, async () => {
+  const until = `2026-11-28T08:00:00.000Z`
+  const state = { ...settings(), accountPauses: [{ account: `work`, reason: `busy`, until }] }
+  const { store, calls } = fakeStore({ state })
+  expect((await run(`set account-pause off --account work`, store)).code).toBe(0)
+  expect(calls.map(({ args }) => args[2])).toEqual([{ reason: `busy`, until: new Date(until) }])
 })
 
 Deno.test(`account-pause with a bad reason or end, off with an end, or an unknown or missing account exits 1 unwritten`, async () => {

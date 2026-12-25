@@ -98,6 +98,13 @@ const seed = (sql: postgres.Sql, reason: string, until: Date | null = null) =>
 const body = (value: unknown, expected: unknown) => ({ value, expected })
 /** A payload with an end. */
 const timed = (value: unknown, expected: unknown, until: unknown) => ({ value, expected, until })
+/** A payload whose caller saw `expected` ending at `end`. */
+const sawEnd = (value: unknown, expected: unknown, end: Date | string, until: unknown = null) => ({
+  value,
+  expected,
+  expectedUntil: typeof end === `string` ? end : end.toISOString(),
+  until,
+})
 
 /** An hour, and a day, in milliseconds. */
 const HOUR = 3_600_000
@@ -283,7 +290,8 @@ Deno.test(`the reason and the end it has already, written another way, answer 20
     const end = after(HOUR)
     await seed(world.sql, `a`, end)
     const before = await written(world.sql)
-    const response = await world.put(timed(`a`, `a`, `2026-11-15T12:00:00.000+01:00`))
+    const offset = `2026-11-15T12:00:00.000+01:00`
+    const response = await world.put(sawEnd(`a`, `a`, offset, offset))
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ reason: `a`, previous: `a`, until: end.toISOString() })
@@ -296,7 +304,7 @@ Deno.test(`the same reason with another end moves the end and updated_at, with a
   await withWorld(async (world) => {
     const [first, second] = [after(HOUR), after(2 * HOUR)]
     await seed(world.sql, `a`, first)
-    const response = await world.put(timed(`a`, `a`, second.toISOString()))
+    const response = await world.put(sawEnd(`a`, `a`, first, second.toISOString()))
 
     expect(await response.json()).toEqual({
       reason: `a`,
@@ -316,7 +324,7 @@ Deno.test(`the same reason with no end lifts the end of a timed pause, and an en
   await withWorld(async (world) => {
     const end = after(HOUR)
     await seed(world.sql, `a`, end)
-    expect(await (await world.put(body(`a`, `a`))).json())
+    expect(await (await world.put(sawEnd(`a`, `a`, end))).json())
       .toEqual({ reason: `a`, previous: `a`, until: null })
     expect(await rows(world.sql)).toEqual([{ reason: `a`, until: null }])
     expect(await (await world.put(timed(`a`, `a`, end.toISOString()))).json())
@@ -334,7 +342,7 @@ Deno.test(`a new reason replaces the reason and the end of a timed pause`, async
   await withWorld(async (world) => {
     const end = after(HOUR)
     await seed(world.sql, `a`, end)
-    const response = await world.put(body(`b`, `a`))
+    const response = await world.put(sawEnd(`b`, `a`, end))
 
     expect(await response.json()).toEqual({ reason: `b`, previous: `a`, until: null })
     expect(await rows(world.sql)).toEqual([{ reason: `b`, until: null }])
@@ -346,7 +354,7 @@ Deno.test(`resuming a timed pause deletes its row, with its end in the audit row
   await withWorld(async (world) => {
     const end = after(HOUR)
     await seed(world.sql, `a`, end)
-    const response = await world.put(body(null, `a`))
+    const response = await world.put(sawEnd(null, `a`, end))
 
     expect(await response.json()).toEqual({ reason: null, previous: `a`, until: null })
     expect(await rows(world.sql)).toEqual([])
@@ -396,7 +404,32 @@ Deno.test(`a caller who saw a pause that has ended gets 409 PAUSE_CHANGED with n
   await withWorld(async (world) => {
     await seed(world.sql, `a`, after(-HOUR))
     for (const value of [`b`, `a`, null]) await expectChanged(world, body(value, `a`), null)
+    for (const value of [`b`, null]) {
+      await expectChanged(world, sawEnd(value, `a`, after(-HOUR)), null)
+    }
   })
+})
+
+// spy4x/issuemill#2222: the pause seen is its reason and its end.
+Deno.test(`a caller who saw another end or reason gets 409 PAUSE_CHANGED for a pause and a resume`, async () => {
+  const [end, other] = [after(HOUR), after(2 * HOUR)]
+  const cases: [Date | null, (value: unknown) => unknown][] = [
+    [null, (value) => sawEnd(value, `a`, end)],
+    [end, (value) => body(value, `a`)],
+    [end, (value) => ({ value, expected: `a`, expectedUntil: null })],
+    [end, (value) => sawEnd(value, `a`, other)],
+    [end, (value) => sawEnd(value, `b`, end)],
+  ]
+  for (const [stored, payload] of cases) {
+    await withWorld(async (world) => {
+      await seed(world.sql, `a`, stored)
+      await world.sql`INSERT INTO project_idle_holds (project, until)
+        VALUES ('blog', '2999-01-01T00:00:00Z')`
+      for (const value of [`c`, null]) await expectChanged(world, payload(value), `a`)
+      expect(await world.sql`SELECT until FROM project_idle_holds`)
+        .toEqual([{ until: new Date(`2999-01-01T00:00:00Z`) }])
+    })
+  }
 })
 
 Deno.test(`an end exactly 366 days after the clock is stored`, async () => {
@@ -433,6 +466,7 @@ const INVALID: [string, unknown][] = [
   [`an extra key`, { value: `x`, expected: null, project: `seed` }],
   [`no object`, `x`],
   [`an end on a resume`, timed(null, null, after(HOUR).toISOString())],
+  [`an expected end with no expected reason`, sawEnd(`x`, null, after(HOUR))],
   [`an end with no zone`, timed(`x`, null, `2026-11-16T10:00:00`)],
   [`an end that is no time`, timed(`x`, null, `tomorrow`)],
   [`an end on a day the month lacks`, timed(`x`, null, `2026-11-31T10:00:00Z`)],

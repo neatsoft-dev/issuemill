@@ -20,6 +20,7 @@ import {
   LoadLimitsBody,
   PAUSE_UNTIL_MAX_DAYS,
   PauseBody,
+  pauseSeen,
   type Priorities,
   PrioritiesBody,
   ProjectChecksBody,
@@ -52,7 +53,7 @@ import type {
   SetProjectGroupOutcome,
 } from "@server/engine-settings/groups.ts"
 import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
-import type { SetAccountPauseOutcome } from "@server/engine-settings/account-pause.ts"
+import type { AccountPause, SetAccountPauseOutcome } from "@server/engine-settings/account-pause.ts"
 import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
 import type { SetProjectLiveOutcome } from "@server/engine-settings/live.ts"
 import type { SetProjectChecksOutcome } from "@server/engine-settings/checks.ts"
@@ -156,12 +157,12 @@ export interface EngineHandlerDependencies {
   ): Promise<SetAccountGroupOutcome>
   /**
    * Pauses `account` for `value` until `until` (`null`: no end), or resumes it on `null`, when the
-   * reason in force at `at` is `expected`; an account outside `scope` is `not_found`.
+   * pause in force at `at` is `expected`; an account outside `scope` is `not_found`.
    */
   setAccountPause(
     account: string,
     value: string | null,
-    expected: string | null,
+    expected: AccountPause | null,
     actor: AnswerActor,
     until: Date | null,
     at: Date,
@@ -196,11 +197,11 @@ export interface EngineHandlerDependencies {
   ): Promise<SetLoadLimitsOutcome>
   /**
    * Pauses for the reason `value` until `until` (`null`: no end), or resumes on `null`, when the
-   * reason in force at `at` is `expected`.
+   * pause in force at `at` is `expected`.
    */
   setPause(
     value: string | null,
-    expected: string | null,
+    expected: AccountPause | null,
     actor: AnswerActor,
     until: Date | null,
     at: Date,
@@ -781,9 +782,10 @@ export function createEngineGroupLimitHandler(
 
 /**
  * `engine.pause.set`: pauses the new engine or resumes it with a `PauseBody`
- * `{ value, expected, until? }` and answers the `PauseChange`. A payload that is no `PauseBody`, or
- * an `until` at or before the clock or more than {@link PAUSE_UNTIL_MAX_DAYS} days after it, is
- * `PAUSE_INVALID`; a reason that is not `expected` now is `PAUSE_CHANGED` with the reason now. A
+ * `{ value, expected, expectedUntil?, until? }` and answers the `PauseChange`. A payload that is no
+ * `PauseBody`, or an `until` at or before the clock or more than {@link PAUSE_UNTIL_MAX_DAYS} days
+ * after it, is `PAUSE_INVALID`; a reason or end that is not the expected one now is `PAUSE_CHANGED`
+ * with the reason now. A
  * `value` and `until` equal to the pause now write nothing.
  */
 export function createEnginePauseSetHandler(
@@ -800,7 +802,7 @@ export function createEnginePauseSetHandler(
     if (ahead <= 0 || ahead > PAUSE_UNTIL_MAX_DAYS * 86_400_000) {
       throw new EngineError(`PAUSE_INVALID`)
     }
-    const result = await dependencies.setPause(body.value, body.expected, actor, until, at)
+    const result = await dependencies.setPause(body.value, pauseSeen(body), actor, until, at)
     if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
     return result.change
   }
@@ -808,10 +810,11 @@ export function createEnginePauseSetHandler(
 
 /**
  * `engine.account_pause.set`: pauses one account or resumes it with an `AccountPauseBody`
- * `{ account, value, expected, until? }` and answers the `PauseChange`. An account outside the
- * writer's scope, or unknown, is `GROUP_NOT_FOUND` before checking `expected`; a payload that is
+ * `{ account, value, expected, expectedUntil?, until? }` and answers the `PauseChange`. An account
+ * outside the writer's scope, or unknown, is `GROUP_NOT_FOUND` before checking `expected`; a payload that is
  * no `AccountPauseBody`, or an `until` not ahead within {@link PAUSE_UNTIL_MAX_DAYS} days, is
- * `PAUSE_INVALID`; a reason that is not `expected` now is `PAUSE_CHANGED` with the reason now.
+ * `PAUSE_INVALID`; a reason or end that is not the expected one now is `PAUSE_CHANGED` with the
+ * reason now.
  */
 export function createEngineAccountPauseSetHandler(
   dependencies: EngineHandlerDependencies,
@@ -831,7 +834,7 @@ export function createEngineAccountPauseSetHandler(
     const result = await dependencies.setAccountPause(
       body.account,
       body.value,
-      body.expected,
+      pauseSeen(body),
       actor,
       until,
       at,

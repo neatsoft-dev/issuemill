@@ -16,6 +16,8 @@ the engine: `value` is the reason, and `expected` is the reason the caller last 
 An optional `until`, such as `"2026-11-21T09:00:00+07:00"`, ends the pause at that time ([below](#a-pause-until-a-time)):
 an ISO 8601 date-time with `Z` or an offset, after the server's clock and at most 366 days after
 it. Absent or `null`, the pause has no end.
+An optional `expectedUntil` is the end the caller last saw, in the same form as `until`, absent or
+`null` for none.
 `{ "value": null, "expected": "Deploying the host" }` resumes it. It goes over the socket or
 `POST /api/call/engine.pause.set`, with an idempotency key: a retry with the same key sets once and
 answers the first answer again. It sits behind the same-origin check, as every engine write. A body
@@ -23,17 +25,19 @@ over the call route's 64 KiB cap is refused with 413 before the command runs. Th
 
 | Answer | Code            | When                                                                                                                                                                  |
 | ------ | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `PAUSE_INVALID` | The payload is not exactly `{ value, expected }` with an optional `until`, with `value` `null` or a text of 1 to 300 characters after the trim that holds no NUL or broken surrogate pair, `expected` a text or `null`, and `until` `null` or a date-time with a zone. A resume (`value` `null`) with an `until`, and an `until` at or before the server's clock or more than 366 days after it, are refused too. |
-| 409    | `PAUSE_CHANGED` | The reason now is not exactly `expected`; `details.current` holds it, `null` when the engine is not paused, and the message says it.                                   |
+| 400    | `PAUSE_INVALID` | The payload is not exactly `{ value, expected }` with an optional `until` and `expectedUntil`, with `value` `null` or a text of 1 to 300 characters after the trim that holds no NUL or broken surrogate pair, `expected` a text or `null`, and `until` `null` or a date-time with a zone. A resume (`value` `null`) with an `until`, and an `until` at or before the server's clock or more than 366 days after it, are refused too. So is an `expectedUntil` that is not `null` or a date-time with a zone, or that comes with `expected` `null`; no clock is checked on it. |
+| 409    | `PAUSE_CHANGED` | The reason or end now is not the one expected; `details.current` holds the reason, `null` when the engine is not paused, and the message says it.                      |
 | 200    |                 | `{ reason, previous, until }`: the reason now and the one before, each `null` when the engine is not paused, and when the pause now ends (ISO, UTC), `null` when not paused or with no end. |
 
-The reason is checked against `expected` first. When `value` and `expected` both equal the reason
+The reason is checked against `expected` and the end against `expectedUntil` first, as instants.
+When `value` and `expected` both equal the reason
 now and `until` names the same instant as the end now (or both are none), the command answers 200
 with `previous` equal to `reason` and writes nothing, except that a resume (`value` `null`) always
 ends every idle hold that still lasts ([engine-queue.md](engine-queue.md#idle-holds)). The same
 reason with another end is a change. A retry under the
 same key replays the first answer; a retry under a new key of a change that landed still sends the
-old `expected`, so it answers 409 `PAUSE_CHANGED` and writes nothing, and the change is logged once.
+old `expected` and `expectedUntil`, so it answers 409 `PAUSE_CHANGED` and writes nothing, and the
+change is logged once.
 
 ## What a change writes
 
@@ -53,7 +57,8 @@ Two sets take one lock, so the second reads the first's reason and answers 409.
 A pause with an `until` ends by itself: a pass whose clock is at or past that time reads no pause
 and starts work again, with no one resuming it. Nothing deletes the row or writes an audit row when
 the time passes; the row stays until the next set. That set treats it as no pause: its `expected`
-must be `null`, a resume answers 200 and writes nothing, and a new pause overwrites the old reason
+must be `null` and it takes no `expectedUntil`, a resume answers 200 and writes nothing, and a new
+pause overwrites the old reason
 and end. Now, the admin overview and the daily report show the pause only while it is in force.
 
 Limits sets an end by default: its pause dialog offers 30 minutes, 1, 2, 4 or 8 hours (1 hour
@@ -82,6 +87,9 @@ The reason and `--until` follow the rules of the engine's pause above, and an en
 resumes the account the same way. Setting another reason or end replaces both, so a set without
 `--until` removes the end. The account must be signed in on the host, or paused already, so an
 account that lost its sign-in can still be resumed.
+
+`engine.account_pause.set` takes `expected` and `expectedUntil` as the engine's command does, and
+answers 409 `PAUSE_CHANGED` when the account's reason or end changed. The CLI sends what it read.
 
 While the pause lasts, `start` refuses every new run on the account, whatever its mode. Runs already
 going finish. The tick skips the account's projects, whose items stay in the queue and record

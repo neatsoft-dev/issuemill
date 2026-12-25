@@ -106,15 +106,10 @@ export function LimitsView() {
         )}
       assignMessage={page.assignMessage.value}
       pauseMessage={page.pauseMessage.value}
-      onPause={(reason, until) => page.changePause(reason, engine?.pause ?? null, until ?? null)}
+      onPause={(reason, until, seen) => page.changePause(reason, seen, until ?? null)}
       accountPauseMessageOf={(account) => page.accountPauseMessage(account).value}
-      onAccountPause={(account, reason, until) =>
-        page.changeAccountPause(
-          account,
-          reason,
-          projectsStore.accounts.value.find((a) => a.name === account)?.pause?.reason ?? null,
-          until ?? null,
-        )}
+      onAccountPause={(account, reason, until, seen) =>
+        page.changeAccountPause(account, reason, seen, until ?? null)}
       ceilingState={{ value: page.ceiling.value.value, message: page.ceiling.message.value }}
       onCeiling={(next) => void page.changeCeiling(next, engine?.ceiling ?? 0)}
       onLoadLimits={(next, base) => page.changeLoadLimits(next, base)}

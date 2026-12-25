@@ -10,6 +10,7 @@ import type postgres from "postgres"
 import { PAUSE_SET_EVENT, type PauseChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { liftIdleHolds, readActivePause } from "@server/engine-queue/+lib.ts"
+import type { AccountPause } from "./account-pause.ts"
 import type { ProjectActor } from "./add-project.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
@@ -27,10 +28,11 @@ const iso = (date: Date | null) => date?.toISOString() ?? null
 
 /**
  * Pauses the engine for the reason `value` until `until` (`null`: no end), or resumes it on `null`,
- * when the reason in force at `at` is `expected`, in one transaction with its `engine.pause_set`
- * audit row (`{ old, new, oldUntil, until }`) and a change notice that refreshes open dashboards. A
- * pause whose end is at or before `at` counts as none. A reason that is not `expected` any more is
- * `changed` with the reason now; the reason and the end it has already are `unchanged`. Neither
+ * when the pause in force at `at` is `expected` (`null`: none), in one transaction with its
+ * `engine.pause_set` audit row (`{ old, new, oldUntil, until }`) and a change notice that refreshes
+ * open dashboards. A pause whose end is at or before `at` counts as none. A reason or end that is
+ * not the expected one any more is `changed` with the reason now; the reason and the end it has
+ * already are `unchanged`. Neither
  * writes anything, so a retried set logs once. Two sets take one lock, so the second reads the
  * first's reason. `value` must be a valid reason already, and `until` is ignored on a resume. A
  * resume also ends every idle hold (`liftIdleHolds`), even when nothing was paused.
@@ -38,7 +40,7 @@ const iso = (date: Date | null) => date?.toISOString() ?? null
 export async function setPause(
   sql: postgres.Sql,
   value: string | null,
-  expected: string | null,
+  expected: AccountPause | null,
   actor: ProjectActor,
   until: Date | null = null,
   at = new Date(),
@@ -49,7 +51,10 @@ export async function setPause(
     await db`SELECT pg_advisory_xact_lock(${PAUSE_LOCK})`
     const active = await readActivePause(db, at)
     const current = active?.reason ?? null
-    if (current !== expected) return { outcome: `changed`, current }
+    if (
+      current !== (expected?.reason ?? null) ||
+      active?.until?.getTime() !== expected?.until?.getTime()
+    ) return { outcome: `changed`, current }
     // A resume ends every idle hold too, as the old `unpause`, even when nothing was paused.
     if (value === null) await liftIdleHolds(db, at)
     const oldUntil = iso(active?.until ?? null)

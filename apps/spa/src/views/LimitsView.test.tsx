@@ -13,11 +13,12 @@ import { memoryLocation } from "wouter-preact/memory-location"
 import { type User, UserRole } from "@domain/identity"
 import { engineProjectsStore } from "../state/engine-projects.ts"
 import { enginePushesStore } from "../state/engine-pushes.ts"
+import { limitsEngineHttp } from "../state/limits-actions.ts"
 import { sessionState } from "../state/session.ts"
 import { LimitsView } from "./LimitsView.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
-const NAMES = [`window`, `document`, `location`, `history`, `fetch`] as const
+const NAMES = [`window`, `document`, `location`, `history`, `fetch`, `getComputedStyle`] as const
 const own = Object.fromEntries(
   NAMES.map((name) => [name, (globalThis as Record<string, unknown>)[name]]),
 )
@@ -32,6 +33,8 @@ beforeAll(() => {
     location: window.location,
     history: window.history,
     fetch: refuse,
+    // The open dialog's scroll lock reads it.
+    getComputedStyle: window.getComputedStyle.bind(window),
   })
 })
 
@@ -90,6 +93,63 @@ async function limitsAs(role: UserRole): Promise<number> {
 }
 
 const pushesGroup = () => window.document.querySelector(`[data-e2e="limits-pushes"]`)
+
+const click = (e2e: string) =>
+  act(() => {
+    ;(window.document.querySelector(`[data-e2e="${e2e}"]`) as unknown as HTMLElement).click()
+  })
+
+describe(`The Limits page's pause confirmed after it changed`, () => {
+  const OPENED = `2026-11-30T18:30:00.000Z`
+  const LIVE = `2026-11-30T19:30:00.000Z`
+  const paused = (reason: string, until: string) => {
+    engineProjectsStore.engine.value = { pause: reason, pauseUntil: until, ceiling: 4 } as never
+    engineProjectsStore.accounts.value = [{
+      name: `personal`,
+      signedIn: true,
+      group: null,
+      projects: [],
+      usage: null,
+      hold: null,
+      pause: { reason, until },
+      week: null,
+    }] as never
+  }
+
+  /** Opens Resume from `button`, changes the live pause, confirms; answers the body sent. */
+  async function sentBy(button: string) {
+    const sent: unknown[] = []
+    const { setPause, setAccountPause } = limitsEngineHttp
+    const record = (body: unknown) => {
+      sent.push(body)
+      return Promise.reject(new Error(`not sent`))
+    }
+    limitsEngineHttp.setPause = record
+    limitsEngineHttp.setAccountPause = record
+    try {
+      await limitsAs(UserRole.ADMIN)
+      await act(() => paused(`a`, OPENED))
+      await click(button)
+      await act(() => paused(`b`, LIVE))
+      await click(`limits-dialog-confirm`)
+      return sent
+    } finally {
+      Object.assign(limitsEngineHttp, { setPause, setAccountPause })
+    }
+  }
+
+  it(`sends the engine pause the dialog opened on`, async () => {
+    expect(await sentBy(`limits-pause`)).toEqual([
+      { value: null, expected: `a`, expectedUntil: OPENED, until: null },
+    ])
+  })
+
+  it(`sends the account pause the dialog opened on`, async () => {
+    expect(await sentBy(`limits-account-pause-personal`)).toEqual([
+      { account: `personal`, value: null, expected: `a`, expectedUntil: OPENED, until: null },
+    ])
+  })
+})
 
 describe(`The Limits page's Pushes group`, () => {
   it(`is drawn and read for an administrator`, async () => {

@@ -37,6 +37,7 @@ import {
   PAUSE_REASON_MAX,
   PAUSE_UNTIL_MAX_DAYS,
   PauseBody,
+  pauseSeen,
   type Priorities,
   PrioritiesBody,
   type ProjectChecks,
@@ -69,7 +70,12 @@ import {
   readAccountCommands,
   setAccountCommand,
 } from "./account-command.ts"
-import { readAccountPauses, setAccountPause, type SetAccountPauseOutcome } from "./account-pause.ts"
+import {
+  type AccountPause,
+  readAccountPauses,
+  setAccountPause,
+  type SetAccountPauseOutcome,
+} from "./account-pause.ts"
 import type { ProjectActor } from "./add-project.ts"
 import {
   createGroup,
@@ -161,7 +167,7 @@ export interface SettingsStore {
   read(now: Date): Promise<EngineSettings>
   setPause(
     value: string | null,
-    expected: string | null,
+    expected: AccountPause | null,
     actor: ProjectActor,
     until: Date | null,
     now: Date,
@@ -222,7 +228,7 @@ export interface SettingsStore {
   setAccountPause(
     account: string,
     value: string | null,
-    expected: string | null,
+    expected: AccountPause | null,
     actor: ProjectActor,
     until: Date | null,
     now: Date,
@@ -447,11 +453,12 @@ export const SETTINGS: Record<string, Setting> = {
   pause: {
     perProject: false,
     async set({ store, state, value, until, actor, now }) {
-      const payload = { value: reasonOrOff(value), expected: state.pause.reason, until }
+      const { reason: expected, until: expectedUntil } = state.pause
+      const payload = { value: reasonOrOff(value), expected, expectedUntil, until }
       const body = checked(PauseBody, payload, `PAUSE_INVALID`)
       const end = body.until ?? null
       if (!endAhead(end, now)) throw new EngineError(`PAUSE_INVALID`)
-      const result = await store.setPause(body.value, body.expected, actor, end, now)
+      const result = await store.setPause(body.value, pauseSeen(body), actor, end, now)
       if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
       return result.change
     },
@@ -593,15 +600,21 @@ export const SETTINGS: Record<string, Setting> = {
     perProject: false,
     perAccount: true,
     async set({ store, state, value, account, until, actor, now }) {
-      const expected = state.accountPauses.find((one) => one.account === account)?.reason ?? null
-      if (expected === null && !state.signedIn.includes(account)) {
+      const paused = state.accountPauses.find((one) => one.account === account)
+      if (!paused && !state.signedIn.includes(account)) {
         throw new Refusal(`${account} has no sign-in on this machine; nothing was saved`)
       }
-      const body = PauseBody({ value: reasonOrOff(value), expected, until })
+      const body = PauseBody({
+        value: reasonOrOff(value),
+        expected: paused?.reason ?? null,
+        expectedUntil: paused?.until ?? null,
+        until,
+      })
       if (body instanceof type.errors) throw new Refusal(BAD_ACCOUNT_PAUSE)
       const end = body.until ?? null
       if (!endAhead(end, now)) throw new Refusal(BAD_ACCOUNT_PAUSE)
-      const result = await store.setAccountPause(account, body.value, expected, actor, end, now)
+      const seen = pauseSeen(body)
+      const result = await store.setAccountPause(account, body.value, seen, actor, end, now)
       if (result.outcome === `not_found`) {
         throw new Refusal(`${account} was not found; nothing was saved`)
       }

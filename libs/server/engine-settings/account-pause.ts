@@ -75,17 +75,17 @@ export async function readGroupAccountPauses(
 
 /**
  * Pauses `account` for the reason `value` until `until` (`null`: no end), or resumes it on `null`,
- * when the reason in force at `at` is `expected`, in one transaction with its `account.pause_set`
- * audit row and a change notice that refreshes open dashboards. A reason that is not `expected` any
- * more is `changed` with the reason now; the reason and the end it has already are `unchanged`.
- * Neither writes anything, so a retried set logs once. `value` must be a valid reason already, and
- * `until` is ignored on a resume.
+ * when the pause in force at `at` is `expected` (`null`: none), in one transaction with its
+ * `account.pause_set` audit row and a change notice that refreshes open dashboards. A reason or end
+ * that is not the expected one any more is `changed` with the reason now; the reason and the end it
+ * has already are `unchanged`. Neither writes anything, so a retried set logs once. `value` must be
+ * a valid reason already, and `until` is ignored on a resume.
  */
 export async function setAccountPause(
   sql: postgres.Sql,
   account: string,
   value: string | null,
-  expected: string | null,
+  expected: AccountPause | null,
   actor: ProjectActor,
   until: Date | null = null,
   at = new Date(),
@@ -113,7 +113,10 @@ export async function setAccountPause(
       }
     }
     const current = active?.reason ?? null
-    if (current !== expected) return { outcome: `changed`, current }
+    if (
+      current !== (expected?.reason ?? null) ||
+      active?.until?.getTime() !== expected?.until?.getTime()
+    ) return { outcome: `changed`, current }
     const oldUntil = iso(active?.until ?? null)
     const newUntil = value === null ? null : iso(until)
     const change = { reason: value, previous: current, until: newUntil }

@@ -121,12 +121,15 @@ export type LimitsEngine = Pick<
   `pause` | `pauseUntil` | `ceiling` | `loadLimits`
 >
 
+/** A pause as the person saw it when they opened a dialog; `null` when running. */
+type SeenPause = NonNullable<AccountUsage[`pause`]> | null
+
 /** The confirm dialog open on the page, if any. */
 type LimitsDialog =
-  | { kind: `pause` }
-  | { kind: `resume` }
-  | { kind: `accountPause`; name: string; resetAt: string | null }
-  | { kind: `accountResume`; name: string }
+  | { kind: `pause`; seen: SeenPause }
+  | { kind: `resume`; seen: SeenPause }
+  | { kind: `accountPause`; name: string; resetAt: string | null; seen: SeenPause }
+  | { kind: `accountResume`; name: string; seen: SeenPause }
   | { kind: `load` }
   | { kind: `live`; name: string; live: boolean }
 
@@ -151,12 +154,21 @@ export interface LimitsScreenProps {
   pauseMessage: string | null
   /**
    * Pauses the engine for `reason`, already trimmed and valid, until `until` (an ISO time, `null`
-   * for no end), or resumes it on `null`, after its dialog confirmed. Resolves once the API
-   * answered either way; the dialog closes then.
+   * for no end), or resumes it on `null`, after its dialog confirmed. `seen` is the pause shown
+   * when the dialog opened. Resolves once the API answered either way; the dialog closes then.
    */
-  onPause: (reason: string | null, until?: string | null) => Promise<void>
-  /** Pauses or resumes one account after its dialog confirmed. */
-  onAccountPause?: (account: string, reason: string | null, until?: string | null) => Promise<void>
+  onPause: (
+    reason: string | null,
+    until: string | null | undefined,
+    seen: SeenPause,
+  ) => Promise<void>
+  /** Pauses or resumes one account after its dialog confirmed, with `seen` as in `onPause`. */
+  onAccountPause?: (
+    account: string,
+    reason: string | null,
+    until: string | null | undefined,
+    seen: SeenPause,
+  ) => Promise<void>
   /** Why `account`'s last pause or resume was not saved, or `null`. */
   accountPauseMessageOf?: (account: string) => string | null
   /** The clock the pause dialog's end and the status's "today" read. Default: the device's. */
@@ -386,7 +398,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
       {dialog === null ? null : dialog.kind === `pause`
         ? (
           <PauseDialog
-            onPause={props.onPause}
+            onPause={(reason, until) => props.onPause(reason, until, dialog.seen)}
             now={props.now ?? deviceNow}
             onClose={() => setDialog(null)}
           />
@@ -397,7 +409,8 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             <PauseDialog
               account={dialog.name}
               resetAt={dialog.resetAt}
-              onPause={(reason, until) => props.onAccountPause!(dialog.name, reason, until)}
+              onPause={(reason, until) =>
+                props.onAccountPause!(dialog.name, reason, until, dialog.seen)}
               now={props.now ?? deviceNow}
               onClose={() => setDialog(null)}
             />
@@ -419,9 +432,9 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             dialog={dialog}
             onConfirm={() =>
               dialog.kind === `resume`
-                ? props.onPause(null)
+                ? props.onPause(null, undefined, dialog.seen)
                 : dialog.kind === `accountResume`
-                ? props.onAccountPause!(dialog.name, null)
+                ? props.onAccountPause!(dialog.name, null, undefined, dialog.seen)
                 : props.onLive(dialog.name, dialog.live)}
             onClose={() => setDialog(null)}
           />
@@ -666,7 +679,13 @@ function EngineList(
             variant="secondary"
             class={TOUCH_HEIGHT}
             disabled={lock !== null}
-            onClick={() => onOpen({ kind: paused ? `resume` : `pause` })}
+            onClick={() =>
+              onOpen({
+                kind: paused ? `resume` : `pause`,
+                seen: engine.pause === null
+                  ? null
+                  : { reason: engine.pause, until: engine.pauseUntil ?? null },
+              })}
             aria-describedby={describedBy(lock, pauseMessage, `${PAUSE_BUTTON}-message`)}
             data-e2e={PAUSE_BUTTON}
           >
@@ -1056,11 +1075,14 @@ function AccountList(
                 disabled={lock !== null}
                 onClick={() =>
                   onOpen(
-                    paused !== null ? { kind: `accountResume`, name: account.name } : {
-                      kind: `accountPause`,
-                      name: account.name,
-                      resetAt: account.week?.resetsAt ?? null,
-                    },
+                    paused !== null
+                      ? { kind: `accountResume`, name: account.name, seen: paused }
+                      : {
+                        kind: `accountPause`,
+                        name: account.name,
+                        resetAt: account.week?.resetsAt ?? null,
+                        seen: null,
+                      },
                   )}
                 aria-label={paused !== null
                   ? T.accountResumeFor(account.name)

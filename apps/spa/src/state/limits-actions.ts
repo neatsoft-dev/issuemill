@@ -11,6 +11,7 @@ import { type Signal, signal } from "@preact/signals"
 import { type } from "arktype"
 import {
   type AccountGroupChange,
+  type AccountUsage,
   type CeilingChange,
   type LoadLimits,
   type LoadLimitsChange,
@@ -52,7 +53,12 @@ export const limitsLeadLimitHttp: ProjectActionsDependencies = {
 export interface LimitsEngineDependencies {
   /** The command `engine.pause.set`; a refusal rejects with `RealtimeRequestError`. */
   setPause: (
-    body: { value: string | null; expected: string | null; until?: string | null },
+    body: {
+      value: string | null
+      expected: string | null
+      expectedUntil?: string | null
+      until?: string | null
+    },
   ) => Promise<PauseChange>
   /** The command `engine.account_pause.set`; a refusal rejects with `RealtimeRequestError`. */
   setAccountPause?: (
@@ -60,6 +66,7 @@ export interface LimitsEngineDependencies {
       account: string
       value: string | null
       expected: string | null
+      expectedUntil?: string | null
       until?: string | null
     },
   ) => Promise<PauseChange>
@@ -290,20 +297,21 @@ export function createLimitsPage(ports: LimitsPagePorts) {
 
   /**
    * Pauses the engine for `value` until `until` (an ISO time, `null` for no end), or resumes it on
-   * `null`, over `expected`, the pause the page last read. A 409 names only the reason now, so the
+   * `null`, over `seen`, the pause the person saw. A 409 names only the reason now, so the
    * settings are read again and the API's words shown; any other refusal shows only its words, or
    * that the server failed (see `refusal`).
    */
   async function changePause(
     value: string | null,
-    expected: string | null,
+    seen: AccountUsage[`pause`],
     until: string | null = null,
   ): Promise<void> {
     pauseMessage.value = null
     try {
       const change = await engine.setPause({
         value,
-        expected,
+        expected: seen?.reason ?? null,
+        expectedUntil: seen?.until ?? null,
         until: value === null ? null : until,
       })
       engine.applied({ pause: change.reason, pauseUntil: change.until })
@@ -340,12 +348,13 @@ export function createLimitsPage(ports: LimitsPagePorts) {
 
   /**
    * Pauses `account` for `value` until `until` (`null`: no end), or resumes it on `null`, over
-   * `expected`. A 409 refreshes the read so the new reason and end show together.
+   * `seen`, the pause the person saw. A 409 refreshes the read so the new reason and end show
+   * together.
    */
   async function changeAccountPause(
     account: string,
     value: string | null,
-    expected: string | null,
+    seen: AccountUsage[`pause`],
     until: string | null = null,
   ): Promise<void> {
     const message = accountPauseMessage(account)
@@ -354,7 +363,8 @@ export function createLimitsPage(ports: LimitsPagePorts) {
       const change = await (engine.setAccountPause ?? limitsEngineHttp.setAccountPause!)({
         account,
         value,
-        expected,
+        expected: seen?.reason ?? null,
+        expectedUntil: seen?.until ?? null,
         until: value === null ? null : until,
       })
       engine.applied({

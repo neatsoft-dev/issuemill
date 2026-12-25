@@ -435,6 +435,7 @@ test.describe("the Limits page", () => {
           await callOperation(page, appBase, `engine.pause.set`, {
             value: before.pause,
             expected: now.pause,
+            expectedUntil: now.pauseUntil,
           })
         }
         if (now.ceiling !== before.ceiling) {

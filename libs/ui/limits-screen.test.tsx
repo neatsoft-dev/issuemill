@@ -2458,4 +2458,66 @@ describe(`Pausing an account`, () => {
     expect(offBtn?.disabled).toBe(true)
     expect(offBtn?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
   })
+
+  const UNTIL = `2026-11-30T18:30:00.000Z`
+  const LATER = `2026-11-30T19:30:00.000Z`
+
+  /** Opens the dialog of `button` with `opened` live, draws `changed`, confirms; what was seen. */
+  async function seenAfterChange(
+    button: string,
+    opened: Partial<LimitsScreenProps>,
+    changed: Partial<LimitsScreenProps>,
+  ) {
+    const seen: unknown[] = []
+    const ports: Partial<LimitsScreenProps> = {
+      now: () => NOW,
+      onPause: (_reason, _until, pause) => {
+        seen.push(pause)
+        return Promise.resolve()
+      },
+      onAccountPause: (_account, _reason, _until, pause) => {
+        seen.push(pause)
+        return Promise.resolve()
+      },
+    }
+    await mount({ ...ports, ...opened })
+    await click(one(button))
+    await mount({ ...ports, ...changed })
+    if (reason()) await fillReason(`Manual work`)
+    await click(confirm())
+    return seen
+  }
+
+  const engineAt = (pause: string | null, pauseUntil: string | null) => ({
+    engine: { pause, pauseUntil, ceiling: 4 },
+  })
+  const accountAt = (pause: { reason: string; until: string | null } | null) => ({
+    accounts: [baseAccount({ pause })],
+  })
+  const ACCOUNT_BUTTON = `limits-account-pause-personal`
+  const HELD = { reason: `a`, until: UNTIL }
+
+  it(`hands on no pause as seen when the engine was paused elsewhere after Pause… opened`, async () => {
+    const seen = await seenAfterChange(PAUSE_BUTTON, engineAt(null, null), engineAt(`b`, UNTIL))
+    expect(seen).toEqual([null])
+  })
+
+  it(`hands on the engine pause Resume opened on when its reason or only its end changed`, async () => {
+    for (const changed of [engineAt(`b`, UNTIL), engineAt(`a`, LATER)]) {
+      const seen = await seenAfterChange(PAUSE_BUTTON, engineAt(`a`, UNTIL), changed)
+      expect(seen).toEqual([HELD])
+    }
+  })
+
+  it(`hands on no pause as seen when the account was paused elsewhere after Pause… opened`, async () => {
+    const seen = await seenAfterChange(ACCOUNT_BUTTON, accountAt(null), accountAt(HELD))
+    expect(seen).toEqual([null])
+  })
+
+  it(`hands on the account pause Resume opened on when its reason or only its end changed`, async () => {
+    for (const changed of [{ reason: `b`, until: UNTIL }, { reason: `a`, until: LATER }]) {
+      const seen = await seenAfterChange(ACCOUNT_BUTTON, accountAt(HELD), accountAt(changed))
+      expect(seen).toEqual([HELD])
+    }
+  })
 })

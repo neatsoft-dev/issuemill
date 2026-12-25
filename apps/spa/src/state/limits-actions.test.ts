@@ -228,14 +228,17 @@ function fakeEngine(over: Partial<LimitsEngineDependencies> = {}) {
 const conflict = (message: string, current: unknown) =>
   new RealtimeRequestError(`conflict`, message, { code: `CHANGED`, current })
 
+/** A pause seen with no end. */
+const was = (reason: string) => ({ reason, until: null })
+
 describe(`A Limits page's pause`, () => {
-  it(`sends the reason with the pause the page last read as expected, and toasts what landed`, async () => {
+  it(`sends the reason with the pause it was handed as expected, and toasts what landed`, async () => {
     const { seen, page } = fakeEngine()
     await page.changePause(`deploy freeze`, null)
-    await page.changePause(null, `deploy freeze`)
+    await page.changePause(null, was(`deploy freeze`))
     expect(seen.sent).toEqual([
-      [`pause`, { value: `deploy freeze`, expected: null, until: null }],
-      [`pause`, { value: null, expected: `deploy freeze`, until: null }],
+      [`pause`, { value: `deploy freeze`, expected: null, expectedUntil: null, until: null }],
+      [`pause`, { value: null, expected: `deploy freeze`, expectedUntil: null, until: null }],
     ])
     expect(seen.applied).toEqual([
       { pause: `deploy freeze`, pauseUntil: null },
@@ -261,10 +264,10 @@ describe(`A Limits page's pause`, () => {
       },
     })
     await page.changePause(`until night`, null, until)
-    await page.changePause(null, `until night`, until)
+    await page.changePause(null, { reason: `until night`, until: answered }, until)
     expect(seen.sent).toEqual([
-      [`pause`, { value: `until night`, expected: null, until }],
-      [`pause`, { value: null, expected: `until night`, until: null }],
+      [`pause`, { value: `until night`, expected: null, expectedUntil: null, until }],
+      [`pause`, { value: null, expected: `until night`, expectedUntil: answered, until: null }],
     ])
     expect(seen.applied).toEqual([
       { pause: `until night`, pauseUntil: answered },
@@ -279,7 +282,7 @@ describe(`A Limits page's pause`, () => {
       const { seen, page } = fakeEngine({
         setPause: () => Promise.reject(conflict(message, current)),
       })
-      await page.changePause(`deploy freeze`, `old reason`)
+      await page.changePause(`deploy freeze`, was(`old reason`))
       expect(seen.applied).toEqual([])
       expect(seen.refreshed).toBe(1)
       expect(page.pauseMessage.value).toBe(message)
@@ -308,7 +311,7 @@ describe(`A Limits page's pause`, () => {
         ...limitsEngineHttp,
         setPause: () => Promise.reject(conflict(`The pause changed.`, `new reason`)),
       })
-      await page.changePause(`deploy freeze`, `old reason`)
+      await page.changePause(`deploy freeze`, was(`old reason`))
       expect(held).toEqual([[`old reason`, oldEnd]])
       expect(reads).toHaveLength(2)
       answer(`new reason`, newEnd)
@@ -328,7 +331,7 @@ describe(`A Limits page's pause`, () => {
         const { seen, page } = fakeEngine({
           setPause: () => Promise.reject(new RealtimeRequestError(code, `internal error`)),
         })
-        await page.changePause(value, `old reason`)
+        await page.changePause(value, was(`old reason`))
         expect(page.pauseMessage.value).toBe(SERVER_FAILED)
         expect(seen.refreshed).toBe(0)
         expect(seen.applied).toEqual([])
@@ -804,7 +807,7 @@ describe(`The Limits page's writes`, () => {
     }])
 
     mode = `resume`
-    await page.changeAccountPause(`alpha`, null, `Manual work`, null)
+    await page.changeAccountPause(`alpha`, null, was(`Manual work`), null)
     expect(applied.at(-1)).toEqual({ account: `alpha`, pause: null })
     expect(toasts.at(-1)).toMatchObject({
       title: `alpha resumed.`,
@@ -818,9 +821,30 @@ describe(`The Limits page's writes`, () => {
     expect(page.accountPauseMessage(`beta`).value).toBeNull()
 
     mode = `fail`
-    await page.changeAccountPause(`alpha`, `x`, `other`, null)
+    await page.changeAccountPause(`alpha`, `x`, was(`other`), null)
     expect(page.accountPauseMessage(`alpha`).value).toBe(`Bad reason.`)
     expect(refreshed).toBe(1)
+    page.dispose()
+  })
+
+  it(`changeAccountPause sends the reason and the end of the pause seen`, async () => {
+    const sent: unknown[] = []
+    const page = createLimitsPage({
+      toast: () => {},
+      focusLeadLimit: () => {},
+      engine: {
+        ...limitsEngineHttp,
+        setAccountPause: (body) => {
+          sent.push(body)
+          return Promise.reject(new Error(`not sent`))
+        },
+      },
+    })
+    const until = `2026-11-30T18:30:00.000Z`
+    await page.changeAccountPause(`alpha`, null, { reason: `a`, until }, null)
+    expect(sent).toEqual([
+      { account: `alpha`, value: null, expected: `a`, expectedUntil: until, until: null },
+    ])
     page.dispose()
   })
 })

@@ -10,6 +10,7 @@ import { holdAccount } from "@server/engine-runs/limit-refusal.ts"
 import { type Run, RunStatus } from "@server/engine-runs/run.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
 import {
+  type AccountPause,
   readAccountPauses,
   readGroupAccountPauses,
   setAccountPause,
@@ -42,11 +43,14 @@ async function owner(sql: postgres.Sql): Promise<number> {
   return id
 }
 
+/** The pause a caller saw: `reason`, ending at `until`. */
+const seen = (reason: string, until: Date | null = null) => ({ reason, until })
+
 /** Sets the pause of `personal` at `at` as the person `userId`. */
 const setter = (sql: postgres.Sql, userId: number) =>
 (
   value: string | null,
-  expected: string | null,
+  expected: AccountPause | null,
   until: Date | null = null,
   at = NOW,
 ) => setAccountPause(sql, `personal`, value, expected, { userId, requestId: REQUEST }, until, at)
@@ -72,7 +76,7 @@ Deno.test(`a pause of one account is stored for that account, logged and announc
     const hints = await hintsDuring(sql, schema, async () => {
       expect(await set(`saving quota`, null, until)).toEqual({ outcome: `set`, change })
       // The same again changes nothing and logs nothing.
-      expect(await set(`saving quota`, `saving quota`, until)).toEqual({
+      expect(await set(`saving quota`, seen(`saving quota`, until), until)).toEqual({
         outcome: `unchanged`,
         change: { ...change, previous: `saving quota` },
       })
@@ -101,7 +105,8 @@ Deno.test(`a new end alone changes an account's pause`, async () => {
   await withSchema(async (sql) => {
     const set = setter(sql, await owner(sql))
     await set(`saving quota`, null, after(HOUR))
-    expect((await set(`saving quota`, `saving quota`, after(2 * HOUR))).outcome).toBe(`set`)
+    const first = seen(`saving quota`, after(HOUR))
+    expect((await set(`saving quota`, first, after(2 * HOUR))).outcome).toBe(`set`)
     expect((await readAccountPauses(sql, NOW)).get(`personal`)?.until).toEqual(after(2 * HOUR))
     expect((await audits(sql)).at(-1)?.details).toEqual({
       account: `personal`,
@@ -119,9 +124,47 @@ Deno.test(`a set that expected another reason writes nothing and names the reaso
     await set(`saving quota`, null)
     const before = await written(sql)
     for (const value of [`other`, null]) {
-      expect(await set(value, null)).toEqual({ outcome: `changed`, current: `saving quota` })
+      expect(await set(value, seen(`other`)))
+        .toEqual({ outcome: `changed`, current: `saving quota` })
     }
     expect(await written(sql)).toEqual(before)
+  })
+})
+
+// spy4x/issuemill#2222: the pause seen is its reason and its end.
+const [END, OTHER] = [after(HOUR), after(2 * HOUR)]
+for (
+  const [name, stored, expected, current] of [
+    [`none in force, a reason expected`, undefined, seen(`a`), null],
+    [`no end in force, an end expected`, null, seen(`a`, END), `a`],
+    [`an end in force, none expected`, END, seen(`a`), `a`],
+    [`an end in force, no pause expected`, END, null, `a`],
+    [`another end expected`, END, seen(`a`, OTHER), `a`],
+    [`another reason expected`, END, seen(`b`, END), `a`],
+    [`an ended pause expected`, after(-HOUR), seen(`a`, after(-HOUR)), null],
+  ] as const
+) {
+  Deno.test(`${name}: a pause and a resume of an account are changed and write nothing`, async () => {
+    await withSchema(async (sql) => {
+      const set = setter(sql, await owner(sql))
+      if (stored !== undefined) await set(`a`, null, stored, after(-2 * HOUR))
+      const before = await written(sql)
+      for (const value of [`c`, null]) {
+        expect(await set(value, expected)).toEqual({ outcome: `changed`, current })
+      }
+      expect(await written(sql)).toEqual(before)
+    })
+  })
+}
+
+Deno.test(`an account's pause is set over the end seen, over none and over an ended one`, async () => {
+  await withSchema(async (sql) => {
+    const set = setter(sql, await owner(sql))
+    const offset = new Date(`2026-12-24T12:00:00.000+01:00`)
+    expect((await set(`a`, null)).outcome).toBe(`set`)
+    expect((await set(`a`, seen(`a`), END)).outcome).toBe(`set`)
+    expect((await set(`a`, seen(`a`, offset), END)).outcome).toBe(`unchanged`)
+    expect((await set(`b`, null, null, after(HOUR))).outcome).toBe(`set`)
   })
 })
 
@@ -171,7 +214,7 @@ Deno.test(`a resume clears that account's pause alone, and resuming none changes
     const set = setter(sql, userId)
     await setAccountPause(sql, `work`, `kept`, null, { userId, requestId: null }, null, NOW)
     await set(`saving quota`, null)
-    expect((await set(null, `saving quota`)).outcome).toBe(`set`)
+    expect((await set(null, seen(`saving quota`))).outcome).toBe(`set`)
     expect([...(await readAccountPauses(sql, NOW)).keys()]).toEqual([`work`])
     const before = await written(sql)
     expect((await set(null, null)).outcome).toBe(`unchanged`)
@@ -223,7 +266,8 @@ Deno.test(`a scoped pause hides out-of-scope and unknown accounts and never leak
       .toEqual({ outcome: `set`, change: { reason: `mine`, previous: null, until: null } })
 
     // Member of A gets not_found for acct-b even with matching or wrong expected.
-    expect(await setAccountPause(sql, `acct-b`, `x`, `secret reason`, actor, null, NOW, scopeA))
+    const secret = seen(`secret reason`, after(HOUR))
+    expect(await setAccountPause(sql, `acct-b`, `x`, secret, actor, null, NOW, scopeA))
       .toEqual({ outcome: `not_found` })
     expect(await setAccountPause(sql, `acct-b`, null, null, actor, null, NOW, scopeA))
       .toEqual({ outcome: `not_found` })

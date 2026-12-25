@@ -39,9 +39,10 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
     Tomorrow 09:00 (the next calendar day, in the browser's time zone) or Until I resume (no end).
     The end is counted from the clock when the dialog is confirmed and sent as `until`
     ([engine-pause.md](engine-pause.md#a-pause-until-a-time)); when it passes, the page reads again
-    and shows the engine running. "Resume" opens one that only asks to confirm. The page sends the pause it last read as
-    `expected`: the engine's own pause, the one `engine.pause.set` compares with, not the mirrored
-    one the banner may show. A landed change toasts "Engine paused." or "Engine resumed.", with no
+    and shows the engine running. "Resume" opens one that only asks to confirm. The page sends
+    the pause shown when the dialog opened, as `expected` and `expectedUntil`: the engine's own
+    pause, the one `engine.pause.set` compares with, not the mirrored one the banner may show. An
+    account's pause dialog does the same. A landed change toasts "Engine paused." or "Engine resumed.", with no
     Undo: the dialog is the guard.
   - **Lead ceiling**: a stepper from Off (0) to 99, saved at each step like a lead limit, with a
     toast "Lead ceiling set to N." and Undo, which focuses the stepper again. On a phone the
