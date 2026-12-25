@@ -474,6 +474,52 @@ describe(`scopedOverview's texts that name other groups' issues (#2093)`, () => 
   })
 })
 
+const pull = (repo: string) => `https://github.com/acme/${repo}/pull/1`
+const PULLS = [pull(`alpha`), pull(`beta`), pull(`loose`)]
+
+/** An overview whose open items are one of each of `projects`, each with the pull requests `prs`. */
+const pullsOverview = (prs: string[], projects = [`alpha`]): AdminOverview => ({
+  ...fullOverview(),
+  queue: { counts: {}, open: projects.map((project) => ({ ...queueItem(project), prs })) },
+})
+
+const pulls = ({ queue }: EngineOverview) => queue!.open.map((item) => item.prs)
+
+describe(`a queue item's pull requests (#2057)`, () => {
+  it(`drops those in another group's repository, keeping no group's only for who sees those`, () => {
+    const shown = (unassigned: boolean) =>
+      pulls(scopedOverview(pullsOverview(PULLS), memberOfA(unassigned), GROUPS))
+    expect(shown(false)).toEqual([[pull(`alpha`)]])
+    expect(shown(true)).toEqual([[pull(`alpha`), pull(`loose`)]])
+  })
+
+  it(`counts a repository that differs only in letter case as that project's`, () => {
+    const overview = pullsOverview([`https://github.com/Acme/Beta/pull/9`])
+    expect(pulls(scopedOverview(overview, memberOfA(true), GROUPS))).toEqual([[]])
+  })
+
+  it(`keeps a row's own when a namesake in other letters is of another group`, () => {
+    const groups = new Map([...GROUPS, [`Loose`, GROUPS.get(`beta`)!]])
+    const overview = pullsOverview([pull(`loose`)], [`alpha`, `loose`])
+    expect(pulls(scopedOverview(overview, memberOfA(true), groups))).toEqual([[], [pull(`loose`)]])
+  })
+
+  it(`drops an entry that is no pull request address, also for a viewer of every group`, () => {
+    const others = [
+      `12`,
+      `#12`,
+      `acme/alpha#12`,
+      `https://github.com/acme/alpha/issues/12`,
+      `https://gitlab.com/acme/alpha/pull/12`,
+      `https://github.com/acme/alpha/pull/6/files`,
+    ]
+    const overview = pullsOverview([...others, ...PULLS])
+    const everyGroup = { groups: new Set([A, B]), unassigned: true }
+    expect(pulls(scopedOverview(overview, everyGroup, GROUPS))).toEqual([PULLS])
+    expect(scopedOverview(overview, null, GROUPS)).toBe(overview)
+  })
+})
+
 /** An open stretch of `group`, whose cause and red mains name an issue of each {@link GROUPS} project. */
 const standstill = (id: string, group: string): Standstill => ({
   id,
@@ -546,6 +592,12 @@ describe(`scopedPage`, () => {
       waitsOn: Array(3).fill([`acme/alpha#5`]),
       blockers: Array(3).fill([`Title of acme/alpha#5`]),
     })
+  })
+
+  it(`drops a queue item's pull requests in another group's repository (#2057)`, () => {
+    const read = { ...page(), queue: pullsOverview(PULLS).queue }
+    const scoped = scopedPage(read, memberOfA(false), GROUPS, PROJECTS)!
+    expect(pulls(scoped)).toEqual([[pull(`alpha`)]])
   })
 
   it(`hides another group's issue in every text of a run, a waiting row and a queue item (#2093)`, () => {

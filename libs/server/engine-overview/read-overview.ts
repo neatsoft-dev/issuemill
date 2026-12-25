@@ -10,6 +10,7 @@ import {
   type EngineAcrossProjects,
   type EngineOverview,
   type EngineRun,
+  prLink,
   type ProjectAccount,
   projectOf,
 } from "@domain/engine"
@@ -253,7 +254,8 @@ export function scopedPage(
  * issue (`unblock:<issue>`) becomes empty. Such an issue is replaced in a run's name, title and
  * note, in every text of a waiting row ({@link cutRow}), in a queue item's title, source, reason,
  * skip and blockers' titles, and in a standstill's cause. The unseen fix of a red main a standstill lists
- * becomes `null`. The waiting rows are cut by `reader` instead: an answer to one is checked by the
+ * becomes `null`. A queue item's `prs` keep only the GitHub pull request addresses in a repository
+ * `scope` sees. The waiting rows are cut by `reader` instead: an answer to one is checked by the
  * label its writer's whole scope shows (`answerRow`), whatever group they selected.
  */
 function withoutUnseenLinks<T extends EngineOverview>(
@@ -315,6 +317,10 @@ function withoutUnseenLinks<T extends EngineOverview>(
           waitsOn: item.waitsOn.filter(own.seesIssue),
           blockers: item.blockers.filter(({ issue }) => own.seesIssue(issue))
             .map(({ issue, title }) => ({ issue, title: cutOrNull(title, own) })),
+          prs: item.prs.filter((url) => {
+            const pr = prLink(url)
+            return pr !== null && own.seesName(pr.label.split(`#`)[0])
+          }),
         }
       }),
     },

@@ -228,7 +228,10 @@ keys are ignored.
 - **Links cut too:** a row you see names no issue of another group's project, by the issue's
   repository: a run's parent issue, a queue item's blockers and the issues it waits on, and the
   issue an `unblock` item frees are dropped, as are a waiting row's address and issue when they
-  point to one. In a run's name, title and activity line, in every text of a waiting row, in a queue
+  point to one. A queue item's pull requests in another group's repository are dropped too, as is,
+  for everyone but the host, an entry that is no GitHub pull request address
+  (`https://github.com/<owner>/<repo>/pull/<n>`).
+  In a run's name, title and activity line, in every text of a waiting row, in a queue
   item's title, source, reason, skip and blockers' titles, and in a standstill's cause, such an
   issue reads "another group's issue", on Now, in the admin overview and on a project's page. The row's own
   project always shows. An option shortened this way is answered by the label shown and stored in
