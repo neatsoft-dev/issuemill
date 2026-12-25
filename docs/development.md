@@ -97,6 +97,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `subscribers:send`           | Queues an issue for a mailing list, in the worker container ([below](#mailing-list-issues))     |
 | `env:encrypt`, `env:decrypt` | Encrypts or decrypts the env files ([below](#env-files))                                        |
 | `env:status`, `env:keygen`   | Lists the env files and whether a key is present, or makes a new key                            |
+| `bench:mixed-load`           | Measures agent jobs per hour and desktop latency per CPU setting ([results](mixed-load.md))      |
 | **Other**                    |                                                                                                 |
 | `approval:css`               | Rebuilds the styles of the page that approves an app, after its markup or the theme changes     |
 | `i18n:stamp`                 | Records which English each translation was made from ([i18n](../i18n/TRANSLATING.md))           |

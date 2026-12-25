@@ -811,6 +811,9 @@ the quota and restores the default weight and period.
 systemctl --user set-property app-issuemill.slice CPUWeight=100 CPUQuota= CPUQuotaPeriodSec=100ms
 ```
 
+[Choose the agents' CPU settings](mixed-load.md) compares this budget with five others and
+recommends a lower weight without the quota.
+
 ## One lead per issue
 
 `runs.issue` names the issue or pull request a run works on, as `owner/repo#n`. GitHub numbers both

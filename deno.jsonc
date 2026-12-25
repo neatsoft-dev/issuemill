@@ -461,6 +461,10 @@
       "command": "deno run --no-prompt -R -W=. @spy4x/server/env-age64/cli keygen",
       "description": "Makes a new key for the env files"
     },
+    "bench:mixed-load": {
+      "command": "deno run -A infra/scripts/mixed-load.ts",
+      "description": "Measures agent jobs per hour and desktop latency under each slice setting"
+    },
     // #endregion Scripts
 
     // #region Checks

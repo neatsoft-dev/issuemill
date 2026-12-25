@@ -36,6 +36,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   `~/.claude/projects`, what bad input is skipped, and checking parity with the old importer.
 - [Engine runs](engine-runs.md): starting, stopping and watching the new engine's runs in their
   own systemd units, recorded in Postgres.
+- [Choose the agents' CPU settings](mixed-load.md): work finished and desktop latency under six CPU
+  settings, the one to use, rolling it back and measuring again.
 - [Engine providers](engine-providers.md): the coding agents a run starts (Claude Code, Codex and
   Antigravity), their sign-ins, command lines, streams and limits, and what is still unconfirmed.
 - [Engine queue](engine-queue.md): how the engine picks the next issue for each live project
