@@ -47,7 +47,9 @@ import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
 import { readRunList, readRunning, readRunPage, readRuns } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { addLesson, closeKind, expireLessons } from "@server/engine-lessons/lessons.ts"
 import {
+  ACROSS_SINCE,
   FIXTURE_NOW,
   insertAcrossFixture,
   insertOverviewFixture,
@@ -557,9 +559,10 @@ Deno.test(`the cards across projects count from exactly 7 × 24 hours back, as t
       { project: `zond`, micros: 300_000, sessions: 1 },
       { project: `other`, micros: 203_341, sessions: 4 },
     ])
-    // The lesson at the cutoff counts, the older, closed and timeless ones do not; the CI wait is
-    // the measured 162.5 seconds, the step at the cutoff included, with the lessons' tokens.
+    // The closed lesson and the one at the cutoff count, the older and timeless ones do not; the CI
+    // wait is the measured 162.5 seconds, the step at the cutoff included, with the lessons' tokens.
     expect(across.timeLost).toEqual([
+      { label: `Closed`, note: `closed detail`, minutes: 50, tokens: null, micros: null },
       { label: `At cutoff`, note: `at cutoff detail`, minutes: 6, tokens: null, micros: null },
       {
         label: `Review round`,
@@ -576,7 +579,6 @@ Deno.test(`the cards across projects count from exactly 7 × 24 hours back, as t
         tokens: 5100,
         micros: 333_333,
       },
-      { label: `Docs`, note: `docs detail`, minutes: 1.5, tokens: null, micros: null },
     ])
     // The 9,000-second step a millisecond too old is out; the one at the cutoff leads.
     expect(across.slowSteps.map((step) => [step.sec, step.project, step.run])).toEqual([
@@ -591,6 +593,53 @@ Deno.test(`the cards across projects count from exactly 7 × 24 hours back, as t
       { status: `failed`, runs: 1 },
       { status: `timeout`, runs: 1 },
     ])
+  })
+})
+
+Deno.test(`the 7-day card counts recorded lessons of both tables, open, closed or expired`, async () => {
+  await withSchema(async (sql, app) => {
+    const now = new Date(FIXTURE_NOW)
+    const since = new Date(ACROSS_SINCE)
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+    await mirrored(sql, (db) =>
+      insertRow(db, `lessons`, {
+        ...SAMPLE_ROWS.lessons[0],
+        run_id: null,
+        at: yesterday.toISOString(),
+        kind: `flaky-test`,
+        minutes: 5,
+        tokens: 100,
+        detail: `old engine`,
+        status: `closed`,
+        closed_reason: `fixed`,
+      }))
+    const record = (kind: string, minutes: number | null, detail: string, at = yesterday) =>
+      addLesson(sql, at, { kind, minutes, tokens: null, detail, runId: null })
+    await record(`flaky-test`, 8, `new engine`)
+    await record(`rework`, 6, `at the start`, since)
+    await record(`rework`, null, `no minutes`)
+    await record(`rework`, 0, `zero minutes`)
+    await record(`stall`, 99, `before the start`, new Date(since.getTime() - 1))
+    await record(`tooling-bug`, 4, `left to expire`)
+    const card = async () => (await readAdminOverview(app, now)).acrossProjects?.timeLost
+    const rows = [
+      {
+        label: `Flaky test`,
+        note: `new engine (and 1 more)`,
+        minutes: 13,
+        tokens: 100,
+        micros: null,
+      },
+      { label: `Rework`, note: `at the start`, minutes: 6, tokens: null, micros: null },
+      { label: `Tooling bug`, note: `left to expire`, minutes: 4, tokens: null, micros: null },
+    ]
+    expect(await card()).toEqual(rows)
+
+    expect(await closeKind(sql, `flaky-test`, `Filed #1`)).toBe(1)
+    // A month on, every lesson still open has had no newer one of its kind for 7 days.
+    const later = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+    expect(await expireLessons(sql, later, null)).toBe(5)
+    expect(await card()).toEqual(rows)
   })
 })
 

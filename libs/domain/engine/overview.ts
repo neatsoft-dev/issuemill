@@ -164,7 +164,7 @@ export interface ProjectSpend {
   sessions: number
 }
 
-/** One kind of lost time: open lessons of one category, or the measured CI waits. */
+/** One kind of lost time: the recorded lessons of one category, or the measured CI waits. */
 export interface TimeLost {
   /** The category's name ({@link categoryName}), such as "CI wait". */
   label: string

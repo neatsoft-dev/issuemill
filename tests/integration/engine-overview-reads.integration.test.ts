@@ -41,7 +41,7 @@ const READS = {
   "daily spend": /FROM v_sessions|engine_api_call_bins/,
   stalls: /LAG\(at\) OVER/,
   "spend by project": /SELECT SUM\(cost_micros\) AS micros FROM engine_api_calls/,
-  "time lost": /FROM engine_lessons/,
+  "time lost": /FROM (engine_)?lessons/,
   "slow steps": /t\.duration_ms >= COALESCE/,
   outcomes: /SELECT status, COUNT\(\*\)::int4 AS runs/,
   "newest runs": /r\.cost_micros AS "costMicros", r\.title FROM/,

@@ -208,8 +208,8 @@ const ACROSS_SPEND = [
 
 /**
  * Rows for the cards across projects, beside {@link PROJECT_ROWS}: lessons of six categories, one
- * of them CI wait, and lessons the card leaves out (closed, no minutes, too old); a session, a step
- * that is also a CI wait, a lesson and a run on each side of the 7-day cutoff.
+ * of them CI wait, a closed one, and lessons the card leaves out (no minutes, too old); a session,
+ * a step that is also a CI wait, a lesson and a run on each side of the 7-day cutoff.
  */
 export const ACROSS_ROWS: Record<string, SqliteRow[]> = {
   lessons: [
@@ -223,7 +223,7 @@ export const ACROSS_ROWS: Record<string, SqliteRow[]> = {
     lesson(`d7`, `retry`, 0.5),
     lesson(`d8`, `closed`, 50, { status: `closed`, closed_reason: `fixed` }),
     // No minutes, in a category the card shows: its detail must not count as one more.
-    lesson(`d9`, `docs`, 0, { detail: `no time` }),
+    lesson(`d9`, `flaky test`, 0, { detail: `no time` }),
     lesson(`da`, `unmeasured`, null),
     lesson(`db`, `old`, 40, { at: BEFORE }),
     // At the cutoff, and long enough to show: counted.

@@ -11,6 +11,7 @@ import {
   SAMPLE_ROWS,
   type SqliteRow,
 } from "@server/engine-mirror/testing/old-engine.ts"
+import { addLesson, closeKind, expireLessons } from "@server/engine-lessons/lessons.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readAdminOverview, readEngineOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
@@ -159,8 +160,8 @@ async function expectSectionsMatchSql(sql: postgres.Sql, spend: EngineSpend) {
 
   const lessons = await sql<LessonRecord[]>`
     SELECT left(kind, 100) AS kind, left(detail, 201) AS detail, minutes, tokens::float8 AS tokens
-    FROM engine_lessons WHERE status = 'open' AND minutes > 0
-      AND engine_local_day(at) BETWEEN ${from} AND ${last}
+    FROM (SELECT * FROM lessons UNION ALL SELECT * FROM engine_lessons) AS both_tables
+    WHERE minutes > 0 AND engine_local_day(at) BETWEEN ${from} AND ${last}
     ORDER BY minutes DESC, at, id`
   const [ci] = await sql<(Omit<CiWaits, `micros`> & { micros: string | null })[]>`
     SELECT COUNT(*)::int4 AS waits, SUM(sec)::float8 AS sec,
@@ -216,6 +217,57 @@ Deno.test(`a range that cuts through the data leaves out the days around it`, as
     expect(spend.slowSteps.map((step) => step.sec)).not.toContain(9000)
     expect(spend.timeLost.map((row) => row.label)).not.toContain(`Flaky test`)
   })
+})
+
+Deno.test(`Spend counts recorded lessons of both tables, open, closed or expired, from the span's start to before its end`, async () => {
+  // 1 and 2 October in the engine's zone, where the fixture has nothing.
+  const since = new Date(`2026-09-30T17:00:00.000Z`)
+  const until = new Date(`2026-10-02T17:00:00.000Z`)
+  const inside = new Date(`2026-10-01T08:00:00.000Z`)
+  const extra = {
+    lessons: [{
+      ...SAMPLE_ROWS.lessons[0],
+      id: `01a1cc63-0000-7000-8000-0000000000f1`,
+      run_id: null,
+      at: inside.toISOString(),
+      kind: `flaky-test`,
+      minutes: 5,
+      tokens: 100,
+      detail: `old engine`,
+      status: `closed`,
+      closed_reason: `fixed`,
+    }],
+  }
+  await withSchema(async (sql, app) => {
+    const record = (kind: string, minutes: number | null, detail: string, at = inside) =>
+      addLesson(sql, at, { kind, minutes, tokens: null, detail, runId: null })
+    await record(`flaky-test`, 8, `new engine`)
+    await record(`rework`, 6, `at the start`, since)
+    await record(`rework`, null, `no minutes`)
+    await record(`rework`, 0, `zero minutes`)
+    await record(`stall`, 99, `before the start`, new Date(since.getTime() - 1))
+    await record(`stall`, 98, `at the end`, until)
+    await record(`tooling-bug`, 4, `left to expire`)
+    const timeLost = async () => (await spendOf(app, `?from=2026-10-01&to=2026-10-02`)).timeLost
+    const rows = [
+      {
+        label: `Flaky test`,
+        note: `new engine (and 1 more)`,
+        minutes: 13,
+        tokens: 100,
+        micros: null,
+      },
+      { label: `Rework`, note: `at the start`, minutes: 6, tokens: null, micros: null },
+      { label: `Tooling bug`, note: `left to expire`, minutes: 4, tokens: null, micros: null },
+    ]
+    expect(await timeLost()).toEqual(rows)
+
+    expect(await closeKind(sql, `flaky-test`, `Filed #1`)).toBe(1)
+    // A month on, every lesson still open has had no newer one of its kind for 7 days.
+    const later = new Date(new Date(FIXTURE_NOW).getTime() + 30 * 24 * 60 * 60 * 1000)
+    expect(await expireLessons(sql, later, null)).toBe(6)
+    expect(await timeLost()).toEqual(rows)
+  }, extra)
 })
 
 Deno.test(`a range past today charts only up to today, and one after today charts nothing`, async () => {

@@ -46,7 +46,8 @@ From the top:
 5. **Slowest steps**: the 5 slowest tool calls that started in the month, with the project and the
    run.
 6. **Time lost**, closed: the 5 kinds of lost time with the most minutes in the month, from the
-   lessons and the measured CI waits, with their tokens and cost.
+   lessons recorded in it (both engines', open or closed) and the measured CI waits, with their
+   tokens and cost.
 
 A section with no rows is left out; a month with none at all says "Nothing was spent in November
 2026.", unless the month holds today's engine day and the lead's runs already cost something
