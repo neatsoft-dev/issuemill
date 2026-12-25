@@ -1086,7 +1086,7 @@ function oncePerRepo<T>(
 export const ISSUES_MAX = 1000
 
 /** The waiting read requests one more of each to detect a cut list. */
-export const WAITING_ISSUES_LIMIT = 200
+export const WAITING_ISSUES_LIMIT = 1000
 export const WAITING_PULLS_LIMIT = 100
 
 /** The issue reads the queue and the tick need. */

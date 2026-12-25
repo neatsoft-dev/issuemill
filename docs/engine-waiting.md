@@ -17,7 +17,7 @@ applied and `gh` signed in on the `PATH`.
 The tick reads live and shadow projects from `queue_projects` by name, then any remaining
 `projects_added` entries by name, then the configured tooling repositories, once each. It uses
 the full repository name from `projects_added` when present, otherwise the configured checkout
-or the installation owner's repository. Lead limits do not affect the list. Each list uses a read-only `gh` call. It classifies up to 200 open issues with their bodies and 100 open pull
+or the installation owner's repository. Lead limits do not affect the list. Each list uses a read-only `gh` call. It classifies up to 1000 open issues with their bodies and 100 open pull
 requests with their checks and comments. It requests one extra of each to detect a cut list.
 When the PR list is cut, the tick reads missing PRs from previous rows and open asks by number.
 A failed read keeps the previous state. Every answer is checked against its expected shape
@@ -50,7 +50,7 @@ renders it as plain text, never as HTML or Markdown.
 Bodies and comments are untrusted. Each is read up to 65,536 characters, GitHub's own limit, and
 every pattern runs in time linear in its length: two of the old engine's patterns backtracked in
 quadratic or cubic time on a long run of spaces, so they are written differently here with the
-same matches. The initial lists hold at most 201 issue bodies and 101 pull requests with their comments.
+same matches. The initial lists hold at most 1001 issue bodies and 101 pull requests with their comments.
 
 ## The tick step
 
@@ -61,8 +61,8 @@ before the pass takes the tick's lock, with no transaction open during a `gh` ca
    minutes old, or while another pass holds the read's session lock. The
    [dispatcher](engine-queue.md#when-a-pass-runs) runs a pass at least every 10 minutes.
 2. **Each repository**, one after another: its rows replace the old ones (only those that differ are
-   written), its asks are mirrored and its check time is stored, in one transaction. A second save of
-   the same project waits for the first one to end. A failed read
+   written), its asks are mirrored and its check time and any cut list are stored, in one
+   transaction. A second save of the same project waits for the first one to end. A failed read
    (`gh` failed, timed out or
    answered an unexpected shape) stores its error in `waiting_checks` and keeps the repository's
    old rows and asks.
@@ -93,8 +93,10 @@ A mention of a failure on main is not a review verdict. Other rows open asks of 
 `github:<kind>:<url>`, with the project (the repository's name), the issue (`owner/repo#n` of the
 URL), the title as the question, the options and the URL. Its context is the body's text above,
 a blank line and the reason, or the reason alone when the body gives none. A new row opens an
-ask. One that went and came back while unanswered opens again. A complete read closes missing asks. A cut list still closes missing PR asks after individual checks. If either list is cut, the tick names the repository
-and the cut lists in `errors`. Visible rows still open or update asks, and the check succeeds.
+ask. One that went and came back while unanswered opens again. A missing PR ask closes; when the
+PR list is cut, only after the individual checks. A missing issue ask closes unless the issue list
+is cut. If either list is cut, the tick names the repository and the cut lists in `errors` and in
+the check's `error`, so Now says that items may be missing. Visible rows still open or update asks.
 An unanswered ask takes the row's current options and context,
 so an edited issue body shows on the next read. An ask the owner answered, on GitHub or with a live (not undone) answer on Now, neither opens
 again nor takes new options or context; one answered on Now stays open while its row is there, and
@@ -131,7 +133,7 @@ stays open this way.
 | Table            | What it holds                                                                          |
 | ---------------- | -------------------------------------------------------------------------------------- |
 | `waiting`        | One row per item: project, kind, title, URL, reason, author, since; key project and URL |
-| `waiting_checks` | One row per repository: when it was last read, and that read's error or NULL          |
+| `waiting_checks` | One row per repository: last read time, and its error, its cut lists or NULL           |
 
 Both come from `2026_12_16_0011_engine_waiting.sql`, with the old engine's columns; times are
 `TIMESTAMPTZ(3)`.

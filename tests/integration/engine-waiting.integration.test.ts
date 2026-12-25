@@ -431,15 +431,61 @@ Deno.test(`an empty mirror keeps live and shadow queue asks open across reads (#
   })
 })
 
+/** `count` open issues of `SHOP`, newest first as `gh` lists them; `of` gives one's labels. */
+const openIssues = (count: number, of: (n: number) => [string[], object?]) =>
+  Array.from({ length: count }, (_, i) => ghIssue(SHOP, count - i, ...of(count - i)))
+
+Deno.test(`the oldest of 250 open issues still ask the owner (#2221)`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    const fake = fakeGh()
+    fake.waitingIssues.set(RINGMASTER, [])
+    fake.waitingIssues.set(DOTFILES, [])
+    fake.waitingIssues.set(
+      SHOP,
+      openIssues(250, (n) => {
+        if (n === 1) return [[`manual`]]
+        if (n === 2) return [[`needs-decision`]]
+        return n === 3 ? [[`manual`], { author: { login: `stranger` } }] : [[]]
+      }),
+    )
+    const outcome = await checkWaiting(deps(sql, fake), NOW)
+    expect((await asks(sql)).map((ask) => [ask.kind, ask.url])).toEqual([
+      [`manual`, url(SHOP, `issues`, 1)],
+      [`question`, url(SHOP, `issues`, 2)],
+      [`outside`, url(SHOP, `issues`, 3)],
+    ])
+    expect(outcome.errors).toEqual([])
+  })
+})
+
+Deno.test(`an issue closed while more than 200 are open closes its ask (#2221)`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    const fake = fakeGh()
+    fake.waitingIssues.set(RINGMASTER, [])
+    fake.waitingIssues.set(DOTFILES, [])
+    const open = openIssues(250, (n) => n === 250 ? [[`manual`]] : [[]])
+    fake.waitingIssues.set(SHOP, open)
+    await checkWaiting(deps(sql, fake), NOW)
+    expect((await asks(sql)).map((ask) => ask.url)).toEqual([url(SHOP, `issues`, 250)])
+    fake.waitingIssues.set(SHOP, open.slice(1))
+    const outcome = await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))
+    expect(outcome.closed).toBe(1)
+    expect(await asks(sql)).toEqual([])
+  })
+})
+
 for (
   const [issues, pulls, cut] of [
-    [201, 100, `issues`],
-    [200, 101, `pull requests`],
-    [201, 101, `issues and pull requests`],
-    [200, 100, ``],
+    [1001, 100, `issues`],
+    [1000, 101, `pull requests`],
+    [1001, 101, `issues and pull requests`],
+    [1000, 100, ``],
   ] as const
 ) {
-  Deno.test(`#1594: ${issues} issues and ${pulls} PRs open visible asks and ${cut ? `keep` : `close`} missing ones`, async () => {
+  const issuesCut = issues > 1000
+  Deno.test(`#1594: ${issues} issues and ${pulls} PRs open visible asks and ${issuesCut ? `keep` : `close`} a missing issue's`, async () => {
     await withSchema(async (sql) => {
       await project(sql, SHOP)
       const fake = fakeGh()
@@ -450,7 +496,7 @@ for (
       fake.waitingIssues.set(DOTFILES, [])
       fake.waitingIssues.set(
         SHOP,
-        Array.from({ length: issues }, (_, i) => ghIssue(SHOP, i + 3, i >= 199 ? [`manual`] : [])),
+        Array.from({ length: issues }, (_, i) => ghIssue(SHOP, i + 3, i >= 999 ? [`manual`] : [])),
       )
       fake.waitingPulls.set(
         SHOP,
@@ -462,20 +508,25 @@ for (
           )),
       )
       const outcome = await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))
-      const visible = [url(SHOP, `issues`, 202), url(SHOP, `pull`, 399)]
+      const visible = [url(SHOP, `issues`, 1002), url(SHOP, `pull`, 399)]
       expect((await asks(sql)).map((ask) => ask.url)).toEqual(
-        cut ? [url(SHOP, `issues`, 1), ...visible] : visible,
+        issuesCut ? [url(SHOP, `issues`, 1), ...visible] : visible,
       )
-      expect(outcome.closed).toBe(cut ? 1 : 2)
+      expect(outcome.closed).toBe(issuesCut ? 1 : 2)
       expect(outcome.errors).toEqual(cut ? [`waiting: ${SHOP}: cut ${cut}`] : [])
-      expect((await checks(sql)).find((row) => row.repo === SHOP)?.error)
-        .toBeNull()
+      const error = async () => (await checks(sql)).find((row) => row.repo === SHOP)?.error
+      expect(await error()).toBe(cut ? `cut ${cut}` : null)
       expect(
         fake.calls.filter((args) => args[4] === SHOP).map((args) =>
           args[args.indexOf(`--limit`) + 1]
         ),
       )
-        .toEqual([`201`, `101`, `201`, `101`])
+        .toEqual([`1001`, `101`, `1001`, `101`])
+      // A cut that ends clears the error.
+      fake.waitingIssues.set(SHOP, [])
+      fake.waitingPulls.set(SHOP, [])
+      await checkWaiting(deps(sql, fake), later(2 * WAITING_EVERY_MS))
+      expect(await error()).toBeNull()
     })
   })
 }

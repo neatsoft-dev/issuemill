@@ -562,7 +562,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (args[0] === `issue` && args[1] === `list` && args.includes(WAITING_ISSUE_FIELDS)) {
     const repo = args[3]
     const list = fake.waitingIssues.get(repo)
-    return list && !fake.failing.has(repo) ? json(list) : failed(`could not list ${repo}`)
+    return list && !fake.failing.has(repo)
+      ? json(list.slice(0, Number(args[args.indexOf(`--limit`) + 1])))
+      : failed(`could not list ${repo}`)
   }
   if (args[0] === `pr` && args[1] === `list` && args.includes(WAITING_PR_FIELDS)) {
     const repo = args[3]

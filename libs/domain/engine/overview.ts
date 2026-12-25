@@ -524,7 +524,7 @@ export interface DecisionChoice {
   detail: string
 }
 
-/** One repository the engine could not read on its last try. */
+/** One repository the engine could not read, or read only in part, on its last try. */
 export interface WaitingFailure {
   repo: string
   at: string

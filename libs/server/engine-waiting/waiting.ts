@@ -41,7 +41,7 @@ export interface WaitingDeps {
 export interface WaitingOutcome {
   /** Whether it read GitHub: false when the last read is under 10 minutes old or still running. */
   read: boolean
-  /** The repositories read without an error. */
+  /** The repositories whose read succeeded, a cut list included. */
   repos: number
   /** The items those reads found waiting. */
   rows: number
@@ -64,8 +64,8 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
  * The read, then {@link closeStaleDecisions}, as of `now`. The read is skipped when the newest
  * `waiting_checks.checked_at` is under {@link WAITING_EVERY_MS} old, or while another call holds
  * its session lock. Each repository's read writes the rows that differ, mirrors them into `asks` and
- * records its check time, in one transaction; a failed read records its error and keeps its old
- * rows. Rows, checks and open GitHub asks of repositories no longer read go. A call that changed
+ * records its check time and any cut list, in one transaction; a failed read records its error and
+ * keeps its old rows. Rows, checks and open GitHub asks of repositories no longer read go. A call that changed
  * rows sends one `engine_change` hint at the end, after every write committed; an unchanged re-read
  * or a new check time alone sends none. Never throws.
  */
@@ -151,9 +151,10 @@ async function readAll(
     try {
       if (result.status === `rejected`) throw result.reason
       const { issues, pulls } = result.value
-      const cut = []
-      if (issues.length > WAITING_ISSUES_LIMIT) cut.push(`issues`)
-      if (pulls.length > WAITING_PULLS_LIMIT) cut.push(`pull requests`)
+      const lists = []
+      if (issues.length > WAITING_ISSUES_LIMIT) lists.push(`issues`)
+      if (pulls.length > WAITING_PULLS_LIMIT) lists.push(`pull requests`)
+      const cut = lists.length ? `cut ${lists.join(` and `)}` : null
       // The extra PR only signals truncation. Recheck known missing PRs by number, including
       // those whose only remaining record is an old ask. A failed read leaves the project intact.
       const visible = pulls.slice(0, WAITING_PULLS_LIMIT)
@@ -183,7 +184,8 @@ async function readAll(
       )
       const synced = await sql.begin(async (tx) => {
         const changed = await saveWaiting(tx, project, rows)
-        const synced = await syncGithubAsks(tx, project, rows, now, cut.length === 0)
+        const complete = issues.length <= WAITING_ISSUES_LIMIT
+        const synced = await syncGithubAsks(tx, project, rows, now, complete)
         const gone = await closeGoneRedActions(
           tx,
           repo,
@@ -191,11 +193,11 @@ async function readAll(
           now,
           pulls.length > WAITING_PULLS_LIMIT,
         )
-        const check = await saveCheck(tx, repo, now, null)
+        const check = await saveCheck(tx, repo, now, cut)
         return { ...synced, gone, changed: changed + check }
       })
       total.changed += synced.opened + synced.closed + synced.gone + synced.changed
-      if (cut.length) out.errors.push(`waiting: ${repo}: cut ${cut.join(` and `)}`)
+      if (cut) out.errors.push(`waiting: ${repo}: ${cut}`)
       out.opened += synced.opened
       out.closed += synced.closed
       out.stale += synced.gone
@@ -297,7 +299,8 @@ export const contextOf = (row: WaitingItem): string =>
 /**
  * Mirror `project`'s current GitHub rows into `asks`, as the old engine's `syncGithubAsks` does:
  * a new row opens an ask sourced `github:<kind>:<url>`, one that went and came back while
- * unanswered opens again, and only a complete read closes GitHub asks missing from `rows`.
+ * unanswered opens again. A GitHub PR ask missing from `rows` closes; an issue's ask closes only
+ * when `complete`, meaning the issue list was not cut.
  * An unanswered ask takes the row's current options and context. An ask the owner answered stays
  * as it is: one answered on GitHub (`answered_at`) or on Now (a live, not undone `ask_answers`
  * row) neither opens again nor takes new options or context. An ask that would stay as it is is
