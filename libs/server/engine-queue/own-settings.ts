@@ -206,21 +206,13 @@ export async function readOwnRuns(
 }
 
 /**
- * `mirrored` with the pause, lead limits, project stops, focus (in the priorities' order),
- * "Focus today" replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
- * group's daily limit or its group's deletion (`readGroupHolds`) added, read
- * in the tick's start reads along with the ceiling and load limits. A newer planning
- * input supersedes the imported one and replaces the order once a planning run's answer gave
- * one (`apply-plan.ts`). The ranking (`standings.ts`) reads the same priorities.
- * The `live` projects' idle holds, empty-park
- * rests and the finishing count read the own runs too ({@link withOwnRuns}).
+ * Each project's account (`accounts`) and, by account, why nothing on it starts at `now`
+ * (`accountHolds`): `accountStop`'s reason, unless its group pool offers another account.
  */
-export async function ownInputs(
+export async function readOwnAccountHolds(
   tx: postgres.Sql | postgres.TransactionSql,
-  mirrored: Inputs,
   now: Date,
-  live: ReadonlySet<string>,
-): Promise<Inputs> {
+): Promise<{ accounts: Map<string, string>; accountHolds: Map<string, string> }> {
   const accountRows = await tx<{ project: string; account: string }[]>`
     SELECT project, account FROM project_accounts`
   const offered = new Set(
@@ -246,6 +238,26 @@ export async function ownInputs(
     if (hold !== null) accountHolds.set(account, hold)
     else if (pool) accountHolds.set(account, `no eligible account in its group pool`)
   }
+  return { accounts, accountHolds }
+}
+
+/**
+ * `mirrored` with the pause, lead limits, project stops, focus (in the priorities' order),
+ * "Focus today" replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
+ * group's daily limit or its group's deletion (`readGroupHolds`) added, read
+ * in the tick's start reads along with the ceiling and load limits. A newer planning
+ * input supersedes the imported one and replaces the order once a planning run's answer gave
+ * one (`apply-plan.ts`). The ranking (`standings.ts`) reads the same priorities.
+ * The `live` projects' idle holds, empty-park
+ * rests and the finishing count read the own runs too ({@link withOwnRuns}).
+ */
+export async function ownInputs(
+  tx: postgres.Sql | postgres.TransactionSql,
+  mirrored: Inputs,
+  now: Date,
+  live: ReadonlySet<string>,
+): Promise<Inputs> {
+  const { accounts, accountHolds } = await readOwnAccountHolds(tx, now)
   const ceiling = await readOwnCeiling(tx)
   const loadLimits = await readOwnLoadLimits(tx)
   const limits = await readOwnLimits(tx)

@@ -797,3 +797,34 @@ Deno.test(`group pool runs a paused primary's project on another account, unless
     }
   })
 })
+
+// spy4x/issuemill#2242: a refused sign-in waits for the owner; the pool does not spend another login.
+Deno.test(`group pool starts nothing while its primary needs a sign-in, paused or not`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    const group = await engineGroup(sql)
+    await accountInGroup(sql, `reserve`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
+    const until = new Date(NOW.getTime() + 60000)
+    const reason =
+      `its account is held: personal needs a sign-in: its provider refused access; it waits until ${until.toISOString()}`
+    setInstall({
+      ...TEST_INSTALL,
+      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
+    })
+    try {
+      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
+      await sql`INSERT INTO engine_account_holds (account, until, run_id, sign_in)
+        VALUES ('personal', ${until}, ${uuidV7()}, TRUE)`
+      expect((await pass(sql, 2))[0]).toMatchObject({ kind: DecisionKind.Skipped, reason })
+      await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+        VALUES ('personal', 'saving quota', 1)`
+      expect((await pass(sql, 3))[0].kind).toBe(DecisionKind.Skipped)
+      await sql`DELETE FROM engine_account_pauses`
+      await sql`UPDATE engine_account_holds SET until = ${NOW}`
+      expect((await pass(sql, 4))[0].kind).toBe(DecisionKind.Start)
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+})

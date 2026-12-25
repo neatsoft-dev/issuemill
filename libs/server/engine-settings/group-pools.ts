@@ -55,7 +55,8 @@ export async function readRunPools(
   for (const row of rows) {
     const pool = byGroup.get(row.group)
     if (!pool) continue
-    const eligible = row.provider && !row.failed && pool.accounts.includes(row.account)
+    const eligible = row.provider && !row.signIn && !row.failed &&
+      pool.accounts.includes(row.account)
     const reviewer = members.get(pool.claude)
     const claudeQuota = !row.signIn && reviewer?.group === row.group &&
       reviewer.provider === Provider.Claude && reviewer.held && !reviewer.failed && !reviewer.signIn

@@ -896,8 +896,10 @@ share one lock from the fresh check of the pause, ceiling, project limits and ru
 the launch. The conditional queue claim still lets only one starter take the item.
 
 A standby item is older than the tick that found it, so its fresh check also reads what the tick
-applied to its own starts: it refuses, silently, while the project's idle hold is in force or any
-load hold (CPU pressure, CI backlog) holds, and when the limits or a load signal cannot be read
+applied to its own starts: it refuses, silently, while the project's account is held, paused or
+without a sign-in (only a quota hold or a pause can move to another account of its pool), while its group is at its daily limit or
+deleted, while the project's idle hold is in force or any load hold (CPU pressure, CI backlog)
+holds, and when the limits or a load signal cannot be read
 (`starter: room unreadable: <category>`). A tick's own start is not checked again: the tick let a finishing
 item through a hold up to its cap, and a standby item waits for the next tick instead. A launch
 holds the lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line

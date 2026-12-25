@@ -50,10 +50,11 @@ import type { ReleaseBumps } from "./release-bump.ts"
 import { projectOf } from "./refs.ts"
 import { heldBy } from "./load-hold.ts"
 import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
-import { idleHold } from "./holds.ts"
+import { idleHold, projectHold } from "./holds.ts"
 import { readOwnIdleHolds } from "./idle-hold.ts"
 import {
   ownInputs,
+  readOwnAccountHolds,
   readOwnCeiling,
   readOwnLimits,
   readOwnPause,
@@ -561,8 +562,10 @@ export const LAUNCH_DEADLINE_MS = 5 * 60_000
 /**
  * Serialize a fresh room check and its start. A failed start must not poison the next one, and a
  * launch that hangs holds the next only for {@link LAUNCH_DEADLINE_MS}. A standby `starter`
- * (`StarterDeps.standby`) also refuses while its project's idle hold or a load hold is in force,
- * and when either cannot be read: the tick applied them to its own starts moments before.
+ * (`StarterDeps.standby`) also refuses while its project's account is held, paused or without a
+ * sign-in (only a quota hold or a pause can move to another account of its pool), its group is at
+ * its daily limit, or its idle hold or a load hold is in force, and when any of them cannot be
+ * read: the tick applied them to its own starts moments before.
  */
 export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
   return <T>(
@@ -599,7 +602,13 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         if (noLeadRoom(slot, items, { ceiling, limits, running }, [], candidate.mergeRun)) {
           return false
         }
-        return !starter.standby || await readOwnIdleHolds(tx)
+        if (!starter.standby) return true
+        const held = {
+          stops: new Map(),
+          ...await readOwnAccountHolds(tx, now),
+          groupHolds: await readGroupHolds(tx, now),
+        }
+        return projectHold(held, project) === null && await readOwnIdleHolds(tx)
       }).then(async (idle) => {
         if (typeof idle === `boolean`) return idle
         if (idleHold(idle, project, starter.now())) return false

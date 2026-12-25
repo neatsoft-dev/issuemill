@@ -4275,6 +4275,38 @@ Deno.test(`group pool passes over paused accounts and returns to the primary whe
   })
 })
 
+Deno.test(`group pool places no write or lead while its primary needs a sign-in, unlike a quota hold`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const group = await engineGroup(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft')`
+    await accountInGroup(sql, `neatsoft`)
+    setInstall({
+      ...TEST_INSTALL,
+      groupPools: [{ group, accounts: [CODEX_ACCOUNT, `neatsoft`], claude: `neatsoft` }],
+    })
+    const lead = { ...LEAD, cwd: CODEX_INPUT.cwd, issue: `acme/codex-app#1` }
+    try {
+      await heldBefore(w, null, 60_000, CODEX_ACCOUNT)
+      await sql`UPDATE engine_account_holds SET sign_in = true`
+      for (const input of [CODEX_INPUT, lead]) {
+        expect((await start(w.deps, input)).code).not.toBe(0)
+      }
+      expect(await sql`SELECT account FROM runs`).toEqual([])
+      expect(w.runner.started).toEqual([])
+      await sql`UPDATE engine_account_holds SET sign_in = false`
+      for (const input of [CODEX_INPUT, lead]) {
+        expect((await getRun(sql, await started(w, input)))!.account).toBe(`neatsoft`)
+      }
+      // A sign-in hold on another member only leaves that member out.
+      await sql`UPDATE engine_account_holds SET account = 'neatsoft', sign_in = true`
+      expect((await getRun(sql, await started(w, CODEX_INPUT)))!.account).toBe(CODEX_ACCOUNT)
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+})
+
 Deno.test(`a pinned batch review runs on Codex while its Claude reviewer is paused, unless that needs a sign-in`, async () => {
   await withSchema((sql) =>
     withBatchPool(sql, async (w) => {

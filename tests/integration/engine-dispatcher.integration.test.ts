@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -89,7 +90,7 @@ import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inpu
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { landsFirst } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
-import { onAccount } from "./engine-groups.ts"
+import { accountInGroup, engineGroup, onAccount } from "./engine-groups.ts"
 
 /**
  * The dispatcher (docs/engine-queue.md, "When a pass runs") on a real Postgres with the mirror's
@@ -5568,6 +5569,7 @@ const setLimits = (sql: postgres.Sql) =>
 
 async function queuedShop(sql: postgres.Sql) {
   await liveShop(sql)
+  await signedIn(sql)
   await queueRow(sql, QueueStatus.Queued)
 }
 
@@ -5640,6 +5642,68 @@ Deno.test(`a tick start is not re-checked against the load hold in startRoom`, a
     await queuedShop(sql)
     await setLimits(sql)
     expect(await launched(sql, { signals: signalsAt(99, 99) })).toBe(true)
+  })
+})
+
+/** A hold of `personal` until `until`: a quota hold, or a refused sign-in's with `signIn`. */
+const holdPersonal = (sql: postgres.Sql, signIn: boolean, until = FUTURE) =>
+  sql`INSERT INTO engine_account_holds (account, until, run_id, sign_in)
+    VALUES ('personal', ${until}, ${uuidV7()}, ${signIn})`
+
+Deno.test(`a standby start is refused while its project's account has a hold, a pause or no sign-in`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await holdPersonal(sql, false)
+    expect(await launched(sql, STANDBY)).toBe(false)
+    await sql`UPDATE engine_account_holds SET sign_in = TRUE`
+    expect(await launched(sql, STANDBY)).toBe(false)
+    // An expired hold no longer counts.
+    await sql`UPDATE engine_account_holds SET until = ${NOW}`
+    expect(await launched(sql, STANDBY)).toBe(true)
+    await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+      VALUES ('personal', 'saving quota', 1)`
+    expect(await launched(sql, STANDBY)).toBe(false)
+    await sql`DELETE FROM engine_account_pauses`
+    await sql`DELETE FROM engine_accounts`
+    expect(await launched(sql, STANDBY)).toBe(false)
+  })
+})
+
+Deno.test(`a standby start is refused while its group is at its daily limit`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await sql`UPDATE group_daily_limits SET usd = 0`
+    expect(await launched(sql, STANDBY)).toBe(false)
+  })
+})
+
+Deno.test(`a standby start follows its group pool past a quota hold, not past a sign-in hold`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    const group = await engineGroup(sql)
+    await accountInGroup(sql, `reserve`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
+    setInstall({
+      ...TEST_INSTALL,
+      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
+    })
+    try {
+      await holdPersonal(sql, false)
+      expect(await launched(sql, STANDBY)).toBe(true)
+      await sql`UPDATE engine_account_holds SET sign_in = TRUE`
+      expect(await launched(sql, STANDBY)).toBe(false)
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+})
+
+Deno.test(`a tick start is not re-checked against an account hold or a group limit in startRoom`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await holdPersonal(sql, false)
+    await sql`UPDATE group_daily_limits SET usd = 0`
+    expect(await launched(sql, {})).toBe(true)
   })
 })
 

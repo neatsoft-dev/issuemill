@@ -34,7 +34,8 @@ the set changes. Remove one of the two folders to offer it again.
   single available Claude account in its own group. Its brief and its tool
   limits (`--allowedTools`, `dontAsk`) are Claude Code's. `start` refuses it, with the hold's
   message and no run, while its account has a hold that has not ended (`engine_account_holds`);
-  a write or lead run is not refused by it. The owner's pause of the account refuses every run
+  a write or lead run is not refused by it, except in a [group pool](#group-pools), where holds
+  can leave it no account. The owner's pause of the account refuses every run
   ([engine-pause.md](engine-pause.md#pause-one-account)).
 - Only a Claude Code run can continue another run's session: `start` refuses a Codex or
   Antigravity run with `--resume`.
@@ -49,8 +50,8 @@ Assign accounts to their group first. Use the group's ID from `engine:settings` 
 ```
 
 Include the project's assigned account and the chosen Claude fallback in the list. On a quota
-hold or a pause, new writes and leads take the first available account in list order. A missing sign-in
-or repeated failures on the primary still stop the project. The dispatcher and launcher ignore
+hold or a pause, new writes and leads take the first available account in list order. A missing or
+refused sign-in, or repeated failures, on the primary still stop the project. The dispatcher and launcher ignore
 accounts outside the group, offline accounts, held accounts and paused accounts. Ordinary reads and plans need
 the assigned Claude account or the named Claude fallback. No eligible account means no launch. A group budget
 stop still applies. Existing runs keep their account and a resume cannot switch accounts.

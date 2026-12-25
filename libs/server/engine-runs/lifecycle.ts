@@ -293,7 +293,8 @@ function pathWith(dir: string, path = ``): string {
  * to is refused. A run of any mode is refused while the owner pauses its account
  * (`engine_account_pauses`). A read or planning run is also refused while its account has a hold
  * (`engine_account_holds`) that has not ended, saying until when: it would only meet the
- * provider's refusal. A hold refuses no write or lead: the queue and the dispatcher hold those back.
+ * provider's refusal. A hold refuses no write or lead, unless it leaves the account's group pool
+ * empty: the queue and the dispatcher hold those back.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
   if (
