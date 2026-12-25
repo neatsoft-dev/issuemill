@@ -217,7 +217,7 @@ export const UNBLOCK = `unblock:`
 /** Whether an item with `source` was queued to unblock another one. */
 export const isUnblock = (source: string) => source.startsWith(UNBLOCK)
 
-/** The source of an item queued to continue its idle `[WIP]` pull request (`unfinished.ts`). */
+/** The source of an item queued to continue its idle unfinished pull request (`unfinished.ts`). */
 export const UNFINISHED = `unfinished`
 
 /** Whether the queue keeps an item with `source`, its rank and its source outside the plan. */

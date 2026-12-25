@@ -3617,6 +3617,11 @@ const UNFINISHED_PULL = {
   labels: [] as { name: string }[] | undefined,
   closes: [1],
   committedDate: `2026-11-11T05:00:00Z` as string | undefined,
+  mergeable: `MERGEABLE`,
+  /** What the snapshot says when it differs from the view's `mergeable`. */
+  snapshotMergeable: undefined as string | undefined,
+  comments: [] as { author: { login: string }; body: string; createdAt?: string }[] | null,
+  statusCheckRollup: [] as { name: string; status: string; conclusion: string }[],
 }
 
 /** Lists `ref` on `fake` as an open pull request like {@link UNFINISHED_PULL}, with `changes`. */
@@ -3625,14 +3630,18 @@ function unfinishedPull(
   changes: Partial<typeof UNFINISHED_PULL> = {},
   ref = GATE_PR,
 ) {
-  const { closes, committedDate, ...pull } = { ...UNFINISHED_PULL, ...changes }
+  const { closes, committedDate, snapshotMergeable, comments, statusCheckRollup, ...pull } = {
+    ...UNFINISHED_PULL,
+    ...changes,
+  }
   const [repo, number] = ref.split(`#`)
   const hit = { number: Number(number), repository: { nameWithOwner: repo }, url: `x` }
   fake.search = [...fake.search!, hit]
-  const merge = { isDraft: true, mergeable: `MERGEABLE`, mergeStateStatus: `CLEAN` }
+  const merge = { isDraft: true, mergeStateStatus: `CLEAN` }
   fake.snapshots.set(ref, {
     ...pull,
     ...merge,
+    mergeable: snapshotMergeable ?? pull.mergeable,
     number: hit.number,
     comments: { nodes: [], pageInfo: { hasNextPage: false } },
     commits: {
@@ -3644,8 +3653,8 @@ function unfinishedPull(
     ...pull,
     ...merge,
     baseRefName: `main`,
-    comments: [],
-    statusCheckRollup: [],
+    comments,
+    statusCheckRollup,
     closingIssuesReferences: closes.map((n) => ({
       number: n,
       repository: { name, owner: { login: owner } },
@@ -3729,6 +3738,13 @@ for (
     [
       `waits only on this very pull request, written in another case`,
       (sql) => waitingOn(sql, [`acme/SHOP#9`]),
+    ],
+    [
+      `is queued first without a handoff`,
+      async (sql) => {
+        await queueRow(sql, QueueStatus.Queued)
+        await sql`UPDATE queue_items SET rank = 0`
+      },
     ],
   ] as [string, (sql: postgres.Sql) => Promise<void>, string?][]
 ) {
@@ -3835,7 +3851,7 @@ for (
       {},
       async (sql) => {
         await queueRow(sql, QueueStatus.Queued)
-        await sql`UPDATE queue_items SET rank = 0`
+        await sql`UPDATE queue_items SET rank = 0, handoff = 'Mind the lock.'`
       },
     ],
     [`has an issue that waits on another`, {}, (sql) => waitingOn(sql, [GATE_PR, `acme/shop#5`])],
@@ -4078,6 +4094,187 @@ Deno.test(`#1907 the pass after the sweep continues the pull request, stale in-p
     }, () => {})
     expect(started.map((input) => input.issue)).toEqual([ISSUE])
     expect(started[0].brief).toContain(`fix/thing`)
+  })
+})
+
+/** A check of the head with `conclusion`, or one still running when it is empty. */
+const check = (conclusion: string) => ({
+  name: conclusion || `running`,
+  status: conclusion ? `COMPLETED` : `IN_PROGRESS`,
+  conclusion,
+})
+const ownerComment = (text: string) => ({
+  author: { login: `acme` },
+  body: `<!-- agent -->\n${text}`,
+  createdAt: `2026-11-11T06:00:00Z`,
+})
+const passedAt = (head: string) => ownerComment(`<!-- gate-passed ${head} -->`)
+
+/** A pull request without `[WIP]` that conflicts with its base and passed no gate. */
+const STALLED = {
+  title: `fix: a thing`,
+  mergeable: `CONFLICTING`,
+  statusCheckRollup: [check(`SUCCESS`)],
+}
+/** What the handoff says of a conflicting head that no passed gate names. */
+const GATE_STEPS = [
+  `conflicts with \`main\``,
+  `no passed reviewer gate names its head`,
+  `Merge origin/main into the branch`,
+  `run the reviewer gate again on the new head before any merge`,
+  `is not a gate`,
+]
+
+for (
+  const [name, changes, prepare] of [
+    [`has no queue row`, {}],
+    [`has an issue queued behind others`, {}, (sql) => queueRow(sql, QueueStatus.Queued)],
+    [`has an issue queued first without a handoff`, {}, async (sql) => {
+      await queueRow(sql, QueueStatus.Queued)
+      await sql`UPDATE queue_items SET rank = 0`
+    }],
+    [`has an issue that waits only on it`, {}, (sql) => waitingOn(sql, [GATE_PR])],
+    [`has only a prose comment that says the gate passed`, {
+      comments: [ownerComment(`Reviewed: all good, the gate passed.`)],
+    }],
+    [`has a gate marker for an older head`, { comments: [passedAt(`b`.repeat(40))] }],
+    [`is UNKNOWN in the snapshot and CONFLICTING in the view`, { snapshotMergeable: `UNKNOWN` }],
+    [`has a failed check beside a green one`, {
+      statusCheckRollup: [check(`SUCCESS`), check(`FAILURE`)],
+    }],
+  ] as [string, Partial<typeof UNFINISHED_PULL>, ((sql: postgres.Sql) => Promise<unknown>)?][]
+) {
+  Deno.test(`#2175 an ungated conflicting pull request is queued when it ${name}`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await prepare?.(sql)
+      expect(await sweepUnfinished(sql, unfinishedGh({ ...STALLED, ...changes })))
+        .toContain(QUEUED_LINE)
+      const rows = await queueRows(sql)
+      expect(rows).toEqual([QUEUED_UNFINISHED])
+      for (const part of [GATE_PR, `fix/thing`, GATE_HEAD, ...GATE_STEPS]) {
+        expect(rows[0].handoff).toContain(part)
+      }
+      expect(await unfinishedClaims(sql)).toEqual([`wip:${GATE_PR}@${GATE_HEAD}`])
+    })
+  })
+}
+
+for (
+  const [name, changes, arrange] of [
+    [`is MERGEABLE`, { mergeable: `MERGEABLE` }],
+    [`is UNKNOWN in the view`, { mergeable: `UNKNOWN`, snapshotMergeable: `CONFLICTING` }],
+    [`has a gate marker on its head`, { comments: [passedAt(GATE_HEAD)] }],
+    [`has unreadable comments`, { comments: null }],
+    [`has a failed review as its newest comment`, {
+      comments: [ownerComment(`Reviewer gate failed: Lost edits`)],
+    }],
+    [`has no checks`, { statusCheckRollup: [] }],
+    [`has only a failed check`, { statusCheckRollup: [check(`FAILURE`)] }],
+    [`has a check that asks for an action`, {
+      statusCheckRollup: [check(`SUCCESS`), check(`ACTION_REQUIRED`)],
+    }],
+    [`has a check still running`, { statusCheckRollup: [check(`SUCCESS`), check(``)] }],
+    [`has a commit under 24 hours old`, { committedDate: `2026-11-11T05:01:00Z` }],
+    [`has an issue with merges to finish`, {}, async (sql) => {
+      await waitingOn(sql, [GATE_PR])
+      await sql`UPDATE queue_items SET merges = ${sql.json([{ pr: GATE_PR }])}`
+    }],
+    [`has an issue queued first with a handoff`, {}, async (sql) => {
+      await queueRow(sql, QueueStatus.Queued)
+      await sql`UPDATE queue_items SET rank = 0, handoff = 'Mind the lock.'`
+    }],
+    [`has a running run on its issue`, {}, (sql) => runningOn(sql, ISSUE)],
+  ] as [string, Partial<typeof UNFINISHED_PULL>, ((sql: postgres.Sql) => Promise<unknown>)?][]
+) {
+  Deno.test(`#2175 an ungated conflicting pull request is left alone when it ${name}`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await arrange?.(sql)
+      const before = await queueRows(sql)
+      await sweepUnfinished(sql, unfinishedGh({ ...STALLED, ...changes }))
+      expect(await queueRows(sql)).toEqual(before)
+      expect(await unfinishedClaims(sql)).toEqual([])
+    })
+  })
+}
+
+for (
+  const [name, mergeable, says] of [
+    [`conflicting one is told about the gate`, `CONFLICTING`, true],
+    [`mergeable one is not told about the gate`, `MERGEABLE`, false],
+  ] as const
+) {
+  Deno.test(`#2175 the handoff of a [WIP] pull request: a ${name}`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await sweepUnfinished(sql, unfinishedGh({ mergeable }))
+      const [{ handoff }] = await queueRows(sql)
+      for (const part of GATE_STEPS) expect(handoff.includes(part)).toBe(says)
+    })
+  })
+}
+
+Deno.test(`#2175 an ungated conflicting head queues its issue once, and a new idle head again`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await sweepUnfinished(sql, unfinishedGh(STALLED))
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Dropped}, handoff = NULL`
+    const dropped = await queueRows(sql)
+    await sweepUnfinished(sql, unfinishedGh(STALLED), LATER_SWEEP)
+    expect(await queueRows(sql)).toEqual(dropped)
+    const pushed = unfinishedGh({ ...STALLED, headRefOid: `b`.repeat(40) })
+    await sweepUnfinished(sql, pushed, new Date(LATER_SWEEP.getTime() + 3 * 60 * 60_000 + 60_000))
+    expect(await queueRows(sql)).toMatchObject([{ status: QueueStatus.Queued, rank: 0 }])
+    expect(await unfinishedClaims(sql)).toEqual([
+      `wip:${GATE_PR}@${GATE_HEAD}`,
+      `wip:${GATE_PR}@${`b`.repeat(40)}`,
+    ])
+  })
+})
+
+Deno.test(`#2175 an issue stalled behind an ungated conflicting pull request starts one run on it`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = unfinishedGh(STALLED)
+    fake.closedBy.set(ISSUE, [{
+      number: 9,
+      state: `OPEN`,
+      createdAt: `2026-11-10T00:00:00Z`,
+      updatedAt: `2026-11-11T05:00:00Z`,
+      author: { login: `acme` },
+      repository: { nameWithOwner: `acme/shop` },
+    }])
+    const calls: string[][] = []
+    const github = ghCli((argv, options) => {
+      calls.push(argv)
+      return fake.exec(argv, options)
+    })
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => Promise.resolve(void started.push(input)))
+    const pass = async (hours: number) => {
+      const at = new Date(NOW.getTime() + hours * 60 * 60_000)
+      await freshUsage(sql, at)
+      const lines: string[] = []
+      await startingPass(
+        { ...tickDeps(sql, at), github },
+        { ...deps, now: () => at },
+        (line) => lines.push(line),
+      )
+      return lines
+    }
+    // The first pass skips the covered issue, and its own sweep then queues it.
+    const first = (await pass(0)).join(`\n`)
+    expect(started).toEqual([])
+    expect(first).toContain(`an open PR closes it: ${GATE_PR}`)
+    await pass(0.1)
+    expect(started.map((input) => input.issue)).toEqual([ISSUE])
+    expect(started[0].brief).toContain(`fix/thing`)
+    expect(started[0].brief).toContain(`run the reviewer gate again`)
+    await pass(3.1)
+    expect(started.length).toBe(1)
+    expect(calls.filter((argv) => argv.includes(`merge`) && argv[1] === `pr`)).toEqual([])
+    expect(calls.filter((argv) => argv.some((arg) => /pulls\/\d+\/merge$/.test(arg)))).toEqual([])
   })
 })
 

@@ -1759,22 +1759,33 @@ Woodpecker (`ENGINE_WOODPECKER_URL`).
 
 ### Unfinished pull requests
 
-A run that dies leaves its branch and its `[WIP]` pull request, and its issue may have left the
-queue. So the same three-hour sweep first queues the issue of each of the owner's open `[WIP]` pull
+A run that dies leaves its branch and its pull request, and its issue may have left the queue. So
+the same three-hour sweep first queues the issue of each of the owner's open unfinished pull
 requests in a live project whose newest commit is at least 24 hours old (`queueUnfinished` in
-`unfinished.ts`). The item gets rank 0, the source `unfinished` and a handoff that names the pull
-request, its branch and its head, and tells the next run to continue there. A replan keeps the item
-though the plan does not list its issue, and it stays `unfinished`, inside its project's lead limit,
-when a focus item waits on it. Queueing needs no free slot, and the start checks room
-like any other item with a handoff.
+`unfinished.ts`). A pull request is unfinished when its title starts with `[WIP]`, or when all of
+these hold:
+
+- it conflicts with its base branch;
+- its comments can be read, hold no passed gate marker for its head, and the newest is not a failed
+  review;
+- at least one check succeeded, and none is still running or asks for an action.
+
+The sweep's repairs take a failed review and a head with no green check, so those are left to them.
+
+The item gets rank 0, the source `unfinished` and a handoff that names the pull request, its branch
+and its head, and tells the next run to continue there. When the pull request conflicts and no
+passed gate names its head, the handoff also tells the run to merge the base branch into it and run
+the reviewer gate again before any merge. A replan keeps the item though the plan does not list its
+issue, and it stays `unfinished`, inside its project's lead limit, when a focus item waits on it.
+Queueing needs no free slot, and the start checks room like any other item with a handoff.
 
 It leaves the pull request alone when:
 
 - it comes from a fork, is a batch, closes no issue or several (one in another repository counts),
   has a label that waits on the owner, or its labels or newest commit date cannot be read;
 - a running run works on it or on its issue, or either has an open ask;
-- the queue has its issue claimed, blocked, done, first already, or waiting on anything but this
-  pull request;
+- the queue has its issue claimed, blocked, done, first already with a handoff, or waiting on
+  anything but this pull request;
 - the issue's queue row is not dropped and stores merges or pipeline watches, which finish it;
 - a queue row that is not dropped is under the pull request's own number, or under another
   name of the repository (its current GitHub name, or another project registered for it);
