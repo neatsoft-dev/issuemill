@@ -282,7 +282,9 @@ Two copies keep these pages fast:
   once ([spy4x/ringmaster#875](https://github.com/spy4x/ringmaster/issues/875)).
 - **On the device.** The SPA keeps the last answer in the signed-in person's read cache. The page
   draws it at once and replaces it when the server answers. A refused read takes it off the screen
-  and deletes it, and so does sign-out.
+  and deletes it, and so does sign-out. A change made on this device (a stop, an answer, a pause
+  that ended) shows at once over the copy, and the notice keeps the copy's time, because the rest
+  of the copy is still that old.
 
 ## Daily dollar limits
 

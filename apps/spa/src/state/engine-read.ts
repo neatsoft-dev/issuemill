@@ -8,7 +8,10 @@ export function failureOf(cause: unknown): ReadFailure {
   return failedRead(cause).refused ? `refused` : `unreachable`
 }
 
-/** When the device's copy shown was taken (ISO), or `null` when the server answered just now. */
+/**
+ * When the device's copy shown was taken (ISO), or `null` when the server answered just now. A
+ * change made on this device over a copy keeps this time, since the rest of the copy is that old.
+ */
 export function copyTime(answer: Pick<ReadResult<unknown>, `fresh` | `savedAt`>): string | null {
   return answer.fresh ? null : new Date(answer.savedAt).toISOString()
 }
