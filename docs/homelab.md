@@ -24,7 +24,7 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 
 The age key that decrypts `.env.prod.age` lives in `.age/key.txt` of the main checkout and in the
 owner's password manager; the engine update copies it into its own clone when it changes
-([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). Seed's own env files in `infra/envs/` stay encrypted with Seed's key.
+([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)).
 
 ## How a person reaches it
 
@@ -147,8 +147,10 @@ pending migrations before the API and the worker start. Do not apply them alone:
 that fills the new columns ships with the deploy, so a migrated database with the old code leaves
 them empty.
 
-The deploy does not restart the engine's jobs. Afterwards,
-[restart the dispatcher](homelab-engine-jobs.md#the-engine-dispatcher) so it loads the new code.
+The deploy's last step reloads the engine's systemd units, links new ones, and restarts the
+[dispatcher](homelab-engine-jobs.md#the-engine-dispatcher) and the
+[chat starter](homelab-engine-jobs.md#the-chat-starter) when each runs, so they load the new code.
+A new timer is linked but not started: enable it with `systemctl --user enable --now <timer>`.
 
 ## Backups
 

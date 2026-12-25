@@ -40,7 +40,7 @@ The admin app has no All groups page: its counterpart waits for the owner's word
     on Limits", which opens Limits with that group chosen.
 - **"No group"**, last, for an administrator only: the accounts of no group, each saying "Offered
   to no project until you assign it to a group." Their today line has no group limit. They count
-  as held only for no sign-in, a refusal or failed lead runs.
+  as held only for no sign-in, the owner's pause, a refusal or failed lead runs.
 - A person in no group, with nothing of no group to see, gets "You belong to no group yet" and
   "Once someone adds you to a group, its accounts and runs show here."
 

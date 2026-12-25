@@ -185,7 +185,7 @@ write answers 404 as for a missing name. Only its name stays visible, as taken, 
 adding a project of that name ([What it checks](#what-it-checks)). A run belongs to its project's group, or, for a project of
 no group, to its account's (an old engine's run, which names no account, then to none). Runs and
 its project menu leave out another group's runs, and a run's page of one answers 404
-`RUN_NOT_FOUND`, its previous and next skipping them ([runs-page.md](runs-page.md),
+`not_found` with "No such run", its previous and next skipping them ([runs-page.md](runs-page.md),
 [engine-run-page.md](engine-run-page.md)), in the main app and on the admin app's run page alike; a stop, a message or a chat about a run of another group answers 404
 `RUN_NOT_FOUND` (a follow-up in its chat `CHAT_NOT_FOUND`) and writes nothing
 ([From the API](engine-runs.md#from-the-api)). The chats list and a chat's page leave out a chat

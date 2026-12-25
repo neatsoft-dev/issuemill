@@ -48,10 +48,6 @@ The admin app has no project pages: it shows the overview with project names as 
 Cards 8 to 11 are on the overview only, as on the old dashboard. Each is a table with its
 numbers in columns, so a screen reader reads every row.
 
-The overview also lists every project with a page under its header, and links each project name in
-"Needs you" and in the runs to that page. A group with more than five rows links to the page
-as "N more on X's page".
-
 The cards are read the same way as Now's ([How it reads](engine-overview.md#how-it-reads)).
 
 ## Next

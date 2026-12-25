@@ -439,7 +439,7 @@ where sessions and the owner work. No session or editor should open the clone. A
 main checkout, or a branch switch there, no longer stops a deploy, as it did for four days in
 [#866](https://github.com/spy4x/ringmaster/issues/866). The first pass makes the clone with
 `git clone` over SSH; a clone that fails fails the pass. Each pass copies the age key,
-`.age/key.txt`, from the main checkout (`ringmaster` in `ENGINE_CODE_ROOT`, read from the
+`.age/key.txt`, from the main checkout (`issuemill` in `ENGINE_CODE_ROOT`, read from the
 installation's `infra/envs/.env`) into the clone when the two differ, mode 0600, so a rotated key
 follows, and then runs `deno task env:decrypt` there, so a key that cannot decrypt fails the pass
 before it gathers or deploys; with no key there, the clone keeps the one it has. The `.age/` folder is gitignored, so the

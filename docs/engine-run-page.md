@@ -25,8 +25,8 @@ was delivered ([engine-runs.md](engine-runs.md#messages)). The page shows them i
 An id that is no UUID, a run neither the mirror nor the new engine holds, or a run of a group the
 reader does not see ([Groups](engine-projects.md#groups)), answers 404, and the page says "Run not
 found". Both reads are cut to the person's groups ([Issues of other
-groups](#issues-of-other-groups)). The run a run picks up from links to its own page. The project shows as text, since there
-are no project pages.
+groups](#issues-of-other-groups)). The run a run picks up from links to its own page. The project shows as text,
+not as a link.
 
 ## What it shows
 
