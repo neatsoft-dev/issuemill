@@ -55,6 +55,8 @@ export interface Kept {
   cleanup?: Leftover[]
   /** The `pr@head` set of the last combined review that failed. */
   refused?: string[]
+  /** `pr@head` of each change a combined review could not judge: it merges on its own. */
+  alone?: string[]
 }
 
 export type BatchState = (Active | { retryAt: number; turn?: Turn }) & Kept
@@ -151,6 +153,10 @@ interface Sweep {
   stopped(): Promise<boolean>
 }
 
+/** The `pr@head` form `refused` and `alone` are kept in. */
+export const members = (included: BatchPlan[`included`]) =>
+  included.map(({ pr, head }) => `${pr}@${head}`)
+
 export const MAX_AGE = 2 * 60 * 60_000
 export const RETRY_AFTER = 30 * 60_000
 
@@ -211,11 +217,10 @@ export async function autoBatch(
     if (!batch) await save({ retryAt: now().getTime() + RETRY_AFTER })
     return !await enabled()
   }
-  const members = (plan: BatchPlan) => plan.included.map(({ pr, head }) => `${pr}@${head}`)
   const release = async (why: string, merged = false) => {
     log(why)
     if (!await enabled()) return true
-    if (batch?.review === `failed`) kept.refused = members(batch.plan)
+    if (batch?.review === `failed`) kept.refused = members(batch.plan.included)
     if (batch) {
       if (merged) {
         for (const source of batch.sources) await sweep.close(source)
@@ -232,7 +237,10 @@ export async function autoBatch(
     return merged || await fallback()
   }
   try {
-    const eligible = ready.filter((pr) => pr.checks.merging && pr.checks.required.length)
+    const alone = new Set(kept.alone)
+    const isAlone = ({ pr, head }: MergeCandidate) => alone.has(`${pr.split(`#`)[1]}@${head}`)
+    const batchable = (pr: MergeCandidate) => pr.checks.merging && pr.checks.required.length > 0
+    const eligible = ready.filter((pr) => batchable(pr) && !isAlone(pr))
     if (batch?.pr) {
       const status = await git.status(batch.plan, batch.pr, batch.required)
       if (status === `held`) return await hold(batch)
@@ -291,9 +299,11 @@ export async function autoBatch(
     if (!batch) {
       const plan = await git.plan(project, required, [...sources.keys()])
       if (!plan) return await fallback()
-      const left = page.find((r) => {
+      // Batches go before singles, so a change left out of this one gets a turn after it.
+      const left = ready.find((r) => {
         const number = Number(r.pr.split(`#`)[1])
-        return sources.has(number) && !plan.included.some(({ pr }) => pr === number)
+        return (isAlone(r) && batchable(r)) ||
+          (sources.has(number) && !plan.included.some(({ pr }) => pr === number))
       })
       batch = {
         turn: left && { pr: left.pr, head: left.head },
@@ -321,7 +331,7 @@ export async function autoBatch(
       const refused = new Set(kept.refused)
       if (
         !batch.review && refused.size === plan.included.length &&
-        members(plan).every((member) => refused.has(member))
+        members(plan.included).every((member) => refused.has(member))
       ) return await release(`combined review already failed on these heads`)
       const result = await ports.review(project, plan, batch.review)
       // Existing code runs are polled under the lane lock before singles can act.

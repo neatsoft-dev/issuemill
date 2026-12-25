@@ -6,6 +6,7 @@ import {
   type Kept,
   type Leftover,
   MAX_AGE,
+  members,
   type Rejection,
   RETRY_AFTER,
 } from "./auto-batch.ts"
@@ -26,7 +27,7 @@ import { guard, oneLine } from "./starter.ts"
  * Poll before expiry, source churn or loss of eligibility could discard a negative verdict.
  * Save the quarantine and the batch to retire before any cleanup or lead. Never store reviewer
  * text here. A rejection keeps the plan's left-out change and gives it the same turn a merged
- * batch does.
+ * batch does. PRs a reader could not judge are remembered, and the rest is planned again.
  */
 export async function pollBatch(
   ports: BatchPorts,
@@ -51,6 +52,16 @@ export async function pollBatch(
     state.review = answer
     return state
   }
+  const { turn, refused, alone } = state
+  const cleanup = [...state.cleanup ?? [], { plan, pr: state.pr }]
+  if (`unjudged` in answer) {
+    // Nothing landed, so there is no turn: the next plan works out what it leaves out.
+    const named = members(plan.included.filter(({ pr }) => answer.unjudged.includes(pr)))
+    const { rejected } = state
+    const next = { rejected, cleanup, refused, alone: [...alone ?? [], ...named], retryAt: 0 }
+    await save(next)
+    return next
+  }
   const rejected = state.rejected ?? []
   const targets = plan.included.filter(({ pr }) => answer.rejected?.includes(pr))
   for (const source of targets.length ? targets : plan.included) {
@@ -63,9 +74,7 @@ export async function pollBatch(
       repairable: targets.length > 0 && !answer.holdOnly,
     })
   }
-  const { turn, refused } = state
-  const cleanup = [...state.cleanup ?? [], { plan, pr: state.pr }]
-  const kept = { rejected, cleanup, refused }
+  const kept = { rejected, cleanup, refused, alone }
   const next = turn ? { ...kept, retryAt: now.getTime() + MAX_AGE, turn } : { ...kept, retryAt: 0 }
   await save(next)
   return next

@@ -63,7 +63,12 @@ function setup(expanded?: string | null, middle = expanded) {
       return { code: 0, body: { success: true, output: { id: input.id } } }
     },
   } as StarterDeps
-  const review = (previous: string | null | object = null, base = BASE, head = HEAD) => {
+  const review = (
+    previous: string | null | object = null,
+    base = BASE,
+    head = HEAD,
+    poll = false,
+  ) => {
     if (previous && typeof previous !== `string`) throw Error(`already rejected`)
     return batchReview(
       sql,
@@ -98,6 +103,7 @@ function setup(expanded?: string | null, middle = expanded) {
         return Promise.resolve(state.safe && complete && !patch.includes(`unsafe context`))
       },
       SOURCES,
+      poll,
     )
   }
   function finish(summary: string, index = 0) {
@@ -521,6 +527,7 @@ Deno.test(`#1916 a second reviewer that never started is logged without the firs
 /** Makes the next read of `target[key]` throw. */
 function broken(target: object, key: string) {
   Object.defineProperty(target, key, {
+    configurable: true,
     get() {
       throw Error(`private`)
     },
@@ -556,4 +563,142 @@ Deno.test(`#2061 failed launch checks answer unavailable`, async () => {
   broken(state, `slots`)
   expect(await review()).toBe(`unavailable`)
   expect(log).toEqual([`batch review: shop code: launch checks failed`])
+})
+
+const NO_VERDICT = `NO VERDICT ${BASE} ${HEAD}\n`
+const names = (...prs: number[]) =>
+  NO_VERDICT + JSON.stringify(prs.map((pr) => ({ pr, path: `any`, finding: `private words` })))
+
+/** What one reader's run looks like. `none`: it has no run yet. */
+type Reader = `reject` | `running` | `none` | `passed` | `failed` | `expired` | `outage` | number[]
+
+const TABLE: [Reader, Reader, object | string][] = [
+  [`reject`, [2], { rejected: [1] }],
+  [`reject`, `running`, { rejected: [1] }],
+  [[1], `running`, `wait`],
+  [`running`, [1], `wait`],
+  [[1], `none`, { unjudged: [1] }],
+  [[1], [2, 1], { unjudged: [1, 2] }],
+  [[1], `passed`, { unjudged: [1] }],
+  [`passed`, [2], { unjudged: [2] }],
+  [[1], `failed`, { unjudged: [1] }],
+  [[1], `expired`, { unjudged: [1] }],
+  [[1], `outage`, { unjudged: [1] }],
+  [`failed`, [2], { unjudged: [2] }],
+  [`expired`, [2], { unjudged: [2] }],
+  [`outage`, [2], { unjudged: [2] }],
+  [`failed`, `passed`, `failed`],
+  [`failed`, `running`, `failed`],
+  [`outage`, `running`, `unavailable`],
+  [`outage`, `none`, `unavailable`],
+  [`passed`, `failed`, `failed`],
+]
+
+for (const poll of [false, true]) {
+  for (const [code, design, expected] of TABLE) {
+    const name = `#2198 code ${code} and design ${design}, poll ${poll}: ${
+      JSON.stringify(expected)
+    }`
+    Deno.test(name, async () => {
+      const { review, starts, state, finish } = setup()
+      if (design === `none`) state.slots = 1
+      const ids = await review()
+      state.slots = 2
+      for (const [index, reader] of [code, design].entries()) {
+        if (reader === `running` || reader === `none`) continue
+        if (reader === `passed`) finish(PASSES[index], index)
+        else if (reader === `reject`) {
+          finish(`CODE REJECT ${BASE} ${HEAD}\n[{"pr":1,"path":"file.ts","finding":"bug"}]`)
+        } else if (reader === `failed`) finish(`I cannot tell.`, index)
+        else if (reader === `expired`) finish(PASSES[index], index).ended_at = LATE
+        else if (reader === `outage`) finish(``, index).status = RunStatus.Limited
+        else {
+          const row = finish(names(...reader), index)
+          row.status = RunStatus.Failed
+          row.result.status = `failed`
+        }
+      }
+      expect(await review(ids, BASE, HEAD, poll)).toEqual(expected === `wait` ? ids : expected)
+      expect(starts.length).toBe(design === `none` ? 1 : 2)
+    })
+  }
+}
+
+Deno.test(`#2198 a NO VERDICT summary that cannot be attributed is an unattributed failure`, async () => {
+  const { review, finish } = setup()
+  const ids = await review()
+  finish(PASSES[1], 1)
+  for (
+    const summary of [
+      names(3),
+      names(1, 3),
+      names(),
+      `${NO_VERDICT}not a list`,
+      `${NO_VERDICT}null`,
+      names(1).replace(BASE, HEAD),
+    ]
+  ) {
+    finish(summary)
+    expect(await review(ids)).toBe(`failed`)
+  }
+})
+
+Deno.test(`#2198 a code rejection that could not be read is not lost to the design reader's names`, async () => {
+  const { review, finish, starts, log } = setup()
+  const ids = await review()
+  const rejection = `CODE REJECT ${BASE} ${HEAD}\n[{"pr":1,"path":"file.ts","finding":"bug"}]`
+  const row = finish(rejection)
+  broken(row, `name`)
+  finish(names(2), 1)
+  for (const poll of [true, false]) expect(await review(ids, BASE, HEAD, poll)).toBe(ids)
+  expect(log).toEqual([])
+  Object.defineProperty(row, `name`, { value: starts[0].name })
+  expect(await review(ids, BASE, HEAD, true)).toEqual({ rejected: [1] })
+})
+
+Deno.test(`#2198 a warned NO VERDICT still names its PRs`, async () => {
+  const { review, finish, log, starts } = setup()
+  const ids = await review()
+  Object.assign(finish(names(2)).result, {
+    injection: `x`,
+    alert: `x`,
+    needs_owner: `x`,
+    denied: [`x`],
+  })
+  finish(PASSES[1], 1)
+  expect(await review(ids, BASE, HEAD, true)).toEqual({ unjudged: [2] })
+  expect(log).toEqual([
+    `batch review: shop code: no verdict on #2, injection report, alert, owner request, ` +
+    `refused tool calls (/runs/${starts[0].id})`,
+  ])
+})
+
+Deno.test(`#2198 named PRs are logged once per reader, without the words, and never while waiting`, async () => {
+  const { review, finish, log, starts } = setup()
+  const ids = await review()
+  finish(names(1, 2))
+  expect(await review(ids, BASE, HEAD, true)).toBe(ids)
+  expect(await review(ids)).toBe(ids)
+  expect(log).toEqual([])
+  finish(names(2), 1)
+  // The pass that launches or re-reads leaves the line to the poll that acts on the answer.
+  expect(await review(ids)).toEqual({ unjudged: [1, 2] })
+  expect(await review(ids, BASE, HEAD, true)).toEqual({ unjudged: [1, 2] })
+  expect(log).toEqual([
+    `batch review: shop code: no verdict on #1, #2 (/runs/${starts[0].id})`,
+    `batch review: shop design: no verdict on #2 (/runs/${starts[1].id})`,
+  ])
+})
+
+Deno.test(`#2198 both readers are told how to name the PRs they cannot judge`, async () => {
+  const { review, starts, state } = setup()
+  state.slots = 1
+  const partial = await review()
+  state.slots = 2
+  await review(partial)
+  for (const { brief } of starts) {
+    expect(brief).toContain(NO_VERDICT)
+    // A reader launched by a later sweep needs the PR numbers too.
+    expect(brief).toContain(`{"pr":1,"paths":[`)
+  }
 })

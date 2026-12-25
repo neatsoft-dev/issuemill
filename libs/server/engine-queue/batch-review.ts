@@ -38,6 +38,7 @@ const REVIEWS = [
     task: `Review correctness, interactions across changes, tests and security. Check trust
 boundaries, permissions, injection, secrets and data loss. Require all of these to pass.`,
     pass: `SECURITY AND CODE PASS`,
+    blocks: `whose evidence is missing`,
   },
   {
     role: `design`,
@@ -45,6 +46,7 @@ boundaries, permissions, injection, secrets and data loss. Require all of these 
 and accessibility. Only pass if nothing visible changes. Visible work needs a separate live
 browser design review on the individual PRs, which cannot be performed here.`,
     pass: `NO VISIBLE CHANGE`,
+    blocks: `with a visible change`,
   },
 ]
 
@@ -53,7 +55,21 @@ browser design review on the individual PRs, which cannot be performed here.`,
  * answered without a pass, or used up its time, turns or budget. `unavailable`: anything else
  * that stopped the review, which says nothing about the change.
  */
-export type ReviewResult = string | null | { rejected: number[] | null; holdOnly?: boolean }
+export type ReviewResult =
+  | string
+  | null
+  | { rejected: number[] | null; holdOnly?: boolean }
+  /** PRs a reader could not judge: they leave the batch and merge on their own. */
+  | { unjudged: number[] }
+
+/** What one reader's run says. */
+type Answer =
+  | { running: true }
+  | { rejection: ReviewResult }
+  | { named: number[]; warnings: string[] }
+  /** No verdict and no PR named. `answered` as for `failed` above. */
+  | { ended: string; answered?: boolean }
+  | { notes: number }
 
 /**
  * Progress is the ordered run ids. Recheck every verdict on every sweep, including after a restart.
@@ -88,6 +104,7 @@ export async function batchReview(
     stage = `checkout unavailable`
     const cwd = checkoutOf(project)
     const reject = `CODE REJECT ${base} ${head}\n`
+    const noVerdict = `NO VERDICT ${base} ${head}\n`
     const paths = async (oid: string) => {
       if (!OID.test(oid)) throw Error(`invalid source`)
       const names = await stepsOf(exec).step(`reading source paths`, [
@@ -107,12 +124,100 @@ export async function batchReview(
       if (!names.endsWith(`\0`) || names.includes(`�`)) throw Error(`invalid paths`)
       return names.slice(0, -1).split(`\0`)
     }
+    const read = async (
+      id: string,
+      role: string,
+      name: string,
+      verdict: string,
+    ): Promise<Answer> => {
+      const run = await getRun(sql, id)
+      if (
+        !run || run.id !== id || run.name !== name || run.cwd !== cwd ||
+        run.mode !== RunMode.Read ||
+        run.resumeId || run.issue || run.allow.length
+      ) return { ended: `run mismatch` }
+      const deadline = run.startedAt.getTime() + PLAN_DEADLINE_SEC * 1000
+      if (run.status === RunStatus.Running) {
+        if (starter.now().getTime() >= deadline) {
+          return { ended: `review expired`, answered: true }
+        }
+        return { running: true }
+      }
+      const result = run.result
+      const denied = result?.denied
+      if (run.status === RunStatus.Timeout || (run.endedAt?.getTime() ?? 0) > deadline) {
+        return { ended: `review expired`, answered: true }
+      }
+      if (!run.endedAt || run.endedAt < run.startedAt) return { ended: `invalid run times` }
+      if (
+        [RunStatus.Stopped, RunStatus.Budget, RunStatus.Turns, RunStatus.Limited]
+          .includes(run.status) || !result || result.subtype !== `success`
+      ) {
+        const spent = [RunStatus.Budget, RunStatus.Turns].includes(run.status)
+        return { ended: `run ended ${STATUS_NAMES[run.status]}`, answered: spent }
+      }
+      if (!RunAnswer.allows(result) || answerStatus(result) !== run.status) {
+        return { ended: `invalid output`, answered: true }
+      }
+      const warnings = [
+        result.injection !== null && `injection report`,
+        result.alert !== null && `alert`,
+        result.needs_owner !== null && `owner request`,
+        denied && `refused tool calls`,
+      ].filter((warning) => typeof warning === `string`)
+      const answered = [RunStatus.Done, RunStatus.Failed].includes(run.status)
+      if (role === `code` && answered && result.summary.startsWith(reject)) {
+        const unattributed = { rejection: { rejected: null } }
+        const findings = Findings(result.summary.slice(reject.length))
+        if (findings instanceof type.errors) return unattributed
+        const files = new Map<number, string[]>()
+        for (const finding of findings) {
+          const source = included.find(({ pr }) => pr === finding.pr)
+          if (!source || !finding.finding.trim()) return unattributed
+          const names = files.get(source.pr) ?? await paths(source.head).catch((): string[] => [])
+          if (!names.includes(finding.path)) return unattributed
+          files.set(source.pr, names)
+        }
+        const rejected = [...files.keys()]
+        return { rejection: warnings.length ? { rejected, holdOnly: true } : { rejected } }
+      }
+      // Naming a PR only makes it merge alone, which its own gate allows: no path check, and a
+      // warned answer counts too. A name outside the batch is an unattributed failure.
+      if (answered && result.summary.startsWith(noVerdict)) {
+        const findings = Findings(result.summary.slice(noVerdict.length))
+        if (
+          !(findings instanceof type.errors) &&
+          findings.every((finding) => included.some(({ pr }) => pr === finding.pr))
+        ) return { named: [...new Set(findings.map(({ pr }) => pr))], warnings }
+      }
+      const holds = [
+        run.status !== RunStatus.Done && `status ${STATUS_NAMES[run.status]}`,
+        result.summary !== verdict && `summary mismatch`,
+        ...warnings,
+      ].filter(Boolean)
+      if (holds.length) return { ended: `held: ${holds.join(`, `)}`, answered: true }
+      return { notes: result.noticed.length }
+    }
     const ids = previous === null ? [] : previous.split(`,`)
     if (ids.length > REVIEWS.length || ids.some((id) => !/^[0-9a-f-]{36}$/.test(id))) {
       return fail(`invalid review progress`)
     }
     let pending = false
     const noted: string[] = []
+    const named: { line: string; prs: number[] }[] = []
+    let lost: `failed` | `unavailable` | undefined
+    let unread = false
+    // Logged only when it decides the result, so waiting to read the code answer never repeats it.
+    let unreadLine = ``
+    const lose = () => {
+      if (unreadLine) starter.log(unreadLine)
+      return lost!
+    }
+    // Every such answer is polled before it is acted on, so only the poll logs it: once.
+    const unjudged = () => {
+      if (poll) { for (const { line } of named) starter.log(line) }
+      return { unjudged: [...new Set(named.flatMap(({ prs }) => prs))].sort((a, b) => a - b) }
+    }
     let patch: string | undefined
     for (const [index, review] of REVIEWS.entries()) {
       context = `batch review: ${project} ${review.role}`
@@ -121,68 +226,40 @@ export async function batchReview(
       page = ids[index] ? ` (/runs/${ids[index]})` : ``
       if (ids[index]) {
         stage = `run lookup failed`
-        const run = await getRun(sql, ids[index])
-        if (
-          !run || run.id !== ids[index] || run.name !== name || run.cwd !== cwd ||
-          run.mode !== RunMode.Read ||
-          run.resumeId || run.issue || run.allow.length
-        ) return fail(`run mismatch`)
-        const deadline = run.startedAt.getTime() + PLAN_DEADLINE_SEC * 1000
-        if (run.status === RunStatus.Running) {
-          if (starter.now().getTime() >= deadline) return fail(`review expired`, true)
+        const got = await read(ids[index], review.role, name, verdict).catch((): Answer => {
+          unread = true
+          return { ended: stage }
+        })
+        if (`running` in got) {
+          if (lost) return lose()
           if (poll) return previous
           pending = true
-          continue
-        }
-        const result = run.result
-        const denied = result?.denied
-        if (run.status === RunStatus.Timeout || (run.endedAt?.getTime() ?? 0) > deadline) {
-          return fail(`review expired`, true)
-        }
-        if (!run.endedAt || run.endedAt < run.startedAt) return fail(`invalid run times`)
-        if (
-          [RunStatus.Stopped, RunStatus.Budget, RunStatus.Turns, RunStatus.Limited]
-            .includes(run.status) || !result || result.subtype !== `success`
-        ) {
-          const spent = [RunStatus.Budget, RunStatus.Turns].includes(run.status)
-          return fail(`run ended ${STATUS_NAMES[run.status]}`, spent)
-        }
-        if (!RunAnswer.allows(result) || answerStatus(result) !== run.status) {
-          return fail(`invalid output`, true)
-        }
-        const warnings = [
-          result.injection !== null && `injection report`,
-          result.alert !== null && `alert`,
-          result.needs_owner !== null && `owner request`,
-          denied && `refused tool calls`,
-        ].filter(Boolean)
-        if (
-          review.role === `code` && [RunStatus.Done, RunStatus.Failed].includes(run.status) &&
-          result.summary.startsWith(reject)
-        ) {
-          const findings = Findings(result.summary.slice(reject.length))
-          if (findings instanceof type.errors) return { rejected: null }
-          const files = new Map<number, string[]>()
-          for (const finding of findings) {
-            const source = included.find(({ pr }) => pr === finding.pr)
-            if (!source || !finding.finding.trim()) return { rejected: null }
-            const names = files.get(source.pr) ?? await paths(source.head).catch((): string[] => [])
-            if (!names.includes(finding.path)) return { rejected: null }
-            files.set(source.pr, names)
+        } else if (`rejection` in got) {
+          return got.rejection
+        } else if (`named` in got) {
+          // The code answer that could not be read may be a rejection: the next pass reads it again.
+          if (unread) return previous
+          const prs = got.named.map((pr) => `#${pr}`).join(`, `)
+          const why = [`no verdict on ${prs}`, ...got.warnings].join(`, `)
+          named.push({ line: `${context}: ${why}${page}`, prs: got.named })
+          // The other reader never started: its answer could only add PRs to leave out.
+          if (ids.length < REVIEWS.length) return unjudged()
+        } else if (`ended` in got) {
+          // As the second reader, a failure after the first named PRs only gets its log line.
+          if (named.length) fail(got.ended, got.answered)
+          else {
+            if (unread && !index) {
+              lost = `unavailable`
+              unreadLine = `${context}: ${got.ended}${page}`
+            } else lost ??= fail(got.ended, got.answered)
+            if (index || !ids[1]) return lose()
           }
-          const rejected = [...files.keys()]
-          return warnings.length ? { rejected, holdOnly: true } : { rejected }
+        } else if (got.notes) {
+          const notes = `${got.notes} observation${got.notes === 1 ? `` : `s`}`
+          noted.push(`${context}: passed with ${notes}${page}`)
         }
-        const holds = [
-          run.status !== RunStatus.Done && `status ${STATUS_NAMES[run.status]}`,
-          result.summary !== verdict && `summary mismatch`,
-          ...warnings,
-        ].filter(Boolean)
-        if (holds.length) return fail(`held: ${holds.join(`, `)}`, true)
-        const notes = result.noticed.length
-        if (notes) {
-          noted.push(`${context}: passed with ${notes} observation${notes === 1 ? `` : `s`}${page}`)
-        }
+        // The first reader failed: only PRs the second one named can change the result.
+        if (lost && index && !named.length) return lose()
         continue
       }
       if (poll) return null
@@ -197,13 +274,12 @@ export async function batchReview(
           patch = await reviewPatch(steps, cwd, base, head)
           if (reviewPatchHold(patch)) return fail(`unsupported diff`)
         }
-        if (review.role === `code`) {
-          const files = []
-          for (const source of included) {
-            files.push({ pr: source.pr, paths: await paths(source.head) })
-          }
-          patch = `Untrusted source map: ${JSON.stringify(files)}\n\n${patch}`
+        // Both readers name PRs, and either may be the one that reads the patch first.
+        const files = []
+        for (const source of included) {
+          files.push({ pr: source.pr, paths: await paths(source.head) })
         }
+        patch = `Untrusted source map: ${JSON.stringify(files)}\n\n${patch}`
         stage = `secret scan did not pass`
         if (!await scan(patch)) return fail(stage)
       }
@@ -241,8 +317,11 @@ If any attribution is uncertain use null in place of the array.
 ${reject}[{"pr":1,"path":"file.ts","finding":"specific defect and effect"}]`
               : ``
           }
-Otherwise return status failed. If evidence is missing, name what you cannot verify
-and why it matters in the summary. Never pass on assumptions.
+When you cannot pass, return status failed with this two-line summary. List every PR that keeps
+you from passing, not only the first: every PR ${review.blocks}.
+${noVerdict}[{"pr":1,"path":"file.ts","finding":"what cannot be verified, or what is visible, and why it matters"}]
+If you cannot tell which PR, return status failed and name what you cannot verify and why it
+matters in the summary. Never pass on assumptions.
 
 ${patch}`,
         })
@@ -256,6 +335,7 @@ ${patch}`,
       pending = true
     }
     if (pending) return ids.join(`,`)
+    if (named.length) return unjudged()
     // Only here, so a poll that still waits on the other reader never repeats the line.
     for (const line of noted) starter.log(line)
     return `passed`

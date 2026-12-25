@@ -1273,7 +1273,8 @@ conflicts wait for the batch decision before starting a branch update.
 The planner adds changes smallest first, so the combined diff stays within the readers' limit of
 100,000 UTF-16 code units. A change that would pass it stays individual. After the batch merges,
 or its code review rejects it, one change it left out goes first: the next batch waits up to two
-hours, or until that change lands, moves or is held.
+hours, or until that change lands, moves or is held. A change left out because a review could not
+judge it counts too.
 
 The dispatcher saves the pinned base, sources and combined head in `queue_batches`.
 One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
@@ -1292,16 +1293,26 @@ read fails or returns unsupported data, they use the planner's complete default 
 Neither reader starts if the selected evidence fails its secret scan.
 The code reader reports a concrete defect as a completed review with a `CODE REJECT` summary.
 Missing evidence still prevents a pass.
-The reviews must confirm the combined diff is safe and changes nothing visible. Visible work
-returns to the individual gates. A reader's observations do not hold the batch. An alert, an owner
-request, an injection report or refused tool calls do. The dispatcher log names the reviewer, the
-reason or the number of observations and the run's page, and never the reviewer's words. An answer
-with no verdict counts as a failed review, so the changes go on one by one. Publication takes a
-turn under the same CI queue limit as other PRs. A slow push keeps its repository lock while the
-pass continues. Later passes skip that repository until publication finishes, and shutdown waits for
-the result to be saved.
-The dispatcher rechecks the sources and base before publication and again before a
-merge commit on the reviewed head. It closes out each original PR, even after a restart.
+The reviews must confirm the combined diff is safe and changes nothing visible. A reader's
+observations do not hold the batch. An alert, an owner request, an injection report or refused tool
+calls do. The dispatcher log names the reviewer, the reason or the number of observations and the
+run's page, and never the reviewer's words.
+
+A reader that cannot pass names every PR that keeps it from passing: the code reader those with
+missing evidence, the design reader those with a visible change. Those exact heads stay out of
+later batches and merge on their own, through the individual gates, until their head changes. The
+rest of the batch is planned again on the next pass at the latest, with no cooldown. A warning
+does not change this. The dispatcher waits for a reader that is still running, so it can leave out
+both readers' PRs at once, and it does not start the design reader after the code reader has named
+PRs. A code rejection comes before any named PR. While the code reader's answer cannot be read, the
+design reader's names wait for it. An answer with no verdict that names no PR, or one outside the
+batch, counts as a failed review, so the changes go on one by one.
+
+Publication takes a turn under the same CI queue limit as other PRs. A slow push keeps its
+repository lock while the pass continues. Later passes skip that repository until publication
+finishes, and shutdown waits for the result to be saved. The dispatcher rechecks the sources and
+base before publication and again before a merge commit on the reviewed head. It closes out each
+original PR, even after a restart.
 
 A completed code rejection holds the affected source heads in `queue_batches` before any
 individual merge or branch update. The reader names each PR and a file it changed. A rejection with
@@ -1321,20 +1332,21 @@ The owner can put `manual` or `needs-decision` on the combined PR. That holds bo
 and individual merges, even past expiry or when no source PR appears in a sweep. Once the
 label is gone, the dispatcher checks whether the batch landed, expired or can still proceed.
 
-A reader outage, an unsupported or stale plan, or two hours without landing releases eligible PRs for individual
-merges. Three operational failures do the same. After any of these, the dispatcher waits 30
-minutes before trying another batch in that repository. If the merge request may have landed, the dispatcher keeps
-the saved sources through status outages until it can confirm the outcome and finish close-out.
+A reader outage with no PR named, an unsupported or stale plan, or two hours without landing
+releases eligible PRs for individual merges. Three operational failures do the same. After any of
+these, the dispatcher waits 30 minutes before trying another batch in that repository. If the merge
+request may have landed, the dispatcher keeps the saved sources through status outages until it can
+confirm the outcome and finish close-out.
 
 If the PR and branch of a rejected batch, or of one given up after three operational failures,
 cannot be retired, the dispatcher tries again every 30 minutes, also with no source left and after
 a stop or pause ends.
 
-A combined review is remembered as failed when a reader answered without a pass, or used up its
-time, turns or budget. It is not repeated for the same PR heads, even when the base has moved; a
-changed head or a different set of PRs is reviewed. Any other failure is an outage, for example no
-eligible account or a reader that hit its quota, was stopped or crashed. The same heads are then
-reviewed again after the cooldown.
+When no reader named a PR, a combined review is remembered as failed if a reader answered without a
+pass, or used up its time, turns or budget. It is not repeated for the same PR heads, even when the
+base has moved; a changed head or a different set of PRs is reviewed. Any other failure is an
+outage, for example no eligible account or a reader that hit its quota, was stopped or crashed. The
+same heads are then reviewed again after the cooldown.
 
 A manual batch still follows the steps below.
 

@@ -1577,3 +1577,101 @@ Deno.test(`#2061 a failed review stays remembered when its cleanup fails three t
   expect(reviews(f)).toEqual([])
   expect(leftovers(f)).toEqual([])
 })
+
+/**
+ * #1, #2 and #4 are green. Every plan holds what it was asked for, and a review of a plan with a
+ * head in `unjudgeable` names it.
+ */
+function cannotJudge(...unjudgeable: number[]) {
+  const f = fixture()
+  append(f, `fix: update`)
+  const heads = unjudgeable.map((n) => f.candidates.find((c) => c.pr === `${repo}#${n}`)!.head)
+  f.batches.git.plan = async (_, __, numbers) => {
+    f.plans.push(numbers)
+    const included = numbers.map((pr) => ({
+      pr,
+      head: f.candidates.find((c) => c.pr === `${repo}#${pr}`)!.head,
+    }))
+    return { ...f.plan, included }
+  }
+  f.batches.review = async (_, plan, previous) => {
+    if (!previous) return codeRun
+    const unjudged = plan.included.filter(({ head }) => heads.includes(head)).map(({ pr }) => pr)
+    return unjudged.length ? { unjudged } : `passed`
+  }
+  return f
+}
+
+/** Publish and merge the reviewed batch in hand. */
+async function mergeBatch(f: ReturnType<typeof fixture>) {
+  await f.pass()
+  f.batches.git.status = async () => `green`
+  await f.pass()
+  expect(f.events.slice(-2)).toEqual([`merge`, `cleanup`])
+  expect(f.singles()).toEqual([])
+}
+
+const two = `2@${`2`.repeat(40)}`
+
+Deno.test(`#2198 the PRs a review could judge land together, and the named one merges alone after`, async () => {
+  const f = cannotJudge(2)
+  await f.pass()
+  await f.pass()
+  expect(f.plans).toEqual([[1, 2, 4], [1, 4]])
+  expect(f.stored()).toMatchObject({ alone: [two] })
+  await mergeBatch(f)
+  // #1 comes first in the queue, so only its turn puts #2 ahead.
+  await f.pass()
+  expect(merged(f)[0]).toBe(2)
+  expect(f.log.join(`\n`)).not.toContain(`#2 held`)
+})
+
+Deno.test(`#2198 a named PR with a new head joins the next plan`, async () => {
+  const f = cannotJudge(2)
+  await f.pass()
+  await f.pass()
+  await mergeBatch(f)
+  moveHead(f, f.candidates[1], `5`.repeat(40))
+  await f.pass()
+  expect(f.plans.at(-1)).toEqual([1, 2, 4])
+})
+
+Deno.test(`#2198 with fewer than two PRs left, they merge alone on the same pass`, async () => {
+  for (const named of [[1, 2, 4], [1, 2]]) {
+    const f = cannotJudge(...named)
+    await f.pass()
+    expect(merged(f)).toEqual([])
+    await f.pass()
+    expect(f.plans).toHaveLength(1)
+    expect(merged(f).length).toBeGreaterThan(0)
+    expect(f.stored()).toMatchObject({ retryAt: 0 })
+    expect(f.stored()).not.toHaveProperty(`turn`)
+    expect(f.stored()).not.toHaveProperty(`refused`)
+  }
+})
+
+Deno.test(`#2198 the named heads stay remembered through a landed, a failed and a rejected batch`, async () => {
+  for (const end of [`landed`, `failed`, `rejected`] as const) {
+    const f = cannotJudge(2)
+    await f.pass()
+    await f.pass()
+    if (end === `landed`) await mergeBatch(f)
+    else {
+      f.batches.review = async () => end === `failed` ? `failed` : { rejected: [1] }
+      await f.pass()
+    }
+    await f.pass()
+    expect(f.stored()).toMatchObject({ alone: [two] })
+  }
+})
+
+Deno.test(`#2198 a second unjudged PR is added to the first`, async () => {
+  const f = cannotJudge(2)
+  append(f, `fix: update`)
+  await f.pass()
+  await f.pass()
+  f.batches.review = async () => ({ unjudged: [4] })
+  await f.pass()
+  expect(f.stored()).toMatchObject({ alone: [two, `4@${f.candidates[2].head}`] })
+  expect(f.plans.at(-1)).toEqual([1, 5])
+})

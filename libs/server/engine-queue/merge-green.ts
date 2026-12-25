@@ -2476,8 +2476,8 @@ export async function mergeGreen(
         state = await pollBatch(deps.batches, repo, state, save, deps.now())
         if (!state) return
       }
-      const { rejected, cleanup, refused } = state ?? {}
-      Object.assign(kept, { rejected, cleanup, refused })
+      const { rejected, cleanup, refused, alone } = state ?? {}
+      Object.assign(kept, { rejected, cleanup, refused, alone })
       const persist = save
       save = (next) =>
         persist(
