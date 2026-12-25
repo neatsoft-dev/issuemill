@@ -1,7 +1,8 @@
 /**
  * A message the owner sends a running run (docs/engine-runs.md, "Messages"): the API records it as
  * a `run_events` row, and the run's supervisor on the host writes it to a file of its own in the
- * run's messages folder, which a `PostToolUse` hook shows the model once, after its next tool call. Only the new engine's
+ * run's messages folder, which a `PostToolUse` hook shows the lead once, after its next tool call,
+ * and renames to `.read`. The supervisor then records it as delivered. Only the new engine's
  * `runs` and `run_events` are read or written.
  *
  * @module
@@ -75,37 +76,48 @@ export function messageFile(messagesDir: string, eventId: string): string {
   return `${messagesDir}/${eventId}.msg`
 }
 
+/** The name {@link messageFile} gets once the hook has shown it. */
+export function messageReadFile(messagesDir: string, eventId: string): string {
+  return `${messagesDir}/${eventId}.read`
+}
+
 /** What delivering messages needs from the supervisor. */
 export interface DeliverDeps {
   sql: postgres.Sql
-  files: Pick<RunFilesPort, `makePrivateDir` | `writePrivateAtomic`>
+  files: Pick<RunFilesPort, `makePrivateDir` | `writePrivateAtomic` | `size`>
   runsDir: string
   now(): Date
 }
 
 /**
- * One look for messages to run `id` not delivered yet, oldest first: a `MessageRequest` with no
- * `MessageDelivered` naming it, while the run has no `Stop` event. Each is written whole to its
- * own file ({@link messageFile}, through a temporary name), then its `MessageDelivered` event is
- * recorded. The file comes first: a failed record is tried again on the next tick and shows a
- * message twice, where the other order could lose it; a retry before the hook ran replaces the
- * same file. One query when there is nothing to deliver.
+ * One look at run `id`'s messages with no `MessageDelivered` naming them, oldest first. One whose
+ * file ({@link messageFile}) still waits for the hook is left alone. One the hook renamed
+ * ({@link messageReadFile}) gets its `MessageDelivered` event. One with neither is written whole
+ * to its file, through a temporary name, unless the run has a `Stop` event or `write` is false.
+ * The waiting name is checked first: the hook renames it at any moment, so the other order could
+ * miss both and write the message twice. A failed record is tried again on the next tick. One
+ * query when there is nothing to do.
  */
-export async function deliverMessages(deps: DeliverDeps, id: string): Promise<void> {
-  const rows = await deps.sql<{ id: string; at: Date; detail: string }[]>`
-    SELECT m.id, m.at, m.detail FROM run_events m
+export async function deliverMessages(deps: DeliverDeps, id: string, write = true): Promise<void> {
+  const rows = await deps.sql<{ id: string; at: Date; detail: string; stopped: boolean }[]>`
+    SELECT m.id, m.at, m.detail, EXISTS (
+        SELECT 1 FROM run_events s WHERE s.run_id = ${id} AND s.kind = ${RunEventKind.Stop}
+      ) AS stopped
+    FROM run_events m
     WHERE m.run_id = ${id} AND m.kind = ${RunEventKind.MessageRequest}
       AND NOT EXISTS (
         SELECT 1 FROM run_events d WHERE d.run_id = ${id}
           AND d.kind = ${RunEventKind.MessageDelivered} AND d.detail = m.id::text)
-      AND NOT EXISTS (
-        SELECT 1 FROM run_events s WHERE s.run_id = ${id} AND s.kind = ${RunEventKind.Stop})
     ORDER BY m.id`
-  if (rows.length === 0) return
   const dir = runFiles(deps.runsDir, id).messages
-  await deps.files.makePrivateDir(dir)
   for (const row of rows) {
-    await deps.files.writePrivateAtomic(messageFile(dir, row.id), messageText(row.at, row.detail))
-    await addEvent(deps.sql, id, RunEventKind.MessageDelivered, row.id, deps.now())
+    const file = messageFile(dir, row.id)
+    if (await deps.files.size(file) !== null) continue
+    if (await deps.files.size(messageReadFile(dir, row.id)) !== null) {
+      await addEvent(deps.sql, id, RunEventKind.MessageDelivered, row.id, deps.now())
+    } else if (write && !row.stopped) {
+      await deps.files.makePrivateDir(dir)
+      await deps.files.writePrivateAtomic(file, messageText(row.at, row.detail))
+    }
   }
 }

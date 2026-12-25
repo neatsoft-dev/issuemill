@@ -106,8 +106,8 @@ export interface DevRouteDeps {
  * a run that is not running. With `stopped: true` it ends the run as stopped by hand, as the
  * engine does once it carries out a Stop (the `/security` video, `media/security/recipe/`).
  * `POST /engine-new-run/deliver` with `{ id }` delivers every message to that run not delivered
- * yet, as the run's supervisor does every 5 seconds, minus the message file it writes for the run's
- * hook, and announces the change, so an open page shows "Delivered" live; it answers
+ * yet, as the run's supervisor records it once the run's hook has shown it, with no message file,
+ * and announces the change, so an open page shows it read live; it answers
  * `{ delivered }`, how many it delivered, 0 for a second call or a run with no message waiting.
  *
  * `POST /engine-ask` with `{ kind, question }` opens an ask on Now's "Needs you", as a mirror pass
@@ -324,7 +324,7 @@ export function createDevRoute(deps: DevRouteDeps) {
       if (changed === 0) return errorResponse(c, `not_found`, { message: "No such running run" })
       return c.json({ success: true })
     })
-    // What the run's supervisor does (`deliverMessages`), minus the file: every message to the run
+    // What the run's supervisor records (`deliverMessages`), with no file: every message to the run
     // not delivered yet is delivered now, and a hint.
     .post("/engine-new-run/deliver", async (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })

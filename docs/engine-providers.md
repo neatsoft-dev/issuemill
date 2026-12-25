@@ -112,7 +112,8 @@ schema, into the run's folder first. OpenAI checks it in strict mode and refuses
 Codex gets a strict copy of Claude Code's schema (`CODEX_ANSWER_SCHEMA`): every object lists all
 its properties as required with `additionalProperties: false`, an optional field becomes "or null",
 and the engine drops those nulls before it checks the answer. The hooks are Claude Code's own
-stop-flag and message hooks.
+stop-flag and message hooks, so a call whose input names an `agent_id` (a subagent's, in Codex's
+input schema) is not shown the owner's messages.
 
 **Guards.** A Claude write run loads the owner's Claude Code settings and `harness-rules` mod, so
 some guards hold even with permissions bypassed. Codex loads neither. The engine puts the mod's
@@ -171,6 +172,8 @@ shows.
 - Whether `-c hooks=…` with an inline table reaches `codex exec`, and whether its hooks run under
   `exec` at all. Without them a Codex run never sees the stop flag or the owner's messages: a
   graceful stop then waits out its grace period and becomes a stop at once.
+- Whether Codex fills the hook input's `agent_id` for a subagent's call, and puts it before
+  `tool_input`. If not, a subagent can take a message meant for the lead.
 - Whether `turn.completed`'s usage is the thread's total or the turn's. The estimate assumes the
   total, as Codex's source has it. Whether it leaves out a subagent's tokens: the engine assumes it
   does, as the agy-vs-claude benchmark found, and adds the children's rollouts in `finish`; a
@@ -260,7 +263,8 @@ may not reach the model. To enable delivery, add this entry to `~/.gemini/config
 
 Before each model call it runs the run's own `agy-hook.sh`, which the supervisor writes into the run's
 folder. That script hands the model the owner's messages, each once, and the stop flag's text while
-the flag exists. For an `agy` the engine did not start, such as the owner's own, it does nothing.
+the flag exists. A subagent's call, whose input's `rootConversationId` differs from its
+`conversationId`, leaves the messages for the lead and still gets the stop flag's text. For an `agy` the engine did not start, such as the owner's own, it does nothing.
 
 **Stream.** An `agent_response` step's text is the activity. A finished `tool` step is a tool line
 with the tool's name only. Each step's token use is one call, priced at Google's Gemini API list
@@ -289,6 +293,9 @@ limit, or `RESOURCE_EXHAUSTED`) ends `limited` and holds its account for the eng
 - Whether `agy` passes its environment to a hook, so the hook finds `ENGINE_AGY_HOOK`. Without it,
   the run never sees the stop flag or the owner's messages.
 - The exact shape of `hooks.json` and of `injectSteps`.
+- Whether a subagent's hook input has `rootConversationId` and `conversationId` as
+  [Antigravity's hook documentation](https://antigravity.google/docs/hooks) says; no live run
+  checked it. With either missing, the messages are shown.
 - The exact words of a refusal at the quota.
 - Whether a headless run in a folder Antigravity has not trusted skips the hooks.
 - Whether `agy` also takes an API key or a provider from another file, such as `~/.gemini/.env`, a

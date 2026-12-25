@@ -109,7 +109,7 @@ sent nothing with exit code 1. A bad argument exits with 2 and sends nothing.
 
 A run pushes with `agent-run push <--urgent|--notice|--good> <title> <body>` instead
 ([engine-runs.md](engine-runs.md)): the command only records the push, and the run's supervisor
-sends it through the same path, so the run never reads the account tokens file.
+(or `finish`, when the run ended first) sends it through the same path, so the run never reads the account tokens file.
 
 Neither the daily report nor a red main sends a push
 ([engine-report.md](engine-report.md#the-push)). The dispatcher's trouble pushes, "gh failed" and

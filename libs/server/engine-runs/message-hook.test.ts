@@ -5,13 +5,50 @@ import { AGY_HOOKS, agyHookScript } from "./agy.ts"
 import { fetchHookCommand, messageHookCommand } from "./claude-args.ts"
 import { messageFile, messageText } from "./message-request.ts"
 
-/** Runs the message hook with `sh -c` as Claude Code does: its exit code and its two outputs. */
-async function runHook(messagesDir: string) {
-  const out = await new Deno.Command(`sh`, {
-    args: [`-c`, messageHookCommand(messagesDir)],
+/** Runs `args` in `sh` with `stdin`; a hook that exits without reading it breaks the pipe. */
+async function sh(args: string[], stdin: string, env?: Record<string, string>) {
+  const child = new Deno.Command(`sh`, {
+    args,
+    env,
+    clearEnv: env !== undefined,
+    stdin: `piped`,
     stdout: `piped`,
     stderr: `piped`,
-  }).output()
+  }).spawn()
+  const writer = child.stdin.getWriter()
+  await writer.write(new TextEncoder().encode(stdin))
+    .then(() => writer.close())
+    .catch((error) => {
+      if (!(error instanceof Deno.errors.BrokenPipe)) throw error
+    })
+  return await child.output()
+}
+
+/**
+ * What Claude Code 2.1.358 sends a `PostToolUse` hook, ids and paths made neutral: a subagent's
+ * call holds `agent_id` before `hook_event_name`, the lead's call has no such key.
+ */
+function toolCall(subagent: boolean, input: object = { command: `echo x` }, response: object = {}) {
+  return JSON.stringify({
+    session_id: `019a0000-0000-7000-8000-0000000000aa`,
+    transcript_path: `/home/u/.claude/projects/-w/019a0000-0000-7000-8000-0000000000aa.jsonl`,
+    cwd: `/home/u/w`,
+    prompt_id: `019a0000-0000-7000-8000-0000000000bb`,
+    permission_mode: `bypassPermissions`,
+    ...(subagent ? { agent_id: `a0000000000000001`, agent_type: `general-purpose` } : {}),
+    effort: { level: `medium` },
+    model: `claude-haiku-5-5`,
+    context_window: { context_window_size: 1000000 },
+    hook_event_name: `PostToolUse`,
+    tool_name: `Bash`,
+    tool_input: input,
+    tool_response: response,
+  })
+}
+
+/** Runs the message hook with `sh -c` as Claude Code does: its exit code and its two outputs. */
+async function runHook(messagesDir: string, stdin = toolCall(false)) {
+  const out = await sh([`-c`, messageHookCommand(messagesDir)], stdin)
   const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
   return { code: out.code, stdout: decode(out.stdout), stderr: decode(out.stderr) }
 }
@@ -34,29 +71,65 @@ const NOTHING = { code: 0, stdout: ``, stderr: `` }
 
 Deno.test(`the message hook with no message file exits 0 and prints nothing`, async () => {
   await inFolder(async (dir) => {
-    expect(await runHook(dir)).toEqual(NOTHING)
+    for (const stdin of [toolCall(false), toolCall(true), ``, `not json`]) {
+      expect(await runHook(dir, stdin)).toEqual(NOTHING)
+    }
     expect(await runHook(join(dir, `absent`))).toEqual(NOTHING)
   })
 })
 
-Deno.test(`the message hook shows one message once on stderr with exit 2, then removes it`, async () => {
+Deno.test(`the message hook shows one message once on stderr with exit 2, then keeps it as read`, async () => {
   await inFolder(async (dir) => {
     const text = messageText(AT, `Skip the docs part.`)
     await Deno.writeTextFile(messageFile(dir, `019a0000-0000-7000-8000-000000000001`), text)
     expect(await runHook(dir)).toEqual({ code: 2, stdout: ``, stderr: text })
-    expect(names(dir)).toEqual([])
+    expect(names(dir)).toEqual([`019a0000-0000-7000-8000-000000000001.read`])
     expect(await runHook(dir)).toEqual(NOTHING)
   })
 })
 
-Deno.test(`the message hook shows two messages in id order, removes both, then exits 0`, async () => {
+Deno.test(`the message hook leaves a message for the lead when a subagent makes the call`, async () => {
+  await inFolder(async (dir) => {
+    const text = messageText(AT, `Use approach B.`)
+    const file = messageFile(dir, `019a0000-0000-7000-8000-000000000001`)
+    await Deno.writeTextFile(file, text)
+    expect(await runHook(dir, toolCall(true))).toEqual(NOTHING)
+    expect(names(dir)).toEqual([`019a0000-0000-7000-8000-000000000001.msg`])
+    expect(await runHook(dir)).toEqual({ code: 2, stdout: ``, stderr: text })
+    expect(await runHook(dir)).toEqual(NOTHING)
+  })
+})
+
+Deno.test(`the message hook shows the lead a message whatever its tool call holds`, async () => {
+  await inFolder(async (dir) => {
+    const inputs = [
+      toolCall(false, { agent_id: `a1` }),
+      toolCall(false, {}, { agent_id: `a1`, agentId: `a1` }),
+      // A string value before `tool_input` that quotes the key is escaped, so it forges nothing.
+      toolCall(false).replace(`"cwd":"/home/u/w"`, `"cwd":${JSON.stringify(`"agent_id":"x"`)}`),
+      ``,
+      `not json`,
+    ]
+    for (const stdin of inputs) {
+      const text = messageText(AT, `steer`)
+      await Deno.writeTextFile(messageFile(dir, `019a0000-0000-7000-8000-000000000001`), text)
+      expect({ stdin, ...await runHook(dir, stdin) })
+        .toEqual({ stdin, code: 2, stdout: ``, stderr: text })
+    }
+  })
+})
+
+Deno.test(`the message hook shows two messages in id order, keeps both as read, then exits 0`, async () => {
   await inFolder(async (dir) => {
     const first = messageText(AT, `first`)
     const second = messageText(AT, `second`)
     await Deno.writeTextFile(messageFile(dir, `019a0000-0000-7000-8000-000000000002`), second)
     await Deno.writeTextFile(messageFile(dir, `019a0000-0000-7000-8000-000000000001`), first)
     expect(await runHook(dir)).toEqual({ code: 2, stdout: ``, stderr: first + second })
-    expect(names(dir)).toEqual([])
+    expect(names(dir)).toEqual([
+      `019a0000-0000-7000-8000-000000000001.read`,
+      `019a0000-0000-7000-8000-000000000002.read`,
+    ])
     expect(await runHook(dir)).toEqual(NOTHING)
   })
 })
@@ -81,18 +154,13 @@ Deno.test(`the message hook prints quotes, $(...), backticks and newlines verbat
     ].join(`\n`)
     await Deno.writeTextFile(messageFile(dir, `019a0000-0000-7000-8000-000000000001`), hostile)
     expect(await runHook(dir)).toEqual({ code: 2, stdout: ``, stderr: hostile })
-    expect(names(dir)).toEqual([])
+    expect(names(dir)).toEqual([`019a0000-0000-7000-8000-000000000001.read`])
   })
 })
 
 /** Runs the owner's `hooks.json` entry for Antigravity in `sh`, with `env` as agy would pass it. */
-async function runAgyHook(env: Record<string, string>) {
-  const out = await new Deno.Command(`sh`, {
-    args: [`-c`, AGY_HOOKS.ringmaster.PreInvocation[0].command],
-    env,
-    clearEnv: true,
-    stdout: `piped`,
-  }).output()
+async function runAgyHook(env: Record<string, string>, stdin = ``) {
+  const out = await sh([`-c`, AGY_HOOKS.ringmaster.PreInvocation[0].command], stdin, env)
   return { code: out.code, stdout: new TextDecoder().decode(out.stdout).trim() }
 }
 
@@ -108,12 +176,40 @@ Deno.test(`the Antigravity hook hands over each message once, then the stop flag
     expect(JSON.parse(shown.stdout)).toEqual({
       injectSteps: [{ systemMessage: { systemMessage: `Use "main", not dev. Thanks \\o/ ` } }],
     })
-    expect(names(dir)).toEqual([])
+    expect(names(dir)).toEqual([`1.read`])
     expect(await runAgyHook(env)).toEqual({ code: 0, stdout: `{}` })
     await Deno.writeTextFile(paths.stopFlag, `Stop: the owner asked.`)
     for (let i = 0; i < 2; i++) {
       expect(JSON.parse((await runAgyHook(env)).stdout).injectSteps[0].systemMessage)
         .toEqual({ systemMessage: `Stop: the owner asked.` })
+    }
+  })
+})
+
+Deno.test(`the Antigravity hook leaves messages for the lead when a subagent is about to call`, async () => {
+  await inFolder(async (dir) => {
+    const paths = { dir: join(dir, `..`), stopFlag: join(dir, `..`, `stop`), messages: dir }
+    const script = join(dir, `..`, `agy-hook.sh`)
+    await Deno.writeTextFile(script, agyHookScript(paths))
+    await Deno.writeTextFile(paths.stopFlag, `Stop.`)
+    const env = { PATH: `/usr/bin:/bin`, ENGINE_AGY_HOOK: script }
+    const said = async (stdin: string) =>
+      JSON.parse((await runAgyHook(env, stdin)).stdout).injectSteps[0].systemMessage.systemMessage
+    await Deno.writeTextFile(join(dir, `1.msg`), `steer`)
+    // protojson puts a varying amount of space around `:`.
+    expect(await said(`{"rootConversationId": "root", "conversationId" :"child"}`)).toBe(`Stop.`)
+    expect(names(dir)).toEqual([`1.msg`])
+    for (
+      const stdin of [
+        `{"rootConversationId":"root","conversationId":"root"}`,
+        `{"conversationId":"child"}`,
+        `{"rootConversationId":"root"}`,
+        ``,
+      ]
+    ) {
+      await Deno.writeTextFile(join(dir, `1.msg`), `steer`)
+      expect({ stdin, said: await said(stdin) }).toEqual({ stdin, said: `steer Stop.` })
+      expect(names(dir)).toEqual([`1.read`])
     }
   })
 })

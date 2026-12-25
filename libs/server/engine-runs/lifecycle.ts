@@ -510,7 +510,8 @@ async function agentPrompt(
  * it, about once a minute reads its new events into the database and turns an overdue graceful stop
  * into an immediate one, and every {@link STOP_POLL_MS} stops a run at its deadline, frozen time
  * left out ({@link deadlineCheck}), acts on a stop asked from the API
- * ({@link stopCheck}), hands the owner's messages to the model ({@link deliverMessages}) and sends
+ * ({@link stopCheck}), hands the owner's messages to the model and records those its hook has shown
+ * ({@link deliverMessages}), and sends
  * the run's own pushes ({@link sendRunPushes}), once more after the agent exits.
  * Exits with the agent's code. `noTools` comes from the unit's `--no-tools` flag (`Run.noTools`),
  * and a read run whose folder holds an image gets `Run.imageDir`.
@@ -950,7 +951,10 @@ async function deniedOf(
 /**
  * The unit's `ExecStopPost`: reads the last events, then records the status, the cost (the CLI's,
  * or the estimate when no result came or the CLI reports none, plus the cost of the subagents the
- * stream does not count: {@link readChildCost}) and the end time. The call that closes the run then sends
+ * stream does not count: {@link readChildCost}) and the end time. Before the close it records the
+ * messages the hook showed since the supervisor's last look, writing no new file
+ * ({@link deliverMessages}). The call that closes the run then sends the run's own pushes not sent
+ * yet ({@link sendRunPushes}),
  * its pushes (the cost alert when it was not sent yet, and what its answer asks for) and records
  * the asks its answer holds, with one push per new decision, one `denied` lesson per command the
  * run was refused, moves the queue item the run claimed, and holds the run's account for a while
@@ -1041,7 +1045,20 @@ export async function finish(
   let lessonError: string | null = null
   let settleError: string | null = null
   let pauseError: string | null = null
+  // What the hook showed since the supervisor's last look; an ended run gets no new file.
+  await deliverMessages(deps, id, false).catch((error) =>
+    deps.log(`finish: the read messages of ${id} were not recorded: ${(error as Error).message}`)
+  )
   if (await closeRun(deps.sql, id, status, deps.now(), cost)) {
+    // A push asked just before a stop or a deadline has no supervisor left to send it. No new one
+    // can be asked of a closed run.
+    try {
+      await sendRunPushes(deps, id)
+    } catch (error) {
+      // As with the asks below: the run stays closed, and the event says what failed.
+      const message = `the run's pushes were not sent: ${(error as Error).message}`
+      await addEvent(deps.sql, id, RunEventKind.Error, message.slice(0, 300), deps.now())
+    }
     const held = status === RunStatus.Limited && refusal
       ? await holdLimited(deps, run, refusal, pushes)
       : ``

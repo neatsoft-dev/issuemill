@@ -31,8 +31,8 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    advice, and records a `run_events` row of kind 11 (`2026_12_16_0043_run_events_deadline_wrap.sql`);
    after it no handoff advice comes. It is no stop either: every 5 seconds the supervisor also
    checks the deadline, and a run still going then is stopped and ends as `timeout`, which counts as
-   a failed attempt. Every 5 seconds it also hands the owner's messages to the model
-   ([Messages](#messages)). A read, a stop check, a deadline check or a message delivery that
+   a failed attempt. Every 5 seconds it also hands the owner's messages to the model and records
+   those shown ([Messages](#messages)). A read, a stop check, a deadline check or a message delivery that
    fails writes one JSON line to the unit's journal (standard error), naming the run id and the
    step (`ingest`, `stop-check`, `deadline` or `message`), and is tried again on its next turn.
 
@@ -396,7 +396,8 @@ nothing then ([Recorded evidence](engine-queue.md#recorded-evidence)).
 `push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
 refused outside a running run. It records a `PushRequest` run event and sends nothing itself, so
 the task never reads the account tokens file. The run's supervisor sends it within 5 seconds, or
-right after `claude` exits, through the engine's push path (daily cap, guard, secret scan), then
+right after `claude` exits, or `finish` sends it when a stop or the deadline took the supervisor
+first, through the engine's push path (daily cap, guard, secret scan), then
 records a `PushSent` event with what came of it: a push the cap held is not tried again.
 `link` checks both references before it calls `gh`, and refuses an issue linked to itself. When `gh`
 fails, the error starts with `link failed` and nothing is recorded; running it again is safe.
@@ -542,23 +543,33 @@ the whole text (its id is the `messageId`), a `run.message_sent` audit row (who,
 id) and a change notice (`t_2026_11_27_203040_run_events_message.sql`). Every 5 seconds the run's
 supervisor writes each message no kind 13 row names yet, oldest first, to a file of its own,
 `messages/<message id>.msg` (the folder 700, the file 600), headed
-`A message from the owner, sent <time>:`, then records a row of kind 13 whose detail is the
-message's id. Each file is written under a `.tmp` name and renamed, so it appears whole or not at
-all. So a restarted supervisor never sends one twice; a failed record after the write sends it
-twice rather than never, and a retry before the hook ran replaces the same file. Nothing is delivered once the run
-has a stop event (kind 5).
+`A message from the owner, sent <time>:`. Each file is written under a `.tmp` name and renamed, so
+it appears whole or not at all. Once the hook has shown it, the file is named `<message id>.read`,
+and only then does the supervisor record a row of kind 13 whose detail is the message's id. While
+either file exists the message is not written again, so a restarted supervisor never sends one
+twice, and a failed record is tried again. No new file is written once the run has a stop event
+(kind 5), though one already shown is still recorded. `finish` records those shown since the last
+look, before it closes the run.
 
 A second `PostToolUse` hook, beside the stop hook, prints every `*.msg` file of the folder to the
-model in name order, deleting each after it is printed, and exits with code 2 when it printed one.
-Message ids are UUID v7, so name order is the order they were sent. No writer ever touches a file
-the hook can see, so none is lost. So the model sees each message once, after its next tool call.
-A run inside one long tool call sees the message only when that call ends. The run page's data
+model in name order, renaming each to `.read` after it is printed, and exits with code 2 when it
+printed one. Message ids are UUID v7, so name order is the order they were sent. No writer ever
+touches a file the hook can see, so none is lost.
+
+Only the lead sees a message (not confirmed live for Codex and Antigravity:
+[engine-providers.md](engine-providers.md)). A subagent's tool call runs the hook too, but its input has an
+`agent_id` before `tool_input`, so the hook leaves every file for the lead. The lead therefore sees
+a message after its own next tool call: while it waits on an `Agent` call, that is when the call
+returns, and a run inside any other long call also sees it only then. Antigravity differs only in
+when its hook runs ([engine-providers.md](engine-providers.md#antigravity)). A message no tool call
+followed stays unread. A run that ended before this rule shows, as the time it was read, when its
+file was written. The run page's data
 (`GET /api/engine/runs/:id`) lists them as `messages`, oldest first, each `{ id, text, sentAt,
 deliveredAt }`: `deliveredAt` is the earliest kind 13 row naming it, `null` until one exists; a
 run of the old engine has none. The page itself shows them from
 [spy4x/ringmaster#512](https://github.com/spy4x/ringmaster/issues/512). The dev route
-`POST /api/test/engine-new-run/deliver` records the kind 13 rows as the supervisor would, without
-the file, for `e2e/engine-run-message.e2e.ts`.
+`POST /api/test/engine-new-run/deliver` records the kind 13 rows as the supervisor would once the
+hook had shown each message, without a file, for `e2e/engine-run-message.e2e.ts`.
 
 ### Chat questions
 
@@ -780,8 +791,9 @@ during the run.
 
 Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
 `stderr.log` (all 600), `image.webp` (600) for a chat question with an image, `stop` once a graceful stop is pending or the handoff advice or the
-wrap-up request was written, `messages/` (700) once a message was delivered, holding a
-`<message id>.msg` file (600) per message that waits for the next tool call, and `compose/` once
+wrap-up request was written, `messages/` (700) once a message was written, holding one file (600)
+per message, `<message id>.msg` while it waits for the lead's next tool call and `<message id>.read`
+once shown, and `compose/` once
 the docker shim labelled a Compose project.
 
 In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and

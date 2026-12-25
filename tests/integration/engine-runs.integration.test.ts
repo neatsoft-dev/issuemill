@@ -55,7 +55,7 @@ import { deadlineWrapText, handoffText, wrapUpText } from "@server/engine-runs/c
 import { holdOnTwoFailures } from "@server/engine-runs/failure-pause.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { deliverMessages, messageFile, messageText } from "@server/engine-runs/message-request.ts"
-import { askPush } from "@server/engine-runs/push-request.ts"
+import { askPush, sendRunPushes } from "@server/engine-runs/push-request.ts"
 import { readRunStop, recordStop } from "@server/engine-runs/stop-request.ts"
 import {
   addEvent,
@@ -2810,7 +2810,14 @@ const messageFiles = (files: FakeFiles, id: string) => {
     .map((path) => [path, files.text(path)])
 }
 
-Deno.test(`run messages: one undelivered message is written framed to its own file and its delivery recorded`, async () => {
+/** What the hook does once it has shown a message: renames its file to `.read`. */
+function shown(files: FakeFiles, id: string, messageId: string) {
+  const file = messageFile(runFiles(RUNS_DIR, id).messages, messageId)
+  files.files.set(file.replace(/msg$/, `read`), files.files.get(file)!)
+  files.files.delete(file)
+}
+
+Deno.test(`run messages: one message is written framed to its own file, and not recorded until read`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
@@ -2827,11 +2834,11 @@ Deno.test(`run messages: one undelivered message is written framed to its own fi
     )
     expect(w.files.modes.get(dir)).toBe(0o700)
     expect(w.files.modes.get(path)).toBe(0o600)
-    expect(await delivered(sql, id)).toEqual([messageId])
+    expect(await delivered(sql, id)).toEqual([])
   })
 })
 
-Deno.test(`run messages: two go out one file each in id order, then a third later, each delivered once`, async () => {
+Deno.test(`run messages: two go out one file each in id order, then a third later, each recorded once read`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
@@ -2844,44 +2851,78 @@ Deno.test(`run messages: two go out one file each in id order, then a third late
       [messageFile(dir, first), messageText(at, `first`)],
       [messageFile(dir, second), messageText(at, `second`)],
     ])
+    shown(w.files, id, first)
+    shown(w.files, id, second)
     const later = new Date(at.getTime() + 60_000)
     const third = await messageRequest(sql, id, `third`, later)
     await deliverMessages(w.deps, id)
     expect(messageFiles(w.files, id)).toEqual([
-      [messageFile(dir, first), messageText(at, `first`)],
-      [messageFile(dir, second), messageText(at, `second`)],
+      [messageFile(dir, first).replace(/msg$/, `read`), messageText(at, `first`)],
+      [messageFile(dir, second).replace(/msg$/, `read`), messageText(at, `second`)],
       [messageFile(dir, third), messageText(later, `third`)],
     ])
+    expect(await delivered(sql, id)).toEqual([first, second])
+    shown(w.files, id, third)
+    await deliverMessages(w.deps, id)
     expect(await delivered(sql, id)).toEqual([first, second, third])
   })
 })
 
-Deno.test(`run messages: a message delivered already is never written again, after a restart`, async () => {
+Deno.test(`run messages: a waiting file is never written again, and a read one is recorded once, across a restart`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
     const messageId = await messageRequest(sql, id, `once`, new Date(w.clock.at))
     await deliverMessages(w.deps, id)
-    // The hook showed the file and removed it; then a new supervisor looks.
-    await w.files.remove(messageFile(runFiles(RUNS_DIR, id).messages, messageId))
+    // A new supervisor finds the same files: it neither rewrites nor records the waiting one.
     const restarted = world(sql)
+    restarted.deps.files = w.files
+    let writes = 0
+    const write = w.files.writePrivateAtomic
+    w.files.writePrivateAtomic = (path, text) => (writes++, write(path, text))
+    await deliverMessages(restarted.deps, id)
+    expect([writes, await delivered(sql, id)]).toEqual([0, []])
+    shown(w.files, id, messageId)
     await deliverMessages(restarted.deps, id)
     await deliverMessages(w.deps, id)
-    expect(messageFiles(restarted.files, id)).toEqual([])
-    expect(messageFiles(w.files, id)).toEqual([])
+    expect([writes, await delivered(sql, id)]).toEqual([0, [messageId]])
+  })
+})
+
+Deno.test(`run messages: a file the hook renames during the look is not written again`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const messageId = await messageRequest(sql, id, `once`, new Date(w.clock.at))
+    await deliverMessages(w.deps, id)
+    const size = w.files.size
+    let looks = 0
+    w.files.size = async (path) => {
+      const found = await size(path)
+      if (++looks === 1) shown(w.files, id, messageId)
+      return found
+    }
+    await deliverMessages(w.deps, id)
+    await deliverMessages(w.deps, id)
+    expect(messageFiles(w.files, id).map(([path]) => path))
+      .toEqual([messageFile(runFiles(RUNS_DIR, id).messages, messageId).replace(/msg$/, `read`)])
     expect(await delivered(sql, id)).toEqual([messageId])
   })
 })
 
-Deno.test(`run messages: nothing is delivered once the run has a Stop event`, async () => {
+Deno.test(`run messages: after a Stop event a read message is recorded and an unread one is not written`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
+    const read = await messageRequest(sql, id, `in time`, new Date(w.clock.at))
+    await deliverMessages(w.deps, id)
+    shown(w.files, id, read)
     await messageRequest(sql, id, `too late`, new Date(w.clock.at))
     await addEvent(sql, id, RunEventKind.Stop, `stop now`, w.deps.now())
     await deliverMessages(w.deps, id)
-    expect(messageFiles(w.files, id)).toEqual([])
-    expect(await delivered(sql, id)).toEqual([])
+    expect(messageFiles(w.files, id).map(([path]) => path))
+      .toEqual([messageFile(runFiles(RUNS_DIR, id).messages, read).replace(/msg$/, `read`)])
+    expect(await delivered(sql, id)).toEqual([read])
   })
 })
 
@@ -2909,6 +2950,9 @@ Deno.test(`run messages: the supervisor delivers a message while claude runs`, a
     }
     await supervise(w.deps, id)
     expect(w.files.text(path)).toContain(`steer`)
+    expect(await delivered(sql, id)).toEqual([])
+    shown(w.files, id, messageId)
+    await finish(w.deps, id)
     expect(await delivered(sql, id)).toEqual([messageId])
   })
 })
@@ -2922,6 +2966,79 @@ Deno.test(`run pushes: a push asked just before claude exits is still sent, abou
     // The fake claude exits at once, so no supervisor loop turns before it ends.
     await supervise(w.deps, id)
     expect(w.pushed).toEqual([[push, id]])
+  })
+})
+
+Deno.test(`run end: a message read just before the end is recorded, an unread one is neither recorded nor written`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const read = await messageRequest(sql, id, `read`, new Date(w.clock.at))
+    await deliverMessages(w.deps, id)
+    shown(w.files, id, read)
+    await messageRequest(sql, id, `never written`, new Date(w.clock.at))
+    await finish(w.deps, id)
+    expect(await delivered(sql, id)).toEqual([read])
+    expect(messageFiles(w.files, id).map(([path]) => path))
+      .toEqual([messageFile(runFiles(RUNS_DIR, id).messages, read).replace(/msg$/, `read`)])
+  })
+})
+
+Deno.test(`run end: messages that cannot be looked up are logged and the run still closes`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    await messageRequest(sql, id, `steer`, new Date(w.clock.at))
+    const size = w.files.size
+    w.files.size = (path) =>
+      path.endsWith(`.msg`) ? Promise.reject(new Error(`disk gone`)) : size(path)
+    await finish(w.deps, id)
+    expect((await getRun(sql, id))!.status).not.toBe(RunStatus.Running)
+    expect(w.logged).toContain(`finish: the read messages of ${id} were not recorded: disk gone`)
+  })
+})
+
+for (const [name, why] of [[`a stop`, `stop now`], [`the deadline`, `deadline: 90 minutes`]]) {
+  Deno.test(`run end: a push asked just before ${name} is sent once, however often finish runs`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const id = await started(w)
+      const push = { kind: PushKind.Urgent, title: `Cut off`, body: `say this` }
+      expect(await askPush(sql, id, push, new Date(w.clock.at))).toBe(true)
+      await addEvent(sql, id, RunEventKind.Stop, why, w.deps.now())
+      await finish(w.deps, id)
+      await finish(w.deps, id)
+      expect(w.pushed.filter(([sent]) => sent.title === push.title)).toEqual([[push, id]])
+    })
+  })
+}
+
+Deno.test(`run end: a push the supervisor already sent is not sent again`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const push = { kind: PushKind.Good, title: `Sent already`, body: `once` }
+    await askPush(sql, id, push, new Date(w.clock.at))
+    await sendRunPushes(w.deps, id)
+    await finish(w.deps, id)
+    expect(w.pushed.filter(([sent]) => sent.title === push.title)).toEqual([[push, id]])
+  })
+})
+
+Deno.test(`run end: a push that throws leaves the run closed with an Error event`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const push = { kind: PushKind.Good, title: `Boom`, body: `throws` }
+    await askPush(sql, id, push, new Date(w.clock.at))
+    const send = w.deps.push
+    w.deps.push = (sent, runId) =>
+      sent.title === push.title ? Promise.reject(new Error(`no network`)) : send(sent, runId)
+    const outcome = await finish(w.deps, id)
+    expect(outcome.body.success).toBe(true)
+    expect((await getRun(sql, id))!.status).not.toBe(RunStatus.Running)
+    const errors = (await runEvents(sql, id)).filter((e) => e.kind === RunEventKind.Error)
+    expect(errors.map((e) => e.detail)).toContain(`the run's pushes were not sent: no network`)
   })
 })
 

@@ -13,8 +13,8 @@ import arErrors from "../i18n/errors/ar.ts"
  * call, with the form empty again. The open form passes axe-core and does not scroll sideways at
  * 390 and 360 px, in English and Arabic, light and dark. This stack runs no engine, so a
  * development route (`POST /api/test/engine-new-run/deliver`) stands in for the run's supervisor
- * and its hook: the open page shows the message delivered without a reload, its form's live region
- * says so, and a reload still shows it delivered. On a page that has not learned its run ended, a
+ * and its hook: the open page shows the message read without a reload, its form's live region
+ * says so, and a reload still shows it read. On a page that has not learned its run ended, a
  * send's error offers Copy and a stop says the run had ended, both in Arabic.
  */
 
@@ -102,7 +102,7 @@ test.describe("messaging a run from its page", () => {
         const entry = page.locator("[data-e2e=engine-run-message-entry]")
         await expect(entry).toContainText("Skip the docs step")
         await expect(entry.locator("[data-e2e=engine-run-message-status]"))
-          .toHaveText("Waiting to be queued")
+          .toHaveText("Waiting for the agent to read them")
         await expect(input).toHaveValue("")
 
         // The run reaches a tool call: the page shows the delivery live and the form says so.
@@ -112,15 +112,15 @@ test.describe("messaging a run from its page", () => {
         })
         expect(delivered.ok(), await delivered.text()).toBe(true)
         expect(await delivered.json()).toEqual({ delivered: 1 })
-        await expect(status).toHaveText(/^Queued for the agent /)
+        await expect(status).toHaveText(/^Read by the agent /)
         await expect(page.locator("[data-e2e=engine-run-message-form] > p[aria-live]"))
-          .toHaveText("Queued for the agent.")
+          .toHaveText("The agent read them.")
 
         // The message and its delivery are the API's, not only the page's: a fresh read still
         // shows both.
         await page.reload()
         await expect(entry).toContainText("Skip the docs step")
-        await expect(status).toHaveText(/^Queued for the agent /)
+        await expect(status).toHaveText(/^Read by the agent /)
       } finally {
         await context.close()
       }

@@ -423,6 +423,9 @@ export const agyHookFile = (runDir: string): string => `${runDir}/agy-hook.sh`
 /**
  * The run's `PreInvocation` hook, plain `sh`. Before each model call it hands the model the owner's
  * messages, each once, then the stop flag's text while the flag exists, as one system message.
+ * A shown message's file is renamed to `.read`, as {@link messageHookCommand} does. A subagent's
+ * call, whose `rootConversationId` differs from its `conversationId`, leaves the messages for the
+ * lead; with either id missing they are shown.
  * Its output is JSON, so each text is put on one line with `\` and `"` escaped and other control
  * characters dropped. With nothing to say it prints `{}`.
  */
@@ -430,7 +433,15 @@ export function agyHookScript(paths: AgentPaths): string {
   return [
     `f=${quoted(paths.stopFlag)}; d=${quoted(paths.messages)}; t=""`,
     String.raw`esc() { tr '\n\t\r' '   ' | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }`,
-    `for m in "$d"/*.msg; do [ -e "$m" ] || continue; t="$t$(esc < "$m") "; rm -f "$m"; done`,
+    `id() { printf %s "$in" |`,
+    String.raw`  sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p"; }`,
+    `set -- "$d"/*.msg`,
+    `if [ -e "$1" ]; then in=$(cat); r=$(id rootConversationId); c=$(id conversationId)`,
+    `  if [ -z "$r" ] || [ -z "$c" ] || [ "$r" = "$c" ]; then`,
+    `    for m; do [ -e "$m" ] || continue; t="$t$(esc < "$m") "`,
+    `      mv -f "$m" "\${m%.msg}.read" 2>/dev/null; done`,
+    `  fi`,
+    `fi`,
     `[ -e "$f" ] && t="$t$(esc < "$f")"`,
     `[ -n "$t" ] || { echo '{}'; exit 0; }`,
     String.raw`printf '{"injectSteps":[{"systemMessage":{"systemMessage":"%s"}}]}\n' "$t"`,

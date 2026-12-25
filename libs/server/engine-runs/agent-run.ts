@@ -5,7 +5,8 @@
  * - `link <owner/repo#n> --blocked-by <owner/repo#n>` makes one issue wait for another on GitHub;
  * - `done <owner/repo#n> <evidence...>` records that a blocked item's prerequisite or action is
  *   done, so the tick queues the item again;
- * - `push <--urgent|--notice|--good> <title> <body>` asks for one push about the run, which its supervisor sends;
+ * - `push <--urgent|--notice|--good> <title> <body>` asks for one push about the run, which its
+ *   supervisor or `finish` sends;
  * - `lesson ...` is `engine:lesson` (docs/engine-lessons.md).
  *
  * Prints nothing itself; the entry script prints the outcome as one JSON line.

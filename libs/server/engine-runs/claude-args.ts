@@ -58,14 +58,23 @@ export const quoted = (path: string) => `'${path.replaceAll(`'`, `'\\''`)}'`
 
 /**
  * The hook of the owner's messages: prints each `*.msg` file of `messagesDir` on stderr in name
- * order (event ids are UUID v7, so oldest first) and removes it. Exit code 2 hands the text to the
- * model, once; with no file it exits 0. The supervisor writes each message to a `.tmp` name and
- * renames it, so the hook sees only whole files and never shares one with a writer. The text is
- * only ever read by `cat`.
+ * order (event ids are UUID v7, so oldest first) and renames it to `.read`, which is how the
+ * supervisor learns it was shown. Exit code 2 hands the text to the model, once; with no file it
+ * exits 0 without reading standard input.
+ *
+ * A subagent's call leaves every file for the lead: Claude Code (and Codex, by its input schema)
+ * names it in a top-level `agent_id` of the input, before `tool_input`. Only that prefix is
+ * matched, since the lead's own tool input or response may hold such a key.
+ *
+ * The supervisor writes each message to a `.tmp` name and renames it, so the hook sees only whole
+ * files and never shares one with a writer. The text is only ever read by `cat`.
  */
 export function messageHookCommand(messagesDir: string): string {
-  return `d=${quoted(messagesDir)}; n=0; for m in "$d"/*.msg; do [ -e "$m" ] || continue; ` +
-    `cat "$m" >&2; rm -f "$m"; n=1; done; [ "$n" = 1 ] && exit 2; exit 0`
+  return `d=${quoted(messagesDir)}; set -- "$d"/*.msg; [ -e "$1" ] || exit 0; ` +
+    `sed 's/"tool_input":.*//' | grep -q '"agent_id":"' && exit 0; ` +
+    `n=0; for m; do [ -e "$m" ] || continue; cat "$m" >&2; ` +
+    `mv -f "$m" "\${m%.msg}.read" 2>/dev/null; n=1; done; ` +
+    `[ $n = 0 ] || exit 2`
 }
 
 /**

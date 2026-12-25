@@ -49,7 +49,7 @@ export enum RunEventKind {
   DeadlineWrap = 11,
   /** The owner sent the run a message from the API; the detail is its text. */
   MessageRequest = 12,
-  /** The supervisor wrote a message to the message file; the detail is its request's event id. */
+  /** The hook showed a message to the agent; the detail is its request's event id. */
   MessageDelivered = 13,
   /** The run asked for a push with `engine:agent-run push`; the detail is the push as JSON. */
   PushRequest = 14,
@@ -225,8 +225,8 @@ export function runFiles(runsDir: string, id: string) {
     /** While it exists, a hook shows its text to the model after every tool call. */
     stopFlag: `${dir}/stop`,
     /**
-     * The owner's messages not shown yet, one `<event id>.msg` file each; a hook shows each once
-     * and removes it.
+     * The owner's messages, one file each: `<event id>.msg` until a hook has shown it to the
+     * agent, then `<event id>.read`.
      */
     messages: `${dir}/messages`,
   }

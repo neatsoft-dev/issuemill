@@ -93,9 +93,9 @@ them.
 
 - The text is 1 to 2,000 characters; the count shows from 1,800. Send, or Ctrl+Enter, sends it
   through `engine.run.message`, which checks the text, the role and the run again.
-- Each message is an entry "You" in the timeline, by the time it was sent, with "Waiting to
-  be queued", "Queued for the agent 14:03" (the engine wrote the file), or, once the run ended first,
-  "Not queued: the run ended first". Its text is untrusted text, never markup.
+- Each message is an entry "You" in the timeline, by the time it was sent, with "Waiting for the
+  agent to read them", "Read by the agent 14:03" (the lead was shown it), or, once the run ended
+  first, "Not read: the run ended first". Its text is untrusted text, never markup.
 - A failed send, going offline or the run ending keeps the draft. A send refused because the run
   ended reads the run again. Once the run ends, the form goes and the draft stays in a notice with
   **Copy instructions**.

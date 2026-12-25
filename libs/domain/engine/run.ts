@@ -121,7 +121,7 @@ export interface RunMessage {
   id: string
   text: string
   sentAt: string
-  /** When the supervisor first wrote it to the run's messages folder; `null` until then. */
+  /** When the engine recorded that a hook had shown it to the agent; `null` until then. */
   deliveredAt: string | null
 }
 

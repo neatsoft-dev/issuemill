@@ -324,7 +324,7 @@ export async function readNewRun(
 
 /**
  * Every message the owner sent run `id`, oldest first, each delivered at its earliest
- * `MessageDelivered` event naming it (a failed record can deliver one twice), else `null`.
+ * `MessageDelivered` event naming it (the supervisor and `finish` can both record one), else `null`.
  */
 async function readMessages(sql: postgres.Sql, id: string): Promise<RunMessage[]> {
   const rows = await sql<{ id: string; at: Date; detail: string; deliveredAt: Date | null }[]>`

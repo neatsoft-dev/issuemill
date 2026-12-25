@@ -1221,7 +1221,7 @@ describe(`EngineRunScreen in a browser`, () => {
     await rerender(root, { run: { ...STOPPABLE, messages: [sent] }, ...props })
     expect(live()?.textContent).toBe(`Instructions sent.`)
     await rerender(root, { run: { ...STOPPABLE, messages: [MESSAGE] }, ...props })
-    expect(live()?.textContent).toBe(`Queued for the agent.`)
+    expect(live()?.textContent).toBe(`The agent read them.`)
   })
 
   it(`never says "Instructions sent." in the form's live region after a failed send`, async () => {
@@ -1318,10 +1318,10 @@ describe(`messaging a run`, () => {
       notes.indexOf(s)
     )
     expect(order).toEqual([...order].sort((a, b) => a - b))
-    expect(notes).toContain(`Queued for the agent 21:31`)
-    expect(notes).toContain(`Waiting to be queued`)
+    expect(notes).toContain(`Read by the agent 21:31`)
+    expect(notes).toContain(`Waiting for the agent to read them`)
     const ended = page({ status: `done`, endedAt: NOW, messages: [waiting] })
-    expect(text(html({ run: ended }))).toContain(`Not queued: the run ended first`)
+    expect(text(html({ run: ended }))).toContain(`Not read: the run ended first`)
   })
 
   it(`renders a message's text as text, never as markup`, () => {

@@ -1088,8 +1088,8 @@ function facts(
 
 /**
  * The message form under the timeline (spy4x/ringmaster#512): it takes focus when it opens, and
- * its live region says "Instructions sent." once a send lands and "Queued for the agent." once a
- * message sent while this page was open is written for the run.
+ * its live region says "Instructions sent." once a send lands and "The agent read them." once a
+ * message sent while this page was open has been shown to the agent.
  */
 function MessageComposer(
   props: {
@@ -1151,8 +1151,8 @@ function MessageComposer(
 
 /**
  * What the message form's live region says: "Instructions sent." once a send on its way ends
- * without an error, then "Queued for the agent." once a message that was not on the page when it
- * opened gets its delivery time. A new send clears it, so the same words are said again.
+ * without an error, then "The agent read them." once a message that was not on the page when it
+ * opened gets the time it was read. A new send clears it, so the same words are said again.
  */
 function useMessageAnnouncement(
   messages: RunMessage[],
@@ -1236,8 +1236,9 @@ function timelineItems(
 }
 
 /**
- * A message's entry: "You", the text as untrusted text, and whether it reached the run. One not
- * delivered while the run goes waits for its next tool call; once the run ended, it never will.
+ * A message's entry: "You", the text as untrusted text, and whether the agent read it. One not
+ * read while the run goes waits for the lead's next tool call; once the run ended, it never will
+ * be.
  */
 function messageItem(
   message: RunMessage,
