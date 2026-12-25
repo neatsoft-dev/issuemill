@@ -41,7 +41,8 @@ Deno.test(`every engine command reaches the database the installation's env file
     const fixed = lines.filter((line) => /^Environment=.*\bDB_(HOST|PORT)=/.test(line))
     // A pass or a push that loads the env file needs the host's Postgres address, not Compose's.
     const direct = lines.filter((line) =>
-      /^Exec\w+=/.test(line) && /deno task |engine-update-failed\.sh failed/.test(line) &&
+      /^Exec\w+=/.test(line) &&
+      /deno task |engine-update-failed\.sh failed|engine-dispatcher-failed\.sh/.test(line) &&
       !line.replace(/^Exec\w+=-?/, ``).startsWith(DB_ENV)
     )
     expect({ name, fixed, direct }).toEqual({ name, fixed: [], direct: [] })

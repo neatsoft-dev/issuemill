@@ -277,6 +277,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-mirror.test.ts`,
       `infra/scripts/engine-import.test.ts`,
       `infra/scripts/engine-update-failed.test.ts`,
+      `infra/scripts/engine-dispatcher-failed.test.ts`,
       `infra/scripts/engine-db-env.test.ts`,
       `infra/scripts/process-group.test.ts`,
       `infra/scripts/heavy.test.ts`,
@@ -362,11 +363,15 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-run`, `--allow-read=/tmp`, `--allow-write=/tmp`],
     paths: [`infra/scripts/process-group.test.ts`],
   },
-  // The update's failed handler runs under sh with a fake deno, in a temporary home, and the units'
-  // database wrapper under sh, in a temporary installation.
+  // The update's and the dispatcher's failed handlers run under sh with fake tools, in a temporary
+  // folder, and the units' database wrapper under sh, in a temporary installation.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
-    paths: [`infra/scripts/engine-update-failed.test.ts`, `infra/scripts/engine-db-env.test.ts`],
+    paths: [
+      `infra/scripts/engine-update-failed.test.ts`,
+      `infra/scripts/engine-dispatcher-failed.test.ts`,
+      `infra/scripts/engine-db-env.test.ts`,
+    ],
   },
   // Build SQLite files like the old engine's, transcripts, and checkouts, in a temporary directory.
   {

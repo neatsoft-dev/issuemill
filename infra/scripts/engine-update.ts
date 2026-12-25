@@ -12,9 +12,10 @@
  * deadline. A pass that deploys nothing, or fails, records why in the state file; when one reason
  * holds for an hour while main is ahead, or a failing pass, which cannot tell, fails for an hour,
  * the pass pushes, then again once a day while it holds ({@link afterSkip}), and the daily report
- * opens with it ({@link stoppedDeploys}). Prints one JSON line and exits with
- * {@link REPORTED_FAILURE} when a command failed; a script that cannot load exits 1, and its
- * unit's OnFailure= handler pushes for it.
+ * opens with it ({@link stoppedDeploys}). A deploy failure push that cannot go out is stored as
+ * unsent and sent again by each pass that skips the commit for having failed twice. Prints one JSON
+ * line and exits with {@link REPORTED_FAILURE} when a command failed; a script that cannot load
+ * exits 1, and its unit's OnFailure= handler pushes for it.
  *
  * @module
  */
@@ -118,7 +119,8 @@ export const REPEAT_MS = 24 * 60 * 60_000
 /**
  * What the state file records. `held` is the skip reason that holds now, since when deploys have
  * been held for any reason that is not quiet, and when its last push went out; `held` and
- * `pushedAt` are optional, so a file written before them still reads as is.
+ * `pushedAt` are optional, so a file written before them still reads as is. `unsent` is the urgent
+ * failure push of a deploy that has not gone out, and is absent otherwise.
  */
 const UpdateState = type({
   deployed: type(COMMIT).or(`null`),
@@ -131,6 +133,7 @@ const UpdateState = type({
     pushed: `boolean`,
     "pushedAt?": `number.integer >= 0`,
   }).or(`null`),
+  "unsent?": { title: `string`, body: `string` },
 })
 export type UpdateState = typeof UpdateState.infer
 
@@ -264,7 +267,10 @@ export function decide(facts: Facts): UpdateAction {
   return why ? skip(SkipReason.Checks, why) : { act: UpdateAct.Deploy, commit: target }
 }
 
-/** Reasons that never alert: main is not ahead, or its commit already had the failure push. */
+/**
+ * Reasons that never alert as a hold: main is not ahead, or its commit failed twice and has its own
+ * failure push.
+ */
 const QUIET: readonly SkipReason[] = [SkipReason.Deployed, SkipReason.FailedTwice]
 
 /**
@@ -311,9 +317,9 @@ export function stoppedDeploys(
 
 /**
  * The state after a deploy of `commit`, and whether to push: once, when its failures reach
- * {@link MAX_FAILURES}. A success clears the failures and the hold; a failure keeps the hold. When
- * `stopNow` is true (a failed Postgres upgrade), failures jump to {@link MAX_FAILURES} so the next
- * pass skips `commit` instead of retrying the upgrade. Pure.
+ * {@link MAX_FAILURES}. A success clears the failures and the hold; a failure keeps the hold.
+ * Either drops an older unsent push. When `stopNow` is true (a failed Postgres upgrade), failures
+ * jump to {@link MAX_FAILURES} so the next pass skips `commit` instead of retrying the upgrade. Pure.
  */
 export function afterDeploy(
   state: UpdateState,
@@ -326,7 +332,7 @@ export function afterDeploy(
   }
   const failures = stopNow ? MAX_FAILURES : state.tried === commit ? state.failures + 1 : 1
   return {
-    state: { ...state, tried: commit, failures },
+    state: { ...state, tried: commit, failures, unsent: undefined },
     push: failures === MAX_FAILURES,
   }
 }
@@ -604,10 +610,27 @@ function answered(result: RunCommandResult): string | undefined {
 }
 
 /**
+ * Sends the urgent failure push `unsent` of a deploy, in {@link recordSkip}'s order: `state` is
+ * stored without the mark before the push goes out, and with it when the push did not go out, so a
+ * disk that cannot be written sends none instead of one every pass.
+ */
+async function pushFailure(
+  deps: UpdateDeps,
+  state: UpdateState,
+  unsent: NonNullable<UpdateState[`unsent`]>,
+): Promise<void> {
+  await deps.writeState({ ...state, unsent: undefined })
+  if (!(await push(deps, `--urgent`, unsent.title, unsent.body))) {
+    await deps.writeState({ ...state, unsent })
+  }
+}
+
+/**
  * Records that the pass deployed nothing for `reason` ({@link afterSkip}) and sends the push of a
  * hold that is due. The state is stored as pushed before the push goes out, so a disk that cannot
  * be written sends no push instead of one every pass; a push that fails stores the state back
- * without the mark, so it is retried next pass. Writes the state only when it changed.
+ * without the mark, so it is retried next pass. A skip for a commit that failed twice sends its
+ * unsent failure push ({@link pushFailure}). Otherwise writes the state only when it changed.
  */
 async function recordSkip(
   deps: UpdateDeps,
@@ -616,6 +639,10 @@ async function recordSkip(
   why: string,
 ): Promise<void> {
   const { state: after, push: due } = afterSkip(state, reason, why, deps.now())
+  // Only this skip: the commit is still the one the failure push names.
+  if (reason === SkipReason.FailedTwice && after.unsent) {
+    return await pushFailure(deps, after, after.unsent)
+  }
   if (!due || !after.held) {
     if (after !== state) await deps.writeState(after)
     return
@@ -677,17 +704,22 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
       )
     }
     const next = afterDeploy(state, action.commit, failed === null, failed?.upgradeFailed ?? false)
-    await deps.writeState(next.state)
-    if (next.push) {
-      if (failed?.upgradeFailed) {
-        const body = `The engine update's Postgres upgrade failed for ${short} of ${REPO} ` +
-          `and skips it until main moves. ${READ_WHY}`
-        await push(deps, `--urgent`, `issuemill: Postgres upgrade failed`, body)
-      } else {
-        const body = `The engine update could not deploy ${short} of ${REPO} ` +
-          `${MAX_FAILURES} times and skips it until main moves. ${READ_WHY}`
-        await push(deps, `--urgent`, `issuemill: deploy failed`, body)
-      }
+    if (!next.push) await deps.writeState(next.state)
+    else {
+      const unsent = failed?.upgradeFailed
+        ? {
+          title: `issuemill: Postgres upgrade failed`,
+          body: `The engine update's Postgres upgrade failed for ${short} of ${REPO} ` +
+            `and skips it until main moves. ${READ_WHY}`,
+        }
+        : {
+          title: `issuemill: deploy failed`,
+          body: `The engine update could not deploy ${short} of ${REPO} ` +
+            `${MAX_FAILURES} times and skips it until main moves. ${READ_WHY}`,
+        }
+      // Before any write: when one throws, the catch below records this state, not the old one.
+      state = { ...next.state, unsent }
+      await pushFailure(deps, state, unsent)
     }
     if (failed === null) return { success: true, output: `deployed ${short}` }
     return {
@@ -819,12 +851,13 @@ export function updateDeps(
   }
 }
 
-/** The state file's fields besides `held`, so a malformed hold alone loses only the hold. */
-const Unheld = UpdateState.omit(`held`)
+/** The state file's fields besides `held` and `unsent`, so a malformed one loses only those. */
+const Unheld = UpdateState.omit(`held`, `unsent`)
 
 /**
  * The state file at `path`; a missing or unreadable one means nothing deployed yet. A file whose
- * only bad field is `held` reads with `held: null`, so it never redeploys the running commit.
+ * only bad fields are `held` and `unsent` reads with `held: null` and no unsent push, so it never
+ * redeploys the running commit.
  */
 export async function readUpdateState(fs: FileSystemPort, path: string): Promise<UpdateState> {
   const read = await readJsonFile(fs, path).catch(() => null)
@@ -832,7 +865,10 @@ export async function readUpdateState(fs: FileSystemPort, path: string): Promise
   const full = UpdateState(read.value)
   if (!(full instanceof type.errors)) return full
   const unheld = Unheld(read.value)
-  return unheld instanceof type.errors ? NOTHING_DEPLOYED : { ...unheld, held: null }
+  // arktype keeps the omitted keys, so both are overwritten.
+  return unheld instanceof type.errors
+    ? NOTHING_DEPLOYED
+    : { ...unheld, held: null, unsent: undefined }
 }
 
 /**

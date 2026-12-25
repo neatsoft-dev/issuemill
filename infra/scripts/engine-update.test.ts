@@ -1679,3 +1679,194 @@ Deno.test(`afterDeploy with stopNow marks MAX_FAILURES and pushes once`, () => {
     push: true,
   })
 })
+
+const FAILED_TITLE = `issuemill: deploy failed`
+const UPGRADE_TITLE = `issuemill: Postgres upgrade failed`
+/** The failure pushes a fake host ran, either title. */
+const failurePushes = (ran: string[]) =>
+  ran.filter((key) =>
+    [FAILED_TITLE, UPGRADE_TITLE].some((title) =>
+      key.startsWith(`${PUSH} --urgent --title ${title}`)
+    )
+  )
+/** A commit that failed twice, whose failure push has not gone out. */
+const owing = (over: Partial<UpdateState> = {}): UpdateState => ({
+  deployed: OLD,
+  tried: NEW,
+  failures: MAX_FAILURES,
+  unsent: { title: FAILED_TITLE, body: `could not deploy aaaaaaa` },
+  ...over,
+})
+const OWED_PUSH = `${PUSH} --urgent --title ${FAILED_TITLE} could not deploy aaaaaaa`
+/** A host whose next deploy of NEW is its second failure, and whose push fails. */
+function failingTwice() {
+  const answers: Record<string, RunCommandResult> = {
+    [DEPLOY]: no(1, `ssh: refused`),
+    [PUSH]: no(1, `ntfy down`),
+  }
+  return { answers, ...host(answers, undefined, { deployed: OLD, tried: NEW, failures: 1 }) }
+}
+/** `answers` and commits under which origin/main is NEWER with `state`. */
+const newer = (state: string, answers: Record<string, RunCommandResult> = {}) =>
+  host(
+    { "git rev-parse --verify --quiet origin/main^{commit}": ok(`${NEWER}\n`), ...answers },
+    [{ oid: NEWER, state, contexts: [] }],
+    owing(),
+  )
+
+Deno.test(`a deploy failed push that cannot go out is marked unsent with the failures`, async () => {
+  const { deps, ran } = failingTwice()
+  await updatePass(deps)
+  expect(failurePushes(ran)).toHaveLength(1)
+  const state = await deps.readState()
+  expect(state.failures).toBe(MAX_FAILURES)
+  expect(state.unsent?.title).toBe(FAILED_TITLE)
+  expect(failurePushes(ran)[0]).toBe(
+    `${PUSH} --urgent --title ${FAILED_TITLE} ${state.unsent?.body}`,
+  )
+})
+
+Deno.test(`an unsent deploy failed push goes out on the next pass, once`, async () => {
+  const { deps, ran, answers } = failingTwice()
+  await updatePass(deps)
+  delete answers[PUSH]
+  await updatePass(deps)
+  expect(failurePushes(ran)).toHaveLength(2)
+  expect(failurePushes(ran)[1]).toBe(failurePushes(ran)[0])
+  expect((await deps.readState()).unsent).toBeUndefined()
+  await updatePass(deps)
+  expect(failurePushes(ran)).toHaveLength(2)
+})
+
+Deno.test(`an unsent push that fails again stays marked and goes out on the pass after`, async () => {
+  const { deps, ran, answers } = failingTwice()
+  await updatePass(deps)
+  await updatePass(deps)
+  expect(failurePushes(ran)).toHaveLength(2)
+  expect((await deps.readState()).unsent?.title).toBe(FAILED_TITLE)
+  delete answers[PUSH]
+  await updatePass(deps)
+  expect(failurePushes(ran)).toHaveLength(3)
+  expect((await deps.readState()).unsent).toBeUndefined()
+})
+
+Deno.test(`an unsent Postgres upgrade failed push is retried with its own title`, async () => {
+  const answers: Record<string, RunCommandResult> = {
+    [DEPLOY]: no(POSTGRES_UPGRADE_NEEDED, `Refusing to start`),
+    [UPGRADE_CMD]: no(1, `restore failed`),
+    [PUSH]: no(1, `ntfy down`),
+  }
+  const { deps, ran } = host(answers)
+  await updatePass(deps)
+  delete answers[PUSH]
+  await updatePass(deps)
+  expect(failurePushes(ran)).toHaveLength(2)
+  expect(failurePushes(ran)[1]).toBe(failurePushes(ran)[0])
+  expect(failurePushes(ran)[1]).toContain(`--title ${UPGRADE_TITLE}`)
+})
+
+Deno.test(`a pass that fails keeps the unsent push for the next failed twice pass`, async () => {
+  const answers: Record<string, RunCommandResult> = {
+    "git fetch --quiet origin main": no(128, `no network`),
+  }
+  const { deps, ran } = host(answers, undefined, owing())
+  expect((await updatePass(deps)).success).toBe(false)
+  expect(failurePushes(ran)).toEqual([])
+  expect((await deps.readState()).unsent).toEqual(owing().unsent)
+  delete answers[`git fetch --quiet origin main`]
+  await updatePass(deps)
+  expect(failurePushes(ran)).toEqual([OWED_PUSH])
+})
+
+Deno.test(`a skip for pending checks keeps the unsent push and sends nothing`, async () => {
+  const { deps, ran } = newer(`PENDING`)
+  await updatePass(deps)
+  expect(failurePushes(ran)).toEqual([])
+  expect((await deps.readState()).unsent).toEqual(owing().unsent)
+})
+
+Deno.test(`main back at the deployed commit sends no unsent push`, async () => {
+  const { deps, ran } = host({}, undefined, { ...owing(), deployed: NEW, tried: OLD })
+  await updatePass(deps)
+  expect(failurePushes(ran)).toEqual([])
+})
+
+Deno.test(`a newer commit that deploys drops the unsent push`, async () => {
+  const { deps, ran } = newer(`SUCCESS`)
+  await updatePass(deps)
+  expect(failurePushes(ran)).toEqual([])
+  const state = await deps.readState()
+  expect(state.deployed).toBe(NEWER)
+  expect(state.unsent).toBeUndefined()
+})
+
+Deno.test(`a newer commit that fails once drops the unsent push`, async () => {
+  const { deps, ran } = newer(`SUCCESS`, { [DEPLOY]: no(1, `ssh: refused`) })
+  await updatePass(deps)
+  expect(failurePushes(ran)).toEqual([])
+  const state = await deps.readState()
+  expect(state).toMatchObject({ tried: NEWER, failures: 1 })
+  expect(state.unsent).toBeUndefined()
+})
+
+Deno.test(`sending an unsent push clears a hold`, async () => {
+  const { deps, ran } = host({}, undefined, owing({ held: dirtySince(T0) }))
+  await updatePass(deps)
+  expect(failurePushes(ran)).toEqual([OWED_PUSH])
+  expect((await deps.readState()).held).toBeNull()
+})
+
+Deno.test(`a failed write of the unsent mark still stores it, and the commit is not deployed again`, async () => {
+  const { deps, ran } = failingTwice()
+  const write = deps.writeState
+  let failed = false
+  deps.writeState = (state) => {
+    if (failed || !state.unsent) return write(state)
+    failed = true
+    return Promise.reject(new Error(`disk full`))
+  }
+  expect(await updatePass(deps)).toEqual({ success: false, error: `disk full` })
+  const state = await deps.readState()
+  expect(state.failures).toBe(MAX_FAILURES)
+  expect(state.unsent?.title).toBe(FAILED_TITLE)
+  await updatePass(deps)
+  expect(ran.filter((key) => key === DEPLOY)).toHaveLength(1)
+})
+
+Deno.test(`a failed first write after a deploy sends nothing and stores the failures with the mark`, async () => {
+  const { deps, ran } = failingTwice()
+  const write = deps.writeState
+  let failed = false
+  deps.writeState = (state) => {
+    if (failed) return write(state)
+    failed = true
+    return Promise.reject(new Error(`disk full`))
+  }
+  expect(await updatePass(deps)).toEqual({ success: false, error: `disk full` })
+  expect(failurePushes(ran)).toEqual([])
+  const state = await deps.readState()
+  expect(state.failures).toBe(MAX_FAILURES)
+  expect(state.unsent?.title).toBe(FAILED_TITLE)
+})
+
+Deno.test(`a state file whose unsent push alone is malformed keeps what it deployed and drops it`, async () => {
+  const kept = { deployed: NEW, tried: OLD, failures: 1 }
+  for (const unsent of [5, null, { title: `issuemill: deploy failed` }]) {
+    const fs = memoryFileSystem({ "/s/state.json": JSON.stringify({ ...kept, unsent }) })
+    const read = await readUpdateState(fs, `/s/state.json`)
+    expect(read).toMatchObject(kept)
+    expect(read.unsent).toBeUndefined()
+  }
+})
+
+Deno.test(`a state file whose hold is malformed drops its unsent push too`, async () => {
+  const fs = memoryFileSystem({ "/s/state.json": JSON.stringify({ ...owing(), held: 5 }) })
+  const read = await readUpdateState(fs, `/s/state.json`)
+  expect(read).toMatchObject({ tried: NEW, failures: MAX_FAILURES, held: null })
+  expect(read.unsent).toBeUndefined()
+})
+
+Deno.test(`a state file with an unsent push reads as is`, async () => {
+  const fs = memoryFileSystem({ "/s/state.json": JSON.stringify(owing()) })
+  expect(await readUpdateState(fs, `/s/state.json`)).toEqual(owing())
+})

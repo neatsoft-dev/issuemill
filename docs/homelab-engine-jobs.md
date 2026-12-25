@@ -184,7 +184,10 @@ Two cases send one urgent push each through `deno task engine:push`
   handler as `MONITOR_SERVICE_RESULT`: `start-limit-hit` says it crashed 5 times in 10 minutes,
   any other result says the dispatcher stopped with that result, such as `timeout`. A stop that
   timed out during a restart, such as a deploy's, sends no push: the handler waits 5 seconds and,
-  when the dispatcher is active again, writes one journal line instead. Once the cause is fixed, start it again with
+  when the dispatcher is active again, writes one journal line instead. A push that cannot go out is
+  tried up to 6 times, waiting 1, 2, 4, 8 and 15 minutes between tries, each try cut off after 2
+  minutes and the unit after 45. Before each retry the handler looks again, and sends nothing once
+  the dispatcher is active. Once the cause is fixed, start it again with
   `systemctl --user reset-failed issuemill-engine-dispatcher.service` and
   `systemctl --user start issuemill-engine-dispatcher.service`.
 - **It hangs.** Outside a pass, each poll pings the unit's watchdog with
@@ -196,7 +199,7 @@ Two cases send one urgent push each through `deno task engine:push`
   `ExecStopPost=` sends `issuemill: dispatcher hung`.
 
 A push that cannot go out, such as one [the guard](engine-pushes.md#settings) holds back, fails
-neither unit; its JSON line is in the journal. Check that the failure unit is linked and that the
+neither unit; each try's JSON line is in the journal. Check that the failure unit is linked and that the
 dispatcher runs under its watchdog and start limit:
 
 ```sh
@@ -527,7 +530,9 @@ commit last tried and its failures. A missing or unreadable file means nothing i
 the next green pass deploys. A deploy that fails counts one failure; the second failure of one
 commit sends one urgent push, `issuemill: deploy failed`, through `engine:push`
 ([engine-pushes.md](engine-pushes.md)), and that commit is skipped until `main` moves. To retry it
-sooner, delete the state file.
+sooner, delete the state file. If that push, or `issuemill: Postgres upgrade failed`, does not go
+out, the file keeps it, and each pass that skips the commit sends it again until it goes out or a
+newer commit is tried.
 
 A clone left off `main` (a detached head after `git checkout origin/main`, or another branch, put
 there by hand since no session should work in it) goes back to `main` by itself when it is clean and
@@ -542,7 +547,7 @@ The file also holds why the update is stuck: the skip reason of the last pass (a
 `main`, dirty or diverged, checks not green, or a pass that failed before it could decide) and since
 when deploys have been held. A new reason takes over the hold and keeps its start and its last
 push, so checks that still run while `main` moves, or alternate with a failing fetch, count as one
-hold. A file whose hold alone is malformed loses only the hold, never the deployed commit. When
+hold. A file whose hold or unsent push is malformed loses both, never the deployed commit. When
 the hold has lasted an hour while `origin/main` is ahead of the deployed commit, the pass sends a
 push (a pass that fails cannot tell whether `main` is ahead,
 so failing for an hour pushes either way), `issuemill: update stuck`, naming the reason and
