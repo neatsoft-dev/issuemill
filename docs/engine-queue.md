@@ -2449,7 +2449,9 @@ running. A failed start and an expired lease both keep the item's `run_id`, so a
 the item and its handoff. The next claim replaces the `run_id`.
 
 A failed attempt adds 1 to `attempts`. The item is queued again, or blocked at the second one, so
-an item that keeps failing stops starting. An expired lease keeps the stored handoff. A dropped
+an item that keeps failing stops starting. Recovery queues an item blocked with `no answer` once
+more, and "Needs you" leaves it out until then; when that run also ends without an answer, the reason
+counts the failed runs and "Needs you" shows the item. An expired lease keeps the stored handoff. A dropped
 item loses it, so an item queued again later starts without it. That holds on all four paths: a
 new plan, the pass's own check, a dropped blocker queued again, and a dropped item a wake queues
 again.
@@ -2474,7 +2476,7 @@ and a run settled late never reads a run that started after it.
 | `waiting`                                        | waiting               | S                                              | H or stored       |
 | `stopped`                                        | queued                | `stopped`                                      | H or stored       |
 | `limited`                                        | queued, no attempt    | `refused by its provider (usage limit or sign-in), no attempt spent` | H or stored |
-| `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`                   | H or stored; with no S and no H, plus a line to inspect the run's events |
+| `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`; with no S from the third attempt on, `<status>: <n> runs failed, the last with no answer` | H or stored; with no S and no H, plus a line to inspect the run's events |
 | `done` on a design the owner has not approved, stored `failed` ([Design approval](#design-approval)) | failed attempt | `design not approved: <why>` | H or stored, plus the section that tells the next run to revise the design |
 
 Every end that leaves the issue open (all of them but a `done` run on a closed issue) has its

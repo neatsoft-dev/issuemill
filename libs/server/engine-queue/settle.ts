@@ -20,7 +20,7 @@ import { handoffWith } from "./answered.ts"
 import { applyPlan } from "./apply-plan.ts"
 import type { GitHub } from "./github.ts"
 import { holdOnIdleStreak } from "./idle-hold.ts"
-import { afterAttempt, QueueStatus, type RunMerge } from "./queue.ts"
+import { afterAttempt, MAX_ATTEMPTS, QueueStatus, type RunMerge } from "./queue.ts"
 import { issueRefs, projectOf, startDateHold, TEXT_MAX, waitRefs } from "./refs.ts"
 import type { Rescued } from "./rescue.ts"
 import { pipelineAddress, pipelineUrl, type PipelineWatch } from "./wakes.ts"
@@ -305,7 +305,13 @@ export function settlement(
     case RunStatus.Budget:
     case RunStatus.Turns:
       if (refusal) return failed(refusal, handoffWith(kept, REFUSED_SECTION), false)
-      return failed(`${STATUS_NAMES[run.status]}: ${noAnswer}`)
+      // Recovery retries a bare `no answer` once (`recovery.ts`), so Needs you leaves it out
+      // (`waiting.ts`). Past that retry the reason differs, and the owner sees the item.
+      return failed(
+        summary === null && item.attempts >= MAX_ATTEMPTS
+          ? `${STATUS_NAMES[run.status]}: ${item.attempts + 1} runs failed, the last with no answer`
+          : `${STATUS_NAMES[run.status]}: ${noAnswer}`,
+      )
   }
 }
 

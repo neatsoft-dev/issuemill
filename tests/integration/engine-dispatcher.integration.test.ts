@@ -3,8 +3,10 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { limitHold, RunMode } from "@domain/engine"
+import { UserRole } from "@domain/identity"
 import {
   accountHeld,
+  applyDone,
   batchSessions,
   CI_STUCK_KEY,
   claimItem,
@@ -68,6 +70,8 @@ import {
   withTickLock,
 } from "@server/engine-queue/+lib.ts"
 import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
+import { answerRow } from "@server/engine-asks/answers.ts"
+import { readWaiting } from "@server/engine-overview/waiting.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
@@ -3327,7 +3331,7 @@ Deno.test(`recovery respects live owner holds, pending checks and both PR and is
 })
 
 Deno.test(`recovery rechecks owner requests, and repairs still run when that throws`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await liveShop(sql)
     const ask = uuidV7()
     await sql`INSERT INTO asks (id, project, source, kind, question, created_at)
@@ -4621,6 +4625,53 @@ Deno.test(`a blocked second failure returns to the queue once with evidence and 
     expect(row.attempts).toBe(2)
     expect(row.handoff).toContain(id)
     expect(await sql`SELECT id FROM ask_answers`).toEqual([])
+  })
+})
+
+Deno.test(`an unanswered issue needs the owner only once its recovery run failed too`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const [second, third] = [uuidV7(), uuidV7()]
+    await runRow(sql, second, RunStatus.Timeout)
+    await sql`UPDATE runs SET issue = ${ISSUE}`
+    await queueRow(sql, QueueStatus.Claimed, second, FUTURE)
+    await sql`UPDATE queue_items SET attempts = 1`
+    await settleOf(sql, second, RunStatus.Timeout, null)
+    expect(await settledOf(sql)).toMatchObject({ status: QueueStatus.Blocked, attempts: 2 })
+    expect((await readWaiting(sql)).rows).toEqual([])
+
+    const { deps } = starter(sql, () => Promise.reject(new Error(`unexpected launch`)))
+    await startingPass(tickDeps(sql, NOW), deps, () => {})
+    expect((await settledOf(sql)).status).toBe(QueueStatus.Queued)
+
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Claimed}, run_id = ${third},
+      lease_until = ${FUTURE}`
+    await settleOf(sql, third, RunStatus.Failed, null)
+    const { rows } = await readWaiting(sql)
+    expect(rows).toMatchObject([{
+      kind: `blocked`,
+      issue: ISSUE,
+      runId: third,
+      reason: `failed: 3 runs failed, the last with no answer`,
+      answer: null,
+    }])
+
+    const [{ id }] = await sql<{ id: number }[]>`
+      WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+      INSERT INTO users (id, first_name, last_name, role)
+      SELECT id, 'Test', 'Operator', ${UserRole.ADMIN} FROM auth_user RETURNING id`
+    const { since } = rows[0]
+    const done = await answerRow(
+      sql,
+      { issue: ISSUE, since },
+      { userId: id, requestId: null },
+      null,
+    )
+    expect(done.outcome).toBe(`answered`)
+    await sql.begin((tx) => applyDone(tx, NOW, new Set([ISSUE])))
+    expect((await settledOf(sql)).status).toBe(QueueStatus.Queued)
+    expect((await readWaiting(sql)).rows).toEqual([])
   })
 })
 

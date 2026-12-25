@@ -224,6 +224,21 @@ for (
       attempts: 2,
     })
   })
+
+  Deno.test(`a ${name} run with no answer past the retry limit says how many runs failed`, () => {
+    // Attempts so far, the run's answer, the reason. Recovery takes only the second row.
+    for (
+      const [attempts, answer, reason] of [
+        [0, null, `${name}: no answer`],
+        [1, null, `${name}: no answer`],
+        [2, null, `${name}: 3 runs failed, the last with no answer`],
+        [3, null, `${name}: 4 runs failed, the last with no answer`],
+        [2, ANSWER, `${name}: S`],
+      ] as const
+    ) {
+      expect(settle(status, answer, claimed({ attempts }))).toMatchObject({ reason })
+    }
+  })
 }
 
 const SECTION = [
