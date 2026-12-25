@@ -1232,8 +1232,8 @@ main checkout `/srv/code/<repository>`, it removes the worktree that has the PR'
 out, but only when it is not the main checkout, its HEAD is the merged head and no file in it keeps
 it, by the same rule as the daily sweep ([Worktree sweep](#worktree-sweep)); then it deletes the
 local branch when its tip is the merged head, and runs
-`git worktree prune`. Anything else is kept, with a line saying why, and a failed call is a line
-that stops nothing else. A missing main checkout is one line. The close-out does not fast-forward
+`git worktree prune`, also when the worktree's removal failed. Anything else is kept, with a line
+saying why, and a failed call is a line that stops nothing else. A missing main checkout is one line. The close-out does not fast-forward
 the main checkout or run an `after-merge` task.
 
 Right after the close-out, the pass may close the issue the PR was built for (`narrowed.ts`). An issue

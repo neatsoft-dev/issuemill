@@ -112,8 +112,9 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
 5. Log each decision (kept, reverted, filed, nothing to do) with `deno task engine:experiment
    "<decision and the numbers behind it>"`. It lands the row in {{memory}} by pull request,
    from a temporary worktree of `origin/main`, whatever state its main checkout is in. When
-   it exits non-zero and prints `not logged: <reason>`, the row did not land: finish the other
-   steps, end with `status` `failed`, and quote the reason and the row's text in `summary`.
+   it exits non-zero and prints `not logged: <reason>`, the row did not land, or may have when the reason says so:
+   finish the other steps, end with `status` `failed`, and quote the reason and the row's text in
+   `summary`.
 6. After you file an issue for a kind of lesson, or find its fix merged, close that whole kind:
    `deno task engine:lesson close --kind <kind> --reason "<the issue or PR URL>"`. A measurement
    issue whose target was met is closed with `deno task engine:issue close`, as step 3 says. Kinds with no new

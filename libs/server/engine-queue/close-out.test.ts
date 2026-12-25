@@ -283,6 +283,38 @@ rigTest(`a failed worktree removal keeps the branch and says why`, async (r) => 
   expect(await r.hasBranch()).toBe(true)
 })
 
+/** `git` whose `worktree remove` loses the folder, then fails; `prune` fails too when told to. */
+const halfRemoval = (r: Rig, path: string, pruneFails = false): Exec => async (argv, options) => {
+  const failed = { success: false, code: 128, stdout: ``, stderr: `fatal: no` }
+  if (pruneFails && argv.includes(`prune`)) return failed
+  if (!argv.includes(`remove`)) return r.ports.exec(argv, options)
+  await Deno.remove(path, { recursive: true })
+  return failed
+}
+
+rigTest(
+  `a removal that fails after the folder is gone leaves no stale worktree entry`,
+  async (r) => {
+    const { path, head } = await r.worktree()
+    const ports = { ...r.ports, exec: halfRemoval(r, path) }
+    const lines = await closeOut(ghCli(fakeGh().exec), ports, merged(head, []))
+    expect(await git(r.main, `worktree`, `list`, `--porcelain`)).not.toContain(path)
+    expect(lines).toEqual([
+      `kept the branch ${BRANCH}: the worktree ${path} was not removed: fatal: no`,
+    ])
+    expect(await r.hasBranch()).toBe(true)
+  },
+)
+
+rigTest(`a failed prune after a failed removal is its own line`, async (r) => {
+  const { path, head } = await r.worktree()
+  const ports = { ...r.ports, exec: halfRemoval(r, path, true) }
+  expect(await closeOut(ghCli(fakeGh().exec), ports, merged(head, []))).toEqual([
+    `kept the branch ${BRANCH}: the worktree ${path} was not removed: fatal: no`,
+    `git worktree prune failed in ${r.main}: fatal: no`,
+  ])
+})
+
 rigTest(`a git that throws is a line, and the issues are still closed out`, async (r) => {
   const fake = ghWith([IN_PROGRESS])
   const exec: Exec = () => Promise.reject(new Error(`spawn failed`))

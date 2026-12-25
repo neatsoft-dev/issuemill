@@ -117,9 +117,10 @@ const ODD_BRANCH = /^-|\s|\.\./
 
 /**
  * Removes the worktree that has `branch` checked out in the main checkout of `pr`'s repository
- * (`<code root>/<name>`), then the local branch, then prunes. The worktree goes only when it is
- * not the main checkout, its HEAD is the merged `head` and no file keeps it ({@link dirtyWhy}); the
- * branch only when no worktree is kept and its tip is `head`. Every kept thing says why.
+ * (`<code root>/<name>`), then the local branch, then prunes, also after a failed removal. The
+ * worktree goes only when it is not the main checkout, its HEAD is the merged `head` and no file
+ * keeps it ({@link dirtyWhy}); the branch only when no worktree is kept and its tip is `head`.
+ * Every kept thing says why.
  */
 async function cleanCheckout(
   ports: CheckoutPorts,
@@ -138,6 +139,10 @@ async function cleanCheckout(
   const trees = parseWorktrees(list.stdout)
   const tree = trees.find((found) => found.branch === branch)
   const lines: string[] = []
+  const prune = async () => {
+    const pruned = await git(ports.exec, main, [`worktree`, `prune`])
+    return pruned.success ? [] : [`git worktree prune failed in ${main}: ${outputTail(pruned)}`]
+  }
   if (tree) {
     if (tree === trees[0]) {
       return [`kept the branch ${branch}: the main checkout has it checked out`]
@@ -149,6 +154,8 @@ async function cleanCheckout(
       return [
         `kept the branch ${branch}: the worktree ${tree.path} was not removed: ` +
         outputTail(removed),
+        // A removal can fail with the folder or its `.git` link gone, which leaves a stale entry.
+        ...await prune(),
       ]
     }
     lines.push(`removed the worktree ${tree.path}`)
@@ -169,9 +176,7 @@ async function cleanCheckout(
         : `kept the branch ${branch}: ${outputTail(deleted)}`,
     )
   }
-  const pruned = await git(ports.exec, main, [`worktree`, `prune`])
-  if (!pruned.success) lines.push(`git worktree prune failed in ${main}: ${outputTail(pruned)}`)
-  return lines
+  return [...lines, ...await prune()]
 }
 
 /** Why the worktree at `path`, whose HEAD is `at`, must stay, or `null` when it may go. */
