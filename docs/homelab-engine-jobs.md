@@ -462,7 +462,9 @@ counts as nothing deployed, so such a run may redeploy main before it fails to r
 The deploy runs under `timeout --kill-after=10s 1800s`, which signals its whole process group at
 the 30-minute deadline, so its `rsync` and `ssh` die with it. Each `ssh` step of `deploy.ts` runs
 with `-tt`, so the remote command gets a hangup and dies when its local `ssh` is killed, and never
-overlaps the next pass's deploy on the server.
+overlaps the next pass's deploy on the server. A hangup during the migration starts the old API and
+worker again. The deploy also takes a lock under `~/.local/state/issuemill/deploy-lock`, which a
+deploy by hand takes too: whichever comes second waits up to 10 minutes of its 30, then fails.
 
 Each pass, `deno task engine:update`:
 

@@ -697,7 +697,8 @@ services:
   # so a deploy never serves traffic on the old schema, and a failed migration stops `compose up`
   # (and so `deno task deploy`) instead of starting an API whose queries fail. The runner in
   # @spy4x/server/db locks and checksums, so it runs on every `up`: with nothing pending it changes
-  # nothing. Same build as the API; migration files come from the bind-mounted libs.
+  # nothing. Same build as the API; the migration files come from the image. A deploy has already run
+  # them (infra/scripts/deploy-migrate.ts), so its own `up` finds nothing pending here.
   migrate:
     container_name: ${PROJECT}-migrate
     restart: "no"
@@ -714,10 +715,6 @@ services:
           # Defaults, so an env file written before this service existed still deploys.
           cpus: '${MIGRATE_CPU_LIMIT:-0.5}'
           memory: '${MIGRATE_MEM_LIMIT:-256M}'
-    volumes:
-      - ../../apps:/app/apps:z
-      - ../../libs:/app/libs:z
-      - ../../deno.jsonc:/app/deno.jsonc:z
     user: "1000:1000"
     environment:
       - HOME=/home/deno
@@ -748,9 +745,6 @@ services:
         - DENO_VERSION=${DENO_VERSION}
         - BASE_IMAGE=${PROJECT}/deno-base:${DENO_VERSION}
     volumes:
-      - ../../apps:/app/apps:z
-      - ../../libs:/app/libs:z
-      - ../../deno.jsonc:/app/deno.jsonc:z
       # Long form so a missing file fails the start with an error instead of Docker creating an
       # empty directory there. `deno task deploy` generates the file on the server. Shared label
       # (`z`): the backup service reads it too, and a private one would lock either out.
@@ -954,10 +948,6 @@ services:
         - DENO_VERSION=${DENO_VERSION}
         - BASE_IMAGE=${PROJECT}/deno-base:${DENO_VERSION}
     command: [ 'deno', 'run', '--allow-sys', '--allow-env', '--allow-net', '--allow-read=/tmp/images,libs/server/blog/seed-posts', '--allow-write=/tmp/images', '--allow-run=vips,vipsheader', 'apps/worker/+main.ts' ]
-    volumes:
-      - ../../apps:/app/apps:z
-      - ../../libs:/app/libs:z
-      - ../../deno.jsonc:/app/deno.jsonc:z
     user: "1000:1000"
     environment:
       - HOME=/home/deno
@@ -1087,11 +1077,6 @@ services:
       - SPA_SIGN_UP=${SIGN_UP:-}
       # The website's host, for the legal pages the line under "Try it now" links to.
       - SPA_SITE=${MPA_DOMAIN:-}
-    volumes:
-      - ../../apps:/app/apps:z
-      - ../../libs:/app/libs:z
-      - ../../i18n:/app/i18n:z
-      - ../../deno.jsonc:/app/deno.jsonc:z
     user: "1000:1000"
     deploy:
       resources:

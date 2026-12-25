@@ -46,15 +46,21 @@ The deploy stops when one of the first two is empty.
 - It refuses an env file that does not set `ENV=prod`. It also refuses one where a secret is empty
   or equals the public value of `infra/envs/.env.example`, and names each. Keep the example file:
   the check reads it.
-- It copies your checkout to the server. Every server file that differs is replaced, one edited on
-  the server included, and files your checkout no longer has are deleted. Env files and the web
-  push keys are never touched.
-- It copies the env file to `infra/envs/.env` on the server, readable by the deploy user only.
+- It waits while another deploy of the same app from this machine runs, up to 10 minutes, and then
+  stops with a message that names the lock file. Two machines do not see each other's lock.
+- It copies your checkout to a staging folder on the server, `<PATH_ON_SERVER>.next`, and the env
+  file to `infra/envs/.env` there, readable by the deploy user only.
+- It builds the images there.
+- It applies pending migrations from the new image. The old API and worker are stopped meanwhile, so
+  the app is down for that time. When a migration fails, they start again and the deploy fails.
+- It switches: it copies the staging folder over the app's folder. Every file that differs is
+  replaced, one edited on the server included, files your checkout no longer has are deleted, and
+  the env file is replaced. Other env files, the web push keys and the data are never touched.
 - It creates the web push keys (`infra/configs/vapid.json`) on the server when they are missing. It
   never sends yours and never replaces existing ones.
 - It starts the product first: the database, Valkey, the migrations, the API, the worker and the
   SPA (unless `SPA=false`), and the website and admin app when their profiles are on. Everything else, such as
-  monitoring, starts after. A failed migration fails the deploy.
+  monitoring, starts after.
 - When the product does not start and one of its services is not up, it tries again every 10
   seconds for 2 minutes: a service that stops once while starting does not fail the deploy. A
   failed migration is not retried.
@@ -66,6 +72,19 @@ The deploy stops when one of the first two is empty.
 
 When a monitoring container cannot start, the product already runs the new version. The deploy
 still fails, and its last lines name the services that are not up, leaving out those still starting.
+
+### When a deploy fails
+
+- **Before "Switching to the new files":** the app's folder is as it was and the old version runs.
+  Do not run `deno task compose up` on the server then: the images can already be the new ones, and
+  it would start them with the old Compose files. Fix the cause and deploy again.
+- **After the migrations passed:** the old API and worker stay stopped, because the old code must not
+  run on the new database. The app is down until a deploy succeeds.
+- **Killed with SIGKILL, or by a power cut, during the migration:** the old API and worker stay
+  stopped too. Deploy again, or start them with `docker start <PROJECT>-api <PROJECT>-worker`.
+
+The staging folder stays on the server between deploys. It holds a copy of the code and of the env
+file, passwords included, with the same mode 600.
 
 A deploy never restarts the proxy. Restart it on the server with
 `deno task proxy:stop && deno task proxy:start`.
@@ -87,7 +106,7 @@ A rollback does not undo the database or Valkey. Before you roll back past a mig
 Do these once, before or right after its next deploy.
 
 1. A server that runs Podman: set `CONTAINER_PROVIDER=podman` in its env file. Without it the
-   deploy runs Docker, fails at "Starting the app", and the old containers stay up.
+   deploy runs Docker, fails at "Building the app", and the old containers stay up.
 2. Restart the proxy on the server, so the old one stops serving its dashboard at
    `proxy.<DOMAIN>`:
 
@@ -97,7 +116,7 @@ Do these once, before or right after its next deploy.
 
 3. When the deploy stops at "Starting the app" naming a port, something else on the server holds
    it. Set the variable it names, such as `GRAFANA_HOST_PORT`, to a free `127.0.0.1:<port>` and
-   deploy again. Nothing was changed before the stop.
+   deploy again. The API and the worker are down until then ("When a deploy fails" above).
 4. A server that ran an older Postgres major version stops at "Starting the app" too, and keeps
    serving. Move the data with `deno task db:upgrade` on the server, as
    [the Postgres upgrade guide](postgres-upgrade.md) says.

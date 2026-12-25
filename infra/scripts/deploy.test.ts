@@ -25,7 +25,7 @@ Deno.test("planDeploy sends files and the env file to the host and path from the
     ENV_FILE,
   )
   expect(files.command).toBe("rsync")
-  expect(files.args.at(-1)).toBe("deploy@home.example.net:/srv/app")
+  expect(files.args.at(-1)).toBe("deploy@home.example.net:/srv/app.next")
   expect(files.args).toContain("--delete")
   expect(files.args).not.toContain("--delete-excluded")
   expect(envFile.command).toBe("rsync")
@@ -35,7 +35,7 @@ Deno.test("planDeploy sends files and the env file to the host and path from the
     "-p",
     "--chmod=F600",
     ENV_FILE,
-    "deploy@home.example.net:/srv/app/infra/envs/.env",
+    "deploy@home.example.net:/srv/app.next/infra/envs/.env",
   ])
 })
 
@@ -90,25 +90,28 @@ Deno.test("planDeploy's file copy excludes every env file and the web push keys"
 })
 
 Deno.test("planDeploy starts the app in the quoted path with the configured Deno", () => {
-  const [, , , start] = planDeploy(
+  const start = planDeploy(
     { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/my app", DENO_ON_SERVER: "/opt/deno/deno" },
     ENV_FILE,
-  )
+  ).find(({ label }) => label === "Starting the app")
   expect(start).toEqual({
     label: "Starting the app",
     command: "ssh",
     args: [
       "-tt",
       "h",
-      `cd '/srv/my app' && PATH="$HOME/.deno/bin:$PATH" /opt/deno/deno task compose up -d --build`,
+      `cd '/srv/my app' && PATH="$HOME/.deno/bin:$PATH" /opt/deno/deno task compose up -d`,
     ],
   })
 })
 
 Deno.test("planDeploy reads a leading ~/ in PATH_ON_SERVER as the home directory", () => {
-  const [files, , , start] = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "~/app" }, ENV_FILE)
-  expect(files.args.at(-1)).toBe("h:app")
-  expect(start.args[2]).toMatch(/^cd 'app' && .* deno task compose up -d --build$/)
+  const [files, , , , , , start] = planDeploy(
+    { SSH_TO_SERVER: "h", PATH_ON_SERVER: "~/app" },
+    ENV_FILE,
+  )
+  expect(files.args.at(-1)).toBe("h:app.next")
+  expect(start.args[2]).toMatch(/^cd 'app' && .* deno task compose up -d$/)
 })
 
 Deno.test("planDeploy refuses an env file without SSH_TO_SERVER or PATH_ON_SERVER, or with it blank", () => {
@@ -121,7 +124,10 @@ Deno.test("planDeploy refuses an env file without SSH_TO_SERVER or PATH_ON_SERVE
 })
 
 Deno.test("planDeploy keeps a single quote in PATH_ON_SERVER inside one shell word", () => {
-  const [, , , start] = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/it's" }, ENV_FILE)
+  const [, , , , , , start] = planDeploy(
+    { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/it's" },
+    ENV_FILE,
+  )
   expect(start.args[2]).toMatch(/^cd '\/srv\/it'\\''s' && /)
 })
 
@@ -130,12 +136,15 @@ Deno.test("planDeploy creates the web push keys on the server before starting th
   expect(steps.map((step) => step.label)).toEqual([
     "Copying files",
     `Copying ${ENV_FILE} to infra/envs/.env`,
+    "Building the app",
+    "Migrating the database",
+    "Switching to the new files",
     "Creating web push keys if missing",
     "Starting the app",
     "Reloading the engine units",
   ])
-  const [, server, command] = steps[2].args
-  expect(steps[2].command).toBe("ssh")
+  const [, server, command] = steps[5].args
+  expect(steps[5].command).toBe("ssh")
   expect(server).toBe("h")
   // In this order: an empty directory left by an earlier start goes first (rmdir cannot delete a
   // file), then only a missing file is generated, so a key on the server is never replaced.
@@ -152,13 +161,13 @@ Deno.test("planDeploy runs the key step with the configured Deno", () => {
     { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app", DENO_ON_SERVER: "/opt/deno/deno" },
     ENV_FILE,
   )
-  expect(steps[2].args[2]).toContain(`/opt/deno/deno task vapid-key:create`)
+  expect(steps[5].args[2]).toContain(`/opt/deno/deno task vapid-key:create`)
 })
 
 Deno.test("planDeploy gives every remote command a terminal, so it dies when a killed ssh hangs up", () => {
   const steps = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" }, ENV_FILE)
   const remote = steps.filter((step) => step.command === "ssh")
-  expect(remote).toHaveLength(3)
+  expect(remote).toHaveLength(6)
   for (const step of remote) expect(step.args.slice(0, 2)).toEqual(["-tt", "h"])
 })
 
@@ -288,7 +297,7 @@ Deno.test("no deploy step is planned for an env file that holds an example passw
   const example = await readEnvFile(EXAMPLE_ENV_FILE)
   const safe = await safeValues()
   const files = { [EXAMPLE_ENV_FILE]: example, [ENV_FILE]: safe }
-  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(5)
+  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(8)
 
   files[ENV_FILE] = { ...safe, KV_PASSWORD: example.KV_PASSWORD }
   await expect(planFromEnvFile(ENV_FILE, reader(files))).rejects.toThrow("KV_PASSWORD")
@@ -311,7 +320,7 @@ Deno.test("a deploy whose env file keeps the example's ENV=dev, or sets none, is
   await expect(planFromEnvFile(ENV_FILE, reader(files))).rejects.toThrow("Set ENV=prod")
 
   files[ENV_FILE] = safe
-  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(5)
+  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(8)
 })
 
 Deno.test("a deploy without the example file stops and says the file is missing", async () => {
@@ -384,7 +393,7 @@ Deno.test("a copy of the example file with its values filled in deploys: no name
 
   const steps = await planFromEnvFile(ENV_FILE, reader(files))
 
-  expect(steps.at(0)?.args.at(-1)).toBe("filled-SSH_TO_SERVER:filled-PATH_ON_SERVER")
+  expect(steps.at(0)?.args.at(-1)).toBe("filled-SSH_TO_SERVER:filled-PATH_ON_SERVER.next")
 })
 
 Deno.test("the example file holds every name the deploy reads, the optional ones too", async () => {

@@ -70,3 +70,39 @@ Deno.test("every long-running service starts again after a reboot", async () => 
     .map(([name]) => name)
   expect(missing).toEqual([])
 })
+
+const SOURCE_SERVICES = [`migrate`, `api`, `worker`, `spa`]
+const SOURCE_TARGETS = [`/app/apps`, `/app/libs`, `/app/i18n`, `/app/deno.jsonc`]
+
+/** The container paths a service's `volumes` mount, in Compose's short and long forms. */
+function targets(service: { volumes?: (string | { target: string })[] } | undefined): string[] {
+  return (service?.volumes ?? []).map((v) => typeof v === `string` ? v.split(`:`)[1] : v.target)
+}
+
+async function composeFile(name: string) {
+  const path = fromFileUrl(new URL(`../infra/compose/${name}`, import.meta.url))
+  return (parse(await Deno.readTextFile(path)) as {
+    services: Record<string, { volumes?: (string | { target: string })[] }>
+  }).services
+}
+
+Deno.test(`production runs the code in the image, not mounted host source`, async () => {
+  // Mounted source would let a restart run code the image was never built from
+  // (spy4x/issuemill#2228).
+  const shared = await composeFile(`compose.shared.yml`)
+  for (const name of SOURCE_SERVICES) {
+    expect(shared[name], name).toBeDefined()
+    expect(
+      targets(shared[name]).filter((target) => SOURCE_TARGETS.includes(target)),
+      `${name} mounts source in compose.shared.yml; mount it in compose.dev.yml only`,
+    ).toEqual([])
+  }
+})
+
+Deno.test(`development mounts the source into every service that runs it`, async () => {
+  const dev = await composeFile(`compose.dev.yml`)
+  for (const name of SOURCE_SERVICES) {
+    const wanted = SOURCE_TARGETS.filter((target) => name === `spa` || target !== `/app/i18n`)
+    expect(targets(dev[name]).sort(), name).toEqual(wanted.sort())
+  }
+})

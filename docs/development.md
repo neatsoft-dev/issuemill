@@ -89,6 +89,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `lighthouse`                 | Measures the built website against its Lighthouse budget                                        |
 | **Operate**                  |                                                                                                 |
 | `deploy`                     | Copies the production files to the server and starts them ([deploy](deploy.md))                 |
+| `deploy:migrate`             | A step of `deploy`, on the server: applies migrations before the new files go live             |
 | `user:role`                  | Gives a person a role by their address ([apps](apps.md#the-admin-app))                          |
 | `operator:create`            | Creates an administrator without mail ([access](operator-access.md#the-first-operator))         |
 | `blog:cover` | Generates a post's SVG cover and link preview card from a slug and scene |

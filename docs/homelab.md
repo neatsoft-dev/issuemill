@@ -100,8 +100,11 @@ deno task env:decrypt
 deno task deploy
 ```
 
-The deploy reaches this machine over SSH as `spy4x@localhost`, copies the files to the directory
-above and runs `deno task compose up -d --build` there.
+The deploy reaches this machine over SSH as `spy4x@localhost`, builds and migrates in
+`/home/spy4x/apps/issuemill.next`, then copies that folder over the directory above and runs
+`deno task compose up -d` there ([What a deploy does](deploy-updates.md#what-a-deploy-does)). The
+engine's timers load their code from the directory above, so a failed build or migration changes
+nothing for them.
 
 This machine runs Fedora with SELinux on, and the web push key the deploy makes
 (`infra/configs/vapid.json`) gets a label containers may not read, so the API stops at start with

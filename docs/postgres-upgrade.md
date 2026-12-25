@@ -39,8 +39,8 @@ When several older directories exist, the newest one is the source. A server tha
 before left behind, and it never counts once 18 is there. A server still on 16 has only
 `.volumes/postgres`, and moves straight to 19.
 
-**What you see when you deploy without upgrading:** `deno task deploy` copies the files and then
-fails at "Starting the app" with that message. The containers that were running keep running: the
+**What you see when you deploy without upgrading:** `deno task deploy` skips the migrations, puts
+the new files live and then fails at "Starting the app" with that message. The containers that were running keep running: the
 old Postgres, the old API and the old worker still serve the app. Nothing is lost and nothing is
 empty; the deploy is simply not finished until the upgrade has run.
 
@@ -58,6 +58,9 @@ server whose upgrade to a newer one finished: the older Postgres would start on 
 and serve the data from before the upgrade. A newer directory counts when it holds an
 `upgraded-from-…` marker, or cannot be read; one without a marker is a failed upgrade, and one that
 was renamed (`postgres20-rolled-back-…`) never counts. `deno task db:upgrade` refuses there too.
+
+A deploy stops at "Migrating the database" for each of these two refusals: the server keeps its old
+files and its running containers.
 
 ```text
 Refusing to start: Postgres 20's upgrade finished here
@@ -291,14 +294,15 @@ everything written since, and starting now would serve that older copy.
 Nothing was changed.
 ```
 
-So deploying this version again stops at "Starting the app" with the old Postgres still serving,
-as on the first deploy, and `deno task db:upgrade` refuses with "may have run again afterwards". On
-the server, move the stale directory away, then upgrade:
+So deploying this version again stops at "Migrating the database", with the old files and the old
+Postgres still serving. On the server, move the stale directory away:
 
 ```bash
 sudo mv .volumes/postgres19 .volumes/postgres19-rolled-back-$(date +%F)
-deno task db:upgrade
 ```
+
+Then deploy this version again. It now stops at "Starting the app" with the new files in place, as
+on the first deploy, and `deno task db:upgrade` on the server moves the data.
 
 The check compares two modification times: the data directory of the version the marker names
 (`.volumes/postgres18/18/docker` for 18, `.volumes/postgres` itself for 16) and the marker itself.

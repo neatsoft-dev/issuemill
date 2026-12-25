@@ -189,9 +189,11 @@ Any value other than `open` or `invite` stops the API at start-up with a message
    cd <PATH_ON_SERVER> && deno task proxy:start
    ```
 
-Every deploy applies pending migrations before the API and the worker start, and a failed migration
-fails the deploy. `deno task compose logs migrate` on the server shows what it did. The deploy also
-creates the web push keys when they are missing.
+The first deploy applies the migrations before the API and the worker start, and a failed migration
+fails the deploy. `deno task compose logs migrate` on the server shows what it did. Later deploys
+print their migrations themselves ([Deploy an update](deploy-updates.md#what-a-deploy-does)). The
+deploy also creates the web push keys when they are missing, and a folder `<PATH_ON_SERVER>.next`
+beside the app's, where every deploy prepares the new version.
 
 The proxy asks Let's Encrypt for each host's certificate as soon as it starts. When a host still
 shows a self-signed certificate after a few minutes, see [HTTPS certificates](certificates.md).

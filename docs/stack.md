@@ -37,7 +37,8 @@ Defined in `infra/compose/`:
 - **Migrate** - one-shot: runs `deno task db:migrate` in the API's image on every `compose up`,
   then exits. The API and the worker wait for it to exit with 0 (`service_completed_successfully`),
   so a deploy never serves traffic on the old schema, and a failed migration fails the deploy. With
-  nothing pending it changes nothing; the runner in `@spy4x/server/db` locks and checksums.
+  nothing pending it changes nothing; the runner in `@spy4x/server/db` locks and checksums. A deploy
+  runs the same command from the new image before its files go live (`infra/scripts/deploy-migrate.ts`).
   `tests/compose-migrate.test.ts` holds that order.
 - **Worker** - `apps/worker` in the API's image (same Dockerfile and build context) with its own
   command. It drains `outbox_events`, announces committed group changes with `pg_notify` (the API

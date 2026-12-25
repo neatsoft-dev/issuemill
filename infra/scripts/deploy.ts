@@ -23,28 +23,42 @@
  * that the example file sets is empty or left out. The message names each such variable and never
  * prints a value.
  *
- * Four steps, each stopping the deploy when it fails: rsync the files that
- * `infra/deploy/include.txt` names, leaving out every env file (any `.env*` or `*.env`, anywhere,
- * and the chosen env file itself) and the web push keys, replacing every server file that differs
- * from this checkout's, a newer one too (so a deploy from an older commit is a full rollback), and
- * deleting server files under those paths that are gone here (excluded files are never deleted,
- * so a file placed by hand under `apps/`, `libs/` or `infra/` survives only if it is an env file
- * or the web push keys); copy the chosen env file to
- * `infra/envs/.env` on the server, readable by its owner only; create `infra/configs/vapid.json`
- * on the server when it is missing (never sent from this machine, never overwritten, mode 600);
- * then run `deno task compose up -d --build` there. Compose's one-shot `migrate` service applies
- * pending migrations before the API and the worker start, and a failed migration fails this step.
- * That task refuses a host port something else holds before it changes anything, and starts the
- * product before the optional services (compose-checks.ts).
+ * One deploy of an app runs at a time from this machine: a second one waits up to 10 minutes for a
+ * lock (deploy-lock.ts).
  *
- * A fifth step never stops it: `infra/scripts/deploy-units.sh` links the engine's new unit files,
+ * The new version is prepared in `<PATH_ON_SERVER>.next`, the staging folder, so a deploy that
+ * fails before step 5 leaves the live folder as it was. Each step stops the deploy when it fails:
+ *
+ * 1. rsync the files that `infra/deploy/include.txt` names to the staging folder, leaving out every
+ *    env file (any `.env*` or `*.env`, anywhere, and the chosen env file itself) and the web push
+ *    keys, replacing every file that differs from this checkout's, a newer one too (so a deploy
+ *    from an older commit is a full rollback), and deleting files under those paths that are gone
+ *    here.
+ * 2. Copy the chosen env file to `infra/envs/.env` there, readable by its owner only.
+ * 3. Build the images there.
+ * 4. Apply pending migrations from the new image, with the old API and worker stopped
+ *    (deploy-migrate.ts).
+ * 5. Switch: rsync the staging folder into the live one with the filters of step 1, then copy the
+ *    env file. Excluded files are never deleted, so a file placed by hand under `apps/`, `libs/` or
+ *    `infra/` survives only if it is an env file or the web push keys.
+ * 6. Create `infra/configs/vapid.json` in the live folder when it is missing (never sent from this
+ *    machine, never overwritten, mode 600).
+ * 7. Run `deno task compose up -d` there. That task refuses a host port something else holds before
+ *    it changes anything, and starts the product before the optional services (compose-checks.ts).
+ *
+ * After a migration that passed, a failure in step 5, 6 or 7 leaves the old API and worker stopped:
+ * the old code never runs on the new schema. The next deploy starts the new ones.
+ *
+ * An eighth step never stops it: `infra/scripts/deploy-units.sh` links the engine's new unit files,
  * reloads its user units and restarts a running dispatcher there, and prints a warning for each
  * part that fails.
  *
  * @module
  */
 
+import { basename, normalize } from "@std/path/posix"
 import { error, log, success } from "./+lib.ts"
+import { deployLockPath, type DeployTarget, withDeployLock } from "./deploy-lock.ts"
 import { createEnvReader, readEnvVar } from "@spy4x/server/config"
 import { shellQuote } from "@spy4x/platform/universal/shell"
 import { describeEnvFileError, readEnvFile } from "./env-file.ts"
@@ -290,20 +304,63 @@ export interface DeployStep {
 }
 
 /**
- * Builds the deploy steps from the env file's values. Runs nothing.
+ * The server and app directory the env file's values name, the directory without a leading `~/`, a
+ * trailing slash or `.` and `..` inside it.
  *
  * @throws {import("@spy4x/server/config").MissingEnvError} When a required variable is missing.
+ * @throws {Error} When the directory is the home or root directory, or one above the home.
  */
-export function planDeploy(values: Record<string, string>, envFilePath: string): DeployStep[] {
+export function readDeployTarget(values: Record<string, string>): DeployTarget {
   const env = createEnvReader(values)
   const server = readEnvVar(env, "SSH_TO_SERVER")
-  const path = readEnvVar(env, "PATH_ON_SERVER").replace(/^~\//, "")
+  const pathOnServer = readEnvVar(env, "PATH_ON_SERVER")
+  const path = normalize(pathOnServer.replace(/^~(\/+|$)/, "")).replace(/\/+$/, "")
+  // The staging copy would land beside the home or root directory, and the switch would sync it in.
+  if (/^\.?$|^\.\.(\/\.\.)*$/.test(path)) {
+    throw new Error(`PATH_ON_SERVER must name the app's own directory, not "${pathOnServer}"`)
+  }
+  return { server, path }
+}
+
+/**
+ * Builds the deploy steps from the env file's values. Runs nothing.
+ *
+ * @throws {Error} From {@link readDeployTarget}.
+ */
+export function planDeploy(values: Record<string, string>, envFilePath: string): DeployStep[] {
+  const { server, path } = readDeployTarget(values)
+  // Beside the live directory, so the two never mix and the switch is a copy on one disk.
+  const staging = `${path}.next`
   const deno = values.DENO_ON_SERVER || "deno"
   const denoPath = `PATH="$HOME/.deno/bin:$PATH" ${deno}`
-  const remoteCommand = [
-    `cd ${shellQuote(path)}`,
-    `${denoPath} task compose up -d --build`,
+  // The switch applies them to the staged tree, so its `--delete` removes and keeps the same files
+  // as the copy from this checkout. `root` is the folder the two lists are read from.
+  const filters = (root: string) => [
+    `--exclude-from=${root}infra/deploy/exclude.txt`,
+    // Before include.txt, whose apps/***, libs/*** and infra/*** would otherwise send every
+    // local env file. A pattern without a slash matches a file name in any directory.
+    "--exclude=.env*",
+    "--exclude=*.env",
+    `--exclude=/${envFilePath.replace(/^\.\//, "")}`,
+    // The private key is made on the server and stays there, whatever this machine holds.
+    `--exclude=/${VAPID_PATH}`,
+    `--include-from=${root}infra/deploy/include.txt`,
+    "--exclude=*",
+  ]
+  const inStaging = `cd ${shellQuote(staging)} && ${denoPath} task`
+  // `-p` keeps the env file's mode: readable by its owner only.
+  const switchCommand = [
+    [
+      "rsync",
+      "-a",
+      "--delete",
+      ...[...filters(`${staging}/`), `${staging}/`, `${path}/`]
+        .map(shellQuote),
+    ].join(" "),
+    `cp -p ${shellQuote(`${staging}/infra/envs/.env`)} ${shellQuote(`${path}/infra/envs/.env`)}`,
   ].join(" && ")
+  // Without --build: the images were built from the staging folder, from these same files.
+  const startCommand = `cd ${shellQuote(path)} && ${denoPath} task compose up -d`
   // Never fails the deploy: the script warns on each step that fails and exits 0, and a script
   // that cannot run at all prints a warning too.
   const unitsCommand = `cd ${shellQuote(path)} && sh ${UNITS_SCRIPT} || ` +
@@ -329,36 +386,45 @@ export function planDeploy(values: Record<string, string>, envFilePath: string):
         "--delete",
         "-e",
         "ssh",
-        "--exclude-from=infra/deploy/exclude.txt",
-        // Before include.txt, whose apps/***, libs/*** and infra/*** would otherwise send every
-        // local env file. A pattern without a slash matches a file name in any directory.
-        "--exclude=.env*",
-        "--exclude=*.env",
-        `--exclude=/${envFilePath.replace(/^\.\//, "")}`,
-        // The private key is made on the server and stays there, whatever this machine holds.
-        `--exclude=/${VAPID_PATH}`,
-        "--include-from=infra/deploy/include.txt",
-        "--exclude=*",
+        ...filters(""),
         ".",
-        `${server}:${path}`,
+        `${server}:${staging}`,
       ],
     },
     {
       label: `Copying ${envFilePath} to infra/envs/.env`,
       command: "rsync",
-      args: ["-e", "ssh", "-p", "--chmod=F600", envFilePath, `${server}:${path}/infra/envs/.env`],
+      args: [
+        "-e",
+        "ssh",
+        "-p",
+        "--chmod=F600",
+        envFilePath,
+        `${server}:${staging}/infra/envs/.env`,
+      ],
     },
     // `-tt` gives each remote command a terminal, so it gets a hangup and dies when this ssh is
     // killed, as the engine update's deadline does; without one it ran on and could overlap the
     // retry. Remote rsync needs none: it dies when its connection closes.
     {
+      label: "Building the app",
+      command: "ssh",
+      args: ["-tt", server, `${inStaging} compose build`],
+    },
+    {
+      label: "Migrating the database",
+      command: "ssh",
+      args: ["-tt", server, `${inStaging} deploy:migrate ${shellQuote(`../${basename(path)}`)}`],
+    },
+    { label: "Switching to the new files", command: "ssh", args: ["-tt", server, switchCommand] },
+    {
       label: "Creating web push keys if missing",
       command: "ssh",
       args: ["-tt", server, vapidCommand],
     },
-    { label: "Starting the app", command: "ssh", args: ["-tt", server, remoteCommand] },
-    // The engine's user units are linked from this checkout (docs/homelab-engine-jobs.md), so the
-    // copy above can rewrite them or add new ones: see the script for what it does.
+    { label: "Starting the app", command: "ssh", args: ["-tt", server, startCommand] },
+    // The engine's user units are linked from the live folder (docs/homelab-engine-jobs.md), so the
+    // switch above can rewrite them or add new ones: see the script for what it does.
     { label: "Reloading the engine units", command: "ssh", args: ["-tt", server, unitsCommand] },
   ]
 }
@@ -380,31 +446,58 @@ async function run(step: DeployStep): Promise<number> {
   }
 }
 
-async function main(): Promise<void> {
-  let args: DeployArgs
+/** Checks the working tree and the env file the command line names, and plans the steps. */
+async function prepareDeploy({ envFilePath, allowDirty }: DeployArgs): Promise<DeployStep[]> {
+  await refuseUncommittedChanges(allowDirty)
   try {
-    args = parseDeployArgs(Deno.args)
-    await refuseUncommittedChanges(args.allowDirty)
+    return await planFromEnvFile(envFilePath)
   } catch (err) {
-    error(err instanceof Error ? err.message : String(err))
-    Deno.exit(1)
+    throw new Error(describeEnvFileError(err, envFilePath), { cause: err })
   }
-  const { envFilePath } = args
-  let steps: DeployStep[]
-  try {
-    steps = await planFromEnvFile(envFilePath)
-  } catch (err) {
-    error(describeEnvFileError(err, envFilePath))
-    Deno.exit(1)
-  }
+}
+
+/** Runs the steps in order. Resolves with the exit code of the first that fails, or 0. */
+async function runSteps(steps: readonly DeployStep[]): Promise<number> {
   for (const step of steps) {
     log(`${step.label}...`)
     const code = await run(step)
     if (code !== 0) {
       error(`${step.label} failed (${step.command} exited with ${code})`)
-      Deno.exit(code)
+      return code
     }
   }
+  return 0
+}
+
+/** The lock file of the app the env file at `envFilePath` deploys to. */
+async function lockPathFor(envFilePath: string): Promise<string> {
+  let target: DeployTarget
+  try {
+    target = readDeployTarget(await readEnvFile(envFilePath))
+  } catch (err) {
+    throw new Error(describeEnvFileError(err, envFilePath), { cause: err })
+  }
+  const home = Deno.env.get(`HOME`)
+  if (!home) {
+    throw new Error(`HOME is not set, so the deploy has no place for its lock file. Set HOME.`)
+  }
+  return deployLockPath(home, target)
+}
+
+async function main(): Promise<void> {
+  let code: number
+  try {
+    const args = parseDeployArgs(Deno.args)
+    // Prepared under the lock: while this deploy waits, the checkout can move or become dirty.
+    code = await withDeployLock(
+      await lockPathFor(args.envFilePath),
+      async () => await runSteps(await prepareDeploy(args)),
+    )
+  } catch (err) {
+    error(err instanceof Error ? err.message : String(err))
+    Deno.exit(1)
+  }
+  if (code !== 0) Deno.exit(code)
   success("Deploy completed.")
 }
 

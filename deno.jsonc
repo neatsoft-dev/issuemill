@@ -442,8 +442,13 @@
     },
     // the server builds the MPA image from the files sent, so the changelog is written first
     "deploy": {
-      "command": "deno task changelog && deno run -R=./infra --allow-run=git,rsync,ssh ./infra/scripts/deploy.ts",
+      "command": "deno task changelog && deno run -R=./infra \"-R=$HOME/.local/state/issuemill/deploy-lock\" \"-W=$HOME/.local/state/issuemill/deploy-lock\" --allow-env=HOME --allow-run=git,rsync,ssh ./infra/scripts/deploy.ts",
       "description": "Writes the changelog, then copies the production files to the server and starts them"
+    },
+    // `..` holds the staging folder it runs in and the live one beside it, whose .volumes it reads
+    "deploy:migrate": {
+      "command": "deno run --no-prompt -R=.. --allow-run=docker,podman ./infra/scripts/deploy-migrate.ts",
+      "description": "A step of the deploy, on the server: applies pending migrations from the staging folder, before its files go live"
     },
     "env:encrypt": {
       "command": "deno run --no-prompt -R -W=. @spy4x/server/env-age64/cli encrypt",

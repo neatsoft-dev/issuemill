@@ -281,6 +281,9 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/process-group.test.ts`,
       `infra/scripts/heavy.test.ts`,
       `infra/scripts/deploy-units.test.ts`,
+      `infra/scripts/deploy-lock.test.ts`,
+      `infra/scripts/deploy-migrate.test.ts`,
+      `infra/scripts/deploy-plan.test.ts`,
       `infra/scripts/engine-run-host.test.ts`,
       `infra/scripts/only-check.test.ts`,
       `infra/scripts/clock-check.test.ts`,
@@ -327,6 +330,21 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
     paths: [`infra/scripts/deploy-units.test.ts`],
+  },
+  // Run the deploy's scripts as Deno subprocesses in scratch folders under tests/, with fake ssh and
+  // docker first on PATH.
+  {
+    flags: [
+      `--allow-read`,
+      `--allow-write=tests`,
+      `--allow-run=git,deno,sh`,
+      `--allow-env=PATH`,
+    ],
+    paths: [
+      `infra/scripts/deploy-lock.test.ts`,
+      `infra/scripts/deploy-migrate.test.ts`,
+      `infra/scripts/deploy-plan.test.ts`,
+    ],
   },
   // Runs infra/scripts/heavy.sh against fake limiters in a temp dir, and reads deno.jsonc's tasks.
   {

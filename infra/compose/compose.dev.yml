@@ -21,6 +21,10 @@ services:
       - ENV=dev
       # Development serves plain HTTP, so browsers sign against http:// (docs/files.md).
       - S3_PUBLIC_ENDPOINT=${S3_PUBLIC_ENDPOINT:-http://${DOMAIN}}
+    volumes:
+      - ../../apps:/app/apps:z
+      - ../../libs:/app/libs:z
+      - ../../deno.jsonc:/app/deno.jsonc:z
     security_opt:
       - label=disable
     healthcheck:
@@ -31,6 +35,10 @@ services:
 
   migrate:
     user: "0:0"  # Run as root in dev mode for Podman compatibility, like the api
+    volumes:
+      - ../../apps:/app/apps:z
+      - ../../libs:/app/libs:z
+      - ../../deno.jsonc:/app/deno.jsonc:z
     security_opt:
       - label=disable
 
@@ -38,6 +46,10 @@ services:
     user: "0:0"  # Run as root in dev mode for Podman compatibility, like the api
     # Restarts on a code change, as `deno task api:dev` does for the API.
     command: [ 'deno', 'run', '--watch', '--allow-sys', '--allow-env', '--allow-net', '--allow-read=/tmp/images,libs/server/blog/seed-posts', '--allow-write=/tmp/images', '--allow-run=vips,vipsheader', 'apps/worker/+main.ts' ]
+    volumes:
+      - ../../apps:/app/apps:z
+      - ../../libs:/app/libs:z
+      - ../../deno.jsonc:/app/deno.jsonc:z
     security_opt:
       - label=disable
 
@@ -51,6 +63,11 @@ services:
       dockerfile: apps/spa/dockerfile.dev
       args:
         - DENO_VERSION=${DENO_VERSION}
+    volumes:
+      - ../../apps:/app/apps:z
+      - ../../libs:/app/libs:z
+      - ../../i18n:/app/i18n:z
+      - ../../deno.jsonc:/app/deno.jsonc:z
     security_opt:
       - label=disable
     labels:
