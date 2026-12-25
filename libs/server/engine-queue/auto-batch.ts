@@ -1,7 +1,7 @@
 /** One durable combined review and CI run per repository. No pass waits for either. */
 import type postgres from "postgres"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import type { batchGit, BatchPlan } from "./batch-git.ts"
+import { type batchGit, type BatchPlan, MergeUnconfirmed } from "./batch-git.ts"
 import { retireBatches } from "./batch-repair.ts"
 import type { ReviewResult } from "./batch-review.ts"
 import type { MergedPull } from "./close-out.ts"
@@ -23,7 +23,7 @@ interface Active {
   failures: number
   /** Persist before sending the merge request. A timeout cannot tell us whether it landed. */
   reconciling?: boolean
-  /** Only a successful status read can lift a known owner hold. */
+  /** Only an answer from GitHub lifts a known owner hold, never a failed read. */
   ownerHeld?: boolean
   /** A change this plan left out, which goes first once this batch lands or its code is rejected. */
   turn?: Turn
@@ -224,16 +224,24 @@ export async function autoBatch(
     if (batch) {
       if (merged) {
         for (const source of batch.sources) await sweep.close(source)
-      }
-      await git.cleanup(batch.plan, batch.pr)
+      } else await git.cleanup(batch.plan, batch.pr)
     }
     const time = now().getTime()
     const turn = batch?.turn
     // A merge waits only for a left-out change, long enough for main's push check, which holds
     // singles and can take over an hour. A failure released here cools down, with no turn.
-    await save(
-      !merged ? { retryAt: time + RETRY_AFTER } : turn ? { retryAt: time + MAX_AGE, turn } : null,
-    )
+    const next = !merged
+      ? { retryAt: time + RETRY_AFTER }
+      : turn
+      ? { retryAt: time + MAX_AGE, turn }
+      : null
+    // A landed batch is over once its sources are closed out: a branch that cannot be removed
+    // is saved as a leftover first, so it never keeps the repository.
+    if (merged && batch) {
+      kept.cleanup = [...kept.cleanup ?? [], { plan: batch.plan, pr: batch.pr }]
+    }
+    await save(next)
+    if (merged) await retireBatches(ports, repo, kept, next, save, now(), sweep.log)
     return merged || await fallback()
   }
   try {
@@ -245,7 +253,11 @@ export async function autoBatch(
       const status = await git.status(batch.plan, batch.pr, batch.required)
       if (status === `held`) return await hold(batch)
       batch.ownerHeld = false
-      if (status === `merged`) return await release(`resuming close-out`, true)
+      if (status === `merged`) {
+        // A merge by the owner's hand keeps its sources like the dispatcher's own.
+        batch.reconciling = true
+        return await release(`resuming close-out`, true)
+      }
       batch.reconciling = false
       if (batch.failures >= 3) return await release(`merge retry limit reached`)
       if (status === `failed`) return await release(`combined checks failed`)
@@ -388,6 +400,8 @@ export async function autoBatch(
   } catch (error) {
     log(`operation failed: ${error instanceof Error ? error.message : error}`)
     if (!batch) return await fallback()
+    // GitHub answered, so the PR is merged and a label no longer holds it.
+    if (error instanceof MergeUnconfirmed) batch.ownerHeld = false
     if (batch.ownerHeld) return true
     if (++batch.failures < 3 || batch.reconciling) {
       await save(batch)

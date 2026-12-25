@@ -1382,9 +1382,12 @@ the next batch waits for it up to two hours, so repaired changes cannot take eve
 it. Individual merges and repair leads carry on meanwhile. With no change left out, the next batch
 can start at once.
 
-The owner can put `manual` or `needs-decision` on the combined PR. That holds both the batch
-and individual merges, even past expiry or when no source PR appears in a sweep. Once the
-label is gone, the dispatcher checks whether the batch landed, expired or can still proceed.
+The owner can put `manual` or `needs-decision` on the combined PR. While it is open, that holds
+both the batch and individual merges, even past expiry or when no source PR appears in a sweep.
+Once the label is gone, the dispatcher checks whether the batch landed, expired or can still
+proceed. A label holds only an open PR: a merged one is closed out and a closed one releases the
+batch. A merge that leaves the batch's head off `main`, such as a squash merge, is not confirmed
+and counts as an operational failure, unless the merge request may already have landed.
 
 A reader outage with no PR named, an unsupported or stale plan, or two hours without landing
 releases eligible PRs for individual merges. Three operational failures do the same. After any of
@@ -1393,8 +1396,8 @@ request may have landed, the dispatcher keeps the saved sources through status o
 confirm the outcome and finish close-out.
 
 If the PR and branch of a rejected batch, or of one given up after three operational failures,
-cannot be retired, the dispatcher tries again every 30 minutes, also with no source left and after
-a stop or pause ends.
+cannot be retired, or a landed batch's branch cannot be removed, the dispatcher tries again every
+30 minutes, also with no source left and after a stop or pause ends. Meanwhile other PRs merge.
 
 When no reader named a PR, a combined review is remembered as failed if a reader answered without a
 pass, or used up its time, turns or budget. It is not repeated for the same PR heads, even when the

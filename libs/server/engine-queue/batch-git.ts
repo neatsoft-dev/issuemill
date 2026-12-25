@@ -35,6 +35,9 @@ function ours(plan: BatchPlan, view: MergeView) {
     view.baseRefName === `main` && view.title === title && view.body === body(plan)
 }
 
+/** GitHub answered, and its answer does not show the batch merged on main. Not an outage. */
+export class MergeUnconfirmed extends Error {}
+
 /** Never take a refspec or remote path directly from persisted state. */
 function verify(plan: BatchPlan) {
   if (
@@ -100,7 +103,7 @@ export function batchGit(exec: Exec, scratch: ScratchPorts, ci: CiPipelines) {
       !ours(plan, view) || view.state !== `MERGED` ||
       !await github.tagContains(plan.repo, `main`, plan.head)
     ) {
-      throw new Error(`Batch merge not confirmed on main`)
+      throw new MergeUnconfirmed(`Batch merge not confirmed on main`)
     }
   }
 
@@ -111,7 +114,7 @@ export function batchGit(exec: Exec, scratch: ScratchPorts, ci: CiPipelines) {
   ): Promise<`pending` | `green` | `failed` | `merged` | `held`> {
     verify(plan)
     const view = await github.mergeView(`${plan.repo}#${pr}`)
-    if (ownerHeld(view)) return `held`
+    if (view.state === `OPEN` && ownerHeld(view)) return `held`
     if (!ours(plan, view)) return `failed`
     if (view.state === `MERGED`) {
       await confirmMerge(plan, view)
@@ -241,8 +244,9 @@ export function batchGit(exec: Exec, scratch: ScratchPorts, ci: CiPipelines) {
       if (number) {
         const pull = `${repo}#${number}`
         const view = await github.mergeView(pull)
-        if (!ours(plan, view) || ownerHeld(view)) return
+        if (!ours(plan, view)) return
         if (view.state === `OPEN`) {
+          if (ownerHeld(view)) return
           await github.closePull(
             pull,
             `<!-- agent -->\nRetiring the batch. Source PRs are unchanged.`,

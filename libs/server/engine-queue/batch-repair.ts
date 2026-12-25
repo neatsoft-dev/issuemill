@@ -81,23 +81,23 @@ export async function pollBatch(
 }
 
 /**
- * Retire the batches given up on. A source's run does not delay this, and a failed cleanup waits
- * before its next try rather than throwing, so it cannot take every pass or block singles. A
- * stopped or paused project keeps them.
+ * Retire the batches that landed or were given up on. A source's run does not delay this, and a
+ * failed cleanup waits before its next try rather than throwing, so it cannot take every pass or
+ * block singles. A stopped or paused project keeps them.
  */
 export async function retireBatches(
   ports: BatchPorts,
   repo: string,
   kept: Kept,
-  state: BatchState,
-  save: (state: BatchState) => Promise<void>,
+  state: BatchState | null,
+  save: (state: BatchState | null) => Promise<void>,
   now: Date,
   log: (line: string) => void,
 ) {
   if (!kept.cleanup || !await ports.enabled(repo.split(`/`)[1], null, [])) return
   for (const left of kept.cleanup) {
     // A newer batch on the same branch owns it now, and cleans up itself.
-    const taken = `plan` in state && state.plan.branch === left.plan.branch
+    const taken = state && `plan` in state && state.plan.branch === left.plan.branch
     if (!taken) {
       if (now.getTime() < (left.after ?? 0)) continue
       try {

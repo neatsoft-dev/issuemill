@@ -5,6 +5,7 @@ import { RunStatus } from "@server/engine-runs/run.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import { ANSWER } from "@server/engine-runs/testing/sample.ts"
 import type { BatchPorts, BatchState } from "./auto-batch.ts"
+import { MergeUnconfirmed } from "./batch-git.ts"
 import { batchReview } from "./batch-review.ts"
 import type { StarterDeps } from "./starter.ts"
 import { ghCli } from "./github.ts"
@@ -1752,4 +1753,126 @@ Deno.test(`#2198 a second unjudged PR is added to the first`, async () => {
   await f.pass()
   expect(f.stored()).toMatchObject({ alone: [two, `4@${f.candidates[2].head}`] })
   expect(f.plans.at(-1)).toEqual([1, 5])
+})
+
+/** Publish the batch, so the next pass reads its PR. */
+async function publish(f: ReturnType<typeof fixture>) {
+  await f.pass()
+  await f.pass()
+  expect(f.stored()).toMatchObject({ pr: 3 })
+}
+
+/** The first source was built for issue #42, whose view calls show its close-outs. */
+function builtFor(f: ReturnType<typeof fixture>) {
+  f.candidates[0].builtFor = `${repo}#42`
+  f.gh.restIssues.set(`${repo}#42`, {
+    number: 42,
+    state: `open`,
+    repository_url: `https://api.github.com/repos/${repo}`,
+  })
+  return () => f.gh.calls.filter((argv) => argv.includes(`42`)).length
+}
+
+Deno.test(`#2226 a held batch whose merge never reaches main is released after three failures`, async () => {
+  const f = fixture()
+  await publish(f)
+  f.batches.git.status = async () => `held`
+  await f.pass()
+  f.batches.git.status = async () => {
+    throw new MergeUnconfirmed(`Batch merge not confirmed on main`)
+  }
+  await f.pass()
+  await f.pass()
+  expect(cleanups(f)).toBe(0)
+  expect(f.singles()).toEqual([])
+  await f.pass()
+  expect(cleanups(f)).toBe(1)
+  expect(merged(f)).toContain(1)
+  expect(f.stored()).toEqual({ retryAt: ROOM_NOW.getTime() + 30 * 60_000 })
+})
+
+Deno.test(`#2226 a merged batch whose branch stays lets the next PR merge and retries later`, async () => {
+  const f = fixture()
+  const closeOuts = builtFor(f)
+  await publish(f)
+  cleanupFails(f)
+  f.batches.git.status = async () => `merged`
+  await f.pass()
+  expect(leftovers(f).map(({ plan }) => plan)).toEqual([f.plan])
+  const closed = closeOuts()
+  expect(closed).toBeGreaterThan(0)
+  leftOut(f).builtFor = null // copied from #1, whose issue is now closed
+  f.candidates.splice(0, 2) // the batch's sources landed with it
+  await f.pass()
+  expect(merged(f)).toEqual([4])
+  f.candidates.length = 0
+  f.at(29)
+  await f.pass()
+  expect(cleanups(f)).toBe(1)
+  f.at(30)
+  await f.pass()
+  expect(cleanups(f)).toBe(2)
+  expect(leftovers(f)).toEqual([])
+  expect(closeOuts()).toBe(closed)
+})
+
+Deno.test(`#2226 a merged batch is saved as a leftover before its branch is removed`, async () => {
+  const f = fixture()
+  await publish(f)
+  let saved: BatchState | null = null
+  f.batches.git.cleanup = async () => {
+    saved = structuredClone(f.stored())
+  }
+  f.batches.git.status = async () => `merged`
+  await f.pass()
+  expect(saved).toEqual({ retryAt: 0, cleanup: [{ plan: f.plan, pr: 3 }] })
+  expect(f.stored()).toBe(null)
+})
+
+Deno.test(`#2226 a merged batch's left-out turn and leftover both survive a failed removal`, async () => {
+  const f = fixture()
+  const left = leftOut(f)
+  await publish(f)
+  cleanupFails(f, Infinity)
+  f.batches.git.status = async () => `merged`
+  await f.pass()
+  expect(f.stored()).toMatchObject({
+    turn: { pr: left.pr, head: left.head },
+    retryAt: ROOM_NOW.getTime() + 2 * 3600_000,
+    cleanup: [{ plan: f.plan, pr: 3 }],
+  })
+})
+
+Deno.test(`#2226 a merged batch's leftover joins an older batch's leftover`, async () => {
+  const f = fixture()
+  const valid = f.batches.git.valid
+  cleanupFails(f, Infinity)
+  await giveUp(f)
+  const { branch } = f.plan
+  f.plan.branch = `batch/newer`
+  f.batches.git.valid = valid
+  f.at(30)
+  await f.pass()
+  await f.pass()
+  f.batches.git.status = async () => `merged`
+  await f.pass()
+  expect(leftovers(f).map(({ plan }) => plan.branch)).toEqual([branch, `batch/newer`])
+})
+
+Deno.test(`#2226 a batch merged by hand keeps its sources until their close-out succeeds`, async () => {
+  const f = fixture()
+  const closeOuts = builtFor(f)
+  await publish(f)
+  f.batches.git.status = async () => `merged`
+  f.gh.failing.add(`${repo}#1`)
+  f.candidates.length = 0
+  for (let i = 0; i < 4; i++) await f.pass()
+  expect(f.stored()).toMatchObject({ plan: f.plan, reconciling: true })
+  expect(cleanups(f)).toBe(0)
+  f.gh.failing.delete(`${repo}#1`)
+  const before = closeOuts()
+  await f.pass()
+  expect(closeOuts()).toBeGreaterThan(before)
+  expect(cleanups(f)).toBe(1)
+  expect(f.stored()).toBe(null)
 })

@@ -8,7 +8,7 @@ import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import { ANSWER } from "@server/engine-runs/testing/sample.ts"
 import { batchReview } from "./batch-review.ts"
 import type { StarterDeps } from "./starter.ts"
-import { batchGit } from "./batch-git.ts"
+import { batchGit, MergeUnconfirmed } from "./batch-git.ts"
 import {
   batchCheckout,
   batchChecks,
@@ -701,6 +701,28 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
     expect(await git(`ls-remote`, `origin`, `refs/heads/${batch.branch}`)).toBe(``)
     expect(writes).toHaveLength(3)
     expect(pushes).toEqual([batch.head, batch.head])
+    // #2226: an owner label holds only an open batch PR.
+    const ref2 = `refs/heads/${batch.branch}`
+    const restore = async () => {
+      await git(`branch`, `-f`, batch.branch, batch.head)
+      await git(`push`, `origin`, `${batch.head}:${ref2}`)
+    }
+    for (const name of [`manual`, `needs-decision`]) {
+      const labels = [{ name }]
+      gh.compares.set(`${repo}:main...${batch.head}`, `ahead`)
+      await restore()
+      expect(await status({ labels, state: `CLOSED` })).toBe(`failed`)
+      await api.cleanup(batch, pr)
+      expect(await git(`ls-remote`, `origin`, ref2)).toBe(``)
+      expect(await git(`branch`, `--list`, batch.branch)).toBe(``)
+      await restore()
+      await expect(status({ labels, state: `MERGED` })).rejects.toBeInstanceOf(MergeUnconfirmed)
+      gh.compares.set(`${repo}:main...${batch.head}`, `behind`)
+      expect(await status({ labels, state: `MERGED` })).toBe(`merged`)
+      await api.cleanup(batch, pr)
+      expect(await git(`ls-remote`, `origin`, ref2)).toBe(``)
+    }
+    expect(writes).toHaveLength(3)
     expect(await git(`worktree`, `list`, `--porcelain`)).not.toContain(`detached`)
   }))
 
