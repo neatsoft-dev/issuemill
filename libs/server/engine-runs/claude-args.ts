@@ -1,6 +1,7 @@
 /**
  * How the supervisor runs Claude Code for a run: the `claude -p` arguments, the hook that carries
- * a graceful stop and the owner's messages to the model, and the texts the stop hook shows.
+ * a graceful stop and the owner's messages to the model, the hook that holds a read run's
+ * `WebFetch` to its allowed hosts, and the texts the stop hook shows.
  *
  * @module
  */
@@ -82,6 +83,40 @@ export function hookSettings(stopFlag: string, messagesDir: string) {
   return { hooks: { PostToolUse: [{ matcher: `*`, hooks }] } }
 }
 
+/** An allow rule for `WebFetch` on one exact host, which it captures. */
+const FETCH_RULE = /^WebFetch\(domain:([a-z0-9.-]+)\)$/
+
+/**
+ * The hook before a `WebFetch`: refuses, with exit 2 and a line on stderr, every url that does not
+ * start `https://<host>/` or equal `https://<host>`. The rule alone is not enough, because Claude
+ * Code also opens a built-in list of documentation hosts unasked. It matches the raw bytes of the
+ * compact JSON on standard input, where a quote inside a string is `\"`, so no prompt or query can
+ * forge the `url` key; anything else than these bytes is refused. Plain `sh`, as the other hooks.
+ */
+export function fetchHookCommand(hosts: readonly string[]): string {
+  const patterns = hosts
+    .flatMap((host) => [`"url":"https://${host}/`, `"url":"https://${host}"`])
+    .map((pattern) => `-e ${quoted(pattern)}`)
+  const urls = hosts.map((host) => `https://${host}`).join(`, `)
+  const refusal = quoted(`WebFetch is refused: only ${urls} pages may be opened.`)
+  return `grep -qF ${patterns.join(` `)} || { echo ${refusal} >&2; exit 2; }`
+}
+
+/** The `hooks` entry that holds `WebFetch` to `hosts` ({@link fetchHookCommand}). */
+export function fetchHooks(hosts: readonly string[]) {
+  const hooks = [{ type: `command`, command: fetchHookCommand(hosts) }]
+  return { PreToolUse: [{ matcher: `WebFetch`, hooks }] }
+}
+
+/** {@link hookSettings}, plus {@link fetchHooks} for a read run whose `allow` names fetch hosts. */
+function runSettings(run: Run, stopFlag: string, messagesDir: string) {
+  const settings = hookSettings(stopFlag, messagesDir)
+  const hosts = run.mode === RunMode.Read
+    ? run.allow.flatMap((rule) => FETCH_RULE.exec(rule)?.[1] ?? [])
+    : []
+  return hosts.length ? { hooks: { ...settings.hooks, ...fetchHooks(hosts) } } : settings
+}
+
 /**
  * The `claude` command line of a run; the brief comes on standard input. The run id is the
  * session id, so the transcript is found by the run's id. A run that resumes another
@@ -122,7 +157,7 @@ export function claudeArgs(
     `--session-id`,
     run.id,
     `--settings`,
-    JSON.stringify(hookSettings(stopFlag, messagesDir)),
+    JSON.stringify(runSettings(run, stopFlag, messagesDir)),
   ]
   if (run.resumeId) args.push(`--resume`, run.resumeId, `--fork-session`)
   if (run.mode === RunMode.Read) {

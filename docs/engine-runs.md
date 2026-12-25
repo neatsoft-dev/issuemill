@@ -74,7 +74,10 @@ then its unit runs `supervise <id> --no-tools`, and `--tools ""` gives it no bui
 Nothing stores `noTools`; the digest summary run, a chat of context `none` and the batch reviewers
 set it. A read run whose folder holds a chat question's image also gets `--add-dir <run folder>`,
 and with `noTools` it gets `Read` alone, its checkout and Claude Code's saved sessions refused
-([Chat questions](#chat-questions)). **Write mode** runs with
+([Chat questions](#chat-questions)). A read run whose `--allow` holds a rule
+`WebFetch(domain:<host>)` also gets a `PreToolUse` hook that refuses every `WebFetch` outside
+`https://<host>` of such rules, because Claude Code opens some documentation hosts whatever the
+rules say ([the daily review](engine-review.md#the-run)). **Write mode** runs with
 `bypassPermissions`. **Lead mode** runs with `bypassPermissions` too, and is the only mode that
 gets the handoff advice. Every mode but read leaves out `Workflow` and `ScheduleWakeup`
 (`UNUSABLE_TOOLS`): a headless run can use neither, and their schemas cost tokens on every call. Only the dispatcher starts a lead run: `--mode` takes `read` or `write`.

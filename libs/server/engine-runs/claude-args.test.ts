@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import {
   claudeArgs,
   deadlineWrapText,
+  fetchHookCommand,
   handoffText,
   HEADLESS_RULE,
   hookSettings,
@@ -44,6 +45,24 @@ Deno.test(`a read run is refused the write tools, every .env file and sending a 
     `Bash(* -F*)`,
     `Bash(* --recover*)`,
   ])
+})
+
+Deno.test(`a read run allowed to fetch one host also gets the hook that holds it there, and no other run does`, () => {
+  const allow = [`Read(./**)`, `WebFetch(domain:example.com)`]
+  const plain = hookSettings(FLAG, MESSAGES)
+  const settings = (run: Partial<typeof RUN>) =>
+    JSON.parse(after(claudeArgs({ ...RUN, ...run }, FLAG, MESSAGES, null), `--settings`))
+  expect(settings({ allow })).toEqual({
+    hooks: {
+      ...plain.hooks,
+      PreToolUse: [{
+        matcher: `WebFetch`,
+        hooks: [{ type: `command`, command: fetchHookCommand([`example.com`]) }],
+      }],
+    },
+  })
+  expect(settings({ allow: [`Read(./**)`] })).toEqual(plain)
+  expect(settings({ allow, mode: RunMode.Write })).toEqual(plain)
 })
 
 Deno.test(`a read run with nothing allowed passes no allowed tools`, () => {

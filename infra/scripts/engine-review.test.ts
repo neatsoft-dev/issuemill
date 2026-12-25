@@ -1,7 +1,7 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
-import { type DryRunDeps, dryRunEnv, PERMISSIONS, reviewEnv } from "./engine-review.ts"
+import { type DryRunDeps, dryRunEnv, PERMISSIONS, reviewEnv, siteHost } from "./engine-review.ts"
 import { pushCommand } from "../../libs/server/engine-review/review.ts"
 import type { RunAccount } from "../../libs/server/engine-settings/groups.ts"
 import type { SignInReading } from "../../libs/server/engine-runs/account-token.ts"
@@ -60,6 +60,38 @@ Deno.test(`a review's commands get HOME and PATH only, never another setting`, (
     [`GH_TOKEN`, `token`],
   ])
   expect(reviewEnv((name) => env.get(name))).toEqual({ HOME: `/home/owner`, PATH: `/usr/bin` })
+})
+
+Deno.test(`the site host is read from the checkout's signals env file, that key only, or null`, async () => {
+  const paths: string[] = []
+  const file = `UMAMI_TOKEN=hunter2\nSIGNALS_SITE_HOST="example.com" # the site\n`
+  const read = (text: string | null) => (path: string) => {
+    paths.push(path)
+    return Promise.resolve(text)
+  }
+  expect(await siteHost(`/c/seed`, read(file))).toBe(`example.com`)
+  expect(paths).toEqual([`/c/seed/infra/envs/.env.signals`])
+  expect(await siteHost(`/c/seed`, read(null))).toBe(null)
+  expect(await siteHost(`/c/seed`, read(`UMAMI_TOKEN=hunter2\n`))).toBe(null)
+})
+
+Deno.test(`a signals env file that does not parse fails naming the file, never a value from it`, async () => {
+  for (
+    const text of [
+      `UMAMI_TOKEN="hunter2\n`,
+      `hunter2\n`,
+      `hunter2 x=1\n`,
+      `A=hunter2\r\n`,
+      `A=hunter2\rB=1\n`,
+    ]
+  ) {
+    const error = await siteHost(`/c/seed`, () => Promise.resolve(text)).then(
+      () => null,
+      (error: Error) => error,
+    )
+    expect(error?.message).toContain(`/c/seed/infra/envs/.env.signals`)
+    expect(error?.message).not.toContain(`hunter2`)
+  }
 })
 
 const CWD = `/home/owner/code/widgets`

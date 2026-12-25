@@ -166,7 +166,7 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=vips,vipsheader`],
     paths: [`libs/server/engine-runs/chat-images-strip.test.ts`],
   },
-  // The message hook runs in a real `sh` against files in a temporary folder.
+  // The message and fetch hooks run in a real `sh`, the message one against temporary files.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
     paths: [`libs/server/engine-runs/message-hook.test.ts`],

@@ -12,10 +12,12 @@ import {
   pushCommand,
   REVIEW_BUDGET_MICROS,
   REVIEW_DAY_BUDGET_MICROS,
+  REVIEW_READ_ALLOW,
   reviewAllow,
   type ReviewDeps,
   SIGNALS_BRIEF,
 } from "./review.ts"
+import { fetchHookCommand } from "@server/engine-runs/claude-args.ts"
 
 const HOME = `/home/owner`
 const NOW = new Date(`2026-12-02T00:00:00.000Z`)
@@ -50,6 +52,8 @@ interface Facts {
   /** What reading the projects throws. */
   reviewsThrows?: string
   push?: PushOutcome
+  /** `SIGNALS_SITE_HOST` of each checkout; none unless set. */
+  hosts?: Record<string, string>
 }
 
 interface Calls {
@@ -95,6 +99,7 @@ function deps(facts: Facts = {}): { deps: ReviewDeps; calls: Calls } {
         return Promise.resolve(facts.push ?? { sent: true, detail: `sent to ENGINE_NTFY_TOPIC` })
       },
       readText: (path) => Promise.resolve(text(path)),
+      siteHost: (cwd) => Promise.resolve(facts.hosts?.[cwd] ?? null),
       exists: (path) => {
         calls.exists.push(path)
         return Promise.resolve(!(facts.missing ?? []).includes(path))
@@ -210,6 +215,85 @@ Deno.test(`a review run may read, file and comment with its own product's --repo
     `Bash(gitleaks stdin --redact)`,
     `Bash(deno task --config ${INSTALL_DIR}/deno.jsonc engine:agent-run push:*)`,
   ])
+})
+
+Deno.test(`each review may open pages of its own product's site only, and its brief gives that address`, async () => {
+  const { deps: d, calls } = deps({
+    hosts: { [cwdOf(`ledger`)]: `ledger.example.com`, [cwdOf(`seed`)]: `example.org` },
+  })
+  await main([], d)
+  expect(calls.starts.map((input) => input.allow)).toEqual([
+    [...reviewAllow(`ledger`), `WebFetch(domain:ledger.example.com)`],
+    [...reviewAllow(`seed`), `WebFetch(domain:example.org)`],
+  ])
+  const { brief } = calls.starts[1]
+  expect(brief).toContain(`own address is \`https://example.org\``)
+  expect(brief).toContain(`with WebFetch`)
+  expect(brief).not.toContain(`ledger.example.com`)
+})
+
+Deno.test(`a review of a product with no site host, or a blank one, gets no fetch rule and no address line`, async () => {
+  for (const host of [undefined, ``, `  `]) {
+    const { deps: d, calls } = deps({
+      reviews: [`seed`],
+      hosts: host === undefined ? {} : { [cwdOf(`seed`)]: host },
+    })
+    expect((await main([], d)).code).toBe(0)
+    expect(calls.starts[0].allow).toEqual(reviewAllow(`seed`))
+    expect(calls.starts[0].brief).not.toContain(`WebFetch`)
+    expect(calls.starts[0].brief).not.toContain(`own address`)
+  }
+})
+
+Deno.test(`a site host that is not one public host name is refused before the signals run, without its value, and the other projects still start`, async () => {
+  const bad = [
+    `https://example.com`,
+    `example.com:8443`,
+    `example.com/pricing`,
+    `*.example.com`,
+    `example.com,example.org`,
+    `example.com example.org`,
+    `example.com)`,
+    `"example.com"`,
+    `Example.com`,
+    `192.0.2.1`,
+    `localhost`,
+    `-a.example.com`,
+    `a-.example.com`,
+    `${`a`.repeat(64)}.example.com`,
+    `${`abcdefg.`.repeat(32)}com`,
+  ]
+  for (const host of bad) {
+    const { deps: d, calls } = deps({ hosts: { [cwdOf(`ledger`)]: host } })
+    const line = `review ledger: could not start: SIGNALS_SITE_HOST in ` +
+      `${cwdOf(`ledger`)}/infra/envs/.env.signals is not a host name such as example.com`
+    expect(await main([], d)).toEqual({
+      code: 1,
+      text: `${line}\nreview seed: started {"id":"r1","unit":"u1"}`,
+    })
+    expect(calls.signals.map((call) => call.cwd)).toEqual([cwdOf(`seed`)])
+    expect(calls.starts.map((input) => input.cwd)).toEqual([cwdOf(`seed`)])
+    expect(calls.pushes).toEqual([notice(line)])
+  }
+})
+
+Deno.test(`a dry run of a product with a site host gets the fetch rule, the hook and the address`, async () => {
+  const { deps: d, calls } = deps({ hosts: { [cwdOf(`seed`)]: `example.com` } })
+  expect((await main([`--dry-run`, `seed`], d)).code).toBe(0)
+  const [{ args, brief }] = calls.asks
+  expect(args.slice(args.indexOf(`--allowedTools`) + 1, args.indexOf(`--disallowedTools`)))
+    .toEqual([...REVIEW_READ_ALLOW, `WebFetch(domain:example.com)`])
+  expect(args.indexOf(`--settings`)).toBeGreaterThan(-1)
+  expect(args.indexOf(`--settings`)).toBeLessThan(args.indexOf(`--allowedTools`))
+  expect(JSON.parse(args[args.indexOf(`--settings`) + 1])).toEqual({
+    hooks: {
+      PreToolUse: [{
+        matcher: `WebFetch`,
+        hooks: [{ type: `command`, command: fetchHookCommand([`example.com`]) }],
+      }],
+    },
+  })
+  expect(brief).toContain(`own address is \`https://example.com\``)
 })
 
 Deno.test(`the old engine, a deploy or the engine's pause stops every review, with exit 0`, async () => {
@@ -329,6 +413,7 @@ Deno.test(`a dry run writes the bundle, asks claude with read tools only, in the
   const [ask] = calls.asks
   expect(ask.cwd).toBe(cwdOf(`seed`))
   expect(ask.args).toEqual(dryArgs())
+  expect(ask.args).not.toContain(`--settings`)
   const allowed = ask.args.slice(
     ask.args.indexOf(`--allowedTools`) + 1,
     ask.args.indexOf(`--disallowedTools`),

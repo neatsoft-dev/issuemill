@@ -94,6 +94,7 @@ function review(
     reviews: () => readProjectReviews(sql),
     readText: (path) => Promise.resolve(path.endsWith(`/${SIGNALS_BRIEF}`) ? BRIEF : null),
     push: () => Promise.resolve({ sent: true, detail: `sent` }),
+    siteHost: () => Promise.resolve(null),
     exists: () => Promise.resolve(true),
     signals,
     start: (input) => start(engine(sql, now, files), input),

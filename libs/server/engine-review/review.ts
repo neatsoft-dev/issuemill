@@ -4,7 +4,9 @@
  * `infra/agents/self-improve.md` tells an agent what to file. This is only its trigger: for each
  * project whose review is on, it runs that checkout's signals task itself, so no setting or token
  * reaches a run, then starts one read run in the checkout on the checkout's brief, unless a stop
- * holds. Projects go oldest review first. A review that cannot start is sent to the owner in one
+ * holds. That run may open pages of the product's own site, when the checkout names its host
+ * ({@link SITE_HOST_KEY}). Projects go oldest review first. A review that cannot start is sent to
+ * the owner in one
  * notice. The run's filing and commenting rules name the product's own repository (two gaps in
  * docs/engine-review.md, "Tools"). One project's check
  * and start hold a lock, so two jobs at once start one review. `--dry-run <project>` does the same
@@ -27,11 +29,28 @@ import { retroStop } from "@server/engine-lessons/retro.ts"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { READ_RUN_REFUSED } from "@server/engine-runs/claude-args.ts"
+import { fetchHooks, READ_RUN_REFUSED } from "@server/engine-runs/claude-args.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 
 /** The brief a Seed product ships for its agent, relative to its checkout. */
 export const SIGNALS_BRIEF = `infra/agents/self-improve.md`
+
+/** The env file of a product's checkout that sets what its signals read, relative to it. */
+export const SIGNALS_ENV = `infra/envs/.env.signals`
+
+/** Its optional key for the host of the product's own site, such as `example.com`. */
+export const SITE_HOST_KEY = `SIGNALS_SITE_HOST`
+
+/**
+ * One lower-case public DNS name: two labels or more of letters, digits and inner dashes, the last
+ * starting with a letter, so no IP address, scheme, port, path, wildcard or second host fits.
+ */
+const SiteHost = type(`string <= 253`).and(
+  type(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/),
+)
+
+/** The allow rule that lets a run fetch from `host`; `claudeArgs` adds the hook for it. */
+const fetchRule = (host: string): string => `WebFetch(domain:${host})`
 
 /** Every review run's name; {@link reviewReads} looks for it with the run's mode and push rule. */
 export const REVIEW_NAME = `review`
@@ -85,9 +104,9 @@ const pushRule = (): string => `Bash(${pushCommand()}:*)`
  * and commenting with `--repo <owner>/<project>`, the scan and the push. Claude Code reads `:*` as
  * a space and then anything, so `--repo acme/seed:*` does not match `--repo acme/seed-other`. Not
  * refused: a second `--repo` later in the command, and a comment given another repository's issue
- * URL, which `gh` posts there whatever `--repo` says.
+ * URL, which `gh` posts there whatever `--repo` says. With `host`, it may also fetch from it.
  */
-export function reviewAllow(project: string): string[] {
+export function reviewAllow(project: string, host: string | null = null): string[] {
   const repo = ownerRepo(project)
   return [
     ...REVIEW_READ_ALLOW,
@@ -95,6 +114,7 @@ export function reviewAllow(project: string): string[] {
     `Bash(gh issue comment --repo ${repo}:*)`,
     `Bash(gitleaks stdin --redact)`,
     pushRule(),
+    ...(host ? [fetchRule(host)] : []),
   ]
 }
 
@@ -130,6 +150,8 @@ export interface ReviewDeps {
   reviews(): Promise<string[]>
   /** A file's text, or null when it is missing. */
   readText(path: string): Promise<string | null>
+  /** `SIGNALS_SITE_HOST` of the checkout `cwd`, as written, or null when it is not set. */
+  siteHost(cwd: string): Promise<string | null>
   /** Whether a path exists. */
   exists(path: string): Promise<boolean>
   /** Runs `deno task signals --days 1 --out <out>` in `cwd`, with a cleared environment. */
@@ -261,12 +283,15 @@ export interface RunnerNotes {
   out: string
   push: string
   dry: boolean
+  /** The host of the product's own site, the only one the run may fetch from, or null. */
+  host: string | null
 }
 
 /**
  * The checkout's brief with the runner's notes after it: where today's bundle is, that it is
  * written already, the `--repo` every filing and comment must name ({@link reviewAllow}), the push
- * that replaces the product's own notifier, and, for a dry run, to file nothing.
+ * that replaces the product's own notifier, the address of the product's site when it has one, and,
+ * for a dry run, to file nothing.
  */
 export function reviewBrief(brief: string, notes: RunnerNotes): string {
   return [
@@ -282,6 +307,13 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
     `<number>\`, then the other flags. Any other form is refused.`,
     `- Notify the owner with \`${notes.push} --notice "Decided: <issue title>" "<one sentence ` +
     `and the link>"\` instead of \`deno task signals:notify\`.`,
+    ...(notes.host
+      ? [
+        `- The product's own address is \`https://${notes.host}\`. Check a target about the live ` +
+        `site by opening pages there with WebFetch. Every other address is refused, so do not try ` +
+        `one. Never put words of the direction in an address.`,
+      ]
+      : []),
     ...(notes.dry
       ? [
         `- This is a dry run: follow the brief's dry-run section. File, comment and notify nothing.`,
@@ -292,7 +324,12 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
 }
 
 /** A review run of `project` in its checkout `cwd` on `brief`. */
-export const reviewInput = (brief: string, cwd: string, project: string): StartInput => ({
+export const reviewInput = (
+  brief: string,
+  cwd: string,
+  project: string,
+  host: string | null,
+): StartInput => ({
   name: REVIEW_NAME,
   mode: RunMode.Read,
   model: `opus`,
@@ -301,17 +338,19 @@ export const reviewInput = (brief: string, cwd: string, project: string): StartI
   deadlineSec: REVIEW_DEADLINE_SEC,
   budgetMicros: REVIEW_BUDGET_MICROS,
   maxTurns: REVIEW_MAX_TURNS,
-  allow: reviewAllow(project),
+  allow: reviewAllow(project, host),
   brief,
 })
 
 /**
  * The `claude` arguments of a dry run: read tools only, no env file, the same model and limits as
- * the run it stands for (a review's unless given).
+ * the run it stands for (a review's unless given). With `host`, also the fetch rule and its hook,
+ * as the real run has them.
  */
 export const dryArgs = (
   maxTurns = REVIEW_MAX_TURNS,
   budgetMicros = REVIEW_BUDGET_MICROS,
+  host: string | null = null,
 ): string[] => [
   `--model`,
   `opus`,
@@ -327,8 +366,11 @@ export const dryArgs = (
   `dontAsk`,
   `--permission-prompts`,
   `none`,
+  // Before `--allowedTools`, whose list takes every argument up to the next flag.
+  ...(host ? [`--settings`, JSON.stringify({ hooks: fetchHooks([host]) })] : []),
   `--allowedTools`,
   ...REVIEW_READ_ALLOW,
+  ...(host ? [fetchRule(host)] : []),
   `--disallowedTools`,
   ...READ_RUN_REFUSED,
 ]
@@ -362,19 +404,28 @@ const tail = (text: string): string => {
 }
 
 /**
- * Gets `project`'s brief and today's bundle ready: the checkout and its brief must exist, and its
- * signals task must succeed. Answers the brief with the runner's notes, or why it cannot.
+ * Gets `project`'s brief and today's bundle ready: the checkout and its brief must exist, a site
+ * host it sets must be one host name, and its signals task must succeed. Answers the brief with the
+ * runner's notes, or why it cannot.
  */
 async function prepare(
   deps: ReviewDeps,
   project: string,
   dry: boolean,
-): Promise<{ cwd: string; brief: string } | { refused: string }> {
+): Promise<{ cwd: string; brief: string; host: string | null } | { refused: string }> {
   const cwd = projectCheckout(project)
   if (!await deps.exists(cwd)) return { refused: `no checkout at ${cwd}` }
   const brief = await deps.readText(`${cwd}/${SIGNALS_BRIEF}`)
   if (brief === null) {
     return { refused: `no ${SIGNALS_BRIEF} in ${cwd}: take Seed's self-improving feature first` }
+  }
+  const set = await deps.siteHost(cwd)
+  const host = set?.trim() ? set : null
+  if (host !== null && SiteHost(host) instanceof type.errors) {
+    // The value is not echoed: it may be a token pasted into the wrong line.
+    return {
+      refused: `${SITE_HOST_KEY} in ${cwd}/${SIGNALS_ENV} is not a host name such as example.com`,
+    }
   }
   const date = day(deps.now())
   const out = signalsOut(date)
@@ -384,7 +435,7 @@ async function prepare(
   }
   const push = pushCommand()
   const repo = ownerRepo(project)
-  return { cwd, brief: reviewBrief(brief, { project, repo, date, out, push, dry }) }
+  return { cwd, host, brief: reviewBrief(brief, { project, repo, date, out, push, dry, host }) }
 }
 
 /** The notice a review job sends: its title, and the word its own output lines start with. */
@@ -453,7 +504,9 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
           if (why) return `review ${project}: ${why}`
           const ready = await prepare(deps, project, false)
           if (`refused` in ready) throw new Error(ready.refused)
-          const { body } = await deps.start(reviewInput(ready.brief, ready.cwd, project))
+          const { body } = await deps.start(
+            reviewInput(ready.brief, ready.cwd, project, ready.host),
+          )
           if (!body.success) throw new Error(body.error)
           return `review ${project}: started ${JSON.stringify(body.output)}`
         }),
@@ -471,7 +524,8 @@ async function dry(deps: ReviewDeps, project: string): Promise<CommandAnswer> {
   const ready = await prepare(deps, project, true)
   if (`refused` in ready) return { code: 1, text: `review ${project}: ${ready.refused}` }
   const summary = await deps.readText(`${ready.cwd}/${signalsOut(day(deps.now()))}/signals.md`)
-  const answer = await deps.ask(dryArgs(), ready.brief, ready.cwd)
+  const args = dryArgs(REVIEW_MAX_TURNS, REVIEW_BUDGET_MICROS, ready.host)
+  const answer = await deps.ask(args, ready.brief, ready.cwd)
   return {
     code: answer.code === 0 ? 0 : 1,
     text: [

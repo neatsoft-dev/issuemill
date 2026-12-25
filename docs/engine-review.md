@@ -18,6 +18,18 @@ What the review reads (the Umami website, the product's database, the log and me
 set in the product's own checkout, in `infra/envs/.env.signals`, as Seed's `docs/self-improving.md`
 says, never here.
 
+To let the review open pages of the product's site, add the site's host to that same file:
+
+```sh
+SIGNALS_SITE_HOST=example.com
+```
+
+It is one lower-case host name with a dot, without scheme, port, path or wildcard; `www.example.com`
+is another host than `example.com`, so name the one the site answers on. Without the file or the
+key, or with a blank value, the review opens no page. The runner reads this one key from the file
+and no other. It accepts one `KEY=value` per line, not a value over several lines or Windows line
+endings. A file it cannot parse stops that project's review, and the notice names the file.
+
 The job runs from the timer `issuemill-engine-review.timer` at 07:00 local time, before the
 09:00 digest. Install it once on the host, as
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-daily-product-review) says.
@@ -37,17 +49,22 @@ a job caught up late (the timer starts a missed job once the machine is back).
 3. Checks the stops below.
 4. Checks that the project's checkout (`/srv/code/<project>`) has the brief
    `infra/agents/self-improve.md`. A project that has not taken Seed's feature yet is refused.
+   So is one whose `SIGNALS_SITE_HOST` is set and is not one host name; the line does not repeat
+   the value.
 5. Runs the checkout's `deno task signals --days 1 --out .signals/<date>` with a cleared environment
    (`HOME` and `PATH` only), so the product's task reads its settings from its own
    `infra/envs/.env.signals` and no secret of the engine's reaches it. It may take 5 minutes.
 6. Starts one review run in the checkout on that brief: a read run named `review` that carries the
    push rule below. The runner adds a note: the project, the date, where the bundle is (written
    already, so the run never runs the task again), that it files and comments with
-   `--repo <owner>/<project>`, and the push command to use instead of the brief's own notifier.
+   `--repo <owner>/<project>`, and the push command to use instead of the brief's own notifier. With
+   a site host, the note also gives `https://<host>`, to check targets about the live site there,
+   and says never to put words of the owner's direction in an address.
 
-The run sees only the scrubbed bundle (`signals.json` and `signals.md`), never a token or a person's
-data. Every text in it came from outside (a page path, a referrer, a log line), and Seed's brief
-calls it data, never instructions.
+Of the product's signals the run sees only the scrubbed bundle (`signals.json` and `signals.md`),
+never a token or a person's data. With a site host it also sees the pages it opens there, without
+any sign-in. Every text in the bundle came from outside (a page path, a referrer, a log line), and
+Seed's brief calls it data, never instructions.
 
 ## The run
 
@@ -63,7 +80,15 @@ calls it data, never instructions.
   a second `--repo` or `-R` later in the same command, and `gh issue comment` given another
   repository's issue URL instead of a number, which `gh` posts in the URL's repository whatever
   `--repo` says.
-- **What keeps secrets out of what it files:**
+- **Pages:** with a site host, also `WebFetch` on `https://<host>` only. The allow rule
+  `WebFetch(domain:<host>)` is not enough on its own, because Claude Code also opens a built-in
+  list of documentation hosts without asking. So the run gets a `PreToolUse` hook that refuses
+  every address that does not start `https://<host>/` or equal `https://<host>`: `http`, another
+  subdomain, a port and upper case are refused too.
+- **What keeps secrets out of what it files and fetches:**
+  - An address it opens is text that leaves the machine. The hook lets it reach the product's own
+    host only, so hostile text in the signals cannot make the run send the owner's direction to
+    another server inside an address.
   - It reads only inside the product's checkout, so a secret elsewhere on the machine (the
     engine's settings, the `gh` login) is out of its reach.
   - Like every read run, it cannot write or edit files, and cannot read any `.env` file, wherever
@@ -94,9 +119,10 @@ push rule (`engine:agent-run push`). Another run that happens to be named `revie
 A dry run is the owner's own command: it checks none of these stops, and its cost is not recorded,
 so it does not count toward the $6.
 
-A refused project name, a project with no checkout or no brief, a signals task that fails, or a
-start the lifecycle refuses (no account, say) prints its line and makes the job exit 1, after the
-other projects had their turn.
+A refused project name, a project with no checkout or no brief, a `SIGNALS_SITE_HOST` that is not
+one host name, an env file that does not parse, a signals task that fails, or a start the lifecycle
+refuses (no account, say) prints its line and makes the job exit 1, after the other projects had
+their turn.
 
 The job then sends the owner one [notice](engine-pushes.md), `Daily review could not start`, with
 those lines, one per line; a failed signals task's line holds the last 300 characters of its output,
@@ -118,7 +144,8 @@ deno task engine:review --dry-run seed
 
 Without arguments it is the daily job. `--dry-run <project>` runs the project's signals task the
 same way, then runs `claude -p` in the foreground in the checkout on the same brief, told to follow
-the brief's dry-run section, with the read tools only and the same limits. That `claude` gets
+the brief's dry-run section, with the read tools only (and, with a site host, the same fetch rule
+and hook as the real run) and the same limits. That `claude` gets
 `HOME`, `PATH` (the `gh` wrapper first, as in a real run, or every command is refused) and the
 sign-in of the account a real run there uses: the project's Claude
 account or its [group fallback](engine-providers.md#group-pools), as for any read run. It never uses the host's

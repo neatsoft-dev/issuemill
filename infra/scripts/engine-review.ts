@@ -5,7 +5,8 @@
  * `deno task signals`, in its checkout) and, for a dry run only, `claude` in the foreground. Both
  * `deno` and `claude` get a cleared environment, so the database password never reaches a
  * product's task or an agent; `claude` also gets the sign-in of the account a real read run
- * there uses. When a review cannot start, the daily job sends the owner one ntfy notice
+ * there uses. It reads one setting of a product's `infra/envs/.env.signals`, its site's host
+ * ({@link siteHost}). When a review cannot start, the daily job sends the owner one ntfy notice
  * (docs/engine-pushes.md), so it also runs `gitleaks` on the text and reaches the hosts
  * `engine-net-hosts.ts` names. Prints the outcome and exits with its code.
  *
@@ -20,8 +21,11 @@ import {
   main as reviewCli,
   REVIEW_DEADLINE_SEC,
   reviewReads,
+  SIGNALS_ENV,
   SIGNALS_TIMEOUT_MS,
+  SITE_HOST_KEY,
 } from "../../libs/server/engine-review/review.ts"
+import { parseEnvValues } from "./env-file.ts"
 import { readProjectReviews } from "../../libs/server/engine-review/settings.ts"
 import { ghShimEnv, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
@@ -149,6 +153,20 @@ async function answer(
   }
 }
 
+/**
+ * {@link ReviewDeps.siteHost}: `SIGNALS_SITE_HOST` of the checkout's signals env file, or null when
+ * the file or the key is missing. That file holds the product's tokens, so no other value leaves
+ * here; a file that does not parse throws with its path and a fixed reason, never its text.
+ */
+export async function siteHost(
+  cwd: string,
+  readText: (path: string) => Promise<string | null>,
+): Promise<string | null> {
+  const path = `${cwd}/${SIGNALS_ENV}`
+  const text = await readText(path)
+  return text === null ? null : parseEnvValues(text, path)[SITE_HOST_KEY] ?? null
+}
+
 /** Runs the review or its dry run and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
   const home = processEnv.get(`HOME`)
@@ -174,6 +192,7 @@ export async function main(args: string[]): Promise<number> {
       ...reviewReads(sql, now),
       reviews: () => readProjectReviews(sql),
       readText: (path) => runtimeFileSystem.readText(path),
+      siteHost: (cwd) => siteHost(cwd, (path) => runtimeFileSystem.readText(path)),
       exists: (path) => runtimeFileSystem.exists(path),
       signals: (cwd, out) =>
         answer([`deno`, `task`, `signals`, `--days`, `1`, `--out`, out], cwd, SIGNALS_TIMEOUT_MS),

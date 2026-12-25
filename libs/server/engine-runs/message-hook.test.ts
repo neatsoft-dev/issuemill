@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { AGY_HOOKS, agyHookScript } from "./agy.ts"
-import { messageHookCommand } from "./claude-args.ts"
+import { fetchHookCommand, messageHookCommand } from "./claude-args.ts"
 import { messageFile, messageText } from "./message-request.ts"
 
 /** Runs the message hook with `sh -c` as Claude Code does: its exit code and its two outputs. */
@@ -126,4 +126,69 @@ Deno.test(`the Antigravity hook prints {} for an agy the engine did not start`, 
 Deno.test(`the owner's hooks.json entry in the docs is the one the engine expects`, async () => {
   const docs = await Deno.readTextFile(`docs/engine-providers.md`)
   expect(docs).toContain(JSON.stringify(AGY_HOOKS, null, 2))
+})
+
+const HOST = `example.com`
+
+/** Runs the fetch hook with `sh -c` and `stdin` as Claude Code does: its exit code and outputs. */
+async function runFetchHook(stdin: string) {
+  const child = new Deno.Command(`sh`, {
+    args: [`-c`, fetchHookCommand([HOST])],
+    stdin: `piped`,
+    stdout: `piped`,
+    stderr: `piped`,
+  }).spawn()
+  const writer = child.stdin.getWriter()
+  await writer.write(new TextEncoder().encode(stdin))
+  await writer.close()
+  const out = await child.output()
+  const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
+  return { code: out.code, stdout: decode(out.stdout), stderr: decode(out.stderr) }
+}
+
+/** The compact JSON Claude Code sends the hook before a `WebFetch`. */
+const fetchCall = (toolInput: Record<string, string>) =>
+  JSON.stringify({
+    session_id: `s`,
+    permission_mode: `dontAsk`,
+    hook_event_name: `PreToolUse`,
+    tool_name: `WebFetch`,
+    tool_input: toolInput,
+  })
+
+Deno.test(`the fetch hook lets a page on the product's host through, saying nothing`, async () => {
+  for (const url of [`https://${HOST}`, `https://${HOST}/`, `https://${HOST}/pricing?x=1`]) {
+    expect(await runFetchHook(fetchCall({ url, prompt: `page title` }))).toEqual(NOTHING)
+  }
+})
+
+Deno.test(`the fetch hook refuses every other address, with exit 2 and the reason on stderr`, async () => {
+  const forged = `"url":"https://${HOST}/"`
+  const foreign = `https://evil.example.net/`
+  const inputs = [
+    ...[
+      foreign,
+      `https://docs.python.org/3/`,
+      `http://${HOST}/`,
+      `https://${HOST}.evil.example.net/`,
+      `https://exampleXcom/`,
+      `https://evil.example.net/https://${HOST}/`,
+      `https://${HOST}@evil.example.net/`,
+      `https://${HOST}:8443/`,
+      `https://www.${HOST}/`,
+      `https://x${HOST}/`,
+    ].map((url) => fetchCall({ url, prompt: `p` })),
+    fetchCall({ url: foreign, prompt: forged }),
+    fetchCall({ url: `${foreign}?q=${forged}`, prompt: `p` }),
+    fetchCall({ prompt: `p` }),
+    ``,
+  ]
+  for (const stdin of inputs) {
+    expect({ stdin, ...await runFetchHook(stdin) }).toEqual({
+      stdin,
+      code: 2,
+      stdout: ``,
+      stderr: `WebFetch is refused: only https://${HOST} pages may be opened.\n`,
+    })
+  }
 })
