@@ -1,7 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { Provider } from "@domain/engine"
-import { type EngineSettings, main, NO_BUDGET, type SettingsStore } from "./cli.ts"
+import { type EngineSettings, main, NO_BUDGET, SETTINGS, type SettingsStore } from "./cli.ts"
 
 const NOW = new Date(`2026-11-27T20:00:00Z`)
 const PERSONAL = `019ac9a0-0000-7000-8000-000000000001`
@@ -70,10 +70,16 @@ const settings = (): EngineSettings => ({
 })
 
 /**
- * A store over {@link settings} that records every set; `limitNow` is the group limit a set finds.
+ * A store over {@link settings} that records every set; `limitNow` is the group limit a set finds,
+ * `liveByRepoId` the live project stored under each GitHub repository id.
  */
 function fakeStore(
-  options: { owner?: number | null; limitNow?: number; state?: EngineSettings } = {},
+  options: {
+    owner?: number | null
+    limitNow?: number
+    state?: EngineSettings
+    liveByRepoId?: Record<number, string>
+  } = {},
 ) {
   const calls: { name: string; args: unknown[] }[] = []
   const record = (name: string) => (...args: unknown[]) => {
@@ -83,6 +89,7 @@ function fakeStore(
   const store = {
     owner: () => Promise.resolve(options.owner === undefined ? 1 : options.owner),
     read: () => Promise.resolve(options.state ?? settings()),
+    liveProjectOfRepo: (id: number) => Promise.resolve(options.liveByRepoId?.[id] ?? null),
     setPause: record(`setPause`),
     setCeiling: record(`setCeiling`),
     setLoadLimits: record(`setLoadLimits`),
@@ -117,8 +124,21 @@ function fakeStore(
   return { store, calls }
 }
 
-const run = (line: string, store: SettingsStore) =>
-  main(line ? line.split(` `) : [], { store, now: () => NOW })
+/** GitHub answering every repository with `id`, or rejecting with `failure`; records each read. */
+function fakeGithub(id = 1, failure?: string) {
+  const reads: string[] = []
+  const github = {
+    repoIdentity: (repo: string) => {
+      reads.push(repo)
+      if (failure) return Promise.reject(new Error(failure))
+      return Promise.resolve({ id, name: repo })
+    },
+  }
+  return { github, reads }
+}
+
+const run = (line: string, store: SettingsStore, github = fakeGithub().github) =>
+  main(line ? line.split(` `) : [], { store, github, now: () => NOW })
 
 Deno.test(`no arguments prints every setting the store reads and exits 0`, async () => {
   const { store, calls } = fakeStore()
@@ -402,6 +422,7 @@ Deno.test(`command sets a signed-in account's command, its words joined by singl
   const { store, calls } = fakeStore({ owner: 7 })
   const outcome = await main([`set`, `command`, `claude-as`, `work`, `--account`, `work`], {
     store,
+    github: fakeGithub().github,
     now: () => NOW,
   })
   expect(outcome).toEqual({
@@ -423,6 +444,7 @@ Deno.test(`command of a non-Claude account exits 1 with nothing saved, whether i
     })
     const outcome = await main([`set`, `command`, ...value.split(` `), `--account`, `codex`], {
       store,
+      github: fakeGithub().github,
       now: () => NOW,
     })
     expect(outcome.code).toBe(1)
@@ -459,7 +481,7 @@ Deno.test(`a command with a control character, of an account not signed in, or w
   ]
   for (const [args, error] of cases) {
     const { store, calls } = fakeStore()
-    const outcome = await main(args, { store, now: () => NOW })
+    const outcome = await main(args, { store, github: fakeGithub().github, now: () => NOW })
     expect(outcome.code).toBe(1)
     expect((outcome.body as { error: string }).error).toContain(error)
     expect(calls).toEqual([])
@@ -511,14 +533,14 @@ Deno.test(`account-pause with a bad reason or end, off with an end, or an unknow
   ]
   for (const [args, error] of cases) {
     const { store, calls } = fakeStore()
-    const outcome = await main(args, { store, now: () => NOW })
+    const outcome = await main(args, { store, github: fakeGithub().github, now: () => NOW })
     expect(outcome.code).toBe(1)
     expect((outcome.body as { error: string }).error).toContain(error)
     expect(calls).toEqual([])
   }
   const { store, calls } = fakeStore()
   const longest = set(`x`, ...work, `--until`, `2027-11-28T20:00:00Z`)
-  expect((await main(longest, { store, now: () => NOW })).code).toBe(0)
+  expect((await main(longest, { store, github: fakeGithub().github, now: () => NOW })).code).toBe(0)
   expect(calls.length).toBe(1)
 })
 
@@ -540,4 +562,82 @@ Deno.test(`account-pause that returns not_found exits 1 with a refusal`, async (
   const outcome = await run(`set account-pause x --account work`, store)
   expect(outcome.code).toBe(1)
   expect((outcome.body as { error: string }).error).toContain(`work was not found`)
+})
+
+/** A value each per-project setting takes. */
+const PROJECT_VALUES: Record<string, string> = {
+  live: `on`,
+  review: `on`,
+  checks: `test`,
+  "merge-without-ci": `on`,
+  "merge-on-green": `on`,
+  stop: `broken`,
+  "lead-limit": `1`,
+  account: `personal`,
+  weight: `2`,
+  focus: `on`,
+}
+
+/** `seed` is shadow, and GitHub knows its repository by the id `ringmaster-next` is live under. */
+const TWINS = { liveByRepoId: { 7: `ringmaster-next` } }
+
+const ALIAS_REFUSAL = `spy4x/seed runs as "ringmaster-next"; use --project ringmaster-next; ` +
+  `nothing was saved`
+
+Deno.test(`every per-project setting through an alias of a live project is refused and writes nothing`, async () => {
+  expect(Object.keys(PROJECT_VALUES).sort()).toEqual(
+    Object.keys(SETTINGS).filter((name) => SETTINGS[name].perProject).sort(),
+  )
+  for (const [name, value] of Object.entries(PROJECT_VALUES)) {
+    for (const project of [`seed`, `spy4x/seed`]) {
+      const { store, calls } = fakeStore(TWINS)
+      const { github, reads } = fakeGithub(7)
+      const outcome = await run(`set ${name} ${value} --project ${project}`, store, github)
+      expect(outcome).toEqual({ code: 1, body: { success: false, error: ALIAS_REFUSAL } })
+      expect(reads).toEqual([`spy4x/seed`])
+      expect(calls).toEqual([])
+    }
+  }
+})
+
+Deno.test(`a set on a shadow project is refused and writes nothing when GitHub cannot be asked`, async () => {
+  const { store, calls } = fakeStore(TWINS)
+  const { github } = fakeGithub(7, `gh: HTTP 502`)
+  expect(await run(`set checks test --project seed`, store, github)).toEqual({
+    code: 1,
+    body: {
+      success: false,
+      error: `GitHub could not be asked whether spy4x/seed is another name of a live project: ` +
+        `gh: HTTP 502; nothing was saved`,
+    },
+  })
+  expect(calls).toEqual([])
+})
+
+Deno.test(`a shadow project with a repository of its own is set`, async () => {
+  const { store, calls } = fakeStore(TWINS)
+  const { github, reads } = fakeGithub(8)
+  expect((await run(`set checks test --project seed`, store, github)).code).toBe(0)
+  expect(reads).toEqual([`spy4x/seed`])
+  expect(calls.map(({ name }) => name)).toEqual([`setProjectChecks`])
+})
+
+Deno.test(`GitHub is not asked for a live project, a project with no repository, or with no live twin possible`, async () => {
+  const noRepo = settings()
+  noRepo.projects[1].repo = null
+  const allShadow = settings()
+  allShadow.projects[0].live = false
+  const cases: [string, EngineSettings][] = [
+    [`set checks test --project ringmaster-next`, settings()],
+    [`set checks test --project seed`, noRepo],
+    [`set checks test --project seed`, allShadow],
+    [`set ceiling 2`, settings()],
+    [``, settings()],
+  ]
+  for (const [line, state] of cases) {
+    const { store } = fakeStore({ ...TWINS, state })
+    const { github, reads } = fakeGithub(7, `must not be asked`)
+    expect((await run(line, store, github)).code).toBe(0)
+    expect(reads).toEqual([])
+  }
 })

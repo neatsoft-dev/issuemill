@@ -128,6 +128,8 @@ twice, once under each name, and a blocker under the new name looked like anothe
   registered name, the step changes nothing.
 - The ids and the moved rows are written in the pass's save step, at its end; until then the pass
   works with the rows under their registered names.
+- `engine:settings` refuses a per-project set on a shadow name of a live project's repository
+  ([Read and change the settings](homelab-engine-jobs.md#read-and-change-the-settings)).
 
 The queue's issue searches (`gh issue list --search`) also use the current name, since GitHub's
 search answers an empty list for an old one, with no error: the

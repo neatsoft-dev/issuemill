@@ -10,7 +10,8 @@
  *   moves an account with every project on it into a group.
  *
  * A set checks its value with the API's body and refuses with the API's messages, and the setter
- * writes the same row, audit row and change notice as a set from the page. Prints nothing itself;
+ * writes the same row, audit row and change notice as a set from the page. A per-project set on
+ * another name of a live project is refused; to know, it may ask GitHub. Prints nothing itself;
  * the entry script prints the outcome as one JSON line. Settings only: no env value or token is
  * read here.
  *
@@ -51,6 +52,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readProjectReview } from "@server/engine-review/settings.ts"
 import { ownUsage, readActivePause, readOwnProjects } from "@server/engine-queue/own-settings.ts"
+import type { GitHub } from "@server/engine-queue/github.ts"
 import {
   readAccountProviders,
   readOfferedAccounts,
@@ -150,6 +152,8 @@ export interface EngineSettings {
 export interface SettingsStore {
   /** The owner's user id: the oldest live administrator; `null` when there is none. */
   owner(): Promise<number | null>
+  /** The name of the live project stored under GitHub repository `id`; `null` when none is. */
+  liveProjectOfRepo(id: number): Promise<string | null>
   read(now: Date): Promise<EngineSettings>
   setPause(
     value: string | null,
@@ -235,6 +239,7 @@ export interface SettingsStore {
 /** What the command needs. */
 export interface SettingsCliDeps {
   store: SettingsStore
+  github: Pick<GitHub, "repoIdentity">
   now(): Date
 }
 
@@ -730,6 +735,8 @@ export async function main(
     const known = state.projects.map((one) => one.name).join(`, `)
     return fail(`unknown project "${project}"; one of: ${known}`)
   }
+  const alias = found ? await aliasRefusal(deps, state.projects, found) : null
+  if (alias !== null) return fail(alias)
   try {
     const change = await setting.set({
       store: deps.store,
@@ -748,6 +755,31 @@ export async function main(
     if (error instanceof Refusal) return fail(`${name}: ${error.message}`)
     throw error
   }
+}
+
+/**
+ * Why a set on `project` must be refused: GitHub knows its repository by the id a live project is
+ * stored under, so the set would change nothing that runs; or GitHub could not say. `null` when
+ * the set may go ahead. A live project, or one with no live project beside it, reads nothing.
+ */
+async function aliasRefusal(
+  { store, github }: SettingsCliDeps,
+  projects: readonly ProjectSettings[],
+  project: ProjectSettings,
+): Promise<string | null> {
+  const { repo, live } = project
+  if (live || repo === null || !projects.some((one) => one.live)) return null
+  let id: number
+  try {
+    id = (await github.repoIdentity(repo)).id
+  } catch (error) {
+    return `GitHub could not be asked whether ${repo} is another name of a live project: ` +
+      `${(error as Error).message}; nothing was saved`
+  }
+  const twin = await store.liveProjectOfRepo(id)
+  return twin === null
+    ? null
+    : `${repo} runs as "${twin}"; use --project ${twin}; nothing was saved`
 }
 
 /** The settings of every project with a page, in name order. */
@@ -808,6 +840,12 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
          WHERE role >= ${UserRole.ADMIN} AND deleted_at IS NULL AND blocked_at IS NULL
          ORDER BY id LIMIT 1`
       return row ? Number(row.id) : null
+    },
+    liveProjectOfRepo: async (id) => {
+      const [row] = await sql<{ project: string }[]>`
+        SELECT project FROM queue_projects
+         WHERE repo_id = ${id} AND NOT shadow ORDER BY project LIMIT 1`
+      return row?.project ?? null
     },
     read: async (now) => {
       const pause = await readActivePause(sql, now)

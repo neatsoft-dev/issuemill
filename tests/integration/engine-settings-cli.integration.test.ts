@@ -29,8 +29,13 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
   return Number(id)
 }
 
+/** GitHub knowing every repository by one id, as it does two names of a renamed one. */
+const github = {
+  repoIdentity: () => Promise.resolve({ id: 965065702, name: `acme/new-name` }),
+}
+
 const run = (sql: postgres.Sql, line: string) =>
-  main(line ? line.split(` `) : [], { store: sqlSettingsStore(sql), now: () => NOW })
+  main(line ? line.split(` `) : [], { store: sqlSettingsStore(sql), github, now: () => NOW })
 
 Deno.test(`engine:settings reads every setting and sets the ceiling as the oldest live administrator`, async () => {
   await withSchema(async (sql) => {
@@ -285,5 +290,35 @@ Deno.test(`engine:settings set review writes one row and one audit row, the read
     output(await run(sql, `set review off --project seed`))
     expect(await sql`SELECT project FROM project_reviews`).toEqual([])
     expect(await reviewed()).toEqual([{ name: `seed`, review: false }])
+  })
+})
+
+Deno.test(`engine:settings refuses a setting on another name of a live project until that project is shadow`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`
+      INSERT INTO projects_added (name, repo)
+      VALUES ('old-name', 'acme/old-name'), ('new-name', 'acme/new-name'), ('third', 'acme/third')`
+    await sql`
+      INSERT INTO queue_projects (project, shadow, repo_id, updated_at)
+      VALUES ('old-name', false, 965065702, now()), ('third', false, 1, now())`
+    const rows = () => sql`SELECT project FROM queue_projects ORDER BY project`
+
+    expect(await run(sql, `set checks test --project new-name`)).toEqual({
+      code: 1,
+      body: {
+        success: false,
+        error: `acme/new-name runs as "old-name"; use --project old-name; nothing was saved`,
+      },
+    })
+    expect(await rows()).toEqual([{ project: `old-name` }, { project: `third` }])
+    expect(await sql`SELECT event_kind FROM audit_events`).toEqual([])
+
+    output(await run(sql, `set checks test --project old-name`))
+    output(await run(sql, `set live off --project old-name`))
+    output(await run(sql, `set checks test --project new-name`))
+    expect(await rows()).toEqual(
+      [{ project: `new-name` }, { project: `old-name` }, { project: `third` }],
+    )
   })
 })

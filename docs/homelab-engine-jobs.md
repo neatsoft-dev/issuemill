@@ -597,7 +597,8 @@ progress finishes; stop it too with `systemctl --user stop issuemill-engine-upda
 
 `deno task engine:settings` reads and changes what the Limits and Priorities pages show, from a
 shell in the main checkout, with no session. It loads the database settings from the env file as
-`engine:dispatch` does, reaches only Postgres and prints one JSON line. With no arguments it prints
+`engine:dispatch` does, reaches Postgres (and GitHub through `gh`, only for the alias check below) and
+prints one JSON line. With no arguments it prints
 the settings: the pause, the ceiling, the load limits, the
 priorities, the accounts signed in, the accounts paused now, each account's last usage reading with its age in minutes and
 whether the queue trusts it, each project's live and review switches, required checks, stop, lead limit and
@@ -631,6 +632,13 @@ setting holds. The last three send only the field they change, so two of them ru
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
 engine-wide budget, and the message points to `set group-limit`.
+
+One repository can be registered under two names, such as before and after a GitHub rename
+([Renamed repositories](engine-queue.md#renamed-repositories)). A `--project` set on a shadow
+project is refused when GitHub gives its repository the id a live project is stored under: nothing
+is saved, and the message names the live project to use. When GitHub cannot be asked, the set is
+refused too. A live project is not checked, nor is one known only from its runs, with no registered
+repository.
 
 | Setting                                                                     | Value                                                   |
 | --------------------------------------------------------------------------- | ------------------------------------------------------- |
