@@ -2535,10 +2535,13 @@ export async function mergeGreen(
     const pinned = new Set(state && `plan` in state ? state.sources.map((source) => source.pr) : [])
     if (pinned.size) open.sort((a, b) => Number(pinned.has(b.pr)) - Number(pinned.has(a.pr)))
     // The change the last batch, merged or rejected, left out goes first: a pass may merge one PR.
-    const turn = state && `retryAt` in state && deps.now().getTime() < state.retryAt
-      ? state.turn
-      : undefined
-    const holdsTurn = (r: MergeCandidate) => Number(r.pr === turn?.pr && r.head === turn.head)
+    // Read at each use: `autoBatch` can give the turn to a change that must merge on its own.
+    const holdsTurn = (r: MergeCandidate) => {
+      const turn = state && `retryAt` in state && deps.now().getTime() < state.retryAt
+        ? state.turn
+        : undefined
+      return Number(r.pr === turn?.pr && r.head === turn.head)
+    }
     open.sort((a, b) => holdsTurn(b) - holdsTurn(a))
     const remaining = new Set(open)
     const answered = new Set<MergeCandidate>()
@@ -2697,6 +2700,8 @@ export async function mergeGreen(
     }
     // A conflict a fresh read did not find joined the end of the list.
     merging.sort(bySlot)
+    // `autoBatch` may have just given a PR behind main the turn: it takes the pass's base merge.
+    behind.sort((a, b) => redFixFirst(a.pr, b.pr) || holdsTurn(b.pr) - holdsTurn(a.pr))
     for (const [i, pr] of merging.entries()) {
       // A push hold costs no read, so it is logged even past the time limit.
       const held = deps.signal?.aborted ? undefined : deps.pushes.get(repo)

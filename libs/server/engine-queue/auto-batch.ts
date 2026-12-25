@@ -25,7 +25,10 @@ interface Active {
   reconciling?: boolean
   /** Only an answer from GitHub lifts a known owner hold, never a failed read. */
   ownerHeld?: boolean
-  /** A change this plan left out, which goes first once this batch lands or its code is rejected. */
+  /**
+   * A change this plan left out, which goes first once this batch lands or its code is rejected. A
+   * review that could not judge drops it: a change on `alone` gets the next turn instead.
+   */
   turn?: Turn
 }
 
@@ -162,7 +165,8 @@ export const RETRY_AFTER = 30 * 60_000
 
 /**
  * True reserves this pass for the batch. A failed, stale or expired batch gives singles a turn
- * immediately and a cooldown prevents the same broken combination from starving them.
+ * immediately and a cooldown prevents the same broken combination from starving them. With no
+ * cooldown and no turn, a ready change on `alone` gets the turn before the next plan.
  */
 export async function autoBatch(
   ports: BatchPorts,
@@ -173,7 +177,23 @@ export async function autoBatch(
   const { repo, kept, ready, inspect, now } = sweep
   const project = repo.split(`/`)[1]
   const log = (message: string) => sweep.log(`merge-green: ${repo} batch: ${message}`)
+  const alone = new Set(kept.alone)
+  const isAlone = ({ pr, head }: MergeCandidate) => alone.has(`${pr.split(`#`)[1]}@${head}`)
+  const batchable = (pr: MergeCandidate) => pr.checks.merging && pr.checks.required.length > 0
   if (state && `retryAt` in state) {
+    // With no cooldown and no turn, a change that must merge on its own goes before a new plan.
+    // Otherwise batches that keep naming changes would never let those merge.
+    if (state.retryAt === 0) {
+      for (const candidate of ready) {
+        if (!isAlone(candidate) || !batchable(candidate)) continue
+        if (await sweep.ownerHeld(candidate).catch(() => true)) continue
+        state.turn = { pr: candidate.pr, head: candidate.head }
+        state.retryAt = now().getTime() + MAX_AGE
+        await save(state)
+        log(`#${candidate.pr.split(`#`)[1]} merges on its own before the next batch`)
+        return false
+      }
+    }
     const { turn } = state
     const waiting = turn &&
       [...sweep.unsettled].find((r) => r.pr === turn.pr && r.head === turn.head)
@@ -245,9 +265,6 @@ export async function autoBatch(
     return merged || await fallback()
   }
   try {
-    const alone = new Set(kept.alone)
-    const isAlone = ({ pr, head }: MergeCandidate) => alone.has(`${pr.split(`#`)[1]}@${head}`)
-    const batchable = (pr: MergeCandidate) => pr.checks.merging && pr.checks.required.length > 0
     const eligible = ready.filter((pr) => batchable(pr) && !isAlone(pr))
     if (batch?.pr) {
       const status = await git.status(batch.plan, batch.pr, batch.required)

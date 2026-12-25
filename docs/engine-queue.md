@@ -1235,9 +1235,9 @@ fix for red main may merge on a failed push. The dispatcher remembers the tips o
 merges per repository used until it restarts, so a stale green result on any of them cannot
 release another merge.
 The pull requests merge in this order. The fix of a red main goes first. Next comes the change the
-last batch [left out](#reviewed-batches), while it still has its turn. Then comes the pull request
-whose review passed first, counted from its first gate marker: a marker posted later does not cost
-it that place.
+last batch [left out](#reviewed-batches), or one that must merge on its own, while it has its turn.
+Then comes the pull request whose review passed first, counted from its first gate marker: a marker
+posted later does not cost it that place.
 A [reviewed batch](#reviewed-batches) is not held for the push check: it merges once its own
 combined checks pass and main's newest finished result is green.
 PR checks continue independently.
@@ -1327,7 +1327,8 @@ The planner adds changes smallest first, so the combined diff stays within the r
 100,000 UTF-16 code units. A change that would pass it stays individual. After the batch merges,
 or its code review rejects it, one change it left out goes first: the next batch waits up to two
 hours, or until that change lands, moves or is held. A change left out because a review could not
-judge it counts too.
+judge it counts too. With no cooldown and no such turn, a ready change that must merge on its own
+gets the same turn.
 
 The dispatcher saves the pinned base, sources and combined head in `queue_batches`.
 One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
@@ -1365,8 +1366,10 @@ run's page, and never the reviewer's words.
 
 A reader that cannot pass names every PR that keeps it from passing: the code reader those with
 missing evidence, the design reader those with a visible change. Those exact heads stay out of
-later batches and merge on their own, through the individual gates, until their head changes. The
-rest of the batch is planned again on the next pass at the latest, with no cooldown. A warning
+later batches and merge on their own, through the individual gates, until their head changes.
+No cooldown follows, but one of them that is ready and not held by the owner goes first: the next
+batch waits up to two hours, or until it lands, moves or is held. With none, the rest of the batch
+is planned again on the next pass at the latest. A warning
 does not change this, except that a warned request for files fails the review. The readers run one
 at a time, so the PRs the design reader names are left out before any code reader starts. Each pass
 reads the design run again before the code run. An answer with no verdict that names no PR, or one
@@ -1389,8 +1392,8 @@ checks still apply. Each rejected head shares the ordinary two lead attempts. A 
 needs its own fresh gate and checks and can join a new batch with fresh reviews and combined CI.
 The rejection gives a change the plan left out the same turn as a merge does: it goes first, and
 the next batch waits for it up to two hours, so repaired changes cannot take every batch ahead of
-it. Individual merges and repair leads carry on meanwhile. With no change left out, the next batch
-can start at once.
+it. Individual merges and repair leads carry on meanwhile. With no change left out and none ready
+that must merge on its own, the next batch can start at once.
 
 The owner can put `manual` or `needs-decision` on the combined PR. While it is open, that holds
 both the batch and individual merges, even past expiry or when no source PR appears in a sweep.

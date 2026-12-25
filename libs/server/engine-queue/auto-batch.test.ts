@@ -9,6 +9,7 @@ import { MergeUnconfirmed } from "./batch-git.ts"
 import { batchReview } from "./batch-review.ts"
 import type { StarterDeps } from "./starter.ts"
 import { ghCli } from "./github.ts"
+import { MainMerged } from "./merge-main.ts"
 import {
   MERGE_LANES,
   type MergeCandidate,
@@ -188,7 +189,8 @@ const merged = (f: ReturnType<typeof fixture>) => f.singles().map((argv) => Numb
 /** Add reviewed changes after the two ordinary sources, leaving #3 for the combined PR. */
 function append(f: ReturnType<typeof fixture>, ...titles: string[]) {
   for (const title of titles) {
-    const n = f.candidates.length + 2
+    // Above every number still listed, so a PR added after one landed reuses none.
+    const n = Math.max(3, ...f.candidates.map((c) => Number(c.pr.split(`#`)[1]))) + 1
     const pr = `${repo}#${n}`
     const source = { ...f.candidates[0], pr, item: pr, title }
     f.candidates.push(source)
@@ -278,6 +280,9 @@ Deno.test(`#2339 a design name leaves its PR out before any code reader, which r
   expect(roles(starts)).toEqual([`design`])
   const named = JSON.stringify([{ pr: 2, path: `file.ts`, finding: `visible` }])
   answer(0, `NO VERDICT ${base} ${head}\n${named}`, `failed`)
+  await f.pass()
+  // #2 takes its turn to merge on its own, then the rest is planned again.
+  f.candidates.splice(1, 1)
   await f.pass()
   expect(f.plans).toEqual([[1, 2, 4], [1, 4]])
   expect(roles(starts)).toEqual([`design`, `design`])
@@ -617,25 +622,27 @@ Deno.test(`a left-out change that moved, or had its two hours, no longer holds o
   }
 })
 
-/** Answers `pr`'s prefetch with a green snapshot, whatever its fresh read says. */
-function greenSnapshot(f: ReturnType<typeof fixture>, pr: MergeCandidate) {
-  const view = f.gh.mergeViews.get(pr.pr) as Record<string, unknown>
-  const rollup = {
-    state: `SUCCESS`,
-    contexts: { nodes: [{ context: `ci`, state: `SUCCESS` }], pageInfo: { hasNextPage: false } },
-  }
-  const snapshot = {
-    ...view,
-    number: 4,
-    comments: { nodes: view.comments, pageInfo: { hasNextPage: false } },
-    commits: { nodes: [{ commit: { oid: pr.head, statusCheckRollup: rollup } }] },
-  }
+/** Answers each PR's prefetch with a green snapshot, whatever its fresh read says. */
+function greenSnapshot(f: ReturnType<typeof fixture>, ...prs: MergeCandidate[]) {
+  const views = prs.map((pr) => f.gh.mergeViews.get(pr.pr) as Record<string, unknown>)
+  const snapshots = prs.map((pr, i) => {
+    const rollup = {
+      state: `SUCCESS`,
+      contexts: { nodes: [{ context: `ci`, state: `SUCCESS` }], pageInfo: { hasNextPage: false } },
+    }
+    return [pr.pr, {
+      ...views[i],
+      number: Number(pr.pr.split(`#`)[1]),
+      comments: { nodes: views[i].comments, pageInfo: { hasNextPage: false } },
+      commits: { nodes: [{ commit: { oid: pr.head, statusCheckRollup: rollup } }] },
+    }] as const
+  })
   type Snapshots = Awaited<ReturnType<typeof f.ports.github.mergeSnapshots>>
   f.ports.github = {
     ...f.ports.github,
-    mergeSnapshots: async () => new Map([[pr.pr, snapshot]]) as unknown as Snapshots,
+    mergeSnapshots: async () => new Map(snapshots) as unknown as Snapshots,
   }
-  return view
+  return views[0]
 }
 
 Deno.test(`an owner hold on the left-out change ends its turn though its snapshot is green`, async () => {
@@ -1719,25 +1726,25 @@ function cannotJudge(...unjudgeable: number[]) {
 
 /** Publish and merge the reviewed batch in hand. */
 async function mergeBatch(f: ReturnType<typeof fixture>) {
+  const singles = f.singles().length
   await f.pass()
   f.batches.git.status = async () => `green`
   await f.pass()
   expect(f.events.slice(-2)).toEqual([`merge`, `cleanup`])
-  expect(f.singles()).toEqual([])
+  expect(f.singles()).toHaveLength(singles)
 }
 
 const two = `2@${`2`.repeat(40)}`
 
-Deno.test(`#2198 the PRs a review could judge land together, and the named one merges alone after`, async () => {
+Deno.test(`#2198 the named PR merges alone, then the PRs a review could judge are planned together`, async () => {
   const f = cannotJudge(2)
   await f.pass()
   await f.pass()
-  expect(f.plans).toEqual([[1, 2, 4], [1, 4]])
-  expect(f.stored()).toMatchObject({ alone: [two] })
-  await mergeBatch(f)
-  // #1 comes first in the queue, so only its turn puts #2 ahead.
-  await f.pass()
   expect(merged(f)[0]).toBe(2)
+  expect(f.stored()).toMatchObject({ alone: [two] })
+  f.candidates.splice(1, 1)
+  await f.pass()
+  expect(f.plans).toEqual([[1, 2, 4], [1, 4]])
   expect(f.log.join(`\n`)).not.toContain(`#2 held`)
 })
 
@@ -1745,7 +1752,6 @@ Deno.test(`#2198 a named PR with a new head joins the next plan`, async () => {
   const f = cannotJudge(2)
   await f.pass()
   await f.pass()
-  await mergeBatch(f)
   moveHead(f, f.candidates[1], `5`.repeat(40))
   await f.pass()
   expect(f.plans.at(-1)).toEqual([1, 2, 4])
@@ -1759,8 +1765,10 @@ Deno.test(`#2198 with fewer than two PRs left, they merge alone on the same pass
     await f.pass()
     expect(f.plans).toHaveLength(1)
     expect(merged(f).length).toBeGreaterThan(0)
-    expect(f.stored()).toMatchObject({ retryAt: 0 })
-    expect(f.stored()).not.toHaveProperty(`turn`)
+    expect(f.stored()).toMatchObject({
+      turn: { pr: `${repo}#1` },
+      retryAt: ROOM_NOW.getTime() + 2 * 3600_000,
+    })
     expect(f.stored()).not.toHaveProperty(`refused`)
   }
 })
@@ -1770,12 +1778,16 @@ Deno.test(`#2198 the named heads stay remembered through a landed, a failed and 
     const f = cannotJudge(2)
     await f.pass()
     await f.pass()
+    // #2 takes its turn and leaves the list, so the rest is planned again.
+    const [named] = f.candidates.splice(1, 1)
+    await f.pass()
     if (end === `landed`) await mergeBatch(f)
     else {
       f.batches.review = async () => end === `failed` ? `failed` : { rejected: [1] }
       await f.pass()
     }
     await f.pass()
+    expect(named.pr).toBe(`${repo}#2`)
     expect(f.stored()).toMatchObject({ alone: [two] })
   }
 })
@@ -1785,10 +1797,153 @@ Deno.test(`#2198 a second unjudged PR is added to the first`, async () => {
   append(f, `fix: update`)
   await f.pass()
   await f.pass()
+  f.candidates.splice(1, 1)
+  await f.pass()
   f.batches.review = async () => ({ unjudged: [4] })
   await f.pass()
-  expect(f.stored()).toMatchObject({ alone: [two, `4@${f.candidates[2].head}`] })
+  expect(f.stored()).toMatchObject({ alone: [two, `4@${f.candidates[1].head}`] })
+  f.candidates.splice(1, 1)
+  await f.pass()
   expect(f.plans.at(-1)).toEqual([1, 5])
+})
+
+/** Plan the batch and hear that its review could not judge a change. */
+async function unjudged(f: ReturnType<typeof fixture>) {
+  await f.pass()
+  await f.pass()
+}
+
+const manual = { labels: [{ name: `manual` }] }
+
+Deno.test(`#2370 an alone PR merges before the next batch is planned`, async () => {
+  const f = cannotJudge(2)
+  // #1 passed its gate earlier, so only #2's turn puts #2 ahead.
+  f.candidates[0].passedAt = `2026-11-01T00:00:00Z`
+  await unjudged(f)
+  expect(merged(f)[0]).toBe(2)
+  expect(f.plans).toEqual([[1, 2, 4]])
+  expect(f.stored()).toMatchObject({
+    turn: { pr: `${repo}#2`, head: f.candidates[1].head },
+    retryAt: ROOM_NOW.getTime() + 2 * 3600_000,
+    alone: [two],
+  })
+  expect(f.log).toContain(`merge-green: ${repo} batch: #2 merges on its own before the next batch`)
+  f.candidates.splice(1, 1)
+  await f.pass()
+  expect(f.plans.at(-1)).toEqual([1, 4])
+})
+
+Deno.test(`#2370 repeated NO VERDICT batches still land one alone PR each round`, async () => {
+  const f = cannotJudge()
+  f.batches.review = async (_, plan, previous) =>
+    previous ? { unjudged: [plan.included[0].pr] } : codeRun
+  for (let round = 0; round < 3; round++) {
+    append(f, `fix: update`)
+    const before = merged(f).length
+    await unjudged(f)
+    const named = f.plans.at(-1)![0]
+    expect(merged(f)[before]).toBe(named)
+    f.candidates.splice(f.candidates.findIndex((c) => c.pr === `${repo}#${named}`), 1)
+  }
+  expect(f.plans).toHaveLength(3)
+})
+
+Deno.test(`#2370 an alone PR that is not ready does not hold off the next plan`, async () => {
+  const f = cannotJudge(2)
+  await f.pass()
+  f.gh.mergeViews.set(`${repo}#2`, {
+    ...f.gh.mergeViews.get(`${repo}#2`) as object,
+    statusCheckRollup: [{ context: `ci`, state: `FAILURE` }],
+  })
+  await f.pass()
+  expect(f.plans.at(-1)).toEqual([1, 4])
+})
+
+/** #1 and #2 are left to merge alone, and two more stay for the next batch. */
+function twoAlone() {
+  const f = cannotJudge(1, 2)
+  append(f, `fix: update`)
+  return f
+}
+
+Deno.test(`#2370 an owner-held or unreadable alone PR passes the turn to the next`, async () => {
+  for (const answer of [`held`, `failed`]) {
+    const f = twoAlone()
+    await f.pass()
+    const view = greenSnapshot(f, f.candidates[0])
+    if (answer === `failed`) f.gh.mergeViews.delete(`${repo}#1`)
+    else f.gh.mergeViews.set(`${repo}#1`, { ...view, ...manual })
+    await f.pass()
+    expect(f.stored()).toMatchObject({ turn: { pr: `${repo}#2` } })
+    expect(merged(f)[0]).toBe(2)
+    expect(f.plans).toHaveLength(1)
+  }
+})
+
+Deno.test(`#2370 with every alone PR owner-held the next batch is planned at once`, async () => {
+  const f = twoAlone()
+  await f.pass()
+  const held = f.candidates.slice(0, 2)
+  greenSnapshot(f, ...held)
+  for (const { pr } of held) {
+    f.gh.mergeViews.set(pr, { ...f.gh.mergeViews.get(pr) as object, ...manual })
+  }
+  await f.pass()
+  expect(f.plans.at(-1)).toEqual([4, 5])
+})
+
+Deno.test(`#2370 the turn ends when its PR moves head or after two hours`, async () => {
+  for (const reason of [`new head`, `time`]) {
+    const f = cannotJudge(2)
+    await unjudged(f)
+    f.at(119)
+    await f.pass()
+    expect(f.plans).toHaveLength(1)
+    if (reason === `new head`) moveHead(f, f.candidates[1], `5`.repeat(40))
+    else f.at(120)
+    await f.pass()
+    expect(f.plans.at(-1)).toEqual(reason === `new head` ? [1, 2, 4] : [1, 4])
+  }
+})
+
+Deno.test(`#2370 a landed batch gives its turn to an alone PR that is still open`, async () => {
+  const f = cannotJudge(2)
+  await unjudged(f)
+  f.at(120)
+  await f.pass()
+  await mergeBatch(f)
+  expect(f.stored()).toMatchObject({ turn: { pr: `${repo}#2` } })
+})
+
+Deno.test(`#2370 with no alone list and no cooldown the next batch is planned at once`, async () => {
+  const f = fixture()
+  await publish(f)
+  cleanupFails(f, Infinity)
+  f.batches.git.status = async () => `merged`
+  await f.pass()
+  expect(f.stored()).toMatchObject({ retryAt: 0 })
+  expect(f.stored()).not.toHaveProperty(`alone`)
+  f.batches.git.status = async () => `pending`
+  await f.pass()
+  expect(f.plans).toHaveLength(2)
+})
+
+Deno.test(`#2370 a chosen PR behind main takes the pass's base merge`, async () => {
+  const f = cannotJudge(4)
+  for (const { pr } of f.candidates) {
+    f.gh.mergeViews.set(pr, {
+      ...f.gh.mergeViews.get(pr) as object,
+      mergeStateStatus: `BEHIND`,
+    })
+  }
+  const updated: string[] = []
+  await f.pass()
+  f.ports.mergeMain = async (pull) => {
+    updated.push(pull.branch)
+    return { kind: MainMerged.Pushed, head, lock: false }
+  }
+  await f.pass()
+  expect(updated).toEqual([`feat/${f.candidates[2].head}`])
 })
 
 /** Publish the batch, so the next pass reads its PR. */

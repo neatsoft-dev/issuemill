@@ -55,7 +55,7 @@ export async function pollBatch(
   const { turn, refused, alone } = state
   const cleanup = [...state.cleanup ?? [], { plan, pr: state.pr }]
   if (`unjudged` in answer) {
-    // Nothing landed, so there is no turn: the next plan works out what it leaves out.
+    // Nothing landed, so the plan's turn is dropped: `autoBatch` gives one to a change on `alone`.
     const named = members(plan.included.filter(({ pr }) => answer.unjudged.includes(pr)))
     const { rejected } = state
     const next = { rejected, cleanup, refused, alone: [...alone ?? [], ...named], retryAt: 0 }
