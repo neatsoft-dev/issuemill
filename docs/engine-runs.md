@@ -44,7 +44,7 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    ended while the machine shuts down (`systemctl is-system-running`, of the machine or the user,
    prints `stopping`) ends `stopped`, not `failed`, so its issue loses no attempt and starts again
    after the boot. A second `finish` changes and sends nothing. The unit's
-   `TimeoutStopSec` is 780 seconds: the rescue of a run with no answer may push for 10 minutes
+   `TimeoutStopSec` is 780 seconds: the rescue of a run's unpushed work may push for 10 minutes
    ([claims](engine-queue.md#claims)), and a `gh` read that hangs for its full 60 seconds must not
    get `finish` killed, nor may the removal of the run's containers (two docker calls of up to 30 seconds each); the same limit is how long systemd waits for the main process after a stop
    signal.

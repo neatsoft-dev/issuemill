@@ -1203,7 +1203,8 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
 /**
  * Stops run `id`. Without `now` it asks the run to wrap up and park, once: a stop-request event and
  * the flag file its hook reads; the supervisor stops it at once after {@link GRACEFUL_STOP_SEC}.
- * With `now` it stops the unit and waits for it to go.
+ * With `now` it stops the unit and waits for it to go. A stop that outlasts that wait is still ok
+ * once the run's row is closed: `finish` closes it before it pushes unpushed work (`rescue.ts`).
  */
 export async function stop(deps: EngineDeps, id: string, now: boolean): Promise<Outcome> {
   if (!await getRun(deps.sql, id)) return fail(`no run ${id}`, 2)
@@ -1220,7 +1221,11 @@ export async function stop(deps: EngineDeps, id: string, now: boolean): Promise<
     return ok({ id, status: `stopping`, graceSec: GRACEFUL_STOP_SEC })
   }
   const error = await stopNow(deps, id, `engine:run stop --now`, true)
-  if (error) return fail(`the stop failed: ${error}`)
+  if (error) {
+    const { status } = (await getRun(deps.sql, id))!
+    if (status === RunStatus.Running) return fail(`the stop failed: ${error}`)
+    return ok({ id, status: STATUS_NAMES[status] })
+  }
   // `finish` normally closes the row; if it never ran, the unit is gone now and this closes it.
   await activeRuns(deps)
   return ok({ id, status: STATUS_NAMES[(await getRun(deps.sql, id))!.status] })

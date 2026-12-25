@@ -1,8 +1,8 @@
 /**
- * Saves the work of a run that ended with no answer (docs/engine-queue.md, "Claims"): its finished
- * commits would otherwise sit only in a local worktree, and the next run would spend its time
- * building them again. Ported from the old engine's `src/run-rescue.ts`, with the same handoff
- * wording, since leads already read that format.
+ * Saves the work a run left unpushed when its end leaves the issue open (docs/engine-queue.md,
+ * "Claims"): its finished commits would otherwise sit only in a local worktree, and the next run
+ * would spend its time building them again. Ported from the old engine's `src/run-rescue.ts`, with
+ * the same handoff wording, since leads already read that format.
  *
  * @module
  */
@@ -40,6 +40,8 @@ export interface RescuedRun {
   cwd: string
   startedAt: Date
   events: string
+  /** The commits the run handed over for merging; a branch that holds one is not pushed. */
+  mergeHeads: string[]
 }
 
 /** Another run still going. `events` is its event log; `null`: the log could not be read. */
@@ -143,10 +145,24 @@ export function beforeDeadline(
   ])
 }
 
+/** What a rescue did with a run's unpushed commits. */
+export interface Rescued {
+  /** The handoff section: its heading and one line per worktree, or nothing to say. */
+  lines: string[]
+  /** The worktrees whose commits are known to be, or may be, only on this machine. */
+  unpushed: string[]
+}
+
+/** Why a branch is not pushed: the line to say, if any, and whether its commits are only local. */
+interface Blocker {
+  line: string | null
+  local: boolean
+}
+
 /**
- * Why a branch with no `origin/<branch>` ref must not be pushed, or `null` when it may be. Such a
- * branch may have been squash-merged and deleted on the remote, and a push would bring it back. A
- * branch with the ref needs no check: its push is a plain fast-forward.
+ * Why a branch must not be pushed, or `null` when it may be. A branch whose pull request merged may
+ * have been deleted on the remote, and a push would bring it back, also when a stale
+ * `origin/<branch>` ref is left. A merged pull request that holds HEAD leaves nothing to say.
  */
 async function pushBlocker(
   exec: Exec,
@@ -154,25 +170,34 @@ async function pushBlocker(
   path: string,
   branch: string,
   signal: AbortSignal,
-): Promise<string | null> {
-  const ref = `refs/remotes/origin/${branch}`
-  if ((await git(exec, path, [`rev-parse`, `--verify`, `--quiet`, ref])).success) return null
-  const failed = (why: string) =>
-    `the check for a merged pull request failed, so the commits exist only in that worktree. ${why}`
+): Promise<Blocker | null> {
+  const failed = (why: string) => ({
+    line:
+      `the check for a merged pull request failed, so the commits exist only in that worktree. ${why}`,
+    local: true,
+  })
   const argv = [`gh`, `pr`, `list`, `--repo`, repo, `--head=${branch}`, `--state`, `merged`]
   const found = await beforeDeadline(
     signal,
-    () => attempt(exec, [...argv, `--json`, `number`], signal),
+    () => attempt(exec, [...argv, `--json`, `number,headRefOid`], signal),
   )
   if (!found) return failed(`The check did not finish by the deadline.`)
   if (!found.success) return failed(`gh said: ${outputTail(found)}`)
   try {
     const merged = JSON.parse(found.stdout)
     if (!Array.isArray(merged)) return failed(`gh did not answer with a list.`)
-    return merged.length
-      ? `left as it is, because its pull request #${merged[0].number} already merged. ` +
-        `The remote branch stays deleted.`
-      : null
+    if (!merged.length) return null
+    for (const { headRefOid } of merged) {
+      // Only a full commit id reaches git; a commit git does not have counts as not holding HEAD.
+      if (typeof headRefOid !== `string` || !/^[0-9a-f]{40}$/.test(headRefOid)) continue
+      const held = await git(exec, path, [`merge-base`, `--is-ancestor`, `HEAD`, headRefOid])
+      if (held.success) return { line: null, local: false }
+    }
+    return {
+      line: `left as it is, because its pull request #${merged[0].number} already merged. ` +
+        `The remote branch stays deleted.`,
+      local: false,
+    }
   } catch {
     return failed(`gh did not answer with a list.`)
   }
@@ -187,9 +212,10 @@ export function runsText(active: readonly ActiveRun[]): string {
 }
 
 /**
- * Pushes the commits a run with no answer made in its own worktrees, and returns the handoff lines
- * that report it: a `## Unpushed work` heading and one line per worktree, or nothing when there is
- * nothing to say. It never throws: every failure becomes a line.
+ * Pushes the commits a run made in its own worktrees, and returns the handoff lines that report it
+ * (a `## Unpushed work` heading and one line per worktree, or nothing when there is nothing to say)
+ * with the worktrees whose commits are still only local. A list, count or time that cannot be read
+ * gives a line and no path. It never throws: every failure becomes a line.
  *
  * A worktree counts when it is linked to the main checkout `<code root>/<repo name>` of
  * `issue`'s repository, is on a branch other than `main` or `master`, and the run's `cwd` or its
@@ -197,9 +223,10 @@ export function runsText(active: readonly ActiveRun[]): string {
  * run. While an active run's log cannot be read, only the run's `cwd` is pushed, since that run may
  * be using any other worktree.
  *
- * A branch is pushed only when its tip was committed during the run, and never when it has no
- * `origin/<branch>` ref and its pull request already merged. The merged check and every push share
- * one deadline, `pushMs`.
+ * A branch is pushed only when its tip was committed during the run, never when it holds a commit
+ * of `run.mergeHeads` (a push would move the pull request past the gate), and never when its pull
+ * request already merged. The merged checks and every push share one deadline, `pushMs`; with 0,
+ * nothing is asked or pushed.
  */
 export async function rescueUnpushed(
   ports: RescuePorts,
@@ -207,13 +234,14 @@ export async function rescueUnpushed(
   run: RescuedRun,
   active: ActiveRun[],
   pushMs = RESCUE_PUSH_MS,
-): Promise<string[]> {
+): Promise<Rescued> {
   const { exec } = ports
   const repo = issue.split(`#`)[0]
   const main = checkoutOf(repo)
   const list = await git(exec, main, [`worktree`, `list`, `--porcelain`])
   if (!list.success) {
-    return [HEADING, `- Could not list the worktrees of ${main}: ${outputTail(list)}`]
+    const line = `- Could not list the worktrees of ${main}: ${outputTail(list)}`
+    return { lines: [HEADING, line], unpushed: [] }
   }
   const own = `${run.cwd}\n${ownToolInput(run.events)}`
   const taken = runsText(active)
@@ -225,8 +253,10 @@ export async function rescueUnpushed(
   // Git stores whole seconds, so a commit in the run's first second counts as made during it.
   const startedSec = Math.floor(run.startedAt.getTime() / 1000)
   // One deadline for the merged checks and the pushes: the unit's stop limit covers them together.
-  const signal = AbortSignal.timeout(pushMs)
+  // A timer of 0 would fire late enough for a push to start, so 0 is aborted from the start.
+  const signal = pushMs > 0 ? AbortSignal.timeout(pushMs) : AbortSignal.abort()
   const lines: string[] = []
+  const unpushed: string[] = []
   for (const tree of trees) {
     const where = `\`${tree.path}\` on branch \`${tree.branch}\``
     const path = tree.path!
@@ -254,19 +284,40 @@ export async function rescueUnpushed(
         `- ${where}: not pushed, because the log of active run ${unread.id} could not be read ` +
           `and that run may be using this worktree. The commits exist only in that worktree.`,
       )
-      continue
-    }
-    const blocker = await pushBlocker(exec, repo, path, tree.branch!, signal)
-    if (blocker) {
-      lines.push(`- ${where}: ${blocker}`)
+      unpushed.push(path)
       continue
     }
     const amount = `${commits} commit${commits === 1 ? `` : `s`}`
+    let held: string | undefined
+    for (const head of run.mergeHeads) {
+      // A commit git does not have fails the command: git refuses a push onto such a head anyway.
+      const found = await git(exec, path, [`merge-base`, `--is-ancestor`, head, `HEAD`])
+      if (found.success) held = head
+    }
+    if (held) {
+      lines.push(
+        `- ${where}: not pushed, because the run handed commit ${held.slice(0, 7)} of it over ` +
+          `for merging, and a push would hold that merge. Only that worktree holds its ${amount} ` +
+          `not on origin.`,
+      )
+      unpushed.push(path)
+      continue
+    }
+    // Past the deadline nothing is asked: the line below says no push started.
+    const blocker = signal.aborted
+      ? null
+      : await pushBlocker(exec, repo, path, tree.branch!, signal)
+    if (blocker) {
+      if (blocker.line) lines.push(`- ${where}: ${blocker.line}`)
+      if (blocker.local) unpushed.push(path)
+      continue
+    }
     if (signal.aborted) {
       lines.push(
         `- ${where}: the deadline passed before the push of ${amount} started, so they exist ` +
           `only in that worktree.`,
       )
+      unpushed.push(path)
       continue
     }
     // Fully qualified, so git never reads a branch named `+main` or `--mirror` as a force or an
@@ -281,8 +332,10 @@ export async function rescueUnpushed(
         `- ${where}: the push of ${amount} did not finish by the deadline, so it may or may not ` +
           `have reached the remote.`,
       )
+      unpushed.push(path)
       continue
     }
+    if (!pushed.success) unpushed.push(path)
     lines.push(
       pushed.success
         ? `- ${where}: ${amount} pushed to origin.`
@@ -290,7 +343,7 @@ export async function rescueUnpushed(
           `Git said: ${outputTail(pushed)}`,
     )
   }
-  return lines.length ? [HEADING, ...lines] : []
+  return { lines: lines.length ? [HEADING, ...lines] : [], unpushed }
 }
 
 /** What {@link rescueRun} needs from the host. */
@@ -302,8 +355,9 @@ export interface RescueDeps extends RescuePorts {
 }
 
 /**
- * Pushes what `run`, which ended with no answer on `issue`, left unpushed, and returns the lines
- * for the next run's handoff, with one note event per line under the heading. The other running
+ * Pushes what `run` left unpushed on `issue` ({@link rescueUnpushed}, with its deadline `pushMs`),
+ * and returns what it returns, with one note event per line under the heading. `mergeHeads` is
+ * {@link RescuedRun.mergeHeads}. The other running
  * runs' worktrees are left alone; when they cannot be listed, they count as one active run whose
  * log cannot be read. When this run's own log cannot be read, only its working folder is checked,
  * and a line says so. Never throws.
@@ -312,7 +366,9 @@ export async function rescueRun(
   deps: RescueDeps,
   run: Pick<Run, `id` | `cwd` | `startedAt`>,
   issue: string,
-): Promise<string[]> {
+  mergeHeads: string[],
+  pushMs?: number,
+): Promise<Rescued> {
   const read = (id: string) => deps.readEvents(id).catch(() => null)
   const others = await deps.sql<{ id: string; cwd: string }[]>`
     SELECT id, cwd FROM runs WHERE status = ${RunStatus.Running} AND id != ${run.id}`
@@ -321,8 +377,8 @@ export async function rescueRun(
     ? await Promise.all(others.map(async ({ id, cwd }) => ({ id, cwd, events: await read(id) })))
     : [{ id: `unknown`, cwd: ``, events: null }]
   const events = await read(run.id)
-  const rescued = { cwd: run.cwd, startedAt: run.startedAt, events: events ?? `` }
-  const lines = await rescueUnpushed(deps, issue, rescued, active)
+  const rescued = { cwd: run.cwd, startedAt: run.startedAt, events: events ?? ``, mergeHeads }
+  const { lines, unpushed } = await rescueUnpushed(deps, issue, rescued, active, pushMs)
   if (events === null) {
     if (!lines.length) lines.push(HEADING)
     lines.push(
@@ -333,5 +389,5 @@ export async function rescueRun(
   for (const line of lines.slice(1)) {
     await addEvent(deps.sql, run.id, RunEventKind.Note, line, deps.now()).catch(() => {})
   }
-  return lines
+  return { lines, unpushed }
 }

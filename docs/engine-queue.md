@@ -2356,23 +2356,38 @@ and a run settled late never reads a run that started after it.
 | `blocked`                                        | blocked               | the decision's question, `needs_owner` or S    | H or stored       |
 | `waiting`                                        | waiting               | S                                              | H or stored       |
 | `stopped`                                        | queued                | `stopped`                                      | H or stored       |
-| `limited`                                        | queued, no attempt    | `refused by its provider (usage limit or sign-in), no attempt spent` | H or stored; with no S and no H, stored plus the rescue's lines |
-| `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`                   | H or stored; with no S and no H, stored plus the rescue's lines |
+| `limited`                                        | queued, no attempt    | `refused by its provider (usage limit or sign-in), no attempt spent` | H or stored |
+| `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`                   | H or stored; with no S and no H, plus a line to inspect the run's events |
 | `done` on a design the owner has not approved, stored `failed` ([Design approval](#design-approval)) | failed attempt | `design not approved: <why>` | H or stored, plus the section that tells the next run to revise the design |
 
-A `failed`, `timeout`, `budget`, `turns` or `limited` run whose answer holds no summary and no handoff first
-has its unpushed work rescued (`rescue.ts`, ported from the old engine), so the next run does not
-build it again. Settling first extends the claim's lease to at least the unit's stop limit
+Every end that leaves the issue open (all of them but a `done` run on a closed issue) has its
+unpushed work rescued (`rescue.ts`, ported from the old engine), so the next run does not build it
+again. Settling first extends the claim's lease to at least the unit's stop limit
 (`TimeoutStopSec`, 780 seconds) ahead, so no tick hands the item to another run while the pushes
 run. A worktree counts when it is linked to `/srv/code/<repo name>`, is on a branch other than
 `main` or `master`, and the run's working folder or its own tool calls (never a tool result or a
 message) name it. A worktree another running run's working folder or tool calls name is left
 alone; while such a run's log cannot be read, only this run's own working folder is pushed. A
-branch is pushed only when its tip was committed at or after the run's start, never when it has no
-`origin/<branch>` ref and its pull request already merged, and always with a fully qualified
-refspec. The merged checks and the pushes share one 10-minute deadline. The outcome is a
-`## Unpushed work` section after the stored handoff, one line per worktree, and each line is also a
-note event on the run. A rescue that fails settles the item without the section.
+branch is pushed only when its tip was committed at or after the run's start, never when its pull
+request already merged (asked for every branch with unpushed commits, since a stale
+`origin/<branch>` ref can outlive a squash merge), and always with a fully qualified refspec. A
+branch that holds a commit a parked run handed over in `merge` is not pushed, since the push would
+move the pull request past the gate and hold the merge. A
+merged pull request whose head holds the branch's HEAD says nothing; commits past it get a line.
+The merged checks and the pushes share one 10-minute deadline, and while the machine shuts down
+nothing is asked or pushed. The outcome is a `## Unpushed work` section after the handoff the end
+keeps, one line per worktree, and each line is also a note event on the run. A rescue that fails
+settles the item without the section.
+
+A worktree's commits stay unpushed when the push is refused or misses the deadline, when the merged
+check fails, or when another run's log cannot be read. They also stay unpushed when the branch holds
+a commit that a parked run handed over for merging. A row that then ends queued with no
+`waits_on` starts its reason with `unpushed commits in <paths>: `. A usage-limit refusal and a
+[design refusal](#design-approval) keep their exact reasons. A `waiting` run that names nothing and
+nobody (no `waits_on` entry, no `needs_owner`, no `decision`) and whose issue holds no future
+start date is then a failed attempt, so a push refused every time cannot start runs for ever: the
+second one blocks the item. An issue that cannot be read keeps waiting, and so does every other
+`waiting` run; a `blocked` item stays blocked. These rows gain only the section.
 
 A parked run also stores its `waits_on`, its valid `merge` entries and its valid `watch` entries,
 and a waiting run its `waits_on`. Before a waiting run's item is updated, each issue in its `waits_on` that lies in a
@@ -2401,7 +2416,7 @@ clears the watches. One handoff costs at most 20 `gh` calls per tick for its pen
 
 The dispatcher may run `gh`, `git`, `deno`, `timeout`, `/usr/bin/cat`, `systemctl`, `systemd-run`
 and `claude`, `docker`, which removes the containers of a run whose unit ended without its `finish`,
-and nothing else; `git` pushes a dead run's unpushed work and a [pin bump](#pin-bump),
+and nothing else; `git` pushes a dead run's unpushed work ([Claims](#claims)) and a [pin bump](#pin-bump),
 which `deno` refreshes the lock for and `timeout` bounds. Beyond Postgres its own code reads only
 the account tokens file, the lead brief, the runs folder `~/.local/state/issuemill/runs` (a
 dead run's event log) and the pins folder `~/.local/state/issuemill/pins`, writes only those

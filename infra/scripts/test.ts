@@ -140,7 +140,7 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
     paths: [`apps/mpa/changelog-start.test.ts`],
   },
-  // The rescue of a run with no answer pushes with real git in a temporary home, and the close-out
+  // The rescue of a run's unpushed work pushes with real git in a temporary home, and the close-out
   // after a merge removes worktrees and branches there.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],

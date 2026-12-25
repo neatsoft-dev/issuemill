@@ -230,7 +230,7 @@ export function hostReadAccounts(env: EnvReader): () => Promise<string> {
     new TextDecoder().decode(await hostFiles.readText(accountsFile(env), ACCOUNTS_MAX_BYTES))
 }
 
-/** The longest event log the rescue of a run with no answer reads. */
+/** The longest event log the rescue of a run's unpushed work reads. */
 export const EVENTS_MAX_BYTES = 64 * 1024 * 1024
 
 /**
@@ -300,6 +300,8 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
   // start.
   const harness = harnessDir(env)
   install()
+  // `is-system-running` exits non-zero while stopping, so its output is read whatever the code.
+  const shuttingDown = () => systemdStopping((argv) => runCommand(argv))
   return {
     sql,
     runner: systemdRunner(),
@@ -331,15 +333,24 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
           push,
           // Without a home there is no main checkout to find the worktrees from.
           ...(home
-            ? { rescue: (ended, issue) => rescueRun({ ...rescue, home }, ended, issue) }
+            ? {
+              // Nothing is pushed while systemd stops, so a push never holds up a reboot.
+              rescue: async (ended, issue, mergeHeads) =>
+                rescueRun(
+                  { ...rescue, home },
+                  ended,
+                  issue,
+                  mergeHeads,
+                  await shuttingDown() ? 0 : undefined,
+                ),
+            }
             : {}),
         },
         run,
         refusal,
       ),
     designGate: designGate({ sql, github: ghCli(exec) }),
-    // `is-system-running` exits non-zero while stopping, so its output is read whatever the code.
-    shuttingDown: () => systemdStopping((argv) => runCommand(argv)),
+    shuttingDown,
     bootedAt: () => hostBootTime(),
     binDir: `${ROOT}/infra/bin`,
     docker: (args) =>

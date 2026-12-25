@@ -933,6 +933,36 @@ Deno.test(`stop --now closes the run itself once the unit is gone without a fini
   })
 })
 
+Deno.test(`stop --now is ok when the stop outlasts its wait after the run's row closed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const stopUnit = w.runner.stop
+    w.runner.stop = async (unit, options) => {
+      await stopUnit(unit, options)
+      // The unit's finish closes the row, then keeps pushing past systemctl's wait.
+      w.env.set(`SERVICE_RESULT`, `success`)
+      await finish(w.deps, id)
+      return { success: false, error: `the command timed out` }
+    }
+    const outcome = await stop(w.deps, id, true)
+    expect(outcome.body).toEqual({ success: true, output: { id, status: `stopped` } })
+  })
+})
+
+Deno.test(`stop --now fails when the stop fails and the run is still running`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.runner.stopResult = { success: false, error: `Failed to stop unit` }
+    const outcome = await stop(w.deps, id, true)
+    expect(outcome.body).toEqual({
+      success: false,
+      error: `the stop failed: Failed to stop unit`,
+    })
+  })
+})
+
 Deno.test(`a graceful stop writes the wrap-up flag and its event once`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)

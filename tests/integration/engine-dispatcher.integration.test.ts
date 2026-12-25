@@ -710,7 +710,8 @@ const noPush: SettleDeps[`push`] = () =>
 
 /**
  * Settles a run with this id, status and answer; GitHub says the issue is `open`, `rescue`, when
- * given, stands in for the push of a run with no answer, and `gh` answers the links.
+ * given, stands in for the push of the run's unpushed work, `gh` answers the links and `viewIssue`
+ * reads the issue for a start date.
  */
 const settleOf = (
   sql: postgres.Sql,
@@ -720,10 +721,11 @@ const settleOf = (
   isOpen: () => Promise<boolean> = () => Promise.resolve(true),
   rescue?: SettleDeps[`rescue`],
   gh: FakeGh = fakeGh(),
+  viewIssue: SettleDeps[`github`][`viewIssue`] = ghCli(gh.exec).viewIssue,
 ) =>
   settleRun({
     sql,
-    github: { ...ghCli(gh.exec), isOpen },
+    github: { ...ghCli(gh.exec), isOpen, viewIssue },
     now: () => NOW,
     push: noPush,
     ...(rescue ? { rescue } : {}),
@@ -1016,6 +1018,12 @@ const RESCUED = [
   `- \`${CWD}\` on branch \`fix/rescue\`: 2 commits pushed to origin.`,
 ]
 
+/** A rescue that pushed everything. */
+const pushed = { lines: RESCUED, unpushed: [] as string[] }
+
+/** A rescue whose push was refused. */
+const refused = { lines: RESCUED, unpushed: [CWD] }
+
 Deno.test(`a run with no answer extends its lease, is rescued and its brief names the branch`, async () => {
   await withSchema(async (sql) => {
     const id = uuidV7()
@@ -1029,7 +1037,7 @@ Deno.test(`a run with no answer extends its lease, is rescued and its brief name
       asked.push(run.id, run.cwd, run.startedAt, issue)
       lease = (await claimOf(sql)).lease_until
       ;[{ version }] = await sql`SELECT updated_at AS version FROM queue_items`
-      return RESCUED
+      return pushed
     })
     expect(asked).toEqual([id, CWD, NOW, ISSUE])
     expect(lease).toEqual(new Date(NOW.getTime() + STOP_TIMEOUT_SEC * 1000))
@@ -1050,6 +1058,32 @@ Deno.test(`a run with no answer extends its lease, is rescued and its brief name
   })
 })
 
+for (
+  const [status, heads] of [
+    [RunStatus.Parked, [`a`.repeat(40), `b`.repeat(40)]],
+    [RunStatus.Done, []],
+    [RunStatus.Waiting, []],
+    [RunStatus.Failed, []],
+  ] as const
+) {
+  Deno.test(`a ${STATUS_NAMES[status]} run's rescue gets ${heads.length} handed-over heads`, async () => {
+    await withSchema(async (sql) => {
+      const id = uuidV7()
+      await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+      const merge = [
+        { pr: `acme/shop#2`, head: `a`.repeat(40) },
+        { pr: `acme/shop#3`, head: `b`.repeat(40) },
+      ]
+      let passed: unknown
+      await settleOf(sql, id, status, { merge }, undefined, (_run, _issue, mergeHeads) => {
+        passed = mergeHeads
+        return Promise.resolve(pushed)
+      })
+      expect(passed).toEqual(heads)
+    })
+  })
+}
+
 Deno.test(`the rescue never shortens a lease that already runs longer`, async () => {
   await withSchema(async (sql) => {
     const id = uuidV7()
@@ -1058,7 +1092,7 @@ Deno.test(`the rescue never shortens a lease that already runs longer`, async ()
     let lease: Date | null = null
     await settleOf(sql, id, RunStatus.Timeout, null, undefined, async () => {
       lease = (await claimOf(sql)).lease_until
-      return []
+      return { lines: [], unpushed: [] }
     })
     expect(lease).toEqual(later)
     expect((await settledOf(sql)).handoff).toContain(`Failed run ${id} (timeout)`)
@@ -1069,24 +1103,100 @@ for (
   const [status, result] of [
     [RunStatus.Failed, { summary: `gave up` }],
     [RunStatus.Turns, { handoff: `Next: push fix/rescue` }],
-    [RunStatus.Done, null],
+    [RunStatus.Done, { summary: `S` }],
     [RunStatus.Parked, null],
     [RunStatus.Blocked, null],
     [RunStatus.Waiting, null],
     [RunStatus.Stopped, null],
   ] as const
 ) {
-  Deno.test(`a ${STATUS_NAMES[status]} run answering ${JSON.stringify(result)} is not rescued`, async () => {
+  Deno.test(`a ${STATUS_NAMES[status]} run answering ${JSON.stringify(result)} is rescued with no inspect line`, async () => {
     await withSchema(async (sql) => {
       const id = uuidV7()
       await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
       let called = 0
       await settleOf(sql, id, status, result, undefined, () => {
         called++
-        return Promise.resolve(RESCUED)
+        return Promise.resolve(pushed)
       })
-      expect(called).toBe(0)
-      expect((await settledOf(sql)).handoff ?? ``).not.toContain(`Unpushed work`)
+      expect(called).toBe(1)
+      const { handoff } = await settledOf(sql)
+      expect(handoff).toContain(`Unpushed work`)
+      expect(handoff).not.toContain(`Inspect its events`)
+    })
+  })
+}
+
+Deno.test(`a done run on a closed issue is not rescued`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    let called = 0
+    const closed = () => Promise.resolve(false)
+    await settleOf(sql, id, RunStatus.Done, { summary: `S` }, closed, () => {
+      called++
+      return Promise.resolve(refused)
+    })
+    expect(called).toBe(0)
+    expect((await settledOf(sql)).status).toBe(QueueStatus.Done)
+  })
+})
+
+Deno.test(`a reported run with unpushed commits is queued with them and its brief names them`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, PAST)
+    let lease: Date | null = null
+    const answer = { summary: `S`, handoff: `H` }
+    await settleOf(sql, id, RunStatus.Done, answer, undefined, async () => {
+      lease = (await claimOf(sql)).lease_until
+      return refused
+    })
+    expect(lease).toEqual(new Date(NOW.getTime() + STOP_TIMEOUT_SEC * 1000))
+    const row = await settledOf(sql)
+    expect(row).toMatchObject({
+      status: QueueStatus.Queued,
+      reason: `unpushed commits in ${CWD}: S`,
+      handoff: `H\n\n${RESCUED.join(`\n`)}`,
+      attempts: 0,
+      lease_until: null,
+    })
+    const brief = leadBriefText(`B`, (await readBriefItem(sql, ISSUE))!, NO_WHY, NO_FACTS)
+    expect(brief).toContain(`on branch \`fix/rescue\`: 2 commits pushed to origin.`)
+    await settleOf(sql, id, RunStatus.Done, answer, undefined, () => Promise.resolve(refused))
+    expect(await settledOf(sql)).toEqual(row)
+  })
+})
+
+for (
+  const [name, body, status, attempts] of [
+    [`no start date`, `Do it.`, QueueStatus.Queued, 1],
+    [`a future start date`, `Not before: 2999-01-01`, QueueStatus.Waiting, 0],
+    [`no readable issue`, null, QueueStatus.Waiting, 0],
+  ] as const
+) {
+  Deno.test(`a waiting run with unpushed commits and ${name} is settled as ${QueueStatus[status]}`, async () => {
+    await withSchema(async (sql) => {
+      const id = uuidV7()
+      await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+      const viewIssue = () =>
+        body === null
+          ? Promise.reject(new Error(`gh is down`))
+          : Promise.resolve({ body } as Awaited<ReturnType<SettleDeps[`github`][`viewIssue`]>>)
+      const rescue = () => Promise.resolve(refused)
+      await settleOf(
+        sql,
+        id,
+        RunStatus.Waiting,
+        { summary: `W` },
+        undefined,
+        rescue,
+        fakeGh(),
+        viewIssue,
+      )
+      const row = await settledOf(sql)
+      expect(row).toMatchObject({ status, attempts })
+      expect(row.handoff).toContain(`Unpushed work`)
     })
   })
 }

@@ -21,7 +21,8 @@ import { applyPlan } from "./apply-plan.ts"
 import type { GitHub } from "./github.ts"
 import { holdOnIdleStreak } from "./idle-hold.ts"
 import { afterAttempt, QueueStatus, type RunMerge } from "./queue.ts"
-import { issueRefs, projectOf, TEXT_MAX, waitRefs } from "./refs.ts"
+import { issueRefs, projectOf, startDateHold, TEXT_MAX, waitRefs } from "./refs.ts"
+import type { Rescued } from "./rescue.ts"
 import { pipelineAddress, pipelineUrl, type PipelineWatch } from "./wakes.ts"
 
 /** The reason of an item whose run its provider refused. */
@@ -136,7 +137,7 @@ const REFUSED_SECTION =
   `post a fresh decision with Approve as the first option, end blocked, and never close the ` +
   `issue before the owner approves.`
 
-/** The ends that count a failed attempt; with no answer, their unpushed work is rescued. */
+/** The ends that count a failed attempt. */
 const FAILED_ENDS: readonly RunStatus[] = [
   RunStatus.Failed,
   RunStatus.Timeout,
@@ -145,36 +146,64 @@ const FAILED_ENDS: readonly RunStatus[] = [
 ]
 
 /**
- * Whether `run` ended with no answer, so its unpushed work is rescued (`rescue.ts`): it failed,
- * timed out, hit its budget or turns, or was refused at the usage limit, and its answer holds no
- * summary and no handoff.
+ * Whether `run` failed, timed out, or hit its budget or turns, and its answer holds no summary and
+ * no handoff: its handoff tells the next run to read the events.
  */
-export function needsRescue(run: Pick<Run, `status` | `result`>): boolean {
+export function failedWithNoAnswer(run: Pick<Run, `status` | `result`>): boolean {
   const answer = readRunResult(run.result) ?? {}
-  return (FAILED_ENDS.includes(run.status) || run.status === RunStatus.Limited) &&
-    !filled(answer.summary) && !filled(answer.handoff)
+  return FAILED_ENDS.includes(run.status) && !filled(answer.summary) && !filled(answer.handoff)
 }
+
+/** A field of a run's answer that holds nothing: absent, `null`, `false` or a blank string. */
+const blank = (value: unknown) =>
+  value === undefined || value === null || value === false ||
+  (typeof value === `string` && !value.trim())
+
+/**
+ * Whether a waiting run's answer names nobody and nothing it waits on. It reads the answer as
+ * stored: a start date, a sentence or a malformed decision is still a wait, though {@link waitRefs}
+ * and `readRunResult` drop it.
+ */
+export function namesNoWait(result: Run[`result`]): boolean {
+  const waits = result?.waits_on
+  return blank(result?.needs_owner) && blank(result?.decision) &&
+    (Array.isArray(waits) ? waits.every(blank) : blank(waits))
+}
+
+/** A rescue that found nothing to say. */
+const NOTHING: Rescued = { lines: [], unpushed: [] }
 
 /**
  * The row `run`'s end leaves on `item`, or `null` for a run that has not ended. `issueOpen` is what
- * GitHub says of a `done` run's issue, `true` when it could not say. `rescued` holds the handoff
- * lines of the rescue of a run with no answer, added after the stored handoff. A `refusal` is why
- * `finish` stored a `done` run failed (`design-approval.ts`): it is the reason of that failed
- * attempt, and the handoff tells the next run what to do.
+ * GitHub says of a `done` run's issue, `true` when it could not say. A `refusal` is why `finish`
+ * stored a `done` run failed (`design-approval.ts`): it is the reason of that failed attempt, and
+ * the handoff tells the next run what to do.
+ *
+ * `rescued` is what the rescue of the run's unpushed work said (`rescue.ts`). Its lines are added
+ * after the handoff of every end that keeps one. With commits left unpushed, a row queued with no
+ * waits starts its reason with them, except a usage-limit or design refusal, whose reason is matched
+ * exactly elsewhere. A waiting run that names no wait ({@link namesNoWait}) and whose issue holds
+ * no future start date (`startHeld`) is then a failed attempt, so a refused push cannot start runs
+ * for ever.
  */
 export function settlement(
   run: Pick<Run, `status` | `result`>,
   item: ClaimedItem,
   issueOpen: boolean,
-  rescued: string[] = [],
+  rescued: Rescued = NOTHING,
   refusal: string | null = null,
+  startHeld = false,
 ): Settlement | null {
   const answer = readRunResult(run.result) ?? {}
   const summary = filled(answer.summary)
   const written = filled(answer.handoff)
   const kept = written ?? item.handoff
   const noAnswer = summary ?? `no answer`
-  const row = (over: Partial<Settlement>): Settlement => {
+  const unpushedReason = (reason: string | null) =>
+    [`unpushed commits in ${rescued.unpushed.join(`, `)}`, ...(reason === null ? [] : [reason])]
+      .join(`: `)
+  /** `prefix`: whether a queued row's reason may start with the unpushed commits. */
+  const row = (over: Partial<Settlement>, prefix = true): Settlement => {
     const merged = {
       status: QueueStatus.Queued,
       reason: summary,
@@ -186,11 +215,19 @@ export function settlement(
       watches: null,
       ...over,
     }
-    return { ...merged, reason: capped(merged.reason), handoff: capped(merged.handoff) }
+    const queued = merged.status === QueueStatus.Queued && merged.waitsOn.length === 0
+    const reason = prefix && queued && rescued.unpushed.length > 0
+      ? unpushedReason(merged.reason)
+      : merged.reason
+    // A done item has no handoff; every other end's handoff gains the rescue's lines.
+    const handoff = rescued.lines.length > 0 && merged.status !== QueueStatus.Done
+      ? handoffWith(merged.handoff, rescued.lines.join(`\n`))
+      : merged.handoff
+    return { ...merged, reason: capped(reason), handoff: capped(handoff) }
   }
-  const failed = (reason: string, handoff = kept) => {
+  const failed = (reason: string, handoff = kept, prefix = true) => {
     const attempts = item.attempts + 1
-    return row({ status: afterAttempt(attempts), reason, handoff, attempts })
+    return row({ status: afterAttempt(attempts), reason, handoff, attempts }, prefix)
   }
   switch (run.status) {
     case RunStatus.Running:
@@ -220,6 +257,10 @@ export function settlement(
     case RunStatus.Waiting: {
       const waitsOn = waitRefs(answer.waits_on, item.issue)
       if (waitsOn.length > 0) return row({ status: QueueStatus.Waiting, waitsOn })
+      if (rescued.unpushed.length > 0 && namesNoWait(run.result) && !startHeld) {
+        // Prefixed here, so the second attempt's blocked row names the worktrees too.
+        return failed(unpushedReason(summary), kept, false)
+      }
       // A newer issue update or 24 hours queue it again (`requeueReason`, `build.ts`): say so first.
       const wait =
         `waits until its issue changes or for 24 hours, its run named nothing it waits on`
@@ -229,19 +270,13 @@ export function settlement(
       return row({ reason: `stopped` })
     case RunStatus.Limited:
       // The limit refused it, not its work: no attempt, and its account waits for the reset.
-      return row({
-        reason: LIMITED_REASON,
-        handoff: rescued.length ? handoffWith(kept, rescued.join(`\n`)) : kept,
-      })
+      return row({ reason: LIMITED_REASON }, false)
     case RunStatus.Failed:
     case RunStatus.Timeout:
     case RunStatus.Budget:
     case RunStatus.Turns:
-      if (refusal) return failed(refusal, handoffWith(kept, REFUSED_SECTION))
-      return failed(
-        `${STATUS_NAMES[run.status]}: ${noAnswer}`,
-        rescued.length ? handoffWith(kept, rescued.join(`\n`)) : kept,
-      )
+      if (refusal) return failed(refusal, handoffWith(kept, REFUSED_SECTION), false)
+      return failed(`${STATUS_NAMES[run.status]}: ${noAnswer}`)
   }
 }
 
@@ -277,12 +312,20 @@ export interface SettleDeps {
   sql: postgres.Sql
   /**
    * Asks whether a done run's issue is still open, and links a waiting run's blockers with
-   * `linkBlockedBy`; a planning run's `related` relations are read with `blockerStates`.
+   * `linkBlockedBy`; a planning run's `related` relations are read with `blockerStates`, and
+   * `viewIssue` reads the start date of a waiting run's issue.
    */
-  github: Pick<GitHub, `isOpen` | `linkBlockedBy` | `blockerStates`>
+  github: Pick<GitHub, `isOpen` | `linkBlockedBy` | `blockerStates` | `viewIssue`>
   now(): Date
-  /** Pushes the unpushed work of a run with no answer on `issue`; returns its handoff lines. */
-  rescue?(run: Pick<Run, `id` | `cwd` | `startedAt`>, issue: string): Promise<string[]>
+  /**
+   * Pushes what a run left unpushed on `issue` (`rescueRun`). `mergeHeads` are the commits a parked
+   * run handed over for merging: a branch that holds one is not pushed.
+   */
+  rescue?(
+    run: Pick<Run, `id` | `cwd` | `startedAt`>,
+    issue: string,
+    mergeHeads: string[],
+  ): Promise<Rescued>
   /** Sends the push of an idle hold (`idle-hold.ts`). */
   push: Pusher
 }
@@ -294,9 +337,11 @@ export interface SettleDeps {
  * waiting or blocked one holds its project by it (`room.ts`), a queued one shows the lead's
  * `in-progress` label is still its own (`tick.ts`, `held`).
  *
- * A run with no answer ({@link needsRescue}) first has its claim's lease extended past the unit's
- * stop limit, so the tick cannot hand the item to another run while `rescue` pushes; its lines then
- * join the stored handoff. A `rescue` that throws settles the item without them.
+ * A run whose end leaves the issue open first has its claim's lease extended past the unit's stop
+ * limit, so the tick cannot hand the item to another run while `rescue` pushes what it left
+ * unpushed ({@link settlement}). A `rescue` that throws settles the item without it. A waiting run
+ * with unpushed commits that names no wait has its issue read for a start date; an issue that
+ * cannot be read keeps waiting.
  *
  * A waiting run's stored `waits_on` is linked on GitHub before the update ({@link linkWaits}), so
  * the issue's own update on GitHub does not queue the item again.
@@ -335,25 +380,36 @@ export async function settleRun(
     FROM queue_items WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
   if (!item) return
   const open = run.status === RunStatus.Done && await deps.github.isOpen(item.issue)
-  let rescued: string[] = []
-  if (deps.rescue && needsRescue(run)) {
+  let rescued = NOTHING
+  const leftOpen = run.status !== RunStatus.Running && (run.status !== RunStatus.Done || open)
+  if (deps.rescue && leftOpen) {
     const lease = new Date(deps.now().getTime() + STOP_TIMEOUT_SEC * 1000)
     await sql`UPDATE queue_items SET lease_until = GREATEST(lease_until, ${lease}),
         updated_at = ${deps.now()}
       WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
+    const mergeHeads = run.status === RunStatus.Parked
+      ? parseMerges(run.result?.merge).map(({ head }) => head)
+      : []
     try {
-      rescued = await deps.rescue(run, item.issue)
+      rescued = await deps.rescue(run, item.issue, mergeHeads)
     } catch {
       // Nothing here stops the item from settling: it settles without the lines.
     }
   }
-  if (FAILED_ENDS.includes(run.status) && needsRescue(run)) {
-    rescued = [
-      ...rescued,
-      `Failed run ${run.id} (${STATUS_NAMES[run.status]}). Inspect its events before retrying.`,
-    ]
+  if (failedWithNoAnswer(run)) {
+    const inspect = `Failed run ${run.id} (${
+      STATUS_NAMES[run.status]
+    }). Inspect its events before retrying.`
+    rescued = { ...rescued, lines: [...rescued.lines, inspect] }
   }
-  const row = settlement(run, item, open, rescued, refusal)
+  let startHeld = false
+  if (
+    run.status === RunStatus.Waiting && rescued.unpushed.length > 0 && namesNoWait(run.result)
+  ) {
+    const view = await deps.github.viewIssue(item.issue).catch(() => null)
+    startHeld = !view || startDateHold(view.body, deps.now()) !== null
+  }
+  const row = settlement(run, item, open, rescued, refusal, startHeld)
   if (!row) return
   // The pending clock starts at the park: a watch still running 3 hours later stops (`wakes.ts`).
   const pendingSince = deps.now().toISOString()

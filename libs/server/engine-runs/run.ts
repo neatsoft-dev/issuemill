@@ -146,7 +146,7 @@ export const DEADLINE_WRAP_SEC = 15 * 60
 export const DEADLINE_WRAP_MIN_DEADLINE_SEC = 2 * DEADLINE_WRAP_SEC
 
 /**
- * How long all the pushes of one run with no answer may take together (`engine-queue/rescue.ts`):
+ * How long all the pushes of one run's unpushed work may take together (`engine-queue/rescue.ts`):
  * a pre-push hook can run a full check. Here, so the unit's stop limit can outlast it without
  * engine-runs importing the queue.
  */

@@ -1670,6 +1670,7 @@ Deno.test(`a close-out parked on another repository's PR starts once that main i
         isOpen: () => Promise.resolve(false),
         linkBlockedBy: () => Promise.reject(new Error(`no links in this test`)),
         blockerStates: () => Promise.reject(new Error(`no links in this test`)),
+        viewIssue: () => Promise.reject(new Error(`no start date in this test`)),
       },
       now: () => NOW,
       push: () => Promise.resolve({ sent: true, detail: `sent` }),
