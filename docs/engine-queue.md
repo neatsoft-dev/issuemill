@@ -219,9 +219,10 @@ write of a queue row in the save step checks the row's version, its `updated_at`
 only when that is still what the pass read, or the pass's own start time, which every earlier write
 of the same pass stamps. Every writer of a queue row moves its `updated_at`, the alias rename and
 the rescue's lease extension included, so the check sees each change, with two exceptions. The
-reason a reopened design gets (`reopenRefused`, `design-approval.ts`) keeps `updated_at`, because a
-blocked row's `updated_at` is the key the owner's answer joins on (`answered.ts`); it runs under the
-lock and before the pass reads a row, so no pass overlaps it. The skip reasons of the save step keep
+reason a reopened design gets (`reopenRefused`, `design-approval.ts`) keeps `updated_at`, so that a
+blocked row keeps its `blocked_at`, the key the owner's answer joins on
+([Marked done](#marked-done)); it runs under the lock and before the pass reads a row, so no pass
+overlaps it. The skip reasons of the save step keep
 it too, and are checked the same way: a row changed during the pass keeps its last reason, and every
 other row gets its new one. The pass never inserts again a row another process deleted, and an item
 new to the pass loses to a row another process made for the same issue. The pass changes a carried
@@ -2874,11 +2875,14 @@ Mark done on Now's "Needs you" moves the queue too. A live Mark done (not undone
 `ask_answers.applied_at`) targets one of two things:
 
 - **A blocked item.** `queue_items` holds that issue blocked, and it is the same block the owner
-  saw: it was last changed at that moment (the answer's `blocked_since`), or the answer's
-  `blocked_reason` (the item's own `reason` when the owner answered; none stored for an item
-  without one) is the item's `reason` now, or its form after the carry-over
-  (`carried from the old queue, blocked: <reason>`). A later write moves the time and the carry-over
-  changes the reason, so the time alone lost the answer. An item blocked again for another reason,
+  saw: it was blocked at that moment (`queue_items.blocked_at`, the answer's `blocked_since`), or
+  the answer's `blocked_reason` (the item's own `reason` when the owner answered; none stored for an
+  item without one) is the item's `reason` now, or its form after the carry-over
+  (`carried from the old queue, blocked: <reason>`). A trigger keeps `blocked_at` for every writer:
+  the `updated_at` of the write that blocked the item, moved only by a later write that gives it
+  another reason and a new `updated_at`, and NULL while it is not blocked. The reason rule covers an
+  answer that holds another time of the same block: one stored before the column, or one given on the
+  old queue's row before the carry-over. An item blocked again for another reason,
   no longer blocked, or not in `queue_items` (a project in shadow mode, whose blocked items Now
   reads from the old `engine_queue`) is left alone, and the answer stays live. Now ties its row to
   the answer by the same rule. When the tick queues the item, it sets `applied_at` on every live

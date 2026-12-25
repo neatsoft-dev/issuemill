@@ -16,7 +16,7 @@ import {
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { answerRow } from "@server/engine-asks/+lib.ts"
 import { readAnswers, readWaiting } from "@server/engine-overview/waiting.ts"
-import { QueueStatus } from "@server/engine-queue/+lib.ts"
+import { applyDone, QueueStatus } from "@server/engine-queue/+lib.ts"
 import {
   crossSiteHeaders,
   sameOriginHeaders,
@@ -414,7 +414,7 @@ Deno.test(`readAnswers of Now's rows reads only their live answers, never one of
     const asks = listed.rows.flatMap((row) => row.askId ? [{ id: row.askId }] : [])
     const items = listed.rows.flatMap((row) =>
       row.askId === null && row.issue
-        ? [{ issue: row.issue, updatedAt: new Date(row.since), reason: null }]
+        ? [{ issue: row.issue, blockedAt: new Date(row.since), reason: null }]
         : []
     )
     const read = await readAnswers(app, asks, items)
@@ -796,9 +796,66 @@ Deno.test(`an applied Mark done leaves a later block with the same reason unansw
     expect((await client.answer({ issue: LIVE_ISSUE, since: LIVE_SINCE })).status).toBe(200)
     await sql`UPDATE ask_answers SET applied_at = ${NOW}`
     const later = `2026-11-13T09:30:00.000Z`
-    await sql`UPDATE queue_items SET updated_at = ${later} WHERE issue = ${LIVE_ISSUE}`
+    await blockAgain(sql, LIVE_ISSUE, `Needs a key`, later)
     expect(await nowRows(app)).toEqual([[`blocked`, `New ${LIVE_ISSUE}`, null]])
     expect((await client.answer({ issue: LIVE_ISSUE, since: later })).status).toBe(200)
+  })
+})
+
+/** Queues `issue`'s item again and then blocks it for `reason`, both at `at`. */
+async function blockAgain(sql: postgres.Sql, issue: string, reason: string, at: string) {
+  await sql`UPDATE queue_items SET status = ${QueueStatus.Queued}, reason = NULL,
+    updated_at = ${at} WHERE issue = ${issue}`
+  await sql`UPDATE queue_items SET status = ${QueueStatus.Blocked}, reason = ${reason},
+    updated_at = ${at} WHERE issue = ${issue}`
+}
+
+Deno.test(`Mark done still reaches a block whose row another write moved, with a reason or none`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await switchProject(sql, `shop`, false)
+    const bare = `acme/shop#9`
+    await queueItem(sql, LIVE_ISSUE)
+    await queueItem(sql, bare)
+    await sql`UPDATE queue_items SET reason = NULL WHERE issue = ${bare}`
+    await sql`UPDATE queue_items SET updated_at = ${NOW}`
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
+
+    for (const issue of [LIVE_ISSUE, bare]) {
+      expect((await client.answer({ issue, since: LIVE_SINCE })).status).toBe(200)
+      expect((await client.answer({ issue, since: LIVE_SINCE })).status).toBe(409)
+    }
+    expect(await nowRows(app)).toEqual([
+      [`blocked`, `New ${LIVE_ISSUE}`, `done`],
+      [`blocked`, `New ${bare}`, `done`],
+    ])
+    const lines = await sql.begin((tx) => applyDone(tx, NOW, new Set([LIVE_ISSUE, bare])))
+    expect([...lines].sort()).toEqual([`done applied: ${LIVE_ISSUE}`, `done applied: ${bare}`])
+    expect(await sql`SELECT status FROM queue_items`).toEqual([
+      { status: QueueStatus.Queued },
+      { status: QueueStatus.Queued },
+    ])
+  })
+})
+
+Deno.test(`an item unblocked and blocked again refuses the old answer, whatever the reason`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await switchProject(sql, `shop`, false)
+    const other = `acme/shop#9`
+    await queueItem(sql, LIVE_ISSUE)
+    await queueItem(sql, other)
+    const later = `2026-11-13T09:30:00.000Z`
+    await blockAgain(sql, LIVE_ISSUE, `Needs a key`, later)
+    await blockAgain(sql, other, `Needs a review`, later)
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
+    const before = await written(sql)
+
+    for (const issue of [LIVE_ISSUE, other]) {
+      expect((await client.answer({ issue, since: LIVE_SINCE })).status).toBe(409)
+    }
+    expect(await written(sql)).toEqual(before)
+    expect(await blockedRows(app)).toEqual([[LIVE_ISSUE, later], [other, later]])
   })
 })
 

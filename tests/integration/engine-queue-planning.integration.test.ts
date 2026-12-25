@@ -37,6 +37,7 @@ import {
   unreadClosing,
   waitsInQueue,
 } from "@server/engine-queue/+lib.ts"
+import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -2522,6 +2523,26 @@ Deno.test(`a refused alias delete is kept, and the registered row is still saved
     expect((await decisions(sql)).map((row) => [row.kind, row.issue])).toContainEqual([
       DecisionKind.Dropped,
       `${SHOP}#1`,
+    ])
+  })
+})
+
+Deno.test(`a replan leaves an unchanged blocked issue's row where it was`, async () => {
+  await withSchema(async (sql, app) => {
+    await liveShop(sql)
+    const since = new Date(NOW.getTime() - 3_600_000)
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, ${`${SHOP}#1`}, 'shop', 't', 'p1', 1, ${QueueStatus.Blocked},
+        'Needs a key', ${since}, ${since})`
+    await tick(deps(sql, github(issue(1, [`p1-critical`]))))
+    // The plan restamped the row, which is what used to turn it into a new one.
+    expect(await sql`SELECT status, reason, updated_at FROM queue_items`).toEqual([
+      { status: QueueStatus.Blocked, reason: `Needs a key`, updated_at: NOW },
+    ])
+    const { rows } = await readWaiting(app)
+    expect(rows.map((row) => [row.kind, row.issue, row.since])).toEqual([
+      [`blocked`, `${SHOP}#1`, since.toISOString()],
     ])
   })
 })

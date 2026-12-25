@@ -2565,6 +2565,9 @@ CREATE TABLE queue_items (
     -- The reason of the item's `skipped` decision in the last pass, or of that pass's stop when it
     -- ended before reaching the item. NULL when the pass did not skip it.
     skip_reason TEXT,
+    -- When the block began, which "Needs you" dates the row by (spy4x/issuemill#2272): NULL while
+    -- the item is not blocked. Only the trigger below writes it.
+    blocked_at TIMESTAMPTZ(3),
     CONSTRAINT queue_items_issue_check CHECK (issue ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'),
     CONSTRAINT queue_items_status_check CHECK (status BETWEEN 1 AND 6),
     CONSTRAINT queue_items_claim_check CHECK (status <> 4 OR (run_id IS NOT NULL AND lease_until IS NOT NULL)),
@@ -2572,6 +2575,29 @@ CREATE TABLE queue_items (
 );
 
 CREATE INDEX queue_items_by_rank ON queue_items (status, rank, issue);
+
+-- Sets blocked_at for every writer, whatever the statement passed for it. A new block is an item
+-- that becomes blocked, or a later write that gives a blocked one another reason. A reason changed
+-- at the same updated_at (a refused approval asked again) stays the same block.
+CREATE FUNCTION queue_items_blocked_at_keep() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.status <> 5 THEN
+        NEW.blocked_at := NULL;
+    ELSIF TG_OP = 'INSERT' OR OLD.status <> 5 THEN
+        NEW.blocked_at := NEW.updated_at;
+    ELSIF NEW.reason IS DISTINCT FROM OLD.reason AND NEW.updated_at <> OLD.updated_at THEN
+        NEW.blocked_at := NEW.updated_at;
+    ELSE
+        NEW.blocked_at := OLD.blocked_at;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER queue_items_blocked_at
+    BEFORE INSERT OR UPDATE ON queue_items
+    FOR EACH ROW EXECUTE FUNCTION queue_items_blocked_at_keep();
 
 -- One row per merged PR that asked for a release (spy4x/ringmaster-next#273). `source` is that PR
 -- (`owner/repo#n`), so recording it twice keeps one row. `issue` is the queue item, `recipe` the

@@ -39,7 +39,7 @@ const blocked = (over: Partial<BlockedRecord> = {}): BlockedRecord => ({
   title: `Fix sync`,
   reason: null,
   runId: OTHER_RUN,
-  updatedAt: at(1),
+  blockedAt: at(1),
   ...over,
 })
 
@@ -214,7 +214,7 @@ describe(`waitingRows`, () => {
     const options = [{ label: `A`, detail: `the quick way` }, { label: `B`, detail: `` }]
     const rows = waitingRows(
       [ask({ options }), ask({ kind: `action`, createdAt: at(3) })],
-      [blocked({ updatedAt: at(4) })],
+      [blocked({ blockedAt: at(4) })],
     )
     expect(rows.map((row) => [row.kind, row.options, row.context])).toEqual([
       [`decision`, options, `Some context`],
@@ -244,8 +244,16 @@ describe(`waitingRows`, () => {
     expect(row.options).toEqual([{ label: `A`, detail: `` }])
   })
 
+  it(`dates a blocked row and its push from the time its block began`, () => {
+    const pushes = [{ runId: RUN, at: at(2) }, { runId: RUN, at: at(5) }]
+    // The queue row was written again after the block began.
+    const item = { ...blocked({ blockedAt: at(4), runId: RUN }), updatedAt: at(9) }
+    const [row] = waitingRows([], [item], pushes)
+    expect([row.since, row.pushedAt]).toEqual([at(4).toISOString(), at(5).toISOString()])
+  })
+
   it(`keeps asks before blocked items of the same moment`, () => {
-    const rows = waitingRows([ask({ createdAt: at(1) })], [blocked({ updatedAt: at(1) })])
+    const rows = waitingRows([ask({ createdAt: at(1) })], [blocked({ blockedAt: at(1) })])
     expect(rows.map((row) => row.ask)).toEqual([true, false])
   })
 })
@@ -294,22 +302,22 @@ describe(`waitingRows answers`, () => {
   it(`gives a blocked item the answer of the block it is in, not of an earlier one`, () => {
     const done = answer({ issue: `acme/shop#7`, blockedSince: at(1) })
     expect(waitingRows([], [blocked()], [], [done])[0].answer?.kind).toBe(`done`)
-    expect(waitingRows([], [blocked({ updatedAt: at(3) })], [], [done])[0].answer).toBeNull()
+    expect(waitingRows([], [blocked({ blockedAt: at(3) })], [], [done])[0].answer).toBeNull()
     expect(
       waitingRows([], [blocked({ issue: `acme/shop#8` })], [], [done])[0].answer,
     ).toBeNull()
   })
 
-  it(`gives a blocked item re-stamped later with the reason the owner saw its answer`, () => {
+  it(`gives a blocked item dated later, with the reason the owner saw, its answer`, () => {
     const done = answer({ issue: `acme/shop#7`, blockedSince: at(1), blockedReason: `Needs a key` })
-    const later = blocked({ updatedAt: at(3), reason: `Needs a key` })
+    const later = blocked({ blockedAt: at(3), reason: `Needs a key` })
     expect(waitingRows([], [later], [], [done])[0].answer?.kind).toBe(`done`)
   })
 
   it(`gives a blocked item the carry-over re-stamped its answer`, () => {
     const done = answer({ issue: `acme/shop#7`, blockedSince: at(1), blockedReason: `Needs a key` })
     const carried = blocked({
-      updatedAt: at(3),
+      blockedAt: at(3),
       reason: fromOldQueue({ status: `blocked`, reason: `Needs a key` }),
     })
     expect(waitingRows([], [carried], [], [done])[0].answer?.kind).toBe(`done`)
@@ -317,11 +325,11 @@ describe(`waitingRows answers`, () => {
 
   it(`leaves a blocked item blocked again for another reason unanswered`, () => {
     const done = answer({ issue: `acme/shop#7`, blockedSince: at(1), blockedReason: `Needs a key` })
-    const again = blocked({ updatedAt: at(3), reason: `Needs a review` })
+    const again = blocked({ blockedAt: at(3), reason: `Needs a review` })
     expect(waitingRows([], [again], [], [done])[0].answer).toBeNull()
-    expect(waitingRows([], [blocked({ updatedAt: at(3) })], [], [done])[0].answer).toBeNull()
+    expect(waitingRows([], [blocked({ blockedAt: at(3) })], [], [done])[0].answer).toBeNull()
     const unsaid = answer({ issue: `acme/shop#7`, blockedSince: at(1) })
-    expect(waitingRows([], [blocked({ updatedAt: at(3), reason: `x` })], [], [unsaid])[0].answer)
+    expect(waitingRows([], [blocked({ blockedAt: at(3), reason: `x` })], [], [unsaid])[0].answer)
       .toBeNull()
   })
 })

@@ -40,7 +40,7 @@ const BLOCKED: BlockedRecord = {
   title: `Fix sync`,
   reason: `CI red`,
   runId: null,
-  updatedAt: at(0),
+  blockedAt: at(0),
 }
 
 /** Now's rows for the asks and blocked items, through `waitingRows`, as `needs_me` answers them. */
@@ -111,7 +111,7 @@ describe(`needsMe`, () => {
     const rows = answer(
       [done, ask(`a2`, {})],
       [BLOCKED, { ...BLOCKED, issue: `acme/shop#8` }],
-      [live({ askId: done.id }), live({ issue: BLOCKED.issue, blockedSince: BLOCKED.updatedAt })],
+      [live({ askId: done.id }), live({ issue: BLOCKED.issue, blockedSince: BLOCKED.blockedAt })],
     )
     expect(rows.map((row) => row.ask?.id ?? row.issue)).toEqual([
       `acme/shop#8`,

@@ -935,7 +935,7 @@ Deno.test(`Mark done of an item blocked again for another reason changes nothing
   })
 })
 
-Deno.test(`Mark done of an item whose block was only re-stamped queues it once`, async () => {
+Deno.test(`Mark done of an item dated later with the same reason queues it once`, async () => {
   await withSchema(async (sql) => {
     const made = await blockedDone(sql, { updatedAt: LATER })
     expect(await markDone(sql)).toEqual([`done applied: ${made.issue}`])
@@ -958,7 +958,7 @@ Deno.test(`Mark done of an item the carry-over re-stamped queues it once`, async
   })
 })
 
-Deno.test(`Mark done that saw no reason leaves an item re-stamped later blocked`, async () => {
+Deno.test(`Mark done that saw no reason leaves an item blocked at a later time blocked`, async () => {
   await withSchema(async (sql) => {
     await expectDoneUntouched(
       sql,

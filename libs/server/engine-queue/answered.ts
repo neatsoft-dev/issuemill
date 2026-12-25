@@ -82,14 +82,14 @@ export interface ReadyAnswers {
 
 /**
  * "The same block", for a Mark done of a blocked item (`ans`) and the item (`q`) it is joined to:
- * the item's `updated_at` is still the time the owner saw, or the answer stored a reason and the
- * item has it, as it is or as the carry-over writes it (`fromOldQueue`), because a later
- * write moves `updated_at` while the block stays. An item blocked again for another reason is a
- * new block. Now's `sameReason` (`engine-overview/waiting.ts`) matches by the same rule; change
- * them together.
+ * the item's `blocked_at` is the time the owner saw, or the answer stored a reason and the item has
+ * it, as it is or as the carry-over writes it (`fromOldQueue`), which covers an answer that holds
+ * another time of the same block: one stored before `blocked_at`, or given on the old queue's row
+ * before the carry-over. An item blocked again for another reason is a new block. Now's
+ * `sameReason` (`engine-overview/waiting.ts`) matches by the same rule; change them together.
  */
 const SAME_BLOCK = (sql: postgres.Sql | postgres.TransactionSql) =>
-  sql`(q.updated_at = ans.blocked_since OR (ans.blocked_reason IS NOT NULL
+  sql`(q.blocked_at = ans.blocked_since OR (ans.blocked_reason IS NOT NULL
     AND q.reason IN (ans.blocked_reason, ${CARRIED_PREFIX}::text || 'blocked: ' || ans.blocked_reason)))`
 
 /**

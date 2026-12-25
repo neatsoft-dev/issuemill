@@ -206,10 +206,10 @@ idempotency key acts once:
 | `engine.answer.undo` | `{ id }`, the answer's id                     | `{ id }`                         |
 
 A row's address is in Now's data: `askId` for an ask, and `issue` and `since` (the moment the item
-was blocked) for a blocked item. The answer also stores the item's own `reason` (`blocked_reason`;
-none when the item had none), so a write that moves the item's time, or the carry-over that
-prefixes its reason, leaves the answer on its row; an item blocked again for another reason is a
-new row that waits again ([Marked done](engine-queue.md#marked-done)).
+was blocked) for a blocked item, which stays the same while the item stays blocked for the same
+reason. The answer also stores the item's own `reason` (`blocked_reason`; none when the item had
+none), so the carry-over that prefixes it leaves the answer on its row; an item blocked again for
+another reason is a new row that waits again ([Marked done](engine-queue.md#marked-done)).
 `option` is the option's index, from 0, and `optionLabel` (up to 200 characters) the label the page
 showed for it. A re-read of the issue may rewrite an ask's options in place under the same id, so
 an answer whose `optionLabel` is no longer that option's label is refused; one without it is

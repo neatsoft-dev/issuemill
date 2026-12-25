@@ -618,6 +618,17 @@ describe(`answering in the dock`, () => {
     })
   }
 
+  it(`keeps the question and the typed note when the same blocked row is read again`, async () => {
+    const row = ask({ title: `Blocked`, kind: `blocked`, ask: false, askId: null, options: [] })
+    const dock = await mount({ rows: [row] })
+    await type(`Half a note`)
+    await dock.set({ rows: [{ ...row, title: `Renamed` }] })
+    expect(question()!.textContent).toBe(`Renamed`)
+    expect(document.querySelector<HTMLTextAreaElement>(`[data-e2e=dock-body] textarea`)?.value)
+      .toBe(`Half a note`)
+    expect(dock.calls.elsewhere).toBe(0)
+  })
+
   const body = () => one(`dock-body`)!.textContent!
   const COMMENT = `Posts it as a comment on ${isolate(`acme/ringmaster#191`)}.`
   const FILE = `Files your note as a new issue in ${isolate(`ringmaster`)}.`

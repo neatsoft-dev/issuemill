@@ -54,7 +54,8 @@ export interface BlockedRecord {
   title: string
   reason: string | null
   runId: string | null
-  updatedAt: Date
+  /** When its block began: `queue_items.blocked_at`, or `engine_queue.updated_at`. */
+  blockedAt: Date
 }
 
 /** An ask push the old engine sent, as read from `engine_pushes`. */
@@ -82,11 +83,11 @@ export const rowKey = (askId: string | null, issue: string | null, since: Date |
 
 /**
  * Whether `answer`, a blocked item's, was given to the block `item` is in: the same issue, and the
- * reason the owner saw is the item's reason now or the carry-over's form of it, so a write that
- * moved `updatedAt` leaves the answer in place. {@link readAnswers} reads by reason only answers
- * the tick has not applied, so a block after an applied Mark done waits unanswered. The tick's
- * Mark done (`SAME_BLOCK` in `engine-queue/answered.ts`) matches by the same rule; change them
- * together.
+ * reason the owner saw is the item's reason now or the carry-over's form of it, so an answer that
+ * holds another time of the same block (stored before `blocked_at`, or given on the old queue's row)
+ * stays in place. {@link readAnswers} reads by reason only answers the tick has not applied, so a
+ * block after an applied Mark done waits unanswered. The tick's Mark done (`SAME_BLOCK` in
+ * `engine-queue/answered.ts`) matches by the same rule; change them together.
  */
 const sameReason = (answer: AnswerRecord, item: BlockedRecord): boolean =>
   answer.askId === null && answer.issue === item.issue && answer.blockedReason !== null &&
@@ -95,19 +96,19 @@ const sameReason = (answer: AnswerRecord, item: BlockedRecord): boolean =>
 
 /**
  * The live answers (not undone) of `asks`, by their ids, and of `blocked`, by each item's issue
- * and the `updatedAt` it was blocked at, or the reason it has ({@link sameReason}); no query when
+ * and the `blockedAt` it was blocked at, or the reason it has ({@link sameReason}); no query when
  * both are empty. Only this instance's `ask_answers`, never the mirrored tables: the old engine
  * must not see an answer.
  */
 export async function readAnswers(
   sql: postgres.Sql,
   asks: readonly { id: string }[],
-  blocked: readonly { issue: string; updatedAt: Date; reason: string | null }[],
+  blocked: readonly { issue: string; blockedAt: Date; reason: string | null }[],
 ): Promise<AnswerRecord[]> {
   if (asks.length === 0 && blocked.length === 0) return []
   const askIds = asks.map((ask) => ask.id)
   const issues = blocked.map((item) => item.issue)
-  const sinces = blocked.map((item) => item.updatedAt.toISOString())
+  const sinces = blocked.map((item) => item.blockedAt.toISOString())
   const reasons = blocked.map((item) => item.reason)
   return await sql<AnswerRecord[]>`
     SELECT id, ask_id AS "askId", issue, blocked_since AS "blockedSince",
@@ -216,12 +217,12 @@ export function waitingRows(
       reason: item.reason ?? BLOCKED_REASON,
       options: [],
       context: ``,
-      since: item.updatedAt.toISOString(),
+      since: item.blockedAt.toISOString(),
       ask: false,
-      pushedAt: firstPushAt(pushes, item.runId, item.updatedAt),
+      pushedAt: firstPushAt(pushes, item.runId, item.blockedAt),
       askId: null,
       answer: shown(
-        live.get(rowKey(null, item.issue, item.updatedAt)) ??
+        live.get(rowKey(null, item.issue, item.blockedAt)) ??
           answers.find((answer) => sameReason(answer, item)),
       ),
     })
@@ -344,12 +345,12 @@ export async function readWaiting(
   // A live project's blocked items come from the new engine's queue only, any other project's
   // from the old engine's frozen one only.
   const blocked = await sql<(BlockedRecord & { project: string; own: boolean })[]>`
-    SELECT issue, title, reason, run_id AS "runId", updated_at AS "updatedAt", project, TRUE AS own
+    SELECT issue, title, reason, run_id AS "runId", blocked_at AS "blockedAt", project, TRUE AS own
     FROM queue_items WHERE status = ${QueueStatus.Blocked}
     UNION ALL
     SELECT issue, title, reason, run_id, updated_at, '', FALSE
     FROM engine_queue WHERE status = 'blocked'
-    ORDER BY "updatedAt", issue`
+    ORDER BY "blockedAt", issue`
     .then((rows) =>
       rows.flatMap(({ project: column, own, ...row }) => {
         const name = own ? column : projectOf(row.issue, ``, ``)
