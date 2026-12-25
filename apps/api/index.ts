@@ -57,6 +57,7 @@ import {
 import { readPushStatus } from "@server/engine-pushes/+lib.ts"
 import { readRunPage } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
@@ -379,6 +380,7 @@ app.route(
         await projectOverviews.get(name),
         await readGroupScope(sql, viewer.id, viewer.role),
         await readProjectGroups(sql),
+        await readProjectNames(sql),
       ),
     // Limits and Projects show the selected group's rows, and every group as the choices.
     projects: async (now, viewer, group) => {

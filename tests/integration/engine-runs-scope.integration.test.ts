@@ -8,7 +8,7 @@ import {
   readEngineOverview,
   viewerOverview,
 } from "@server/engine-overview/read-overview.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { readRunList, readRunPage } from "@server/engine-overview/runs.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
@@ -259,8 +259,133 @@ Deno.test(`a run's previous and next skip the runs out of scope, and are null wh
   })
 })
 
-Deno.test(`GET /engine/runs/:id answers 404 RUN_NOT_FOUND to an operator for another group's run`, async () => {
-  await withWorld(async ({ app, operator }) => {
+/** Issues of G1's `shop`, G2's `site` and `notes` of no group, in the text and lists of every run. */
+const NAMED = `acme/shop#5, acme/site#6, https://github.com/acme/site/pull/7#issuecomment-1, site#8`
+const HIDDEN = `another group's issue`
+const CUT = `acme/shop#5, ${HIDDEN}, ${HIDDEN}, ${HIDDEN}`
+
+/** Makes {@link RUNS}' `shop` and `oldShop` name issues of G2 everywhere a run's page shows any. */
+async function nameOtherGroups(sql: postgres.Sql): Promise<void> {
+  const result = sql.json({
+    summary: NAMED,
+    prs: [`https://github.com/acme/site/pull/7`, `https://github.com/acme/shop/pull/5`],
+    needs_owner: NAMED,
+    injection: NAMED,
+    noticed: [NAMED],
+    alert: NAMED,
+    good_news: NAMED,
+    handoff: NAMED,
+    waits_on: [`acme/site#6`, `acme/shop#5`],
+    order: [`acme/shop#5`, `acme/site#6`],
+    relations: [
+      { from: `acme/shop#1`, to: `acme/site#6`, kind: `blocked_by`, reason: `hidden` },
+      { from: `acme/shop#1`, to: `acme/shop#5`, kind: `related`, reason: NAMED },
+    ],
+  })
+  const { shop, oldShop, oldSite } = RUNS
+  await sql`UPDATE runs SET result = ${result}, name = ${NAMED}, activity = ${NAMED}
+    WHERE id = ${shop.id}`
+  await sql`UPDATE engine_runs SET result = ${result}, name = ${NAMED}, activity = ${NAMED},
+    parent = ${oldSite.id} WHERE id = ${oldShop.id}`
+  for (const issue of [shop.issue, oldShop.issue]) {
+    for (const to of [`acme/site#6`, `acme/shop#5`]) {
+      await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at)
+        VALUES (${issue}, ${to}, 'blocked_by', true, ${NOW})`
+    }
+  }
+  for (const [i, kind] of [RunEventKind.Note, RunEventKind.MessageRequest].entries()) {
+    await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+      VALUES (${`01a1cd00-0000-7000-8000-00000000010${i}`}, ${shop.id}, ${NOW}, ${kind}, ${NAMED})`
+  }
+  await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+    VALUES (1, ${oldShop.id}, ${NOW}, 'note', ${NAMED})`
+  await sql`INSERT INTO engine_lessons (id, run_id, at, kind, detail)
+    VALUES ('01a1cd00-0000-7000-8000-000000000110', ${oldShop.id}, ${NOW}, 'slow', ${NAMED})`
+  await sql`INSERT INTO asks (id, project, issue, run_id, source, kind, question, context, created_at)
+    VALUES ('01a1cd00-0000-7000-8000-000000000120', 'shop', ${shop.issue}, ${shop.id},
+      ${`run:${shop.id}`}, 'action', ${NAMED}, ${NAMED}, ${NOW})`
+}
+
+Deno.test(`a run's page names no issue of a group its reader is not in, for a run of either engine (#2045)`, async () => {
+  await withWorld(async ({ sql, app, operator, admin }) => {
+    await nameOtherGroups(sql)
+    for (const [id, role] of [[operator, UserRole.OPERATOR], [admin, UserRole.ADMIN]] as const) {
+      const scope = await readGroupScope(app, id, role)
+      const own = await readEngineRun(app, RUNS.shop.id, NOW, scope)
+      const old = await readEngineRun(app, RUNS.oldShop.id, NOW, scope)
+      for (const page of [own, old]) {
+        expect(page).toMatchObject({
+          name: CUT,
+          activity: CUT,
+          links: [{ issue: `acme/shop#5` }],
+          report: {
+            summary: CUT,
+            needsOwner: CUT,
+            injection: CUT,
+            noticed: [CUT],
+            alert: CUT,
+            goodNews: CUT,
+            handoff: CUT,
+            prs: [`https://github.com/acme/shop/pull/5`],
+            waitsOn: [`acme/shop#5`],
+            order: [`acme/shop#5`],
+            relations: [{ to: `acme/shop#5`, reason: CUT }],
+          },
+        })
+        expect(JSON.stringify(page)).not.toContain(`site`)
+      }
+      expect(own).toMatchObject({
+        events: [{ detail: CUT }],
+        messages: [{ text: CUT }],
+        needsYou: [{ title: CUT, reason: CUT }],
+      })
+      expect(old).toMatchObject({
+        events: [{ detail: CUT }],
+        lessons: [{ detail: CUT }],
+        parent: { id: RUNS.oldSite.id, issue: null },
+      })
+    }
+  })
+})
+
+Deno.test(`an administrator in every group reads the host's page of each run, which names every issue (#2045)`, async () => {
+  await withWorld(async ({ sql, app, admin }) => {
+    await nameOtherGroups(sql)
+    await joinEngineGroup(sql, admin, await otherGroup(sql))
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    for (const { id } of Object.values(RUNS)) {
+      expect(await readEngineRun(app, id, NOW, scope)).toEqual(
+        await readEngineRun(app, id, NOW, null),
+      )
+    }
+    const host = await readEngineRun(app, RUNS.shop.id, NOW, null)
+    expect(host).toMatchObject({ name: NAMED, report: { waitsOn: [`acme/site#6`, `acme/shop#5`] } })
+    expect(host?.links).toHaveLength(2)
+  })
+})
+
+Deno.test(`a run of a project of no group keeps its own project's issues for an operator who sees it through its account (#2045)`, async () => {
+  await withWorld(async ({ sql, app, operator }) => {
+    const { id, issue } = RUNS.notesOwn
+    const result = {
+      summary: `${issue} after acme/notes#9 and acme/site#6`,
+      waits_on: [`acme/notes#9`],
+    }
+    await sql`UPDATE runs SET result = ${sql.json(result)} WHERE id = ${id}`
+    await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at)
+      VALUES (${issue}, 'acme/notes#9', 'related', true, ${NOW})`
+    const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
+    expect(await readEngineRun(app, id, NOW, scope)).toMatchObject({
+      issue,
+      links: [{ issue: `acme/notes#9` }],
+      report: { summary: `${issue} after acme/notes#9 and ${HIDDEN}`, waitsOn: [`acme/notes#9`] },
+    })
+  })
+})
+
+Deno.test(`GET /engine/runs/:id answers 404 RUN_NOT_FOUND to an operator for another group's run, and names none of its issues`, async () => {
+  await withWorld(async ({ sql, app, operator }) => {
+    await nameOtherGroups(sql)
     const unused = () => Promise.reject(new Error(`not read here`))
     const route = createEngineRoute({
       auth: testSessionGuards(),
@@ -297,12 +422,17 @@ Deno.test(`GET /engine/runs/:id answers 404 RUN_NOT_FOUND to an operator for ano
     const hidden = await get(RUNS.siteFirst.id)
     expect(hidden.status).toBe(404)
     expect((await hidden.json()).error.message).toBe(RUN_NOT_FOUND)
-    expect((await get(RUNS.shop.id)).status).toBe(200)
+    const shown = await get(RUNS.shop.id)
+    expect(shown.status).toBe(200)
+    const body = await shown.text()
+    expect(body).toContain(HIDDEN)
+    expect(body).not.toContain(`site`)
   })
 })
 
-Deno.test(`the admin app answers an operator and an administrator the main app's read of each run, and the 404 of a missing run for another group's (#1975)`, async () => {
-  await withWorld(async ({ app, operator, admin }) => {
+Deno.test(`the admin app answers an operator and an administrator the main app's read of each run, and the 404 of a missing run for another group's (#1975), naming none of its issues (#2045)`, async () => {
+  await withWorld(async ({ sql, app, operator, admin }) => {
+    await nameOtherGroups(sql)
     const routes = engineAdminModule.routes({
       sql: app,
       limit: (async (_c, next) => await next()) satisfies MiddlewareHandler<APIContext>,
@@ -327,7 +457,9 @@ Deno.test(`the admin app answers an operator and an administrator the main app's
       for (const name of Object.keys(RUNS) as Name[]) {
         const page = await readEngineRun(app, RUNS[name].id, NOW, scope)
         const answer = page ? { status: 200, body: JSON.parse(JSON.stringify(page)) } : missing
-        expect({ name, ...await get(RUNS[name].id) }).toEqual({ name, ...answer })
+        const got = await get(RUNS[name].id)
+        expect({ name, ...got }).toEqual({ name, ...answer })
+        expect(JSON.stringify(got)).not.toContain(`site`)
         if (page) names.push(name)
       }
     }

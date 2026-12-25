@@ -162,6 +162,76 @@ Deno.test(`an answer with no scope, the host's, is stored for a project of any g
   })
 })
 
+/** A decision of project `shop` on its blocked item, its one option `label`; answers its id. */
+async function shopDecision(sql: postgres.Sql, label: string): Promise<string> {
+  const id = uuidV7()
+  const options = [{ label, detail: `` }]
+  await sql`INSERT INTO asks (id, project, issue, source, kind, question, options, created_at)
+    VALUES (${id}, 'shop', ${ISSUE}, 'ask:session', 'decision', 'Which first?', ${
+    sql.json(options)
+  }, ${SINCE})`
+  return id
+}
+
+/** An administrator of the engine's group, which has `shop`; `site` is the client's. */
+async function shopAdministrator(sql: postgres.Sql): Promise<number> {
+  const admin = await administrator(sql)
+  await onAccount(sql, `shop`, `own`)
+  await joinEngineGroup(sql, admin)
+  await accountInGroup(sql, `client`, await otherGroup(sql))
+  await onAccount(sql, `site`, `client`)
+  return admin
+}
+
+Deno.test(`an option whose label the run's page shortened is answered by that label, and stored in full (#2045)`, async () => {
+  const label = `Wait for acme/site#6`
+  const cut = `Wait for another group's issue`
+  for (const optionLabel of [cut, label, undefined]) {
+    await withSchema(async (sql, app) => {
+      const admin = await shopAdministrator(sql)
+      const askId = await shopDecision(sql, label)
+      const response = await api(app, admin).answer({
+        askId,
+        option: 0,
+        ...(optionLabel === undefined ? {} : { optionLabel }),
+      })
+      expect(response.status).toBe(200)
+      // A page that sent no label is not told the full one.
+      expect((await response.json()).option).toBe(optionLabel ?? cut)
+      const { answers, audit } = await written(sql)
+      expect(answers[0].option_label).toBe(label)
+      expect(audit[0].details.option).toBe(label)
+    })
+  }
+})
+
+Deno.test(`a shortened label longer than a label may be is answered as the page cut it (#2045)`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await shopAdministrator(sql)
+    const label = `a/site#1 `.repeat(22) + `!!`
+    const askId = await shopDecision(sql, label)
+    const optionLabel = `another group's issue `.repeat(22).slice(0, 200)
+    const response = await api(app, admin).answer({ askId, option: 0, optionLabel })
+    expect(response.status).toBe(200)
+    expect((await written(sql)).answers[0].option_label).toBe(label)
+  })
+})
+
+Deno.test(`a label that is neither the option's nor its shortened form is refused and writes nothing (#2045)`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await shopAdministrator(sql)
+    const askId = await shopDecision(sql, `Wait for acme/site#6`)
+    const answer = (optionLabel: string) =>
+      api(app, admin).answer({ askId, option: 0, optionLabel })
+    expect((await answer(`Skip another group's issue`)).status).toBe(400)
+    const host = { userId: admin, requestId: null }
+    // The host reads every label in full, so a shortened one is not what it was shown.
+    const input = { askId, option: 0, optionLabel: `Wait for another group's issue` }
+    expect(await answerRow(app, input, host, null)).toEqual({ outcome: `option_invalid` })
+    expect(await written(sql)).toEqual({ answers: [], audit: [] })
+  })
+})
+
 Deno.test(`an Undo of a live answer on another group's project is not found and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await administrator(sql)

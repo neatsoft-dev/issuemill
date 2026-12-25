@@ -362,6 +362,20 @@ describe(`scopedOverview's links to other groups' issues (#1139)`, () => {
     const scoped = scopedOverview(overview, memberOfA(true), GROUPS)
     expect(scoped.runs.map((run) => run.parentIssue)).toEqual([null])
   })
+
+  it(`hides an issue of a project of no group from an operator who sees its namesake in other letters (#2045)`, () => {
+    const issue = `acme/Alpha#9`
+    const overview = linkedOverview()
+    overview.projects = [...PROJECTS, `Alpha`]
+    overview.runs = [{ ...overview.runs[0], parentIssue: issue }]
+    overview.queue.open = [{ ...queueItem(`alpha`), waitsOn: [issue], reason: `waits: ${issue}` }]
+    const shown = (unassigned: boolean) => {
+      const { runs, queue } = scopedOverview(overview, memberOfA(unassigned), GROUPS)
+      return [runs[0].parentIssue, queue.open[0].waitsOn, queue.open[0].reason]
+    }
+    expect(shown(false)).toEqual([null, [], `waits: another group's issue`])
+    expect(shown(true)).toEqual([issue, [issue], `waits: ${issue}`])
+  })
 })
 
 /** An open stretch of `group`, whose cause and red mains name an issue of each {@link GROUPS} project. */
@@ -424,11 +438,11 @@ describe(`scopedPage`, () => {
 
   it(`returns the host's page unchanged`, () => {
     const host = page()
-    expect(scopedPage(host, null, GROUPS)).toBe(host)
+    expect(scopedPage(host, null, GROUPS, PROJECTS)).toBe(host)
   })
 
   it(`drops another group's linked issues from the page of a project the viewer sees`, () => {
-    const scoped = linked(scopedPage(page(), memberOfA(false), GROUPS)!)
+    const scoped = linked(scopedPage(page(), memberOfA(false), GROUPS, PROJECTS)!)
     expect(scoped).toEqual({
       runs: [null, `acme/alpha#8`, null],
       running: [null, `acme/alpha#8`, null],
@@ -436,6 +450,15 @@ describe(`scopedPage`, () => {
       waitsOn: Array(3).fill([`acme/alpha#5`]),
       blockers: Array(3).fill([`Title of acme/alpha#5`]),
     })
+  })
+
+  it(`tells a namesake in other letters by the names it is given, not by the page's own list (#2045)`, () => {
+    const own = { ...page(), projects: [] }
+    own.runs = [{ ...own.runs![0], parentIssue: `acme/Alpha#9` }]
+    const parent = (names: string[]) =>
+      scopedPage(own, memberOfA(false), GROUPS, names)!.runs![0].parentIssue
+    expect(parent([...PROJECTS, `Alpha`])).toBeNull()
+    expect(parent(PROJECTS)).toBe(`acme/Alpha#9`)
   })
 })
 

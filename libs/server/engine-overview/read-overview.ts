@@ -35,7 +35,7 @@ import { readDaily } from "./daily.ts"
 import { readKpis, readTodayMicros } from "./kpis.ts"
 import { readOutcomes } from "./outcomes.ts"
 import { readProjectNames } from "./projects.ts"
-import { type ProjectGroupIds, projectScope } from "./project-scope.ts"
+import { type IssueScope, issueScope, type ProjectGroupIds, projectScope } from "./project-scope.ts"
 import { QUEUE_SHOWN, readQueue } from "./queue.ts"
 import { readRunning, readRuns } from "./runs.ts"
 import { readSlowSteps } from "./slow-steps.ts"
@@ -219,51 +219,39 @@ async function readAccount(
 /**
  * `page`, a project's page read for the host (scope `null`), as `scope` may see it: `null` when it
  * does not see the project's group, else with only the groups it sees to move to and its rows'
- * links to issues of projects it does not see dropped, by `groups` ({@link withoutUnseenLinks}).
- * So one cached read serves every viewer. A `null` scope, the host's, gets `page` itself.
+ * links to issues of projects it does not see dropped, by `groups` and `names`, every project with
+ * a page ({@link withoutUnseenLinks}). So one cached read serves every viewer. A `null` scope, the
+ * host's, gets `page` itself.
  */
 export function scopedPage(
   page: EngineOverview | null,
   scope: GroupScope | null,
   groups: ReadonlyMap<string, ProjectGroup>,
+  names: readonly string[],
 ): EngineOverview | null {
   if (page === null || page.account === null || scope === null) return page
   if (!inScope(scope, page.account.group?.id ?? null)) return null
   const choices = page.account.groups.filter((group) => inScope(scope, group.id))
   return withoutUnseenLinks(
     { ...page, account: { ...page.account, groups: choices } },
-    scope,
-    groups,
+    issueScope(scope, groups, names),
   )
 }
 
-/** What a reason's text says in place of an issue the viewer does not see. */
-const HIDDEN_ISSUE = `another group's issue`
-
 /**
- * `overview` with every link its runs and open queue items make to an issue whose project `scope`
- * does not see, by `groups`, dropped: a run's parent issue becomes `null`, a blocker or an issue
+ * `overview` with every link its runs and open queue items make to an issue the viewer does not
+ * see, by {@link issueScope}, dropped: a run's parent issue becomes `null`, a blocker or an issue
  * waited on leaves its list, and a source that frees such an issue (`unblock:<issue>`) becomes
- * empty, and such an issue in a queue item's or a waiting row's reason reads {@link HIDDEN_ISSUE},
- * so the row names neither its number nor its title. So does a standstill's cause, and the unseen
- * fix of a red main it lists becomes `null`. A linked issue's project is its
- * repository, matched to `groups` without regard to letter case, as GitHub matches repositories.
+ * empty, and such an issue in a queue item's or a waiting row's reason or a standstill's cause is
+ * cut from the text, so the row names neither its number nor its title. The unseen fix of a red
+ * main a standstill lists becomes `null`.
  */
 function withoutUnseenLinks<T extends EngineOverview>(
   overview: T,
-  scope: GroupScope,
-  groups: ReadonlyMap<string, ProjectGroup>,
+  { seesIssue, cutText }: IssueScope,
 ): T {
-  const { sees } = projectScope(scope, groups)
-  const names = new Map([...groups.keys()].map((name) => [name.toLowerCase(), name]))
-  const seesIssue = (issue: string) => {
-    const repo = projectOf(issue, ``, ``)
-    return sees(names.get(repo.toLowerCase()) ?? repo)
-  }
   const cutParent = <T extends EngineRun>(run: T): T =>
     run.parentIssue === null || seesIssue(run.parentIssue) ? run : { ...run, parentIssue: null }
-  const cutText = (text: string) =>
-    text.replace(/[\w.-]+\/[\w.-]+#\d+/g, (issue) => seesIssue(issue) ? issue : HIDDEN_ISSUE)
   const { queue, waiting, standstills } = overview
   return {
     ...overview,
@@ -338,8 +326,7 @@ export function scopedOverview<T extends EngineOverview>(
   }
   return withoutUnseenLinks(
     isAdmin(cut) ? withoutUnseenAdminRows(cut, sees, seesAll) : cut,
-    scope,
-    groups,
+    issueScope(scope, groups, overview.projects ?? []),
   )
 }
 

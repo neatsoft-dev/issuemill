@@ -17,15 +17,22 @@ import {
   TIMELINE_KINDS,
 } from "@domain/engine"
 import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
-import { type GroupScope, readRunScope, type RunOwner } from "@server/engine-settings/groups.ts"
+import {
+  type GroupScope,
+  readProjectGroups,
+  readRunScope,
+  type RunOwner,
+} from "@server/engine-settings/groups.ts"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { allRuns, readRunStats, signInAccount } from "@server/engine-overview/runs.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { readRelations } from "@server/engine-queue/+lib.ts"
 import { parseJson, StoredPush } from "@server/engine-runs/push-request.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readRunStop } from "@server/engine-runs/stop-request.ts"
 import { MAX_TEXT, parseReport } from "./report.ts"
+import { scopedRun } from "./scoped-run.ts"
 
 /** The timeline keeps the newest this many events. */
 export const MAX_EVENTS = 500
@@ -122,10 +129,11 @@ export function toRunPage(
  * The run `id` as of `now`: the mirror's run, else the new engine's ({@link readNewRun}), else
  * `null`, with its "Needs you" rows and its neighbours ({@link readAround}). `null` too when
  * `scope` does not see the run's group ({@link readRunScope}); `scope` `null` is the host, who sees
- * every run. Every part, the group check included, is read in one read-only snapshot, so the facts,
- * the timeline and the asks agree while a mirror pass commits; a failed read fails the whole page.
- * `id` must be a UUID: the route checks it before it calls this. Texts the run wrote are cut to
- * {@link MAX_TEXT} characters in the query.
+ * every run, whole. For any other reader the page is cut to what `scope` sees ({@link scopedRun}):
+ * it names no issue of a group outside it. Every part, the group check included, is read in one
+ * read-only snapshot, so the facts, the timeline and the asks agree while a mirror pass commits; a
+ * failed read fails the whole page. `id` must be a UUID: the route checks it before it calls this.
+ * Texts the run wrote are cut to {@link MAX_TEXT} characters in the query.
  */
 export async function readEngineRun(
   sql: postgres.Sql,
@@ -142,7 +150,10 @@ export async function readEngineRun(
       if (!run || !sees(run)) return null
     }
     const page = await readMirrorRun(db, id, now) ?? await readNewRun(db, id, now, scope)
-    return page && { ...page, ...await readAround(db, page, sees) }
+    if (page === null) return null
+    const full = { ...page, ...await readAround(db, page, sees) }
+    if (scope === null) return full
+    return scopedRun(full, scope, await readProjectGroups(db), await readProjectNames(db))
   })
 }
 

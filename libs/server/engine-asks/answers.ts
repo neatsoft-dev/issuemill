@@ -21,8 +21,15 @@ import {
 } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { issueScope } from "@server/engine-overview/project-scope.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
-import { type GroupScope, inScope, readProjectGroup } from "@server/engine-settings/groups.ts"
+import {
+  type GroupScope,
+  inScope,
+  readProjectGroup,
+  readProjectGroups,
+} from "@server/engine-settings/groups.ts"
 
 /** Who answers: the signed-in operator and the request, for the audit row. */
 export interface AnswerActor {
@@ -49,7 +56,9 @@ export const ANSWER_ENTITY = `ask_answer`
  * index keeps one and the other comes to `answered_already`. A row of a project of a group
  * outside `scope` (docs/engine-projects.md, "Groups"; `null`, the host's, sees all) is
  * `not_waiting`, answered or not. An answer to an ask that a sync (`syncGithubAsks`) is changing
- * waits for it and is judged against the new row.
+ * waits for it and is judged against the new row. An option may be named by its label as the run's
+ * page cut it for `scope` ({@link issueScope}); the full label is stored, and the answer returned
+ * has the cut one.
  */
 export async function answerRow(
   sql: postgres.Sql,
@@ -76,7 +85,14 @@ export async function answerRow(
     if (row.answer !== null) return { outcome: `answered_already` }
     // The row's options, validated by readWaiting, are the ones the decision dock offered.
     const options = row.options.map((choice) => choice.label)
-    const label = `optionLabel` in input ? input.optionLabel : undefined
+    const posted = `optionLabel` in input ? input.optionLabel : undefined
+    const full = option === undefined ? undefined : options[option]
+    let shown = full
+    if (scope !== null && full !== undefined && posted !== full) {
+      const groups = await readProjectGroups(db)
+      shown = issueScope(scope, groups, await readProjectNames(db), row.project).cutLabel(full)
+    }
+    const label = posted === shown ? full : posted
     const choice = answerChoice(row.kind, options, option, input.note ?? null, label)
     if (choice === `empty` || choice === `option_invalid`) return { outcome: choice }
     const id = uuidV7()
@@ -117,7 +133,7 @@ export async function answerRow(
       answer: {
         id,
         kind: choice.kind,
-        option: choice.optionLabel,
+        option: shown ?? null,
         note: choice.note,
         at: stored.at.toISOString(),
       },

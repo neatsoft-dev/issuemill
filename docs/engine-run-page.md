@@ -16,7 +16,7 @@ follow a running run.
 | SPA, `/runs/:id`                   | The live page. A row on Now, Runs or a project's page opens it. |
 | Admin app, `/engine/runs/:id`      | The same page, read-only, read once when it opens.             |
 | `GET /api/engine/runs/:id`         | The SPA's read. Anyone below operator gets 404, and no read.   |
-| `GET /api/admin/engine/runs/:id`   | The admin app's read: the same runs, cut to the person's [groups](engine-projects.md#groups). |
+| `GET /api/admin/engine/runs/:id`   | The admin app's read: the same page of the same runs.          |
 
 Both reads hold `messages` too: the owner's messages to a run of the new engine, each with when it
 was delivered ([engine-runs.md](engine-runs.md#messages)). The page shows them in the timeline
@@ -24,7 +24,8 @@ was delivered ([engine-runs.md](engine-runs.md#messages)). The page shows them i
 
 An id that is no UUID, a run neither the mirror nor the new engine holds, or a run of a group the
 reader does not see ([Groups](engine-projects.md#groups)), answers 404, and the page says "Run not
-found". The run a run picks up from links to its own page. The project shows as text, since there
+found". Both reads are cut to the person's groups ([Issues of other
+groups](#issues-of-other-groups)). The run a run picks up from links to its own page. The project shows as text, since there
 are no project pages.
 
 ## What it shows
@@ -156,6 +157,23 @@ arktype, and a malformed field is left out. Each text keeps at most 20,000 chara
 most 50 entries, the timeline the newest 500 events, and the lessons and relations 100 each. A
 pull request links only when it is a GitHub one (`https://github.com/<owner>/<repo>/pull/<n>`),
 and the run's text renders as plain text, never as markup or a link.
+
+## Issues of other groups
+
+A run may name issues of groups its reader is not in. The API takes them out of the page, by the
+rule Now follows ("Links cut too" in
+[engine-overview.md](engine-overview.md#who-sees-what)); the run's own project always
+shows.
+
+- **Left out:** the relations, the pull requests, "Waits on" entries, planned issues and proposed
+  relations that name such an issue, the parent run's issue, the "Needs you" rows of a project the
+  reader does not see, and the issue and address of a row that point to such an issue.
+- **Replaced:** in every text of the page, such an issue or its GitHub address reads "another
+  group's issue". An option shortened this way is answered by the label shown and stored in full
+  ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
+
+Someone who sees every group and the projects of no group reads the page whole. The cut is
+`scopedRun` (`libs/server/engine-run/scoped-run.ts`).
 
 ## Live updates
 

@@ -226,6 +226,12 @@ keys are ignored.
   repository: a run's parent issue, a queue item's blockers and the issues it waits on, and the
   issue an `unblock` item frees are dropped, and such an issue in a queue item's or a waiting row's
   reason, or in a standstill's cause, reads "another group's issue", on Now and on a project's page.
+  Such a text may name it as `owner/repo#n`, by its GitHub address or API path, or, when `repo` is a
+  known project, as `repo#n`, `repo: #n`, `repo PR n`, `#n in repo` or a command's `--repo
+  owner/repo`. GitHub ignores a name's letter case and Issuemill's projects do not: the exact name
+  of a project in a group is that project, and any other name is seen only by someone who sees every
+  known project it may mean. A repository of no project counts as one of no group (`issueScope` in
+  `libs/server/engine-overview/project-scope.ts`).
 - **A project's page:** a member of its group gets that project's own rows, and only the groups
   they see to move it to. The answer holds no list of projects and no banner, so no pause, no held
   groups, no engine-wide spend and no sum of the group limits, whoever asks.

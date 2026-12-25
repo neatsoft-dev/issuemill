@@ -15,6 +15,7 @@ import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { readPriorities, viewPriorities } from "@server/engine-settings/priorities.ts"
 import { readAccountUsage } from "./accounts.ts"
 import { readPlanOrders } from "./plan-orders.ts"
+import { issueScope } from "./project-scope.ts"
 import { readProjectNames } from "./projects.ts"
 import { queueRows } from "./queue.ts"
 import { readSettingChanges } from "./setting-changes.ts"
@@ -105,12 +106,6 @@ export async function readProjectList(
     const pause = await readActivePause(db, now)
     const priorities = await readPriorities(db, now)
     const sees = (name: string) => inScope(choices, owners.get(name)?.group.id ?? null)
-    // A planning run's repositories and issues may be in any letter case, as GitHub ignores it: a
-    // name of no group's project needs every known project it may mean to be seen.
-    const spellings = Map.groupBy(
-      new Set([...names, ...owners.keys()]),
-      (name) => name.toLowerCase(),
-    )
     return {
       projects,
       pause: pause?.reason ?? null,
@@ -121,11 +116,8 @@ export async function readProjectList(
         priorities,
         new Set(priorities.order.filter(sees)),
       ),
-      plans: await readPlanOrders(
-        db,
-        (name) =>
-          owners.has(name) ? sees(name) : (spellings.get(name.toLowerCase()) ?? [name]).every(sees),
-      ),
+      // A planning run's repositories and issues may be in any letter case.
+      plans: await readPlanOrders(db, issueScope(choices, owners, names).seesName),
       accounts: await readAccountUsage(db, seen, now, scope),
       groups: await readGroupChoices(db, choices),
       groupLimits: await readGroupLimits(db, await readGroupChoices(db, scope), now),

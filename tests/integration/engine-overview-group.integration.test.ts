@@ -32,6 +32,7 @@ import {
   readHeldGroups,
   readProjectGroups,
 } from "@server/engine-settings/groups.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import {
   FIXTURE_NOW,
@@ -357,6 +358,7 @@ Deno.test(`a member of one group gets a project's page with no list of projects,
         await readEngineProject(app, NOW, `seed`),
         await readGroupScope(app, id, UserRole.OPERATOR),
         await readProjectGroups(app),
+        await readProjectNames(app),
       )
     }
     const seen = (await pageFor(a))!
