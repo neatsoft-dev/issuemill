@@ -44,6 +44,7 @@ import {
   OKO,
   oldItem,
   open,
+  OPEN_PULL,
   ownCeiling,
   ownPause,
   ownUsage,
@@ -1742,6 +1743,120 @@ const VALID_RECIPE = JSON.stringify({
   checks: [[`deno`, `task`, `check`]],
   tag: `v{version}`,
   jsr: [`@spy4x/platform`],
+})
+
+Deno.test(`a live item whose PR head has no passed gate is started again for a lead`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 1)
+    await ownUsage(sql)
+    await settledRow(sql, `${SHOP}#1`, {
+      merges: [{ pr: `${SHOP}#11`, head: `a`.repeat(40) }],
+    })
+    const fake = github(P1(1))
+    fake.prStates.set(`${SHOP}#11`, { state: `OPEN`, committedDate: `2000-01-01T00:00:00Z` })
+    fake.gateViews.set(`${SHOP}#11`, {
+      title: `fix: it`,
+      url: `x`,
+      author: { login: `acme` },
+      headRefOid: `b`.repeat(40),
+      comments: [],
+      closingIssuesReferences: [],
+    })
+    await tick(deps(sql, fake))
+    const reason = `its PR ${SHOP}#11 cannot merge on green`
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Start, `${SHOP}#1`, reason],
+    ])
+    const [row] = await sql`SELECT status, reason, merges, handoff FROM queue_items`
+    expect([row.status, row.reason, row.merges]).toEqual([QueueStatus.Queued, reason, null])
+    expect(row.handoff).toContain(`no passed gate on its head bbbbbbb`)
+  })
+})
+
+Deno.test(`neither its own PR nor a blocker holds an item whose PR cannot merge`, async () => {
+  for (const hold of [`named`, `blocked`]) {
+    await withSchema(async (sql) => {
+      await liveShop(sql, 1)
+      await ownUsage(sql)
+      await settledRow(sql, `${SHOP}#1`, {
+        merges: [{ pr: `${SHOP}#11`, head: `a`.repeat(40), after: `tell the app` }],
+      })
+      const fake = github(P1(1), issue(4))
+      const view = {
+        ...fake.view(P1(1), SHOP),
+        body: hold === `named` ? `Working on it in ${SHOP}#11` : ``,
+      }
+      fake.views.set(`${SHOP}#1`, view)
+      if (hold === `named`) fake.namedPulls.set(`${SHOP}#11`, OPEN_PULL)
+      else {
+        fake.blockedBy.set(`${SHOP}#1`, [{
+          number: 4,
+          state: `open`,
+          repository_url: `https://api.github.com/repos/${SHOP}`,
+        }])
+      }
+      fake.prStates.set(`${SHOP}#11`, { state: `OPEN`, committedDate: `2000-01-01T00:00:00Z` })
+      fake.gateViews.set(`${SHOP}#11`, {
+        title: `fix: it`,
+        url: `x`,
+        author: { login: `acme` },
+        headRefOid: `b`.repeat(40),
+        comments: [],
+        closingIssuesReferences: [],
+      })
+      const reason = `its PR ${SHOP}#11 cannot merge on green`
+      // The issue closes after the first pass: the steps must outlive that.
+      for (const state of [`OPEN`, `CLOSED`]) {
+        fake.views.set(`${SHOP}#1`, { ...view, state })
+        const result = await tick(deps(sql, fake))
+        expect(rowsOf(result?.decisions)).toContainEqual([DecisionKind.Start, `${SHOP}#1`, reason])
+        const [row] = await sql`SELECT status, handoff FROM queue_items
+          WHERE issue = ${SHOP + `#1`}`
+        expect(row.status).toBe(QueueStatus.Queued)
+        expect(row.handoff).toContain(`tell the app`)
+      }
+    })
+  }
+})
+
+Deno.test(`a closed issue keeps an item whose other PR cannot merge, inside the lead limit`, async () => {
+  for (const replanned of [true, false]) {
+    await withSchema(async (sql) => {
+      await liveShop(sql, 1)
+      await ownUsage(sql)
+      const fake = github(P1(2))
+      // A pass before the row exists saves the plan, so the next one does not rebuild it.
+      if (!replanned) await tick(deps(sql, fake))
+      await settledRow(sql, `${SHOP}#1`, {
+        merges: [
+          { pr: `${SHOP}#11`, head: `a`.repeat(40), after: `check the deploy` },
+          { pr: `${SHOP}#12`, head: `a`.repeat(40), after: `tell the app` },
+        ],
+      })
+      fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
+      fake.prStates.set(`${SHOP}#11`, { state: `MERGED` })
+      fake.prStates.set(`${SHOP}#12`, { state: `OPEN`, committedDate: `2000-01-01T00:00:00Z` })
+      fake.gateViews.set(`${SHOP}#12`, {
+        title: `fix: it`,
+        url: `x`,
+        author: { login: `acme` },
+        headRefOid: `a`.repeat(40),
+        comments: [],
+        closingIssuesReferences: [],
+      })
+      const result = await tick(deps(sql, fake))
+      const reason = `its PR ${SHOP}#12 cannot merge on green`
+      expect(rowsOf(result?.decisions)).toEqual([
+        [DecisionKind.Start, `${SHOP}#1`, reason],
+        [DecisionKind.Skipped, `${SHOP}#2`, `shop has 1 of 1 lead runs`],
+      ])
+      const [row] = await sql`SELECT status, reason, handoff FROM queue_items
+        WHERE issue = ${SHOP + `#1`}`
+      expect([row.status, row.reason]).toEqual([QueueStatus.Queued, reason])
+      expect(row.handoff).toContain(`check the deploy`)
+      expect(row.handoff).toContain(`tell the app`)
+    })
+  }
 })
 
 /** Shop live with one lead, item 1 storing a minor release of ts-libs, merged; issue 2 open. */

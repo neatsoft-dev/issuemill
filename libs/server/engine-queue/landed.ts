@@ -1,21 +1,26 @@
 /**
  * The step that ends "merging" (docs/engine-queue.md, "Merges that landed"): a parked run stores
  * the pull requests merge on green merges (`queue_items.merges`), and the walk skips its item as
- * merging while they are stored. Each pass reads their states from GitHub. Once none is open, or
- * one was closed unmerged, the entry is cleared and the item is queued for a lead with the reason
- * or, with nothing left to do, ends `done`. When every step left after the merge is a release
- * whose repository has a valid recipe ({@link RECIPE_PATH}), no lead is needed: one
- * `queue_releases` row per release is recorded and the item stays queued for the tick to cut it;
- * once every one of them is `done`, {@link landReleases} settles the item. Only a live project's
- * rows change; a read that fails changes nothing, so the next pass tries
+ * merging while they are stored. Each pass reads their states from GitHub. Once none is open, one
+ * was closed unmerged, or none of the open ones can still merge on green, the entry is cleared and
+ * the item is queued for a lead with the reason or, with nothing left to do, ends `done`. An open
+ * PR cannot when the tick never merges in its project, or its author is not the owner or its head
+ * has no passed gate, after {@link GRACE_MS} and with no run holding it. When every step left after
+ * the merge is a release whose repository has a valid recipe ({@link RECIPE_PATH}), no lead is
+ * needed: one `queue_releases` row per release is recorded and the item stays queued for the tick to
+ * cut it; once every one of them is `done`, {@link landReleases} settles the item. Only a live
+ * project's rows change; a read that fails changes nothing, so the next pass tries
  * again. A pass lands in memory and writes in its save step ({@link saveLandings}).
  *
  * @module
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { install, isOwnRef } from "@server/engine-settings/install.ts"
+import type { Canon } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
-import type { GitHub, PrState } from "./github.ts"
+import { gatePassedHead, GATES_PER_QUERY } from "./gate-sweep.ts"
+import type { GateView, GitHub, PrHead } from "./github.ts"
 import type { Inputs } from "./mirror.ts"
 import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
 import { parseRecipe, type Recipe, RECIPE_PATH } from "./recipe.ts"
@@ -40,6 +45,17 @@ const CLOSED_UNMERGED = /^its PR \S+(, \S+)* was closed unmerged$/
 /** The reason of an item one of whose PRs, `refs`, was closed unmerged. */
 const closedUnmerged = (refs: readonly string[]) => `its PR ${refs.join(`, `)} was closed unmerged`
 
+const CANNOT_MERGE = /^its PR \S+(, \S+)* cannot merge on green$/
+
+/** The reason of an item none of whose open PRs, `refs`, can still merge on green. */
+const cannotMerge = (refs: readonly string[]) => `its PR ${refs.join(`, `)} cannot merge on green`
+
+/**
+ * How long an ungated head is left alone after its commit: merging main pushes before it posts the
+ * gate marker again, and a session may be reviewing.
+ */
+const GRACE_MS = 2 * 60 * 60_000
+
 /** The reasons whose run finishes steps after a merge. */
 const AFTER_REASONS = [AFTER_MERGE, RELEASE_STOPPED]
 
@@ -55,7 +71,7 @@ export function landedReason(item: QueueItem): string | null {
   const reason = item.reason
   if (item.status !== QueueStatus.Queued || reason === null) return null
   return AFTER_REASONS.includes(reason) || reason === ISSUE_STILL_OPEN ||
-      CLOSED_UNMERGED.test(reason)
+      CLOSED_UNMERGED.test(reason) || CANNOT_MERGE.test(reason)
     ? reason
     : null
 }
@@ -67,6 +83,13 @@ export function landedReason(item: QueueItem): string | null {
  */
 export const finishesAfterMerge = (item: QueueItem): boolean =>
   AFTER_REASONS.includes(landedReason(item) ?? ``)
+
+/**
+ * Whether `item` was queued because its PRs cannot merge on green. A merged one may have closed its
+ * issue while steps are left, so neither that nor its plan drops it. Project limits still hold it.
+ */
+export const finishesStuckMerge = (item: QueueItem): boolean =>
+  CANNOT_MERGE.test(landedReason(item) ?? ``)
 
 /** The issues of the queued items that {@link finishesAfterMerge}. */
 export const afterMerge = (rows: Rows): string[] =>
@@ -266,25 +289,167 @@ function entriesOf(item: QueueItem): RunMerge[] | null {
   return valid ? merges as RunMerge[] : null
 }
 
+/** What a pass gives {@link landMerges} to judge whether an open PR can still merge. */
+export interface MergePass {
+  now: Date
+  canon: Canon
+  /** A repository identity read failed, so no PR's project is judged unregistered. */
+  unread: boolean
+}
+
+interface Judged extends MergePass {
+  live: ReadonlySet<string>
+  stops: ReadonlyMap<string, string>
+  /** The issues running runs hold, under `canon`. */
+  held: ReadonlySet<string>
+}
+
+/** An open PR that cannot merge, unless the tick merges there and its gate passed. */
+interface Unmergeable {
+  pr: string
+  head: string
+  /** Whether its repository is the owner's, so its gate view is read. */
+  own: boolean
+  live: boolean
+  /** Why its project is stopped, if it is. */
+  stop: string | undefined
+}
+
+const NEVER = `the tick never merges there`
+const BY_HAND = `merge it yourself once its checks pass, do not park with \`merge\` for it`
+const NOT_OURS = `do not merge it, end \`blocked\` and name it for the owner`
+const MARKER = `\`<!-- agent -->\` then \`<!-- gate-passed <full head commit> -->\``
+
+/**
+ * `item`'s open PRs when none can merge on green unless its gate passed; `null` when one can still
+ * merge without that, one is closed or unread, or the item's own project is stopped.
+ */
+function unmergeable(
+  item: QueueItem,
+  entries: readonly RunMerge[],
+  reads: ReadonlyMap<string, PrHead | Error>,
+  pass: Judged,
+): Unmergeable[] | null {
+  if (pass.stops.has(item.project)) return null
+  const open: Unmergeable[] = []
+  for (const { pr } of entries) {
+    const read = reads.get(pr)
+    if (!read || read instanceof Error || read.state === `closed`) return null
+    if (read.state === `merged`) continue
+    const ref = pass.canon(pr)
+    const own = isOwnRef(ref)
+    const live = pass.live.has(projectOf(ref))
+    const stop = pass.stops.get(projectOf(ref))
+    if (own && stop === undefined) {
+      if (!live) {
+        if (pass.unread) return null
+      } else if (
+        pass.now.getTime() - Date.parse(read.committedAt) <= GRACE_MS || pass.held.has(ref)
+      ) return null
+    }
+    open.push({ pr, head: read.head, own, live, stop })
+  }
+  return open
+}
+
+/**
+ * Why `open` does not merge on green and what to do, or `null` when it still can. The author
+ * decides first. Throws when its gate view is unread.
+ */
+function stuckWhy(
+  { pr, head, own, live, stop }: Unmergeable,
+  gates: ReadonlyMap<string, GateView | Error>,
+): string | null {
+  if (!own) return `${NEVER}, its repository is not the owner's: ${NOT_OURS}`
+  const view = gates.get(pr)
+  if (!view) throw new Error(`no answer for ${pr}`)
+  if (view instanceof Error) throw view
+  // A push between the two reads: where the tick merges, the new head is within its grace period.
+  if (live && stop === undefined && view.headRefOid !== head) return null
+  const { owner } = install()
+  if (view.author?.login !== owner) {
+    return `its author is not ${owner}, so merge on green never merges it: ${NOT_OURS}`
+  }
+  if (stop !== undefined) {
+    return `${NEVER}, its project is stopped (${stop.replace(/\s+/g, ` `)}): ` +
+      `leave it unmerged while the stop holds, end \`blocked\` and name it`
+  }
+  const passed = gatePassedHead(view.comments ?? []) === view.headRefOid
+  const short = view.headRefOid.slice(0, 7)
+  if (!live) {
+    const review = passed
+      ? `its gate passed on ${short} (review a newer head first): `
+      : `review its head ${short} and comment ${MARKER}, then `
+    return `${NEVER}: ${review}${BY_HAND}`
+  }
+  if (passed) return null
+  return `no passed gate on its head ${short}: review the new head, comment ` +
+    `${MARKER} once it passes, park with \`merge\` again`
+}
+
+/**
+ * The handoff section of merges cleared because no open PR can merge. The entries' steps come
+ * before the PRs, so a cut at {@link TEXT_MAX} loses no step first.
+ */
+function stuckSection(
+  entries: readonly RunMerge[],
+  merged: readonly string[],
+  stuck: readonly string[],
+): string {
+  const steps = entries.flatMap(({ pr, after, release }) => {
+    const step = [after, release && `cut a ${release} release of ${repoOf(pr)}`].filter(Boolean)
+    return step.length ? [`- ${pr}: ${step.join(`; `)}`] : []
+  })
+  const intro = `Steps of the merge entries, not done yet. Do each after its PR merges, or keep ` +
+    `it in that PR's entry when you park with \`merge\` again:`
+  return [
+    `## PRs that cannot merge on green`,
+    `Merged: ${list(merged)}`,
+    ...steps.length ? [intro, steps.join(`\n`)] : [],
+    stuck.join(`\n`),
+  ].join(`\n\n`)
+}
+
+/** The gate view of each of `refs`, or why it could not be read. */
+async function readGates(github: GitHub, refs: readonly string[]) {
+  const gates = new Map<string, GateView | Error>()
+  const failure = (error: unknown) => error instanceof Error ? error : new Error(String(error))
+  for (let i = 0; i < refs.length; i += GATES_PER_QUERY) {
+    const page = refs.slice(i, i + GATES_PER_QUERY)
+    try {
+      for (const [ref, view] of await github.gateViews(page)) {
+        // `null`: more comments than one batch answers.
+        gates.set(ref, view ?? await github.gateView(ref).catch(failure))
+      }
+    } catch (error) {
+      for (const ref of page) gates.set(ref, failure(error))
+    }
+  }
+  return gates
+}
+
 /**
  * What `item`'s stored merges become, from each PR's state and, when all merged, the recipe of
- * each repository a release is asked of, or with no step after them, the issue's: `null` while any
- * PR is still open and none was closed unmerged. Throws when a read fails, before anything is
- * decided.
+ * each repository a release is asked of, or with no step after them, the issue's: `null` while a
+ * PR is still open that can merge ({@link unmergeable}, {@link stuckWhy}) and none was closed
+ * unmerged. Throws when a read fails, before anything is decided.
  */
 async function landing(
   item: QueueItem,
   github: GitHub,
   entries: RunMerge[],
-  reads: ReadonlyMap<string, PrState | Error>,
+  reads: ReadonlyMap<string, PrHead | Error>,
+  gates: ReadonlyMap<string, GateView | Error>,
+  pass: Judged,
 ): Promise<Landing | null> {
   const states = entries.map(({ pr }) => {
-    const state = reads.get(pr)
-    if (!state) throw new Error(`no answer for ${pr}`)
-    if (state instanceof Error) throw state
-    return state
+    const read = reads.get(pr)
+    if (!read) throw new Error(`no answer for ${pr}`)
+    if (read instanceof Error) throw read
+    return read.state
   })
-  const refs = (state: PrState) => entries.filter((_, i) => states[i] === state).map((e) => e.pr)
+  const refs = (state: PrHead[`state`]) =>
+    entries.filter((_, i) => states[i] === state).map((e) => e.pr)
   const merged = refs(`merged`)
   const closed = refs(`closed`)
   if (closed.length > 0) {
@@ -304,7 +469,22 @@ async function landing(
       releases: [],
     }
   }
-  if (merged.length < entries.length) return null
+  if (merged.length < entries.length) {
+    const open = unmergeable(item, entries, reads, pass)
+    if (!open) return null
+    const stuck: string[] = []
+    for (const entry of open) {
+      const why = stuckWhy(entry, gates)
+      if (why === null) return null
+      stuck.push(`- ${entry.pr}: ${why}`)
+    }
+    return {
+      status: QueueStatus.Queued,
+      reason: cannotMerge(open.map(({ pr }) => pr)),
+      handoff: stuckSection(entries, merged, stuck),
+      releases: [],
+    }
+  }
   if (entries.some((entry) => entry.after || entry.release)) {
     // Each repository a release is asked of: its recipe, or why there is none usable.
     const recipes = new Map<string, Recipe | string>()
@@ -358,16 +538,18 @@ const lead = (
  * Ends "merging" for each queued row of a live project (`live`) with stored merges that no running
  * run holds ({@link landing}), in `rows` alone, so the same pass decides on it; it writes nothing.
  * A queued result clears the merges, takes rank 0 and adds its section to the handoff; `done`
- * clears the merges only. Answers one line per item whose read failed, the writes for {@link
- * saveLandings}, and the issues of the releases they record that `tx`'s `queue_releases` does not
- * hold yet (`releasing`), each release once.
+ * clears the merges only. Gate views are read for the open PRs in the owner's repositories of each
+ * item that may be stuck ({@link unmergeable}). Answers one line per item whose read failed, the
+ * writes for {@link saveLandings}, and the issues of the releases they record that `tx`'s
+ * `queue_releases` does not hold yet (`releasing`), each release once.
  */
 export async function landMerges(
   tx: postgres.TransactionSql,
   rows: Rows,
   github: GitHub,
-  inputs: Pick<Inputs, `running`>,
+  inputs: Pick<Inputs, `running` | `stops`>,
   live: ReadonlySet<string>,
+  at: MergePass,
 ): Promise<{ lines: string[]; writes: LandingWrite[]; releasing: string[] }> {
   const lines: string[] = []
   const writes: LandingWrite[] = []
@@ -383,21 +565,30 @@ export async function landMerges(
   const refs = [
     ...new Set([...eligible.values()].flatMap((entries) => entries?.map((e) => e.pr) ?? [])),
   ]
-  const reads = new Map<string, PrState | Error>()
+  const reads = new Map<string, PrHead | Error>()
   for (let i = 0; i < refs.length; i += STATES_PER_QUERY) {
     const page = refs.slice(i, i + STATES_PER_QUERY)
     try {
-      for (const [ref, state] of await github.prStates(page)) reads.set(ref, state)
+      for (const [ref, read] of await github.prHeads(page)) reads.set(ref, read)
     } catch (error) {
       const failure = error instanceof Error ? error : new Error(String(error))
       for (const ref of page) reads.set(ref, failure)
     }
   }
+  const held = new Set(inputs.running.flatMap(({ issue }) => issue ? [at.canon(issue)] : []))
+  const pass: Judged = { ...at, live, stops: inputs.stops, held }
+  const gated = new Set<string>()
+  for (const [item, entries] of eligible) {
+    for (const open of (entries && unmergeable(item, entries, reads, pass)) ?? []) {
+      if (open.own) gated.add(open.pr)
+    }
+  }
+  const gates = await readGates(github, [...gated])
   for (const [item, entries] of eligible) {
     let landed: Landing | null
     try {
       if (!entries) throw new Error(`its stored merges are no list of PRs`)
-      landed = await landing(item, github, entries, reads)
+      landed = await landing(item, github, entries, reads, gates, pass)
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       lines.push(`landed: ${item.issue} stays merging: ${why.slice(0, 300)}`)

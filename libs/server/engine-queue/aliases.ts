@@ -165,18 +165,21 @@ export interface RepoId {
  * The pass's {@link Canon}. Reads every registered project's repository id and current name once
  * per instance (`github` caches it), live projects first, then by name as the gate sweep orders
  * them. Answers in `ids` each id a `queue_projects` row still lacks; it writes nothing. A read that
- * fails adds a line to `lines` and leaves that project unaliased until a later pass reads it.
+ * fails adds a line to `lines` and leaves that project unaliased until a later pass reads it;
+ * `unread` says one did, so a ref may be a registered project's under a name not aliased yet.
  */
 export async function repoAliases(
   tx: postgres.ISql,
   github: GitHub,
   lines: string[],
-): Promise<{ canon: Canon; ids: RepoId[] }> {
+): Promise<{ canon: Canon; ids: RepoId[]; unread: boolean }> {
   const known: Known[] = []
   const ids: RepoId[] = []
+  let unread = false
   for await (const [{ project, repoId, own }, result] of registryReads(tx, github)) {
     const repo = ownerRepo(project)
     if (result.status === `rejected`) {
+      unread = true
       lines.push(`could not read the repository of ${repo}: ${result.reason.message}`)
     }
     const read = result.status === `fulfilled` ? result.value : null
@@ -187,7 +190,7 @@ export async function repoAliases(
       name: read?.name ?? null,
     })
   }
-  return { canon: canonOf(aliasMap(known)), ids }
+  return { canon: canonOf(aliasMap(known)), ids, unread }
 }
 
 /** Stores each id of {@link repoAliases}, on a row that still has none. */

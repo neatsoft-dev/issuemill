@@ -132,7 +132,11 @@ export interface FakeGh {
   mergeViews: Map<string, unknown>
   /** The merge snapshot nodes by `owner/repo#n`; one not here answers its `gateViews` entry. */
   snapshots: Map<string, unknown>
-  /** `gh pr view --json state` answers by `owner/repo#n`, such as `{ state: "MERGED" }`. */
+  /**
+   * `gh pr view --json state` answers by `owner/repo#n`, such as `{ state: "MERGED" }`. The head
+   * read takes `headRefOid` and `committedDate` from the same entry: without them, its `gateViews`
+   * head or one of zeros, committed in 9999, so a PR no test dates is never past a grace period.
+   */
   prStates: Map<string, unknown>
   /**
    * The cross-reference events' sources by issue `owner/repo#n`, as the references query reads
@@ -315,6 +319,17 @@ const contextPage = <T>(contexts: readonly T[], offset: number) => ({
   nodes: contexts.slice(offset, offset + 100),
   pageInfo: { hasNextPage: contexts.length > offset + 100, endCursor: `${offset + 100}` },
 })
+
+/** A `prStates` entry as the head read answers it (`FakeGh.prStates`); none stays none. */
+function headNode(entry: unknown, gate: GateView | undefined) {
+  const pr = entry as { state: unknown; headRefOid?: string; committedDate?: string } | undefined
+  const committedDate = pr?.committedDate ?? `9999-01-01T00:00:00Z`
+  return pr && {
+    state: pr.state,
+    headRefOid: pr.headRefOid ?? gate?.headRefOid ?? `0`.repeat(40),
+    headCommit: { nodes: [{ commit: { committedDate } }] },
+  }
+}
 
 /** A fake `gh` with nothing in it. */
 export function fakeGh(): FakeGh {
@@ -777,7 +792,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       for (const [, alias, owner, repo, n] of page) {
         const ref = `${owner}/${repo}#${n}`
         const gate = fake.gateViews.get(ref) as GateView | undefined
-        const pull = args[3].includes(`committedDate`) && fake.snapshots.has(ref)
+        const pull = args[3].includes(`headCommit:`)
+          ? headNode(fake.prStates.get(ref), gate)
+          : args[3].includes(`committedDate`) && fake.snapshots.has(ref)
           ? fake.snapshots.get(ref)
           : args[3].includes(`headRefOid`)
           ? gate && {

@@ -117,6 +117,21 @@ Deno.test(`a queued item whose release the tick cuts stays when the plan no long
   })
 })
 
+Deno.test(`a plan that no longer lists an item keeps it when its PRs cannot merge on green`, () => {
+  const stuck = `its PR acme/seed#8 cannot merge on green`
+  const rows = rowsOf(
+    item(`acme/seed#1`, { reason: stuck, handoff: `H` }),
+    item(`acme/seed#2`, { reason: `its PR acme/seed#8 was closed unmerged`, handoff: `H` }),
+  )
+  replan(rows, plan(), NO_MERGES)
+  expect(rows.items.get(`acme/seed#1`)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: stuck,
+    handoff: `H`,
+  })
+  expect(rows.items.get(`acme/seed#2`)?.status).toBe(QueueStatus.Dropped)
+})
+
 Deno.test(`a queued item with a pipeline watch stays, with its handoff, when the plan no longer holds it`, () => {
   const rows = rowsOf(
     item(`acme/seed#1`, { handoff: `H` }),

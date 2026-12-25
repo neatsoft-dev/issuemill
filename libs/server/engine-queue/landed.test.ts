@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import type postgres from "postgres"
 import { expect } from "@std/expect"
+import { asIs, type Canon, canonOf } from "./aliases.ts"
 import type { Rows } from "./build.ts"
 import { ghCli } from "./github.ts"
 import {
@@ -54,10 +55,18 @@ async function mergeAndSave(
   tx: postgres.TransactionSql,
   rows: Rows,
   github: Parameters<typeof landMerges>[2],
-  inputs: Parameters<typeof landMerges>[3],
+  inputs: Partial<Parameters<typeof landMerges>[3]>,
   live: ReadonlySet<string>,
+  at: { canon?: Canon; unread?: boolean } = {},
 ) {
-  const merged = await landMerges(tx, rows, github, inputs, live)
+  const merged = await landMerges(
+    tx,
+    rows,
+    github,
+    { running: [], stops: new Map(), ...inputs },
+    live,
+    { now: NOW, canon: asIs, unread: false, ...at },
+  )
   return [...merged.lines, ...(await saveLandings(tx, merged.writes, NOW, new Set())).lines]
 }
 
@@ -72,6 +81,16 @@ interface Setup {
   failing?: string[]
   /** Files of the repositories' default branches, as `FakeGh.mainFiles` keys them. */
   files?: Record<string, string>
+  /** When the head commit of each open PR was made. */
+  committed?: Record<string, string>
+  /** Each PR's head at the state read, when it is not its gate view's. */
+  heads?: Record<string, string>
+  /** What the gate read answers, by PR ({@link gateView}). */
+  gates?: Record<string, unknown>
+  /** Stopped projects with why. */
+  stops?: Record<string, string>
+  canon?: Canon
+  unread?: boolean
 }
 
 /** One queued row of {@link ISSUE} with `merges`, landed once against a fake `gh`. */
@@ -79,7 +98,11 @@ async function land(setup: Setup = {}) {
   const fake: FakeGh = fakeGh()
   for (const ref of setup.failing ?? []) fake.failing.add(ref)
   for (const [key, text] of Object.entries(setup.files ?? {})) fake.mainFiles.set(key, text)
-  for (const [pr, state] of Object.entries(setup.states ?? {})) fake.prStates.set(pr, { state })
+  for (const [pr, state] of Object.entries(setup.states ?? {})) {
+    const committedDate = setup.committed?.[pr]
+    fake.prStates.set(pr, { state, committedDate, headRefOid: setup.heads?.[pr] })
+  }
+  for (const [pr, view] of Object.entries(setup.gates ?? {})) fake.gateViews.set(pr, view)
   if (setup.issue) {
     fake.restIssues.set(ISSUE, { number: 261, state: setup.issue, repository_url: `x` })
   }
@@ -98,8 +121,9 @@ async function land(setup: Setup = {}) {
     tx,
     rows,
     ghCli(fake.exec),
-    { running: runs },
+    { running: runs, stops: new Map(Object.entries(setup.stops ?? {})) },
     setup.live ?? LIVE,
+    { canon: setup.canon ?? asIs, unread: setup.unread ?? false },
   )
   return { row, rows, lines, updates, inserts, fake }
 }
@@ -743,7 +767,9 @@ Deno.test(`of two items merging one PR with a release, only the first is answere
   }
   fake.prStates.set(TS_LIBS_PR, { state: `MERGED` })
   fake.mainFiles.set(recipeKey(TS_LIBS), JSON.stringify(RECIPE))
-  const landed = await landMerges(fakeTx().tx, rows, ghCli(fake.exec), { running: [] }, LIVE)
+  const inputs = { running: [], stops: new Map() }
+  const at = { now: NOW, canon: asIs, unread: false }
+  const landed = await landMerges(fakeTx().tx, rows, ghCli(fake.exec), inputs, LIVE, at)
   expect(landed.releasing).toEqual([ISSUE])
 })
 
@@ -781,4 +807,306 @@ Deno.test(`mergedRepos reads the PR lines of the last After the merge section on
 Deno.test(`mergedRepos is empty without a handoff or an After the merge section`, () => {
   expect(mergedRepos(null)).toEqual([])
   expect(mergedRepos(`Next: deploy.\n\n- acme/rostok#12: check`)).toEqual([])
+})
+
+/** The head a PR moved to after its hand-off stored {@link HEAD}. */
+const MOVED = `b`.repeat(40)
+/** A commit long past the grace period at {@link NOW}. */
+const OLD = `2026-11-20T05:00:00Z`
+const OPEN = { [PR_1]: `OPEN` }
+const PR_1_OLD = { [PR_1]: OLD }
+const STUCK = `its PR ${PR_1} cannot merge on green`
+
+/** A comment that passes the gate on `head`, by `login`. */
+const passed = (head = HEAD, login = `acme`) => ({
+  author: { login },
+  body: `<!-- agent -->\n<!-- gate-passed ${head} -->`,
+  createdAt: OLD,
+})
+
+/** What the gate read answers for a PR by `author` whose head is `head`. */
+const gateView = (comments: unknown[] = [], head = HEAD, author = `acme`) => ({
+  title: `fix: it`,
+  url: `https://github.com/acme/ringmaster-next/pull/293`,
+  author: { login: author },
+  headRefOid: head,
+  comments,
+  closingIssuesReferences: [],
+})
+
+/** {@link land} on an open {@link PR_1} with an old head and no gate, unless `setup` says else. */
+const landOpen = (setup: Setup = {}) =>
+  land({ states: OPEN, committed: PR_1_OLD, gates: { [PR_1]: gateView() }, ...setup })
+
+/** The item left for a lead: merges cleared, first in the queue. */
+function expectRequeued(row: QueueItem, reason = STUCK) {
+  expect(row).toMatchObject({ status: QueueStatus.Queued, merges: null, rank: 0, reason })
+}
+
+/** The item still merging, with no write and no line. */
+function expectMerging(
+  { row, lines, updates }: Awaited<ReturnType<typeof land>>,
+  merges?: RunMerge[],
+) {
+  untouched(row, merges)
+  expect([lines, updates]).toEqual([[], []])
+}
+
+Deno.test(`#2174 a PR whose head moved with no gate on it requeues the item for a lead`, async () => {
+  const { row, lines, updates } = await landOpen({
+    gates: { [PR_1]: gateView([passed(HEAD)], MOVED) },
+  })
+  expectRequeued(row)
+  expect(row.handoff).toContain(
+    `- ${PR_1}: no passed gate on its head bbbbbbb: review the new head, comment ` +
+      `\`<!-- agent -->\` then \`<!-- gate-passed <full head commit> -->\` ` +
+      `once it passes, park with \`merge\` again`,
+  )
+  expect(updates).toHaveLength(1)
+  expect(lines).toEqual([`landed: ${ISSUE}: ${STUCK}`])
+})
+
+Deno.test(`a PR with a passed gate on its head stays merging, moved or not`, async () => {
+  for (const head of [MOVED, HEAD]) {
+    expectMerging(await landOpen({ gates: { [PR_1]: gateView([passed(head)], head) } }))
+  }
+})
+
+Deno.test(`an old head with no gate, a malformed one or one not the owner's is requeued`, async () => {
+  const comment = (body: string) => ({ ...passed(), body })
+  for (
+    const view of [
+      gateView(),
+      gateView([comment(`<!-- agent -->\n<!-- gate-passed abc123 -->`)]),
+      gateView([comment(`<!-- gate-passed ${HEAD} -->`)]),
+      gateView([passed(HEAD, `mallory`)]),
+    ]
+  ) {
+    expectRequeued((await landOpen({ gates: { [PR_1]: view } })).row)
+  }
+})
+
+Deno.test(`a PR outside the owner's repositories is requeued, never to be merged by hand`, async () => {
+  const pr = `mallory/tool#5`
+  const setup = { merges: [{ pr, head: HEAD }], states: { [pr]: `OPEN` } }
+  const { row } = await land(setup)
+  expectRequeued(row, `its PR ${pr} cannot merge on green`)
+  expect(row.handoff).toContain(`do not merge it, end \`blocked\``)
+  expect(row.handoff).not.toContain(`merge it yourself`)
+})
+
+Deno.test(`an ungated head committed 2 hours ago or less stays merging`, async () => {
+  for (const at of [`2026-11-20T09:59:00Z`, `2026-11-20T08:00:00Z`]) {
+    expectMerging(await landOpen({ committed: { [PR_1]: at } }))
+  }
+  expectRequeued((await landOpen({ committed: { [PR_1]: `2026-11-20T07:59:59Z` } })).row)
+})
+
+Deno.test(`a head pushed between the state read and the gate read stays merging`, async () => {
+  expectMerging(await landOpen({ heads: { [PR_1]: HEAD }, gates: { [PR_1]: gateView([], MOVED) } }))
+})
+
+Deno.test(`a PR a running run holds stays merging, under its old name too`, async () => {
+  expectMerging(await landOpen({ runningIssue: PR_1 }))
+  const old = `acme/old-next#293`
+  const canon = canonOf(new Map([[`acme/old-next`, `acme/ringmaster-next`]]))
+  const merges = [{ pr: old, head: HEAD }]
+  const setup = {
+    merges,
+    canon,
+    states: { [old]: `OPEN` },
+    committed: { [old]: OLD },
+    gates: { [old]: gateView() },
+  }
+  expectMerging(await land({ ...setup, runningIssue: PR_1 }), merges)
+  expectMerging(await land({ ...setup, gates: { [old]: gateView([passed()]) } }), merges)
+  expectRequeued((await land(setup)).row, `its PR ${old} cannot merge on green`)
+})
+
+const ELSEWHERE = `acme/elsewhere#5`
+const elsewhere = {
+  merges: [{ pr: ELSEWHERE, head: HEAD }],
+  states: { [ELSEWHERE]: `OPEN` },
+}
+const NOT_MERGED = `the tick never merges there`
+const ELSEWHERE_STUCK = `its PR ${ELSEWHERE} cannot merge on green`
+/** A project the tick never merges in: unregistered, or stopped whether live or not. */
+const BOTH_LIVE = new Set([`ringmaster-next`, `elsewhere`])
+const stops = { elsewhere: `no deploys\nuntil Monday` }
+const STOPPED = [{ live: BOTH_LIVE, stops }, { stops }]
+const BY_HAND = `merge it yourself once its checks pass, do not park with \`merge\` for it`
+const GATED = `its gate passed on`
+const ELSE_REVIEW = `(review a newer head first)`
+const LEAVE =
+  `${NOT_MERGED}, its project is stopped (no deploys until Monday): leave it unmerged ` +
+  `while the stop holds, end \`blocked\` and name it`
+/** {@link land} on {@link elsewhere} with its gate passed, unless `setup` says else. */
+const landElsewhere = (setup: Setup = {}) =>
+  land({ ...elsewhere, gates: { [ELSEWHERE]: gateView([passed()]) }, ...setup })
+
+Deno.test(`a PR by another author is requeued, as merge on green never merges it`, async () => {
+  const gates = (ref: string) => ({ [ref]: gateView([passed()], HEAD, `mallory`) })
+  const lands = [
+    await landOpen({ gates: gates(PR_1) }),
+    ...await Promise.all(
+      [{}, ...STOPPED].map((setup) => landElsewhere({ ...setup, gates: gates(ELSEWHERE) })),
+    ),
+  ]
+  for (const { row } of lands) {
+    expect(row.merges).toBeNull()
+    expect(row.handoff).toContain(`its author is not acme, so merge on green never merges it`)
+    expect(row.handoff).toContain(`do not merge it, end \`blocked\``)
+    expect(row.handoff).not.toContain(`merge it yourself`)
+  }
+})
+
+Deno.test(`#2174 a PR in an unregistered project requeues the item and says so`, async () => {
+  const { row } = await landElsewhere()
+  expectRequeued(row, ELSEWHERE_STUCK)
+  expect(row.handoff).toContain(
+    `- ${ELSEWHERE}: ${NOT_MERGED}: ${GATED} aaaaaaa ${ELSE_REVIEW}: ${BY_HAND}`,
+  )
+})
+
+Deno.test(`an ungated PR in an unregistered project is reviewed before it is merged`, async () => {
+  const { row } = await landElsewhere({ gates: { [ELSEWHERE]: gateView() } })
+  expectRequeued(row, ELSEWHERE_STUCK)
+  expect(row.handoff).toContain(
+    `- ${ELSEWHERE}: ${NOT_MERGED}: review its head aaaaaaa and comment ` +
+      `\`<!-- agent -->\` then \`<!-- gate-passed <full head commit> -->\`, then ${BY_HAND}`,
+  )
+})
+
+Deno.test(`#2174 a PR in a stopped project requeues the item with the stop's reason`, async () => {
+  for (const setup of STOPPED) {
+    for (const comments of [[passed()], []]) {
+      const { row } = await landElsewhere({
+        ...setup,
+        gates: { [ELSEWHERE]: gateView(comments) },
+      })
+      expectRequeued(row, ELSEWHERE_STUCK)
+      expect(row.handoff).toContain(`- ${ELSEWHERE}: ${LEAVE}`)
+      expect(row.handoff).not.toContain(`merge it yourself`)
+    }
+  }
+})
+
+Deno.test(`a head pushed between the reads is judged anew where the tick never merges`, async () => {
+  const moved = (comments: unknown[]) => ({
+    heads: { [ELSEWHERE]: HEAD },
+    gates: { [ELSEWHERE]: gateView(comments, MOVED) },
+  })
+  const old = await landElsewhere(moved([passed(HEAD)]))
+  expectRequeued(old.row, ELSEWHERE_STUCK)
+  expect(old.row.handoff).toContain(`review its head bbbbbbb`)
+  const fresh = await landElsewhere(moved([passed(MOVED)]))
+  expect(fresh.row.handoff).toContain(`${NOT_MERGED}: ${GATED} bbbbbbb ${ELSE_REVIEW}: ${BY_HAND}`)
+  const stopped = await landElsewhere({ ...moved([]), stops })
+  expectRequeued(stopped.row, ELSEWHERE_STUCK)
+})
+
+Deno.test(`an unread repository identity never judges a PR's project unregistered`, async () => {
+  expectMerging(await land({ ...elsewhere, unread: true }), elsewhere.merges)
+})
+
+Deno.test(`an item whose own project is stopped stays merging`, async () => {
+  const stops = { [`ringmaster-next`]: `paused` }
+  expectMerging(await landOpen({ stops }))
+  expectMerging(await land({ ...elsewhere, stops }), elsewhere.merges)
+})
+
+const BOTH = [{ pr: PR_1, head: HEAD }, { pr: PR_2, head: HEAD }]
+
+Deno.test(`one open PR that can still merge keeps the item merging`, async () => {
+  expectMerging(
+    await landOpen({
+      merges: BOTH,
+      states: { [PR_1]: `OPEN`, [PR_2]: `OPEN` },
+      committed: { [PR_1]: OLD, [PR_2]: OLD },
+      gates: { [PR_1]: gateView(), [PR_2]: gateView([passed()]) },
+    }),
+    BOTH,
+  )
+})
+
+Deno.test(`a requeued item keeps every merge entry's steps in its handoff`, async () => {
+  const merges: RunMerge[] = [
+    { pr: PR_2, head: HEAD, after: `check the deploy`, release: `minor` },
+    { pr: PR_1, head: HEAD, after: `tell the app` },
+  ]
+  const { row } = await landOpen({ merges, states: { [PR_1]: `OPEN`, [PR_2]: `MERGED` } })
+  expectRequeued(row)
+  expect(row.handoff).toBe(
+    [
+      `## Handoff`,
+      `The earlier run's notes.`,
+      `## PRs that cannot merge on green`,
+      `Merged: ${PR_2}`,
+      `Steps of the merge entries, not done yet. Do each after its PR merges, or keep it in that ` +
+      `PR's entry when you park with \`merge\` again:`,
+      `- ${PR_2}: check the deploy; cut a minor release of acme/ringmaster-next\n` +
+      `- ${PR_1}: tell the app`,
+      `- ${PR_1}: no passed gate on its head aaaaaaa: review the new head, comment ` +
+      `\`<!-- agent -->\` then \`<!-- gate-passed <full head commit> -->\` ` +
+      `once it passes, park with \`merge\` again`,
+    ].join(`\n\n`),
+  )
+})
+
+Deno.test(`a PR closed unmerged reads no gate`, async () => {
+  const { row, fake } = await landOpen({
+    merges: BOTH,
+    states: { [PR_1]: `OPEN`, [PR_2]: `CLOSED` },
+    committed: { [PR_1]: OLD, [PR_2]: OLD },
+  })
+  expect(row.reason).toBe(`its PR ${PR_2} was closed unmerged`)
+  expect(fake.calls).toHaveLength(1)
+})
+
+Deno.test(`a gate that cannot be read keeps the item merging with one line`, async () => {
+  const { row, lines, updates } = await landOpen({ gates: {} })
+  untouched(row)
+  expect(updates).toEqual([])
+  expect(lines).toHaveLength(1)
+  expect(lines[0]).toMatch(new RegExp(`^landed: ${ISSUE} stays merging: gh api graphql`))
+  for (const setup of [{}, ...STOPPED]) {
+    const other = await landElsewhere({ ...setup, gates: {} })
+    untouched(other.row, elsewhere.merges)
+    expect(other.lines).toHaveLength(1)
+  }
+})
+
+Deno.test(`a failed gate page holds back only the items on it`, async () => {
+  const fake = fakeGh()
+  const rows: Rows = { items: new Map(), changed: new Set(), handoffGone: new Set() }
+  for (let n = 1; n <= 21; n++) {
+    const issue = `acme/ringmaster-next#${n}`
+    const pr = `acme/ringmaster-next#${n + 300}`
+    rows.items.set(issue, item(issue, { merges: [{ pr, head: HEAD }] }))
+    fake.prStates.set(pr, { state: `OPEN`, committedDate: OLD })
+    fake.gateViews.set(pr, gateView())
+  }
+  let gateReads = 0
+  const github = ghCli((argv, options) =>
+    argv.join(` `).includes(`comments(`) && ++gateReads === 1
+      ? Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 502` })
+      : fake.exec(argv, options)
+  )
+  const { tx, updates } = fakeTx()
+  const lines = await mergeAndSave(tx, rows, github, {}, LIVE)
+  expect(updates).toHaveLength(1)
+  expect(rows.items.get(`acme/ringmaster-next#21`)!.merges).toBeNull()
+  expect(lines.filter((line) => line.includes(`stays merging`))).toHaveLength(20)
+})
+
+Deno.test(`a gate past 100 comments is read whole with the single-PR view`, async () => {
+  const filler = Array.from({ length: 100 }, () => ({ ...passed(), body: `noise` }))
+  const long = (last: unknown) => ({ [PR_1]: gateView([...filler, last]) })
+  expectMerging(await landOpen({ gates: long(passed()) }))
+  expectRequeued((await landOpen({ gates: long(filler[0]) })).row)
+})
+
+Deno.test(`landedReason recognises the reason of PRs that cannot merge on green`, () => {
+  const reason = `its PR ${PR_1}, ${PR_2} cannot merge on green`
+  expect(landedReason(item(ISSUE, { reason }))).toBe(reason)
 })

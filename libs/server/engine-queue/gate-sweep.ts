@@ -37,7 +37,7 @@ export const isBatch = (title: string, branch?: string) =>
 const ERROR_MAX = 300
 
 /** Bound the response size. Each PR can return 100 comments and 100 closing issues. */
-const GATES_PER_QUERY = 20
+export const GATES_PER_QUERY = 20
 
 /** A PR comment, as much of it as the gate marker needs. */
 type GateComment = Pick<NonNullable<GateView[`comments`]>[number], `author` | `body`>

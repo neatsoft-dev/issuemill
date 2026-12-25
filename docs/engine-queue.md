@@ -1828,8 +1828,8 @@ A run that parks with `merge` entries leaves them on its row (`queue_items.merge
 skips the item as merging while they are there. Each pass that reaches step 5 reads them first
 (`landed.ts`), and the walk of the same pass decides on the result; the row and its releases are
 written in the pass's save step ([One pass](#one-pass)). Only a
-queued row of a live project with stored merges and no running run on its item is read: one
-`gh pr view --json state` per entry, whose answer must be `OPEN`, `MERGED` or `CLOSED`, the
+queued row of a live project with stored merges and no running run on its item is read: in one
+batched GraphQL query, each entry's state (`OPEN`, `MERGED` or `CLOSED`), head and its date; the
 recipe `.ringmaster/release.json` of each repository a `release` entry names (once per repository,
 from its default branch: `gh api repos/<repo>/contents/<path>` with the raw media type; a 404 is no
 recipe), and the issue's state only for the last two rows. The first row that applies decides:
@@ -1838,11 +1838,30 @@ recipe), and the issue's state only for the last two rows. The first row that ap
 | --------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | A PR, a recipe or the issue cannot be read                                  | Stays merging, one `landed:` line; the next pass reads again   |
 | A PR was closed unmerged                                                    | Queued first: `its PR <refs> was closed unmerged`              |
-| A PR is still open                                                          | Stays merging                                                  |
+| A PR is still open, and every open one cannot merge on green (below)        | Queued first: `its PR <refs> cannot merge on green`            |
+| A PR is still open, any other case                                          | Stays merging                                                  |
 | All merged, an entry has `after` without `release`, or a `release` whose recipe is missing or invalid | Queued first: `its PRs merged; steps after the merge are left` |
 | All merged, every entry with `after` or `release` is a release with a valid recipe | Queued first: `its PRs merged; the tick cuts its release`, one `queue_releases` row per release |
 | All merged, nothing after, the issue closed/gone                            | `done`: `its PRs merged: <refs>`                               |
 | All merged, nothing after, the issue open                                   | Queued first: `its PRs merged, but the issue is still open`    |
+
+An open PR cannot merge on green in two cases. Either its head was committed more than 2 hours ago,
+no passed gate by the owner names that head (a PR by another author never merges), and no running
+run has the PR as its issue. Or the tick never merges in its project, which is not live (that is,
+unregistered or in shadow mode) or stopped. Gate views are read for every open PR in the owner's
+repositories whose item may be stuck, 20 PRs per query; one that cannot be read keeps the item
+merging with one `landed:` line. An item whose own project is stopped stays merging, and an unread
+repository identity never makes a PR count as unregistered.
+
+The handoff says what to do with each PR. A PR by another author, or in someone else's repository,
+is never merged: the lead ends `blocked`. The owner's PR in a stopped project stays unmerged while
+the stop holds: the lead ends `blocked`. In a project that is not live the lead merges it
+itself, after reviewing a head with no passed gate, or one newer than the gate the handoff names,
+and commenting the marker.
+
+An item queued because its PRs cannot merge on green starts even when its issue is closed, as a
+merged PR may have closed it with steps left, and a new plan does not drop it. Its blockers, its
+start date and the PRs its issue names, its own among them, do not hold it. Project limits still do.
 
 A recipe is valid when it is JSON of at most 65,536 characters that the old engine's schema
 accepts (`recipe.ts`: `bump`, `checks`, `tag` and `jsr`, unknown keys refused). A recorded release
@@ -1858,7 +1877,8 @@ ended (`done`, `failed` or `resolved`), the tick settles the item or hands it to
 section's last table says.
 
 Each result clears the stored merges, and a queued one takes rank 0 and adds a section to the
-handoff (a recorded release adds none): which PRs closed, merged or stay open; `## After the
+handoff (a recorded release adds none): which PRs closed, merged or stay open (for PRs that cannot
+merge on green, why each one cannot and what to do); `## After the
 merge`, with each PR's `after` and, for its `release`, `cut a <level> release of <repo> by its
 recipe .ringmaster/release.json` or `... by hand (the tick cannot: <why>)`; or the PRs that merged
 while the issue stays open. The start carries the reason, which the row keeps until a run settles it. A run after the

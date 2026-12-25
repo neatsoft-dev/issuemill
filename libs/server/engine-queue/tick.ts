@@ -69,6 +69,7 @@ import {
 import {
   afterMerge,
   finishesAfterMerge,
+  finishesStuckMerge,
   landedReason,
   type LandingWrite,
   landMerges,
@@ -304,7 +305,8 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * unfinished item ({@link keptOutsidePlan}) that is not `ours` checks its own claim, as it may live
  * outside the focus. The recovery sweep asks it too, before it queues an unfinished item
  * (`unfinished.ts`). A `direct` item
- * finishes a merge, so neither its start date, its "Needs pipelines" lines, its blockers nor its
+ * finishes a merge or a PR that cannot merge on green, so neither its start date, its "Needs
+ * pipelines" lines, its blockers, the PRs its text names nor its
  * "Needs first" hold it, as in the old tick. A `Not before:` date in its body that has not arrived
  * makes it wait first ({@link startDateHold}). Its "Needs pipelines" lines are read before the
  * blockers, as in the old
@@ -662,12 +664,13 @@ async function onePass(
       if (!await continueRuns(others)) stop(NO_FOCUS)
     } else {
       // Renamed repositories first: every later step sees refs under their registered names.
-      const { canon, ids } = await repoAliases(tx, deps.github, lines)
+      const { canon, ids, unread } = await repoAliases(tx, deps.github, lines)
       repoIds = ids
       const merged = await mergeAliases(tx, rows, canon)
       moves = merged.moves
       lines.push(...merged.lines)
-      const landedMerges = await landMerges(tx, rows, deps.github, inputs, live)
+      const at = { now, canon, unread }
+      const landedMerges = await landMerges(tx, rows, deps.github, inputs, live, at)
       const recording = new Set(landedMerges.releasing)
       const landedReleases = await landReleases(tx, rows, deps.github, live, recording)
       landings.push(...landedMerges.writes, ...landedReleases.writes)
@@ -1449,16 +1452,19 @@ async function startCheck(
     }
   }
   // Its issue closed with the merge, and the run only does the steps after it.
-  const found = finishesAfterMerge(item) ? { stale: false } : await checkBeforeStart(
+  const checked = finishesAfterMerge(item) ? { stale: false } : await checkBeforeStart(
     github,
     state.conditions,
     item,
     ours,
     state.now,
-    at.direct,
+    at.direct || finishesStuckMerge(item),
     state.canon,
     [...state.running, ...slots],
   )
+  // One merged PR may have closed the issue while the steps of another are still left.
+  const closed = `kind` in checked && checked.reason === `closed` && finishesStuckMerge(item)
+  const found = closed ? { stale: false } : checked
   if (`kind` in found) {
     const waitsOn = found.kind === DecisionKind.Skipped ? [] : found.waitsOn ?? []
     return { decision: { kind: found.kind, reason: found.reason, ...of(item), waitsOn }, lines }

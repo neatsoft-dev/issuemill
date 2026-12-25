@@ -10,6 +10,7 @@ import { asIs, type Canon } from "./aliases.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { isOwnRef } from "@server/engine-settings/install.ts"
 import { type BlockerState, type GitHub, type Issue, ISSUES_MAX, READ_POOL } from "./github.ts"
+import { finishesStuckMerge } from "./landed.ts"
 import { MANUAL_CHILDREN, manualWake } from "./manual-children.ts"
 import { type Candidate, hasLabel, isCandidate, type RepoIssues } from "./plan.ts"
 import {
@@ -341,7 +342,8 @@ export async function requeueWaiting(
  * ({@link MergeRuns}) keeps its reason and `waitsOn`, and one at rank 0 keeps the `waitsOn` its
  * parked run named, so {@link queueBlockers} still walks it. A queued item the plan
  * no longer holds is dropped as `no longer a candidate` and loses its handoff, unless it is an
- * unblock or unfinished item, has `merge_after`, holds merges a parked run stored, is in
+ * unblock or unfinished item, has `merge_after`, holds merges a parked run stored, was queued
+ * because they cannot merge on green ({@link finishesStuckMerge}), is in
  * `releasing` (a release the tick cuts) or in `watching` (a pipeline watch not cleared yet, which
  * a drop would lose with its follow-up steps); `merge_stopped` alone does not keep it, as in the
  * old `replan`.
@@ -382,7 +384,7 @@ export function replan(
     if (
       item.status !== QueueStatus.Queued || planned.has(item.issue) ||
       keptOutsidePlan(item.source) || merges.mergeAfter.includes(item.issue) ||
-      item.merges !== null ||
+      item.merges !== null || finishesStuckMerge(item) ||
       releasing.includes(item.issue) || watching.has(item.issue)
     ) continue
     item.status = QueueStatus.Dropped
@@ -399,9 +401,9 @@ export function replan(
  * `waitsOn` holds those issues under their registered names (`canon`), sorted, and its reason says
  * so. Incomplete batch answers are retried individually, {@link READ_POOL} at a time.
  * An item whose list `gh` cannot read
- * stays queued; a waiting one is not read, nor is one that finishes a merge ({@link MergeRuns}),
- * whose gate already passed with its blockers open. "Needs first" text stays with the tick's own
- * check.
+ * stays queued; a waiting one is not read, nor is one that finishes a merge ({@link MergeRuns})
+ * or a PR that cannot merge on green ({@link finishesStuckMerge}): both finish built work.
+ * "Needs first" text stays with the tick's own check.
  * Returns one line per item put in `waiting`, in plan order.
  */
 export async function waitOnBlockers(
@@ -413,7 +415,8 @@ export async function waitOnBlockers(
 ): Promise<string[]> {
   const queued = plan.map((candidate) => rows.items.get(candidate.issue))
     .filter((item): item is QueueItem =>
-      item?.status === QueueStatus.Queued && !finishesMerge(merges, item.issue)
+      item?.status === QueueStatus.Queued && !finishesMerge(merges, item.issue) &&
+      !finishesStuckMerge(item)
     )
   const lists = new Map<string, string[]>()
   const batchSize = 50

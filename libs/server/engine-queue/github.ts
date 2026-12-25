@@ -262,6 +262,14 @@ const IssueUrl = type({ url: `string` })
 const Closing = GateView.pick(`closingIssuesReferences`)
 /** `gh pr view --json state`: only the three states GitHub gives a pull request. */
 const PrStateView = type({ state: `"OPEN" | "MERGED" | "CLOSED"` })
+/** A pull request's state, head and head commit date, as the landing reads them. */
+const HEAD_FIELDS =
+  `state headRefOid headCommit: commits(last: 1) { nodes { commit { committedDate } } }`
+const PrHeadNode = type({
+  state: `"OPEN" | "MERGED" | "CLOSED"`,
+  headRefOid: `string`,
+  headCommit: { nodes: type([{ commit: { committedDate: `string.date.iso` } }]) },
+})
 
 /** The fields merge on green reads of a pull request, right before it merges (`MergeView`). */
 export const MERGE_PR_FIELDS =
@@ -1021,6 +1029,15 @@ export type IssueState = `open` | `closed` | `gone`
 /** What {@link GitHub.prState} answers: `closed` is closed unmerged. */
 export type PrState = `open` | `merged` | `closed`
 
+/** What {@link GitHub.prHeads} answers for one pull request. */
+export interface PrHead {
+  state: PrState
+  /** The head commit. */
+  head: string
+  /** When the head commit was made, ISO 8601. */
+  committedAt: string
+}
+
 /** What {@link GitHub.issueClosure} answers. */
 export interface IssueClosure {
   state: IssueState
@@ -1152,6 +1169,8 @@ export interface GitHub {
   prState(ref: string): Promise<PrState>
   /** States for one page of stored merges, with failures isolated to their own PR. */
   prStates(refs: readonly string[]): Promise<Map<string, PrState | Error>>
+  /** As {@link prStates}, with each PR's head commit and its date. */
+  prHeads(refs: readonly string[]): Promise<Map<string, PrHead | Error>>
   /**
    * The state and title of each issue or pull request in `refs`, an issue's labels and a pull
    * request's `updatedAt`, in one GraphQL call, keyed by the
@@ -1789,6 +1808,14 @@ export function ghCli(exec: Exec): GitHub {
       pullBatch<PrState>(refs, `state`, (raw) => {
         const node = PrStateView(raw)
         return node instanceof type.errors ? node : node.state.toLowerCase() as PrState
+      }),
+    prHeads: (refs) =>
+      pullBatch<PrHead>(refs, HEAD_FIELDS, (raw) => {
+        const node = PrHeadNode(raw)
+        if (node instanceof type.errors) return node
+        const { committedDate } = node.headCommit.nodes[0].commit
+        const state = node.state.toLowerCase() as PrState
+        return { state, head: node.headRefOid, committedAt: committedDate }
       }),
     async closes(ref) {
       const [repo, n] = parts(ref)
