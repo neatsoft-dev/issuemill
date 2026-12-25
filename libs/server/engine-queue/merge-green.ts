@@ -670,13 +670,18 @@ export enum RedAct {
    * A read that shows the head not red, or reads its pipelines, resets it.
    */
   PipelineUnread = 13,
+  /**
+   * The engine tried to merge the base branch and could not; recorded under the head key of the
+   * default branch's tip then, so a head held stuck is tried again only once that tip moved.
+   */
+  BaseTried = 14,
 }
 
 /** Where the lead run of a red head stands, as {@link RedHeads.lead} reads it. */
 export enum LeadState {
-  /** No lead run took the head. */
+  /** No lead run took the head, or the record is old and no run of it ever began. */
   None = 1,
-  /** A lead run took it and has not ended, or has no run row yet. */
+  /** A lead run took it and has not ended, or has no run row yet and the record is young. */
   Live,
   /** The newest lead run since it took the head has ended. */
   Ended,
@@ -693,11 +698,15 @@ export interface RedHeads {
   /**
    * Records `act` on `pr` at `head`; false when it was recorded before. A lead run's record
    * whose run on `item` ended, with any status, is taken again once, so a run that died at once
-   * does not hold the head, and a head does not start a lead run on every sweep.
+   * does not hold the head, and a head does not start a lead run on every sweep. A record whose
+   * run never began is taken again without using that one retake.
    */
   claim(pr: string, head: string, act: RedAct, item: string): Promise<boolean>
-  /** Where the lead run of `pr` at `head` on `item` stands, with no GitHub or CI read. */
-  lead(pr: string, head: string, item: string): Promise<LeadState>
+  /**
+   * Where the lead run that the `act` record ({@link RedAct.Lead} by default) of `pr` at `head` on
+   * `item` started stands, with no GitHub or CI read.
+   */
+  lead(pr: string, head: string, item: string, act?: RedAct): Promise<LeadState>
   /** Whether `act` on `pr` at `head` was recorded. */
   has(pr: string, head: string, act: RedAct): Promise<boolean>
   /** Forgets `act` on `pr` at `head`, after a lead run that did not start. */
@@ -1254,8 +1263,8 @@ async function findLanding(
  * Close `pr`, whose work landed in `landing` (see {@link findLanding}) as `commit`. Recheck the
  * gate, then read the head and the default branch again right before the first write: a moved head,
  * or a default branch that is no longer the PR's base or cannot be read, keeps the PR open and
- * writes nothing. The PR closes before its issues, so a PR kept open never loses them. GitHub
- * normally closes shared issues at merge time.
+ * writes nothing. The issues close before the PR, so a failed close leaves the PR open and the next
+ * sweep repeats it: a closed PR is never swept again, and its issue would stay open.
  */
 async function closeLanded(
   pr: MergeCandidate,
@@ -1285,10 +1294,10 @@ async function closeLanded(
     github.defaultBranch(repo).catch(() => null),
   ])
   if (last.state !== `OPEN` || last.headRefOid !== pr.head || main !== view.baseRefName) return held
+  for (const issue of toClose) await github.closeIssue(issue, body)
   await github.closePull(pr.pr, body)
   const cached = pulls.get(repo)
   if (cached) pulls.set(repo, cached.filter((row) => `${repo}#${row.number}` !== pr.pr))
-  for (const issue of toClose) await github.closeIssue(issue, body)
   return `closed: already landed in ${ref}`
 }
 
@@ -1471,7 +1480,9 @@ function offPass(
  * What to do about `pr`, read fresh as `view`, which is behind its base branch
  * (`mergeStateStatus === "BEHIND"`, or `gh pr merge` failed as out of date), or, for `reason`, can
  * never report a required check without it ({@link gainedCheck}): merge its base branch into its
- * branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head.
+ * branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head, and records the
+ * base branch's tip ({@link RedAct.BaseTried}). A stuck head is merged again only once that run
+ * ended or never began, and the tip moved.
  * With `deps.updates`, all this after the repository's turn runs off the pass ({@link offPass}),
  * and the repository counts as updated at once.
  */
@@ -1486,8 +1497,13 @@ async function settleBehind(
   if (behindUpdated.has(repo)) return behindHeld(repo)
   const head = pr.head.slice(0, 7)
   const base = `origin/${view.baseRefName}`
+  const main = await readMain(repo, deps)
+  const tip = `commits` in main ? main.commits[0]?.oid : undefined
   if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Stuck)) {
-    return `held: a lead run already took its stuck head ${head}`
+    const took = `held: a lead run already took its stuck head ${head}`
+    const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item, RedAct.Stuck)
+    if (lead === LeadState.Live) return took
+    if (!tip || await deps.redHeads.has(pr.pr, tip, RedAct.BaseTried)) return took
   }
   if (!deps.mainTurn(pr.pr)) return MAIN_WAIT
   const update = async () => {
@@ -1500,6 +1516,8 @@ async function settleBehind(
     if (merged.kind === MainMerged.Nothing) {
       return `held: GitHub says it is BEHIND, but ${base} is in its branch at ${head} already`
     }
+    // Tallied, not claimed: a row naming no item keeps recovery's failed jobs as they are.
+    if (tip) await deps.redHeads.tally(pr.pr, tip, RedAct.BaseTried)
     const why = reason
       ? `${reason}, and the engine could not merge ${base} in: ${merged.why}`
       : `it is behind ${base} and the engine could not merge it in: ${merged.why}`
@@ -2199,7 +2217,12 @@ async function settlePull(
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
   const push = await pushHold(pr, view, main, deps)
   if (push.why !== null) return [`${pr.pr} held: ${push.why}`]
-  const error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
+  let error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
+  // The answer can be lost after GitHub merged: a fault that is no refusal is checked once.
+  if (error !== null && !BEHIND_ERROR.test(error) && !mergeRefused(error)) {
+    const after = await deps.github.mergeView(pr.pr).catch(() => null)
+    if (after?.state === `MERGED` && after.headRefOid === pr.head) error = null
+  }
   if (error !== null) {
     if (BEHIND_ERROR.test(error)) {
       if (defer.includes(Defer.Behind)) return Defer.OutOfDate

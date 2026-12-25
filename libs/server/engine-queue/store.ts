@@ -557,36 +557,43 @@ export async function savePlan(
       planned_at = excluded.planned_at`
 }
 
+/** A lead run's record this old with no run row since it: the run never began. */
+const LOST_START_MS = 5 * 60_000
+
 /**
  * Merge on green's memory of red heads in `ci_red_heads`: a claim is one insert that only one of
  * two callers can win, so each act happens once per head. A lead run's record is taken again at
  * most once, which its own row (`RedAct.Retaken`) records, so a head gets two lead runs at most.
+ * A record whose run never began ({@link LOST_START_MS}) used no attempt.
  */
 export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
-  async lead(pr, head, item) {
-    const [row] = await sql<{ led: boolean | null; status: RunStatus | null }[]>`
-      SELECT bool_or(act = ${RedAct.Lead}) AS led,
-        (SELECT status FROM runs WHERE issue = ${item} AND mode = ${RunMode.Lead}
-          AND started_at >= (SELECT at FROM ci_red_heads
-            WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Lead})
-          ORDER BY started_at DESC LIMIT 1) AS status
-      FROM ci_red_heads
-      WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Lead}`
-    if (!row.led) return LeadState.None
-    return row.status !== null && row.status !== RunStatus.Running
-      ? LeadState.Ended
-      : LeadState.Live
+  async lead(pr, head, item, act = RedAct.Lead) {
+    const [row] = await sql<{ at: Date; status: RunStatus | null }[]>`
+      SELECT h.at, (SELECT status FROM runs
+        WHERE issue = COALESCE(h.item, ${item}) AND mode = ${RunMode.Lead} AND started_at >= h.at
+        ORDER BY started_at DESC, id DESC LIMIT 1) AS status
+      FROM ci_red_heads h WHERE h.pr = ${pr} AND h.head = ${head} AND h.act = ${act}`
+    if (!row) return LeadState.None
+    if (row.status === null) {
+      return now().getTime() - row.at.getTime() > LOST_START_MS ? LeadState.None : LeadState.Live
+    }
+    return row.status === RunStatus.Running ? LeadState.Live : LeadState.Ended
   },
   claim: (pr, head, act, item) =>
     sql.begin(async (tx) => {
       // A lead run that ended, with any status, gives its head back once.
       if (act === RedAct.Lead) {
+        await tx`DELETE FROM ci_red_heads h
+          WHERE pr = ${pr} AND head = ${head} AND act = ${act}
+          AND at < ${new Date(now().getTime() - LOST_START_MS)}
+          AND NOT EXISTS (SELECT 1 FROM runs WHERE issue = COALESCE(h.item, ${item})
+            AND mode = ${RunMode.Lead} AND started_at >= h.at)`
         const back = await tx`DELETE FROM ci_red_heads h
           WHERE pr = ${pr} AND head = ${head} AND act = ${act}
           AND NOT EXISTS (SELECT 1 FROM ci_red_heads
             WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Retaken})
-          AND (SELECT status FROM runs WHERE issue = ${item} AND mode = ${RunMode.Lead}
-            AND started_at >= h.at ORDER BY started_at DESC LIMIT 1)
+          AND (SELECT status FROM runs WHERE issue = COALESCE(h.item, ${item})
+            AND mode = ${RunMode.Lead} AND started_at >= h.at ORDER BY started_at DESC LIMIT 1)
             <> ${RunStatus.Running}
           RETURNING act`
         if (back.length === 1) {

@@ -44,8 +44,8 @@ interface Claim {
  * start guard holds its turn for 15 minutes only. A PR without a passed gate shares the same two
  * repair claims as merge on green. After those, one diagnosis per head. A job without an issue
  * uses its registered checkout, never the original process's command or working directory.
- * A hand-off whose conflict run ended with the PR still conflicting gets one more run per head,
- * passed gate or not.
+ * A hand-off whose conflict run or stuck run ended (or never began) with the PR still conflicting
+ * or behind its base gets one more run per head, passed gate or not.
  * No run starts on an issue while its blocked-by list holds it ({@link blockerHold}).
  * Before the repairs, the issue of an idle unfinished pull request (`[WIP]`, or conflicting with no
  * passed gate) goes back in the queue, once per head and whatever room there is
@@ -108,7 +108,7 @@ export async function recover(
     UNION SELECT 'https://github.com/' || replace(pr, '#', '/pull/') FROM ci_red_heads
       WHERE act = ${RedAct.Retaken}
     UNION SELECT 'https://github.com/' || replace(pr, '#', '/pull/') FROM ci_red_heads h
-      WHERE act = ${RedAct.Conflict} AND EXISTS (SELECT 1 FROM queue_items
+      WHERE act IN (${RedAct.Conflict}, ${RedAct.Stuck}) AND EXISTS (SELECT 1 FROM queue_items
         WHERE status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting})
           AND merges @> jsonb_build_array(jsonb_build_object('pr', h.pr)))
     ORDER BY url`
@@ -138,17 +138,15 @@ export async function recover(
         failure?.startsWith(REVIEW_QUESTION) ||
         checks.some((c) => [`ACTION_REQUIRED`, `PENDING`].includes(checkState(c)))
       ) continue
-      // The run that took this head's conflict: no row while the head has no claim on one.
-      const [conflict] = view.mergeable === `CONFLICTING`
-        ? await sql<{ ended: boolean | null }[]>`
-          SELECT (SELECT status <> ${RunStatus.Running} FROM runs
-              WHERE issue = COALESCE(h.item, ${item}) AND mode = ${RunMode.Lead}
-                AND started_at >= h.at ORDER BY started_at DESC, id DESC LIMIT 1) AS ended
-          FROM ci_red_heads h
-          WHERE h.pr = ${pr} AND h.head = ${head} AND h.act = ${RedAct.Conflict}`
-        : []
-      if (conflict && !conflict.ended) continue
-      const stuck = conflict !== undefined
+      // The record of the run that took this head's conflict, or its stopped base merge.
+      const act = view.mergeable === `CONFLICTING`
+        ? RedAct.Conflict
+        : view.mergeStateStatus === `BEHIND`
+        ? RedAct.Stuck
+        : undefined
+      const stuck = act !== undefined && await heads.has(pr, head, act)
+      if (stuck && await heads.lead(pr, head, item, act) === LeadState.Live) continue
+      const behind = stuck && act === RedAct.Stuck
       if (!stuck && !failure && !red && checks.some((c) => checkState(c) === `SUCCESS`)) continue
       // CI may skip an empty change, leaving nothing to repair. A failed read (null) does not skip.
       if (
@@ -159,20 +157,25 @@ export async function recover(
       const diagnose = state === LeadState.Ended && await heads.has(pr, head, RedAct.Retaken)
       // Merge on green manages restarts and live gate-passed PRs until both repairs ended.
       if (!stuck && !diagnose && gatePassedHead(comments) === head) continue
-      const blocked = await blockerHold(github, item)
+      const cause = behind ? `merge-stopped` : stuck ? `conflict` : `red-ci`
+      // As in `startRepair`: a PR that only waits to merge never waits for blockers.
+      const blocked = behind ? null : await blockerHold(github, item)
       if (blocked) {
         starter.log(`recovery: ${pr} ${blocked}`)
         continue
       }
-      // A diagnosis and a stuck conflict get one run per head, whatever claims merge on green has.
+      // A diagnosis and a stuck head get one run per head, whatever claims merge on green has.
       const once = stuck || diagnose
-      const cause = stuck ? `conflict` : `red-ci`
       const key = `${pr}@${head}`
       const outcomes = await sql<{ id: string; status: RunStatus }[]>`
         SELECT id, status FROM runs WHERE issue = ${item} AND cause = ${cause}
         AND ended_at IS NOT NULL ORDER BY started_at DESC, id DESC LIMIT 2`
       const evidence = outcomes.map((r) => `${r.id} (${STATUS_NAMES[r.status]})`).join(`, `)
-      const task = stuck
+      const task = behind
+        ? `The earlier run ended with the head still behind its base branch ${view.baseRefName}: ` +
+          `merge origin/${view.baseRefName} into it, fix what stopped that merge and run the ` +
+          `reviewer gate again on the new head.`
+        : stuck
         ? `The earlier run ended with the conflict still there. The PR's base branch is ` +
           `${view.baseRefName}: merge origin/${view.baseRefName} into it, resolve the conflict ` +
           `and run the reviewer gate again on the new head.`

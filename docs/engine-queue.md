@@ -1586,11 +1586,19 @@ one lead run on its item with the reason in its brief, as a red
 head's lead run starts: with the same room, once per head (act 9), and a lead run that did not
 start gives the row back. The
 merge error in that reason is labelled untrusted text, JSON-quoted and cut, as a red head's test
-names are. Only a refusal about the PR counts: `gh`'s "not mergeable", a required check or review,
+names are. A merge that fails for another reason than a refusal or an out-of-date branch may have
+happened with its answer lost, so the PR is read once: merged at that head, the pass goes on as
+after any merge. Only a refusal about the PR counts: `gh`'s "not mergeable", a required check or review,
 a rule violation, or a head or base that moved. Any other failed merge, such as no sign-in, a
 network error or a 5xx, is about `gh` or GitHub, which no lead run can fix: it holds the PR on one
 line a sweep and counts nothing. The same fault fails the tick's own `gh` reads, which the trouble
 push already reports.
+
+A head that got that run and is still `BEHIND` is not left for good. While the run may be live the
+head is held. Once the run ended, or never began, the next pass that may update the repository tries
+the base merge again, but only when the base branch's tip moved since the merge last stopped
+(`ci_red_heads` act 14 records the tip). A merge that stops again holds the head and starts no
+second run.
 
 #### A red pipeline
 
@@ -1722,6 +1730,8 @@ row (act 3) tells the next lead run the restart was refused. A lead run that sur
 gives its row back. One whose run ended, with any status (a run at the usage limit ends failed at
 once), and whose head did not move, gives it back once, which its own row (act 4) records, so a
 head gets two repair runs at most. A head still red after the second gets one diagnosis.
+A lead row older than 5 minutes with no run row since it (the dispatcher stopped before the run
+began) holds nothing: it is taken again, and that does not use the one retake.
 The restart's row (act 1) also records the first end of the head's checks after it: `ended_at`, and
 `green` true or false. Both stay null when the engine saw no end: the head was canceled again or got
 a new push, or a red one was only held (the same steps failed on main, or the engine paused itself).
@@ -1734,6 +1744,8 @@ It reads the current PR before claiming work, skips forks, drafts, batches, othe
 owner holds, and shares the repair claims with merge on green. Diagnosis includes both recent
 run outcomes and the check logs to inspect. It never grants approval or records an owner answer.
 A changed head has its own limit. All the usual review and merge checks still apply.
+A queued PR whose head still conflicts, or is still `BEHIND`, after its conflict or stuck lead run
+ended or never began gets one more run for that head from this sweep.
 It skips a PR with no changed files, no checks and no failed review, because CI may skip
 an empty change, leaving nothing to repair. When the files cannot be read, it does not skip.
 
@@ -2720,7 +2732,8 @@ belongs to the owner and matches the landing commit and base, the engine recheck
 reads the head and the default branch again right before the close, and closes the redundant PR with
 a comment naming the landing PR. A head that moved, or a default branch that changed, keeps the PR
 open and writes nothing, and so does a default branch that cannot be read at either read. It closes
-the PR first, then only open issues by the owner that both PRs close. If it cannot verify the
+only open issues by the owner that both PRs close, then the PR, so a failed close leaves the PR
+open and the next sweep tries again. If it cannot verify the
 landing for another reason, the same scratch merge goes on to the usual push or conflict handling,
 with no second merge. Taking the base lock alone never proves a landing.
 

@@ -692,6 +692,13 @@ async function runRow(sql: postgres.Sql, id: string, status: RunStatus) {
       ${ended}, ${status})`
 }
 
+/** The row the lifecycle records before a lead run on `issue` starts at `at`. */
+async function startedRow(sql: postgres.Sql, issue: string | undefined, at: Date) {
+  const id = uuidV7()
+  await runRow(sql, id, RunStatus.Running)
+  await sql`UPDATE runs SET issue = ${issue ?? null}, started_at = ${at} WHERE id = ${id}`
+}
+
 const expire = (sql: postgres.Sql, at = NOW) => sql.begin((tx) => expireClaims(tx, at))
 
 const PAST = new Date(NOW.getTime() - 1)
@@ -2729,19 +2736,21 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
       statusCheckRollup: [red],
     })
     const started: StartInput[] = []
-    const { deps } = starter(sql, (input) => {
+    let at = NOW
+    const { deps } = starter(sql, async (input) => {
       started.push(input)
-      return Promise.resolve()
+      if (input.issue === GATE_PR) await startedRow(sql, GATE_PR, at)
     })
     const log: string[] = []
     await signedIn(sql)
     // The first pass finds personal held after a refusal at its limit, so nothing may start, and the
     // second starts shop's queued issue, which takes its one lead slot: neither records the head.
-    // Each later pass sweeps again, 11 minutes on, and finds the same red head.
+    // The third starts the lead run, and the fourth passes over the PR while that run works on it.
     const refusedUntil = new Date(NOW.getTime() + 5 * 60_000)
     await sql`INSERT INTO engine_account_holds (account, until, run_id)
       VALUES ('personal', ${refusedUntil}, ${uuidV7()})`
-    for (const at of [0, 11, 22, 33].map((m) => new Date(NOW.getTime() + m * 60_000))) {
+    for (const minutes of [0, 11, 22, 33]) {
+      at = after(minutes)
       await freshUsage(sql, at)
       const tick = {
         sql,
@@ -2763,7 +2772,6 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
       }`,
       `merge-green: ${GATE_PR} held: no room for a lead run: shop has 1 of 1 lead runs`,
       `merge-green: ${GATE_PR} started a lead run: {"id":"run-1"}`,
-      `merge-green: ${GATE_PR} held: a lead run already took its red head aaaaaaa`,
     ])
     expect(await sql`SELECT pr, head, act FROM ci_red_heads`).toEqual([
       { pr: GATE_PR, head: GATE_HEAD, act: 2 },
@@ -2808,12 +2816,14 @@ async function untouchedPasses(sql: postgres.Sql, minutes: number[]) {
   await liveShop(sql)
   const { fake, ci } = redInUntouchedFile()
   const started: StartInput[] = []
-  const { deps } = starter(sql, (input) => {
+  let at = NOW
+  const { deps } = starter(sql, async (input) => {
     started.push(input)
-    return Promise.resolve()
+    if (input.issue === GATE_PR) await startedRow(sql, GATE_PR, at)
   })
   const log: string[] = []
-  for (const at of minutes.map((m) => new Date(NOW.getTime() + m * 60_000))) {
+  for (const minute of minutes) {
+    at = after(minute)
     await freshUsage(sql, at)
     const tick = {
       sql,
@@ -2978,6 +2988,57 @@ Deno.test(`a red head's lead run that ended with any status gives the head back 
     // Once only: the second run ended too, and the head stays taken.
     await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${NOW}`
     expect(await claim()).toBe(false)
+  })
+})
+
+/** A lead record of {@link GATE_PR} written at {@link NOW}, read `minutes` later. */
+async function leadNote(sql: postgres.Sql, minutes: number, ...more: RedAct[]) {
+  let at = NOW
+  const heads = redHeads(sql, () => at)
+  for (const act of [RedAct.Lead, ...more]) {
+    await heads.claim(GATE_PR, GATE_HEAD, act, GATE_PR)
+  }
+  at = after(minutes)
+  return {
+    state: () => heads.lead(GATE_PR, GATE_HEAD, GATE_PR),
+    claim: () => heads.claim(GATE_PR, GATE_HEAD, RedAct.Lead, GATE_PR),
+  }
+}
+
+Deno.test(`a lead record with no run row holds its head while young`, async () => {
+  await withSchema(async (sql) => {
+    const note = await leadNote(sql, 4)
+    expect(await note.state()).toBe(LeadState.Live)
+    expect(await note.claim()).toBe(false)
+  })
+})
+
+Deno.test(`a lead record with no run row for 5 minutes is taken again with no retake`, async () => {
+  await withSchema(async (sql) => {
+    const note = await leadNote(sql, 6)
+    expect(await note.state()).toBe(LeadState.None)
+    expect(await note.claim()).toBe(true)
+    expect(await headActs(sql)).toEqual([RedAct.Lead])
+  })
+})
+
+Deno.test(`a retaken head's lead record with no run row for 5 minutes is taken again`, async () => {
+  await withSchema(async (sql) => {
+    const note = await leadNote(sql, 6, RedAct.Retaken)
+    expect(await note.state()).toBe(LeadState.None)
+    expect(await note.claim()).toBe(true)
+    expect(await headActs(sql)).toEqual([RedAct.Lead, RedAct.Retaken])
+  })
+})
+
+Deno.test(`a running lead run holds its head past 5 minutes`, async () => {
+  await withSchema(async (sql) => {
+    const note = await leadNote(sql, 6)
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Running)
+    await sql`UPDATE runs SET issue = ${GATE_PR} WHERE id = ${id}`
+    expect(await note.state()).toBe(LeadState.Live)
+    expect(await note.claim()).toBe(false)
   })
 })
 
@@ -3499,19 +3560,21 @@ async function conflictedHandoff(
     handoff = QueueStatus.Waiting,
     merges = GATE_PR,
     startedAt = NOW,
+    act = RedAct.Conflict,
   }: {
     run?: RunStatus | null
     head?: string
     handoff?: QueueStatus | null
     merges?: string
     startedAt?: Date
+    act?: RedAct
   } = {},
 ) {
   await liveShop(sql)
   // Room for a second lead, so the launch's own room check hides no skip.
   await sql`UPDATE project_lead_limits SET max_leads = 5, updated_by = 1`
   await sql`INSERT INTO ci_red_heads (pr, head, act, at, item)
-    VALUES (${GATE_PR}, ${head}, ${RedAct.Conflict}, ${NOW}, ${ISSUE})`
+    VALUES (${GATE_PR}, ${head}, ${act}, ${NOW}, ${ISSUE})`
   if (handoff !== null) {
     await queueRow(sql, handoff)
     await sql`UPDATE queue_items SET exclusive = FALSE, merges = ${sql.json([{ pr: merges }])}`
@@ -3519,7 +3582,8 @@ async function conflictedHandoff(
   const id = uuidV7()
   if (run !== null) {
     await runRow(sql, id, run)
-    await sql`UPDATE runs SET issue = ${ISSUE}, cause = 'conflict', started_at = ${startedAt}
+    const cause = act === RedAct.Stuck ? `merge-stopped` : `conflict`
+    await sql`UPDATE runs SET issue = ${ISSUE}, cause = ${cause}, started_at = ${startedAt}
       WHERE id = ${id}`
   }
   return id
@@ -3533,6 +3597,60 @@ Deno.test(`recovery starts one more run for a conflict its lead run left in plac
     expect(started[0].brief).toContain(`merge origin/main into it`)
     expect(started[0].brief).toContain(earlier)
     expect(await sweepClaimPr(sql, LATER_SWEEP, CONFLICTING)).toEqual([])
+  })
+})
+
+/** {@link CONFLICTING} as GitHub shows it behind its base instead. */
+const BEHIND = { ...CONFLICTING, mergeable: `MERGEABLE`, mergeStateStatus: `BEHIND` }
+const STUCK = { act: RedAct.Stuck }
+
+Deno.test(`recovery starts one run for a BEHIND head whose stuck lead run ended`, async () => {
+  await withSchema(async (sql) => {
+    const earlier = await conflictedHandoff(sql, STUCK)
+    const started = await sweepClaimPr(sql, NOW, BEHIND)
+    expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `merge-stopped`]])
+    expect(started[0].brief).toContain(`still behind its base branch main`)
+    expect(started[0].brief).toContain(earlier)
+    expect(await sweepClaimPr(sql, LATER_SWEEP, BEHIND)).toEqual([])
+  })
+})
+
+Deno.test(`recovery starts one run for a BEHIND head whose stuck lead run never began`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { ...STUCK, run: null })
+    const started = await sweepClaimPr(sql, after(6), BEHIND)
+    expect(started.map((input) => input.cause)).toEqual([`merge-stopped`])
+  })
+})
+
+Deno.test(`recovery starts a BEHIND repair on an issue with an open blocker`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, STUCK)
+    const started = await sweepClaimPr(sql, NOW, BEHIND, undefined, {}, BLOCKED)
+    expect(started.map((input) => input.cause)).toEqual([`merge-stopped`])
+  })
+})
+
+Deno.test(`recovery leaves a stuck head alone while its run may be live or it is not BEHIND`, async () => {
+  const rows = [
+    { name: `run still running`, setup: { ...STUCK, run: RunStatus.Running }, changes: BEHIND },
+    { name: `no run row yet`, setup: { ...STUCK, run: null }, changes: BEHIND },
+    { name: `not behind`, setup: STUCK, changes: { ...BEHIND, mergeStateStatus: `CLEAN` } },
+  ]
+  for (const { name, setup, changes } of rows) {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, setup)
+      const started = await sweepClaimPr(sql, NOW, changes)
+      expect({ name, starts: started.length }).toEqual({ name, starts: 0 })
+    })
+  }
+})
+
+Deno.test(`recovery starts one run for a conflict whose lead run never began`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { run: null })
+    const started = await sweepClaimPr(sql, after(6), CONFLICTING)
+    expect(started.map((input) => input.cause)).toEqual([`conflict`])
   })
 })
 
@@ -4464,13 +4582,14 @@ Deno.test(`one failed review starts one repair after a project hold lifts on the
     fake.waitingPulls.set(`acme/shop`, [pull])
     fake.mergeViews.set(GATE_PR, pull)
     const started: StartInput[] = []
-    const { deps } = starter(sql, (input) => {
+    let at = NOW
+    const { deps } = starter(sql, async (input) => {
       started.push(input)
-      return Promise.resolve()
+      await startedRow(sql, input.issue, at)
     })
     await sql`INSERT INTO project_stops (project, reason, updated_by) VALUES ('shop', 'paused', 1)`
     for (const hours of [0, 1, 3, 6]) {
-      const at = new Date(NOW.getTime() + hours * 3_600_000)
+      at = after(hours * 60)
       if (hours === 1) await sql`DELETE FROM project_stops WHERE project = 'shop'`
       await freshUsage(sql, at)
       await startingPass({ ...tickDeps(sql, at), github: ghCli(fake.exec) }, {

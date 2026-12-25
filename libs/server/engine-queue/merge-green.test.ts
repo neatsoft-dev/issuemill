@@ -2746,6 +2746,54 @@ Deno.test(`a gh fault between refusals adds nothing, and the 12th refusal still 
   expect(leads.started.map(({ source }) => source)).toEqual([`merge-green: stuck`])
 })
 
+/** The merge command fails with `error`, and every read of {@link PR} after it answers `after`. */
+const answerLost = (error: string, after: unknown) => (fake: FakeGh) => {
+  fake.mergeErrors.set(PR, error)
+  onMerge(fake, () => fake.mergeViews.set(PR, after))
+}
+
+Deno.test(`a merge whose answer was lost closes out and closes the narrowed issue`, async () => {
+  const narrowed = `acme/rostok#1`
+  const { fake, log } = await run([candidate({ builtFor: narrowed })], (fake) => {
+    answerLost(OFFLINE, view({ state: `MERGED` }))(fake)
+    fake.mergeViews.set(PR, view({ body: `Narrows #1 to its first step.` }))
+    fake.views.set(narrowed, fake.view(issue(1), REPO))
+    fake.restIssues.set(narrowed, openRest(1))
+    fake.stepHits.set(REPO, [{ number: 2, body: `Step of #1`, author: { login: `acme` } }])
+  })
+  expect(log).toEqual([
+    `merge-green: acme/rostok#5 merged at aaaaaaa`,
+    `merge-green: commented the merge on ${narrowed}`,
+    `merge-green: closed ${narrowed}: ${PR} finished its narrowed scope`,
+  ])
+  expect(fake.views.get(narrowed)?.state).toBe(`CLOSED`)
+})
+
+for (
+  const [name, after] of [
+    [`the PR still open`, view()],
+    [`another head merged`, view({ state: `MERGED`, headRefOid: OTHER })],
+    [`the PR unreadable`, undefined],
+  ] as const
+) {
+  Deno.test(`a lost merge answer with ${name} holds the PR`, async () => {
+    const { fake, log } = await run([candidate()], (gh) => {
+      gh.mergeErrors.set(PR, SIGNED_OUT)
+      onMerge(gh, () => after ? gh.mergeViews.set(PR, after) : gh.mergeViews.delete(PR))
+    })
+    expect(mergeReads(fake, PR)).toBe(3)
+    expect(log).toEqual([
+      `merge-green: ${PR} held: gh could not merge it, not counted: gh pr merge failed: ` +
+      SIGNED_OUT.replaceAll(`\n`, ` `),
+    ])
+  })
+}
+
+Deno.test(`a refused merge is not read again`, async () => {
+  const { fake } = await run([candidate()], refuseMerge)
+  expect(mergeReads(fake, PR)).toBe(2)
+})
+
 Deno.test(`only a refusal about the PR counts as a failed merge`, () => {
   for (
     const refused of [
@@ -5435,7 +5483,8 @@ Deno.test(`a sweep shares repository reads across holds and failed merges`, asyn
     gh.mergeErrors.set(batch[1].pr, SIGNED_OUT)
   })
   expect(mergesOf(first.writes)).toEqual([mergeOf(`6`)])
-  expect(batch.map(({ pr }) => mergeReads(first.fake, pr))).toEqual([2, 2])
+  // The failed merge is read once more, in case GitHub merged and the answer was lost.
+  expect(batch.map(({ pr }) => mergeReads(first.fake, pr))).toEqual([2, 3])
   expect(first.fake.calls.filter((a) => a[2] === `repos/${REPO}/issues/1`)).toHaveLength(2)
   expect(repoReads(first.fake)).toEqual({ main: [`name=rostok`], pulls: [REPO] })
   await run(batch, undefined, undefined, first)
@@ -6146,7 +6195,9 @@ Deno.test(`a BEHIND PR from a fork is handed to mergeMain as a fork, stops safel
   expect(writes).toEqual([])
   expect(leads.started).toHaveLength(1)
   expect(leads.causes).toEqual([`merge-stopped`])
-  expect([...fakes.heads.rows.keys()]).toEqual([`${PR}@${HEAD}:${RedAct.Stuck}`])
+  expect([...fakes.heads.rows.keys()].filter((key) => key.startsWith(`${PR}@${HEAD}:`))).toEqual([
+    `${PR}@${HEAD}:${RedAct.Stuck}`,
+  ])
 
   // On a second pass, the fork head is already claimed and does not start a second lead run,
   // while another BEHIND PR in the same repo can still update.
@@ -6353,6 +6404,13 @@ Deno.test(`a deferred BEHIND PR is held without merging main when an earlier mer
 const REAL = [`AssertionError: expected 1 to be 2`]
 const TOOK = `merge-green: ${PR} held: a lead run already took its red head aaaaaaa`
 
+Deno.test(`a red head whose lead run never began merges once its checks turn green`, async () => {
+  const fakes = leftBy(false, RedAct.Lead)
+  fakes.heads.lost = true
+  const { writes } = await run([candidate()], undefined, undefined, fakes)
+  expect(writes).toEqual([mergeOf()])
+})
+
 /** Heads that recorded `acts` on {@link PR} at {@link HEAD}, whose lead run since has `ended`. */
 function leftBy(ended: boolean, ...acts: RedAct[]) {
   const heads = fakeRedHeads()
@@ -6360,6 +6418,60 @@ function leftBy(ended: boolean, ...acts: RedAct[]) {
   heads.ended = ended
   return { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
 }
+
+/** The row of a base merge tried at `tip`, the newest commit of the default branch. */
+const triedAt = (tip: string) => `${PR}@${tip}:${RedAct.BaseTried}`
+const MAIN_TIP = GREEN_MAIN[0].oid
+const TOOK_STUCK = `merge-green: ${PR} held: a lead run already took its stuck head aaaaaaa`
+
+/** A pass over a BEHIND {@link PR} with a stuck lead record, whose base merge answers `answer`. */
+async function behindStuck(
+  { ended = true, tried = OTHER, main = GREEN_MAIN, answer = undefined as MainMerge | undefined },
+) {
+  const fakes = { ...leftBy(ended, RedAct.Stuck), merges: fakeMergeMain(answer) }
+  fakes.heads.rows.set(triedAt(tried), { count: 1, since: ROOM_NOW })
+  const out = await run(
+    [candidate()],
+    (gh) => {
+      gh.mainCommits.set(REPO, main)
+      behind()(gh)
+    },
+    undefined,
+    fakes,
+  )
+  return { ...out, ...fakes }
+}
+
+Deno.test(`a BEHIND head with a running stuck lead run is held with no base merge`, async () => {
+  const { merges, log } = await behindStuck({ ended: false })
+  expect(merges.calls).toEqual([])
+  expect(log).toEqual([TOOK_STUCK])
+})
+
+Deno.test(`a BEHIND stuck head is not merged again while the base branch tip is as tried`, async () => {
+  const { merges, log } = await behindStuck({ tried: MAIN_TIP })
+  expect(merges.calls).toEqual([])
+  expect(log).toEqual([TOOK_STUCK])
+})
+
+Deno.test(`a BEHIND stuck head gets the base merge again once the base branch moved`, async () => {
+  const { merges } = await behindStuck({})
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+})
+
+Deno.test(`a BEHIND stuck head whose base merge stops again records the tip and starts no run`, async () => {
+  const answer: MainMerge = { kind: MainMerged.Stopped, why: `conflict` }
+  const { heads, leads, log } = await behindStuck({ answer })
+  expect(log).toEqual([TOOK_STUCK])
+  expect(leads.started).toEqual([])
+  expect(heads.rows.has(triedAt(MAIN_TIP))).toBe(true)
+})
+
+Deno.test(`a BEHIND stuck head is held when the base branch tip cannot be told`, async () => {
+  const { merges, log } = await behindStuck({ main: [{ ...GREEN_MAIN[0], oid: `` }] })
+  expect(merges.calls).toEqual([])
+  expect(log).toEqual([TOOK_STUCK])
+})
 
 Deno.test(`a head whose lead run is still running is held with no GitHub or CI read`, async () => {
   const { fake, ci, leads, log } = await run(
@@ -6818,9 +6930,23 @@ for (const base of [`main`, `trunk`, `unread`]) {
     const fakes = await readMain()
     fakes.gh.defaultBranches.set(REPO, base)
     const { fake } = await run([candidate()], landedOn(base), undefined, fakes)
-    expect(ghWrites(fake)).toEqual([`pr close 5`, `issue close 1`])
+    expect(ghWrites(fake)).toEqual([`issue close 1`, `pr close 5`])
   })
 }
+
+Deno.test(`a landing whose issue close fails keeps the PR open, and the next sweep closes both`, async () => {
+  const fakes = await readMain()
+  const fail = (gh: FakeGh) => {
+    landedOn(`main`)(gh)
+    gh.refused.add(`close ${REPO}#1`)
+  }
+  const first = await run([candidate()], fail, undefined, fakes)
+  expect(ghWrites(first.fake)).toEqual([`issue close 1`])
+  fakes.gh.refused.clear()
+  fakes.gh.calls.length = 0
+  await run([candidate()], landedOn(`main`), undefined, fakes)
+  expect(ghWrites(fakes.gh)).toEqual([`issue close 1`, `pr close 5`])
+})
 
 Deno.test(`#1857 a landing on the old default branch closes nothing and merges the base as before`, async () => {
   const fakes = await readMain()

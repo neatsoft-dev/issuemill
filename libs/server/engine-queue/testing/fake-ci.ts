@@ -88,11 +88,17 @@ export function fakeCi(): FakeCi {
  * under `pr@head:act`, with its count and the time `now()` it was first written. A tally makes
  * the row that `has` sees and that stops a later `claim`. A test sets `ended` when the lead run
  * since the lead row ended; a `claim` of a lead row that gives it back once makes it false again.
+ * A test sets `lost` when the record is old and has no run row, so its run never began.
  * `ends` holds whether each restarted `pr@head` first ended green.
  */
 export function fakeRedHeads(
   now: () => Date = () => ROOM_NOW,
-): RedHeads & { rows: Map<string, Tally>; ends: Map<string, boolean>; ended: boolean } {
+): RedHeads & {
+  rows: Map<string, Tally>
+  ends: Map<string, boolean>
+  ended: boolean
+  lost: boolean
+} {
   const rows = new Map<string, Tally>()
   const ends = new Map<string, boolean>()
   const of = (pr: string, head: string, act: RedAct) => `${pr}@${head}:${act}`
@@ -100,8 +106,9 @@ export function fakeRedHeads(
     rows,
     ends,
     ended: false,
-    lead(pr, head) {
-      if (!rows.has(of(pr, head, RedAct.Lead))) return Promise.resolve(LeadState.None)
+    lost: false,
+    lead(pr, head, _item, act = RedAct.Lead) {
+      if (this.lost || !rows.has(of(pr, head, act))) return Promise.resolve(LeadState.None)
       return Promise.resolve(this.ended ? LeadState.Ended : LeadState.Live)
     },
     tally(pr, head, act) {
@@ -118,6 +125,10 @@ export function fakeRedHeads(
         rows.delete(key)
         rows.set(retaken, { count: 1, since: now() })
         this.ended = false
+      }
+      if (act === RedAct.Lead && this.lost) {
+        rows.delete(key)
+        this.lost = false
       }
       if (rows.has(key)) return Promise.resolve(false)
       rows.set(key, { count: 1, since: now() })
