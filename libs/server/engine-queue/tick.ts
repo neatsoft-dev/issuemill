@@ -166,8 +166,10 @@ import {
   expireClaims,
   insertDecisions,
   keptLine,
+  type LinkVersion,
   liveProjects,
   readItems,
+  readLinkVersions,
   readPlan,
   readRedStreaks,
   readRelatedTargets,
@@ -264,7 +266,8 @@ export interface TickDeps {
   scan: SecretScan
   /**
    * The dispatcher's stop. A pass that finds it aborted before it saves its rows throws and keeps
-   * none of its decisions, only its start writes; without it, a pass always keeps what it decided.
+   * none of its decisions. What it wrote before them stays, the answers posted, the notes filed and
+   * the start writes included. Without it, a pass always keeps what it decided.
    */
   signal?: AbortSignal
 }
@@ -506,8 +509,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * {@link STANDBY_TRIES} tries, of which {@link STANDBY_PROJECT_TRIES} per project may keep nothing,
  * read-only (docs/engine-queue.md, "Standby items"). Answers `null`
  * when another tick holds the lock.
- * Throws, keeping only those first writes, when the mirror or a GitHub list cannot be read, or when
- * `deps.signal` has aborted before the pass saves its rows.
+ * Throws, keeping only what it wrote before its decisions, when the mirror or a GitHub list cannot
+ * be read, or when `deps.signal` has aborted before the pass saves its rows.
  */
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const now = deps.now()
@@ -569,6 +572,9 @@ interface StartRecords {
   /** The shadow repositories' red streaks to write and remove. */
   reds: Pick<StreakStep, `write` | `remove`>
   releaseStages: ReleaseStep[]
+  /** The red streaks and issue links as read: the save step writes none changed since. */
+  redsRead: RedMain[]
+  links: LinkVersion[]
 }
 
 /** What a pass knows after its start writes and start reads. */
@@ -627,7 +633,13 @@ async function startReads(
   // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
   const { decisions, adopted } = await adoptGates(tx, found, inputs.running)
   let streaks = await readRedStreaks(tx)
-  const records: StartRecords = { adopted, reds: { write: [], remove: [] }, releaseStages: [] }
+  const records: StartRecords = {
+    adopted,
+    reds: { write: [], remove: [] },
+    releaseStages: [],
+    redsRead: streaks,
+    links: await readLinkVersions(tx),
+  }
   // Before the stops too: the old `mergeReady` returns at once only while paused.
   if (!inputs.paused) {
     // A live repository's red main is the dispatcher's (`live-red-main.ts`).
@@ -859,8 +871,8 @@ async function onePass(
     }
     const backlog = await signals.readBacklog()
     const rules = await checkRules(deps.sql)
-    // A stop saves no decision: a read the stop refused (`stoppingGitHub`) reads as a failed `gh` call,
-    // which would save its item as dropped or skipped. No GitHub, CI or load read follows.
+    // A stop saves no decision: a read the stop refused (`stoppingGitHub`) reads as a failed `gh`
+    // call, which would save its item as dropped or skipped. No GitHub, CI or load read follows.
     if (deps.signal?.aborted) {
       throw new DiagnosticError(`the dispatcher is stopping: the tick keeps no decision`)
     }
@@ -868,7 +880,7 @@ async function onePass(
       (inputs.focus.length === 0 ? NO_FOCUS : null)
     const save = async (tx: postgres.TransactionSql) => {
       await saveAdoptions(tx, records.adopted, now)
-      await saveRedStreaks(tx, records.reds)
+      lines.push(...await saveRedStreaks(tx, records.reds, records.redsRead))
       await saveReleaseSteps(tx, records.releaseStages)
       await saveRepoIds(tx, repoIds)
       const kept = new Set<string>()
@@ -914,7 +926,7 @@ async function onePass(
       }
       if (built?.links) {
         const { waiting, states } = built.links
-        lines.push(...await saveBlockerStates(tx, waiting, states, now))
+        lines.push(...await saveBlockerStates(tx, waiting, states, records.links, now))
       }
       if (built?.hashes) await savePlan(tx, built.hashes, now)
       // A kept row's skip, wait or drop was not saved, so it is not recorded either; a start is, as
@@ -981,7 +993,7 @@ async function onePass(
     }
     return result
   }
-  return dry ? await run() : await withTickLock(deps.sql, run)
+  return dry ? await run() : await withTickLock(deps.sql, run, (line) => lines.push(line))
 }
 
 /** No wake: a pass the ceiling stopped reads no condition. */

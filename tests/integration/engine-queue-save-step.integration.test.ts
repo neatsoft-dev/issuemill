@@ -11,11 +11,14 @@ import {
   landOnItem,
   QueueStatus,
   readItems,
+  readRedStreaks,
   RELEASE_RECORDED,
   RELEASING,
   saveLandings,
+  saveRedStreaks,
   tick,
   type TickResult,
+  withTickLock,
 } from "@server/engine-queue/+lib.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
@@ -459,6 +462,183 @@ Deno.test(`a waiting row dropped as an alias in the pass wakes nothing`, async (
     expect(result?.lines).toContain(`deleted acme/store#1: ${ref(1)} holds the issue`)
     expect(rowsOf(result?.decisions)).toEqual([
       [DecisionKind.Start, ref(1), `next in the queue: p1`],
+    ])
+  })
+})
+
+/** Ends the session that holds this schema's tick lock, as a dropped connection would. */
+async function dropTickLock(sql: postgres.Sql) {
+  const dropped = await sql`SELECT pg_terminate_backend(pid, 10000) AS ok FROM pg_locks
+    WHERE locktype = 'advisory' AND granted
+      AND objid = (hashtext('engine-queue-tick:' || current_schema())::bigint & 4294967295)::oid`
+  expect(dropped.map((row) => row.ok)).toEqual([true])
+}
+
+const UNLOCK_FAILED = /^could not release the tick's lock: ./
+
+Deno.test(`a pass whose lock connection dies keeps its result and logs the failed unlock`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await shop(sql, 1)
+    const result = await tick({
+      ...deps(sql, fake),
+      github: during(fake, () => dropTickLock(sql)),
+    })
+    expect(result?.lines.filter((line) => UNLOCK_FAILED.test(line))).toHaveLength(1)
+    expect((await decisions(sql)).map((d) => d.issue)).toContain(ref(1))
+  })
+})
+
+Deno.test(`a failing pass whose lock connection dies throws its own error`, async () => {
+  await withSchema(async (sql) => {
+    const lines: string[] = []
+    await expect(withTickLock(sql, async () => {
+      await dropTickLock(sql)
+      throw new Error(`the pass failed`)
+    }, (line) => lines.push(line))).rejects.toThrow(`the pass failed`)
+    expect(lines).toEqual([expect.stringMatching(UNLOCK_FAILED)])
+  })
+})
+
+const keptRed = (repo: string) => `kept the red main of ${repo} as it changed during the pass`
+
+const redRecords = (sql: postgres.Sql) =>
+  sql`SELECT repo, pipeline, issue FROM tick_red_mains ORDER BY repo`
+
+Deno.test(`a red-main record changed during a pass keeps that change`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await shop(sql, 1)
+    await sql`INSERT INTO engine_red_mains (repo, pipeline) VALUES ('acme/seed', 7)`
+    await sql`INSERT INTO tick_red_mains (repo, pipeline) VALUES ('acme/seed', 6)`
+    const result = await tick({
+      ...deps(sql, fake),
+      github: during(fake, () => sql`UPDATE tick_red_mains SET pipeline = 9`),
+    })
+    expect(await redRecords(sql)).toEqual([{ repo: `acme/seed`, pipeline: 9, issue: null }])
+    expect(result?.lines).toContain(keptRed(`acme/seed`))
+  })
+})
+
+Deno.test(`a red-main record and its history are written only over the row the pass read`, async () => {
+  await withSchema(async (sql) => {
+    const open = async (repo: string, issue: string | null = null) => {
+      await sql`INSERT INTO tick_red_mains (repo, pipeline, issue) VALUES (${repo}, 1, ${issue})`
+      await sql`INSERT INTO red_main_streaks (repo, pipeline, issue)
+        VALUES (${repo}, 1, ${issue})`
+    }
+    for (const repo of [`a/same`, `a/moved`, `a/gone`, `b/mended`, `b/repiped`, `b/cleared`]) {
+      await open(repo)
+    }
+    await open(`a/refiled`, `x#1`)
+    await open(`b/redder`, `x#1`)
+    const read = await sql.begin(readRedStreaks) as Awaited<ReturnType<typeof readRedStreaks>>
+    // What another process writes between the pass's read and its save.
+    await sql`UPDATE tick_red_mains SET pipeline = 5 WHERE repo IN ('a/moved', 'b/repiped')`
+    await sql`UPDATE tick_red_mains SET issue = 'x#2' WHERE repo IN ('a/refiled', 'b/redder')`
+    await sql`DELETE FROM tick_red_mains WHERE repo IN ('a/gone', 'b/cleared')`
+    await sql`INSERT INTO tick_red_mains (repo, pipeline) VALUES ('a/raced', 3)`
+    const lines = await sql.begin((tx) =>
+      saveRedStreaks(tx, {
+        write: [
+          { repo: `a/same`, pipeline: 2, issue: `x#1` },
+          { repo: `a/moved`, pipeline: 2, issue: null },
+          { repo: `a/refiled`, pipeline: 1, issue: `x#3` },
+          { repo: `a/gone`, pipeline: 2, issue: null },
+          { repo: `a/new`, pipeline: 1, issue: null },
+          { repo: `a/raced`, pipeline: 4, issue: null },
+        ],
+        remove: [`b/mended`, `b/redder`, `b/repiped`, `b/cleared`],
+      }, read)
+    )
+    expect(await redRecords(sql)).toEqual([
+      { repo: `a/moved`, pipeline: 5, issue: null },
+      { repo: `a/new`, pipeline: 1, issue: null },
+      { repo: `a/raced`, pipeline: 3, issue: null },
+      { repo: `a/refiled`, pipeline: 1, issue: `x#2` },
+      { repo: `a/same`, pipeline: 2, issue: `x#1` },
+      { repo: `b/redder`, pipeline: 1, issue: `x#2` },
+      { repo: `b/repiped`, pipeline: 5, issue: null },
+    ])
+    expect(
+      await sql`SELECT repo, pipeline, issue, ended_at IS NOT NULL AS ended FROM red_main_streaks
+        ORDER BY repo`,
+    ).toEqual([
+      { repo: `a/gone`, pipeline: 1, issue: null, ended: false },
+      { repo: `a/moved`, pipeline: 1, issue: null, ended: false },
+      { repo: `a/new`, pipeline: 1, issue: null, ended: false },
+      { repo: `a/refiled`, pipeline: 1, issue: `x#1`, ended: false },
+      { repo: `a/same`, pipeline: 1, issue: `x#1`, ended: false },
+      { repo: `b/cleared`, pipeline: 1, issue: null, ended: false },
+      { repo: `b/mended`, pipeline: 1, issue: null, ended: true },
+      { repo: `b/redder`, pipeline: 1, issue: `x#1`, ended: false },
+      { repo: `b/repiped`, pipeline: 1, issue: null, ended: false },
+    ])
+    expect(lines).toEqual(
+      [`a/moved`, `a/refiled`, `a/gone`, `a/raced`, `b/redder`, `b/repiped`].map(keptRed),
+    )
+  })
+})
+
+/** The `gh` answer for `acme/seed#n`, closed, and its link from shop's issue 1. */
+function closedBlocker(fake: FakeGh, n: number) {
+  const blocker = `acme/seed#${n}`
+  fake.views.set(blocker, { ...fake.view(P1(n), `acme/seed`), state: `CLOSED` })
+  return blocker
+}
+
+/** Adds shop's row on issue 1, waiting on `blockers`. */
+const waitingOn = (sql: postgres.Sql, blockers: string[]) =>
+  sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
+      planned_at, updated_at)
+    VALUES (${uuidV7()}, ${ref(1)}, 'shop', 't', 'p1', 1, ${QueueStatus.Waiting},
+      ${blockers}::text[], ${NOW}, ${NOW})`
+
+const linkAt = (sql: postgres.Sql, to: string, open: boolean, title: string, at: Date) =>
+  sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+    VALUES (${ref(1)}, ${to}, 'blocked_by', ${open}, ${title}, ${at})
+    ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
+    SET open = EXCLUDED.open, title = EXCLUDED.title, at = EXCLUDED.at`
+
+const links = (sql: postgres.Sql) =>
+  sql`SELECT to_issue, open, title FROM issue_links ORDER BY to_issue`
+
+Deno.test(`a link stamped before a pass and committed during it keeps its state`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await shop(sql, 1)
+    const [recorded, added] = [closedBlocker(fake, 4), closedBlocker(fake, 5)]
+    await waitingOn(sql, [recorded, added])
+    await linkAt(sql, recorded, true, `Four`, new Date(NOW.getTime() - 60_000))
+    const stamped = new Date(NOW.getTime() - 500)
+    const result = await tick({
+      ...deps(sql, fake),
+      github: during(fake, async () => {
+        await linkAt(sql, recorded, true, `Four, from the run`, stamped)
+        await linkAt(sql, added, true, `Five, from the run`, stamped)
+      }),
+    })
+    expect(await links(sql)).toEqual([
+      { to_issue: recorded, open: true, title: `Four, from the run` },
+      { to_issue: added, open: true, title: `Five, from the run` },
+    ])
+    expect(result?.lines.filter((line) => line.startsWith(`kept `))).toEqual([
+      `kept the links to ${recorded} as one changed during the pass`,
+      `kept the links to ${added} as one changed during the pass`,
+      `kept the link ${ref(1)} → ${recorded} as it changed during the pass`,
+      `kept the link ${ref(1)} → ${added} as it changed during the pass`,
+    ])
+  })
+})
+
+Deno.test(`a recorded link whose state and title both changed takes both`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await shop(sql, 1)
+    const blocker = closedBlocker(fake, 4)
+    await waitingOn(sql, [blocker])
+    // Recorded in another letter case, which is still the link the pass read.
+    const recorded = `acme/Seed#4`
+    await linkAt(sql, recorded, true, `Old title`, new Date(NOW.getTime() - 60_000))
+    await tick(deps(sql, fake))
+    expect(await links(sql)).toEqual([
+      { to_issue: recorded, open: false, title: P1(4).title },
     ])
   })
 })

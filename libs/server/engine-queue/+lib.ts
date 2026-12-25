@@ -217,6 +217,8 @@ export {
   readBriefItem,
   readDiagnoses,
   readItems,
+  readLinkVersions,
+  readRedStreaks,
   readRelatedTargets,
   redHeads,
   registeredProjects,
@@ -227,6 +229,7 @@ export {
   saveRedStreaks,
   saveUnlessChanged,
   unrecordedRefusals,
+  withTickLock,
 } from "./store.ts"
 export {
   dryTick,

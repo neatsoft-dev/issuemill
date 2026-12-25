@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { DecisionKind, saveBlockerStates } from "@server/engine-queue/+lib.ts"
+import { DecisionKind, readLinkVersions, saveBlockerStates } from "@server/engine-queue/+lib.ts"
 import { main } from "@server/engine-report/cli.ts"
 import {
   type Digest,
@@ -978,11 +978,12 @@ Deno.test(`a blocker a tick found closed on GitHub shows as closed, its old open
     await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
       VALUES (${item.issue}, 'acme/seed#21', 'blocked_by', true, ${at(`11T00:00`)})`
     const closed = { open: false, title: `Done` }
-    await sql.begin((tx) =>
+    await sql.begin(async (tx) =>
       saveBlockerStates(
         tx,
         [item],
         new Map([[`acme/seed#21`, closed], [`acme/seed#22`, closed]]),
+        await readLinkVersions(tx),
         at(`12T02:00`),
       )
     )

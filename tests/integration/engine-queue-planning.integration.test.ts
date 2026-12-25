@@ -24,6 +24,7 @@ import {
   projectHeld,
   QueueStatus,
   readInputs,
+  readLinkVersions,
   readParked,
   readRelatedTargets,
   RELATED_AT_MS,
@@ -2350,7 +2351,8 @@ Deno.test(`the refresh of related links still reaches every link in turn when on
       sql.begin(async (tx) => {
         const read = await readRelatedTargets(tx, 2)
         const states = new Map(read.map((ref) => [ref, { open: true, title: null }]))
-        await saveBlockerStates(tx, [], states, new Date(NOW.getTime() + minutes * 60_000))
+        const at = new Date(NOW.getTime() + minutes * 60_000)
+        await saveBlockerStates(tx, [], states, await readLinkVersions(tx), at)
         return read
       })
     const round = async (minutes: number[]) => {

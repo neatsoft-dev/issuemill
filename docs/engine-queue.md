@@ -243,7 +243,14 @@ What the pass logs:
   as the start's own claim checks the row again.
 - a `carried <item> from the old queue: …` or `landed: …` line only for what the save step wrote.
 - a blocker link: `kept the links to <blocker> as one changed during the pass`, or
-  `kept the link <item> → <blocker> as it changed during the pass`.
+  `kept the link <item> → <blocker> as it changed during the pass`. The pass writes a link only
+  while its `at` is still the one it read at its start, and adds one only if none is there.
+- a red main's record in `tick_red_mains`: `kept the red main of <repo> as it changed during the
+  pass`. The pass writes or deletes it only over the pipeline and fix issue it read, and changes its
+  history only then. A record already deleted stays deleted; the pass says so only when it meant to
+  write it, not to delete it.
+- a lock it could not release, after its connection dropped:
+  `could not release the tick's lock: <error>`. A pass that failed loses this line.
 
 Any other database error still fails the whole pass, which starts nothing.
 

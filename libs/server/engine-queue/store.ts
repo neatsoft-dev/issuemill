@@ -457,30 +457,55 @@ export async function readRedStreaks(tx: postgres.TransactionSql): Promise<RedMa
 }
 
 /**
- * Writes the rows `step` changed and deletes the streaks that ended, and keeps `red_main_streaks`,
- * the history, in step: a streak opens with its first row and ends with its removal. A row's
- * `since` is when it was written, and again when its pipeline changes; a new fix issue on the same
- * pipeline keeps it, as main has been red all along.
+ * Writes the rows `step` changed and deletes the streaks that ended, each only over the row `read`
+ * ({@link readRedStreaks}) holds: a row another process added, changed or deleted since stays as it
+ * left it. `red_main_streaks`, the history, changes only for a row written or deleted here: a streak
+ * opens with its first row and ends with its removal. A row's `since` is when it was written, and
+ * again when its pipeline changes; a new fix issue on the same pipeline keeps it, as main has been
+ * red all along. Answers one line per write left; a removal of a row already deleted gives none.
  */
 export async function saveRedStreaks(
   tx: postgres.TransactionSql,
   { write, remove }: Pick<StreakStep, `write` | `remove`>,
-): Promise<void> {
+  read: readonly RedMain[],
+): Promise<string[]> {
+  const before = new Map(read.map((main) => [main.repo, main]))
+  const lines: string[] = []
+  const kept = (repo: string) =>
+    lines.push(`kept the red main of ${repo} as it changed during the pass`)
   for (const { repo, pipeline, issue } of write) {
-    await tx`
-      INSERT INTO tick_red_mains (repo, pipeline, issue) VALUES (${repo}, ${pipeline}, ${issue})
-      ON CONFLICT (repo) DO UPDATE SET pipeline = excluded.pipeline, issue = excluded.issue,
-        since = CASE WHEN tick_red_mains.pipeline = excluded.pipeline
-          THEN tick_red_mains.since ELSE excluded.since END`
+    const was = before.get(repo)
+    const written = was
+      ? await tx`
+        UPDATE tick_red_mains SET pipeline = ${pipeline}, issue = ${issue},
+          since = CASE WHEN pipeline = ${pipeline} THEN since ELSE now() END
+         WHERE repo = ${repo} AND pipeline = ${was.pipeline}
+           AND issue IS NOT DISTINCT FROM ${was.issue}`
+      : await tx`
+        INSERT INTO tick_red_mains (repo, pipeline, issue) VALUES (${repo}, ${pipeline}, ${issue})
+        ON CONFLICT (repo) DO NOTHING`
+    if (written.count === 0) {
+      kept(repo)
+      continue
+    }
     await tx`
       INSERT INTO red_main_streaks (repo, pipeline, issue) VALUES (${repo}, ${pipeline}, ${issue})
       ON CONFLICT (repo) WHERE ended_at IS NULL DO UPDATE SET issue = excluded.issue`
   }
-  if (remove.length > 0) {
-    await tx`DELETE FROM tick_red_mains WHERE repo IN ${tx(remove)}`
-    await tx`
-      UPDATE red_main_streaks SET ended_at = now() WHERE repo IN ${tx(remove)} AND ended_at IS NULL`
+  for (const repo of remove) {
+    // A repository `read` lacks has no pipeline to match, so nothing of it is deleted.
+    const was = before.get(repo)
+    const deleted = await tx`
+      DELETE FROM tick_red_mains WHERE repo = ${repo} AND pipeline = ${was?.pipeline ?? null}
+        AND issue IS NOT DISTINCT FROM ${was?.issue ?? null}`
+    if (deleted.count > 0) {
+      await tx`UPDATE red_main_streaks SET ended_at = now()
+        WHERE repo = ${repo} AND ended_at IS NULL`
+    } else if ((await tx`SELECT 1 FROM tick_red_mains WHERE repo = ${repo}`).length > 0) {
+      kept(repo)
+    }
   }
+  return lines
 }
 
 /** The release stages the tick has already recorded. */
@@ -681,11 +706,13 @@ export async function markHoldsCarried(
  * Runs `work` while it holds the tick's lock, or answers `null` when another tick holds it, so two
  * ticks never build the queue at once. A session lock on a connection of its own: it is held across
  * the GitHub calls, outside any transaction. The key names the schema: an advisory lock spans the
- * database, and parallel integration tests each run a tick in a schema of their own.
+ * database, and parallel integration tests each run a tick in a schema of their own. A failed unlock
+ * gives `log` one line and leaves `work`'s result or error as it is.
  */
 export async function withTickLock<T>(
   sql: postgres.Sql,
   work: () => Promise<T>,
+  log: (line: string) => void,
 ): Promise<T | null> {
   const lock = await sql.reserve()
   try {
@@ -695,7 +722,13 @@ export async function withTickLock<T>(
     try {
       return await work()
     } finally {
-      await lock`SELECT pg_advisory_unlock(hashtext('engine-queue-tick:' || current_schema()))`
+      try {
+        await lock`SELECT pg_advisory_unlock(hashtext('engine-queue-tick:' || current_schema()))`
+      } catch (error) {
+        // A throw here would replace the outcome of `work`; the lock is freed with its session.
+        const message = error instanceof Error ? error.message : String(error)
+        log(`could not release the tick's lock: ${message.slice(0, 300)}`)
+      }
     }
   } finally {
     lock.release()
@@ -726,28 +759,39 @@ export async function readRelatedTargets(
   return rows.map((row) => row.ref)
 }
 
+/** One `issue_links` row as a pass read it: its lower-cased pair, its kind and its `at`. */
+export interface LinkVersion {
+  from: string
+  to: string
+  kind: string
+  at: Date
+}
+
+/** Every issue link's {@link LinkVersion}, which {@link saveBlockerStates} writes over. */
+export async function readLinkVersions(tx: postgres.TransactionSql): Promise<LinkVersion[]> {
+  const rows = await tx<LinkVersion[]>`
+    SELECT lower(from_issue) AS from, lower(to_issue) AS to, kind, at FROM issue_links`
+  return rows.map((row) => ({ ...row }))
+}
+
 /**
  * Records this tick's blocker `states` (lower-cased ref → state, {@link refreshBlockers} in
  * `build.ts`) in `issue_links` at `now`: every recorded link to a refreshed issue, "blocked by" or
  * "related", takes its state, and each of `waiting`'s links to one is recorded, so the report and
  * the run page read it with no GitHub call of their own. A ref `states` lacks keeps what was
  * recorded. A link that already says the same is neither written nor locked, so its `at` is when it
- * last changed; only an open "related" link's moves again once {@link RELATED_AT_MS} old. A link a
- * run wrote after `now`, the pass's start (`saveIssueLink` in `engine-runs/store.ts`), is newer and
- * stays as that run wrote it. Answers one line per write left.
+ * last changed; only an open "related" link's moves again once {@link RELATED_AT_MS} old. A link is
+ * written only while its `at` is the one in `read` ({@link readLinkVersions}): one another process
+ * (`saveIssueLink` in `engine-runs/store.ts`) wrote or added since the pass read stays as it wrote
+ * it. Answers one line per write left.
  */
 export async function saveBlockerStates(
   tx: postgres.TransactionSql,
   waiting: readonly Pick<QueueItem, `issue` | `waitsOn`>[],
   states: ReadonlyMap<string, { open: boolean; title: string | null }>,
+  read: readonly LinkVersion[],
   now: Date,
 ): Promise<string[]> {
-  const stale = new Date(now.getTime() - RELATED_AT_MS)
-  for (const [ref, state] of states) {
-    await tx`UPDATE issue_links SET open = ${state.open}, at = ${now}
-      WHERE lower(to_issue) = ${ref} AND at <= ${now} AND (open <> ${state.open}
-        OR (kind = 'related' AND open AND at <= ${stale}))`
-  }
   const recorded = waiting.flatMap((item) =>
     item.waitsOn.flatMap((ref) => {
       const state = states.get(ref.toLowerCase())
@@ -755,7 +799,10 @@ export async function saveBlockerStates(
       return state ? [{ from: item.issue, ref, open: state.open, title }] : []
     })
   )
+  const readAt = new Map(read.map((link) => [`${link.from} ${link.to} ${link.kind}`, link.at]))
+  // Before the update below, which moves `at` and would have the upsert refuse the pass's own write.
   for (const { from, ref, open, title } of recorded) {
+    const at = readAt.get(`${from} ${ref} blocked_by`.toLowerCase()) ?? null
     // An upsert locks the row it conflicts with, which is a write too, so ask first.
     await tx`
       INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
@@ -767,19 +814,29 @@ export async function saveBlockerStates(
       ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
       SET open = EXCLUDED.open, title = COALESCE(EXCLUDED.title, issue_links.title),
         at = EXCLUDED.at
-      WHERE issue_links.at <= ${now}`
+      WHERE issue_links.at = ${at}`
   }
-  const newer = await tx<
+  const stale = new Date(now.getTime() - RELATED_AT_MS)
+  const readTo = Map.groupBy(read, (link) => link.to)
+  for (const [ref, state] of states) {
+    await tx`UPDATE issue_links SET open = ${state.open}, at = ${now}
+      FROM jsonb_to_recordset(${tx.json((readTo.get(ref) ?? []) as never)})
+        AS was("from" text, kind text, at timestamptz)
+      WHERE lower(to_issue) = ${ref} AND lower(from_issue) = was."from"
+        AND issue_links.kind = was.kind AND issue_links.at = was.at AND (open <> ${state.open}
+          OR (issue_links.kind = 'related' AND open AND issue_links.at <= ${stale}))`
+  }
+  const left = await tx<
     { from: string; to: string; kind: string; open: boolean; title: string }[]
   >`
     SELECT lower(from_issue) AS from, lower(to_issue) AS to, kind, open, title FROM issue_links
-     WHERE at > ${now} AND lower(to_issue) = ANY(${[...states.keys()]}::text[])`
+     WHERE lower(to_issue) = ANY(${[...states.keys()]}::text[])`
   return [
     ...[...states].filter(([ref, state]) =>
-      newer.some((link) => link.to === ref && link.open !== state.open)
+      left.some((link) => link.to === ref && link.open !== state.open)
     ).map(([ref]) => `kept the links to ${ref} as one changed during the pass`),
     ...recorded.filter(({ from, ref, open, title }) =>
-      newer.some((link) =>
+      left.some((link) =>
         link.kind === `blocked_by` && link.from === from.toLowerCase() &&
         link.to === ref.toLowerCase() &&
         (link.open !== open || (title !== null && link.title !== title))

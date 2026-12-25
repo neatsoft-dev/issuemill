@@ -17,6 +17,7 @@ import {
   QueueStatus,
   readBriefItem,
   readInputs,
+  readRedStreaks,
   RED_MAIN_KINDS,
   RELEASE_KINDS,
   RELEASING,
@@ -209,8 +210,12 @@ Deno.test(`a streak's start moves with a new pipeline and stays with a new fix i
     await sql`INSERT INTO tick_red_mains (repo, pipeline, issue, since)
       VALUES (${SHOP}, 7, ${`${SHOP}#90`}, ${old})`
     const save = (pipeline: number, issue: string) =>
-      sql.begin((tx) =>
-        saveRedStreaks(tx, { write: [{ repo: SHOP, pipeline, issue }], remove: [] })
+      sql.begin(async (tx) =>
+        saveRedStreaks(
+          tx,
+          { write: [{ repo: SHOP, pipeline, issue }], remove: [] },
+          await readRedStreaks(tx),
+        )
       )
     const since = async () => (await sql`SELECT since FROM tick_red_mains`)[0].since as Date
     await save(7, `${SHOP}#91`)
@@ -406,7 +411,7 @@ Deno.test(`a shadow red main stays one open streak through a new pipeline and en
     const save = (
       write: { repo: string; pipeline: number; issue: string | null }[],
       remove: string[] = [],
-    ) => sql.begin((tx) => saveRedStreaks(tx, { write, remove }))
+    ) => sql.begin(async (tx) => saveRedStreaks(tx, { write, remove }, await readRedStreaks(tx)))
     await save([{ repo: SHOP, pipeline: 7, issue: null }])
     await save([{ repo: SHOP, pipeline: 8, issue: `${SHOP}#90` }])
     expect(await history(sql)).toEqual([{
@@ -1889,7 +1894,7 @@ Deno.test(`a stopped red fix leaves the CI backlog slot for the next live projec
           { repo: SEED, pipeline: 8, issue: `${SEED}#2` },
         ],
         remove: [],
-      })
+      }, [])
     )
     const result = await tick(deps(sql, fake, FIXING))
     expect(result?.decisions.find((d) => d.kind === DecisionKind.Start)?.redFix).toBe(true)
