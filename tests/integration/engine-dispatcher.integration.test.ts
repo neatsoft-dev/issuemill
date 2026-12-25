@@ -44,6 +44,7 @@ import {
   recover,
   RedAct,
   redHeads,
+  rescueRun,
   runTick,
   saveDiagnoses,
   saveItem,
@@ -1217,6 +1218,168 @@ Deno.test(`a rescue that throws still settles the item as a failed attempt`, asy
       attempts: 1,
       run_id: id,
     })
+  })
+})
+
+Deno.test(`three parks in a row with a refused push block the item at 2 attempts`, async () => {
+  await withSchema(async (sql) => {
+    const [first, second, third] = [uuidV7(), uuidV7(), uuidV7()]
+    await queueRow(sql, QueueStatus.Claimed, first, FUTURE)
+    const park = async (id: string) => {
+      await settleOf(sql, id, RunStatus.Parked, { summary: `S` }, undefined, () => {
+        return Promise.resolve(refused)
+      })
+      const { status, attempts, reason } = await settledOf(sql)
+      return { status, attempts, reason }
+    }
+    const reason = `unpushed commits in ${CWD}: S`
+    expect(await park(first)).toEqual({ status: QueueStatus.Queued, attempts: 0, reason })
+    expect(await claimItem(sql, ISSUE, second, AFTER_LEASE, NOW)).toBe(true)
+    expect(await park(second)).toEqual({ status: QueueStatus.Queued, attempts: 1, reason })
+    expect(await claimItem(sql, ISSUE, third, AFTER_LEASE, NOW)).toBe(true)
+    expect(await park(third)).toEqual({ status: QueueStatus.Blocked, attempts: 2, reason })
+  })
+})
+
+for (const status of [RunStatus.Parked, RunStatus.Stopped]) {
+  const ends = STATUS_NAMES[status]
+  Deno.test(`three ${ends} runs block the item when only the first one committed`, async () => {
+    await withSchema(async (sql) => {
+      const porcelain = [`/w/main`, CWD].map((path, n) =>
+        `worktree ${path}\nHEAD ${`0`.repeat(40)}\nbranch refs/heads/${n ? `fix/rescue` : `main`}\n`
+      ).join(`\n`)
+      let committed = `2000000000\n`
+      const exec = (argv: string[]) => {
+        const stdout = argv[0] === `gh`
+          ? `[]`
+          : argv.includes(`worktree`)
+          ? porcelain
+          : argv.includes(`rev-list`)
+          ? `1\n`
+          : argv.includes(`log`)
+          ? committed
+          : ``
+        const success = !argv.includes(`push`)
+        return Promise.resolve({ success, code: success ? 0 : 1, stdout, stderr: `` })
+      }
+      const ports = { sql, exec, home: `/h`, now: () => NOW, readEvents: () => Promise.resolve(``) }
+      const ids = [uuidV7(), uuidV7(), uuidV7()]
+      await queueRow(sql, QueueStatus.Claimed, ids[0], FUTURE)
+      const seen = []
+      for (const [n, id] of ids.entries()) {
+        if (n > 0) expect(await claimItem(sql, ISSUE, id, AFTER_LEASE, NOW)).toBe(true)
+        await settleOf(
+          sql,
+          id,
+          status,
+          { summary: `S` },
+          undefined,
+          (run, issue, mergeHeads, leftBefore) =>
+            rescueRun(ports, run, issue, mergeHeads, leftBefore),
+        )
+        const row = await settledOf(sql)
+        seen.push([row.status, row.attempts])
+        // The later runs start after this commit.
+        committed = `1\n`
+      }
+      expect(seen).toEqual([
+        [QueueStatus.Queued, 0],
+        [QueueStatus.Queued, 1],
+        [QueueStatus.Blocked, 2],
+      ])
+    })
+  })
+}
+
+/** Adds a queue row for `issue` in `status` that stores a merge of the commit `head`. */
+async function mergingRow(sql: postgres.Sql, issue: string, status: QueueStatus, head: string) {
+  const merges = sql.json([{ pr: `acme/shop#9`, head }])
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, merges,
+      planned_at, updated_at)
+    VALUES (${uuidV7()}, ${issue}, 'shop', 'Merge it', 'p1', 2, ${status}, ${merges}, ${NOW},
+      ${NOW})`
+}
+
+for (const [status, own] of [[RunStatus.Failed, []], [RunStatus.Parked, [`f`]]] as const) {
+  Deno.test(`a ${STATUS_NAMES[status]} run's rescue gets other items' pending heads`, async () => {
+    await withSchema(async (sql) => {
+      const id = uuidV7()
+      const head = (letter: string) => letter.repeat(40)
+      await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+      // This row's earlier merge: the settle overwrites it.
+      const old = sql.json([{ pr: `acme/shop#9`, head: head(`a`) }])
+      await sql`UPDATE queue_items SET merges = ${old}`
+      await mergingRow(sql, `acme/shop#2`, QueueStatus.Queued, head(`b`))
+      await mergingRow(sql, `acme/shop#3`, QueueStatus.Blocked, head(`c`))
+      await mergingRow(sql, `acme/shop#4`, QueueStatus.Done, head(`d`))
+      await mergingRow(sql, `acme/shop#5`, QueueStatus.Dropped, head(`e`))
+      await mergingRow(sql, `acme/shop#6`, QueueStatus.Waiting, head(`b`))
+      const merge = own.map((letter) => ({ pr: `acme/shop#7`, head: head(letter) }))
+      let passed: string[] = []
+      await settleOf(sql, id, status, { merge }, undefined, (_run, _issue, mergeHeads) => {
+        passed = mergeHeads
+        return Promise.resolve(pushed)
+      })
+      expect(passed.toSorted()).toEqual([`b`, `c`, ...own].map(head))
+    })
+  })
+}
+
+Deno.test(`a failed read of the pending merges fails the settle and leaves the claim`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    const broken = new Proxy(sql, {
+      apply: (target, self, args) =>
+        args[0][0].includes(`SELECT merges`)
+          ? Promise.reject(new Error(`no database`))
+          : Reflect.apply(target, self, args),
+    })
+    await expect(settleOf(broken, id, RunStatus.Failed, null, undefined, () => {
+      return Promise.resolve(pushed)
+    })).rejects.toThrow(`no database`)
+    expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
+  })
+})
+
+Deno.test(`a later run does not push a branch holding a commit another item handed over`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    const head = `b`.repeat(40)
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    await mergingRow(sql, `acme/shop#2`, QueueStatus.Queued, head)
+    const porcelain = [`/w/main`, CWD].map((path, n) =>
+      `worktree ${path}\nHEAD ${`0`.repeat(40)}\nbranch refs/heads/${n ? `fix/rescue` : `main`}\n`
+    ).join(`\n`)
+    const pushes: string[][] = []
+    const exec = (argv: string[]) => {
+      if (argv.includes(`push`)) pushes.push(argv)
+      const stdout = argv[0] === `gh`
+        ? JSON.stringify([{ number: 2, headRefOid: head, state: `OPEN` }])
+        : argv.includes(`worktree`)
+        ? porcelain
+        : argv.includes(`rev-list`)
+        ? `1\n`
+        : argv.includes(`log`)
+        ? `2000000000\n`
+        : ``
+      return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+    }
+    const ports = { sql, exec, home: `/h`, now: () => NOW, readEvents: () => Promise.resolve(``) }
+    await settleOf(
+      sql,
+      id,
+      RunStatus.Done,
+      { summary: `S` },
+      undefined,
+      (run, issue, mergeHeads) => rescueRun(ports, run, issue, mergeHeads),
+    )
+    expect(pushes).toEqual([])
+    const row = await settledOf(sql)
+    expect(row.reason).toBe(`unpushed commits in ${CWD}: S`)
+    expect(row.handoff).toContain(
+      `not pushed, because commit ${head.slice(0, 7)} of it was handed over for merging`,
+    )
   })
 })
 

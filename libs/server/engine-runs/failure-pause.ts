@@ -68,7 +68,7 @@ export function failureHoldPush(account: string, runs: EndedLead[], until: Date)
 
 /**
  * After `run` closed: when it is a lead run that failed and the ended lead run of its account
- * before it failed too (stopped runs and runs refused at the usage limit, which cost no attempt,
+ * before it failed too (stopped runs and runs refused at the usage limit, which judge no work,
  * are skipped; other accounts' runs are not read), holds that account in `engine_account_holds`
  * until `now` plus {@link nextFailureWait}: the wait doubles when the account's row left from
  * before is a failure hold that ran out. An account held already, for either reason, is left

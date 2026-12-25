@@ -25,6 +25,8 @@ const claimed = (over: Partial<ClaimedItem> = {}): ClaimedItem => ({
   handoff: `stored`,
   attempts: 0,
   previousEnd: null,
+  reason: null,
+  lastRunStatus: null,
   ...over,
 })
 
@@ -565,4 +567,101 @@ Deno.test(`a reported run's lines stay whole after a handoff at the text limit, 
   expect(row?.handoff?.endsWith(`\n\n${SECTION.join(`\n`)}`)).toBe(true)
   expect(row?.reason?.length).toBe(TEXT_MAX)
   expect(row?.reason?.startsWith(PREFIX)).toBe(true)
+})
+
+/** A claimed row that a park or stop left with `/w/fix/a` unpushed. */
+const heldBack = (over: Partial<ClaimedItem> = {}) =>
+  claimed({
+    reason: `unpushed commits in /w/fix/a: S`,
+    lastRunStatus: RunStatus.Parked,
+    ...over,
+  })
+
+Deno.test(`the first park with a refused push counts no attempt`, () => {
+  expect(left(RunStatus.Parked, ANSWER)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${PREFIX}: S`,
+    attempts: 0,
+    rank: 0,
+  })
+})
+
+Deno.test(`a second park in a row with the same path unpushed counts an attempt`, () => {
+  expect(left(RunStatus.Parked, ANSWER, heldBack())).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${PREFIX}: S`,
+    handoff: after(`H`),
+    attempts: 1,
+    rank: 0,
+  })
+})
+
+Deno.test(`a third park with the same path unpushed blocks the item and names it`, () => {
+  expect(left(RunStatus.Parked, ANSWER, heldBack({ attempts: 1 }))).toMatchObject({
+    status: QueueStatus.Blocked,
+    reason: `${PREFIX}: S`,
+    attempts: 2,
+  })
+})
+
+for (const before of [RunStatus.Stopped, RunStatus.Parked]) {
+  Deno.test(`a stop after a ${STATUS_NAMES[before]} run with the same path unpushed counts`, () => {
+    const item = heldBack({ lastRunStatus: before })
+    expect(left(RunStatus.Stopped, ANSWER, item)).toMatchObject({
+      status: QueueStatus.Queued,
+      reason: `${PREFIX}: stopped`,
+      attempts: 1,
+      rank: null,
+    })
+    expect(left(RunStatus.Stopped, ANSWER, { ...item, attempts: 1 })).toMatchObject({
+      status: QueueStatus.Blocked,
+      reason: `${PREFIX}: stopped`,
+      attempts: 2,
+    })
+  })
+}
+
+Deno.test(`one of two stored paths left unpushed again counts`, () => {
+  const item = heldBack({ reason: `unpushed commits in /w/fix/z, /w/fix/b` })
+  expect(left(RunStatus.Parked, ANSWER, item)?.attempts).toBe(1)
+})
+
+for (
+  const [name, over] of [
+    [`a different path`, { reason: `unpushed commits in /w/fix/z: S` }],
+    [`the path only in the rest`, { reason: `unpushed commits in /w/fix/z: see /w/fix/a` }],
+    [`a longer path sharing the prefix`, { reason: `unpushed commits in /w/fix/a-b: S` }],
+    [`no stored reason`, { reason: null }],
+    [`a failed run before`, { lastRunStatus: RunStatus.Failed }],
+    [`a waiting run before`, { lastRunStatus: RunStatus.Waiting }],
+    [`a limited run before`, { lastRunStatus: RunStatus.Limited }],
+    [`no run before`, { lastRunStatus: null }],
+  ] as const
+) {
+  Deno.test(`a park or stop with ${name} counts no attempt`, () => {
+    for (const status of [RunStatus.Parked, RunStatus.Stopped]) {
+      expect(left(status, ANSWER, heldBack(over))).toMatchObject({
+        status: QueueStatus.Queued,
+        attempts: 0,
+      })
+    }
+  })
+}
+
+for (
+  const [name, handed] of [
+    [`merges`, { merge: [MERGE] }],
+    [`watches`, { watch: [WATCH] }],
+    [`an issue to wait on`, { waits_on: [`#9`] }],
+  ] as const
+) {
+  Deno.test(`a second park that hands over ${name} counts no attempt`, () => {
+    expect(left(RunStatus.Parked, { ...ANSWER, ...handed }, heldBack({ attempts: 1 })))
+      .toMatchObject({ status: QueueStatus.Queued, attempts: 1 })
+  })
+}
+
+Deno.test(`a second park with nothing unpushed now counts no attempt`, () => {
+  const row = settlement({ status: RunStatus.Parked, result: ANSWER }, heldBack(), true, RESCUED)
+  expect(row).toMatchObject({ status: QueueStatus.Queued, reason: `S`, attempts: 0 })
 })

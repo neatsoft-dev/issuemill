@@ -40,8 +40,13 @@ export interface RescuedRun {
   cwd: string
   startedAt: Date
   events: string
-  /** The commits the run handed over for merging; a branch that holds one is not pushed. */
+  /**
+   * The commits handed over for merging and still pending, by this run or another item's; a branch
+   * whose open pull request is at one of them is not pushed.
+   */
   mergeHeads: string[]
+  /** The worktrees the item's stored reason names as left unpushed by an earlier run. */
+  leftBefore?: string[]
 }
 
 /** Another run still going. `events` is its event log; `null`: the log could not be read. */
@@ -160,39 +165,67 @@ interface Blocker {
 }
 
 /**
- * Why a branch must not be pushed, or `null` when it may be. A branch whose pull request merged may
- * have been deleted on the remote, and a push would bring it back, also when a stale
- * `origin/<branch>` ref is left. A merged pull request that holds HEAD leaves nothing to say.
+ * Why a branch must not be pushed, or `null` when it may be. `held` are the commits handed over for
+ * merging that HEAD holds, `amount` its commits not on origin. The first that fits wins:
+ *
+ * - past the deadline nothing is asked: a branch with a held commit is kept back, and for any other
+ *   the answer is `null`, so the caller says no push started;
+ * - a merged pull request that holds HEAD leaves nothing to say;
+ * - an open pull request of this branch at a held commit keeps it back: a push would move it past
+ *   the gate;
+ * - a failed check keeps the branch back;
+ * - any other merged pull request keeps it back too: the branch may have been deleted on the remote,
+ *   and a push would bring it back, also when a stale `origin/<branch>` ref is left.
+ *
+ * So a held commit that no open pull request of this branch is at stops nothing, as on a branch
+ * stacked on a reviewed one.
  */
 async function pushBlocker(
   exec: Exec,
   repo: string,
   path: string,
   branch: string,
+  held: readonly string[],
+  amount: string,
   signal: AbortSignal,
 ): Promise<Blocker | null> {
-  const failed = (why: string) => ({
-    line:
-      `the check for a merged pull request failed, so the commits exist only in that worktree. ${why}`,
+  const kept = (head: string): Blocker => ({
+    line: `not pushed, because commit ${head.slice(0, 7)} of it was handed over for merging, ` +
+      `and a push would hold that merge. Only that worktree holds its ${amount} not on origin.`,
     local: true,
   })
-  const argv = [`gh`, `pr`, `list`, `--repo`, repo, `--head=${branch}`, `--state`, `merged`]
+  const last = held.at(-1)
+  if (signal.aborted) return last ? kept(last) : null
+  // Without an answer, an open pull request at a held commit cannot be ruled out.
+  const failed = (why: string): Blocker =>
+    last ? kept(last) : {
+      line:
+        `the check for a merged pull request failed, so the commits exist only in that worktree. ${why}`,
+      local: true,
+    }
+  const argv = [`gh`, `pr`, `list`, `--repo`, repo, `--head=${branch}`, `--state`, `all`]
   const found = await beforeDeadline(
     signal,
-    () => attempt(exec, [...argv, `--json`, `number,headRefOid`], signal),
+    () => attempt(exec, [...argv, `--json`, `number,headRefOid,state`], signal),
   )
   if (!found) return failed(`The check did not finish by the deadline.`)
   if (!found.success) return failed(`gh said: ${outputTail(found)}`)
   try {
-    const merged = JSON.parse(found.stdout)
-    if (!Array.isArray(merged)) return failed(`gh did not answer with a list.`)
-    if (!merged.length) return null
+    const list = JSON.parse(found.stdout)
+    if (!Array.isArray(list)) return failed(`gh did not answer with a list.`)
+    const pulls = list.filter((pull) => pull && typeof pull === `object`)
+    const merged = pulls.filter(({ state }) => state === `MERGED`)
     for (const { headRefOid } of merged) {
       // Only a full commit id reaches git; a commit git does not have counts as not holding HEAD.
       if (typeof headRefOid !== `string` || !/^[0-9a-f]{40}$/.test(headRefOid)) continue
-      const held = await git(exec, path, [`merge-base`, `--is-ancestor`, `HEAD`, headRefOid])
-      if (held.success) return { line: null, local: false }
+      const holds = await git(exec, path, [`merge-base`, `--is-ancestor`, `HEAD`, headRefOid])
+      if (holds.success) return { line: null, local: false }
     }
+    const reviewed = held.find((head) =>
+      pulls.some(({ state, headRefOid }) => state === `OPEN` && headRefOid === head)
+    )
+    if (reviewed) return kept(reviewed)
+    if (!merged.length) return null
     return {
       line: `left as it is, because its pull request #${merged[0].number} already merged. ` +
         `The remote branch stays deleted.`,
@@ -223,10 +256,14 @@ export function runsText(active: readonly ActiveRun[]): string {
  * run. While an active run's log cannot be read, only the run's `cwd` is pushed, since that run may
  * be using any other worktree.
  *
- * A branch is pushed only when its tip was committed during the run, never when it holds a commit
- * of `run.mergeHeads` (a push would move the pull request past the gate), and never when its pull
- * request already merged. The merged checks and every push share one deadline, `pushMs`; with 0,
- * nothing is asked or pushed.
+ * A worktree in `run.leftBefore` counts even when this run never named it, and its push is tried
+ * again whatever the age of its tip.
+ *
+ * Any other branch is pushed only when its tip was committed during the run. No branch is pushed
+ * when {@link pushBlocker} finds something against it: an open pull request of the branch at a commit
+ * of `run.mergeHeads` (a push would move it past the gate), or a pull request that already merged.
+ * The pull request checks and every push share one deadline, `pushMs`; with 0, nothing is asked or
+ * pushed.
  */
 export async function rescueUnpushed(
   ports: RescuePorts,
@@ -245,14 +282,15 @@ export async function rescueUnpushed(
   }
   const own = `${run.cwd}\n${ownToolInput(run.events)}`
   const taken = runsText(active)
+  const leftBefore = new Set(run.leftBefore)
   const unread = active.find(({ events }) => events === null)
   const trees = parseWorktrees(list.stdout).slice(1).filter(({ path, branch }) =>
-    path && branch && ![`main`, `master`].includes(branch) && namesPath(own, path) &&
-    !namesPath(taken, path)
+    path && branch && ![`main`, `master`].includes(branch) &&
+    (leftBefore.has(path) || namesPath(own, path)) && !namesPath(taken, path)
   )
   // Git stores whole seconds, so a commit in the run's first second counts as made during it.
   const startedSec = Math.floor(run.startedAt.getTime() / 1000)
-  // One deadline for the merged checks and the pushes: the unit's stop limit covers them together.
+  // One deadline for the pull request checks and pushes: the unit's stop limit covers them all.
   // A timer of 0 would fire late enough for a push to start, so 0 is aborted from the start.
   const signal = pushMs > 0 ? AbortSignal.timeout(pushMs) : AbortSignal.abort()
   const lines: string[] = []
@@ -278,7 +316,7 @@ export async function rescueUnpushed(
       lines.push(`- ${where}: could not read the time of its last commit: ${outputTail(tip)}`)
       continue
     }
-    if (!(Number(tip.stdout.trim()) >= startedSec)) continue
+    if (!leftBefore.has(path) && !(Number(tip.stdout.trim()) >= startedSec)) continue
     if (unread && !namesPath(run.cwd, path)) {
       lines.push(
         `- ${where}: not pushed, because the log of active run ${unread.id} could not be read ` +
@@ -288,25 +326,13 @@ export async function rescueUnpushed(
       continue
     }
     const amount = `${commits} commit${commits === 1 ? `` : `s`}`
-    let held: string | undefined
+    const held: string[] = []
     for (const head of run.mergeHeads) {
       // A commit git does not have fails the command: git refuses a push onto such a head anyway.
       const found = await git(exec, path, [`merge-base`, `--is-ancestor`, head, `HEAD`])
-      if (found.success) held = head
+      if (found.success) held.push(head)
     }
-    if (held) {
-      lines.push(
-        `- ${where}: not pushed, because the run handed commit ${held.slice(0, 7)} of it over ` +
-          `for merging, and a push would hold that merge. Only that worktree holds its ${amount} ` +
-          `not on origin.`,
-      )
-      unpushed.push(path)
-      continue
-    }
-    // Past the deadline nothing is asked: the line below says no push started.
-    const blocker = signal.aborted
-      ? null
-      : await pushBlocker(exec, repo, path, tree.branch!, signal)
+    const blocker = await pushBlocker(exec, repo, path, tree.branch!, held, amount, signal)
     if (blocker) {
       if (blocker.line) lines.push(`- ${where}: ${blocker.line}`)
       if (blocker.local) unpushed.push(path)
@@ -357,16 +383,17 @@ export interface RescueDeps extends RescuePorts {
 /**
  * Pushes what `run` left unpushed on `issue` ({@link rescueUnpushed}, with its deadline `pushMs`),
  * and returns what it returns, with one note event per line under the heading. `mergeHeads` is
- * {@link RescuedRun.mergeHeads}. The other running
+ * {@link RescuedRun.mergeHeads} and `leftBefore` {@link RescuedRun.leftBefore}. The other running
  * runs' worktrees are left alone; when they cannot be listed, they count as one active run whose
- * log cannot be read. When this run's own log cannot be read, only its working folder is checked,
- * and a line says so. Never throws.
+ * log cannot be read. When this run's own log cannot be read, only its working folder and
+ * `leftBefore` are checked, and a line says so. Never throws.
  */
 export async function rescueRun(
   deps: RescueDeps,
   run: Pick<Run, `id` | `cwd` | `startedAt`>,
   issue: string,
   mergeHeads: string[],
+  leftBefore: string[] = [],
   pushMs?: number,
 ): Promise<Rescued> {
   const read = (id: string) => deps.readEvents(id).catch(() => null)
@@ -377,7 +404,8 @@ export async function rescueRun(
     ? await Promise.all(others.map(async ({ id, cwd }) => ({ id, cwd, events: await read(id) })))
     : [{ id: `unknown`, cwd: ``, events: null }]
   const events = await read(run.id)
-  const rescued = { cwd: run.cwd, startedAt: run.startedAt, events: events ?? ``, mergeHeads }
+  const { cwd, startedAt } = run
+  const rescued = { cwd, startedAt, events: events ?? ``, mergeHeads, leftBefore }
   const { lines, unpushed } = await rescueUnpushed(deps, issue, rescued, active, pushMs)
   if (events === null) {
     if (!lines.length) lines.push(HEADING)

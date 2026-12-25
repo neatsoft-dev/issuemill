@@ -2422,6 +2422,8 @@ and a run settled late never reads a run that started after it.
 | `done`, issue open or unreadable, the previous end not `done` | queued   | S                                              | H, S or stored    |
 | `done`, issue open or unreadable, the previous end `done`     | failed attempt | `done twice, issue still open: <S or no answer>` | H, S or stored |
 | `parked`                                         | queued at rank 0      | S                                              | H or stored       |
+| `parked` with no valid `merge`, `watch` or `waits_on`, a worktree unpushed again | failed attempt, at rank 0 while queued | `unpushed commits in <paths>: S` | H or stored |
+| `stopped`, a worktree unpushed again             | failed attempt        | `unpushed commits in <paths>: stopped`         | H or stored       |
 | `blocked`                                        | blocked               | the decision's question, `needs_owner` or S    | H or stored       |
 | `waiting`                                        | waiting               | S                                              | H or stored       |
 | `stopped`                                        | queued                | `stopped`                                      | H or stored       |
@@ -2435,28 +2437,44 @@ again. Settling first extends the claim's lease to at least the unit's stop limi
 (`TimeoutStopSec`, 780 seconds) ahead, so no tick hands the item to another run while the pushes
 run. A worktree counts when it is linked to `/srv/code/<repo name>`, is on a branch other than
 `main` or `master`, and the run's working folder or its own tool calls (never a tool result or a
-message) name it. A worktree another running run's working folder or tool calls name is left
+message) name it. A worktree is unpushed again when its path is in the list the row's reason starts
+with (`unpushed commits in <paths>`, up to the first `: `) and the run before this one on the row,
+its `last_run_status`, parked or stopped. A worktree another running run's working folder or tool calls name is left
 alone; while such a run's log cannot be read, only this run's own working folder is pushed. A
-branch is pushed only when its tip was committed at or after the run's start, never when its pull
-request already merged (asked for every branch with unpushed commits, since a stale
-`origin/<branch>` ref can outlive a squash merge), and always with a fully qualified refspec. A
-branch that holds a commit a parked run handed over in `merge` is not pushed, since the push would
-move the pull request past the gate and hold the merge. A
-merged pull request whose head holds the branch's HEAD says nothing; commits past it get a line.
-The merged checks and the pushes share one 10-minute deadline, and while the machine shuts down
-nothing is asked or pushed. The outcome is a `## Unpushed work` section after the handoff the end
+branch is pushed only when its tip was committed at or after the run's start, and always with a
+fully qualified refspec. A worktree the row's reason already names as unpushed counts whether or not
+this run named it, and its push is tried again however old its tip is. The branch's pull requests of every state are asked for first (for every
+branch with unpushed commits, since a stale `origin/<branch>` ref can outlive a squash merge). A
+handed-over commit is one a parked run names in `merge`, or one stored in the `merges` of another
+item that is neither done nor dropped. The first of these that fits decides:
+
+- a merged pull request whose head holds the branch's HEAD says nothing;
+- an open pull request of the branch at a handed-over commit that HEAD holds: not pushed, since the
+  push would move the pull request past the gate and hold the merge;
+- a failed check: not pushed;
+- any other merged pull request: not pushed, so a deleted remote branch stays deleted;
+- otherwise the branch is pushed, also when it holds a handed-over commit of another pull request,
+  as a branch stacked on a reviewed one does.
+
+The checks and the pushes share one 10-minute deadline, and while the machine shuts down nothing is
+asked or pushed; a branch that holds a handed-over commit then gets the line that says so. The outcome is a `## Unpushed work` section after the handoff the end
 keeps, one line per worktree, and each line is also a note event on the run. A rescue that fails
 settles the item without the section.
 
-A worktree's commits stay unpushed when the push is refused or misses the deadline, when the merged
-check fails, or when another run's log cannot be read. They also stay unpushed when the branch holds
-a commit that a parked run handed over for merging. A row that then ends queued with no
+A worktree's commits stay unpushed when the push is refused or misses the deadline, when the pull
+request check fails, or when another run's log cannot be read. They also stay unpushed when the
+list above keeps the branch back for a handed-over commit. A row that then ends queued with no
 `waits_on` starts its reason with `unpushed commits in <paths>: `. A usage-limit refusal and a
 [design refusal](#design-approval) keep their exact reasons. A `waiting` run that names nothing and
 nobody (no `waits_on` entry, no `needs_owner`, no `decision`) and whose issue holds no future
 start date is then a failed attempt, so a push refused every time cannot start runs for ever: the
 second one blocks the item. An issue that cannot be read keeps waiting, and so does every other
-`waiting` run; a `blocked` item stays blocked. These rows gain only the section.
+`waiting` run; a `blocked` item stays blocked. These rows gain only the section. A park that hands
+over nothing and a stop are failed attempts for the same reason from the second one in a row that
+leaves the same worktree unpushed: the third run blocks the item. The first counts nothing. The count
+starts only from a row whose reason names the worktree. A park with `waits_on`, a landing or a
+usage-limit refusal stores another reason, so after one of them commits older than the next run are
+not tried or counted again.
 
 A parked run also stores its `waits_on`, its valid `merge` entries and its valid `watch` entries,
 and a waiting run its `waits_on`. Before a waiting run's item is updated, each issue in its `waits_on` that lies in a

@@ -7,6 +7,7 @@ import {
   EVENTS_MAX_BYTES,
   hostBootTime,
   hostEngineDeps,
+  hostRescue,
   PERMISSIONS,
   readEvents,
   runsDir,
@@ -83,6 +84,57 @@ Deno.test(`systemd stopping, of the machine or of the user, is a shutdown`, asyn
 
 Deno.test(`a systemctl that cannot run is no shutdown`, async () => {
   expect(await systemdStopping(() => Promise.reject(new Error(`no systemctl`)))).toBe(false)
+})
+
+/**
+ * A run's rescue on a faked machine with one worktree, `/w/a`, whose commit an earlier run left: the
+ * commands it ran, and what it reported.
+ */
+async function rescueOnHost(stopping: boolean) {
+  const ran: string[][] = []
+  const porcelain = [`/w/main`, `/w/a`].map((path, n) =>
+    `worktree ${path}\nHEAD ${`0`.repeat(40)}\nbranch refs/heads/${n ? `fix/a` : `main`}\n`
+  ).join(`\n`)
+  const exec = (argv: string[]) => {
+    ran.push(argv)
+    const stdout = argv[0] === `gh`
+      ? `[]`
+      : argv.includes(`worktree`)
+      ? porcelain
+      : argv.includes(`rev-list`)
+      ? `1\n`
+      : argv.includes(`log`)
+      ? `2000000000\n`
+      : ``
+    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+  }
+  // No other run is running, and a note is saved nowhere.
+  const sql = (() => Promise.resolve([])) as never
+  const rescue = hostRescue({
+    sql,
+    exec,
+    home: `/h`,
+    now: () => new Date(0),
+    readEvents: () => Promise.resolve(``),
+  }, () => Promise.resolve(stopping))
+  const run = { id: `r1`, cwd: `/elsewhere`, startedAt: new Date(0) }
+  const rescued = await rescue(run, `acme/shop#1`, [], [`/w/a`])
+  const asked = ran.filter((argv) => argv[0] === `gh`).length
+  const pushed = ran.filter((argv) => argv.includes(`push`)).length
+  return { ...rescued, asked, pushed }
+}
+
+Deno.test(`while systemd stops, the rescue asks gh nothing, pushes nothing and says so`, async () => {
+  const { lines, unpushed, asked, pushed } = await rescueOnHost(true)
+  expect([asked, pushed]).toEqual([0, 0])
+  expect(unpushed).toEqual([`/w/a`])
+  expect(lines[1]).toContain(`the deadline passed before the push of 1 commit started`)
+})
+
+Deno.test(`while systemd runs, the rescue pushes the worktree's commits`, async () => {
+  const { unpushed, pushed } = await rescueOnHost(false)
+  expect(pushed).toBe(1)
+  expect(unpushed).toEqual([])
 })
 
 Deno.test(`the boot time is /proc/stat's btime, or null without one`, () => {

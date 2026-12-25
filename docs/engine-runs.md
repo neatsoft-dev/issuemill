@@ -42,8 +42,9 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    ([claims](engine-queue.md#claims)). After two failed lead runs in a row of one account it holds
    that account for a while ([engine pause](engine-pause.md#a-failing-account-is-held)). A run with no result that systemd
    ended while the machine shuts down (`systemctl is-system-running`, of the machine or the user,
-   prints `stopping`) ends `stopped`, not `failed`, so its issue loses no attempt and starts again
-   after the boot. A second `finish` changes and sends nothing. The unit's
+   prints `stopping`) ends `stopped`, not `failed`, so its issue starts again after the boot, and
+   loses an attempt only when a worktree the run before it left unpushed is unpushed again
+   ([claims](engine-queue.md#claims)). A second `finish` changes and sends nothing. The unit's
    `TimeoutStopSec` is 780 seconds: the rescue of a run's unpushed work may push for 10 minutes
    ([claims](engine-queue.md#claims)), and a `gh` read that hangs for its full 60 seconds must not
    get `finish` killed, nor may the removal of the run's containers (two docker calls of up to 30 seconds each); the same limit is how long systemd waits for the main process after a stop

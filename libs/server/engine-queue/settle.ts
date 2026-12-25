@@ -99,6 +99,10 @@ export interface ClaimedItem {
    * not hide the first; `null` when there is none.
    */
   previousEnd: RunStatus | null
+  /** The reason the row carries, from the end before this one; the claim keeps it. */
+  reason: string | null
+  /** How the run before this one ended on this row, its `last_run_status`; `null` when none did. */
+  lastRunStatus: RunStatus | null
 }
 
 /** The row a run's end leaves. */
@@ -121,8 +125,20 @@ const filled = (text: string | null | undefined) => text?.trim() ? text : null
 const capped = (text: string | null) => text === null ? null : text.slice(0, TEXT_MAX)
 
 /**
- * The run states the previous-end lookup skips: a run still running, and the ends that count no
- * attempt and judge no work (a park, a stop, a refusal at the usage limit).
+ * How a reason starts that names the worktrees a rescue left unpushed: this, the paths joined by
+ * `, `, then `: ` and the rest when there is one.
+ */
+const UNPUSHED_PREFIX = `unpushed commits in `
+
+/** The worktrees `reason` names after {@link UNPUSHED_PREFIX}, up to its first `: `. */
+const namedUnpushed = (reason: string | null): string[] =>
+  reason?.startsWith(UNPUSHED_PREFIX)
+    ? reason.slice(UNPUSHED_PREFIX.length).split(`: `)[0].split(`, `)
+    : []
+
+/**
+ * The run states the previous-end lookup skips: a run still running, and the ends that judge no
+ * work (a park, a stop, a refusal at the usage limit).
  */
 const SKIPPED_ENDS: readonly RunStatus[] = [
   RunStatus.Running,
@@ -184,7 +200,10 @@ const NOTHING: Rescued = { lines: [], unpushed: [] }
  * waits starts its reason with them, except a usage-limit or design refusal, whose reason is matched
  * exactly elsewhere. A waiting run that names no wait ({@link namesNoWait}) and whose issue holds
  * no future start date (`startHeld`) is then a failed attempt, so a refused push cannot start runs
- * for ever.
+ * for ever. For the same reason a parked or stopped run is a failed attempt when the run before it
+ * on the row parked or stopped too and `item.reason` names a worktree that is unpushed again; a reason
+ * that a wait, a landing or a usage-limit refusal replaced names none. A
+ * park that hands over a merge, a watch or a wait is not.
  */
 export function settlement(
   run: Pick<Run, `status` | `result`>,
@@ -200,8 +219,11 @@ export function settlement(
   const kept = written ?? item.handoff
   const noAnswer = summary ?? `no answer`
   const unpushedReason = (reason: string | null) =>
-    [`unpushed commits in ${rescued.unpushed.join(`, `)}`, ...(reason === null ? [] : [reason])]
+    [`${UNPUSHED_PREFIX}${rescued.unpushed.join(`, `)}`, ...(reason === null ? [] : [reason])]
       .join(`: `)
+  const unpushedAgain =
+    (item.lastRunStatus === RunStatus.Parked || item.lastRunStatus === RunStatus.Stopped) &&
+    namedUnpushed(item.reason).some((path) => rescued.unpushed.includes(path))
   /** `prefix`: whether a queued row's reason may start with the unpushed commits. */
   const row = (over: Partial<Settlement>, prefix = true): Settlement => {
     const merged = {
@@ -242,9 +264,14 @@ export function settlement(
     case RunStatus.Parked: {
       const merges = parseMerges(run.result?.merge)
       const watches = parseWatches(run.result?.watch)
+      const waitsOn = issueRefs(answer.waits_on, item.issue)
+      // Only a park that handed nothing over: a blocked row's merges never land (`landed.ts`).
+      if (unpushedAgain && merges.length === 0 && watches.length === 0 && waitsOn.length === 0) {
+        return { ...failed(unpushedReason(summary), kept, false), rank: 0 }
+      }
       return row({
         rank: 0,
-        waitsOn: issueRefs(answer.waits_on, item.issue),
+        waitsOn,
         merges: merges.length > 0 ? merges : null,
         watches: watches.length > 0 ? watches : null,
       })
@@ -267,7 +294,9 @@ export function settlement(
       return row({ status: QueueStatus.Waiting, reason: summary ? `${wait}: ${summary}` : wait })
     }
     case RunStatus.Stopped:
-      return row({ reason: `stopped` })
+      return unpushedAgain
+        ? failed(unpushedReason(`stopped`), kept, false)
+        : row({ reason: `stopped` })
     case RunStatus.Limited:
       // The limit refused it, not its work: no attempt, and its account waits for the reset.
       return row({ reason: LIMITED_REASON }, false)
@@ -318,13 +347,16 @@ export interface SettleDeps {
   github: Pick<GitHub, `isOpen` | `linkBlockedBy` | `blockerStates` | `viewIssue`>
   now(): Date
   /**
-   * Pushes what a run left unpushed on `issue` (`rescueRun`). `mergeHeads` are the commits a parked
-   * run handed over for merging: a branch that holds one is not pushed.
+   * Pushes what a run left unpushed on `issue` (`rescueRun`). `mergeHeads` are the commits handed
+   * over for merging and still pending, this run's if it parked and other items'; `rescueRun` says
+   * when a branch that holds one is not pushed. `leftBefore` are the worktrees the item's stored
+   * reason names as unpushed.
    */
   rescue?(
     run: Pick<Run, `id` | `cwd` | `startedAt`>,
     issue: string,
     mergeHeads: string[],
+    leftBefore: string[],
   ): Promise<Rescued>
   /** Sends the push of an idle hold (`idle-hold.ts`). */
   push: Pusher
@@ -339,7 +371,9 @@ export interface SettleDeps {
  *
  * A run whose end leaves the issue open first has its claim's lease extended past the unit's stop
  * limit, so the tick cannot hand the item to another run while `rescue` pushes what it left
- * unpushed ({@link settlement}). A `rescue` that throws settles the item without it. A waiting run
+ * unpushed ({@link settlement}). A `rescue` that throws settles the item without it. It gets the
+ * commits of a parked run's `merge` entries and of the stored `merges` of every other item that is
+ * neither done nor dropped. A waiting run
  * with unpushed commits that names no wait has its issue read for a start date; an issue that
  * cannot be read keeps waiting.
  *
@@ -371,7 +405,7 @@ export async function settleRun(
   // run that started before this one counts, so a run settled late never reads a newer one. The
   // index `runs_lead_by_issue` serves it.
   const [item] = await sql<ClaimedItem[]>`
-    SELECT issue, handoff, attempts, (
+    SELECT issue, handoff, attempts, reason, last_run_status AS "lastRunStatus", (
       SELECT r.status FROM runs r
       WHERE r.mode = ${RunMode.Lead} AND lower(r.issue) = lower(queue_items.issue)
         AND r.started_at < ${run.startedAt}
@@ -387,11 +421,20 @@ export async function settleRun(
     await sql`UPDATE queue_items SET lease_until = GREATEST(lease_until, ${lease}),
         updated_at = ${deps.now()}
       WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
-    const mergeHeads = run.status === RunStatus.Parked
-      ? parseMerges(run.result?.merge).map(({ head }) => head)
-      : []
+    // Other items' pending merges too: a push would move those pull requests as well. This row's
+    // stored ones are left out, since this settle overwrites them. Read outside the try below, so a
+    // database failure throws.
+    const pending = await sql<{ merges: unknown }[]>`
+      SELECT merges FROM queue_items
+      WHERE merges IS NOT NULL AND issue <> ${item.issue}
+        AND status <> ALL(${[QueueStatus.Done, QueueStatus.Dropped]}::int[])`
+    const handed = [
+      ...(run.status === RunStatus.Parked ? parseMerges(run.result?.merge) : []),
+      ...pending.flatMap(({ merges }) => parseMerges(merges)),
+    ]
+    const mergeHeads = [...new Set(handed.map(({ head }) => head))]
     try {
-      rescued = await deps.rescue(run, item.issue, mergeHeads)
+      rescued = await deps.rescue(run, item.issue, mergeHeads, namedUnpushed(item.reason))
     } catch {
       // Nothing here stops the item from settling: it settles without the lines.
     }

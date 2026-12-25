@@ -960,7 +960,8 @@ export async function finish(
   const review = run.provider === Provider.Codex && run.mode === RunMode.Read
   const answer = review && (systemd !== `success` || !answerStatus(run.result)) ? null : run.result
   const result = overBudget && !answerStatus(answer) ? { subtype: `error_max_budget_usd` } : answer
-  // A run cut off by a reboot or shutdown ends stopped, so it costs its issue no attempt.
+  // A run cut off by a reboot or shutdown ends stopped, not failed, so by itself it costs its issue
+  // no attempt; `settleRun` counts one only for the same work left unpushed twice in a row.
   const unanswered = !result && !stopped && systemd !== `timeout`
   const restarted = unanswered && gone?.restarted === true
   const shutdown = restarted || unanswered && await deps.shuttingDown().catch(() => false)

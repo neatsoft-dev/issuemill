@@ -27,7 +27,14 @@ import {
   pusher,
   type SecretScan,
 } from "../../libs/server/engine-pushes/+lib.ts"
-import { designGate, ghCli, rescueRun, settleRun } from "../../libs/server/engine-queue/+lib.ts"
+import {
+  designGate,
+  ghCli,
+  type RescueDeps,
+  rescueRun,
+  type SettleDeps,
+  settleRun,
+} from "../../libs/server/engine-queue/+lib.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
 import type { AccountFilesPort } from "../../libs/server/engine-runs/account-token.ts"
@@ -285,6 +292,20 @@ export async function hostBootTime(run: typeof runCommand = runCommand): Promise
   }
 }
 
+/**
+ * {@link rescueRun} as settling calls it. Nothing is pushed while systemd stops, so a push never
+ * holds up a reboot.
+ */
+export function hostRescue(
+  deps: RescueDeps,
+  shuttingDown: () => Promise<boolean>,
+): NonNullable<SettleDeps[`rescue`]> {
+  return async (ended, issue, mergeHeads, leftBefore) => {
+    const pushMs = await shuttingDown() ? 0 : undefined
+    return rescueRun(deps, ended, issue, mergeHeads, leftBefore, pushMs)
+  }
+}
+
 /** The run lifecycle's ports on this host, for this script and the dispatcher. */
 export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
   const dir = runsDir(env)
@@ -329,19 +350,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
           now: () => new Date(),
           push,
           // Without a home there is no main checkout to find the worktrees from.
-          ...(home
-            ? {
-              // Nothing is pushed while systemd stops, so a push never holds up a reboot.
-              rescue: async (ended, issue, mergeHeads) =>
-                rescueRun(
-                  { ...rescue, home },
-                  ended,
-                  issue,
-                  mergeHeads,
-                  await shuttingDown() ? 0 : undefined,
-                ),
-            }
-            : {}),
+          ...(home ? { rescue: hostRescue({ ...rescue, home }, shuttingDown) } : {}),
         },
         run,
         refusal,

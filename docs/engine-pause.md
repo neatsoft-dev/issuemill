@@ -119,7 +119,7 @@ When a lead run ends `failed`, `timeout`, `budget` or `turns`, and the lead run 
 that ended before it did too, the engine holds that account, so a broken sign-in, adapter or
 checkout does not spend its budget one failed run after another. The other accounts go on
 (https://github.com/spy4x/issuemill/issues/937). Stopped runs (a stop, a shutdown, a reboot) and
-runs refused at the usage limit or the sign-in are skipped: they cost no attempt. Read, write and planning runs
+runs refused at the usage limit or the sign-in are skipped: they judge no work. Read, write and planning runs
 never count. The hold is the account's row in `engine_account_holds`, the table a refusal at the
 usage limit writes too ([engine-runs.md](engine-runs.md#a-refusal-at-the-usage-limit)), with
 `failures_wait_ms` set to the wait. The tick skips that account's projects with

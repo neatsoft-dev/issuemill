@@ -166,7 +166,7 @@ export {
   sqlTagSaves,
   type TagPorts,
 } from "./release-tag.ts"
-export { rescueRun } from "./rescue.ts"
+export { type RescueDeps, rescueRun } from "./rescue.ts"
 export { noLeadRoom, NoSlot, noSlotIn, projectFull } from "./room.ts"
 export {
   runtimeScratchFiles,

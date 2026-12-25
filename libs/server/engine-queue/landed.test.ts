@@ -260,6 +260,19 @@ Deno.test(`a PR still open keeps the item merging`, async () => {
   expect([lines, updates]).toEqual([[], []])
 })
 
+Deno.test(`a landing that adds no section keeps the unpushed work note on a done item`, async () => {
+  const handoff = `## Unpushed work\n\n- \`/w/fix/a\`: 1 commit after ${HEAD} is only local.`
+  const { row, updates } = await land({
+    over: { handoff },
+    states: { [PR_1]: `MERGED` },
+    issue: `closed`,
+  })
+  expect(row.status).toBe(QueueStatus.Done)
+  expect(row.handoff).toBe(handoff)
+  expect(updates).toHaveLength(1)
+  expect(updates[0]).toContain(handoff)
+})
+
 Deno.test(`merged PRs with steps after them queue the item first with those steps`, async () => {
   const merges: RunMerge[] = [
     { pr: PR_1, head: HEAD, after: `check the deploy` },

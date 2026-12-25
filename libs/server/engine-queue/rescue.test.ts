@@ -12,6 +12,7 @@ import {
   namesPath,
   ownToolInput,
   parseWorktrees,
+  type RescuedRun,
   rescueRun as rescueRunBoth,
   rescueUnpushed as rescueBoth,
 } from "./rescue.ts"
@@ -171,28 +172,126 @@ async function gated(r: Rig) {
   return { path, head }
 }
 
-rigTest(`does not push a branch that holds a commit handed over for merging`, async (r) => {
+/** `gh`'s answer listing one pull request of the branch in `state`, at `head`. */
+const pull = (state: string, head: string) =>
+  ok(JSON.stringify([{ number: 7, headRefOid: head, state }]))
+
+/** The line of a branch not pushed because `head` of it was handed over for merging. */
+const keptLine = (path: string, head: string, amount = `1 commit`) =>
+  `- \`${path}\` on branch \`fix/a\`: not pushed, because commit ${head.slice(0, 7)} of it was ` +
+  `handed over for merging, and a push would hold that merge. Only that worktree holds its ` +
+  `${amount} not on origin.`
+
+rigTest(`does not push a branch whose open pull request is at a handed-over commit`, async (r) => {
+  const { path, head } = await gated(r)
+  r.gh.answer = pull(`OPEN`, head)
+  const run = { cwd: path, startedAt: LONG_AGO, events: ``, mergeHeads: [head] }
+  const kept = { lines: [`## Unpushed work`, keptLine(path, head)], unpushed: [path] }
+  expect(await rescueBoth(r.ports, ISSUE, run, [])).toEqual(kept)
+  expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+rigTest(`keeps a handed-over commit back with a deadline of 0, asking gh nothing`, async (r) => {
   const { path, head } = await gated(r)
   const run = { cwd: path, startedAt: LONG_AGO, events: ``, mergeHeads: [head] }
-  const kept = {
-    lines: [
-      `## Unpushed work`,
-      `- \`${path}\` on branch \`fix/a\`: not pushed, because the run handed commit ` +
-      `${head.slice(0, 7)} of it over for merging, and a push would hold that merge. Only that ` +
-      `worktree holds its 1 commit not on origin.`,
-    ],
-    unpushed: [path],
-  }
-  expect(await rescueBoth(r.ports, ISSUE, run, [])).toEqual(kept)
-  // While the machine shuts down, the same reason is given.
+  const kept = { lines: [`## Unpushed work`, keptLine(path, head)], unpushed: [path] }
   expect(await rescueBoth(r.ports, ISSUE, run, [], 0)).toEqual(kept)
+  expect(r.gh.calls).toEqual([])
   expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+rigTest(`says nothing when a merged pull request holds HEAD and a handed-over one`, async (r) => {
+  const { path, head } = await gated(r)
+  r.gh.answer = ok(JSON.stringify([
+    { number: 7, headRefOid: head, state: `OPEN` },
+    { number: 8, headRefOid: await git(path, `rev-parse`, `HEAD`), state: `MERGED` },
+  ]))
+  const run = { cwd: path, startedAt: LONG_AGO, events: ``, mergeHeads: [head] }
+  expect(await rescueBoth(r.ports, ISSUE, run, [])).toEqual({ lines: [], unpushed: [] })
+  expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+rigTest(`names the handed-over commit the open pull request is at, of several`, async (r) => {
+  const { path, head } = await gated(r)
+  const later = await git(path, `rev-parse`, `HEAD`)
+  r.gh.answer = pull(`OPEN`, head)
+  const run = { cwd: path, startedAt: LONG_AGO, events: ``, mergeHeads: [head, later] }
+  const { lines } = await rescueBoth(r.ports, ISSUE, run, [])
+  expect(lines[1]).toBe(keptLine(path, head))
+  expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+for (
+  const [name, answer] of [
+    [`fails`, { success: false, code: 1, stdout: ``, stderr: `HTTP 502` }],
+    [`is not JSON`, ok(`not json`)],
+    [`is no list`, ok(`{"number":7}`)],
+    [`does not finish`, null],
+  ] as const
+) {
+  rigTest(`keeps a handed-over commit back when the gh check ${name}`, async (r) => {
+    const { path, head } = await gated(r)
+    const exec: Exec = (argv, options) =>
+      argv[0] !== `gh`
+        ? r.ports.exec(argv, options)
+        : answer
+        ? Promise.resolve(answer)
+        : new Promise<never>(() => {})
+    const run = { cwd: path, startedAt: LONG_AGO, events: ``, mergeHeads: [head] }
+    const rescued = await rescueBoth({ ...r.ports, exec }, ISSUE, run, [], answer ? 60_000 : 2_000)
+    expect(rescued).toEqual({
+      lines: [`## Unpushed work`, keptLine(path, head)],
+      unpushed: [path],
+    })
+    expect(await r.pushed(`fix/a`)).toBe(1)
+  })
+}
+
+rigTest(`leaves a handed-over branch whose merged pull request is older than HEAD`, async (r) => {
+  const { path, head } = await gated(r)
+  r.gh.answer = pull(`MERGED`, head)
+  const run = { cwd: path, startedAt: LONG_AGO, events: ``, mergeHeads: [head] }
+  const { lines, unpushed } = await rescueBoth(r.ports, ISSUE, run, [])
+  expect(lines[1]).toContain(`pull request #7 already merged`)
+  expect(unpushed).toEqual([])
+  expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+for (
+  const [name, answer] of [
+    [`no pull request of its own`, () => ok(`[]`)],
+    [`an open pull request at another commit`, () => pull(`OPEN`, `b`.repeat(40))],
+    [`only a closed pull request at it`, (head: string) => pull(`CLOSED`, head)],
+  ] as const
+) {
+  rigTest(`pushes a branch holding a handed-over commit with ${name}`, async (r) => {
+    const { path, head } = await gated(r)
+    r.gh.answer = answer(head)
+    const run = { cwd: path, startedAt: LONG_AGO, events: ``, mergeHeads: [head] }
+    const { unpushed } = await rescueBoth(r.ports, ISSUE, run, [])
+    expect(await r.pushed(`fix/a`)).toBe(2)
+    expect(unpushed).toEqual([])
+  })
+}
+
+rigTest(`ignores malformed pull request entries and gives git no short commit`, async (r) => {
+  const path = await r.worktree(`fix/a`, 1)
+  r.gh.answer = ok(JSON.stringify([
+    null,
+    { number: 1, state: `MERGED` },
+    { number: 2, headRefOid: `HEAD`, state: `MERGED` },
+    { number: 3, headRefOid: await git(path, `rev-parse`, `HEAD`) },
+  ]))
+  const lines = await rescue(r, path)
+  expect(lines[1]).toContain(`pull request #1 already merged`)
+  expect(await r.pushed(`fix/a`)).toBeNull()
 })
 
 rigTest(`still pushes a worktree that does not hold the commit handed over`, async (r) => {
   const { path, head } = await gated(r)
   const other = await r.worktree(`fix/b`, 2)
   const events = toolCall(`${path} ${other}`)
+  r.gh.answer = pull(`OPEN`, head)
   const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, events, mergeHeads: [head] }
   await rescueUnpushed(r.ports, ISSUE, run, [])
   expect(await r.pushed(`fix/b`)).toBe(2)
@@ -373,6 +472,45 @@ rigTest(`leaves a branch whose tip is older than the run's start, with no line`,
   expect(await r.pushed(`fix/a`)).toBeNull()
 })
 
+/** A run that started after `path`'s only commit, as the next run on an item does. */
+async function laterRun(r: Rig, over: Partial<RescuedRun> = {}) {
+  const path = await r.worktree(`fix/a`, 0)
+  await r.commitAt(path, `2026-03-01T12:00:00Z`)
+  const startedAt = new Date(`2026-03-01T13:00:00.000Z`)
+  return {
+    path,
+    run: { cwd: `/elsewhere`, startedAt, events: ``, mergeHeads: [], leftBefore: [path], ...over },
+  }
+}
+
+rigTest(
+  `pushes an older tip an earlier run left unpushed, though this run names no path`,
+  async (r) => {
+    const { run } = await laterRun(r)
+    expect((await rescueBoth(r.ports, ISSUE, run, [])).unpushed).toEqual([])
+    expect(await r.pushed(`fix/a`)).toBe(1)
+  },
+)
+
+rigTest(
+  `names a worktree an earlier run left unpushed when its push is refused again`,
+  async (r) => {
+    await r.hook(`exit 1`)
+    const { path, run } = await laterRun(r)
+    expect((await rescueBoth(r.ports, ISSUE, run, [])).unpushed).toEqual([path])
+  },
+)
+
+rigTest(
+  `leaves a worktree an earlier run left unpushed to the active run that uses it`,
+  async (r) => {
+    const { path, run } = await laterRun(r)
+    const active = [{ id: `r2`, cwd: path, events: `` }]
+    expect(await rescueBoth(r.ports, ISSUE, run, active)).toEqual({ lines: [], unpushed: [] })
+    expect(await r.pushed(`fix/a`)).toBeNull()
+  },
+)
+
 rigTest(`pushes a tip made in the same second the run started`, async (r) => {
   const path = await r.worktree(`fix/a`, 0)
   await r.commitAt(path, `2026-03-01T12:00:00Z`)
@@ -388,7 +526,7 @@ rigTest(`pushes a tip made in the same second the run started`, async (r) => {
 
 rigTest(`a merged pull request keeps the deleted remote branch deleted`, async (r) => {
   const path = await r.worktree(`fix/a`, 3)
-  r.gh.answer = ok(`[{"number":7}]`)
+  r.gh.answer = ok(`[{"number":7,"state":"MERGED"}]`)
   const lines = await rescue(r, path)
   expect(await r.pushed(`fix/a`)).toBeNull()
   expect(r.gh.calls).toEqual([[
@@ -399,9 +537,9 @@ rigTest(`a merged pull request keeps the deleted remote branch deleted`, async (
     `acme/shop`,
     `--head=fix/a`,
     `--state`,
-    `merged`,
+    `all`,
     `--json`,
-    `number,headRefOid`,
+    `number,headRefOid,state`,
   ]])
   expect(lines[1]).toContain(`pull request #7 already merged`)
   expect(lines[1]).not.toContain(`pushed`)
@@ -488,7 +626,7 @@ async function merged(r: Rig, staleRef: boolean, later: boolean) {
   await git(path, `commit`, `-q`, `--allow-empty`, `-m`, `more`)
   const head = await git(path, `rev-parse`, `HEAD`)
   if (later) await git(path, `commit`, `-q`, `--allow-empty`, `-m`, `after the merge`)
-  r.gh.answer = ok(JSON.stringify([{ number: 7, headRefOid: head }]))
+  r.gh.answer = pull(`MERGED`, head)
   const run = { cwd: path, startedAt: LONG_AGO, events: ``, mergeHeads: [] }
   return { path, rescued: await rescueBoth(r.ports, ISSUE, run, []) }
 }
@@ -511,7 +649,7 @@ for (const staleRef of [true, false]) {
 
 rigTest(`treats a merged head it does not have as commits after the merge`, async (r) => {
   const path = await r.worktree(`fix/a`, 1)
-  r.gh.answer = ok(JSON.stringify([{ number: 7, headRefOid: `b`.repeat(40) }]))
+  r.gh.answer = pull(`MERGED`, `b`.repeat(40))
   const lines = await rescue(r, path)
   expect(lines[1]).toContain(`pull request #7 already merged`)
   expect(await r.pushed(`fix/a`)).toBeNull()
@@ -544,7 +682,10 @@ rigTest(`names a worktree whose merged check failed as unpushed`, async (r) => {
 
 rigTest(`pushes nothing with a deadline of 0 and names the worktree`, async (r) => {
   const path = await r.worktree(`fix/a`, 1)
-  expect(await unpushedOf(r, path, [], 0)).toEqual([path])
+  const run = { cwd: path, startedAt: LONG_AGO, events: ``, mergeHeads: [] }
+  const { lines, unpushed } = await rescueBoth(r.ports, ISSUE, run, [], 0)
+  expect(unpushed).toEqual([path])
+  expect(lines[1]).toContain(`the deadline passed before the push of 1 commit started`)
   expect(await r.pushed(`fix/a`)).toBeNull()
   expect(r.gh.calls).toEqual([])
 })
