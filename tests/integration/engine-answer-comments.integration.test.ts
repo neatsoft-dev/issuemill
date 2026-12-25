@@ -322,6 +322,7 @@ Deno.test(`Undo while a pass holds the answer's row lock waits, then answers und
       while (true) {
         const waiting = await sql`SELECT 1 FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND application_name = current_setting('application_name')
             AND query LIKE '%ask_answers%'`
         if (waiting.length > 0) break
         if (Date.now() > deadline) throw new Error(`Undo never waited for the pass`)

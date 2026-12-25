@@ -478,6 +478,7 @@ Deno.test("an approval sent while the credentials are being deleted leaves no ac
         const [{ waiting }] = await sql<{ waiting: number }[]>`
           SELECT count(*)::int AS waiting FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND application_name = current_setting('application_name')
         `
         if (waiting > 0) break
         if (tries > 1000) throw new Error("the approval never waited for the person's lock")

@@ -849,6 +849,7 @@ Deno.test(`setting up the retro's role succeeds while another start creates the 
         ;[{ waiting }] = await sql`
           SELECT COUNT(*)::int AS waiting FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND application_name = current_setting('application_name')
             AND query LIKE 'CREATE ROLE%'`
       }
       expect(waiting).toBe(1)
