@@ -253,6 +253,17 @@ routes answer 404. Register `https://<DOMAIN>/api/auth/google/callback`, or `/gi
 | `TELEGRAM_POLLING`        | `true` or `false` overrides the default: polling with `ENV=dev`, the webhook in production.                | [Telegram](telegram.md) |
 | `TELEGRAM_API_URL`        | A local Bot API server. Empty: `https://api.telegram.org`.                                                 | [Telegram](telegram.md) |
 
+## Slack
+
+All four empty turn the Slack app off; some set but not all stop the API at start.
+
+| Variable               | What it does                                                                   | Guide             |
+| ---------------------- | ------------------------------------------------------------------------------ | ----------------- |
+| `SLACK_CLIENT_ID`      | The app's client id, from its "Basic Information" page.                        | [Slack](slack.md) |
+| `SLACK_CLIENT_SECRET`  | The app's client secret, from the same page.                                   | [Slack](slack.md) |
+| `SLACK_SIGNING_SECRET` | The app's signing secret: proves a call to `/api/webhooks/slack` is Slack's.   | [Slack](slack.md) |
+| `SLACK_TOKEN_KEY`      | Seals the bot tokens in the database: 64 hex characters, `openssl rand -hex 32`. | [Slack](slack.md) |
+
 ## Error tracking and the SPA's modules
 
 | Variable                         | What it does                                                                                        | Guide                                |

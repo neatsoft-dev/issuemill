@@ -1,0 +1,210 @@
+import { type Context, type Env, Hono, type MiddlewareHandler } from "hono"
+import {
+  parseSlackEvent,
+  SlackClient,
+  type SlackClientOptions,
+  slackInstallUrl,
+  verifySlackRequest,
+} from "@spy4x/integrations/slack"
+import { PayloadTooLargeError, readBoundedBody } from "@spy4x/net/bounded-body"
+import { randomBase64Url } from "@spy4x/platform/tokens"
+import { isUuid } from "@spy4x/platform/universal/uuid"
+import { CryptoError } from "@spy4x/server/crypto"
+import { SLACK_SCOPES, type SlackSetup } from "@server/slack/setup.ts"
+import type { APIContext } from "../_types.ts"
+import type { MutationGuards } from "../middlewares/mutation-guards.ts"
+import type { SignIn } from "@api/services/sign-in.ts"
+import type { SlackInstalls } from "@api/services/slack.ts"
+import { errorResponse } from "../services/error-response.ts"
+
+/** The Slack app while it is on. `index.ts` passes the app's singletons. */
+export interface SlackApp {
+  setup: SlackSetup
+  installs: SlackInstalls
+  /** Keeps each install's `state` once, for ten minutes: `take` reads and deletes it atomically. */
+  kv: {
+    set(key: string, value: string, ttlSec: number): Promise<void>
+    take(key: string): Promise<string | null>
+  }
+  /** The web app's origin; the API answers under it at `/api`. */
+  webAppUrl: string
+  /** Logs a failure by its code only: never a token, a secret or a code from Slack. */
+  log(message: string): void
+  /** Tests pass a fake `fetch` here. */
+  clientOptions?: SlackClientOptions
+}
+
+/** What the person's Slack routes call. */
+export interface SlackRouteDependencies {
+  auth: Pick<SignIn["auth"], "isAuthenticated2FA">
+  mutationGuards: MutationGuards
+  /** The normal per-user budget the session routes spend too. */
+  limit: MiddlewareHandler<APIContext>
+  /** `null` while the app is off. */
+  slack: SlackApp | null
+}
+
+/** The answer while the app is off. */
+export const SLACK_OFF = "Slack is not set up here"
+
+/** How long a person has to finish an install on Slack, in seconds. */
+const STATE_TTL_SEC = 600
+/** A state as `randomBase64Url` makes it; anything else is refused before the KV is asked. */
+const STATE = /^[A-Za-z0-9_-]{1,128}$/
+/** The most the events route reads; Slack's events are a few KiB. */
+const EVENT_MAX_BYTES = 1024 * 1024
+
+const stateKey = (state: string) => `slack:install:${state}`
+
+/**
+ * The person's Slack install, mounted at `/api/slack`. Only a signed-in session with its second
+ * factor reaches it: an install posts as the person's workspace bot.
+ *
+ * - `GET /install` keeps a single-use `state` for the person and sends the browser to Slack.
+ * - `GET /oauth` is where Slack sends the browser back. It takes the `state` out of the KV, so a
+ *   second callback with it finds none, trades the code for the bot token and stores the install.
+ *   Every outcome is a redirect to `/profile?slack=<installed|cancelled|failed>`, never JSON.
+ * - `DELETE /:id` disconnects: revokes the token with Slack, then deletes the install whatever
+ *   Slack answered. `{ disconnected }`; 404 for an install that is not the person's.
+ *
+ * Each answers 404 while the app is off, after the session guard (401 without a session).
+ */
+export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<APIContext> {
+  const { auth, limit, slack } = dependencies
+  const off = (c: Context<APIContext>) => errorResponse(c, `not_found`, { message: SLACK_OFF })
+  const toProfile = (c: Context<APIContext>, outcome: `installed` | `cancelled` | `failed`) =>
+    c.redirect(new URL(`/profile?slack=${outcome}`, slack!.webAppUrl).href, 302)
+  /** The browser opens the callback as a page: a guard's refusal lands on the profile too. */
+  const asPage =
+    <E extends Env>(guard: MiddlewareHandler<E>): MiddlewareHandler<E> => async (c, next) => {
+      const answer = await guard(c, next)
+      // A guard that let the request through answers nothing, or the context `next` gave it.
+      if (!(answer instanceof Response) || answer.status < 400 || !slack) return answer
+      return c.redirect(new URL(`/profile?slack=failed`, slack.webAppUrl).href, 302)
+    }
+  const redirectUri = () => new URL(`/api/slack/oauth`, slack!.webAppUrl).href
+
+  return new Hono<APIContext>()
+    .get(`/install`, auth.isAuthenticated2FA, limit, async (c) => {
+      if (!slack) return off(c)
+      const state = randomBase64Url()
+      await slack.kv.set(stateKey(state), String(c.get(`auth`)!.user.id), STATE_TTL_SEC)
+      const { clientId } = slack.setup
+      return c.redirect(
+        slackInstallUrl({ clientId, scopes: SLACK_SCOPES, redirectUri: redirectUri(), state }),
+        302,
+      )
+    })
+    .get(`/oauth`, asPage(auth.isAuthenticated2FA), asPage(limit), async (c) => {
+      if (!slack) return off(c)
+      if (c.req.query(`error`) === `access_denied`) return toProfile(c, `cancelled`)
+      const code = c.req.query(`code`)
+      const state = c.req.query(`state`)
+      if (!code || !state || !STATE.test(state)) return toProfile(c, `failed`)
+      const userId = c.get(`auth`)!.user.id
+      if (await slack.kv.take(stateKey(state)) !== String(userId)) return toProfile(c, `failed`)
+      const { clientId, clientSecret } = slack.setup
+      const exchanged = await SlackClient.oauthV2Access({
+        ...slack.clientOptions,
+        clientId,
+        clientSecret,
+        code,
+        redirectUri: redirectUri(),
+      })
+      if (!exchanged.ok) {
+        slack.log(`error: Slack refused the install's code: ${exchanged.code}`)
+        return toProfile(c, `failed`)
+      }
+      const { team, app_id, bot_user_id, scope, access_token } = exchanged.result
+      // An install on a whole Enterprise organization names no workspace to post in.
+      if (!team) {
+        slack.log(`error: a Slack install named no workspace (an Enterprise organization install)`)
+        return toProfile(c, `failed`)
+      }
+      await slack.installs.save({
+        userId,
+        teamId: team.id,
+        teamName: team.name ?? null,
+        appId: app_id,
+        botUserId: bot_user_id,
+        scopes: scope,
+        token: access_token,
+      })
+      return toProfile(c, `installed`)
+    })
+    .delete(
+      `/:id`,
+      auth.isAuthenticated2FA,
+      dependencies.mutationGuards.signedIn,
+      limit,
+      async (c) => {
+        if (!slack) return off(c)
+        const userId = c.get(`auth`)!.user.id
+        const id = c.req.param(`id`)
+        const notFound = () => errorResponse(c, `not_found`, { message: `Slack is not connected` })
+        if (!isUuid(id)) return notFound()
+        let token: string | null = null
+        try {
+          token = await slack.installs.openToken(userId, id)
+          if (token === null) return notFound()
+        } catch (error) {
+          if (!(error instanceof CryptoError)) throw error
+          slack.log(`error: a Slack install's token did not open, code ${error.code}`)
+        }
+        if (token !== null) await revoke(slack, token)
+        return c.json({ disconnected: await slack.installs.remove(userId, id) })
+      },
+    )
+}
+
+/** Asks Slack to revoke `token`; a failure is logged by its code and changes nothing else. */
+async function revoke(slack: SlackApp, token: string): Promise<void> {
+  try {
+    const revoked = await new SlackClient({ token }, slack.clientOptions).authRevoke()
+    if (!revoked.ok) slack.log(`error: Slack did not revoke a token: ${revoked.code}`)
+  } catch {
+    // Only the constructor throws, for a token that is not one.
+    slack.log(`error: Slack did not revoke a token: malformed_token`)
+  }
+}
+
+/**
+ * Slack's Events API, mounted at `/api/webhooks/slack`. It takes no session: Slack's signature is
+ * the only proof, checked over the raw body (read under 1 MiB) before it is parsed.
+ * `url_verification` answers the challenge; `app_uninstalled` deletes the workspace's install, and
+ * `tokens_revoked` deletes it when its bot is among the revoked. Both are safe to receive again.
+ * Any other event answers 200 and changes nothing. 404 while the app is off.
+ */
+export function createSlackWebhookRoute(slack: SlackApp | null): Hono<APIContext> {
+  return new Hono<APIContext>().post(`/`, async (c) => {
+    if (!slack) return errorResponse(c, `not_found`, { message: SLACK_OFF })
+    let raw: Uint8Array
+    try {
+      raw = await readBoundedBody(c.req.raw, { maxBytes: EVENT_MAX_BYTES })
+    } catch (error) {
+      if (!(error instanceof PayloadTooLargeError)) throw error
+      return errorResponse(c, `bad_request`, { message: `The event is too large`, status: 413 })
+    }
+    const verified = await verifySlackRequest(raw, c.req.raw.headers, {
+      signingSecret: slack.setup.signingSecret,
+    })
+    if (!verified.ok) {
+      return errorResponse(c, `unauthorized`, { message: `The signature does not match` })
+    }
+    let json: unknown
+    try {
+      json = JSON.parse(verified.body)
+    } catch {
+      json = undefined
+    }
+    const parsed = parseSlackEvent(json)
+    if (!parsed.ok) return errorResponse(c, `bad_request`, { message: `Not a Slack event` })
+    const { event } = parsed
+    if (event.type === `url_verification`) return c.text(event.challenge)
+    if (event.type === `app_uninstalled`) await slack.installs.removeByTeam(event.teamId)
+    if (event.type === `tokens_revoked` && event.bot.length > 0) {
+      await slack.installs.removeByBot(event.teamId, event.bot)
+    }
+    return c.body(null, 200)
+  })
+}

@@ -1,0 +1,91 @@
+/**
+ * The Slack app's installs (docs/slack.md): one row per workspace in `slack_installs`, its bot
+ * token sealed with `SLACK_TOKEN_KEY` and `slack_installs:<team_id>` as context, so a ciphertext
+ * copied onto another row does not open. Nothing here hands the ciphertext or the token to a route
+ * answer: `openToken` is only for calling Slack.
+ *
+ * @module
+ */
+
+import type postgres from "postgres"
+import type { SecretCipher } from "@spy4x/server/crypto"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+
+/** What a finished install stores. */
+export interface SlackInstallInput {
+  /** The person who installed it. */
+  userId: number
+  teamId: string
+  teamName: string | null
+  appId: string
+  botUserId: string
+  /** Granted bot scopes, comma-separated, as Slack sends them. */
+  scopes: string
+  /** The bot token, `xoxb-…`. Sealed before it is written. */
+  token: string
+}
+
+/** The installs store; each `remove*` answers whether a row went. */
+export interface SlackInstalls {
+  /** Stores an install, replacing the workspace's row when it has one. */
+  save(install: SlackInstallInput): Promise<void>
+  /**
+   * The bot token of the person's install `id`; `null` when they own no such row.
+   *
+   * @throws CryptoError when the stored token does not open.
+   */
+  openToken(userId: number, id: string): Promise<string | null>
+  /** Deletes the person's install `id`. */
+  remove(userId: number, id: string): Promise<boolean>
+  /** Deletes the workspace's install: the app was uninstalled. */
+  removeByTeam(teamId: string): Promise<boolean>
+  /** Deletes the workspace's install when its bot user is among `botUserIds`: its token was revoked. */
+  removeByBot(teamId: string, botUserIds: readonly string[]): Promise<boolean>
+}
+
+const contextOf = (teamId: string) => `slack_installs:${teamId}`
+
+/** The installs store over `sql`, sealing tokens with `cipher`. */
+export function createSlackInstalls(
+  { sql, cipher }: { sql: postgres.Sql; cipher: SecretCipher },
+): SlackInstalls {
+  return {
+    save: async (install) => {
+      const sealed = await cipher.encrypt(install.token, contextOf(install.teamId))
+      await sql`
+        INSERT INTO slack_installs
+          (id, user_id, team_id, team_name, app_id, bot_user_id, scopes, bot_token_encrypted)
+        VALUES (${uuidV7()}, ${install.userId}, ${install.teamId}, ${install.teamName},
+          ${install.appId}, ${install.botUserId}, ${install.scopes}, ${sealed})
+        ON CONFLICT (team_id) DO UPDATE SET
+          user_id = EXCLUDED.user_id,
+          team_name = EXCLUDED.team_name,
+          app_id = EXCLUDED.app_id,
+          bot_user_id = EXCLUDED.bot_user_id,
+          scopes = EXCLUDED.scopes,
+          bot_token_encrypted = EXCLUDED.bot_token_encrypted,
+          updated_at = CURRENT_TIMESTAMP
+      `
+    },
+
+    openToken: async (userId, id) => {
+      const [row] = await sql<{ team: string; sealed: string }[]>`
+        SELECT team_id AS team, bot_token_encrypted AS sealed
+        FROM slack_installs WHERE id = ${id} AND user_id = ${userId}
+      `
+      return row ? await cipher.decrypt(row.sealed, contextOf(row.team)) : null
+    },
+
+    remove: async (userId, id) =>
+      (await sql`DELETE FROM slack_installs WHERE id = ${id} AND user_id = ${userId}`).count > 0,
+
+    removeByTeam: async (teamId) =>
+      (await sql`DELETE FROM slack_installs WHERE team_id = ${teamId}`).count > 0,
+
+    removeByBot: async (teamId, botUserIds) =>
+      (await sql`
+        DELETE FROM slack_installs
+        WHERE team_id = ${teamId} AND bot_user_id = ANY(${botUserIds as string[]})
+      `).count > 0,
+  }
+}

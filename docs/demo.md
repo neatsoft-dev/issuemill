@@ -237,6 +237,9 @@ updates the demo in the same PR:
   waiting or planning run and the tick's blocker states, all on the host, add them.
 - **The engine's waiting list** (`waiting`, `waiting_checks`, [engine-waiting.md](engine-waiting.md))
   is wiped like the rest and seeded with nothing: only the tick on the host reads GitHub into it.
+- **Slack installs** (`slack_installs`, [slack.md](slack.md)) are wiped like the rest and seeded
+  with nothing: a row holds a real workspace's bot token, which fake data must not imitate, and
+  the demo has no Slack app.
 - **Data exports** need no change: the wipe empties `data_exports`, the seed writes none (a ready
   row would have no file behind it), and the nightly clean-up deletes the files the wipe left in
   the file store. A new table that holds a person's data adds a section to the export instead

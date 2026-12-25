@@ -95,6 +95,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Background jobs](jobs.md): add a job, queue a run, repeat it, and what happens when it fails.
 - [Telegram bot](telegram.md): BotFather, the webhook, linking a chat, and adding a product's
   commands.
+- [Slack app](slack.md): creating the app once, installing it in a workspace, and how its token
+  is kept and removed.
 - [Offline in the SPA](offline.md): turn the offline layer or the WebSocket module off, or remove
   them.
 - [Adding a feature](aggregates.md): every file of the notes aggregate, in order.

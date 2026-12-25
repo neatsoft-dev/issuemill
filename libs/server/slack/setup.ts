@@ -1,0 +1,55 @@
+/**
+ * The Slack app's settings (docs/slack.md), read from the environment once at start. Without any
+ * of the four variables the app is off: its routes answer 404 (401 without a session) and nothing
+ * calls Slack.
+ *
+ * @module
+ */
+
+import type { EnvReader } from "@spy4x/server/config"
+import { CryptoService, isHexKey } from "@spy4x/server/crypto"
+
+/** What the app asks a workspace for: posting, and reading the channel list to pick one. */
+export const SLACK_SCOPES: readonly string[] = [`chat:write`, `channels:read`]
+
+const NAMES = [
+  `SLACK_CLIENT_ID`,
+  `SLACK_CLIENT_SECRET`,
+  `SLACK_SIGNING_SECRET`,
+  `SLACK_TOKEN_KEY`,
+] as const
+
+/** What the app runs with. Every field but `clientId` is a secret: none is ever logged. */
+export interface SlackSetup {
+  clientId: string
+  clientSecret: string
+  /** Checks that a call to the events route comes from Slack. */
+  signingSecret: string
+  /** Seals the bot tokens at rest, from `SLACK_TOKEN_KEY`. */
+  cipher: CryptoService
+}
+
+/**
+ * The setup, or `null` when all four variables are unset or blank.
+ *
+ * @throws Error naming the variable when some are set but this one is not, or when
+ *   `SLACK_TOKEN_KEY` is not 64 hex characters: an app that cannot run stops the process at start.
+ */
+export function readSlackSetup(env: EnvReader): SlackSetup | null {
+  const [clientId, clientSecret, signingSecret, tokenKey] = NAMES.map((name) =>
+    env.get(name)?.trim() ?? ``
+  )
+  const values = [clientId, clientSecret, signingSecret, tokenKey]
+  if (values.every((value) => value === ``)) return null
+  const missing = NAMES.find((_, index) => values[index] === ``)
+  if (missing) throw new Error(`${missing} must be set with the other SLACK_* variables`)
+  if (!isHexKey(tokenKey)) {
+    throw new Error(`SLACK_TOKEN_KEY must be 64 hex characters (openssl rand -hex 32)`)
+  }
+  return { clientId, clientSecret, signingSecret, cipher: CryptoService.fromHexKey(tokenKey) }
+}
+
+/** The line the API logs at start when the app is off; `null` when it is on. */
+export function slackOffNote(setup: SlackSetup | null): string | null {
+  return setup ? null : `Slack app is off: SLACK_CLIENT_ID and the rest are not set (docs/slack.md)`
+}

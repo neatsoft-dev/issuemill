@@ -49,6 +49,7 @@
     "./libs/server/tags",
     "./libs/server/notifications",
     "./libs/server/subscribers",
+    "./libs/server/slack",
     "./libs/server/telegram",
     "./libs/ui"
   ],
@@ -626,6 +627,7 @@
     "@server/tags/": "./libs/server/tags/",
     "@server/notifications/": "./libs/server/notifications/",
     "@server/subscribers/": "./libs/server/subscribers/",
+    "@server/slack/": "./libs/server/slack/",
     "@server/telegram/": "./libs/server/telegram/",
     "@platform/": "./libs/platform/",
     "@i18n/": "./i18n/",

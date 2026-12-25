@@ -1,0 +1,98 @@
+import { expect } from "@std/expect"
+import type postgres from "postgres"
+import { CryptoService } from "@spy4x/server/crypto"
+import { createSlackInstalls, type SlackInstallInput } from "../../apps/api/services/slack.ts"
+import { insertUser, withSchema } from "./group-team.ts"
+
+/**
+ * The Slack installs store (#290) against a real Postgres built from schema.sql: a workspace has
+ * one row, its bot token sealed so that only its own row opens it, and every way out of an install
+ * deletes the row. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (recipe in
+ * docs/handoff.md); it fails when they are missing.
+ */
+
+const cipher = CryptoService.fromHexKey(`cd`.repeat(32))
+
+function install(userId: number, over: Partial<SlackInstallInput> = {}): SlackInstallInput {
+  return {
+    userId,
+    teamId: `T1`,
+    teamName: `Acme`,
+    appId: `A1`,
+    botUserId: `B1`,
+    scopes: `chat:write,channels:read`,
+    token: `xoxb-first`,
+    ...over,
+  }
+}
+
+async function rows(sql: postgres.Sql) {
+  return await sql<
+    { id: string; userId: number; teamId: string; botUserId: string; sealed: string }[]
+  >`
+    SELECT id, user_id, team_id, bot_user_id, bot_token_encrypted AS sealed
+    FROM slack_installs ORDER BY team_id
+  `
+}
+
+Deno.test(`slack installs: the token is sealed at rest and opens back only for its own row`, async () => {
+  await withSchema(async (sql) => {
+    const installs = createSlackInstalls({ sql, cipher })
+    const owner = await insertUser(sql)
+    const stranger = await insertUser(sql)
+
+    await installs.save(install(owner))
+    await installs.save(install(owner, { teamId: `T2`, token: `xoxb-second` }))
+    const [first, second] = await rows(sql)
+
+    expect(first.sealed).not.toContain(`xoxb-first`)
+    expect(await installs.openToken(owner, first.id)).toBe(`xoxb-first`)
+    expect(await installs.openToken(stranger, first.id)).toBeNull()
+    // A ciphertext copied onto another workspace's row does not open there.
+    await sql`UPDATE slack_installs SET bot_token_encrypted = ${first.sealed} WHERE id = ${second.id}`
+    await expect(installs.openToken(owner, second.id)).rejects.toThrow()
+  })
+})
+
+Deno.test(`slack installs: a reinstall of the same workspace replaces its row and token`, async () => {
+  await withSchema(async (sql) => {
+    const installs = createSlackInstalls({ sql, cipher })
+    const first = await insertUser(sql)
+    const second = await insertUser(sql)
+
+    await installs.save(install(first))
+    const [before] = await rows(sql)
+    await installs.save(install(second, { token: `xoxb-new`, botUserId: `B2` }))
+    const after = await rows(sql)
+
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatchObject({ id: before.id, userId: second, botUserId: `B2` })
+    expect(await installs.openToken(second, before.id)).toBe(`xoxb-new`)
+  })
+})
+
+Deno.test(`slack installs: each way out deletes only its own rows, and a person's go with them`, async () => {
+  await withSchema(async (sql) => {
+    const installs = createSlackInstalls({ sql, cipher })
+    const owner = await insertUser(sql)
+    const stranger = await insertUser(sql)
+    for (const teamId of [`T1`, `T2`, `T3`, `T4`]) await installs.save(install(owner, { teamId }))
+    const teamOf = async () => (await rows(sql)).map((row) => row.teamId)
+    const idOf = async (teamId: string) => (await rows(sql)).find((r) => r.teamId === teamId)!.id
+
+    expect(await installs.remove(stranger, await idOf(`T1`))).toBe(false)
+    expect(await installs.remove(owner, await idOf(`T1`))).toBe(true)
+    expect(await teamOf()).toEqual([`T2`, `T3`, `T4`])
+
+    expect(await installs.removeByTeam(`T2`)).toBe(true)
+    expect(await installs.removeByTeam(`T2`)).toBe(false)
+    expect(await teamOf()).toEqual([`T3`, `T4`])
+
+    expect(await installs.removeByBot(`T3`, [`B9`, `U1`])).toBe(false)
+    expect(await installs.removeByBot(`T4`, [`B1`])).toBe(true)
+    expect(await teamOf()).toEqual([`T3`])
+
+    await sql`DELETE FROM users WHERE id = ${owner}`
+    expect(await teamOf()).toEqual([])
+  })
+})

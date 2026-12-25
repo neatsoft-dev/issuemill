@@ -163,6 +163,9 @@ import { readTelegramSetup, telegramOffNote } from "@server/telegram/setup.ts"
 import { createTelegramRoute, createTelegramWebhookRoute } from "./routes/telegram.ts"
 import { createTelegramAccounts, createTelegramRuntime } from "./services/telegram.ts"
 import { createTelegramProduct } from "./telegram/commands.ts"
+import { readSlackSetup, slackOffNote } from "@server/slack/setup.ts"
+import { createSlackRoute, createSlackWebhookRoute } from "./routes/slack.ts"
+import { createSlackInstalls } from "./services/slack.ts"
 import "./cqrs/+init.ts"
 
 const REALTIME_REVALIDATE_INTERVAL_MS = 15_000
@@ -648,6 +651,26 @@ app.route(
 )
 // No session and no origin check: Telegram calls it, and its secret header is the only proof.
 app.route("/webhooks/telegram", createTelegramWebhookRoute(telegram?.webhook ?? null))
+// The Slack app (docs/slack.md): off without its four SLACK_* variables, and then nothing here
+// calls Slack. A setting that cannot work stops the API now, not at the first install.
+const slackSetup = readSlackSetup(processEnv)
+const slackNote = slackOffNote(slackSetup)
+if (slackNote) log(slackNote)
+const slack = slackSetup
+  ? {
+    setup: slackSetup,
+    installs: createSlackInstalls({ sql, cipher: slackSetup.cipher }),
+    kv,
+    webAppUrl: config.webAppUrl,
+    log,
+  }
+  : null
+app.route(
+  "/slack",
+  createSlackRoute({ auth: signIn.auth, mutationGuards, limit: rateLimits.normal, slack }),
+)
+// No session and no origin check: Slack calls it, and its signature is the only proof.
+app.route("/webhooks/slack", createSlackWebhookRoute(slack))
 // Fail-open: a Telegram that is down never holds the API back. Polling runs until the process ends.
 if (telegram) {
   telegram.start(new AbortController().signal).catch((error) =>
