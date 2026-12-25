@@ -1,13 +1,19 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type postgres from "postgres"
+import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { ACCOUNT_PAUSE_SET_EVENT, RunMode } from "@domain/engine"
+import { ACCOUNT_PAUSE_SET_EVENT, Provider, RunMode } from "@domain/engine"
 import { UserRole } from "@domain/identity"
+import { refusedAccountCall } from "@server/engine-runs/account-call.ts"
 import { holdOnTwoFailures } from "@server/engine-runs/failure-pause.ts"
 import { holdAccount } from "@server/engine-runs/limit-refusal.ts"
 import { type Run, RunStatus } from "@server/engine-runs/run.ts"
-import { readAccountPauses, setAccountPause } from "@server/engine-settings/account-pause.ts"
+import { insertRun } from "@server/engine-runs/store.ts"
+import {
+  readAccountPauses,
+  readGroupAccountPauses,
+  setAccountPause,
+} from "@server/engine-settings/account-pause.ts"
 import { readAccountUsage } from "@server/engine-overview/accounts.ts"
 import { inScope } from "@domain/engine"
 import { hintsDuring } from "./engine-hints.ts"
@@ -269,5 +275,187 @@ Deno.test(`a scoped pause hides out-of-scope and unknown accounts and never leak
       until: null,
     })
     expect(inScope(scopeA, groupB)).toBe(false)
+  })
+})
+
+/** The lead run whose calls are judged: it runs on `claude-a`, in group A. */
+const RUN_ID = uuidV7()
+const HOME = `/home/owner`
+
+/**
+ * Group A holds `claude-a`, `chatgpt-a`, `chatgpt-spare`, `agy-a` and `ghost` (no sign-in); group
+ * B holds `chatgpt-b` and `agy-b`. Calls `body` with `pause`, which pauses an account until `until`.
+ */
+async function withGroups(
+  body: (
+    sql: postgres.Sql,
+    pause: (account: string, until?: Date | null) => Promise<unknown>,
+  ) => Promise<void>,
+) {
+  await withSchema(async (sql) => {
+    const userId = await owner(sql)
+    const [a, b] = [uuidV7(), uuidV7()]
+    await sql`INSERT INTO groups (id, name, owner_user_id)
+      VALUES (${a}, 'A', ${userId}), (${b}, 'B', ${userId})`
+    for (
+      const [account, group, provider] of [
+        [`claude-a`, a, Provider.Claude],
+        [`chatgpt-a`, a, Provider.Codex],
+        [`chatgpt-spare`, a, Provider.Codex],
+        [`agy-a`, a, Provider.Antigravity],
+        [`ghost`, a, null],
+        [`chatgpt-b`, b, Provider.Codex],
+        [`agy-b`, b, Provider.Antigravity],
+      ] as const
+    ) {
+      await sql`INSERT INTO account_groups (account, group_id, updated_by)
+        VALUES (${account}, ${group}, ${userId})`
+      if (provider !== null) {
+        await sql`INSERT INTO engine_accounts (account, provider) VALUES (${account}, ${provider})`
+      }
+    }
+    await insertRun(sql, {
+      id: RUN_ID,
+      name: `lead`,
+      mode: RunMode.Lead,
+      model: `opus`,
+      effort: `medium`,
+      cwd: `/work`,
+      deadlineSec: 60,
+      budgetMicros: 1,
+      maxTurns: 1,
+      allow: [],
+      issue: null,
+      startedAt: NOW,
+      endedAt: null,
+      status: RunStatus.Running,
+      activity: null,
+      costMicros: null,
+      turns: null,
+      result: null,
+      account: `claude-a`,
+      resumeId: null,
+    })
+    await body(sql, (account, until = null) =>
+      sql`
+        INSERT INTO engine_account_pauses (account, reason, until, updated_by)
+        VALUES (${account}, 'saving quota', ${until}, ${userId})`)
+  })
+}
+
+/** What the call `command argument` of the lead run is answered. */
+const answer = (
+  sql: postgres.Sql,
+  command: string,
+  call: { argument?: string; codexHome?: string; runId?: string } = {},
+) => refusedAccountCall(sql, { command, home: HOME, runId: RUN_ID, ...call }, NOW)
+
+const paused = (command: string, account: string) =>
+  `${command}: ${account} is paused: saving quota; it waits until it is resumed`
+
+Deno.test(`a group's pauses are the ones in force of the accounts in the given account's group`, async () => {
+  await withGroups(async (sql, pause) => {
+    await pause(`chatgpt-a`, after(HOUR))
+    await pause(`chatgpt-spare`, NOW)
+    await pause(`ghost`)
+    await pause(`chatgpt-b`)
+    expect(await readGroupAccountPauses(sql, `claude-a`, NOW)).toEqual([
+      {
+        account: `chatgpt-a`,
+        provider: Provider.Codex,
+        reason: `saving quota`,
+        until: after(HOUR),
+      },
+      { account: `ghost`, provider: null, reason: `saving quota`, until: null },
+    ])
+  })
+})
+
+Deno.test(`codex with CODEX_HOME in an account's folder is judged by that account alone`, async () => {
+  await withGroups(async (sql, pause) => {
+    await pause(`chatgpt-a`)
+    await pause(`chatgpt-b`)
+    const folder = `${HOME}/.config/codex-`
+    for (const slash of [``, `/`]) {
+      expect(await answer(sql, `codex`, { codexHome: `${folder}chatgpt-spare${slash}` })).toBeNull()
+      for (const account of [`chatgpt-a`, `chatgpt-b`]) {
+        expect(await answer(sql, `codex`, { codexHome: `${folder}${account}${slash}` }))
+          .toBe(paused(`codex`, account))
+      }
+    }
+  })
+})
+
+Deno.test(`codex with no account's folder is refused while any Codex account of the run's group is paused`, async () => {
+  await withGroups(async (sql, pause) => {
+    await pause(`chatgpt-spare`)
+    const others = [undefined, ``, `${HOME}/.codex`, `${HOME}/.config/codex-Bad_Name`, `/tmp/x`]
+    for (const codexHome of others) {
+      expect(await answer(sql, `codex`, { codexHome })).toBe(paused(`codex`, `chatgpt-spare`))
+    }
+  })
+})
+
+Deno.test(`agy is refused while any Antigravity account of the run's group is paused`, async () => {
+  await withGroups(async (sql, pause) => {
+    await pause(`agy-a`)
+    expect(await answer(sql, `agy`)).toBe(paused(`agy`, `agy-a`))
+    expect(await answer(sql, `codex`)).toBeNull()
+  })
+})
+
+Deno.test(`claude-as is judged by the account it names, and passes a missing or invalid name on`, async () => {
+  await withGroups(async (sql, pause) => {
+    await pause(`chatgpt-b`)
+    expect(await answer(sql, `claude-as`, { argument: `chatgpt-b` }))
+      .toBe(paused(`claude-as`, `chatgpt-b`))
+    expect(await answer(sql, `claude-as`, { argument: `claude-a` })).toBeNull()
+    for (const argument of [undefined, ``, `--help`, `A`]) {
+      expect(await answer(sql, `claude-as`, { argument, runId: `not-a-run` })).toBeNull()
+    }
+  })
+})
+
+Deno.test(`a group with no account of the provider, or none paused, is allowed`, async () => {
+  await withGroups(async (sql, pause) => {
+    expect(await answer(sql, `codex`)).toBeNull()
+    await pause(`claude-a`)
+    expect(await answer(sql, `codex`)).toBeNull()
+    expect(await answer(sql, `agy`)).toBeNull()
+    await sql`DELETE FROM account_groups WHERE account NOT IN ('claude-a', 'agy-b')`
+    expect(await answer(sql, `codex`)).toBeNull()
+    expect(await answer(sql, `agy`)).toBeNull()
+  })
+})
+
+Deno.test(`an ended pause allows the call again`, async () => {
+  await withGroups(async (sql, pause) => {
+    await pause(`chatgpt-a`, NOW)
+    await pause(`agy-a`, after(-HOUR))
+    expect(await answer(sql, `codex`)).toBeNull()
+    expect(await answer(sql, `codex`, { codexHome: `${HOME}/.config/codex-chatgpt-a` })).toBeNull()
+    expect(await answer(sql, `agy`)).toBeNull()
+    expect(await answer(sql, `claude-as`, { argument: `chatgpt-a` })).toBeNull()
+  })
+})
+
+Deno.test(`another group's paused account leaves a bare codex or agy allowed`, async () => {
+  await withGroups(async (sql, pause) => {
+    await pause(`chatgpt-b`)
+    await pause(`agy-b`)
+    expect(await answer(sql, `codex`)).toBeNull()
+    expect(await answer(sql, `agy`)).toBeNull()
+  })
+})
+
+Deno.test(`a call is refused when the pause cannot be checked: no such run, or no database`, async () => {
+  await withGroups(async (sql) => {
+    const cannot = `codex: cannot tell whether the account is paused`
+    for (const runId of [`not-a-uuid`, uuidV7()]) {
+      expect(await answer(sql, `codex`, { runId })).toBe(cannot)
+    }
+    const dead = postgres({ max: 1 })
+    await dead.end()
+    expect(await answer(dead, `codex`)).toBe(cannot)
   })
 })

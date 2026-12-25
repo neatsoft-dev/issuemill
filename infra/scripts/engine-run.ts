@@ -134,9 +134,14 @@ export const hostFiles: RunFilesPort & {
   },
 }
 
-/** Look for an executable without starting agy or resolving a relative path in a project's cwd. */
+/**
+ * Look for an executable without starting agy or resolving a relative path in a project's cwd.
+ * This checkout's `infra/bin` is left out: its `agy` only guards a real one.
+ */
 export async function agyOnPath(path: string): Promise<boolean> {
-  const absolute = agyPath(path)
+  const absolute = agyPath(path).split(`:`)
+    .filter((dir) => dir.replace(/\/+$/, ``) !== `${ROOT}/infra/bin`)
+    .join(`:`)
   if (!absolute) return false
   const result = await runCommand([`/usr/bin/which`, `agy`], {
     env: { PATH: absolute },

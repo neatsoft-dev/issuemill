@@ -47,7 +47,7 @@ import {
   signInHold,
 } from "@domain/engine"
 import { readAccountProvider } from "@server/engine-settings/account.ts"
-import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
+import { readAccountPauses, readGroupAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
@@ -89,7 +89,7 @@ export interface EngineDeps {
    * usage reads it from its own files there (`Agent.readLimits`).
    */
   accountFiles: AccountFilesPort
-  /** The docker and gh shims' folder (`infra/bin`), first on every run's `PATH`. */
+  /** The command shims' folder (`infra/bin`), first on every run's `PATH`. */
   binDir: string
   /** When the machine booted, or `null` when it cannot say. */
   bootedAt(): Promise<Date | null>
@@ -375,6 +375,9 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   }
   const reading = await deps.signIn(agentOf(run).provider, account)
   if (reading.signIn === null) return fail(noSignIn(account, reading.cause))
+  const brief = input.mode === RunMode.Lead
+    ? input.brief + await pausedAccounts(deps.sql, account, deps.now())
+    : input.brief
   try {
     if (!await insertRun(deps.sql, run, input)) return fail(`a lead already runs on ${run.issue}`)
   } catch (error) {
@@ -392,7 +395,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
       await deps.files.makePrivateDir(deps.runsDir)
       await deps.files.makePrivateDir(paths.dir)
       if (isolated) await deps.files.makePrivateDir(cwd)
-      await deps.files.writePrivate(paths.prompt, input.brief)
+      await deps.files.writePrivate(paths.prompt, brief)
       if (input.image) await deps.files.writePrivate(paths.image, input.image)
     } catch (error) {
       return { success: false, error: `the run's files: ${(error as Error).message}` }
@@ -421,6 +424,22 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     return fail(`the run could not start: ${started.error}`)
   }
   return ok({ id: run.id, unit: unitName(run.id) })
+}
+
+/**
+ * What a lead's brief ends with while accounts of its run's group are paused: a section naming
+ * them, else nothing. Their command line refuses the call (`infra/scripts/account-shim.sh`).
+ */
+async function pausedAccounts(sql: postgres.Sql, account: string, now: Date): Promise<string> {
+  const pauses = await readGroupAccountPauses(sql, account, now)
+  if (!pauses.length) return ``
+  const lines = pauses.map(({ account, provider, reason, until }) => {
+    const name = provider === null ? `` : `${PROVIDER_NAMES[provider]}: `
+    const text = pauseHold(account, reason, until?.toISOString() ?? null)
+    return `- ${name}${text.replace(/\s+/g, ` `)}\n`
+  })
+  return `\n\n## Paused accounts\n\nCall none of these accounts: their command line refuses. ` +
+    `Pick another reviewer.\n\n${lines.join(``)}`
 }
 
 /**

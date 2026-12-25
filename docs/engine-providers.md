@@ -188,8 +188,8 @@ those plans, so it is not an option. Like Codex, this is built from the document
 real run.
 
 **Sign-in.** Antigravity keeps its sign-in in the OS keyring, one per OS user, and no variable
-moves it. Sign in once with `agy`. An executable on an absolute PATH entry (checked with `/usr/bin/which`)
-offers the account `agy`. An existing `~/.config/agy-<name>/` selects that name instead.
+moves it. Sign in once with `agy`. An executable on an absolute PATH entry (checked with `/usr/bin/which`,
+leaving out this checkout's `infra/bin`) offers the account `agy`. An existing `~/.config/agy-<name>/` selects that name instead.
 With two or more `agy-` folders there, no Antigravity account or alias is offered.
 The engine never reads the keyring: Google's terms forbid using the
 token outside Antigravity. It checks `~/.gemini/antigravity-cli/settings.json`, and refuses the

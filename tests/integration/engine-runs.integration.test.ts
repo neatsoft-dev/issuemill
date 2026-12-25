@@ -4041,6 +4041,48 @@ Deno.test(`a run on a paused account is refused in every mode with the pause's r
   })
 })
 
+/** The prompt file of a run started with `input`, with `codex-b` in another group. */
+async function briefWith(
+  input: StartInput,
+  pauses: [account: string, until: Date | null][],
+): Promise<string | undefined> {
+  let brief: string | undefined
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await accountInGroup(sql, `personal`)
+    await accountInGroup(sql, `codex-a`)
+    await accountInGroup(sql, `agy-a`)
+    await accountInGroup(sql, `codex-b`, await otherGroup(sql))
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES
+      ('codex-a', ${Provider.Codex}), ('agy-a', ${Provider.Antigravity}),
+      ('codex-b', ${Provider.Codex})`
+    for (const [account, until] of pauses) await pauseAccount(sql, account, until)
+    brief = w.files.text(runFiles(RUNS_DIR, await started(w, input)).prompt)
+  })
+  return brief
+}
+
+Deno.test(`a lead's brief names the paused accounts of its group, and no others`, async () => {
+  const brief = await briefWith(LEAD, [
+    [`codex-a`, null],
+    [`agy-a`, new Date(T0.getTime() + 3_600_000)],
+    [`codex-b`, null],
+  ])
+  expect(brief?.startsWith(`${LEAD.brief}\n\n`)).toBe(true)
+  expect(brief?.split(`\n`).filter((line) => line.startsWith(`- `))).toEqual([
+    `- antigravity: agy-a is paused: saving quota; it waits until 2026-11-12T11:00:00.000Z`,
+    `- codex: codex-a is paused: saving quota; it waits until it is resumed`,
+  ])
+  expect(brief).not.toContain(`codex-b`)
+})
+
+Deno.test(`a brief is unchanged by a pause that ended, a pause of another group, none, or a run that is no lead`, async () => {
+  expect(await briefWith(LEAD, [])).toBe(LEAD.brief)
+  expect(await briefWith(LEAD, [[`codex-a`, T0]])).toBe(LEAD.brief)
+  expect(await briefWith(LEAD, [[`codex-b`, null]])).toBe(LEAD.brief)
+  expect(await briefWith(INPUT, [[`codex-a`, null]])).toBe(INPUT.brief)
+})
+
 Deno.test(`group pool passes over paused accounts and returns to the primary when its pause ends or is lifted`, async () => {
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)

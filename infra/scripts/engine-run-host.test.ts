@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { join } from "@std/path"
+import { fromFileUrl, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { agyOnPath, clearEnvSpawner, hostAccountFiles } from "./engine-run.ts"
 import { usageRun } from "./engine-dispatch.ts"
@@ -130,6 +130,15 @@ Deno.test(`a usage ping of an account with neither a command nor a sign-in rejec
       signal: AbortSignal.timeout(10_000),
     })
     await expect(ping).rejects.toThrow(`no sign-in: neither token nor api-key`)
+  })
+})
+
+Deno.test(`agy discovery ignores this checkout's shim folder, which is no installed agy`, async () => {
+  const bin = fromFileUrl(new URL(`../bin`, import.meta.url))
+  expect(await agyOnPath(`${bin}:${bin}/:/missing`)).toBe(false)
+  await inTempDir(async (dir) => {
+    await Deno.writeTextFile(join(dir, `agy`), ``, { mode: 0o700 })
+    expect(await agyOnPath(`${bin}:${dir}`)).toBe(true)
   })
 })
 

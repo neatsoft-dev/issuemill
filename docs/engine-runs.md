@@ -343,6 +343,15 @@ Every run, the unit and `claude` alike, gets:
   it, `gh` uses its own login. The shim works outside a run too, because some engine scripts start
   `gh` with a scrubbed environment. A Codex read run gets no `HOME`, so it gets no login. When the
   owner's `harness-rules` gh shim is on `PATH`, it still scans each post, once per call.
+- **The account shims beside them.** `infra/bin/codex`, `agy` and `claude-as` exec the real program
+  with its arguments, stdin and environment unchanged. Inside a run they first ask the database, at
+  each call, whether the owner [paused the account](engine-pause.md#pause-one-account), and if so
+  print the reason, exit 1 and start nothing. `claude-as <name>` is judged by that account, and
+  `codex` with `CODEX_HOME` at `~/.config/codex-<name>` by `<name>`. Any other `codex`, and every
+  `agy`, is refused while any account of that agent in the group of the run's account is paused.
+  A check that cannot read the run or the database refuses too
+  (`infra/scripts/account-shim.sh`, `libs/server/engine-runs/account-call.ts`). A lead's brief also
+  ends with the paused accounts of its group.
 - **Container removal at the end.** `finish`, however the run ended, removes every container
   labelled with its id (`docker ps -aq --filter label=agent-run=<id>`, then `docker rm -f`). A
   docker that is missing or fails records one error event, `removing containers failed: …`, and

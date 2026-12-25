@@ -95,9 +95,15 @@ overwrites or ends it. A change writes an `audit_events` row of kind `account.pa
 `{ account, old, new, oldUntil, until }` in `details`, and an engine change notification
 (`setAccountPause` in `libs/server/engine-settings/account-pause.ts`).
 
-A `claude` that does not go through `start` still uses a paused account: the usage reading's ping
-([engine-queue.md](engine-queue.md#accounts)), a dry run of the daily or weekly
-review, and a lead or a person who starts it as that account from a shell.
+A run already going on another account cannot call a paused one either: its `codex`, `agy` and
+`claude-as` refuse with the pause's reason
+([engine-runs.md](engine-runs.md#inside-a-run)), and a lead's brief names the paused accounts of its
+group.
+
+What does not go through `start` or those commands still uses a paused account: the usage
+reading's ping ([engine-queue.md](engine-queue.md#accounts)), a dry run of the daily or weekly
+review, a person's own shell, and a run that starts the real program by its full path or a bare
+`claude` pointed at that account's sign-in.
 
 ## A failing account is held
 

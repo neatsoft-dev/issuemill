@@ -282,6 +282,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-issue.test.ts`,
       `infra/scripts/engine-read-paths.test.ts`,
       `infra/scripts/engine-gh-shim.test.ts`,
+      `infra/scripts/engine-account-shim.test.ts`,
     ],
   },
   // The issue task's test reads deno.jsonc's tasks and runs the task's main, which writes the
@@ -357,10 +358,11 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run`],
     paths: [`libs/server/engine-runs/docker-label.test.ts`],
   },
-  // The gh shim's tests run it under `sh` with fake binaries in a temporary directory.
+  // The gh and account shims' tests run them under `sh` with fake binaries in a temporary
+  // directory.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=/bin/sh`],
-    paths: [`infra/scripts/engine-gh-shim.test.ts`],
+    paths: [`infra/scripts/engine-gh-shim.test.ts`, `infra/scripts/engine-account-shim.test.ts`],
   },
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno`],

@@ -1,0 +1,245 @@
+import { expect } from "@std/expect"
+import { dirname, fromFileUrl, join } from "@std/path"
+
+const ROOT = fromFileUrl(new URL(`../..`, import.meta.url)).replace(/\/$/, ``)
+const ID = `0190a000-0000-7000-8000-000000000001`
+const NAMES = [`codex`, `agy`, `claude-as`] as const
+const SHIM_FILES = [
+  ...NAMES.map((name) => `infra/bin/${name}`),
+  `infra/scripts/account-shim.sh`,
+  `infra/scripts/engine-db-env.sh`,
+]
+
+interface Options {
+  name?: typeof NAMES[number]
+  args?: string[]
+  stdin?: string
+  env?: Record<string, string>
+  /** The status the check ends with. */
+  check?: number
+  /** `copy` is a second checkout's shims, `link` a folder of symlinks to the first's. */
+  path?: (`ours` | `copy` | `link` | `real`)[]
+}
+
+/**
+ * Runs a shim of a temporary checkout with only fakes to reach: the real program records what it
+ * got and exits 3, and `deno` records the arguments, environment and stdin of the check.
+ */
+async function shim(options: Options = {}) {
+  const { name = `codex`, args = [], stdin = ``, check = 0, path = [`ours`, `real`] } = options
+  const dir = await Deno.makeTempDir()
+  try {
+    const seen = join(dir, `seen`)
+    const real = join(dir, `real`)
+    const link = join(dir, `link`)
+    const fake = join(dir, `fake`)
+    for (const folder of [seen, real, link, fake]) await Deno.mkdir(folder)
+    for (const checkout of [`ours`, `copy`]) {
+      for (const file of SHIM_FILES) {
+        const to = join(dir, checkout, file)
+        await Deno.mkdir(dirname(to), { recursive: true })
+        await Deno.copyFile(join(ROOT, file), to)
+        if (file.startsWith(`infra/bin/`)) await Deno.chmod(to, 0o755)
+      }
+      await Deno.mkdir(join(dir, checkout, `infra`, `envs`))
+      await Deno.writeTextFile(
+        join(dir, checkout, `infra`, `envs`, `.env.prod`),
+        `DB_PORT=5999\n`,
+      )
+    }
+    const bins = {
+      ours: join(dir, `ours`, `infra`, `bin`),
+      copy: join(dir, `copy`, `infra`, `bin`),
+      link,
+      real,
+    }
+    await Deno.symlink(join(bins.ours, name), join(link, name))
+    await Deno.writeTextFile(
+      join(real, name),
+      `#!/bin/sh
+echo run >> ${seen}/runs
+printf '%s\\0' "$@" > ${seen}/args
+cat > ${seen}/stdin
+/usr/bin/env > ${seen}/env
+echo out
+echo err >&2
+exit 3
+`,
+      { mode: 0o755 },
+    )
+    await Deno.writeTextFile(
+      join(fake, `deno`),
+      `#!/bin/sh
+printf '%s\\n' "$@" > ${seen}/check
+/usr/bin/env > ${seen}/check-env
+cat > ${seen}/check-stdin
+exit ${check}
+`,
+      { mode: 0o755 },
+    )
+    for (const tool of [`readlink`, `dirname`, `head`, `grep`]) {
+      await Deno.writeTextFile(
+        join(fake, tool),
+        `#!/bin/sh\nPATH=/usr/bin:/bin\nexec ${tool} "$@"\n`,
+        { mode: 0o755 },
+      )
+    }
+    const child = new Deno.Command(`/bin/sh`, {
+      args: [`-c`, `${name} "$@"`, `sh`, ...args],
+      clearEnv: true,
+      env: {
+        // Without the fake program the host's folders stay out, since they may hold a real one.
+        PATH: [
+          ...path.map((entry) => bins[entry]),
+          fake,
+          ...(path.includes(`real`) ? [`/usr/bin`, `/bin`] : []),
+        ].join(`:`),
+        HOME: dir,
+        ...options.env,
+      },
+      stdin: `piped`,
+      stdout: `piped`,
+      stderr: `piped`,
+      signal: AbortSignal.timeout(20_000),
+    }).spawn()
+    // A shim that starts no real program may exit without reading, which breaks the pipe.
+    const writer = child.stdin.getWriter()
+    await writer.write(new TextEncoder().encode(stdin)).then(() => writer.close()).catch(() => {})
+    const output = await child.output()
+    const read = (file: string) => Deno.readTextFile(join(seen, file)).catch(() => null)
+    const lines = async (file: string) => (await read(file))?.split(`\n`).slice(0, -1) ?? null
+    return {
+      code: output.code,
+      stdout: new TextDecoder().decode(output.stdout),
+      stderr: new TextDecoder().decode(output.stderr),
+      args: (await read(`args`))?.split(`\0`).slice(0, -1) ?? null,
+      stdin: await read(`stdin`),
+      realEnv: await lines(`env`),
+      runs: (await lines(`runs`))?.length ?? 0,
+      /** `null` when no check ran. */
+      check: await lines(`check`),
+      checkEnv: await lines(`check-env`),
+      checkStdin: await read(`check-stdin`),
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+}
+
+const HOSTILE = [`exec`, `a  b`, `it's "q"`, ``, `two\nlines`, `$(touch x)`, `*`]
+
+Deno.test(`outside a run the shim execs the real program and starts no check`, async () => {
+  for (const name of NAMES) {
+    const result = await shim({ name, args: HOSTILE, stdin: `prompt`, check: 1 })
+    expect(result).toMatchObject({
+      code: 3,
+      stdout: `out\n`,
+      stderr: `err\n`,
+      args: HOSTILE,
+      stdin: `prompt`,
+      check: null,
+    })
+  }
+})
+
+Deno.test(`an empty run id is checked like any other`, async () => {
+  for (const name of NAMES) {
+    const result = await shim({ name, env: { AGENT_RUN_ID: `` }, check: 1 })
+    expect({ code: result.code, runs: result.runs }).toEqual({ code: 1, runs: 0 })
+    expect(result.checkEnv).toContain(`AGENT_RUN_ID=`)
+  }
+})
+
+Deno.test(`the real program gets every exported variable as it was`, async () => {
+  // Names the shim uses for itself.
+  const names = [`name`, `dir`, `self`, `real`, `root`, `file`, `status`]
+  const env = Object.fromEntries(names.map((name) => [name, `kept`]))
+  for (const name of NAMES) {
+    const { realEnv } = await shim({ name, env: { ...env, AGENT_RUN_ID: ID } })
+    for (const key of names) expect(realEnv).toContain(`${key}=kept`)
+  }
+})
+
+Deno.test(`an allowed call keeps its arguments, stdin, environment and exit code`, async () => {
+  for (const name of NAMES) {
+    const result = await shim({
+      name,
+      args: HOSTILE,
+      stdin: `prompt\nwith no last newline`,
+      env: { AGENT_RUN_ID: ID },
+    })
+    expect(result).toMatchObject({
+      code: 3,
+      stdout: `out\n`,
+      stderr: `err\n`,
+      args: HOSTILE,
+      stdin: `prompt\nwith no last newline`,
+      runs: 1,
+      checkStdin: ``,
+    })
+    expect(result.check?.slice(-2)).toEqual([name, `exec`])
+  }
+})
+
+Deno.test(`a failed check never starts the real program`, async () => {
+  for (const name of NAMES) {
+    for (const check of [1, 2, 124]) {
+      const result = await shim({ name, env: { AGENT_RUN_ID: ID }, check })
+      expect({ code: result.code, runs: result.runs, stdout: result.stdout })
+        .toEqual({ code: 1, runs: 0, stdout: `` })
+      // Status 1 is the check's own refusal, whose line it prints itself.
+      expect(result.stderr).toBe(
+        check === 1
+          ? ``
+          : `${name}: cannot tell whether the account is paused: the check ended ${check}\n`,
+      )
+    }
+  }
+})
+
+Deno.test(`the check gets a clean environment and the install's own database address`, async () => {
+  const { check, checkEnv } = await shim({
+    env: {
+      AGENT_RUN_ID: ID,
+      CODEX_HOME: `/x/codex-a b`,
+      DENO_DIR: `/x/deno`,
+      DB_NAME: `a test database`,
+      DB_PASS: `secret`,
+    },
+  })
+  const names = checkEnv!.map((line) => line.split(`=`)[0])
+    // The shell sets these itself.
+    .filter((name) => ![`PWD`, `SHLVL`, `_`, `OLDPWD`].includes(name))
+  expect(names.sort()).toEqual(
+    [`AGENT_RUN_ID`, `CODEX_HOME`, `DB_HOST`, `DB_PORT`, `DENO_DIR`, `HOME`, `PATH`],
+  )
+  expect(checkEnv).toContain(`CODEX_HOME=/x/codex-a b`)
+  expect(check).toContain(`-N=127.0.0.1:5999`)
+  expect(check!.join(`\n`)).toMatch(/--env-file=.*\/ours\/infra\/envs\/\.env\.prod\n/)
+})
+
+Deno.test(`every copy of the shim is skipped, a symlinked one too`, async () => {
+  for (const name of NAMES) {
+    for (const path of [[`ours`, `copy`, `real`], [`link`, `ours`, `copy`, `real`]] as const) {
+      const result = await shim({ name, path: [...path], env: { AGENT_RUN_ID: ID } })
+      expect({ code: result.code, runs: result.runs }).toEqual({ code: 3, runs: 1 })
+      expect(result.check?.join(`\n`)).toContain(path[0] === `link` ? `/ours/` : `/${path[0]}/`)
+    }
+  }
+})
+
+Deno.test(`with no real program on PATH the shim says so and exits 127`, async () => {
+  for (const name of NAMES) {
+    const result = await shim({ name, path: [`ours`, `copy`] })
+    expect(result.code).toBe(127)
+    expect(result.stderr).toContain(`${name}: no ${name} on PATH besides the agent-run wrapper`)
+  }
+})
+
+Deno.test(`the shims are executable in the checkout`, async () => {
+  for (const name of NAMES) {
+    const { mode } = await Deno.stat(join(ROOT, `infra`, `bin`, name))
+    // Git keeps only whether a file is executable; the checkout's umask decides for whom.
+    expect(mode! & 0o100, name).toBe(0o100)
+  }
+})

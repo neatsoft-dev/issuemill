@@ -6,7 +6,12 @@
  * @module
  */
 import type postgres from "postgres"
-import { ACCOUNT_PAUSE_SET_EVENT, DEFAULT_ACCOUNT, type PauseChange } from "@domain/engine"
+import {
+  ACCOUNT_PAUSE_SET_EVENT,
+  DEFAULT_ACCOUNT,
+  type PauseChange,
+  type Provider,
+} from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import type { ProjectActor } from "./add-project.ts"
 import { ACCOUNT_ENTITY, type GroupScope, inScope } from "./groups.ts"
@@ -40,6 +45,32 @@ export async function readAccountPauses(
     SELECT account, reason, until FROM engine_account_pauses
      WHERE until IS NULL OR until > ${now} ORDER BY account`
   return new Map(rows.map(({ account, reason, until }) => [account, { reason, until }]))
+}
+
+/** A pause in force and its account's coding agent, `null` when the account lost its sign-in. */
+export interface GroupAccountPause extends AccountPause {
+  account: string
+  provider: Provider | null
+}
+
+/**
+ * The pauses in force at `now` ({@link readAccountPauses}) of the accounts in `account`'s group,
+ * by account. The accounts of no group count as one group.
+ */
+export async function readGroupAccountPauses(
+  sql: postgres.Sql,
+  account: string,
+  now: Date,
+): Promise<GroupAccountPause[]> {
+  const rows = await sql<GroupAccountPause[]>`
+    SELECT p.account, e.provider, p.reason, p.until FROM engine_account_pauses p
+      LEFT JOIN engine_accounts e ON e.account = p.account
+      LEFT JOIN account_groups a ON a.account = p.account
+     WHERE (p.until IS NULL OR p.until > ${now})
+       AND a.group_id IS NOT DISTINCT FROM
+         (SELECT group_id FROM account_groups WHERE account = ${account})
+     ORDER BY p.account`
+  return [...rows]
 }
 
 /**
