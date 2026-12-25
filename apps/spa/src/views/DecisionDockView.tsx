@@ -3,6 +3,7 @@ import { useEffect, useRef } from "preact/hooks"
 import { useLocation, useRoute } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
+import { clip } from "@domain/engine"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { DecisionDock, dockRows, dockVisible, type FocusRequest } from "@ui/decision-dock.tsx"
 import { useAppText } from "@ui/i18n.ts"
@@ -10,6 +11,7 @@ import { RUN_PATH, runPath } from "@ui/progressive.tsx"
 import { dockSetting } from "../state/decision-dock.ts"
 import { engineAnswers as answers } from "../state/engine-answers.ts"
 import { needsYouStore } from "../state/engine-overview.ts"
+import { toasts } from "../state/toasts.ts"
 import {
   answer,
   lineChanged,
@@ -22,6 +24,12 @@ import {
 import { UNDO_KEYS } from "./use-undo-toast.ts"
 
 const network = createOnlineStatus()
+
+/**
+ * The most of a question that a failed answer's toast quotes. A question holds up to 500 characters,
+ * and on a phone the toast sits above the open dock, where a long one runs off the screen.
+ */
+const FAILED_TITLE_CHARS = 80
 
 /** Raised by Answer next (`a`) or a link to one row: the dock expands or blinks, and focuses it. */
 const focusRequest = signal<FocusRequest | null>(null)
@@ -93,9 +101,11 @@ export function DecisionDockView() {
       answering={answers.answering.value}
       status={status}
       saving={saving}
-      answeredKey={answers.offer.value?.key ?? null}
+      answeredHere={answers.answeredHere.value}
       onAnswer={(row, input) => void answer(row, input)}
       onUndo={() => void undo()}
+      onAnswerFailed={(row, error) =>
+        toasts.error({ title: clip(row.title, FAILED_TITLE_CHARS), body: error })}
       onAnsweredElsewhere={() => noteOnLine(t.t(`DecisionDock.answeredElsewhere`))}
       singleKeys={singleKeys.on.value}
       focusRequest={focusRequest.value}

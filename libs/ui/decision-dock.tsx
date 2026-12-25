@@ -97,8 +97,8 @@ export interface DecisionDockProps {
   now: number
   /** Whether the device is online; offline, the rows stay readable and answering is disabled. */
   online: boolean
-  /** The answer being saved, or the last one that failed. */
-  answering: AnswerState | null
+  /** Each answer being saved and each one that failed, by its row's {@link waitingKey}. */
+  answering: ReadonlyMap<string, AnswerState>
   /** The shared answer line: the last answer's confirmation and Undo, or a note. */
   status: AnswerStatus | null
   /**
@@ -106,10 +106,16 @@ export interface DecisionDockProps {
    * already, and the dock stays until the line offers Undo.
    */
   saving?: boolean
-  /** The `waitingKey` of the row the standing Undo offer answered, or `null`. */
-  answeredKey: string | null
+  /** The `waitingKey` of each row answered from this app and not undone. */
+  answeredHere: ReadonlySet<string>
   onAnswer: (row: WaitingRow, answer: NowAnswer) => void
   onUndo: () => void
+  /**
+   * Called once per failed answer whose card is not in view: another row is read, the dock is
+   * collapsed, or `rows` does not hold the row (another group is selected). Never for a row of
+   * `skipRun`, whose page shows the failure.
+   */
+  onAnswerFailed?: (row: WaitingRow, error: string) => void
   /** Called when the row being read left without an answer from here. */
   onAnsweredElsewhere?: () => void
   /** Whether single-key shortcuts are on; they act only while focus is inside the dock. */
@@ -203,7 +209,7 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
     // A row the page now skips still waits: the next one takes its place in silence.
     const skipped = rows?.some((row) => waitingKey(row) === left) ?? false
     if (left !== null && !skipped) {
-      if (left === props.answeredKey) focusNext.current = list.length > 0 ? `question` : `line`
+      if (props.answeredHere.has(left)) focusNext.current = list.length > 0 ? `question` : `line`
       else {
         elsewhere.current = true
         // Collapsed, the line is not drawn, so the dock's own live region says it.
@@ -221,6 +227,18 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
     if (!elsewhere.current) return
     elsewhere.current = false
     props.onAnsweredElsewhere?.()
+  })
+
+  // A failure whose card shows it, here or on its run's page, is seen; any other is reported.
+  const seen = useRef(new WeakSet<AnswerState>())
+  useEffect(() => {
+    for (const [key, state] of props.answering) {
+      if (state.error === null || seen.current.has(state)) continue
+      seen.current.add(state)
+      if (open && row !== null && waitingKey(row) === key) continue
+      if (props.skipRun && state.row.runId === props.skipRun) continue
+      props.onAnswerFailed?.(state.row, state.error)
+    }
   })
 
   // A request: expand, or blink while expanded already, then put focus on the question.
@@ -300,12 +318,11 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
   )
   if (!visible) return <div ref={root}>{live}</div>
 
-  const pending = row !== null && props.answering?.key === waitingKey(row) &&
-    props.answering.pending
-  const error = row !== null && props.answering?.key === waitingKey(row)
-    ? props.answering.error
-    : null
-  const line: AnswerStatus | null = row === null && status?.undo
+  const mine = row === null ? undefined : props.answering.get(waitingKey(row))
+  const pending = mine?.pending ?? false
+  const error = mine?.error ?? null
+  // Why an Undo failed stays on the line, also after the last row.
+  const line: AnswerStatus | null = row === null && status?.undo && !status.failed
     ? { ...status, text: t.t(`DecisionDock.allAnswered`) }
     : status
 

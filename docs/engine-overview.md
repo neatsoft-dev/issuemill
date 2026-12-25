@@ -113,13 +113,15 @@ and otherwise stays here; an injection report's answer always stays here
 [notes](engine-queue.md#notes-filed-as-issues)).
 
 An answer saves through the command `engine.answer` ([engine-asks.md](engine-asks.md#answers-to-needs-you)),
-the card disabled meanwhile. Saved, the row says so at once and the dock moves to the next
-unanswered row. "Answer saved." or "Marked done." offers **Undo** for 10 seconds: on the dock's
+that row's card disabled meanwhile; other rows can be answered at the same time. Saved, the row says
+so at once and the dock moves to the next unanswered row. "Answer saved." or "Marked done." offers **Undo** for 10 seconds: on the dock's
 line while it is open, and in a toast once it is collapsed. Ctrl+Z (⌘Z on a Mac) does the same
 while Undo is offered, except in a field, and undoes once; its hint shows only with a fine pointer.
-Undo is the command `engine.answer.undo`. A row answered or closed elsewhere meanwhile says "This
-was already answered or closed. Nothing changed." and reads again; any other error shows in the
-dock.
+Undo is the command `engine.answer.undo`; of several answers, it takes back the one given last. An
+Undo that fails says why and is offered for 10 more seconds, unless the API refused it for good. A
+row answered or closed elsewhere meanwhile says "This was already answered or closed. Nothing
+changed." and reads again; any other error shows on the row's card, or in an error toast when the
+card is not in view: the dock is collapsed, or another row, page or group is open.
 
 **The decision dock** (`libs/ui/decision-dock.tsx`, spy4x/ringmaster#473) answers on every
 operator page, Now included. It is preact-components' `Dock` at the bottom, titled "Needs your answer", and holds

@@ -88,14 +88,14 @@ describe(`answers to Now's rows`, () => {
     expect(await state.answer(row(), { option: 0 })).toEqual({ kind: `saved`, answer: SAVED })
     expect(calls.patched).toEqual([[ASK_ID, SAVED]])
     expect(state.offer.value).toEqual({ id: SAVED.id, key: ASK_ID, done: false })
-    expect(state.answering.value).toBeNull()
+    expect(state.answering.value.size).toBe(0)
   })
 
   it(`reads again, with no error in the panel, when the row was answered or closed meanwhile`, async () => {
     for (const code of [`ASK_NOT_WAITING`, `ASK_ANSWERED`]) {
       const { state, calls } = answers({ ok: false, code, message: `Conflict` })
       expect(await state.answer(row(), { option: 0 })).toEqual({ kind: `handled` })
-      expect([calls.refreshed, calls.patched, state.answering.value]).toEqual([1, [], null])
+      expect([calls.refreshed, calls.patched, state.answering.value.size]).toEqual([1, [], 0])
     }
   })
 
@@ -103,7 +103,11 @@ describe(`answers to Now's rows`, () => {
     const message = `Pick an option or write a note. Nothing changed.`
     const { state, calls } = answers({ ok: false, code: `ANSWER_EMPTY`, message })
     expect(await state.answer(row(), {})).toEqual({ kind: `failed` })
-    expect(state.answering.value).toEqual({ key: ASK_ID, pending: false, error: message })
+    expect(state.answering.value.get(ASK_ID)).toEqual({
+      row: row(),
+      pending: false,
+      error: message,
+    })
     expect([calls.refreshed, state.offer.value]).toEqual([0, null])
   })
 
@@ -111,7 +115,11 @@ describe(`answers to Now's rows`, () => {
     const message = `This option isn't one of the choices here. Nothing changed.`
     const { state, calls } = answers({ ok: false, code: `ANSWER_OPTION_INVALID`, message })
     expect(await state.answer(row(), { option: 0 })).toEqual({ kind: `failed` })
-    expect(state.answering.value).toEqual({ key: ASK_ID, pending: false, error: message })
+    expect(state.answering.value.get(ASK_ID)).toEqual({
+      row: row(),
+      pending: false,
+      error: message,
+    })
     expect([calls.refreshed, calls.patched, state.offer.value]).toEqual([1, [], null])
   })
 
@@ -123,7 +131,7 @@ describe(`answers to Now's rows`, () => {
       refresh: () => {},
     })
     await state.answer(row(), { option: 0 })
-    expect(state.answering.value?.error).toBe(
+    expect(state.answering.value.get(ASK_ID)?.error).toBe(
       `Couldn't save the answer. Check your connection, then try again.`,
     )
   })
@@ -138,6 +146,7 @@ describe(`answers to Now's rows`, () => {
     await state.answer(row(), { option: 0 })
     expect(await state.undo()).toEqual({
       kind: `failed`,
+      retry: true,
       message: `Couldn't undo the answer. Check your connection, then try again.`,
     })
   })
@@ -155,11 +164,13 @@ describe(`answers to Now's rows`, () => {
       refresh: () => {},
     })
     const first = state.answer(row(), { option: 0 })
-    expect(state.answering.value).toEqual({ key: ASK_ID, pending: true, error: null })
-    expect(await state.answer(row(), { option: 0 })).toEqual({ kind: `failed` })
-    settle({ ok: true, data: SAVED })
-    await first
+    expect(state.answering.value.get(ASK_ID)).toEqual({ row: row(), pending: true, error: null })
+    const second = state.answer(row(), { option: 0 })
+    // Counted before any await, so a second post fails here and never leaves the test waiting.
     expect(posted.length).toBe(1)
+    settle({ ok: true, data: SAVED })
+    expect(await second).toEqual({ kind: `failed` })
+    await first
   })
 })
 
@@ -192,8 +203,108 @@ describe(`Undo of an answer`, () => {
       message,
     })
     await state.answer(row(), { option: 0 })
-    expect(await state.undo()).toEqual({ kind: `failed`, message })
+    expect(await state.undo()).toEqual({ kind: `failed`, message, retry: false })
     expect(calls.refreshed).toBe(1)
+  })
+})
+
+const ASK_B = `01900000-0000-7000-8000-0000000000a2`
+const SAVED_B = { ...SAVED, id: `01900000-0000-7000-8000-0000000000b2` }
+
+/** An answers state whose posts wait until the test settles them, by ask id. */
+function held(remove: () => Promise<AnswerCall<{ id: string }>> = removed) {
+  const posted: string[] = []
+  const removes: string[] = []
+  const settle: Record<string, (call: AnswerCall<WaitingAnswer>) => void> = {}
+  const state = createEngineAnswers({
+    post: (body) => {
+      const id = `askId` in body ? body.askId : body.issue
+      posted.push(id)
+      return new Promise((resolve) => settle[id] = resolve)
+    },
+    remove: (id) => {
+      removes.push(id)
+      return remove()
+    },
+    patch: () => {},
+    refresh: () => {},
+  })
+  const give = (askId: string) => state.answer(row({ askId }), { option: 0 })
+  return { state, posted, removes, settle, give }
+}
+
+const removed = () => Promise.resolve({ ok: true as const, data: { id: `` } })
+
+describe(`two answers at once`, () => {
+  it(`posts a second row's answer while the first is pending, each pending under its row`, () => {
+    const { state, posted, give } = held()
+    void give(ASK_ID)
+    void give(ASK_B)
+    expect(posted).toEqual([ASK_ID, ASK_B])
+    expect([...state.answering.value.keys()]).toEqual([ASK_ID, ASK_B])
+  })
+
+  it(`keeps the offer of the answer given last when the earlier one settles after it`, async () => {
+    const { state, settle, give } = held()
+    const first = give(ASK_ID)
+    const second = give(ASK_B)
+    settle[ASK_B]?.({ ok: true, data: SAVED_B })
+    await second
+    settle[ASK_ID]?.({ ok: true, data: SAVED })
+    await first
+    expect(state.offer.value?.id).toBe(SAVED_B.id)
+    expect([...state.answeredHere.value]).toEqual([ASK_B, ASK_ID])
+  })
+
+  it(`moves the offer on to the later answer when it settles second`, async () => {
+    const { state, settle, give } = held()
+    const first = give(ASK_ID)
+    const second = give(ASK_B)
+    settle[ASK_ID]?.({ ok: true, data: SAVED })
+    await first
+    settle[ASK_B]?.({ ok: true, data: SAVED_B })
+    await second
+    expect(state.offer.value?.id).toBe(SAVED_B.id)
+  })
+})
+
+describe(`a failed Undo`, () => {
+  it(`keeps the offer during the call and after it, so Undo can be pressed again`, async () => {
+    const { state, settle, give, removes } = held(() => Promise.reject(new TypeError(`offline`)))
+    const first = give(ASK_ID)
+    settle[ASK_ID]?.({ ok: true, data: SAVED })
+    await first
+    const undone = state.undo()
+    expect(state.offer.value?.id).toBe(SAVED.id)
+    expect(await undone).toMatchObject({ kind: `failed`, retry: true })
+    expect(state.offer.value?.id).toBe(SAVED.id)
+    await state.undo()
+    expect(removes).toEqual([SAVED.id, SAVED.id])
+  })
+
+  it(`ends the offer when the API refuses the Undo for good`, async () => {
+    for (const code of [`ANSWER_UNDONE`, `ANSWER_NOT_FOUND`]) {
+      const { state, settle, give } = held(() =>
+        Promise.resolve({ ok: false, code, message: `Gone` })
+      )
+      const first = give(ASK_ID)
+      settle[ASK_ID]?.({ ok: true, data: SAVED })
+      await first
+      expect(await state.undo()).toMatchObject({ kind: `failed`, retry: false })
+      expect(state.offer.value).toBeNull()
+    }
+  })
+
+  it(`sends one call when Undo is pressed twice at once`, async () => {
+    const { state, settle, give, removes } = held()
+    const first = give(ASK_ID)
+    settle[ASK_ID]?.({ ok: true, data: SAVED })
+    await first
+    const both = [state.undo(), state.undo()]
+    expect((await both[1]).kind).toBe(`none`)
+    await both[0]
+    expect(removes.length).toBe(1)
+    expect(state.answeredHere.value.has(ASK_ID)).toBe(false)
   })
 })
 

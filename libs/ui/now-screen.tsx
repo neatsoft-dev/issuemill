@@ -93,8 +93,8 @@ export interface NowScreenProps {
 
 /** Where the answer to one row stands: saving, or failed with what to show in the dock. */
 export interface AnswerState {
-  /** The row's {@link waitingKey}. */
-  key: string
+  /** The row as it was answered, to name it in a failure when no list holds it any more. */
+  row: WaitingRow
   pending: boolean
   error: string | null
 }

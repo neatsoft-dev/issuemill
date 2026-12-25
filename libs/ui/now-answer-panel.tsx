@@ -30,12 +30,16 @@ export interface NowAnswer {
 
 /** The dock's line about the last answer: its confirmation with Undo, or an Undo's outcome. */
 export interface AnswerStatus {
-  /** "Answer saved.", "Marked done." or "Undone. It needs you again.". */
+  /** "Answer saved.", "Marked done.", "Undone. It needs you again." or why an Undo failed. */
   text: string
   /** The undo key's hint, such as "Ctrl+Z undoes it.", shown only with a fine pointer. */
   hint?: string
   /** Whether the line offers Undo. */
   undo: boolean
+  /** Whether `text` says why the last Undo failed, which the dock keeps after its last row. */
+  failed?: boolean
+  /** Whether an Undo is in flight, so its button cannot be pressed. */
+  busy?: boolean
 }
 
 /** One row's answer form ({@link AnswerBody}): the dock's body, and a run page's "Needs you". */
@@ -176,6 +180,7 @@ export function AnswerStatusLine(
           <Button
             variant="ghost"
             class={TOUCH_HEIGHT}
+            disabled={status.busy}
             onClick={() => {
               line.current?.focus()
               onUndo()

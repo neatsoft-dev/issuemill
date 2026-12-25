@@ -850,19 +850,37 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(answers).toEqual([[`Ship v2?`, { option: 1 }]])
   })
 
+  it(`shows two rows' answers pending at once, each in its own card`, async () => {
+    const pending = (row: WaitingRow) => ({ row, pending: true, error: null })
+    const root = await mount({
+      run: page({ needsYou: [DECISION, SECOND] }),
+      onAnswer: () => {},
+      answering: new Map([[DECISION.askId!, pending(DECISION)], [SECOND.askId!, pending(SECOND)]]),
+    })
+    const cards = [...root.querySelectorAll(`[data-e2e="engine-run-ask"]`)]
+    expect(cards.length).toBe(2)
+    for (const card of cards) {
+      expect(card.querySelector(`[aria-busy="true"], button[disabled]`)).not.toBeNull()
+    }
+  })
+
   it(`shows the failed answer's reason in its row`, async () => {
     const key = DECISION.askId!
     const root = await mount({
       run: page({ needsYou: [DECISION] }),
       onAnswer: () => {},
-      answering: { key, pending: false, error: `Couldn't save the answer.` },
+      answering: new Map([[key, {
+        row: DECISION,
+        pending: false,
+        error: `Couldn't save the answer.`,
+      }]]),
     })
     expect(root.querySelector(`[data-e2e="now-answer-error"]`)?.textContent)
       .toBe(`Couldn't save the answer.`)
     await rerender(root, {
       run: page({ needsYou: [DECISION] }),
       onAnswer: () => {},
-      answering: { key, pending: true, error: null },
+      answering: new Map([[key, { row: DECISION, pending: true, error: null }]]),
     })
     expect(root.querySelector(`[data-e2e="now-answer-error"]`)).toBeNull()
     expect(

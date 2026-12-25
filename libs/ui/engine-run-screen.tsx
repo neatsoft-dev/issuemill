@@ -128,8 +128,8 @@ export interface EngineRunScreenProps {
    * as in the admin panel.
    */
   onAnswer?: (row: WaitingRow, answer: NowAnswer) => void
-  /** The answer being saved, or the last one that failed, or `null`. */
-  answering?: AnswerState | null
+  /** Each answer being saved and each one that failed, by its row's {@link waitingKey}. */
+  answering?: ReadonlyMap<string, AnswerState>
   /**
    * The address of a new chat about this run: "Ask about this run", the last of the page's
    * actions. Left out, the page offers no chat, as for a person who may not ask.
@@ -584,7 +584,7 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
         ? (
           <NeedsYou
             run={run}
-            answering={props.answering ?? null}
+            answering={props.answering}
             singleKeys={singleKeys}
             navigate={navigate}
             onAnswer={onAnswer}
@@ -651,7 +651,7 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
 function NeedsYou(
   { run, answering, singleKeys, navigate, onAnswer }: {
     run: EngineRunPage
-    answering: AnswerState | null
+    answering?: ReadonlyMap<string, AnswerState>
     singleKeys: boolean
     navigate?: Navigate
     onAnswer: (row: WaitingRow, answer: NowAnswer) => void
@@ -702,7 +702,7 @@ function NeedsYou(
                 </p>
               )
             }
-            const mine = answering?.key === key ? answering : null
+            const mine = answering?.get(key)
             return (
               <div
                 key={key}

@@ -237,6 +237,8 @@ test.describe("the decision dock", () => {
       await dock.getByRole(`button`, { name: /Yes/ }).click()
       await expect(question).toHaveText(`Dock ship ${tag}?`)
       await expect(question).toBeFocused()
+      // A key hint opened under the resting pointer would cover the next option.
+      await page.mouse.move(0, 0)
       await dock.getByRole(`button`, { name: /Ship today/ }).click()
       // After the last answer the dock stays, with "All answered." and Undo on its own line.
       await expect(line).toHaveText(/^All answered\./, { useInnerText: true })
@@ -251,6 +253,74 @@ test.describe("the decision dock", () => {
       await expect(page.locator("[data-e2e=now-needs-row]").first()).toBeVisible()
       await expect(toggle).toHaveCount(1)
       await expect(page.locator("dialog[open]")).toHaveCount(0)
+    } finally {
+      for (const id of asks) {
+        await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
+      }
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
+  test("offers Undo again after one that could not reach the server, and the row can be answered again", async ({ page, request }) => {
+    test.setTimeout(150_000)
+    const tag = uuidV7().slice(-8)
+    const email = `e2e-decision-dock-undo-${tag}@example.com`
+    const asks: string[] = []
+    try {
+      await signUpAdmin(request, email)
+      const run = await request.post(`${appBase}/api/test/engine-run`, {
+        data: { name: `e2e-${tag}` },
+      })
+      expect(run.ok(), await run.text()).toBe(true)
+      const runId = ((await run.json()) as { id: string }).id
+      asks.push(
+        await openAsk(request, {
+          kind: `decision`,
+          question: `Undo ship ${tag}?`,
+          options: [{ label: `Ship today`, detail: `` }],
+          runId,
+          minutesAgo: 43_200,
+        }),
+      )
+      await page.setViewportSize({ width: 390, height: 844 })
+      await keepOnlyAsks(page, tag)
+      // While set, the Undo command reaches no server: its socket drops, and its HTTP retry fails.
+      let blocked = false
+      await page.routeWebSocket(/./, (socket) => {
+        const server = socket.connectToServer()
+        socket.onMessage((message) => {
+          if (blocked && String(message).includes(`engine.answer.undo`)) void socket.close()
+          else server.send(message)
+        })
+      })
+      await page.route(
+        `**/engine.answer.undo`,
+        (route) => blocked ? route.abort() : route.fallback(),
+      )
+      await signIn(page, email, password)
+      const toggle = page.locator("[data-e2e=dock-toggle]")
+      const question = page.locator("[data-e2e=dock-body]").getByRole(`heading`, { level: 2 })
+      const line = page.locator("[data-e2e=decision-dock] [data-e2e=now-answer-status]")
+      const undo = page.locator("[data-e2e=decision-dock] [data-e2e=now-answer-status-undo]")
+      await gotoApp(page, `/projects`, toggle)
+      if (await toggle.getAttribute(`aria-expanded`) !== `true`) await toggle.click()
+      await expect(question).toHaveText(`Undo ship ${tag}?`)
+      await question.focus()
+      await page.keyboard.press(`1`)
+      await expect(undo).toBeEnabled({ timeout: 30_000 })
+      blocked = true
+      await undo.click()
+      await expect(line).toContainText(`Couldn't undo the answer.`, { timeout: 40_000 })
+      blocked = false
+      await undo.click()
+      await expect(question).toHaveText(`Undo ship ${tag}?`)
+      // The row can be answered again after the retry.
+      await page.locator("[data-e2e=decision-dock]").getByRole(`button`, { name: /Ship today/ })
+        .click()
+      await expect(line).toHaveText(/^All answered\./, { useInnerText: true })
     } finally {
       for (const id of asks) {
         await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
