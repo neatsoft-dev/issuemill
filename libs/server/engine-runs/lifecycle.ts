@@ -24,6 +24,7 @@ import { reviewCatalog } from "./codex.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { holdOnTwoFailures } from "./failure-pause.ts"
+import { freezeMeter } from "./freeze-meter.ts"
 import { answerStatus, finalStatus } from "./final-status.ts"
 import { holdAccount, type LimitRefusal, readRunRefusal } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
@@ -50,6 +51,7 @@ import { readAccountProvider } from "@server/engine-settings/account.ts"
 import { readAccountPauses, readGroupAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import {
+  DEADLINE_STOP,
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
   GRACEFUL_STOP_SEC,
@@ -506,7 +508,8 @@ async function agentPrompt(
  * (`Agent.signInEnv`), read from the host now. With no sign-in the run fails with an error event
  * and the agent never starts, so it never falls back to the machine's default login. While it runs
  * it, about once a minute reads its new events into the database and turns an overdue graceful stop
- * into an immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
+ * into an immediate one, and every {@link STOP_POLL_MS} stops a run at its deadline, frozen time
+ * left out ({@link deadlineCheck}), acts on a stop asked from the API
  * ({@link stopCheck}), hands the owner's messages to the model ({@link deliverMessages}) and sends
  * the run's own pushes ({@link sendRunPushes}), once more after the agent exits.
  * Exits with the agent's code. `noTools` comes from the unit's `--no-tools` flag (`Run.noTools`),
@@ -615,11 +618,13 @@ export async function supervise(
     }
   }
   const flag = { written: false }
+  const frozenMs = freezeMeter(deps.now)
   const loops = Promise.all([
-    every(INGEST_POLL_MS, `ingest`, () => watchOnce(deps, run)),
+    every(INGEST_POLL_MS, `ingest`, () => watchOnce(deps, run, frozenMs)),
     every(STOP_POLL_MS, `stop-check`, () => stopCheck(deps, id, flag)),
     every(STOP_POLL_MS, `message`, () => deliverMessages(deps, id)),
     every(STOP_POLL_MS, `push`, () => sendRunPushes(deps, id)),
+    every(STOP_POLL_MS, `deadline`, () => deadlineCheck(deps, run, frozenMs)),
   ])
   const outcome = await child
   done.abort()
@@ -674,7 +679,7 @@ export function childEnv(
 }
 
 /** The supervisor's repeating steps. */
-export type SuperviseStep = `ingest` | `stop-check` | `message` | `push`
+export type SuperviseStep = `ingest` | `stop-check` | `message` | `push` | `deadline`
 
 /** The log line of a supervisor step that threw: one JSON object naming the run and the step. */
 export function stepFailure(runId: string, step: SuperviseStep, error: unknown): string {
@@ -688,7 +693,11 @@ export function stepFailure(runId: string, step: SuperviseStep, error: unknown):
  * ({@link nudgeHandoff}), then a graceful stop older than {@link GRACEFUL_STOP_SEC} becomes an
  * immediate one, without waiting, since this runs inside the unit it stops.
  */
-export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
+export async function watchOnce(
+  deps: EngineDeps,
+  run: Run,
+  frozenMs: () => number = () => 0,
+): Promise<void> {
   const events = runFiles(deps.runsDir, run.id).events
   const agent = agentOf(run)
   await ingest(deps.sql, deps.files, run.id, events, deps.now, false, readerOf(agent, run))
@@ -698,8 +707,8 @@ export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
   )
   const estimate = (await ingestState(deps.sql, run.id))?.estimate.micros ?? 0
   await warnOver(deps.sql, deps.push, run, estimate, `estimate`, deps.now())
-  await askWrapUp(deps, run)
-  await nudgeHandoff(deps, run)
+  await askWrapUp(deps, run, frozenMs)
+  await nudgeHandoff(deps, run, frozenMs)
   if (
     !agent.enforcesBudget && estimate > run.budgetMicros &&
     !await lastEvent(deps.sql, run.id, RunEventKind.Stop)
@@ -722,6 +731,29 @@ export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
  * ends such a run `budget`, not `stopped`.
  */
 export const BUDGET_STOP = `budget passed`
+
+/**
+ * Stops the unit once the run's own time, frozen time left out, reaches its deadline. A stop already
+ * there wins: {@link stopCheck} sends a refused one again. With the database down the unit is still
+ * asked to stop, since systemd's own limit lies a day further on.
+ */
+export async function deadlineCheck(
+  deps: EngineDeps,
+  run: Run,
+  frozenMs: () => number = () => 0,
+): Promise<void> {
+  const worked = deps.now().getTime() - run.startedAt.getTime() - frozenMs()
+  if (worked < run.deadlineSec * 1000) return
+  try {
+    if (await lastEvent(deps.sql, run.id, RunEventKind.Stop)) return
+    const why = `${DEADLINE_STOP} (${run.deadlineSec} s of work)`
+    logStopFailure(deps, run.id, `deadline`, await stopNow(deps, run.id, why, false))
+  } catch (error) {
+    deps.log(stepFailure(run.id, `deadline`, error))
+    const sent = await deps.runner.stop(run.id, { wait: false })
+    logStopFailure(deps, run.id, `deadline`, sent.success ? null : sent.error ?? STOP_FAILED)
+  }
+}
 
 /** The stream reader of `run`'s agent, for `ingest`. */
 const readerOf =
@@ -764,10 +796,12 @@ async function readChildCost(deps: EngineDeps, run: Run): Promise<number> {
  * event, never a stop: a later graceful stop replaces the text. The flag comes first, because a
  * failed step is tried again on the next tick and an event without its flag would end the retries.
  */
-async function nudgeHandoff(deps: EngineDeps, run: Run): Promise<void> {
+async function nudgeHandoff(deps: EngineDeps, run: Run, frozenMs: () => number): Promise<void> {
+  // The clock first: a freeze between the two calls then only makes the run look younger.
   const now = deps.now()
+  const worked = now.getTime() - run.startedAt.getTime() - frozenMs()
   if (run.mode !== RunMode.Lead || run.deadlineSec <= HANDOFF_MIN_DEADLINE_SEC) return
-  if (now.getTime() - run.startedAt.getTime() < HANDOFF_AT_SEC * 1000) return
+  if (worked < HANDOFF_AT_SEC * 1000) return
   const [settled] = await deps.sql`
     SELECT 1 FROM run_events
     WHERE run_id = ${run.id} AND kind IN (${RunEventKind.StopRequest}, ${RunEventKind.StopNowRequest},
@@ -775,21 +809,22 @@ async function nudgeHandoff(deps: EngineDeps, run: Run): Promise<void> {
     LIMIT 1`
   if (settled) return
   await deps.files.writePrivate(runFiles(deps.runsDir, run.id).stopFlag, handoffText(now))
-  const detail = `${HANDOFF_AT_SEC / 60} min since launch`
+  const detail = `${HANDOFF_AT_SEC / 60} min of work`
   await addEvent(deps.sql, run.id, RunEventKind.HandoffNudge, detail, now)
 }
 
 /**
  * Asks a run of any mode with a deadline longer than {@link DEADLINE_WRAP_MIN_DEADLINE_SEC} to wrap
- * up, once, in the last {@link DEADLINE_WRAP_SEC} before systemd cuts it, unless a stop was asked
- * already. It replaces a handoff nudge's text. As with the nudge, the request is the flag file's
- * text and an event, flag first, and never a stop: systemd's deadline still ends the run as
- * `timeout`, which counts as a failed attempt.
+ * up, once, in the last {@link DEADLINE_WRAP_SEC} before its deadline (frozen time added), unless a
+ * stop was asked already. It replaces a handoff nudge's text. As with the nudge, the request is the
+ * flag file's text and an event, flag first, and never a stop: {@link deadlineCheck} still ends the
+ * run as `timeout`, which counts as a failed attempt.
  */
-async function askWrapUp(deps: EngineDeps, run: Run): Promise<void> {
+async function askWrapUp(deps: EngineDeps, run: Run, frozenMs: () => number): Promise<void> {
   const now = deps.now()
+  const frozen = frozenMs()
   if (run.deadlineSec <= DEADLINE_WRAP_MIN_DEADLINE_SEC) return
-  const deadline = new Date(run.startedAt.getTime() + run.deadlineSec * 1000)
+  const deadline = new Date(run.startedAt.getTime() + run.deadlineSec * 1000 + frozen)
   if (deadline.getTime() - now.getTime() > DEADLINE_WRAP_SEC * 1000) return
   const [settled] = await deps.sql`
     SELECT 1 FROM run_events
@@ -948,12 +983,14 @@ export async function finish(
   await readAgentLimits(deps, run).catch((error) =>
     deps.log(`finish: the usage of ${run.account} was not read: ${(error as Error).message}`)
   )
-  const systemd = serviceResult(gone?.result ?? deps.env.get(`SERVICE_RESULT`))
   const stop = await lastEvent(deps.sql, id, RunEventKind.Stop)
+  // The supervisor's stop at the deadline ends a run as systemd's own deadline does.
+  const late = stop !== null && stop.detail.startsWith(DEADLINE_STOP)
+  const systemd = late ? `timeout` : serviceResult(gone?.result ?? deps.env.get(`SERVICE_RESULT`))
   // The supervisor's stop at the budget ends a run as the CLI's own budget stop would, unless the
   // run wrote its answer first: then the answer and its status stand.
   const overBudget = !agent.enforcesBudget && stop !== null && stop.detail.startsWith(BUDGET_STOP)
-  const stopped = stop !== null && !overBudget
+  const stopped = stop !== null && !overBudget && !late
   // A Codex batch review's answer counts only after a successful exit and a whole stream: a partial
   // verdict cannot open a combined review gate. A cut-off stream stores a failed outcome, and
   // systemd says `success` for a unit stopped by SIGTERM or collected after a reboot.
@@ -1173,10 +1210,12 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
       logError(`run.finish_failed`, run.id, error)
     }
     // Only a finish that did not close the row leaves it to be closed here.
-    const stopped = await lastEvent(deps.sql, run.id, RunEventKind.Stop)
-    const status = stopped || restarted ? RunStatus.Stopped : RunStatus.Failed
+    const stop = await lastEvent(deps.sql, run.id, RunEventKind.Stop)
+    // A stop at the deadline is no asked stop: it keeps costing the attempt a failed run does.
+    const late = stop !== null && stop.detail.startsWith(DEADLINE_STOP)
+    const status = !late && (stop || restarted) ? RunStatus.Stopped : RunStatus.Failed
     if (await closeRun(deps.sql, run.id, status, deps.now())) {
-      const cause = !stopped && restarted ? `${RESTART}, ` : ``
+      const cause = !stop && restarted ? `${RESTART}, ` : ``
       const why = `${STATUS_NAMES[status]} (${cause}${GONE}, ${state.result})`
       await addEvent(deps.sql, run.id, RunEventKind.End, why, deps.now())
       const ended = (await getRun(deps.sql, run.id))!

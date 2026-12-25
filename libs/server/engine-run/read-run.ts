@@ -29,7 +29,7 @@ import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { readRelations } from "@server/engine-queue/+lib.ts"
 import { parseJson, StoredPush } from "@server/engine-runs/push-request.ts"
-import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { DEADLINE_STOP, RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readRunStop } from "@server/engine-runs/stop-request.ts"
 import { MAX_TEXT, parseReport } from "./report.ts"
 import { scopedRun } from "./scoped-run.ts"
@@ -294,10 +294,13 @@ export async function readNewRun(
     FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue WHERE r.id = ${id}`
   if (!row) return null
   const kinds = Object.keys(TIMELINE).map(Number)
+  // A stop at the deadline is left out: nobody asked for it, and the end names the time limit.
   const events = await sql<{ at: Date; kind: RunEventKind; detail: string }[]>`
     SELECT at, kind, detail FROM (
       SELECT id, at, kind, left(detail, ${MAX_TEXT}) AS detail FROM run_events
-      WHERE run_id = ${id} AND kind = ANY(${kinds}::int2[]) ORDER BY id DESC LIMIT ${MAX_EVENTS}
+      WHERE run_id = ${id} AND kind = ANY(${kinds}::int2[])
+        AND NOT (kind = ${RunEventKind.Stop} AND starts_with(detail, ${DEADLINE_STOP}))
+      ORDER BY id DESC LIMIT ${MAX_EVENTS}
     ) newest ORDER BY id`
   const page = toRunPage({ ...row, status: STATUS_NAMES[row.status] }, undefined, {
     events: events.map((e) => ({

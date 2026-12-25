@@ -25,7 +25,7 @@ export const SUMMARY_MAX_CHARS = 1200
 
 /** The run's name on the Runs page. */
 export const SUMMARY_NAME = `digest-summary`
-/** The run's deadline: systemd stops its unit then. */
+/** The run's deadline: its supervisor stops it then. */
 export const SUMMARY_DEADLINE_SEC = 90
 /** How long the report waits for the run's answer, its deadline and the unit's stop included. */
 export const SUMMARY_WAIT_MS = 120_000

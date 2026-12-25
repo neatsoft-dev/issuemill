@@ -519,7 +519,8 @@ export default {
   "Dev.unitTitle": "Every run is a systemd unit with a deadline and caps",
   "Dev.unitLead":
     "Each run starts as a transient systemd user unit, through <code>systemd-run --user</code>. The unit outlives whatever started it, and systemd enforces its limits:",
-  "Dev.unitDeadline": "The deadline. A lead run gets 3 hours, then systemd stops it.",
+  "Dev.unitDeadline":
+    "The last resort. The engine itself stops a lead run after 3 hours of work; this limit ends one it could not stop.",
   "Dev.unitKill": "When the unit stops, every process the run started stops with it.",
   "Dev.unitMemory": "At most 8 GB of memory.",
   "Dev.unitTasks": "At most 4,000 processes and threads.",

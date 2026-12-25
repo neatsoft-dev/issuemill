@@ -9,6 +9,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   activeRuns,
   BUDGET_STOP,
+  deadlineCheck,
   type EngineDeps,
   finish,
   NO_RESUME,
@@ -21,6 +22,7 @@ import {
   wait,
   watchOnce,
 } from "@server/engine-runs/lifecycle.ts"
+import { freezeMeter } from "@server/engine-runs/freeze-meter.ts"
 import { ingest } from "@server/engine-runs/ingest.ts"
 import { main as cliMain } from "@server/engine-runs/cli.ts"
 import { LEAD_DEADLINE_SEC, leadInput, NO_WHY, readOwnPause } from "@server/engine-queue/+lib.ts"
@@ -35,6 +37,7 @@ import {
   RunMode,
 } from "@domain/engine"
 import {
+  DEADLINE_STOP,
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
   GRACEFUL_STOP_SEC,
@@ -1490,7 +1493,7 @@ Deno.test(`a lead run is nudged at exactly 90 minutes and not a second earlier`,
     await watchOnce(w.deps, run)
     expect((await runEvents(sql, run.id)).at(-1)).toMatchObject({
       kind: RunEventKind.HandoffNudge,
-      detail: `90 min since launch`,
+      detail: `90 min of work`,
     })
     expect(w.files.text(flag)).toBe(handoffText(new Date(w.clock.at)))
   })
@@ -4179,5 +4182,215 @@ Deno.test(`without a pool a Codex project's read does not fall back to a paused 
     })
     await sql`UPDATE engine_account_pauses SET until = ${T0}`
     expect((await getRun(sql, await started(w, read)))!.account).toBe(`personal`)
+  })
+})
+
+const MINUTE_MS = 60_000
+/** How long the machine froze the runs of these tests. */
+const FROZEN_MS = 120 * MINUTE_MS
+const frozen = () => FROZEN_MS
+
+/** The kinds of the time-limit events run `id` recorded. */
+const limitEvents = async (sql: postgres.Sql, id: string) =>
+  (await kinds(sql, id)).filter((kind) =>
+    kind === RunEventKind.HandoffNudge || kind === RunEventKind.DeadlineWrap
+  )
+
+Deno.test(`a lead run frozen for 2 hours after 40 minutes of work gets no notice and no wrap-up`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + 40 * MINUTE_MS + FROZEN_MS
+    await watchOnce(w.deps, run, frozen)
+    expect(await limitEvents(sql, run.id)).toEqual([])
+    expect(w.files.files.has(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(false)
+  })
+})
+
+Deno.test(`a lead run that was frozen is nudged once, at 90 minutes of its own work`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS + FROZEN_MS
+    await watchOnce(w.deps, run, frozen)
+    w.clock.at += INGEST_POLL_MS
+    await watchOnce(w.deps, run, frozen)
+    expect(await limitEvents(sql, run.id)).toEqual([RunEventKind.HandoffNudge])
+  })
+})
+
+Deno.test(`a lead run that was frozen is not nudged a second before 90 minutes of its own work`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS + FROZEN_MS - 1000
+    await watchOnce(w.deps, run, frozen)
+    expect(await limitEvents(sql, run.id)).toEqual([])
+  })
+})
+
+Deno.test(`the wrap-up of a frozen run names its deadline with the frozen time added`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + LEAD_DEADLINE_SEC * 1000 + FROZEN_MS - DEADLINE_WRAP_SEC * 1000
+    await watchOnce(w.deps, run, frozen)
+    // Started at T0 with 3 hours, frozen for 2.
+    const deadline = new Date(T0.getTime() + 5 * 3_600_000)
+    expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(
+      deadlineWrapText(new Date(w.clock.at), deadline),
+    )
+    expect((await runEvents(sql, run.id)).at(-1)).toMatchObject({
+      kind: RunEventKind.DeadlineWrap,
+      detail: `cut at ${deadline.toISOString()}`,
+    })
+  })
+})
+
+Deno.test(`a freeze in the middle of one look brings no early notice`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + 40 * MINUTE_MS
+    // A meter that has watched the run's first 40 minutes without a freeze.
+    const meter = freezeMeter(w.deps.now)
+    // The machine freezes while the look reads the run's events, before the notice is judged.
+    const readFrom = w.files.readFrom
+    let froze = false
+    w.files.readFrom = (...args) => {
+      if (!froze) w.clock.at += FROZEN_MS
+      froze = true
+      return readFrom(...args)
+    }
+    await watchOnce(w.deps, run, meter)
+    expect(froze).toBe(true)
+    expect(await limitEvents(sql, run.id)).toEqual([])
+  })
+})
+
+const DEADLINE_MS = LEAD_DEADLINE_SEC * 1000
+
+/** The details of run `id`'s Stop events. */
+const stopDetails = async (sql: postgres.Sql, id: string) =>
+  (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Stop).map((event) =>
+    event.detail
+  )
+
+Deno.test(`a run at its deadline is stopped once, without waiting`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + DEADLINE_MS
+    await deadlineCheck(w.deps, run)
+    await deadlineCheck(w.deps, run)
+    const details = await stopDetails(sql, run.id)
+    expect(details).toHaveLength(1)
+    expect(details[0].startsWith(DEADLINE_STOP)).toBe(true)
+    expect(w.runner.stopped).toEqual([{ id: run.id, wait: false }])
+  })
+})
+
+Deno.test(`a run past its deadline by the wall clock alone is not stopped`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + DEADLINE_MS + FROZEN_MS - 1000
+    await deadlineCheck(w.deps, run, frozen)
+    expect(await stopDetails(sql, run.id)).toEqual([])
+    expect(w.runner.stopped).toEqual([])
+  })
+})
+
+Deno.test(`a deadline reached by a run already stopped adds nothing, and that stop decides`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    await addEvent(sql, run.id, RunEventKind.Stop, `stop now asked`, w.deps.now())
+    w.clock.at = T0.getTime() + DEADLINE_MS
+    await deadlineCheck(w.deps, run)
+    expect(await stopDetails(sql, run.id)).toEqual([`stop now asked`])
+    expect(w.runner.stopped).toEqual([])
+    expect((await finished(w, run.id, `success`)).status).toBe(RunStatus.Stopped)
+  })
+})
+
+Deno.test(`a run at its deadline is still asked to stop with the database down`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    // An ended client refuses every query, without a server to reach.
+    const down = postgres({ max: 1 })
+    await down.end()
+    w.clock.at = T0.getTime() + DEADLINE_MS
+    await deadlineCheck({ ...w.deps, sql: down }, run)
+    expect(w.runner.stopped).toEqual([{ id: run.id, wait: false }])
+    expect(w.logged.map((line) => JSON.parse(line).step)).toEqual([`deadline`])
+  })
+})
+
+for (const [answer, events] of [[`no answer`, ``], [`an answer`, `${resultLine()}\n`]]) {
+  Deno.test(`a run stopped at its deadline with ${answer} ends timeout`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const run = await supervised(w)
+      w.files.append(runFiles(RUNS_DIR, run.id).events, events)
+      w.clock.at = T0.getTime() + DEADLINE_MS
+      await deadlineCheck(w.deps, run)
+      // systemd reports the supervisor's own stop as a success.
+      expect((await finished(w, run.id, `success`)).status).toBe(RunStatus.Timeout)
+      expect((await runEvents(sql, run.id)).at(-1)?.detail).toBe(`timeout (timeout)`)
+    })
+  })
+}
+
+Deno.test(`a run stopped at its deadline whose finish throws is closed as failed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + DEADLINE_MS
+    await deadlineCheck(w.deps, run)
+    w.deps.docker = () => Promise.reject(new Error(`no docker`))
+    await activeRuns(w.deps)
+    expect((await getRun(sql, run.id))!.status).toBe(RunStatus.Failed)
+  })
+})
+
+Deno.test(`the supervisor stops a run at its deadline, a freeze left out`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    // The fake claude runs until the runner stops its unit, or 10 s pass and the test fails.
+    let release = () => {}
+    const stopped = new Promise<void>((resolve) => release = resolve)
+    const guard = setTimeout(release, 10_000)
+    const stop = w.runner.stop
+    w.runner.stop = (unit, options) => {
+      release()
+      return stop(unit, options)
+    }
+    w.deps.exec = async () => {
+      await stopped
+      return { success: false, code: 143, stdout: ``, stderr: `` } as RunCommandResult
+    }
+    // The frequent loops run on the test's clock, which first jumps an hour: a freeze. The minute
+    // loop waits for the end.
+    const sleep = w.deps.sleep
+    let froze = false
+    w.deps.sleep = (ms, signal) => {
+      if (ms !== STOP_POLL_MS) return sleep(0, signal)
+      w.clock.at += froze ? ms : 60 * MINUTE_MS
+      froze = true
+      return new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    try {
+      await supervise(w.deps, id)
+    } finally {
+      clearTimeout(guard)
+    }
+    expect(w.runner.stopped).toEqual([{ id, wait: false }])
+    const event = (await runEvents(sql, id)).find((row) => row.kind === RunEventKind.Stop)!
+    expect(event.detail.startsWith(DEADLINE_STOP)).toBe(true)
+    // The run has 300 s of its own, after an hour frozen.
+    expect(event.at.getTime() - T0.getTime()).toBeGreaterThanOrEqual(60 * MINUTE_MS + 300_000)
   })
 })

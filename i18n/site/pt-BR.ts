@@ -538,7 +538,7 @@ export default {
   "Dev.unitLead":
     "Cada execução começa como uma unidade de usuário transitória do systemd, via <code>systemd-run --user</code>. A unidade continua viva depois do que a iniciou, e o systemd aplica os limites dela:",
   "Dev.unitDeadline":
-    "O prazo. Uma execução lead tem 3 horas; depois disso, o systemd a interrompe.",
+    "O último recurso. O próprio motor interrompe uma execução lead após 3 horas de trabalho; este limite encerra a que ele não conseguiu interromper.",
   "Dev.unitKill": "Quando a unidade para, todo processo que a execução iniciou para junto.",
   "Dev.unitMemory": "No máximo 8 GB de memória.",
   "Dev.unitTasks": "No máximo 4.000 processos e threads.",

@@ -29,11 +29,16 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    work, commit and push, comment on the issue and end parked with a full handoff, since the run is
    cut at its deadline. The supervisor writes the request to the `stop` flag, replacing the handoff
    advice, and records a `run_events` row of kind 11 (`2026_12_16_0043_run_events_deadline_wrap.sql`);
-   after it no handoff advice comes. It is no stop either: a run still going at its deadline ends as
-   `timeout`, which counts as a failed attempt. Every 5 seconds it also hands the owner's
-   messages to the model ([Messages](#messages)). A read, a stop check or a message delivery that
+   after it no handoff advice comes. It is no stop either: every 5 seconds the supervisor also
+   checks the deadline, and a run still going then is stopped and ends as `timeout`, which counts as
+   a failed attempt. Every 5 seconds it also hands the owner's messages to the model
+   ([Messages](#messages)). A read, a stop check, a deadline check or a message delivery that
    fails writes one JSON line to the unit's journal (standard error), naming the run id and the
-   step (`ingest`, `stop-check` or `message`), and is tried again on its next turn.
+   step (`ingest`, `stop-check`, `deadline` or `message`), and is tried again on its next turn.
+
+   Time the machine kept the run frozen (`systemctl --user freeze`) is not the run's: the 90
+   minutes, the wrap-up and the deadline all leave it out. The supervisor looks at the clock every 5
+   seconds, and a gap of more than 60 seconds between two looks was a freeze.
 3. When the unit ends for any reason, systemd runs `engine:run finish <id>` (`ExecStopPost`). It
    reads the last events and records the status, the cost, the turns, the structured answer and
    the end time, then sends the pushes the answer asks for ([engine pushes](engine-pushes.md))
@@ -61,7 +66,7 @@ came is added when the run ends, at the `init` line's model and the short-prompt
 message's prompt is not in the stream; with no `init` model saved it adds nothing.
 
 **The status** is one of: `running`, then `done`, `parked`, `blocked` or `waiting` (the answer's
-own status), `failed` (no valid result), `timeout` (killed at the deadline), `budget` (spent
+own status), `failed` (no valid result), `timeout` (stopped at the deadline), `budget` (spent
 `--budget-usd`), `turns` (used `--max-turns`), `limited` (refused at its account's usage limit,
 [below](#a-refusal-at-the-usage-limit)) or `stopped` (`stop`, a shutdown, or a unit gone since
 before the machine's last boot). A Codex [batch review](engine-providers.md#codex)'s answer counts
@@ -131,7 +136,7 @@ stays `running`.
 | `--account <name>`       |         | Required outside a project. In a project it must match its selection. |
 | `--name <n>`             | `run`   | A label, up to 100 characters                                         |
 | `--effort <e>`           | medium  | `low`, `medium`, `high`, `xhigh` or `max`                             |
-| `--deadline <d>`         | `2h`    | `90s`, `5m`, `2h`, `1d`; at most 7 days. The unit is killed after it  |
+| `--deadline <d>`         | `2h`    | `90s`, `5m`, `2h`, `1d`; at most 7 days. The run is stopped then      |
 | `--budget-usd <n>`       | `20`    | Above 0, at most 1000                                                 |
 | `--max-turns <n>`        | `300`   | At most 99999                                                         |
 | `--allow <tool>`         |         | Repeatable: a tool a read run may use, such as `Bash(git log:*)`      |
@@ -764,10 +769,14 @@ none for an unavailable one); it answers a retried turn with a run of its `retry
 
 ## Units and state
 
-Each unit has `RuntimeMaxSec` set to the deadline, `KillMode=control-group` (so every process in
-the unit dies with it), `TasksMax=4000`, `MemoryMax=8G`, and `--collect`, so it disappears once it
-ends. Only the main process starts in `--cwd` (`env --chdir`): `finish` starts in the home folder,
-so it still records the run's end when `--cwd` was renamed or deleted during the run.
+Each unit has `RuntimeMaxSec` set to the deadline plus 24 hours, `KillMode=control-group` (so every
+process in the unit dies with it), `TasksMax=4000`, `MemoryMax=8G`, and `--collect`, so it
+disappears once it ends. The supervisor stops a run at its deadline; `RuntimeMaxSec` is only the
+backstop for a supervisor that hangs. It lies far off because systemd counts frozen time, and a
+limit that passes during a freeze runs `ExecStopPost` inside the frozen cgroup, which hangs the
+whole `systemd --user` manager. Only the main process starts in `--cwd` (`env --chdir`): `finish`
+starts in the home folder, so it still records the run's end when `--cwd` was renamed or deleted
+during the run.
 
 Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
 `stderr.log` (all 600), `image.webp` (600) for a chat question with an image, `stop` once a graceful stop is pending or the handoff advice or the
@@ -850,8 +859,8 @@ rollback still need ([homelab-engine-jobs.md](homelab-engine-jobs.md#cutover-to-
 `deno task test:engine-systemd` runs on the host only, never in `check`. It fails when
 `systemd-run --user` or Docker is missing. With a throwaway Postgres, it proves that a short run
 ends `done` with its cost and answer in Postgres and its unit gone, that a run with a 20s deadline
-is killed with its child process and recorded as `timeout`, and that a run in a missing folder is
-recorded as `failed` at once. It removes its units, container and folder on exit.
+is stopped by its supervisor, with its child process, and recorded as `timeout`, and that a run in a
+missing folder is recorded as `failed` at once. It removes its units, container and folder on exit.
 
 Its fake `claude-as` sits behind the real [account shim](#inside-a-run), so the account check runs
 too. The shim asks the database of its own checkout's `infra/envs/.env`, so the proof runs the

@@ -40,7 +40,7 @@ Deno.test(`the unit has the deadline and the stop timeout, kills its whole tree 
   expect(argv).toContain(`--collect`)
   expect(argv).toContain(`--expand-environment=no`)
   expect(props(argv)).toEqual([
-    `RuntimeMaxSec=5`,
+    `RuntimeMaxSec=86405`,
     `TimeoutStopSec=780`,
     `KillMode=control-group`,
     `TasksMax=4000`,

@@ -14,7 +14,7 @@ const ANSWER_STATUS: Record<string, RunStatus> = {
 }
 
 /**
- * A stop wins, then systemd's deadline, then the CLI's own limits, then the run's answer. A run
+ * A stop wins, then the deadline, then the CLI's own limits, then the run's answer. A run
  * with no result event failed, or stopped when the machine is shutting down, since a reboot is no
  * failed attempt; a result with no valid answer failed.
  *

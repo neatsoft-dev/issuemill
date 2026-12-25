@@ -548,7 +548,8 @@ export default {
   "Dev.unitTitle": "Jeder Lauf ist eine systemd-Unit mit Frist und Obergrenzen",
   "Dev.unitLead":
     "Jeder Lauf startet als transiente systemd-User-Unit, über <code>systemd-run --user</code>. Die Unit überlebt das, was sie gestartet hat, und systemd setzt ihre Grenzen durch:",
-  "Dev.unitDeadline": "Die Frist. Ein Lead-Lauf bekommt 3 Stunden, dann stoppt systemd ihn.",
+  "Dev.unitDeadline":
+    "Der letzte Ausweg. Die Engine selbst stoppt einen Lead-Lauf nach 3 Stunden Arbeit; dieses Limit beendet einen, den sie nicht stoppen konnte.",
   "Dev.unitKill": "Wenn die Unit stoppt, stoppt jeder Prozess mit ihr, den der Lauf gestartet hat.",
   "Dev.unitMemory": "Höchstens 8 GB Arbeitsspeicher.",
   "Dev.unitTasks": "Höchstens 4.000 Prozesse und Threads.",

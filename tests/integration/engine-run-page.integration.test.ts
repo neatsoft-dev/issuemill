@@ -8,7 +8,7 @@ import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { getRun as getMirroredRun } from "@server/engine-mirror/read.ts"
 import { PushKind } from "@server/engine-pushes/+lib.ts"
 import { askPush } from "@server/engine-runs/push-request.ts"
-import { RunEventKind } from "@server/engine-runs/run.ts"
+import { DEADLINE_STOP, RunEventKind } from "@server/engine-runs/run.ts"
 import { addEvent, insertRun, saveIssueLink } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
@@ -317,6 +317,20 @@ Deno.test(`a run of the new engine shows its handoff nudge on the timeline`, asy
     expect(page?.events).toEqual([
       { at: at.toISOString(), kind: `handoff-nudge`, detail: `90 min since launch` },
     ])
+  })
+})
+
+Deno.test(`a run stopped at its deadline shows no stop on the timeline, one stopped by a person does`, async () => {
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    const at = new Date(`2026-11-11T21:30:00.000Z`)
+    await addEvent(sql, RUN.id, RunEventKind.Stop, `${DEADLINE_STOP} (10800 s of work)`, at)
+    await addEvent(sql, RUN.id, RunEventKind.End, `timeout (timeout)`, at)
+    const kinds = async () =>
+      (await readEngineRun(app, RUN.id, NOW, null))?.events.map((event) => event.kind)
+    expect(await kinds()).toEqual([`end`])
+    await addEvent(sql, RUN.id, RunEventKind.Stop, `stop now asked (cli)`, at)
+    expect(await kinds()).toEqual([`end`, `stop`])
   })
 })
 

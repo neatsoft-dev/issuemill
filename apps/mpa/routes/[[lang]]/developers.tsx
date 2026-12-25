@@ -14,15 +14,16 @@ import { define } from "../../utils.ts"
 export const DEVELOPERS_PATH = `/developers`
 
 /** The day the page's content last changed. */
-export const DEVELOPERS_UPDATED = `2026-12-24`
+export const DEVELOPERS_UPDATED = `2026-12-25`
 
 /**
  * The properties every run's systemd unit gets, as `libs/server/engine-runs/systemd-runner.ts`
- * sets them, with a lead run's deadline from `libs/server/engine-queue/starter.ts`.
+ * sets them, with a lead run's deadline from `libs/server/engine-queue/starter.ts`;
+ * `RuntimeMaxSec` is that deadline plus the runner's backstop.
  * `developers.test.tsx` checks each value against those constants.
  */
 export const UNIT_PROPERTIES = [
-  { property: `RuntimeMaxSec=10800`, key: `Dev.unitDeadline` },
+  { property: `RuntimeMaxSec=97200`, key: `Dev.unitDeadline` },
   { property: `KillMode=control-group`, key: `Dev.unitKill` },
   { property: `MemoryMax=8G`, key: `Dev.unitMemory` },
   { property: `TasksMax=4000`, key: `Dev.unitTasks` },

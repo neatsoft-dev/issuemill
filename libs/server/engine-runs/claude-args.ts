@@ -196,7 +196,7 @@ export function wrapUpText(at: Date): string {
 
 /**
  * What the wrap-up request's flag file tells the run, shown after each of its tool calls: it was
- * sent at `at`, and systemd cuts the run at `deadline`.
+ * sent at `at`, and the run is cut at `deadline`, frozen time added.
  */
 export function deadlineWrapText(at: Date, deadline: Date): string {
   return [

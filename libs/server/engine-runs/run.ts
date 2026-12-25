@@ -14,7 +14,7 @@ export enum RunStatus {
   Blocked = 4,
   Waiting = 5,
   Failed = 6,
-  /** systemd stopped the unit at its `RuntimeMaxSec` deadline. */
+  /** The run was stopped at its deadline: by its supervisor, or by systemd's backstop. */
   Timeout = 7,
   /** The CLI stopped at `--max-budget-usd`. */
   Budget = 8,
@@ -160,6 +160,18 @@ export const INGEST_POLL_MS = 60_000
 
 /** How often the supervisor looks for a stop asked from the API (docs/engine-runs.md). */
 export const STOP_POLL_MS = 5_000
+
+/**
+ * A gap between two of the supervisor's looks at the clock longer than this was a freeze of the
+ * machine's units, and no time of the run's (`freeze-meter.ts`).
+ */
+export const FREEZE_GAP_MS = 60_000
+
+/**
+ * The start of the Stop event's detail when the supervisor stops a run at its deadline: `finish` ends
+ * such a run `timeout`, not `stopped`, and its page shows no stop, since nobody asked for one.
+ */
+export const DEADLINE_STOP = `deadline passed`
 
 /** How old a stop must be before a supervisor still running asks systemd for it again. */
 export const STOP_RESEND_SEC = 30

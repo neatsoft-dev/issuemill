@@ -533,7 +533,8 @@ export default {
   "Dev.unitTitle": "どの実行も、期限と上限を持つ systemd ユニット",
   "Dev.unitLead":
     "各実行は、<code>systemd-run --user</code> による一時的な systemd ユーザーユニットとして始まります。ユニットは起動元が終わっても動き続け、systemd がその制限を強制します：",
-  "Dev.unitDeadline": "期限。リードの実行には3時間が与えられ、その後 systemd が停止します。",
+  "Dev.unitDeadline":
+    "最後の手段。リードの実行は、作業が3時間に達するとエンジン自身が止めます。エンジンが止められなかった実行は、この上限によって終了します。",
   "Dev.unitKill": "ユニットが止まると、その実行が起動したすべてのプロセスも一緒に止まります。",
   "Dev.unitMemory": "メモリは最大 8 GB。",
   "Dev.unitTasks": "プロセスとスレッドは最大 4,000。",

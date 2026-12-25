@@ -541,7 +541,8 @@ export default {
   "Dev.unitTitle": "Cada ejecución es una unidad de systemd con plazo y topes",
   "Dev.unitLead":
     "Cada ejecución arranca como una unidad de usuario transitoria de systemd, mediante <code>systemd-run --user</code>. La unidad sobrevive a lo que la haya lanzado, y systemd hace cumplir sus límites:",
-  "Dev.unitDeadline": "El plazo. Una ejecución lead tiene 3 horas; después, systemd la detiene.",
+  "Dev.unitDeadline":
+    "El último recurso. El propio motor detiene una ejecución lead tras 3 horas de trabajo; este límite pone fin a la que no haya podido detener.",
   "Dev.unitKill":
     "Cuando la unidad se detiene, todos los procesos que lanzó la ejecución se detienen con ella.",
   "Dev.unitMemory": "Como máximo 8 GB de memoria.",

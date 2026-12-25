@@ -487,7 +487,8 @@ export default {
   "Dev.unitTitle": "每次运行都是一个带时限和上限的 systemd 单元",
   "Dev.unitLead":
     "每次运行通过 <code>systemd-run --user</code>，以临时的 systemd 用户单元启动。启动它的进程结束后，单元仍会继续存在，并由 systemd 强制执行它的限制：",
-  "Dev.unitDeadline": "时限。主管运行有 3 小时，到时 systemd 会停止它。",
+  "Dev.unitDeadline":
+    "最后一道防线。主管运行工作满 3 小时后，引擎会自行停止它；如果引擎没能停止某次运行，就由这个时限来结束它。",
   "Dev.unitKill": "单元停止时，这次运行启动的所有进程都会随之停止。",
   "Dev.unitMemory": "内存最多 8 GB。",
   "Dev.unitTasks": "进程和线程最多 4,000 个。",

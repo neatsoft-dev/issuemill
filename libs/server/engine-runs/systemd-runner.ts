@@ -1,8 +1,9 @@
 /**
  * The runner on systemd: each run is a transient user unit `issuemill-run-<id>.service`,
- * started with `systemd-run --user`. The unit outlives whoever started it, systemd stops it at
- * `RuntimeMaxSec`, and `KillMode=control-group` kills every process the run started. Commands go
- * through `runCommand`, so the tests pass a fake spawner.
+ * started with `systemd-run --user`. The unit outlives whoever started it,
+ * `KillMode=control-group` kills every process the run started, and `RuntimeMaxSec` is only a
+ * backstop past the run's deadline ({@link runtimeMaxSec}). Commands go through `runCommand`, so
+ * the tests pass a fake spawner.
  *
  * @module
  */
@@ -24,6 +25,18 @@ export const MEMORY_MAX = `8G`
  * failed attempt it did not earn.
  */
 export const STOP_TIMEOUT_SEC = (RESCUE_PUSH_MS + 2 * DOCKER_TIMEOUT_MS) / 1000 + 120
+
+/** How far past a run's deadline systemd's own limit on its unit lies: {@link runtimeMaxSec}. */
+export const BACKSTOP_SEC = 24 * 3600
+
+/**
+ * The unit's `RuntimeMaxSec`: a backstop for a supervisor that hangs, which stops the run at its
+ * deadline otherwise. systemd counts frozen time and hangs the whole user manager when this passes
+ * during a freeze, so it lies a day past the deadline.
+ */
+export function runtimeMaxSec(deadlineSec: number): number {
+  return deadlineSec + BACKSTOP_SEC
+}
 
 /** How long one `systemd-run` or `systemctl` call may take. */
 const COMMAND_TIMEOUT_MS = 60_000
@@ -60,7 +73,7 @@ export function unitCommand(spec: UnitSpec): string[] {
     // The main command reaches the process as given: no `$VAR` is replaced in it.
     `--expand-environment=no`,
     `-p`,
-    `RuntimeMaxSec=${spec.deadlineSec}`,
+    `RuntimeMaxSec=${runtimeMaxSec(spec.deadlineSec)}`,
     `-p`,
     `TimeoutStopSec=${STOP_TIMEOUT_SEC}`,
     `-p`,
