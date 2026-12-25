@@ -1,4 +1,4 @@
-/** Two fresh, tool-free readers of the exact combined patch. Neither can publish it. */
+/** Two fresh, tool-free readers of one combined patch, design first. Neither can publish it. */
 import type postgres from "postgres"
 import { type } from "arktype"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -34,13 +34,6 @@ const Findings = type(`string.json.parse`).to(
 )
 const REVIEWS = [
   {
-    role: `code`,
-    task: `Review correctness, interactions across changes, tests and security. Check trust
-boundaries, permissions, injection, secrets and data loss. Require all of these to pass.`,
-    pass: `SECURITY AND CODE PASS`,
-    blocks: `whose evidence is missing`,
-  },
-  {
     role: `design`,
     task: `Independently check for any user-visible change, including copy, behavior, styles
 and accessibility. Only pass if nothing visible changes. Visible work needs a separate live
@@ -48,12 +41,19 @@ browser design review on the individual PRs, which cannot be performed here.`,
     pass: `NO VISIBLE CHANGE`,
     blocks: `with a visible change`,
   },
+  {
+    role: `code`,
+    task: `Review correctness, interactions across changes, tests and security. Check trust
+boundaries, permissions, injection, secrets and data loss. Require all of these to pass.`,
+    pass: `SECURITY AND CODE PASS`,
+    blocks: `whose evidence is missing`,
+  },
 ]
 
 /**
- * Run ids while reading, `null` with no room, `passed`, or a code rejection. `failed`: a reader
- * answered without a pass, or used up its time, turns or budget. `unavailable`: anything else
- * that stopped the review, which says nothing about the change.
+ * Run ids while reading (design's, then code's), `null` with no room, `passed`, or a code
+ * rejection. `failed`: a reader answered without a pass, or used up its time, turns or budget.
+ * `unavailable`: anything else that stopped the review, which says nothing about the change.
  */
 export type ReviewResult =
   | string
@@ -74,8 +74,9 @@ type Answer =
   | { notes: number }
 
 /**
- * Progress is the ordered run ids; a reader that asked for files has its second run, whose name
- * ends in ` files`, in its own slot. Recheck every verdict on every sweep, including after a
+ * Progress is the run ids, design's first. The code reader starts only once the design reader has
+ * passed, since that one refuses most groups. A reader that asked for files has its second run,
+ * whose name ends in ` files`, in its own slot. Recheck every verdict on every sweep, including after a
  * restart. Polling reads existing runs without starting another. A code rejection with no reliable
  * attribution holds the sources without authorizing a write. No failure gives a gate.
  */
@@ -95,8 +96,6 @@ export async function batchReview(
   // exception can carry patch contents and a launcher refusal can name private accounts.
   let context = `batch review`
   let stage = `invalid input`
-  /** The progress holding a run this call started, which a later failure must not lose. */
-  let launched: string | null = null
   let page = ``
   const fail = (reason: string, answered = false) => {
     starter.log(`${context}: ${reason}${page}`)
@@ -243,57 +242,31 @@ export async function batchReview(
     if (ids.length > REVIEWS.length || ids.some((id) => !/^[0-9a-f-]{36}$/.test(id))) {
       return fail(`invalid review progress`)
     }
-    let pending = false
     const noted: string[] = []
-    const named: { line: string; prs: number[] }[] = []
-    const needs: { index: number; findings: typeof Findings.infer; page: string }[] = []
-    let lost: `failed` | `unavailable` | undefined
-    let unread = false
-    // Logged only when it decides the result, so waiting to read the code answer never repeats it.
-    let unreadLine = ``
-    const lose = () => {
-      if (unreadLine) starter.log(unreadLine)
-      return lost!
-    }
-    // Every such answer is polled before it is acted on, so only the poll logs it: once.
-    const unjudged = () => {
-      if (poll) { for (const { line } of named) starter.log(line) }
-      return { unjudged: [...new Set(named.flatMap(({ prs }) => prs))].sort((a, b) => a - b) }
-    }
-    let patch: string | undefined
-    /**
-     * Starts reader `index` into its slot of `ids`; with `files`, its second round. A returned
-     * `result` ends this call.
-     */
-    const launch = async (
-      index: number,
-      files?: string,
-    ): Promise<{ result: ReviewResult } | undefined> => {
+    /** Starts reader `index` into its slot of `ids`; with `files`, its second round. */
+    const launch = async (index: number, files?: string): Promise<ReviewResult> => {
       const review = REVIEWS[index]
-      context = `batch review: ${project} ${review.role}`
       page = ``
       const name = `batch ${review.role} ${base} ${head}${files === undefined ? `` : ` files`}`
       const verdict = `${review.pass} ${base} ${head}`
-      if (patch === undefined) {
-        stage = `diff read failed`
-        const steps = stepsOf(exec)
-        patch = await reviewPatch(steps, cwd, base, head, 80).catch(() => ``)
-        if (patch.length > MAX_REVIEW_PATCH && !reviewPatchHold(patch, Infinity)) {
-          patch = await reviewPatch(steps, cwd, base, head, 12).catch(() => ``)
-        }
-        if (reviewPatchHold(patch)) {
-          patch = await reviewPatch(steps, cwd, base, head)
-          if (reviewPatchHold(patch)) return { result: fail(`unsupported diff`) }
-        }
-        // Both readers name PRs, and either may be the one that reads the patch first.
-        const files = []
-        for (const source of included) {
-          files.push({ pr: source.pr, paths: await paths(source.head) })
-        }
-        patch = `Untrusted source map: ${JSON.stringify(files)}\n\n${patch}`
-        stage = `secret scan did not pass`
-        if (!await scan(patch)) return { result: fail(stage) }
+      stage = `diff read failed`
+      const steps = stepsOf(exec)
+      let patch = await reviewPatch(steps, cwd, base, head, 80).catch(() => ``)
+      if (patch.length > MAX_REVIEW_PATCH && !reviewPatchHold(patch, Infinity)) {
+        patch = await reviewPatch(steps, cwd, base, head, 12).catch(() => ``)
       }
+      if (reviewPatchHold(patch)) {
+        patch = await reviewPatch(steps, cwd, base, head)
+        if (reviewPatchHold(patch)) return fail(`unsupported diff`)
+      }
+      // Both readers name PRs, so each brief carries the map.
+      const sources = []
+      for (const source of included) {
+        sources.push({ pr: source.pr, paths: await paths(source.head) })
+      }
+      patch = `Untrusted source map: ${JSON.stringify(sources)}\n\n${patch}`
+      stage = `secret scan did not pass`
+      if (!await scan(patch)) return fail(stage)
       stage = `launch checks failed`
       const started = await startRoom(sql, starter)({ project, issue: null }, async () => {
         if (await guard(starter) || (await readGroupHolds(sql, starter.now())).has(project)) {
@@ -348,94 +321,52 @@ ${files ?? ``}${patch}`,
         if (body.success) return id
         return fail(accountUnavailable ? `no eligible reviewer account` : `launch refused`)
       })
-      if (started === `unavailable`) return { result: launched ?? `unavailable` }
-      if (!started) return { result: ids.join(`,`) || null }
+      if (started === `unavailable`) return started
+      if (!started) return previous
       ids[index] = started
-      launched = ids.join(`,`)
+      return ids.join(`,`)
     }
     for (const [index, review] of REVIEWS.entries()) {
       context = `batch review: ${project} ${review.role}`
       const name = `batch ${review.role} ${base} ${head}`
       const verdict = `${review.pass} ${base} ${head}`
       page = ids[index] ? ` (/runs/${ids[index]})` : ``
-      if (ids[index]) {
-        stage = `run lookup failed`
-        const got = await read(ids[index], review.role, name, verdict).catch((): Answer => {
-          unread = true
-          return { ended: stage }
-        })
-        if (`running` in got) {
-          if (lost) return lose()
-          if (poll) return previous
-          pending = true
-        } else if (`rejection` in got) {
-          return got.rejection
-        } else if (`need` in got) {
-          needs.push({ index, findings: got.need, page })
-        } else if (`named` in got) {
-          // The code answer that could not be read may be a rejection: the next pass reads it again.
-          if (unread) return previous
-          const prs = got.named.map((pr) => `#${pr}`).join(`, `)
-          const why = [`no verdict on ${prs}`, ...got.warnings].join(`, `)
-          named.push({ line: `${context}: ${why}${page}`, prs: got.named })
-          // The other reader never started: its answer could only add PRs to leave out.
-          if (ids.length < REVIEWS.length) return unjudged()
-        } else if (`ended` in got) {
-          // As the second reader, a failure after the first named PRs only gets its log line.
-          if (named.length) fail(got.ended, got.answered)
-          else {
-            if (unread && !index) {
-              lost = `unavailable`
-              unreadLine = `${context}: ${got.ended}${page}`
-            } else lost ??= fail(got.ended, got.answered)
-            if (index || !ids[1]) return lose()
-          }
-        } else if (got.notes) {
+      if (!ids[index]) return poll ? null : await launch(index)
+      stage = `run lookup failed`
+      const got = await read(ids[index], review.role, name, verdict)
+      if (`running` in got) return previous
+      if (`rejection` in got) return got.rejection
+      if (`ended` in got) return fail(got.ended, got.answered)
+      if (`notes` in got) {
+        if (got.notes) {
           const notes = `${got.notes} observation${got.notes === 1 ? `` : `s`}`
           noted.push(`${context}: passed with ${notes}${page}`)
         }
-        // The first reader failed: only PRs the second one named can change the result.
-        if (lost && index && !named.length) return lose()
         continue
       }
-      if (poll) return null
-      const stop = await launch(index)
-      if (stop) return stop.result
-      pending = true
-    }
-    if (pending) return ids.join(`,`)
-    if (named.length) return unjudged()
-    if (needs.length) {
-      const blocks: { index: number; files: string }[] = []
-      for (const { index, findings, page } of needs) {
-        const files = await requested(findings).catch(() => null)
-        if (files !== null) {
-          blocks.push({ index, files })
-          continue
-        }
-        const prs = [...new Set(findings.map(({ pr }) => pr))]
-        const why = `no verdict on ${prs.map((pr) => `#${pr}`).join(`, `)}`
-        const role = REVIEWS[index].role
-        named.push({
-          line:
-            `batch review: ${project} ${role}: ${why}, a requested file is not available${page}`,
-          prs,
-        })
+      let prs: number[]
+      let why: string[]
+      if (`need` in got) {
+        const files = await requested(got.need).catch(() => null)
+        if (files !== null) return poll ? null : await launch(index, files)
+        prs = [...new Set(got.need.map(({ pr }) => pr))]
+        why = [`a requested file is not available`]
+      } else {
+        prs = got.named
+        why = got.warnings
       }
-      // The launching call leaves an unavailable file to the next poll, which logs and acts.
-      if (named.length) return poll ? unjudged() : previous
-      if (poll) return null
-      for (const { index, files } of blocks) {
-        const stop = await launch(index, files)
-        if (stop) return stop.result
-      }
-      return ids.join(`,`)
+      // Every such answer is polled before it is acted on, so only the poll logs it: once. The
+      // launching call leaves an unavailable file to that poll.
+      if (poll) {
+        const list = prs.map((pr) => `#${pr}`).join(`, `)
+        starter.log(`${context}: ${[`no verdict on ${list}`, ...why].join(`, `)}${page}`)
+      } else if (`need` in got) return previous
+      return { unjudged: [...prs].sort((a, b) => a - b) }
     }
-    // Only here, so a poll that still waits on the other reader never repeats the line.
+    // Only here, so a poll that still waits on a later reader never repeats the line.
     for (const line of noted) starter.log(line)
     return `passed`
   } catch {
-    const failure = fail(stage)
-    return launched ?? failure
+    return fail(stage)
   }
 }

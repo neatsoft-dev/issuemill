@@ -40,9 +40,6 @@ function setup(expanded?: string | null, middle = expanded) {
     unavailable: false,
     refused: false,
     throws: false,
-    designThrows: false,
-    refuseDesign: false,
-    throwDesign: false,
   }
   const sql = Object.assign(
     (query: TemplateStringsArray, id: string) =>
@@ -57,10 +54,8 @@ function setup(expanded?: string | null, middle = expanded) {
     deployRefusal: () => Promise.resolve(null),
     now: () => state.now,
     async start(input: StartInput): Promise<Outcome> {
-      if (state.throws || (state.designThrows && starts.length)) throw new Error(input.brief)
-      const design = input.name.startsWith(`batch design`)
-      if (design && state.throwDesign) throw new Error(input.brief)
-      if (state.unavailable || state.refused || (design && state.refuseDesign)) {
+      if (state.throws) throw new Error(input.brief)
+      if (state.unavailable || state.refused) {
         return {
           code: 1,
           body: { success: false, error: `private account detail` },
@@ -155,15 +150,21 @@ function setup(expanded?: string | null, middle = expanded) {
     row.result.status = `failed`
     return row
   }
-  return { review, starts, state, finish, ask, log, scans, contexts, reads }
+  /** A review brought to "design passed, code started": the progress holding both runs. */
+  async function both() {
+    const design = await review() as string
+    finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`)
+    return await review(design) as string
+  }
+  return { review, both, starts, state, finish, ask, log, scans, contexts, reads }
 }
 
 Deno.test(`#2012 both readers get the same scanned surrounding code and source paths`, async () => {
   const expanded = DIFF.replace(`-1 +1 @@`, `-1,2 +1,2 @@\n function caller()`)
-  const { review, starts, scans, contexts } = setup(expanded)
-  await review()
-  expect(contexts).toEqual([`-U80`])
-  expect(scans.length).toBe(1)
+  const { both, starts, scans, contexts } = setup(expanded)
+  await both()
+  expect(contexts).toEqual([`-U80`, `-U80`])
+  expect(scans).toEqual([scans[0], scans[0]])
   expect(scans[0]).toContain(`two.ts`)
   expect(scans[0].endsWith(expanded)).toBe(true)
   expect(starts.map(({ brief }) => brief.endsWith(scans[0]))).toEqual([true, true])
@@ -173,22 +174,21 @@ const OVERSIZED = DIFF + `😀`.repeat(50_000)
 
 Deno.test(`#2012 both readers get 12 lines of context when 80 exceed the limit`, async () => {
   const middle = DIFF + ` return value\n`
-  const { review, starts, scans, contexts } = setup(OVERSIZED, middle)
-  await review()
-  expect(contexts).toEqual([`-U80`, `-U12`])
-  expect(scans.length).toBe(1)
+  const { both, starts, scans, contexts } = setup(OVERSIZED, middle)
+  await both()
+  expect(contexts).toEqual([`-U80`, `-U12`, `-U80`, `-U12`])
+  expect(scans).toEqual([scans[0], scans[0]])
   expect(scans[0].endsWith(middle)).toBe(true)
   expect(starts.map(({ brief }) => brief.endsWith(scans[0]))).toEqual([true, true])
 })
 
 Deno.test(`#2012 oversized, unsupported or unreadable context falls back to the complete patch`, async () => {
   for (const expanded of [OVERSIZED, OVERSIZED + `\0`, DIFF + `\0`, null]) {
-    const { review, starts, scans, contexts, log } = setup(expanded)
-    await review()
-    expect(contexts).toEqual(
-      expanded === OVERSIZED ? [`-U80`, `-U12`, `default`] : [`-U80`, `default`],
-    )
-    expect(scans.length).toBe(1)
+    const { both, starts, scans, contexts, log } = setup(expanded)
+    await both()
+    const reads = expanded === OVERSIZED ? [`-U80`, `-U12`, `default`] : [`-U80`, `default`]
+    expect(contexts).toEqual([...reads, ...reads])
+    expect(scans).toEqual([scans[0], scans[0]])
     expect(scans[0].endsWith(DIFF)).toBe(true)
     expect(starts.map(({ brief }) => brief.endsWith(scans[0]))).toEqual([true, true])
     expect(log).toEqual([])
@@ -200,16 +200,16 @@ Deno.test(`#2012 unsafe surrounding code stops both launches without retrying a 
   expect(await review()).toBe(`unavailable`)
   expect(starts).toEqual([])
   expect(contexts).toEqual([`-U80`])
-  expect(log).toEqual([`batch review: shop code: secret scan did not pass`])
+  expect(log).toEqual([`batch review: shop design: secret scan did not pass`])
 })
 
 Deno.test(`#1891 only a completed code rejection on a pinned source path identifies a repair`, async () => {
-  const { review, finish, log, starts } = setup()
-  const ids = await review()
+  const { review, both, finish, log, starts } = setup()
+  const ids = await both()
   const finding = { pr: 1, path: `file.ts`, finding: `private finding` }
   const prefix = `CODE REJECT ${BASE} ${HEAD}\n`
   const rejection = prefix + JSON.stringify([finding])
-  const row = finish(rejection)
+  const row = finish(rejection, 1)
   expect(await review(ids)).toEqual({ rejected: [1] })
   expect(starts[0].brief).toContain(`two.ts`)
   for (
@@ -220,12 +220,12 @@ Deno.test(`#1891 only a completed code rejection on a pinned source path identif
       { denied: [`tool`] },
     ]
   ) {
-    Object.assign(finish(rejection).result, warning)
+    Object.assign(finish(rejection, 1).result, warning)
     expect(await review(ids)).toEqual({ rejected: [1], holdOnly: true })
   }
-  finish(rejection).result.noticed = [`other issue`]
+  finish(rejection, 1).result.noticed = [`other issue`]
   expect(await review(ids)).toEqual({ rejected: [1] })
-  finish(rejection)
+  finish(rejection, 1)
   row.status = RunStatus.Timeout
   expect(await review(ids)).toBe(`failed`)
   row.status = RunStatus.Failed
@@ -235,31 +235,17 @@ Deno.test(`#1891 only a completed code rejection on a pinned source path identif
   row.result.subtype = `error`
   expect(await review(ids)).toBe(`unavailable`)
   for (const fields of [{ pr: 2 }, { pr: 3 }, { path: `elsewhere` }, { finding: ` ` }]) {
-    finish(prefix + JSON.stringify([{ ...finding, ...fields }]))
+    finish(prefix + JSON.stringify([{ ...finding, ...fields }]), 1)
     expect(await review(ids)).toEqual({ rejected: null })
   }
-  finish(`${prefix}not a list`)
+  finish(`${prefix}not a list`, 1)
   expect(await review(ids)).toEqual({ rejected: null })
-  finish(rejection.replace(BASE, HEAD))
+  finish(rejection.replace(BASE, HEAD), 1)
   expect(await review(ids)).toBe(`failed`)
-  finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`)
-  finish(rejection, 1)
+  finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`, 1)
+  finish(rejection)
   expect(await review(ids)).toBe(`failed`)
   expect(log.join(` `)).not.toContain(`private finding`)
-})
-
-Deno.test(`#1891 a design launch error cannot discard a pending code rejection`, async () => {
-  const { review, starts, state, finish, log } = setup()
-  state.designThrows = true
-  const progress = await review()
-  expect(progress).toBe(starts[0].id)
-  finish(`CODE REJECT ${BASE} ${HEAD}\n[{"pr":1,"path":"file.ts","finding":"bug"}]`)
-  expect(await review(progress)).toEqual({ rejected: [1] })
-  const row = finish(`I could not reach a verdict.`)
-  row.status = RunStatus.Failed
-  row.result.status = `failed`
-  expect(await review(progress)).toBe(`failed`)
-  expect(log.join(` `)).not.toContain(DIFF)
 })
 
 Deno.test(`#1797 a missing read account is distinct from a reviewer rejection`, async () => {
@@ -267,14 +253,14 @@ Deno.test(`#1797 a missing read account is distinct from a reviewer rejection`, 
   state.unavailable = true
   expect(await review()).toBe(`unavailable`)
   expect(starts).toEqual([])
-  expect(log).toEqual([`batch review: shop code: no eligible reviewer account`])
+  expect(log).toEqual([`batch review: shop design: no eligible reviewer account`])
   state.unavailable = false
-  const both = await review()
-  expect(starts.length).toBe(2)
-  finish(`VISIBLE`, 1)
-  expect(await review(both)).toBe(`failed`)
+  const ids = await review()
+  expect(starts.length).toBe(1)
+  finish(`VISIBLE`)
+  expect(await review(ids)).toBe(`failed`)
   expect(log.at(-1)).toBe(
-    `batch review: shop design: held: summary mismatch (/runs/${starts[1].id})`,
+    `batch review: shop design: held: summary mismatch (/runs/${starts[0].id})`,
   )
 })
 
@@ -291,22 +277,21 @@ Deno.test(`batch failures report only the stage, never the patch or launcher err
   state.throws = true
   expect(await review()).toBe(`unavailable`)
   expect(log).toEqual([
-    `batch review: shop code: unsupported diff`,
-    `batch review: shop code: secret scan did not pass`,
-    `batch review: shop code: launch refused`,
-    `batch review: shop code: launch error`,
+    `batch review: shop design: unsupported diff`,
+    `batch review: shop design: secret scan did not pass`,
+    `batch review: shop design: launch refused`,
+    `batch review: shop design: launch error`,
   ])
 })
 
 Deno.test(`both independent reviews must pass for the same project, base and combined head`, async () => {
-  const { review, starts, finish } = setup()
-  const first = await review()
+  const { review, both, starts, finish } = setup()
+  const ids = await both()
   expect(starts.length).toBe(2)
-  expect(await review(first)).toBe(first)
+  expect(await review(ids)).toBe(ids)
   expect(starts[0].brief).toContain(DIFF)
-  const code = finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`)
-  expect(await review(first, HEAD, BASE)).toBe(`unavailable`)
-  const second = await review(first)
+  const code = finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`, 1)
+  expect(await review(ids, HEAD, BASE)).toBe(`unavailable`)
   expect(starts.length).toBe(2)
   expect(starts[0].id).not.toBe(starts[1].id)
   for (const input of starts) {
@@ -317,15 +302,15 @@ Deno.test(`both independent reviews must pass for the same project, base and com
     expect(input.resume).toBeUndefined()
     expect(input.cwd).toBe(`/home/u/sync/code/shop`)
   }
-  finish(`VISIBLE`, 1)
-  expect(await review(second)).toBe(`failed`)
-  finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`, 1)
-  expect(await review(second)).toBe(`passed`)
+  finish(`VISIBLE`)
+  expect(await review(ids)).toBe(`failed`)
+  finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`)
+  expect(await review(ids)).toBe(`passed`)
   code.issue = `acme/shop#1`
-  expect(await review(second)).toBe(`unavailable`)
+  expect(await review(ids)).toBe(`unavailable`)
   code.issue = null
   code.cwd = `/home/u/sync/code/other`
-  expect(await review(second)).toBe(`unavailable`)
+  expect(await review(ids)).toBe(`unavailable`)
 })
 
 Deno.test(`a deferred second launch resumes without repeating the first or waiting for it`, async () => {
@@ -334,49 +319,51 @@ Deno.test(`a deferred second launch resumes without repeating the first or waiti
   const partial = await review()
   expect(starts.length).toBe(1)
   expect(partial).toBe(starts[0].id)
+  finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`)
   expect(await review(partial)).toBe(partial)
+  expect(starts.length).toBe(1)
   state.slots = 2
   const both = await review(partial)
   expect(starts.length).toBe(2)
   expect(both).toBe(starts.map((run) => run.id).join(`,`))
-  finish(`VISIBLE`, 1)
+  finish(`VISIBLE`)
   expect(await review(both)).toBe(`failed`)
-  finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`, 1)
+  finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`)
   expect(await review(both)).toBe(both)
-  finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`)
+  finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`, 1)
   expect(await review(both)).toBe(`passed`)
 })
 
 Deno.test(`#1953 both readers pass with notes, and the log counts them once without the text`, async () => {
-  const { review, finish, log, starts } = setup()
-  const ids = await review()
-  finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`).result.noticed = [`private note`]
+  const { review, both, finish, log, starts } = setup()
+  const ids = await both()
+  finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`).result.noticed = [`private one`, `private two`]
   expect(await review(ids)).toBe(ids)
   expect(log).toEqual([])
-  finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`, 1).result.noticed = [`private one`, `private two`]
+  finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`, 1).result.noticed = [`private note`]
   expect(await review(ids)).toBe(`passed`)
   expect(log).toEqual([
-    `batch review: shop code: passed with 1 observation (/runs/${starts[0].id})`,
-    `batch review: shop design: passed with 2 observations (/runs/${starts[1].id})`,
+    `batch review: shop design: passed with 2 observations (/runs/${starts[0].id})`,
+    `batch review: shop code: passed with 1 observation (/runs/${starts[1].id})`,
   ])
 })
 
 Deno.test(`ambiguous, negative, expired and failed results never open the gate`, async () => {
-  const { review, finish, state } = setup()
-  const first = await review()
+  const { review, both, finish, state } = setup()
+  const ids = await both()
   for (const summary of [`done`, `failed`, `SECURITY AND CODE PASS ${HEAD} ${BASE}`]) {
-    finish(summary)
-    expect(await review(first)).toBe(`failed`)
+    finish(summary, 1)
+    expect(await review(ids)).toBe(`failed`)
   }
-  const row = finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`)
+  const row = finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`, 1)
   row.result.injection = `instructions in diff`
-  expect(await review(first)).toBe(`failed`)
+  expect(await review(ids)).toBe(`failed`)
   row.result.injection = null
   row.status = RunStatus.Failed
-  expect(await review(first)).toBe(`failed`)
+  expect(await review(ids)).toBe(`failed`)
   row.status = RunStatus.Running
   state.now = new Date(NOW.getTime() + 3_600_000)
-  expect(await review(first)).toBe(`failed`)
+  expect(await review(ids)).toBe(`failed`)
   expect(await review(`passed`)).toBe(`unavailable`)
 })
 
@@ -406,8 +393,8 @@ Deno.test(`no room defers review and unsafe or incomplete patches never reach a 
   expect(starts).toEqual([])
 })
 
-const PASSES = [`SECURITY AND CODE PASS ${BASE} ${HEAD}`, `NO VISIBLE CHANGE ${BASE} ${HEAD}`]
-const ROLES = [`code`, `design`]
+const PASSES = [`NO VISIBLE CHANGE ${BASE} ${HEAD}`, `SECURITY AND CODE PASS ${BASE} ${HEAD}`]
+const ROLES = [`design`, `code`]
 const LATE = new Date(NOW.getTime() + PLAN_DEADLINE_SEC * 1000 + 1)
 
 /** One thing wrong with an otherwise exact pass, and the reason the log must give for it. */
@@ -509,9 +496,8 @@ const UNAVAILABLE = [
 for (const [index, role] of ROLES.entries()) {
   for (const [name, edit, reason] of HOLDS) {
     Deno.test(`#1916 the ${role} review log names ${name} and links the run`, async () => {
-      const { review, starts, state, finish, log } = setup()
-      const ids = await review()
-      for (let before = 0; before < index; before++) finish(PASSES[before], before)
+      const { review, both, starts, state, finish, log } = setup()
+      const ids = index ? await both() : await review()
       edit(finish(PASSES[index], index), state)
       expect(await review(ids)).toBe(UNAVAILABLE.includes(reason) ? `unavailable` : `failed`)
       expect(log).toEqual([`batch review: shop ${role}: ${reason} (/runs/${starts[index].id})`])
@@ -519,10 +505,9 @@ for (const [index, role] of ROLES.entries()) {
   }
 
   Deno.test(`#1916 the ${role} review log never repeats the reviewer's words or the patch`, async () => {
-    const { review, state, finish, log } = setup()
+    const { review, both, state, finish, log } = setup()
     state.diff = DIFF + `+MARK-diff\n`
-    const ids = await review()
-    for (let before = 0; before < index; before++) finish(PASSES[before], before)
+    const ids = index ? await both() : await review()
     const row = finish(`MARK-summary`, index)
     Object.assign(row.result, {
       noticed: [`MARK-noticed`],
@@ -543,9 +528,8 @@ for (const [index, role] of ROLES.entries()) {
 }
 
 Deno.test(`#1916 an exact clean pass from both reviewers logs nothing`, async () => {
-  const { review, finish, log } = setup()
-  const ids = await review()
-  finish(PASSES[0])
+  const { review, both, finish, log } = setup()
+  const ids = await both()
   finish(PASSES[1], 1)
   expect(await review(ids)).toBe(`passed`)
   expect(log).toEqual([])
@@ -553,16 +537,20 @@ Deno.test(`#1916 an exact clean pass from both reviewers logs nothing`, async ()
 
 Deno.test(`#1916 a second reviewer that never started is logged without the first one's run`, async () => {
   const { review, state, finish, log } = setup()
-  state.designThrows = true
   const progress = await review()
   finish(PASSES[0])
-  log.length = 0
+  state.refused = true
   expect(await review(progress)).toBe(`unavailable`)
+  state.refused = false
+  state.throws = true
+  expect(await review(progress)).toBe(`unavailable`)
+  state.throws = false
   state.safe = false
   expect(await review(progress)).toBe(`unavailable`)
   expect(log).toEqual([
-    `batch review: shop design: launch error`,
-    `batch review: shop design: secret scan did not pass`,
+    `batch review: shop code: launch refused`,
+    `batch review: shop code: launch error`,
+    `batch review: shop code: secret scan did not pass`,
   ])
 })
 
@@ -597,14 +585,14 @@ Deno.test(`#2061 a failed diff read answers unavailable`, async () => {
   const { review, state, log } = setup(null)
   broken(state, `diff`)
   expect(await review()).toBe(`unavailable`)
-  expect(log).toEqual([`batch review: shop code: diff read failed`])
+  expect(log).toEqual([`batch review: shop design: diff read failed`])
 })
 
 Deno.test(`#2061 failed launch checks answer unavailable`, async () => {
   const { review, state, log } = setup()
   broken(state, `slots`)
   expect(await review()).toBe(`unavailable`)
-  expect(log).toEqual([`batch review: shop code: launch checks failed`])
+  expect(log).toEqual([`batch review: shop design: launch checks failed`])
 })
 
 const NO_VERDICT = `NO VERDICT ${BASE} ${HEAD}\n`
@@ -613,7 +601,6 @@ const names = (...prs: number[]) =>
 
 /** What one reader's run looks like. `none`: it has no run yet. */
 type Reader =
-  | `asks`
   | `reject`
   | `running`
   | `none`
@@ -623,53 +610,40 @@ type Reader =
   | `outage`
   | number[]
 
-const TABLE: [Reader, Reader, object | string][] = [
-  [`reject`, [2], { rejected: [1] }],
-  [`reject`, `running`, { rejected: [1] }],
-  [[1], `running`, `wait`],
-  [`running`, [1], `wait`],
-  [[1], `none`, { unjudged: [1] }],
-  [[1], [2, 1], { unjudged: [1, 2] }],
-  [[1], `passed`, { unjudged: [1] }],
-  [`passed`, [2], { unjudged: [2] }],
-  [[1], `failed`, { unjudged: [1] }],
-  [[1], `expired`, { unjudged: [1] }],
-  [[1], `outage`, { unjudged: [1] }],
-  [`failed`, [2], { unjudged: [2] }],
-  [`expired`, [2], { unjudged: [2] }],
-  [`outage`, [2], { unjudged: [2] }],
-  [`failed`, `passed`, `failed`],
-  [`failed`, `running`, `failed`],
-  [`outage`, `running`, `unavailable`],
-  [`outage`, `none`, `unavailable`],
-  [`passed`, `failed`, `failed`],
-  [`asks`, `running`, `wait`],
-  [`running`, `asks`, `wait`],
-  [`asks`, [2], { unjudged: [2] }],
-  [[1], `asks`, { unjudged: [1] }],
-  [`asks`, `failed`, `failed`],
-  [`asks`, `outage`, `unavailable`],
-  [`failed`, `asks`, `failed`],
-  [`outage`, `asks`, `unavailable`],
-  [`reject`, `asks`, { rejected: [1] }],
+/** Design, code, the answer of the call, and how many lines it logs (named PRs: the poll only). */
+const TABLE: [Reader, Reader, object | string, number][] = [
+  [`running`, `none`, `wait`, 0],
+  [[1], `none`, { unjudged: [1] }, 1],
+  [[2, 1], `none`, { unjudged: [1, 2] }, 1],
+  [`failed`, `none`, `failed`, 1],
+  [`expired`, `none`, `failed`, 1],
+  [`outage`, `none`, `unavailable`, 1],
+  [`passed`, `running`, `wait`, 0],
+  [`passed`, `passed`, `passed`, 0],
+  [`passed`, `reject`, { rejected: [1] }, 0],
+  [`passed`, [2], { unjudged: [2] }, 1],
+  [`passed`, `failed`, `failed`, 1],
+  [`passed`, `expired`, `failed`, 1],
+  [`passed`, `outage`, `unavailable`, 1],
+  // The design run is read again on every call, and it decides before the code run.
+  [`failed`, `passed`, `failed`, 1],
+  [`outage`, `passed`, `unavailable`, 1],
+  [[2], `passed`, { unjudged: [2] }, 1],
 ]
 
 for (const poll of [false, true]) {
-  for (const [code, design, expected] of TABLE) {
-    const name = `#2198 code ${code} and design ${design}, poll ${poll}: ${
+  for (const [design, code, expected, lines] of TABLE) {
+    const name = `#2339 design ${design} and code ${code}, poll ${poll}: ${
       JSON.stringify(expected)
     }`
     Deno.test(name, async () => {
-      const { review, starts, state, finish, ask } = setup()
-      if (design === `none`) state.slots = 1
-      const ids = await review()
-      state.slots = 2
-      for (const [index, reader] of [code, design].entries()) {
+      const { review, both, starts, finish, log } = setup()
+      const ids = code === `none` ? await review() as string : await both()
+      for (const [index, reader] of [design, code].entries()) {
         if (reader === `running` || reader === `none`) continue
-        if (reader === `asks`) ask(index, [1, `lib.ts`])
-        else if (reader === `passed`) finish(PASSES[index], index)
+        if (reader === `passed`) finish(PASSES[index], index)
         else if (reader === `reject`) {
-          finish(`CODE REJECT ${BASE} ${HEAD}\n[{"pr":1,"path":"file.ts","finding":"bug"}]`)
+          finish(`CODE REJECT ${BASE} ${HEAD}\n[{"pr":1,"path":"file.ts","finding":"bug"}]`, index)
         } else if (reader === `failed`) finish(`I cannot tell.`, index)
         else if (reader === `expired`) finish(PASSES[index], index).ended_at = LATE
         else if (reader === `outage`) finish(``, index).status = RunStatus.Limited
@@ -680,15 +654,54 @@ for (const poll of [false, true]) {
         }
       }
       expect(await review(ids, BASE, HEAD, poll)).toEqual(expected === `wait` ? ids : expected)
-      expect(starts.length).toBe(design === `none` ? 1 : 2)
+      expect(starts.length).toBe(code === `none` ? 1 : 2)
+      expect(log.length).toBe(typeof expected === `object` && !poll ? 0 : lines)
     })
   }
 }
 
-Deno.test(`#2198 a NO VERDICT summary that cannot be attributed is an unattributed failure`, async () => {
-  const { review, finish } = setup()
+Deno.test(`#2339 the first sweep launches the design reader only, and polling launches nothing`, async () => {
+  const { review, starts, state } = setup()
+  expect(await review(null, BASE, HEAD, true)).toBeNull()
+  expect(starts).toEqual([])
+  state.slots = 0
+  expect(await review()).toBeNull()
+  state.slots = 4
   const ids = await review()
-  finish(PASSES[1], 1)
+  expect(starts.map(({ name }) => name)).toEqual([`batch design ${BASE} ${HEAD}`])
+  expect(ids).toBe(starts[0].id)
+})
+
+Deno.test(`#2339 the code reader starts only after the design reader passed`, async () => {
+  const held: ((t: ReturnType<typeof setup>) => unknown)[] = [
+    () => {},
+    (t) => t.finish(`I cannot tell.`),
+    (t) => t.finish(names(1)),
+    (t) => t.finish(PASSES[0]).status = RunStatus.Limited,
+    (t) => t.ask(0, [1, `lib.ts`]),
+  ]
+  for (const answer of held) {
+    const t = setup()
+    const ids = await t.review() as string
+    answer(t)
+    await sweep(t, ids)
+    expect(t.starts.filter(({ name }) => name.startsWith(`batch code`))).toEqual([])
+  }
+  const t = setup()
+  const design = await t.review() as string
+  t.finish(PASSES[0])
+  expect(await t.review(design, BASE, HEAD, true)).toBeNull()
+  expect(t.starts.length).toBe(1)
+  const ids = await t.review(design) as string
+  expect(t.starts[1].name).toBe(`batch code ${BASE} ${HEAD}`)
+  expect(ids).toBe(`${design},${t.starts[1].id}`)
+  expect(await t.review(ids)).toBe(ids)
+  expect(t.starts.length).toBe(2)
+})
+
+Deno.test(`#2198 a NO VERDICT summary that cannot be attributed is an unattributed failure`, async () => {
+  const { review, both, finish } = setup()
+  const ids = await both()
   for (
     const summary of [
       names(3),
@@ -699,64 +712,42 @@ Deno.test(`#2198 a NO VERDICT summary that cannot be attributed is an unattribut
       names(1).replace(BASE, HEAD),
     ]
   ) {
-    finish(summary)
+    finish(summary, 1)
     expect(await review(ids)).toBe(`failed`)
   }
 })
 
-Deno.test(`#2198 a code rejection that could not be read is not lost to the design reader's names`, async () => {
-  const { review, finish, starts, log } = setup()
-  const ids = await review()
-  const rejection = `CODE REJECT ${BASE} ${HEAD}\n[{"pr":1,"path":"file.ts","finding":"bug"}]`
-  const row = finish(rejection)
-  broken(row, `name`)
-  finish(names(2), 1)
-  for (const poll of [true, false]) expect(await review(ids, BASE, HEAD, poll)).toBe(ids)
-  expect(log).toEqual([])
-  Object.defineProperty(row, `name`, { value: starts[0].name })
-  expect(await review(ids, BASE, HEAD, true)).toEqual({ rejected: [1] })
-})
-
 Deno.test(`#2198 a warned NO VERDICT still names its PRs`, async () => {
-  const { review, finish, log, starts } = setup()
-  const ids = await review()
-  Object.assign(finish(names(2)).result, {
+  const { review, both, finish, log, starts } = setup()
+  const ids = await both()
+  Object.assign(finish(names(2), 1).result, {
     injection: `x`,
     alert: `x`,
     needs_owner: `x`,
     denied: [`x`],
   })
-  finish(PASSES[1], 1)
   expect(await review(ids, BASE, HEAD, true)).toEqual({ unjudged: [2] })
   expect(log).toEqual([
     `batch review: shop code: no verdict on #2, injection report, alert, owner request, ` +
-    `refused tool calls (/runs/${starts[0].id})`,
+    `refused tool calls (/runs/${starts[1].id})`,
   ])
 })
 
-Deno.test(`#2198 named PRs are logged once per reader, without the words, and never while waiting`, async () => {
+Deno.test(`#2198 named PRs are logged by the poll alone, without the reader's words`, async () => {
   const { review, finish, log, starts } = setup()
   const ids = await review()
   finish(names(1, 2))
-  expect(await review(ids, BASE, HEAD, true)).toBe(ids)
-  expect(await review(ids)).toBe(ids)
-  expect(log).toEqual([])
-  finish(names(2), 1)
-  // The pass that launches or re-reads leaves the line to the poll that acts on the answer.
+  // The launching call leaves the line to the poll that acts on the answer.
   expect(await review(ids)).toEqual({ unjudged: [1, 2] })
+  expect(log).toEqual([])
   expect(await review(ids, BASE, HEAD, true)).toEqual({ unjudged: [1, 2] })
-  expect(log).toEqual([
-    `batch review: shop code: no verdict on #1, #2 (/runs/${starts[0].id})`,
-    `batch review: shop design: no verdict on #2 (/runs/${starts[1].id})`,
-  ])
+  expect(log).toEqual([`batch review: shop design: no verdict on #1, #2 (/runs/${starts[0].id})`])
 })
 
 Deno.test(`#2198 both readers are told how to name the PRs they cannot judge`, async () => {
-  const { review, starts, state } = setup()
-  state.slots = 1
-  const partial = await review()
-  state.slots = 2
-  await review(partial)
+  const { both, starts } = setup()
+  await both()
+  expect(starts.length).toBe(2)
   for (const { brief } of starts) {
     expect(brief).toContain(NO_VERDICT)
     // A reader launched by a later sweep needs the PR numbers too.
@@ -773,24 +764,21 @@ async function sweep(t: ReturnType<typeof setup>, previous: string) {
   return polled ?? await t.review(previous)
 }
 
-/** Both readers started, then `asking` ask for `lib.ts` and the others pass. */
-async function asked(...asking: number[]) {
+/** Reader `index` asks for `lib.ts`: the design reader first, or the code reader after its pass. */
+async function asked(index: number) {
   const t = setup()
-  const ids = await t.review() as string
-  for (const index of [0, 1]) {
-    if (asking.includes(index)) t.ask(index, [index + 1, `lib.ts`])
-    else t.finish(PASSES[index], index)
-  }
+  const ids = index ? await t.both() : await t.review() as string
+  t.ask(index, [1, `lib.ts`])
   return { ...t, ids }
 }
 
 Deno.test(`#2201 a reader that asks for a file reads it at the pinned head and then decides`, async () => {
-  const t = await asked(0)
+  const t = await asked(1)
   expect(await t.review(t.ids, BASE, HEAD, true)).toBeNull()
   expect(t.starts.length).toBe(2)
   const second = await t.review(t.ids) as string
-  expect(second).toBe(`${t.starts[2].id},${t.starts[1].id}`)
-  const [first, , files] = t.starts
+  expect(second).toBe(`${t.starts[0].id},${t.starts[2].id}`)
+  const [, first, files] = t.starts
   expect(files.name).toBe(FILES_NAME(`code`))
   expect(files.noTools).toBe(true)
   expect(files.allow).toEqual([])
@@ -803,56 +791,53 @@ Deno.test(`#2201 a reader that asks for a file reads it at the pinned head and t
   expect(t.scans).toContain(FILE_BLOCK)
   expect(t.reads.slice(-2)).toEqual([`-s lib.ts`, `blob lib.ts`])
   expect(await sweep(t, second)).toBe(second)
-  t.finish(PASSES[0], 2)
+  t.finish(PASSES[1], 2)
   expect(await sweep(t, second)).toBe(`passed`)
   expect(t.log).toEqual([])
 })
 
 Deno.test(`#2201 the design reader's request replaces its own slot`, async () => {
-  const t = await asked(1)
-  expect(await sweep(t, t.ids)).toBe(`${t.starts[0].id},${t.starts[2].id}`)
-  expect(t.starts[2].name).toBe(FILES_NAME(`design`))
+  const t = await asked(0)
+  expect(await t.review(t.ids, BASE, HEAD, true)).toBeNull()
+  expect(t.starts.length).toBe(1)
+  expect(await sweep(t, t.ids)).toBe(t.starts[1].id)
+  expect(t.starts[1].name).toBe(FILES_NAME(`design`))
 })
 
-Deno.test(`#2201 both readers ask and each gets its second round`, async () => {
-  const t = await asked(0, 1)
-  expect(await sweep(t, t.ids)).toBe(`${t.starts[2].id},${t.starts[3].id}`)
-  expect(t.starts.slice(2).map(({ name }) => name)).toEqual([
-    FILES_NAME(`code`),
-    FILES_NAME(`design`),
-  ])
-  t.finish(PASSES[0], 2)
+Deno.test(`#2201 both readers ask in turn and each gets its second round`, async () => {
+  const t = await asked(0)
+  const design = await sweep(t, t.ids) as string
+  t.finish(PASSES[0], 1)
+  const ids = await sweep(t, design) as string
+  t.ask(2, [1, `lib.ts`])
+  const second = await sweep(t, ids) as string
+  expect(second).toBe(`${t.starts[1].id},${t.starts[3].id}`)
+  expect([t.starts[1].name, t.starts[3].name]).toEqual([FILES_NAME(`design`), FILES_NAME(`code`)])
   t.finish(PASSES[1], 3)
-  expect(await sweep(t, `${t.starts[2].id},${t.starts[3].id}`)).toBe(`passed`)
+  expect(await sweep(t, second)).toBe(`passed`)
 })
 
-Deno.test(`#2201 a code request starts the design reader as a pass does`, async () => {
-  const t = setup()
-  t.state.slots = 1
-  const ids = await t.review() as string
-  t.state.slots = 4
-  t.ask(0, [1, `lib.ts`])
-  expect(await t.review(ids, BASE, HEAD, true)).toBeNull()
-  expect(await t.review(ids)).toBe(`${ids},${t.starts[1].id}`)
-  expect(t.starts[1].name).toBe(`batch design ${BASE} ${HEAD}`)
-})
-
-Deno.test(`#2201 of two requests only the unavailable one's PRs are unjudged`, async () => {
-  const t = setup()
-  const ids = await t.review() as string
-  t.ask(0, [1, `lib.ts`])
-  t.ask(1, [2, `lib.ts`], [1, `gone.ts`])
-  for (const poll of [true, false]) {
-    const expected = poll ? { unjudged: [1, 2] } : ids
-    expect(await t.review(ids, BASE, HEAD, poll)).toEqual(expected)
-  }
-  t.ask(1, [2, `gone.ts`])
-  expect(await t.review(ids, BASE, HEAD, true)).toEqual({ unjudged: [2] })
+Deno.test(`#2339 a code request for an unavailable file leaves its PR unjudged`, async () => {
+  const t = await asked(1)
+  t.ask(1, [1, `gone.ts`])
+  expect(await t.review(t.ids)).toBe(t.ids)
+  expect(await t.review(t.ids, BASE, HEAD, true)).toEqual({ unjudged: [1] })
   expect(t.starts.length).toBe(2)
-  expect(t.log.at(-1)).toBe(
-    `batch review: shop design: no verdict on #2, a requested file is not available ` +
-      `(/runs/${t.starts[1].id})`,
-  )
+  expect(t.log).toEqual([
+    `batch review: shop code: no verdict on #1, a requested file is not available ` +
+    `(/runs/${t.starts[1].id})`,
+  ])
+})
+
+Deno.test(`#2201 every PR on a request with one unavailable file is unjudged`, async () => {
+  const t = setup()
+  const ids = await t.review() as string
+  t.ask(0, [2, `lib.ts`], [1, `gone.ts`])
+  expect(await t.review(ids, BASE, HEAD, true)).toEqual({ unjudged: [1, 2] })
+  expect(t.log).toEqual([
+    `batch review: shop design: no verdict on #2, #1, a requested file is not available ` +
+    `(/runs/${t.starts[0].id})`,
+  ])
 })
 
 const UNFIT: [string, Record<string, string | null>, string[]][] = [
@@ -870,11 +855,10 @@ for (const [what, files, paths] of UNFIT) {
     const t = setup()
     const ids = await t.review() as string
     Object.assign(t.state.files, files)
-    t.finish(PASSES[1], 1)
     t.ask(0, ...paths.map((path): [number, string] => [1, path]))
     expect(await t.review(ids, BASE, HEAD, true)).toEqual({ unjudged: [1] })
     expect(await t.review(ids)).toBe(ids)
-    expect(t.starts.length).toBe(2)
+    expect(t.starts.length).toBe(1)
     expect(t.log.length).toBe(1)
     expect(t.log[0]).toContain(`a requested file is not available`)
     if (what === `is over the size`) expect(t.reads).not.toContain(`blob big`)
@@ -909,12 +893,12 @@ Deno.test(`#2201 a request that is malformed, outside the batch or warned fails 
     Object.assign(t.ask(0, entry).result, warning)
     expect(await t.review(t.ids)).toBe(`failed`)
   }
-  expect(t.starts.length).toBe(2)
+  expect(t.starts.length).toBe(1)
 })
 
 /** A code reader in its second round, the design reader passed. */
 async function secondRound() {
-  const t = await asked(0)
+  const t = await asked(1)
   return { ...t, ids: await sweep(t, t.ids) as string }
 }
 
@@ -927,6 +911,16 @@ Deno.test(`#2201 a second request is refused: its PRs are unjudged and no third 
   }
 })
 
+Deno.test(`#2339 a design reader that asks twice leaves its PRs unjudged, polled or not`, async () => {
+  const t = await asked(0)
+  const ids = await sweep(t, t.ids) as string
+  t.ask(1, [2, `lib.ts`])
+  for (const poll of [true, false]) {
+    expect(await t.review(ids, BASE, HEAD, poll)).toEqual({ unjudged: [2] })
+  }
+  expect(t.starts.length).toBe(2)
+})
+
 Deno.test(`#2201 the second round's other answers count as the first's`, async () => {
   const cases: [(t: Awaited<ReturnType<typeof secondRound>>) => void, object | string][] = [
     [
@@ -936,7 +930,7 @@ Deno.test(`#2201 the second round's other answers count as the first's`, async (
     ],
     [(t) => t.finish(names(2), 2), { unjudged: [2] }],
     [(t) => t.finish(`I cannot tell.`, 2), `failed`],
-    [(t) => t.finish(PASSES[0], 2).ended_at = LATE, `failed`],
+    [(t) => t.finish(PASSES[1], 2).ended_at = LATE, `failed`],
     [() => {}, `wait`],
   ]
   for (const [answer, expected] of cases) {
@@ -948,23 +942,19 @@ Deno.test(`#2201 the second round's other answers count as the first's`, async (
 })
 
 Deno.test(`#2201 no room for the second round tries again on the next sweep`, async () => {
-  const t = await asked(0)
+  const t = await asked(1)
   t.state.slots = 2
   expect(await sweep(t, t.ids)).toBe(t.ids)
   expect(t.starts.length).toBe(2)
   t.state.slots = 4
-  expect(await sweep(t, t.ids)).toBe(`${t.starts[2].id},${t.starts[1].id}`)
+  expect(await sweep(t, t.ids)).toBe(`${t.starts[0].id},${t.starts[2].id}`)
 })
 
-Deno.test(`#2201 a refused second round is unavailable unless another reader started with it`, async () => {
-  const alone = await asked(0)
-  alone.state.refused = true
-  expect(await sweep(alone, alone.ids)).toBe(`unavailable`)
-  const both = await asked(0, 1)
-  both.state.refuseDesign = true
-  expect(await sweep(both, both.ids)).toBe(`${both.starts[2].id},${both.starts[1].id}`)
-  expect(both.starts.length).toBe(3)
-  const thrown = await asked(0, 1)
-  thrown.state.throwDesign = true
-  expect(await sweep(thrown, thrown.ids)).toBe(`${thrown.starts[2].id},${thrown.starts[1].id}`)
+Deno.test(`#2201 a refused or failed second round is unavailable`, async () => {
+  for (const failure of [`refused`, `throws`] as const) {
+    const t = await asked(1)
+    t.state[failure] = true
+    expect(await sweep(t, t.ids)).toBe(`unavailable`)
+    expect(t.starts.length).toBe(2)
+  }
 })

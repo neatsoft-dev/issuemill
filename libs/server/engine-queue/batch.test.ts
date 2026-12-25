@@ -798,9 +798,10 @@ Deno.test(`#2201 a requested path is read from the commit, never the working cop
           result: { ...ANSWER, subtype: `success`, status, summary },
         })
       const request = JSON.stringify([{ pr: 1, path, finding: `its text` }])
-      answer(0, `failed`, `NEED FILES ${base} ${head}\n${request}`)
-      answer(1, `done`, `NO VISIBLE CHANGE ${base} ${head}`)
-      await review(ids)
+      answer(0, `done`, `NO VISIBLE CHANGE ${base} ${head}`)
+      const both = await review(ids)
+      answer(1, `failed`, `NEED FILES ${base} ${head}\n${request}`)
+      await review(both)
       return starts[2]?.brief
     }
     const brief = await secondBrief(`file`)

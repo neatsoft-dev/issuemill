@@ -68,7 +68,8 @@ export async function pollBatch(
     rejected.push({
       pr: `${repo}#${source.pr}`,
       head: source.head,
-      run: review.split(`,`)[0],
+      // The code reader's run: it starts last.
+      run: review.split(`,`).at(-1)!,
       base: plan.base,
       combined: plan.head,
       repairable: targets.length > 0 && !answer.holdOnly,

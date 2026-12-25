@@ -255,8 +255,9 @@ Deno.test(`#2201 a pull request lands in its batch after one request for a file`
   const { starts, answer } = realReview(f)
   await f.pass()
   const request = JSON.stringify([{ pr: 1, path: `libs/a.ts`, finding: `its caller` }])
-  answer(0, `NEED FILES ${base} ${head}\n${request}`, `failed`)
-  answer(1, `NO VISIBLE CHANGE ${base} ${head}`)
+  answer(0, `NO VISIBLE CHANGE ${base} ${head}`)
+  await f.pass()
+  answer(1, `NEED FILES ${base} ${head}\n${request}`, `failed`)
   await f.pass()
   expect(starts.length).toBe(3)
   expect(f.events).not.toContain(`publish`)
@@ -266,6 +267,41 @@ Deno.test(`#2201 a pull request lands in its batch after one request for a file`
   await f.pass()
   expect(f.events.slice(-3)).toEqual([`valid`, `merge`, `cleanup`])
   expect(f.singles()).toEqual([])
+})
+
+const roles = (starts: StartInput[]) => starts.map(({ name }) => name.split(` `)[1])
+
+Deno.test(`#2339 a design name leaves its PR out before any code reader, which reads the rest`, async () => {
+  const f = cannotJudge(2)
+  const { starts, answer } = realReview(f)
+  await f.pass()
+  expect(roles(starts)).toEqual([`design`])
+  const named = JSON.stringify([{ pr: 2, path: `file.ts`, finding: `visible` }])
+  answer(0, `NO VERDICT ${base} ${head}\n${named}`, `failed`)
+  await f.pass()
+  expect(f.plans).toEqual([[1, 2, 4], [1, 4]])
+  expect(roles(starts)).toEqual([`design`, `design`])
+  answer(1, `NO VISIBLE CHANGE ${base} ${head}`)
+  await f.pass()
+  expect(roles(starts)).toEqual([`design`, `design`, `code`])
+  expect(starts[2].brief).not.toContain(`{"pr":2,`)
+})
+
+Deno.test(`#2339 a code rejection hands the repair lead the code reader's run`, async () => {
+  const f = fixture()
+  const leads = fakeLeads()
+  f.ports.startLead = leads.startLead
+  const { starts, answer } = realReview(f)
+  await f.pass()
+  expect(roles(starts)).toEqual([`design`])
+  answer(0, `NO VISIBLE CHANGE ${base} ${head}`)
+  await f.pass()
+  const finding = JSON.stringify([{ pr: 1, path: `file.ts`, finding: `bug` }])
+  answer(1, `CODE REJECT ${base} ${head}\n${finding}`)
+  await f.pass()
+  await f.pass()
+  expect(leads.started[0].handoff).toContain(starts[1].id)
+  expect(leads.started[0].handoff).not.toContain(starts[0].id)
 })
 
 const codeRun = `01990000-0000-7000-8000-000000000001`
