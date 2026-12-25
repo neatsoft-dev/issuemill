@@ -154,6 +154,9 @@ when pushes are off. A test push is not good news, so the daily cap never holds 
 row has `done_at` set before the send, so a crash in between leaves it with `sent` empty and never
 sends it twice. A detail never shows the token nor a URL's `user:pass@`.
 
+The same poll then sends the decision pushes still owed
+([engine-asks.md](engine-asks.md#the-push)).
+
 All of this fails open: a write or read that fails is one `dispatcher:` log line (`push state not
 recorded`, `test pushes not read`, `test push <id> outcome not recorded`) and never stops the poll.
 

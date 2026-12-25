@@ -233,8 +233,9 @@ export interface DispatcherDeps {
   /** Brings the usage reading up to date, so the pass this poll may start can trust it. */
   refreshUsage(): Promise<void>
   /**
-   * Records the push state and sends the test pushes asked for (docs/engine-pushes.md, "Push state
-   * and test pushes"), on every poll, whether or not a pass runs; without it, nothing does.
+   * Records the push state, sends the test pushes asked for (docs/engine-pushes.md, "Push state
+   * and test pushes") and the decision pushes still owed (docs/engine-asks.md, "The push"), on
+   * every poll, whether or not a pass runs; without it, nothing does.
    */
   pushes?(): Promise<void>
   /** This poll's signals; throws when the mirror cannot be read. */

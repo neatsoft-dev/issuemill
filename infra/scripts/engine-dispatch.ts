@@ -92,6 +92,7 @@ import { claudeCommand } from "../../libs/domain/engine/account.ts"
 import { claudeAgent, offeredAccounts } from "../../libs/server/engine-runs/agent.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
+import { pushDueAsks } from "../../libs/server/engine-asks/+lib.ts"
 import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/+lib.ts"
 import { activeRuns, keptEnv, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { install, warnOwnerCasing } from "../../libs/server/engine-settings/install.ts"
@@ -287,8 +288,8 @@ export async function main(signal: AbortSignal): Promise<number> {
     ]
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)
-    const pushes = () =>
-      pushStatePoll({
+    const pushes = async () => {
+      await pushStatePoll({
         env: processEnv,
         readAccounts: hostReadAccounts(processEnv),
         store: pushStateStore(sql),
@@ -296,6 +297,15 @@ export async function main(signal: AbortSignal): Promise<number> {
         now: () => new Date(),
         log: console.error,
       })
+      await pushDueAsks({
+        sql,
+        push,
+        env: processEnv,
+        readAccounts: hostReadAccounts(processEnv),
+        now: () => new Date(),
+        log: console.error,
+      })
+    }
     const recordAccounts = accountsRecorder({
       signedIn: () => offeredAccounts(hostAccountFiles, home),
       save: saveAccounts(sql),

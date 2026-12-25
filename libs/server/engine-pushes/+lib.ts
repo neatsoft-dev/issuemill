@@ -9,5 +9,11 @@ export {
 } from "./push.ts"
 export { gitleaksScan, type SecretScan } from "./scan.ts"
 export { type Pusher, pusher, sendPush } from "./send.ts"
-export { ntfyHost } from "./settings.ts"
-export { pushStatePoll, pushStateStore, readPushStatus, requestTestPush } from "./state.ts"
+export { ntfyHost, pushTarget } from "./settings.ts"
+export {
+  pushStatePoll,
+  pushStateStore,
+  readPushStatus,
+  requestTestPush,
+  safeDetail,
+} from "./state.ts"

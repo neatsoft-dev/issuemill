@@ -11,7 +11,7 @@ import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { codeProject } from "@server/engine-settings/install.ts"
 import type { Pusher } from "@server/engine-pushes/+lib.ts"
-import { answerLink, type AskInput, AskInputType, askPush, recordAsk } from "./ask.ts"
+import { answerLink, type AskInput, AskInputType, pushAsk, recordAsk } from "./ask.ts"
 
 /** What the command needs. */
 export interface AskCliDeps {
@@ -79,8 +79,9 @@ export function askArgs(args: readonly string[], runId: string | null, cwd: stri
 
 /**
  * Records one ask (see {@link askArgs}); inside a run (`ENGINE_RUN_ID` holds a run id) it names
- * the run. A repeat ({@link recordAsk}) adds nothing; a new decision sends one push. A bad
- * argument answers exit code 2 and records nothing.
+ * the run. A repeat ({@link recordAsk}) adds nothing; a new decision sends one push, and one that
+ * does not go out stays owed to the dispatcher. A bad argument answers exit code 2 and records
+ * nothing.
  */
 export async function main(args: readonly string[], deps: AskCliDeps): Promise<AskCliOutcome> {
   const checkedId = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? ``)
@@ -94,6 +95,7 @@ export async function main(args: readonly string[], deps: AskCliDeps): Promise<A
   const id = await recordAsk(deps.sql, deps.now(), ask)
   if (!id) return { code: 0, body: { success: true, output: `already asked` } }
   if (ask.kind !== `decision`) return { code: 0, body: { success: true, output: { id } } }
-  const push = await deps.push(askPush(ask.project, ask.question, answerLink(deps.env)), runId)
+  const link = answerLink(deps.env)
+  const push = await pushAsk(deps.sql, deps.push, { id, ...ask }, link, runId)
   return { code: 0, body: { success: true, output: { id, push } } }
 }

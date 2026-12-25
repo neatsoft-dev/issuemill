@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { askCli, QUESTION_MAX, recordAsk } from "@server/engine-asks/+lib.ts"
+import { askCli, pushDueAsks, QUESTION_MAX, recordAsk } from "@server/engine-asks/+lib.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
 import { RunMode } from "@domain/engine"
 import { RunEventKind, runFiles } from "@server/engine-runs/run.ts"
@@ -65,6 +65,7 @@ function world(sql: postgres.Sql): World {
       fetch: ntfy.fetch,
       readAccounts: () => Promise.resolve(ACCOUNTS),
       scan: () => Promise.resolve(true),
+      sleep: () => Promise.resolve(),
     }),
   })
   return { deps, ntfy, files, env }
@@ -414,5 +415,220 @@ Deno.test(`engine:ask with a bad argument exits 2 and records nothing`, async ()
     expect((await askCli([`--kind`, `decision`, `Ship?`], cliDeps(w))).code).toBe(2)
     expect(await asks(sql)).toEqual([])
     expect(w.ntfy.taken).toEqual([])
+  })
+})
+
+/** `minutes` after {@link T0}, when an ask recorded at T0 is due from 10 on. */
+const after = (minutes: number) => new Date(T0.getTime() + minutes * 60_000)
+
+/** One dispatcher poll at `at`, with the pushes it tried and the lines it logged. */
+async function poll(w: World, at: Date) {
+  const tried: string[] = []
+  const logged: string[] = []
+  await pushDueAsks({
+    sql: w.deps.sql,
+    push: (push, runId) => {
+      tried.push(push.body)
+      return w.deps.push(push, runId)
+    },
+    env: w.deps.env,
+    readAccounts: () => Promise.resolve(ACCOUNTS),
+    now: () => at,
+    log: (line) => logged.push(line),
+  })
+  return { tried, logged }
+}
+
+const DECIDE = { ...ASK, kind: `decision`, question: `Ship v2?`, options: DECISION.options }
+const BODY = `Ship v2?\nAnswer: https://rm.example.com/`
+const DUE = { push_due_at: after(10) }
+const NOT_OWED = { push_due_at: null }
+const QUIET = { tried: [], logged: [] }
+
+const due = (sql: postgres.Sql) => sql`SELECT push_due_at FROM asks ORDER BY id`
+
+/** Asks the decision through `engine:ask` while ntfy fails, then brings ntfy up again. */
+async function failedPush(w: World): Promise<void> {
+  w.ntfy.status = 500
+  await askCli([`--kind`, `decision`, `--option`, `Ship`, `Ship`, `v2?`], cliDeps(w))
+  w.ntfy.status = 200
+  w.ntfy.taken.length = 0
+}
+
+Deno.test(`a decision whose push went out owes none and is never pushed again`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await askCli([`--kind`, `decision`, `--option`, `Ship`, `Ship`, `v2?`], cliDeps(w))
+    expect(await due(sql)).toEqual([NOT_OWED])
+    for (const minutes of [10, 60]) expect(await poll(w, after(minutes))).toEqual(QUIET)
+    expect(w.ntfy.taken).toHaveLength(1)
+  })
+})
+
+Deno.test(`a failed engine:ask push is sent once by a later poll, not before it is due`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await failedPush(w)
+    expect(await due(sql)).toEqual([DUE])
+    expect(await poll(w, after(9))).toEqual(QUIET)
+    expect(await poll(w, after(10))).toEqual({ tried: [BODY], logged: [] })
+    expect(w.ntfy.taken.map((taken) => [taken.title, taken.body])).toEqual([
+      [`seed: decision needed`, BODY],
+    ])
+    expect(await pushRows(sql)).toEqual([
+      { kind: PushKind.Ask, title: `seed: decision needed`, run_id: null },
+    ])
+    expect(await due(sql)).toEqual([NOT_OWED])
+    for (const minutes of [11, 60]) expect(await poll(w, after(minutes))).toEqual(QUIET)
+    expect(w.ntfy.taken).toHaveLength(1)
+  })
+})
+
+Deno.test(`a run's finish whose push failed is pushed later, about that run`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await runWith(w, { status: `blocked`, decision: DECISION })
+    w.ntfy.status = 500
+    await finish(w.deps, id)
+    expect(await due(sql)).toEqual([DUE])
+    w.ntfy.status = 200
+    w.ntfy.taken.length = 0
+    await poll(w, after(10))
+    expect(w.ntfy.taken.map((taken) => [taken.title, taken.body])).toEqual([
+      [`seed: decision needed`, BODY],
+    ])
+    expect(await pushRows(sql)).toEqual([
+      { kind: PushKind.Ask, title: `seed: decision needed`, run_id: id },
+    ])
+    expect(await due(sql)).toEqual([NOT_OWED])
+  })
+})
+
+Deno.test(`while ntfy stays down a decision is tried once in 10 minutes and logged`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await failedPush(w)
+    w.ntfy.status = 500
+    const down = await poll(w, after(10))
+    expect(down.tried).toEqual([BODY])
+    expect(down.logged).toEqual([
+      expect.stringMatching(/^dispatcher: decision push not sent, tried again in 10 minutes: ./),
+    ])
+    expect(await due(sql)).toEqual([{ push_due_at: after(20) }])
+    for (const minutes of [11, 19]) expect(await poll(w, after(minutes))).toEqual(QUIET)
+    w.ntfy.status = 200
+    expect(await poll(w, after(20))).toEqual({ tried: [BODY], logged: [] })
+    expect(await poll(w, after(40))).toEqual(QUIET)
+  })
+})
+
+Deno.test(`a decision recorded by a process that died is pushed once when due`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await recordAsk(sql, T0, DECIDE)
+    expect(await poll(w, after(9))).toEqual(QUIET)
+    expect(await poll(w, after(10))).toEqual({ tried: [BODY], logged: [] })
+    expect(await poll(w, after(30))).toEqual(QUIET)
+    expect(w.ntfy.taken).toHaveLength(1)
+  })
+})
+
+for (const column of [`closed_at`, `answered_at`]) {
+  Deno.test(`a failed push is not sent once the ask's ${column} is set`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await failedPush(w)
+      await sql`UPDATE asks SET ${sql(column)} = ${after(1)}`
+      expect(await poll(w, after(10))).toEqual(QUIET)
+      expect(w.ntfy.taken).toEqual([])
+    })
+  })
+}
+
+Deno.test(`a live answer holds a failed push back until it is undone`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await failedPush(w)
+    await sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by)
+      SELECT ${uuidV7()}, id, 'done', 1 FROM asks`
+    expect(await poll(w, after(10))).toEqual(QUIET)
+    await sql`UPDATE ask_answers SET undone_at = ${after(11)}`
+    expect(await poll(w, after(12))).toEqual({ tried: [BODY], logged: [] })
+  })
+})
+
+const UNSENDABLE: [string, (env: Map<string, string>) => void][] = [
+  [`pushes are off`, (env) => env.delete(`ENGINE_NTFY_TOPIC`)],
+  [`the target is unsafe`, (env) => env.set(`ENGINE_NTFY_TOPIC`, `real-topic`)],
+]
+
+for (const [when, change] of UNSENDABLE) {
+  Deno.test(`while ${when} polls try and log nothing, and the push goes once after`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await failedPush(w)
+      change(w.env)
+      for (const minutes of [10, 20, 30]) expect(await poll(w, after(minutes))).toEqual(QUIET)
+      expect(await due(sql)).toEqual([DUE])
+      expect(w.ntfy.taken).toEqual([])
+      w.env.set(`ENGINE_NTFY_TOPIC`, SETTINGS.ENGINE_NTFY_TOPIC)
+      expect(await poll(w, after(31))).toEqual({ tried: [BODY], logged: [] })
+      expect(w.ntfy.taken).toHaveLength(1)
+    })
+  })
+}
+
+Deno.test(`an ask that is no decision is never owed a push`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await recordAsk(sql, T0, ASK)
+    await recordAsk(sql, T0, { ...ASK, kind: `injection` })
+    expect(await due(sql)).toEqual([NOT_OWED, NOT_OWED])
+    expect(await poll(w, after(60))).toEqual(QUIET)
+  })
+})
+
+Deno.test(`a decision that was there before pushes were owed is not pushed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await sql`INSERT INTO asks (id, project, source, kind, question, created_at)
+      VALUES (${uuidV7()}, 'seed', 'ask:session', 'decision', 'Old?', ${T0})`
+    expect(await poll(w, after(60))).toEqual(QUIET)
+  })
+})
+
+Deno.test(`with ntfy down a poll tries only the oldest due decision, then sends both`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await recordAsk(sql, after(1), { ...DECIDE, question: `Second?` })
+    await recordAsk(sql, T0, { ...DECIDE, question: `First?` })
+    w.ntfy.status = 500
+    const down = await poll(w, after(15))
+    expect(down.tried).toEqual([`First?\nAnswer: https://rm.example.com/`])
+    expect(down.logged).toHaveLength(1)
+    w.ntfy.status = 200
+    // The first waits out its 10 minutes; the second was never claimed.
+    expect((await poll(w, after(16))).tried).toEqual([`Second?\nAnswer: https://rm.example.com/`])
+    expect((await poll(w, after(25))).tried).toEqual([`First?\nAnswer: https://rm.example.com/`])
+  })
+})
+
+Deno.test(`one poll sends every due decision while ntfy is up`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await recordAsk(sql, T0, { ...DECIDE, question: `First?` })
+    await recordAsk(sql, after(1), { ...DECIDE, question: `Second?` })
+    expect((await poll(w, after(15))).tried).toHaveLength(2)
+    expect(await due(sql)).toEqual([NOT_OWED, NOT_OWED])
+  })
+})
+
+Deno.test(`two polls at the same time send one push`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await failedPush(w)
+    const polls = await Promise.all([poll(w, after(10)), poll(w, after(10))])
+    expect(polls.flatMap((one) => one.tried)).toEqual([BODY])
+    expect(w.ntfy.taken).toHaveLength(1)
   })
 })

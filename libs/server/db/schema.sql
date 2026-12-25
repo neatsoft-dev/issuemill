@@ -2918,6 +2918,8 @@ CREATE TABLE asks (
     answered_at TIMESTAMPTZ(3),
     closed_at TIMESTAMPTZ(3),
     commented_at TIMESTAMPTZ(3),
+    -- When a decision's push is next tried; NULL means no push is owed.
+    push_due_at TIMESTAMPTZ(3),
     CONSTRAINT asks_source_kind_question_key UNIQUE (source, kind, question)
 );
 

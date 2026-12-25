@@ -4,7 +4,7 @@ How the new engine records what waits on the owner: a decision, an action, a rep
 as the old engine's asks do ([spy4x/ringmaster-prototype#181](https://github.com/spy4x/ringmaster-prototype/issues/181)).
 An ended run's answer and `engine:ask` add them to the `asks` table.
 The tick mirrors what waits on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new decision sends one
-push.
+push, tried again until ntfy takes it.
 
 The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
 `asks` table every open GitHub ask (source `github:`), every open ask raised by `engine:ask` (source
@@ -92,6 +92,16 @@ Answer: https://<DOMAIN>/
 The link is the panel's Now page on `DOMAIN`, over `http` when `ENV=dev`. Without a usable
 `DOMAIN`, the line names Now's "Needs you" card instead.
 
+A push that does not go out is not lost. A new decision is due 10 minutes after it is recorded
+(`asks.push_due_at`), and a push that ntfy takes clears the time. On every poll the
+[dispatcher](engine-queue.md#when-a-pass-runs) sends the due ones, oldest first, while the ask is
+open and has no answer; an answer that is undone makes it due again. The first push that fails ends
+that poll with one `dispatcher:` log line, and its ask is tried again 10 minutes later. While pushes
+are off or the [guard](engine-pushes.md#settings) refuses the target, the dispatcher tries and logs
+nothing, and the decision goes out once pushes work. A decision is pushed once, except when the
+process dies, or the database fails, between ntfy taking the push and the time being cleared: then
+it is pushed a second time.
+
 ## The table
 
 `asks` (`2026_12_16_0010_engine_asks.sql`) has the columns of the mirrored `engine_asks`: the
@@ -99,6 +109,8 @@ project, the issue, the run, the source, the kind, the question, the options (JS
 `detail` each), the context, and when it was made, answered, closed and commented on. One row per
 source, kind and question: the unique key is why a question is at most 500 characters, which keeps
 its index entry under Postgres's limit in any script. Ids are UUID version 7.
+`push_due_at` (`t_2026_12_25_060802_ask_push_due.sql`) is when a decision's push is next tried; it
+is empty when none is owed, as on every other kind and every ask older than the column.
 
 ## Inbox triage
 

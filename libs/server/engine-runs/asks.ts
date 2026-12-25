@@ -7,7 +7,7 @@
 import type postgres from "postgres"
 import { type DecisionOption, readRunResult } from "@domain/engine"
 import { codeProject } from "@server/engine-settings/install.ts"
-import { type AskKind, askPush, clipQuestion, recordAsk } from "@server/engine-asks/+lib.ts"
+import { type AskKind, clipQuestion, pushAsk, recordAsk } from "@server/engine-asks/+lib.ts"
 import type { Pusher, PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { type Run, RunStatus } from "./run.ts"
 
@@ -62,8 +62,9 @@ export interface RunAsksOutcome {
 }
 
 /**
- * Records `run`'s asks; a new decision sends one push, linking `link`. An ask that exists already
- * adds and sends nothing, so a second call changes nothing.
+ * Records `run`'s asks; a new decision sends one push, linking `link`, and one that does not go
+ * out stays owed to the dispatcher. An ask that exists already adds and sends nothing, so a second
+ * call changes nothing.
  */
 export async function recordRunAsks(
   sql: postgres.Sql,
@@ -78,7 +79,7 @@ export async function recordRunAsks(
     if (!id) continue
     outcome.ids.push(id)
     if (ask.kind === `decision`) {
-      outcome.pushes.push(await push(askPush(ask.project, ask.question, link), run.id))
+      outcome.pushes.push(await pushAsk(sql, push, { id, ...ask }, link, run.id))
     }
   }
   return outcome
