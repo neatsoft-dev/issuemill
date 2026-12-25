@@ -267,6 +267,90 @@ describe(`engine chat store`, () => {
     expect(data.retryError.value).toBeNull()
   })
 
+  /** Each way a question fails, asked in the chat open now. */
+  const FAILURES = [
+    {
+      name: `question`,
+      fail: (made: ReturnType<typeof store>) => {
+        const lost = made.data.send(`One`)
+        return async () => {
+          made.sends.at(-1)!.refuse(new Error(`socket closed`))
+          await lost
+        }
+      },
+      error: (made: ReturnType<typeof store>) => made.data.sendError.value,
+    },
+    {
+      name: `retry`,
+      fail: (made: ReturnType<typeof store>) => {
+        const lost = made.data.retry(B)
+        return async () => {
+          made.retries.at(-1)!.refuse(new Error(`socket closed`))
+          await lost
+        }
+      },
+      error: (made: ReturnType<typeof store>) => made.data.retryError.value,
+    },
+  ]
+
+  for (const { name, fail, error } of FAILURES) {
+    it(`shows a failed ${name} on its own chat only, also after asking in another`, async () => {
+      const made = store()
+      const closeA = made.data.open({ chat: A })
+      const answer = fail(made)
+      closeA()
+      const closeB = made.data.open({ chat: B })
+      await answer()
+      expect(error(made)).toBeNull()
+      const answerB = fail(made)
+      await answerB()
+      closeB()
+      made.data.open({ chat: A })
+      expect(error(made)).toEqual({ message: null })
+    })
+
+    it(`keeps a ${name}'s failure that arrived on no chat page until its chat is left`, async () => {
+      const made = store()
+      const closeA = made.data.open({ chat: A })
+      const answer = fail(made)
+      closeA()
+      await answer()
+      made.data.open({ chat: B })()
+      made.data.open({ chat: A })
+      expect(error(made)).toEqual({ message: null })
+      made.data.open({ chat: B })
+      made.data.open({ chat: A })
+      expect(error(made)).toBeNull()
+    })
+
+    it(`forgets a failed ${name} on sign-out`, async () => {
+      const made = store()
+      made.data.open({ chat: A })
+      await fail(made)()
+      made.data.reset()
+      made.data.open({ chat: A })
+      expect(error(made)).toBeNull()
+    })
+  }
+
+  it(`changes nothing when a retry ends after sign-out`, async () => {
+    const { data, retries } = store()
+    data.open({ chat: A })
+    const refused = data.retry(B)
+    data.reset()
+    data.open({ chat: A })
+    retries[0].refuse(new Error(`socket closed`))
+    await refused
+    expect(data.retryError.value).toBeNull()
+    const recorded = data.retry(B)
+    data.reset()
+    data.open({ chat: A })
+    void data.retry(RUN)
+    retries[1].settle()
+    await recorded
+    expect([data.asked.value, data.retrying.value]).toEqual([null, true])
+  })
+
   it(`asks the API for the chats about one run only when given one`, () => {
     expect(engineChatsPath(null)).toBe(`/api/engine/chats`)
     expect(engineChatsPath(RUN)).toBe(`/api/engine/chats?run=${RUN}`)

@@ -2,6 +2,7 @@ import { signal } from "@preact/signals"
 import { useEffect, useMemo } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
+import { projectLabel } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
 import { runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { LEAD_LIMIT_ID, ProjectScreen } from "@ui/project-screen.tsx"
@@ -33,9 +34,9 @@ export const projectPageActions = signal<
   { focusLeadLimit(): void; openStopAll(): void; stopAll: boolean } | null
 >(null)
 
-/** Whether "Stop all runs" asks for confirmation now, and whether its stops are on their way. */
-const stopConfirm = signal(false)
-const stopping = signal(false)
+/** The project whose "Stop all runs" asks for confirmation now, and those with stops on the way. */
+const stopConfirm = signal<string | null>(null)
+const stopping = signal<ReadonlySet<string>>(new Set())
 
 /**
  * The project name in a page's address. The router decodes only what `decodeURI` does, so a name
@@ -127,21 +128,30 @@ async function assignGroup(account: ProjectAccount, group: string, name: string,
   })
 }
 
+/** What "Stop all runs" calls, swapped in tests. */
+export const stopAllCalls: { request: typeof stopProjectRuns } = {
+  request: (project, runs) => stopProjectRuns(project, runs),
+}
+
 /** Asks each of the project's runs going now to wrap up and stop, then says how that went. */
 async function stopAll(project: string): Promise<void> {
-  stopping.value = true
+  if (stopping.peek().has(project)) return
+  stopping.value = new Set(stopping.peek()).add(project)
   try {
-    const result = await stopProjectRuns(project, store.overview.peek()?.running ?? [])
+    const result = await stopAllCalls.request(project, store.overview.peek()?.running ?? [])
     const message = stopAllMessage(result, languages.translator.peek())
+    // The toast may show on another project's page, so it names its project.
     toasts[message.tone]({
-      title: appText(`Project.stopAll`),
+      title: projectLabel(project),
       body: message.text,
       dataE2E: `project-stop-toast`,
     })
     void store.refresh()
   } finally {
-    stopping.value = false
-    stopConfirm.value = false
+    const others = new Set(stopping.peek())
+    others.delete(project)
+    stopping.value = others
+    if (stopConfirm.peek() === project) stopConfirm.value = null
   }
 }
 
@@ -165,7 +175,7 @@ export function ProjectView({ name }: { name: string }) {
     leadLimit.dispose()
     account.dispose()
     review.dispose()
-    stopConfirm.value = false
+    stopConfirm.value = null
     toasts.remove(LEAD_LIMIT_TOAST)
     toasts.remove(ACCOUNT_TOAST)
     toasts.remove(REVIEW_TOAST)
@@ -178,7 +188,7 @@ export function ProjectView({ name }: { name: string }) {
   useEffect(() => {
     projectPageActions.value = {
       focusLeadLimit,
-      openStopAll: () => stopConfirm.value = canStop,
+      openStopAll: () => stopConfirm.value = canStop ? project : null,
       stopAll: canStop,
     }
   }, [canStop])
@@ -206,9 +216,9 @@ export function ProjectView({ name }: { name: string }) {
         )}
       review={{ pending: review.pending.value, message: review.message.value }}
       onReview={(on) => void changeReview(review, on)}
-      stopConfirm={stopConfirm.value}
-      onStopConfirm={(open) => stopConfirm.value = open}
-      stopping={stopping.value}
+      stopConfirm={stopConfirm.value === project}
+      onStopConfirm={(open) => stopConfirm.value = open ? project : null}
+      stopping={stopping.value.has(project)}
       onStopAll={() => void stopAll(project)}
       runHref={runPath}
       onOpenUrl={openUrl}

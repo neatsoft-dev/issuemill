@@ -14,9 +14,10 @@ import { memoryLocation } from "wouter-preact/memory-location"
 import type { EngineRunPage } from "@domain/engine"
 import { UserMFAStatus, UserRole } from "@domain/identity"
 import { engineRunStore } from "../state/engine-run.ts"
+import { runForm } from "../state/run-forms.ts"
 import { MessageFailure } from "../state/run-message.ts"
 import { sessionState } from "../state/session.ts"
-import { messageCalls, messageDraft, messageError, RunView } from "./RunView.tsx"
+import { messageCalls, RunView } from "./RunView.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
 const NAMES = [
@@ -150,6 +151,7 @@ describe(`RunView`, () => {
       await settle()
       expect(engineRunStore.run.value?.status).toBe(`running`)
       await act(() => (find(root, `engine-run-message`) as HTMLButtonElement).click())
+      const { messageDraft, messageError } = runForm(ID)
       await act(() => void (messageDraft.value = `Hold on`))
       const readsBefore = api.reads
       const form = find(root, `engine-run-message-form`) as HTMLFormElement

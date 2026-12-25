@@ -56,7 +56,8 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
 - **Stop all runs** asks first, then asks each of this project's runs going now to wrap up and
   stop (the command `engine.run.stop` with `{ id, "now": false }`). Only the new engine's runs can
   be stopped; any other run answers "No such run", and the toast says
-  how many could not be stopped, that those keep going, and how to try again.
+  how many could not be stopped, that those keep going, and how to try again. The toast is titled
+  with the project, and a stop that answers on another project's page leaves its dialog alone.
 
 The page shows nothing for 300 ms, then skeletons; a failed read gives each section its own error
 with "Try again". A refusal (401 or 403) says the server refused, not to check the connection. When

@@ -99,6 +99,9 @@ them.
 - A failed send, going offline or the run ending keeps the draft. A send refused because the run
   ended reads the run again. Once the run ends, the form goes and the draft stays in a notice with
   **Copy instructions**.
+- Each run keeps its own draft, open form and send error while the app stays open, until sign-out:
+  a send that answers after you moved on shows its result on the run it was sent to. A form with
+  nothing written in it is closed when you come back.
 - An ended run, a mirror run and the admin app's page show the messages only: no action and no
   form.
 
@@ -130,7 +133,8 @@ the header's "More actions" menu, behind the message action, still on `s`. It op
 The page shows a confirmed stop at once, without waiting for the next read. A run that had already
 ended says "This run had already ended. Nothing was stopped."; any other failure stays under the
 dialog's text. A stop goes through the project page's `stopRun` call
-([engine runs, "From the API"](engine-runs.md#from-the-api)).
+([engine runs, "From the API"](engine-runs.md#from-the-api)). A stop that answers after you left its
+run's page changes no other run's dialog: its toast names the run, and a failure shows there.
 
 The data: `stop` is the stop asked of a run of the new engine (`askedAt`, the graceful stop's
 `deadline`, or `now: true`), `null` when none was, and `stoppable` is true only for a run of the

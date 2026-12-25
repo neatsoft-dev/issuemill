@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals"
-import { useEffect } from "preact/hooks"
+import { useEffect, useMemo } from "preact/hooks"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { Redirect, useLocation } from "wouter-preact"
 import { useFormat } from "@spy4x/preact-ui/format"
@@ -8,11 +8,13 @@ import type { EngineRunPage } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine, type UserRole } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { EngineRunScreen, focusMessageField, type StopKind } from "@ui/engine-run-screen.tsx"
+import { useWhen } from "@ui/engine-parts.tsx"
+import { EngineRunScreen, focusMessageField } from "@ui/engine-run-screen.tsx"
 import {
   messageOffered,
   runIssueHref,
   runPrHref,
+  runTitle,
   stopAsked,
   stopOffered,
   wrappingUp,
@@ -22,6 +24,7 @@ import { chatAboutPath, RINGMASTER_PATHS, runPath, SCREEN_PATHS } from "@ui/prog
 import { engineAnswers } from "../state/engine-answers.ts"
 import { engineRunStore } from "../state/engine-run.ts"
 import { MessageFailure, requestMessage } from "../state/run-message.ts"
+import { closeEmptyForm, runForm } from "../state/run-forms.ts"
 import { requestStop } from "../state/run-stop.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
@@ -80,20 +83,6 @@ const network = createOnlineStatus()
 /** Whether the open run's live timeline follows new entries; the page and `.` both change it. */
 const following = signal(true)
 
-/** Whether the Stop dialog is open, the stop on its way, and why the dialog's last one failed. */
-const stopDialog = signal(false)
-const stopping = signal<StopKind | null>(null)
-const stopError = signal<string | null>(null)
-
-/**
- * The message form: whether it is open, the text written so far, whether it is on its way, and
- * why the last send failed. The draft stays through a failure, going offline and the run ending.
- */
-const messageOpen = signal(false)
-export const messageDraft = signal(``)
-const messaging = signal(false)
-export const messageError = signal<MessageFailure | `offline` | null>(null)
-
 /** What {@link sendMessage} calls: the API and the run's read, swapped in tests. */
 export interface SendMessageDependencies {
   request: typeof requestMessage
@@ -108,7 +97,9 @@ export const messageCalls: SendMessageDependencies = {
 /**
  * Sends the trimmed `text` to run `id`. Offline, it does not try and says so; sent, the draft
  * clears and the run reads again so the message shows in the timeline; failed, the draft stays,
- * and a refusal because the run ended reads the run again so the page shows it ended.
+ * and a refusal because the run ended reads the run again so the page shows it ended. All of it
+ * is written to run `id`'s own form, whatever page is open by then. The draft stays through a
+ * failure, going offline and the run ending.
  */
 export async function sendMessage(
   id: string,
@@ -116,6 +107,7 @@ export async function sendMessage(
   online: boolean,
   dependencies: SendMessageDependencies = messageCalls,
 ) {
+  const { messaging, messageError, messageDraft } = runForm(id)
   if (messaging.peek()) return
   if (!online) {
     messageError.value = `offline`
@@ -138,44 +130,57 @@ export async function sendMessage(
   }
 }
 
+/** What the page's stop calls, swapped in tests. */
+export const stopCalls: { request: typeof requestStop } = {
+  request: (id, now) => requestStop(id, now),
+}
+
 /** The present for the countdown while the run wraps up; it moves once a second only then. */
 const clock = signal(Date.now())
-
-/** The one toast that says how a stop went; a later stop replaces it. */
-const STOP_TOAST = `run-stop`
 
 /**
  * Asks `run` to stop, wrap up or `now`, and says how that went: a stop that landed shows on the
  * page at once and in a toast, a run that had ended closes the dialog with its refusal's text, and a
- * failure stays under the dialog's text, or in a toast when it came from the countdown's Stop now.
+ * failure stays under the dialog's text, or in a toast when that dialog is not open: it came from
+ * the countdown's Stop now, or the person left the page. Only `run`'s own dialog is touched.
  */
 async function stop(
   run: EngineRunPage,
   now: boolean,
+  title: string,
   time: (at: string) => string,
   t: Translator<string>,
 ) {
+  const { stopDialog, stopping, stopError } = runForm(run.id)
   if (stopping.peek() !== null) return
   stopping.value = now ? `now` : `wrap`
   stopError.value = null
+  // The toast may show on another page, so it names its run as the run's page is headed, and no
+  // other run's replaces it. A toast's title is a plain string, so the run's own words are isolated
+  // for their direction. The app's words may hold isolated parts already, and a second pair of
+  // marks around those would hide their direction.
+  const toast = {
+    id: `run-stop-${run.id}`,
+    title: title.includes(`\u2068`) ? title : `\u2068${title}\u2069`,
+    dataE2E: `engine-run-stop-toast`,
+  }
   try {
-    const outcome = await requestStop(run.id, now)
+    const outcome = await stopCalls.request(run.id, now)
     if (outcome.kind === `failed`) {
       const body = outcome.message ?? t.t(`RunStop.failed`)
       if (stopDialog.peek()) stopError.value = body
-      else toasts.error({ id: STOP_TOAST, body, dataE2E: `engine-run-stop-toast` })
+      else toasts.error({ ...toast, body })
       return
     }
     stopDialog.value = false
     if (outcome.kind === `ended`) {
-      const body = outcome.message ?? t.t(`RunStop.ended`)
-      toasts.info({ id: STOP_TOAST, body, dataE2E: `engine-run-stop-toast` })
+      toasts.info({ ...toast, body: outcome.message ?? t.t(`RunStop.ended`) })
     } else {
       engineRunStore.applyStop(run.id, outcome.stop)
       const body = outcome.stop.deadline === null
         ? t.t(`RunStop.stopped`)
         : stopAsked(run, time(outcome.stop.deadline), t)
-      toasts.success({ id: STOP_TOAST, body, dataE2E: `engine-run-stop-toast` })
+      toasts.success({ ...toast, body })
     }
     void engineRunStore.refresh()
   } finally {
@@ -195,20 +200,23 @@ export function RunView({ id }: { id: string }) {
   const operator = canOpenAdmin(sessionState.value.user?.role)
   const [, navigate] = useLocation()
   const format = useFormat()
+  const when = useWhen()
   const t = useAppText()
   useEffect(() => operator ? engineRunStore.open(id) : undefined, [operator, id])
   useEffect(() => network.watch(), [])
   // Gone offline: read again, so the device's copy answers and the page says what it shows is one.
   const online = network.online.value
   useEffect(() => void (online || engineRunStore.refresh()), [online])
-  // Another run's page starts by following its timeline, with no Stop dialog or message open.
+  useMemo(() => closeEmptyForm(id), [id])
+  const form = runForm(id)
+  // A run's page starts by following its timeline, with no Stop dialog open. Closing the dialog as
+  // the page is left also sends a late failure to a toast. A message form with a draft stays open.
   useEffect(() => {
     following.value = true
-    stopDialog.value = false
-    stopError.value = null
-    messageOpen.value = false
-    messageDraft.value = ``
-    messageError.value = null
+    return () => {
+      form.stopDialog.value = false
+      form.stopError.value = null
+    }
   }, [id])
   const run = engineRunStore.run.value
   const pr = run ? runPrHref(run) : null
@@ -227,7 +235,7 @@ export function RunView({ id }: { id: string }) {
         message: canMessage,
         openMessage: () => {
           if (!canMessage) return
-          if (!messageOpen.peek()) messageOpen.value = true
+          if (!form.messageOpen.peek()) form.messageOpen.value = true
           else requestAnimationFrame(() => focusMessageField(document))
         },
         pr,
@@ -235,7 +243,7 @@ export function RunView({ id }: { id: string }) {
         live,
         toggleFollowing: () => following.value = !following.peek(),
         stop: canStop,
-        openStop: () => stopDialog.value = canStop,
+        openStop: () => form.stopDialog.value = canStop,
         previous: previousId !== null,
         next: nextId !== null,
         openPrevious: () => previousId && navigate(runPath(previousId)),
@@ -269,29 +277,31 @@ export function RunView({ id }: { id: string }) {
       onFollowingChange={(next) => following.value = next}
       // Only an administrator may message a run (the API refuses anyone else).
       onMessage={steer ? (text) => void sendMessage(id, text, network.online.peek()) : undefined}
-      messageOpen={messageOpen.value}
-      onMessageOpen={(open) => messageOpen.value = open}
-      messageDraft={messageDraft.value}
+      messageOpen={form.messageOpen.value}
+      onMessageOpen={(open) => form.messageOpen.value = open}
+      messageDraft={form.messageDraft.value}
       onMessageDraft={(text) => {
-        messageDraft.value = text
-        if (messageError.peek() === MessageFailure.Invalid) messageError.value = null
+        form.messageDraft.value = text
+        if (form.messageError.peek() === MessageFailure.Invalid) form.messageError.value = null
       }}
-      messaging={messaging.value}
-      messageError={messageError.value === null
+      messaging={form.messaging.value}
+      messageError={form.messageError.value === null
         ? null
-        : t.t(MESSAGE_FAILURE_TEXT[messageError.value])}
-      messageEnded={messageError.value === MessageFailure.Ended}
+        : t.t(MESSAGE_FAILURE_TEXT[form.messageError.value])}
+      messageEnded={form.messageError.value === MessageFailure.Ended}
       onCopyDraft={async (text) => {
         if (await copyToClipboard(text)) toasts.success({ body: t.t(`RunMessage.copied`) })
       }}
-      onStop={steer ? (now) => run && void stop(run, now, format.time, t) : undefined}
-      stopDialog={stopDialog.value}
+      onStop={steer
+        ? (now) => run && void stop(run, now, runTitle(run, when(run.startedAt), t), format.time, t)
+        : undefined}
+      stopDialog={form.stopDialog.value}
       onStopDialog={(open) => {
-        stopDialog.value = open
-        stopError.value = null
+        form.stopDialog.value = open
+        form.stopError.value = null
       }}
-      stopping={stopping.value}
-      stopError={stopError.value}
+      stopping={form.stopping.value}
+      stopError={form.stopError.value}
       // Read every tick; the first render after a stop lands runs before the timer starts.
       now={wrapping ? Math.max(clock.value, Date.now()) : undefined}
       onAnswer={(row, input) => void answer(row, input, { toast: true })}

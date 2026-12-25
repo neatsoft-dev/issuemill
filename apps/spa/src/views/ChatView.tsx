@@ -15,12 +15,16 @@ const draft = signal(``)
 /** A run's id from `?run=`: any UUID, as the API takes it; anything else is no run, so the context falls back to None. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** Asks `text` through the store; once it is recorded, the draft clears and a new chat opens. */
+/**
+ * Asks `text` through the store; once it is recorded, the draft clears if it still is that text,
+ * and a new chat opens if its new chat page still is the one open.
+ */
 async function ask(text: string, navigate: (to: string) => void, isNew: boolean): Promise<void> {
+  const from = engineChatStore.openKey()
   const sent = await engineChatStore.send(text)
   if (!sent) return
-  draft.value = ``
-  if (isNew) navigate(chatPath(sent.chatId))
+  if (draft.peek().trim() === text) draft.value = ``
+  if (isNew && engineChatStore.openKey() === from) navigate(chatPath(sent.chatId))
 }
 
 /**

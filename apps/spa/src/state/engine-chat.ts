@@ -7,7 +7,7 @@
  *
  * @module
  */
-import { signal } from "@preact/signals"
+import { computed, type Signal, signal } from "@preact/signals"
 import {
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_TYPES,
@@ -137,6 +137,7 @@ const askedRun = (target: { run: string | null; context: ChatContextName }) =>
 /**
  * Chat's state: the open chat (`null` until its first read), the chats list of a new chat's page,
  * why the last read failed, the chat's id when there is no such chat, and the question on its way.
+ * Why a question or a retry failed is kept for the page it was asked on and shown on that page only.
  * It reads only while a chat page is open (`open` returns the close), so the mirror's hints cost
  * nothing elsewhere. An answer for another page, older than a later read, or arriving after the
  * page closed or the person signed out, is dropped. A failed read keeps what is shown, unless the
@@ -152,9 +153,15 @@ export function createEngineChatStore(
   const error = signal<string | null>(null)
   const missing = signal<string | null>(null)
   const sending = signal(false)
-  const sendError = signal<ChatSendError | null>(null)
   const retrying = signal(false)
-  const retryError = signal<ChatSendError | null>(null)
+  /** The key of `target`, for the errors below to follow the page open. */
+  const current = signal<string | null>(null)
+  const sendErrors = signal<ReadonlyMap<string, ChatSendError>>(new Map())
+  const retryErrors = signal<ReadonlyMap<string, ChatSendError>>(new Map())
+  const sendError = computed(() => sendErrors.value.get(current.value ?? ``) ?? null)
+  const retryError = computed(() => retryErrors.value.get(current.value ?? ``) ?? null)
+  /** An error of `target`'s page arrived while that page was closed, so nobody saw it yet. */
+  let unseen = false
   /** The turn this page just asked, so the screen can move focus to its answer once. */
   const asked = signal<string | null>(null)
   /** The draft's image, which stays while the person moves between chat pages, like its text. */
@@ -232,20 +239,43 @@ export function createEngineChatStore(
     }
   }
 
+  /** Keeps `error` for page `key`, or forgets that page's with `null`. */
+  function keep(
+    errors: Signal<ReadonlyMap<string, ChatSendError>>,
+    key: string,
+    error: ChatSendError | null,
+  ): void {
+    const next = new Map(errors.peek())
+    if (error) next.set(key, error)
+    else next.delete(key)
+    errors.value = next
+    if (error && !isOpen() && key === current.peek()) unseen = true
+  }
+
+  /** The key of the chat page open now, `null` while none is. */
+  const openKey = (): string | null => isOpen() ? current.peek() : null
+
   /** A chat page opened: read now, and on every refresh until the returned close runs. */
   function open(next: ChatTarget): () => void {
-    if (target === null || targetKey(target) !== targetKey(next)) {
+    const key = targetKey(next)
+    if (current.peek() !== key) {
+      // An error seen on the page being left is gone with it.
+      const left = current.peek()
+      if (left !== null && !unseen) {
+        keep(sendErrors, left, null)
+        keep(retryErrors, left, null)
+      }
       // Another page: drop what the last one showed, so it never stands in for this one.
       reads++
       chat.value = null
       list.value = null
       error.value = null
       missing.value = null
-      sendError.value = null
-      retryError.value = null
       // `asked` stays: a new chat's question opens that chat's page, which focuses its answer.
       target = next
+      current.value = key
     }
+    unseen = false
     opened++
     void refresh()
     let closed = false
@@ -344,7 +374,8 @@ export function createEngineChatStore(
   /**
    * Asks `text`: a follow-up in the open chat, or a new chat in the new chat page's context.
    * Refuses a second question while one is on its way. A recorded question reads the open chat
-   * again; a refusal keeps the API's words in `sendError`, and no answer at all keeps `null` words.
+   * again; a refusal keeps the API's words in the asking page's `sendError`, and no answer at all
+   * keeps `null` words.
    * An upload in flight is waited for, and its failure or cancel asks nothing; the question
    * carries the stored image, whose own failures show in `imageError`. An image the server says is
    * gone is dropped, and the page still open is read again.
@@ -353,7 +384,8 @@ export function createEngineChatStore(
     const open = target
     if (sending.peek() || open === null) return null
     sending.value = true
-    sendError.value = null
+    const key = targetKey(open)
+    keep(sendErrors, key, null)
     const started = session
     try {
       const failed = upload && await upload.done
@@ -388,9 +420,9 @@ export function createEngineChatStore(
         void refresh()
         return null
       }
-      sendError.value = {
+      keep(sendErrors, key, {
         message: cause instanceof RealtimeRequestError && cause.message ? cause.message : null,
-      }
+      })
       return null
     } finally {
       if (started === session) sending.value = false
@@ -400,24 +432,28 @@ export function createEngineChatStore(
   /**
    * Asks turn `turnId` again after its run ended without an answer. Refuses a second retry while
    * one is on its way. A recorded retry reads the open chat again and marks the turn as asked, so
-   * focus moves to its new answer; a refusal keeps the API's words in `retryError`, and no answer
-   * at all keeps `null` words.
+   * focus moves to its new answer; a refusal keeps the API's words in that chat's `retryError`, and
+   * no answer at all keeps `null` words.
    */
   async function retry(turnId: string): Promise<void> {
     const open = target
     if (retrying.peek() || open === null || !(`chat` in open)) return
     retrying.value = true
-    retryError.value = null
+    const key = targetKey(open)
+    keep(retryErrors, key, null)
+    const started = session
     try {
       await dependencies.retry(turnId)
+      if (started !== session) return
       asked.value = turnId
       void refresh()
     } catch (cause) {
-      retryError.value = {
+      if (started !== session) return
+      keep(retryErrors, key, {
         message: cause instanceof RealtimeRequestError && cause.message ? cause.message : null,
-      }
+      })
     } finally {
-      retrying.value = false
+      if (started === session) retrying.value = false
     }
   }
 
@@ -434,9 +470,11 @@ export function createEngineChatStore(
     error.value = null
     missing.value = null
     sending.value = false
-    sendError.value = null
+    current.value = null
+    sendErrors.value = new Map()
+    retryErrors.value = new Map()
+    unseen = false
     retrying.value = false
-    retryError.value = null
     asked.value = null
   }
 
@@ -455,6 +493,7 @@ export function createEngineChatStore(
     attach,
     removeImage,
     isOpen,
+    openKey,
     refresh,
     readHistory,
     open,
