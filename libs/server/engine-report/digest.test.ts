@@ -17,7 +17,7 @@ import {
 } from "./digest.ts"
 import { renamer } from "@server/engine-queue/aliases.ts"
 import { OBSTACLES_MAX } from "./obstacles.ts"
-import { FULL, QUIET, RUNS } from "./testing/facts.ts"
+import { FULL, NOW, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
 
 Deno.test(`a day with every section gives the old engine's text`, () => {
@@ -485,4 +485,45 @@ Deno.test(`a renamed repository's Seed lag is shown under its current name`, () 
       ...renameDigest(QUIET, (name) => name),
       seedLags: [{ repo: `acme/store`, behind: 3 }],
     })
+})
+
+const MINUTE = 60_000
+
+Deno.test(`each repository's merge wait gets a line between bottlenecks and stood still`, () => {
+  const mergeWaits = [
+    { repo: `acme/seed`, merged: 48, gated: 48, medianMs: 1146 * MINUTE, p90Ms: 1578 * MINUTE },
+    { repo: `acme/memory`, merged: 20, gated: 11, medianMs: MINUTE, p90Ms: 12 * MINUTE },
+    { repo: `acme/shop`, merged: 2, gated: 0, medianMs: null, p90Ms: null },
+  ]
+  const standstills = [{ group: `Acme`, startedAt: NOW, endedAt: null, causes: [`x`] }]
+  const text = digestText({ ...FULL, standstills, mergeWaits })
+  expect(text).toContain([
+    ``,
+    ``,
+    `Wait from passed gate to merge`,
+    `- acme/seed: 48 merged, median 19.1 h, 90th percentile 26.3 h`,
+    `- acme/memory: 20 merged, 11 with a passed gate, median 1 min, 90th percentile 12 min`,
+    `- acme/shop: 2 merged, none with a passed gate`,
+    ``,
+    `Stood still`,
+  ].join(`\n`))
+  expect(text.indexOf(`\nBottlenecks\n`)).toBeLessThan(text.indexOf(`\nWait from passed gate`))
+})
+
+Deno.test(`a wait that rounds to 60 minutes prints as hours`, () => {
+  const wait = (medianMs: number, p90Ms: number) => ({
+    ...QUIET,
+    mergeWaits: [{ repo: `acme/a`, merged: 1, gated: 1, medianMs, p90Ms }],
+  })
+  expect(digestText(wait(0, 59.4 * MINUTE))).toContain(`median 0 min, 90th percentile 59 min`)
+  expect(digestText(wait(59.5 * MINUTE, 90 * MINUTE)))
+    .toContain(`median 1.0 h, 90th percentile 1.5 h`)
+})
+
+Deno.test(`merge waits that could not be read say so, and none read adds no section`, () => {
+  expect(digestText({ ...QUIET, mergeWaits: null })).toContain(
+    `\n\nWait from passed gate to merge\n- the merged pull requests could not be read\n`,
+  )
+  expect(digestText({ ...QUIET, mergeWaits: [] })).toBe(QUIET_TEXT)
+  expect(digestText(QUIET)).toBe(QUIET_TEXT)
 })

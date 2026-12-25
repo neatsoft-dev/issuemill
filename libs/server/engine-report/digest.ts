@@ -14,6 +14,7 @@ import {
   outcomesLine,
 } from "./outcomes.ts"
 import { OBSTACLES_MAX } from "./obstacles.ts"
+import type { MergeWait } from "./merge-waits.ts"
 import type { DigestStretch } from "./standstills.ts"
 import { install } from "@server/engine-settings/install.ts"
 import type { Rename } from "@server/engine-queue/aliases.ts"
@@ -120,6 +121,11 @@ export interface Digest {
   slow: SlowStep[]
   /** Open `p1-tooling` issues in every repository of the owner's; `null` when gh could not list them. */
   obstacles: Obstacle[] | null
+  /**
+   * Per repository, the PRs merged in the window and their wait from passed gate to merge
+   * (`readMergeWaits`); `null` when they could not be read, missing when not read or none.
+   */
+  mergeWaits?: MergeWait[] | null
   todayMicros: number
   /** The sum of the group limits in dollars (`readLimitsSum`). */
   limitsUsd: number
@@ -451,6 +457,27 @@ function bottlenecks(d: Digest): string[] {
   return out
 }
 
+/** A wait as the report prints it: whole minutes under an hour, from there hours. */
+function waited(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  return minutes < 60 ? `${minutes} min` : `${(minutes / 60).toFixed(1)} h`
+}
+
+/** Each repository's merged PRs and their wait from passed gate to merge, when any merged. */
+function mergeWaits(d: Digest): string[] {
+  const lines = d.mergeWaits === null
+    ? [`- the merged pull requests could not be read`]
+    : (d.mergeWaits ?? []).map(({ repo, merged, gated, medianMs, p90Ms }) => {
+      if (medianMs === null || p90Ms === null) {
+        return `- ${repo}: ${merged} merged, none with a passed gate`
+      }
+      const some = gated < merged ? `${gated} with a passed gate, ` : ``
+      return `- ${repo}: ${merged} merged, ${some}median ${waited(medianMs)}, ` +
+        `90th percentile ${waited(p90Ms)}`
+    })
+  return lines.length > 0 ? [``, `Wait from passed gate to merge`, ...lines] : []
+}
+
 /** A time as the report prints it, such as `2026-12-21 13:04 UTC`. */
 function minute(at: Date): string {
   return `${at.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`
@@ -525,8 +552,8 @@ function runs(d: Digest): string[] {
 
 /**
  * `d` with renamed repositories under their current names in every field the engine wrote. What an
- * agent or a person wrote stays word for word, and `obstacles` come from GitHub under current
- * names already.
+ * agent or a person wrote stays word for word, and `obstacles` and `mergeWaits` come from GitHub
+ * under current names already.
  */
 export function renameDigest(d: Digest, rename: Rename): Digest {
   const all = (texts: string[]) => texts.map(rename)
@@ -574,9 +601,10 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
  * The report: since when deploys stopped, each red main that holds merges for long and each day
  * with no retro, when read, then how the lead runs ended, then achievements, spend against the
  * group limits' sum and the goal metric, failures, waiting items with what they wait on, open
- * `p1-tooling` obstacles, how far each app is behind Seed, bottlenecks, the stretches in which a
- * group stood still, whether the loop is paused, one section per group when they were read, and each
- * run of the window with its notes. What a run wrote is quoted with its id (see {@link quoted}).
+ * `p1-tooling` obstacles, how far each app is behind Seed, bottlenecks, each repository's wait from
+ * passed gate to merge, the stretches in which a group stood still, whether the loop is paused, one
+ * section per group when they were read, and each run of the window with its notes. What a run
+ * wrote is quoted with its id (see {@link quoted}).
  */
 export function digestText(d: Digest): string {
   return [
@@ -596,6 +624,7 @@ export function digestText(d: Digest): string {
     ...obstacles(d),
     ...seedLags(d),
     ...bottlenecks(d),
+    ...mergeWaits(d),
     ...standstills(d),
     ``,
     d.paused ? `The loop is paused: ${quoted(null, d.paused)}` : `The loop is running.`,

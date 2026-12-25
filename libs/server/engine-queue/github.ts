@@ -223,12 +223,12 @@ const GATE_FIELDS = `title url author { __typename login } headRefOid
   closingIssuesReferences(first: 100) {
     nodes { number repository { name owner { login } } } pageInfo { hasNextPage }
   }`
-const Actor = type({
+export const Actor = type({
   __typename: `'Bot' | 'EnterpriseUserAccount' | 'Mannequin' | 'Organization' | 'User'`,
   login: `string > 0`,
 }).or(`null`)
 // GraphQL's Bot.login lacks the [bot] suffix gh adds. Never treat it as a user.
-const user = (actor: typeof Actor.infer) =>
+export const user = (actor: typeof Actor.infer) =>
   actor?.__typename === `User` ? { login: actor.login } : null
 const GateNode = type({
   author: Actor,

@@ -25,6 +25,11 @@ export interface ReportCliDeps {
   read(since: Date, now: Date): Promise<Omit<Digest, `obstacles` | `memory` | `worktrees`>>
   /** The open `p1-tooling` issues, or `null` when they could not be read. */
   obstacles(): Promise<Obstacle[] | null>
+  /**
+   * Each repository's merged PRs and their waits (`readMergeWaits`), or `null` when they could not
+   * be read, as when this fails; left out, the report says nothing of them.
+   */
+  mergeWaits?(since: Date, now: Date): Promise<Digest[`mergeWaits`]>
   /** The memory checkout's state, or `null` when git could not read it; left out, it is skipped. */
   memory?(): Promise<MemoryState | null>
   /**
@@ -141,6 +146,8 @@ export async function main(
     const standstills = await Promise.resolve().then(() => deps.standstills?.(since, now))
       .catch(() => undefined)
     const seedLags = await Promise.resolve().then(() => deps.seedLags?.()).catch(() => undefined)
+    const mergeWaits = await Promise.resolve().then(() => deps.mergeWaits?.(since, now))
+      .catch(() => null)
     facts = {
       ...read,
       obstacles,
@@ -152,6 +159,7 @@ export async function main(
       ...missedRetros?.length ? { missedRetros } : {},
       ...standstills?.length ? { standstills } : {},
       ...seedLags?.length ? { seedLags } : {},
+      ...mergeWaits === null || mergeWaits?.length ? { mergeWaits } : {},
     }
     shown = rename ? renameDigest(facts, rename) : facts
     text = digestText(shown)

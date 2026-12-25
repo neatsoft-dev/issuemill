@@ -1,7 +1,7 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
-import { findGatePassed, gatePassedHead } from "./gate-sweep.ts"
+import { findGatePassed, gatePassedAt, gatePassedHead } from "./gate-sweep.ts"
 import { ghCli } from "./github.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { TEXT_MAX } from "./refs.ts"
@@ -454,4 +454,12 @@ Deno.test(`a sweep for a renamed repository takes the name the engine registers`
   const fake = renamed()
   const result = await findGatePassed(ghCli(fake.exec), [`tally`], `acme/tally`)
   expect(result.found.map(({ pr }) => pr)).toEqual([`acme/tally#485`])
+})
+
+Deno.test(`gatePassedAt gives when the gate first passed on the named head`, () => {
+  const at = (head: string, createdAt: string) => ({ ...passed(head), createdAt })
+  const comments = [at(OLD, `2026-12-01T01:00:00Z`), at(HEAD, `2026-12-01T02:00:00Z`)]
+  expect(gatePassedAt([...comments, at(HEAD, `2026-12-01T03:00:00Z`)], HEAD))
+    .toBe(`2026-12-01T02:00:00Z`)
+  expect(gatePassedAt(comments, `c`.repeat(40))).toBeNull()
 })

@@ -2,10 +2,10 @@
  * `deno task engine:report [--since <duration>] [--store]`: the new engine's daily report from the
  * mirror tables (docs/engine-report.md). Without `--store` it only reads; with it, it stores the
  * digest as a `digests` row. It pushes nothing. Wires the command to this host: Postgres
- * from the `DB_*` variables, `gh` for the obstacles and `git` for the memory checkout. With
- * `--store` it starts the summary's read run through the run
- * lifecycle, which launches the run's unit with `systemd-run`. Prints the report and exits with the
- * command's code. It runs no program but `gh`, `gitleaks`, `git`, `systemctl` and `systemd-run`.
+ * from the `DB_*` variables, `gh` for the obstacles and merge waits and `git` for the memory
+ * checkout. With `--store` it starts the summary's read run through the run lifecycle, which
+ * launches the run's unit with `systemd-run`. Prints the report and exits with the command's code. It
+ * runs no program but `gh`, `gitleaks`, `git`, `systemctl` and `systemd-run`.
  *
  * @module
  */
@@ -26,6 +26,7 @@ import { readSeedLags } from "../../libs/server/engine-queue/seed-sync.ts"
 import { main as reportCli, type ReportCliDeps } from "../../libs/server/engine-report/cli.ts"
 import { readGroupSections } from "../../libs/server/engine-report/groups.ts"
 import { memoryDir, readMemory } from "../../libs/server/engine-report/memory.ts"
+import { readMergeWaits } from "../../libs/server/engine-report/merge-waits.ts"
 import { readMissedRetros } from "../../libs/server/engine-report/missed-retros.ts"
 import { readObstacles } from "../../libs/server/engine-report/obstacles.ts"
 import { readDigest } from "../../libs/server/engine-report/read.ts"
@@ -65,6 +66,7 @@ export function hostReportDeps(
     now: () => new Date(),
     read: (since, now) => readDigest(sql, since, now),
     obstacles: () => readObstacles(exec),
+    mergeWaits: (since, now) => readMergeWaits(exec, since, now),
     memory: () => readMemory(exec, memoryDir()),
     worktrees: async () => {
       const home = env.get(`HOME`)

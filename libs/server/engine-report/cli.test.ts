@@ -358,3 +358,37 @@ Deno.test(`each app's Seed lag is stored, and a reader that fails or finds none 
   w.deps.seedLags = () => Promise.reject(new Error(`unreadable`))
   expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
 })
+
+Deno.test(`the window's merge waits are printed and stored, and none leaves them out`, async () => {
+  const w = world(QUIET)
+  const asked: Date[][] = []
+  const waits = [{ repo: `acme/shop`, merged: 2, gated: 0, medianMs: null, p90Ms: null }]
+  w.deps.mergeWaits = (since, now) => {
+    asked.push([since, now])
+    return Promise.resolve(waits)
+  }
+  expect((await main([`--store`], w.deps)).text)
+    .toContain(`- acme/shop: 2 merged, none with a passed gate`)
+  expect(asked).toEqual([[new Date(NOW.getTime() - 86_400_000), NOW]])
+  expect(w.stored[0].facts.mergeWaits).toEqual(waits)
+  expect((await main([`--since`, `6h`], w.deps)).text)
+    .toContain(`- acme/shop: 2 merged, none with a passed gate`)
+  expect(asked[1]).toEqual([new Date(NOW.getTime() - 6 * 3_600_000), NOW])
+  w.deps.mergeWaits = () => Promise.resolve([])
+  await main([`--store`], w.deps)
+  expect(`mergeWaits` in w.stored[1].facts).toBe(false)
+})
+
+Deno.test(`merge waits that fail to read print and store that they could not be read`, async () => {
+  for (
+    const fail of [() => Promise.resolve(null), () => Promise.reject(new Error(`gone`)), () => {
+      throw new Error(`no`)
+    }]
+  ) {
+    const w = world(QUIET)
+    w.deps.mergeWaits = fail
+    const outcome = await main([`--store`], w.deps)
+    expect(outcome.text).toContain(`- the merged pull requests could not be read`)
+    expect(w.stored[0].facts.mergeWaits).toBeNull()
+  }
+})

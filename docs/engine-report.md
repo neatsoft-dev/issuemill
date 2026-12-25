@@ -32,7 +32,7 @@ from this instance as well:
   engines, and counts once, as the mirror's.
 - Today's spend and the sum of the group limits (item 2 below), the slowest steps, which the
   [transcript import](engine-import.md) writes (item 6 below), and, while a project is live, the
-  engine's own pause (item 8 below), and the groups with their limits and holds (item 9 below).
+  engine's own pause (item 9 below), and the groups with their limits and holds (item 10 below).
 
 The report goes to no push: the owner reads it in the panel ([The push](#the-push)).
 
@@ -136,14 +136,27 @@ Then, in this order, each section only when it has something:
    read`. A reader that fails leaves the section out. The report files no sync issue.
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
    steps.
-7. **Stood still**: each stretch of 3 hours or more in which a group
+7. **Wait from passed gate to merge**: one line per repository of the owner where a pull request
+   that the owner opened merged in the window, the one with the most first, as `- acme/seed: 48
+   merged, median 19.1 h, 90th percentile 26.3 h`. Other authors' pull requests are not counted.
+   A wait runs from the first gate comment that names the head that
+   merged to the merge, so a gate on an older head counts for nothing. A gate comment is the
+   owner's, starts with `<!-- agent -->` and holds the `gate-passed` marker, as the
+   [gate sweep](engine-queue.md) reads it. A pull request with no such comment before its merge is
+   merged but has no wait, and the line says how many had one (`20 merged, 11 with a passed gate`,
+   or `none with a passed gate`). A batch pull request is not counted: its members are listed as
+   merged themselves. Only a comment among a pull request's last 100 is read. Under an hour a wait
+   prints in minutes, from there in hours. `gh` reads GitHub when the report is made; when it
+   cannot within 60 seconds, or returns fewer results than it counted (a search returns at most
+   1,000), the section says the merged pull requests could not be read.
+8. **Stood still**: each stretch of 3 hours or more in which a group
    [stood still](engine-queue.md#standstill-pushes) during the window, oldest first, with its start,
    its end or `still going`, and each cause in the order it began, as `- Group Acme, 2026-12-21 13:04
    UTC to 2026-12-21 16:28 UTC: "first cause", then "second cause"`. A stretch that began before the
    window keeps its true start. A reader that fails leaves the section out.
-8. Whether the loop is paused, and why: the [engine's own pause](engine-pause.md) while any project
+9. Whether the loop is paused, and why: the [engine's own pause](engine-pause.md) while any project
    is live, else the mirrored one.
-9. **Groups**: one section per live group, by name, headed `Group <name>`: its runs of the window,
+10. **Groups**: one section per live group, by name, headed `Group <name>`: its runs of the window,
    its merged issues and what those runs cost (`- 12 runs, 3 merged, $14.20 spent in the window`),
    then its spend today against its own daily limit, with `, held` once the spend has reached it
    (`- Today: $9.10 of $40, held`). A run counts for its project's group, else for the group of
@@ -151,7 +164,7 @@ Then, in this order, each section only when it has something:
    run's cost is its estimate until its cost is known. Last, a `No group` section counts the runs
    and merged issues of no group, when there are any. The old engine's digests have no such
    sections.
-10. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
+11. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
     run reads `(handed to merge)`), cost (a new-engine run's estimate until its cost is known, as
     today's spend counts it), summary, PRs (as `PR owner/repo#n`), notes, what it needs
     from the owner, a reported injection, and what a running one does now.

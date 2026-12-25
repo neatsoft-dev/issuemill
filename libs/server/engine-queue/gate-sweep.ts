@@ -75,6 +75,16 @@ export function gatePassedHead(comments: readonly GateComment[]): string | null 
   return null
 }
 
+/**
+ * When the reviewer gate first passed on `head`: the time of the first comment {@link gateBody}
+ * accepts whose marker names it, or `null`.
+ */
+export const gatePassedAt = (
+  comments: readonly (GateComment & { createdAt: string })[],
+  head: string,
+): string | null =>
+  comments.find((c) => GATE_PASSED.exec(gateBody(c) ?? ``)?.[1] === head)?.createdAt ?? null
+
 /** A PR whose gate passed on its head, and the item merge on green takes it under. */
 export interface GatePassed {
   /** `<owner>/repo#n`. */
