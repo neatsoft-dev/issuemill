@@ -764,17 +764,37 @@ export function checkFlags(env = (name: string) => Deno.env.get(name)): string[]
 
 // Only a hung group should meet it: every integration file took 29 minutes on the busy CI host.
 const GROUP_SECONDS = 2700
+// A group that may only read files finishes in under 25 s on a loaded host.
+const SMALL_GROUP_SECONDS = 120
+
+/** How long `group` may run: the small limit when its flags grant nothing but reading files. */
+export function groupSeconds(group: TestGroup): number {
+  return group.flags.every((flag) => flag.startsWith(`--allow-read`))
+    ? SMALL_GROUP_SECONDS
+    : GROUP_SECONDS
+}
+
+/**
+ * The sentence for a timed-out group when over a minute more than its limit of `seconds` passed:
+ * the clock of `timeout` runs on while the processes are frozen, so it kills them on thaw.
+ */
+export function pausedNote(seconds: number, elapsedMs: number): string | undefined {
+  if (elapsedMs <= (seconds + 60) * 1000) return
+  const minutes = Math.round(elapsedMs / 60_000)
+  return `The run was probably paused rather than hung: ${minutes} minutes passed. Run it again.`
+}
 
 /** Bound the whole process group, including children that keep output pipes open. */
 export async function runGroup(
   args: string[],
   mode: `capture` | `scoped` | `integration` | `related` = `scoped`,
+  seconds = GROUP_SECONDS,
 ) {
   const capture = mode === `capture`
   const integration = mode === `integration` || mode === `related`
   const started = performance.now()
   const child = new Deno.Command(`timeout`, {
-    args: [`-s`, `KILL`, String(GROUP_SECONDS), `deno`, ...args],
+    args: [`-s`, `KILL`, String(seconds), `deno`, ...args],
     env: integration ? { ENV: `test` } : capture ? runEnv() : undefined,
     stdin: `inherit`,
     stdout: mode === `integration` ? `inherit` : `piped`,
@@ -801,9 +821,11 @@ export async function runGroup(
       output = text
     }
     const { success, code } = await child.status
-    const timedOut = (code === 124 || code === 137) &&
-      performance.now() - started >= GROUP_SECONDS * 1000
-    if (timedOut) console.error(`Timed out after ${GROUP_SECONDS}s: deno ${args.join(` `)}`)
+    const elapsed = performance.now() - started
+    const timedOut = (code === 124 || code === 137) && elapsed >= seconds * 1000
+    if (timedOut) console.error(`Timed out after ${seconds}s: deno ${args.join(` `)}`)
+    const paused = timedOut && pausedNote(seconds, elapsed)
+    if (paused) console.error(paused)
     // Integration mode prints straight to the terminal, so there is no output to read names from.
     if (timedOut && mode !== `integration`) {
       const names = unfinishedTests(output)
@@ -884,7 +906,11 @@ export function filterMissed(output: string): boolean {
 export async function runPaths(
   paths: string[],
   extra: string[],
-  run: (args: string[]) => Promise<{ success: boolean; output: string }> = runGroup,
+  run: (
+    args: string[],
+    mode: `scoped`,
+    seconds: number,
+  ) => Promise<{ success: boolean; output: string }> = runGroup,
 ): Promise<number> {
   const runs = new Map<TestGroup, string[]>()
   for (const path of paths) {
@@ -898,7 +924,7 @@ export async function runPaths(
   let code = 0
   let output = ``
   for (const [group, groupPaths] of runs) {
-    const result = await run(testArgs(group, groupPaths, extra))
+    const result = await run(testArgs(group, groupPaths, extra), `scoped`, groupSeconds(group))
     if (!result.success) code = 1
     output += result.output
   }
@@ -923,7 +949,7 @@ async function runAll(extra: string[], verbose: boolean, related: string[]): Pro
   }
   const started = performance.now()
   const args = (group: TestGroup) => testArgs(group, group.paths, extra, related)
-  const run = (group: TestGroup) => () => runGroup(args(group), `capture`)
+  const run = (group: TestGroup) => () => runGroup(args(group), `capture`, groupSeconds(group))
   const parallel = GROUPS.filter((group) => !group.serial)
   const serial = GROUPS.filter((group) => group.serial)
   const results = await pool(parallel.map(run), JOBS)

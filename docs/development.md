@@ -141,10 +141,13 @@ group, so a new test never skips silently. On a Woodpecker pull request, `deno t
 ([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without Woodpecker's variables,
 runs them all.
 
-Both tasks give each test group 45 minutes, including when you name files. GNU `timeout`
-stops the entire group with SIGKILL at the deadline. The runner prints the command
-that timed out and keeps the last output even in the short failure summary. It also names the tests
-that Deno reported running for over a minute and never finished, except where
+Both tasks give each test group 45 minutes, including when you name files, except that
+`deno task test` gives a group whose flags only allow reading files 2 minutes. GNU `timeout`
+stops the entire group with SIGKILL at the deadline, and its clock runs on while the processes are
+paused (frozen), so a pause counts: when a timed-out group took over a minute longer than its limit,
+the runner says it was probably paused and to run it again. The runner prints the command that timed
+out and keeps the last output even in the short failure summary. It also names the tests that Deno
+reported running for over a minute and never finished, except where
 `deno task test:integration` prints straight to the terminal, which is every run but a pull request's
 related one. In the app's test groups each test file has Web
 Lock names of its own (`infra/scripts/test-locks.ts`), as a browser of its own would, because in

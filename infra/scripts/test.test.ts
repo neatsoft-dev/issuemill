@@ -10,6 +10,8 @@ import {
   filterMissed,
   groupOf,
   GROUPS,
+  groupSeconds,
+  pausedNote,
   relatedFlags,
   runAllReason,
   runEnv,
@@ -92,9 +94,13 @@ for (
     try {
       const file = `stuck.test.ts`
       const runner = await Deno.readTextFile(new URL(`./test.ts`, import.meta.url))
+      // The one group may only read; only test-integration.ts, which passes no limit, has the large one.
+      const limit = mode === `integration`
+        ? `const GROUP_SECONDS = 2700`
+        : `const SMALL_GROUP_SECONDS = 120`
       await Deno.writeTextFile(
         `${dir}/test.ts`,
-        runner.replace(`GROUP_SECONDS = 2700`, `GROUP_SECONDS = 1`).replace(
+        runner.replace(limit, limit.replace(/\d+$/, `1`)).replace(
           `if (import.meta.main)`,
           `GROUPS.splice(0, GROUPS.length, { flags: [], paths: ["${file}"] })
           if (import.meta.main)`,
@@ -167,6 +173,27 @@ Deno.test("skips type-checking only when CHECK_WORKSPACE_TYPES is true", () => {
   expect(checkFlags((name) => ({ CHECK_WORKSPACE_TYPES: `true` })[name])).toEqual([`--no-check`])
   expect(checkFlags(() => undefined)).toEqual([])
   expect(checkFlags((name) => ({ CHECK_WORKSPACE_TYPES: `false` })[name])).toEqual([])
+})
+
+Deno.test("gives a group that may only read files the two-minute limit", () => {
+  expect(groupSeconds({ flags: [`--allow-read=docs`, `--allow-read=infra`], paths: [] })).toBe(120)
+  expect(groupSeconds(groupOf(`tests/dockerignore.test.ts`)!)).toBe(120)
+  expect(groupSeconds({ flags: [], paths: [] })).toBe(120)
+})
+
+Deno.test("keeps the 45-minute limit for a group that may do more than read files", () => {
+  for (const flag of [`--allow-run=git`, `--allow-write`, `--allow-env=HOME`]) {
+    expect(groupSeconds({ flags: [`--allow-read`, flag], paths: [] })).toBe(2700)
+  }
+  expect(groupSeconds(GROUPS[0])).toBe(2700)
+})
+
+Deno.test("says a group was probably paused only when over a minute past its limit", () => {
+  expect(pausedNote(120, 120_000)).toBeUndefined()
+  expect(pausedNote(120, 180_000)).toBeUndefined()
+  expect(pausedNote(120, 7_200_000)).toBe(
+    `The run was probably paused rather than hung: 120 minutes passed. Run it again.`,
+  )
 })
 
 Deno.test("runs every test when a change is one the import graph cannot see", () => {
