@@ -1977,10 +1977,11 @@ looked up before the bump (no `head` yet) and again right before a PR opens:
 | No `version`, the tag of `latest` contains the fix   | Before saving a version, reads the merge commit of `source` (`gh pr view`) and asks GitHub whether the recipe's `tag` of `latest` contains it (`gh api repos/<repo>/compare/<tag>...<commit>`: `identical` or `behind`). If so: `stage = 'done'`, `version = latest`, `error` cleared, `attempts = 0`, `since` now, and `release of <repo>: <source> already shipped in <latest>, settled done without a bump`; no bump, push or PR. A source with no merge commit or a tag GitHub does not have opens the bump as before, since a later pass would read the same; a read that fails is a wait |
 | No `head`, a PR to follow                            | Follows it: no bump, push or PR                                                           |
 | No `head`, no `release/v<version>` on origin         | In a scratch worktree at `origin/main`: the recipe's `bump` with `{version}` filled (argv, under `timeout 600s`), `git add -A`, a commit `chore: release <version>`, a push that is never forced; saves the commit as `head` |
-| No `head`, the branch's tip is `chore: release <version>` | Adopts that tip as `head`: a crash after the push. No bump, no push                 |
+| No `head`, the branch's tip is `chore: release <version>` | Adopts that tip as `head`: a crash after the push. No bump, no push. With pull requests at that tip and every one closed, the release was abandoned: deletes the branch (a push leased on that tip) and bumps afresh, as with no branch |
 | No `head`, the branch holds another commit           | Fails: the tick never overwrites a branch it did not push                                 |
-| A `head`, a PR on the branch at that head, any state | Adopts it                                                                                 |
-| A `head`, no PR on the branch at it, a PR to follow  | Follows it, and opens none                                                                |
+| A `head`, an open or merged PR on the branch at that head | Adopts it. A closed one is never adopted |
+| A `head`, no open or merged PR on the branch at it, a PR to follow | Follows it, and opens none                                     |
+| A `head`, only closed PRs on the branch at it, none to follow | Fails: `<pr> was closed unmerged`                                                  |
 | A `head`, neither of those                           | Opens one into `main`, titled `chore: release <version>`; its body ends with a "Dependency floors" line: the `npm:`/`jsr:` entries of `deno.jsonc` and `*/deno.json` that differ between the highest earlier release tag on origin and the branch (majors first, at most 50), `none`, or `could not be read (<why>)`, which never stops the bump. An adopted PR reads nothing |
 | A PR list cannot be read                             | One line; the row keeps its `head`, if any, for the next pass, a wait                     |
 | The PR adopted or opened                             | `stage = 'bump-pr'`, `pr`, `bump = {"pr", "head"}`, `error` cleared, `attempts = 0`, `since` now |
@@ -2099,14 +2100,25 @@ dispatcher, first among the release steps and behind the same pause and start gu
 
 | The failed row                                              | What the pass does                                              |
 | ----------------------------------------------------------- | --------------------------------------------------------------- |
-| No `pr`: it failed before its bump PR existed               | Resolved, nothing read                                          |
-| Its bump PR is `CLOSED`, unmerged                           | Resolved                                                        |
-| Every package of `recipe.jsr` shows at `version` on JSR     | Resolved                                                        |
-| The PR cannot be read                                       | Stays `failed`, `the failed release of <repo> stays: <why>`      |
+| No `pr`: it failed before its bump PR existed               | Abandoned: its branch is deleted (below), then resolved         |
+| Its bump PR is `CLOSED`, unmerged                           | Abandoned: its branch is deleted (below), then resolved         |
+| Every package of `recipe.jsr` shows at `version` on JSR     | Resolved; no branch is deleted                                  |
+| Every package of `recipe.jsr` has a newer `latest` on JSR   | Resolved: `a newer version than <version> is on JSR`; no branch is deleted |
+| The PR cannot be read, or the branch cannot be deleted      | Stays `failed`, `the failed release of <repo> stays: <why>`      |
 | Otherwise, or JSR cannot be read                            | Stays `failed`, no line                                         |
 
-So the way out of a stopped release is to finish it by hand until its version is on JSR, or to
-close its bump PR unmerged to abandon it. The lead the tick hands the item to (below) is told so.
+An abandoned release with a saved `version` and `head` has `release/v<version>` deleted on origin
+before the row is saved, only while the branch is at `head`: an absent or moved branch is left, and
+the push is leased on `head` and runs the repository's hook.
+
+So the way out of a stopped release is to finish it by hand until its version is on JSR, to
+publish a newer version of every package by hand, or to close its bump PR unmerged while it is
+open. The lead the tick hands the item to (below) is told which of these its PR still allows.
+
+After resolving, the pass reports each `failed` row, of any project, whose repository has `queued`
+releases of live projects waiting 4 hours or more, counted from the later of the queued row's
+making and the failure: `releases of <repo> are held: <n> queued behind its failed release of
+<version>, waiting since <time>; <way out>`. A dispatcher process reports a failed row once.
 
 The tick then settles the item the releases were cut for (`landReleases` in `landed.ts`), right
 after the merges land and before the merge runs are counted, for live projects only: an item queued
@@ -2121,7 +2133,8 @@ step, holds only while the item is still queued with that reason.
 | All `done`, no `after`, the issue closed or gone      | `done`: `its release <repo> <version> is out`                                            |
 | All `done`, no `after`, the issue open                | Queued first: `its PRs merged, but the issue is still open`, with `## Release done, issue open`, which lists each release's `done` line when one was settled with no bump PR |
 | All `done`, the issue state cannot be read            | Untouched, one `landed: <issue> stays releasing: …` line                                 |
-| All ended, one `failed` or `resolved`                 | Queued first: `its release stopped; a lead finishes it`, a merge run, with a `## Release in code stopped` section: the way out, then `- <repo> (<stage>): <error>. State: version <v or not chosen>, branch <release/v… or none>, bump PR <URL or none>, tag <tag or not made>, after it: <after or nothing>.` per stopped release and the `done` line per done one |
+| All ended, a `failed` one's PR state cannot be read   | Untouched, one `landed: <issue> stays releasing: …` line                                 |
+| All ended, one `failed` or `resolved`                 | Queued first: `its release stopped; a lead finishes it`, a merge run, with a `## Release in code stopped` section: the way out, then `- <repo> (<stage>): <error>. State: version <v or not chosen>, branch <release/v… or none>, bump PR <URL or none>, tag <tag or not made>, after it: <after or nothing>.` per stopped release and the `done` line per done one. A `failed` release's line ends with the way out its PR allows (open: close it unmerged; merged: a newer version by hand); the section says the tick opens no other release of that repository only while such a PR is open or merged |
 | One not ended among them                              | Untouched                                                                                |
 
 A merge run counts like the one after `its PRs merged; steps after the merge are left`: no project

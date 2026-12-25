@@ -445,19 +445,21 @@ export interface ClosingPull {
 }
 
 /** The fields {@link GitHub.pullsOnBranch} reads of the pull requests on one branch. */
-export const BRANCH_PR_FIELDS = `number,headRefOid,isCrossRepository`
+export const BRANCH_PR_FIELDS = `number,headRefOid,isCrossRepository,state`
 
 /** A pull request as `gh pr list --json <BRANCH_PR_FIELDS>` gives it. */
 const BranchPullRow = type({
   number: `number.integer > 0`,
   headRefOid: `string`,
   isCrossRepository: `boolean`,
+  state: `"OPEN" | "MERGED" | "CLOSED"`,
 })
 
 /** A pull request from the repository's own branch, as {@link GitHub.pullsOnBranch} gives it. */
 export interface BranchPull {
   number: number
   headRefOid: string
+  state: PrState
 }
 
 /** The fields {@link GitHub.openPullsTitled} reads of the open pull requests into main. */
@@ -1324,8 +1326,8 @@ export interface GitHub {
   issueWithMarker(repo: string, marker: string): Promise<string | null>
   /**
    * The pull requests of `repo` whose head is its own branch `branch`, in every state, with their
-   * head commits, at most 100; one from a fork never counts. Throws on a malformed `repo` or
-   * `branch` before any `gh` call, and when `gh` fails or answers another shape.
+   * head commits and states, at most 100; one from a fork never counts. Throws on a malformed
+   * `repo` or `branch` before any `gh` call, and when `gh` fails or answers another shape.
    */
   pullsOnBranch(repo: string, branch: string): Promise<BranchPull[]>
   /**
@@ -2452,7 +2454,11 @@ export function ghCli(exec: Exec): GitHub {
         BranchPullRow.array(),
       )
       return found.filter((pull) => !pull.isCrossRepository)
-        .map(({ number, headRefOid }) => ({ number, headRefOid }))
+        .map(({ number, headRefOid, state }) => ({
+          number,
+          headRefOid,
+          state: state.toLowerCase() as PrState,
+        }))
     },
     async openPullsTitled(repo, title) {
       const [checked] = parts(`${repo}#1`)

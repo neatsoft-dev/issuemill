@@ -544,6 +544,8 @@ const cut = (over: Partial<CutRelease> = {}): CutRelease => ({
 
 interface ReleasedSetup {
   releases: CutRelease[]
+  /** Each failed release's PR, `OPEN` by default; `null` cannot be read. */
+  prState?: `OPEN` | `MERGED` | `CLOSED` | null
   issue?: `open` | `closed`
   failing?: boolean
   over?: Partial<QueueItem>
@@ -560,6 +562,10 @@ async function settle(setup: ReleasedSetup) {
     fake.restIssues.set(ISSUE, { number: 261, state: setup.issue, repository_url: `x` })
   }
   if (setup.failing) fake.failing.add(ISSUE)
+  for (const r of setup.releases) {
+    const state = setup.prState === undefined ? `OPEN` : setup.prState
+    if (r.stage === `failed` && r.pr && state) fake.prStates.set(r.pr, { state })
+  }
   const row = item(ISSUE, {
     rank: 4,
     reason: RELEASE_RECORDED,
@@ -664,20 +670,20 @@ Deno.test(`an item whose releases all ended, one failed, goes to a lead with eac
   expect(row.handoff).toContain(
     `## Release in code stopped\n\nThe tick stopped releasing in code. Finish each stopped ` +
       `release by hand from the step its error names, so its version shows on JSR, then do what ` +
-      `is after it; or close its bump PR unmerged to abandon it. Until then the tick opens no ` +
-      `other release of that repository.\n\n` +
+      `is after it. Until then the tick opens no other release of that repository.\n\n` +
       `- The tick released spy4x/preact-components 1.4.3 in code ` +
       `(https://github.com/spy4x/preact-components/pull/7, tag v1.4.3); nothing after it\n\n` +
       `- spy4x/ts-libs (failed): the checks step stopped: the check deno task check failed: ` +
       `lint. State: version 2.0.0, branch release/v2.0.0, bump PR ` +
       `https://github.com/spy4x/ts-libs/pull/3, tag not made, after it: bump the pins of ` +
-      `shop.\n\n` +
+      `shop. Or close its bump PR unmerged to abandon it.\n\n` +
       `- acme/oko (resolved): the queued step stopped: the saved version is no x.y.z. State: ` +
       `version not chosen, branch none, bump PR none, tag not made, after it: nothing.`,
   )
   expect(lines).toEqual([`landed: ${ISSUE}: ${RELEASE_STOPPED}`])
-  // No issue read: the lead finishes the release whatever its issue's state.
-  expect(fake.calls).toEqual([])
+  // No issue read: the lead finishes the release whatever its issue's state. One PR read, the
+  // failed release's.
+  expect(fake.calls.map((argv) => argv.slice(0, 4))).toEqual([[`gh`, `pr`, `view`, `3`]])
   const rows = {
     items: new Map([[ISSUE, row]]),
     changed: new Set<string>(),
@@ -685,6 +691,33 @@ Deno.test(`an item whose releases all ended, one failed, goes to a lead with eac
   }
   expect(afterMerge(rows)).toEqual([ISSUE])
   expect(landedReason(row)).toBe(RELEASE_STOPPED)
+})
+
+Deno.test(`a stopped release offers only the ways out its bump PR still has`, async () => {
+  const close = `close its bump PR unmerged`
+  const newer = `A newer version of its packages published by hand also frees the repository.`
+  const held = `Until then the tick opens no other release of that repository.`
+  const cases = [
+    [`OPEN`, [true, false, true]],
+    [`MERGED`, [false, true, true]],
+    [`CLOSED`, [false, false, false]],
+  ] as const
+  for (const [prState, expected] of cases) {
+    const { row } = await settle({ releases: [cut({ stage: `failed` })], prState })
+    const has = [close, newer, held].map((text) => row.handoff!.includes(text))
+    expect([prState, has]).toEqual([prState, expected])
+  }
+})
+
+Deno.test(`a stopped release whose bump PR cannot be read leaves the item for the next pass`, async () => {
+  const { row, lines, updates } = await settle({
+    releases: [cut({ stage: `failed` })],
+    prState: null,
+  })
+  expect(row.reason).toBe(RELEASE_RECORDED)
+  expect(updates).toEqual([])
+  expect(lines.length).toBe(1)
+  expect(lines[0]).toContain(`landed: ${ISSUE} stays releasing: gh pr view failed`)
 })
 
 /** A release settled `done` with no bump, since its version had already shipped the change. */

@@ -12,7 +12,7 @@
  * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and its
  * checks before the tag (`release-tag.ts`), before it watches the tag's build and JSR and says on
  * the issue that the release is out (`release-publish.ts`); a failed release is resolved once its
- * bump PR is closed or its version is on JSR (`release-stop.ts`), and
+ * bump PR is closed or JSR shows its version or a newer one (`release-stop.ts`), and
  * `gitleaks`, which scans each test push asked for before it goes to the ntfy server: `ENGINE_NTFY_URL`, or else the
  * `NTFY_URL` of the account tokens file, whose host the task appends to its network permission
  * with that of `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`). It reads the deploy
@@ -43,6 +43,7 @@ import {
   claimPlan,
   type ConflictHold,
   dailyWorktreeSweep,
+  deleteReleaseBranch,
   deployMarkerPath,
   deployRefusalAt,
   DiagnosticError,
@@ -55,6 +56,7 @@ import {
   hostSeedSyncDeps,
   hourlyLibraryUpgrades,
   hourlySeedSyncs,
+  jsrLatest,
   LEAD_BRIEF_FILE,
   mergeMainer,
   mergeStep,
@@ -268,7 +270,12 @@ export async function main(signal: AbortSignal): Promise<number> {
     )
     const resolver = releaseResolver(
       sql,
-      { github: tick.github, jsrPublished: tick.conditions.jsrPublished },
+      {
+        github: tick.github,
+        jsrPublished: tick.conditions.jsrPublished,
+        jsrLatest: (name) => jsrLatest(fetch, name),
+        deleteBranch: (repo, version, head) => deleteReleaseBranch(scratch, repo, version, head),
+      },
       () => new Date(),
     )
     // The failed releases first, so one resolved this pass lets the next bump of its repository

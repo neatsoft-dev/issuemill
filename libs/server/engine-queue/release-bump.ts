@@ -16,9 +16,11 @@
  *
  * Each part is saved as soon as it is done, so a rerun never repeats it: the version first, then
  * the pushed head, before any pull request call. A rerun adopts a pushed branch whose tip is the
- * bump commit, and a pull request on the branch at the saved head, so a crash never opens a second
- * one. The other branches' pull requests are looked up before the bump and again right before a
- * pull request opens, since a bump takes minutes. Every save is guarded by the row still being
+ * bump commit, and an open or merged pull request on the branch at the saved head, so a crash never
+ * opens a second one. A closed pull request is never adopted: a branch with only that at its tip is
+ * an abandoned release's leftover, deleted before a fresh bump ({@link deleteReleaseBranch}). The
+ * other branches' pull requests are looked up before the bump and again right before a pull request
+ * opens, since a bump takes minutes. Every save is guarded by the row still being
  * `queued`. A stop at any step is retried on the
  * next pass, up to `MAX_ATTEMPTS` times, and a JSR or pull request list it cannot read waits up to
  * `PENDING_MS`; past either, or at a stop no retry fixes, the row is `failed` (`release-stop.ts`).
@@ -39,6 +41,7 @@ import { ISSUE_REF, projectOf } from "./refs.ts"
 import {
   inScratchTree,
   pushHead,
+  pushRef,
   type ScratchPorts,
   type Steps,
   stepsOf,
@@ -371,21 +374,72 @@ async function commitOf(steps: Steps, tree: Tree): Promise<string> {
   return head
 }
 
-/**
- * The pushed head of `r`'s bump on `branch`. When the branch already exists on origin, its tip is
- * adopted if its subject is {@link bumpSubject}, the leftover of a crash after the push, and
- * otherwise the bump stops: the tick never overwrites a branch it did not push. Else the recipe's
- * bump runs at `origin/main`, its change is committed and pushed, never forced.
- */
-async function pushedHead(ports: ScratchPorts, r: QueuedRelease, version: string, branch: string) {
-  const steps = stepsOf(ports.run)
-  const main = checkoutOf(r.repo)
+/** The commit `branch` of `repo` is at on origin, or `undefined` when origin has no such branch. */
+async function branchTip(steps: Steps, repo: string, branch: string): Promise<string | undefined> {
   const listed = await steps.step(
     `reading the release branch`,
-    [`git`, `-C`, main, `ls-remote`, `origin`, `refs/heads/${branch}`],
+    [`git`, `-C`, checkoutOf(repo), `ls-remote`, `origin`, `refs/heads/${branch}`],
   )
-  const tip = listed.split(`\n`).map((line) => line.split(`\t`))
+  return listed.split(`\n`).map((line) => line.split(`\t`))
     .find(([, name]) => name === `refs/heads/${branch}`)?.[0]
+}
+
+/**
+ * Deletes `release/v<version>` of `repo` on origin, only while it is at `sha`: a branch that is
+ * absent or at another commit is left alone, as is any for a malformed `version` or `sha`. The
+ * push holds a lease on `sha`, so a branch that moves meanwhile fails it, and runs the
+ * repository's hook. Throws when a step fails.
+ */
+export async function deleteReleaseBranch(
+  ports: ScratchPorts,
+  repo: string,
+  version: string,
+  sha: string,
+): Promise<void> {
+  if (!VERSION.test(version) || !SHA.test(sha)) return
+  checkRepo(repo)
+  const steps = stepsOf(ports.run)
+  const branch = releaseBranch(version)
+  if (await branchTip(steps, repo, branch) !== sha) return
+  // The hook runs in a worktree, which needs a commit: main's.
+  const main = `refs/ringmaster-next/release/drop-v${version}`
+  const spec = {
+    repo,
+    fetch: [`+refs/heads/main:${main}`],
+    refs: [main],
+    at: main,
+    fetchStep: `fetching main`,
+  }
+  const ref = `refs/heads/${branch}`
+  await inScratchTree(
+    ports,
+    steps,
+    spec,
+    (tree) =>
+      pushRef(ports, steps, tree, `:${ref}`, `deleting the release branch`, {
+        origin: `origin`,
+        lease: `${ref}:${sha}`,
+      }),
+  )
+}
+
+/**
+ * The pushed head of `r`'s bump on `branch`. When the branch already exists on origin with a tip
+ * whose subject is {@link bumpSubject}, the tip is adopted as the leftover of a crash after the
+ * push, unless every pull request at it is closed: that release was abandoned, so the branch is
+ * deleted and bumped afresh. Another subject stops the bump: the tick never overwrites a branch it
+ * did not push. Else the recipe's bump runs at `origin/main`, its change is committed and pushed,
+ * never forced. `null` when the pull requests of an existing branch cannot be listed.
+ */
+async function pushedHead(
+  ports: BumpPorts,
+  r: QueuedRelease,
+  version: string,
+  branch: string,
+): Promise<string | null> {
+  const { scratch, github } = ports
+  const steps = stepsOf(scratch.run)
+  const tip = await branchTip(steps, r.repo, branch)
   const ref = `refs/ringmaster-next/release/${r.id}`
   const subject = bumpSubject(version)
   if (tip !== undefined) {
@@ -396,7 +450,7 @@ async function pushedHead(ports: ScratchPorts, r: QueuedRelease, version: string
       at: ref,
       fetchStep: `fetching the release branch`,
     }
-    return await inScratchTree(ports, steps, spec, async (tree) => {
+    const head = await inScratchTree(scratch, steps, spec, async (tree) => {
       const found = await steps.step(
         `reading the branch's commit`,
         tree.git(`log`, `-1`, `--format=%s`),
@@ -406,6 +460,15 @@ async function pushedHead(ports: ScratchPorts, r: QueuedRelease, version: string
       }
       return await commitOf(steps, tree)
     })
+    let pulls
+    try {
+      pulls = await github.pullsOnBranch(r.repo, branch)
+    } catch {
+      return null
+    }
+    const at = pulls.filter((pull) => pull.headRefOid === head)
+    if (at.length === 0 || at.some((pull) => pull.state !== `closed`)) return head
+    await deleteReleaseBranch(scratch, r.repo, version, head)
   }
   const spec = {
     repo: r.repo,
@@ -414,7 +477,7 @@ async function pushedHead(ports: ScratchPorts, r: QueuedRelease, version: string
     at: ref,
     fetchStep: `fetching main`,
   }
-  return await inScratchTree(ports, steps, spec, async (tree) => {
+  return await inScratchTree(scratch, steps, spec, async (tree) => {
     const bump = r.recipe.bump.map((word) => word.replaceAll(`{version}`, version))
     const bounded = [`timeout`, `--kill-after=5s`, `${BUMP_MS / 1000}s`, ...bump]
     await steps.step(`running the bump`, bounded, BUMP_MS + BUMP_GRACE_MS, tree.dir)
@@ -422,7 +485,7 @@ async function pushedHead(ports: ScratchPorts, r: QueuedRelease, version: string
     if (!status.trim()) throw new StepStop(`the bump changed no file`)
     await steps.step(`staging the bump`, tree.git(`add`, `-A`))
     await steps.step(`committing the bump`, tree.git(`commit`, `-m`, subject))
-    await pushHead(ports, steps, tree, branch, `pushing the bump`)
+    await pushHead(scratch, steps, tree, branch, `pushing the bump`)
     return await commitOf(steps, tree)
   })
 }
@@ -520,7 +583,8 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
     if (head === null) {
       const followed = await follow()
       if (followed) return followed
-      head = await pushedHead(ports.scratch, r, version, branch)
+      head = await pushedHead(ports, r, version, branch)
+      if (head === null) return await unlisted()
       if (!await saves.head(r.id, head)) return moved
       row = { ...row, since: null }
     }
@@ -530,10 +594,13 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
     } catch {
       return await unlisted()
     }
-    const found = pulls.find((pull) => pull.headRefOid === head)
+    const at = pulls.filter((pull) => pull.headRefOid === head)
+    const found = at.find((pull) => pull.state !== `closed`)
     if (!found) {
       const followed = await follow()
       if (followed) return followed
+      // Someone abandoned this very release: `release-stop.ts` then frees its repository.
+      if (at.length > 0) throw new FinalStop(`${r.repo}#${at[0].number} was closed unmerged`)
     }
     const pr = found ? `${r.repo}#${found.number}` : await github.createPull(
       r.repo,

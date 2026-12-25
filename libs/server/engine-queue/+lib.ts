@@ -150,7 +150,13 @@ export {
 } from "./queue.ts"
 export { recover } from "./recovery.ts"
 export { projectOf, TEXT_MAX } from "./refs.ts"
-export { queuedToOpen, releaseBumper, sqlBumpSaves } from "./release-bump.ts"
+export {
+  deleteReleaseBranch,
+  jsrLatest,
+  queuedToOpen,
+  releaseBumper,
+  sqlBumpSaves,
+} from "./release-bump.ts"
 export {
   publishingAt,
   type PublishReads,

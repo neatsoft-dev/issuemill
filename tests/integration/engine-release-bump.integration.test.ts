@@ -4,6 +4,7 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
+  deleteReleaseBranch,
   ghCli,
   queuedToOpen,
   releaseBumper,
@@ -181,6 +182,8 @@ Deno.test(`a failed release of a repository holds its queued release until it is
     const resolver = releaseResolver(sql, {
       github: ghCli(gh.exec),
       jsrPublished: (ref) => Promise.resolve(onJsr && ref === `jsr:@spy4x/preact-ui@1.5.0`),
+      jsrLatest: () => Promise.resolve(null),
+      deleteBranch: () => Promise.resolve(),
     }, () => RESOLVE_NOW)
     // The closed PR is one way out; the merged one still holds the repository until JSR shows it.
     expect(await hintsDuring(sql, schema, async () => lines.push(await resolver()))).toEqual([1])
@@ -399,5 +402,107 @@ Deno.test(`a save to a release that left queued changes nothing`, async () => {
     expect(await saves.retry(queued, `queued`, `x`, 2)).toBe(true)
     expect(await saves.opened(queued, `${UI}#5`, HEAD)).toBe(true)
     expect(await row(sql, queued)).toMatchObject({ stage: `bump-pr`, error: null, attempts: 0 })
+  })
+})
+
+/**
+ * A git whose origin keeps its branches across passes: `ls-remote` lists them, a push sets one to
+ * the commit just made and a delete removes it. Each commit is a new id.
+ */
+function remoteGit() {
+  const branches = new Map<string, string>()
+  let commits = 0
+  let at = ``
+  const run: ScratchRun = (argv) => {
+    const last = argv.at(-1)!
+    if (argv.includes(`ls-remote`)) {
+      const sha = branches.get(last)
+      return Promise.resolve(ok(sha ? `${sha}\t${last}\n` : ``))
+    }
+    if (argv.includes(`commit`)) at = `${++commits}`.repeat(40)
+    if (argv.includes(`push`)) {
+      const [from, to] = last.split(`:`)
+      if (from) branches.set(to, at)
+      else branches.delete(to)
+    }
+    if (argv.includes(`status`)) return Promise.resolve(ok(` M deno.json\n`))
+    if (argv.includes(`rev-parse`)) return Promise.resolve(ok(`${at}\n`))
+    return Promise.resolve(ok())
+  }
+  return { run, branches }
+}
+
+Deno.test(`closing a failed release's PR lets the next release of its version get a new branch and PR`, async () => {
+  await withSchema(async (sql) => {
+    const first = await release(sql, UI, `queued`)
+    const gh = fakeGh()
+    const git = remoteGit()
+    const scratch = { run: git.run, files: FILES, home: `/home/x` }
+    const bumps = releaseBumper(sql, {
+      scratch,
+      github: ghCli(gh.exec),
+      fetch: () => Promise.resolve(new Response(`{"latest":"1.4.2"}`)),
+    }, () => NOW)
+    const resolver = releaseResolver(sql, {
+      github: ghCli(gh.exec),
+      jsrPublished: () => Promise.resolve(false),
+      jsrLatest: () => Promise.resolve(`1.4.2`),
+      deleteBranch: (repo, version, head) => deleteReleaseBranch(scratch, repo, version, head),
+    }, () => NOW)
+    const source = async () => {
+      for (const { source } of await sql`SELECT source FROM queue_releases`) {
+        gh.bumpViews.set(source, { ...SOURCE_VIEW, mergeCommit: { oid: FIX } })
+      }
+      gh.compares.set(`${UI}:v1.4.2...${FIX}`, `ahead`)
+    }
+    await source()
+    expect(await bumps()).toEqual([`release of ${UI} 1.5.0: opened ${UI}#1`])
+    const head = (await row(sql, first)).head
+    await sql`UPDATE queue_releases SET stage = 'failed' WHERE id = ${first}`
+    gh.prStates.set(`${UI}#1`, { state: `CLOSED` })
+    gh.branchPulls.set(`${UI}:release/v1.5.0`, [
+      { number: 1, headRefOid: head, isCrossRepository: false, state: `CLOSED` },
+    ])
+    const next = await release(sql, UI, `queued`, 1)
+    await source()
+    expect(await resolver()).toEqual([
+      `the failed release of ${UI} no longer holds it: ${UI}#1 was closed unmerged`,
+    ])
+    expect([...git.branches]).toEqual([])
+    expect(await bumps()).toEqual([`release of ${UI} 1.5.0: opened ${UI}#2`])
+    const second = await row(sql, next)
+    expect(second.head).not.toBe(head)
+    expect([...git.branches]).toEqual([[`refs/heads/release/v1.5.0`, second.head]])
+  })
+})
+
+Deno.test(`a release held 4 hours behind a failed one is reported once, and a shadow project's is not`, async () => {
+  await withSchema(async (sql) => {
+    const failed = await release(sql, UI, `failed`)
+    await sql`UPDATE queue_releases SET version = '1.5.0', pr = ${`${UI}#7`}, since = ${NOW}
+      WHERE id = ${failed}`
+    await release(sql, UI, `queued`, 10)
+    await release(sql, UI, `queued`, 20)
+    await release(sql, LIBS, `failed`)
+    await release(sql, LIBS, `queued`, 1, `acme/seed#3`)
+    await sql`UPDATE queue_releases SET pr = ${`${LIBS}#8`} WHERE stage = 'failed' AND repo = ${LIBS}`
+    const gh = fakeGh()
+    gh.prStates.set(`${UI}#7`, { state: `OPEN` })
+    gh.prStates.set(`${LIBS}#8`, { state: `OPEN` })
+    let now = new Date(NOW.getTime() + 10 * 60_000 + 4 * 60 * 60_000 - 1)
+    const resolver = releaseResolver(sql, {
+      github: ghCli(gh.exec),
+      jsrPublished: () => Promise.resolve(false),
+      jsrLatest: () => Promise.resolve(null),
+      deleteBranch: () => Promise.resolve(),
+    }, () => now)
+    expect(await resolver()).toEqual([])
+    now = new Date(now.getTime() + 1)
+    expect(await resolver()).toEqual([
+      `releases of ${UI} are held: 2 queued behind its failed release of 1.5.0, waiting since ` +
+      `2026-11-28T05:10:00.000Z; finish it by hand so JSR shows that version or a newer one, or ` +
+      `close ${UI}#7 unmerged if it is still open`,
+    ])
+    expect(await resolver()).toEqual([])
   })
 })

@@ -1402,11 +1402,11 @@ Deno.test(`a pull request comment goes to the named repository with its body as 
 
 Deno.test(`pullsOnBranch lists the branch's pull requests in every state, leaving out a fork's`, async () => {
   const { fake, github } = setup()
-  const own = { number: 4, headRefOid: `a`.repeat(40), isCrossRepository: false }
-  const fork = { number: 5, headRefOid: `a`.repeat(40), isCrossRepository: true }
+  const own = { number: 4, headRefOid: `a`.repeat(40), isCrossRepository: false, state: `MERGED` }
+  const fork = { ...own, number: 5, isCrossRepository: true }
   fake.branchPulls.set(`acme/shop:release/v1.2.3`, [own, fork])
   expect(await github.pullsOnBranch(`acme/shop`, `release/v1.2.3`)).toEqual([
-    { number: 4, headRefOid: `a`.repeat(40) },
+    { number: 4, headRefOid: `a`.repeat(40), state: `merged` },
   ])
   expect(fake.calls[0]).toEqual([
     `gh`,
@@ -1421,9 +1421,13 @@ Deno.test(`pullsOnBranch lists the branch's pull requests in every state, leavin
     `--limit`,
     `100`,
     `--json`,
-    `number,headRefOid,isCrossRepository`,
+    `number,headRefOid,isCrossRepository,state`,
   ])
   expect(await github.pullsOnBranch(`acme/shop`, `release/v9.9.9`)).toEqual([])
+  fake.branchPulls.set(`acme/shop:release/v1.2.3`, [{ ...own, state: `DRAFT` }])
+  await expect(github.pullsOnBranch(`acme/shop`, `release/v1.2.3`)).rejects.toThrow(
+    `unexpected shape`,
+  )
   fake.branchPulls.set(`acme/shop:release/v1.2.3`, [{ number: `4` }])
   await expect(github.pullsOnBranch(`acme/shop`, `release/v1.2.3`)).rejects.toThrow(
     `unexpected shape`,

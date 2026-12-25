@@ -2068,6 +2068,7 @@ Deno.test(`a live item whose release failed and whose issue closed starts a lead
     const fake = github(P1(1))
     fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
     fake.mainCommits.set(SHOP, GREEN_MAIN)
+    fake.prStates.set(`${RELEASE_REPO}#40`, { state: `OPEN` })
     const result = await tick(deps(sql, fake))
     expect(result?.lines).toContain(`landed: ${SHOP}#1: ${RELEASE_STOPPED}`)
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([

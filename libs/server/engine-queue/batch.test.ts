@@ -560,7 +560,7 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
           const oid = await git(`--git-dir`, remote, `rev-parse`, head)
           open.push({ number: 1, headRefOid: oid })
           gh.branchPulls.set(`${repo}:${head}`, [
-            { number: 1, headRefOid: oid, isCrossRepository: false },
+            { number: 1, headRefOid: oid, isCrossRepository: false, state: `OPEN` },
           ])
           gh.mergeViews.set(`${repo}#1`, {
             ...view(oid),

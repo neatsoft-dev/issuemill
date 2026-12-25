@@ -8,6 +8,7 @@ import {
   baseTagOf,
   bumpBody,
   type BumpPorts,
+  deleteReleaseBranch,
   type Floor,
   jsrLatest,
   type Level,
@@ -535,19 +536,148 @@ Deno.test(`a push origin refuses stops the bump with no head saved`, async () =>
   }
 })
 
-Deno.test(`a rerun after the PR opened adopts the PR on the branch at the saved head, closed or open`, async () => {
+/** A pull request on the release branch as `gh pr list` gives it. */
+const pull = (number: number, headRefOid: string, state: `OPEN` | `MERGED` | `CLOSED`) => ({
+  number,
+  headRefOid,
+  isCrossRepository: false,
+  state,
+})
+
+Deno.test(`a rerun after the PR opened adopts an open or merged PR at the saved head, over a closed one`, async () => {
+  for (const state of [`OPEN`, `MERGED`] as const) {
+    const r = await rig()
+    try {
+      r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
+        pull(7, `b`.repeat(40), `OPEN`),
+        pull(8, SHA, `CLOSED`),
+        pull(9, SHA, state),
+      ])
+      expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
+        `release of ${REPO} 1.4.3: opened ${REPO}#9`,
+      ])
+      expect(r.gh.createdPulls).toEqual([])
+      expect(r.state.saved).toEqual({ opened: `${REPO}#9 ${SHA}` })
+      expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+    } finally {
+      await r.cleanup()
+    }
+  }
+})
+
+Deno.test(`a closed PR at the saved head fails the release instead of being adopted`, async () => {
   const r = await rig()
   try {
-    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
-      { number: 7, headRefOid: `b`.repeat(40), isCrossRepository: false },
-      { number: 8, headRefOid: SHA, isCrossRepository: false },
-    ])
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(8, SHA, `CLOSED`)])
     expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
-      `release of ${REPO} 1.4.3: opened ${REPO}#8`,
+      `release of ${REPO} failed at queued: ${REPO}#8 was closed unmerged`,
     ])
     expect(r.gh.createdPulls).toEqual([])
-    expect(r.state.saved).toEqual({ opened: `${REPO}#8 ${SHA}` })
-    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+    expect(Object.keys(r.state.saved)).toEqual([`failed`])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a release branch left by a closed PR is deleted and the version bumped afresh`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    await git(r.main, `commit`, `-q`, `--allow-empty`, `-m`, `later`)
+    await git(r.main, `push`, `-q`, `origin`, `main`)
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(7, old, `CLOSED`)])
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#8`,
+    ])
+    const fresh = await r.tip(`release/v1.4.3`)
+    expect(fresh).not.toBe(old)
+    expect(await git(r.bare, `rev-parse`, `${fresh}^`)).toBe(await r.tip(`main`))
+    expect(r.state.saved).toEqual({ head: fresh!, opened: `${REPO}#8 ${fresh}` })
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a pushed branch with an open or merged PR at its tip is adopted`, async () => {
+  for (const state of [`OPEN`, `MERGED`] as const) {
+    const r = await rig()
+    try {
+      const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+      r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
+        pull(6, old, `CLOSED`),
+        pull(7, old, state),
+      ])
+      expect(await r.open({ version: `1.4.3` })).toEqual([
+        `release of ${REPO} 1.4.3: opened ${REPO}#7`,
+      ])
+      expect(await r.tip(`release/v1.4.3`)).toBe(old)
+    } finally {
+      await r.cleanup()
+    }
+  }
+})
+
+Deno.test(`a pushed branch waits, untouched, while its PR list cannot be read`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    // A row of another shape: only the branch's own list fails, not the open PRs read first.
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [{ number: `x` }])
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: could not list its pull requests`,
+    ])
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(await r.tip(`release/v1.4.3`)).toBe(old)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+/** The ports {@link deleteReleaseBranch} takes, on real git, with `before` run ahead of each push. */
+const scratchOf = (main: string, before: () => Promise<unknown> = () => Promise.resolve()) => ({
+  home: join(main, `..`, `..`, `..`),
+  files: runtimeScratchFiles,
+  run: (async (argv, options) => {
+    if (argv.includes(`push`)) await before()
+    if (argv[0] !== `git`) return await runCommand(argv, options)
+    return await runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
+  }) as ScratchRun,
+})
+
+Deno.test(`the release branch is deleted at the expected commit, and an absent one is left be`, async () => {
+  const r = await rig()
+  try {
+    const head = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    await deleteReleaseBranch(scratchOf(r.main), REPO, `1.4.3`, head)
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+    await deleteReleaseBranch(scratchOf(r.main), REPO, `1.4.3`, head)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a release branch at another commit is not deleted`, async () => {
+  const r = await rig()
+  try {
+    const head = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    await deleteReleaseBranch(scratchOf(r.main), REPO, `1.4.3`, SHA)
+    expect(await r.tip(`release/v1.4.3`)).toBe(head)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a release branch that moves just before the delete is kept and the delete fails`, async () => {
+  const r = await rig()
+  try {
+    const head = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    const main = await r.tip(`main`)
+    const move = () => git(r.bare, `update-ref`, `refs/heads/release/v1.4.3`, main!)
+    await expect(deleteReleaseBranch(scratchOf(r.main, move), REPO, `1.4.3`, head)).rejects
+      .toThrow(`deleting the release branch failed`)
+    expect(await r.tip(`release/v1.4.3`)).toBe(main)
   } finally {
     await r.cleanup()
   }
@@ -557,8 +687,8 @@ Deno.test(`a saved head with no PR at it on the branch opens one`, async () => {
   const r = await rig()
   try {
     r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
-      { number: 7, headRefOid: `b`.repeat(40), isCrossRepository: false },
-      { number: 9, headRefOid: SHA, isCrossRepository: true },
+      { number: 7, headRefOid: `b`.repeat(40), isCrossRepository: false, state: `OPEN` },
+      { number: 9, headRefOid: SHA, isCrossRepository: true, state: `OPEN` },
     ])
     expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
       `release of ${REPO} 1.4.3: opened ${REPO}#10`,
@@ -947,7 +1077,7 @@ Deno.test(`a [WIP] bump PR of the version is followed`, () =>
 Deno.test(`an outsider's, a fork's or another version's PR is not followed: the engine opens its own`, async () => {
   const others = [
     { author: { login: `mallory` } },
-    { isCrossRepository: true },
+    { isCrossRepository: true, state: `OPEN` },
     { title: `chore: release 1.4.4` },
     { title: `chore: release 1.4.30` },
   ]
@@ -997,7 +1127,7 @@ Deno.test(`a saved head with no PR of its own follows the open bump PR on anothe
 Deno.test(`a PR on the engine's branch at the saved head is adopted even with another one open`, () =>
   withOpen([titled()], async (r) => {
     r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
-      { number: 8, headRefOid: SHA, isCrossRepository: false },
+      { number: 8, headRefOid: SHA, isCrossRepository: false, state: `OPEN` },
     ])
     expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
       `release of ${REPO} 1.4.3: opened ${REPO}#8`,

@@ -20,7 +20,7 @@ import { install, isOwnRef } from "@server/engine-settings/install.ts"
 import type { Canon } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
 import { gatePassedHead, GATES_PER_QUERY } from "./gate-sweep.ts"
-import type { GateView, GitHub, PrHead } from "./github.ts"
+import type { GateView, GitHub, PrHead, PrState } from "./github.ts"
 import type { Inputs } from "./mirror.ts"
 import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
 import { parseRecipe, type Recipe, RECIPE_PATH } from "./recipe.ts"
@@ -650,9 +650,15 @@ const cutLine = (r: CutRelease) =>
 /**
  * What an item whose releases have all ended, at least one not `done`, becomes: queued for a lead
  * ({@link RELEASE_STOPPED}) with a `## Release in code stopped` section, which names each stopped
- * release's state and the way out, and each `done` one as `## Release done` does.
+ * release's state and the way out, and each `done` one as `## Release done` does. `states` holds
+ * the state of each `failed` release's bump PR, by `pr`: an open one can be closed to abandon the
+ * release, a merged one can only be finished or overtaken, and either holds its repository.
  */
-export function stoppedLanding(releases: readonly CutRelease[]): Omit<Landing, `releases`> {
+export function stoppedLanding(
+  releases: readonly CutRelease[],
+  states: ReadonlyMap<string, PrState>,
+): Omit<Landing, `releases`> {
+  const stateOf = (r: CutRelease) => r.stage === `failed` && r.pr ? states.get(r.pr) : undefined
   const lines = releases.map((r) => {
     if (r.stage === `done`) return cutLine(r)
     const facts = [
@@ -662,14 +668,19 @@ export function stoppedLanding(releases: readonly CutRelease[]): Omit<Landing, `
       `tag ${r.tag ?? `not made`}`,
       `after it: ${r.after ?? `nothing`}`,
     ].join(`, `)
-    return `- ${r.repo} (${r.stage}): ${r.error ?? `no error saved`}. State: ${facts}.`
+    const state = stateOf(r)
+    const wayOut = state === `open`
+      ? ` Or close its bump PR unmerged to abandon it.`
+      : state === `merged`
+      ? ` A newer version of its packages published by hand also frees the repository.`
+      : ``
+    return `- ${r.repo} (${r.stage}): ${r.error ?? `no error saved`}. State: ${facts}.${wayOut}`
   })
   const section = [
     `## Release in code stopped`,
     `The tick stopped releasing in code. Finish each stopped release by hand from the step its ` +
-    `error names, so its version shows on JSR, then do what is after it; or close its bump PR ` +
-    `unmerged to abandon it.` +
-    (releases.some((r) => r.stage === `failed` && r.pr !== null)
+    `error names, so its version shows on JSR, then do what is after it.` +
+    (releases.some((r) => [`open`, `merged`].includes(stateOf(r) ?? ``))
       ? ` Until then the tick opens no other release of that repository.`
       : ``),
     ...lines,
@@ -718,12 +729,12 @@ export async function releasedLanding(
  * Any release still unfinished leaves the item as it is, as does a release this pass records and
  * `queue_releases` does not hold yet (`pending`, its issue). It changes `rows` alone, so the same
  * pass decides on it, and answers the writes for {@link saveLandings} and a line per failed read of
- * an issue's state, which leaves the item for the next pass.
+ * an issue's or a failed release's PR state, which leaves the item for the next pass.
  */
 export async function landReleases(
   sql: postgres.Sql | postgres.TransactionSql,
   rows: Rows,
-  github: Pick<GitHub, `issueState`>,
+  github: Pick<GitHub, `issueState` | `prState`>,
   live: ReadonlySet<string>,
   pending: ReadonlySet<string> = new Set(),
 ): Promise<{ lines: string[]; writes: LandingWrite[] }> {
@@ -740,13 +751,19 @@ export async function landReleases(
     if (releases.length === 0 || releases.some((r) => !ENDED.includes(r.stage))) continue
     let landed: Omit<Landing, `releases`>
     try {
-      landed = releases.every((r) => r.stage === `done`)
-        ? await releasedLanding(
+      if (releases.every((r) => r.stage === `done`)) {
+        landed = await releasedLanding(
           item,
           releases,
           async () => await github.issueState(item.issue) === `open`,
         )
-        : stoppedLanding(releases)
+      } else {
+        const states = new Map<string, PrState>()
+        for (const { stage, pr } of releases) {
+          if (stage === `failed` && pr) states.set(pr, await github.prState(pr))
+        }
+        landed = stoppedLanding(releases, states)
+      }
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       lines.push(`landed: ${item.issue} stays releasing: ${why.slice(0, 300)}`)
