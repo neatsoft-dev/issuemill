@@ -245,7 +245,7 @@ async function runToolHook(command: string, stdin: string) {
 const runFetchHook = (stdin: string) => runToolHook(fetchHookCommand([HOST]), stdin)
 
 /** The compact JSON Claude Code sends the hook before a call of `tool`. */
-const toolCall = (tool: string, toolInput: Record<string, string>) =>
+const preToolCall = (tool: string, toolInput: Record<string, string>) =>
   JSON.stringify({
     session_id: `s`,
     permission_mode: `dontAsk`,
@@ -253,7 +253,7 @@ const toolCall = (tool: string, toolInput: Record<string, string>) =>
     tool_name: tool,
     tool_input: toolInput,
   })
-const fetchCall = (toolInput: Record<string, string>) => toolCall(`WebFetch`, toolInput)
+const fetchCall = (toolInput: Record<string, string>) => preToolCall(`WebFetch`, toolInput)
 
 Deno.test(`the fetch hook lets a page on the product's host through, saying nothing`, async () => {
   for (const url of [`https://${HOST}`, `https://${HOST}/`, `https://${HOST}/pricing?x=1`]) {
@@ -294,7 +294,7 @@ Deno.test(`the fetch hook refuses every other address, with exit 2 and the reaso
 
 const runFilingHook = (stdin: string) =>
   runToolHook(filingHookCommand([`globex/*`, `acme/widgets`, `acme/my.app`]), stdin)
-const bashCall = (command: string) => toolCall(`Bash`, { command, description: `Runs it` })
+const bashCall = (command: string) => preToolCall(`Bash`, { command, description: `Runs it` })
 
 const CREATE = `gh issue create --repo acme/widgets`
 const COMMENT = `gh issue comment --repo acme/widgets`
@@ -397,8 +397,8 @@ Deno.test(`the filing hook refuses every other filing command, with exit 2 and t
   ]
   const inputs = [
     ...commands.map(bashCall),
-    toolCall(`Bash`, { command: `${create} -R evil/x`, description: create }),
-    toolCall(`Bash`, { description: `"command":"${create}"`, command: `${create} -R evil/x` }),
+    preToolCall(`Bash`, { command: `${create} -R evil/x`, description: create }),
+    preToolCall(`Bash`, { description: `"command":"${create}"`, command: `${create} -R evil/x` }),
   ]
   for (const stdin of inputs) {
     const { code, stdout, stderr } = await runFilingHook(stdin)
