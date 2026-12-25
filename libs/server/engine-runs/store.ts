@@ -8,6 +8,7 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { readable } from "@server/engine-mirror/columns.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import type { RunOutcome } from "./answer.ts"
 import type { Estimate } from "./cost.ts"
@@ -229,8 +230,10 @@ export interface IngestStep {
 /**
  * Saves one read in one transaction: its tool events, the activity, the result event, the new
  * offset, estimate and reader state, and its usage reading as the run's account's (`saveUsage`).
- * A saved read announces the change (`announceEngineChange`) at its commit. Answers false, and
- * saves and announces nothing, when the offset is no longer `step.from`.
+ * The activity, tool details, result, call ids and reader state come from the run's own output, so
+ * they are saved through `readable`: Postgres refuses the whole save over one NUL or, in JSON, half
+ * a surrogate pair. A saved read announces the change (`announceEngineChange`) at its commit.
+ * Answers false, and saves and announces nothing, when the offset is no longer `step.from`.
  */
 export async function saveIngest(
   sql: postgres.Sql,
@@ -240,9 +243,9 @@ export async function saveIngest(
   return await sql.begin(async (tx) => {
     const moved = await tx`
       UPDATE runs SET events_offset = ${step.to}, estimate_micros = ${step.estimate.micros},
-        estimate_recent = ${tx.json(step.estimate.recent)},
-        activity = COALESCE(${step.activity}, activity),
-        stream_state = ${step.stream ? tx.json({ ...step.stream }) : null}
+        estimate_recent = ${tx.json(readable(step.estimate.recent))},
+        activity = COALESCE(${readable(step.activity)}, activity),
+        stream_state = ${step.stream ? tx.json(readable({ ...step.stream })) : null}
       WHERE id = ${id} AND events_offset = ${step.from}
       RETURNING account`
     if (moved.count !== 1) return false
@@ -251,7 +254,7 @@ export async function saveIngest(
     if (step.outcome) {
       await tx`UPDATE runs SET cost_micros = ${step.outcome.costMicros},
         turns = ${step.outcome.turns}, result = ${
-        tx.json(step.outcome.result as postgres.JSONValue)
+        tx.json(readable(step.outcome.result) as postgres.JSONValue)
       }
         WHERE id = ${id}`
     }
@@ -261,7 +264,7 @@ export async function saveIngest(
         run_id: id,
         at: step.at,
         kind: RunEventKind.Tool,
-        detail: detail.slice(0, DETAIL_MAX),
+        detail: readable(detail.slice(0, DETAIL_MAX)),
       }))
       await tx`INSERT INTO run_events ${tx(rows)}`
     }

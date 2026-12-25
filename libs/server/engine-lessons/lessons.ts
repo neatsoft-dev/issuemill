@@ -9,6 +9,7 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
+import { readable } from "@server/engine-mirror/columns.ts"
 import { quoted } from "@server/engine-report/digest.ts"
 
 /** Lesson kinds a lead brief carries, most minutes first; the retro gets them all. */
@@ -260,7 +261,8 @@ export function deniedLesson(call: DeniedCall, refusal: Refusal | undefined): st
 
 /**
  * Adds one `denied` lesson of run `runId` per detail it has none of yet, so a second call adds
- * none. Answers how many it added.
+ * none. A detail's NULs and lone surrogates are replaced (`readable`): a refusal's reason comes
+ * raw from the run's events. Answers how many it added.
  */
 export async function recordDenials(
   sql: postgres.Sql,
@@ -269,7 +271,8 @@ export async function recordDenials(
   at: Date,
 ): Promise<number> {
   let added = 0
-  for (const detail of details) {
+  for (const raw of details) {
+    const detail = readable(raw)
     const done = await sql`INSERT INTO lessons (id, run_id, at, kind, detail)
       SELECT ${uuidV7()}::uuid, ${runId}::uuid, ${at}::timestamptz, 'denied', ${detail}::text
        WHERE NOT EXISTS (SELECT 1 FROM lessons

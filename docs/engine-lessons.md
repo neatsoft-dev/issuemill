@@ -74,7 +74,8 @@ Secrets in the command and the reason are masked as `<REDACTED>` before anything
 `sk-`, `AKIA` and the like), `NAME=value` with a secret-looking name, secret flags
 (`--password …`) and `-u user:password`; its JSDoc lists the rest. The command keeps up to 2,000
 characters after masking, a cap on size only, and the reason up to 160. Nothing else of the tool's input is kept; the engine drops it
-while it reads the result event, so it never reaches the database. A run adds at most 100 such
+while it reads the result event, so it never reaches the database. A NUL or half a surrogate pair in
+a lesson's text is stored as U+FFFD. A run adds at most 100 such
 lessons, and a second `finish` adds none. When they cannot be stored, the run still closes:
 `lessonError` and an error event say why.
 

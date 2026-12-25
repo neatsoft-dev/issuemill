@@ -73,6 +73,7 @@ import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-ru
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { type Harness, rulesThenBrief } from "@server/engine-runs/harness.ts"
 import { codexRunFiles } from "@server/engine-runs/codex.ts"
+import { DENIED_COMMAND_MAX } from "@server/engine-lessons/lessons.ts"
 import { codexAgent } from "@server/engine-runs/agent.ts"
 import type { StreamState } from "@server/engine-runs/stream.ts"
 import { agyStdin, agyTranscriptFile } from "@server/engine-runs/agy.ts"
@@ -1418,6 +1419,78 @@ Deno.test(`wait answers 0 when done, 3 when blocked and 124 while it still runs`
       await finish(w.deps, id)
       expect((await wait(w.deps, id, 30)).code).toBe(code)
     }
+  })
+})
+
+Deno.test(`a NUL in a run's text, tool line and answer is stored as U+FFFD and the run ends done`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.claude.run = (events) => {
+      const said = spendLine(`msg_1`, 100, [
+        { type: `text`, text: `Reading\0 it 🙂` },
+        { type: `tool_use`, name: `Bash`, input: { description: `List\0 files` } },
+      ])
+      const answer = { ...ANSWER, summary: `hel\0lo`, noticed: [`a\0b`] }
+      w.files.append(events, `${said}\n${resultLine({ structured_output: answer })}\n`)
+      return 0
+    }
+    const id = await started(w)
+    await supervise(w.deps, id)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+
+    const run = (await getRun(sql, id))!
+    expect(run.activity).toBe(`Reading\uFFFD it 🙂`)
+    expect(run.result).toEqual({
+      ...ANSWER,
+      summary: `hel\uFFFDlo`,
+      noticed: [`a\uFFFDb`],
+      subtype: `success`,
+    })
+    expect([run.costMicros, run.turns]).toEqual([12_300, 2])
+    const tools = (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Tool)
+    expect(tools.map((event) => event.detail)).toEqual([`Bash: List\uFFFD files`])
+  })
+})
+
+Deno.test(`a NUL in a call's id or the reader's saved state is stored as U+FFFD`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const init = { type: `system`, subtype: `init`, model: `claude-haiku\0` }
+    const lines = `${JSON.stringify(init)}\n${spendLine(`msg\0`, 100)}\n`
+    w.files.append(runFiles(RUNS_DIR, id).events, lines)
+    await watchOnce(w.deps, (await getRun(sql, id))!)
+    const state = (await ingestState(sql, id))!
+    expect(state.stream).toEqual({ model: `claude-haiku\uFFFD` })
+    expect(state.estimate.recent.map((call) => call.id)).toEqual([`msg\uFFFD`])
+  })
+})
+
+Deno.test(`a refused command cut through an emoji is stored well formed and the run ends done`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    // The emoji's first half is the last character the cut keeps.
+    const command = `${`ab `.repeat(666)}c🙂 tail`
+    expect(command.slice(0, DENIED_COMMAND_MAX).isWellFormed()).toBe(false)
+    const denials = [{ tool_name: `Bash`, tool_input: { command } }]
+    w.claude.run = (events) => {
+      w.files.append(events, `${resultLine({ permission_denials: denials })}\n`)
+      return 0
+    }
+    const id = await started(w)
+    await supervise(w.deps, id)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+    expect((await getRun(sql, id))!.result?.denied).toEqual([
+      { id: null, detail: `Bash: ${command.slice(0, DENIED_COMMAND_MAX - 1)}\uFFFD` },
+    ])
   })
 })
 
@@ -3235,6 +3308,23 @@ Deno.test(`the supervisor stops a Codex run whose estimate passes its budget, an
       output: { id, status: `budget` },
     })
     expect((await getRun(sql, id))!.costMicros).toBe(120_000)
+  })
+})
+
+Deno.test(`a Codex run with a NUL in its text is still alerted on its cost and stopped at its budget`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, { ...CODEX_INPUT, model: `opus`, budgetMicros: 100_000 })
+    const message = { type: `item.completed`, item: { type: `agent_message`, text: `On\0 it` } }
+    // 20,000,000 tokens: over the $100 alert and the $0.10 budget.
+    w.files.append(
+      runFiles(RUNS_DIR, id).events,
+      codexLines(20_000_000, JSON.stringify(message)),
+    )
+    await watchOnce(w.deps, (await getRun(sql, id))!)
+    expect(w.runner.stopped.map((stop) => stop.id)).toEqual([id])
+    expect(w.pushed.map(([push]) => push.title)).toContain(`sample: over $100`)
+    expect((await getRun(sql, id))!.activity).toBe(`On\uFFFD it`)
   })
 })
 

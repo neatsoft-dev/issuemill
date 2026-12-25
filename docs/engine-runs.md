@@ -19,7 +19,9 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    the tools used (`run_events`), the latest text (`activity`) and a cost estimate. What the
    reader must remember between reads, such as the model Claude Code's or Antigravity's `init`
    line named, whether Codex's last message was its answer or Claude Code's thinking whose message
-   has not come, is saved with the read's offset (`runs.stream_state`). The first time
+   has not come, is saved with the read's offset (`runs.stream_state`). A NUL or half a surrogate
+   pair in that text, the tool lines, the answer or this state is saved as U+FFFD, since Postgres
+   can refuse the whole read over one. The first time
    the estimate passes $100 it sends one urgent push. A lead run whose deadline is longer than
    105 minutes is advised to hand off 90 minutes after its launch, once, unless a stop was asked:
    the supervisor writes the advice to the `stop` flag and records a `run_events` row of kind 9

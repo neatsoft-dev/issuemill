@@ -152,8 +152,12 @@ export function mapValue(kind: ColumnKind, value: unknown): MappedValue {
 /** An escape Postgres's JSON parser refuses to turn into text: NUL, or half a surrogate pair. */
 const UNREADABLE_ESCAPE = /\\u(?:0000|d[89a-f])/i
 
-/** Every string in a parsed JSON value, keys included, with NULs and lone surrogates replaced. */
-function readable(value: unknown): unknown {
+/**
+ * Every string in a parsed JSON value, keys included, with NULs and lone surrogates replaced. Only
+ * for JSON values: a `Date` would come back as `{}`.
+ */
+export function readable<T>(value: T): T
+export function readable(value: unknown): unknown {
   if (typeof value === `string`) return value.replaceAll(`\0`, REPLACEMENT).toWellFormed()
   if (Array.isArray(value)) return value.map(readable)
   if (value && typeof value === `object`) {

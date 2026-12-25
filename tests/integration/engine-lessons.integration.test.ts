@@ -349,6 +349,36 @@ Deno.test(`finish records one denied lesson per refused command, and a rerun add
   })
 })
 
+Deno.test(`a refusal whose reason holds a NUL still gives its denied lesson, once`, async () => {
+  await withSchema(async (sql) => {
+    const files = fakeFiles()
+    const refused = JSON.stringify({
+      type: `user`,
+      message: {
+        content: [{
+          type: `tool_result`,
+          tool_use_id: `toolu_1`,
+          is_error: true,
+          content: `Not\0 allowed.`,
+        }],
+      },
+    })
+    const { id, deps } = await runWithDenials(
+      sql,
+      [{ tool_name: `Bash`, tool_use_id: `toolu_1`, tool_input: { command: `git push` } }],
+      files,
+      [refused],
+    )
+    expect((await finish(deps, id)).body.success).toBe(true)
+    const details = async () =>
+      (await sql`SELECT detail FROM lessons`).map((row) => row.detail as string)
+    const stored = `Bash (refused: Not\uFFFD allowed.): git push`
+    expect(await details()).toEqual([stored])
+    expect(await recordDenials(sql, id, [stored.replace(`\uFFFD`, `\0`)], T0)).toBe(0)
+    expect(await details()).toEqual([stored])
+  })
+})
+
 Deno.test(`finish still closes a run whose denied lessons cannot be stored, and says why`, async () => {
   await withFreshSchema(async (sql) => {
     const { id, deps } = await runWithDenials(sql, [
