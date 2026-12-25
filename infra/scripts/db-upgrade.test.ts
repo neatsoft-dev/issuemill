@@ -223,13 +223,15 @@ Deno.test("a released lock is free even while a forked child still has its file 
   }
 })
 
-Deno.test("a lock whose unlock throws is still freed by closing its file", async () => {
+Deno.test("a lock whose unlock throws still closes its file", async () => {
   const dir = await Deno.makeTempDir({ dir: "tests", prefix: ".scratch-db-upgrade-" })
   const proto = Deno.FsFile.prototype
   const { unlockSync } = proto
+  let file: Deno.FsFile | undefined
   try {
     const first = await upgradeLock(dir)
-    proto.unlockSync = () => {
+    proto.unlockSync = function (this: Deno.FsFile) {
+      file = this
       throw new Error("unlock failed")
     }
     try {
@@ -237,8 +239,8 @@ Deno.test("a lock whose unlock throws is still freed by closing its file", async
     } finally {
       proto.unlockSync = unlockSync
     }
-    using second = await upgradeLock(dir)
-    expect(second).toBeDefined()
+    // Not a second lock: a child another test file is forking may still share the closed file.
+    expect(() => file!.statSync()).toThrow(Deno.errors.BadResource)
   } finally {
     await Deno.remove(dir, { recursive: true })
   }
