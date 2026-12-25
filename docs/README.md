@@ -164,7 +164,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Writing the docs](writing-docs.md): how a guide here is written and published.
 - [API errors](api-errors.md): the one error body every API answer that is not a success has.
 - [API reference](token-api.md): personal API tokens and the notes API they reach.
-- [MCP server](mcp.md): the read-only tools over the engine data, for an operator's token.
+- [MCP server](mcp.md): the read-only tools over the engine data, for an operator's token or an app they approve.
 - [Security headers](security-headers.md)
 - [Woodpecker CI setup](woodpecker-ci-setup.md)
 - [Handoff](handoff.md): the map of the repository, decisions made, traps.

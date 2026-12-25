@@ -29,7 +29,7 @@ const PASSWORD_METHOD = "password"
 interface AdminApiTokenRaw {
   id: string
   name: string
-  groupId: string
+  groupId: string | null
   groupName: string | null
   access: number
   state: AdminApiTokenState

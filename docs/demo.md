@@ -163,6 +163,10 @@ updates the demo in the same PR:
 - **Imports** (`imports`, `import_records`, [imports.md](imports.md)) are demo data: the wipe
   empties both, and the seed writes one saved notes import in the first themed group, whose
   batch is a few of its owner's notes (`fromFile` in `fake-data.ts`, `seedImport` in `seed.ts`).
+- **Approved apps** (`mcp_oauth`, `app_credentials` and the rows of `api_tokens` with an
+  `oauth_client_id`, [mcp.md](mcp.md#connect-an-app)) are wiped like the rest and seeded with
+  nothing: only a person can approve an app, and a secret is shown once, so seeded credentials
+  could connect nothing.
 - **The engine's runs** (`runs`, `run_events`, [engine-runs.md](engine-runs.md)) are wiped like
   the rest and seeded with nothing: only `engine:run start` on the host adds a run. The wipe
   leaves no run holding the emergency red-main slot (`runs.red_fix`).

@@ -230,3 +230,39 @@ gone. No hash or part of a token is written. A revoke's reason is `owner`, `pass
 (`REFUSAL_AUDIT_WINDOW_MS`); while Valkey is down it writes none. A token nobody holds has no owner
 and leaves no row. The purge writes one row per expired token; a revoked one already has its
 revoke row.
+
+### Approved apps
+
+A row of `api_tokens` can also be a person's approval of an OAuth client ([mcp.md](mcp.md#connect-an-app)):
+`oauth_client_id` names the client, `token_hash` and `group_id` are empty, the access is read only
+and the row always expires. The table's checks hold all of that. `/api/mcp` alone accepts that
+client's access token (`apps/api/services/mcp-grants.ts`), when it was issued for this endpoint and
+names the approval as its subject; every other route answers it as an unknown token.
+
+An approval names no group because it covers all of the person's, so leaving or deleting a group
+never ends it. It counts towards the 25 tokens and ends as a personal token does, except with a
+group. It also ends when the app gives its access back, and when a code or a refresh token is used a
+second time (`ApprovalOAuthStore`, `apps/api/services/mcp-oauth-store.ts`). Approving the same app
+again replaces the earlier approval once the new one is exchanged for tokens. A client on the
+person's own computer (`oauth_loopback`) never replaces and is never replaced, because two computers
+share its client id.
+
+The authorization server (`apps/api/routes/mcp-oauth.ts`) is `@spy4x/server/mcp-oauth` at the web
+app's root, on the paths of `libs/platform/oauth-paths.ts`. `GET /authorize` only draws the page,
+without a script. `POST` approves, after the password, an owed one-time code and the live role:
+below operator, both answer a page that says so. The password shares the lock and the budget of
+the other password checks, and the code shares sign-in's lock. The row is named after the host of
+the client's metadata address, never after the name the client gives itself.
+
+Credentials created for an app are a row of `app_credentials`
+(`libs/server/api-tokens/app-credentials.ts`), at most 10 per person. The row's id is the Client ID.
+The Client secret is kept as a SHA-256 digest, and no list, export, audit row, log or mail holds it.
+The redirect address must be `https` and is compared exactly. Only the person who created them can
+approve the app. Deleting them, by the person or from the operator area's
+`POST /api/admin/app-credentials/<id>/delete`, ends every approval of them in the same transaction.
+Revoking an approval, a password change and a reset leave them, so the person can approve again.
+
+An app's approval writes audit row 51 when given and 52 when it ends, and shares 9, 11 and 12. Its
+end can also have the reason `client`, `refresh-replay`, `code-replay`, `replaced` or
+`credentials-deleted`. Credentials write 53 when created and 54 when deleted. The owner is mailed
+about each approval and each new set of credentials.

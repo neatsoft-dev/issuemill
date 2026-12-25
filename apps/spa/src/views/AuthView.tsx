@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "preact/hooks"
 import { supportsPasskeyAutofill, supportsPasskeys } from "@spy4x/platform/browser/passkey"
-import { useLocation, useSearch } from "wouter-preact"
+import { useLocation } from "wouter-preact"
+import { useQuery } from "../state/query.ts"
 import type { AuthCredentials } from "@spy4x/preact-system/auth-form"
 import { AUTH_PATHS, authFailureKey, AuthScreen, type AuthScreenKind } from "@ui/auth-screen.tsx"
 import { OAUTH_NOTICE_KEYS } from "@ui/message.ts"
 import { useAppText } from "@ui/i18n.ts"
 import { afterSignIn, homePath, readNext, SCREEN_PATHS, withNext } from "@ui/progressive.tsx"
+import { useApprovalReturn } from "../state/approval-return.ts"
 import { SIGN_UP_OFFLINE } from "@ui/sign-up-code-screen.tsx"
 import { OAUTH_NOTICE_PARAM, oauthNotice, type OAuthProviderId } from "@domain/identity"
 import {
@@ -35,7 +37,7 @@ const PASSKEY_AUTOFILL_RENEW_MS = 4.5 * 60_000
  */
 export function AuthView({ screen }: { screen: AuthScreenKind }) {
   const [, navigate] = useLocation()
-  const query = new URLSearchParams(useSearch())
+  const query = useQuery()
   const next = readNext(query, homePath(notesOn()))
   const t = useAppText()
   const failed = () => t.t(authFailureKey(screen))
@@ -71,6 +73,8 @@ export function AuthView({ screen }: { screen: AuthScreenKind }) {
     }
   }, [screen])
   const session = sessionState.value
+  const hasSession = session.user !== null && !session.isMfaRequired
+  const isSignedIn = useApprovalReturn(next, hasSession)
 
   // Passkeys: the button when the browser has them, and the autofill request that waits
   // for a pick in the login field while the sign-in page is open. The server's challenge lives
@@ -207,7 +211,8 @@ export function AuthView({ screen }: { screen: AuthScreenKind }) {
   return (
     <AuthScreen
       screen={screen}
-      isSignedIn={session.user !== null && !session.isMfaRequired}
+      isSignedIn={isSignedIn}
+      signInAgain={hasSession && !isSignedIn}
       isMfaRequired={session.isMfaRequired}
       busy={busy}
       error={error}

@@ -70,7 +70,12 @@ import { isRestrictedInDemo, retirePublicDemoAdmin } from "./services/demo-admin
 import { adminModuleRoutes } from "./routes/admin/registry.ts"
 import { createAdminOwnPreferencesRoute } from "./routes/admin/own-preferences.ts"
 import { preferencesDefinition } from "@domain/identity"
-import { createApiTokens } from "./services/api-tokens.ts"
+import { createApiTokens, passwordCheckedWrite } from "./services/api-tokens.ts"
+import { createAppCredentials } from "./services/app-credentials.ts"
+import { createMcpGrants } from "./services/mcp-grants.ts"
+import { createAppCredentialsRoute } from "./routes/app-credentials.ts"
+import { createMcpOAuth } from "./routes/mcp-oauth.ts"
+import { createClientMetadataFetcher } from "@spy4x/server/mcp-oauth"
 import { createTokenRateLimits } from "./middlewares/token-rate-limits.ts"
 import { deriveSecret } from "@spy4x/platform/tokens"
 import {
@@ -235,6 +240,8 @@ app.route(
 )
 app.route("/auth", createPasskeyRoute({ signIn, mutationGuards, rateLimits }))
 app.route("/auth", createGuestRoute({ signIn, mutationGuards, rateLimits }))
+// The sign-in and an app's approval count wrong one-time codes together.
+const totpFailures = createTotpFailures({ sql })
 app.route(
   "/auth",
   createAuthRoute({
@@ -242,7 +249,7 @@ app.route(
     emit,
     mutationGuards,
     rateLimits,
-    totpFailures: createTotpFailures({ sql }),
+    totpFailures,
     passwordFailures: createPasswordFailures({ sql }),
     // The same secret and `Secure` rule as the session cookie (`services/auth.ts`).
     signInDevice: createSignInDevice({
@@ -269,16 +276,20 @@ const tokenRateLimits = createTokenRateLimits({
   store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
   onStoreError: (error) => log("error: API token rate limit store failed and was let pass", error),
 })
-// Personal API tokens. The hash key comes from the pepper, so it needs no secret of its own;
-// changing the pepper makes every token stop working, as it ends every password.
-const apiTokens = createApiTokens({
+// How a new token, app credentials and an app's approval check the password.
+const passwordChecks: Parameters<typeof passwordCheckedWrite>[0] = {
   db,
-  key: await deriveSecret(config.authPepper, "api-tokens"),
   checkPassword: async (tx, userId, password) =>
     (await signIn.hasPassword(userId, tx))
       ? await signIn.verifyPassword(userId, password, tx)
       : null,
   countPasswordCheck: signIn.countPasswordCheck,
+}
+// Personal API tokens. The hash key comes from the pepper, so it needs no secret of its own;
+// changing the pepper makes every token stop working, as it ends every password.
+const apiTokens = createApiTokens({
+  ...passwordChecks,
+  key: await deriveSecret(config.authPepper, "api-tokens"),
   mayAuditRefusal: tokenRateLimits.refusalAudit,
   logError: (message, error) => log(message, error),
 })
@@ -290,6 +301,17 @@ app.route(
     limit: rateLimits.normal,
     passwordLimit: rateLimits.strictByUser,
     tokens: apiTokens,
+  }),
+)
+// The Client IDs and secrets a person makes for apps that connect over OAuth (docs/mcp.md).
+app.route(
+  "/app-credentials",
+  createAppCredentialsRoute({
+    auth: signIn.auth,
+    mutationGuards,
+    limit: rateLimits.normal,
+    passwordLimit: rateLimits.strictByUser,
+    credentials: createAppCredentials({ db, checkedWrite: passwordCheckedWrite(passwordChecks) }),
   }),
 )
 // Now and the project pages take seconds to read, so their last answers wait in memory
@@ -369,11 +391,34 @@ app.route(
       readDigestPageFor(sql, id, await readGroupScope(sql, viewer.id, viewer.role)),
   }),
 )
-// The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).
+// The authorization server an app connects through, at the app host's root: the proxies put `/api`
+// in front (`@platform/oauth-paths.ts`). What it hands out opens the MCP server alone.
+const mcpOAuth = createMcpOAuth({
+  sql,
+  webAppUrl: config.webAppUrl,
+  clients: createClientMetadataFetcher({ trustedHosts: ["claude.ai"] }),
+  signIn,
+  tokens: apiTokens,
+  totpFailures,
+  rateLimits,
+  reportError: (c, error) => {
+    log(`error: could not approve an app`, error)
+    void errorReporter.report(error, {
+      tags: { request_id: c.get("requestId") ?? "" },
+      request: { method: c.req.method, path: c.req.path },
+    })
+  },
+})
+app.route("/", mcpOAuth.app)
+const mcpGrants = createMcpGrants({ sql, tokens: apiTokens, webAppUrl: config.webAppUrl })
+// The read-only MCP server over the engine mirror, for an operator's token or an app an operator
+// approved (docs/mcp.md).
 app.route(
   "/mcp",
   createMcpRoute({
-    authenticate: (c, presented) => apiTokens.authenticate(c, presented),
+    authenticate: async (c, presented) =>
+      await apiTokens.authenticate(c, presented) ?? await mcpGrants(c, presented),
+    resourceMetadataUrl: mcpOAuth.resourceMetadataUrl,
     roleOf: (userId) => liveUserRole(sql, userId),
     auditRefusal: (c, tokenId, reason) => apiTokens.auditRefusal(c, tokenId, reason),
     limitByIp: tokenRateLimits.failuresByIp,

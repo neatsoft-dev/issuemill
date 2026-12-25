@@ -82,6 +82,7 @@ function buildApp(sql: postgres.Sql) {
     "/mcp",
     createMcpRoute({
       authenticate: (c, presented) => tokens.authenticate(c, presented),
+      resourceMetadataUrl: "https://app.example.com/.well-known/oauth-protected-resource/api/mcp",
       roleOf: (userId) => liveUserRole(sql, userId),
       auditRefusal: (c, tokenId, reason) => tokens.auditRefusal(c, tokenId, reason),
       limitByIp: passThrough,
@@ -391,7 +392,10 @@ Deno.test("an operator's token initializes and lists the tools", async () => {
       clientInfo: { name: "test", version: "1" },
     })
     expect(init.status).toBe(200)
-    expect((await init.json()).result.serverInfo.name).toBe("ringmaster")
+    expect((await init.json()).result.serverInfo).toMatchObject({
+      name: "issuemill",
+      title: "Issuemill",
+    })
     const list = await (await rpc(secret, "tools/list")).json()
     expect(list.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
       "list_runs",

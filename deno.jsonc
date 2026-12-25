@@ -337,6 +337,10 @@
       "command": "deno run -N -E -R ./apps/worker/operator-create.ts",
       "description": "Creates an administrator with a password typed at a prompt, or makes a person one (docs/operator-access.md)"
     },
+    "approval:css": {
+      "command": "deno run --allow-env=NODE_ENV --allow-write=apps/api/services/approval-page-css.ts infra/scripts/approval-css.tsx",
+      "description": "Writes the styles of the page at /authorize, after its screen or the theme changed"
+    },
     "i18n:stamp": {
       "command": "deno run -R=i18n -W=i18n i18n/stamp.ts",
       "description": "Records which English each translation was made from (i18n/TRANSLATING.md)"
@@ -681,6 +685,8 @@
     // docs/screenshots/admin-video.ts renders the video's cards; the same version as apps/spa and
     // libs/ui.
     "preact-render-to-string": "npm:preact-render-to-string@6.7.0",
+    // Only `approval:css` and its test read it here; the version the apps pin.
+    "tailwindcss": "npm:tailwindcss@4.1.12",
     "@std/encoding": "jsr:@std/encoding@1.0.11",
     "@std/jsonc": "jsr:@std/jsonc@1.0.3",
     "@std/yaml": "jsr:@std/yaml@1.3.0",

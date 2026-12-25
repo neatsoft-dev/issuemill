@@ -6,7 +6,13 @@ import { Card } from "@spy4x/preact-ui/card"
 import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { OAUTH_PROVIDER_NAMES, type OAuthProviderId, type SignInMethod } from "@domain/identity"
-import { isInvitationPath, type Navigate, SCREEN_PATHS, withNext } from "./progressive.tsx"
+import {
+  isApprovalPath,
+  isInvitationPath,
+  type Navigate,
+  SCREEN_PATHS,
+  withNext,
+} from "./progressive.tsx"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { useAppText } from "./i18n.ts"
 import { NoAccountYet, TryItNow, type TryLegalLinks, WordDivider } from "./guest-screens.tsx"
@@ -145,6 +151,11 @@ export interface AuthScreenProps {
    */
   signUp?: boolean
   /**
+   * An app's approval (`next`) sent a signed-in person back, so the form asks them to sign in
+   * again. Default: false.
+   */
+  signInAgain?: boolean
+  /**
    * The browser offers passkeys in the login field's autofill: the field gets the `webauthn`
    * token, and the app runs the request that waits for a pick.
    */
@@ -281,16 +292,28 @@ export function AuthCard(
   )
 }
 
-/** A signed-out page that has nothing to ask: a heading, a sentence and the way onward. */
-function Done(
-  { title, text, navigate }: { title: string; text: string; navigate?: Navigate },
+/**
+ * What a sign-in page shows a signed-in person: the way on to the app's approval that `next` asks
+ * for, as a page load, or else that there is nothing to do here and the way to the profile.
+ */
+export function SignedInCard(
+  { next = null, navigate, e2e }: { next?: string | null; navigate?: Navigate; e2e?: string },
 ): JSX.Element {
   const t = useAppText()
+  const approval = isApprovalPath(next)
   return (
-    <AuthCard title={title} description={text}>
-      <Button href={SCREEN_PATHS.profile} navigate={navigate} class="w-full">
-        {t.t(`AuthScreen.openProfile`)}
-      </Button>
+    <AuthCard
+      title={t.t(`AuthScreen.signedInTitle`)}
+      description={approval ? undefined : t.t(`AuthScreen.signedInText`)}
+      e2e={e2e}
+    >
+      {approval
+        ? <Button href={next} class="w-full">{t.t(`AuthScreen.continue`)}</Button>
+        : (
+          <Button href={SCREEN_PATHS.profile} navigate={navigate} class="w-full">
+            {t.t(`AuthScreen.openProfile`)}
+          </Button>
+        )}
     </AuthCard>
   )
 }
@@ -320,8 +343,9 @@ export function AuthScreen(
     onPasskey,
     passkeyBusy = false,
     passkeyAutofill = false,
-    guest = false,
+    guest: guestOn = false,
     signUp = true,
+    signInAgain = false,
     onEmailLink,
     linkBusy = false,
     defaultLogin,
@@ -329,30 +353,35 @@ export function AuthScreen(
 ): JSX.Element {
   const t = useAppText()
   const invited = screen !== "one-time-code" && isInvitationPath(next)
+  const connecting = isApprovalPath(next)
   const copy = invited ? { ...COPY[screen], ...INVITED_COPY[screen as AuthMode] } : COPY[screen]
+  const connectLine = signInAgain ? `AuthScreen.connectAgain` : `AuthScreen.connectSignIn`
   // What the login field holds, as typed: the link button sends it.
   const login = useRef(defaultLogin ?? "")
+  // An app's approval asks for a password, which a guest has not got.
+  const guest = guestOn && !connecting
   // An invitation is answered with an account, so no guest entry competes with the form.
   const tryFirst = guest && screen === "sign-up" && !invited
 
   if (screen === "one-time-code" && !isMfaRequired) {
     return (
-      <Done
+      <AuthCard
         title={t.t(`AuthScreen.noCodeTitle`)}
-        text={t.t(`AuthScreen.noCodeText`)}
-        navigate={navigate}
-      />
+        description={t.t(`AuthScreen.noCodeText`)}
+      >
+        <Button
+          href={connecting ? withNext(SCREEN_PATHS.signIn, next) : SCREEN_PATHS.profile}
+          navigate={navigate}
+          class="w-full"
+        >
+          {t.t(connecting ? `AuthScreen.continue` : `AuthScreen.openProfile`)}
+        </Button>
+      </AuthCard>
     )
   }
 
   if (screen !== "one-time-code" && isSignedIn) {
-    return (
-      <Done
-        title={t.t(`AuthScreen.signedInTitle`)}
-        text={t.t(`AuthScreen.signedInText`)}
-        navigate={navigate}
-      />
-    )
+    return <SignedInCard next={next} navigate={navigate} />
   }
 
   const linkTo = (path: string, key: string) => (
@@ -394,7 +423,13 @@ export function AuthScreen(
   const card = (
     <AuthCard
       title={t.t(copy.title)}
-      description={t.t(tryFirst ? `AuthScreen.tryFirst` : copy.description)}
+      description={t.t(
+        connecting && screen !== "one-time-code"
+          ? screen === "sign-up" ? `AuthScreen.connectSignUp` : connectLine
+          : tryFirst
+          ? `AuthScreen.tryFirst`
+          : copy.description,
+      )}
       below={guest && screen === "sign-in" && !invited && (
         <NoAccountYet demo={demo} navigate={navigate} next={next} />
       )}

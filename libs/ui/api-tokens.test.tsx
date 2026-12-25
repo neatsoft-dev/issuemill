@@ -140,6 +140,12 @@ describe("ApiTokens", () => {
     expect(find("[data-e2e=api-tokens]").textContent).not.toContain("tpl_")
   })
 
+  it("says an approved app reads every group, since its row names none", async () => {
+    const app = { ...reader, name: "assistant.example", groupId: null, groupName: null }
+    await mount(<ApiTokens {...tokensProps([], { tokens: [app] })} />)
+    expect(find(`[data-e2e=api-token-${reader.id}]`).textContent).toContain("All your groups")
+  })
+
   it("shows an empty token list inside the section's own card, not in a dashed box", async () => {
     await mount(<ApiTokens {...tokensProps([], { tokens: [] })} />)
 

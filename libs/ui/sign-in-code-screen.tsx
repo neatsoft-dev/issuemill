@@ -11,7 +11,7 @@ import { useFocusOnError } from "@spy4x/preact-ui/use-focus-on-error"
 import { MailedCodeStep } from "@spy4x/preact-system/mailed-code-step"
 import { MAILED_CODE_PATTERN, SIGN_IN_CODE_MINUTES } from "@domain/identity"
 import { Rich } from "@spy4x/preact-ui/i18n"
-import { AuthCard } from "./auth-screen.tsx"
+import { AuthCard, SignedInCard } from "./auth-screen.tsx"
 import { useAppText } from "./i18n.ts"
 import { type Navigate, SCREEN_PATHS, ScreenForm, withNext } from "./progressive.tsx"
 
@@ -269,17 +269,7 @@ export function SignInCodeScreen(props: SignInCodeScreenProps): JSX.Element {
       )
 
   if (signedIn) {
-    return (
-      <AuthCard
-        title={t.t(`AuthScreen.signedInTitle`)}
-        description={t.t(`AuthScreen.signedInText`)}
-        e2e="sign-in-code-signed-in"
-      >
-        <Button href={SCREEN_PATHS.profile} navigate={navigate} class="w-full">
-          {t.t(`AuthScreen.openProfile`)}
-        </Button>
-      </AuthCard>
-    )
+    return <SignedInCard next={next} navigate={navigate} e2e="sign-in-code-signed-in" />
   }
 
   if (sentTo !== null && dead) {

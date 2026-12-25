@@ -8,7 +8,7 @@ import type { EmailSender } from "@spy4x/email/sender"
 import type { OutboxEvent } from "@spy4x/server/outbox"
 import { GroupRole } from "@domain/groups"
 import { API_TOKENS_MAX, ApiTokenAccess } from "@domain/api-tokens"
-import { AuthAuditEventType } from "@domain/identity"
+import { AuthAuditEventType, UserRole } from "@domain/identity"
 import { NoteCreateCommand, NoteGetQuery, NoteListQuery } from "@domain/notes"
 import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
 import { PostgresNoteRepository } from "@server/notes/postgres-note-repository.ts"
@@ -19,6 +19,8 @@ import { API_TOKEN_CREATED_MAIL_JOB, apiTokenCreatedMailJob } from "@server/jobs
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { createSignIn } from "../../apps/api/services/sign-in.ts"
 import { createApiTokens, PASSWORD_NOT_SET_MESSAGE } from "../../apps/api/services/api-tokens.ts"
+import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
+import { createMcpGrants } from "../../apps/api/services/mcp-grants.ts"
 import { createMutationGuards } from "../../apps/api/middlewares/mutation-guards.ts"
 import { createSessionGate } from "../../apps/api/cqrs/session-gate.ts"
 import { createEntitlementGate } from "../../apps/api/cqrs/entitlement-gate.ts"
@@ -47,6 +49,7 @@ import { migratedSchema } from "./migrated-schema.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { expectVersion7Ids } from "./ids.ts"
 import { checkedError } from "../../apps/api/_testing/api-error.ts"
+import { approveOAuthClient } from "./oauth-approval.ts"
 
 /**
  * Personal API tokens (#167) against a real Postgres, through the real sign-in, the real token
@@ -222,6 +225,18 @@ async function buildApp(sql: postgres.Sql, { countPasswords = true } = {}) {
       limitByIp: passThrough,
       limitByToken: passThrough,
       auditRefusal: (c, tokenId, reason) => tokens.auditRefusal(c, tokenId, reason),
+    }),
+  )
+  app.route(
+    "/mcp",
+    createMcpRoute({
+      authenticate: createMcpGrants({ sql, tokens, webAppUrl: WEB_APP_URL }),
+      resourceMetadataUrl: `${WEB_APP_URL}/.well-known/oauth-protected-resource/api/mcp`,
+      roleOf: () => Promise.resolve(UserRole.OPERATOR),
+      auditRefusal: () => Promise.resolve(),
+      limitByIp: passThrough,
+      limitByToken: passThrough,
+      reader: () => Promise.reject(new Error("no tool is called in this test")),
     }),
   )
   return { app, clock, groups, sql, db, signIn, logged, hooks }
@@ -1042,6 +1057,41 @@ Deno.test("a password change and a password reset each revoke every token of the
     ).toEqual([
       { identifier: named(second, ada.groupId, "write", "password-reset", "Second"), ip: null },
     ])
+  })
+})
+
+Deno.test("a password change and a password reset each end an approved OAuth client's access over MCP", async () => {
+  await withSchema(async (sql) => {
+    const app = await buildApp(sql)
+    const ada = await signUp(app, "ada@example.com")
+    const listTools = async (secret: string) =>
+      (await app.app.request(`${API}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${secret}`,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      })).status
+
+    const first = await approveOAuthClient(sql, ada)
+    expect(await listTools(first.secret)).toBe(200)
+    const change = await app.app.request(`${API}/auth/password/change`, {
+      method: "POST",
+      headers: browser(ada.cookie),
+      body: JSON.stringify({ password: PASSWORD, newPassword: "Changed-Passw0rd" }),
+    })
+    expect(change.status).toBe(200)
+    expect(await listTools(first.secret)).toBe(401)
+
+    const second = await approveOAuthClient(sql, ada)
+    expect(await listTools(second.secret)).toBe(200)
+    const issued = (await issuePasswordReset(app.db.authStore, "ada@example.com", new Date()))!
+    expect(await app.signIn.resetPassword("ada@example.com", issued.code, "Reset-Passw0rd")).toBe(
+      true,
+    )
+    expect(await listTools(second.secret)).toBe(401)
   })
 })
 

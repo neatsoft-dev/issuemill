@@ -44,6 +44,7 @@ const OWNER = 1
 const READER = "tpl_reader000000000000000"
 const WRITER = "tpl_writer000000000000000"
 const WRITER_TWO = "tpl_writer200000000000000"
+const APPROVED_APP = "tpl_app00000000000000000"
 const VIEWER_WRITER = "tpl_viewer000000000000000"
 
 function live(id: string, group: string, access: ApiTokenAccess): LiveApiToken {
@@ -54,6 +55,7 @@ const TOKENS = new Map<string, LiveApiToken>([
   [READER, live("token-reader", groupId, ApiTokenAccess.READ)],
   [WRITER, live("token-writer", groupId, ApiTokenAccess.WRITE)],
   [WRITER_TWO, live("token-writer-two", groupId, ApiTokenAccess.WRITE)],
+  [APPROVED_APP, { ...live("token-app", groupId, ApiTokenAccess.READ), groupId: null }],
   [VIEWER_WRITER, live("token-viewer", viewerGroupId, ApiTokenAccess.WRITE)],
 ])
 
@@ -236,6 +238,15 @@ describe("token API", () => {
     const create = await createNote(app, WRITER, otherGroupId)
     expect(create.status).toBe(403)
     expect(notes.notes.size).toBe(0)
+  })
+
+  it("refuses an approved app, which reads through the MCP server only", async () => {
+    const { app } = buildApp()
+    const list = await app.request(`${API}/groups/${groupId}/notes`, {
+      headers: headers(APPROVED_APP),
+    })
+    expect(list.status).toBe(403)
+    expect(await errorCode(list)).toBe("TOKEN_SCOPE")
   })
 
   it("reports a scope refusal for the audit trail, and no served request or other refusal", async () => {

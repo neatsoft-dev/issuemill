@@ -1,6 +1,7 @@
 import type { ComponentChildren, JSX } from "preact"
 import { EnhancedForm, type EnhancedFormLabels } from "@spy4x/preact-ui/enhanced-form"
 import { safeRedirectPath } from "@spy4x/net/redirect-path"
+import { AUTHORIZE_PATH } from "@platform/oauth-paths.ts"
 import type { ChatContextName } from "@domain/engine"
 
 /**
@@ -155,6 +156,14 @@ export function readNext(
 /** Whether `path` (a checked `next`) is an invitation's page, `/invite/<token>`. */
 export function isInvitationPath(path: string | null): boolean {
   return path?.startsWith(`/invite/`) ?? false
+}
+
+/**
+ * Whether `path` (a checked `next`) is an app's approval page: that exact path, with any query. The
+ * API answers it, so going there is always a page load and never the SPA's router.
+ */
+export function isApprovalPath(path: string | null): path is string {
+  return path?.split(/[?#]/)[0] === AUTHORIZE_PATH
 }
 
 /** `path` with `next` as its query, or `path` alone without one. */

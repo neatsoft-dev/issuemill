@@ -1510,7 +1510,7 @@ export default {
   "ProfileScreen.notificationsText": "Куда сообщать об изменениях в ваших группах.",
   "ProfileScreen.apiTokens": "API-токены",
   "ProfileScreen.apiTokensText":
-    "Дайте скрипту или другому сервису доступ к одной из ваших групп без пароля.",
+    "Дайте скрипту или ИИ-ассистенту читать ваши запуски, очередь и расходы без пароля.",
   "ProfileScreen.dangerZone": "Удаление аккаунта",
   "ProfileScreen.dangerZoneText": "Удалите аккаунт и всё, что видите только вы.",
   "ProfileScreen.codeTitle": "Введите одноразовый код",
@@ -2034,7 +2034,8 @@ export default {
   "ApiTokens.loading": "Загружаем токены…",
   "ApiTokens.emptyTitle": "API-токенов нет",
   "ApiTokens.emptyText":
-    "Токен действует от вашего имени в одной группе — только чтение или чтение и запись.",
+    "Токен позволяет скрипту читать ваши запуски, очередь и расходы. Приложение, например Claude, появится здесь, когда вы разрешите ему доступ.",
+  "ApiTokens.allGroups": "Все ваши группы",
   "ApiTokens.revokeNamed": "Отозвать <name>{name}</name>",
   "ApiTokens.passwordRevokes": "Если сменить или сбросить пароль, все токены будут отозваны.",
   "ApiTokens.revokeTitle": "Отозвать «<name>{name}</name>»?",
@@ -2080,6 +2081,75 @@ export default {
   "AccountDelete.deleting": "Удаляем…",
   "AccountDelete.blocked":
     "У вас есть группы, которыми пользуются или за которые платят другие люди. Сначала разберитесь с каждой из них, а потом возвращайтесь.",
+  "ApprovalPage.pageTitle": "Подключение {app} · {product}",
+  "ApprovalPage.title": "Подключить {app} к {product}?",
+  "ApprovalPage.selfNamed":
+    "Приложение называет себя «<name>{selfName}</name>». Это имя мы не проверяли.",
+  "ApprovalPage.ownCredentials": "{date} вы создали эти учётные данные.",
+  "ApprovalPage.signedInAs": "Вы вошли как",
+  "ApprovalPage.sendsBackTo": "Куда вы вернётесь",
+  "ApprovalPage.thisComputer": "Этот компьютер ({redirectHost})",
+  "ApprovalPage.accessEnds": "Доступ закончится",
+  "ApprovalPage.accessEndsValue": "{date} или когда вы его отзовёте",
+  "ApprovalPage.replaces":
+    "{date} вы уже разрешили доступ для {app}. Когда приложение подключится снова, новое разрешение заменит прежнее.",
+  "ApprovalPage.canTitle": "Приложение может читать во всех ваших группах:",
+  "ApprovalPage.canRuns": "Запуски, их итоги и сколько они стоили",
+  "ApprovalPage.canQueue": "Очередь и то, где нужны вы",
+  "ApprovalPage.canIssues": "Заголовки задач, в том числе из приватных репозиториев",
+  "ApprovalPage.canSpend": "Расходы по дням и проектам",
+  "ApprovalPage.laterGroups": "Группы, в которые вы вступите позже, тоже войдут.",
+  "ApprovalPage.cannot":
+    "Приложение ничего не может изменить: ни начать запуск, ни ответить на вопрос, ни отредактировать задачу. Ваш пароль оно никогда не получит.",
+  "ApprovalPage.data":
+    "Всё, что читает {app}, отправляется компании, которой принадлежит приложение, и обрабатывается по её условиям. Если отозвать доступ, приложение больше ничего не прочитает, но уже отправленное не удалится.",
+  "ApprovalPage.loopbackTitle": "Подключается программа на вашем компьютере",
+  "ApprovalPage.loopback":
+    "Разрешайте доступ, только если приложение {app} прямо сейчас запущено на этом компьютере. Этим именем может пользоваться и другая программа.",
+  "ApprovalPage.startedByYou":
+    "Разрешайте доступ, только если вы сами только что начали подключение в {app}. Если эту ссылку вам прислали, нажмите «Отмена».",
+  "ApprovalPage.password": "Ваш пароль",
+  "ApprovalPage.passwordHint":
+    "Приложение его не увидит. Мы спрашиваем пароль, чтобы никто другой не разрешил доступ за вас.",
+  "ApprovalPage.code": "Код из приложения-аутентификатора",
+  "ApprovalPage.approve": "Разрешить доступ",
+  "ApprovalPage.cancel": "Отмена",
+  "ApprovalPage.passwordMissing": "Введите пароль, чтобы разрешить доступ.",
+  "ApprovalPage.codeMissing": "Введите пароль ещё раз и код из приложения-аутентификатора.",
+  "ApprovalPage.codeInvalid": "Код не подошёл. Введите пароль ещё раз и новый код.",
+  "ApprovalPage.locked": "Слишком много неверных попыток. Подождите немного и попробуйте ещё раз.",
+  "ApprovalPage.failed":
+    "Что-то пошло не так на нашей стороне. Доступ не разрешён. Попробуйте ещё раз.",
+  "ApprovalPage.expiredTitle": "Срок действия запроса истёк",
+  "ApprovalPage.expiredText": "Доступ не разрешён. Вернитесь в приложение и подключите его снова.",
+  "ApprovalPage.unknownTitle": "Мы не знаем это приложение",
+  "ApprovalPage.unknownText":
+    "Проверьте Client ID, который вы ввели в приложении. Если вы удалили его учётные данные, создайте новые.",
+  "ApprovalPage.unreachableTitle": "Не удалось проверить приложение",
+  "ApprovalPage.unreachableText":
+    "Приложение {app} не прислало нужные нам данные. Подождите несколько минут и подключите его снова.",
+  "ApprovalPage.redirectTitle": "Адрес перенаправления не совпадает",
+  "ApprovalPage.redirectText":
+    "Мы остановились здесь, чтобы защитить ваши данные. Подключите приложение снова. Если это повторяется, сообщите его разработчикам.",
+  "ApprovalPage.redirectOwnText":
+    "Мы остановились здесь, чтобы защитить ваши данные. Удалите эти учётные данные и создайте новые с точным адресом, который показывает приложение.",
+  "ApprovalPage.notYoursTitle": "Эти учётные данные принадлежат другому аккаунту",
+  "ApprovalPage.notYoursText":
+    "Разрешить им доступ может только аккаунт, в котором они созданы. Если он ваш, войдите в него и подключите приложение снова. Если нет, создайте свои учётные данные.",
+  "ApprovalPage.operatorTitle": "Подключить приложение может только оператор",
+  "ApprovalPage.operatorText":
+    "Ваш аккаунт — не оператор. Попросите того, кто управляет этим Issuemill, изменить вашу роль, и подключите приложение снова.",
+  "ApprovalPage.noPasswordTitle": "Сначала задайте пароль",
+  "ApprovalPage.noPasswordText":
+    "Чтобы разрешить доступ приложению, нужен пароль, а у этого аккаунта его нет. Задайте его в профиле и подключите приложение снова.",
+  "ApprovalPage.limitTitle": "Достигнут лимит токенов и приложений",
+  "ApprovalPage.limitText":
+    "Одновременно можно иметь не больше {max}. Отзовите то, чем больше не пользуетесь, и подключите приложение снова.",
+  "ApprovalPage.brokenTitle": "Ссылка неполная",
+  "ApprovalPage.brokenText":
+    "Вернитесь в приложение и подключите его снова. Не используйте скопированную ссылку.",
+  "ApprovalPage.openTokens": "Открыть API-токены",
+  "ApprovalPage.openProduct": "Открыть {product}",
   "AuthScreen.demoNote":
     "Это публичное демо, оно сбрасывается каждую ночь. В новых аккаунтах уже есть демо-данные, чтобы всё посмотреть.",
   "AuthScreen.demoGuestNote":
@@ -2120,6 +2190,9 @@ export default {
   "AuthScreen.sending": "Отправляем…",
   "AuthScreen.orCreate": "или создайте аккаунт",
   "AuthScreen.createAccount": "Создать аккаунт",
+  "AuthScreen.connectSignIn": "Войдите, чтобы продолжить подключение приложения.",
+  "AuthScreen.connectSignUp": "Создайте аккаунт, чтобы продолжить подключение приложения.",
+  "AuthScreen.connectAgain": "Войдите ещё раз, чтобы продолжить подключение приложения.",
   "AuthScreen.continue": "Продолжить",
   "AuthScreen.codeHint": "Шесть цифр из приложения-аутентификатора.",
   "AuthScreen.forgotPassword": "Забыли пароль?",

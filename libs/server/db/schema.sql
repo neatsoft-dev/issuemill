@@ -744,21 +744,39 @@ CREATE INDEX idx_notifications_unread_created_at ON notifications (created_at) W
 -- (migration 2026_10_30_0001_api_token_hardening.sql), so the next request with the token is refused
 -- and can still be audited; the worker deletes the row 30 days later. The row goes with its owner
 -- and with its group.
+-- spy4x/issuemill#2183: a row can also be a person's approval of an OAuth client (migration
+-- t_2026_12_25_013900_connect_apps.sql). It names the client in `oauth_client_id` instead of holding
+-- a hash, only reads, always expires, and names no group, since it covers all of its person's. The
+-- client's own tokens are in `mcp_oauth`, and each names this row as its subject. `oauth_loopback`
+-- says that the client receives its code on the person's own device; such an approval replaces no
+-- other one, since two devices then share one client id.
 CREATE TABLE api_tokens (
     id UUID PRIMARY KEY,
     user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    group_id UUID REFERENCES groups(id) ON DELETE CASCADE,
     name VARCHAR(60) NOT NULL,
-    token_hash CHAR(64) NOT NULL,
+    token_hash CHAR(64),
     access INT2 NOT NULL,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
     expires_at TIMESTAMPTZ,
     last_used_at TIMESTAMPTZ,
     revoked_at TIMESTAMPTZ,
+    oauth_client_id TEXT,
+    oauth_loopback BOOLEAN,
     CONSTRAINT api_tokens_token_hash_key UNIQUE (token_hash),
     CONSTRAINT api_tokens_name_check CHECK (length(btrim(name)) BETWEEN 1 AND 60),
     CONSTRAINT api_tokens_access_check CHECK (access IN (1, 2)),
-    CONSTRAINT api_tokens_token_hash_check CHECK (token_hash ~ '^[0-9a-f]{64}$')
+    CONSTRAINT api_tokens_token_hash_check CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT api_tokens_oauth_client_id_check
+        CHECK (length(oauth_client_id) BETWEEN 1 AND 2048),
+    CONSTRAINT api_tokens_credential_check CHECK (num_nonnulls(token_hash, oauth_client_id) = 1),
+    CONSTRAINT api_tokens_oauth_expiry_check
+        CHECK (oauth_client_id IS NULL OR expires_at IS NOT NULL),
+    CONSTRAINT api_tokens_oauth_loopback_check
+        CHECK ((oauth_client_id IS NULL) = (oauth_loopback IS NULL)),
+    CONSTRAINT api_tokens_oauth_read_only_check CHECK (oauth_client_id IS NULL OR access = 1),
+    CONSTRAINT api_tokens_oauth_group_check
+        CHECK ((oauth_client_id IS NULL) = (group_id IS NOT NULL))
 );
 
 -- A person's list of tokens, newest first.
@@ -766,9 +784,41 @@ CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id, created_at DESC);
 -- The cascade from a deleted group.
 CREATE INDEX idx_api_tokens_group_id ON api_tokens (group_id);
 
+-- spy4x/issuemill#2183: the records of the authorization server in `@spy4x/server/mcp-oauth`
+-- (consents, codes, access and refresh tokens). Every secret in a key is hashed by the library;
+-- `expires_at` is in milliseconds.
+CREATE TABLE mcp_oauth (
+    kind text NOT NULL,
+    key text NOT NULL,
+    payload text NOT NULL,
+    expires_at bigint NOT NULL,
+    grant_id text,
+    PRIMARY KEY (kind, key)
+);
+CREATE INDEX mcp_oauth_expiry ON mcp_oauth (expires_at);
+CREATE INDEX mcp_oauth_grant ON mcp_oauth (grant_id) WHERE grant_id IS NOT NULL;
+
+-- spy4x/issuemill#2183: credentials a person makes for an app that asks for a Client ID and a Client
+-- secret. `id` is the Client ID. Only the SHA-256 of the secret is kept: the secret is random, and is
+-- shown once. An approval names the client in `api_tokens.oauth_client_id`, without a foreign key,
+-- since an app that publishes its own client address has no row here.
+CREATE TABLE app_credentials (
+    id UUID PRIMARY KEY,
+    user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name VARCHAR(60) NOT NULL,
+    redirect_uri VARCHAR(2000) NOT NULL,
+    secret_hash CHAR(64) NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT app_credentials_name_check CHECK (length(btrim(name)) BETWEEN 1 AND 60),
+    CONSTRAINT app_credentials_redirect_uri_check CHECK (redirect_uri ~* '^https:'),
+    CONSTRAINT app_credentials_secret_hash_check CHECK (secret_hash ~ '^[0-9a-f]{64}$')
+);
+
+CREATE INDEX idx_app_credentials_user_id ON app_credentials (user_id, created_at DESC);
+
 -- The audit rows of an account: sign-in, sign-out, profile, sessions and personal API tokens. See
 -- migration 2026_01_26_0002_auth_profiles_audit.sql and, for the event types, the migrations that
--- widen the check (the last is 2026_12_04_0001_telegram.sql). `identifier` is plain
+-- widen the check (the last is t_2026_12_25_013900_connect_apps.sql). `identifier` is plain
 -- text with no foreign key, so a row outlives what it names.
 CREATE TABLE auth_audits (
     id SERIAL PRIMARY KEY,
@@ -781,7 +831,7 @@ CREATE TABLE auth_audits (
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
     deleted_at TIMESTAMPTZ,
     CONSTRAINT auth_audits_event_type_check
-        CHECK (event_type = ANY (ARRAY[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]))
+        CHECK (event_type = ANY (ARRAY[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 51, 52, 53, 54]))
 );
 
 CREATE INDEX idx_auth_audits_user_created_at ON auth_audits (user_id, created_at DESC);

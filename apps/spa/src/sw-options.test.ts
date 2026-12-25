@@ -114,6 +114,19 @@ function answers(buildId: string, path: string): boolean {
   return answered
 }
 
+Deno.test(`the worker leaves the OAuth paths to the network, and still answers the app's /tokens/new`, () => {
+  for (
+    const path of [
+      `/.well-known/oauth-authorization-server`,
+      `/.well-known/oauth-protected-resource/api/mcp`,
+      `/authorize?client_id=a`,
+      `/token`,
+      `/revoke`,
+    ]
+  ) expect(answers(`abc123`, path), path).toBe(false)
+  expect(answers(`abc123`, `/tokens/new`)).toBe(true)
+})
+
 const DEV_MODULES = [
   `/@id/__x00__deno::TSX::https://jsr.io/@spy4x/preact-ui/14.4.0/combobox.tsx`,
   `/@fs/home/me/seed/libs/domain/notes/+lib.ts`,

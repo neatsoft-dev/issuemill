@@ -296,11 +296,13 @@ export default {
   "Reason.TAG_NOT_FOUND": "Diesen Tag gibt es nicht mehr.",
   "Reason.TOKEN_INVALID": "Dieses Token fehlt, wurde widerrufen oder ist abgelaufen.",
   "Reason.TOKEN_NOT_FOUND": "Dieses Token gibt es nicht mehr.",
+  "Reason.CREDENTIALS_NOT_FOUND": "Diese Zugangsdaten gibt es nicht mehr.",
   "Reason.TOKEN_SCOPE": "Dieses Token darf das nicht.",
   "Reason.TOO_MANY": "Hier ist alles voll. Lösche zuerst einen Eintrag.",
   "Reason.TOO_MANY_CHANNELS": "Mehr Kanäle passen nicht. Lösche zuerst einen.",
   "Reason.TOO_MANY_LINKS": "Mehr Links passen nicht. Entferne zuerst einen.",
   "Reason.TOO_MANY_TOKENS": "Mehr Tokens passen nicht. Widerrufe zuerst eines.",
+  "Reason.TOO_MANY_CREDENTIALS": "Mehr Zugangsdaten passen nicht. Lösche zuerst welche.",
   "Reason.TOO_SOON":
     "Das hast du vor weniger als einem Tag schon angefordert. Versuche es morgen noch einmal.",
   "Reason.TRACKING_OFF": "Für Tracking-Links braucht es die Adresse der Website.",

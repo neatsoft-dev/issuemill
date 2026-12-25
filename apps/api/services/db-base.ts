@@ -70,6 +70,7 @@ import {
 } from "@server/jobs/account-deletion.ts"
 import { scheduleStarterData } from "@server/jobs/starter-data.ts"
 import { enqueueApiTokenCreatedMail } from "@server/jobs/api-token-mail.ts"
+import { enqueueAppCredentialsMail } from "@server/jobs/app-credentials-mail.ts"
 import {
   scheduleSignInMethodMail,
   type SignInMethodChange,
@@ -123,6 +124,7 @@ import {
   setUserRoleByAddress,
 } from "@server/auth/admin-users.ts"
 import { readAdminStats } from "@server/auth/admin-stats.ts"
+import { type AppCredentialsRows, appCredentialsRows } from "@server/api-tokens/app-credentials.ts"
 import { type TelegramLinks, telegramLinks } from "@server/auth/telegram.ts"
 import {
   movePushTokensToSession,
@@ -411,6 +413,11 @@ export class AppDbBase extends DbServiceBase {
     return apiTokenRows(this.sql)
   }
 
+  /** App credentials (`@server/api-tokens/app-credentials.ts`). Built per access, like `apiTokens`. */
+  get appCredentials(): AppCredentialsRows {
+    return appCredentialsRows(this.sql)
+  }
+
   /**
    * The mail that tells a person a token was created (`@server/jobs/api-token-mail.ts`). Built per
    * access, like `group`: `queue` belongs inside the create's `begin()`.
@@ -420,6 +427,15 @@ export class AppDbBase extends DbServiceBase {
     return {
       /** Queues the worker job that mails the owner of token `tokenId`. */
       queue: (tokenId: string): Promise<void> => enqueueApiTokenCreatedMail(sql, tokenId),
+    }
+  }
+
+  /** The mail that tells a person app credentials were created. Built like `apiTokenMail`. */
+  get appCredentialsMail() {
+    const sql = this.sql
+    return {
+      /** Queues the worker job that mails the owner of the credentials `id`. */
+      queue: (id: string): Promise<void> => enqueueAppCredentialsMail(sql, id),
     }
   }
 

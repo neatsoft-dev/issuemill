@@ -27,6 +27,8 @@ import {
   signInMethodChangedMail,
   SMTP_KEYS,
 } from "./mail.ts"
+import { appApprovedMail } from "./app-approved-mail.ts"
+import { appCredentialsMail } from "./app-credentials-mail.ts"
 
 /** An English reader in UTC with a 24-hour clock: the dates these tests pin. */
 const EN: MailReader = { language: "en", locale: "en-US", timeZone: "UTC", hourCycle: "h23" }
@@ -614,6 +616,20 @@ function everyMail(reader: MailReader) {
       trialHasCard: true,
       reader,
     }),
+    appApprovedMail(brand, {
+      to: "a@example.com",
+      app: "client.example.org",
+      at: AT,
+      expiresAt: AT,
+      reader,
+    }),
+    appCredentialsMail(brand, {
+      to: "a@example.com",
+      name: "Gemini",
+      redirectHost: "assistant.example.org",
+      at: AT,
+      reader,
+    }),
   ]
 }
 
@@ -698,7 +714,7 @@ describe("mail in the reader's language (#277)", () => {
       locale: "de-DE",
       timeZone: "Pacific/Auckland",
       hourCycle: null,
-    }).slice(-1)
+    }).slice(10)
     expect(notice.subject).toBe("Deine Testphase für Pro endet am 15. Oktober 2026")
   })
 
@@ -846,6 +862,20 @@ describe("mail and a value in another direction (#277)", () => {
       groupName: value,
       canWrite: false,
       expiresAt: null,
+      reader: ar,
+    }),
+    appCredentialsMail(brand, {
+      to: "a@example.com",
+      name: value,
+      redirectHost: value,
+      at: AT,
+      reader: ar,
+    }),
+    appApprovedMail(brand, {
+      to: "a@example.com",
+      app: value,
+      at: AT,
+      expiresAt: AT,
       reader: ar,
     }),
     signInMethodChangedMail(brand, {

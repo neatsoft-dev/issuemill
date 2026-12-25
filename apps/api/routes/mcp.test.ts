@@ -25,6 +25,7 @@ import { createMcpRoute } from "./mcp.ts"
 const MCP = "http://app.example.com/api/mcp"
 const OPERATOR = "tpl_operator0000000000000"
 const VIEWER = "tpl_viewer000000000000000"
+const RESOURCE_METADATA = "https://app.example.com/.well-known/oauth-protected-resource/api/mcp"
 const RUN_ID = "019a0000-0000-7000-8000-000000000001"
 
 function live(id: string, userId: number): LiveApiToken {
@@ -99,6 +100,7 @@ function buildApp(limit = 100) {
     auditRefusal: (_c, tokenId, reason) => (
       refusals.push(`${tokenId} ${reason}`), Promise.resolve()
     ),
+    resourceMetadataUrl: RESOURCE_METADATA,
     limitByIp: limits.failuresByIp,
     limitByToken: limits.byToken,
     reader: (userId, role) => (readers.push(`${userId} ${role}`), Promise.resolve(fake.reader)),
@@ -162,7 +164,8 @@ describe("MCP route", () => {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       })
       expect(response.status).toBe(401)
-      expect(response.headers.get("www-authenticate")).toBe(`Bearer realm="mcp"`)
+      expect(response.headers.get("www-authenticate"))
+        .toBe(`Bearer realm="mcp", resource_metadata="${RESOURCE_METADATA}"`)
       expect((await apiError(response)).reason).toBe("TOKEN_INVALID")
       expect(calls).toEqual([])
     })
@@ -232,7 +235,11 @@ describe("MCP route", () => {
       })
       expect(response.status).toBe(200)
       const answer: RpcAnswer = await response.json()
-      expect(answer.result!.serverInfo).toEqual({ name: "ringmaster", version: "1.0.0" })
+      expect(answer.result!.serverInfo).toEqual({
+        name: "issuemill",
+        title: "Issuemill",
+        version: "1.0.0",
+      })
       expect(answer.result!.capabilities).toMatchObject({ tools: {} })
     })
 

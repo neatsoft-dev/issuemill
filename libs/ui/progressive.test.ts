@@ -3,6 +3,7 @@ import { describe, it } from "@std/testing/bdd"
 import {
   afterSignIn,
   checkedNext,
+  isApprovalPath,
   NOTE_PATHS,
   readNext,
   SCREEN_PATHS,
@@ -42,5 +43,18 @@ describe("the next page of a sign-in", () => {
   it("goes to next after sign-in, or to the app's home without one", () => {
     expect(afterSignIn("/notes/abc")).toBe("/notes/abc")
     expect(afterSignIn(null)).toBe(SCREEN_PATHS.home)
+  })
+})
+
+describe("an app's approval as the next page", () => {
+  it("is that exact path, with any query", () => {
+    for (const path of ["/authorize", "/authorize?state=a%2Fb", "/authorize#x"]) {
+      expect({ path, approval: isApprovalPath(path) }).toEqual({ path, approval: true })
+    }
+    for (
+      const path of [null, "", "/authorizeX?a=1", "/authorize/x", "/?next=/authorize", "/invite/a"]
+    ) {
+      expect({ path, approval: isApprovalPath(path) }).toEqual({ path, approval: false })
+    }
   })
 })

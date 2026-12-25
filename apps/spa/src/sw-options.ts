@@ -1,4 +1,5 @@
 import type { OfflineShellOptions } from "@spy4x/platform/browser/offline-shell"
+import { OAUTH_DISCOVERY_PATHS, OAUTH_ENDPOINT_PATHS } from "@platform/oauth-paths.ts"
 
 /** The build id the dev server gives the worker (`serviceWorker()` in `vite.config.ts`). */
 const DEV_BUILD_ID = `dev`
@@ -22,6 +23,12 @@ export function shellOptions(buildId: string): OfflineShellOptions {
   return {
     cacheName: `shell-${buildId}`,
     shellUrls: [`/`, `/config.json`],
-    neverCache: [`/api`, `/ws`, ...(buildId === DEV_BUILD_ID ? DEV_MODULE_PATHS : [])],
+    neverCache: [
+      `/api`,
+      `/ws`,
+      ...OAUTH_DISCOVERY_PATHS,
+      ...OAUTH_ENDPOINT_PATHS,
+      ...(buildId === DEV_BUILD_ID ? DEV_MODULE_PATHS : []),
+    ],
   }
 }

@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono"
 import type { APIContext } from "../_types.ts"
 import { errorResponse } from "../services/error-response.ts"
+import { isOAuthPath } from "@platform/oauth-paths.ts"
 
 /** The operator area's routes, under the API's base path. */
 export const ADMIN_API_PREFIX = "/api/admin"
@@ -40,6 +41,11 @@ function isAuthApiPath(path: string): boolean {
   return path === AUTH_API_PREFIX || path.startsWith(`${AUTH_API_PREFIX}/`)
 }
 
+/** Whether `path` is where an OAuth path of the app's host reaches the API, under its base path. */
+function isOAuthApiPath(path: string): boolean {
+  return path.startsWith(`/api/`) && isOAuthPath(path.slice(`/api`.length))
+}
+
 /**
  * Keeps the admin app and the web app apart on the API they share. The admin app runs on
  * its own host (`ADMIN_DOMAIN`), so its session cookie is that host's alone. This gate makes the
@@ -52,8 +58,9 @@ function isAuthApiPath(path: string): boolean {
  * - With no admin host configured, the operator area is 404 everywhere.
  * - Without the SPA (`spa: false`, `SPA=false`), every account route under `/api/auth` is 404 on
  *   every host but the admin host: sign-up, sign-in codes, Google and GitHub, guests and passkeys.
- *   Nobody can make or enter an account there, and the admin host keeps its own sign-in.
- *
+ *   Nobody can make or enter an account there, and the admin host keeps its own sign-in. The OAuth
+ *   paths (`libs/platform/oauth-paths.ts`) are 404 there too: the approval page sends a person to
+ *   the web app to sign in, and there is none.
  * - On the public demo (`isPublicDemoAdmin` given), a session of its shared admin account answers
  *   401 on every host but the admin host. Its cookie is the admin host's alone in a browser, but a
  *   script can send it anywhere, and on the web app's host it would change the shared password or
@@ -79,7 +86,7 @@ export function createAdminHostGate(
     const onAdminHost = isAdminHost(c.req.url, adminHost)
     const allowed = onAdminHost
       ? isAdminApiPath(path) || ADMIN_HOST_AUTH_PATHS.includes(path)
-      : !isAdminApiPath(path) && (spa || !isAuthApiPath(path))
+      : !isAdminApiPath(path) && (spa || !isAuthApiPath(path) && !isOAuthApiPath(path))
     if (!allowed) return errorResponse(c, `not_found`, { message: "Not found" })
     const userId = c.get(`auth`)?.user.id
     if (!onAdminHost && userId !== undefined && await isPublicDemoAdmin?.(userId)) {

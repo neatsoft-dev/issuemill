@@ -1499,7 +1499,7 @@ export default {
     "Où vous prévenir quand quelque chose change dans vos groupes.",
   "ProfileScreen.apiTokens": "Jetons d’API",
   "ProfileScreen.apiTokensText":
-    "Permettez à un script ou à un autre service d’utiliser l’un de vos groupes sans votre mot de passe.",
+    "Permettez à un script ou à un assistant IA de lire vos exécutions, votre file et vos dépenses sans votre mot de passe.",
   "ProfileScreen.dangerZone": "Supprimer le compte",
   "ProfileScreen.dangerZoneText": "Supprimez votre compte et tout ce que vous seul pouvez voir.",
   "ProfileScreen.codeTitle": "Saisissez votre code à usage unique",
@@ -2012,7 +2012,8 @@ export default {
   "ApiTokens.loading": "Chargement de vos jetons…",
   "ApiTokens.emptyTitle": "Aucun jeton d’API",
   "ApiTokens.emptyText":
-    "Un jeton agit en votre nom dans un groupe, en lecture seule ou en lecture et écriture.",
+    "Un jeton permet à un script de lire vos exécutions, votre file et vos dépenses. Une application comme Claude apparaît ici une fois que vous l’avez approuvée.",
+  "ApiTokens.allGroups": "Tous vos groupes",
   "ApiTokens.revokeNamed": "Révoquer <name>{name}</name>",
   "ApiTokens.passwordRevokes":
     "Modifier ou réinitialiser votre mot de passe révoque tous les jetons.",
@@ -2057,6 +2058,77 @@ export default {
   "AccountDelete.deleting": "Suppression…",
   "AccountDelete.blocked":
     "Vous êtes propriétaire de groupes que d’autres personnes utilisent ou paient encore. Réglez d’abord la situation de chacun, puis revenez.",
+  "ApprovalPage.pageTitle": "Associer {app} · {product}",
+  "ApprovalPage.title": "Associer {app} à {product} ?",
+  "ApprovalPage.selfNamed":
+    "Cette application se présente sous le nom « <name>{selfName}</name> ». Nous n’avons pas vérifié ce nom.",
+  "ApprovalPage.ownCredentials": "Vous avez créé ces identifiants le {date}.",
+  "ApprovalPage.signedInAs": "Connecté en tant que",
+  "ApprovalPage.sendsBackTo": "Vous renvoie vers",
+  "ApprovalPage.thisComputer": "Cet ordinateur ({redirectHost})",
+  "ApprovalPage.accessEnds": "Fin de l’accès",
+  "ApprovalPage.accessEndsValue": "Le {date}, ou quand vous le révoquez",
+  "ApprovalPage.replaces":
+    "Vous avez approuvé {app} le {date}. Dès qu’elle se connectera de nouveau, cette approbation remplacera la précédente.",
+  "ApprovalPage.canTitle": "Elle peut lire, dans tous vos groupes :",
+  "ApprovalPage.canRuns": "Les exécutions, leurs résumés et ce qu’elles ont coûté",
+  "ApprovalPage.canQueue": "La file et ce qui vous attend",
+  "ApprovalPage.canIssues": "Les titres des issues, y compris ceux des dépôts privés",
+  "ApprovalPage.canSpend": "Les dépenses par jour et par projet",
+  "ApprovalPage.laterGroups": "Les groupes que vous rejoindrez plus tard sont aussi inclus.",
+  "ApprovalPage.cannot":
+    "Elle ne peut rien modifier : ni lancer une exécution, ni répondre à une question, ni modifier une issue. Elle ne reçoit jamais votre mot de passe.",
+  "ApprovalPage.data":
+    "Ce que lit {app} est envoyé à l’entreprise qui propose l’application et traité selon les conditions de cette entreprise. Révoquer l’accès arrête toute nouvelle lecture, mais n’efface pas ce qui a déjà été envoyé.",
+  "ApprovalPage.loopbackTitle": "Vous associez un programme de votre ordinateur",
+  "ApprovalPage.loopback":
+    "Approuvez uniquement si vous utilisez {app} sur cet ordinateur en ce moment. Un autre programme pourrait se servir de son nom.",
+  "ApprovalPage.startedByYou":
+    "Approuvez uniquement si vous venez de lancer cette demande vous-même dans {app}. Si quelqu’un vous a envoyé ce lien, annulez.",
+  "ApprovalPage.password": "Votre mot de passe",
+  "ApprovalPage.passwordHint":
+    "L’application ne le voit jamais. Nous le demandons pour que personne d’autre ne puisse approuver une application à votre place.",
+  "ApprovalPage.code": "Code de votre application d’authentification",
+  "ApprovalPage.approve": "Approuver l’accès",
+  "ApprovalPage.cancel": "Annuler",
+  "ApprovalPage.passwordMissing": "Saisissez votre mot de passe pour approuver l’accès.",
+  "ApprovalPage.codeMissing":
+    "Saisissez de nouveau votre mot de passe, puis le code de votre application d’authentification.",
+  "ApprovalPage.codeInvalid":
+    "Ce code n’a pas fonctionné. Saisissez de nouveau votre mot de passe, puis un nouveau code.",
+  "ApprovalPage.locked": "Trop de tentatives incorrectes. Patientez un peu, puis réessayez.",
+  "ApprovalPage.failed": "Un problème est survenu de notre côté. Rien n’a été approuvé. Réessayez.",
+  "ApprovalPage.expiredTitle": "Cette demande a expiré",
+  "ApprovalPage.expiredText":
+    "Rien n’a été approuvé ici. Retournez dans l’application et recommencez.",
+  "ApprovalPage.unknownTitle": "Nous ne reconnaissons pas cette application",
+  "ApprovalPage.unknownText":
+    "Vérifiez le Client ID saisi dans l’application. Si vous avez supprimé ses identifiants, créez-en de nouveaux.",
+  "ApprovalPage.unreachableTitle": "Nous n’avons pas pu vérifier cette application",
+  "ApprovalPage.unreachableText":
+    "{app} n’a pas envoyé les informations nécessaires. Patientez quelques minutes, puis recommencez depuis l’application.",
+  "ApprovalPage.redirectTitle": "L’adresse de redirection ne correspond pas",
+  "ApprovalPage.redirectText":
+    "Nous nous sommes arrêtés ici pour protéger vos données. Recommencez depuis l’application. Si le problème persiste, prévenez ses développeurs.",
+  "ApprovalPage.redirectOwnText":
+    "Nous nous sommes arrêtés ici pour protéger vos données. Supprimez ces identifiants, puis créez-en de nouveaux avec l’adresse exacte affichée par l’application.",
+  "ApprovalPage.notYoursTitle": "Ces identifiants appartiennent à un autre compte",
+  "ApprovalPage.notYoursText":
+    "Seul le compte qui les a créés peut les approuver. Si c’est le vôtre, connectez-vous avec ce compte et recommencez depuis l’application. Sinon, créez vos propres identifiants.",
+  "ApprovalPage.operatorTitle": "Seul un opérateur peut connecter une application",
+  "ApprovalPage.operatorText":
+    "Votre compte n’est pas un compte d’opérateur. Demandez à la personne qui gère cet Issuemill de changer votre rôle, puis connectez l’application de nouveau.",
+  "ApprovalPage.noPasswordTitle": "Définissez d’abord un mot de passe",
+  "ApprovalPage.noPasswordText":
+    "Pour approuver une application, il faut votre mot de passe, et ce compte n’en a pas. Définissez-en un dans votre profil, puis recommencez depuis l’application.",
+  "ApprovalPage.limitTitle": "Vous avez atteint la limite de jetons et d’applications",
+  "ApprovalPage.limitText":
+    "Vous pouvez en avoir {max} à la fois. Révoquez un élément que vous n’utilisez plus, puis recommencez depuis l’application.",
+  "ApprovalPage.brokenTitle": "Ce lien est incomplet",
+  "ApprovalPage.brokenText":
+    "Retournez dans l’application et recommencez. N’utilisez pas un lien copié.",
+  "ApprovalPage.openTokens": "Ouvrir les jetons d’API",
+  "ApprovalPage.openProduct": "Ouvrir {product}",
   "AuthScreen.demoNote":
     "Ceci est une démo publique réinitialisée chaque nuit. Les nouveaux comptes contiennent des données d’exemple à explorer.",
   "AuthScreen.demoGuestNote":
@@ -2104,6 +2176,9 @@ export default {
   "AuthScreen.sending": "Envoi…",
   "AuthScreen.orCreate": "ou créez un compte",
   "AuthScreen.createAccount": "Créer un compte",
+  "AuthScreen.connectSignIn": "Connectez-vous pour continuer à associer l’application.",
+  "AuthScreen.connectSignUp": "Créez un compte pour continuer à associer l’application.",
+  "AuthScreen.connectAgain": "Reconnectez-vous pour continuer à associer l’application.",
   "AuthScreen.continue": "Continuer",
   "AuthScreen.codeHint": "Six chiffres de votre application d’authentification.",
   "AuthScreen.forgotPassword": "Mot de passe oublié ?",

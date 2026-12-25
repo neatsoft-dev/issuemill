@@ -1,6 +1,7 @@
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { unzipSync } from "fflate"
+import { sha256Hex } from "@spy4x/platform/tokens"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { createPostgresAuthStore } from "@spy4x/server/auth/postgres"
 import { DataExportStatus, TELEGRAM_METHOD } from "@domain/identity"
@@ -24,6 +25,7 @@ import { DATA_EXPORT_SECTIONS } from "@server/jobs/data-export-sections.ts"
 import { createOutboxProcessor } from "@server/jobs/wiring.ts"
 import { NOTES_OFF, NOTES_ON, type NotesSetup } from "@server/notes/setup.ts"
 import { team, withSchema } from "./group-team.ts"
+import { approveOAuthClient, OAUTH_CLIENT_ID } from "./oauth-approval.ts"
 
 /**
  * A person's data export against a real Postgres built from schema.sql: what the ZIP holds and
@@ -37,6 +39,7 @@ const SECRETS = {
   session: `a1`.repeat(32),
   totp: `JBSWY3DPEHPK3PXPSECRET`,
   apiToken: `b2`.repeat(32),
+  appSecret: `d4`.repeat(32),
   invitation: `c3`.repeat(32),
   pushAuth: `push-auth-secret`,
   pushKey: `push-p256dh-secret`,
@@ -85,6 +88,11 @@ async function signInRows(sql: postgres.Sql, userId: number, groupId: string) {
   await sql`
     INSERT INTO api_tokens (id, user_id, group_id, name, token_hash, access)
     VALUES (${uuidV7()}, ${userId}, ${groupId}, 'Zapier', ${SECRETS.apiToken}, 1)
+  `
+  await sql`
+    INSERT INTO app_credentials (id, user_id, name, redirect_uri, secret_hash)
+    VALUES (${uuidV7()}, ${userId}, 'My assistant', 'https://assistant.example.org/callback',
+      ${SECRETS.appSecret})
   `
   await sql`
     INSERT INTO group_invitations (id, group_id, token_hash, role, email, created_by_user_id,
@@ -240,12 +248,14 @@ Deno.test("data export: holds no secret, token, hash or key, nor another person'
   await withSchema(async (sql) => {
     const { groupId, editor } = await team(sql)
     await signInRows(sql, editor, groupId)
+    const { secret, refreshSecret } = await approveOAuthClient(sql, { userId: editor })
+    const hashes = { access: await sha256Hex(secret), refresh: await sha256Hex(refreshSecret) }
 
     const files = unzip(await buildDataExport(sql, editor, new Date()))
     const text = Object.values(files).join(`\n`)
 
-    for (const [name, secret] of Object.entries(SECRETS)) {
-      expect({ name, found: text.includes(secret) }).toEqual({ name, found: false })
+    for (const [name, value] of Object.entries({ ...SECRETS, secret, refreshSecret, ...hashes })) {
+      expect({ name, found: text.includes(value) }).toEqual({ name, found: false })
     }
     expect(text).not.toContain(`invitee@example.com`)
     const fields = DATA_EXPORT_SECTIONS.flatMap((section) => section.columns)
@@ -253,11 +263,12 @@ Deno.test("data export: holds no secret, token, hash or key, nor another person'
       .toEqual([])
     // Each section still held the person's row, so the check above read real data.
     const data = JSON.parse(files[`data.json`]).sections
-    for (
-      const name of [`sign_in_methods`, `sessions`, `api_tokens`, `push_devices`, `newsletters`]
-    ) {
+    for (const name of [`sign_in_methods`, `sessions`, `push_devices`, `newsletters`]) {
       expect({ name, rows: data[name].length }).toEqual({ name, rows: 1 })
     }
+    // The personal token, then the approval of an OAuth client.
+    expect(data.api_tokens.map((row: { oauthClientId: string | null }) => row.oauthClientId))
+      .toEqual([null, OAUTH_CLIENT_ID])
   })
 })
 

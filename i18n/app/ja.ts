@@ -1293,7 +1293,7 @@ export default {
   "ProfileScreen.notificationsText": "グループで変更があったときの通知先。",
   "ProfileScreen.apiTokens": "APIトークン",
   "ProfileScreen.apiTokensText":
-    "スクリプトや他のサービスが、パスワードなしでグループの1つを使えるようにします。",
+    "スクリプトや AI アシスタントが、パスワードなしで実行、キュー、支出を読み取れるようにします。",
   "ProfileScreen.dangerZone": "アカウントを削除",
   "ProfileScreen.dangerZoneText": "アカウントと、自分だけが見られるすべてのデータを削除します。",
   "ProfileScreen.codeTitle": "ワンタイムコードを入力",
@@ -1750,7 +1750,8 @@ export default {
   "ApiTokens.loading": "トークンを読み込んでいます…",
   "ApiTokens.emptyTitle": "APIトークンはありません",
   "ApiTokens.emptyText":
-    "トークンは、1つのグループで本人として動作します。読み取り専用か、読み書き可能かを選べます。",
+    "トークンを使うと、スクリプトが実行、キュー、支出を読み取れます。Claude などのアプリは、承認するとここに表示されます。",
+  "ApiTokens.allGroups": "すべてのグループ",
   "ApiTokens.revokeNamed": "<name>{name}</name>を取り消す",
   "ApiTokens.passwordRevokes":
     "パスワードを変更または再設定すると、すべてのトークンが取り消されます。",
@@ -1786,6 +1787,76 @@ export default {
   "AccountDelete.deleting": "削除しています…",
   "AccountDelete.blocked":
     "他の人がまだ使っている、または料金を支払っているグループのオーナーになっています。それぞれのグループを先に整理してから、ここに戻ってください。",
+  "ApprovalPage.pageTitle": "{app}を接続 · {product}",
+  "ApprovalPage.title": "{app}を{product}に接続しますか？",
+  "ApprovalPage.selfNamed":
+    "このアプリは「<name>{selfName}</name>」と名乗っています。この名前は確認していません。",
+  "ApprovalPage.ownCredentials": "この認証情報は{date}にあなたが作成しました。",
+  "ApprovalPage.signedInAs": "ログイン中のアカウント",
+  "ApprovalPage.sendsBackTo": "戻り先",
+  "ApprovalPage.thisComputer": "このコンピューター（{redirectHost}）",
+  "ApprovalPage.accessEnds": "アクセス権の期限",
+  "ApprovalPage.accessEndsValue": "{date}、または取り消すまで",
+  "ApprovalPage.replaces":
+    "{date}に{app}を承認済みです。アプリが再び接続すると、今回の承認が前回の承認に置き換わります。",
+  "ApprovalPage.canTitle": "すべてのグループで、次の内容を読み取れます:",
+  "ApprovalPage.canRuns": "実行とその要約、かかった費用",
+  "ApprovalPage.canQueue": "キューと、対応が必要なこと",
+  "ApprovalPage.canIssues": "Issue のタイトル（非公開リポジトリを含む）",
+  "ApprovalPage.canSpend": "日別・プロジェクト別の支出",
+  "ApprovalPage.laterGroups": "今後参加するグループも含まれます。",
+  "ApprovalPage.cannot":
+    "何も変更できません。実行の開始、質問への回答、Issue の編集はできません。パスワードがアプリに渡ることはありません。",
+  "ApprovalPage.data":
+    "{app}が読み取った内容は、アプリの提供会社に送信され、その会社の規約に従って扱われます。アクセス権を取り消すと新たな読み取りは止まりますが、送信済みの内容は削除されません。",
+  "ApprovalPage.loopbackTitle": "お使いのコンピューター上のプログラムを接続します",
+  "ApprovalPage.loopback":
+    "このコンピューターで今{app}を使っている場合だけ承認してください。別のプログラムがその名前を使っている可能性があります。",
+  "ApprovalPage.startedByYou":
+    "ご自身が{app}で今この操作を始めた場合だけ承認してください。このリンクが誰かから送られてきた場合は、キャンセルしてください。",
+  "ApprovalPage.password": "パスワード",
+  "ApprovalPage.passwordHint":
+    "アプリに見られることはありません。ほかの人が勝手にアプリを承認できないようにするための確認です。",
+  "ApprovalPage.code": "認証アプリのコード",
+  "ApprovalPage.approve": "アクセスを承認",
+  "ApprovalPage.cancel": "キャンセル",
+  "ApprovalPage.passwordMissing": "アクセスを承認するにはパスワードを入力してください。",
+  "ApprovalPage.codeMissing": "パスワードをもう一度入力し、認証アプリのコードも入力してください。",
+  "ApprovalPage.codeInvalid":
+    "コードが正しくありません。パスワードをもう一度入力し、新しいコードを入力してください。",
+  "ApprovalPage.locked": "間違いが続きました。しばらく待ってから、もう一度お試しください。",
+  "ApprovalPage.failed":
+    "サーバー側で問題が発生しました。何も承認されていません。もう一度お試しください。",
+  "ApprovalPage.expiredTitle": "このリクエストは期限切れです",
+  "ApprovalPage.expiredText": "何も承認されていません。アプリに戻って、もう一度接続してください。",
+  "ApprovalPage.unknownTitle": "このアプリを確認できません",
+  "ApprovalPage.unknownText":
+    "アプリに入力したClient IDを確認してください。認証情報を削除した場合は、新しく作成してください。",
+  "ApprovalPage.unreachableTitle": "アプリの情報を取得できませんでした",
+  "ApprovalPage.unreachableText":
+    "{app}から必要な情報が届きませんでした。数分待ってから、アプリからもう一度接続してください。",
+  "ApprovalPage.redirectTitle": "リダイレクト先のアドレスが一致しません",
+  "ApprovalPage.redirectText":
+    "データを守るため、ここで処理を止めました。アプリからもう一度接続してください。何度も起こる場合は、アプリの開発元にお知らせください。",
+  "ApprovalPage.redirectOwnText":
+    "データを守るため、ここで処理を止めました。この認証情報を削除し、アプリに表示されているとおりのアドレスで新しく作成してください。",
+  "ApprovalPage.notYoursTitle": "この認証情報は別のアカウントのものです",
+  "ApprovalPage.notYoursText":
+    "承認できるのは、作成したアカウントだけです。ご自身のアカウントの場合は、そのアカウントでログインして、もう一度接続してください。そうでない場合は、ご自身の認証情報を作成してください。",
+  "ApprovalPage.operatorTitle": "アプリを接続できるのはオペレーターだけです",
+  "ApprovalPage.operatorText":
+    "このアカウントはオペレーターではありません。この Issuemill の管理者に役割の変更を依頼してから、もう一度接続してください。",
+  "ApprovalPage.noPasswordTitle": "先にパスワードを設定してください",
+  "ApprovalPage.noPasswordText":
+    "アプリの承認にはパスワードが必要ですが、このアカウントには設定されていません。プロフィールで設定してから、アプリからもう一度接続してください。",
+  "ApprovalPage.limitTitle": "トークンとアプリの上限に達しました",
+  "ApprovalPage.limitText":
+    "同時に使えるのは{max}件までです。使わなくなったものを取り消してから、アプリからもう一度接続してください。",
+  "ApprovalPage.brokenTitle": "このリンクは不完全です",
+  "ApprovalPage.brokenText":
+    "アプリに戻って、もう一度接続してください。コピーしたリンクは使わないでください。",
+  "ApprovalPage.openTokens": "APIトークンを開く",
+  "ApprovalPage.openProduct": "{product}を開く",
   "AuthScreen.demoNote":
     "これは毎晩リセットされる公開デモです。新しいアカウントには、自由に試せるサンプルデータが入っています。",
   "AuthScreen.demoGuestNote":
@@ -1826,6 +1897,9 @@ export default {
   "AuthScreen.sending": "送信しています…",
   "AuthScreen.orCreate": "またはアカウントを作成",
   "AuthScreen.createAccount": "アカウントを作成",
+  "AuthScreen.connectSignIn": "アプリの接続を続けるにはログインしてください。",
+  "AuthScreen.connectSignUp": "アプリの接続を続けるにはアカウントを作成してください。",
+  "AuthScreen.connectAgain": "アプリの接続を続けるには、もう一度ログインしてください。",
   "AuthScreen.continue": "続行",
   "AuthScreen.codeHint": "認証アプリに表示された6桁の数字。",
   "AuthScreen.forgotPassword": "パスワードをお忘れですか？",

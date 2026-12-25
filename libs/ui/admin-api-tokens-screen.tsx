@@ -229,7 +229,15 @@ export function tokenColumns(
           </span>
           <span class="flex flex-wrap items-center gap-2 text-sm text-muted">
             {token.groupName === null
-              ? <span>{t.t(`AdminApiTokens.deletedGroup`)}</span>
+              ? (
+                <span>
+                  {t.t(
+                    token.groupId === null
+                      ? `AdminApiTokens.allGroups`
+                      : `AdminApiTokens.deletedGroup`,
+                  )}
+                </span>
+              )
               : <span class="wrap-anywhere" translate={false}>{token.groupName}</span>}
             <AccessBadge access={token.access} />
           </span>

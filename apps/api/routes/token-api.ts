@@ -58,6 +58,8 @@ const TOKEN_ERRORS: Record<ApiTokenErrorCode, { status: ContentfulStatusCode; me
   TOO_MANY_TOKENS: { status: 409, message: "Too many tokens" },
   TOKEN_INVALID: { status: 401, message: "The API token is missing, revoked or expired" },
   TOKEN_SCOPE: { status: 403, message: "This API token cannot do that" },
+  CREDENTIALS_NOT_FOUND: { status: 404, message: "Credentials not found" },
+  TOO_MANY_CREDENTIALS: { status: 409, message: "Too many sets of credentials" },
 }
 
 /**
@@ -156,9 +158,13 @@ export async function refuseWithoutToken(
 
 /**
  * The actor of a token request: the owner, acting through the token. The token stands in for the
- * second factor, as the session that created it had passed it; what it may do is `token`.
+ * second factor, as the session that created it had passed it; what it may do is `token`. Refuses
+ * an app's approval, which reads through the MCP server only (docs/mcp.md).
  */
 export function actorFromApiToken(token: LiveApiToken): Actor {
+  if (token.groupId === null) {
+    throw new ApiTokenError("TOKEN_SCOPE", "An approved app reads through the MCP server only")
+  }
   return {
     userId: token.userId,
     userMfa: token.userMfa,

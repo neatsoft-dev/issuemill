@@ -1448,7 +1448,7 @@ export default {
   "ProfileScreen.notificationsText": "Dónde te avisamos cuando algo cambia en tus grupos.",
   "ProfileScreen.apiTokens": "Tokens de API",
   "ProfileScreen.apiTokensText":
-    "Deja que un script u otro servicio use uno de tus grupos sin tu contraseña.",
+    "Deja que un script o un asistente de IA lea tus ejecuciones, tu cola y tu gasto sin tu contraseña.",
   "ProfileScreen.dangerZone": "Eliminar cuenta",
   "ProfileScreen.dangerZoneText": "Elimina tu cuenta y todo lo que solo tú puedes ver.",
   "ProfileScreen.codeTitle": "Escribe tu código de un solo uso",
@@ -1956,7 +1956,8 @@ export default {
   "ApiTokens.loading": "Cargando tus tokens…",
   "ApiTokens.emptyTitle": "No hay tokens de API",
   "ApiTokens.emptyText":
-    "Un token actúa en tu nombre en un grupo, solo con lectura o con lectura y escritura.",
+    "Un token permite que un script lea tus ejecuciones, tu cola y tu gasto. Una app como Claude aparece aquí cuando la apruebas.",
+  "ApiTokens.allGroups": "Todos tus grupos",
   "ApiTokens.revokeNamed": "Revocar <name>{name}</name>",
   "ApiTokens.passwordRevokes":
     "Si cambias o restableces tu contraseña, se revocan todos los tokens.",
@@ -2000,6 +2001,75 @@ export default {
   "AccountDelete.deleting": "Eliminando…",
   "AccountDelete.blocked":
     "Tienes grupos que otras personas todavía usan o pagan. Resuelve cada uno primero y luego vuelve.",
+  "ApprovalPage.pageTitle": "Conectar {app} · {product}",
+  "ApprovalPage.title": "¿Conectar {app} a {product}?",
+  "ApprovalPage.selfNamed":
+    "La app se llama a sí misma «<name>{selfName}</name>». No hemos comprobado ese nombre.",
+  "ApprovalPage.ownCredentials": "Creaste estas credenciales el {date}.",
+  "ApprovalPage.signedInAs": "Sesión iniciada como",
+  "ApprovalPage.sendsBackTo": "Te devuelve a",
+  "ApprovalPage.thisComputer": "Este equipo ({redirectHost})",
+  "ApprovalPage.accessEnds": "El acceso termina",
+  "ApprovalPage.accessEndsValue": "{date}, o cuando lo revoques",
+  "ApprovalPage.replaces":
+    "Aprobaste {app} el {date}. Cuando vuelva a conectarse, esta aprobación sustituirá a la anterior.",
+  "ApprovalPage.canTitle": "Puede leer, en todos tus grupos:",
+  "ApprovalPage.canRuns": "Las ejecuciones, sus resúmenes y lo que costaron",
+  "ApprovalPage.canQueue": "La cola y lo que te necesita",
+  "ApprovalPage.canIssues": "Los títulos de los issues, incluidos los de repositorios privados",
+  "ApprovalPage.canSpend": "El gasto por día y por proyecto",
+  "ApprovalPage.laterGroups": "También se incluyen los grupos a los que te unas más adelante.",
+  "ApprovalPage.cannot":
+    "No puede cambiar nada: no puede iniciar una ejecución, responder a una pregunta ni editar un issue. Nunca recibe tu contraseña.",
+  "ApprovalPage.data":
+    "Lo que lee {app} se envía a la empresa responsable de la app y se trata según las condiciones de esa empresa. Si revocas el acceso, deja de leer, pero no se elimina lo que ya se envió.",
+  "ApprovalPage.loopbackTitle": "Vas a conectar un programa de tu equipo",
+  "ApprovalPage.loopback":
+    "Aprueba el acceso solo si estás usando {app} en este equipo ahora mismo. Otro programa podría estar usando su nombre.",
+  "ApprovalPage.startedByYou":
+    "Aprueba el acceso solo si acabas de iniciar esto en {app}. Si alguien te envió este enlace, cancela.",
+  "ApprovalPage.password": "Tu contraseña",
+  "ApprovalPage.passwordHint":
+    "La app nunca la ve. Te la pedimos para que nadie más pueda aprobar una app por ti.",
+  "ApprovalPage.code": "Código de tu app de autenticación",
+  "ApprovalPage.approve": "Aprobar acceso",
+  "ApprovalPage.cancel": "Cancelar",
+  "ApprovalPage.passwordMissing": "Escribe tu contraseña para aprobar el acceso.",
+  "ApprovalPage.codeMissing":
+    "Vuelve a escribir tu contraseña y el código de tu app de autenticación.",
+  "ApprovalPage.codeInvalid":
+    "Ese código no funcionó. Vuelve a escribir tu contraseña y un código nuevo.",
+  "ApprovalPage.locked": "Demasiados intentos fallidos. Espera un rato y vuelve a intentarlo.",
+  "ApprovalPage.failed": "Algo falló de nuestro lado. No se aprobó nada. Vuelve a intentarlo.",
+  "ApprovalPage.expiredTitle": "Esta solicitud ha caducado",
+  "ApprovalPage.expiredText": "Aquí no se aprobó nada. Vuelve a la app y conéctala de nuevo.",
+  "ApprovalPage.unknownTitle": "No reconocemos esta app",
+  "ApprovalPage.unknownText":
+    "Revisa el Client ID que escribiste en la app. Si eliminaste sus credenciales, crea unas nuevas.",
+  "ApprovalPage.unreachableTitle": "No pudimos comprobar esta app",
+  "ApprovalPage.unreachableText":
+    "{app} no envió los datos que necesitamos. Espera unos minutos y vuelve a conectar desde la app.",
+  "ApprovalPage.redirectTitle": "La dirección de redirección no coincide",
+  "ApprovalPage.redirectText":
+    "Nos detuvimos aquí para proteger tus datos. Vuelve a conectar desde la app. Si sigue pasando, avisa a quienes la desarrollan.",
+  "ApprovalPage.redirectOwnText":
+    "Nos detuvimos aquí para proteger tus datos. Elimina estas credenciales y crea otras con la dirección exacta que muestra la app.",
+  "ApprovalPage.notYoursTitle": "Estas credenciales son de otra cuenta",
+  "ApprovalPage.notYoursText":
+    "Solo la cuenta que las creó puede aprobarlas. Si es tuya, inicia sesión con ella y vuelve a conectar. Si no, crea tus propias credenciales.",
+  "ApprovalPage.operatorTitle": "Solo un operador puede conectar una app",
+  "ApprovalPage.operatorText":
+    "Tu cuenta no es de operador. Pide a quien administra este Issuemill que cambie tu rol y vuelve a conectar.",
+  "ApprovalPage.noPasswordTitle": "Primero crea una contraseña",
+  "ApprovalPage.noPasswordText":
+    "Para aprobar una app hace falta tu contraseña, y esta cuenta no tiene. Créala en tu perfil y vuelve a conectar desde la app.",
+  "ApprovalPage.limitTitle": "Has llegado al límite de tokens y apps",
+  "ApprovalPage.limitText":
+    "Puedes tener {max} a la vez. Revoca uno que ya no uses y vuelve a conectar desde la app.",
+  "ApprovalPage.brokenTitle": "Este enlace está incompleto",
+  "ApprovalPage.brokenText": "Vuelve a la app y conéctala de nuevo. No uses un enlace copiado.",
+  "ApprovalPage.openTokens": "Abrir tokens de API",
+  "ApprovalPage.openProduct": "Abrir {product}",
   "AuthScreen.demoNote":
     "Esta es una demo pública que se reinicia cada noche. Las cuentas nuevas traen datos de ejemplo para explorar.",
   "AuthScreen.demoGuestNote":
@@ -2045,6 +2115,9 @@ export default {
   "AuthScreen.sending": "Enviando…",
   "AuthScreen.orCreate": "o crea una cuenta",
   "AuthScreen.createAccount": "Crear cuenta",
+  "AuthScreen.connectSignIn": "Inicia sesión para seguir conectando la app.",
+  "AuthScreen.connectSignUp": "Crea una cuenta para seguir conectando la app.",
+  "AuthScreen.connectAgain": "Vuelve a iniciar sesión para seguir conectando la app.",
   "AuthScreen.continue": "Continuar",
   "AuthScreen.codeHint": "Seis dígitos de tu app de autenticación.",
   "AuthScreen.forgotPassword": "¿Olvidaste tu contraseña?",

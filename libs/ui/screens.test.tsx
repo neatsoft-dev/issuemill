@@ -2,6 +2,7 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { VNode } from "preact"
 import { renderToString } from "preact-render-to-string"
+import appEn from "@i18n/app/en.ts"
 import { AuthScreen, type AuthScreenProps } from "./auth-screen.tsx"
 import { FORM_ACTIONS, SCREEN_PATHS } from "./progressive.tsx"
 import { ForgotPasswordScreen, ResetPasswordScreen } from "./password-reset-screen.tsx"
@@ -94,6 +95,29 @@ describe("AuthScreen links", () => {
       <AuthScreen {...authDefaults} screen="one-time-code" isMfaRequired />,
     )
     expect(surface.links).toEqual(["/sign-in"])
+  })
+
+  const text = (node: VNode) =>
+    renderToString(node).replace(/<[^>]*>/g, " ").replaceAll("&#39;", "'").replaceAll("&amp;", "&")
+
+  it("says that signing in goes on connecting the app, on sign-in and only for an approval", () => {
+    const words = appEn["AuthScreen.connectSignIn"]
+    const signIn = text(<AuthScreen {...authDefaults} next="/authorize?state=1" />)
+    expect(signIn).toContain(words)
+    expect(signIn).not.toContain(appEn["AuthScreen.signInDescription"])
+    for (const next of [null, "/runs", "/invite/abc", "/authorizeX?a=1"]) {
+      expect(text(<AuthScreen {...authDefaults} next={next} />)).not.toContain(words)
+    }
+  })
+
+  it("asks a person the approval sent back to sign in again, without a guest entry", () => {
+    const props = { ...authDefaults, guest: true, next: "/authorize?state=1" }
+    const again = text(<AuthScreen {...props} signInAgain />)
+    expect(text(<AuthScreen {...props} />)).not.toContain(appEn["AuthScreen.connectAgain"])
+    expect(again).toContain(appEn["AuthScreen.connectAgain"])
+    expect(again).not.toContain(appEn["GuestScreens.tryWithout"])
+    // The entry is there for any other page, so the approval is what hides it.
+    expect(text(<AuthScreen {...props} next={null} />)).toContain(appEn["GuestScreens.tryWithout"])
   })
 
   it("keeps next on every link between the auth screens", () => {

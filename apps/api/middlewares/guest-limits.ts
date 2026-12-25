@@ -47,7 +47,7 @@ export function refuseGuests(
 export const GUEST_LIMITED_PATHS: Record<GuestLimitedAction, readonly string[]> = {
   invite: ["/groups/:groupId/invitations"],
   push: ["/push"],
-  "api-token": ["/tokens"],
+  "api-token": ["/tokens", "/app-credentials"],
   upload: ["/groups/import", "/groups/import/check", "/groups/:groupId/imports"],
   billing: ["/groups/:groupId/billing/checkout"],
   telegram: ["/telegram/code"],

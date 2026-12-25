@@ -221,6 +221,7 @@ export const GROUPS: TestGroup[] = [
     paths: [
       `tests/compose-migrate.test.ts`,
       `tests/compose-mpa.test.ts`,
+      `tests/compose-oauth.test.ts`,
       `tests/compose-api-env.test.ts`,
       `tests/compose-exposure.test.ts`,
       `tests/compose-admin.test.ts`,
@@ -245,6 +246,11 @@ export const GROUPS: TestGroup[] = [
       `tests/compose-monitoring.test.ts`,
       `tests/monitoring-alerts.test.ts`,
     ],
+  },
+  // Starts the browser tests' proxy between two servers of its own.
+  {
+    flags: [`--allow-net=127.0.0.1`, `--allow-read`, `--allow-run=deno`],
+    paths: [`tests/e2e-proxy.test.ts`],
   },
   // Compares the migrations with the ones git holds on the base branch.
   {

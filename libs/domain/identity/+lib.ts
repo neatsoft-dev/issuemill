@@ -487,6 +487,28 @@ export enum AuthAuditEventType {
    * ({@link PICTURE_AUDIT}).
    */
   PICTURE_REMOVED_BY_OPERATOR = 36,
+  /**
+   * The person approved an app: an OAuth client that may read through the MCP server.
+   * `identifier` names the approval as a token row names its token.
+   */
+  APP_APPROVED = 51,
+  /**
+   * An approval of an app ended, with the reason in `identifier`: every way that ends a personal
+   * token, or the app revoked it, one of its codes or refresh tokens was used twice, or a newer
+   * approval replaced it.
+   */
+  APP_REVOKED = 52,
+  /**
+   * The person created app credentials. `identifier` is `<client id> name=<name>`: never the
+   * secret or its digest.
+   */
+  APP_CREDENTIALS_CREATED = 53,
+  /**
+   * App credentials were deleted, by the person or by an operator, whom `identifier` then names:
+   * `<client id> reason=<owner|operator:id> name=<name>`. Each approval that ended with them has
+   * its own {@link APP_REVOKED} row.
+   */
+  APP_CREDENTIALS_DELETED = 54,
 }
 
 export const authAuditBaseSchema = type({
@@ -523,6 +545,10 @@ export const authAuditBaseSchema = type({
     AuthAuditEventType.TELEGRAM_LINKED,
     AuthAuditEventType.TELEGRAM_UNLINKED,
     AuthAuditEventType.PICTURE_REMOVED_BY_OPERATOR,
+    AuthAuditEventType.APP_APPROVED,
+    AuthAuditEventType.APP_REVOKED,
+    AuthAuditEventType.APP_CREDENTIALS_CREATED,
+    AuthAuditEventType.APP_CREDENTIALS_DELETED,
   ),
   identifier: "string <= 320 | null = null",
   ip: "string <= 45 | null = null",

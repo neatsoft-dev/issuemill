@@ -1552,7 +1552,7 @@ export default {
   "ProfileScreen.notificationsText": "أين نُعلمك حين يتغيّر شيء في مجموعاتك.",
   "ProfileScreen.apiTokens": "رموز API المميزة",
   "ProfileScreen.apiTokensText":
-    "اسمح لبرنامج نصي أو خدمة أخرى باستخدام إحدى مجموعاتك دون كلمة المرور.",
+    "اسمح لبرنامج نصي أو مساعد ذكاء اصطناعي بقراءة تشغيلاتك وقائمة الانتظار وإنفاقك دون كلمة المرور.",
   "ProfileScreen.dangerZone": "حذف الحساب",
   "ProfileScreen.dangerZoneText": "احذف حسابك وكل ما لا يراه أحد غيرك.",
   "ProfileScreen.codeTitle": "أدخل الرمز لمرة واحدة",
@@ -2085,7 +2085,8 @@ export default {
   "ApiTokens.loading": "جارٍ تحميل رموزك المميزة…",
   "ApiTokens.emptyTitle": "لا رموز API مميزة",
   "ApiTokens.emptyText":
-    "الرمز المميز يتصرف باسمك في مجموعة واحدة، للقراءة فقط أو للقراءة والكتابة.",
+    "يتيح الرمز المميز لبرنامج نصي قراءة تشغيلاتك وقائمة الانتظار وإنفاقك. ويظهر هنا أي تطبيق مثل Claude بعد أن توافق عليه.",
+  "ApiTokens.allGroups": "كل مجموعاتك",
   "ApiTokens.revokeNamed": "إلغاء <name>{name}</name>",
   "ApiTokens.passwordRevokes": "تغيير كلمة المرور أو إعادة تعيينها يلغي كل الرموز المميزة.",
   "ApiTokens.revokeTitle": "إلغاء «<name>{name}</name>»؟",
@@ -2136,6 +2137,71 @@ export default {
   "AccountDelete.deleting": "جارٍ الحذف…",
   "AccountDelete.blocked":
     "أنت تملك مجموعات ما زال آخرون يستخدمونها أو يدفعون مقابلها. عالج كل واحدة منها أولًا، ثم عُد إلى هنا.",
+  "ApprovalPage.pageTitle": "توصيل {app} · {product}",
+  "ApprovalPage.title": "هل تريد توصيل {app} بـ {product}؟",
+  "ApprovalPage.selfNamed": "يسمّي التطبيق نفسه «<name>{selfName}</name>». لم نتحقق من هذا الاسم.",
+  "ApprovalPage.ownCredentials": "أنشأت بيانات الاعتماد هذه في {date}.",
+  "ApprovalPage.signedInAs": "مسجّل الدخول باسم",
+  "ApprovalPage.sendsBackTo": "يعيدك إلى",
+  "ApprovalPage.thisComputer": "هذا الكمبيوتر ({redirectHost})",
+  "ApprovalPage.accessEnds": "ينتهي الوصول",
+  "ApprovalPage.accessEndsValue": "{date}، أو عندما تلغيه",
+  "ApprovalPage.replaces":
+    "وافقت على {app} في {date}. عندما يتصل مرة أخرى، تحل هذه الموافقة محل السابقة.",
+  "ApprovalPage.canTitle": "يمكنه أن يقرأ، في كل مجموعاتك:",
+  "ApprovalPage.canRuns": "التشغيلات وملخصاتها وتكلفتها",
+  "ApprovalPage.canQueue": "قائمة الانتظار وما هو بحاجة إليك",
+  "ApprovalPage.canIssues": "عناوين المهام، بما فيها مهام المستودعات الخاصة",
+  "ApprovalPage.canSpend": "الإنفاق حسب اليوم وحسب المشروع",
+  "ApprovalPage.laterGroups": "تشمل أيضًا المجموعات التي تنضم إليها لاحقًا.",
+  "ApprovalPage.cannot":
+    "لا يمكنه تغيير أي شيء: لا يمكنه بدء تشغيل أو الإجابة عن سؤال أو تعديل مهمة. ولا يحصل أبدًا على كلمة المرور.",
+  "ApprovalPage.data":
+    "يُرسَل ما يقرؤه {app} إلى الشركة المسؤولة عن التطبيق ويخضع لشروطها. إلغاء الوصول يوقف أي قراءة جديدة، لكنه لا يحذف ما أُرسل من قبل.",
+  "ApprovalPage.loopbackTitle": "سيتم توصيل برنامج على جهاز الكمبيوتر لديك",
+  "ApprovalPage.loopback":
+    "وافق فقط إذا كنت تستخدم {app} على هذا الكمبيوتر الآن. قد يستخدم برنامج آخر هنا اسمه.",
+  "ApprovalPage.startedByYou":
+    "وافق فقط إذا بدأت هذا بنفسك في {app} للتو. إذا أرسل إليك أحد هذا الرابط، فألغِ الطلب.",
+  "ApprovalPage.password": "كلمة المرور",
+  "ApprovalPage.passwordHint": "لا يراها التطبيق أبدًا. نطلبها حتى لا يوافق أحد غيرك على تطبيق باسمك.",
+  "ApprovalPage.code": "الرمز من تطبيق المصادقة",
+  "ApprovalPage.approve": "الموافقة على الوصول",
+  "ApprovalPage.cancel": "إلغاء",
+  "ApprovalPage.passwordMissing": "أدخل كلمة المرور للموافقة على الوصول.",
+  "ApprovalPage.codeMissing": "أدخل كلمة المرور مرة أخرى مع الرمز من تطبيق المصادقة.",
+  "ApprovalPage.codeInvalid": "لم ينجح هذا الرمز. أدخل كلمة المرور مرة أخرى مع رمز جديد.",
+  "ApprovalPage.locked": "محاولات خاطئة كثيرة. انتظر قليلًا وحاول مرة أخرى.",
+  "ApprovalPage.failed": "حدث خطأ من جانبنا. لم تتم الموافقة على أي شيء. حاول مرة أخرى.",
+  "ApprovalPage.expiredTitle": "انتهت صلاحية هذا الطلب",
+  "ApprovalPage.expiredText": "لم تتم الموافقة على أي شيء هنا. ارجع إلى التطبيق ووصّله مرة أخرى.",
+  "ApprovalPage.unknownTitle": "لا نعرف هذا التطبيق",
+  "ApprovalPage.unknownText":
+    "تحقق من Client ID الذي أدخلته في التطبيق. إذا حذفت بيانات اعتماده، فأنشئ بيانات جديدة.",
+  "ApprovalPage.unreachableTitle": "تعذّر التحقق من هذا التطبيق",
+  "ApprovalPage.unreachableText":
+    "لم يرسل {app} التفاصيل التي نحتاجها. انتظر بضع دقائق، ثم حاول التوصيل مرة أخرى من التطبيق.",
+  "ApprovalPage.redirectTitle": "عنوان إعادة التوجيه غير مطابق",
+  "ApprovalPage.redirectText":
+    "توقفنا هنا لحماية بياناتك. حاول التوصيل مرة أخرى من التطبيق. إذا تكرر ذلك، فأبلغ مطوّريه.",
+  "ApprovalPage.redirectOwnText":
+    "توقفنا هنا لحماية بياناتك. احذف بيانات الاعتماد هذه، ثم أنشئ بيانات جديدة بالعنوان نفسه الذي يعرضه التطبيق تمامًا.",
+  "ApprovalPage.notYoursTitle": "بيانات الاعتماد هذه تخص حسابًا آخر",
+  "ApprovalPage.notYoursText":
+    "لا يمكن الموافقة عليها إلا من الحساب الذي أنشأها. إذا كان حسابك، فسجّل الدخول به وحاول التوصيل مرة أخرى. وإلا فأنشئ بيانات اعتماد خاصة بك.",
+  "ApprovalPage.operatorTitle": "لا يمكن توصيل تطبيق إلا لمشغّل",
+  "ApprovalPage.operatorText":
+    "حسابك ليس حساب مشغّل. اطلب من الشخص الذي يدير Issuemill هذا تغيير دورك، ثم حاول التوصيل مرة أخرى.",
+  "ApprovalPage.noPasswordTitle": "عيّن كلمة مرور أولًا",
+  "ApprovalPage.noPasswordText":
+    "تتطلب الموافقة على تطبيق كلمة المرور، ولا توجد كلمة مرور لهذا الحساب. عيّن واحدة في ملفك الشخصي، ثم حاول التوصيل مرة أخرى من التطبيق.",
+  "ApprovalPage.limitTitle": "وصلت إلى الحد الأقصى للرموز المميزة والتطبيقات",
+  "ApprovalPage.limitText":
+    "يمكنك الاحتفاظ بـ {max} في الوقت نفسه. ألغِ ما لم تعد تستخدمه، ثم حاول التوصيل مرة أخرى من التطبيق.",
+  "ApprovalPage.brokenTitle": "هذا الرابط غير مكتمل",
+  "ApprovalPage.brokenText": "ارجع إلى التطبيق ووصّله مرة أخرى. لا تستخدم رابطًا منسوخًا.",
+  "ApprovalPage.openTokens": "فتح رموز API المميزة",
+  "ApprovalPage.openProduct": "فتح {product}",
   "AuthScreen.demoNote":
     "هذا عرض تجريبي عام يُعاد ضبطه كل ليلة. تأتي الحسابات الجديدة ومعها بيانات تجريبية لتستكشفها.",
   "AuthScreen.demoGuestNote":
@@ -2176,6 +2242,9 @@ export default {
   "AuthScreen.sending": "جارٍ الإرسال…",
   "AuthScreen.orCreate": "أو أنشئ حسابًا",
   "AuthScreen.createAccount": "إنشاء حساب",
+  "AuthScreen.connectSignIn": "سجّل الدخول لمتابعة توصيل التطبيق.",
+  "AuthScreen.connectSignUp": "أنشئ حسابًا لمتابعة توصيل التطبيق.",
+  "AuthScreen.connectAgain": "سجّل الدخول مرة أخرى لمتابعة توصيل التطبيق.",
   "AuthScreen.continue": "متابعة",
   "AuthScreen.codeHint": "ستة أرقام من تطبيق المصادقة.",
   "AuthScreen.forgotPassword": "نسيت كلمة المرور؟",

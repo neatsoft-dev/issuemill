@@ -189,6 +189,14 @@ describe("the API tokens page", () => {
     expect(text(`[data-e2e="admin-api-tokens-count"]`)).toBe("3 tokens")
   })
 
+  it("says an approved app reads every group of its owner, not a deleted one", async () => {
+    const app: AdminApiToken = { ...live, groupId: null, groupName: null }
+    await mount(tokensPage({ list: { ...page, tokens: [app] } }).node)
+    const list = text(`[data-e2e="admin-api-tokens-list"]`)
+    expect(list).toContain("All groups of its owner")
+    expect(list).not.toContain("Deleted group")
+  })
+
   it("offers revoke on someone else's live token only, never on a revoked one or the operator's", async () => {
     const { node, events } = tokensPage()
     await mount(node)

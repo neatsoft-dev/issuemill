@@ -119,6 +119,12 @@ import type { GuestKeeper, KeptGuest } from "./guest-sign-in.ts"
 /** How long a started flow and its cookie live: the package's default, in seconds. */
 const FLOW_SECONDS = 600
 
+/**
+ * The longest state cookie, in its percent-encoded characters: a browser takes 4,096 for the name
+ * and the value, and silently drops a longer cookie. A `next` that does not fit is left out.
+ */
+const STATE_COOKIE_CHARS = 3_800
+
 /** The cookies below go only to the auth routes. */
 const COOKIE_PATH = "/api/auth"
 
@@ -256,14 +262,14 @@ export interface OAuthInternals {
   guests?: GuestKeeper
 }
 
-/** How a provider's callback ended. */
+/** How a provider's callback ended. `next` is the page the flow was started for, checked again. */
 export type OAuthCallbackResult =
   /** Signed in: the session cookie is set. */
   | { kind: "signed-in"; signedIn: SignedIn; next: string | null }
   /** Nobody has this provider account: the sign-up cookie is set and the page asks. */
   | { kind: "confirm" }
   /** Nothing to continue with: `notice` says why, `linking` whether it started on the profile. */
-  | { kind: "notice"; notice: OAuthNotice; linking: boolean }
+  | { kind: "notice"; notice: OAuthNotice; linking: boolean; next: string | null }
 
 /** What {@link OAuthOperations.unlink} did. */
 export enum UnlinkOutcome {
@@ -610,6 +616,7 @@ export function createOAuthOperations(
       const { url, state } = await provider.authorizationUrl()
       const kept: typeof stateCookieSchema.infer = { state }
       if (pageOrNull(next)) kept.next = pageOrNull(next)!
+      if (encodeURIComponent(JSON.stringify(kept)).length > STATE_COOKIE_CHARS) delete kept.next
       setCookie(c, stateCookie(id), JSON.stringify(kept), {
         ...cookieOptions,
         maxAge: FLOW_SECONDS,
@@ -625,10 +632,13 @@ export function createOAuthOperations(
       const linking = connect !== null && connect.state === query.get("state")
       const kept = linking ? null : readJsonCookie(c, stateCookie(id), stateCookieSchema)
       deleteCookie(c, linking ? connectCookie(id) : stateCookie(id), cookieOptions)
+      // Another tab's flow may have replaced the cookie: its page is not this one's.
+      const next = kept?.state === query.get("state") ? pageOrNull(kept?.next) : null
       const failed = (notice: OAuthNotice = "failed"): OAuthCallbackResult => ({
         kind: "notice",
         notice,
         linking,
+        next,
       })
       if (!enabled.has(id)) return failed()
 
@@ -683,9 +693,9 @@ export function createOAuthOperations(
         if (typeof added === "object") {
           // The guest's sessions ended with the keep: this browser goes on with the new one.
           await own.cookie.set(c, added.session, added.cookieValue)
-          return { kind: "notice", notice: "kept", linking }
+          return { kind: "notice", notice: "kept", linking, next }
         }
-        return { kind: "notice", notice: added ? "linked" : "link-exists", linking }
+        return { kind: "notice", notice: added ? "linked" : "link-exists", linking, next }
       }
 
       let held = ""
@@ -728,7 +738,7 @@ export function createOAuthOperations(
       const signedIn = await finishSignIn(c, result)
       // The cookie now names the new session; the one this browser had would only linger.
       if (current) await db.begin((tx) => own.endReplaced(tx, current, signedIn.session))
-      return { kind: "signed-in", signedIn, next: pageOrNull(kept?.next) }
+      return { kind: "signed-in", signedIn, next }
     },
 
     async pendingSignUp(c) {

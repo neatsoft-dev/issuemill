@@ -220,7 +220,9 @@ function TokenDetails({ token }: { token: ApiToken }): JSX.Element {
   return (
     <span class="flex flex-col items-start gap-1" data-e2e="api-token-details">
       <span class="flex flex-wrap items-center gap-2">
-        <span translate={false}>{token.groupName}</span>
+        {token.groupId === null
+          ? <span>{t.t(`ApiTokens.allGroups`)}</span>
+          : <span translate={false}>{token.groupName}</span>}
         <Badge
           text={t.t(
             token.access === ApiTokenAccess.WRITE ? `ApiTokens.readWrite` : `ApiTokens.readOnly`,

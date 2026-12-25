@@ -11,6 +11,7 @@ import { UserSignedOutEvent } from "@api/cqrs/events.ts"
 import { APIContext } from "../_types.ts"
 import type { Lockout } from "@spy4x/server/lockout"
 import { errorResponse } from "../services/error-response.ts"
+import { checkCounted } from "../services/totp-failures.ts"
 import type { AuthRouteDependencies } from "./auth.ts"
 import { SIGN_UP_CLOSED, SIGN_UP_CLOSED_MESSAGE, type User } from "@domain/identity"
 
@@ -59,17 +60,12 @@ export async function checkUnderFailureCount(
   check: () => Promise<boolean>,
   wrongAnswer: () => Response,
 ): Promise<Response | true> {
-  const waitMs = await totpFailures.begin(userId)
+  const { waitMs, valid } = await checkCounted(totpFailures, userId, check)
   if (waitMs > 0) {
     c.header("Retry-After", String(Math.ceil(waitMs / 1000)))
     return errorResponse(c, `rate_limited`, { message: "Too many wrong codes, try again later." })
   }
-  if (!(await check())) {
-    await totpFailures.fail(userId)
-    return wrongAnswer()
-  }
-  await totpFailures.refund(userId)
-  return true
+  return valid || wrongAnswer()
 }
 
 /**
