@@ -207,6 +207,12 @@ totals count only the projects shown. Another group's run answers `get_run` with
 as a missing id does, and a `project` naming another group's project answers an empty result,
 never an error.
 
+The rows `list_runs`, `get_run`, `queue` and `needs_me` show can still mention an issue of a project
+you do not see. Such a reference reads `another group's issue`, and a link, list entry or queue
+source that only points at it is dropped or left empty, as on Now
+([Who sees what](engine-overview.md#who-sees-what)). A run's own issue and project stay, and a queue
+item's `prs` keep only GitHub pull request addresses in repositories you see.
+
 ## Next
 
 - [API reference](token-api.md): personal tokens and their limits.

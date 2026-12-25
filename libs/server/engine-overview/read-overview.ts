@@ -10,7 +10,6 @@ import {
   type EngineAcrossProjects,
   type EngineOverview,
   type EngineRun,
-  prLink,
   type ProjectAccount,
   projectOf,
 } from "@domain/engine"
@@ -37,6 +36,7 @@ import { readKpis, readTodayMicros } from "./kpis.ts"
 import { readOutcomes } from "./outcomes.ts"
 import { readProjectNames } from "./projects.ts"
 import {
+  cutQueueItem,
   cutRow,
   type IssueScope,
   issueScope,
@@ -252,11 +252,10 @@ export function scopedPage(
  * {@link issueScope} with the row's own project as the one always seen: a run's parent issue
  * becomes `null`, a blocker or an issue waited on leaves its list, and a source that frees such an
  * issue (`unblock:<issue>`) becomes empty. Such an issue is replaced in a run's name, title and
- * note, in every text of a waiting row ({@link cutRow}), in a queue item's title, source, reason,
- * skip and blockers' titles, and in a standstill's cause. The unseen fix of a red main a standstill lists
- * becomes `null`. A queue item's `prs` keep only the GitHub pull request addresses in a repository
- * `scope` sees. The waiting rows are cut by `reader` instead: an answer to one is checked by the
- * label its writer's whole scope shows (`answerRow`), whatever group they selected.
+ * note, in every text of a waiting row ({@link cutRow}) and in a standstill's cause. The unseen fix
+ * of a red main a standstill lists becomes `null`. Queue items are cut by {@link cutQueueItem}. The
+ * waiting rows are cut by `reader` instead: an answer to one is checked by the label its writer's
+ * whole scope shows (`answerRow`), whatever group they selected.
  */
 function withoutUnseenLinks<T extends EngineOverview>(
   overview: T,
@@ -304,25 +303,7 @@ function withoutUnseenLinks<T extends EngineOverview>(
     })),
     queue: queue && {
       ...queue,
-      open: queue.open.map((item) => {
-        const own = scopeOf(projectOf(item.issue, ``, ``))
-        return {
-          ...item,
-          title: own.cutText(item.title),
-          source: item.source.startsWith(`unblock:`) && !own.seesIssue(item.source.slice(8))
-            ? ``
-            : own.cutText(item.source),
-          reason: cutOrNull(item.reason, own),
-          skipped: cutOrNull(item.skipped, own),
-          waitsOn: item.waitsOn.filter(own.seesIssue),
-          blockers: item.blockers.filter(({ issue }) => own.seesIssue(issue))
-            .map(({ issue, title }) => ({ issue, title: cutOrNull(title, own) })),
-          prs: item.prs.filter((url) => {
-            const pr = prLink(url)
-            return pr !== null && own.seesName(pr.label.split(`#`)[0])
-          }),
-        }
-      }),
+      open: queue.open.map((item) => cutQueueItem(item, scopeOf(projectOf(item.issue, ``, ``)))),
     },
   }
 }

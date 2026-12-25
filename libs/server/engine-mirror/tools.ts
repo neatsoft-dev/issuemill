@@ -13,6 +13,7 @@ import {
   type DecisionChoice,
   type EngineQueue,
   type EngineWaiting,
+  projectOf,
   type WaitingFailure,
 } from "@domain/engine"
 import { readQueue } from "@server/engine-overview/queue.ts"
@@ -29,7 +30,14 @@ import {
 } from "./read.ts"
 import { engineTimeZone } from "@server/engine-settings/install.ts"
 import { type GroupScope, readProjectGroups, readRunScope } from "@server/engine-settings/groups.ts"
-import { projectScope } from "@server/engine-overview/project-scope.ts"
+import {
+  cutQueueItem,
+  cutRow,
+  issueScope,
+  projectScope,
+} from "@server/engine-overview/project-scope.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { cutRunDetail, cutRunRow } from "./cut-run.ts"
 
 /** One row of `needs_me`: an open ask, or a blocked queue item without one. */
 export interface NeedsMeRow {
@@ -97,7 +105,9 @@ export interface EngineReader {
  * The runs are those of the groups `scope` sees, as the Runs page reads them (`readRunScope`: a
  * run's project's group, else its account's); the queue, the waiting rows and the spend are those
  * of the projects of those groups, as Now and the Spend page read them (`projectScope`). The queue
- * and the waiting rows are Now's reads, so the tools and Now answer by one rule.
+ * and the waiting rows are Now's reads, so the tools and Now answer by one rule. In the runs, the
+ * queue and the waiting rows, an issue of a project `scope` does not see is cut by each one's own
+ * project ({@link issueScope}), as Now and a run's page cut it.
  */
 export function engineReader(
   sql: postgres.Sql,
@@ -105,11 +115,41 @@ export function engineReader(
   now: () => Date = () => new Date(),
 ): EngineReader {
   const sees = async () => projectScope(scope, await readProjectGroups(sql)).sees
+  /** The projects `scope` sees, and what it sees of the issues from a row of project `own`. */
+  const viewer = async () => {
+    const groups = await readProjectGroups(sql)
+    const names = await readProjectNames(sql)
+    return {
+      sees: projectScope(scope, groups).sees,
+      from: (own: string) => issueScope(scope, groups, names, own),
+    }
+  }
   return {
-    listRuns: async (filter) => listRuns(sql, filter, await readRunScope(sql, scope)),
-    getRun: async (id) => getRun(sql, id, await readRunScope(sql, scope)),
-    queue: async (project, limit) => readQueue(sql, project, limit, await sees()),
-    waiting: async (project) => needsMe(await readWaiting(sql, project, await sees())),
+    listRuns: async (filter) => {
+      const runs = await listRuns(sql, filter, await readRunScope(sql, scope))
+      const { from } = await viewer()
+      return runs.map((run) => cutRunRow(run, from(run.project)))
+    },
+    getRun: async (id) => {
+      const run = await getRun(sql, id, await readRunScope(sql, scope))
+      return run && cutRunDetail(run, (await viewer()).from(run.project))
+    },
+    queue: async (project, limit) => {
+      const { sees, from } = await viewer()
+      const queue = await readQueue(sql, project, limit, sees)
+      return {
+        ...queue,
+        open: queue.open.map((item) => cutQueueItem(item, from(projectOf(item.issue, ``, ``)))),
+      }
+    },
+    waiting: async (project) => {
+      const { sees, from } = await viewer()
+      const waiting = await readWaiting(sql, project, sees)
+      return needsMe({
+        ...waiting,
+        rows: waiting.rows.map((row) => cutRow(row, from(row.project))),
+      })
+    },
     today: () => localDayOf(sql, now()),
     spend: async (since, until) => readRunSpend(sql, since, until, await sees()),
   }

@@ -3,7 +3,9 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { callTool, engineReader, type NeedsMe } from "@server/engine-mirror/tools.ts"
+import { RunEventKind } from "@server/engine-runs/run.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
+import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { readGroupScope } from "@server/engine-settings/groups.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -45,6 +47,8 @@ const runId = (project: Project) => `01a1ce00-0000-7000-8000-00000000000${ORDER.
 const NOTES_OWN = `01a1ce00-0000-7000-8000-000000000009`
 
 interface World {
+  /** The schema's owner, to write rows with. */
+  sql: postgres.Sql
   app: postgres.Sql
   /** An operator below administrator, a member of G1 only. */
   operator: number
@@ -106,7 +110,7 @@ async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
     await joinEngineGroup(sql, admin, group)
     const loner = await person(sql, UserRole.OPERATOR)
     const lonerAdmin = await person(sql, UserRole.ADMIN)
-    await body({ app, operator, loner, admin, lonerAdmin })
+    await body({ sql, app, operator, loner, admin, lonerAdmin })
   })
 }
 
@@ -254,5 +258,295 @@ Deno.test(`queue fills its limit with seen items though unseen items rank first`
     const queue = await asPerson(app, operator, UserRole.OPERATOR, `queue`, { limit: 1 })
     expect({ open: queue.open.map((item) => item.issue), total: queue.total })
       .toEqual({ open: [`acme/shop#1`], total: 2 })
+  })
+})
+
+/** A text that names another group's issue and pull request, and what an operator of G1 reads. */
+const LEAK = `after acme/site#6, https://github.com/acme/site/pull/7`
+const CUT = `after another group's issue, another group's issue`
+const SITE_PR = `https://github.com/acme/site/pull/7`
+
+/**
+ * What each viewer of `shop`'s rows reads: an operator of G1 the cut ones, and an administrator in
+ * both groups, who sees every project, the rows as written.
+ */
+async function viewers({ sql, operator, admin }: World) {
+  await joinEngineGroup(sql, admin, await otherGroup(sql))
+  return [
+    { id: operator, role: UserRole.OPERATOR, text: CUT, all: false },
+    { id: admin, role: UserRole.ADMIN, text: LEAK, all: true },
+  ]
+}
+
+/** Fails when `answer` still names the other group's repository or its issue's title. */
+function namesNoSite(answer: unknown): void {
+  const json = JSON.stringify(answer)
+  for (const secret of [`site#6`, `acme/site`, `Client invoices`]) {
+    expect(json).not.toContain(secret)
+  }
+}
+
+Deno.test(`queue hides another group's issues in every field of an item`, async () => {
+  await withWorld(async (world) => {
+    const { sql, app } = world
+    const run = uuidV7()
+    const shopPr = `https://github.com/acme/shop/pull/8`
+    await insertRun(sql, { ...RUN, id: run, issue: `acme/shop#1`, account: `own` })
+    await sql`UPDATE runs SET result = ${sql.json({ prs: [SITE_PR, shopPr] })} WHERE id = ${run}`
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('shop', FALSE, ${NOW})`
+    const item = (n: number, status: QueueStatus, source: string, text: string | null) =>
+      sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
+          skip_reason, waits_on, run_id, planned_at, updated_at)
+        VALUES (${uuidV7()}, ${`acme/shop#${n}`}, 'shop', ${`Fix ${LEAK}`}, ${source}, ${n},
+          ${status}, ${text}, ${text},
+          ${n === 1 ? [`acme/site#6`, `acme/shop#4`] : []}::text[], ${n === 1 ? run : null},
+          ${NOW}, ${NOW})`
+    await item(1, QueueStatus.Blocked, `unblock:acme/site#6`, LEAK)
+    await item(2, QueueStatus.Queued, `milestone:${LEAK}`, null)
+    await item(3, QueueStatus.Queued, `unblock:acme/shop#4`, null)
+    await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at, title)
+      VALUES ('acme/shop#1', 'acme/site#6', 'blocked_by', TRUE, ${NOW}, 'Client invoices'),
+        ('acme/shop#1', 'acme/shop#4', 'blocked_by', TRUE, ${NOW}, ${LEAK})`
+
+    for (const { id, role, text, all } of await viewers(world)) {
+      const row = (n: number, status: string, source: string) => ({
+        issue: `acme/shop#${n}`,
+        title: `Fix ${text}`,
+        status,
+        source,
+        reason: null as string | null,
+        skipped: null as string | null,
+        attempts: 0,
+        prs: [] as string[],
+        waitsOn: [] as string[],
+        blockers: [] as { issue: string; title: string | null }[],
+      })
+      const answer = await asPerson(app, id, role, `queue`, { project: `shop` })
+      expect(answer.open).toEqual([
+        {
+          ...row(1, `blocked`, all ? `unblock:acme/site#6` : ``),
+          reason: text,
+          skipped: text,
+          prs: all ? [SITE_PR, shopPr] : [shopPr],
+          waitsOn: all ? [`acme/site#6`, `acme/shop#4`] : [`acme/shop#4`],
+          blockers: [
+            { issue: `acme/shop#4`, title: text },
+            ...all ? [{ issue: `acme/site#6`, title: `Client invoices` }] : [],
+          ],
+        },
+        row(2, `queued`, `milestone:${text}`),
+        row(3, `queued`, `unblock:acme/shop#4`),
+      ])
+      expect({ counts: answer.counts, total: answer.total })
+        .toEqual({ counts: { blocked: 1, queued: 2 }, total: 3 })
+      if (!all) namesNoSite(answer)
+    }
+  })
+})
+
+Deno.test(`needs_me hides another group's issues in every field of a row`, async () => {
+  await withWorld(async (world) => {
+    const { sql, app } = world
+    const shopPr = `https://github.com/acme/shop/pull/8`
+    const decision = uuidV7()
+    const [{ id: action }] = await sql<{ id: string }[]>`
+      UPDATE engine_asks SET question = ${`Rotate ${LEAK}`}, context = ${LEAK}, url = ${shopPr},
+        issue = 'acme/shop#1'
+      WHERE project = 'shop' RETURNING id`
+    await sql`INSERT INTO engine_asks (id, project, issue, run_id, source, kind, question, options, context,
+        url, created_at)
+      VALUES (${decision}, 'shop', 'acme/site#6', ${
+      runId(`shop`)
+    }, 'session', 'decision', ${`Ship ${LEAK}`},
+        ${sql.json([{ label: `Merge ${LEAK}`, detail: LEAK }])}, ${LEAK}, ${SITE_PR},
+        '2026-11-12T01:00:00Z')`
+    await sql`UPDATE engine_queue SET title = ${`Fix ${LEAK}`}, reason = ${LEAK}
+      WHERE issue = 'acme/shop#1'`
+
+    for (const { id, role, text, all } of await viewers(world)) {
+      const answer = await asPerson(app, id, role, `needs_me`, { project: `shop` })
+      expect(answer).toEqual({
+        rows: [
+          {
+            project: `shop`,
+            kind: `action`,
+            title: `Rotate ${text}`,
+            url: shopPr,
+            issue: `acme/shop#1`,
+            runId: null,
+            reason: text,
+            since: `2026-11-12T00:00:00.000Z`,
+            ask: { id: action, options: [], context: `` },
+          },
+          {
+            project: `shop`,
+            kind: `decision`,
+            title: `Ship ${text}`,
+            url: all ? SITE_PR : null,
+            issue: all ? `acme/site#6` : null,
+            runId: runId(`shop`),
+            reason: ``,
+            since: `2026-11-12T01:00:00.000Z`,
+            ask: {
+              id: decision,
+              options: [{ label: `Merge ${text}`, detail: text }],
+              context: text,
+            },
+          },
+          {
+            project: `shop`,
+            kind: `blocked`,
+            title: `Fix ${text}`,
+            url: null,
+            issue: `acme/shop#1`,
+            runId: null,
+            reason: text,
+            since: `2026-11-13T00:00:00.000Z`,
+            ask: null,
+          },
+        ],
+        checkedAt: `2026-11-13T09:00:00.000Z`,
+        failures: [{ repo: `acme/shop`, at: `2026-11-13T09:00:00.000Z`, error: `HTTP 502` }],
+      })
+      if (!all) namesNoSite(answer)
+    }
+  })
+})
+
+/** A run's result that names {@link LEAK} in every text, with `prs`. */
+const leakingResult = (prs: string[]) => ({
+  summary: LEAK,
+  needs_owner: LEAK,
+  prs,
+  decision: {
+    question: `Ship ${LEAK}`,
+    options: [{ label: `Merge ${LEAK}`, detail: LEAK }],
+    context: LEAK,
+  },
+})
+
+/** {@link leakingResult} as `get_run` answers it to a viewer who reads `text` for {@link LEAK}. */
+const readResult = (text: string, prs: string[]) => ({
+  summary: text,
+  needsOwner: text,
+  prs,
+  decision: {
+    question: `Ship ${text}`,
+    options: [{ label: `Merge ${text}`, detail: text }],
+    context: text,
+  },
+})
+
+Deno.test(`list_runs hides another group's issues in a run's name and title, never its own`, async () => {
+  await withWorld(async (world) => {
+    const { sql, app } = world
+    await sql`UPDATE engine_runs SET name = ${`run ${LEAK}`} WHERE id = ${runId(`shop`)}`
+    await sql`UPDATE engine_queue SET title = ${`Fix ${LEAK}`} WHERE issue = 'acme/shop#1'`
+    await sql`UPDATE runs SET name = ${`acme/notes#9 ${LEAK}`} WHERE id = ${NOTES_OWN}`
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
+        updated_at)
+      VALUES (${uuidV7()}, 'acme/notes#9', 'notes', ${`acme/notes#9 ${LEAK}`}, 'p1', 0,
+        ${QueueStatus.Queued}, ${NOW}, ${NOW})`
+
+    for (const { id, role, text, all } of await viewers(world)) {
+      const { runs } = await asPerson(app, id, role, `list_runs`)
+      const mine = runs.filter((run) => [runId(`shop`), NOTES_OWN].includes(run.id))
+      expect(mine).toEqual([
+        {
+          id: runId(`shop`),
+          name: `run ${text}`,
+          project: `shop`,
+          mode: 2,
+          issue: `acme/shop#1`,
+          title: `Fix ${text}`,
+          status: `done`,
+          startedAt: `2026-11-13T09:20:00.000Z`,
+          endedAt: null,
+          costMicros: 1_000_000,
+        },
+        {
+          id: NOTES_OWN,
+          name: `acme/notes#9 ${text}`,
+          project: `notes`,
+          mode: RUN.mode,
+          issue: `acme/notes#9`,
+          title: `acme/notes#9 ${text}`,
+          status: `running`,
+          startedAt: `2026-11-13T09:00:00.000Z`,
+          endedAt: null,
+          costMicros: 0,
+        },
+      ])
+      if (!all) namesNoSite(mine)
+    }
+  })
+})
+
+Deno.test(`get_run hides another group's issues in every field of an old-engine run`, async () => {
+  await withWorld(async (world) => {
+    const { sql, app } = world
+    const shopPr = `https://github.com/acme/shop/pull/8`
+    await sql`UPDATE engine_runs SET name = ${`run ${LEAK}`}, model = ${LEAK},
+        result = ${sql.json(leakingResult([SITE_PR, shopPr]))}
+      WHERE id = ${runId(`shop`)}`
+    await sql`UPDATE engine_queue SET title = ${`Fix ${LEAK}`} WHERE issue = 'acme/shop#1'`
+    await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+      VALUES (1, ${runId(`shop`)}, ${NOW}, 'note', ${LEAK})`
+
+    for (const { id, role, text, all } of await viewers(world)) {
+      const answer = await asPerson(app, id, role, `get_run`, { id: runId(`shop`) })
+      expect(answer.run).toEqual({
+        id: runId(`shop`),
+        name: `run ${text}`,
+        project: `shop`,
+        mode: 2,
+        issue: `acme/shop#1`,
+        title: `Fix ${text}`,
+        status: `done`,
+        startedAt: `2026-11-13T09:20:00.000Z`,
+        endedAt: null,
+        costMicros: 1_000_000,
+        model: text,
+        parent: null,
+        turns: null,
+        result: readResult(text, all ? [SITE_PR, shopPr] : [shopPr]),
+        events: [{ at: NOW.toISOString(), kind: `note`, detail: text }],
+      })
+      if (!all) namesNoSite(answer)
+    }
+  })
+})
+
+Deno.test(`get_run hides another group's issues in a new-engine run of a project of no group, never its own`, async () => {
+  await withWorld(async (world) => {
+    const { sql, app } = world
+    const notesPr = `https://github.com/acme/notes/pull/3`
+    await sql`UPDATE runs SET name = ${`acme/notes#9 ${LEAK}`}, model = ${LEAK},
+        result = ${sql.json(leakingResult([SITE_PR, notesPr]))}
+      WHERE id = ${NOTES_OWN}`
+    await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+      VALUES (${uuidV7()}, ${NOTES_OWN}, ${NOW}, ${RunEventKind.Note}, ${`acme/notes#9 ${LEAK}`})`
+
+    for (const { id, role, text, all } of await viewers(world)) {
+      const answer = await asPerson(app, id, role, `get_run`, { id: NOTES_OWN })
+      expect(answer.run).toEqual({
+        id: NOTES_OWN,
+        name: `acme/notes#9 ${text}`,
+        project: `notes`,
+        mode: RUN.mode,
+        issue: `acme/notes#9`,
+        title: null,
+        status: `running`,
+        startedAt: `2026-11-13T09:00:00.000Z`,
+        endedAt: null,
+        costMicros: 0,
+        model: text,
+        parent: null,
+        turns: null,
+        result: readResult(text, all ? [SITE_PR, notesPr] : [notesPr]),
+        events: [{ at: NOW.toISOString(), kind: `note`, detail: `acme/notes#9 ${text}` }],
+      })
+      if (!all) namesNoSite(answer)
+    }
   })
 })

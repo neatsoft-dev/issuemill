@@ -1,4 +1,4 @@
-import { LABEL_MAX, projectOf, type WaitingRow } from "@domain/engine"
+import { type EngineQueueItem, LABEL_MAX, prLink, projectOf, type WaitingRow } from "@domain/engine"
 import { type GroupScope, inScope } from "@server/engine-settings/groups.ts"
 
 /** Each project's group; a project absent from it belongs to none. */
@@ -136,5 +136,31 @@ export function cutRow(
       option: answer.option === null ? null : cutLabel(answer.option),
       note: answer.note === null ? null : cutText(answer.note),
     },
+  }
+}
+
+/**
+ * A queue item as a viewer may read it, by `own`, the {@link issueScope} of the item's own project:
+ * such an issue is replaced in its texts, leaves what it waits on and its blockers, and a source
+ * that frees it (`unblock:<issue>`) becomes empty. Its `prs` keep only the GitHub pull request
+ * addresses in a repository the viewer sees.
+ */
+export function cutQueueItem(item: EngineQueueItem, own: IssueScope): EngineQueueItem {
+  const cutOrNull = (text: string | null) => text === null ? null : own.cutText(text)
+  return {
+    ...item,
+    title: own.cutText(item.title),
+    source: item.source.startsWith(`unblock:`) && !own.seesIssue(item.source.slice(8))
+      ? ``
+      : own.cutText(item.source),
+    reason: cutOrNull(item.reason),
+    skipped: cutOrNull(item.skipped),
+    waitsOn: item.waitsOn.filter(own.seesIssue),
+    blockers: item.blockers.filter(({ issue }) => own.seesIssue(issue))
+      .map(({ issue, title }) => ({ issue, title: cutOrNull(title) })),
+    prs: item.prs.filter((url) => {
+      const pr = prLink(url)
+      return pr !== null && own.seesName(pr.label.split(`#`)[0])
+    }),
   }
 }
