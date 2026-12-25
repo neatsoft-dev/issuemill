@@ -1762,11 +1762,11 @@ Deno.test(`standby: under a load hold a pass the ceiling stops keeps no new work
 const BACKLOG = `CI backlog 9 pending over 4`
 const FIXING = signals(40, 9)
 
-/** What a held pass decided on items 1 and 2 of the shop: the plain one and the fix issue. */
-const itemRows = async (sql: postgres.Sql) =>
+/** What a pass decided on `refs`, by default items 1 and 2: the plain one and the fix issue. */
+const itemRows = async (sql: postgres.Sql, ...refs: string[]) =>
   (await held(sql)).filter(([kind, ref]) =>
     (kind === DecisionKind.Skipped || kind === DecisionKind.WouldStart) &&
-    (ref === `${SHOP}#1` || ref === `${SHOP}#2`)
+    (refs.length ? refs : [`${SHOP}#1`, `${SHOP}#2`]).includes(ref as string)
   )
 
 Deno.test(`a pass held by the CI backlog starts the fix issue of a red main and holds the rest`, async () => {
@@ -1781,6 +1781,18 @@ Deno.test(`a pass held by the CI backlog starts the fix issue of a red main and 
     // The fix is no finishing run: it takes no slot under the cap and the stop counts none.
     expect((await held(sql)).at(-1)).toEqual([DecisionKind.Stopped, null, BACKLOG])
     expect(await loadHolds(sql)).toMatchObject([{ signal: `ci-pending`, let_through: null }])
+  })
+})
+
+Deno.test(`a red main's fix with a handoff counts as new work and waits past the cap`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${SHOP}#3`, { handoff: `Next: open the PR.` })
+    await redMain(sql, SHOP, 7, `${SHOP}#3`)
+    await tick(deps(sql, github(P1(1), P1(2), P1(3))))
+    expect(await itemRows(sql, `${SHOP}#3`)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#3`, `held: at most 2 new start(s) per pass`],
+    ])
   })
 })
 

@@ -5,16 +5,19 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   type ConditionReads,
   DecisionKind,
-  HEADROOM_START_CAP,
+  HOLD_UNTIL_UNPAUSED,
   leadBriefText,
   type LoadSignals,
   MAX_WATCH_MS,
   MERGING,
   NO_WHY,
   oldQueueHolds,
+  projectHeld,
+  projectStopped,
   QueueStatus,
   readBriefItem,
   readInputs,
+  START_CAP,
   tick,
   waitsInQueue,
   WATCHING,
@@ -43,6 +46,8 @@ import {
   OKO,
   oldItem,
   open,
+  ownCeiling,
+  ownUsage,
   P1,
   parked,
   pipeline,
@@ -52,6 +57,7 @@ import {
   queueRows,
   ready,
   release,
+  rowsOf,
   run,
   SEED,
   settledRow,
@@ -1006,8 +1012,7 @@ Deno.test(`between the limits a focus item starts and another waits, with no loa
 
 /** A CI backlog over the default lower limit of 2 and under the upper limit of 4. */
 const BETWEEN_CI = signals(0, 3)
-const CAPPED =
-  `held: at most ${HEADROOM_START_CAP} new start(s) per pass while CI backlog 3 pending over 2`
+const CAPPED = `held: at most ${START_CAP} new start(s) per pass`
 
 Deno.test(`between the limits a pass starts at most the cap of new focus items`, async () => {
   await withSchema(async (sql) => {
@@ -1021,7 +1026,7 @@ Deno.test(`between the limits a pass starts at most the cap of new focus items`,
   })
 })
 
-Deno.test(`CI recovery caps new starts without holding work outside the focus`, async () => {
+Deno.test(`a CI backlog at the upper limit caps new starts without holding work outside the focus`, async () => {
   await withSchema(async (sql) => {
     await focusAndSeed(sql)
     await meta(sql, `ci_pending_limit`, `70`)
@@ -1031,11 +1036,7 @@ Deno.test(`CI recovery caps new starts without holding work outside the focus`, 
     expect(await held(sql)).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#1`, START],
       [DecisionKind.WouldStart, `${SEED}#2`, START],
-      [
-        DecisionKind.Skipped,
-        `${SEED}#3`,
-        `held: at most 2 new start(s) per pass while CI backlog 70 pending over 35`,
-      ],
+      [DecisionKind.Skipped, `${SEED}#3`, CAPPED],
     ])
     expect(await loadHolds(sql)).toEqual([])
     expect(reads.ci).toBe(1)
@@ -1055,14 +1056,155 @@ Deno.test(`between the limits a finishing item starts beside the capped new item
   })
 })
 
-Deno.test(`under the lower limits a pass starts every focus item with room`, async () => {
+Deno.test(`a pass on a calm host starts at most 2 new items`, async () => {
   await withSchema(async (sql) => {
     await focusAndSeed(sql)
     await tick(deps(sql, open(github(P1(1), P1(2), P1(3)), SEED), signals(0, 0)))
     expect(await held(sql)).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#1`, START],
       [DecisionKind.WouldStart, `${SHOP}#2`, START],
+      [DecisionKind.Skipped, `${SHOP}#3`, CAPPED],
+    ])
+  })
+})
+
+/** One calm tick over shop's issues 1 to 5, of which `handoff` and `merge` only finish work. */
+async function finishingTick(sql: postgres.Sql, handoff: number, merge: number) {
+  await focusAndSeed(sql)
+  await oldItem(sql, `${SHOP}#${handoff}`, { handoff: `Next: open the PR.` })
+  await oldItem(sql, `${SHOP}#${merge}`, { mergeStopped: true })
+  await tick(deps(sql, open(github(P1(1), P1(2), P1(3), P1(4), P1(5)), SEED), signals(0, 0)))
+  return await held(sql)
+}
+
+Deno.test(`finishing items ranked before the new ones do not count towards the cap`, async () => {
+  await withSchema(async (sql) => {
+    expect(await finishingTick(sql, 1, 2)).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`, START],
+      [DecisionKind.WouldStart, `${SHOP}#2`, START],
       [DecisionKind.WouldStart, `${SHOP}#3`, START],
+      [DecisionKind.WouldStart, `${SHOP}#4`, START],
+      [DecisionKind.Skipped, `${SHOP}#5`, CAPPED],
+    ])
+  })
+})
+
+Deno.test(`finishing items ranked after the cap is reached still start`, async () => {
+  await withSchema(async (sql) => {
+    expect(await finishingTick(sql, 4, 5)).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`, START],
+      [DecisionKind.WouldStart, `${SHOP}#2`, START],
+      [DecisionKind.Skipped, `${SHOP}#3`, CAPPED],
+      [DecisionKind.WouldStart, `${SHOP}#4`, START],
+      [DecisionKind.WouldStart, `${SHOP}#5`, START],
+    ])
+  })
+})
+
+/** A CI backlog at both limits, which holds nothing, for the focus or altogether. */
+async function atCiLimits(sql: postgres.Sql): Promise<LoadSignals> {
+  await meta(sql, `ci_pending_limit`, `70`)
+  await meta(sql, `ci_pending_other_limit`, `70`)
+  // The same limits of the new engine's own, which a live pass reads.
+  await sql`INSERT INTO engine_load_limits (pressure, ci, pressure_other, ci_other, finish_cap)
+    VALUES (40, 70, 20, 70, 2)`
+  return signals(0, 70)
+}
+
+// A live pass records no `skipped` row, so these read the tick's own decisions.
+Deno.test(`a project at its lead limit keeps that reason past the cap and its item stays on standby`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 2)
+    await ownUsage(sql)
+    const load = await atCiLimits(sql)
+    const result = await tick(deps(sql, github(P1(1), P1(2), P1(3)), load))
+    const third = rowsOf(result?.decisions).find(([, ref]) => ref === `${SHOP}#3`)
+    expect(third?.[2]).toBe(`shop has 2 of 2 lead runs`)
+    expect(result?.standby.map((d) => d.issue)).toEqual([`${SHOP}#3`])
+  })
+})
+
+Deno.test(`a ceiling the capped starts fill still ends the pass with its own row`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 5)
+    await ownUsage(sql)
+    await ownCeiling(sql, 2)
+    const load = await atCiLimits(sql)
+    const result = await tick(deps(sql, github(P1(1), P1(2), P1(3), P1(4)), load))
+    expect(rowsOf(result?.decisions).map(([kind, ref]) => [kind, ref])).toEqual([
+      [DecisionKind.Start, `${SHOP}#1`],
+      [DecisionKind.Start, `${SHOP}#2`],
+      [DecisionKind.Stopped, null],
+    ])
+  })
+})
+
+Deno.test(`an idle-held project keeps that reason past the cap`, async () => {
+  await withSchema(async (sql) => {
+    await focusAndSeed(sql)
+    await meta(sql, `idle_hold:seed`, HOLD_UNTIL_UNPAUSED)
+    const load = await atCiLimits(sql)
+    await tick(deps(sql, open(github(P1(1), P1(2)), SEED, P1(3)), load))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`, START],
+      [DecisionKind.WouldStart, `${SHOP}#2`, START],
+      [DecisionKind.Skipped, `${SEED}#3`, projectHeld(HOLD_UNTIL_UNPAUSED)],
+    ])
+  })
+})
+
+Deno.test(`a stopped project keeps that reason past the cap`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 5)
+    await project(sql, SEED, 5, 1)
+    await planned(sql, SEED)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('seed', FALSE, ${NOW})`
+    await ownUsage(sql)
+    await sql`INSERT INTO project_stops (project, reason, updated_by)
+      VALUES ('seed', 'broken CI', 1)`
+    const load = await atCiLimits(sql)
+    const result = await tick(deps(sql, open(github(P1(1), P1(2)), SEED, P1(3)), load))
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Start, `${SHOP}#1`, START],
+      [DecisionKind.Start, `${SHOP}#2`, START],
+      [DecisionKind.Skipped, `${SEED}#3`, projectStopped(`broken CI`)],
+    ])
+  })
+})
+
+/** The `gh issue view` calls that name issue `number`. */
+const views = (fake: FakeGh, number: number) =>
+  fake.calls.filter((argv) => argv.includes(`view`) && argv.includes(`${number}`))
+
+Deno.test(`a capped item stays queued, is not read before its start and starts in the next pass`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    const first = github(P1(1), P1(2), P1(3))
+    await tick(deps(sql, first))
+    expect(views(first, 1).length).toBeGreaterThan(0)
+    expect(views(first, 3)).toEqual([])
+    const [row] = await sql`SELECT status FROM queue_items WHERE issue = ${`${SHOP}#3`}`
+    expect(row.status).toBe(QueueStatus.Queued)
+    // The two that started have closed by the next pass.
+    const next = await tick(deps(sql, github(P1(3))))
+    expect(rowsOf(next?.decisions)).toContainEqual([DecisionKind.WouldStart, `${SHOP}#3`, START])
+  })
+})
+
+Deno.test(`an item the start check drops or skips does not count towards the cap`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    const fake = github(P1(1), P1(2), P1(3), P1(4), P1(5))
+    fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
+    fake.views.delete(`${SHOP}#2`)
+    await tick(deps(sql, fake))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Dropped, `${SHOP}#1`, `closed`],
+      [DecisionKind.Skipped, `${SHOP}#2`, `gh could not read it`],
+      [DecisionKind.WouldStart, `${SHOP}#3`, START],
+      [DecisionKind.WouldStart, `${SHOP}#4`, START],
+      [DecisionKind.Skipped, `${SHOP}#5`, CAPPED],
     ])
   })
 })

@@ -5,7 +5,6 @@ import {
   CI_TIMEOUT_MS,
   ciLimitOf,
   ciOtherLimitOf,
-  ciPacingReason,
   ciTokenOf,
   finishCapOf,
   finishCapped,
@@ -63,16 +62,6 @@ Deno.test(`a stored lower limit wins over the half, and 0 is off`, () => {
   expect(ciOtherLimitOf(`3`, 4)).toBe(3)
   expect(ciOtherLimitOf(`99`, 4)).toBe(99)
   expect(ciOtherLimitOf(`0`, 4)).toBe(0)
-})
-
-Deno.test(`CI recovery paces starts above half the upper limit through the release tick`, () => {
-  expect(ciPacingReason(70, 70)).toBe(`CI backlog 70 pending over 35`)
-  expect(ciPacingReason(70, 36)).toBe(`CI backlog 36 pending over 35`)
-  expect(ciPacingReason(5, 3)).toBe(`CI backlog 3 pending over 2.5`)
-  expect(ciPacingReason(70, 35)).toBeNull()
-  expect(ciPacingReason(70, 71)).toBeNull()
-  expect(ciPacingReason(70, null)).toBeNull()
-  expect(ciPacingReason(0, 10)).toBeNull()
 })
 
 Deno.test(`the headroom hold reads the lower limits and a value at its limit does not hold`, async () => {

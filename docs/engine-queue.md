@@ -454,13 +454,7 @@ Any other database error still fails the whole pass, which starts nothing.
    up (40 gives 20, 4 gives 2, 1 gives 1). The signals are compared the way the load hold compares
    them, and each is read at most once per pass. Over a lower limit, only focus repositories get a
    planning run, and step 7 starts only focus items and items with a handoff or a merge to finish.
-   Over either lower limit, a pass starts at most 2 new items (`HEADROOM_START_CAP`).
-   The same cap applies whenever the measured CI backlog exceeds half the enabled upper CI
-   limit and is at or below that limit. This alone does not restrict work to focus repositories.
-   For example, with both CI limits at 70, a pass holds new work above 70, starts at most 2 new
-   items at 36–70 and returns to normal at 35 or fewer if CPU pressure allows. Items with a
-   handoff or a merge to finish do not count. No finishing cap applies during recovery, and no
-   row goes to `tick_load_holds`.
+   No finishing cap applies then, and no row goes to `tick_load_holds`.
 6. **Planning runs**: each focus repository with two candidates or more, whose last planning input
    is missing, 7 days old, or at least 12 hours old and lacking one of them, and with no planning
    run of its project running. Till then code ranks a new candidate, as the old tick does
@@ -510,10 +504,6 @@ Any other database error still fails the whole pass, which starts nothing.
      ([spy4x/ringmaster-prototype#394](https://github.com/spy4x/ringmaster-prototype/issues/394));
    - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus
      and has no handoff or merge to finish (reason `held for the focus: <why>`);
-   - `skipped`, checked next, while a signal is over its lower limit or the CI backlog exceeds
-     half the enabled upper CI limit: the pass already started 2
-     new items, and this one has no handoff or merge to finish (reason `held: at most 2 new
-     start(s) per pass while <why>`);
    - `skipped`, checked next, on a pass with a live project: its project is stopped
      (`project_stops`, [engine-projects.md](engine-projects.md#stop-a-project); reason
      `its project is stopped: <reason>`);
@@ -529,13 +519,19 @@ Any other database error still fails the whole pass, which starts nothing.
      a row hold it 1 hour, doubled for each further one, at most 24 hours, after the newest ended
      (reason `parked with nothing done, held until <ISO time>`). The times are UTC, where the old
      journal shows the host's local time;
-   - `skipped`: no lead slot (its project's limit, which never holds back an item with
-     `merge_after` or a watch that passed, or an exclusive item holds the project), its body names
-     more than 5 distinct `Needs pipelines:` lines (each costs up to 11 Woodpecker requests per
-     tick), Woodpecker could not read one of them (reason `Woodpecker could not read <entry>`),
-     `gh` could not read it, what blocks it, an issue it needs first (reason `gh could not read
-     <ref>`), its parent when it names such an issue (reason `gh could not read its parent`) or
-     the pull requests it names, or it names more than 50 issues it needs first;
+   - `skipped`, checked next: no lead slot (its project's limit, which never holds back an item
+     with `merge_after` or a watch that passed, or an exclusive item holds the project);
+   - `skipped`, checked next: the pass already started 2 new items (`START_CAP`), and this one has
+     no handoff or merge to finish (reason `held: at most 2 new start(s) per pass`). This holds on
+     every pass, whatever the CPU pressure or the CI backlog, because pressure is an average that
+     lags the starts, so a pass cannot see the load it adds itself. A red main's fix counts as new.
+     Planning runs, continued parked runs, repair runs and [standby](#standby-items) starts do not
+     count;
+   - `skipped`: its body names more than 5 distinct `Needs pipelines:` lines (each costs up to 11
+     Woodpecker requests per tick), Woodpecker could not read one of them (reason `Woodpecker could
+     not read <entry>`), `gh` could not read it, what blocks it, an issue it needs first (reason `gh
+     could not read <ref>`), its parent when it names such an issue (reason `gh could not read its
+     parent`) or the pull requests it names, or it names more than 50 issues it needs first;
    - `dropped`: it is closed, or it is no longer a candidate;
    - `waiting`, checked first: a `Not before: 2026-11-23` line in its body (after an optional
      quote, list marker, unchecked task box `- [ ]` or bold mark; the latest real date of several)
@@ -873,11 +869,13 @@ release steps, and a PR that turns green after main passed waits for the next pa
 
 A pass also answers up to 2 standby items (`STANDBY_MAX`, `tick.ts`): queued items of a live
 project that only a full ceiling or their project's lead limit held back, each as the `start`
-decision it would have got. An item is checked for standby as if its slot were free: an exclusive
-item, a project in shadow mode or with a lead limit of 0, a pause, the load hold (a finishing item still passes up to the
-hold's cap), a closed or blocked issue, another run on it, and every other reason the walk skips an
-item for still leave it out. The walk checks at most 4
-items for standby (`STANDBY_TRIES`), so it adds at most that many items' GitHub reads to a pass.
+decision it would have got. A standby start happens between passes, only when a run ends and frees
+its slot, so it does not count towards a pass's cap of new starts. An item is checked for standby
+as if its slot were free: an exclusive item, a project in shadow mode or with a lead limit of 0, a
+pause, the load hold (a finishing item still passes up to the hold's cap), a closed or blocked
+issue, another run on it, and every other reason the walk skips an item for still leave it out. The
+walk checks at most 4 items for standby (`STANDBY_TRIES`), so it adds at most that many items'
+GitHub reads to a pass.
 Projects share those 4: after 2 tries in one project that kept nothing (`STANDBY_PROJECT_TRIES`), the
 walk checks no more of its items and goes on to the next project. A kept item uses up a try, but does
 not count towards those 2. A

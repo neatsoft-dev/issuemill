@@ -762,6 +762,8 @@ Deno.test(`tooling goes behind its project's milestone items, and all start with
   await withSchema(async (sql) => {
     await project(sql, SHOP, 5)
     await planned(sql)
+    // A handoff is no new start, so all three fit under the cap of new starts.
+    await oldItem(sql, `${SHOP}#3`, { handoff: `Next: open the PR.`, source: `milestone:Now` })
     await tick(deps(sql, withMilestone()))
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#3`, `next in the queue: milestone:Now`],

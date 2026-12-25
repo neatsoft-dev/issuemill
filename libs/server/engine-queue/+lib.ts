@@ -239,8 +239,8 @@ export {
 } from "./store.ts"
 export {
   dryTick,
-  HEADROOM_START_CAP,
   STALE_NOTE,
+  START_CAP,
   tick,
   type TickDeps,
   type TickResult,
