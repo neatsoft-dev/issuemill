@@ -6,6 +6,7 @@ import { classifyLog, type LogReading, MAX_TESTS, type Pipeline } from "./ci-fla
 import type { Texted } from "./github.ts"
 import {
   coveringIssue,
+  type FailedCheck,
   failingTestsOf,
   FIX_LABELS,
   type LiveRedDeps,
@@ -15,8 +16,9 @@ import {
   namingPull,
   readMain,
   type RedStore,
+  stillFailing,
 } from "./live-red-main.ts"
-import { canceled, deciding } from "./merge-green.ts"
+import { canceled, deciding, MergeAct, type MergeCandidate, verdict } from "./merge-green.ts"
 import type { RedMain } from "./red-main.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
@@ -51,8 +53,9 @@ const GREEN_MAIN = [greenCommit(), redCommit()]
 function memoryStore(
   rows: RedMain[] = [],
   ended: string[] = [],
-): RedStore & { rows: Map<string, RedMain> } {
+): RedStore & { rows: Map<string, RedMain>; failed: Map<string, FailedCheck[]> } {
   const map = new Map(rows.map((row) => [row.repo, { ...row }]))
+  const failed = new Map<string, FailedCheck[]>()
   const update = (repo: string, change: Partial<RedMain>) => {
     const row = map.get(repo)
     if (row) map.set(repo, { ...row, ...change })
@@ -60,9 +63,18 @@ function memoryStore(
   }
   return {
     rows: map,
-    read: (repo) => Promise.resolve(map.has(repo) ? { ...map.get(repo)! } : null),
-    claim(main) {
-      if (!map.has(main.repo)) map.set(main.repo, { ...main })
+    failed,
+    read: (repo) =>
+      Promise.resolve(map.has(repo) ? { ...map.get(repo)!, failed: failed.get(repo) ?? [] } : null),
+    claim(main, checks = []) {
+      if (!map.has(main.repo)) {
+        map.set(main.repo, { ...main })
+        failed.set(main.repo, [...checks])
+      }
+      return Promise.resolve()
+    },
+    setFailed(repo, checks) {
+      failed.set(repo, [...checks])
       return Promise.resolve()
     },
     setIssue: (repo, issue) => update(repo, { issue }),
@@ -96,12 +108,14 @@ function setup(
     limit?: number
     github?: Partial<LiveRedDeps[`github`]>
     ended?: string[]
+    failed?: FailedCheck[]
   } = {},
 ): Setup {
   const fake = fakeGh()
   fake.issues.set(REPO, [])
   if (main) fake.mainCommits.set(REPO, main)
   const store = memoryStore(rows, over.ended)
+  if (over.failed) store.failed.set(REPO, over.failed)
   const pushes: Push[] = []
   const log: string[] = []
   return {
@@ -147,6 +161,7 @@ function openIssue(fake: FakeGh, n: number, title: string, state = `open`) {
   if (state === `open`) fake.issues.set(REPO, [...fake.issues.get(REPO)!, { ...issue(n), title }])
   const repository_url = `https://api.github.com/repos/${REPO}`
   fake.restIssues.set(`${REPO}#${n}`, { number: n, state, repository_url, title })
+  fake.views.set(`${REPO}#${n}`, { ...fake.view(issue(n), REPO), title })
 }
 
 Deno.test(`a red main names its failed push pipeline, the first red commit and failed statuses`, () => {
@@ -159,6 +174,8 @@ Deno.test(`a red main names its failed push pipeline, the first red commit and f
       pipeline: 1203,
       url: PIPELINE,
       failed: [`ci/woodpecker/push/ci`],
+      checks: [{ context: `ci/woodpecker/push/ci`, commit: RED_SHA, url: PIPELINE }],
+      unseen: false,
     },
   })
 })
@@ -248,6 +265,8 @@ Deno.test(`a main red on GitHub Actions is red at the failed job, with no pipeli
       pipeline: 0,
       url: ACTIONS_JOB,
       failed: [`test`],
+      checks: [{ context: `test`, commit: RED_SHA, url: ACTIONS_JOB }],
+      unseen: false,
     },
   })
 })
@@ -280,6 +299,8 @@ Deno.test(`an error on the newest commit of main, a pipeline that failed to star
     pipeline: 1203,
     url: PIPELINE,
     failed: [`ci/woodpecker/push/ci`],
+    checks: [{ context: `ci/woodpecker/push/ci`, commit: CANCELED_SHA, url: PIPELINE }],
+    unseen: false,
   })
 })
 
@@ -592,7 +613,7 @@ Deno.test(`a fix issue that cannot be closed keeps the row, and the next pass cl
     [`gh`, `issue`, `close`, `40`],
   ])
   expect(s.log.slice(1, 2)).toEqual([`red-main: closed ${REPO}#40`])
-  expect(s.log[2]).toContain(`red-main: main of ${REPO} is green again at`)
+  expect(s.log[2]).toContain(`red-main: main of ${REPO}: its failed checks passed at`)
 })
 
 Deno.test(`a fix issue whose state cannot be read and that cannot be closed keeps the row`, async () => {
@@ -1375,4 +1396,344 @@ Deno.test(`an open fix issue is adopted without reading the closed ones`, async 
   await s.pass()
   expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#40` }))
   expect(s.log.some((line) => line.includes(`not read`))).toBe(false)
+})
+
+const B = `2`.repeat(40)
+const CRON_URL = `https://ci.example.com/repos/19/pipeline/1205/1`
+/** A: its push check passed, its nightly cron check failed. */
+const cronRed = (oid = RED_SHA) => checked(oid, `FAILURE`, [PUSH, `SUCCESS`], [CRON_CI, `FAILURE`])
+/** B: a newer merge whose push check passed; a merge never carries the cron check. */
+const pushGreen = (oid = B) => checked(oid, `SUCCESS`, [PUSH, `SUCCESS`])
+const failedCron: FailedCheck = { context: CRON_CI, commit: RED_SHA, url: PIPELINE }
+const failedPush: FailedCheck = { context: PUSH, commit: RED_SHA, url: PIPELINE }
+const FIX = `${REPO}#40`
+
+/** A pass over `main` with the row of {@link FIX}, its issue in `state`, remembering `failed`. */
+async function passed(
+  main: MainCommit[],
+  failed: FailedCheck[] = [failedCron],
+  { state = `open`, title = `Red main: x`, github = {} } = {},
+): Promise<Setup> {
+  const s = setup(main, [row({ issue: FIX })], { failed, github })
+  openIssue(s.fake, 40, title, state)
+  await s.pass()
+  return s
+}
+
+/** The row and its remembered checks are as before the pass, and nothing was written to GitHub. */
+function expectKept(s: Setup, failed: FailedCheck[]) {
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: FIX }))
+  expect(s.store.failed.get(REPO)).toEqual(failed)
+  expect(writes(s.fake)).toEqual([])
+}
+
+/** The fix issue was closed and the row deleted. */
+function expectClosed(s: Setup) {
+  expect(writes(s.fake).map((call) => call.slice(0, 4))).toEqual([[`gh`, `issue`, `close`, `40`]])
+  expect(s.store.rows.size).toBe(0)
+}
+
+Deno.test(`a failed nightly check under a newer green merge files a fix issue naming it`, async () => {
+  const s = setup([pushGreen(), cronRed()])
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
+  expect(s.store.failed.get(REPO)).toEqual([failedCron])
+  const [create] = writes(s.fake)
+  expect(create[6]).toBe(`Red main: ${CRON_CI} failed on main at aaaaaaa`)
+  await s.pass()
+  expect(writes(s.fake).length).toBe(1)
+})
+
+Deno.test(`a newer commit without the failed cron check keeps the fix issue open`, async () => {
+  expectKept(await passed([pushGreen(), cronRed()]), [failedCron])
+})
+
+Deno.test(`the fix issue closes once the cron check passes on a newer commit`, async () => {
+  const newer = checked(B, `SUCCESS`, [CRON_CI, `SUCCESS`])
+  expectClosed(await passed([newer, cronRed()]))
+})
+
+Deno.test(`a cron check rerun green on the same commit closes the fix issue`, async () => {
+  const rerun = checked(RED_SHA, `SUCCESS`, [PUSH, `SUCCESS`], [CRON_CI, `SUCCESS`])
+  expectClosed(await passed([rerun]))
+})
+
+Deno.test(`a push check fixed with the newer cron still running closes the issue and frees merges`, async () => {
+  const commits = [
+    newerFixed(),
+    checked(RED_SHA, `FAILURE`, [PUSH, `FAILURE`]),
+    greenCommit(),
+  ]
+  expectClosed(await passed(commits, [failedPush]))
+  const head = `9`.repeat(40)
+  const view = {
+    title: `feat: thing`,
+    author: { login: `acme` },
+    state: `OPEN`,
+    headRefOid: head,
+    headRefName: `feat/thing`,
+    mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
+    comments: [{
+      author: { login: `acme` },
+      body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${head} -->`,
+      createdAt: `2026-12-01T00:00:00Z`,
+    }],
+    statusCheckRollup: [{ name: `ci`, conclusion: `SUCCESS` }],
+  } as unknown as Parameters<typeof verdict>[1]
+  const pr = {
+    head,
+    fixesRedMain: false,
+    checks: { required: [], withoutCi: false, merging: true },
+  } as unknown as MergeCandidate
+  expect(verdict(pr, view, { commits })).toEqual({ act: MergeAct.Merge })
+})
+
+/** 20 commits whose push checks passed: the failed cron run has left the window. */
+const WINDOW = Array.from({ length: 20 }, (_, i) => pushGreen(`${i}`.padStart(40, `0`)))
+
+Deno.test(`a failed check out of the window keeps its open fix issue`, async () => {
+  expectKept(await passed(WINDOW), [failedCron])
+})
+
+Deno.test(`a failed check no longer seen is dropped once its fix issue is closed or gone`, async () => {
+  for (const state of [`closed`, `gone`]) {
+    const s = setup(WINDOW, [row({ issue: FIX })], { failed: [failedCron] })
+    if (state === `closed`) openIssue(s.fake, 40, `Red main: x`, state)
+    await s.pass()
+    expect(s.store.rows.size).toBe(0)
+    expect(writes(s.fake)).toEqual([])
+    expect(s.log.length).toBe(1)
+  }
+})
+
+Deno.test(`a remembered failed check with no fix issue yet has one filed`, async () => {
+  const s = setup(WINDOW, [row()], { failed: [failedCron] })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
+  const [create] = writes(s.fake)
+  expect(create[6]).toBe(`Red main: ${CRON_CI} failed on main at aaaaaaa`)
+})
+
+Deno.test(`a canceled cron run on a newer commit leaves the older failure standing`, async () => {
+  const canceledRun = checked(B, `FAILURE`, [CRON_CI, `ERROR`])
+  const main = [pushGreen(`3`.repeat(40)), canceledRun, cronRed()]
+  expectKept(await passed(main), [failedCron])
+})
+
+Deno.test(`a failed push and an older failed cron file one issue and both pipelines are read`, async () => {
+  const push = checked(B, `FAILURE`, [PUSH, `FAILURE`])
+  const cron = cronRed()
+  cron.contexts[1].targetUrl = CRON_URL
+  const { ci, reads } = fakeCi([failLog(...TESTS)])
+  const s = setup([push, cron], [], { ci, pending: 5, limit: 4 })
+  await s.pass()
+  expect(writes(s.fake).length).toBe(1)
+  expect(writes(s.fake)[0][6]).toBe(`Red main: ${PUSH}, ${CRON_CI} failed on main at 2222222`)
+  expect(reads).toEqual([`pipeline 19/1203`, `log 1`, `pipeline 19/1205`, `log 1`])
+})
+
+Deno.test(`a failed check that passed leaves the remembered ones, the other stays`, async () => {
+  const both = checked(RED_SHA, `FAILURE`, [PUSH, `FAILURE`], [CRON_CI, `FAILURE`])
+  expectKept(await passed([pushGreen(), both], [failedPush, failedCron]), [failedCron])
+})
+
+Deno.test(`a check that newly fails during the streak is remembered, with no second issue`, async () => {
+  const push = checked(B, `FAILURE`, [PUSH, `FAILURE`])
+  expectKept(await passed([push, cronRed()]), [{ ...failedPush, commit: B }, failedCron])
+})
+
+Deno.test(`a row without remembered checks takes them from main`, async () => {
+  expectKept(await passed(RED_MAIN, []), [failedPush])
+})
+
+Deno.test(`an adopted issue without the fix title is left open and its row deleted`, async () => {
+  const s = await passed(GREEN_MAIN, [], { title: `Fix the flaky spec` })
+  expect(writes(s.fake)).toEqual([])
+  expect(s.store.rows.size).toBe(0)
+  expect(s.log[0]).toBe(
+    `red-main: ${FIX} left open: its title does not start with "Red main:"`,
+  )
+  expect(s.log.length).toBe(2)
+})
+
+Deno.test(`a fix issue whose title cannot be read keeps the row for the next pass`, async () => {
+  const s = await passed(GREEN_MAIN, [], {
+    github: { issueText: () => Promise.reject(new Error(`HTTP 502`)) },
+  })
+  expectKept(s, [])
+  expect(s.log).toEqual([`red-main: closing ${FIX} failed, its row kept to retry: HTTP 502`])
+})
+
+Deno.test(`a failed check is red over a green one of the same name on one commit`, () => {
+  for (const states of [[`SUCCESS`, `FAILURE`], [`FAILURE`, `SUCCESS`]]) {
+    const commit = checked(RED_SHA, `FAILURE`, [PUSH, states[0]], [PUSH, states[1]])
+    expect(stillFailing([commit], [])).toEqual([failedPush])
+  }
+})
+
+Deno.test(`an unfinished check says nothing and the older failure stands`, () => {
+  const running = checked(B, `PENDING`, [CRON_CI, `PENDING`], [PUSH, `EXPECTED`])
+  expect(stillFailing([running, cronRed()], [])).toEqual([failedCron])
+})
+
+Deno.test(`the red run starts at the oldest commit where a failing check was red`, () => {
+  const commits = [
+    pushGreen(),
+    cronRed(),
+    pushGreen(`3`.repeat(40)),
+    cronRed(OLDER_RED),
+    checked(GREEN_SHA, `SUCCESS`, [CRON_CI, `SUCCESS`]),
+    cronRed(`4`.repeat(40)),
+  ]
+  const call = readMain({ commits })
+  expect(call.kind === `red` && [call.red.commit, call.red.firstRed, call.red.newer])
+    .toEqual([RED_SHA, OLDER_RED, [B]])
+})
+
+Deno.test(`a failed check with no pipeline link leaves the load check unread and files`, async () => {
+  const cron = cronRed()
+  cron.contexts[1].targetUrl = null
+  const { ci, reads } = fakeCi([TIMEOUT_LOG])
+  const s = setup([checked(B, `FAILURE`, [PUSH, `FAILURE`]), cron], [], {
+    ci,
+    pending: 5,
+    limit: 4,
+  })
+  await s.pass()
+  expect(writes(s.fake).length).toBe(1)
+  expect(reads).toEqual([])
+})
+
+Deno.test(`a closed fix issue covering the red pipeline is found without reading any log`, async () => {
+  const { ci, reads } = fakeCi([TIMEOUT_LOG])
+  const s = setup(RED_MAIN, [row({ issue: `${REPO}#948` })], {
+    ci,
+    github: byNumber([closedFix(948)]),
+  })
+  openIssue(s.fake, 948, `Red main: x`, `closed`)
+  await s.pass()
+  expect(s.log).toContainEqual(covered(948))
+  expect(reads).toEqual([])
+})
+
+Deno.test(`the fix issue says how a nightly check is proved and when to close it by hand`, async () => {
+  const s = setup([pushGreen(), cronRed()])
+  await s.pass()
+  expect(writes(s.fake).length).toBe(1)
+  const [create] = writes(s.fake)
+  const body = create[create.indexOf(`--body`) + 1].replaceAll(`\n`, ` `)
+  expect(body).toContain(`Each failed check passes`)
+  expect(body).toContain(`\`Refs\`, not \`Closes\``)
+  expect(body).toContain(`no longer exists`)
+})
+
+/** A again, its cron check rerun and not finished, or canceled. */
+const cronRerun = (state = `PENDING`) =>
+  checked(RED_SHA, `PENDING`, [PUSH, `SUCCESS`], [CRON_CI, state])
+/** A commit older than A whose cron check passed. */
+const olderCronGreen = () => checked(GREEN_SHA, `SUCCESS`, [CRON_CI, `SUCCESS`])
+
+Deno.test(`a pending rerun of the failed check keeps the issue open over an older pass`, async () => {
+  expectKept(await passed([pushGreen(), cronRerun(), olderCronGreen()]), [failedCron])
+})
+
+Deno.test(`a canceled rerun of the failed check keeps the issue open over an older pass`, async () => {
+  expectKept(await passed([pushGreen(), cronRerun(`ERROR`), olderCronGreen()]), [failedCron])
+})
+
+Deno.test(`a pending rerun on the newest commit keeps the issue open over an older pass`, async () => {
+  expectKept(await passed([cronRerun(), olderCronGreen()]), [failedCron])
+})
+
+Deno.test(`a pending rerun under a closed covering fix issue keeps the row, files nothing`, async () => {
+  const s = await passed([pushGreen(), cronRerun(), olderCronGreen()], [failedCron], {
+    state: `closed`,
+    github: byNumber([closedFix(40)]),
+  })
+  expectKept(s, [failedCron])
+  expect(s.log).toContainEqual(covered(40))
+})
+
+Deno.test(`an older failure under a pending rerun leaves the remembered commit standing`, () => {
+  const commits = [pushGreen(), cronRerun(), cronRed(OLDER_RED)]
+  expect(stillFailing(commits, [failedCron])).toEqual([failedCron])
+})
+
+Deno.test(`a standing remembered failure is listed before an older one of another check`, () => {
+  const commits = [checked(RED_SHA, `PENDING`, [PUSH, `PENDING`]), cronRed(OLDER_RED)]
+  expect(stillFailing(commits, [failedPush]).map(({ context }) => context))
+    .toEqual([PUSH, CRON_CI])
+})
+
+Deno.test(`a skipped check did not pass, a neutral or successful one did`, async () => {
+  const newer = (state: string) => checked(B, `SUCCESS`, [PUSH, `SUCCESS`], [CRON_CI, state])
+  expectKept(await passed([newer(`SKIPPED`), cronRed()]), [failedCron])
+  for (const state of [`NEUTRAL`, `SUCCESS`]) expectClosed(await passed([newer(state), cronRed()]))
+})
+
+Deno.test(`a skipped check does not end the red run`, () => {
+  const skipped = checked(B, `SUCCESS`, [CRON_CI, `SKIPPED`])
+  const call = readMain({ commits: [cronRed(), skipped, cronRed(OLDER_RED)] })
+  expect(call.kind === `red` && call.red.firstRed).toBe(OLDER_RED)
+})
+
+/** The comments posted on issues. */
+const comments = (fake: FakeGh) => fake.calls.filter(([, a, b]) => a === `issue` && b === `comment`)
+
+/** B: a newer commit whose push check failed. */
+const newPushRed = () => checked(B, `FAILURE`, [PUSH, `FAILURE`])
+const failedNewPush: FailedCheck = { context: PUSH, commit: B, url: PIPELINE }
+
+Deno.test(`a check that newly fails is told once on the open fix issue`, async () => {
+  const s = await passed([newPushRed(), cronRed()])
+  await s.pass()
+  expect(comments(s.fake).length).toBe(1)
+  const [comment] = comments(s.fake)
+  const body = comment[comment.indexOf(`--body`) + 1]
+  expect(body.startsWith(`<!-- agent -->\n`)).toBe(true)
+  expect(body).toContain(`${PUSH} at 2222222: ${PIPELINE}`)
+  expect(body).not.toContain(CRON_CI)
+  expect(writes(s.fake)).toEqual([])
+  expect(s.store.failed.get(REPO)).toEqual([failedNewPush, failedCron])
+})
+
+Deno.test(`a comment that fails is posted on the next pass`, async () => {
+  const s = setup([newPushRed(), cronRed()], [row({ issue: FIX })], { failed: [failedCron] })
+  openIssue(s.fake, 40, `Red main: x`)
+  s.fake.refused.add(`comment ${FIX}`)
+  await s.pass()
+  expect(s.store.failed.get(REPO)).toEqual([failedCron])
+  expect(s.log.length).toBe(1)
+  s.fake.refused.delete(`comment ${FIX}`)
+  await s.pass()
+  expect(comments(s.fake).length).toBe(2)
+  expect(s.store.failed.get(REPO)).toEqual([failedNewPush, failedCron])
+})
+
+Deno.test(`a new failure waits for the fix issue's state to be read`, async () => {
+  const github: Partial<LiveRedDeps[`github`]> = {
+    issueState: () => Promise.reject(new Error(`HTTP 502`)),
+  }
+  const s = setup([newPushRed(), cronRed()], [row({ issue: FIX })], {
+    failed: [failedCron],
+    github,
+  })
+  openIssue(s.fake, 40, `Red main: x`)
+  await s.pass()
+  expect(comments(s.fake)).toEqual([])
+  expect(s.store.failed.get(REPO)).toEqual([failedCron])
+  delete github.issueState
+  await s.pass()
+  expect(comments(s.fake).length).toBe(1)
+  expect(s.store.failed.get(REPO)).toEqual([failedNewPush, failedCron])
+})
+
+Deno.test(`a known check failing again, or a row without checks, gets no comment`, async () => {
+  const again = checked(B, `FAILURE`, [CRON_CI, `FAILURE`])
+  const known = await passed([again, cronRed()])
+  expect(known.store.failed.get(REPO)).toEqual([{ ...failedCron, commit: B }])
+  const old = await passed([newPushRed(), cronRed()], [])
+  expect(comments(known.fake)).toEqual([])
+  expect(comments(old.fake)).toEqual([])
 })

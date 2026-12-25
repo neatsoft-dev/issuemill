@@ -3305,7 +3305,8 @@ CREATE TABLE tick_red_mains (
     repo TEXT PRIMARY KEY,
     pipeline INT4 NOT NULL,
     issue TEXT,
-    since TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+    since TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    failed JSONB NOT NULL DEFAULT '[]'
 );
 
 -- What the dispatcher's trouble pushes sent (docs/engine-queue.md, "Trouble pushes"): one key per

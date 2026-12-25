@@ -1199,7 +1199,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
 | No checks, only `*/wip` checks, or any check not green | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below. With any check not green, a required check the head can never report [merges main in](#required-checks) |
 | A required check of the project is missing or not green                        | Held, naming it, or [main merged in](#required-checks) when it can never report |
-| The newest commit of main with finished checks is red; a red commit whose failed checks all passed on a newer commit is passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue or the PR closes it among several |
+| The newest commit of main with finished checks is red; `error` or `CANCELLED` alone under a newer commit, or failed checks that all passed on a newer one, are passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue or the PR closes it among several |
 | Main cannot be read (also when one of the commits read of it has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
 | It has a linked issue and the open PR or closing issue list is incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
@@ -2166,9 +2166,24 @@ repositories alike; a new pipeline on a repository still red stays the same stre
 Each pass of the dispatcher, before the tick, reads main of every live
 project's repository from GitHub (`live-red-main.ts`, ported from the old engine's
 `src/red-main.ts`), so the tick and the merges of that pass see a fresh row. Nothing runs while
-the own pause is set, not even a GitHub read. Main is read by the rule merge on green holds by:
-the newest commit of main with finished checks decides, its statuses and check runs alike. The
-commits of main are the first-parent chain among GitHub's 20 newest commits: the commits a merge
+the own pause is set, not even a GitHub read.
+
+Each failed check is followed by name along main, its statuses and check runs alike: the newest
+result of that name decides. `SUCCESS` or `NEUTRAL` passed. Failed is still failing at that commit.
+A `SKIPPED` or unfinished check says nothing, and so does an `error` or `CANCELLED` one below the
+newest commit of main, so the next older result decides. A name both red and green on one commit is
+red. A result on a commit older than the one a remembered check failed at never replaces it, so a
+rerun still pending or canceled keeps the check failed. So a failed nightly
+(cron) run stays failed under any number of newer merges, whose push checks never carry its name,
+until a check of that name passes. The row keeps the failed names, their commits and links in
+`tick_red_mains.failed`, since only 20 commits are read: a name with no result among them stays as
+remembered. When the commit of no failed check is among those read and the fix issue is closed or
+gone, the row is deleted and nothing is filed, the way out for a check that was renamed or removed.
+When a check the row did not remember fails while the fix issue is open, a comment on that issue
+names it, and it is remembered once the comment is posted; with the issue's state unread it waits
+for the next pass. Without a failed
+check, main is read by the rule merge on green holds by: the newest commit of main with finished
+checks decides. What holds merges is that rule alone. The commits of main are the first-parent chain among GitHub's 20 newest commits: the commits a merge
 commit brought in are left out, but they count towards the 20, so merging a long PR leaves fewer
 to read. Check runs of `pull_request`, `pull_request_target` and `pull_request_review` workflows
 are left out too; a commit that had any reads by the checks left. Woodpecker posts the status `error`
@@ -2183,39 +2198,46 @@ its push pipeline already passed the failed check, and main would stay red for a
 A red commit that lists no failed check is never passed over this way. For
 a live project nothing reads `engine_red_mains`.
 
-| Main                   | Row in `tick_red_mains`                 | Result                                                          |
-| ---------------------- | --------------------------------------- | --------------------------------------------------------------- |
-| Red                    | None                                    | Row claimed, fix issue adopted or filed, no push                |
-| Red, only on load      | None, CI backlog over its limit         | Nothing, one line; read again next pass                         |
-| Red, spec being fixed  | None, or no fix issue                   | The owner's open issue naming the failing tests adopted         |
-| Red, spec just fixed   | None, or no fix issue                   | Row claimed, no issue filed, one line                           |
-| Red                    | Fix issue open                          | Nothing                                                         |
-| Red, pipeline just triaged | None, no fix issue, or its fix issue closed | The owner's `Red main:` issue closed in the last 24 h naming the same pipeline recorded, nothing filed, one line |
-| Red                    | No fix issue, or its fix issue closed   | Fix issue adopted or filed                                      |
-| Red                    | Its fix issue's state cannot be read    | Nothing filed this pass                                         |
-| Green                  | Fix issue open, or its state unread     | Fix issue closed with a comment, then the row deleted           |
-| Green                  | Fix issue closing failed                | Row kept, one line; the next pass tries the close again         |
-| Green                  | No fix issue, or it is closed or gone   | Row deleted                                                     |
-| Green                  | None                                    | Nothing                                                         |
-| Unreadable, unfinished | Any                                     | Nothing, one line                                               |
+| Main                                              | Row in `tick_red_mains`                     | Result                                                                                                           |
+| ------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Red                                               | None                                        | Row claimed with the failed checks, fix issue adopted or filed, no push                                          |
+| Red, only on load                                 | None, CI backlog over its limit             | Nothing, one line; read again next pass                                                                          |
+| Red, spec being fixed                             | None, or no fix issue                       | The owner's open issue naming the failing tests adopted                                                          |
+| Red, spec just fixed                              | None, or no fix issue                       | Row claimed, no issue filed, one line                                                                            |
+| Red                                               | Fix issue open                              | A comment for a newly failed check; the remembered checks updated, when they changed                             |
+| Red, pipeline just triaged                        | None, no fix issue, or its fix issue closed | The owner's `Red main:` issue closed in the last 24 h naming the same pipeline recorded, nothing filed, one line |
+| Red                                               | No fix issue, or its fix issue closed       | Fix issue adopted or filed                                                                                       |
+| Red, no failed commit among those read            | Fix issue closed or gone                    | Row deleted, nothing filed, one line                                                                             |
+| Red                                               | Its fix issue's state cannot be read        | Nothing filed this pass                                                                                          |
+| Green                                             | Fix issue open, or its state unread         | Fix issue titled `Red main:` closed with a comment, then the row deleted                                         |
+| Green                                             | Adopted issue without that title            | Issue left open, one line; row deleted                                                                           |
+| Green                                             | Title unread, or closing failed             | Row kept, one line; the next pass tries again                                                                    |
+| Green                                             | No fix issue, or it is closed or gone       | Row deleted                                                                                                      |
+| Green                                             | None                                        | Nothing                                                                                                          |
+| Unreadable, or unfinished with nothing remembered | Any                                         | Nothing, one line                                                                                                |
 
 The row is written first, so a crash after it files no second issue: an open issue the owner
 opened whose title starts with `Red main:` is adopted before one is filed. A filed one has the
 labels `bug` and `p1-critical`, created first when the repository lacks one, and names the failed
 check's link (the pipeline in the failed `ci/woodpecker/push/*` status when there is one, else the first
-failed check with a plain `https` link), the first red commit and the failed checks. No push goes
+failed check with a plain `https` link), the first red commit of the failed checks' run and the
+failed checks. No push goes
 out: the fix issue is the engine's own work, and a push that needs nothing from the owner teaches
 him to ignore the ones that do. A fix issue that cannot be filed keeps the
-row without one, and the next pass tries again. On a green main the fix issue is closed before the
-row goes, so a failed close or a crash between the two leaves the row, and the next pass closes the
-issue or finds it closed or gone. The kept row holds no merge: merge on green reads main itself
-and lets every PR through once it is green. Every outcome is one `red-main:` line.
+row without one, and the next pass tries again. Once every failed check has passed, the fix issue is
+closed before the row goes, so a failed close or a crash between the two leaves the row, and the next
+pass closes the issue or finds it closed or gone. Only an issue whose title starts with `Red main:`
+is closed; another one the step adopted for naming the failing tests stays open. The kept row holds
+no merge: merge on green reads main itself, so a row kept for a nightly check lets every PR through
+while the newest finished commit is green. Every outcome is logged as a `red-main:` line.
 
-Two kinds of red main have nothing for a lead run to fix, so they file no issue. Only a red main
-that starts a streak or needs a fix issue reads its failed Woodpecker push pipeline, once a pass:
+Two kinds of red main have nothing for a lead run to fix, so they file no issue. The logs are read
+only when used, at most once a pass: for the load check of a new streak with the backlog over its
+limit, and to file a fix issue when no open `Red main:` issue and no covering closed one was found.
+Each distinct Woodpecker pipeline of the failed checks is read:
 each failed step but the service containers, and each step's log, judged as merge on green judges
-a red PR (`classifyLog` in `ci-flake.ts`). Without the dispatcher's Woodpecker, for another CI,
-or when the pipeline or any failed step's log cannot be read, both skips stay off and the red main
+a red PR (`classifyLog` in `ci-flake.ts`). Without the dispatcher's Woodpecker, for a failed check
+with no Woodpecker pipeline link, or when a pipeline or any failed step's log cannot be read, both skips stay off and the red main
 files as the table's first row says.
 
 - **Only CI load.** A red main with no row yet, while the CI backlog (`ci-pending`) is over the

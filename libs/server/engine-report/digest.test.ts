@@ -51,8 +51,8 @@ Deno.test(`each long red main gets a line after the deploys line and before the 
   expect(digestText({ ...QUIET, deploys, redMains })).toBe(
     [
       `Deploys stopped since 2026-11-30 13:37 UTC: the checkout is dirty`,
-      `Red main holds merges since 2026-11-30 02:05 UTC: main of acme/a is red.`,
-      `Red main holds merges since 2026-11-30 09:00 UTC: main of acme/b is red.`,
+      `Main red since 2026-11-30 02:05 UTC: main of acme/a is red.`,
+      `Main red since 2026-11-30 09:00 UTC: main of acme/b is red.`,
       QUIET_TEXT,
     ].join(`\n`),
   )
@@ -66,7 +66,7 @@ Deno.test(`each missed retro day gets a line after the red mains and before the 
   }]
   expect(digestText({ ...QUIET, redMains, missedRetros: [`2026-12-20`, `2026-12-21`] })).toBe(
     [
-      `Red main holds merges since 2026-11-30 02:05 UTC: main of acme/a is red.`,
+      `Main red since 2026-11-30 02:05 UTC: main of acme/a is red.`,
       `No retro ran on 2026-12-20.`,
       `No retro ran on 2026-12-21.`,
       QUIET_TEXT,

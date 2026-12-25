@@ -254,7 +254,7 @@ Deno.test(`long red mains open the report, and a reader that fails leaves them o
   const outcome = await main([], w.deps)
   expect(seen).toEqual([NOW])
   expect(outcome.text.split(`\n`)[0]).toBe(
-    `Red main holds merges since 2026-11-30 02:05 UTC: main of acme/a is red.`,
+    `Main red since 2026-11-30 02:05 UTC: main of acme/a is red.`,
   )
   w.deps.redMains = () => Promise.resolve([])
   const none = await main([`--store`], w.deps)

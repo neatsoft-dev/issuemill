@@ -86,7 +86,7 @@ export const UNFINISHED: readonly string[] = [`PENDING`, `EXPECTED`]
  * The states of a check that only did not run to its end: Woodpecker's `error`, a cancelled check
  * run.
  */
-const STOPPED = [`ERROR`, `CANCELLED`]
+export const STOPPED: readonly string[] = [`ERROR`, `CANCELLED`]
 
 /**
  * Whether `commit`'s checks say only that a pipeline did not run: at least one is `ERROR` or
@@ -574,8 +574,9 @@ function mainHold(main: MainRead, pr: MergeCandidate): string | null {
  * The index of the commit of `commits` (newest first) whose checks decide what main is: the newest
  * one whose rollup finished. `null` when none has. A commit with a newer one whose pipeline was
  * only canceled ({@link canceled}) is skipped, since that says nothing about main, and so is one
- * whose failed checks all passed on a newer commit ({@link superseded}). The one rule
- * merge on green and the live red main (`live-red-main.ts`) read main by.
+ * whose failed checks all passed on a newer commit ({@link superseded}). Merge on green holds by
+ * this; the live red main (`live-red-main.ts`) also follows each failed check by name, so its row
+ * can outlast the hold.
  */
 export function deciding(commits: readonly MainCommit[]): number | null {
   const at = commits.findIndex((commit, i) =>

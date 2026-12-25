@@ -80,8 +80,8 @@ renamed facts; the row's `facts` keep the registered names.
 While the engine update has deployed nothing for an hour or more, it opens with that, as `Deploys
 stopped since 2026-11-30 13:37 UTC: the checkout is on a detached head, not main`, read from the
 update's state file ([homelab-engine-jobs.md](homelab-engine-jobs.md), "The engine update").
-Each repository whose red main has held merges for more than 3 hours gets a line next, oldest
-first, as `Red main holds merges since 2026-11-30 02:05 UTC: main of spy4x/seed is red; its fix
+Each repository whose main has been red for more than 3 hours gets a line next, oldest
+first, as `Main red since 2026-11-30 02:05 UTC: main of spy4x/seed is red; its fix
 spy4x/seed#1636 is queued.`: the streak's start is `since` in `tick_red_mains`, and the fix is
 `running` (a lead run claimed it), `queued`, `held: <the queue's reason>`, `held: not in the
 queue`, or the line says main `has no fix issue yet`. A reader that fails leaves these lines out.

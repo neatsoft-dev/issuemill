@@ -144,7 +144,7 @@ export interface Digest {
   /** Since when and why the engine update deploys nothing; `null` or missing while it deploys. */
   deploys?: { since: Date; why: string } | null
   /**
-   * The red mains that have held merges for over 3 hours, oldest first, each with since when and
+   * The red mains older than 3 hours, oldest first, each with since when and
    * how its fix stands (`readRedMains`); missing when not read or none.
    */
   redMains?: { since: Date; line: string }[]
@@ -597,7 +597,7 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
 }
 
 /**
- * The report: since when deploys stopped, each red main that holds merges for long and each day
+ * The report: since when deploys stopped, each main red for long and each day
  * with no retro, when read, then how the lead runs ended, then achievements, spend against the
  * group limits' sum and the goal metric, failures, waiting items with what they wait on, open
  * `p1-tooling` obstacles, how far each app is behind Seed, bottlenecks, each repository's wait from
@@ -608,9 +608,7 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
 export function digestText(d: Digest): string {
   return [
     ...d.deploys ? [`Deploys stopped since ${minute(d.deploys.since)}: ${d.deploys.why}`] : [],
-    ...(d.redMains ?? []).map((red) =>
-      `Red main holds merges since ${minute(red.since)}: ${red.line}`
-    ),
+    ...(d.redMains ?? []).map((red) => `Main red since ${minute(red.since)}: ${red.line}`),
     ...(d.missedRetros ?? []).map((day) => `No retro ran on ${day}.`),
     `Since ${minute(d.since)}`,
     ...outcomes(d),

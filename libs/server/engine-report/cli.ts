@@ -38,7 +38,7 @@ export interface ReportCliDeps {
    */
   deploys?(): Promise<Digest[`deploys`]>
   /**
-   * The red mains that have held merges for long, as of `now` (`readRedMains`); left out, or when
+   * The red mains that have lasted long, as of `now` (`readRedMains`); left out, or when
    * it fails, the report says nothing of them.
    */
   redMains?(now: Date): Promise<NonNullable<Digest[`redMains`]>>

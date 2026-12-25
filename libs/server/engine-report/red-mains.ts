@@ -1,6 +1,6 @@
 /**
  * The red mains the daily digest names (docs/engine-report.md, "What the report says"): each
- * repository whose `tick_red_mains` streak has held merges for over {@link RED_MAIN_REPORT_MS},
+ * repository whose `tick_red_mains` streak is over {@link RED_MAIN_REPORT_MS} old,
  * with how its fix issue stands in the queue.
  *
  * @module
@@ -8,7 +8,7 @@
 import type postgres from "postgres"
 import { fixLine, queueItem } from "@server/engine-queue/+lib.ts"
 
-/** How long a red main holds merges before the digest names it: 3 hours. */
+/** How long a main is red before the digest names it: 3 hours. */
 export const RED_MAIN_REPORT_MS = 3 * 3_600_000
 
 /**

@@ -383,6 +383,21 @@ Deno.test(`claiming a live red main twice keeps one open streak`, async () => {
   })
 })
 
+Deno.test(`a live red main's failed checks are written, updated and read back, none by default`, async () => {
+  await withSchema(async (sql) => {
+    const store = sqlRedStore(sql)
+    const red = { context: `ci/woodpecker/cron/ci`, commit: `a`.repeat(40), url: null }
+    await store.claim({ repo: SEED, pipeline: 12, issue: null }, [red])
+    expect((await store.read(SEED))?.failed).toEqual([red])
+    const linked = { ...red, url: `https://ci.example.com/repos/19/pipeline/1203/1` }
+    await store.setFailed(SEED, [linked, red])
+    expect((await store.read(SEED))?.failed).toEqual([linked, red])
+    // As the shadow tick writes a row, without the column.
+    await sql`INSERT INTO tick_red_mains (repo, pipeline) VALUES (${SHOP}, 3)`
+    expect((await store.read(SHOP))?.failed).toEqual([])
+  })
+})
+
 Deno.test(`a live repository that turns red again after green has two streaks, the first ended`, async () => {
   await withSchema(async (sql) => {
     const store = sqlRedStore(sql)
