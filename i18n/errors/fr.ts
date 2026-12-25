@@ -310,7 +310,8 @@ export default {
   "Reason.TOO_MANY_CHANNELS":
     "Il n’y a plus de place pour d’autres canaux. Supprimez-en un d’abord.",
   "Reason.TOO_MANY_LINKS": "Il n’y a plus de place pour d’autres liens. Retirez-en un d’abord.",
-  "Reason.TOO_MANY_TOKENS": "Il n’y a plus de place pour d’autres jetons. Révoquez-en un d’abord.",
+  "Reason.TOO_MANY_TOKENS":
+    "Il n’y a plus de place pour d’autres jetons ou applications. Révoquez-en un d’abord.",
   "Reason.TOO_MANY_CREDENTIALS":
     "Il n’y a plus de place pour d’autres identifiants. Supprimez-en d’abord.",
   "Reason.TOO_SOON": "Vous l’avez demandé il y a moins d’un jour. Réessayez demain.",

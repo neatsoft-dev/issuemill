@@ -135,6 +135,15 @@ describe("paletteOptions", () => {
     expect(now.aliases).toContain(`Go to Now`)
   })
 
+  it("lists Connect an app only for a person who may approve one", () => {
+    const connect = (connectApp: boolean) =>
+      paletteOptions(EN, { connectApp }).filter((option) => option.label === `Connect an app`)
+    expect(connect(false)).toEqual([])
+    expect(connect(true).map((option) => option.choice))
+      .toEqual([{ kind: `page`, href: `/apps/new` }])
+    expect(connect(true)[0].aliases).toContain(`gemini`)
+  })
+
   it("lists the open page's own commands first, and names no single keys while they are off", () => {
     const options = paletteOptions(EN, {
       pageCommands: [{ id: `overview-range`, label: `Change date range`, aliases: [], kbd: `d` }],

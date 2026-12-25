@@ -10,11 +10,13 @@ import {
   parseApiTokenCreateRequest,
 } from "@domain/api-tokens"
 import type { ApiTokenFormValues } from "@ui/api-token-new-screen.tsx"
-import { API_TOKEN_MESSAGES } from "@ui/api-tokens.tsx"
+import { API_TOKEN_MESSAGES, rowName } from "@ui/api-tokens.tsx"
+import type { Message } from "@ui/message.ts"
 import { apiFetch } from "./api.ts"
-import { apiErrorText, refusedField } from "../i18n.ts"
+import { apiErrorText, failureMessage, refusedField } from "../i18n.ts"
 import { type LocalReads, noLocalReads } from "../modules.ts"
 import { READ_KEYS } from "./read-keys.ts"
+import { createRowRemovals } from "./row-removals.ts"
 import { ReadRefused } from "@spy4x/realtime/read-cache"
 
 /** The message shown when reading or revoking failed without a message of its own, by its key. */
@@ -61,7 +63,7 @@ export const apiTokensHttp: ApiTokensDependencies = {
     call(apiFetch(`/api/tokens/${encodeURIComponent(tokenId)}`, { method: "DELETE" })),
 }
 
-async function call<T>(
+export async function call<T>(
   request: ReturnType<typeof apiFetch<T>>,
 ): Promise<ApiTokensResult<T>> {
   const result = await request
@@ -98,14 +100,25 @@ export function createApiTokensStore(
   const tokens = signal<readonly ApiToken[] | null>(null)
   const values = signal<ApiTokenFormValues>(emptyApiTokenForm(""))
   const errors = signal<
-    { list: string | null; name: string | null; password: string | null; form: string | null }
+    { list: Message | null; name: string | null; password: string | null; form: string | null }
   >({
     list: null,
     name: null,
     password: null,
     form: null,
   })
-  const pending = signal({ create: false, revoke: false })
+  const pending = signal({ create: false })
+  const revokes = createRowRemovals<ApiToken>({
+    rows: tokens,
+    nameOf: (token) => rowName(token, tokens.value ?? []),
+    fallback: API_TOKENS_FAILURE,
+    send: (id) => dependencies.revoke(id),
+    reload: load,
+    leftover: ({ app }, list) =>
+      app && list.some((one) => one.app?.clientId === app.clientId)
+        ? API_TOKEN_MESSAGES.stillApproved
+        : null,
+  })
   const created = signal<ApiTokenCreateResponse | null>(null)
   /**
    * When the list shown was taken from the server, in epoch milliseconds, while it is the device's
@@ -122,7 +135,7 @@ export function createApiTokensStore(
   async function load(): Promise<void> {
     const read = ++reads
     const show = (list: readonly ApiToken[], copyTakenAt: number | null) => {
-      tokens.value = list
+      tokens.value = revokes.live(list)
       savedAt.value = copyTakenAt
     }
     try {
@@ -131,7 +144,7 @@ export function createApiTokensStore(
         async () => {
           const result = await dependencies.list()
           if (!result.ok) throw new ReadRefused(result.error, result.status ?? 0, result.code)
-          return result.data.tokens
+          return revokes.live(result.data.tokens)
         },
         (copy) => {
           if (read !== reads) return false
@@ -143,11 +156,11 @@ export function createApiTokensStore(
       )
       if (read !== reads) return
       show(answer.value, answer.fresh ? null : answer.savedAt)
+      if (answer.fresh) revokes.settle(answer.value)
       errors.value = { ...errors.value, list: null }
     } catch (cause) {
-      if (!(cause instanceof ReadRefused)) throw cause
       if (read !== reads) return
-      errors.value = { ...errors.value, list: String(cause.failure) || API_TOKENS_FAILURE }
+      errors.value = { ...errors.value, list: failureMessage(cause, API_TOKENS_FAILURE) }
     }
   }
 
@@ -156,6 +169,8 @@ export function createApiTokensStore(
     values,
     errors,
     pending,
+    revokingIds: revokes.pendingIds,
+    revokeFailures: revokes.failures,
     created,
     savedAt,
     load,
@@ -220,18 +235,8 @@ export function createApiTokensStore(
       created.value = null
     },
 
-    /** Revokes one token, then reads the list again. `true` when the token was revoked. */
-    async revoke(tokenId: string): Promise<boolean> {
-      errors.value = { ...errors.value, list: null }
-      pending.value = { ...pending.value, revoke: true }
-      const result = await dependencies.revoke(tokenId)
-      await load()
-      pending.value = { ...pending.value, revoke: false }
-      if (!result.ok) {
-        errors.value = { ...errors.value, list: result.error || API_TOKENS_FAILURE }
-      }
-      return result.ok
-    },
+    /** Revokes one token or app, then reads the list again. `true` when it was revoked. */
+    revoke: revokes.remove,
   }
 }
 

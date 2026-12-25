@@ -289,7 +289,7 @@ export default {
   "Reason.TOO_MANY": "Não cabe mais nada aqui. Exclua um antes.",
   "Reason.TOO_MANY_CHANNELS": "Não cabem mais canais. Exclua um antes.",
   "Reason.TOO_MANY_LINKS": "Não cabem mais links. Remova um antes.",
-  "Reason.TOO_MANY_TOKENS": "Não cabem mais tokens. Revogue um antes.",
+  "Reason.TOO_MANY_TOKENS": "Não cabem mais tokens nem apps. Revogue um antes.",
   "Reason.TOO_MANY_CREDENTIALS": "Não cabem mais credenciais. Exclua algumas antes.",
   "Reason.TOO_SOON": "Você pediu isto há menos de um dia. Tente de novo amanhã.",
   "Reason.TRACKING_OFF": "Links de rastreamento precisam do endereço do site.",

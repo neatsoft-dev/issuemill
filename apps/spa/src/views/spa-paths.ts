@@ -77,6 +77,8 @@ export const SPA_ROUTES = {
   // The create-only API token page. Not `/api-tokens/new`: the proxy sends every address that
   // starts with `/api` to the API, so a reload there would never reach the SPA.
   "/tokens/new": { open: false },
+  // Where a person connects an app, such as an AI assistant.
+  "/apps/new": { open: false },
   // The benchmark: only in a development build and on the public demo (`benchmarkOpen`).
   "/benchmark": { open: false },
   // The profile: the list of its sections, and one section (`/profile/security`).

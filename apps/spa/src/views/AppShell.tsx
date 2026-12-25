@@ -59,15 +59,17 @@ import {
 } from "../state/guest.ts"
 import { benchmarkPageActions, demoMode } from "../state/demo.ts"
 import { guestRefusal } from "../state/guest-refusal.ts"
+import { leaveGuard } from "../state/leave.ts"
 import { GuestRefusalDialog } from "@ui/guest-profile.tsx"
 import { overviewPageActions } from "./OverviewView.tsx"
-import { noteEditorPageActions, noteLeaveGuard } from "./NoteEditorView.tsx"
+import { noteEditorPageActions } from "./NoteEditorView.tsx"
 import { nowPageActions } from "./NowView.tsx"
 import { DecisionDockView, dockActions } from "./DecisionDockView.tsx"
 import { projectPageActions } from "./ProjectView.tsx"
 import { runsPageActions } from "./RunsView.tsx"
 import { runPageActions } from "./RunView.tsx"
 import { useAppText } from "@ui/i18n.ts"
+import { guardNavigate } from "@platform/leave.ts"
 
 /** Runs the page command `id` of `pageCommands` on the open page. */
 function runPageCommand(id: string): void {
@@ -144,10 +146,11 @@ function useSignOut(guest: boolean): { onSignOut: () => void; dialog: ComponentC
       mounted: () => mounted.current,
     }), [])
   return {
-    onSignOut: () => {
-      if (guest) askingGuest.value = true
-      else void signOutChecked()
-    },
+    onSignOut: () =>
+      leaveGuard.navigate(() => {
+        if (guest) askingGuest.value = true
+        else void signOutChecked()
+      }),
     dialog: askingGuest.value
       ? (
         <GuestSignOutDialog
@@ -263,8 +266,10 @@ export function AppShell(
   const shortcutsOpen = useSignal(false)
   // Now's badge reads Now's groups on every page; only the operator may read the engine.
   useEffect(() => operator ? needsYouStore.open(null) : undefined, [operator])
+  // Shortcuts and palette picks leave from code, so unsaved work asks first.
+  const leaveTo = guardNavigate(leaveGuard, navigate)
   const rows = spaShortcutRows({
-    navigate,
+    navigate: leaveTo,
     openShortcuts: () => shortcutsOpen.value = true,
     overviewPage: overviewPageActions.value,
     benchmarkPage: benchmarkPageActions.value,
@@ -273,7 +278,7 @@ export function AppShell(
       ? {
         addProject: engineProjectsStore.failure.value === `refused`
           ? null
-          : () => navigate(PROJECT_NEW_PATH),
+          : () => leaveTo(PROJECT_NEW_PATH),
       }
       : null,
     nowPage: Boolean(nowPageActions.value),
@@ -285,13 +290,13 @@ export function AppShell(
   })
   useShortcuts(rows, singleKeys.on.value)
   const choose = (choice: PaletteChoice) => {
-    if (choice.kind === "page") return navigate(choice.href)
+    if (choice.kind === "page") return leaveTo(choice.href)
     if (choice.kind === "shortcuts") return shortcutsOpen.value = true
     if (choice.kind === "sign-out") return onSignOut()
     runPageCommand(choice.id)
   }
   const switchGroup = (groupId: string) =>
-    noteLeaveGuard.navigate(() => {
+    leaveGuard.navigate(() => {
       void selectionStore.select(groupId)
       // An open note belongs to the group just left.
       if (location.startsWith(`${NOTE_PATHS.list}/`)) navigate(NOTE_PATHS.list)
@@ -309,6 +314,7 @@ export function AppShell(
             project: projectPageActions.value,
             run: runPageActions.value,
           }, rows)}
+          connectApp={operator}
           onSelect={choose}
           singleKeys={singleKeys.on.value}
         />

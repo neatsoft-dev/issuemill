@@ -81,6 +81,7 @@ import { TagsView } from "./views/TagsView.tsx"
 import { TagEditorView } from "./views/TagEditorView.tsx"
 import { ProfileView } from "./views/ProfileView.tsx"
 import { ApiTokenNewView } from "./views/ApiTokenNewView.tsx"
+import { AppNewView } from "./views/AppNewView.tsx"
 import { InvitationNewView } from "./views/InvitationNewView.tsx"
 import { AppShell, PublicFrame } from "./views/AppShell.tsx"
 import { signInRedirect } from "./views/sign-in-gate.ts"
@@ -202,6 +203,7 @@ const PAGES: {
   "/notes/new": () => <NoteEditorView key="new" />,
   "/notes/:noteId": (params) => <NoteEditorView key={params.noteId} noteId={params.noteId} />,
   "/tokens/new": () => <ApiTokenNewView />,
+  "/apps/new": () => <AppNewView />,
   "/benchmark": () => <BenchmarkPage />,
   "/profile/:section?": (params) => <ProfileView section={params.section} />,
   "/": () => <HomePage />,
@@ -426,7 +428,8 @@ export function App() {
           // rule and the device's bottom inset. From `md` up, where the rail replaces the bar, it
           // sits in the bottom right corner. Both stack above the decision dock (`--pc-dock-height`).
           corner="bottom-right"
-          class="max-md:bottom-[calc(5rem+1px+env(safe-area-inset-bottom,0px)+var(--pc-dock-height,0px))]!"
+          // A name in a message may be one long word.
+          class="wrap-anywhere max-md:bottom-[calc(5rem+1px+env(safe-area-inset-bottom,0px)+var(--pc-dock-height,0px))]!"
           dataE2E="toasts"
         />
         <SWUpdater />

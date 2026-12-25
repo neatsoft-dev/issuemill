@@ -14,7 +14,7 @@ app ([Connect an app](#connect-an-app)).
 
 ## Quick start with a token
 
-1. In the app, open **Profile → API tokens** and press **New token**. Any group and either access
+1. In the app, open **Profile → API tokens and apps** and press **New token**. Any group and either access
    will do: the tools answer what your account's groups see, never only the token's group ([Who
    gets in](#who-gets-in)). Copy the token; it is shown once.
 2. Start a session and list the tools:
@@ -75,7 +75,7 @@ header. It needs Node.js for `npx`.
 
 The header goes in `env` and the argument has no space after the colon, because Claude Desktop on
 Windows splits arguments at spaces. The token sits in this file in plain text: keep the file
-private, and revoke the token in **Profile → API tokens** when the device is lost.
+private, and revoke the token in **Profile → API tokens and apps** when the device is lost.
 
 The host's hosts have no sign-in in front of the API, so this works from any network
 ([homelab.md](homelab.md#how-a-person-reaches-it)). A 401 answer means a wrong, revoked
@@ -88,7 +88,7 @@ which app asks, type your password (and your one-time code, if you use one) and 
 access**. The app can then call the five tools below for 90 days. It reads every group you are in,
 groups you join later included, and changes nothing. What it reads goes to the company behind it.
 
-End it at any time: revoke its row in **Profile → API tokens**. A password change ends it too. When
+End it at any time: revoke its row in **Profile → API tokens and apps**. A password change ends it too. When
 your role drops below operator the app is refused at once, and works again if the role comes back.
 
 The app introduces itself in one of two ways:
@@ -100,28 +100,47 @@ The app introduces itself in one of two ways:
 
 There is no public registration endpoint.
 
-### Create the Client ID and secret
+### Connect Gemini
 
-No page creates them yet. While signed in to the app, run this in the browser's console on the
-app's own address, with the redirect address that the app's dialog shows:
+Nobody has tried these steps in Gemini yet; a stand-in client that connects the same way passes them
+in `e2e/connect-app.e2e.ts`. Keep Gemini's dialog open in its own tab: you copy one value from it and
+three into it.
 
-```js
-const answer = await fetch("/api/app-credentials", {
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({
-    name: "Gemini",
-    redirectUri: "<the redirect address the app shows>",
-    password: prompt("Your Issuemill password"),
-  }),
-})
-console.log(await answer.json())
-```
+1. In Gemini, open **Connect to an MCP server**. Copy the redirect address it shows, which starts with
+   `https://oauth-redirect.googleusercontent.com/r/`. If it shows none, see [below](#gemini-shows-no-redirect-address).
+2. In Issuemill, open **Profile → API tokens and apps** and press **Connect an app**. The page is
+   `/apps/new`.
+3. Under "Create credentials", type a name such as `Gemini`, paste the redirect address exactly, type
+   your password and press **Create credentials**.
+4. Copy the server address, `https://app.issuemill.com/api/mcp`, the Client ID and the Client secret
+   into Gemini's dialog. Issuemill shows the secret only this once.
+5. Connect in Gemini. A new tab opens Issuemill. Sign in if it asks, and check that the page is titled
+   "Connect Gemini to Issuemill?" and sends you back to `oauth-redirect.googleusercontent.com`. Type your
+   password, and your one-time code if you use one, then press **Approve access**.
+6. Go back to the first Gemini tab and press **Connect** there. Then ask "What needs me in
+   Issuemill?".
 
-`credentials.id` is the Client ID and `secret` is the Client secret, shown only this once. Paste
-both into the app, with the server's address, then connect from there. Only your account can approve
-these credentials. `GET /api/app-credentials` lists them, and `DELETE /api/app-credentials/<id>`
-deletes them and disconnects the app.
+Gemini now has a row under **Profile → API tokens and apps**, with the badge "App". Its credentials are
+listed below, under "App credentials". Revoking the row, or changing your password, disconnects Gemini
+and keeps the credentials, so you can approve it again. Deleting the credentials disconnects it too. A
+lost Client secret cannot be shown again: delete the credentials and create new ones.
+
+#### Gemini shows no redirect address
+
+The address is different for each connector, so it cannot be guessed. Let Gemini's own request name
+it:
+
+1. Follow the steps above with `https://oauth-redirect.googleusercontent.com/r/placeholder` as the
+   redirect address, up to connecting in Gemini. Issuemill then answers "The redirect address doesn't
+   match", and approves nothing.
+2. In that tab's address bar, find `redirect_uri=` and copy its value, up to the next `&`. Write `:` for
+   each `%3A` and `/` for each `%2F`. Go on only if it starts with
+   `https://oauth-redirect.googleusercontent.com/r/`.
+3. Press **Open app credentials**, delete the first credentials and create new ones with that address.
+   Paste the new Client ID and secret into Gemini and connect again.
+
+Any other app that asks for a Client ID and a Client secret connects by the same steps, with its own
+redirect address.
 
 How approvals and credentials are kept: [Approved apps](token-api.md#approved-apps).
 

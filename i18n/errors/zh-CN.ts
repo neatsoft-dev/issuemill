@@ -250,7 +250,7 @@ export default {
   "Reason.TOO_MANY": "数量已满，请先删除一个。",
   "Reason.TOO_MANY_CHANNELS": "渠道数量已达上限，请先删除一个。",
   "Reason.TOO_MANY_LINKS": "链接数量已达上限，请先移除一个。",
-  "Reason.TOO_MANY_TOKENS": "令牌数量已达上限，请先撤销一个。",
+  "Reason.TOO_MANY_TOKENS": "令牌和应用数量已达上限，请先撤销一个。",
   "Reason.TOO_MANY_CREDENTIALS": "凭据数量已达上限，请先删除一组。",
   "Reason.TOO_SOON": "你在一天内已经申请过了，请明天再试。",
   "Reason.TRACKING_OFF": "追踪链接需要先设置网站地址。",

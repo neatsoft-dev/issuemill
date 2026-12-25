@@ -63,6 +63,8 @@ export interface AppApproval {
   clientId: string
   /** Whether the app receives its code on the person's own computer. */
   loopback: boolean
+  /** What the app calls itself, which nobody checked; `null` when that is `name`. */
+  selfName: string | null
   password: string
 }
 
@@ -266,7 +268,7 @@ export function createApiTokens(
       return { token, secret }
     },
 
-    async approve(c, userId, { password, name, clientId, loopback }) {
+    async approve(c, userId, { password, name, clientId, loopback, selfName }) {
       const { id } = await issue(c, password, {
         id: uuidV7(),
         userId,
@@ -274,6 +276,7 @@ export function createApiTokens(
         access: ApiTokenAccess.READ,
         oauthClientId: clientId,
         oauthLoopback: loopback,
+        oauthClientName: selfName,
         expiresAt: apiTokenExpiresAt(now(), APP_APPROVAL_DAYS)!,
       }, AuthAuditEventType.APP_APPROVED)
       return id

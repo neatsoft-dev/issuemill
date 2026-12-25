@@ -749,7 +749,8 @@ CREATE INDEX idx_notifications_unread_created_at ON notifications (created_at) W
 -- a hash, only reads, always expires, and names no group, since it covers all of its person's. The
 -- client's own tokens are in `mcp_oauth`, and each names this row as its subject. `oauth_loopback`
 -- says that the client receives its code on the person's own device; such an approval replaces no
--- other one, since two devices then share one client id.
+-- other one, since two devices then share one client id. `oauth_client_name` is the unchecked name
+-- the client gives itself (migration t_2026_12_25_094434_approved_app_names.sql).
 CREATE TABLE api_tokens (
     id UUID PRIMARY KEY,
     user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -763,6 +764,7 @@ CREATE TABLE api_tokens (
     revoked_at TIMESTAMPTZ,
     oauth_client_id TEXT,
     oauth_loopback BOOLEAN,
+    oauth_client_name VARCHAR(100),
     CONSTRAINT api_tokens_token_hash_key UNIQUE (token_hash),
     CONSTRAINT api_tokens_name_check CHECK (length(btrim(name)) BETWEEN 1 AND 60),
     CONSTRAINT api_tokens_access_check CHECK (access IN (1, 2)),
@@ -776,7 +778,9 @@ CREATE TABLE api_tokens (
         CHECK ((oauth_client_id IS NULL) = (oauth_loopback IS NULL)),
     CONSTRAINT api_tokens_oauth_read_only_check CHECK (oauth_client_id IS NULL OR access = 1),
     CONSTRAINT api_tokens_oauth_group_check
-        CHECK ((oauth_client_id IS NULL) = (group_id IS NOT NULL))
+        CHECK ((oauth_client_id IS NULL) = (group_id IS NOT NULL)),
+    CONSTRAINT api_tokens_oauth_client_name_check
+        CHECK (oauth_client_name IS NULL OR oauth_client_id IS NOT NULL)
 );
 
 -- A person's list of tokens, newest first.

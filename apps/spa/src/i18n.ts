@@ -14,7 +14,8 @@ import errors from "@i18n/errors/en.ts"
 import { LANGUAGES } from "@domain/identity"
 import { type CatalogList, createLanguages, keptLanguage } from "@platform/i18n.ts"
 import type { MessageValues } from "@spy4x/platform/universal/i18n"
-import { type ErrorAnswer, errorText, fieldText } from "@ui/message.ts"
+import { type ErrorAnswer, errorText, fieldText, type Message } from "@ui/message.ts"
+import { isProxyAnswer, isUnreachable, ReadRefused } from "@spy4x/realtime/read-cache"
 
 /** The English catalogs, in the order every language module lists its own. */
 export const ENGLISH: CatalogList = [ui, system, signals, charts, own, errors]
@@ -61,4 +62,13 @@ export function refusedField(cause: unknown, field: string): string | null {
 /** A refusal of the API in the language the page shows now ({@link errorText}). */
 export function apiErrorText(error: ErrorAnswer): string {
   return errorText(languages.translator.peek(), error)
+}
+
+/**
+ * What a call that threw says: that the server cannot be reached, a refused read's own reason (a
+ * {@link ReadRefused}), else `fallback`. Never the browser's words, such as "Failed to fetch".
+ */
+export function failureMessage(cause: unknown, fallback: Message): Message {
+  if (isUnreachable(cause) || isProxyAnswer(cause)) return `GroupInvitations.unreachable`
+  return cause instanceof ReadRefused ? String(cause.failure) || fallback : fallback
 }

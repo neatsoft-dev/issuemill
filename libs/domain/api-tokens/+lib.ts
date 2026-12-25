@@ -52,11 +52,27 @@ export enum ApiTokenAccess {
 /** The one OAuth scope of the MCP endpoint: every tool there only reads. */
 export const MCP_READ_SCOPE = "read"
 
+/** What a list says about an app a person approved over OAuth, next to its name. */
+export interface ApprovedApp {
+  /** The address the app publishes, or the Client ID of the person's own credentials, a UUID. */
+  clientId: string
+  /**
+   * The host the app publishes its own address on, or the one its credentials send the person back
+   * to; `null` once those credentials are deleted.
+   */
+  host: string | null
+  /** The name the app gives itself, which nobody checked; `null` when it has no other. */
+  selfName: string | null
+}
+
 /** One token, or one approved app, as its owner's list shows it. Never its secret. */
 export interface ApiToken {
   /** A UUID. */
   id: string
+  /** The name the person gave the token, or an app's verified host or its credentials' name. */
   name: string
+  /** Set when this is an approved app; left out for a personal token, and by older saved copies. */
+  app?: ApprovedApp
   /** `null` for an approved app, which reads in all of its person's groups. */
   groupId: string | null
   /** The group's name, for the list; `null` for an approved app. */

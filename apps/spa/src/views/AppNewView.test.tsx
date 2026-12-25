@@ -1,0 +1,302 @@
+/**
+ * The page that connects an app, drawn by the real view over a real store with a fake API: what the
+ * screen's own tests cannot show is who gets the form, that the secret is gone after leaving, and
+ * when leaving asks first.
+ */
+import { expect } from "@std/expect"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "@std/testing/bdd"
+import { Window } from "happy-dom"
+import { render } from "preact"
+import { act } from "preact/test-utils"
+import { Router } from "wouter-preact"
+import { memoryLocation } from "wouter-preact/memory-location"
+import type { AppCredentialsCreateRequest } from "@domain/api-tokens"
+import { type SignInMethod, type User, UserRole } from "@domain/identity"
+import { guardNavigate } from "@platform/leave.ts"
+import { ENGLISH } from "@ui/i18n-testing.ts"
+import { APP_CREDENTIALS_MESSAGES } from "@ui/app-credentials.tsx"
+import { createAppCredentialsStore } from "../state/app-credentials.ts"
+import { leaveGuard } from "../state/leave.ts"
+import { sessionState } from "../state/session.ts"
+import type { SignInMethodsHttp } from "../state/sign-in-methods.ts"
+import { AppNewView } from "./AppNewView.tsx"
+
+const window = new Window({ url: `http://app.localhost/apps/new` })
+const own = {
+  document: globalThis.document,
+  Element: globalThis.Element,
+  FormData: globalThis.FormData,
+  getComputedStyle: globalThis.getComputedStyle,
+  HTMLAnchorElement: globalThis.HTMLAnchorElement,
+  location: globalThis.location,
+  window: globalThis.window,
+}
+
+beforeAll(() => {
+  Object.assign(globalThis, {
+    document: window.document,
+    // The leave guard asks what was clicked.
+    Element: window.Element,
+    FormData: window.FormData,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    HTMLAnchorElement: window.HTMLAnchorElement,
+    location: window.location,
+    window,
+  })
+})
+
+afterAll(async () => {
+  Object.assign(globalThis, own)
+  await window.happyDOM.close()
+})
+
+let root: HTMLElement | null = null
+
+beforeEach(() => {
+  signInAs(UserRole.OPERATOR)
+})
+
+afterEach(async () => {
+  if (root) await act(() => render(null, root!))
+  document.body.innerHTML = ``
+  root = null
+  sessionState.value = { ...sessionState.value, user: null }
+  await act(() => {
+    window.dispatchEvent(new window.Event(`online`))
+  })
+})
+
+function signInAs(role: UserRole): void {
+  sessionState.value = { ...sessionState.value, user: { id: 7, role } as User }
+}
+
+const SECRET = `shown-once-secret`
+const credentials = {
+  id: `0197a3c2-5b1e-7f04-8ae4-b1ee5d111009`,
+  name: `Gemini`,
+  redirectUri: `https://oauth.example.com/callback`,
+  createdAt: `2026-10-04T10:00:00.000Z`,
+}
+const PASSWORD: SignInMethod[] = [{ kind: `password` } as SignInMethod]
+
+/**
+ * The page at `/apps/new` for an account with these sign-in methods; `null`: they cannot be read. With
+ * `lost` the answer to a create never arrives; otherwise it arrives once `answered` settles.
+ */
+async function page(
+  {
+    kinds = PASSWORD as SignInMethod[] | null,
+    copy = (): boolean => true,
+    lost = false,
+    answered = Promise.resolve(),
+  } = {},
+) {
+  const sent: AppCredentialsCreateRequest[] = []
+  const store = createAppCredentialsStore({
+    list: () => Promise.resolve({ ok: true, data: { credentials: [] } }),
+    create: async (request) => {
+      sent.push(request)
+      if (lost) throw new TypeError(`Failed to fetch`)
+      await answered
+      return { ok: true, data: { credentials, secret: SECRET } }
+    },
+    remove: () => Promise.resolve({ ok: true, data: null }),
+  })
+  const methods = {
+    list: () =>
+      Promise.resolve(
+        kinds === null
+          ? { ok: false, error: `No` }
+          : { ok: true, methods: kinds, emailLink: false },
+      ),
+  } as unknown as SignInMethodsHttp
+  const location = memoryLocation({ path: `/apps/new`, record: true })
+  root = document.createElement(`div`)
+  document.body.append(root)
+  await act(() =>
+    render(
+      <Router hook={location.hook}>
+        <AppNewView store={store} methods={methods} copy={copy} />
+      </Router>,
+      root!,
+    )
+  )
+  // The sign-in methods are read once the page is on screen.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  return { store, sent, location }
+}
+
+function find(selector: string): HTMLElement {
+  const element = document.querySelector<HTMLElement>(selector)
+  if (!element) throw new Error(`nothing matches ${selector}`)
+  return element
+}
+
+const count = (selector: string) => document.querySelectorAll(selector).length
+
+async function click(element: HTMLElement): Promise<void> {
+  await act(async () => {
+    element.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+async function type(name: string, value: string): Promise<void> {
+  const field = find(`[name=${name}]`) as HTMLInputElement
+  field.value = value
+  await act(() => {
+    field.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+  })
+}
+
+async function create(): Promise<void> {
+  await type(`name`, `Gemini`)
+  await type(`redirectUri`, credentials.redirectUri)
+  await type(`password`, `correct horse`)
+  await act(async () => {
+    find(`[name=name]`).closest(`form`)!.dispatchEvent(
+      new window.SubmitEvent(`submit`, { bubbles: true, cancelable: true }) as unknown as Event,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+const dialogButton = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>(`dialog button`)]
+    .find((button) => button.textContent?.trim() === label)!
+
+describe(`AppNewView`, () => {
+  it(`gives the address of the server the app is served from`, async () => {
+    await page()
+    expect(find(`[data-e2e=app-address]`).textContent)
+      .toContain(`http://app.localhost/api/mcp`)
+  })
+
+  it(`leaves at once on Done when the secret was copied, and keeps it in no store, storage or address`, async () => {
+    const { store, sent, location } = await page()
+    await create()
+    expect(sent.length).toBe(1)
+    expect(find(`[data-e2e=app-client-secret]`).textContent).toContain(SECRET)
+
+    await click(find(`[data-e2e=app-client-secret] button`))
+    await click(find(`[data-e2e=app-done]`))
+    expect(location.history).toEqual([`/apps/new`, `/profile/api-tokens`])
+    const kept = Object.values(store).map((part) => typeof part === `function` ? null : part.value)
+    const places = [kept, location.history, { ...localStorage }, { ...sessionStorage }]
+    expect(JSON.stringify(places)).not.toContain(SECRET)
+  })
+
+  it(`asks on Done while the secret was never copied, whatever else was`, async () => {
+    const { location } = await page({ copy: () => false })
+    await create()
+    await click(find(`[data-e2e=app-client-id] button`))
+    await click(find(`[data-e2e=app-client-secret] button`))
+    await click(find(`[data-e2e=app-done]`))
+    expect(find(`dialog`).textContent).toContain(`Leave without copying?`)
+    expect(location.history).toEqual([`/apps/new`])
+
+    await click(dialogButton(`Stay`))
+    expect(find(`[data-e2e=app-client-secret]`).textContent).toContain(SECRET)
+    await click(find(`[data-e2e=app-done]`))
+    await click(dialogButton(`Leave`))
+    expect(location.history.at(-1)).toBe(`/profile/api-tokens`)
+  })
+
+  it(`asks before code that leaves through the guard takes an uncopied secret away`, async () => {
+    const { location } = await page()
+    await create()
+    const go = guardNavigate(leaveGuard, location.navigate)
+    await act(() => go(`/runs`))
+    expect(find(`dialog`).textContent).toContain(`Leave without copying?`)
+    expect(location.history).toEqual([`/apps/new`])
+    await click(dialogButton(`Stay`))
+    expect(find(`[data-e2e=app-client-secret]`).textContent).toContain(SECRET)
+    await act(() => go(`/runs`))
+    await click(dialogButton(`Leave`))
+    expect(location.history).toEqual([`/apps/new`, `/runs`])
+  })
+
+  it(`asks before a filled-in form is left, and not before an empty one`, async () => {
+    const { location } = await page()
+    const go = guardNavigate(leaveGuard, location.navigate)
+    await type(`name`, `Gemini`)
+    await act(() => go(`/runs`))
+    expect(find(`dialog`).textContent).toContain(`You haven't created these credentials yet.`)
+    expect(location.history).toEqual([`/apps/new`])
+
+    await click(dialogButton(`Keep editing`))
+    expect((find(`[name=name]`) as HTMLInputElement).value).toBe(`Gemini`)
+    await type(`name`, ``)
+    await act(() => go(`/runs`))
+    expect(location.history).toEqual([`/apps/new`, `/runs`])
+  })
+
+  it(`keeps the secret when the answer arrives while the page asks about leaving`, async () => {
+    const answer = Promise.withResolvers<void>()
+    const { location } = await page({ answered: answer.promise })
+    await create()
+    await act(() => guardNavigate(leaveGuard, location.navigate)(`/runs`))
+    expect(find(`dialog`).textContent).toContain(`You haven't created these credentials yet.`)
+    // Outside `act`, which would draw the emptied form and the new secret as one update.
+    answer.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(location.history).toEqual([`/apps/new`])
+    expect(find(`dialog`).textContent).toContain(`Leave without copying?`)
+  })
+
+  it(`says a lost answer may have created credentials, and shows where to look`, async () => {
+    const { location } = await page({ lost: true })
+    await create()
+    expect(find(`[data-e2e=app-error]`).textContent)
+      .toContain(`The credentials may have been created`)
+    // "You haven't created these credentials yet" would contradict the message, so nothing asks.
+    await click(find(`[data-e2e=app-error-list]`))
+    expect(location.history).toEqual([`/apps/new`, `/profile/api-tokens`])
+  })
+
+  it(`offers a password instead of the form to an account that has none`, async () => {
+    await page({ kinds: [{ kind: `google` } as SignInMethod] })
+    expect(count(`[data-e2e=app-no-password]`)).toBe(1)
+    expect(count(`form`)).toBe(0)
+  })
+
+  it(`shows the form when the sign-in methods cannot be read`, async () => {
+    await page({ kinds: null })
+    expect(count(`form`)).toBe(1)
+  })
+
+  it(`gives a person below operator no form, since approving would refuse them`, async () => {
+    signInAs(UserRole.VIEWER)
+    await page()
+    expect(count(`[data-e2e=app-operator]`)).toBe(1)
+    expect(count(`form`)).toBe(0)
+  })
+
+  it(`refuses a guest at once, and Not now goes back to the profile`, async () => {
+    sessionState.value = {
+      ...sessionState.value,
+      user: { id: 7, guestSince: new Date(`2026-10-21T00:00:00.000Z`) } as User,
+    }
+    try {
+      const { location } = await page()
+      expect(count(`[data-e2e=app-password]`)).toBe(0)
+      await click(find(`[data-e2e=guest-refusal-close]`))
+      expect(location.history.at(-1)).toBe(`/profile/api-tokens`)
+    } finally {
+      sessionState.value = { ...sessionState.value, user: null }
+    }
+  })
+
+  it(`sends nothing while offline and says why under the form`, async () => {
+    const { sent } = await page()
+    await act(() => {
+      window.dispatchEvent(new window.Event(`offline`))
+    })
+    await create()
+    expect(sent).toEqual([])
+    expect(find(`[data-e2e=app-error]`).textContent)
+      .toContain(ENGLISH.t(APP_CREDENTIALS_MESSAGES.offline))
+  })
+})

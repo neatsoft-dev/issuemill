@@ -18,6 +18,7 @@ export const READ_KEYS = {
     `overview:${groupId}:${widgetId}:${request}`,
   billing: (groupId: string) => `billing:${groupId}`,
   apiTokens: "api-tokens",
+  appCredentials: "app-credentials",
   devices: "devices",
   /** Now's overview of `group` (`null`: every group), or one project's page. */
   engineOverview: (project: string | null, group: string | null = null) =>

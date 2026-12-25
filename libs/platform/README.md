@@ -9,5 +9,7 @@ event bus, the cache, tokens) now come from the published `@spy4x/validation` an
 `@spy4x/platform` packages. Add code here only when it is platform-level and not in those
 packages.
 
-Nothing is left here today: the error reporter moved to `@spy4x/platform` too (docs/stack.md,
+- `leave.ts`: `guardNavigate`, a `navigate` that asks first while a page holds unsaved changes.
+
+The error reporter moved to `@spy4x/platform` too (docs/stack.md,
 "Error tracking").

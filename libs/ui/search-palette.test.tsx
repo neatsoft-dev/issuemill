@@ -216,7 +216,7 @@ describe("SearchPalette", () => {
       "Language and region | Your language, and how dates, times and numbers look.",
       "Appearance | How the app looks on this device.",
       "Notifications | Where we notify you when something changes in your groups.",
-      "API tokens | Let a script or an AI assistant read your runs, queue and spend without your password.",
+      "API tokens and apps | Let a script or an AI assistant read your runs, queue and spend without your password.",
       "Delete account | Delete your account and everything only you can see.",
       "Download my data | A ZIP of your profile, groups and notes",
       "Change profile picture | JPEG, PNG, WebP or HEIC, up to 10 MB.",

@@ -52,7 +52,7 @@ export const METADATA_CLIENT = "https://assistant.example.org/client.json"
 export const METADATA_REDIRECT = "https://claude.ai/api/mcp/auth_callback"
 export const LOOPBACK = "http://127.0.0.1:4567/callback"
 /** What that app calls itself: markup, and the name of something it is not. */
-const SELF_NAME = `<img src=x onerror=alert(1)>Issuemill "official"`
+export const SELF_NAME = `<img src=x onerror=alert(1)>Issuemill "official"`
 export const VERIFIER = randomBase64Url(32)
 export const USER_AGENT = "Browser/1.0"
 

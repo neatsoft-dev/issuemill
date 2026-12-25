@@ -61,6 +61,12 @@ export const API_TOKEN_PATHS = {
   new: "/tokens/new",
 } as const
 
+/** Where a person connects an app, such as an AI assistant. */
+export const APP_PATHS = {
+  /** The server's address and the form for a Client ID and secret, then both, shown once. */
+  new: "/apps/new",
+} as const
+
 /** The pages these screens link to. */
 export const SCREEN_PATHS = {
   /**

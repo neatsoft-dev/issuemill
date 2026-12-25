@@ -281,7 +281,7 @@ export default {
   "Reason.TOO_MANY": "This is full. Delete one first.",
   "Reason.TOO_MANY_CHANNELS": "There's no room for more channels. Delete one first.",
   "Reason.TOO_MANY_LINKS": "There's no room for more links. Remove one first.",
-  "Reason.TOO_MANY_TOKENS": "There's no room for more tokens. Revoke one first.",
+  "Reason.TOO_MANY_TOKENS": "There's no room for more tokens or apps. Revoke one first.",
   "Reason.TOO_MANY_CREDENTIALS": "There's no room for more credentials. Delete some first.",
   "Reason.TOO_SOON": "You asked for this less than a day ago. Try again tomorrow.",
   "Reason.TRACKING_OFF": "Tracking links need the website's address.",

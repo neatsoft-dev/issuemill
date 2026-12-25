@@ -277,6 +277,61 @@ describe(`Duplicate on an open note`, () => {
   }
 })
 
+describe(`Leaving with a keyboard shortcut`, () => {
+  it(`asks before "g r" loses unsaved text, and stays where it was`, async () => {
+    await openPage(`/notes/${NOTE}`)
+    await typeTitle(`Groceries for Friday`)
+
+    await act(() => {
+      // A letter typed in a field is text, not a shortcut.
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      for (const key of [`g`, `r`]) {
+        document.dispatchEvent(
+          new window.KeyboardEvent(`keydown`, {
+            key,
+            code: `Key${key.toUpperCase()}`,
+            bubbles: true,
+          }) as unknown as Event,
+        )
+      }
+    })
+    expect(question()).not.toBeNull()
+    await answer(`Stay`)
+
+    expect(path()).toBe(`/notes/${NOTE}`)
+    expect(title().value).toBe(`Groceries for Friday`)
+  })
+})
+
+describe(`Leaving from the command palette`, () => {
+  for (const label of [`Go to runs`, `Sign out`]) {
+    it(`asks before "${label}" loses unsaved text, and stays where it was`, async () => {
+      await openPage(`/notes/${NOTE}`)
+      await typeTitle(`Groceries for Friday`)
+
+      await act(() => {
+        document.dispatchEvent(
+          new window.KeyboardEvent(`keydown`, {
+            key: `k`,
+            code: `KeyK`,
+            ctrlKey: true,
+            bubbles: true,
+          }) as unknown as Event,
+        )
+      })
+      await click(
+        [...document.querySelectorAll<HTMLElement>(`[data-e2e=palette] [role=option]`)]
+          .find((option) => option.textContent?.includes(label))!,
+      )
+      expect(question()).not.toBeNull()
+      await answer(`Stay`)
+
+      expect(path()).toBe(`/notes/${NOTE}`)
+      expect(title().value).toBe(`Groceries for Friday`)
+    })
+  }
+})
+
 describe(`Choosing another group`, () => {
   for (const [name, at] of [[`an open note`, `/notes/${NOTE}`], [`a new note`, `/notes/new`]]) {
     it(`keeps the group and the unsaved text of ${name} when the person stays`, async () => {

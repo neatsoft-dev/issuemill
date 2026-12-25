@@ -31,11 +31,13 @@
 
 import type postgres from "postgres"
 import { newOpaqueToken, sha256Hex } from "@spy4x/platform/tokens"
+import { isUuid } from "@spy4x/platform/universal/uuid"
 import {
   API_TOKEN_PREFIX,
   API_TOKENS_MAX,
   type ApiToken,
   ApiTokenAccess,
+  type ApprovedApp,
   isApiTokenFormat,
 } from "@domain/api-tokens"
 import { AuthAuditEventType, type UserMFAStatus } from "@domain/identity"
@@ -142,8 +144,10 @@ export type ApiTokenCreateOutcome =
 
 /**
  * The fields a new row is written with: a personal token's hash and group, or the client of an OAuth
- * approval, which only reads, always expires and names no group. `oauthLoopback` says that the client receives its code on the person's own
- * device: two devices then share one client id, so such an approval never replaces another.
+ * approval, which only reads, always expires and names no group. `oauthLoopback` says that the
+ * client receives its code on the person's own device: two devices then share one client id, so such
+ * an approval never replaces another. `oauthClientName` is the name the client gives itself, when it
+ * differs from `name`.
  */
 export type ApiTokenRowInput =
   & {
@@ -158,6 +162,7 @@ export type ApiTokenRowInput =
       hash: string
       oauthClientId?: never
       oauthLoopback?: never
+      oauthClientName?: never
       expiresAt: Date | null
     }
     | {
@@ -166,11 +171,19 @@ export type ApiTokenRowInput =
       hash?: never
       oauthClientId: string
       oauthLoopback: boolean
+      oauthClientName?: string | null
       expiresAt: Date
     }
   )
 
-interface ApiTokenRow {
+/** What {@link approvedApp} reads: {@link approvedAppColumns} of one row. */
+interface ApprovedAppRow {
+  oauthClientId: string | null
+  oauthClientName: string | null
+  redirectUri: string | null
+}
+
+interface ApiTokenRow extends ApprovedAppRow {
   id: string
   name: string
   groupId: string | null
@@ -188,12 +201,13 @@ export interface ApiTokenRows {
    * live group there or already holds {@link API_TOKENS_MAX} live tokens. Run it inside a
    * transaction: it locks the person's `users` row, so two creates cannot both take the last slot.
    * An approval names no group, and does not count those it would replace, so an app can be approved
-   * again at the limit.
+   * again at the limit, and none counts that {@link ApiTokenRows.listLive} leaves out.
    */
   create(input: ApiTokenRowInput): Promise<ApiTokenCreateOutcome>
   /**
    * The person's live tokens and approvals, newest first: not revoked, not expired, and a token's
-   * group not deleted.
+   * group not deleted. An app approved again shows once, as the approval that works: the newer one
+   * replaces it when used.
    */
   listLive(userId: number): Promise<ApiToken[]>
   /**
@@ -202,6 +216,9 @@ export interface ApiTokenRows {
    * {@link AuthAuditEventType.APP_REVOKED} row per approval, for its owner, naming the token and
    * `reason`, in one statement: both are kept or neither is. Answers how many it revoked, so 0 for
    * another person's token or a missing one.
+   *
+   * A live approval named by `tokenId` ends with every other one a list shows as the same app
+   * ({@link sameApp}), so the code of a newer approval gets nothing either.
    */
   revoke(
     scope: ApiTokenRevokeScope,
@@ -300,6 +317,7 @@ export function apiTokenRows(sql: postgres.Sql | postgres.TransactionSql): ApiTo
           AND groups.deleted_at IS NULL
           AND api_tokens.revoked_at IS NULL
           AND (api_tokens.expires_at IS NULL OR api_tokens.expires_at > now())
+          AND NOT ${waitsForUse(sql, sql`api_tokens`, sql`now()`)}
           AND NOT (api_tokens.oauth_loopback IS FALSE
             AND api_tokens.oauth_client_id IS NOT DISTINCT FROM ${replacing})
       `
@@ -307,14 +325,16 @@ export function apiTokenRows(sql: postgres.Sql | postgres.TransactionSql): ApiTo
       const [row] = await sql<ApiTokenRow[]>`
         WITH inserted AS (
           INSERT INTO api_tokens (id, user_id, group_id, name, token_hash, oauth_client_id,
-            oauth_loopback, access, expires_at)
+            oauth_loopback, oauth_client_name, access, expires_at)
           VALUES (${input.id}, ${input.userId}, ${input.groupId ?? null}, ${input.name},
             ${input.hash ?? null}, ${input.oauthClientId ?? null},
-            ${input.oauthLoopback ?? null}, ${input.access}, ${input.expiresAt})
+            ${input.oauthLoopback ?? null}, ${input.oauthClientName ?? null}, ${input.access},
+            ${input.expiresAt})
           RETURNING *
         )
         SELECT inserted.id, inserted.name, inserted.group_id, groups.name AS group_name,
-          inserted.access, inserted.created_at, inserted.expires_at, inserted.last_used_at
+          inserted.access, inserted.created_at, inserted.expires_at, inserted.last_used_at,
+          ${approvedAppColumns(sql, sql`inserted`)}
         FROM inserted LEFT JOIN groups ON groups.id = inserted.group_id
       `
       return { created: toApiToken(row) }
@@ -323,13 +343,15 @@ export function apiTokenRows(sql: postgres.Sql | postgres.TransactionSql): ApiTo
     async listLive(userId) {
       const rows = await sql<ApiTokenRow[]>`
         SELECT api_tokens.id, api_tokens.name, api_tokens.group_id, groups.name AS group_name,
-          api_tokens.access, api_tokens.created_at, api_tokens.expires_at, api_tokens.last_used_at
+          api_tokens.access, api_tokens.created_at, api_tokens.expires_at, api_tokens.last_used_at,
+          ${approvedAppColumns(sql, sql`api_tokens`)}
         FROM api_tokens
         LEFT JOIN groups ON groups.id = api_tokens.group_id
         WHERE api_tokens.user_id = ${userId}
           AND groups.deleted_at IS NULL
           AND api_tokens.revoked_at IS NULL
           AND (api_tokens.expires_at IS NULL OR api_tokens.expires_at > now())
+          AND NOT ${waitsForUse(sql, sql`api_tokens`, sql`now()`)}
         ORDER BY api_tokens.created_at DESC, api_tokens.id
       `
       return rows.map(toApiToken)
@@ -351,7 +373,10 @@ export function apiTokenRows(sql: postgres.Sql | postgres.TransactionSql): ApiTo
           UPDATE api_tokens SET revoked_at = now()
           WHERE revoked_at IS NULL
             AND (${userId}::int IS NULL OR user_id = ${userId})
-            AND (${tokenId}::uuid IS NULL OR id = ${tokenId})
+            AND (${tokenId}::uuid IS NULL OR id = ${tokenId} OR EXISTS (
+              SELECT 1 FROM api_tokens other
+              WHERE other.id = ${tokenId} AND ${sameApp(sql, sql`api_tokens`, sql`now()`)}
+            ))
             AND (${groupId}::uuid IS NULL OR group_id = ${groupId})
             AND (${approvalId}::uuid IS NULL OR id = ${approvalId})
             AND (${oauthClientId}::text IS NULL OR oauth_client_id = ${oauthClientId})
@@ -439,6 +464,63 @@ export function apiTokenRows(sql: postgres.Sql | postgres.TransactionSql): ApiTo
 }
 
 /**
+ * Whether the rows `token` and `other` are one app to the person who approved it: both live at
+ * `now`, for the same client, and neither a loopback approval, which belongs to one of several
+ * devices. `token` is the name an `api_tokens` row goes by, here and below.
+ */
+function sameApp(
+  sql: postgres.Sql | postgres.TransactionSql,
+  token: postgres.PendingQuery<postgres.Row[]>,
+  now: postgres.PendingQuery<postgres.Row[]>,
+): postgres.PendingQuery<postgres.Row[]> {
+  return sql`
+    other.user_id = ${token}.user_id AND other.oauth_client_id = ${token}.oauth_client_id
+      AND other.oauth_loopback IS FALSE AND ${token}.oauth_loopback IS FALSE
+      AND other.revoked_at IS NULL AND ${token}.revoked_at IS NULL
+      AND other.expires_at > ${now} AND ${token}.expires_at > ${now}
+  `
+}
+
+/**
+ * Whether the row `token` is a live approval behind an earlier one of the {@link sameApp}. The
+ * earlier one works until the newer is used, so a list shows that one and leaves this one out.
+ */
+function waitsForUse(
+  sql: postgres.Sql | postgres.TransactionSql,
+  token: postgres.PendingQuery<postgres.Row[]>,
+  now: postgres.PendingQuery<postgres.Row[]>,
+): postgres.PendingQuery<postgres.Row[]> {
+  return sql`EXISTS (
+    SELECT 1 FROM api_tokens other
+    WHERE ${sameApp(sql, token, now)}
+      AND (other.created_at, other.id) < (${token}.created_at, ${token}.id)
+  )`
+}
+
+/** The columns of {@link ApprovedAppRow} over `token`. */
+function approvedAppColumns(
+  sql: postgres.Sql | postgres.TransactionSql,
+  token: postgres.PendingQuery<postgres.Row[]>,
+): postgres.PendingQuery<postgres.Row[]> {
+  return sql`
+    ${token}.oauth_client_id, ${token}.oauth_client_name,
+    (
+      SELECT redirect_uri FROM app_credentials
+      WHERE app_credentials.user_id = ${token}.user_id
+        AND app_credentials.id::text = lower(${token}.oauth_client_id)
+    ) AS redirect_uri
+  `
+}
+
+/** What a list says about the app a row approves; left out for a personal token. */
+function approvedApp(row: ApprovedAppRow): { app?: ApprovedApp } {
+  const { oauthClientId: clientId, oauthClientName: selfName } = row
+  if (clientId === null) return {}
+  const address = isUuid(clientId) ? row.redirectUri : clientId
+  return { app: { clientId, host: address && new URL(address).host, selfName } }
+}
+
+/**
  * The SQL expression of a token audit row's `identifier`, over the columns of one `api_tokens` row:
  * `<id> group=<group id> access=<read|write>[ reason=<reason>] name=<name>`, with `group=all` for an
  * approval. At most 190 characters, inside the column's 320.
@@ -473,5 +555,6 @@ function toApiToken(row: ApiTokenRow): ApiToken {
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.expiresAt?.toISOString() ?? null,
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    ...approvedApp(row),
   }
 }

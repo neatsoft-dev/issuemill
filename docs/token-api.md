@@ -5,7 +5,7 @@ password. The API covers notes for now: list them, read one, and create one.
 
 ## Quick start
 
-1. In the app, open **Profile → API tokens** and press **New token**. Pick the group, the access
+1. In the app, open **Profile → API tokens and apps** and press **New token**. Pick the group, the access
    and how long it lasts, enter your password and press **Create token**.
 2. Copy the token. It is shown once.
 3. Find the group's id: open the group in the app. The address reads `/groups/<group-id>/…`, and
@@ -47,7 +47,7 @@ The answer is the first page of notes:
   settings, and read it from an environment variable, as the examples do.
 - Send it only in the `Authorization` header. Never put it in an address, a query string, code you
   commit, a chat or a support ticket. Nobody from the service will ask you for it.
-- If a token leaks, revoke it in **Profile → API tokens**. It stops working at once. Then create a
+- If a token leaks, revoke it in **Profile → API tokens and apps**. It stops working at once. Then create a
   new one.
 
 ## Your token
@@ -246,6 +246,14 @@ second time (`ApprovalOAuthStore`, `apps/api/services/mcp-oauth-store.ts`). Appr
 again replaces the earlier approval once the new one is exchanged for tokens. A client on the
 person's own computer (`oauth_loopback`) never replaces and is never replaced, because two computers
 share its client id.
+
+The profile and the admin panel list approvals among the tokens. In the profile's list each has an
+`app` field: `clientId` is the client's id, `host` is that of the client's metadata address, or the
+one a person's own credentials send people back to, and `selfName` is the name the client gives
+itself in its metadata document (`api_tokens.oauth_client_name`). Nobody has checked that name, so it is kept only when it differs
+from the row's name, and no mail or audit row shows it. An approval waiting to replace an earlier one
+stays out of the profile's list until the app uses it, so one app is one row. Revoking that row also
+ends the waiting approval.
 
 The authorization server (`apps/api/routes/mcp-oauth.ts`) is `@spy4x/server/mcp-oauth` at the web
 app's root, on the paths of `libs/platform/oauth-paths.ts`. `GET /authorize` only draws the page,

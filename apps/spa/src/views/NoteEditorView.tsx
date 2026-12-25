@@ -14,8 +14,9 @@ import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
 import { tagsStore } from "../state/tags.ts"
 import { selectionStore } from "../state/selection.ts"
+import { leaveGuard } from "../state/leave.ts"
 import { OfflineStatus } from "../modules.ts"
-import { createLeaveGuard, UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
+import { UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
 import { pageHeading } from "@spy4x/preact-system/route-announcer"
 import { isSpaPath } from "./spa-paths.ts"
 import { personName } from "./note-people.ts"
@@ -31,9 +32,6 @@ import { isolate } from "@spy4x/preact-ui/bdi"
 
 /** The palette's commands of the open note page, those it offers now; `null` on any other page. */
 export const noteEditorPageActions = signal<NotePageActions | null>(null)
-
-/** Leaving the open note from code goes through this: with unsaved text, the page asks first. */
-export const noteLeaveGuard = createLeaveGuard()
 
 /** Downloads `url`: an image opens in a new tab (it is served inline), any other file saves. */
 function openDownload(url: string, type: string): void {
@@ -128,7 +126,7 @@ export function NoteEditorView({ noteId = null }: { noteId?: string | null }) {
         afterPalette(
           document,
           () =>
-            noteLeaveGuard.navigate(() => {
+            leaveGuard.navigate(() => {
               const before = store.editing.value
               if (!saved) return
               void duplicateNote(t, saved, {
@@ -138,7 +136,7 @@ export function NoteEditorView({ noteId = null }: { noteId?: string | null }) {
                 navigate: (to) =>
                   store.editing.value === before
                     ? navigate(to)
-                    : noteLeaveGuard.navigate(() => navigate(to)),
+                    : leaveGuard.navigate(() => navigate(to)),
                 toasts,
               })
             }),
@@ -269,7 +267,7 @@ export function NoteEditorView({ noteId = null }: { noteId?: string | null }) {
         when={store.unsaved.value}
         owns={(url) => isSpaPath(url.pathname)}
         navigate={navigate}
-        leaveGuard={noteLeaveGuard}
+        leaveGuard={leaveGuard}
         labels={{
           message: t.t(`NoteEditorView.unsaved`),
         }}
