@@ -158,7 +158,7 @@ export function retroReads(
 ): Pick<RetroDeps, `ownPause` | `groupHold` | `lastRetro` | `retroTries` | `alone`> {
   return {
     // Holds one connection while `work` queries on another, so the pool needs two. The key names
-    // the schema, as `lockTick`'s does: an advisory lock spans the database.
+    // the schema, as `withTickLock`'s does: an advisory lock spans the database.
     alone: async <T>(work: () => Promise<T>) => {
       const outcome = await sql.begin(async (tx) => {
         const [{ locked }] = await tx<{ locked: boolean }[]>`

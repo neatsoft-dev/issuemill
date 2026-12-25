@@ -1,7 +1,8 @@
 /**
  * The queue, built from the plan and GitHub: the old engine's `requeueWaiting`, `replan` (when
  * `replanReason` in `plan.ts` gives a reason), `queueBlockers` and `syncExclusive`
- * (`src/agent-queue.ts`, every tick), on the queue rows in memory. The tick writes the rows it changed in its own transaction.
+ * (`src/agent-queue.ts`, every tick), on the queue rows in memory. The tick writes the rows it
+ * changed in its save step.
  *
  * @module
  */

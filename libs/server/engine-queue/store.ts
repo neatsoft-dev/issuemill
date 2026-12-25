@@ -104,29 +104,7 @@ export async function saveItem(
       updated_at = excluded.updated_at`
 }
 
-/** Postgres's code for a write that lost to one committed after the transaction first read. */
-const SERIALIZATION_FAILURE = `40001`
-
-/**
- * Runs `write` in a savepoint of the pass's `tx`, for a write that must not lose the pass. A row
- * that changed after the pass first read (a run settled it, a planning run re-ranked it) refuses the
- * write; that write alone is undone, `tx` stays usable, the row stays as the later writer left it,
- * and the next pass reads it. Answers what `write` answered, or `null` when it was undone. Any other
- * error is thrown.
- */
-export async function unlessChanged<T>(
-  tx: postgres.TransactionSql,
-  write: (inner: postgres.TransactionSql) => Promise<T>,
-): Promise<T | null> {
-  try {
-    return await tx.savepoint(write) as T
-  } catch (error) {
-    if ((error as { code?: string }).code !== SERIALIZATION_FAILURE) throw error
-    return null
-  }
-}
-
-/** The line of a pass that left `issue`'s row as a later writer changed it ({@link unlessChanged}). */
+/** The line of a pass that left `issue`'s row as a later writer changed it. */
 export const keptLine = (issue: string) => `kept ${issue} as it changed during the pass`
 
 /**
@@ -139,8 +117,7 @@ export const keptLine = (issue: string) => `kept ${issue} as it changed during t
  * as that writer left it, and is never inserted again. An item new to the pass (`updatedAt` is
  * `null`) updates the row the pass itself inserted at `now`, else inserts one; a row another writer
  * made for that issue wins. Only a terminal row omitted by readItems can be reused, with the
- * new item's clean run state. Runs through {@link unlessChanged}, as a REPEATABLE READ pass refuses a
- * write to a row committed after its first read. Answers whether the row was saved.
+ * new item's clean run state. Answers whether the row was saved.
  */
 export async function saveUnlessChanged(
   tx: postgres.TransactionSql,
@@ -150,32 +127,30 @@ export async function saveUnlessChanged(
 ): Promise<boolean> {
   const claimed = item.status === QueueStatus.Claimed
   const clear = !claimed && (item.status === QueueStatus.Dropped || clearHandoff)
-  return await unlessChanged(tx, async (inner) => {
-    const updated = await inner`
-      UPDATE queue_items SET title = ${item.title}, source = ${item.source}, rank = ${item.rank},
-        status = CASE WHEN ${claimed}::boolean THEN status ELSE ${item.status}::int2 END,
-        reason = ${item.reason}, waits_on = ${item.waitsOn}::text[],
-        exclusive = ${item.exclusive},
-        handoff = CASE WHEN ${clear}::boolean THEN NULL ELSE handoff END,
-        watches = CASE WHEN ${clear}::boolean THEN NULL ELSE watches END, updated_at = ${now}
-      WHERE id = ${item.id} AND updated_at IN (${item.updatedAt ?? now}, ${now})`
-    if (updated.count > 0) return true
-    if (item.updatedAt !== null) return false
-    const inserted = await inner`
-      INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason, waits_on,
-        exclusive, planned_at, updated_at)
-      VALUES (${item.id}, ${item.issue}, ${item.project}, ${item.title}, ${item.source},
-        ${item.rank}, ${item.status}, ${item.reason}, ${item.waitsOn}::text[],
-        ${item.exclusive}, ${now}, ${now})
-      ON CONFLICT (issue) DO UPDATE SET title = excluded.title, source = excluded.source,
-        rank = excluded.rank, status = excluded.status, reason = excluded.reason,
-        waits_on = excluded.waits_on, exclusive = excluded.exclusive, planned_at = excluded.planned_at,
-        updated_at = excluded.updated_at, handoff = NULL, watches = NULL, merges = NULL,
-        attempts = 0, run_id = NULL, lease_until = NULL, last_run_status = NULL
-      WHERE queue_items.status IN (${QueueStatus.Done}, ${QueueStatus.Dropped})
-        AND queue_items.updated_at < ${new Date(now.getTime() - TICK_KEEP_MS)}`
-    return inserted.count > 0
-  }) ?? false
+  const updated = await tx`
+    UPDATE queue_items SET title = ${item.title}, source = ${item.source}, rank = ${item.rank},
+      status = CASE WHEN ${claimed}::boolean THEN status ELSE ${item.status}::int2 END,
+      reason = ${item.reason}, waits_on = ${item.waitsOn}::text[],
+      exclusive = ${item.exclusive},
+      handoff = CASE WHEN ${clear}::boolean THEN NULL ELSE handoff END,
+      watches = CASE WHEN ${clear}::boolean THEN NULL ELSE watches END, updated_at = ${now}
+    WHERE id = ${item.id} AND updated_at IN (${item.updatedAt ?? now}, ${now})`
+  if (updated.count > 0) return true
+  if (item.updatedAt !== null) return false
+  const inserted = await tx`
+    INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason, waits_on,
+      exclusive, planned_at, updated_at)
+    VALUES (${item.id}, ${item.issue}, ${item.project}, ${item.title}, ${item.source},
+      ${item.rank}, ${item.status}, ${item.reason}, ${item.waitsOn}::text[],
+      ${item.exclusive}, ${now}, ${now})
+    ON CONFLICT (issue) DO UPDATE SET title = excluded.title, source = excluded.source,
+      rank = excluded.rank, status = excluded.status, reason = excluded.reason,
+      waits_on = excluded.waits_on, exclusive = excluded.exclusive, planned_at = excluded.planned_at,
+      updated_at = excluded.updated_at, handoff = NULL, watches = NULL, merges = NULL,
+      attempts = 0, run_id = NULL, lease_until = NULL, last_run_status = NULL
+    WHERE queue_items.status IN (${QueueStatus.Done}, ${QueueStatus.Dropped})
+      AND queue_items.updated_at < ${new Date(now.getTime() - TICK_KEEP_MS)}`
+  return inserted.count > 0
 }
 
 /**
@@ -279,26 +254,25 @@ export async function recordParked(
  * not running: the dispatcher died before the unit started, or the run ended and nothing took the
  * item further. The row is queued again, or blocked at {@link MAX_ATTEMPTS}. Either way it keeps
  * its `run_id`, so the tick still reads a lead's `in-progress` label on the issue as this item's own
- * claim, and its handoff. A claim with no row in `runs` counts as not running. Answers the issues,
- * sorted, or `null` when a claimed row changed after `tx` first read ({@link unlessChanged}): then
- * nothing expires, and the next pass tries again.
+ * claim, and its handoff. A claim with no row in `runs` counts as not running. A claim another
+ * writer changes meanwhile is read again once that writer commits, and left when it no longer
+ * matches. Answers the issues, sorted.
  */
 export async function expireClaims(
   tx: postgres.TransactionSql,
   now: Date,
-): Promise<string[] | null> {
-  const rows = await unlessChanged(tx, async (inner) =>
-    await inner<{ issue: string }[]>`
-      UPDATE queue_items q SET
-        status = CASE WHEN q.attempts + 1 >= ${MAX_ATTEMPTS}::int2 THEN ${QueueStatus.Blocked}::int2
-          ELSE ${QueueStatus.Queued}::int2 END,
-        attempts = q.attempts + 1, reason = 'lease expired', lease_until = NULL, updated_at = ${now}
-      WHERE q.status = ${QueueStatus.Claimed} AND q.lease_until <= ${now}
-        AND NOT EXISTS (
-          SELECT 1 FROM runs r WHERE r.id = q.run_id AND r.status = ${RunStatus.Running}
-        )
-      RETURNING q.issue`)
-  return rows && rows.map((row) => row.issue).sort()
+): Promise<string[]> {
+  const rows = await tx<{ issue: string }[]>`
+    UPDATE queue_items q SET
+      status = CASE WHEN q.attempts + 1 >= ${MAX_ATTEMPTS}::int2 THEN ${QueueStatus.Blocked}::int2
+        ELSE ${QueueStatus.Queued}::int2 END,
+      attempts = q.attempts + 1, reason = 'lease expired', lease_until = NULL, updated_at = ${now}
+    WHERE q.status = ${QueueStatus.Claimed} AND q.lease_until <= ${now}
+      AND NOT EXISTS (
+        SELECT 1 FROM runs r WHERE r.id = q.run_id AND r.status = ${RunStatus.Running}
+      )
+    RETURNING q.issue`
+  return rows.map((row) => row.issue).sort()
 }
 
 /**
@@ -307,13 +281,13 @@ export async function expireClaims(
  * refusal is rare, so its one lookup per pass costs little.
  */
 export async function unrecordedRefusals<T extends Pick<Decision, `project` | `reason`>>(
-  tx: postgres.TransactionSql,
+  sql: postgres.Sql | postgres.TransactionSql,
   decisions: readonly (T & { refusal?: true })[],
 ): Promise<T[]> {
   const kept: T[] = []
   for (const decision of decisions) {
     if (decision.refusal) {
-      const [seen] = await tx`
+      const [seen] = await sql`
         SELECT 1 FROM tick_decisions WHERE kind = ${DecisionKind.Skipped} AND issue IS NULL
           AND project IS NOT DISTINCT FROM ${decision.project} AND reason = ${decision.reason}
          LIMIT 1`
@@ -365,37 +339,46 @@ export async function insertDecisions(
  * {@link saveUnlessChanged} guards on it. A live project's skip is no `tick_decisions` row
  * ({@link insertDecisions}), so this is where the last pass's reason is kept. It reads only rows
  * that are queued or waiting, that a decision names, or that hold a reason to clear. A `kept` row
- * (one a later writer changed, {@link keptLine}) is left out and keeps its last reason. The UPDATE
- * runs in {@link unlessChanged}: if another row changed during the pass it is undone, every reason
- * stays as the last pass left it, and the next pass writes them.
+ * (one a later writer changed, {@link keptLine}) is left out and keeps its last reason, as does
+ * any other row changed during the pass: a row is written only while its `updated_at` is the one in
+ * `versions` (row id → what the pass read) or `now`, the pass's start, which its own writes stamp,
+ * and one the pass never read only while it is not newer than `now`.
  */
 export async function recordSkips(
   tx: postgres.TransactionSql,
   decisions: readonly Decision[],
   kept: ReadonlySet<string>,
+  versions: ReadonlyMap<string, Date | null>,
+  now: Date,
 ): Promise<void> {
   const about = decisions.filter((decision) => decision.issue !== null)
   const stop = decisions.find((decision) =>
     decision.kind === DecisionKind.Stopped && decision.project === null && decision.issue === null
   )
-  await unlessChanged(tx, (inner) =>
-    inner`
+  await tx`
     WITH decided AS (
       SELECT DISTINCT ON (issue) issue, reason
       FROM unnest(${about.map((decision) => decision.issue)}::text[], ${
-      about.map((decision) => decision.kind === DecisionKind.Skipped ? decision.reason : null)
-    }::text[]) WITH ORDINALITY AS d(issue, reason, n)
-      ORDER BY issue, reason IS NULL, n)
+    about.map((decision) => decision.kind === DecisionKind.Skipped ? decision.reason : null)
+  }::text[]) WITH ORDINALITY AS d(issue, reason, n)
+      ORDER BY issue, reason IS NULL, n),
+    read AS (
+      SELECT * FROM unnest(${[...versions.keys()]}::uuid[], ${[
+    ...versions.values(),
+  ]}::timestamptz[])
+        AS r(id, version))
     UPDATE queue_items i SET skip_reason = want.reason
     FROM (
-      SELECT q.id, CASE WHEN decided.issue IS NOT NULL THEN decided.reason
+      SELECT q.id, read.version, CASE WHEN decided.issue IS NOT NULL THEN decided.reason
         WHEN q.status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting})
         THEN ${stop?.reason ?? null}::text END AS reason
       FROM queue_items q LEFT JOIN decided ON decided.issue = q.issue
+        LEFT JOIN read ON read.id = q.id
       WHERE q.issue <> ALL(${[...kept]}::text[]) AND (decided.issue IS NOT NULL
         OR q.skip_reason IS NOT NULL OR q.status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting}))
     ) want
-    WHERE want.id = i.id AND i.skip_reason IS DISTINCT FROM want.reason`)
+    WHERE want.id = i.id AND i.skip_reason IS DISTINCT FROM want.reason
+      AND (i.updated_at = ${now} OR COALESCE(i.updated_at = want.version, i.updated_at < ${now}))`
 }
 
 /** How long the tick keeps inactive history in its working set. */
@@ -520,8 +503,11 @@ export async function saveReleaseSteps(
 }
 
 /** The last plan's hashes and time, or `null` before the first plan. */
-export async function readPlan(tx: postgres.TransactionSql): Promise<PlanState | null> {
-  const [row] = await tx`SELECT focus_hash, milestone_hash, urgent_hash, planned_at FROM queue_plan`
+export async function readPlan(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<PlanState | null> {
+  const [row] =
+    await sql`SELECT focus_hash, milestone_hash, urgent_hash, planned_at FROM queue_plan`
   return row
     ? {
       focus: row.focus_hash,
@@ -663,35 +649,57 @@ export async function checkRules(
   }]))
 }
 
-/** The live projects whose old queue holds no pass has carried into `queue_items` yet. */
+/**
+ * The live projects whose old queue holds no pass has carried into `queue_items` yet, each with
+ * its row's `updated_at`.
+ */
 export async function uncarriedProjects(
   sql: postgres.Sql | postgres.TransactionSql,
-): Promise<Set<string>> {
-  const rows = await sql<{ project: string }[]>`
-    SELECT project FROM queue_projects WHERE NOT shadow AND holds_carried_at IS NULL`
-  return new Set(rows.map((row) => row.project))
-}
-
-/** Records that `projects`' old queue holds were carried at `now`, so no later pass carries them. */
-export async function markHoldsCarried(
-  sql: postgres.Sql | postgres.TransactionSql,
-  projects: ReadonlySet<string>,
-  now: Date,
-): Promise<void> {
-  if (projects.size === 0) return
-  await sql`UPDATE queue_projects SET holds_carried_at = ${now}
-    WHERE project IN ${sql([...projects])} AND holds_carried_at IS NULL`
+): Promise<Map<string, Date>> {
+  const rows = await sql<{ project: string; version: Date }[]>`
+    SELECT project, updated_at AS version FROM queue_projects
+    WHERE NOT shadow AND holds_carried_at IS NULL`
+  return new Map(rows.map((row) => [row.project, row.version]))
 }
 
 /**
- * Takes the tick's lock for the rest of `tx`, or answers false when another tick holds it, so two
- * ticks never build the queue at once. The key names the schema: an advisory lock spans the
+ * Records that `projects`' old queue holds were carried at `now`, so no later pass carries them. A
+ * row changed since {@link uncarriedProjects} read it is left.
+ */
+export async function markHoldsCarried(
+  sql: postgres.Sql | postgres.TransactionSql,
+  projects: ReadonlyMap<string, Date>,
+  now: Date,
+): Promise<void> {
+  for (const [project, version] of projects) {
+    await sql`UPDATE queue_projects SET holds_carried_at = ${now}
+      WHERE project = ${project} AND holds_carried_at IS NULL AND updated_at = ${version}`
+  }
+}
+
+/**
+ * Runs `work` while it holds the tick's lock, or answers `null` when another tick holds it, so two
+ * ticks never build the queue at once. A session lock on a connection of its own: it is held across
+ * the GitHub calls, outside any transaction. The key names the schema: an advisory lock spans the
  * database, and parallel integration tests each run a tick in a schema of their own.
  */
-export async function lockTick(tx: postgres.TransactionSql): Promise<boolean> {
-  const [{ locked }] = await tx<{ locked: boolean }[]>`
-    SELECT pg_try_advisory_xact_lock(hashtext('engine-queue-tick:' || current_schema())) AS locked`
-  return locked
+export async function withTickLock<T>(
+  sql: postgres.Sql,
+  work: () => Promise<T>,
+): Promise<T | null> {
+  const lock = await sql.reserve()
+  try {
+    const [{ locked }] = await lock<{ locked: boolean }[]>`
+      SELECT pg_try_advisory_lock(hashtext('engine-queue-tick:' || current_schema())) AS locked`
+    if (!locked) return null
+    try {
+      return await work()
+    } finally {
+      await lock`SELECT pg_advisory_unlock(hashtext('engine-queue-tick:' || current_schema()))`
+    }
+  } finally {
+    lock.release()
+  }
 }
 
 /** The longest blocker title {@link saveBlockerStates} records: GitHub's own limit is 256. */
@@ -709,10 +717,10 @@ export const RELATED_AT_MS = 10 * 60_000
  * longest ago first, so {@link refreshBlockers} in `build.ts` reads their states too.
  */
 export async function readRelatedTargets(
-  tx: postgres.TransactionSql,
+  sql: postgres.Sql | postgres.TransactionSql,
   limit: number,
 ): Promise<string[]> {
-  const rows = await tx<{ ref: string }[]>`
+  const rows = await sql<{ ref: string }[]>`
     SELECT min(to_issue) AS ref FROM issue_links WHERE kind = 'related' AND open
      GROUP BY lower(to_issue) ORDER BY min(at), lower(to_issue) LIMIT ${limit}`
   return rows.map((row) => row.ref)
@@ -725,8 +733,8 @@ export async function readRelatedTargets(
  * the run page read it with no GitHub call of their own. A ref `states` lacks keeps what was
  * recorded. A link that already says the same is neither written nor locked, so its `at` is when it
  * last changed; only an open "related" link's moves again once {@link RELATED_AT_MS} old. A link a
- * run wrote after `tx` first read (`saveIssueLink` in `engine-runs/store.ts`) is newer and stays as
- * that run wrote it ({@link unlessChanged}). Answers one line per write left.
+ * run wrote after `now`, the pass's start (`saveIssueLink` in `engine-runs/store.ts`), is newer and
+ * stays as that run wrote it. Answers one line per write left.
  */
 export async function saveBlockerStates(
   tx: postgres.TransactionSql,
@@ -734,37 +742,48 @@ export async function saveBlockerStates(
   states: ReadonlyMap<string, { open: boolean; title: string | null }>,
   now: Date,
 ): Promise<string[]> {
-  const lines: string[] = []
   const stale = new Date(now.getTime() - RELATED_AT_MS)
   for (const [ref, state] of states) {
-    const done = await unlessChanged(
-      tx,
-      async (inner) =>
-        await inner`UPDATE issue_links SET open = ${state.open}, at = ${now}
-        WHERE lower(to_issue) = ${ref} AND (open <> ${state.open}
-          OR (kind = 'related' AND open AND at <= ${stale}))`,
-    )
-    if (!done) lines.push(`kept the links to ${ref} as one changed during the pass`)
+    await tx`UPDATE issue_links SET open = ${state.open}, at = ${now}
+      WHERE lower(to_issue) = ${ref} AND at <= ${now} AND (open <> ${state.open}
+        OR (kind = 'related' AND open AND at <= ${stale}))`
   }
-  for (const item of waiting) {
-    for (const ref of item.waitsOn) {
+  const recorded = waiting.flatMap((item) =>
+    item.waitsOn.flatMap((ref) => {
       const state = states.get(ref.toLowerCase())
-      if (!state) continue
-      const title = state.title?.slice(0, BLOCKER_TITLE_MAX) ?? null
-      // An upsert locks the row it conflicts with, which is a write too, so ask first.
-      const done = await unlessChanged(tx, async (inner) =>
-        await inner`
-          INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
-          SELECT ${item.issue}, ${ref}, 'blocked_by', ${state.open}, ${title}, ${now}
-           WHERE NOT EXISTS (SELECT 1 FROM issue_links
-             WHERE lower(from_issue) = lower(${item.issue}) AND lower(to_issue) = lower(${ref})
-               AND kind = 'blocked_by' AND open = ${state.open}
-               AND title IS NOT DISTINCT FROM COALESCE(${title}, title))
-          ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
-          SET open = EXCLUDED.open, title = COALESCE(EXCLUDED.title, issue_links.title),
-            at = EXCLUDED.at`)
-      if (!done) lines.push(`kept the link ${item.issue} → ${ref} as it changed during the pass`)
-    }
+      const title = state?.title?.slice(0, BLOCKER_TITLE_MAX) ?? null
+      return state ? [{ from: item.issue, ref, open: state.open, title }] : []
+    })
+  )
+  for (const { from, ref, open, title } of recorded) {
+    // An upsert locks the row it conflicts with, which is a write too, so ask first.
+    await tx`
+      INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+      SELECT ${from}, ${ref}, 'blocked_by', ${open}, ${title}, ${now}
+       WHERE NOT EXISTS (SELECT 1 FROM issue_links
+         WHERE lower(from_issue) = lower(${from}) AND lower(to_issue) = lower(${ref})
+           AND kind = 'blocked_by' AND open = ${open}
+           AND title IS NOT DISTINCT FROM COALESCE(${title}, title))
+      ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
+      SET open = EXCLUDED.open, title = COALESCE(EXCLUDED.title, issue_links.title),
+        at = EXCLUDED.at
+      WHERE issue_links.at <= ${now}`
   }
-  return lines
+  const newer = await tx<
+    { from: string; to: string; kind: string; open: boolean; title: string }[]
+  >`
+    SELECT lower(from_issue) AS from, lower(to_issue) AS to, kind, open, title FROM issue_links
+     WHERE at > ${now} AND lower(to_issue) = ANY(${[...states.keys()]}::text[])`
+  return [
+    ...[...states].filter(([ref, state]) =>
+      newer.some((link) => link.to === ref && link.open !== state.open)
+    ).map(([ref]) => `kept the links to ${ref} as one changed during the pass`),
+    ...recorded.filter(({ from, ref, open, title }) =>
+      newer.some((link) =>
+        link.kind === `blocked_by` && link.from === from.toLowerCase() &&
+        link.to === ref.toLowerCase() &&
+        (link.open !== open || (title !== null && link.title !== title))
+      )
+    ).map(({ from, ref }) => `kept the link ${from} → ${ref} as it changed during the pass`),
+  ]
 }

@@ -55,7 +55,7 @@ same matches. The initial lists hold at most 201 issue bodies and 101 pull reque
 ## The tick step
 
 At the start of every pass, before the stops (so the list stays fresh while paused or at a limit),
-outside the pass's transaction (so the `gh` calls hold no lock on the queue):
+before the pass takes the tick's lock, with no transaction open during a `gh` call:
 
 1. **The gate.** The read is skipped when the newest `waiting_checks.checked_at` is under 10
    minutes old, or while another pass holds the read's session lock. The

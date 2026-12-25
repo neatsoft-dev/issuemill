@@ -294,31 +294,27 @@ Deno.test(`a refused rename leaves the next alias of that issue renamed, not del
   })
 })
 
-// READ COMMITTED shows the version guard alone; REPEATABLE READ, as the tick runs, refuses with a
-// serialization failure first.
-for (const isolation of [`READ COMMITTED`, `REPEATABLE READ`]) {
-  for (const move of [`rename`, `delete`]) {
-    for (const change of [`changed`, `deleted`]) {
-      Deno.test(`a row ${change} by another writer after the read survives its ${move}, ${isolation}`, async () => {
-        await withSchema(async (sql) => {
-          await register(sql, `old`)
-          await row(sql, `acme/new#5`)
-          if (move === `delete`) await row(sql, `acme/old#5`)
-          const github = ghCli(renamed().exec)
-          const lines = await sql.begin(`ISOLATION LEVEL ${isolation}`, async (tx) => {
-            const { canon } = await repoAliases(tx, github, [])
-            const { moves } = await mergeAliases(tx, await readRows(tx), canon)
-            await (change === `changed`
-              ? sql`UPDATE queue_items SET title = 'theirs', updated_at = ${new Date(0)}
-                  WHERE issue = 'acme/new#5'`
-              : sql`DELETE FROM queue_items WHERE issue = 'acme/new#5'`)
-            return (await saveAliasMoves(tx, moves, NOW)).lines
-          })
-          expect(lines).toEqual([`kept acme/new#5 as it changed during the pass`])
-          const theirs = await sql`SELECT title FROM queue_items WHERE issue = 'acme/new#5'`
-          expect(theirs.map((r) => r.title)).toEqual(change === `changed` ? [`theirs`] : [])
+for (const move of [`rename`, `delete`]) {
+  for (const change of [`changed`, `deleted`]) {
+    Deno.test(`a row ${change} by another writer after the read survives its ${move}`, async () => {
+      await withSchema(async (sql) => {
+        await register(sql, `old`)
+        await row(sql, `acme/new#5`)
+        if (move === `delete`) await row(sql, `acme/old#5`)
+        const github = ghCli(renamed().exec)
+        const lines = await sql.begin(async (tx) => {
+          const { canon } = await repoAliases(tx, github, [])
+          const { moves } = await mergeAliases(tx, await readRows(tx), canon)
+          await (change === `changed`
+            ? sql`UPDATE queue_items SET title = 'theirs', updated_at = ${new Date(0)}
+                WHERE issue = 'acme/new#5'`
+            : sql`DELETE FROM queue_items WHERE issue = 'acme/new#5'`)
+          return (await saveAliasMoves(tx, moves, NOW)).lines
         })
+        expect(lines).toEqual([`kept acme/new#5 as it changed during the pass`])
+        const theirs = await sql`SELECT title FROM queue_items WHERE issue = 'acme/new#5'`
+        expect(theirs.map((r) => r.title)).toEqual(change === `changed` ? [`theirs`] : [])
       })
-    }
+    })
   }
 }

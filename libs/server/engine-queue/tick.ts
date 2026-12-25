@@ -3,7 +3,8 @@
  * (`src/agent-run.ts`) would start now, recorded as decision rows. A project off shadow mode gets
  * `start` rows, which the dispatcher's starter (`starter.ts`) acts on after this pass commits; the
  * tick itself starts nothing. It reads the old engine's settings and runs from the mirror, builds
- * its own queue from GitHub and writes only its own tables, in one transaction. It takes no runner
+ * its own queue from GitHub and writes only its own tables, in short transactions with no `gh`, CI
+ * or load read inside. It takes no runner
  * but the optional pin bump ({@link TickDeps.pins}): it reaches a process only through its ports,
  * `gh` through {@link GitHub}, `cat` through {@link LoadSignals}, and `git` and `deno` through the
  * pin bump.
@@ -44,18 +45,25 @@ import {
   type Canon,
   canonPlan,
   mergeAliases,
+  moveLine,
   repoAliases,
   type RepoId,
   saveAliasMoves,
   saveRepoIds,
 } from "./aliases.ts"
-import { carryOldHolds, saveCarried, withoutLiveOldQueue } from "./carry-over.ts"
+import {
+  carriedLine,
+  type Carry,
+  carryOldHolds,
+  saveCarried,
+  withoutLiveOldQueue,
+} from "./carry-over.ts"
 import { closeOutHold } from "./close-out-main.ts"
 import { coveredHold } from "./covered.ts"
 import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
 import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
-import { adoptGates, sweepGates } from "./gate-sweep.ts"
+import { adoptGates, saveAdoptions, sweepGates } from "./gate-sweep.ts"
 import { type GitHub, readRepos } from "./github.ts"
 import { manualChildren } from "./manual-children.ts"
 import {
@@ -130,7 +138,14 @@ import {
   waitsInQueue,
   WATCHING,
 } from "./queue.ts"
-import { heldMerges, liveMains, shadowMains, shadowStep } from "./red-main.ts"
+import {
+  heldMerges,
+  liveMains,
+  type RedMain,
+  shadowMains,
+  shadowStep,
+  type StreakStep,
+} from "./red-main.ts"
 import {
   namedRefs,
   neededPipelines,
@@ -139,7 +154,7 @@ import {
   startDateHold,
   textBlockers,
 } from "./refs.ts"
-import { heldReleases, releaseSteps } from "./releases.ts"
+import { heldReleases, type ReleaseStep, releaseSteps } from "./releases.ts"
 import { scheduledItems } from "./rank.ts"
 import { ceilingFull, noLeadRoom, noSlotIn, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
@@ -152,7 +167,6 @@ import {
   insertDecisions,
   keptLine,
   liveProjects,
-  lockTick,
   readItems,
   readPlan,
   readRedStreaks,
@@ -169,6 +183,7 @@ import {
   saveReleaseSteps,
   saveUnlessChanged,
   unrecordedRefusals,
+  withTickLock,
 } from "./store.ts"
 import type { PinBump } from "./pin-bump.ts"
 import {
@@ -249,7 +264,7 @@ export interface TickDeps {
   scan: SecretScan
   /**
    * The dispatcher's stop. A pass that finds it aborted before it saves its rows throws and keeps
-   * nothing; without it, a pass always keeps what it decided.
+   * none of its decisions, only its start writes; without it, a pass always keeps what it decided.
    */
   signal?: AbortSignal
 }
@@ -427,13 +442,14 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
 
 /**
  * Runs one pass, in the old engine's order. First the "Waiting on you" step
- * (`@server/engine-waiting`), outside the pass's transaction and before the stops, so the list
+ * (`@server/engine-waiting`), before the tick's lock and the stops, so the list
  * stays fresh while paused or at a limit; it never fails the pass. Then the gate sweep's GitHub
  * read (`gate-sweep.ts`), the owner's answers posted on their issues (`answer-comments.ts`), the owner's notes on asks
  * with no issue filed as issues (`owner-notes.ts`) and the
  * `needs-decision` removal for answered decisions (`answered.ts`),
- * outside the transaction too, whose lines join the pass's; inside it, first the expired claims are
- * queued again (`expireClaims`), the ready answers applied, then, before the stops as in the old tick,
+ * before the lock too, whose lines join the pass's; under it, first the expired claims are
+ * queued again (`expireClaims`) and the ready answers applied, both kept when the pass fails later,
+ * then, before the stops as in the old tick,
  * each gate-passed PR it found is a `would_start` row (or `skipped` while a run holds its item)
  * that takes no lead slot. Then the red mains of the shadow repositories (`red-main.ts`), also
  * before the stops and skipped entirely while the pass is paused (by the own pause with a live
@@ -490,7 +506,7 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * {@link STANDBY_TRIES} tries, of which {@link STANDBY_PROJECT_TRIES} per project may keep nothing,
  * read-only (docs/engine-queue.md, "Standby items"). Answers `null`
  * when another tick holds the lock.
- * Throws, writing nothing, when the mirror or a GitHub list cannot be read, or when
+ * Throws, keeping only those first writes, when the mirror or a GitHub list cannot be read, or when
  * `deps.signal` has aborted before the pass saves its rows.
  */
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
@@ -502,7 +518,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     result = await onePass(deps, now, { waiting, swept })
     return result
   } finally {
-    // The reservation predates the transaction. A later sweep may already have replaced it.
+    // The reservation predates the save step. A later sweep may already have replaced it.
     // A pause that stops the merges leaves a listed sweep unused, so the next pass sweeps again.
     const unused = result === null || (!result && deps.signal?.aborted) ||
       (!!result && !result.sweptAt && !swept.failed)
@@ -512,7 +528,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   }
 }
 
-/** The steps before a dry pass's transaction, which it skips: none of them ran. */
+/** The steps before the start writes, which a dry pass skips: none of them ran. */
 const NOT_READ: WaitingOutcome = {
   read: false,
   repos: 0,
@@ -523,28 +539,148 @@ const NOT_READ: WaitingOutcome = {
   errors: [],
 }
 
-/** Thrown at the end of a dry pass, so its transaction rolls back and keeps none of its writes. */
+/** Thrown after a dry pass's start reads, so its transaction rolls back and keeps none of its writes. */
 class DryPass extends Error {
-  constructor(readonly result: TickResult) {
+  constructor(readonly start: Start) {
     super(`a dry pass keeps nothing`)
   }
 }
 
 /**
- * What one {@link tick} would decide now, decided by the tick's own code, with nothing kept: the
- * pass's transaction rolls back at its end, so no decision, queue row or claim stays, and no
- * change notice is sent. It skips the steps before the transaction, which write outside it or on
- * GitHub (the "Waiting on you" read, the gate sweep, the owner's answers and notes, the
- * `needs-decision` removal), and runs no pin bump, so a pending answer or a newly gate-passed PR
- * shows only on the next real pass. `deps.github` must refuse writes (`readOnlyGitHub`): a write
- * the pass would make throws, and the dry pass with it. It takes no tick lock, so it runs while a
- * real tick holds it. Run beside a real pass, a row that pass is writing makes it wait for that
- * pass, and it can fail with a serialization error if that pass commits a change to a row it then
- * writes (REPEATABLE READ); the real pass only waits for the dry one's rollback and never fails
- * from it.
+ * What one {@link tick} would decide now, decided by the tick's own code, with nothing kept: its
+ * start writes roll back once the start reads have seen them and it skips the save step, so no
+ * decision, queue row or claim stays, and no change notice is sent. It skips the steps before the
+ * start writes, which write on their own or on GitHub (the "Waiting on you" read, the gate sweep,
+ * the owner's answers and notes, the `needs-decision` removal, the reopened designs), and runs no
+ * pin bump, so a pending answer or a newly gate-passed PR shows only on the next real pass.
+ * `deps.github` must refuse writes (`readOnlyGitHub`): a write the pass would make throws, and the
+ * dry pass with it. It takes no tick lock, so it runs while a real tick holds it. Its start is one
+ * REPEATABLE READ transaction, which can fail with a serialization error when another writer
+ * commits a change to a row its start writes touch; a real pass only waits for that short
+ * transaction's rollback and never fails from it.
  */
 export async function dryTick(deps: TickDeps): Promise<TickResult> {
   return (await onePass({ ...deps, pins: undefined }, deps.now()))!
+}
+
+/** Records the pass decided at its start and writes in its save step, with their decisions. */
+interface StartRecords {
+  adopted: Awaited<ReturnType<typeof adoptGates>>[`adopted`]
+  /** The shadow repositories' red streaks to write and remove. */
+  reds: Pick<StreakStep, `write` | `remove`>
+  releaseStages: ReleaseStep[]
+}
+
+/** What a pass knows after its start writes and start reads. */
+interface Start {
+  lines: string[]
+  live: Set<string>
+  inputs: Inputs
+  /** The gate, red main and release decisions, made before the stops. */
+  decisions: Decision[]
+  records: StartRecords
+  /** The recorded red streaks, with `records.reds` applied. */
+  streaks: RedMain[]
+  rows: Rows
+  /** Each row's `updated_at` as read, by id: the save step writes no row changed since. */
+  versions: Map<string, Date | null>
+  carry: Carry
+}
+
+/**
+ * The pass's start writes, in one short transaction: the expired claims, queued again, and the
+ * answers of the `ready` issues, applied. They read nothing outside Postgres. Before the stops, so
+ * a paused pass does both, and before {@link startReads}, which shows the result. They stay when
+ * the pass fails later, so they announce their own change. Answers one line per change.
+ */
+async function startWrites(
+  tx: postgres.TransactionSql,
+  now: Date,
+  ready: ReadonlySet<string>,
+): Promise<string[]> {
+  const lines = [
+    ...(await expireClaims(tx, now)).map((issue) => `lease expired: ${issue}`),
+    ...await applyAnswers(tx, now, ready),
+    ...await applyDone(tx, now, ready),
+    ...await applyEvidence(tx, now, ready),
+    ...await closeSessionAsks(tx, now),
+  ]
+  await announceEngineChange(tx, lines.length > 0 ? 1 : 0)
+  return lines
+}
+
+/**
+ * Everything the pass decides on in Postgres, read in one snapshot (`tx` is REPEATABLE READ), so a
+ * mirror pass is seen whole or not at all, with the decisions those rows alone give. Writes
+ * nothing.
+ */
+async function startReads(
+  tx: postgres.TransactionSql,
+  now: Date,
+  found: Parameters<typeof adoptGates>[1],
+): Promise<Omit<Start, `lines`>> {
+  const live = await liveProjects(tx)
+  const mirrored = await readInputs(tx, now, live.size > 0)
+  const inputs = live.size > 0
+    ? withoutLiveOldQueue(await ownInputs(tx, mirrored, now, live), live)
+    : mirrored
+  // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
+  const { decisions, adopted } = await adoptGates(tx, found, inputs.running)
+  let streaks = await readRedStreaks(tx)
+  const records: StartRecords = { adopted, reds: { write: [], remove: [] }, releaseStages: [] }
+  // Before the stops too: the old `mergeReady` returns at once only while paused.
+  if (!inputs.paused) {
+    // A live repository's red main is the dispatcher's (`live-red-main.ts`).
+    const { write, remove, decisions: red } = shadowStep(inputs.redMains, streaks, live)
+    const changed = new Set([...remove, ...write.map((main) => main.repo)])
+    streaks = [...streaks.filter((main) => !changed.has(main.repo)), ...write]
+    const releases = releaseSteps(inputs.releases, await readReleaseSteps(tx))
+    records.reds = { write, remove }
+    records.releaseStages = releases.write
+    decisions.push(
+      ...red,
+      ...heldMerges(inputs.pendingMerges, shadowMains(inputs.redMains, live)),
+      ...releases.decisions,
+      ...heldReleases(inputs.releases, inputs.releaseChain, now),
+    )
+  }
+  const rows: Rows = {
+    items: new Map((await readItems(tx, now)).map((item) => [item.issue, item])),
+    changed: new Set(),
+    handoffGone: new Set(),
+  }
+  // Before the carry, which gives a waiting item the old row's time.
+  const versions = new Map([...rows.items.values()].map((item) => [item.id, item.updatedAt]))
+  const carry = await carryOldHolds(tx, rows, mirrored.held)
+  return { live, inputs, decisions, records, streaks, rows, versions, carry }
+}
+
+/**
+ * {@link startWrites}, committed, then {@link startReads} in a snapshot that can lose no write
+ * race as it writes nothing. A `dry` pass runs both in one transaction and rolls it back.
+ */
+async function startPass(
+  sql: postgres.Sql,
+  now: Date,
+  ready: ReadonlySet<string>,
+  found: Parameters<typeof adoptGates>[1],
+  dry: boolean,
+): Promise<Start> {
+  if (!dry) {
+    const lines = await sql.begin((tx) => startWrites(tx, now, ready)) as string[]
+    const read = await sql.begin(
+      `ISOLATION LEVEL REPEATABLE READ READ ONLY`,
+      (tx) => startReads(tx, now, found),
+    ) as Omit<Start, `lines`>
+    return { lines, ...read }
+  }
+  return await sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx): Promise<never> => {
+    const lines = await startWrites(tx, now, ready)
+    throw new DryPass({ lines, ...await startReads(tx, now, found) })
+  }).catch((error) => {
+    if (error instanceof DryPass) return error.start
+    throw error
+  })
 }
 
 /**
@@ -575,38 +711,14 @@ async function onePass(
     ? { ready: new Set<string>(), lines: [] }
     : await readyAnswers(deps.sql, deps.github)
   lines.push(...answers.lines)
-  if (!dry) lines.push(...await reopenRefused(deps.sql, deps.github))
-  const run = deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
-    if (!dry && !await lockTick(tx)) return null
-    // Before the rows are read and the stops, so a paused pass frees an expired claim too.
-    const expired = await expireClaims(tx, now)
-    if (!expired) lines.push(`lease expiry left for the next pass: a claim changed during the pass`)
-    for (const issue of expired ?? []) lines.push(`lease expired: ${issue}`)
-    // Before the stops too, so a paused pass applies an answer, and the rows below show its item.
-    lines.push(...await applyAnswers(tx, now, answers.ready))
-    lines.push(...await applyDone(tx, now, answers.ready))
-    lines.push(...await applyEvidence(tx, now, answers.ready))
-    lines.push(...await closeSessionAsks(tx, now))
-    const live = await liveProjects(tx)
-    const mirrored = await readInputs(tx, now, live.size > 0)
-    const inputs = live.size > 0
-      ? withoutLiveOldQueue(await ownInputs(tx, mirrored, now, live), live)
-      : mirrored
-    // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
-    decisions.push(...await adoptGates(tx, swept.found, inputs.running, now))
-    // Before the stops too: the old `mergeReady` returns at once only while paused.
-    if (!inputs.paused) {
-      decisions.push(...await redMainDecisions(tx, inputs, live))
-      decisions.push(...await releaseDecisions(tx, inputs, now))
-    }
-    const streaks = await readRedStreaks(tx)
+  const run = async (): Promise<TickResult> => {
+    // Before any row is read, as it rewrites reasons without a new `updated_at`.
+    if (!dry) lines.push(...await reopenRefused(deps.sql, deps.github))
+    const start = await startPass(deps.sql, now, answers.ready, swept.found, dry)
+    const { live, inputs, records, streaks, rows, versions, carry } = start
+    lines.push(...start.lines)
+    decisions.push(...start.decisions)
     const redFixes = new Set(streaks.flatMap(({ issue }) => issue ? [issue] : []))
-    const rows: Rows = {
-      items: new Map((await readItems(tx, now)).map((item) => [item.issue, item])),
-      changed: new Set(),
-      handoffGone: new Set(),
-    }
-    const carry = await carryOldHolds(tx, rows, mirrored.held)
     const started: Slot[] = []
     const standby: Decision[] = []
     const reason = stopReason(inputs)
@@ -646,7 +758,7 @@ async function onePass(
       // With no focus, a walking pass would start nothing (`NO_FOCUS`), so none is looked for.
       if (!inputs.paused && inputs.focus.length > 0) {
         const at = {
-          tx,
+          sql: deps.sql,
           rows,
           github: deps.github,
           conditions: deps.conditions,
@@ -664,15 +776,18 @@ async function onePass(
       if (!await continueRuns(others)) stop(NO_FOCUS)
     } else {
       // Renamed repositories first: every later step sees refs under their registered names.
-      const { canon, ids, unread } = await repoAliases(tx, deps.github, lines)
+      const { canon, ids, unread } = await repoAliases(deps.sql, deps.github, lines)
       repoIds = ids
-      const merged = await mergeAliases(tx, rows, canon)
+      const merged = await mergeAliases(deps.sql, rows, canon)
       moves = merged.moves
       lines.push(...merged.lines)
+      // Read before the landings read their releases: one that ends in between is held as releasing
+      // for this pass, never started without its landing.
+      const unfinished = await unfinishedReleases(deps.sql, live)
       const at = { now, canon, unread }
-      const landedMerges = await landMerges(tx, rows, deps.github, inputs, live, at)
+      const landedMerges = await landMerges(deps.sql, rows, deps.github, inputs, live, at)
       const recording = new Set(landedMerges.releasing)
-      const landedReleases = await landReleases(tx, rows, deps.github, live, recording)
+      const landedReleases = await landReleases(deps.sql, rows, deps.github, live, recording)
       landings.push(...landedMerges.writes, ...landedReleases.writes)
       lines.push(...landedMerges.lines, ...landedReleases.lines)
       inputs.mergeAfter.push(...afterMerge(rows))
@@ -680,13 +795,13 @@ async function onePass(
       // lead slot and stays in the plan, as the old `RELEASING` (the mirror's is dropped for live
       // projects).
       // The table does not hold the releases this pass records yet: the save step writes them.
-      const releasing = [...new Set([...await unfinishedReleases(tx, live), ...recording])].sort()
+      const releasing = [...new Set([...unfinished, ...recording])].sort()
       inputs.merging.push(...releasing)
       inputs.releasing.push(...releasing)
-      const wakes = await readWakes(tx, deps.conditions, now, rows)
-      const registered = await registeredProjects(tx)
+      const wakes = await readWakes(deps.sql, deps.conditions, now, rows)
+      const registered = await registeredProjects(deps.sql)
       built = await buildQueue(
-        tx,
+        deps.sql,
         rows,
         deps.github,
         inputs,
@@ -712,7 +827,7 @@ async function onePass(
           inputs.repoAccounts,
         ).filter(({ repo }) => !headroom || focus.has(repo))
         const planned = planners(plans, inputs, rows.items.values(), started, live, now)
-        for (const decision of await unrecordedRefusals(tx, planned)) decide(decision)
+        for (const decision of await unrecordedRefusals(deps.sql, planned)) decide(decision)
       }
       const counts = await pass(rows, deps.github, inputs, live, {
         signal: deps.signal,
@@ -742,69 +857,95 @@ async function onePass(
         if (end) stop(end)
       }
     }
-    // A stop rolls the whole pass back: a read the stop refused (`stoppingGitHub`) reads as a
-    // failed `gh` call, which would save its item as dropped or skipped. No GitHub read follows.
+    const backlog = await signals.readBacklog()
+    const rules = await checkRules(deps.sql)
+    // A stop saves no decision: a read the stop refused (`stoppingGitHub`) reads as a failed `gh` call,
+    // which would save its item as dropped or skipped. No GitHub, CI or load read follows.
     if (deps.signal?.aborted) {
-      throw new DiagnosticError(`the dispatcher is stopping: the tick keeps nothing`)
+      throw new DiagnosticError(`the dispatcher is stopping: the tick keeps no decision`)
     }
-    await saveRepoIds(tx, repoIds)
-    const kept = new Set<string>()
-    // The items a refused carry or landing left as another writer has them: they start nothing.
-    const refused = new Set<QueueItem>()
-    const carried = await saveCarried(tx, carry, now)
-    lines.push(...carried.lines)
-    for (const { item, row } of carried.refused) {
-      lines.push(keptLine(row.issue))
-      kept.add(row.issue).add(item.issue)
-      refused.add(item)
-    }
-    const aliased = await saveAliasMoves(tx, moves, now)
-    // A renamed row whose carry was refused has its kept line already.
-    lines.push(...aliased.lines.filter((line) => !lines.includes(line)))
-    for (const { alias, issue, drop } of aliased.refused) {
-      kept.add(alias)
-      // A refused rename left no row under the registered name; a refused delete left its own.
-      if (!drop) kept.add(issue)
-    }
-    const landed = await saveLandings(tx, landings, now, kept)
-    lines.push(...landed.lines)
-    for (const item of landed.refused) {
-      refused.add(item)
-      if (kept.has(item.issue)) continue
-      kept.add(item.issue)
-      lines.push(keptLine(item.issue))
-    }
-    // Before anything reads the pass's starts: the decisions, the standby items and the slots.
-    const stays = new Set([...refused].map((item) => item.issue))
-    remove(decisions, (each) => each.kind === DecisionKind.Start && stays.has(each.issue!))
-    remove(standby, (each) => stays.has(each.issue!))
-    remove(started, (slot) => refused.has(slot as QueueItem))
-    if (held) remove(held.letThrough, (issue) => stays.has(issue))
-    for (const issue of rows.changed) {
-      if (kept.has(issue)) continue
-      const item = rows.items.get(issue)!
-      // A lead run that ends during the pass settles its row; losing that one write keeps the pass.
-      if (!await saveUnlessChanged(tx, item, now, rows.handoffGone.has(issue))) {
-        kept.add(issue)
-        lines.push(keptLine(issue))
+    const stopped = reason ?? (hold ? `held: ${hold.why}` : null) ??
+      (inputs.focus.length === 0 ? NO_FOCUS : null)
+    const save = async (tx: postgres.TransactionSql) => {
+      await saveAdoptions(tx, records.adopted, now)
+      await saveRedStreaks(tx, records.reds)
+      await saveReleaseSteps(tx, records.releaseStages)
+      await saveRepoIds(tx, repoIds)
+      const kept = new Set<string>()
+      // The items a refused carry or landing left as another writer has them: they start nothing.
+      const refused = new Set<QueueItem>()
+      const carried = await saveCarried(tx, carry, now)
+      lines.push(...carried.lines)
+      for (const { item, row } of carried.refused) {
+        lines.push(keptLine(row.issue))
+        kept.add(row.issue).add(item.issue)
+        refused.add(item)
       }
+      const aliased = await saveAliasMoves(tx, moves, now)
+      // A renamed row whose carry was refused has its kept line already.
+      lines.push(...aliased.lines.filter((line) => !lines.includes(line)))
+      for (const { alias, issue, drop } of aliased.refused) {
+        kept.add(alias)
+        // A refused rename left no row under the registered name; a refused delete left its own.
+        if (!drop) kept.add(issue)
+      }
+      const landed = await saveLandings(tx, landings, now, kept)
+      lines.push(...landed.lines)
+      for (const item of landed.refused) {
+        refused.add(item)
+        if (kept.has(item.issue)) continue
+        kept.add(item.issue)
+        lines.push(keptLine(item.issue))
+      }
+      // Before anything reads the pass's starts: the decisions, the standby items and the slots.
+      const stays = new Set([...refused].map((item) => item.issue))
+      remove(decisions, (each) => each.kind === DecisionKind.Start && stays.has(each.issue!))
+      remove(standby, (each) => stays.has(each.issue!))
+      remove(started, (slot) => refused.has(slot as QueueItem))
+      if (held) remove(held.letThrough, (issue) => stays.has(issue))
+      for (const issue of rows.changed) {
+        if (kept.has(issue)) continue
+        const item = rows.items.get(issue)!
+        // A lead run that ends during the pass settles its row; losing that one write keeps the pass.
+        if (!await saveUnlessChanged(tx, item, now, rows.handoffGone.has(issue))) {
+          kept.add(issue)
+          lines.push(keptLine(issue))
+        }
+      }
+      if (built?.links) {
+        const { waiting, states } = built.links
+        lines.push(...await saveBlockerStates(tx, waiting, states, now))
+      }
+      if (built?.hashes) await savePlan(tx, built.hashes, now)
+      // A kept row's skip, wait or drop was not saved, so it is not recorded either; a start is, as
+      // the starter still acts on it, guarded by its conditional claim.
+      const recorded = decisions.filter((decision) =>
+        !(decision.issue && kept.has(decision.issue) && ROW_KINDS.includes(decision.kind))
+      )
+      await insertDecisions(tx, tickId, recorded, now, live)
+      await recordSkips(tx, recorded, kept, versions, now)
+      await recordParked(tx, parkedEvents, now)
+      if (held) await recordLoadHold(tx, tickId, held, now)
+      // A pass that ended on a full ceiling or with work held has a stopped row with its reason.
+      const ended = decisions.find((decision) => decision.kind === DecisionKind.Stopped)
+      await recordPass(tx, {
+        tickId,
+        open: swept.open,
+        startedAt: now,
+        endedAt: deps.now(),
+        decisions,
+        stop: ended?.reason ?? stopped,
+        ciPending: backlog.pending,
+        ciPendingByRepo: backlog.byRepo,
+      })
+      await announceEngineChange(tx, 1)
     }
-    if (built?.links) {
-      const { waiting, states } = built.links
-      lines.push(...await saveBlockerStates(tx, waiting, states, now))
-    }
-    if (built?.hashes) await savePlan(tx, built.hashes, now)
-    // A kept row's skip, wait or drop was not saved, so it is not recorded either; a start is, as
-    // the starter still acts on it, guarded by its conditional claim.
-    const recorded = decisions.filter((decision) =>
-      !(decision.issue && kept.has(decision.issue) && ROW_KINDS.includes(decision.kind))
-    )
-    await insertDecisions(tx, tickId, recorded, now, live)
-    await recordSkips(tx, recorded, kept)
-    await recordParked(tx, parkedEvents, now)
-    if (held) await recordLoadHold(tx, tickId, held, now)
+    if (dry) {
+      // The lines the save step gives when no other writer interferes, in its order.
+      lines.push(...carry.holds.map(({ row }) => carriedLine(row)), ...moves.map(moveLine))
+      lines.push(...landings.flatMap((landing) => landing.lines))
+    } else await deps.sql.begin(save)
     const own = liveMains(streaks, live)
-    const rules = await checkRules(tx)
     const toMerge = mergeCandidates(
       swept.found,
       inputs,
@@ -815,8 +956,7 @@ async function onePass(
       rules,
     )
     const room: RoomState = {
-      stop: reason ?? (hold ? `held: ${hold.why}` : null) ??
-        (inputs.focus.length === 0 ? NO_FOCUS : null),
+      stop: stopped,
       headroom,
       focus,
       items: [...rows.items.values()],
@@ -825,19 +965,6 @@ async function onePass(
       now,
       overlap,
     }
-    // A pass that ended on a full ceiling or with work held has a stopped row with its reason.
-    const ended = decisions.find((decision) => decision.kind === DecisionKind.Stopped)
-    const backlog = await signals.readBacklog()
-    await recordPass(tx, {
-      tickId,
-      open: swept.open,
-      startedAt: now,
-      endedAt: deps.now(),
-      decisions,
-      stop: ended?.reason ?? room.stop,
-      ciPending: backlog.pending,
-      ciPendingByRepo: backlog.byRepo,
-    })
     const result = {
       tickId,
       decisions,
@@ -852,15 +979,9 @@ async function onePass(
       signals,
       standby,
     }
-    if (dry) throw new DryPass(result)
-    await announceEngineChange(tx, 1)
     return result
-  }) as Promise<TickResult | null>
-  if (!dry) return await run
-  return await run.catch((error) => {
-    if (error instanceof DryPass) return error.result
-    throw error
-  })
+  }
+  return dry ? await run() : await withTickLock(deps.sql, run)
 }
 
 /** No wake: a pass the ceiling stopped reads no condition. */
@@ -877,7 +998,7 @@ const NO_WAKES: Wakes = { published: new Set(), woken: new Map(), unsettled: new
  */
 async function stoppedStandby(
   at: {
-    tx: postgres.TransactionSql
+    sql: postgres.Sql
     rows: Rows
     github: GitHub
     conditions: ConditionReads
@@ -892,13 +1013,13 @@ async function stoppedStandby(
   overlap: (issue: string) => Promise<string | null>,
   standby: Decision[],
 ): Promise<void> {
-  const { tx, rows } = at
+  const { sql, rows } = at
   const queued = [...rows.items.values()].filter((item) =>
     item.status === QueueStatus.Queued && live.has(item.project)
   )
   if (queued.length === 0) return
   const hold = await heldBy(inputs.loadLimits, at.signals)
-  const releasing = await unfinishedReleases(tx, live)
+  const releasing = await unfinishedReleases(sql, live)
   const claimed = [...rows.items.values()].filter((item) => item.runId !== null)
     .map((item) => item.issue)
   await pass(
@@ -912,7 +1033,7 @@ async function stoppedStandby(
     },
     live,
     {
-      registered: await registeredProjects(tx),
+      registered: await registeredProjects(sql),
       signal: at.signal,
       redFixes: at.redFixes,
       canon: (ref) => ref,
@@ -940,34 +1061,6 @@ async function stoppedStandby(
 }
 
 /**
- * Records the red streaks the mirror shows of the shadow repositories and answers their decisions,
- * then the held merges. A live repository's red main is the dispatcher's (`live-red-main.ts`).
- */
-async function redMainDecisions(
-  tx: postgres.TransactionSql,
-  inputs: Inputs,
-  live: ReadonlySet<string>,
-): Promise<Decision[]> {
-  const step = shadowStep(inputs.redMains, await readRedStreaks(tx), live)
-  await saveRedStreaks(tx, step)
-  return [
-    ...step.decisions,
-    ...heldMerges(inputs.pendingMerges, shadowMains(inputs.redMains, live)),
-  ]
-}
-
-/** Records the release stages the mirror shows and answers their decisions, then the holds. */
-async function releaseDecisions(
-  tx: postgres.TransactionSql,
-  inputs: Inputs,
-  now: Date,
-): Promise<Decision[]> {
-  const step = releaseSteps(inputs.releases, await readReleaseSteps(tx))
-  await saveReleaseSteps(tx, step.write)
-  return [...step.decisions, ...heldReleases(inputs.releases, inputs.releaseChain, now)]
-}
-
-/**
  * Reads the focus repositories (with their stale claims) and the tooling repositories and builds
  * the queue: queues waiting items again ({@link requeueWaiting}); plans it again only when
  * {@link replanReason} gives a reason, and then puts each planned item GitHub shows blocked in
@@ -979,7 +1072,7 @@ async function releaseDecisions(
  * `hashes` (`null` when not planned again). It writes nothing itself.
  */
 async function buildQueue(
-  tx: postgres.TransactionSql,
+  sql: postgres.Sql,
   rows: Rows,
   github: GitHub,
   inputs: Inputs,
@@ -1017,7 +1110,7 @@ async function buildQueue(
   const held = [...rows.items.values()].filter((item) => item.runId !== null)
     .map((item) => item.issue)
   const ours = resumable([...inputs.claimed, ...held], [...stale], inputs.running)
-  const related = await readRelatedTargets(tx, BLOCKER_STATES_MAX)
+  const related = await readRelatedTargets(sql, BLOCKER_STATES_MAX)
   const refreshed = await refreshBlockers(rows, github, related)
   // A copy of what waits now: `requeueWaiting` changes the items before the save step.
   const links = refreshed.states && {
@@ -1025,7 +1118,7 @@ async function buildQueue(
       .map(({ issue, waitsOn }) => ({ issue, waitsOn: [...waitsOn] })),
     states: refreshed.states,
   }
-  const finished = await finishedBlockers(rows, refreshed.states, sqlNewestPrs(tx), github)
+  const finished = await finishedBlockers(rows, refreshed.states, sqlNewestPrs(sql), github)
   const lines = [
     ...unread,
     ...refreshed.lines,
@@ -1052,7 +1145,7 @@ async function buildQueue(
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .length
   const hashes = await planHashes(focus, tooling)
-  const why = replanReason(queued, await readPlan(tx), hashes, now)
+  const why = replanReason(queued, await readPlan(sql), hashes, now)
   if (why) {
     const plan = canonPlan(
       buildPlans(

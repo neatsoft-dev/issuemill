@@ -13,7 +13,7 @@ import { type Exec, ghCli, type GitHub, readRepos, type RepoIdentity } from "./g
 import type { Candidate } from "./plan.ts"
 import { QueueStatus } from "./queue.ts"
 import { ISSUE_REF, projectOf, repoOf, underRepo } from "./refs.ts"
-import { keptLine, unlessChanged } from "./store.ts"
+import { keptLine } from "./store.ts"
 
 /** Brings a ref under its registered repository's name; any other ref stays as it is. */
 export type Canon = (ref: string) => string
@@ -199,9 +199,8 @@ export async function saveRepoIds(
   ids: readonly RepoId[],
 ): Promise<void> {
   for (const { project, id } of ids) {
-    await unlessChanged(tx, (inner) =>
-      inner`UPDATE queue_projects SET repo_id = ${id}
-             WHERE project = ${project} AND repo_id IS NULL`)
+    await tx`UPDATE queue_projects SET repo_id = ${id}
+              WHERE project = ${project} AND repo_id IS NULL`
   }
 }
 
@@ -226,7 +225,7 @@ export interface AliasMove {
  * Answers the moves for {@link saveAliasMoves} and one line per changed `waits_on`.
  */
 export async function mergeAliases(
-  tx: postgres.TransactionSql,
+  sql: postgres.Sql | postgres.TransactionSql,
   rows: Rows,
   canon: Canon,
 ): Promise<{ lines: string[]; moves: AliasMove[] }> {
@@ -241,7 +240,7 @@ export async function mergeAliases(
       // An earlier alias may hold the name in `rows` alone, and a registered terminal row aged out
       // of readItems still owns the unique key.
       const drop = rows.items.has(issue) ||
-        (await tx`SELECT 1 FROM queue_items WHERE issue = ${issue}`).length > 0
+        (await sql`SELECT 1 FROM queue_items WHERE issue = ${issue}`).length > 0
       moves.push({ id: item.id, alias, issue, version: item.updatedAt, drop })
       rows.items.delete(alias)
       if (drop) continue
@@ -257,9 +256,13 @@ export async function mergeAliases(
   return { lines, moves }
 }
 
+/** The line of a pass that made `move`. */
+export const moveLine = ({ alias, issue, drop }: Pick<AliasMove, `alias` | `issue` | `drop`>) =>
+  drop ? `deleted ${alias}: ${issue} holds the issue` : `renamed ${alias} to ${issue}`
+
 /**
  * Writes the moves of {@link mergeAliases}, each only while the row is the version the pass read,
- * or `now`, which the pass's earlier writes of it stamp ({@link unlessChanged}). A rename stamps
+ * or `now`, which the pass's earlier writes of it stamp. A rename stamps
  * `now`. A refused move leaves its row as the later writer left it; after a refused rename the
  * next alias of the same issue is renamed, not deleted, as no row holds the registered name.
  * Answers one line per move, and the refused ones.
@@ -276,24 +279,20 @@ export async function saveAliasMoves(
   for (const move of moves) {
     const { id, alias, issue, version } = move
     const drop = move.drop && !unheld.has(issue)
-    const written = await unlessChanged(
-      tx,
-      async (inner) =>
-        drop
-          ? await inner`DELETE FROM queue_items
-            WHERE id = ${id} AND updated_at IN (${version ?? now}, ${now})`
-          : await inner`UPDATE queue_items SET issue = ${issue}, project = ${projectOf(issue)},
-            updated_at = ${now}
-            WHERE id = ${id} AND updated_at IN (${version ?? now}, ${now})`,
-    )
-    if (!written?.count) {
+    const written = drop
+      ? await tx`DELETE FROM queue_items
+        WHERE id = ${id} AND updated_at IN (${version ?? now}, ${now})`
+      : await tx`UPDATE queue_items SET issue = ${issue}, project = ${projectOf(issue)},
+        updated_at = ${now}
+        WHERE id = ${id} AND updated_at IN (${version ?? now}, ${now})`
+    if (written.count === 0) {
       lines.push(keptLine(alias))
       refused.push({ ...move, drop })
       if (!drop) unheld.add(issue)
       continue
     }
     unheld.delete(issue)
-    lines.push(drop ? `deleted ${alias}: ${issue} holds the issue` : `renamed ${alias} to ${issue}`)
+    lines.push(moveLine({ alias, issue, drop }))
   }
   return { lines, refused }
 }

@@ -151,12 +151,12 @@ under a different or unknown id. The merge log adds `(now <owner/repo>#<n>)` (be
 
 ## One pass
 
-First, outside the pass's transaction and before the stops, **what waits on the owner**: GitHub's
+First, before the pass takes its lock and before the stops, **what waits on the owner**: GitHub's
 "Waiting on you" read, at most every 10 minutes, mirrored into asks, and the run decisions whose
 item moved on closed ([engine-waiting.md](engine-waiting.md#the-tick-step)). It never fails the
 pass; what it did is the output's `waiting`.
 
-Then, also outside the transaction, **the gate sweep** reads GitHub, as the old engine's
+Then, also before the lock, **the gate sweep** reads GitHub, as the old engine's
 `adoptGatePassed` does, at most every 10 minutes and never while the pass is paused (by the own
 pause with a live project, else by the old engine's). It stores the sweep's time first, so an
 overlapping tick reads nothing, then lists every open PR the owner opened in an owner repository
@@ -183,39 +183,54 @@ the [batch step](#reviewed-batches)); the other PRs are still
 read, and the sweep never fails the pass.
 
 If the dispatcher stops before the tick commits, the tick releases its own sweep time so the
-first pass after restart can read the PRs again. It also releases its time when the pass's
-transaction finds a pause that stops the merges, unless the sweep could not list the PRs, which
+first pass after restart can read the PRs again. It also releases its time when the pass
+finds a pause that stops the merges, unless the sweep could not list the PRs, which
 keeps its ten-minute wait. A tick that skipped the sweep or whose time a
 newer sweep replaced leaves that sweep's ten-minute interval intact.
 
-Then, still outside the transaction, the owner's answers are posted on their issues
+Then, still before the lock, the owner's answers are posted on their issues
 ([below](#answers-posted-on-github)), and `needs-decision` comes off the issues of answered
 decisions ([below](#answered-decisions)) and of items a run recorded as done
 ([below](#recorded-evidence)).
 
-The rest runs in one transaction; another tick running at the same time makes this one answer
-`another tick runs` and write nothing.
+The rest runs under the tick's lock, a Postgres session lock; another tick running at the same time
+makes this one answer `another tick runs` and write nothing. The lock is a session's, not a
+transaction's, so the pass holds no transaction while it reads GitHub, Woodpecker, JSR or the load:
 
-The transaction reads the queue as it was when the pass began. Another process can change or delete
-a row the pass then writes: a lead run that ends settles its row (`settle.ts`) and links its
-blockers, and a planning run that ends re-ranks the queue. The pass then drops only its own write
-of that row, leaves the row as the other process wrote it, keeps everything else it decided, and
-the next pass reads the row again. The final save of each changed queue row also checks the row's
-version, its `updated_at`: it writes the row only when that is still what the pass read, or the
-pass's own start time, which every earlier write of the same pass stamps. Every writer of a queue
-row moves its `updated_at`, the alias rename and the rescue's lease extension included, so the
-check sees each change, with one exception: the reason a reopened design gets (`reopenRefused`,
-`design-approval.ts`). It runs at the start of a tick, before the tick's lock, so it can overlap
-another tick's pass, and it keeps `updated_at` because a blocked row's `updated_at` is the key the
-owner's answer joins on (`answered.ts`). Only the transaction's `REPEATABLE READ` catches that
-change, so #1740 must handle it before dropping that level. It never inserts again a row another
-process deleted, and an item new to the pass loses to a row another process made for the same
-issue. A carried row and a landing (after a merge, a release or a watch) are checked against the
-version the pass read the same way. The pass changes them in memory, decides on them, and writes
-them in the save step at its end, which writes, in this order: the repository ids, the carried
-holds, the alias moves, the landed merges with their releases, the landed releases, the landed
-watches, the changed queue rows, the blocker links and the plan's hashes. A pass that stops early
-(a pause, a full lead ceiling) still writes its carry and landings. What the pass logs:
+1. **Reopened designs.** A refused design whose issue was closed is reopened
+   ([below](#design-approval)).
+2. **Start writes**, one short transaction: expired claims are queued again and the owner's answers
+   and recorded evidence are applied. They stay when the pass fails later, so an answer is applied
+   once and never lost with the pass.
+3. **Start reads**, one read-only `REPEATABLE READ` transaction, so everything the pass decides on
+   comes from one moment, and a mirror pass is seen whole or not at all.
+4. **GitHub, CI and the load** are read and the pass decides, all in memory.
+5. **The save step**, one short `READ COMMITTED` transaction. When it fails, or a stop comes before
+   it, none of the pass's decisions stay, and the next pass makes them again.
+
+If the lock's session dies mid-pass, a second tick could overlap; the version checks below still
+protect the rows.
+
+Another process can change or delete a row between the start reads and the save step: a lead run
+that ends settles its row (`settle.ts`) and links its blockers, and a planning run that ends
+re-ranks the queue. The pass then drops only its own write of that row, leaves the row as the other
+process wrote it, keeps everything else it decided, and the next pass reads the row again. Every
+write of a queue row in the save step checks the row's version, its `updated_at`: it writes the row
+only when that is still what the pass read, or the pass's own start time, which every earlier write
+of the same pass stamps. Every writer of a queue row moves its `updated_at`, the alias rename and
+the rescue's lease extension included, so the check sees each change, with two exceptions. The
+reason a reopened design gets (`reopenRefused`, `design-approval.ts`) keeps `updated_at`, because a
+blocked row's `updated_at` is the key the owner's answer joins on (`answered.ts`); it runs under the
+lock and before the pass reads a row, so no pass overlaps it. The skip reasons of the save step keep
+it too, and are checked the same way: a row changed during the pass keeps its last reason, and every
+other row gets its new one. The pass never inserts again a row another process deleted, and an item
+new to the pass loses to a row another process made for the same issue. The pass changes a carried
+row and a landing (after a merge, a release or a watch) in memory, decides on them, and writes them
+in the save step, which writes, in this order: the gate, red main and release records, the
+repository ids, the carried holds, the alias moves, the landed merges with their releases, the
+landed releases, the landed watches, the changed queue rows, the blocker links and the plan's
+hashes. A pass that stops early (a pause, a full lead ceiling) still writes its carry and landings.
+What the pass logs:
 
 - an alias row it renames or deletes: `kept <alias> as it changed during the pass`. The row is left
   out of the rest of the pass, and the next pass tries again.
@@ -229,8 +244,6 @@ watches, the changed queue rows, the blocker links and the plan's hashes. A pass
 - a `carried <item> from the old queue: …` or `landed: …` line only for what the save step wrote.
 - a blocker link: `kept the links to <blocker> as one changed during the pass`, or
   `kept the link <item> → <blocker> as it changed during the pass`.
-- the expired claims: `lease expiry left for the next pass: a claim changed during the pass`, and
-  none expires in this pass.
 
 Any other database error still fails the whole pass, which starts nothing.
 
@@ -669,8 +682,9 @@ call for them, and the split can sum to less than the total: the list can be sho
 Woodpecker's count. Then it deletes the rows
 of `tick_decisions` and `tick_passes` older than 30 days. A held pass also prunes
 `tick_load_holds` on that schedule. A dry run rolls back all writes. A pass that took the lock
-announces `engine_change` once at its commit ([engine-mirror.md](engine-mirror.md#change-notifications)),
-so an open page shows its decisions; a dry run and a pass that did not get the lock announce nothing
+announces `engine_change` when its save step commits ([engine-mirror.md](engine-mirror.md#change-notifications)),
+so an open page shows its decisions. Start writes that changed something announce at their own
+commit too, even when the pass then fails or stops. A dry run and a pass that did not get the lock announce nothing
 themselves. The [waiting read](engine-waiting.md#the-tick-step) runs before the lock and sends its
 own hint when it changed rows, whether or not the pass then gets the lock.
 
@@ -754,10 +768,11 @@ What happened becomes the requeued item's reason, which the next lead brief show
 pushed, the packages it left because the branch pins them higher, or the step that stopped it. A
 stopped bump still wakes the item. The reason also names the JSR versions the item still waits for,
 since the wake clears its `waits_on`. A project in shadow mode only records the bump it would make;
-`engine:tick` bumps nothing and says the lead must. The bump runs inside the pass's transaction, so
-a slow `deno install` or pre-push hook holds the pass; each step has its own deadline. The push
-runs under `timeout`, whose 15-minute deadline kills the whole process group, the pre-push hook
-and its children included, and the bump answers at that deadline even if something outlives it.
+`engine:tick` bumps nothing and says the lead must. The bump runs under the pass's lock, so
+a slow `deno install` or pre-push hook holds the pass, with no transaction open; each step has its
+own deadline. The push runs under `timeout`, whose 15-minute deadline kills the whole process group,
+the pre-push hook and its children included, and the bump answers at that deadline even if something
+outlives it.
 
 A merge run skips the blockers, "Needs first" and named pull request reads, and is still dropped
 when its issue is closed or no candidate. The overall ceiling, an exclusive item and "runs alone"
@@ -908,17 +923,17 @@ Then it records whether pushes are on and sends the test pushes the API recorded
 
 `deno task engine:tick --dry-run` prints what a pass would decide now, and why, keeping nothing:
 `{ "dryRun": true, "decisions": [...], "queue": [...] }`. It is the tick's own pass (`dryTick` in
-`tick.ts`), so it runs the same decision code as a real one. Its transaction rolls back at the end, so no
-decision, queue row, claim or change notice stays, and its GitHub port passes only the methods on
-its read list and refuses every other, a write added later too, except the methods every object
-inherits, such as `toString` (`readOnlyGitHub` in
+`tick.ts`), so it runs the same decision code as a real one. Its start writes roll back once it has
+read the rows, and it has no save step, so no decision, queue row, claim or change notice stays, and
+its GitHub port passes only the methods on its read list and refuses every other, a write added
+later too, except the methods every object inherits, such as `toString` (`readOnlyGitHub` in
 `read-only.ts`): a pass that would write fails with `a dry run writes
 nothing to GitHub: <method>` instead. It takes no tick lock, so it prints the plan while a real
-tick runs; beside that pass it waits for a row the pass is writing, and fails with a serialization
-error if the pass commits a change to a row it then writes, while the real pass only waits for its
-rollback. It skips the steps that run before the transaction and
-write outside it (the "Waiting on you" read, the gate sweep, the owner's answers and notes) and
-the pin bump, so what those would add shows only on the next real pass.
+tick runs; beside that pass it waits for a row the pass's start writes hold, and fails with a
+serialization error if they commit a change to it, while the real pass only waits for its
+rollback. It skips the steps that run before the start writes (the "Waiting on you" read, the gate
+sweep, the owner's answers and notes, the reopened designs) and the pin bump, so what those would
+add shows only on the next real pass.
 
 ### Accounts
 
@@ -1043,7 +1058,7 @@ not wait for them either (spy4x/ringmaster#1255). The merges use only the lead r
 after reserving its own starts, so a lead run merge on green starts takes no slot a decided start
 needs; each merge that wants a lead run counts the runs running at that moment, read again, since
 a later pass may have started some, and an unreadable read holds the run. Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
-happens inside the tick's transaction. The tick hands over a PR only when the pass is not paused,
+happens inside the tick's transactions. The tick hands over a PR only when the pass is not paused,
 no running run holds its item, and the pass did not just decide to start a run on that item.
 Only PRs of active projects enter merge review.
 
@@ -1901,7 +1916,7 @@ commits is not held, and a failed read holds the item until the next pass
 
 ### The release's bump PR
 
-Each pass of the dispatcher, after the merges and outside the tick's transaction, because the bump
+Each pass of the dispatcher, after the merges and outside the tick, because the bump
 and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
 the old engine's `openBump`). With a live project, it and the merge and tag below first read the
 pause and then the start guard ([when a pass runs](#when-a-pass-runs)). While the engine's own pause holds
@@ -2091,7 +2106,7 @@ pipeline and its fix issue. A streak with no end is open, and a repository has a
 streak opens and ends in the same transaction as the `tick_red_mains` change, for live and shadow
 repositories alike; a new pipeline on a repository still red stays the same streak.
 
-Each pass of the dispatcher, before the tick and outside its transaction, reads main of every live
+Each pass of the dispatcher, before the tick, reads main of every live
 project's repository from GitHub (`live-red-main.ts`, ported from the old engine's
 `src/red-main.ts`), so the tick and the merges of that pass see a fresh row. Nothing runs while
 the own pause is set, not even a GitHub read. Main is read by the rule merge on green holds by:
@@ -2463,7 +2478,7 @@ nothing it decided.
 
 ### Answers posted on GitHub
 
-Every pass, before the answered decisions below and outside the transaction, posts each live
+Every pass, before the answered decisions below and the tick's lock, posts each live
 answer to Now's "Needs you" (`ask_answers`, [engine-asks.md](engine-asks.md#answers-to-needs-you))
 once as a comment on its issue (`answer-comments.ts`), oldest first, so the issue keeps the owner's
 choice. The issue is the ask's, from this instance's `asks` or else the mirrored `engine_asks`, or
@@ -2541,12 +2556,12 @@ the marker link the two.
 ### Answered decisions
 
 A lead that ends `blocked` on a decision leaves its item blocked, with the run's id on the row, and
-the decision on Now's "Needs you". Before its transaction, so no row lock is held during a `gh`
-call, every tick reads the issues with a live answer (not undone) to an open decision of a run whose
-item is still blocked on that run, and removes `needs-decision` from each issue that carries it,
-because the plan refuses an issue with that label. When GitHub cannot show the issue or refuses the
-removal, the item stays blocked, its ask stays open, the tick logs one
-`decision answer waits: <issue>: <error>` line, and the next pass tries again.
+the decision on Now's "Needs you". Before its lock and with no transaction open, every tick reads
+the issues with a live answer (not undone) to an open decision of a run whose item is still blocked
+on that run, and removes `needs-decision` from each issue that carries it, because the plan refuses
+an issue with that label. When GitHub cannot show the issue or refuses the removal, the item stays
+blocked, its ask stays open, the tick logs one `decision answer waits: <issue>: <error>` line, and
+the next pass tries again.
 
 Right after it expires claims and also while paused, the tick applies the answers of the issues
 that are ready; an answer that arrived after that read waits for the next pass. One update sets the
@@ -2733,13 +2748,13 @@ stored `failed`, so the account's next failed lead run counts it as the first of
 never asked, or approved, makes no `gh` call. A database error in the check, or `gh` failing to
 show the labels, keeps the run `done` and records an error event.
 
-If the run closed the issue itself, the tick reopens it. Before its transaction, it finds each
-queued or blocked item whose reason starts `design not approved: `, and when `issueState` says the
-issue is closed, comments `<!-- agent -->` and reopens it, so its build issues stay blocked. It
-then rewrites the reason to start `design not approved (reopened): `, so a later pass asks `gh`
-nothing. When `gh` fails, the tick logs `design reopen waits: <issue>: <error>` and tries again.
-Known gap: a build issue can start between the run closing the design issue and the next pass
-reopening it.
+If the run closed the issue itself, the tick reopens it. Under its lock, before it reads the queue,
+it finds each queued or blocked item whose reason starts `design not approved: `, and when
+`issueState` says the issue is closed, comments `<!-- agent -->` and reopens it, so its build issues
+stay blocked. It then rewrites the reason to start `design not approved (reopened): `, so a later
+pass asks `gh` nothing. When `gh` fails, the tick logs `design reopen waits: <issue>: <error>` and
+tries again. Known gap: a build issue can start between the run closing the design issue and the
+next pass reopening it.
 
 ### Marked done
 
@@ -2763,7 +2778,7 @@ Mark done on Now's "Needs you" moves the queue too. A live Mark done (not undone
 The plan and the start check refuse an issue labelled `needs-decision`, one labelled
 `needs-consumer` (a library proposal no issue waits on) unless the item is an unblock item, and
 one labelled `in-progress` unless they count the label as the engine's own claim, as they do for
-an item that names a run. So before its transaction, with the answered decisions, the tick
+an item that names a run. So before its lock, with the answered decisions, the tick
 removes from the issue of each item a live Mark done would queue:
 
 - `needs-decision`, always;
@@ -2842,7 +2857,7 @@ An ask raised by `engine:ask` (source `ask:session:<ask id>` outside a run, olde
 `ask:session`; `ask:<run id>` inside one) and a
 run's injection report (source `run:<run id>`, kind `injection`) queue no run again, so the owner's
 live answer to one, an option or note on a decision or Mark done on any other kind, only needs to be
-settled on GitHub before the ask leaves Now. Inside the pass's transaction, after the answers above,
+settled on GitHub before the ask leaves Now. In the pass's start writes, after the answers above,
 each such open ask with a live answer is closed when `ask_answers.commented_at` is set (the answer
 was posted, its note filed, or it is marked without a comment), or when nothing will ever post or
 file it: the ask has no issue and is `outside` or `injection`, or has a blank note. Its `answer`
@@ -3024,10 +3039,10 @@ counts nothing, nor does an unblock item. A project ranks, highest first:
 
 The order breaks every tie. A project with no priorities (one the Projects page does not list) competes
 with weight 1, after every listed one. Run hours are each lead or planning run's overlap with the last 24
-hours, a running run counting up to now, read in the tick's transaction from both engines' runs
+hours, a running run counting up to now, read in the tick's start reads from both engines' runs
 (`engine_runs` and `runs`, a run in both counting once); the last start and the runs running
 come from the same rows (`libs/server/engine-queue/standings.ts`). The pace comes from the
-project's account's `engine_usage` row in the same transaction; a project with no account, an
+project's account's `engine_usage` row in the same snapshot; a project with no account, an
 account with no row, or a weekly reset that has passed or is more than a week ahead reads 0.
 
 ## Tables

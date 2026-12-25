@@ -47,7 +47,6 @@ import {
   saveDiagnoses,
   saveItem,
   saveUnlessChanged,
-  unlessChanged,
   unrecordedRefusals,
 } from "@server/engine-queue/store.ts"
 import {
@@ -79,6 +78,7 @@ import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { fakeCi, pipelineOf, pipelineUrl } from "@server/engine-queue/testing/fake-ci.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
+import { landsFirst } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { onAccount } from "./engine-groups.ts"
 
@@ -1884,7 +1884,7 @@ Deno.test(`a tick that read a row before it was claimed cannot overwrite the cla
 })
 
 /**
- * `sql` whose next tick sees `write` committed by another process after the pass first read, as
+ * `sql` whose next tick sees `write` committed by another process after the pass read its rows, as
  * when a lead run ends or a planning run re-ranks the queue during a pass.
  */
 function writtenDuringPass(
@@ -1893,31 +1893,32 @@ function writtenDuringPass(
 ): postgres.Sql {
   let written = false
   // deno-lint-ignore no-explicit-any
-  const begin = (...args: any[]) => {
-    if (written || typeof args[0] !== `string` || !args[0].includes(`REPEATABLE READ`)) {
-      // deno-lint-ignore no-explicit-any
-      return (sql.begin as any)(...args)
-    }
-    written = true
-    return sql.begin(args[0], async (tx) => {
-      await tx`SELECT 1 FROM queue_items`
+  const begin = async (...args: any[]) => {
+    // deno-lint-ignore no-explicit-any
+    const outcome = await (sql.begin as any)(...args)
+    if (!written && typeof args[0] === `string` && args[0].includes(`REPEATABLE READ`)) {
+      written = true
       await write(sql)
-      return await args[1](tx)
-    })
+    }
+    return outcome
   }
   return new Proxy(sql, {
     get: (target, key) => key === `begin` ? begin : Reflect.get(target, key),
   })
 }
 
+/** When another process writes a row during the pass at {@link NOW}. */
+const DURING = new Date(NOW.getTime() + 1000)
+
 /** Settles `ISSUE`'s row as its run does when it ends asking the owner. */
-const settleIssue = (other: postgres.Sql) =>
+const settleIssue = (other: postgres.Sql | postgres.TransactionSql) =>
   other`UPDATE queue_items SET status = ${QueueStatus.Waiting}, reason = 'asked the owner',
-    lease_until = NULL WHERE issue = ${ISSUE}`
+    lease_until = NULL, updated_at = ${DURING} WHERE issue = ${ISSUE}`
 
 /** Re-ranks `ISSUE`'s row as a planning run that ends does (`rerank` in `apply-plan.ts`). */
 const rerankIssue = (other: postgres.Sql) =>
-  other`UPDATE queue_items SET rank = 7, reason = 'planned again' WHERE issue = ${ISSUE}`
+  other`UPDATE queue_items SET rank = 7, reason = 'planned again', updated_at = ${DURING}
+    WHERE issue = ${ISSUE}`
 
 /**
  * One pass at {@link NOW} whose tick runs on `tickSql` and reads `github`; answers the lines it
@@ -1959,28 +1960,21 @@ Deno.test(`a pass keeps its work when a run settles its item during the pass`, a
   })
 })
 
-Deno.test(`a write a changed row refuses is undone alone, and any other error is thrown`, async () => {
+Deno.test(`a pass whose save waits for the run settling its item keeps the run's row and its own work`, async () => {
   await withSchema(async (sql) => {
+    await liveShop(sql)
+    // `Fix it` is not the title GitHub has, so the pass saves the row.
     await queueRow(sql, QueueStatus.Queued)
-    const stale = Object.assign(new Error(`could not serialize access`), { code: `40001` })
-    await sql.begin(async (tx) => {
-      const saved = await unlessChanged(tx, async (inner) => {
-        await inner`UPDATE queue_items SET title = 'Saved' WHERE issue = ${ISSUE}`
-        return true
-      })
-      expect(saved).toBe(true)
-      const lost = await unlessChanged(tx, async (inner) => {
-        await inner`UPDATE queue_items SET title = 'Lost' WHERE issue = ${ISSUE}`
-        throw stale
-      })
-      expect(lost).toBe(null)
-      await expect(unlessChanged(tx, () => Promise.reject(new Error(`no database`)))).rejects
-        .toThrow(`no database`)
-      await expect(unlessChanged(tx, async (inner) => await inner`SELECT 1 / 0`)).rejects
-        .toThrow(`division by zero`)
+    const log = await landsFirst(sql, settleIssue, () => passWith(sql, sql))
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
+    expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
+    const [row] = await sql`SELECT status, reason, title FROM queue_items WHERE issue = ${ISSUE}`
+    expect({ ...row }).toEqual({
+      status: QueueStatus.Waiting,
+      reason: `asked the owner`,
+      title: `Fix it`,
     })
-    const [row] = await sql`SELECT title, rank FROM queue_items WHERE issue = ${ISSUE}`
-    expect({ ...row }).toEqual({ title: `Saved`, rank: 1 })
+    expect([...await sql`SELECT 1 FROM tick_passes`]).toHaveLength(1)
   })
 })
 
@@ -2039,7 +2033,7 @@ Deno.test(`a pass records no drop of an item a planning run re-ranks during the 
   })
 })
 
-Deno.test(`a pass commits and leaves every skip reason when a planning run re-ranks a row during it`, async () => {
+Deno.test(`a row re-ranked during the pass keeps its skip reason, and every other row gets its new one`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await queueRow(sql, QueueStatus.Queued)
@@ -2053,14 +2047,16 @@ Deno.test(`a pass commits and leaves every skip reason when a planning run re-ra
       sql,
       writtenDuringPass(
         sql,
-        (other) => other`UPDATE queue_items SET rank = 7 WHERE issue = 'acme/shop#9'`,
+        (other) =>
+          other`UPDATE queue_items SET rank = 7, updated_at = ${DURING}
+            WHERE issue = 'acme/shop#9'`,
       ),
     )
     expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
     expect([...await sql`SELECT 1 FROM tick_passes`].length).toBe(1)
     const rows = await sql`SELECT issue, skip_reason FROM queue_items ORDER BY issue`
     expect(rows.map((row) => ({ ...row }))).toEqual([
-      { issue: ISSUE, skip_reason: `held: load` },
+      { issue: ISSUE, skip_reason: null },
       { issue: `acme/shop#9`, skip_reason: `stale` },
     ])
   })
@@ -2125,9 +2121,9 @@ Deno.test(`a pass keeps the blocker links a run writes during the pass`, async (
     for (const n of [2, 3]) gh.views.set(`acme/shop#${n}`, gh.view(issue(n), `acme/shop`))
     // The run that ends waiting links both blockers (`saveIssueLink` in `engine-runs/store.ts`).
     const linked = async (other: postgres.Sql) => {
-      await other`UPDATE issue_links SET title = 'Two, from the run'`
+      await other`UPDATE issue_links SET title = 'Two, from the run', at = ${DURING}`
       await other`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
-        VALUES (${ISSUE}, 'acme/shop#3', 'blocked_by', true, 'Three, from the run', ${NOW})`
+        VALUES (${ISSUE}, 'acme/shop#3', 'blocked_by', true, 'Three, from the run', ${DURING})`
     }
     const log = await passWith(sql, writtenDuringPass(sql, linked), ghCli(gh.exec))
     expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
@@ -2142,15 +2138,13 @@ Deno.test(`a pass keeps the blocker links a run writes during the pass`, async (
   })
 })
 
-Deno.test(`a pass leaves a lease expiry to the next pass when the claim changes during it`, async () => {
+Deno.test(`a claim its run settles while a pass expires it stays as the run settled it`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
-    const log = await passWith(sql, writtenDuringPass(sql, settleIssue))
+    const log = await landsFirst(sql, settleIssue, () => passWith(sql, sql))
     expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
-    expect(log.at(-1)).toContain(
-      `lease expiry left for the next pass: a claim changed during the pass`,
-    )
+    expect(log.at(-1)).not.toContain(`lease expired`)
     const [row] = await sql`SELECT status, reason, attempts FROM queue_items WHERE issue = ${ISSUE}`
     expect({ ...row }).toEqual({
       status: QueueStatus.Waiting,
@@ -4718,7 +4712,7 @@ Deno.test(`a tick whose signal aborted keeps nothing it decided and ends failed`
     const { outcome } = await runTick({ ...tickDeps(sql, NOW), signal: AbortSignal.abort() })
     expect(outcome.body).toEqual({
       success: false,
-      error: `the dispatcher is stopping: the tick keeps nothing`,
+      error: `the dispatcher is stopping: the tick keeps no decision`,
     })
     const [{ rows }] = await sql<{ rows: number }[]>`
       SELECT count(*)::int AS rows FROM tick_decisions`

@@ -438,9 +438,12 @@ export function settleWatches(
  * `queue_releases` count, so a version the tick cut wakes nothing until its row is `done`. A recipe
  * that cannot be read counts as naming it, as the old tick fails on one and wakes nothing.
  */
-async function releaseUnfinished(tx: postgres.TransactionSql, ref: string): Promise<boolean> {
+async function releaseUnfinished(
+  sql: postgres.Sql | postgres.TransactionSql,
+  ref: string,
+): Promise<boolean> {
   const [, scope, name, version] = JSR_REF.exec(ref)!
-  const rows = await tx<{ recipe: unknown }[]>`
+  const rows = await sql<{ recipe: unknown }[]>`
     SELECT recipe FROM engine_releases WHERE stage NOT IN ('done', 'failed', 'resolved')
        AND (version = ${version}
          OR joined_to IN (SELECT id FROM engine_releases WHERE version = ${version}))
@@ -502,19 +505,19 @@ interface WakeRow {
  * `queue_items`.
  */
 export async function readWakes(
-  tx: postgres.TransactionSql,
+  sql: postgres.Sql | postgres.TransactionSql,
   conditions: ConditionReads,
   now: Date,
   queue: Rows,
 ): Promise<Wakes> {
-  const old = await tx<WakeRow[]>`
+  const old = await sql<WakeRow[]>`
     SELECT issue, title, source, rank, status, watches, waits_on AS "waitsOn",
       merges IS NOT NULL AS merging FROM engine_queue
      WHERE status IN ('queued', 'waiting')
        AND (watches IS NOT NULL OR (status = 'waiting' AND waits_on IS NOT NULL))
      ORDER BY issue`
   // A live project's waits and watches are the new queue's own: its old rows never change again.
-  const live = await liveProjects(tx)
+  const live = await liveProjects(sql)
   const isLive = (issue: string) => live.has(projectOf(issue))
   const items = [...queue.items.values()]
   const ownWaiting: WakeRow[] = items
@@ -538,7 +541,7 @@ export async function readWakes(
     .sort((a, b) => a.issue.localeCompare(b.issue))
   // A run's watch the new queue stored stands in for the mirrored row's, which stops changing once
   // the old engine is off.
-  const stored = await tx<{ id: string; watches: unknown }[]>`
+  const stored = await sql<{ id: string; watches: unknown }[]>`
     SELECT id, watches FROM queue_items WHERE watches IS NOT NULL`
   const watched = new Map(stored.map((row) => [row.id, row.watches]))
   const own = items
@@ -592,7 +595,7 @@ export async function readWakes(
   const published = new Set<string>()
   const deferred = new Set<string>()
   for (const ref of refs) {
-    if (found.get(ref)) (await releaseUnfinished(tx, ref) ? deferred : published).add(ref)
+    if (found.get(ref)) (await releaseUnfinished(sql, ref) ? deferred : published).add(ref)
   }
   const woken = new Map<string, Wake>()
   for (const row of rows) {

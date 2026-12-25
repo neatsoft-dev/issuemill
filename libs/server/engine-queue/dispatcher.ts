@@ -751,7 +751,7 @@ interface AfterDeps {
  * to a lead run; without `mergeMain` every conflicting PR does. Without `checkouts` a merge's
  * close-out cleans no worktree or branch (`close-out.ts`). After the merges, `bumps` merges and
  * tags the releases in flight (`release-tag.ts`) and opens the bump PR of each recorded release
- * that may open one (`release-bump.ts`), outside the tick's transaction, since the checks, the
+ * that may open one (`release-bump.ts`), outside the tick's transactions, since the checks, the
  * bump and their pushes take minutes; without it no release moves. Both release steps wait, with
  * one logged line, while the engine's own pause or the start guard holds ({@link releaseWait}):
  * the old engine may run or a deploy rewrites the live code. Last, the trouble pushes

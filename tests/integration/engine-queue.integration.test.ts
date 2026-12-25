@@ -14,7 +14,7 @@ import { ownInputs } from "@server/engine-queue/own-settings.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { NO_FOCUS } from "@server/engine-queue/stops.ts"
 import { dryTick, tick } from "@server/engine-queue/tick.ts"
-import { lockTick, readItems } from "@server/engine-queue/store.ts"
+import { readItems } from "@server/engine-queue/store.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -226,12 +226,16 @@ Deno.test(`a deploy cancels handoff checks and the next tick adopts the missed g
   })
 })
 
+/** Takes the lock a tick holds during its pass, until `holder` ends. */
+const holdTickLock = (holder: postgres.TransactionSql) =>
+  holder`SELECT pg_advisory_xact_lock(hashtext('engine-queue-tick:' || current_schema()))`
+
 Deno.test(`a tick that loses the lock leaves the gate sweep due on restart`, async () => {
   await withSchema(async (sql) => {
     await sweepDue(sql)
     const fake = gatePassed(github())
     await sql.begin(async (holder) => {
-      expect(await lockTick(holder)).toBe(true)
+      await holdTickLock(holder)
       expect(await tick(deps(sql, fake))).toBeNull()
     })
     expect(sweepCalls(fake)).toBe(2)
@@ -503,7 +507,7 @@ Deno.test(`a pass that cannot take the lock leaves the last pass's skip reasons`
     const before = await skipReasons(sql)
     expect(before[0].skip_reason).not.toBeNull()
     await sql.begin(async (holder) => {
-      expect(await lockTick(holder)).toBe(true)
+      await holdTickLock(holder)
       // Without the lock this pass would start the item and clear its reason.
       expect(await tick(deps(sql, github(P1(1))))).toBeNull()
     })
@@ -621,7 +625,7 @@ Deno.test(`a pass that cannot take the lock announces nothing`, async () => {
     await liveShop(sql)
     await ownUsage(sql)
     await sql.begin(async (holder) => {
-      expect(await lockTick(holder)).toBe(true)
+      await holdTickLock(holder)
       expect(await hintsDuring(sql, schema, () => tick(deps(sql, github(issue(1)))))).toEqual([])
     })
   })

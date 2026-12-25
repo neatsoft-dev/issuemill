@@ -22,7 +22,7 @@ import { onAccount } from "./engine-groups.ts"
 export const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 export const SHOP = `acme/shop`
 
-export const { withSchema, withFreshSchema } = migratedSchema({
+const schemas = migratedSchema({
   max: 4,
   seed: async (sql) => {
     // A gate sweep that just ran, so a test not about the sweep sees no `gh search prs`.
@@ -31,6 +31,22 @@ export const { withSchema, withFreshSchema } = migratedSchema({
     await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${SHOP}, ${NOW})`
   },
 })
+
+/** The outside reads this test made inside a transaction ({@link deps}). */
+const insideTransaction: string[] = []
+
+/** `run` with a check that no tick of the test read GitHub, CI or the load inside a transaction. */
+const guarded = <A extends unknown[]>(run: (...args: A) => Promise<void>) => async (...args: A) => {
+  insideTransaction.length = 0
+  await run(...args)
+  // Checked here too, as the tick catches a failed read and goes on.
+  if (insideTransaction.length > 0) {
+    throw new Error(`read inside a transaction: ${[...new Set(insideTransaction)].join(`, `)}`)
+  }
+}
+
+export const withSchema = guarded(schemas.withSchema)
+export const withFreshSchema = guarded(schemas.withFreshSchema)
 
 /** Registers `repo` on `personal` with a lead limit of `leads`, as the mirror copies it. */
 export async function project(sql: postgres.Sql, repo: string, leads: number, position = 0) {
@@ -135,19 +151,60 @@ export function github(...issues: ReturnType<typeof issue>[]): FakeGh {
   return fake
 }
 
+/** `port` with `check` called with each method's name before the method runs. */
+const checked = <T extends object>(port: T, check: (read: string) => void): T =>
+  new Proxy(port, {
+    get(target, key) {
+      const value = Reflect.get(target, key)
+      if (typeof value !== `function`) return value
+      return (...args: unknown[]) => {
+        check(String(key))
+        return value.apply(target, args)
+      }
+    },
+  })
+
+/**
+ * The tick's ports on `sql` and `fake`. A `gh` call, a load read or a condition read made while a
+ * transaction of `sql` is open throws, and fails the test at its end even when the tick caught it.
+ * `fake.exec` itself is guarded, so a test's own `github` built on `fake` is too.
+ */
 export const deps = (
   sql: postgres.Sql,
   fake: FakeGh,
   load: LoadSignals = signals(),
   reads: ConditionReads = conditions(),
-) => ({
-  sql,
-  github: ghCli(fake.exec),
-  now: () => NOW,
-  signals: load,
-  conditions: reads,
-  scan: () => Promise.resolve(true),
-})
+) => {
+  let open = 0
+  const check = (read: string) => {
+    if (open === 0) return
+    insideTransaction.push(read)
+    throw new Error(`${read} ran inside a transaction`)
+  }
+  const begin = async (...args: Parameters<typeof sql.begin>) => {
+    open++
+    try {
+      return await sql.begin(...args)
+    } finally {
+      open--
+    }
+  }
+  const exec = fake.exec
+  fake.exec = (argv, options) => {
+    check(`gh ${argv.slice(0, 2).join(` `)}`)
+    return exec(argv, options)
+  }
+  return {
+    sql: new Proxy(sql, {
+      get: (target, key) => key === `begin` ? begin : Reflect.get(target, key),
+    }),
+    github: ghCli(fake.exec),
+    now: () => NOW,
+    signals: checked(load, check),
+    conditions: checked(reads, check),
+    scan: () => Promise.resolve(true),
+  }
+}
 
 export async function decisions(sql: postgres.Sql) {
   return await sql`SELECT kind, issue, project, reason, rank, waits_on FROM tick_decisions

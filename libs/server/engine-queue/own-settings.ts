@@ -182,7 +182,7 @@ export function withOwnRuns(inputs: Inputs, live: ReadonlySet<string>, own: OwnR
   }
 }
 
-/** The new engine's own runs for the `live` projects, read inside the tick's transaction. */
+/** The new engine's own runs for the `live` projects, read in the tick's start reads. */
 export async function readOwnRuns(
   tx: postgres.Sql | postgres.TransactionSql,
   live: ReadonlySet<string>,
@@ -209,7 +209,7 @@ export async function readOwnRuns(
  * `mirrored` with the pause, lead limits, project stops, focus (in the priorities' order),
  * "Focus today" replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
  * group's daily limit or its group's deletion (`readGroupHolds`) added, read
- * inside the tick's transaction along with the ceiling and load limits. A newer planning
+ * in the tick's start reads along with the ceiling and load limits. A newer planning
  * input supersedes the imported one and replaces the order once a planning run's answer gave
  * one (`apply-plan.ts`). The ranking (`standings.ts`) reads the same priorities.
  * The `live` projects' idle holds, empty-park

@@ -398,7 +398,7 @@ export function runningRunOf(run: RunningRow): RunningRun {
 }
 
 /**
- * Reads every input inside the tick's transaction, which is `REPEATABLE READ`, so a mirror pass
+ * Reads every input in the tick's start reads, one `REPEATABLE READ` snapshot, so a mirror pass
  * that lands meanwhile is seen whole or not at all. The parked runs are the old `uncontinued`:
  * top-level lead runs, not named `tick`, that ended `parked` with a non-empty handoff, claimed no
  * queue item, were never continued and were refused fewer than {@link MAX_REFUSALS} times, by

@@ -88,9 +88,10 @@ export function designGate(
 
 /**
  * Reopens each issue of a queued or blocked item whose run `finish` refused, and rewrites the
- * reason to {@link REOPENED}'s, so a later pass asks `gh` nothing. Runs outside the tick's
- * transaction. An issue `gh` fails on keeps its reason, so the next pass tries again; its line
- * says why.
+ * reason to {@link REOPENED}'s, so a later pass asks `gh` nothing. Runs under the tick's lock,
+ * before the pass reads any row and outside a transaction. `updated_at` stays, as `answered.ts`
+ * matches an answer on it. An issue `gh` fails on keeps its reason, so the next pass tries again;
+ * its line says why.
  */
 export async function reopenRefused(sql: postgres.Sql, github: GitHub): Promise<string[]> {
   const items = await sql<{ issue: string; reason: string }[]>`

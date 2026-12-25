@@ -95,22 +95,19 @@ export async function finishedBlockers(
 
 /**
  * {@link NewestPrs} from both engines' runs, this instance's `runs` and the mirror's `engine_runs`:
- * per issue the newest ended run whose `result -> 'prs'` is a list with any entry. A savepoint
- * keeps a failed read from aborting the tick's transaction.
+ * per issue the newest ended run whose `result -> 'prs'` is a list with any entry.
  */
-export const sqlNewestPrs = (tx: postgres.TransactionSql): NewestPrs => async (refs) => {
-  const rows = await tx.savepoint((sp) =>
-    sp<{ issue: string; prs: unknown }[]>`
-      SELECT DISTINCT ON (lower(issue)) lower(issue) AS issue, prs FROM (
-        SELECT issue, result -> 'prs' AS prs, started_at, id FROM runs
-         WHERE status <> ${RunStatus.Running}
-        UNION ALL
-        SELECT issue, result -> 'prs', started_at, id FROM engine_runs
-         WHERE status <> 'running'
-      ) r
-      WHERE lower(issue) = ANY(${[...refs]}::text[])
-        AND jsonb_typeof(prs) = 'array' AND prs <> '[]'::jsonb
-      ORDER BY lower(issue), started_at DESC, id DESC`
-  )
+export const sqlNewestPrs = (sql: postgres.Sql): NewestPrs => async (refs) => {
+  const rows = await sql<{ issue: string; prs: unknown }[]>`
+    SELECT DISTINCT ON (lower(issue)) lower(issue) AS issue, prs FROM (
+      SELECT issue, result -> 'prs' AS prs, started_at, id FROM runs
+       WHERE status <> ${RunStatus.Running}
+      UNION ALL
+      SELECT issue, result -> 'prs', started_at, id FROM engine_runs
+       WHERE status <> 'running'
+    ) r
+    WHERE lower(issue) = ANY(${[...refs]}::text[])
+      AND jsonb_typeof(prs) = 'array' AND prs <> '[]'::jsonb
+    ORDER BY lower(issue), started_at DESC, id DESC`
   return new Map(rows.map((row) => [row.issue, row.prs]))
 }

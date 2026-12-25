@@ -36,7 +36,7 @@ export { DEFAULT_CI_PENDING, DEFAULT_FINISH_CAP, DEFAULT_PRESSURE_PERCENT }
 
 /** The whole host's CPU pressure: Docker's CI jobs run outside the user's slice and slow it too. */
 export const PRESSURE_FILE = `/proc/pressure/cpu`
-/** How long Woodpecker may take: the call runs inside the tick's transaction. */
+/** How long Woodpecker may take: the tick waits for the call. */
 export const CI_TIMEOUT_MS = 5_000
 
 /** The limits the old engine's Limits page sets; the domain owns the type. */
@@ -125,7 +125,7 @@ const QueueInfo = type({
 export const CI_ANSWER_MAX_BYTES = 4 * 1024 * 1024
 /** How many of a repository's newest pipelines are read to find its pending ones' commits. */
 export const PIPELINES_READ = 50
-/** How long the read of the open pull requests' heads may take: it runs inside the transaction. */
+/** How long the read of the open pull requests' heads may take: the pass waits for it. */
 export const HEADS_TIMEOUT_MS = 10_000
 /** A repository's full name as GitHub writes it, safe to put in a GraphQL string. */
 const REPO_NAME = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/

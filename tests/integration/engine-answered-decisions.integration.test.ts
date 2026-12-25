@@ -30,6 +30,7 @@ import { dryTick, tick } from "@server/engine-queue/tick.ts"
 import { recordRunAsks } from "@server/engine-runs/asks.ts"
 import { type Run, RunStatus } from "@server/engine-runs/run.ts"
 import { ANSWER, RUN } from "@server/engine-runs/testing/sample.ts"
+import { landsFirst, undo } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -326,7 +327,7 @@ Deno.test(`Undo during a pass that applies the answer waits and reports undone a
     const actor = await operator(sql)
     const made = await scene(sql)
     let undo: Promise<unknown> = Promise.resolve()
-    await sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
+    await sql.begin(async (tx) => {
       await applyAnswers(tx, NOW, new Set([made.issue]))
       undo = undoAnswer(app, made.answerId, actor, null)
       const deadline = Date.now() + 5000
@@ -345,17 +346,29 @@ Deno.test(`Undo during a pass that applies the answer waits and reports undone a
   })
 })
 
-Deno.test(`Undo committed after a pass began fails that pass, so the item stays blocked`, async () => {
-  await withSchema(async (sql, app) => {
-    const actor = await operator(sql)
+Deno.test(`an answer undone while a pass applies it leaves the item blocked and the pass going`, async () => {
+  await withSchema(async (sql) => {
     const made = await scene(sql)
-    const pass = sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
-      await tx`SELECT 1 FROM queue_items`
-      expect(await undoAnswer(app, made.answerId, actor, null)).toBe(`undone`)
-      await applyAnswers(tx, NOW, new Set([made.issue]))
-    })
-    await expect(pass).rejects.toThrow(`could not serialize access`)
+    const other = await scene(sql)
+    expect(await landsFirst(sql, (tx) => undo(tx, made.answerId), () => apply(sql)))
+      .toEqual([`decision answered: ${other.issue}`])
     await expectUntouched(sql, made)
+  })
+})
+
+Deno.test(`an answer applied by a pass that then fails stays applied, once`, async () => {
+  await withSchema(async (sql) => {
+    await focusShop(sql)
+    const made = await scene(sql)
+    const fake = githubWith(made.issue, [`p1-critical`])
+    const broken = { ...ghCli(fake.exec), listIssues: () => Promise.reject(new Error(`gh is out`)) }
+    await expect(tickOn(sql, broken)).rejects.toThrow(`gh is out`)
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+    expect((await askOf(sql, made.askId)).closed_at).toEqual(NOW)
+    const { handoff } = await itemOf(sql, made.issue)
+    const next = await tickWith(sql, fake)
+    expect(next?.lines).not.toContain(`decision answered: ${made.issue}`)
+    expect((await itemOf(sql, made.issue)).handoff).toBe(handoff)
   })
 })
 
@@ -1068,7 +1081,7 @@ Deno.test(`Undo during a pass that applies a Mark done waits and reports undone 
     const actor = await operator(sql)
     const made = await blockedDone(sql)
     let undo: Promise<unknown> = Promise.resolve()
-    await sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
+    await sql.begin(async (tx) => {
       await applyDone(tx, NOW, new Set([made.issue]))
       undo = undoAnswer(app, made.answerId, actor, null)
       const deadline = Date.now() + 5000
@@ -1089,17 +1102,22 @@ Deno.test(`Undo during a pass that applies a Mark done waits and reports undone 
   })
 })
 
-Deno.test(`Undo of a Mark done committed after a pass began fails that pass, so the item stays blocked`, async () => {
-  await withSchema(async (sql, app) => {
-    const actor = await operator(sql)
+Deno.test(`a Mark done undone while a pass applies it leaves the item blocked and the pass going`, async () => {
+  await withSchema(async (sql) => {
     const made = await blockedDone(sql)
-    const pass = sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
-      await tx`SELECT 1 FROM queue_items`
-      expect(await undoAnswer(app, made.answerId, actor, null)).toBe(`undone`)
-      await applyDone(tx, NOW, new Set([made.issue]))
-    })
-    await expect(pass).rejects.toThrow(`could not serialize access`)
+    const other = await blockedDone(sql)
+    expect(await landsFirst(sql, (tx) => undo(tx, made.answerId), () => markDone(sql)))
+      .toEqual([`done applied: ${other.issue}`])
     await expectDoneUntouched(sql, made)
+  })
+})
+
+Deno.test(`a Mark done of an action undone while a pass applies it leaves its ask open`, async () => {
+  await withSchema(async (sql) => {
+    const made = await actionDone(sql)
+    expect(await landsFirst(sql, (tx) => undo(tx, made.answerId), () => markDone(sql))).toEqual([])
+    expect((await askOf(sql, made.askId)).closed_at).toBeNull()
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Blocked)
   })
 })
 
@@ -1275,6 +1293,22 @@ async function expectEvidenceUntouched(
   expect([await itemOf(sql, made.issue), await askOf(sql, made.askId)]).toEqual(before)
   expect(await evidenceApplied(sql, made.evidenceId)).toBeNull()
 }
+
+Deno.test(`an item blocked for another reason while a pass applies evidence stays blocked`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedEvidence(sql)
+    const other = await blockedEvidence(sql)
+    const block = (tx: postgres.TransactionSql) =>
+      tx`UPDATE queue_items SET reason = 'another block' WHERE issue = ${made.issue}`
+    expect(await landsFirst(sql, block, () => applyProof(sql)))
+      .toEqual([`evidence applied: ${other.issue}`])
+    expect(await itemOf(sql, made.issue)).toMatchObject({
+      status: QueueStatus.Blocked,
+      reason: `another block`,
+    })
+    await expectEvidenceUntouched(sql, made)
+  })
+})
 
 Deno.test(`evidence queues its blocked item at rank 0 with the section, closes the run's ask`, async () => {
   await withSchema(async (sql) => {

@@ -43,7 +43,7 @@ export const PERMISSIONS = [
   `--allow-run=gh,/usr/bin/cat,gitleaks`,
 ] as const
 
-/** How long the pressure read may take: it runs inside the tick's transaction. */
+/** How long the pressure read may take: the tick waits for it. */
 export const PRESSURE_TIMEOUT_MS = 2_000
 
 /** The pressure file's text through `cat`, or `null` when the read fails, fails to start or hangs. */

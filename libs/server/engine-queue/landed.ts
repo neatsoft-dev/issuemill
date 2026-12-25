@@ -26,7 +26,6 @@ import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
 import { parseRecipe, type Recipe, RECIPE_PATH } from "./recipe.ts"
 import { ISSUE_REF, projectOf, pullUrl, repoOf, TEXT_MAX } from "./refs.ts"
 import type { Rows } from "./build.ts"
-import { unlessChanged } from "./store.ts"
 
 /** The reason of an item whose PRs merged with steps left after the merge. */
 export const AFTER_MERGE = `its PRs merged; steps after the merge are left`
@@ -101,10 +100,10 @@ export const afterMerge = (rows: Rows): string[] =>
  * them, like the old engine's `RELEASING`.
  */
 export async function unfinishedReleases(
-  tx: postgres.TransactionSql,
+  sql: postgres.Sql | postgres.TransactionSql,
   live: ReadonlySet<string>,
 ): Promise<string[]> {
-  const rows = await tx<{ issue: string }[]>`
+  const rows = await sql<{ issue: string }[]>`
     SELECT DISTINCT issue FROM queue_releases WHERE stage NOT IN ('done', 'failed', 'resolved')
      ORDER BY issue`
   return rows.map((row) => row.issue).filter((issue) => live.has(projectOf(issue)))
@@ -203,10 +202,9 @@ async function writeLanding(tx: postgres.TransactionSql, write: LandingWrite, no
 /**
  * The pass's save of its landings, in order, as of `now`. Each written row's lines are answered,
  * and a merge landing then records its releases, at most one per merged PR (`source`). A row
- * another writer changed or deleted since the pass read it keeps that change ({@link
- * unlessChanged}), as does one whose issue is in `kept`, which the save step already left: no
- * release is recorded, its item in memory is put back as it was before, and its later landings are
- * refused too. Answers the refused items.
+ * another writer changed or deleted since the pass read it keeps that change, as does one whose
+ * issue is in `kept`, which the save step already left: no release is recorded, its item in memory
+ * is put back as it was before, and its later landings are refused too. Answers the refused items.
  */
 export async function saveLandings(
   tx: postgres.TransactionSql,
@@ -219,9 +217,7 @@ export async function saveLandings(
   for (const write of writes) {
     const { item } = write
     if (refused.has(item)) continue
-    const updated = kept.has(item.issue)
-      ? null
-      : await unlessChanged(tx, (inner) => writeLanding(inner, write, now))
+    const updated = kept.has(item.issue) ? null : await writeLanding(tx, write, now)
     if (updated?.count !== 1) {
       refused.add(item)
       Object.assign(item, write.before)
@@ -540,11 +536,11 @@ const lead = (
  * A queued result clears the merges, takes rank 0 and adds its section to the handoff; `done`
  * clears the merges only. Gate views are read for the open PRs in the owner's repositories of each
  * item that may be stuck ({@link unmergeable}). Answers one line per item whose read failed, the
- * writes for {@link saveLandings}, and the issues of the releases they record that `tx`'s
+ * writes for {@link saveLandings}, and the issues of the releases they record that `sql`'s
  * `queue_releases` does not hold yet (`releasing`), each release once.
  */
 export async function landMerges(
-  tx: postgres.TransactionSql,
+  sql: postgres.Sql | postgres.TransactionSql,
   rows: Rows,
   github: GitHub,
   inputs: Pick<Inputs, `running` | `stops`>,
@@ -610,7 +606,7 @@ export async function landMerges(
     writes.push(landOnItem(LandingKind.Merge, item, values, added, landed.releases))
   }
   const sources = writes.flatMap((write) => write.releases.map((release) => release.source))
-  const stored = sources.length === 0 ? [] : await tx<{ source: string }[]>`
+  const stored = sources.length === 0 ? [] : await sql<{ source: string }[]>`
     SELECT source FROM queue_releases WHERE source = ANY(${sources}::text[])`
   const owned = new Set(stored.map((row) => row.source))
   const releasing: string[] = []
@@ -725,7 +721,7 @@ export async function releasedLanding(
  * an issue's state, which leaves the item for the next pass.
  */
 export async function landReleases(
-  tx: postgres.TransactionSql,
+  sql: postgres.Sql | postgres.TransactionSql,
   rows: Rows,
   github: Pick<GitHub, `issueState`>,
   live: ReadonlySet<string>,
@@ -738,7 +734,7 @@ export async function landReleases(
       !live.has(item.project) || item.status !== QueueStatus.Queued ||
       item.reason !== RELEASE_RECORDED || pending.has(item.issue)
     ) continue
-    const releases = await tx<CutRelease[]>`
+    const releases = await sql<CutRelease[]>`
       SELECT repo, version, pr, tag, stage, after, error FROM queue_releases
        WHERE issue = ${item.issue} ORDER BY created_at, id`
     if (releases.length === 0 || releases.some((r) => !ENDED.includes(r.stage))) continue

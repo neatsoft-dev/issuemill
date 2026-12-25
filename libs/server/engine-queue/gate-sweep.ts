@@ -5,10 +5,11 @@
  * old engine holds its item. The tick records each one as a decision row and hands the PRs of live
  * projects to the dispatcher, which merges them once the tick has committed (`merge-green.ts`).
  *
- * Two halves. {@link sweepGates} reads GitHub, outside the tick's transaction, at most every
- * {@link SWEEP_EVERY_MS} and never while paused. {@link adoptGates} runs inside the transaction and
- * decides each PR found. Every comment body is untrusted: each is cut to {@link TEXT_MAX} and both
- * patterns run in time linear in its length. The sweep only reads GitHub.
+ * Three steps. {@link sweepGates} reads GitHub, before the pass, at most every
+ * {@link SWEEP_EVERY_MS} and never while paused. {@link adoptGates} decides each PR found, in the
+ * pass's start reads, and {@link saveAdoptions} records the adopted ones in its save step. Every
+ * comment body is untrusted: each is cut to {@link TEXT_MAX} and both patterns run in time linear
+ * in its length. The sweep only reads GitHub.
  *
  * @module
  */
@@ -302,22 +303,23 @@ export async function sweepGates(
 }
 
 /**
- * Decides each PR {@link sweepGates} found, inside the tick's transaction: a `pr@head` adopted
- * before is left alone; one whose item a running run holds is a `skipped` row and is not recorded,
- * so the next sweep tries it again; any other is a `would_start` row at rank 0 and is recorded in
- * `gate_adoptions`. The rows take no lead slot and change no queue item: the old engine merges in
- * code.
+ * Decides each PR {@link sweepGates} found, writing nothing: a `pr@head` adopted before is left
+ * alone; one whose item a running run holds is a `skipped` row and is not adopted, so the next
+ * sweep tries it again; any other is a `would_start` row at rank 0 and is answered in `adopted` for
+ * {@link saveAdoptions}. The rows take no lead slot and change no queue item: the old engine merges
+ * in code.
  */
 export async function adoptGates(
   tx: postgres.TransactionSql,
   found: readonly GatePassed[],
   running: readonly RunningRun[],
-  now: Date,
-): Promise<Decision[]> {
+): Promise<{ decisions: Decision[]; adopted: GatePassed[] }> {
   const decisions: Decision[] = []
-  for (const { pr, head, item } of found) {
-    const [adopted] = await tx`SELECT 1 FROM gate_adoptions WHERE pr = ${pr} AND head = ${head}`
-    if (adopted) continue
+  const adopted: GatePassed[] = []
+  for (const each of found) {
+    const { pr, head, item } = each
+    const [before] = await tx`SELECT 1 FROM gate_adoptions WHERE pr = ${pr} AND head = ${head}`
+    if (before) continue
     const row = { project: projectOf(item), issue: item, rank: 0, waitsOn: [] }
     if (running.some((run) => run.issue === item)) {
       const reason = `${GATE_SOURCE} left ${pr}: a run holds ${item}`
@@ -327,8 +329,19 @@ export async function adoptGates(
     const reason = `${GATE_SOURCE}: ${pr} passed its gate on ${head.slice(0, 7)}, so merge on ` +
       `green takes ${item}`
     decisions.push({ kind: DecisionKind.WouldStart, reason, ...row })
+    adopted.push(each)
+  }
+  return { decisions, adopted }
+}
+
+/** Records the PRs {@link adoptGates} adopted, so no later pass decides them again. */
+export async function saveAdoptions(
+  tx: postgres.TransactionSql,
+  adopted: readonly GatePassed[],
+  now: Date,
+): Promise<void> {
+  for (const { pr, head } of adopted) {
     await tx`INSERT INTO gate_adoptions (pr, head, adopted_at) VALUES (${pr}, ${head}, ${now})
       ON CONFLICT DO NOTHING`
   }
-  return decisions
 }

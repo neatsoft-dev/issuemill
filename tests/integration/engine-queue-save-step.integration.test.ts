@@ -176,15 +176,24 @@ Deno.test(`a tick writes no carry or landing before its last read of GitHub and 
   })
 })
 
-Deno.test(`a dry pass keeps no carry and no landing`, async () => {
+Deno.test(`a dry pass keeps nothing and gives the lines of the real pass`, async () => {
   await withSchema(async (sql) => {
     const fake = await everyLanding(sql)
+    await settledRow(sql, ref(6), {})
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Claimed},
+      run_id = ${uuidV7()}, lease_until = ${new Date(NOW.getTime() - 1)} WHERE issue = ${ref(6)}`
     const before = await saved(sql)
-    const result = await dryTick(deps(sql, fake, signals(), passed))
-    expect(result.lines).toContain(
-      `carried ${ref(3)} from the old queue: ${`carried from the old queue, blocked`}`,
-    )
+    const { lines } = await dryTick(deps(sql, fake, signals(), passed))
     expect(await saved(sql)).toEqual(before)
+    for (
+      const line of [
+        `lease expired: ${ref(6)}`,
+        `carried ${ref(3)} from the old queue: carried from the old queue, blocked`,
+      ]
+    ) expect(lines).toContain(line)
+    expect(lines.filter((line) => line.startsWith(`landed: `)).length).toBeGreaterThan(0)
+    const real = await tick(deps(sql, fake, signals(), passed))
+    expect(lines.toSorted()).toEqual(real?.lines.toSorted())
   })
 })
 
@@ -324,15 +333,13 @@ for (
   })
 }
 
-// READ COMMITTED shows the version guard alone; REPEATABLE READ, as the tick runs, refuses with a
-// serialization failure first.
 for (const [name, kind] of [[`merge`, 1], [`release`, 2], [`watch`, 3]] as const) {
-  Deno.test(`a ${name} landing is refused on a row changed after the read, READ COMMITTED`, async () => {
+  Deno.test(`a ${name} landing is refused on a row changed after the read`, async () => {
     await withSchema(async (sql) => {
       await liveShop(sql)
       await settledRow(sql, ref(1), { merges: [PLAIN], watches: watch() })
       await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}`
-      const refused = await sql.begin(`ISOLATION LEVEL READ COMMITTED`, async (tx) => {
+      const refused = await sql.begin(async (tx) => {
         const [item] = await readItems(tx, NOW)
         const write = landOnItem(kind satisfies LandingKind, item, {
           status: QueueStatus.Done,

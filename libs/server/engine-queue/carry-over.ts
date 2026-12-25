@@ -14,7 +14,7 @@ import type { HeldItem, Inputs } from "./mirror.ts"
 import { type QueueItem, QueueStatus } from "./queue.ts"
 import { shadowMains } from "./red-main.ts"
 import { projectOf } from "./refs.ts"
-import { markHoldsCarried, saveUnlessChanged, uncarriedProjects, unlessChanged } from "./store.ts"
+import { markHoldsCarried, saveUnlessChanged, uncarriedProjects } from "./store.ts"
 
 /** The new status of each old hold. */
 const CARRIED: Record<string, QueueStatus> = {
@@ -92,8 +92,8 @@ export interface CarriedHold {
 /** What {@link carryOldHolds} leaves for the save step. */
 export interface Carry {
   holds: CarriedHold[]
-  /** The live projects no pass has carried yet. */
-  projects: ReadonlySet<string>
+  /** The live projects no pass has carried yet, each with its row's `updated_at`. */
+  projects: ReadonlyMap<string, Date>
 }
 
 /**
@@ -110,7 +110,7 @@ export async function carryOldHolds(
   if (projects.size === 0) return { holds: [], projects }
   // Read before the carry, which gives a waiting item the old row's time.
   const read = new Map([...rows.items.values()].map((item) => [item.issue, item.updatedAt]))
-  const holds = carryHolds(rows, held, projects).map((issue) => {
+  const holds = carryHolds(rows, held, new Set(projects.keys())).map((issue) => {
     const item = rows.items.get(issue)!
     return {
       item,
@@ -119,6 +119,10 @@ export async function carryOldHolds(
   })
   return { holds, projects }
 }
+
+/** The line of a pass that carried `row`. */
+export const carriedLine = (row: QueueItem) =>
+  `carried ${row.issue} from the old queue: ${row.reason}`
 
 /**
  * The pass's save of `carry`, as of `now`: each carried row, while it is the version the pass read
@@ -138,12 +142,12 @@ export async function saveCarried(
   for (const hold of carry.holds) {
     const { row } = hold
     if (await saveUnlessChanged(tx, row, now)) {
-      lines.push(`carried ${row.issue} from the old queue: ${row.reason}`)
+      lines.push(carriedLine(row))
     } else refused.push(hold)
   }
   const failed = new Set(refused.map(({ row }) => row.project))
-  const carried = new Set([...carry.projects].filter((project) => !failed.has(project)))
-  await unlessChanged(tx, (inner) => markHoldsCarried(inner, carried, now))
+  const carried = new Map([...carry.projects].filter(([project]) => !failed.has(project)))
+  await markHoldsCarried(tx, carried, now)
   return { lines, refused }
 }
 

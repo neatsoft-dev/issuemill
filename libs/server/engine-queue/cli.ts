@@ -69,7 +69,7 @@ export function tickLine(
 }
 
 /**
- * Runs one tick and answers its outcome and, once its transaction has committed, its decisions and
+ * Runs one tick and answers its outcome and, once its save step has committed, its decisions and
  * the PRs the dispatcher may merge, the focus, load hold and load signals it read; none when
  * another tick held it back or it failed, so `hold` is then `undefined`: not read this pass.
  */

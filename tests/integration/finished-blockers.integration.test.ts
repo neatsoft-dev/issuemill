@@ -50,23 +50,11 @@ Deno.test(`each blocker's newest ended run that named a PR is read across both e
     await ownRun(sql, `acme/oko#9`, ago(90), { prs: [`older`] })
     await oldRun(sql, `acme/oko#9`, ago(1), { prs: [`running`] }, `running`)
     await oldRun(sql, `acme/oko#10`, ago(60), { prs: [`not asked`] })
-    const read = await sql.begin((tx) => sqlNewestPrs(tx)([`acme/oko#8`, `acme/oko#9`]))
+    const read = await sqlNewestPrs(sql)([`acme/oko#8`, `acme/oko#9`])
     expect(read).toEqual(
       new Map([[`acme/oko#8`, [`newest with prs`]], [`acme/oko#9`, [
         `newest, named in another case`,
       ]]]),
     )
-  })
-})
-
-Deno.test(`a failed read of the runs leaves the tick's transaction usable`, async () => {
-  await withSchema(async (sql) => {
-    const after = await sql.begin(async (tx) => {
-      await tx`ALTER TABLE engine_runs RENAME TO engine_runs_gone`
-      await expect(sqlNewestPrs(tx)([`acme/oko#8`])).rejects.toThrow(`engine_runs`)
-      const [{ one }] = await tx<{ one: number }[]>`SELECT 1 AS one`
-      return one
-    })
-    expect(after).toBe(1)
   })
 })

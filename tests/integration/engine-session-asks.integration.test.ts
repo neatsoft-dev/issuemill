@@ -11,6 +11,7 @@ import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
 import { tick } from "@server/engine-queue/tick.ts"
+import { landsFirst, undo } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -154,6 +155,18 @@ Deno.test(`a session ask with no issue and a note stays open until the note is f
     await sql`UPDATE ask_answers SET commented_at = ${EARLIER} WHERE id = ${answerId}`
     expect(await close(sql)).toEqual([`session ask closed: ask ${id}`])
     expect((await readAsk(sql, id)).closed_at).toEqual(NOW)
+  })
+})
+
+Deno.test(`a session answer undone while a pass closes its ask leaves the ask open`, async () => {
+  await withSchema(async (sql) => {
+    const id = await addAsk(sql, { issue: null })
+    const answerId = await addAnswer(sql, id)
+    const other = await addAsk(sql, { issue: null })
+    await addAnswer(sql, other)
+    expect(await landsFirst(sql, (tx) => undo(tx, answerId), () => close(sql))).toHaveLength(1)
+    expect((await readAsk(sql, id)).closed_at).toBeNull()
+    expect((await readAsk(sql, other)).closed_at).toEqual(NOW)
   })
 })
 

@@ -128,7 +128,7 @@ const EVIDENCE_MATCH = (sql: postgres.Sql | postgres.TransactionSql) =>
  * no run also takes `in-progress` off: no run the engine knows of claims that issue, the owner's
  * Mark done releases it, and no later pass then drops the item for that label; so does recorded
  * evidence. Runs outside the
- * tick's transaction, so no row lock is held during a `gh` call. An issue GitHub fails on is left
+ * tick's transactions, so no row lock is held during a `gh` call. An issue GitHub fails on is left
  * out, so its item stays blocked and the next pass tries again.
  */
 export async function readyAnswers(sql: postgres.Sql, github: GitHub): Promise<ReadyAnswers> {
@@ -171,8 +171,9 @@ export async function readyAnswers(sql: postgres.Sql, github: GitHub): Promise<R
  * decision has a live answer, at rank 0 with its `attempts` and `run_id` kept, and closes that ask.
  * An answer that arrived after that read waits for the next pass. The `run_id` tells the tick that
  * the lead's `in-progress` label, still on the issue, is this item's own claim. Answers one line per
- * item. The rows stay locked until the tick commits, so an Undo either lands first, which fails this
- * pass, or waits and finds the ask closed. A second call finds no open ask and changes nothing.
+ * item. The rows stay locked until the start writes commit, so an Undo either lands first, which
+ * leaves the item blocked, or waits and finds the ask closed. A second call finds no open ask and
+ * changes nothing.
  */
 export async function applyAnswers(
   tx: postgres.TransactionSql,
@@ -264,9 +265,9 @@ async function requeue(
  * Either sets the answer's `applied_at`. Only an item of a `ready` issue ({@link readyAnswers})
  * is queued: an answer whose item's issue is not ready waits for the next pass. A Mark done whose
  * item is no longer the same block stays live and changes nothing; one to any other ask is
- * not this function's. The answer and ask rows stay locked until the tick commits, so an Undo
- * either lands first, which fails this pass, or waits and finds the answer applied. A second call
- * finds nothing live and changes nothing. Answers one line per applied item or action.
+ * not this function's. The answer and ask rows stay locked until the start writes commit, so
+ * an Undo either lands first, which changes nothing here, or waits and finds the answer applied. A
+ * second call finds nothing live and changes nothing. Answers one line per applied item or action.
  */
 export async function applyDone(
   tx: postgres.TransactionSql,
@@ -352,8 +353,9 @@ interface EvidenceRow {
  * evidence section in its handoff. The open asks of the run it names close, and the evidence
  * is marked applied. An item blocked again with another reason, or no longer blocked, keeps its
  * evidence unapplied and changes nothing. At most one live row exists for a block (the unique
- * index), so no second row meets an item already queued. The rows stay locked until the tick
- * commits. A second call finds nothing live and changes nothing. Answers one line per applied row.
+ * index), so no second row meets an item already queued. The rows stay locked until the start
+ * writes commit. A second call finds nothing live and changes nothing. Answers one line per applied
+ * row.
  */
 export async function applyEvidence(
   tx: postgres.TransactionSql,
@@ -399,9 +401,9 @@ interface SessionAnswer {
  * "Answered session asks"): `commented_at` is set, or nothing will ever post or file the answer,
  * because the ask has no issue and is `outside` or `injection` or has a blank note. The ask keeps
  * the answer's text, as an answered decision does; a Mark done also sets the answer's `applied_at`.
- * No queue item and no GitHub issue is touched. The rows stay locked until the tick commits, so an
- * Undo either lands first, which leaves the ask open, or waits and finds the ask closed. A second
- * call finds no open ask and changes nothing. Answers one line per closed ask.
+ * No queue item and no GitHub issue is touched. The rows stay locked until the start writes commit,
+ * so an Undo either lands first, which leaves the ask open, or waits and finds the ask closed. A
+ * second call finds no open ask and changes nothing. Answers one line per closed ask.
  */
 export async function closeSessionAsks(tx: postgres.TransactionSql, now: Date): Promise<string[]> {
   const rows = await tx<SessionAnswer[]>`
