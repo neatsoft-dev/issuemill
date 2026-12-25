@@ -18,7 +18,9 @@ import { lockTick, readItems } from "@server/engine-queue/store.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
+import { settleRun } from "@server/engine-queue/settle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
+import { getRun } from "@server/engine-runs/store.ts"
 import { accountInGroup, engineGroup, onAccount, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import {
@@ -64,6 +66,24 @@ import {
 } from "./engine-queue-fixture.ts"
 
 const HEAD = `c`.repeat(40)
+
+/** A commit of main, named `letter`, whose push pipeline is in `state`. */
+const mainAt = (letter: string, state: string) => ({
+  oid: letter.repeat(40),
+  state,
+  contexts: [{ context: `ci/woodpecker/push/ci`, state, targetUrl: null }],
+})
+
+/** A main a close-out may deploy: its newest push pipeline is green. */
+const GREEN_MAIN = [mainAt(`d`, `SUCCESS`)]
+
+/** How often `fake` was asked for a main's history. */
+const mainReads = (fake: FakeGh) =>
+  fake.calls.filter((argv) => argv.some((arg) => arg.includes(`history(first:`))).length
+
+/** What starts the reason of a close-out its main holds. */
+const MAIN_WAIT = `its steps after the merge wait: `
+
 const GATE_PR = `acme/rostok#5`
 
 /** `fake` with the owner's open PR acme/rostok#5, closing #3, whose gate passed on `head`. */
@@ -1558,6 +1578,7 @@ Deno.test(`a live item whose PRs merged leaves merging in one pass`, async () =>
       fake.restIssues.set(`${SHOP}#${n}`, { number: n, state: `closed`, repository_url: `x` })
       fake.views.set(`${SHOP}#${n}`, { ...fake.view(P1(n), SHOP), state: `CLOSED` })
     }
+    fake.mainCommits.set(SHOP, GREEN_MAIN)
     const result = await tick(deps(sql, fake))
     expect(result?.lines).toContain(`landed: ${SHOP}#1: its PRs merged: ${SHOP}#11`)
     expect(rowsOf(result?.decisions)).toEqual([
@@ -1581,6 +1602,115 @@ Deno.test(`a live item whose PRs merged leaves merging in one pass`, async () =>
         row.status,
       ]),
     ).toEqual([[`${SHOP}#1`, QueueStatus.Done], [`${SHOP}#2`, QueueStatus.Queued]])
+  })
+})
+
+Deno.test(`a close-out waits while main is red, keeps its row and takes no lead slot`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 1)
+    await ownUsage(sql)
+    await settledRow(sql, `${SHOP}#1`, { handoff: `## After the merge` })
+    await sql`UPDATE queue_items SET reason = ${AFTER_MERGE}`
+    const fake = github(P1(3))
+    fake.mainCommits.set(SHOP, [mainAt(`a`, `FAILURE`), mainAt(`b`, `SUCCESS`)])
+    const result = await tick(deps(sql, fake))
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, `${MAIN_WAIT}main of ${SHOP} is red at aaaaaaa`],
+      [DecisionKind.Start, `${SHOP}#3`, `next in the queue: p1`],
+    ])
+    const [row] = await sql`SELECT status, reason, rank, handoff FROM queue_items
+      WHERE issue = ${SHOP + `#1`}`
+    expect([row.status, row.reason, row.rank, row.handoff])
+      .toEqual([QueueStatus.Queued, AFTER_MERGE, 0, `## After the merge`])
+  })
+})
+
+Deno.test(`a close-out waits out a canceled main pipeline and starts once main is green`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 1)
+    await ownUsage(sql)
+    await settledRow(sql, `${SHOP}#1`, {})
+    await sql`UPDATE queue_items SET reason = ${AFTER_MERGE}`
+    const fake = github()
+    fake.mainCommits.set(SHOP, [mainAt(`a`, `ERROR`), mainAt(`b`, `SUCCESS`)])
+    const first = await tick(deps(sql, fake))
+    expect(rowsOf(first?.decisions)[0]).toEqual(
+      [
+        DecisionKind.Skipped,
+        `${SHOP}#1`,
+        `${MAIN_WAIT}the pipeline of main of ${SHOP} was canceled at aaaaaaa`,
+      ],
+    )
+    fake.mainCommits.set(SHOP, [mainAt(`c`, `SUCCESS`), mainAt(`a`, `ERROR`)])
+    const second = await tick(deps(sql, fake))
+    expect(rowsOf(second?.decisions)).toEqual([[DecisionKind.Start, `${SHOP}#1`, AFTER_MERGE]])
+  })
+})
+
+Deno.test(`a close-out parked on another repository's PR starts once that main is green`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 1)
+    await ownUsage(sql)
+    const runId = uuidV7()
+    const answer = {
+      summary: `main of rostok is red.`,
+      merge: [{ pr: `acme/rostok#12`, head: HEAD, after: `deploy rostok` }],
+    }
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, ended_at, status, result, issue, finishing)
+      VALUES (${runId}, 'lead', 3, 'opus', 'medium', '/home/u/sync/code', 10800, 100000000, 99999,
+        ${minutesLater(-30)}, ${minutesLater(-10)}, ${RunStatus.Parked}, ${sql.json(answer)},
+        ${`${SHOP}#1`}, FALSE)`
+    await settledRow(sql, `${SHOP}#1`, {})
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Claimed}, run_id = ${runId},
+        lease_until = ${NOW}`
+    await settleRun({
+      sql,
+      github: {
+        isOpen: () => Promise.resolve(false),
+        linkBlockedBy: () => Promise.reject(new Error(`no links in this test`)),
+        blockerStates: () => Promise.reject(new Error(`no links in this test`)),
+      },
+      now: () => NOW,
+      push: () => Promise.resolve({ sent: true, detail: `sent` }),
+    }, (await getRun(sql, runId))!)
+    const fake = github()
+    fake.prStates.set(`acme/rostok#12`, { state: `MERGED` })
+    fake.restIssues.set(`${SHOP}#1`, { number: 1, state: `closed`, repository_url: `x` })
+    fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
+    fake.mainCommits.set(SHOP, GREEN_MAIN)
+    fake.mainCommits.set(`acme/rostok`, [mainAt(`a`, `FAILURE`)])
+    const red = await tick(deps(sql, fake))
+    expect(rowsOf(red?.decisions)[0]).toEqual(
+      [DecisionKind.Skipped, `${SHOP}#1`, `${MAIN_WAIT}main of acme/rostok is red at aaaaaaa`],
+    )
+    fake.mainCommits.set(`acme/rostok`, GREEN_MAIN)
+    const green = await tick(deps(sql, fake))
+    expect(rowsOf(green?.decisions)).toEqual([[DecisionKind.Start, `${SHOP}#1`, AFTER_MERGE]])
+    expect(green?.decisions[0].mergeRun).toBe(true)
+    const [row] = await sql`SELECT handoff FROM queue_items WHERE issue = ${`${SHOP}#1`}`
+    expect(row.handoff).toContain(`- acme/rostok#12: deploy rostok`)
+  })
+})
+
+Deno.test(`close-outs wait when main cannot be read, which one pass asks once for a repository`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 2)
+    await ownUsage(sql)
+    await settledRow(sql, `${SHOP}#1`, {})
+    await settledRow(sql, `${SHOP}#2`, {})
+    await sql`UPDATE queue_items SET reason = ${AFTER_MERGE} WHERE issue = ${SHOP + `#1`}`
+    await sql`UPDATE queue_items SET reason = ${RELEASE_STOPPED} WHERE issue = ${SHOP + `#2`}`
+    // The fake fails the read of a main it was not given.
+    const fake = github()
+    const result = await tick(deps(sql, fake))
+    const rows = rowsOf(result?.decisions).filter(([, issue]) => issue !== null)
+    expect(rows.map(([kind, issue]) => [kind, issue])).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`],
+      [DecisionKind.Skipped, `${SHOP}#2`],
+    ])
+    for (const [, , reason] of rows) expect(reason).toContain(`main of ${SHOP} could not be read: `)
+    expect(mainReads(fake)).toBe(1)
   })
 })
 
@@ -1683,6 +1813,9 @@ Deno.test(`a release stored again for a recorded PR keeps one row`, async () => 
 Deno.test(`a live merged release with no recipe goes to a lead with the reason`, async () => {
   await withSchema(async (sql) => {
     const fake = await mergedRelease(sql)
+    fake.mainCommits.set(SHOP, GREEN_MAIN)
+    // The merged PR's repository is read too.
+    fake.mainCommits.set(RELEASE_REPO, GREEN_MAIN)
     const result = await tick(deps(sql, fake))
     expect([...await releaseRows(sql)]).toEqual([])
     expect(rowsOf(result?.decisions)).toEqual([
@@ -1757,6 +1890,7 @@ Deno.test(`a live item whose release is done with an after step starts a lead wi
     await doneRelease(sql, `bump the pins of shop`)
     const fake = github(P1(1))
     fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
+    fake.mainCommits.set(SHOP, GREEN_MAIN)
     const result = await tick(deps(sql, fake))
     expect(result?.lines).toContain(`landed: ${SHOP}#1: ${AFTER_MERGE}`)
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
@@ -1782,6 +1916,7 @@ Deno.test(`a renamed row whose release is done lands in the same pass, under the
     const fake = github(P1(1))
     fake.renames.set(SHOP, `acme/store`)
     fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
+    fake.mainCommits.set(`acme/store`, GREEN_MAIN)
     const result = await tick(deps(sql, fake))
     expect(result?.lines).toContain(`landed: ${SHOP}#1: ${AFTER_MERGE}`)
     expect([...await sql`SELECT issue, reason FROM queue_items`]).toEqual([
@@ -1801,6 +1936,7 @@ Deno.test(`a live item whose release failed and whose issue closed starts a lead
     await sql`UPDATE queue_releases SET stage = 'failed', error = ${error}`
     const fake = github(P1(1))
     fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
+    fake.mainCommits.set(SHOP, GREEN_MAIN)
     const result = await tick(deps(sql, fake))
     expect(result?.lines).toContain(`landed: ${SHOP}#1: ${RELEASE_STOPPED}`)
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([

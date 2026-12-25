@@ -151,9 +151,12 @@ export interface StartWhy {
 /** A start outside the queue: its item's reason says why. */
 export const NO_WHY: StartWhy = { why: null, stale: false, mergeRun: false }
 
-/** The lines a merge run's and a stale claim's brief carry, as the old engine's brief words them. */
+/**
+ * The lines a merge run's and a stale claim's brief carry. The merge run's says when it may deploy,
+ * as the tick's hold does (`close-out-main.ts`).
+ */
 export const MERGE_RUN_LINE =
-  `- Merge run: the checks it waited on are green (the handoff names them); merge any PR it names, do the close-out and the after steps only. It runs outside its project's lead limit.`
+  `- Merge run: the checks it waited on are green (the handoff names them); merge any PR it names, do the close-out and the after steps only. It runs outside its project's lead limit. Right before a deploy, read the newest push pipeline of \`main\` in the repository you deploy: deploy only when it is green on the commit you deploy, or when that \`main\` has no push pipeline at all; otherwise deploy nothing, say so in \`summary\`, and end \`parked\` with a \`merge\` entry for a merged PR of that repository, with its full \`head\`, whose \`after\` holds the steps left, so the tick starts this run again once that \`main\` is green.`
 export const STALE_CLAIM_LINE =
   `- Claim: stale (\`in-progress\`, no commit or new claim for 24 hours); resume it, see the brief`
 

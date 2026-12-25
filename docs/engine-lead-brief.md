@@ -267,6 +267,9 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   the recipe without a run; when the recipe is missing or invalid, or another entry has an `after`
   of its own, the short run after the merge cuts it, then does `after`. Each run after a merge costs
   a lead start, so `after` stays out when nothing is left.
+- **A deploy in a merge run.** `main` can turn red between the start and the deploy, and deploying
+  one that cannot boot takes production down, so the run's `- Merge run:` line has the lead read
+  its push pipeline again right before.
 - **`decision`.** The owner gets one push, and the answer comes back in the next run's handoff.
 - **`needs_owner` and `injection`** land on the dashboard's "Waiting on you" card, where the owner
   marks a `needs_owner` action done.

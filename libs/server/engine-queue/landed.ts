@@ -105,6 +105,24 @@ interface Landing {
 
 const list = (refs: readonly string[]) => refs.join(`, `) || `none`
 
+/** The heading {@link afterSection} writes and {@link mergedRepos} reads. */
+const AFTER_HEADING = `## After the merge`
+
+/**
+ * The distinct repositories of the PRs listed in the handoff's last {@link AFTER_HEADING} section
+ * (sections are appended, so older ones come first), from the start of each PR's line only.
+ */
+export function mergedRepos(handoff: string | null): string[] {
+  const lines = handoff?.split(`\n`) ?? []
+  const start = lines.lastIndexOf(AFTER_HEADING)
+  if (start < 0) return []
+  const section = lines.slice(start + 1)
+  const end = section.findIndex((line) => line.startsWith(`## `))
+  const repos = section.slice(0, end < 0 ? undefined : end)
+    .flatMap((line) => /^- ([\w.-]+\/[\w.-]+)#\d+:/.exec(line)?.[1] ?? [])
+  return [...new Set(repos)]
+}
+
 /**
  * The handoff section of `entries` whose PRs merged, with what each leaves to do. A release says
  * why the tick does not cut it (`recipe` is the reason) or that its recipe tells how.
@@ -124,7 +142,7 @@ function afterSection(
     const steps = [entry.after, entry.release && release(entry)].filter(Boolean)
     return `- ${entry.pr}: ${steps.join(`; `) || `merged, nothing after it`}`
   })
-  return [`## After the merge`, `The tick saw these PRs merged. Do what each one leaves:`, ...lines]
+  return [AFTER_HEADING, `The tick saw these PRs merged. Do what each one leaves:`, ...lines]
     .join(`\n\n`)
 }
 

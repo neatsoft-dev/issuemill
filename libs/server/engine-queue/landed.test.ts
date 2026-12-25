@@ -11,6 +11,7 @@ import {
   landedReason,
   landMerges,
   landReleases,
+  mergedRepos,
   RELEASE_RECORDED,
   RELEASE_STOPPED,
 } from "./landed.ts"
@@ -709,4 +710,24 @@ Deno.test(`an unreadable issue state keeps the item on its releases with one lin
   expect([row.reason, updates]).toEqual([RELEASE_RECORDED, []])
   expect(lines).toHaveLength(1)
   expect(lines[0]).toMatch(/^landed: acme\/ringmaster-next#261 stays releasing: /)
+})
+
+Deno.test(`mergedRepos reads the PR lines of the last After the merge section only`, () => {
+  const handoff = [
+    `## After the merge`,
+    `- acme/old#1: deploy`,
+    `## After the merge`,
+    `The tick saw these PRs merged. Do what each one leaves:`,
+    `- acme/rostok#12: deploy after acme/other#3; see - acme/inline#4: note`,
+    `- acme/shop#2: merged, nothing after it`,
+    `- acme/rostok#13: check`,
+    `## Decision`,
+    `- acme/later#5: not a merged PR`,
+  ].join(`\n\n`)
+  expect(mergedRepos(handoff)).toEqual([`acme/rostok`, `acme/shop`])
+})
+
+Deno.test(`mergedRepos is empty without a handoff or an After the merge section`, () => {
+  expect(mergedRepos(null)).toEqual([])
+  expect(mergedRepos(`Next: deploy.\n\n- acme/rostok#12: check`)).toEqual([])
 })

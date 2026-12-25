@@ -50,6 +50,7 @@ import {
   saveRepoIds,
 } from "./aliases.ts"
 import { carryOldHolds, withoutLiveOldQueue } from "./carry-over.ts"
+import { closeOutHold } from "./close-out-main.ts"
 import { coveredHold } from "./covered.ts"
 import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
 import { followUpCause } from "./follow-up.ts"
@@ -71,6 +72,7 @@ import {
   landedReason,
   landMerges,
   landReleases,
+  mergedRepos,
   unfinishedReleases,
 } from "./landed.ts"
 import {
@@ -138,6 +140,7 @@ import { heldReleases, releaseSteps } from "./releases.ts"
 import { scheduledItems } from "./rank.ts"
 import { ceilingFull, noLeadRoom, noSlotIn, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
+import { oneLine } from "./starter.ts"
 import { ownInputs } from "./own-settings.ts"
 import { NO_FOCUS, NO_QUEUED_ITEM, noneStarted, stopReason } from "./stops.ts"
 import {
@@ -1173,6 +1176,7 @@ async function pass(
     !state.started.some(fixesRedMain)
   const standby: QueueItem[] = []
   const checks = new Map<string, boolean>()
+  const mains = new Map<string, string | null>()
   let tries = 0
   // Tries that kept nothing, by project.
   const failed = new Map<string, number>()
@@ -1283,7 +1287,17 @@ async function pass(
       decide({ kind: DecisionKind.Skipped, reason: room.why, ...of(item) })
       skipped++
     }
-    const at: Ahead = { handoff, direct, finishing, passesLimit, wake, mergeRun, ended, checks }
+    const at: Ahead = {
+      handoff,
+      direct,
+      finishing,
+      passesLimit,
+      wake,
+      mergeRun,
+      ended,
+      checks,
+      mains,
+    }
     if (room || only) {
       // Exclusive items, shadow projects, a lead limit of 0 and any other reason than a missing
       // slot stay out.
@@ -1336,6 +1350,8 @@ async function pass(
 /** What {@link pass} knows of an item when it asks for its lead slot. */
 interface Ahead {
   checks: Map<string, boolean>
+  /** {@link mainHold} of each repository this pass read, an issue's or a merged PR's. */
+  mains: Map<string, string | null>
   handoff: string | undefined
   /** The item finishes a merge ({@link mergeRunOf}). */
   direct: boolean
@@ -1348,11 +1364,24 @@ interface Ahead {
   ended: readonly EndedRun[]
 }
 
+/** Why `repo`'s main holds a close-out ({@link closeOutHold}), naming it; a failed read holds too. */
+async function mainHold(github: GitHub, repo: string): Promise<string | null> {
+  try {
+    return closeOutHold(await github.mainCommits(repo), repo)
+  } catch (error) {
+    return `main of ${repo} could not be read: ${
+      oneLine(error instanceof Error ? error.message : `${error}`)
+    }`
+  }
+}
+
 /**
  * The decision {@link pass} writes for `item` once it has a lead slot, and the pass's lines for
  * the reads that failed open; it changes nothing. In order: its issue read live
- * ({@link checkBeforeStart}), which may drop it, make it wait or skip it; a pull request of its handoff with checks running; a
- * run in `slots` on its issue; a running run that works on it; the owner's hold on new work; else
+ * ({@link checkBeforeStart}), which may drop it, make it wait or skip it, or for a close-out
+ * ({@link finishesAfterMerge}) the main of its repository and of each repository of its merged PRs
+ * instead ({@link mainHold}), which may skip it; a pull request of its handoff with checks running;
+ * a run in `slots` on its issue; a running run that works on it; the owner's hold on new work; else
  * `start` (its project is live) or `would_start`, with the merged-reference note.
  */
 async function startCheck(
@@ -1369,6 +1398,18 @@ async function startCheck(
     lines,
   })
   const ours = state.ours.has(item.issue)
+  if (finishesAfterMerge(item)) {
+    // The issue's repository, then each repository of its merged PRs.
+    const repos = new Set([
+      repoOf(item.issue),
+      ...mergedRepos(item.handoff).map((repo) => repoOf(state.canon(`${repo}#1`))),
+    ])
+    for (const repo of repos) {
+      let held = at.mains.get(repo)
+      if (held === undefined) at.mains.set(repo, held = await mainHold(github, repo))
+      if (held) return skip(held)
+    }
+  }
   // Its issue closed with the merge, and the run only does the steps after it.
   const found = finishesAfterMerge(item) ? { stale: false } : await checkBeforeStart(
     github,

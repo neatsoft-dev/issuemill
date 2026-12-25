@@ -568,6 +568,10 @@ Any other database error still fails the whole pass, which starts nothing.
      wait: its reason is `its open children are all manual: <refs>`, with the refs in
      `waits_on`. Any one of them closing or losing `manual` wakes it (see step 5). A failed read
      of either source starts the item as before: the hold only saves a lead's start-up;
+   - `skipped`, for a run after a merge: `main` of the issue's repository, or of a repository of
+     the merged PRs in the handoff's last `## After the merge` section, is not green or cannot be
+     read (["Merges that landed"](#merges-that-landed)), so it takes no slot. Each repository's
+     `main` is read at most once per pass;
    - `skipped`, after the blockers: a pull request its handoff names (`owner/repo#n` or a GitHub
      URL) still has checks running (reason `checks still running on <urls>`), so it takes no slot
      and no place under the load hold's cap. A `gh` error or unreadable output counts as not
@@ -1000,9 +1004,11 @@ JSON on one line prefixed `dispatcher:`. Right after the tick has committed, bef
   ([engine-lead-brief.md](engine-lead-brief.md)), then `## Your issue` with the issue,
   title, source and where an earlier run left it, read from the item's `queue_items` row. Each value
   is cut to one line of at most 500 characters. Then `- Why now:` with the tick's reason for the
-  start, `- Merge run:` when the merge it waited on went green, `- Load:` with the CPU pressure and
-  the CI backlog of the pass, the tick's own reads, so a pass reads each signal at most once (a
-  signal that cannot be read is left out), and
+  start, `- Merge run:` when the merge it waited on went green (it also allows a deploy only when
+  the newest push pipeline of `main` in the deployed repository is green on the commit deployed, or
+  that `main` has no push pipeline), `- Load:` with the CPU pressure and the CI backlog of the
+  pass, the tick's own reads, so a pass reads each signal at most once (a signal that cannot be
+  read is left out), and
   `- Claim: stale` when its claim is stale; the tick sets the last two from flags on the decision,
   not from its reason's text. A handoff the last run stored follows under
   `## The last run's handoff`, its lines kept as written, and `## Open lessons` ends the brief
@@ -1836,6 +1842,18 @@ merge, and the run a stopped release hands to a lead ([a stopped release](#a-sto
 counts as `merge_after`: no project limit holds it, and neither its closed issue nor a new plan
 drops it. The lead brief asks a run to put in `after` only what the close-out above does
 not do, because each step there starts a run after the merge.
+
+Such a run may deploy, so it starts only when the newest commit of `main` allows it
+(`close-out-main.ts`), both in the issue's repository and in each repository of the merged PRs in
+the handoff's last `## After the merge` section; an older green commit never does. Its checks of
+pushed code count: all but Woodpecker's cron, tag, manual and deployment ones. The item is
+`skipped`, keeping its row and its place, with a reason starting `its steps after the merge wait:`
+and naming the repository, while one of those checks failed, was canceled or is unfinished, or while
+the newest commit has none and an older one of the 20 read has one. So a commit pushed without CI
+(`[skip ci]`) holds it until the next push that runs CI. A repository with no such check in those
+commits is not held, and a failed read holds the item until the next pass
+(`main of <repo> could not be read: …`). A run that a passed watch wakes is not held: the
+`- Merge run:` line of its brief covers its deploy.
 
 ### The release's bump PR
 
@@ -3058,7 +3076,8 @@ The Priorities page shows each repository's newest done planning run's `order` a
 ## Code
 
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
-pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
+pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, `close-out-main.ts`
+holds a run after a merge while `main` is not green, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
 `live-red-main.ts` reads main of each live project, `seed-sync.ts` files an app's Seed sync,
 `library-upgrade.ts` its library upgrades, and `trouble-pushes.ts` sends the trouble pushes and `standstill.ts` the standstill pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and

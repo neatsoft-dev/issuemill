@@ -574,6 +574,15 @@ Deno.test(`a merge run's brief says it is a merge run`, async () => {
   expect(inputs[0].brief).toContain(`\n${MERGE_RUN_LINE}\n`)
 })
 
+Deno.test(`the Merge run line allows a deploy only from a main green on that commit`, () => {
+  expect(MERGE_RUN_LINE).not.toContain(`\n`)
+  expect(MERGE_RUN_LINE).toContain(`deploy only when it is green on the commit you deploy`)
+  expect(MERGE_RUN_LINE).toContain(`main\` in the repository you deploy`)
+  expect(MERGE_RUN_LINE).toContain(`or when that \`main\` has no push pipeline at all`)
+  expect(MERGE_RUN_LINE).toContain(`for a merged PR of that repository, with its full \`head\``)
+  expect(MERGE_RUN_LINE).toContain(`end \`parked\` with a \`merge\` entry`)
+})
+
 Deno.test(`a start that is no merge run has no Merge run line`, async () => {
   const { deps, inputs } = fake()
   await startDecided([decision(ISSUE)], deps)
