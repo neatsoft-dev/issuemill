@@ -2190,11 +2190,13 @@ files as the table's first row says.
   log names at least one failing test and fewer than 10 (a log reading keeps only 10 names, so a
   step naming 10 may have failed more), at most 10 in all, the step reads the owner's newest 100
   open issues and requests one extra to detect a longer list. If all 101 miss, it searches the
-  owner's open issue titles and bodies for the first failing test. GitHub filters by author before
-  both limits so outsiders cannot fill either list. An unsafe query, failed
-  search or more than 100 hits leaves merges held with a log line for the next pass. After a
-  complete miss it checks the newest 50 merged PRs. The owner's newest open issue whose title or
-  body holds every failing test's name, exactly and case-sensitive, is adopted as the fix issue;
+  owner's open issue titles and bodies for the longest part of the first failing test's name that
+  has no `"`, `\` or control character. GitHub filters by author before both limits so outsiders
+  cannot fill either list. A name with no such part of at most 200 characters holding a letter or
+  digit, a failed search, or more than 100 hits none of which read names every test counts as a
+  miss, with a log line. After a miss it checks the newest 50 merged PRs. The owner's newest open
+  issue whose title or body holds every failing test's name, exactly and case-sensitive, is adopted
+  as the fix issue;
   else the owner's PR that holds them all, merged in the last 24 hours as a commit of main newer
   than the red one, keeps the row claimed with no fix issue and no push, and each pass checks
   again until the 24 hours are over or that commit's own checks decide main. The red pipeline

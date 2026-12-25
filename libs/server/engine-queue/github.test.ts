@@ -1916,9 +1916,26 @@ Deno.test(`each search rejects when the repository's current name cannot be read
   }
 })
 
+Deno.test(`a test name is searched by its longest part without quotes, backslashes or controls`, async () => {
+  for (
+    const [name, phrase] of [
+      [`a "quoted" and then the rest`, `and then the rest`],
+      [`one\ttwo\nthe longest line\u0000end`, `the longest line`],
+      [`${`b`.repeat(201)}"short"`, `short`],
+      [`ok "!!!!!!!!!!"`, `ok`],
+    ]
+  ) {
+    const { fake, github } = setup()
+    fake.stepHits.set(`acme/shop`, [])
+    await github.openIssueTexts(`acme/shop`, name)
+    const list = fake.calls.find((args) => args.includes(`--search`))!
+    expect(list[list.indexOf(`--search`) + 1]).toBe(`"${phrase}" in:title,body`)
+  }
+})
+
 Deno.test(`an unsafe test name or a marker with no UUID calls no gh`, async () => {
   const { fake, github } = setup()
-  await expect(github.openIssueTexts(`acme/shop`, `a "quoted" name`)).rejects.toThrow(
+  await expect(github.openIssueTexts(`acme/shop`, `"!?" \\ "-"`)).rejects.toThrow(
     `cannot safely search`,
   )
   await expect(github.issueWithMarker(`acme/shop`, `<!-- owner-note x -->`)).rejects.toThrow(

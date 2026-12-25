@@ -952,23 +952,117 @@ Deno.test(`no failing tests, a complete list or a visible match needs no test se
   expect(writes(s.fake).length).toBe(1)
 })
 
-Deno.test(`an incomplete, failed or unsafe test search leaves the red main claimed for retry`, async () => {
-  for (const name of [TESTS[0], `quoted" in:comments`, `a`.repeat(256), `bad\\name`]) {
-    const s = setup(RED_MAIN, [], { ci: fakeCi([failLog(name)]).ci })
-    s.fake.issues.set(REPO, backlog)
-    s.fake.stepHits.set(REPO, [{ ...issue(101), title: name }, ...backlog.slice(1)])
-    await s.pass()
-    expect(textReads(s.fake).length).toBe(name === TESTS[0] ? 2 : 1)
-    expect(s.store.rows.get(REPO)).toEqual(row())
+/**
+ * A pass over a red main whose failing test is `name` and whose open-issue list is cut and misses
+ * it. The search finds `hits`; `null` makes `gh` fail it.
+ */
+async function searched(name: string, hits: unknown[] | null) {
+  const s = setup(RED_MAIN, [], { ci: fakeCi([failLog(name)]).ci })
+  s.fake.issues.set(REPO, backlog)
+  if (hits) s.fake.stepHits.set(REPO, hits)
+  await s.pass()
+  return s
+}
+
+/** The values of `--search` the failing-test reads asked for. */
+const searches = (fake: FakeGh) =>
+  textReads(fake).filter((args) => args.includes(`--search`))
+    .map((args) => args[args.indexOf(`--search`) + 1])
+
+/** A pass filed its own fix issue, once, and kept it in the row, numbered after the backlog. */
+function expectFiled(s: Setup) {
+  expect(writes(s.fake).length).toBe(1)
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#102` }))
+}
+
+const QUOTED = `cart > "empties" after the customer pays`
+
+Deno.test(`a failing test name with a quote or a backslash adopts the issue that names it in full`, async () => {
+  for (
+    const [name, phrase] of [
+      [QUOTED, `after the customer pays`],
+      [`parses C:\\shop\\orders without a drive letter`, `orders without a drive letter`],
+    ]
+  ) {
+    const s = await searched(name, [{ ...issue(1), body: name }])
+    expect(searches(s.fake)).toEqual([`"${phrase}" in:title,body`])
+    expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
     expect(writes(s.fake)).toEqual([])
-    expect(s.log.at(-1)).toContain(name === TESTS[0] ? `over 100 issues` : `cannot safely search`)
-    if (name === TESTS[0]) {
-      s.fake.stepHits.delete(REPO)
-      await s.pass()
-      expect(s.log.at(-1)).toContain(`could not search`)
-      expect(writes(s.fake)).toEqual([])
-    }
   }
+})
+
+Deno.test(`a search hit naming only part of the failing test, or an outsider's, is not adopted`, async () => {
+  const hits = [
+    { ...issue(2), body: `after the customer pays` },
+    { ...issue(3), body: QUOTED, author: { login: `stranger` } },
+  ]
+  for (const found of [hits, []]) {
+    const s = await searched(QUOTED, found)
+    expect(searches(s.fake).length).toBe(1)
+    expectFiled(s)
+  }
+})
+
+Deno.test(`a failing test name with nothing searchable files with a log line and no search`, async () => {
+  for (const name of [`a`.repeat(201), `!!! >> ???`]) {
+    const s = await searched(name, [])
+    expect(searches(s.fake)).toEqual([])
+    expect(s.log).toContainEqual(
+      `red-main: open issues of ${REPO} not searched, filing: cannot safely search older issues by failing test name`,
+    )
+    expectFiled(s)
+  }
+})
+
+Deno.test(`a failed test search files with a log line, and the next pass files no second issue`, async () => {
+  const s = await searched(TESTS[0], null)
+  expect(s.log).toContainEqual(
+    `red-main: open issues of ${REPO} not searched, filing: gh issue list failed: could not search ${REPO}`,
+  )
+  expectFiled(s)
+  await s.pass()
+  expectFiled(s)
+})
+
+Deno.test(`over 100 test search hits, none naming it in full, file with a log line`, async () => {
+  const s = await searched(TESTS[0], backlog)
+  expect(s.log).toContainEqual(
+    `red-main: over 100 issues of ${REPO} match the failing test search, none of those read names every failing test, filing`,
+  )
+  expectFiled(s)
+})
+
+Deno.test(`over 100 test search hits still adopt the owner's issue that names it in full`, async () => {
+  const s = await searched(TESTS[0], [{ ...issue(102), body: TESTS[0] }, ...backlog])
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#102` }))
+  expect(writes(s.fake)).toEqual([])
+})
+
+Deno.test(`a failed test search still finds the owner's merged PR that names the tests`, async () => {
+  const s = setup([{ ...RUNNING, oid: NEWER }, ...RED_MAIN], [], {
+    ci: fakeCi([failLog(...TESTS)]).ci,
+    github: { mergedPullTexts: () => Promise.resolve([fixPull(31)]) },
+  })
+  s.fake.issues.set(REPO, backlog)
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row())
+  expect(writes(s.fake)).toEqual([])
+  expect(s.log.at(-1)).toContain(`${REPO}#31, merged`)
+})
+
+Deno.test(`a failing test name crafted to add search qualifiers stays one quoted phrase`, async () => {
+  const s = await searched(`x" author:evil in:comments "y`, [])
+  expect(searches(s.fake)).toEqual([`"author:evil in:comments" in:title,body`])
+})
+
+Deno.test(`a red main whose open fix issue cannot be looked up files nothing`, async () => {
+  const s = setup(RED_MAIN, [], {
+    ci: fakeCi([failLog(...TESTS)]).ci,
+    github: { openIssueByTitle: () => Promise.reject(new Error(`HTTP 502`)) },
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row())
+  expect(writes(s.fake)).toEqual([])
 })
 
 Deno.test(`a complete test search miss still checks merged PRs before filing`, async () => {

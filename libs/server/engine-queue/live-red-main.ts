@@ -487,7 +487,8 @@ interface Filed {
  * the fix issues of recent streaks ({@link RedStore.recentIssues}), then in GitHub's closed search.
  * Else, with failing `tests`, the owner's newest open issue naming them all is adopted, and the owner's PR naming them
  * all merged in the last 24 hours as a commit newer than the red one files nothing; else one is
- * filed. A failed initial list files. A cut list needs a complete search before filing.
+ * filed. A failed initial list files. After a cut list the failing test is searched; a search that
+ * fails or finds no issue naming them all goes on as a miss, so it never holds filing back.
  */
 async function fileFix(
   repo: string,
@@ -537,9 +538,17 @@ async function fileFix(
     let named = issues && namingIssue(tests, issues, owner)
     if (!named && issues && issues.length > 100) {
       // Any matching issue must name the first test. Search only after a cut list misses.
-      const hits = await github.openIssueTexts(repo, tests[0])
-      if (hits.length > 100) throw new Error(`over 100 issues match the failing test search`)
+      const hits = await github.openIssueTexts(repo, tests[0]).catch((error) => {
+        log(`open issues of ${repo} not searched, filing: ${messageOf(error)}`)
+        return []
+      })
       named = namingIssue(tests, hits, owner)
+      if (!named && hits.length > 100) {
+        log(
+          `over 100 issues of ${repo} match the failing test search, none of those read names ` +
+            `every failing test, filing`,
+        )
+      }
     }
     if (named) {
       const issue = `${repo}#${named.number}`

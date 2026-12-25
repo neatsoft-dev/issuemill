@@ -1267,9 +1267,10 @@ export interface GitHub {
    */
   openIssueByTitle(repo: string, prefix: string, author: string): Promise<string | null>
   /**
-   * The owner's newest 100 open issues plus one to detect truncation, optionally filtered by a test
-   * name, which is searched under the repository's current name. Throws on an unsafe query or when
-   * `gh` fails. The caller checks the returned text.
+   * The owner's newest 100 open issues plus one to detect truncation, optionally filtered by the
+   * longest part of a test name free of quotes, backslashes and control characters, searched under
+   * the repository's current name. Throws when no part can be searched or when `gh` fails. The
+   * caller checks the returned text.
    */
   openIssueTexts(repo: string, test?: string): Promise<Texted[]>
   /**
@@ -2218,12 +2219,14 @@ export function ghCli(exec: Exec): GitHub {
       const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, install().owner]
       list.push(`--limit`, `101`)
       if (test !== undefined) {
-        // A CI log must not end the quoted phrase or add search qualifiers.
-        if (test.length > 200 || /["\\\p{Cc}]/u.test(test) || !/[\p{L}\p{N}]/u.test(test)) {
-          throw new Error(`cannot safely search older issues by failing test name`)
-        }
+        // A CI log must not end the quoted phrase or add search qualifiers, so the name is cut at
+        // each character that could and only its longest usable part is searched.
+        const phrase = test.split(/["\\\p{Cc}]+/u).map((part) => part.trim())
+          .filter((part) => part.length <= 200 && /[\p{L}\p{N}]/u.test(part))
+          .sort((a, b) => b.length - a.length)[0]
+        if (!phrase) throw new Error(`cannot safely search older issues by failing test name`)
         list[3] = await currentName(checked) // The value of `-R`.
-        list.push(`--search`, `"${test}" in:title,body`)
+        list.push(`--search`, `"${phrase}" in:title,body`)
       }
       return (await gh([...list, `--json`, `number,title,body,author`], Texted.array()))
         .map(texted)
