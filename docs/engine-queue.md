@@ -441,7 +441,10 @@ Any other database error still fails the whole pass, which starts nothing.
    `in-progress` claim is stale: a row dropped while its claim was live comes back only at the next
    replan, up to 7 days later, so it is queued as an unblock item too
    ([spy4x/issuemill#1651](https://github.com/spy4x/issuemill/issues/1651)). The `exclusive`
-   label is copied onto the items.
+   label is copied onto the items. An exclusive item that waits after a run holds its project, but
+   not what it waits on, directly or through queued and waiting items of any project, unless it is
+   running now. A queued exclusive item that never started then does not hold that blocker either
+   ([spy4x/issuemill#2227](https://github.com/spy4x/issuemill/issues/2227)).
 
    **The lower limits** are read next, unless the load hold holds the pass. They are
    `cpu_pressure_other_percent` and `ci_pending_other_limit`, in the same formats as the upper
@@ -2496,8 +2499,9 @@ when GitHub already lists it) and recorded in `issue_links`, as `engine:agent-ru
 stored but never linked. A link that fails is a note on the run, `could not link <ref> as blocking:
 <error>`, and the item still settles. Linking first means the issue's own update on GitHub does not
 queue the item again. A parked run links nothing. An item keeps its `run_id` on every end except one
-that leaves it `done`: a waiting or blocked item holds its project by it (an exclusive one), and a
-queued one tells the tick that the lead's `in-progress` label on its issue is its own, so the label
+that leaves it `done`: a waiting or blocked item holds its project by it (an exclusive one, though
+a waiting one not against what it waits on), and a queued one tells the tick that the lead's
+`in-progress` label on its issue is its own, so the label
 is not read as a claim nobody holds ([spy4x/issuemill#1651](https://github.com/spy4x/issuemill/issues/1651)).
 The update is conditional on the claim: a second call, or a run that holds
 no claimed item, changes nothing. A failure to settle is an `Error` event on the run (`finish`) or a

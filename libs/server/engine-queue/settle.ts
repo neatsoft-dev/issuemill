@@ -366,8 +366,8 @@ export interface SettleDeps {
  * Applies `run`'s end to the item it holds claimed. A run that holds none changes nothing and asks
  * GitHub nothing. The update is conditional on the claim, so a second call, or a lease that expired
  * meanwhile, changes nothing. An item keeps its `run_id` on every end but one that leaves it done: a
- * waiting or blocked one holds its project by it (`room.ts`), a queued one shows the lead's
- * `in-progress` label is still its own (`tick.ts`, `held`).
+ * waiting or blocked one holds its project by it (`room.ts` says against what), a queued one shows
+ * the lead's `in-progress` label is still its own (`tick.ts`, `held`).
  *
  * A run whose end leaves the issue open first has its claim's lease extended past the unit's stop
  * limit, so the tick cannot hand the item to another run while `rescue` pushes what it left

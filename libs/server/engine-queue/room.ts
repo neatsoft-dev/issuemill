@@ -63,6 +63,26 @@ export function ceilingFull(
 }
 
 /**
+ * The lower-cased refs `from` waits on, directly or through queued and waiting rows. A row of
+ * another status can keep an old `waitsOn`, so the walk goes no further through it.
+ */
+function waitChain(from: QueueItem, rows: readonly QueueItem[]): Set<string> {
+  const waits = new Map(
+    rows.filter((h) => h.status === QueueStatus.Queued || h.status === QueueStatus.Waiting)
+      .map((h) => [h.issue.toLowerCase(), h.waitsOn]),
+  )
+  const chain = new Set<string>()
+  const work = [...from.waitsOn]
+  while (work.length > 0) {
+    const ref = work.pop()!.toLowerCase()
+    if (chain.has(ref)) continue
+    chain.add(ref)
+    work.push(...waits.get(ref) ?? [])
+  }
+  return chain
+}
+
+/**
  * Why `slot` has no lead slot now, and whether that holds every run (`total`), or `null`. `items`
  * are the queue rows, `started` what this pass would start already. `mergeRun` is a run with
  * `merge_after` or a watch that passed, which no project limit holds back (the old `SKIPS_LIMIT`);
@@ -85,18 +105,29 @@ export function noLeadRoom(
   // A queued item's `run_id` is a leftover of an earlier run, so it says nothing about now.
   const leftByRun = (h: QueueItem) =>
     h.runId !== null && (h.status === QueueStatus.Blocked || h.status === QueueStatus.Waiting)
-  const isStarted = (h: QueueItem) =>
-    h.status === QueueStatus.Claimed || leftByRun(h) ||
+  const isRunning = (h: QueueItem) =>
     started.some((s) => s.issue === h.issue) || inputs.running.some((r) => r.issue === h.issue)
+  const isStarted = (h: QueueItem) =>
+    h.status === QueueStatus.Claimed || leftByRun(h) || isRunning(h)
   // spy4x/ringmaster-prototype#45: an exclusive item holds its project while queued, claimed or running, and
   // while waiting or blocked after a run (the old `HOLDS_SQL`). One that never started holds back
   // no other exclusive item, so two cannot wait on each other forever.
-  const holders = [...items].filter((h) =>
+  const rows = [...items]
+  const others = rows.filter((h) =>
     h.exclusive && h.project === slot.project && h.issue !== slot.issue &&
     (h.status === QueueStatus.Queued || h.status === QueueStatus.Claimed ||
       h.status === QueueStatus.Waiting && isStarted(h) ||
-      h.status === QueueStatus.Blocked && h.runId !== null) &&
-    (isStarted(h) || !slot.exclusive)
+      h.status === QueueStatus.Blocked && h.runId !== null)
+  )
+  // spy4x/issuemill#2227: a waiting one that is not running does not hold what it waits on, which
+  // otherwise never starts. Then one that never started does not hold it either, as it may itself
+  // be held by the waiting one.
+  const waiters = others.filter((h) =>
+    h.status === QueueStatus.Waiting && !isRunning(h) && slot.issue !== null &&
+    waitChain(h, rows).has(slot.issue.toLowerCase())
+  )
+  const holders = others.filter((h) =>
+    !waiters.includes(h) && (isStarted(h) || !slot.exclusive && waiters.length === 0)
   ).sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
   if (holders.length > 0) {
     return {
