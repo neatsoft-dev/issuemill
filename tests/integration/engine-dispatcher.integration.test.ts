@@ -4044,10 +4044,10 @@ Deno.test(`#1891 recovery leaves failed batch readers to the queue and diagnoses
     await runRow(sql, id, RunStatus.Budget)
     await runRow(sql, uuidV7(), RunStatus.Failed)
     await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop' WHERE id = ${id}`
-    for (const role of [`code`, `design`]) {
+    for (const [role, round] of [[`code`, ``], [`design`, ``], [`code`, ` files`]]) {
       const reader = uuidV7()
       await runRow(sql, reader, RunStatus.Timeout)
-      const name = `batch ${role} ${BATCH_BASE} ${BATCH_HEAD}`
+      const name = `batch ${role} ${BATCH_BASE} ${BATCH_HEAD}${round}`
       await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop', mode = ${RunMode.Read},
         name = ${name} WHERE id = ${reader}`
     }

@@ -47,7 +47,7 @@ export async function pollBatch(
   const project = repo.split(`/`)[1]
   const answer = await ports.review(project, plan, review, true)
   if (answer === review) return null
-  if (!answer) return state // The second reader still needs a slot.
+  if (!answer) return state // A reader, or its second round, still needs a slot.
   if (typeof answer === `string`) {
     state.review = answer
     return state

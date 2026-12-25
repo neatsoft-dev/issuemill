@@ -4,6 +4,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
+import { runCommand } from "@spy4x/platform/server/run-command"
 import { ANSWER } from "@server/engine-runs/testing/sample.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { PLAN_DEADLINE_SEC, type StarterDeps } from "./starter.ts"
@@ -15,6 +16,10 @@ const SOURCES = [{ pr: 1, head: `c`.repeat(40) }, { pr: 2, head: `d`.repeat(40) 
 const DIFF = `diff --git a/file.ts b/file.ts\n@@ -1 +1 @@\n-old\n+new\n`
 const NOW = new Date(`2026-11-01T01:00:00Z`)
 
+const need = (...entries: [number, string][]) =>
+  `NEED FILES ${BASE} ${HEAD}\n` +
+  JSON.stringify(entries.map(([pr, path]) => ({ pr, path, finding: `private words` })))
+
 /** A lifecycle whose runs stay pending until the test supplies a structured answer. */
 function setup(expanded?: string | null, middle = expanded) {
   const starts: StartInput[] = []
@@ -22,8 +27,13 @@ function setup(expanded?: string | null, middle = expanded) {
   const contexts: string[] = []
   const rows = new Map<string, postgres.Row>()
   const log: string[] = []
+  const reads: string[] = []
   const state = {
-    slots: 2,
+    slots: 4,
+    /** The files at the combined head; `null` is a folder, which has a size but no content. */
+    files: { [`lib.ts`]: `export const lib = 1\n` } as Record<string, string | null>,
+    /** Answers `cat-file` in place of {@link files}. */
+    git: undefined as ((argv: string[]) => ReturnType<typeof runCommand>) | undefined,
     safe: true,
     diff: DIFF,
     now: NOW,
@@ -31,6 +41,8 @@ function setup(expanded?: string | null, middle = expanded) {
     refused: false,
     throws: false,
     designThrows: false,
+    refuseDesign: false,
+    throwDesign: false,
   }
   const sql = Object.assign(
     (query: TemplateStringsArray, id: string) =>
@@ -46,7 +58,9 @@ function setup(expanded?: string | null, middle = expanded) {
     now: () => state.now,
     async start(input: StartInput): Promise<Outcome> {
       if (state.throws || (state.designThrows && starts.length)) throw new Error(input.brief)
-      if (state.unavailable || state.refused) {
+      const design = input.name.startsWith(`batch design`)
+      if (design && state.throwDesign) throw new Error(input.brief)
+      if (state.unavailable || state.refused || (design && state.refuseDesign)) {
         return {
           code: 1,
           body: { success: false, error: `private account detail` },
@@ -78,6 +92,26 @@ function setup(expanded?: string | null, middle = expanded) {
       head,
       previous,
       (args) => {
+        if (args.includes(`cat-file`)) {
+          if (state.git) return state.git(args)
+          const [kind, object] = args.slice(5)
+          const content = state.files[object.slice(head.length + 1)]
+          const found = args.slice(0, 5).join(` `) ===
+              `git --no-replace-objects -C /home/u/sync/code/shop cat-file` &&
+            object.startsWith(`${head}:`) && content !== undefined &&
+            (kind === `-s` || content !== null)
+          reads.push(`${kind} ${object.slice(head.length + 1)}`)
+          return Promise.resolve({
+            success: found,
+            code: found ? 0 : 128,
+            stdout: !found
+              ? ``
+              : kind === `-s`
+              ? `${new TextEncoder().encode(content ?? `tree`).length}\n`
+              : content!,
+            stderr: ``,
+          })
+        }
         expect(args).toContain(`--no-ext-diff`)
         expect(args).toContain(`--no-textconv`)
         if (args.includes(`--name-only`)) {
@@ -99,7 +133,8 @@ function setup(expanded?: string | null, middle = expanded) {
       },
       (patch) => {
         scans.push(patch)
-        const complete = [state.diff, expanded, middle].some((diff) => diff && patch.includes(diff))
+        const complete = patch.startsWith(`Requested file `) ||
+          [state.diff, expanded, middle].some((diff) => diff && patch.includes(diff))
         return Promise.resolve(state.safe && complete && !patch.includes(`unsafe context`))
       },
       SOURCES,
@@ -113,7 +148,14 @@ function setup(expanded?: string | null, middle = expanded) {
     row.result = { ...ANSWER, subtype: `success`, summary }
     return row
   }
-  return { review, starts, state, finish, log, scans, contexts }
+  /** Reader `index` asks for files, as its brief tells it to. */
+  function ask(index: number, ...entries: [number, string][]) {
+    const row = finish(need(...entries), index)
+    row.status = RunStatus.Failed
+    row.result.status = `failed`
+    return row
+  }
+  return { review, starts, state, finish, ask, log, scans, contexts, reads }
 }
 
 Deno.test(`#2012 both readers get the same scanned surrounding code and source paths`, async () => {
@@ -570,7 +612,16 @@ const names = (...prs: number[]) =>
   NO_VERDICT + JSON.stringify(prs.map((pr) => ({ pr, path: `any`, finding: `private words` })))
 
 /** What one reader's run looks like. `none`: it has no run yet. */
-type Reader = `reject` | `running` | `none` | `passed` | `failed` | `expired` | `outage` | number[]
+type Reader =
+  | `asks`
+  | `reject`
+  | `running`
+  | `none`
+  | `passed`
+  | `failed`
+  | `expired`
+  | `outage`
+  | number[]
 
 const TABLE: [Reader, Reader, object | string][] = [
   [`reject`, [2], { rejected: [1] }],
@@ -592,6 +643,15 @@ const TABLE: [Reader, Reader, object | string][] = [
   [`outage`, `running`, `unavailable`],
   [`outage`, `none`, `unavailable`],
   [`passed`, `failed`, `failed`],
+  [`asks`, `running`, `wait`],
+  [`running`, `asks`, `wait`],
+  [`asks`, [2], { unjudged: [2] }],
+  [[1], `asks`, { unjudged: [1] }],
+  [`asks`, `failed`, `failed`],
+  [`asks`, `outage`, `unavailable`],
+  [`failed`, `asks`, `failed`],
+  [`outage`, `asks`, `unavailable`],
+  [`reject`, `asks`, { rejected: [1] }],
 ]
 
 for (const poll of [false, true]) {
@@ -600,13 +660,14 @@ for (const poll of [false, true]) {
       JSON.stringify(expected)
     }`
     Deno.test(name, async () => {
-      const { review, starts, state, finish } = setup()
+      const { review, starts, state, finish, ask } = setup()
       if (design === `none`) state.slots = 1
       const ids = await review()
       state.slots = 2
       for (const [index, reader] of [code, design].entries()) {
         if (reader === `running` || reader === `none`) continue
-        if (reader === `passed`) finish(PASSES[index], index)
+        if (reader === `asks`) ask(index, [1, `lib.ts`])
+        else if (reader === `passed`) finish(PASSES[index], index)
         else if (reader === `reject`) {
           finish(`CODE REJECT ${BASE} ${HEAD}\n[{"pr":1,"path":"file.ts","finding":"bug"}]`)
         } else if (reader === `failed`) finish(`I cannot tell.`, index)
@@ -701,4 +762,209 @@ Deno.test(`#2198 both readers are told how to name the PRs they cannot judge`, a
     // A reader launched by a later sweep needs the PR numbers too.
     expect(brief).toContain(`{"pr":1,"paths":[`)
   }
+})
+
+const FILE_BLOCK = `Requested file "lib.ts" at ${HEAD}:\nexport const lib = 1\n\n`
+const FILES_NAME = (role: string) => `batch ${role} ${BASE} ${HEAD} files`
+
+/** One sweep: the poll, then the launching call, unless the poll settled the batch. */
+async function sweep(t: ReturnType<typeof setup>, previous: string) {
+  const polled = await t.review(previous, BASE, HEAD, true)
+  return polled ?? await t.review(previous)
+}
+
+/** Both readers started, then `asking` ask for `lib.ts` and the others pass. */
+async function asked(...asking: number[]) {
+  const t = setup()
+  const ids = await t.review() as string
+  for (const index of [0, 1]) {
+    if (asking.includes(index)) t.ask(index, [index + 1, `lib.ts`])
+    else t.finish(PASSES[index], index)
+  }
+  return { ...t, ids }
+}
+
+Deno.test(`#2201 a reader that asks for a file reads it at the pinned head and then decides`, async () => {
+  const t = await asked(0)
+  expect(await t.review(t.ids, BASE, HEAD, true)).toBeNull()
+  expect(t.starts.length).toBe(2)
+  const second = await t.review(t.ids) as string
+  expect(second).toBe(`${t.starts[2].id},${t.starts[1].id}`)
+  const [first, , files] = t.starts
+  expect(files.name).toBe(FILES_NAME(`code`))
+  expect(files.noTools).toBe(true)
+  expect(files.allow).toEqual([])
+  expect(files.brief).toContain(FILE_BLOCK)
+  expect(files.brief.endsWith(t.scans[0])).toBe(true)
+  expect(files.brief).not.toContain(`NEED FILES`)
+  expect(files.brief).toContain(`No further file request is possible`)
+  expect(first.brief).toContain(`NEED FILES ${BASE} ${HEAD}\n[`)
+  expect(first.brief).not.toContain(FILE_BLOCK)
+  expect(t.scans).toContain(FILE_BLOCK)
+  expect(t.reads.slice(-2)).toEqual([`-s lib.ts`, `blob lib.ts`])
+  expect(await sweep(t, second)).toBe(second)
+  t.finish(PASSES[0], 2)
+  expect(await sweep(t, second)).toBe(`passed`)
+  expect(t.log).toEqual([])
+})
+
+Deno.test(`#2201 the design reader's request replaces its own slot`, async () => {
+  const t = await asked(1)
+  expect(await sweep(t, t.ids)).toBe(`${t.starts[0].id},${t.starts[2].id}`)
+  expect(t.starts[2].name).toBe(FILES_NAME(`design`))
+})
+
+Deno.test(`#2201 both readers ask and each gets its second round`, async () => {
+  const t = await asked(0, 1)
+  expect(await sweep(t, t.ids)).toBe(`${t.starts[2].id},${t.starts[3].id}`)
+  expect(t.starts.slice(2).map(({ name }) => name)).toEqual([
+    FILES_NAME(`code`),
+    FILES_NAME(`design`),
+  ])
+  t.finish(PASSES[0], 2)
+  t.finish(PASSES[1], 3)
+  expect(await sweep(t, `${t.starts[2].id},${t.starts[3].id}`)).toBe(`passed`)
+})
+
+Deno.test(`#2201 a code request starts the design reader as a pass does`, async () => {
+  const t = setup()
+  t.state.slots = 1
+  const ids = await t.review() as string
+  t.state.slots = 4
+  t.ask(0, [1, `lib.ts`])
+  expect(await t.review(ids, BASE, HEAD, true)).toBeNull()
+  expect(await t.review(ids)).toBe(`${ids},${t.starts[1].id}`)
+  expect(t.starts[1].name).toBe(`batch design ${BASE} ${HEAD}`)
+})
+
+Deno.test(`#2201 of two requests only the unavailable one's PRs are unjudged`, async () => {
+  const t = setup()
+  const ids = await t.review() as string
+  t.ask(0, [1, `lib.ts`])
+  t.ask(1, [2, `lib.ts`], [1, `gone.ts`])
+  for (const poll of [true, false]) {
+    const expected = poll ? { unjudged: [1, 2] } : ids
+    expect(await t.review(ids, BASE, HEAD, poll)).toEqual(expected)
+  }
+  t.ask(1, [2, `gone.ts`])
+  expect(await t.review(ids, BASE, HEAD, true)).toEqual({ unjudged: [2] })
+  expect(t.starts.length).toBe(2)
+  expect(t.log.at(-1)).toBe(
+    `batch review: shop design: no verdict on #2, a requested file is not available ` +
+      `(/runs/${t.starts[1].id})`,
+  )
+})
+
+const UNFIT: [string, Record<string, string | null>, string[]][] = [
+  [`is missing`, {}, [`gone.ts`]],
+  [`is a folder`, { libs: null }, [`libs`]],
+  [`is over the size`, { big: `x`.repeat(300_001) }, [`big`]],
+  [`is binary`, { nul: `a\0b` }, [`nul`]],
+  [`is not text`, { latin: `a\uFFFDb` }, [`latin`]],
+  [`is flagged by the scan`, { env: `unsafe context` }, [`env`]],
+  [`is too long beside another`, { a: `x`.repeat(60_000), b: `y`.repeat(60_000) }, [`a`, `b`]],
+]
+
+for (const [what, files, paths] of UNFIT) {
+  Deno.test(`#2201 a requested file that ${what} leaves its PR unjudged, launching nothing`, async () => {
+    const t = setup()
+    const ids = await t.review() as string
+    Object.assign(t.state.files, files)
+    t.finish(PASSES[1], 1)
+    t.ask(0, ...paths.map((path): [number, string] => [1, path]))
+    expect(await t.review(ids, BASE, HEAD, true)).toEqual({ unjudged: [1] })
+    expect(await t.review(ids)).toBe(ids)
+    expect(t.starts.length).toBe(2)
+    expect(t.log.length).toBe(1)
+    expect(t.log[0]).toContain(`a requested file is not available`)
+    if (what === `is over the size`) expect(t.reads).not.toContain(`blob big`)
+  })
+}
+
+Deno.test(`#2201 a path listed twice is read once`, async () => {
+  const t = await asked(0)
+  t.ask(0, [1, `lib.ts`], [2, `lib.ts`])
+  await t.review(t.ids)
+  expect(t.reads).toEqual([`-s lib.ts`, `blob lib.ts`])
+})
+
+Deno.test(`#2201 a request that is malformed, outside the batch or warned fails the review`, async () => {
+  const t = await asked(0)
+  const entry: [number, string] = [1, `lib.ts`]
+  for (
+    const summary of [
+      need(),
+      need(...Array(33).fill(entry)),
+      need([3, `lib.ts`]),
+      `NEED FILES ${BASE} ${HEAD}\nnot a list`,
+      need(entry).replace(BASE, HEAD),
+    ]
+  ) {
+    t.finish(summary)
+    expect(await t.review(t.ids)).toBe(`failed`)
+  }
+  for (
+    const warning of [{ alert: `x` }, { injection: `x` }, { needs_owner: `x` }, { denied: [`x`] }]
+  ) {
+    Object.assign(t.ask(0, entry).result, warning)
+    expect(await t.review(t.ids)).toBe(`failed`)
+  }
+  expect(t.starts.length).toBe(2)
+})
+
+/** A code reader in its second round, the design reader passed. */
+async function secondRound() {
+  const t = await asked(0)
+  return { ...t, ids: await sweep(t, t.ids) as string }
+}
+
+Deno.test(`#2201 a second request is refused: its PRs are unjudged and no third run starts`, async () => {
+  for (const warning of [{}, { alert: `x` }]) {
+    const t = await secondRound()
+    Object.assign(t.ask(2, [2, `lib.ts`]).result, warning)
+    expect(await sweep(t, t.ids)).toEqual({ unjudged: [2] })
+    expect(t.starts.length).toBe(3)
+  }
+})
+
+Deno.test(`#2201 the second round's other answers count as the first's`, async () => {
+  const cases: [(t: Awaited<ReturnType<typeof secondRound>>) => void, object | string][] = [
+    [
+      (t) =>
+        t.finish(`CODE REJECT ${BASE} ${HEAD}\n[{"pr":1,"path":"file.ts","finding":"bug"}]`, 2),
+      { rejected: [1] },
+    ],
+    [(t) => t.finish(names(2), 2), { unjudged: [2] }],
+    [(t) => t.finish(`I cannot tell.`, 2), `failed`],
+    [(t) => t.finish(PASSES[0], 2).ended_at = LATE, `failed`],
+    [() => {}, `wait`],
+  ]
+  for (const [answer, expected] of cases) {
+    const t = await secondRound()
+    answer(t)
+    expect(await sweep(t, t.ids)).toEqual(expected === `wait` ? t.ids : expected)
+    expect(t.starts.length).toBe(3)
+  }
+})
+
+Deno.test(`#2201 no room for the second round tries again on the next sweep`, async () => {
+  const t = await asked(0)
+  t.state.slots = 2
+  expect(await sweep(t, t.ids)).toBe(t.ids)
+  expect(t.starts.length).toBe(2)
+  t.state.slots = 4
+  expect(await sweep(t, t.ids)).toBe(`${t.starts[2].id},${t.starts[1].id}`)
+})
+
+Deno.test(`#2201 a refused second round is unavailable unless another reader started with it`, async () => {
+  const alone = await asked(0)
+  alone.state.refused = true
+  expect(await sweep(alone, alone.ids)).toBe(`unavailable`)
+  const both = await asked(0, 1)
+  both.state.refuseDesign = true
+  expect(await sweep(both, both.ids)).toBe(`${both.starts[2].id},${both.starts[1].id}`)
+  expect(both.starts.length).toBe(3)
+  const thrown = await asked(0, 1)
+  thrown.state.throwDesign = true
+  expect(await sweep(thrown, thrown.ids)).toBe(`${thrown.starts[2].id},${thrown.starts[1].id}`)
 })

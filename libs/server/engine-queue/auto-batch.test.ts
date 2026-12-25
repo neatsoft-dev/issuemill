@@ -1,6 +1,12 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import type postgres from "postgres"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import type { StartInput } from "@server/engine-runs/lifecycle.ts"
+import { ANSWER } from "@server/engine-runs/testing/sample.ts"
 import type { BatchPorts, BatchState } from "./auto-batch.ts"
+import { batchReview } from "./batch-review.ts"
+import type { StarterDeps } from "./starter.ts"
 import { ghCli } from "./github.ts"
 import {
   MERGE_LANES,
@@ -188,6 +194,78 @@ function append(f: ReturnType<typeof fixture>, ...titles: string[]) {
     moveHead(f, source, n.toString(16).padStart(40, `0`))
   }
 }
+
+/** The real batch review over in-memory runs: `answer` finishes the run started `index`th. */
+function realReview(f: ReturnType<typeof fixture>) {
+  const starts: StartInput[] = []
+  const rows = new Map<string, postgres.Row>()
+  const sql = Object.assign(
+    (query: TemplateStringsArray, id: string) =>
+      Promise.resolve(query.join(``).includes(`SELECT * FROM runs WHERE id`) ? [rows.get(id)] : []),
+    { begin: () => Promise.resolve(true) },
+  ) as unknown as postgres.Sql
+  const starter = {
+    log: (line: string) => void f.log.push(line),
+    oldEngineState: () => Promise.resolve(`inactive`),
+    deployRefusal: () => Promise.resolve(null),
+    now: () => ROOM_NOW,
+    start(input: StartInput) {
+      starts.push(input)
+      rows.set(input.id!, {
+        ...input,
+        status: RunStatus.Running,
+        started_at: ROOM_NOW,
+        deadline_sec: input.deadlineSec,
+      })
+      return Promise.resolve({ code: 0, body: { success: true, output: { id: input.id } } })
+    },
+  } as StarterDeps
+  f.batches.review = (project, plan, previous, poll) =>
+    batchReview(
+      sql,
+      starter,
+      project,
+      plan.base,
+      plan.head,
+      previous,
+      (argv) => {
+        const stdout = argv.includes(`cat-file`)
+          ? argv.includes(`-s`) ? `5\n` : `text\n`
+          : argv.includes(`--name-only`)
+          ? `file.ts\0`
+          : `diff --git a/file.ts b/file.ts\n@@ -1 +1 @@\n-old\n+new\n`
+        return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+      },
+      () => Promise.resolve(true),
+      plan.included,
+      poll,
+    )
+  const answer = (index: number, summary: string, status: `done` | `failed` = `done`) =>
+    Object.assign(rows.get(starts[index].id!)!, {
+      status: status === `done` ? RunStatus.Done : RunStatus.Failed,
+      ended_at: ROOM_NOW,
+      result: { ...ANSWER, subtype: `success`, status, summary },
+    })
+  return { starts, answer }
+}
+
+Deno.test(`#2201 a pull request lands in its batch after one request for a file`, async () => {
+  const f = fixture()
+  const { starts, answer } = realReview(f)
+  await f.pass()
+  const request = JSON.stringify([{ pr: 1, path: `libs/a.ts`, finding: `its caller` }])
+  answer(0, `NEED FILES ${base} ${head}\n${request}`, `failed`)
+  answer(1, `NO VISIBLE CHANGE ${base} ${head}`)
+  await f.pass()
+  expect(starts.length).toBe(3)
+  expect(f.events).not.toContain(`publish`)
+  answer(2, `SECURITY AND CODE PASS ${base} ${head}`)
+  await f.pass()
+  f.batches.git.status = async () => `green`
+  await f.pass()
+  expect(f.events.slice(-3)).toEqual([`valid`, `merge`, `cleanup`])
+  expect(f.singles()).toEqual([])
+})
 
 const codeRun = `01990000-0000-7000-8000-000000000001`
 

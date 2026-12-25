@@ -1299,6 +1299,17 @@ read fails or returns unsupported data, they use the planner's complete default 
 Neither reader starts if the selected evidence fails its secret scan.
 The code reader reports a concrete defect as a completed review with a `CODE REJECT` summary.
 Missing evidence still prevents a pass.
+
+Instead of a verdict, either reader can ask once for files outside the diff, with a `NEED FILES`
+summary naming the PR, the path and what the file would settle. The dispatcher reads each path from
+the combined head's commit, never from the working copy, and starts that reader a second time with
+the files in its brief. The second run's name ends in ` files`, and its answer decides. A request
+counts only without an alert, an owner request, an injection report or refused tool calls, and only
+once both readers have answered and neither names a PR. The files pass the same secret scan as the
+diff, have their own limit of 100,000 UTF-16 code units and must be text. When one cannot be read or
+sent, or a reader asks again, the PRs on that request are left out like any other the reader could
+not judge.
+
 The reviews must confirm the combined diff is safe and changes nothing visible. A reader's
 observations do not hold the batch. An alert, an owner request, an injection report or refused tool
 calls do. The dispatcher log names the reviewer, the reason or the number of observations and the
@@ -1308,7 +1319,7 @@ A reader that cannot pass names every PR that keeps it from passing: the code re
 missing evidence, the design reader those with a visible change. Those exact heads stay out of
 later batches and merge on their own, through the individual gates, until their head changes. The
 rest of the batch is planned again on the next pass at the latest, with no cooldown. A warning
-does not change this. The dispatcher waits for a reader that is still running, so it can leave out
+does not change this, except that a warned request for files fails the review. The dispatcher waits for a reader that is still running, so it can leave out
 both readers' PRs at once, and it does not start the design reader after the code reader has named
 PRs. A code rejection comes before any named PR. While the code reader's answer cannot be read, the
 design reader's names wait for it. An answer with no verdict that names no PR, or one outside the

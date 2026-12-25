@@ -3914,6 +3914,7 @@ Deno.test(`#1854 only pinned tool-free batch readers may switch to a healthy poo
         const change of [
           { batchReview: undefined },
           { name: `ordinary` },
+          { name: `${BATCH.name} other` },
           { noTools: false },
           { model: `haiku` },
           { effort: `low` },
@@ -3946,6 +3947,12 @@ Deno.test(`#1854 only pinned tool-free batch readers may switch to a healthy poo
       expect((await start(w.deps, BATCH)).code).not.toBe(0)
       expect(await sql`SELECT id FROM runs`).toEqual([])
       expect(w.runner.started).toEqual([])
+    })
+  )
+  // A batch reader's second round, the one with the files it asked for, passes the same check.
+  await withSchema((sql) =>
+    withBatchPool(sql, async (w) => {
+      expect((await start(w.deps, { ...BATCH, name: `${BATCH.name} files` })).code).toBe(0)
     })
   )
 })

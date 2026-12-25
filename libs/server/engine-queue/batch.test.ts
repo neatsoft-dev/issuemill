@@ -2,6 +2,12 @@ import { setInstall } from "@server/engine-settings/install.ts"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { expect } from "@std/expect"
+import type postgres from "postgres"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import type { StartInput } from "@server/engine-runs/lifecycle.ts"
+import { ANSWER } from "@server/engine-runs/testing/sample.ts"
+import { batchReview } from "./batch-review.ts"
+import type { StarterDeps } from "./starter.ts"
 import { batchGit } from "./batch-git.ts"
 import {
   batchCheckout,
@@ -697,3 +703,93 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
     expect(pushes).toEqual([batch.head, batch.head])
     expect(await git(`worktree`, `list`, `--porcelain`)).not.toContain(`detached`)
   }))
+
+Deno.test(`#2201 a requested path is read from the commit, never the working copy or its disk`, async () => {
+  const home = await Deno.makeTempDir()
+  setInstall({ ...TEST_INSTALL, codeRoot: home })
+  try {
+    const dir = `${home}/shop`
+    await Deno.mkdir(dir)
+    const git = async (...args: string[]) => {
+      const out = await runCommand([`git`, `-C`, dir, ...args])
+      if (!out.success) throw Error(out.stderr)
+      return out.stdout.trim()
+    }
+    await Deno.writeTextFile(`${home}/secret`, `outside-secret`)
+    await git(`init`, `-b`, `main`)
+    await git(`config`, `user.name`, `Test`)
+    await git(`config`, `user.email`, `test@example.com`)
+    await git(`config`, `commit.gpgsign`, `false`)
+    await Deno.writeTextFile(`${dir}/file`, `committed text`)
+    await Deno.symlink(`../secret`, `${dir}/link`)
+    await git(`add`, `file`, `link`)
+    await git(`commit`, `-m`, `head`)
+    const head = await git(`rev-parse`, `HEAD`)
+    await Deno.writeTextFile(`${dir}/file`, `working copy text`)
+    const base = `a`.repeat(40)
+
+    /** The brief of the second round after the code reader asks for `path`, if one starts. */
+    const secondBrief = async (path: string) => {
+      const starts: StartInput[] = []
+      const rows = new Map<string, postgres.Row>()
+      const sql = Object.assign(
+        (query: TemplateStringsArray, id: string) =>
+          Promise.resolve(query.join(``).includes(`FROM runs WHERE id`) ? [rows.get(id)] : []),
+        { begin: () => Promise.resolve(true) },
+      ) as unknown as postgres.Sql
+      const starter = {
+        log: () => {},
+        oldEngineState: () => Promise.resolve(`inactive`),
+        deployRefusal: () => Promise.resolve(null),
+        now: () => new Date(0),
+        start(input: StartInput) {
+          starts.push(input)
+          rows.set(input.id!, { ...input, status: RunStatus.Running, started_at: new Date(0) })
+          return Promise.resolve({ code: 0, body: { success: true } })
+        },
+      } as unknown as StarterDeps
+      const review = (previous: string | null) =>
+        batchReview(
+          sql,
+          starter,
+          `shop`,
+          base,
+          head,
+          previous,
+          (argv, opts) =>
+            argv.includes(`cat-file`) ? runCommand(argv, opts) : Promise.resolve({
+              success: true,
+              code: 0,
+              stdout: argv.includes(`--name-only`)
+                ? `file\0`
+                : `diff --git a/file b/file\n@@ -1 +1 @@\n-old\n+new\n`,
+              stderr: ``,
+            }),
+          () => Promise.resolve(true),
+          [{ pr: 1, head }],
+        ) as Promise<string>
+      const ids = await review(null)
+      const answer = (index: number, status: `done` | `failed`, summary: string) =>
+        Object.assign(rows.get(starts[index].id!)!, {
+          status: status === `done` ? RunStatus.Done : RunStatus.Failed,
+          ended_at: new Date(0),
+          result: { ...ANSWER, subtype: `success`, status, summary },
+        })
+      const request = JSON.stringify([{ pr: 1, path, finding: `its text` }])
+      answer(0, `failed`, `NEED FILES ${base} ${head}\n${request}`)
+      answer(1, `done`, `NO VISIBLE CHANGE ${base} ${head}`)
+      await review(ids)
+      return starts[2]?.brief
+    }
+    const brief = await secondBrief(`file`)
+    expect(brief).toContain(`"file" at ${head}:\ncommitted text\n`)
+    expect(brief).not.toContain(`working copy text`)
+    expect(await secondBrief(`link`)).toContain(`"link" at ${head}:\n../secret\n`)
+    for (const path of [`../secret`, `${home}/secret`, `file\0x`, `gone`]) {
+      expect(await secondBrief(path)).toBeUndefined()
+    }
+  } finally {
+    setInstall(TEST_INSTALL)
+    await Deno.remove(home, { recursive: true })
+  }
+})

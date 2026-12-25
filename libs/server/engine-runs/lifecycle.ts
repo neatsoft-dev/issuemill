@@ -199,7 +199,8 @@ export interface StartInput {
   batchReview?: true
 }
 
-const BATCH_NAME = /^batch (?:code|design) [0-9a-f]{40} [0-9a-f]{40}$/
+/** A batch reader's run name; ` files` marks its second round. */
+export const BATCH_NAME = /^batch (?:code|design) [0-9a-f]{40} [0-9a-f]{40}(?: files)?$/
 
 /** Each mode's name, as the CLI prints it. */
 const MODE_NAMES: Record<RunMode, string> = {

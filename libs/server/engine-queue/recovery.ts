@@ -2,6 +2,7 @@
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { OTHER, RunMode, WORKSPACE } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { BATCH_NAME } from "@server/engine-runs/lifecycle.ts"
 import { checkoutOf, codeProject, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
 import { refOfUrl, REVIEW_QUESTION, reviewFailure } from "@server/engine-waiting/classify.ts"
 import { recheckActions } from "./action-recheck.ts"
@@ -225,7 +226,7 @@ export async function recover(
       AND r.name NOT LIKE 'diagnose %' AND r.cause IS DISTINCT FROM 'red-ci'
       -- Only the batch lane can bind a reader result to the reviewed source heads.
       AND NOT (r.mode = ${RunMode.Read} AND r.issue IS NULL
-        AND r.name ~ '^batch (code|design) [0-9a-f]{40} [0-9a-f]{40}$')
+        AND r.name ~ ${BATCH_NAME.source})
       AND NOT EXISTS (SELECT 1 FROM recovery_claims WHERE key = 'run:' || r.id)
       AND NOT EXISTS (SELECT 1 FROM asks WHERE (run_id = r.id OR issue = r.issue)
         AND closed_at IS NULL AND answered_at IS NULL)
