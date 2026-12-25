@@ -3162,6 +3162,7 @@ run `gh`, `/usr/bin/cat` and `gitleaks` and nothing else (`--allow-run=gh,/usr/b
 and write only the runs folder, where `gitleaks` reads each answer it scans. Tests sit beside the
 code, and the
 `engine-queue` and `engine-dispatcher` integration tests in `tests/integration/` run on Postgres.
+Code outside the folder imports its `+lib.ts`, whose module doc lists the exceptions.
 
 ## Next
 

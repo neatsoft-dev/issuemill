@@ -15,7 +15,7 @@ import {
   type Obstacle,
   renameDigest,
 } from "./digest.ts"
-import type { Rename } from "@server/engine-queue/aliases.ts"
+import type { Rename } from "@server/engine-queue/+lib.ts"
 import type { StoredDigest } from "./store.ts"
 
 /** What the command needs. */

@@ -14,7 +14,7 @@ import {
   viewerOverview,
 } from "@server/engine-overview/read-overview.ts"
 import { FIXTURE_NOW, insertProjectFixture } from "@server/engine-overview/testing/fixture.ts"
-import { sqlStandstillStore, STANDSTILL_PUSH_MS } from "@server/engine-queue/standstill.ts"
+import { sqlStandstillStore, STANDSTILL_PUSH_MS } from "@server/engine-queue/+lib.ts"
 import type { GroupScope } from "@server/engine-settings/groups.ts"
 import {
   accountInGroup,

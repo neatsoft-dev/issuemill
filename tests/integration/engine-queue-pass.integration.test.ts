@@ -1,8 +1,13 @@
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
-import { dryTick, tick, type TickDeps } from "@server/engine-queue/tick.ts"
+import {
+  DecisionKind,
+  dryTick,
+  QueueStatus,
+  tick,
+  type TickDeps,
+} from "@server/engine-queue/+lib.ts"
 import type { FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { hintsDuring } from "./engine-hints.ts"

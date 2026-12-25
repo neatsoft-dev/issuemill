@@ -18,7 +18,7 @@ import {
   SHIPPED_HARNESS_DIR,
   WOODPECKER_PLACE,
 } from "./harness.ts"
-import { LEAD_BRIEF_FILE } from "@server/engine-queue/starter.ts"
+import { LEAD_BRIEF_FILE } from "@server/engine-queue/+lib.ts"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { RUN as SAMPLE } from "./testing/sample.ts"

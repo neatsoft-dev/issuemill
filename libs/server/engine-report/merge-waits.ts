@@ -8,8 +8,14 @@
  */
 import { median, quantileSorted } from "@spy4x/platform/universal/statistics"
 import { type } from "arktype"
-import { gatePassedAt, isBatch } from "@server/engine-queue/gate-sweep.ts"
-import { Actor, type Exec, GH_TIMEOUT_MS, user } from "@server/engine-queue/github.ts"
+import {
+  Actor,
+  type Exec,
+  gatePassedAt,
+  GH_TIMEOUT_MS,
+  isBatch,
+  user,
+} from "@server/engine-queue/+lib.ts"
 import { install, isOwnRef } from "@server/engine-settings/install.ts"
 
 /** One repository's merged PRs; the waits are `null` when none of them had a passed gate. */

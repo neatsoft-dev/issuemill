@@ -21,7 +21,7 @@ import { type GroupScope, readRunScope, type RunOwner } from "@server/engine-set
 import { isoTime } from "@server/engine-overview/days.ts"
 import { allRuns, readRunStats, signInAccount } from "@server/engine-overview/runs.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
-import { readRelations } from "@server/engine-queue/mirror.ts"
+import { readRelations } from "@server/engine-queue/+lib.ts"
 import { parseJson, StoredPush } from "@server/engine-runs/push-request.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readRunStop } from "@server/engine-runs/stop-request.ts"

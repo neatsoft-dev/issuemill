@@ -1,8 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
-import { sweepGates } from "@server/engine-queue/gate-sweep.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
+import { ghCli, sweepGates } from "@server/engine-queue/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 

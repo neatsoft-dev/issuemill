@@ -2,8 +2,7 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import type { Issue, Milestone } from "../../libs/server/engine-queue/github.ts"
-import { buildPlan } from "../../libs/server/engine-queue/plan.ts"
+import { buildPlan, type Issue, type Milestone } from "../../libs/server/engine-queue/+lib.ts"
 import {
   issueBody,
   issueTitle,

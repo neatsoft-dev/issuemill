@@ -1,7 +1,6 @@
 /** Prepare a local PR batch. The only output on success is its JSON manifest. */
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
-import { prepareBatch } from "../../libs/server/engine-queue/batch.ts"
-import { scrubbedRun } from "../../libs/server/engine-queue/scratch-tree.ts"
+import { prepareBatch, scrubbedRun } from "../../libs/server/engine-queue/+lib.ts"
 import { clearEnvSpawner } from "./engine-run.ts"
 
 if (import.meta.main) {

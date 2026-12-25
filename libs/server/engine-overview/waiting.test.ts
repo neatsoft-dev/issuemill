@@ -3,7 +3,7 @@ import type postgres from "postgres"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { BLOCKED_REASON } from "@domain/engine"
-import { fromOldQueue } from "@server/engine-queue/carry-over.ts"
+import { fromOldQueue } from "@server/engine-queue/+lib.ts"
 import {
   type AnswerRecord,
   type AskRecord,

@@ -2,25 +2,30 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { main } from "@server/engine-queue/cli.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
-import { hostLiveRedDeps, liveRedMains, sqlRedStore } from "@server/engine-queue/live-red-main.ts"
-import { projectStopped } from "@server/engine-queue/holds.ts"
-import { readInputs } from "@server/engine-queue/mirror.ts"
 import {
   DecisionKind,
+  ghCli,
+  hostLiveRedDeps,
+  leadBriefText,
+  leadInput,
+  liveRedMains,
+  type LoadSignals,
   MERGING,
+  NO_WHY,
   oldQueueHolds,
+  projectStopped,
   QueueStatus,
+  readBriefItem,
+  readInputs,
   RED_MAIN_KINDS,
   RELEASE_KINDS,
   RELEASING,
+  saveRedStreaks,
+  sqlRedStore,
+  tick,
+  tickCli as main,
   WATCHING,
-} from "@server/engine-queue/queue.ts"
-import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
-import { leadBriefText, leadInput, NO_WHY } from "@server/engine-queue/starter.ts"
-import { readBriefItem, saveRedStreaks } from "@server/engine-queue/store.ts"
-import { tick } from "@server/engine-queue/tick.ts"
+} from "@server/engine-queue/+lib.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"

@@ -15,7 +15,7 @@ import {
   renameDigest,
   type ReportRun,
 } from "./digest.ts"
-import { renamer } from "@server/engine-queue/aliases.ts"
+import { renamer } from "@server/engine-queue/+lib.ts"
 import { OBSTACLES_MAX } from "./obstacles.ts"
 import { FULL, NOW, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"

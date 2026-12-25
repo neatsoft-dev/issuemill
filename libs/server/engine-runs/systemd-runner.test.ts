@@ -7,7 +7,7 @@ import {
   systemdRunner,
   unitCommand,
 } from "./systemd-runner.ts"
-import { GH_TIMEOUT_MS } from "@server/engine-queue/github.ts"
+import { GH_TIMEOUT_MS } from "@server/engine-queue/+lib.ts"
 import { DOCKER_TIMEOUT_MS, RESCUE_PUSH_MS } from "./run.ts"
 import type { UnitSpec } from "./runner.ts"
 import { fakeSpawner } from "./testing/fake-spawner.ts"

@@ -51,8 +51,12 @@ import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readProjectReview } from "@server/engine-review/settings.ts"
-import { ownUsage, readActivePause, readOwnProjects } from "@server/engine-queue/own-settings.ts"
-import type { GitHub } from "@server/engine-queue/github.ts"
+import {
+  type GitHub,
+  ownUsage,
+  readActivePause,
+  readOwnProjects,
+} from "@server/engine-queue/+lib.ts"
 import {
   readAccountProviders,
   readOfferedAccounts,

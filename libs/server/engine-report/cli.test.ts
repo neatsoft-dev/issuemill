@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { renamer } from "@server/engine-queue/aliases.ts"
+import { renamer } from "@server/engine-queue/+lib.ts"
 import { main, notStored, type ReportCliDeps } from "./cli.ts"
 import type { Digest } from "./digest.ts"
 import type { StoredDigest } from "./store.ts"

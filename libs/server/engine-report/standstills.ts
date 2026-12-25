@@ -5,7 +5,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { STANDSTILL_PUSH_MS } from "@server/engine-queue/standstill.ts"
+import { STANDSTILL_PUSH_MS } from "@server/engine-queue/+lib.ts"
 
 /** One stretch in which a group started nothing, as the digest names it. */
 export interface DigestStretch {

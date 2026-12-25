@@ -4,9 +4,7 @@
  */
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { milestoneFirst } from "@server/engine-queue/milestone-first.ts"
-import { buildPlan, ordered } from "@server/engine-queue/plan.ts"
-import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { buildPlan, milestoneFirst, ordered, QueueStatus } from "@server/engine-queue/+lib.ts"
 import { inputs, item } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { type Label, queueOrder, type ToyIssue } from "./islands/post/QueueOrder.tsx"

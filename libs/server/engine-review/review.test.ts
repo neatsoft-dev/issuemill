@@ -3,7 +3,7 @@ import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
 import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import { OLD_ENGINE_UNIT } from "@server/engine-queue/starter.ts"
+import { OLD_ENGINE_UNIT } from "@server/engine-queue/+lib.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import {
   type CommandAnswer,

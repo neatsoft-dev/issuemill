@@ -6,8 +6,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { fixLine } from "@server/engine-queue/standstill.ts"
-import { queueItem } from "@server/engine-queue/store.ts"
+import { fixLine, queueItem } from "@server/engine-queue/+lib.ts"
 
 /** How long a red main holds merges before the digest names it: 3 hours. */
 export const RED_MAIN_REPORT_MS = 3 * 3_600_000

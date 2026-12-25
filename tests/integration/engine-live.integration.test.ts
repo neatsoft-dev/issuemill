@@ -19,7 +19,7 @@ import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
 import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { nextEngineMidnight, readPriorities } from "@server/engine-settings/priorities.ts"
-import { checkRules, liveProjects } from "@server/engine-queue/store.ts"
+import { checkRules, liveProjects } from "@server/engine-queue/+lib.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
   crossSiteHeaders,

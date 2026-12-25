@@ -9,8 +9,7 @@
 import type postgres from "postgres"
 import { PAUSE_SET_EVENT, type PauseChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
-import { liftIdleHolds } from "@server/engine-queue/idle-hold.ts"
-import { readActivePause } from "@server/engine-queue/own-settings.ts"
+import { liftIdleHolds, readActivePause } from "@server/engine-queue/+lib.ts"
 import type { ProjectActor } from "./add-project.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */

@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import { type PlanOrder, projectOf, RunMode } from "@domain/engine"
-import { PLAN_NAME_PREFIX } from "@server/engine-queue/apply-plan.ts"
+import { PLAN_NAME_PREFIX } from "@server/engine-queue/+lib.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 
 /** The most issues one planning order carries to the page. */

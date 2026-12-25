@@ -7,8 +7,7 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { type Decision, DecisionKind } from "@server/engine-queue/queue.ts"
-import { insertDecisions } from "@server/engine-queue/store.ts"
+import { type Decision, DecisionKind, insertDecisions } from "@server/engine-queue/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /** The day the fixtures live on, and a time of it. */

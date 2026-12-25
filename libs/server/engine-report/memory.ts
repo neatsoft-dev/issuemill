@@ -4,7 +4,7 @@
  *
  * @module
  */
-import { type Exec, GH_TIMEOUT_MS } from "@server/engine-queue/github.ts"
+import { type Exec, GH_TIMEOUT_MS } from "@server/engine-queue/+lib.ts"
 import { install } from "@server/engine-settings/install.ts"
 import type { MemoryState } from "./digest.ts"
 

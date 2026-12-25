@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import { OLD_ENGINE_UNIT } from "@server/engine-queue/starter.ts"
+import { OLD_ENGINE_UNIT } from "@server/engine-queue/+lib.ts"
 import { retroBrief } from "./brief.ts"
 import type { LessonGroup } from "./lessons.ts"
 import {

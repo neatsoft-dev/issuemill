@@ -2,7 +2,7 @@
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { sqlNewestPrs } from "@server/engine-queue/finished-blockers.ts"
+import { sqlNewestPrs } from "@server/engine-queue/+lib.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { withSchema } from "./group-team.ts"
 

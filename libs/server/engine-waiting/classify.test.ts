@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type { WaitingIssue, WaitingPull } from "@server/engine-queue/github.ts"
+import type { WaitingIssue, WaitingPull } from "@server/engine-queue/+lib.ts"
 import {
   ASK_TEXT_MAX,
   askText,

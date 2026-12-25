@@ -23,7 +23,7 @@ import {
 } from "@server/engine-runs/lifecycle.ts"
 import { ingest } from "@server/engine-runs/ingest.ts"
 import { main as cliMain } from "@server/engine-runs/cli.ts"
-import { LEAD_DEADLINE_SEC, leadInput, NO_WHY } from "@server/engine-queue/starter.ts"
+import { LEAD_DEADLINE_SEC, leadInput, NO_WHY, readOwnPause } from "@server/engine-queue/+lib.ts"
 import { NO_FACTS } from "@server/engine-queue/testing/inputs.ts"
 import {
   accountOutsideGroup,
@@ -49,7 +49,6 @@ import {
   STOP_POLL_MS,
 } from "@server/engine-runs/run.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "@server/engine-runs/claude-args.ts"
-import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { holdOnTwoFailures } from "@server/engine-runs/failure-pause.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { deliverMessages, messageFile, messageText } from "@server/engine-runs/message-request.ts"

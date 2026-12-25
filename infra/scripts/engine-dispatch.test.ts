@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { FakeTime } from "@std/testing/time"
 import { fromFileUrl, relative } from "@std/path"
-import { LEAD_BRIEF_FILE, PLAN_BRIEF_FILE } from "../../libs/server/engine-queue/starter.ts"
+import { LEAD_BRIEF_FILE, PLAN_BRIEF_FILE } from "../../libs/server/engine-queue/+lib.ts"
 import { PERMISSIONS } from "./engine-tick.ts"
 import {
   INSTALL_DIR,

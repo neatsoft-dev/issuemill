@@ -13,7 +13,7 @@ import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-en
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
-import { readSignals } from "@server/engine-queue/dispatcher.ts"
+import { readSignals } from "@server/engine-queue/+lib.ts"
 import {
   crossSiteHeaders,
   sameOriginWithoutCookieHeaders,

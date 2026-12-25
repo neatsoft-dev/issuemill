@@ -4,11 +4,7 @@ import type postgres from "postgres"
 import type { Standstill } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import { readEngineOverview, viewerOverview } from "@server/engine-overview/read-overview.ts"
-import {
-  causeKey,
-  sqlStandstillStore,
-  STANDSTILL_PUSH_MS,
-} from "@server/engine-queue/standstill.ts"
+import { causeKey, sqlStandstillStore, STANDSTILL_PUSH_MS } from "@server/engine-queue/+lib.ts"
 import {
   accountInGroup,
   engineGroup,

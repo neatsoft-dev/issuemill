@@ -2,7 +2,7 @@ import { TEST_INSTALL } from "../../libs/server/engine-settings/testing.ts"
 import { readInstall, setInstall } from "../../libs/server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
-import type { Exec } from "../../libs/server/engine-queue/github.ts"
+import type { Exec } from "../../libs/server/engine-queue/+lib.ts"
 import { hostReportDeps, PERMISSIONS } from "./engine-report.ts"
 
 Deno.test(`host report deps wire memory reads to the configured memory directory`, async () => {

@@ -17,7 +17,7 @@ import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/pro
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { gitleaksScan } from "../../libs/server/engine-pushes/+lib.ts"
-import { main as factsCli } from "../../libs/server/engine-queue/facts.ts"
+import { factsCli } from "../../libs/server/engine-queue/+lib.ts"
 import { tmpParent } from "./engine-experiment.ts"
 import { groupSpawner, groupSpawnerWith } from "./process-group.ts"
 

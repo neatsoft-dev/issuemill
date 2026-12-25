@@ -4,13 +4,16 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { UserRole } from "@domain/identity"
 import { answerRow } from "@server/engine-asks/+lib.ts"
-import { main } from "@server/engine-queue/cli.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
+import {
+  DecisionKind,
+  ghCli,
+  QueueStatus,
+  tick,
+  tickCli as main,
+} from "@server/engine-queue/+lib.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
-import { tick } from "@server/engine-queue/tick.ts"
 import { checkWaiting, REASONS, WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
 import type { WaitingItem } from "@server/engine-waiting/classify.ts"
 import { syncGithubAsks } from "@server/engine-waiting/waiting.ts"

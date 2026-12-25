@@ -2,7 +2,7 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { runCommand } from "@spy4x/platform/server/run-command"
-import { parseFacts } from "../../libs/server/engine-queue/facts.ts"
+import { parseFacts } from "../../libs/server/engine-queue/+lib.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { FACT_ENV_NAMES, factEnv, PERMISSIONS } from "./engine-facts.ts"
 

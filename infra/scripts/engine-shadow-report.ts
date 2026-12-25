@@ -7,10 +7,7 @@
  * @module
  */
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
-import {
-  main as reportCli,
-  readReportInputs,
-} from "../../libs/server/engine-queue/shadow-report-cli.ts"
+import { readReportInputs, reportCli } from "../../libs/server/engine-queue/+lib.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 
 /** The `engine:shadow-report` task's permissions; `tests` in this folder hold the task to them. */

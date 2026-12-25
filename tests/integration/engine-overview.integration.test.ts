@@ -12,7 +12,7 @@ import {
   signInHold,
   weeklyPace,
 } from "@domain/engine"
-import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { QueueStatus, USAGE_MAX_AGE_MS } from "@server/engine-queue/+lib.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
@@ -46,7 +46,6 @@ import { readDaily } from "@server/engine-overview/daily.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
 import { readRunList, readRunning, readRunPage, readRuns } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
-import { USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import {
   FIXTURE_NOW,

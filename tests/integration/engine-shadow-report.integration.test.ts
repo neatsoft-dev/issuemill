@@ -2,8 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { DecisionKind } from "@server/engine-queue/queue.ts"
-import { main, readReportInputs } from "@server/engine-queue/shadow-report-cli.ts"
+import { DecisionKind, readReportInputs, reportCli as main } from "@server/engine-queue/+lib.ts"
 import { at, DAY, pick, tickAt, withEngineSchema } from "./engine-shadow-fixtures.ts"
 
 /**

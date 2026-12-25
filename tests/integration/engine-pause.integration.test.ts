@@ -7,7 +7,7 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { readPassPause } from "@server/engine-queue/own-settings.ts"
+import { readPassPause } from "@server/engine-queue/+lib.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
   crossSiteHeaders,

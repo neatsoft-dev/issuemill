@@ -7,8 +7,8 @@ import { type MemoryFileSystem, memoryFileSystem } from "@spy4x/platform/server/
 import {
   DEPLOY_MARKER_MAX_MS,
   type DeployMarker,
-} from "../../libs/server/engine-queue/deploy-marker.ts"
-import type { MainCommit } from "../../libs/server/engine-queue/github.ts"
+  type MainCommit,
+} from "../../libs/server/engine-queue/+lib.ts"
 import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 import {
   afterDeploy,

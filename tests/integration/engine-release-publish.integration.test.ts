@@ -2,13 +2,13 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { ghCli } from "@server/engine-queue/github.ts"
 import {
+  ghCli,
   publishingAt,
   type PublishReads,
   releasePublisher,
   sqlPublishSaves,
-} from "@server/engine-queue/release-publish.ts"
+} from "@server/engine-queue/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import { migratedSchema } from "./migrated-schema.ts"

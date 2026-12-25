@@ -9,7 +9,7 @@
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { main as settingsCli, sqlSettingsStore } from "../../libs/server/engine-settings/cli.ts"
-import { ghCli } from "../../libs/server/engine-queue/github.ts"
+import { ghCli } from "../../libs/server/engine-queue/+lib.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 
 /** The `engine:settings` task's permissions; `tests` in this folder hold the task to them. */

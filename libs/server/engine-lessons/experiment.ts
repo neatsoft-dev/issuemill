@@ -15,7 +15,7 @@
  */
 import { basename } from "@std/path"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
-import type { Exec } from "@server/engine-queue/github.ts"
+import type { Exec } from "@server/engine-queue/+lib.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 
 /** The memory repository the row lands in: the owner's repository named as the checkout `memory`. */

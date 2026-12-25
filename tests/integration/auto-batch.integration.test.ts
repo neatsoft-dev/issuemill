@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import { batchStore } from "@server/engine-queue/auto-batch.ts"
+import { batchStore } from "@server/engine-queue/+lib.ts"
 import { liveShop, NOW, ownPause, SHOP, withSchema } from "./engine-queue-fixture.ts"
 
 Deno.test(`only one dispatcher writes each repository and a fresh session resumes its plan`, async () => {

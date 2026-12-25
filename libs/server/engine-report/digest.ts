@@ -17,8 +17,7 @@ import { OBSTACLES_MAX } from "./obstacles.ts"
 import type { MergeWait } from "./merge-waits.ts"
 import type { DigestStretch } from "./standstills.ts"
 import { install } from "@server/engine-settings/install.ts"
-import type { Rename } from "@server/engine-queue/aliases.ts"
-import type { SeedLag } from "@server/engine-queue/seed-sync.ts"
+import type { Rename, SeedLag } from "@server/engine-queue/+lib.ts"
 
 /** Run statuses that count as a failed attempt, as in the old engine. */
 export const FAILED = [`failed`, `timeout`, `budget`, `turns`]

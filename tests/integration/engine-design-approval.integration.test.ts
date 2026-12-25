@@ -3,13 +3,17 @@ import { expect } from "@std/expect"
 import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
-import { designGate, readDesignState, reopenRefused } from "@server/engine-queue/design-approval.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
-import { QueueStatus } from "@server/engine-queue/queue.ts"
-import { settleRun } from "@server/engine-queue/settle.ts"
+import {
+  designGate,
+  ghCli,
+  QueueStatus,
+  readDesignState,
+  reopenRefused,
+  settleRun,
+  tick,
+} from "@server/engine-queue/+lib.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
-import { tick } from "@server/engine-queue/tick.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
 import { type EngineDeps, finish, start, supervise } from "@server/engine-runs/lifecycle.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
