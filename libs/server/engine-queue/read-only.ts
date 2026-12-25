@@ -68,6 +68,7 @@ export const GITHUB_READS = [
   `workflowsGained`,
   `commitsBehind`,
   `allOpenIssueTexts`,
+  `ownIssueThreads`,
 ] as const satisfies readonly (keyof GitHub)[]
 
 /** Every method of {@link GitHub} that changes something on GitHub. */

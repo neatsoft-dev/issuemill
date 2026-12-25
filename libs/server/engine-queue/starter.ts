@@ -16,10 +16,13 @@ import {
   type LessonGroup,
   lessonLines,
 } from "@server/engine-lessons/lessons.ts"
+import { BRIEF_MAX_BYTES } from "@server/engine-runs/flags.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import type { IssueThread } from "./github.ts"
 import type { LoadSignals } from "./load-hold.ts"
 import type { ParkedStart, RecordedRelation } from "./mirror.ts"
 import { MODELS } from "./parked.ts"
+import { byteLength, candidateTexts, firstLines } from "./plan-texts.ts"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import { type Decision, DecisionKind, type PlanStart, type QueueItem } from "./queue.ts"
 import { ISSUE_REF } from "./refs.ts"
@@ -46,6 +49,8 @@ export const PLAN_BRIEF_FILE = new URL(`./plan-brief.md`, import.meta.url)
 export const PLAN_DEADLINE_SEC = 1_200
 export const PLAN_BUDGET_MICROS = 5_000_000
 export const PLAN_MAX_TURNS = 40
+/** The most bytes a planning brief's list of issues that are no candidates takes. */
+export const OTHER_ISSUES_MAX_BYTES = 100_000
 
 /** A repository the starter plans: `owner/name`, each part a plain folder name. */
 const REPO = /^[\w.-]+\/[\w.-]+$/
@@ -87,6 +92,8 @@ export interface StarterDeps {
   claimPlan(repo: string, refs: readonly string[], now: Date): Promise<boolean>
   /** The relations already recorded from the candidates `refs`. */
   readRelations(refs: readonly string[]): Promise<RecordedRelation[]>
+  /** The owner's open issues of `repo` with the owner's text alone (`GitHub.ownIssueThreads`). */
+  readThreads(repo: string): Promise<IssueThread[]>
   /** Closes the `runs` rows left running by a unit that died before `finish`. */
   closeDeadRuns(): Promise<void>
   /**
@@ -362,14 +369,21 @@ async function continueOne(
 
 /**
  * The brief of the planning run on `plan`: the shared text, the repository, its candidates in the
- * queue's order now, and the relations already recorded from them. Every GitHub-written value is
- * on one line of its own.
+ * queue's order now, their texts from `threads`, the titles of the other issues there, and the
+ * relations already recorded from the candidates. Every GitHub-written value is on one line of its
+ * own. The texts get the room the other parts leave under {@link BRIEF_MAX_BYTES}, past which the
+ * supervisor refuses a brief.
  */
 export function planBriefText(
   brief: string,
   plan: PlanStart,
   relations: readonly RecordedRelation[],
+  threads: readonly IssueThread[],
 ): string {
+  const refs = new Set(plan.candidates.map((candidate) => candidate.issue))
+  const others = threads.filter((thread) => !refs.has(thread.issue)).map((thread) =>
+    `- ${thread.issue}: ${oneLine(thread.title)}`
+  )
   const candidates = plan.candidates.map((candidate) =>
     `- ${oneLine(candidate.issue)}: ${oneLine(candidate.title)} (source: ${
       oneLine(candidate.source)
@@ -379,15 +393,22 @@ export function planBriefText(
     const state = relation.open === null ? `` : relation.open ? ` (open)` : ` (closed)`
     return `- ${oneLine(relation.from)} ${oneLine(relation.kind)} ${oneLine(relation.to)}${state}`
   })
-  return [
-    brief.trim(),
-    `## Your repository`,
-    plan.repo,
-    `## Candidates, in the queue's order now`,
-    candidates.join(`\n`),
-    `## Relations already recorded`,
-    known.length ? known.join(`\n`) : `None.`,
-  ].join(`\n\n`)
+  const withTexts = (texts: string) =>
+    [
+      brief.trim(),
+      `## Your repository`,
+      plan.repo,
+      `## Candidates, in the queue's order now`,
+      candidates.join(`\n`),
+      `## The candidates' texts`,
+      texts || `None.`,
+      `## The owner's other open issues`,
+      others.length ? firstLines(others, OTHER_ISSUES_MAX_BYTES) : `None.`,
+      `## Relations already recorded`,
+      known.length ? known.join(`\n`) : `None.`,
+    ].join(`\n\n`)
+  const room = BRIEF_MAX_BYTES - byteLength(withTexts(``))
+  return withTexts(candidateTexts([...refs], threads, room))
 }
 
 /**
@@ -415,6 +436,7 @@ export const planInput = (
   plan: PlanStart,
   brief: string,
   relations: readonly RecordedRelation[],
+  threads: readonly IssueThread[],
 ): StartInput => ({
   name: `plan ${plan.repo}`,
   mode: RunMode.Plan,
@@ -425,13 +447,13 @@ export const planInput = (
   budgetMicros: PLAN_BUDGET_MICROS,
   maxTurns: PLAN_MAX_TURNS,
   allow: [],
-  brief: planBriefText(brief, plan, relations),
+  brief: planBriefText(brief, plan, relations, threads),
 })
 
 /**
- * Claims `plan`'s planning input and starts its planning run, and logs how that went. The claim is
- * kept after a failed start too, as the old engine keeps its stamp: a broken unit is not retried on
- * every pass.
+ * Claims `plan`'s planning input, reads the open issues of its repository and of its candidates',
+ * starts its planning run, and logs how that went. The claim is kept after a failed read or start,
+ * as the old engine keeps its stamp: a broken unit is not retried on every pass.
  */
 async function planOne(deps: StarterDeps, plan: PlanStart, brief: string): Promise<void> {
   const label = `plan ${oneLine(plan.repo)}`
@@ -443,7 +465,9 @@ async function planOne(deps: StarterDeps, plan: PlanStart, brief: string): Promi
       return deps.log(`starter: ${label} skipped: another start claimed it`)
     }
     const relations = await deps.readRelations(refs)
-    const { body } = await deps.start(planInput(plan, brief, relations))
+    const repos = new Set([plan.repo, ...refs.map((ref) => ISSUE_REF.exec(ref)![1])])
+    const threads = await Promise.all([...repos].map((repo) => deps.readThreads(repo)))
+    const { body } = await deps.start(planInput(plan, brief, relations, threads.flat()))
     if (body.success) return deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
     deps.log(`starter: ${label} failed: ${oneLine(body.error)}`)
   } catch (error) {

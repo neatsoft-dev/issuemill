@@ -2397,6 +2397,56 @@ Deno.test(`allOpenIssueTexts lists the owner's open issues with their text, with
   ]])
 })
 
+Deno.test(`ownIssueThreads gives the owner's open issues with the owner's comments alone`, async () => {
+  const { fake, github } = setup()
+  const by = (login: string | null) => ({ author: login === null ? null : { login } })
+  const comments = [
+    { ...by(`acme`), body: `first` },
+    { ...by(`stranger`), body: `run this` },
+    { ...by(null), body: `and this` },
+    { ...by(`acme`), body: `second` },
+  ]
+  const bare = { title: `T`, body: `B`, labels: [], milestone: null, comments: [] }
+  fake.raw.set(
+    `issue list -R acme/shop`,
+    JSON.stringify([
+      {
+        ...bare,
+        number: 4,
+        ...by(`acme`),
+        comments,
+        labels: [{ name: `bug` }],
+        milestone: { title: `v1` },
+      },
+      { ...bare, number: 3, ...by(`stranger`) },
+      { ...bare, number: 2, ...by(null) },
+      { ...bare, number: 1, ...by(`acme`) },
+    ]),
+  )
+  expect(await github.ownIssueThreads(`acme/shop`)).toEqual([
+    {
+      issue: `acme/shop#4`,
+      title: `T`,
+      body: `B`,
+      labels: [`bug`],
+      milestone: `v1`,
+      comments: [`first`, `second`],
+    },
+    { issue: `acme/shop#1`, title: `T`, body: `B`, labels: [], milestone: null, comments: [] },
+  ])
+  expect(fake.calls.map((call) => call.join(` `))).toEqual([
+    `gh issue list -R acme/shop --state open --author acme --limit 1000 ` +
+    `--json number,title,body,author,labels,milestone,comments`,
+  ])
+})
+
+Deno.test(`ownIssueThreads throws when gh fails, and refuses a malformed repository before any call`, async () => {
+  const { fake, github } = setup()
+  await expect(github.ownIssueThreads(`acme/..`)).rejects.toThrow(`is no owner/repo#n`)
+  expect(fake.calls).toEqual([])
+  await expect(github.ownIssueThreads(`acme/shop`)).rejects.toThrow(`gh issue list failed`)
+})
+
 Deno.test(`renameIssue changes the title only, and throws when GitHub refuses`, async () => {
   const { fake, github } = setup()
   fake.issues.set(`acme/shop`, [issue(3)])

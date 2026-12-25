@@ -50,6 +50,7 @@ import {
   dispatch,
   type DispatcherDeps,
   ghCli,
+  type GitHub,
   giveBackItem,
   giveBackParked,
   hostLibraryUpgradeDeps,
@@ -192,7 +193,11 @@ export async function readLeadBrief(): Promise<string> {
 }
 
 /** This host's starter, on the run lifecycle `engine:run` uses. */
-function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): StarterDeps {
+function hostStarter(
+  sql: Parameters<typeof hostEngineDeps>[0],
+  home: string,
+  github: Pick<GitHub, `ownIssueThreads`>,
+): StarterDeps {
   const engine = hostEngineDeps(sql, processEnv)
   return {
     oldEngineState: () =>
@@ -212,6 +217,7 @@ function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): S
       ),
     claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
     readRelations: (refs) => readRelations(sql, refs),
+    readThreads: (repo) => github.ownIssueThreads(repo),
     closeDeadRuns: async () => {
       await activeRuns(engine)
     },
@@ -288,7 +294,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       ...await publisher(),
       ...await bumper(),
     ]
-    const starter = hostStarter(sql, home)
+    const starter = hostStarter(sql, home, tick.github)
     const push = hostPusher(sql, processEnv)
     const outage = hostTickOutage(sql, push, () => new Date(), console.error)
     const pushes = async () => {

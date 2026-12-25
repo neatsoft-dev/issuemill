@@ -32,10 +32,11 @@ the set changes. Remove one of the two folders to offer it again.
 - Ordinary reads and planning runs (a chat, a planning pass, the retro) start Claude Code on the
   project's Claude account or the group's fallback. Without a pool, a non-Claude project needs a
   single available Claude account in its own group. Its brief and its tool
-  limits (`--allowedTools`, `dontAsk`) are Claude Code's. `start` refuses it, with the hold's
-  message and no run, while its account has a hold that has not ended (`engine_account_holds`);
-  a write or lead run is not refused by it, except in a [group pool](#group-pools), where holds
-  can leave it no account. The owner's pause of the account refuses every run
+  limits (`--allowedTools`, `dontAsk`; no tools at all for a planning run) are Claude Code's.
+  `start` refuses it, with the hold's message and no run, while its account has a hold that has
+  not ended (`engine_account_holds`); a write or lead run is not refused by it, except in a
+  [group pool](#group-pools), where holds can leave it no account. The owner's pause of the
+  account refuses every run
   ([engine-pause.md](engine-pause.md#pause-one-account)).
 - Only a Claude Code run can continue another run's session: `start` refuses a Codex or
   Antigravity run with `--resume`.
@@ -65,8 +66,8 @@ own exact verdict for the pinned base and head.
 ## What each agent takes from the harness
 
 The harness is the agents and rules `ENGINE_HARNESS` picks
-([engine-runs.md](engine-runs.md#the-harness)). A lead, planning or write run gets it; a read run
-and `ENGINE_HARNESS=machine` get none of it, whatever the agent.
+([engine-runs.md](engine-runs.md#the-harness)). A lead or write run gets it; a read or planning
+run and `ENGINE_HARNESS=machine` get none of it, whatever the agent.
 
 - **Claude Code** takes both on its command line: the agents as `--agents`, `rules.md` as
   `--append-system-prompt-file`. Its brief comes alone on standard input.

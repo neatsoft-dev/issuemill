@@ -3277,13 +3277,25 @@ starter checks the same again, then claims the start in
 `tick_plan_inputs`: one row per repository with the candidates and the time, which a second claim
 within 12 hours cannot replace. The tick reads that row as the last planning input when it is newer
 than the imported planning input, so the next pass plans again only after the gap. The
-claim is kept after a failed start, as the old engine keeps its stamp, so a broken unit is not
-retried on every pass.
+claim is kept after a failed start or a failed read of the issues below, as the old engine keeps
+its stamp, so a broken unit is not retried on every pass.
 
 The run is a `Plan` run in `<home>/srv/code/<name>`, on `opus` at medium effort, with 20 minutes,
 $5 and 40 turns. Its brief is `plan-brief.md`, then the repository, the candidates in the queue's
-order now, and the relations already recorded from them, every GitHub-written
-value on one line. Those are this engine's own `issue_links` and the mirrored `engine_issue_links`,
+order now, their texts, the titles of the owner's other open issues, and the relations already
+recorded from the candidates, every GitHub-written value on one line.
+
+The run has no tools ([Plan mode](engine-runs.md#what-it-does)), so the starter reads the issues for it,
+right after the claim: the open ones of the repository and of each tooling repository with a
+candidate (`ownIssueThreads`, `github.ts`). Only the owner's text reaches the planner: code drops
+every issue and comment by another or a deleted account. Each candidate's labels, milestone, body
+and comments, newest first, are one JSON line (`plan-texts.ts`). The candidates share 500,000 bytes
+equally, or what the rest leaves under the supervisor's 1 MiB limit if that is less, at most 8,000
+each; a cut text ends in ` [cut]`. The other issues' titles take at most 100,000 bytes, then a line
+counts the rest. A closed candidate has no text line. A read that fails starts nothing and logs
+one line.
+
+The relations are this engine's own `issue_links` and the mirrored `engine_issue_links`,
 each pair and kind once whatever its letter case, the own row winning, so the run does not propose
 again what an earlier planning run recorded. While it runs, it takes a lead slot of its project and
 no second planning run of that project starts.

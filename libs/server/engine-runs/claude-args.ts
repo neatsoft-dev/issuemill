@@ -34,13 +34,13 @@ export const SECRET_READS = [
 export const READ_RUN_REFUSED = [...WRITE_TOOLS, ...SECRET_READS] as const
 
 /**
- * Tools no headless run can use, left out of every run but a read run so their schemas are not
- * read on each call: `Workflow` needs the owner's explicit opt-in, `ScheduleWakeup` serves `/loop`.
+ * Tools no headless run can use, left out of a write or lead run so their schemas are not read on
+ * each call: `Workflow` needs the owner's explicit opt-in, `ScheduleWakeup` serves `/loop`.
  */
 export const UNUSABLE_TOOLS = [`Workflow`, `ScheduleWakeup`] as const
 
 /**
- * What every run that may start agents (any mode but read) is told, harness or not: a headless
+ * What every run that may start agents (a write or lead run) is told, harness or not: a headless
  * run's background tasks are stopped 10 minutes after its last reply, so a subagent started in
  * the background dies unseen. Passed with `--append-system-prompt`, beside the harness's rules
  * file.
@@ -178,8 +178,9 @@ function runSettings(run: Run, stopFlag: string, messagesDir: string) {
  * session id, so the transcript is found by the run's id. A run that resumes another
  * (`resumeId`) continues that run's session forked under its own id, so the rule holds for it too.
  * `harness` adds the installation's agents and rules ({@link harnessArgs}); `null` adds nothing.
- * Every run but a read run gets {@link HEADLESS_RULE}, harness or not, and refuses
- * {@link UNUSABLE_TOOLS}. A read run keeps the read
+ * A write or lead run gets {@link HEADLESS_RULE}, harness or not, and refuses
+ * {@link UNUSABLE_TOOLS}. A planning run gets no built-in tool, whatever its other fields say: its
+ * brief holds all it reads. A read run keeps the read
  * tools, which `dontAsk` allows by default, unless it has `noTools`: then `--tools ""` gives it
  * no built-in tool at all, and {@link READ_RUN_REFUSED} stays refused besides. A read run with
  * `imageDir` may also read that folder; one with `noTools` too gets `Read` alone, and its own
@@ -216,7 +217,10 @@ export function claudeArgs(
     JSON.stringify(runSettings(run, stopFlag, messagesDir)),
   ]
   if (run.resumeId) args.push(`--resume`, run.resumeId, `--fork-session`)
-  if (run.mode === RunMode.Read) {
+  if (run.mode === RunMode.Plan) {
+    args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`, `--tools`, ``)
+    args.push(`--disallowedTools`, ...READ_RUN_REFUSED)
+  } else if (run.mode === RunMode.Read) {
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`)
     if (run.allow.length > 0) args.push(`--allowedTools`, ...run.allow)
     if (run.noTools) args.push(`--tools`, run.imageDir ? `Read` : ``)

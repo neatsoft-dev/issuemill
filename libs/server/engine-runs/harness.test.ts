@@ -169,15 +169,15 @@ Deno.test(`the shipped rules define every skill and agent the lead brief names`,
   expect(rules).toContain(`<!-- gate-passed <full head commit> -->`)
 })
 
-Deno.test(`a planning run gets the harness too, and a read run never does`, () => {
+Deno.test(`a write run gets the harness, and a read or planning run never does`, () => {
   const harness: Harness = { agents: {}, rulesFile: `/h/rules.md`, rules: `# Rules\n` }
-  expect(claudeArgs({ ...LEAD, mode: RunMode.Plan }, FLAG, MESSAGES, harness))
-    .toContain(`--append-system-prompt-file`)
   expect(claudeArgs({ ...LEAD, mode: RunMode.Write }, FLAG, MESSAGES, harness))
     .toContain(`--agents`)
-  const read = claudeArgs(RUN, FLAG, MESSAGES, harness)
-  expect(read).not.toContain(`--agents`)
-  expect(read).not.toContain(`--append-system-prompt-file`)
+  for (const mode of [RunMode.Read, RunMode.Plan]) {
+    const args = claudeArgs({ ...RUN, mode }, FLAG, MESSAGES, harness)
+    expect(args).not.toContain(`--agents`)
+    expect(args).not.toContain(`--append-system-prompt-file`)
+  }
 })
 
 Deno.test(`a folder of the installation's own passes its own agents and rules`, async () => {

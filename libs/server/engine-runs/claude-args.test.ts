@@ -155,8 +155,27 @@ Deno.test(`a write run bypasses permissions and refuses no tool but the unusable
   expect(args).not.toContain(`dontAsk`)
 })
 
-Deno.test(`every run but a read run leaves out the tools a headless run cannot use`, () => {
-  for (const mode of [RunMode.Write, RunMode.Lead, RunMode.Plan]) {
+Deno.test(`a planning run gets no tool and asks for no permission, whatever its other fields say`, () => {
+  const plan = { ...RUN, mode: RunMode.Plan }
+  for (const run of [plan, { ...plan, allow: [], noTools: true, imageDir: IMAGE_DIR }]) {
+    const args = claudeArgs(run, FLAG, MESSAGES, null)
+    expect(args.slice(args.indexOf(`--permission-mode`))).toEqual([
+      `--permission-mode`,
+      `dontAsk`,
+      `--permission-prompts`,
+      `none`,
+      `--tools`,
+      ``,
+      `--disallowedTools`,
+      ...READ_RUN_REFUSED,
+    ])
+    expect(args).not.toContain(`--allowedTools`)
+    expect(args).not.toContain(`--append-system-prompt`)
+  }
+})
+
+Deno.test(`a write or lead run leaves out the tools a headless run cannot use`, () => {
+  for (const mode of [RunMode.Write, RunMode.Lead]) {
     const args = claudeArgs({ ...RUN, mode }, FLAG, MESSAGES, null)
     expect(args.slice(args.indexOf(`--disallowedTools`) + 1, args.indexOf(`--disallowedTools`) + 3))
       .toEqual([...UNUSABLE_TOOLS])
@@ -174,7 +193,7 @@ Deno.test(`a write run without a harness is told to keep its subagents in the fo
 })
 
 Deno.test(`every run that may start agents gets the headless rule, read runs do not`, () => {
-  for (const mode of [RunMode.Write, RunMode.Lead, RunMode.Plan]) {
+  for (const mode of [RunMode.Write, RunMode.Lead]) {
     const args = claudeArgs({ ...RUN, mode }, FLAG, MESSAGES, null)
     expect(after(args, `--append-system-prompt`)).toBe(HEADLESS_RULE)
   }

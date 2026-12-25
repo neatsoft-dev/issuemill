@@ -83,7 +83,7 @@ const LABEL_LOOKS: Record<string, string[]> = {
   ],
 }
 
-/** The most issues {@link GitHub.allOpenIssueTexts} lists. */
+/** The most issues {@link GitHub.allOpenIssueTexts} and {@link GitHub.ownIssueThreads} list. */
 export const ALL_OPEN_MAX = 1000
 
 /** The maximum concurrent GitHub reads in the queue. */
@@ -132,6 +132,9 @@ export const IssueView = Issue.and({
   comments: Comment.array(),
 })
 export type IssueView = typeof IssueView.infer
+
+/** The fields {@link GitHub.ownIssueThreads} reads of an open issue. */
+const THREAD_FIELDS = `number,title,body,author,labels,milestone,comments`
 
 /** An issue as GitHub's REST API gives it, with the fields a relation needs. */
 const RestIssue = type({ number: `number.integer > 0`, state: `string`, repository_url: `string` })
@@ -554,6 +557,22 @@ export interface Texted {
   closedAt: string | null
   /** The commit a PR merged as on its base branch; `null` for an issue or when GitHub names none. */
   mergeCommit: string | null
+}
+
+/** An open issue as {@link THREAD_FIELDS} gives it. */
+const Thread = IssueView.pick(`number`, `title`, `body`, `labels`, `milestone`, `comments`)
+  .and({ author: Login })
+
+/** One of the owner's open issues, with no text of anyone else's. */
+export interface IssueThread {
+  /** `owner/repo#n`. */
+  issue: string
+  title: string
+  body: string
+  labels: string[]
+  milestone: string | null
+  /** The owner's comments, in GitHub's order: oldest first. */
+  comments: string[]
 }
 
 const texted = (item: typeof Texted.infer): Texted => ({
@@ -1393,6 +1412,12 @@ export interface GitHub {
    * search API, whose index lags. That many may be a cut list. Throws when `gh` fails.
    */
   allOpenIssueTexts(repo: string): Promise<Texted[]>
+  /**
+   * The owner's open issues for a planning run's brief, at most {@link ALL_OPEN_MAX}, in GitHub's
+   * order. An issue or a comment by anyone else, a deleted account included, is left out: a stranger
+   * may write it. `gh` gives the first 100 comments of an issue. Throws when `gh` fails.
+   */
+  ownIssueThreads(repo: string): Promise<IssueThread[]>
   /** Sets the title of the issue `ref` and nothing else; throws when `gh` fails. */
   renameIssue(ref: string, title: string): Promise<void>
   /**
@@ -2576,6 +2601,21 @@ export function ghCli(exec: Exec): GitHub {
       const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, install().owner]
       list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, `number,title,body,author`)
       return (await gh(list, Texted.array())).map(texted)
+    },
+    async ownIssueThreads(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const { owner } = install()
+      const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, owner]
+      list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, THREAD_FIELDS)
+      const byOwner = (item: { author: typeof Login.infer }) => item.author?.login === owner
+      return (await gh(list, Thread.array())).filter(byOwner).map((item) => ({
+        issue: `${checked}#${item.number}`,
+        title: item.title,
+        body: item.body,
+        labels: item.labels.map((label) => label.name),
+        milestone: item.milestone?.title ?? null,
+        comments: item.comments.filter(byOwner).map((comment) => comment.body),
+      }))
     },
     renameIssue(ref, title) {
       const [repo, n] = parts(ref)

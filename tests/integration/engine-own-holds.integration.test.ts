@@ -584,6 +584,7 @@ Deno.test(`the starter marks a finishing start's run, and leaves a first run unm
       planBrief: () => Promise.reject(new Error(`no planning run here`)),
       claimPlan: () => Promise.resolve(false),
       readRelations: () => Promise.resolve([]),
+      readThreads: () => Promise.resolve([]),
       closeDeadRuns: () => Promise.resolve(),
       signals: { pressure: () => Promise.resolve(null), ciPending: () => Promise.resolve(null) },
       openLessons: () => Promise.resolve([]),

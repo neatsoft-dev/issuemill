@@ -268,6 +268,7 @@ function starter(sql: postgres.Sql, onStart: (input: StartInput) => Promise<void
     planBrief: () => Promise.resolve(`The plan brief.`),
     claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
     readRelations: (refs) => readRelations(sql, refs),
+    readThreads: () => Promise.resolve([]),
     closeDeadRuns: () => Promise.resolve(),
     signals: { pressure: () => Promise.resolve(null), ciPending: () => Promise.resolve(null) },
     openLessons: () => lessonKinds(sql, BRIEF_LESSON_KINDS),
@@ -1816,7 +1817,7 @@ Deno.test(`a relation an earlier planning run recorded is listed in the next pla
         VALUES (${from}, ${to}, ${kind}, ${open}, ${NOW})`
     }
     const plan = { repo: `acme/shop`, candidates: [] }
-    const brief = planBriefText(`Plan.`, plan, await readRelations(sql, SHOP_REFS))
+    const brief = planBriefText(`Plan.`, plan, await readRelations(sql, SHOP_REFS), [])
     expect(brief.slice(brief.indexOf(`## Relations already recorded`)).split(`\n`)).toEqual([
       `## Relations already recorded`,
       ``,

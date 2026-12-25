@@ -89,8 +89,12 @@ rules say ([the daily review](engine-review.md#the-run)). One whose `--allow` ho
 `Bash(gh issue create --repo <repo> *)` gets a `PreToolUse` hook that refuses every filing command
 that is not one plain command to such a repository ([the direction review](engine-direction-review.md#text-that-tries-to-steer-the-run)). **Write mode** runs with
 `bypassPermissions`. **Lead mode** runs with `bypassPermissions` too, and is the only mode that
-gets the handoff advice. Every mode but read leaves out `Workflow` and `ScheduleWakeup`
-(`UNUSABLE_TOOLS`): a headless run can use neither, and their schemas cost tokens on every call. Only the dispatcher starts a lead run: `--mode` takes `read` or `write`.
+gets the handoff advice. Write and lead mode leave out `Workflow` and `ScheduleWakeup`
+(`UNUSABLE_TOOLS`): a headless run can use neither, and their schemas cost tokens on every call. **Plan mode**, a
+[planning run](engine-queue.md#planning-runs-on-a-live-project), runs with `dontAsk`, the same
+refusals as read mode and always `--tools ""`: it has no built-in tool, and its brief holds the
+issue texts it needs, the owner's only. Without tool calls it never sees a graceful stop's text.
+Only the dispatcher starts a lead or planning run: `--mode` takes `read` or `write`.
 
 ## Commands
 
@@ -225,7 +229,7 @@ harness in `harness/` at the repository root:
 
 `ENGINE_HARNESS` picks the harness for the whole installation (`harness.ts`):
 
-| Value           | What a lead, planning or write run gets                                        |
+| Value           | What a lead or write run gets                                                  |
 | --------------- | ------------------------------------------------------------------------------ |
 | `shipped`       | `harness/` of this checkout. Unset or empty means this                          |
 | `/an/abs/path`  | that folder, with the same layout                                              |
@@ -236,19 +240,20 @@ The supervisor reads the folder when a run's agent starts. To `claude` it passes
 rules passed this way come on top of whatever the machine's `~/.claude` holds. Any other value, or a relative path, stops every engine command at its start; a
 folder without `rules.md`, without any `agents/*.md`, with an agent file that is a symbolic link
 or with a broken agent file, fails the run with an error
-event before its agent starts. A read run (a chat question, the retro) gets no harness: it starts
-no agent and follows its brief alone. A Codex or Antigravity run gets no agents, since neither
+event before its agent starts. A read run (a chat question, the retro) or planning run gets no harness: it
+starts no agent and follows its brief alone. A Codex or Antigravity run gets no agents, since neither
 takes them on its command line. It reads `rules.md`'s text, a line that ends it, then its brief,
 from `rules-prompt.md` in the run's folder, rewritten each time the run starts; `prompt.md` stays
 the brief alone. An Antigravity run always reads `rules-prompt.md`: it holds the rules and the
 brief, or the brief alone without a harness, as one stream-json `user` message.
 
-Every lead, planning or write run also gets a short headless rule as `--append-system-prompt`
+Every lead or write run also gets a short headless rule as `--append-system-prompt`
 (`HEADLESS_RULE` in `claude-args.ts`), whatever `ENGINE_HARNESS` says, `machine` included: run
 every subagent with `run_in_background: false` and wait for it, start parallel lanes in one
 message, never `SendMessage` a finished subagent. Claude Code stops a `claude -p` run's background
 tasks 10 minutes after its last reply, so a subagent left in the background dies unseen; a run
-started by hand with `engine:run start` has no lead brief to say so. A read run gets no such rule.
+started by hand with `engine:run start` has no lead brief to say so. A read or planning run gets no such
+rule.
 A run that resumes another session keeps the system prompt that session recorded on its first
 request, so a session started without the rule (before this change, or as a read run) still lacks
 it: put the rule in such a run's brief.
