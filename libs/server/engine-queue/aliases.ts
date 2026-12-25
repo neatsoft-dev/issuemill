@@ -168,7 +168,7 @@ export interface RepoId {
  * fails adds a line to `lines` and leaves that project unaliased until a later pass reads it.
  */
 export async function repoAliases(
-  tx: postgres.TransactionSql,
+  tx: postgres.ISql,
   github: GitHub,
   lines: string[],
 ): Promise<{ canon: Canon; ids: RepoId[] }> {

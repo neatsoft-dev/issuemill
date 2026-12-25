@@ -386,7 +386,8 @@ Any other database error still fails the whole pass, which starts nothing.
    milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a
    milestone whose open issues are all settled: waiting or claimed in this queue, claimed in the
    old one or worked on by a running run, or `blocked` or `done` in the old queue. New issues are queued,
-   items the plan no longer holds are dropped, waiting items stay waiting. Then each planned item
+   items the plan no longer holds are dropped (an item that continues an
+   [unfinished pull request](#unfinished-pull-requests) stays), waiting items stay waiting. Then each planned item
    GitHub shows "blocked by" an open issue waits on it, whatever its project's room. The replan
    reads up to 50 issues per GraphQL query, including each repository's current name. A lone
    issue or a missing, failed or incomplete answer gets an individual REST read, 8 at once.
@@ -602,7 +603,7 @@ Any other database error still fails the whole pass, which starts nothing.
    - `start` when its project is off shadow mode, else `would_start` (its project is registered, by
      the first check): either takes a slot in its project and under the ceiling, as a started run
      would. An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
-     focus checks its own claim. The reason of an item a condition woke starts with `woken: ` and
+     focus, or an item that continues an unfinished pull request, checks its own claim. The reason of an item a condition woke starts with `woken: ` and
      names the condition. A `start` of new work (no handoff, no merge to finish) reads the issue's
      newest 100 cross-references first, in one GraphQL call (`referenced.ts`): when a merged pull
      request references it, the reason ends `; a merged PR references it: <owner/repo#n, …>`
@@ -1697,6 +1698,35 @@ queue's hold does not apply, since a live project has none. Test names and step 
 JSON-quoted, cut, and have every `<!--` broken up, since they come from the build. The Woodpecker
 token from the accounts file goes only into the `Authorization` header to the installation's
 Woodpecker (`ENGINE_WOODPECKER_URL`).
+
+### Unfinished pull requests
+
+A run that dies leaves its branch and its `[WIP]` pull request, and its issue may have left the
+queue. So the same three-hour sweep first queues the issue of each of the owner's open `[WIP]` pull
+requests in a live project whose newest commit is at least 24 hours old (`queueUnfinished` in
+`unfinished.ts`). The item gets rank 0, the source `unfinished` and a handoff that names the pull
+request, its branch and its head, and tells the next run to continue there. A replan keeps the item
+though the plan does not list its issue, and it stays `unfinished`, inside its project's lead limit,
+when a focus item waits on it. Queueing needs no free slot, and the start checks room
+like any other item with a handoff.
+
+It leaves the pull request alone when:
+
+- it comes from a fork, is a batch, closes no issue or several (one in another repository counts),
+  has a label that waits on the owner, or its labels or newest commit date cannot be read;
+- a running run works on it or on its issue, or either has an open ask;
+- the queue has its issue claimed, blocked, done, first already, or waiting on anything but this
+  pull request;
+- the issue's queue row is not dropped and stores merges or pipeline watches, which finish it;
+- a queue row that is not dropped is under the pull request's own number, or under another
+  name of the repository (its current GitHub name, or another project registered for it);
+- the check before starting refuses the issue: a `Not before:` date, an open blocker, a label that
+  waits on the owner, a live claim;
+- an agent removed a label that waits on the owner from the issue.
+
+`recovery_claims` keeps `wip:<pull request>@<head>`, written with the queue row in one transaction,
+so each head queues its issue once and a new head may queue it again after another idle day. A pull
+request that cannot be read is a line in the log, and the rest go on.
 
 ### Worktree sweep
 

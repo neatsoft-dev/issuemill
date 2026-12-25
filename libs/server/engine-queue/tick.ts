@@ -112,6 +112,7 @@ import {
   type Decision,
   DecisionKind,
   isUnblock,
+  keptOutsidePlan,
   MERGING,
   notRegistered,
   oldQueueHolds,
@@ -289,8 +290,10 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * What `item` waits on now, or a reason to drop or skip it, read live from GitHub and Woodpecker;
  * else `null` and whether it would be taken on a stale claim. An issue `gh` cannot read skips it,
  * so a passing GitHub error leaves it queued. `ours` passes over its `in-progress`
- * label (a claim of either engine's queue, or a stale one in a focus repository); an unblock item
- * that is not `ours` checks its own claim, as it may live outside the focus. A `direct` item
+ * label (a claim of either engine's queue, or a stale one in a focus repository); an unblock or
+ * unfinished item ({@link keptOutsidePlan}) that is not `ours` checks its own claim, as it may live
+ * outside the focus. The recovery sweep asks it too, before it queues an unfinished item
+ * (`unfinished.ts`). A `direct` item
  * finishes a merge, so neither its start date, its "Needs pipelines" lines, its blockers nor its
  * "Needs first" hold it, as in the old tick. A `Not before:` date in its body that has not arrived
  * makes it wait first ({@link startDateHold}). Its "Needs pipelines" lines are read before the
@@ -305,7 +308,7 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * wait on, an umbrella whose open children are
  * all `manual` waits on them ({@link manualChildren}); a failed read of its children starts it.
  */
-async function check(
+export async function checkBeforeStart(
   github: GitHub,
   conditions: ConditionReads,
   item: QueueItem,
@@ -318,7 +321,7 @@ async function check(
   const view = await github.viewIssue(item.issue).catch(() => null)
   if (!view) return { kind: DecisionKind.Skipped, reason: `gh could not read it` }
   if (view.state !== `OPEN`) return { kind: DecisionKind.Dropped, reason: `closed` }
-  const stale = !ours && isUnblock(item.source) && hasLabel(view, `in-progress`) &&
+  const stale = !ours && keptOutsidePlan(item.source) && hasLabel(view, `in-progress`) &&
     (await staleClaims(github, repoOf(item.issue), [view], now)).length > 0
   if (!isCandidate(view, ours || stale, isUnblock(item.source))) {
     return { kind: DecisionKind.Dropped, reason: `no longer a candidate` }
@@ -1347,8 +1350,8 @@ interface Ahead {
 
 /**
  * The decision {@link pass} writes for `item` once it has a lead slot, and the pass's lines for
- * the reads that failed open; it changes nothing. In order: its issue read live ({@link check}),
- * which may drop it, make it wait or skip it; a pull request of its handoff with checks running; a
+ * the reads that failed open; it changes nothing. In order: its issue read live
+ * ({@link checkBeforeStart}), which may drop it, make it wait or skip it; a pull request of its handoff with checks running; a
  * run in `slots` on its issue; a running run that works on it; the owner's hold on new work; else
  * `start` (its project is live) or `would_start`, with the merged-reference note.
  */
@@ -1367,12 +1370,16 @@ async function startCheck(
   })
   const ours = state.ours.has(item.issue)
   // Its issue closed with the merge, and the run only does the steps after it.
-  const found = finishesAfterMerge(item)
-    ? { stale: false }
-    : await check(github, state.conditions, item, ours, state.now, at.direct, state.canon, [
-      ...state.running,
-      ...slots,
-    ])
+  const found = finishesAfterMerge(item) ? { stale: false } : await checkBeforeStart(
+    github,
+    state.conditions,
+    item,
+    ours,
+    state.now,
+    at.direct,
+    state.canon,
+    [...state.running, ...slots],
+  )
   if (`kind` in found) {
     const waitsOn = found.kind === DecisionKind.Skipped ? [] : found.waitsOn ?? []
     return { decision: { kind: found.kind, reason: found.reason, ...of(item), waitsOn }, lines }

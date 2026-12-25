@@ -217,6 +217,12 @@ export const UNBLOCK = `unblock:`
 /** Whether an item with `source` was queued to unblock another one. */
 export const isUnblock = (source: string) => source.startsWith(UNBLOCK)
 
+/** The source of an item queued to continue its idle `[WIP]` pull request (`unfinished.ts`). */
+export const UNFINISHED = `unfinished`
+
+/** Whether the queue keeps an item with `source`, its rank and its source outside the plan. */
+export const keptOutsidePlan = (source: string) => isUnblock(source) || source === UNFINISHED
+
 /**
  * The reason a waiting item records: `blocked by a, b`. With `unsure`, the pull requests of `refs`
  * that wait on the item too and hold it only because they may change the same files

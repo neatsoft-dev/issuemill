@@ -348,6 +348,23 @@ Deno.test(`a plan queues a dropped item again, keeps a waiting one, and never dr
   expect(get(`acme/oko#4`).status).toBe(QueueStatus.Queued)
 })
 
+Deno.test(`#1907 replan keeps a queued unfinished item, in the plan or not, and re-sources a dropped one`, () => {
+  const kept = { source: `unfinished`, rank: 0, handoff: `Continue on fix/x.` }
+  const rows = rowsOf(
+    item(`acme/seed#1`, kept),
+    item(`acme/seed#2`, kept),
+    item(`acme/seed#3`, { ...kept, status: QueueStatus.Dropped, reason: `closed` }),
+    item(`acme/seed#4`, { ...kept, status: QueueStatus.Dropped, reason: `closed` }),
+  )
+  replan(rows, plan(`acme/seed#1`, `acme/seed#3`), NO_MERGES)
+  const get = (ref: string) => rows.items.get(ref)!
+  for (const ref of [`acme/seed#1`, `acme/seed#2`]) {
+    expect(get(ref)).toMatchObject({ ...kept, status: QueueStatus.Queued })
+  }
+  expect(get(`acme/seed#3`)).toMatchObject({ status: QueueStatus.Queued, source: `p1`, rank: 2 })
+  expect(get(`acme/seed#4`)).toMatchObject({ status: QueueStatus.Dropped, reason: `closed` })
+})
+
 Deno.test(`what a focus item waits on in another repository is queued first, through waiting chains`, async () => {
   const fake = fakeGh()
   fake.views.set(`acme/oko#5`, fake.view(issue(5, [`p4-low`]), `acme/oko`))
@@ -389,6 +406,20 @@ Deno.test(`a waiting item's blocker labelled needs-consumer is still queued as a
     source: `unblock:acme/shop#1`,
     status: QueueStatus.Queued,
   })
+})
+
+Deno.test(`#1907 an unfinished item keeps its place and handoff after the item it blocks stops waiting`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/seed#7`, fake.view(issue(7), `acme/seed`))
+  const kept = { source: `unfinished`, rank: 0, handoff: `Continue on fix/x.` }
+  const root = item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/seed#7`] })
+  const rows = rowsOf(root, item(`acme/seed#7`, kept))
+  const pass = () => queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)
+  await pass()
+  Object.assign(root, { status: QueueStatus.Queued, waitsOn: [] })
+  await pass()
+  replan(rows, [], NO_MERGES)
+  expect(rows.items.get(`acme/seed#7`)).toMatchObject({ ...kept, status: QueueStatus.Queued })
 })
 
 Deno.test(`a blocker of a project that is not registered is not queued`, async () => {

@@ -3500,6 +3500,481 @@ Deno.test(`recovery keeps a job's claim when its start throws, and releases it o
   })
 })
 
+/** An open `[WIP]` {@link GATE_PR} that closes `ISSUE`, whose newest commit is 24 hours old. */
+const UNFINISHED_PULL = {
+  title: `[WIP] fix: a\nthing`,
+  author: { login: `acme` },
+  state: `OPEN`,
+  headRefOid: GATE_HEAD,
+  headRefName: `fix/thing`,
+  isCrossRepository: false,
+  labels: [] as { name: string }[] | undefined,
+  closes: [1],
+  committedDate: `2026-11-11T05:00:00Z` as string | undefined,
+}
+
+/** Lists `ref` on `fake` as an open pull request like {@link UNFINISHED_PULL}, with `changes`. */
+function unfinishedPull(
+  fake: FakeGh,
+  changes: Partial<typeof UNFINISHED_PULL> = {},
+  ref = GATE_PR,
+) {
+  const { closes, committedDate, ...pull } = { ...UNFINISHED_PULL, ...changes }
+  const [repo, number] = ref.split(`#`)
+  const hit = { number: Number(number), repository: { nameWithOwner: repo }, url: `x` }
+  fake.search = [...fake.search!, hit]
+  const merge = { isDraft: true, mergeable: `MERGEABLE`, mergeStateStatus: `CLEAN` }
+  fake.snapshots.set(ref, {
+    ...pull,
+    ...merge,
+    number: hit.number,
+    comments: { nodes: [], pageInfo: { hasNextPage: false } },
+    commits: {
+      nodes: [{ commit: { oid: pull.headRefOid, committedDate, statusCheckRollup: null } }],
+    },
+  })
+  const [owner, name] = repo.split(`/`)
+  fake.mergeViews.set(ref, {
+    ...pull,
+    ...merge,
+    baseRefName: `main`,
+    comments: [],
+    statusCheckRollup: [],
+    closingIssuesReferences: closes.map((n) => ({
+      number: n,
+      repository: { name, owner: { login: owner } },
+    })),
+  })
+}
+
+/** A fake `gh` with one {@link unfinishedPull}. */
+function unfinishedGh(changes?: Partial<typeof UNFINISHED_PULL>) {
+  const fake = shopGh()
+  unfinishedPull(fake, changes)
+  return fake
+}
+
+/** One recovery sweep at `at` with no room for any run; answers the lines it logged. */
+async function sweepUnfinished(
+  sql: postgres.Sql,
+  fake: Pick<FakeGh, `exec`>,
+  at = NOW,
+  signal = new AbortController().signal,
+) {
+  const lines: string[] = []
+  const { deps } = starter(sql, () => Promise.resolve())
+  await recover(
+    { ...tickDeps(sql, at), github: ghCli(fake.exec) },
+    { ...deps, log: (line) => lines.push(line) },
+    { why: () => Promise.resolve(`no room`), take: () => {} },
+    startRoom(sql, deps),
+    signal,
+  )
+  return lines
+}
+
+const queueRows = (sql: postgres.Sql) =>
+  sql`SELECT issue, source, rank, status, reason, waits_on, handoff, run_id, lease_until, attempts
+    FROM queue_items ORDER BY issue`
+const unfinishedClaims = async (sql: postgres.Sql) =>
+  (await sql`SELECT key FROM recovery_claims WHERE key LIKE 'wip:%' ORDER BY key`)
+    .map(({ key }) => key)
+
+const QUEUED_UNFINISHED = {
+  issue: ISSUE,
+  source: `unfinished`,
+  rank: 0,
+  status: QueueStatus.Queued,
+  reason: `its pull request ${GATE_PR} has had no commit since 2026-11-11T05:00:00Z`,
+  waits_on: [],
+  handoff: expect.any(String),
+  run_id: null,
+  lease_until: null,
+  attempts: 0,
+}
+const QUEUED_LINE = `recovery: queued ${ISSUE} to continue ${GATE_PR}, ` +
+  `idle since 2026-11-11T05:00:00Z`
+
+for (
+  const [name, prepare, kept] of [
+    [`has no queue row`, () => Promise.resolve()],
+    [
+      `was dropped`,
+      async (sql) => {
+        await queueRow(sql, QueueStatus.Dropped, uuidV7(), PAST)
+        await sql`UPDATE queue_items SET handoff = 'old news', attempts = 1`
+      },
+    ],
+    [
+      `is queued behind others`,
+      async (sql) => {
+        await queueRow(sql, QueueStatus.Queued)
+        await sql`UPDATE queue_items SET handoff = 'Mind the lock.'`
+      },
+      `Mind the lock.`,
+    ],
+    [
+      `waits only on this very pull request`,
+      async (sql) => {
+        await queueRow(sql, QueueStatus.Waiting)
+        await sql`UPDATE queue_items SET waits_on = ${[GATE_PR]}`
+      },
+    ],
+    [
+      `waits only on this very pull request, written in another case`,
+      (sql) => waitingOn(sql, [`acme/SHOP#9`]),
+    ],
+  ] as [string, (sql: postgres.Sql) => Promise<void>, string?][]
+) {
+  Deno.test(`#1907 an unfinished pull request idle for 24 hours queues its issue first when it ${name}`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await prepare(sql)
+      expect(await sweepUnfinished(sql, unfinishedGh())).toContain(QUEUED_LINE)
+      const rows = await queueRows(sql)
+      expect(rows).toEqual([QUEUED_UNFINISHED])
+      const { handoff } = rows[0]
+      // The title has a line break on GitHub.
+      for (const part of [GATE_PR, `fix/thing`, GATE_HEAD, `[WIP] fix: a thing`, kept ?? ``]) {
+        expect(handoff).toContain(part)
+      }
+      expect(handoff).not.toContain(`old news`)
+      expect(await unfinishedClaims(sql)).toEqual([`wip:${GATE_PR}@${GATE_HEAD}`])
+    })
+  })
+}
+
+Deno.test(`#1907 a head queues its issue once, and a new head that goes idle queues it again`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await sweepUnfinished(sql, unfinishedGh())
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Dropped}, handoff = NULL`
+    const dropped = await queueRows(sql)
+    await sweepUnfinished(sql, unfinishedGh(), LATER_SWEEP)
+    expect(await queueRows(sql)).toEqual(dropped)
+
+    const pushed = unfinishedGh({
+      headRefOid: `b`.repeat(40),
+      committedDate: LATER_SWEEP.toISOString(),
+    })
+    const day = (hours: number) => new Date(LATER_SWEEP.getTime() + hours * 60 * 60_000)
+    await sweepUnfinished(sql, pushed, day(23))
+    expect(await queueRows(sql)).toEqual(dropped)
+    await sweepUnfinished(sql, pushed, day(27))
+    expect(await queueRows(sql)).toMatchObject([{ status: QueueStatus.Queued, rank: 0 }])
+    expect(await unfinishedClaims(sql)).toEqual([
+      `wip:${GATE_PR}@${GATE_HEAD}`,
+      `wip:${GATE_PR}@${`b`.repeat(40)}`,
+    ])
+  })
+})
+
+/** Puts a view of `ISSUE` with `labels` and `changes` on `fake`. */
+const issueShows = (fake: FakeGh, labels: string[], changes: object = {}) =>
+  void fake.views.set(ISSUE, { ...fake.view(issue(1, labels), `acme/shop`), ...changes })
+const waitingOn = async (sql: postgres.Sql, refs: string[]) => {
+  await queueRow(sql, QueueStatus.Waiting)
+  await sql`UPDATE queue_items SET waits_on = ${refs}`
+}
+const askOn = (sql: postgres.Sql, ref: string) =>
+  sql`INSERT INTO asks (id, project, issue, source, kind, question, created_at)
+    VALUES (${uuidV7()}, 'shop', ${ref}, 'ask:session', 'decision', 'Which?', ${NOW})`
+const runningOn = async (sql: postgres.Sql, ref: string) => {
+  await runRow(sql, uuidV7(), RunStatus.Running)
+  await sql`UPDATE runs SET issue = ${ref}`
+}
+
+for (
+  const [name, changes, arrange] of [
+    [`has a commit under 24 hours old`, { committedDate: `2026-11-11T05:00:00.001Z` }],
+    [`has a commit dated in the future`, { committedDate: `2026-11-12T05:00:01Z` }],
+    [`has a newest commit without a date`, { committedDate: undefined }],
+    [`is not a draft by title`, { title: `fix: a [WIP] thing` }],
+    [`is another author's`, { author: { login: `stranger` } }],
+    [`comes from a fork`, { isCrossRepository: true }],
+    [`is a batch`, { headRefName: `batch/7` }],
+    [`has the label manual`, { labels: [{ name: `manual` }] }],
+    [`has unreadable labels`, { labels: undefined }],
+    [`closes no issue`, { closes: [] }],
+    [`closes two issues`, { closes: [1, 2] }],
+    [
+      `closes its issue and one in another repository`,
+      {},
+      (_, fake) => {
+        const view = fake.mergeViews.get(GATE_PR) as { closingIssuesReferences: object[] }
+        view.closingIssuesReferences.push({
+          number: 3,
+          repository: { name: `oko`, owner: { login: `acme` } },
+        })
+      },
+    ],
+    [`is in a shadow project`, {}, (sql) => sql`UPDATE queue_projects SET shadow = TRUE`],
+    [`has a running run on its issue`, {}, (sql) => runningOn(sql, ISSUE)],
+    [`has a running run on itself`, {}, (sql) => runningOn(sql, GATE_PR)],
+    [
+      `has a running run on its issue in another case`,
+      {},
+      (sql) => runningOn(sql, `acme/SHOP#1`),
+    ],
+    [
+      `has an open ask on its issue`,
+      {},
+      (sql) => askOn(sql, ISSUE),
+    ],
+    [`has a claimed issue`, {}, (sql) => queueRow(sql, QueueStatus.Claimed, uuidV7(), FUTURE)],
+    [`has a blocked issue`, {}, (sql) => queueRow(sql, QueueStatus.Blocked)],
+    [`has a done issue`, {}, (sql) => queueRow(sql, QueueStatus.Done)],
+    [
+      `has an issue that already goes first`,
+      {},
+      async (sql) => {
+        await queueRow(sql, QueueStatus.Queued)
+        await sql`UPDATE queue_items SET rank = 0`
+      },
+    ],
+    [`has an issue that waits on another`, {}, (sql) => waitingOn(sql, [GATE_PR, `acme/shop#5`])],
+    [`has an issue that waits on nothing named`, {}, (sql) => waitingOn(sql, [])],
+    [
+      `has an issue with merges to finish`,
+      {},
+      async (sql) => {
+        await waitingOn(sql, [GATE_PR])
+        await sql`UPDATE queue_items SET merges = ${sql.json([{ pr: GATE_PR }])}`
+      },
+    ],
+    [
+      `has an issue with a pipeline to watch`,
+      {},
+      async (sql) => {
+        await waitingOn(sql, [GATE_PR])
+        await sql`UPDATE queue_items SET watches = ${sql.json([{ url: `https://ci.example/1` }])}`
+      },
+    ],
+    [
+      `has an issue with a later start date`,
+      {},
+      (_, fake) => issueShows(fake, [], { body: `Not before: 2026-11-13` }),
+    ],
+    [
+      `has an issue with an open blocker`,
+      {},
+      (_, fake) =>
+        void fake.blockedBy.set(ISSUE, [
+          { number: 4, state: `open`, repository_url: `https://api.github.com/repos/acme/shop` },
+        ]),
+    ],
+    [`has a closed issue`, {}, (_, fake) => issueShows(fake, [], { state: `CLOSED` })],
+    [`has an issue labelled manual`, {}, (_, fake) => issueShows(fake, [`manual`])],
+    [`has an issue labelled needs-decision`, {}, (_, fake) => issueShows(fake, [`needs-decision`])],
+    [`has an issue labelled needs-consumer`, {}, (_, fake) => issueShows(fake, [`needs-consumer`])],
+    [
+      `has an issue with a live claim`,
+      {},
+      (_, fake) => {
+        issueShows(fake, [`in-progress`], { updatedAt: `2026-11-12T04:00:00Z` })
+        fake.labeled.set(ISSUE, [[`2026-11-12T04:00:00Z`]])
+      },
+    ],
+    [
+      `has an issue an agent took the label manual off`,
+      {},
+      (_, fake) =>
+        void fake.history.set(ISSUE, [
+          {
+            __typename: `UnlabeledEvent`,
+            createdAt: `2026-11-10T00:00:00Z`,
+            label: { name: `manual` },
+          },
+          {
+            __typename: `IssueComment`,
+            createdAt: `2026-11-10T00:00:00Z`,
+            author: { login: `acme` },
+            body: `<!-- agent -->\nRelabelled.`,
+          },
+        ]),
+    ],
+    [`has an unreadable issue`, {}, (_, fake) => void fake.failing.add(ISSUE)],
+  ] as [
+    string,
+    Partial<typeof UNFINISHED_PULL>,
+    ((sql: postgres.Sql, fake: FakeGh) => unknown)?,
+  ][]
+) {
+  Deno.test(`#1907 an unfinished pull request is left alone when it ${name}`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      const fake = unfinishedGh(changes)
+      await arrange?.(sql, fake)
+      const before = await queueRows(sql)
+      await sweepUnfinished(sql, fake)
+      expect(await queueRows(sql)).toEqual(before)
+      expect(await unfinishedClaims(sql)).toEqual([])
+    })
+  })
+}
+
+Deno.test(`#1907 an unfinished pull request of a renamed repository queues the issue under its registered name`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = shopGh()
+    fake.renames.set(`acme/shop`, `acme/store`)
+    unfinishedPull(fake, {}, `acme/store#9`)
+    await sweepUnfinished(sql, fake)
+    expect(await queueRows(sql)).toEqual([QUEUED_UNFINISHED])
+    expect(await unfinishedClaims(sql)).toEqual([`wip:${GATE_PR}@${GATE_HEAD}`])
+  })
+})
+
+for (
+  const [name, arrange] of [
+    [`an open ask on its issue`, (sql) => askOn(sql, `acme/store#1`)],
+    [`an open ask on itself`, (sql) => askOn(sql, `acme/store#9`)],
+    [`a waiting row of its issue`, async (sql) => {
+      await waitingOn(sql, [`acme/shop#5`])
+      await sql`UPDATE queue_items SET issue = 'acme/store#1', handoff = 'Mind the lock.'`
+    }],
+    [`an open ask on its issue, in another case,`, (sql) => askOn(sql, `acme/STORE#1`)],
+    [`a waiting row of its issue, in another case,`, async (sql) => {
+      await waitingOn(sql, [`acme/shop#5`])
+      await sql`UPDATE queue_items SET issue = 'acme/STORE#1', handoff = 'Mind the lock.'`
+    }],
+  ] as [string, (sql: postgres.Sql) => Promise<unknown>][]
+) {
+  Deno.test(`#1907 an unfinished pull request of a renamed repository is left alone for ${name} under the GitHub name`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await arrange(sql)
+      const before = await queueRows(sql)
+      const fake = shopGh()
+      fake.renames.set(`acme/shop`, `acme/store`)
+      unfinishedPull(fake, {}, `acme/store#9`)
+      await sweepUnfinished(sql, fake)
+      expect(await queueRows(sql)).toEqual(before)
+      expect(await unfinishedClaims(sql)).toEqual([])
+    })
+  })
+}
+
+for (
+  const [name, arrange] of [
+    [`an open ask on its issue`, (sql) => askOn(sql, `acme/market#1`)],
+    [`an open ask on itself, in another case,`, (sql) => askOn(sql, `acme/MARKET#9`)],
+    [`a running run on its issue`, (sql) => runningOn(sql, `acme/market#1`)],
+    [`a waiting row of its issue`, async (sql) => {
+      await waitingOn(sql, [`acme/shop#5`])
+      await sql`UPDATE queue_items SET issue = 'acme/market#1', handoff = 'Mind the lock.'`
+    }],
+  ] as [string, (sql: postgres.Sql) => Promise<unknown>][]
+) {
+  Deno.test(`#1907 an unfinished pull request is left alone for ${name} under another project of the same repository`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await project(sql, `acme/market`, 1)
+      await arrange(sql)
+      const before = await queueRows(sql)
+      const fake = unfinishedGh()
+      fake.renames.set(`acme/market`, `acme/shop`)
+      await sweepUnfinished(sql, fake)
+      expect(await queueRows(sql)).toEqual(before)
+      expect(await unfinishedClaims(sql)).toEqual([])
+    })
+  })
+}
+
+Deno.test(`#1907 an unreadable pull request is a line, and two that close one issue queue it once`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = shopGh()
+    unfinishedPull(fake, {}, `acme/shop#7`)
+    unfinishedPull(fake, {}, `acme/shop#8`)
+    unfinishedPull(fake)
+    unfinishedPull(fake, {}, `acme/shop#10`)
+    fake.snapshots.delete(`acme/shop#7`)
+    fake.mergeViews.delete(`acme/shop#8`)
+    const lines = await sweepUnfinished(sql, fake)
+    expect(lines).toEqual([
+      `recovery: could not read acme/shop#7: GitHub answered no pull request`,
+      expect.stringContaining(`recovery: could not read acme/shop#8: `),
+      QUEUED_LINE,
+    ])
+    expect(await queueRows(sql)).toEqual([QUEUED_UNFINISHED])
+    expect(await unfinishedClaims(sql)).toEqual([`wip:${GATE_PR}@${GATE_HEAD}`])
+  })
+})
+
+Deno.test(`#1907 a failed search of the unfinished pull requests still repairs a failed review`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await sql`INSERT INTO waiting (project, kind, title, url, reason, author, since)
+      VALUES ('shop', 'gate-failed', 'PR', 'https://github.com/acme/shop/pull/9',
+        'Review failed', 'acme', ${NOW})`
+    const lines: string[] = []
+    const comments = [{
+      author: { login: `acme` },
+      body: `<!-- agent -->\nReviewer gate failed: Lost edits`,
+      createdAt: NOW.toISOString(),
+    }]
+    const started = await sweepClaimPr(sql, NOW, { comments }, undefined, {
+      log: (line) => lines.push(line),
+    }, { setup: (fake) => void (fake.search = null) })
+    expect(lines).toContain(`recovery: could not queue unfinished pull requests`)
+    expect(started.map((input) => input.issue)).toEqual([GATE_PR])
+  })
+})
+
+Deno.test(`#1907 an issue whose row changes during the sweep keeps it, and the next sweep queues it`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await queueRow(sql, QueueStatus.Queued)
+    const fake = unfinishedGh()
+    let changed = false
+    const exec: FakeGh[`exec`] = async (argv, options) => {
+      if (!changed && argv.some((arg) => arg.includes(`UNLABELED_EVENT`))) {
+        changed = true
+        await sql`UPDATE queue_items SET reason = 'theirs', updated_at = now()`
+      }
+      return await fake.exec(argv, options)
+    }
+    await sweepUnfinished(sql, { exec })
+    expect(changed).toBe(true)
+    expect(await queueRows(sql)).toMatchObject([{ source: `p1`, rank: 1, reason: `theirs` }])
+    expect(await unfinishedClaims(sql)).toEqual([])
+    await sweepUnfinished(sql, fake, LATER_SWEEP)
+    expect(await queueRows(sql)).toEqual([QUEUED_UNFINISHED])
+  })
+})
+
+Deno.test(`#1907 a stopped sweep queues no unfinished pull request`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await sweepUnfinished(sql, unfinishedGh(), NOW, AbortSignal.abort())
+    expect(await queueRows(sql)).toEqual([])
+  })
+})
+
+Deno.test(`#1907 the pass after the sweep continues the pull request, stale in-progress label and all`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = unfinishedGh()
+    issueShows(fake, [`in-progress`])
+    fake.labeled.set(ISSUE, [[`2026-11-10T00:00:00Z`]])
+    // The plan does not list the issue, so only its source keeps it.
+    fake.issues.set(`acme/shop`, [])
+    await sweepUnfinished(sql, fake)
+    expect(await queueRows(sql)).toEqual([QUEUED_UNFINISHED])
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => Promise.resolve(void started.push(input)))
+    const at = new Date(NOW.getTime() + 60_000)
+    await freshUsage(sql, at)
+    await startingPass({ ...tickDeps(sql, at), github: ghCli(fake.exec) }, {
+      ...deps,
+      now: () => at,
+    }, () => {})
+    expect(started.map((input) => input.issue)).toEqual([ISSUE])
+    expect(started[0].brief).toContain(`fix/thing`)
+  })
+})
+
 Deno.test(`one failed review starts one repair after a project hold lifts on the three-hour sweep`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)

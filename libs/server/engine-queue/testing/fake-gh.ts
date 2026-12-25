@@ -130,6 +130,8 @@ export interface FakeGh {
   gateViews: Map<string, unknown>
   /** `gh pr view` answers for merge on green by `owner/repo#n`; a missing one fails. */
   mergeViews: Map<string, unknown>
+  /** The merge snapshot nodes by `owner/repo#n`; one not here answers its `gateViews` entry. */
+  snapshots: Map<string, unknown>
   /** `gh pr view --json state` answers by `owner/repo#n`, such as `{ state: "MERGED" }`. */
   prStates: Map<string, unknown>
   /**
@@ -334,6 +336,7 @@ export function fakeGh(): FakeGh {
     defaultBranches: new Map(),
     gateViews: new Map(),
     mergeViews: new Map(),
+    snapshots: new Map(),
     prStates: new Map(),
     references: new Map(),
     history: new Map(),
@@ -774,7 +777,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       for (const [, alias, owner, repo, n] of page) {
         const ref = `${owner}/${repo}#${n}`
         const gate = fake.gateViews.get(ref) as GateView | undefined
-        const pull = args[3].includes(`headRefOid`)
+        const pull = args[3].includes(`committedDate`) && fake.snapshots.has(ref)
+          ? fake.snapshots.get(ref)
+          : args[3].includes(`headRefOid`)
           ? gate && {
             ...gate,
             author: actor(gate.author),

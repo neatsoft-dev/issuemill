@@ -2156,6 +2156,29 @@ Deno.test(`an unblock item outside the focus checks its own stale claim`, async 
   })
 })
 
+Deno.test(`#1907 an unfinished item with a stale claim outside the plan starts with its handoff`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await project(sql, SEED, 1, 1)
+    await planned(sql, SEED)
+    const fake = github(issue(1, [`manual`]))
+    fake.issues.set(SEED, [])
+    fake.views.set(`acme/seed#4`, fake.view(issue(4, [`in-progress`]), `acme/seed`))
+    fake.labeled.set(`acme/seed#4`, [[`2026-11-10T00:00:00Z`]])
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, 'acme/seed#4', 'seed', 't', 'unfinished', 0, ${QueueStatus.Queued},
+        'Continue on fix/x.', ${NOW}, ${NOW})`
+    const result = await tick(deps(sql, fake))
+    expect(result?.decisions.map((d) => [d.kind, d.issue, d.stale])).toEqual([
+      [DecisionKind.WouldStart, `acme/seed#4`, true],
+    ])
+    expect(await sql`SELECT source, rank, status, handoff FROM queue_items`).toEqual([
+      { source: `unfinished`, rank: 0, status: QueueStatus.Queued, handoff: `Continue on fix/x.` },
+    ])
+  })
+})
+
 Deno.test(`a waiting milestone item holds no tooling, and is dropped once its own issue closes`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 5)

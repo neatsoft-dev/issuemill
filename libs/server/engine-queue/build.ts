@@ -16,6 +16,7 @@ import {
   blockedReason,
   finishesMerge,
   isUnblock,
+  keptOutsidePlan,
   type MergeRuns,
   type QueueItem,
   QueueStatus,
@@ -333,15 +334,17 @@ export async function requeueWaiting(
 /**
  * Puts `plan` in the queue, ranked from 1 in its order. A new issue is queued. A queued or dropped
  * one is queued with its new rank, title and source (a dropped one loses its reason), except that
- * an unblock item that is not dropped keeps rank 0 and its source. A waiting item keeps its status
+ * an unblock or unfinished item ({@link keptOutsidePlan}) that is not dropped keeps rank 0 and its
+ * source. A waiting item keeps its status
  * and only gets the new title, and its stamp: {@link requeueWaiting} queues it again. A claimed,
  * blocked or done item keeps its status the same way. A queued item that finishes a merge
  * ({@link MergeRuns}) keeps its reason and `waitsOn`, and one at rank 0 keeps the `waitsOn` its
  * parked run named, so {@link queueBlockers} still walks it. A queued item the plan
  * no longer holds is dropped as `no longer a candidate` and loses its handoff, unless it is an
- * unblock item, has `merge_after`, holds merges a parked run stored, is in `releasing` (a release
- * the tick cuts) or in `watching` (a pipeline watch not cleared yet, which a drop would lose with
- * its follow-up steps); `merge_stopped` alone does not keep it, as in the old `replan`.
+ * unblock or unfinished item, has `merge_after`, holds merges a parked run stored, is in
+ * `releasing` (a release the tick cuts) or in `watching` (a pipeline watch not cleared yet, which
+ * a drop would lose with its follow-up steps); `merge_stopped` alone does not keep it, as in the
+ * old `replan`.
  */
 export function replan(
   rows: Rows,
@@ -364,7 +367,7 @@ export function replan(
     item.title = candidate.title
     if (PLAN_KEEPS.includes(item.status)) continue
     const parked = item.status === QueueStatus.Queued && item.rank === 0
-    const keep = isUnblock(item.source) && item.status !== QueueStatus.Dropped
+    const keep = keptOutsidePlan(item.source) && item.status !== QueueStatus.Dropped
     if (!keep) {
       item.rank = item.rank === 0 && item.status === QueueStatus.Queued ? 0 : index + 1
       item.source = candidate.source
@@ -377,8 +380,9 @@ export function replan(
   const planned = new Set(plan.map((candidate) => candidate.issue))
   for (const item of items.values()) {
     if (
-      item.status !== QueueStatus.Queued || planned.has(item.issue) || isUnblock(item.source) ||
-      merges.mergeAfter.includes(item.issue) || item.merges !== null ||
+      item.status !== QueueStatus.Queued || planned.has(item.issue) ||
+      keptOutsidePlan(item.source) || merges.mergeAfter.includes(item.issue) ||
+      item.merges !== null ||
       releasing.includes(item.issue) || watching.has(item.issue)
     ) continue
     item.status = QueueStatus.Dropped
@@ -455,7 +459,9 @@ const BLOCKERS_LEFT = [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Don
  * queued or dropped row is turned into one, a dropped one without its handoff; a waiting row is
  * walked through, as is a queued row
  * with a `waitsOn`, which a parked run left; an unblock row and a claimed, blocked or done row are
- * left alone. A blocker `gh` cannot read is passed over until the next tick. An unblock item no walk
+ * left alone, as is an unfinished row that is not dropped, which so stays inside its project's lead
+ * limit: as an unblock row its release would make it `backlog` work the next replan drops. A
+ * blocker `gh` cannot read is passed over until the next tick. An unblock item no walk
  * reaches is released to `backlog` work ranked behind the queue, unless it is claimed or done.
  * Returns one line per change.
  */
@@ -489,7 +495,7 @@ export async function queueBlockers(
       if (row?.status === QueueStatus.Waiting) continue
       if (repoOf(ref) === repoOf(root) && !staleRefs.has(ref)) continue
       if (row && BLOCKERS_LEFT.includes(row.status)) continue
-      if (row && row.status !== QueueStatus.Dropped && isUnblock(row.source)) continue
+      if (row && row.status !== QueueStatus.Dropped && keptOutsidePlan(row.source)) continue
       const issue = await github.viewIssue(ref).catch(() => null)
       if (!issue || issue.state !== `OPEN`) continue
       const stale = hasLabel(issue, `in-progress`) &&

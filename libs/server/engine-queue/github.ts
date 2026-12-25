@@ -765,7 +765,7 @@ const SNAPSHOT_PAGE = 20
 const SNAPSHOT_FIELDS = `
   number state title author { login } isDraft headRefOid mergeable mergeStateStatus
   comments(first: 20) { nodes { author { login } body } pageInfo { hasNextPage } }
-  commits(last: 1) { nodes { commit { oid statusCheckRollup {
+  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup {
     state contexts(first: 100) { ${CONTEXT_FIELDS} }
   } } } }`
 
@@ -794,6 +794,7 @@ const MergeSnapshot = type({
     nodes: type({
       commit: {
         oid: `string`,
+        "committedDate?": `string`,
         statusCheckRollup: type({ state: `string`, contexts: SnapshotContexts }).or(`null`),
       },
     }).array(),
