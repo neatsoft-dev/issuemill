@@ -49,7 +49,7 @@ import {
   saveAliasMoves,
   saveRepoIds,
 } from "./aliases.ts"
-import { carryOldHolds, withoutLiveOldQueue } from "./carry-over.ts"
+import { carryOldHolds, saveCarried, withoutLiveOldQueue } from "./carry-over.ts"
 import { closeOutHold } from "./close-out-main.ts"
 import { coveredHold } from "./covered.ts"
 import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
@@ -70,9 +70,11 @@ import {
   afterMerge,
   finishesAfterMerge,
   landedReason,
+  type LandingWrite,
   landMerges,
   landReleases,
   mergedRepos,
+  saveLandings,
   unfinishedReleases,
 } from "./landed.ts"
 import {
@@ -183,6 +185,11 @@ import { DiagnosticError } from "./failure.ts"
 
 /** The decisions about one item's row that a pass leaves unrecorded when it keeps that row. */
 const ROW_KINDS = [DecisionKind.Skipped, DecisionKind.Waiting, DecisionKind.Dropped]
+
+/** Takes out of `list`, in place, each entry that `test` holds for. */
+function remove<T>(list: T[], test: (each: T) => boolean): void {
+  list.splice(0, list.length, ...list.filter((each) => !test(each)))
+}
 
 /** The most "Needs first" issues the tick checks on GitHub for one item, one `gh` call each. */
 export const NEEDS_MAX = 50
@@ -433,6 +440,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * (`releases.ts`), under the same condition: a `would_release_step` row per stage not recorded yet
  * and a `would_hold_release` row per held queued release. Then a project that just went live has its
  * old queue holds carried into the new queue (`carry-over.ts`); no live project's old hold is read.
+ * Carried holds and landings change the pass's rows at once and are written in its save step; a row
+ * another writer changed first keeps that change and starts nothing.
  * Then the stops (paused,
  * the overall ceiling), each one `stopped` row that ends the pass; a ceiling stop with a live
  * project then walks the queue rows it read for standby items only ({@link TickResult.standby},
@@ -595,7 +604,7 @@ async function onePass(
       changed: new Set(),
       handoffGone: new Set(),
     }
-    lines.push(...await carryOldHolds(tx, rows, mirrored.held, now))
+    const carry = await carryOldHolds(tx, rows, mirrored.held)
     const started: Slot[] = []
     const standby: Decision[] = []
     const reason = stopReason(inputs)
@@ -627,6 +636,7 @@ async function onePass(
     // What the walk below leaves for the save step; a pass that builds no queue leaves nothing.
     let repoIds: RepoId[] = []
     let moves: AliasMove[] = []
+    const landings: LandingWrite[] = []
     let built: Awaited<ReturnType<typeof buildQueue>> | null = null
     if (reason) {
       stop(reason)
@@ -657,16 +667,20 @@ async function onePass(
       const merged = await mergeAliases(tx, rows, canon)
       moves = merged.moves
       lines.push(...merged.lines)
-      lines.push(...await landMerges(tx, rows, deps.github, inputs, live, now))
-      lines.push(...await landReleases(tx, rows, deps.github, live, now))
+      const landedMerges = await landMerges(tx, rows, deps.github, inputs, live)
+      const recording = new Set(landedMerges.releasing)
+      const landedReleases = await landReleases(tx, rows, deps.github, live, recording)
+      landings.push(...landedMerges.writes, ...landedReleases.writes)
+      lines.push(...landedMerges.lines, ...landedReleases.lines)
       inputs.mergeAfter.push(...afterMerge(rows))
       // After the landing, which records releases: an item whose release the tick cuts takes no
       // lead slot and stays in the plan, as the old `RELEASING` (the mirror's is dropped for live
       // projects).
-      const releasing = await unfinishedReleases(tx, live)
+      // The table does not hold the releases this pass records yet: the save step writes them.
+      const releasing = [...new Set([...await unfinishedReleases(tx, live), ...recording])].sort()
       inputs.merging.push(...releasing)
       inputs.releasing.push(...releasing)
-      const wakes = await readWakes(tx, deps.conditions, now, moves)
+      const wakes = await readWakes(tx, deps.conditions, now, rows)
       const registered = await registeredProjects(tx)
       built = await buildQueue(
         tx,
@@ -682,7 +696,7 @@ async function onePass(
       read = built.focus
       lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
       lines.push(...applyWakes(rows, wakes))
-      lines.push(...await landWatches(tx, rows, wakes, now))
+      landings.push(...landWatches(rows, wakes))
       headroom = held ? null : await headroomHold(inputs.loadLimits, signals)
       // A planning run is new work: a held pass starts none, and between the limits only the focus's.
       if (!held) {
@@ -731,14 +745,38 @@ async function onePass(
       throw new DiagnosticError(`the dispatcher is stopping: the tick keeps nothing`)
     }
     await saveRepoIds(tx, repoIds)
-    const aliased = await saveAliasMoves(tx, moves, now)
-    lines.push(...aliased.lines)
     const kept = new Set<string>()
+    // The items a refused carry or landing left as another writer has them: they start nothing.
+    const refused = new Set<QueueItem>()
+    const carried = await saveCarried(tx, carry, now)
+    lines.push(...carried.lines)
+    for (const { item, row } of carried.refused) {
+      lines.push(keptLine(row.issue))
+      kept.add(row.issue).add(item.issue)
+      refused.add(item)
+    }
+    const aliased = await saveAliasMoves(tx, moves, now)
+    // A renamed row whose carry was refused has its kept line already.
+    lines.push(...aliased.lines.filter((line) => !lines.includes(line)))
     for (const { alias, issue, drop } of aliased.refused) {
       kept.add(alias)
       // A refused rename left no row under the registered name; a refused delete left its own.
       if (!drop) kept.add(issue)
     }
+    const landed = await saveLandings(tx, landings, now, kept)
+    lines.push(...landed.lines)
+    for (const item of landed.refused) {
+      refused.add(item)
+      if (kept.has(item.issue)) continue
+      kept.add(item.issue)
+      lines.push(keptLine(item.issue))
+    }
+    // Before anything reads the pass's starts: the decisions, the standby items and the slots.
+    const stays = new Set([...refused].map((item) => item.issue))
+    remove(decisions, (each) => each.kind === DecisionKind.Start && stays.has(each.issue!))
+    remove(standby, (each) => stays.has(each.issue!))
+    remove(started, (slot) => refused.has(slot as QueueItem))
+    if (held) remove(held.letThrough, (issue) => stays.has(issue))
     for (const issue of rows.changed) {
       if (kept.has(issue)) continue
       const item = rows.items.get(issue)!

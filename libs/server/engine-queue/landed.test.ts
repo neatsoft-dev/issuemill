@@ -9,11 +9,14 @@ import {
   type CutRelease,
   ISSUE_STILL_OPEN,
   landedReason,
+  LandingKind,
   landMerges,
+  landOnItem,
   landReleases,
   mergedRepos,
   RELEASE_RECORDED,
   RELEASE_STOPPED,
+  saveLandings,
 } from "./landed.ts"
 import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
 import { repoOf } from "./refs.ts"
@@ -35,13 +38,27 @@ const LIVE = new Set([`ringmaster-next`])
 function fakeTx(count = 1) {
   const updates: unknown[][] = []
   const inserts: unknown[][] = []
-  const tx = (strings: TemplateStringsArray, ...values: unknown[]) => {
+  const tx = (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown> => {
+    // The read of the releases already recorded: none.
+    if (strings[0].includes(`SELECT source`)) return Promise.resolve([])
     ;(strings[0].includes(`INSERT INTO queue_releases`) ? inserts : updates).push(values)
     return Promise.resolve({ count })
   }
   tx.json = (value: unknown) => value
   tx.savepoint = (write: (inner: typeof tx) => unknown) => write(tx)
   return { tx: tx as unknown as postgres.TransactionSql, updates, inserts }
+}
+
+/** {@link landMerges} then {@link saveLandings}, as a pass runs them; answers both steps' lines. */
+async function mergeAndSave(
+  tx: postgres.TransactionSql,
+  rows: Rows,
+  github: Parameters<typeof landMerges>[2],
+  inputs: Parameters<typeof landMerges>[3],
+  live: ReadonlySet<string>,
+) {
+  const merged = await landMerges(tx, rows, github, inputs, live)
+  return [...merged.lines, ...(await saveLandings(tx, merged.writes, NOW, new Set())).lines]
 }
 
 interface Setup {
@@ -77,13 +94,12 @@ async function land(setup: Setup = {}) {
   const runs = setup.runningIssue
     ? [running({ issue: setup.runningIssue, project: `ringmaster-next` })]
     : []
-  const lines = await landMerges(
+  const lines = await mergeAndSave(
     tx,
     rows,
     ghCli(fake.exec),
     { running: runs },
     setup.live ?? LIVE,
-    NOW,
   )
   return { row, rows, lines, updates, inserts, fake }
 }
@@ -107,7 +123,7 @@ Deno.test(`#1566 landing reads each distinct PR once in batches and leaves incom
   }
   fake.prStates.set(PR_1, { state: `OPEN` })
   const { tx, updates } = fakeTx()
-  const lines = await landMerges(tx, rows, ghCli(fake.exec), { running: [] }, LIVE, NOW)
+  const lines = await mergeAndSave(tx, rows, ghCli(fake.exec), { running: [] }, LIVE)
   expect(lines).toHaveLength(2)
   expect(lines[0]).toContain(`#51 stays merging`)
   expect(lines[1]).toContain(`#405 was closed unmerged`)
@@ -521,14 +537,10 @@ async function settle(setup: ReleasedSetup) {
     return Promise.resolve({ count: 1 })
   }
   tx.savepoint = (write: (inner: typeof tx) => unknown) => write(tx)
-  const lines = await landReleases(
-    tx as unknown as postgres.TransactionSql,
-    rows,
-    ghCli(fake.exec),
-    setup.live ?? LIVE,
-    NOW,
-  )
-  return { row, lines, updates, fake }
+  const db = tx as unknown as postgres.TransactionSql
+  const landed = await landReleases(db, rows, ghCli(fake.exec), setup.live ?? LIVE)
+  const saved = await saveLandings(db, landed.writes, NOW, new Set())
+  return { row, lines: [...landed.lines, ...saved.lines], updates, fake }
 }
 
 Deno.test(`an item whose releases are all done, one with after steps, goes to a lead with them`, async () => {
@@ -703,6 +715,45 @@ Deno.test(`an item of a project in shadow mode, or not waiting on its releases, 
 Deno.test(`an item with no recorded release row is not settled`, async () => {
   const { row, updates } = await settle({ releases: [], issue: `closed` })
   expect([row.reason, updates]).toEqual([RELEASE_RECORDED, []])
+})
+
+Deno.test(`a refused landing puts the item back and refuses its later landing, as does a kept issue`, async () => {
+  for (const kept of [new Set<string>(), new Set([ISSUE])]) {
+    const row = item(ISSUE, { rank: 4, merges: [{ pr: PR_1, head: HEAD }] })
+    const values = { status: QueueStatus.Done, reason: `landed`, handoff: null, rank: 0 }
+    const writes = [
+      landOnItem(LandingKind.Merge, row, values, [`landed: merge`]),
+      landOnItem(LandingKind.Watch, row, { ...values, reason: `watched` }),
+    ]
+    const { tx, updates } = fakeTx(0)
+    const saved = await saveLandings(tx, writes, NOW, kept)
+    untouched(row)
+    expect([saved.lines, saved.refused, updates.length]).toEqual([[], [row], kept.size ? 0 : 1])
+  }
+})
+
+Deno.test(`of two items merging one PR with a release, only the first is answered releasing`, async () => {
+  const fake = fakeGh()
+  const merges = [{ pr: TS_LIBS_PR, head: HEAD, release: `minor` as const }]
+  const other = `acme/ringmaster-next#262`
+  const rows: Rows = {
+    items: new Map([ISSUE, other].map((issue) => [issue, item(issue, { merges })])),
+    changed: new Set(),
+    handoffGone: new Set(),
+  }
+  fake.prStates.set(TS_LIBS_PR, { state: `MERGED` })
+  fake.mainFiles.set(recipeKey(TS_LIBS), JSON.stringify(RECIPE))
+  const landed = await landMerges(fakeTx().tx, rows, ghCli(fake.exec), { running: [] }, LIVE)
+  expect(landed.releasing).toEqual([ISSUE])
+})
+
+Deno.test(`an item whose release this pass records is not settled on its older ones`, async () => {
+  const row = item(ISSUE, { reason: RELEASE_RECORDED })
+  const rows: Rows = { items: new Map([[ISSUE, row]]), changed: new Set(), handoffGone: new Set() }
+  const tx = (() => Promise.resolve([cut()])) as unknown as postgres.TransactionSql
+  const github = ghCli(fakeGh().exec)
+  const landed = await landReleases(tx, rows, github, LIVE, new Set([ISSUE]))
+  expect([landed.writes, row.reason]).toEqual([[], RELEASE_RECORDED])
 })
 
 Deno.test(`an unreadable issue state keeps the item on its releases with one line`, async () => {

@@ -8,7 +8,7 @@
  * `queue_releases` row per release is recorded and the item stays queued for the tick to cut it;
  * once every one of them is `done`, {@link landReleases} settles the item. Only a live project's
  * rows change; a read that fails changes nothing, so the next pass tries
- * again.
+ * again. A pass lands in memory and writes in its save step ({@link saveLandings}).
  *
  * @module
  */
@@ -21,7 +21,7 @@ import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
 import { parseRecipe, type Recipe, RECIPE_PATH } from "./recipe.ts"
 import { ISSUE_REF, projectOf, pullUrl, repoOf, TEXT_MAX } from "./refs.ts"
 import type { Rows } from "./build.ts"
-import { keptLine, unlessChanged } from "./store.ts"
+import { unlessChanged } from "./store.ts"
 
 /** The reason of an item whose PRs merged with steps left after the merge. */
 export const AFTER_MERGE = `its PRs merged; steps after the merge are left`
@@ -104,6 +104,118 @@ interface Landing {
 }
 
 const list = (refs: readonly string[]) => refs.join(`, `) || `none`
+
+/** Which step a landing ends, so which columns it writes and which guard holds it. */
+export enum LandingKind {
+  Merge = 1,
+  Release,
+  Watch,
+}
+
+/** The fields of an item a landing changes. */
+type Landed = Pick<QueueItem, `merges` | `status` | `reason` | `handoff` | `rank`>
+
+/** One landing the pass made in memory and {@link saveLandings} writes. */
+export interface LandingWrite {
+  kind: LandingKind
+  /** The pass's own item. */
+  item: QueueItem
+  values: Omit<Landed, `merges`>
+  /** The item as it was before the landing, put back when its write is refused. */
+  before: Landed
+  /** The `updatedAt` the pass read, `null` for a row it made. */
+  version: Date | null
+  releases: NewRelease[]
+  /** The pass's lines, added once the row is written. */
+  lines: string[]
+}
+
+/**
+ * Puts a landing of `kind` on `item` in memory, so the rest of the pass decides on it, and answers
+ * its write. A merge landing clears the item's merges.
+ */
+export function landOnItem(
+  kind: LandingKind,
+  item: QueueItem,
+  values: LandingWrite[`values`],
+  lines: string[] = [],
+  releases: NewRelease[] = [],
+): LandingWrite {
+  const { merges, status, reason, handoff, rank, updatedAt } = item
+  const before = { merges, status, reason, handoff, rank }
+  Object.assign(item, values, kind === LandingKind.Merge ? { merges: null } : {})
+  return { kind, item, values, before, version: updatedAt, releases, lines }
+}
+
+/**
+ * Writes one landing's row, only while it is the version the pass read (or `now`, which the pass's
+ * earlier writes of it stamp) and still holds what the landing ends.
+ */
+async function writeLanding(tx: postgres.TransactionSql, write: LandingWrite, now: Date) {
+  const { id } = write.item
+  const { status, reason, handoff, rank } = write.values
+  const version = write.version ?? now
+  switch (write.kind) {
+    case LandingKind.Merge:
+      return await tx`
+        UPDATE queue_items SET merges = NULL, status = ${status}, reason = ${reason},
+          handoff = ${handoff}, rank = ${rank}, updated_at = ${now}
+        WHERE id = ${id} AND updated_at IN (${version}, ${now})
+          AND status = ${QueueStatus.Queued} AND merges IS NOT NULL`
+    case LandingKind.Release:
+      return await tx`
+        UPDATE queue_items SET status = ${status}, reason = ${reason}, handoff = ${handoff},
+          rank = ${rank}, updated_at = ${now}
+        WHERE id = ${id} AND updated_at IN (${version}, ${now})
+          AND status = ${QueueStatus.Queued} AND reason = ${RELEASE_RECORDED}`
+    case LandingKind.Watch:
+      return await tx`
+        UPDATE queue_items SET watches = NULL, reason = ${reason}, handoff = ${handoff},
+          rank = ${rank}, updated_at = ${now}
+        WHERE id = ${id} AND updated_at IN (${version}, ${now})
+          AND status = ${QueueStatus.Queued} AND watches IS NOT NULL`
+  }
+}
+
+/**
+ * The pass's save of its landings, in order, as of `now`. Each written row's lines are answered,
+ * and a merge landing then records its releases, at most one per merged PR (`source`). A row
+ * another writer changed or deleted since the pass read it keeps that change ({@link
+ * unlessChanged}), as does one whose issue is in `kept`, which the save step already left: no
+ * release is recorded, its item in memory is put back as it was before, and its later landings are
+ * refused too. Answers the refused items.
+ */
+export async function saveLandings(
+  tx: postgres.TransactionSql,
+  writes: readonly LandingWrite[],
+  now: Date,
+  kept: ReadonlySet<string>,
+): Promise<{ lines: string[]; refused: QueueItem[] }> {
+  const lines: string[] = []
+  const refused = new Set<QueueItem>()
+  for (const write of writes) {
+    const { item } = write
+    if (refused.has(item)) continue
+    const updated = kept.has(item.issue)
+      ? null
+      : await unlessChanged(tx, (inner) => writeLanding(inner, write, now))
+    if (updated?.count !== 1) {
+      refused.add(item)
+      Object.assign(item, write.before)
+      continue
+    }
+    for (const release of write.releases) {
+      await tx`
+        INSERT INTO queue_releases
+          (id, source, repo, issue, level, recipe, stage, after, created_at, updated_at)
+        VALUES (${uuidV7()}, ${release.source}, ${repoOf(release.source)}, ${item.issue},
+          ${release.level}, ${tx.json(release.recipe)}, 'queued', ${release.after}, ${now}, ${now})
+        ON CONFLICT (source) DO NOTHING`
+    }
+    lines.push(...write.lines)
+  }
+  return { lines, refused: [...refused] }
+}
 
 /** The heading {@link afterSection} writes and {@link mergedRepos} reads. */
 const AFTER_HEADING = `## After the merge`
@@ -244,13 +356,11 @@ const lead = (
 
 /**
  * Ends "merging" for each queued row of a live project (`live`) with stored merges that no running
- * run holds ({@link landing}), in `tx`, and mirrors the row into `rows` so the same pass decides on
- * it. A queued result clears the merges, takes rank 0 and adds its section to the handoff; `done`
- * clears the merges only. The update holds only while the row is queued with merges, so a second
- * call changes nothing. With the update, each release to record gets its `queue_releases` row, at
- * most one per merged PR (`source`). A row that changed after `tx` first read keeps that change and
- * its merges, and records no release ({@link unlessChanged}). Answers one line per item that left
- * merging, whose read failed or whose row changed, and one per release recorded.
+ * run holds ({@link landing}), in `rows` alone, so the same pass decides on it; it writes nothing.
+ * A queued result clears the merges, takes rank 0 and adds its section to the handoff; `done`
+ * clears the merges only. Answers one line per item whose read failed, the writes for {@link
+ * saveLandings}, and the issues of the releases they record that `tx`'s `queue_releases` does not
+ * hold yet (`releasing`), each release once.
  */
 export async function landMerges(
   tx: postgres.TransactionSql,
@@ -258,9 +368,9 @@ export async function landMerges(
   github: GitHub,
   inputs: Pick<Inputs, `running`>,
   live: ReadonlySet<string>,
-  now: Date,
-): Promise<string[]> {
+): Promise<{ lines: string[]; writes: LandingWrite[]; releasing: string[] }> {
   const lines: string[] = []
+  const writes: LandingWrite[] = []
   const eligible = new Map<QueueItem, RunMerge[] | null>()
   const running = new Set(inputs.running.map((run) => run.issue))
   for (const item of rows.items.values()) {
@@ -299,27 +409,28 @@ export async function landMerges(
       ? item.handoff
       : handoffWith(item.handoff, landed.handoff.slice(0, TEXT_MAX))
     const rank = landed.status === QueueStatus.Queued ? 0 : item.rank
-    const updated = await unlessChanged(tx, async (inner) =>
-      await inner`
-        UPDATE queue_items SET merges = NULL, status = ${landed.status}, reason = ${reason},
-          handoff = ${handoff}, rank = ${rank}, updated_at = ${now}
-        WHERE id = ${item.id} AND status = ${QueueStatus.Queued} AND merges IS NOT NULL`)
-    if (!updated) lines.push(keptLine(item.issue))
-    if (updated?.count !== 1) continue
-    Object.assign(item, { merges: null, status: landed.status, reason, handoff, rank })
-    lines.push(`landed: ${item.issue}: ${reason}`)
-    for (const release of landed.releases) {
-      const repo = repoOf(release.source)
-      await tx`
-        INSERT INTO queue_releases
-          (id, source, repo, issue, level, recipe, stage, after, created_at, updated_at)
-        VALUES (${uuidV7()}, ${release.source}, ${repo}, ${item.issue}, ${release.level},
-          ${tx.json(release.recipe)}, 'queued', ${release.after}, ${now}, ${now})
-        ON CONFLICT (source) DO NOTHING`
-      lines.push(`landed: queued a ${release.level} release of ${repo} for ${item.issue}`)
+    const added = [
+      `landed: ${item.issue}: ${reason}`,
+      ...landed.releases.map((release) =>
+        `landed: queued a ${release.level} release of ${repoOf(release.source)} for ${item.issue}`
+      ),
+    ]
+    const values = { status: landed.status, reason, handoff, rank }
+    writes.push(landOnItem(LandingKind.Merge, item, values, added, landed.releases))
+  }
+  const sources = writes.flatMap((write) => write.releases.map((release) => release.source))
+  const stored = sources.length === 0 ? [] : await tx<{ source: string }[]>`
+    SELECT source FROM queue_releases WHERE source = ANY(${sources}::text[])`
+  const owned = new Set(stored.map((row) => row.source))
+  const releasing: string[] = []
+  for (const { item, releases } of writes) {
+    for (const { source } of releases) {
+      if (owned.has(source)) continue
+      owned.add(source)
+      releasing.push(item.issue)
     }
   }
-  return lines
+  return { lines, writes, releasing }
 }
 
 /** One of an item's releases, as {@link landReleases} reads it. */
@@ -412,28 +523,29 @@ export async function releasedLanding(
 
 /**
  * Settles each queued row of a live project (`live`) that waits on its recorded releases
- * ({@link RELEASE_RECORDED}) once every one of its `queue_releases` rows is `done`, in `tx`, as the
- * old engine's `announce` did ({@link releasedLanding}): a release with `after` steps queues it for
- * a lead with them ({@link AFTER_MERGE}, rank 0, a `## Release done` section); with none, a closed
+ * ({@link RELEASE_RECORDED}) once every one of its `queue_releases` rows is `done`, as the old
+ * engine's `announce` did ({@link releasedLanding}): a release with `after` steps queues it for a
+ * lead with them ({@link AFTER_MERGE}, rank 0, a `## Release done` section); with none, a closed
  * issue ends it `done` and an open one queues it for a lead ({@link ISSUE_STILL_OPEN}). Once every
  * release has ended and one is `failed` or `resolved`, it goes to a lead ({@link stoppedLanding}).
- * Any release still unfinished leaves the item as it is. The update holds only while the row is
- * still queued on its releases, and the row is mirrored into `rows` so the same pass decides on
- * it. A failed read of the issue's state, or a row that changed after `tx` first read
- * ({@link unlessChanged}), is a line and leaves the item for the next pass.
+ * Any release still unfinished leaves the item as it is, as does a release this pass records and
+ * `queue_releases` does not hold yet (`pending`, its issue). It changes `rows` alone, so the same
+ * pass decides on it, and answers the writes for {@link saveLandings} and a line per failed read of
+ * an issue's state, which leaves the item for the next pass.
  */
 export async function landReleases(
   tx: postgres.TransactionSql,
   rows: Rows,
   github: Pick<GitHub, `issueState`>,
   live: ReadonlySet<string>,
-  now: Date,
-): Promise<string[]> {
+  pending: ReadonlySet<string> = new Set(),
+): Promise<{ lines: string[]; writes: LandingWrite[] }> {
   const lines: string[] = []
+  const writes: LandingWrite[] = []
   for (const item of rows.items.values()) {
     if (
       !live.has(item.project) || item.status !== QueueStatus.Queued ||
-      item.reason !== RELEASE_RECORDED
+      item.reason !== RELEASE_RECORDED || pending.has(item.issue)
     ) continue
     const releases = await tx<CutRelease[]>`
       SELECT repo, version, pr, tag, stage, after, error FROM queue_releases
@@ -458,16 +570,10 @@ export async function landReleases(
       ? item.handoff
       : handoffWith(item.handoff, landed.handoff.slice(0, TEXT_MAX))
     const rank = landed.status === QueueStatus.Queued ? 0 : item.rank
-    const updated = await unlessChanged(tx, async (inner) =>
-      await inner`
-        UPDATE queue_items SET status = ${landed.status}, reason = ${reason}, handoff = ${handoff},
-          rank = ${rank}, updated_at = ${now}
-        WHERE id = ${item.id} AND status = ${QueueStatus.Queued}
-          AND reason = ${RELEASE_RECORDED}`)
-    if (!updated) lines.push(keptLine(item.issue))
-    if (updated?.count !== 1) continue
-    Object.assign(item, { status: landed.status, reason, handoff, rank })
-    lines.push(`landed: ${item.issue}: ${reason}`)
+    const values = { status: landed.status, reason, handoff, rank }
+    writes.push(
+      landOnItem(LandingKind.Release, item, values, [`landed: ${item.issue}: ${reason}`]),
+    )
   }
-  return lines
+  return { lines, writes }
 }

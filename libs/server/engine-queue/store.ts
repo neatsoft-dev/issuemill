@@ -130,11 +130,12 @@ export async function unlessChanged<T>(
 export const keptLine = (issue: string) => `kept ${issue} as it changed during the pass`
 
 /**
- * The pass's final save of `item`, as of `now`, the pass's start: the columns of
- * {@link saveItem}, written only while the row is the version the pass read. A row the pass read is
- * updated only when its `updated_at` is still `item.updatedAt`, or `now`, which every write of the
- * same pass stamps (carry-over, landed merges, releases and watches; carry-over may also replace
- * `item.updatedAt` with the old queue's time). A row another writer changed or deleted since stays
+ * The save step's write of `item`, as of `now`, the pass's start, for a carried hold and for each
+ * changed row: the columns of {@link saveItem}, written only while the row is the version the pass
+ * read. A row the pass read is updated only when its `updated_at` is still `item.updatedAt`, or
+ * `now`, which every earlier write of the save step stamps (carried holds, alias moves and
+ * landings; carry-over may also replace `item.updatedAt` with the old queue's time, so its save
+ * passes the time read). A row another writer changed or deleted since stays
  * as that writer left it, and is never inserted again. An item new to the pass (`updatedAt` is
  * `null`) updates the row the pass itself inserted at `now`, else inserts one; a row another writer
  * made for that issue wins. Only a terminal row omitted by readItems can be reused, with the

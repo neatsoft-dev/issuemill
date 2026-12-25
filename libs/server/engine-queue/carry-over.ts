@@ -14,7 +14,7 @@ import type { HeldItem, Inputs } from "./mirror.ts"
 import { type QueueItem, QueueStatus } from "./queue.ts"
 import { shadowMains } from "./red-main.ts"
 import { projectOf } from "./refs.ts"
-import { markHoldsCarried, saveItem, uncarriedProjects } from "./store.ts"
+import { markHoldsCarried, saveUnlessChanged, uncarriedProjects, unlessChanged } from "./store.ts"
 
 /** The new status of each old hold. */
 const CARRIED: Record<string, QueueStatus> = {
@@ -49,7 +49,8 @@ export const fromOldQueue = (held: Pick<HeldItem, `status` | `reason`>) =>
  * Puts each hold in `held` of a project in `projects` into `rows`, and answers the issues it
  * changed. A `waiting` hold becomes `waiting` with the old `waits_on` and, for this pass only, the
  * old row's last write as its stamp, so this pass's `requeueWaiting` reads it as the old one would.
- * The row is saved with the pass time, so a pass that stops before the walk loses the old stamp
+ * The row is saved with the pass time ({@link saveCarried}), so a pass that stops before the walk
+ * loses the old stamp
  * (rare: a project goes live once). `blocked` and `done`
  * become their new statuses. Only a row the new queue does not own yet takes a hold: a queued or
  * dropped row nothing of the new queue moved ({@link ownedByNewQueue}), or none, which the hold
@@ -80,25 +81,70 @@ export function carryHolds(
   return carried
 }
 
+/** One hold {@link carryOldHolds} put on an item. */
+export interface CarriedHold {
+  /** The pass's own item. */
+  item: QueueItem
+  /** The item as carried, with the `updatedAt` the pass read (`null` for a row the hold made). */
+  row: QueueItem
+}
+
+/** What {@link carryOldHolds} leaves for the save step. */
+export interface Carry {
+  holds: CarriedHold[]
+  /** The live projects no pass has carried yet. */
+  projects: ReadonlySet<string>
+}
+
 /**
- * Carries the old holds of each live project no pass has carried yet ({@link carryHolds}), saves
- * the changed rows at once, so this pass's condition wakes read them, and records the projects as
- * carried. A second pass finds no such project and changes nothing. Answers one line per item.
+ * Carries the old holds of each live project no pass has carried yet ({@link carryHolds}) into
+ * `rows` alone, so the rest of the pass decides on them, and answers what {@link saveCarried}
+ * writes.
  */
 export async function carryOldHolds(
   tx: postgres.TransactionSql,
   rows: Rows,
   held: ReadonlyMap<string, HeldItem>,
-  now: Date,
-): Promise<string[]> {
+): Promise<Carry> {
   const projects = await uncarriedProjects(tx)
-  if (projects.size === 0) return []
-  const carried = carryHolds(rows, held, projects)
-  for (const issue of carried) await saveItem(tx, rows.items.get(issue)!, now)
-  await markHoldsCarried(tx, projects, now)
-  return carried.map((issue) =>
-    `carried ${issue} from the old queue: ${rows.items.get(issue)!.reason}`
-  )
+  if (projects.size === 0) return { holds: [], projects }
+  // Read before the carry, which gives a waiting item the old row's time.
+  const read = new Map([...rows.items.values()].map((item) => [item.issue, item.updatedAt]))
+  const holds = carryHolds(rows, held, projects).map((issue) => {
+    const item = rows.items.get(issue)!
+    return {
+      item,
+      row: { ...item, waitsOn: [...item.waitsOn], updatedAt: read.get(issue) ?? null },
+    }
+  })
+  return { holds, projects }
+}
+
+/**
+ * The pass's save of `carry`, as of `now`: each carried row, while it is the version the pass read
+ * ({@link saveUnlessChanged}), with one line, and then the projects as carried. A project with a
+ * row another writer changed first is not recorded, so the next pass carries it again: it skips each
+ * row the new queue owns by then ({@link ownedByNewQueue}) and carries the others once more, those
+ * this pass saved included. A project whose `queue_projects` row changed during the pass is left the
+ * same way. Answers the holds refused.
+ */
+export async function saveCarried(
+  tx: postgres.TransactionSql,
+  carry: Carry,
+  now: Date,
+): Promise<{ lines: string[]; refused: CarriedHold[] }> {
+  const lines: string[] = []
+  const refused: CarriedHold[] = []
+  for (const hold of carry.holds) {
+    const { row } = hold
+    if (await saveUnlessChanged(tx, row, now)) {
+      lines.push(`carried ${row.issue} from the old queue: ${row.reason}`)
+    } else refused.push(hold)
+  }
+  const failed = new Set(refused.map(({ row }) => row.project))
+  const carried = new Set([...carry.projects].filter((project) => !failed.has(project)))
+  await unlessChanged(tx, (inner) => markHoldsCarried(inner, carried, now))
+  return { lines, refused }
 }
 
 /**

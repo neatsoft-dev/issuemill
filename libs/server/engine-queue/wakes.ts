@@ -17,9 +17,9 @@ import { pooledMap } from "@std/async"
 import { type } from "arktype"
 import { stringList } from "@server/engine-overview/json.ts"
 import { escape, install } from "@server/engine-settings/install.ts"
-import type { AliasMove } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
 import { newItem, READ_POOL, type Rows } from "./build.ts"
+import { LandingKind, type LandingWrite, landOnItem } from "./landed.ts"
 import { CI_TIMEOUT_MS, ciTokenOf, type SignalHost } from "./load-hold.ts"
 import { finishesMerge, type MergeRuns, QueueStatus } from "./queue.ts"
 import {
@@ -33,7 +33,7 @@ import {
 } from "./refs.ts"
 import type { MainPipeline } from "./main-watch.ts"
 import type { PinBump } from "./pin-bump.ts"
-import { keptLine, liveProjects, unlessChanged } from "./store.ts"
+import { liveProjects } from "./store.ts"
 
 /** How long one JSR read may take before it counts as not published. */
 export const JSR_TIMEOUT_MS = 10_000
@@ -497,22 +497,16 @@ interface WakeRow {
  * too, in place of the mirrored row's; their wake carries the watches' `after` steps. A row that
  * still holds merges keeps its watch unsettled and unread: the tick merges first. This differs from
  * the old `watchPipelines`, which settles such a watch while its merges are still pending. The new
- * queue's rows are read as the pass's unsaved alias `moves` leave them: a renamed row under its
- * registered name, a dropped one not at all.
+ * queue's rows are taken as the pass's unsaved `queue` has them: its carried holds, renamed and
+ * dropped aliases and landings. Only a row's watches, which `queue` does not carry, are read from
+ * `queue_items`.
  */
 export async function readWakes(
   tx: postgres.TransactionSql,
   conditions: ConditionReads,
   now: Date,
-  moves: readonly AliasMove[] = [],
+  queue: Rows,
 ): Promise<Wakes> {
-  const moved = new Map(moves.map((move) => [move.alias, move]))
-  const underNames = <T extends { issue: string }>(rows: readonly T[]) =>
-    rows.flatMap((row) => {
-      const move = moved.get(row.issue)
-      if (!move) return [row]
-      return move.drop ? [] : [{ ...row, issue: move.issue }]
-    })
   const old = await tx<WakeRow[]>`
     SELECT issue, title, source, rank, status, watches, waits_on AS "waitsOn",
       merges IS NOT NULL AS merging FROM engine_queue
@@ -522,13 +516,21 @@ export async function readWakes(
   // A live project's waits and watches are the new queue's own: its old rows never change again.
   const live = await liveProjects(tx)
   const isLive = (issue: string) => live.has(projectOf(issue))
-  const ownWaiting = underNames(
-    await tx<WakeRow[]>`
-    SELECT issue, title, source, rank, 'waiting' AS status, NULL AS watches, waits_on AS "waitsOn",
-      false AS merging FROM queue_items
-     WHERE status = ${QueueStatus.Waiting} AND cardinality(waits_on) > 0
-     ORDER BY issue`,
-  ).filter((row) => isLive(row.issue))
+  const items = [...queue.items.values()]
+  const ownWaiting: WakeRow[] = items
+    .filter((item) =>
+      item.status === QueueStatus.Waiting && item.waitsOn.length > 0 && isLive(item.issue)
+    )
+    .map(({ issue, title, source, rank, waitsOn }) => ({
+      issue,
+      title,
+      source,
+      rank,
+      status: `waiting`,
+      watches: null,
+      waitsOn,
+      merging: false,
+    }))
   const ownWaits = new Map(ownWaiting.map((row) => [row.issue, stringList(row.waitsOn)]))
   const kept = old.filter((row) => !isLive(row.issue))
   const listed = new Set(kept.map((row) => row.issue))
@@ -536,11 +538,20 @@ export async function readWakes(
     .sort((a, b) => a.issue.localeCompare(b.issue))
   // A run's watch the new queue stored stands in for the mirrored row's, which stops changing once
   // the old engine is off.
-  const own = underNames(
-    await tx<Omit<WakeRow, `status` | `waitsOn`>[]>`
-    SELECT issue, title, source, rank, watches, merges IS NOT NULL AS merging FROM queue_items
-     WHERE status = ${QueueStatus.Queued} AND watches IS NOT NULL ORDER BY issue`,
-  )
+  const stored = await tx<{ id: string; watches: unknown }[]>`
+    SELECT id, watches FROM queue_items WHERE watches IS NOT NULL`
+  const watched = new Map(stored.map((row) => [row.id, row.watches]))
+  const own = items
+    .filter((item) => item.status === QueueStatus.Queued && watched.has(item.id))
+    .map(({ id, issue, title, source, rank, merges }) => ({
+      issue,
+      title,
+      source,
+      rank,
+      watches: watched.get(id),
+      merging: merges !== null,
+    }))
+    .sort((a, b) => a.issue.localeCompare(b.issue))
   const ownIssues = new Set(own.map((row) => row.issue))
   for (const row of own) {
     const mirrored = rows.find((each) => each.issue === row.issue)
@@ -721,35 +732,23 @@ export function watchLanding(wake: Pick<Wake, `after` | `why` | `steps`>): {
 }
 
 /**
- * Moves each settled watch of the new queue onto its row ({@link watchLanding}): the watches are
- * cleared, the reason set and the section added to the handoff, so the next brief carries them. The
- * update holds only while the row is queued with its watches, so a second call changes nothing; the
- * row in `rows` takes the same reason, so a later save keeps it. A row that changed after `tx` first
- * read keeps that change and its watches ({@link unlessChanged}). Answers one line per such row.
+ * Moves each settled watch of the new queue onto its item in `rows` ({@link watchLanding}): the
+ * reason set, rank 0 and the section added to the handoff, so the next brief carries them. Answers
+ * the writes for `saveLandings`, which also clear the watches.
  */
-export async function landWatches(
-  tx: postgres.TransactionSql,
-  rows: Rows,
-  wakes: Wakes,
-  now: Date,
-): Promise<string[]> {
-  const lines: string[] = []
+export function landWatches(rows: Rows, wakes: Wakes): LandingWrite[] {
+  const writes: LandingWrite[] = []
   for (const wake of wakes.woken.values()) {
     const item = rows.items.get(wake.issue)
     if (!wake.steps || !item) continue
     const landing = watchLanding(wake)
     const reason = landing.reason.slice(0, TEXT_MAX)
     const handoff = handoffWith(item.handoff, landing.section.slice(0, TEXT_MAX))
-    const updated = await unlessChanged(tx, async (inner) =>
-      await inner`
-        UPDATE queue_items SET watches = NULL, reason = ${reason},
-          handoff = ${handoff},
-          rank = 0, updated_at = ${now}
-        WHERE id = ${item.id} AND status = ${QueueStatus.Queued} AND watches IS NOT NULL`)
-    if (!updated) lines.push(keptLine(wake.issue))
-    if (updated?.count === 1) Object.assign(item, { reason, handoff, rank: 0 })
+    writes.push(
+      landOnItem(LandingKind.Watch, item, { status: item.status, reason, handoff, rank: 0 }),
+    )
   }
-  return lines
+  return writes
 }
 
 /** A run that finishes a merge: `after` when its watch passed, so it skips the project's limit. */

@@ -73,6 +73,11 @@ a hold: a queued or dropped row that names no run and holds no handoff, merges o
 and, if queued, no reason (a wake's note, a settled watch or a run's end, such as `stopped`), or
 none, which the hold creates from the old row's title, source and rank. A row the gate sweep adopted with its PR's merge keeps it.
 
+The pass decides on the carried rows at once and writes them in its save step. A row another process
+changed or made first is left as that process wrote it, with a `kept` line, and its project is not
+recorded, so the next pass carries it again; so is a project whose `queue_projects` row changed
+during the pass.
+
 A carried row leaves like the new queue's own row of its status:
 
 - A carried `waiting` row is woken by the new queue's own wakes and requeue check. For the pass
@@ -205,16 +210,23 @@ another tick's pass, and it keeps `updated_at` because a blocked row's `updated_
 owner's answer joins on (`answered.ts`). Only the transaction's `REPEATABLE READ` catches that
 change, so #1740 must handle it before dropping that level. It never inserts again a row another
 process deleted, and an item new to the pass loses to a row another process made for the same
-issue. The save step, at the pass's end, writes the repository ids, the alias moves, the changed
-queue rows, the blocker links and the plan's hashes, in that order. What the pass logs:
+issue. A carried row and a landing (after a merge, a release or a watch) are checked against the
+version the pass read the same way. The pass changes them in memory, decides on them, and writes
+them in the save step at its end, which writes, in this order: the repository ids, the carried
+holds, the alias moves, the landed merges with their releases, the landed releases, the landed
+watches, the changed queue rows, the blocker links and the plan's hashes. A pass that stops early
+(a pause, a full lead ceiling) still writes its carry and landings. What the pass logs:
 
 - an alias row it renames or deletes: `kept <alias> as it changed during the pass`. The row is left
   out of the rest of the pass, and the next pass tries again.
 
-- a queue row it saves, lands after a merge or a release, or clears of a settled watch: the line
-  `kept <item> as it changed during the pass`. A merge it did not land records no release. The
-  pass's `skipped`, `waiting` or `dropped` decision about that row is not recorded either; a start
-  still is, as the start's own claim checks the row again.
+- a queue row it saves, carries, lands after a merge or a release, or clears of a settled watch:
+  the line `kept <item> as it changed during the pass`, once. A merge it did not land records no
+  release. The pass's `skipped`, `waiting` or `dropped` decision about that row is not recorded
+  either. A row whose carry or landing was refused starts nothing: the pass drops its `start`, its
+  standby entry and its lead slot. A start of a row only the final save refused is still recorded,
+  as the start's own claim checks the row again.
+- a `carried <item> from the old queue: …` or `landed: …` line only for what the save step wrote.
 - a blocker link: `kept the links to <blocker> as one changed during the pass`, or
   `kept the link <item> → <blocker> as it changed during the pass`.
 - the expired claims: `lease expiry left for the next pass: a claim changed during the pass`, and
@@ -706,8 +718,8 @@ neither it counts as met, as the old tick does.
 | `watches` is not a list of pipeline watches                     | Wakes nothing and logs `pipeline watch of <issue> failed`                             |
 
 The pass reads the watches a parked run stored on a queued row of the new queue too (`settle.ts`),
-in place of the mirrored row's. When they settle, the row's watches are cleared and the wake is
-written onto it, as the old tick does: a pass names the `after` steps in the reason
+in place of the mirrored row's. When they settle, the save step clears the row's watches and
+writes the wake onto it, as the old tick does: a pass names the `after` steps in the reason
 (`<pipeline> passed; now: <after>`) and adds a `## Pipeline passed` section to the handoff, and a
 stop gives the failure as the reason and adds `## Pipeline watch stopped`. The next lead run's
 brief carries both. A row that holds both merges and watches is merged first: its watches are
@@ -1814,7 +1826,8 @@ docs/engine-report.md).
 
 A run that parks with `merge` entries leaves them on its row (`queue_items.merges`), and step 7
 skips the item as merging while they are there. Each pass that reaches step 5 reads them first
-(`landed.ts`), inside the transaction, so the walk of the same pass decides on the result. Only a
+(`landed.ts`), and the walk of the same pass decides on the result; the row and its releases are
+written in the pass's save step ([One pass](#one-pass)). Only a
 queued row of a live project with stored merges and no running run on its item is read: one
 `gh pr view --json state` per entry, whose answer must be `OPEN`, `MERGED` or `CLOSED`, the
 recipe `.ringmaster/release.json` of each repository a `release` entry names (once per repository,
@@ -2024,11 +2037,12 @@ dispatcher, first among the release steps and behind the same pause and start gu
 So the way out of a stopped release is to finish it by hand until its version is on JSR, or to
 close its bump PR unmerged to abandon it. The lead the tick hands the item to (below) is told so.
 
-The tick then settles the item the releases were cut for (`landReleases` in `landed.ts`), in its
-transaction, right after the merges land and before the merge runs are counted, for live projects
-only: an item queued with `its PRs merged; the tick cuts its release` whose every `queue_releases`
-row has ended (`done`, `failed` or `resolved`). The update holds only while the item is still
-queued with that reason.
+The tick then settles the item the releases were cut for (`landReleases` in `landed.ts`), right
+after the merges land and before the merge runs are counted, for live projects only: an item queued
+with `its PRs merged; the tick cuts its release` whose every `queue_releases` row has ended
+(`done`, `failed` or `resolved`). An item with a release the pass records is not settled by it,
+whatever its older releases say, and takes no lead slot. The update, written in the pass's save
+step, holds only while the item is still queued with that reason.
 
 | The item's releases                                   | The item                                                                                 |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
