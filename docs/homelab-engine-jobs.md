@@ -705,7 +705,8 @@ second factor: the command runs on the host with database access, like every set
   in one transaction: an `account.group_set` audit row, a `project.group_set` row per project and
   one change notice. Each project keeps its account, so it never runs on an account of another
   group. An account in that group already prints `"outcome":"unchanged"` and writes nothing. This is
-  the only way to move an account that projects run on: the Limits page refuses that move.
+  the only way to move an account of a live group that projects run on: the API refuses that move.
+  An account of a deleted group can also be assigned from Limits, and its projects move with it.
 
 ## The repository rename
 

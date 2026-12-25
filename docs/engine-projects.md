@@ -163,13 +163,15 @@ accounts (spy4x/ringmaster#375). An account belongs to at most one group, in
 no group, is offered to no project, and shows "No group" on Limits with an "Assign to group" menu.
 There is no default group. A project belongs to the group of its account: its `project_accounts`
 row holds the account and the group, and the database ties that pair to `account_groups`, so no
-write can put a project on another group's account. The same tie refuses moving an account while a
-project runs on it. The supervisor checks the pair again before a run starts
+write can put a project on another group's account. So an account of a live group cannot change
+group from the app while a project runs on it. The supervisor checks the pair again before a run starts
 ([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose account sits in
 another group, runs nothing, and its page says why; the other projects keep running. A project whose group is
 deleted runs nothing either: it counts as one of no group, so only an administrator sees it, and
 its page names the deleted group and offers to move it to a live one. Its account cannot change
-until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was. A group's hard
+until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was. An account of a
+deleted group shows "No group" on Limits too, and when an administrator assigns it to a live group
+there, every project on it moves with it. A group's hard
 delete takes its accounts and its projects' rows with it, so those projects then run nothing.
 
 A person sees and changes only the accounts and projects of their own groups (`group_members`);
@@ -205,7 +207,7 @@ administrator ([priorities-page.md](priorities-page.md), [limits-page.md](limits
 run's group and the groups a person sees.
 
 Two commands move them, each with an idempotency key, the administrator role and the second
-factor, like the lead limit. Limits uses the first to assign an account of no group, then focuses
+factor, like the lead limit. Limits uses the first to assign an account of no group, or of a deleted one, then focuses
 the account's new "Group: X" line. The project page uses the second to put a project of no group,
 or of a deleted group, on an account: the chips only pick, and "Put in <group>" applies the pick, so an arrow key moves
 nothing on its own; focus then goes to the checked chip. Once the project has a group, a chip
@@ -217,6 +219,9 @@ every project on it ([Groups](homelab-engine-jobs.md#groups)).
 an account to a group, or moves it. `expected` is its group now, `null` for none. It writes the
 `account_groups` row, an `audit_events` row of kind `account.group_set` with `{ account, old, new }`
 and an engine change notification, in one transaction, and answers `{ account, group, previous }`.
+An account of a deleted group takes `"expected": null` from an administrator, and every project on
+it moves in the same transaction, keeping its account, each with its own `project.group_set` audit
+row as below. `old` and `previous` keep the deleted group's id.
 
 `engine.project.group` with `{ "name": "shop", "group": "<id>", "account": "client",
 "expected": "<id>" }` moves a project to a group, on one of that group's accounts. It writes the
@@ -232,7 +237,7 @@ and `previous` keep the deleted group's id, so its history shows where it came f
 | 404    | `GROUP_NOT_FOUND`       | The group is not live or not one of the writer's; for an account, also when the host does not know it or its group now is not the writer's. |
 | 200    |                         | It is there already: nothing written.                                      |
 | 409    | `GROUP_CHANGED`         | Its group now is not `expected`; `details.current` holds it, `null` for none or a deleted one. |
-| 409    | `ACCOUNT_IN_USE`        | `engine.account.group` only: a project runs on the account. Move that project first. |
+| 409    | `ACCOUNT_IN_USE`        | `engine.account.group` only: a project runs on the account, whose group is live. Move that project first. |
 | 400    | `ACCOUNT_OTHER_GROUP`   | `engine.project.group` only: `account` is not one of the group's.          |
 | 400    | `ACCOUNT_NOT_SIGNED_IN` | `engine.project.group` only: the host has no sign-in for `account`.        |
 

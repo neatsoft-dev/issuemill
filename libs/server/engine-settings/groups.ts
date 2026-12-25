@@ -343,11 +343,14 @@ export type SetAccountGroupOutcome =
 
 /**
  * Assigns `account` to `group`, or moves it there, when its group now is `expected` (`null`: none),
- * in one transaction with its `account.group_set` audit row and a change notice. `not_found`: the
- * account is neither on the host nor in a group, the group is not live, or `scope` sees neither
- * the group nor the account's group now. `unchanged`: it is in `group` already. `changed`: its
- * group now is not `expected`. `in_use`: a project still runs on it, which the database refuses
- * too. None of those writes anything. The first account in any group also sets a fresh
+ * in one transaction with its `account.group_set` audit row and a change notice. An account whose
+ * group is deleted counts as one of no group here, so only an administrator (`scope.unassigned`)
+ * moves it, and every project on it moves along ({@link writeAccountMove}), while the change and
+ * the audit rows keep the deleted group's id as the old one. `not_found`: the account is neither on
+ * the host nor in a group, the group is not live, or `scope` does not see both the group and the
+ * account's group now. `unchanged`: it is in `group` already. `changed`: its group now is not
+ * `expected` (`current` is `null` for a deleted group). `in_use`: a project still runs on it in a
+ * live group. None of those writes anything. The first account in any group also sets a fresh
  * installation's defaults ({@link firstRunDefaults}).
  */
 export async function setAccountGroup(
@@ -361,31 +364,23 @@ export async function setAccountGroup(
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     await db`SELECT pg_advisory_xact_lock(${GROUP_LOCK})`
-    const [current] = await db<{ group: string }[]>`
-      SELECT group_id AS "group" FROM account_groups WHERE account = ${account}`
+    const [current] = await db<{ group: string; live: boolean }[]>`
+      SELECT a.group_id AS "group", g.deleted_at IS NULL AS live
+        FROM account_groups a JOIN groups g ON g.id = a.group_id
+       WHERE a.account = ${account}`
     const previous = current?.group ?? null
+    // A deleted group counts as none: an administrator may move its accounts to a live group.
+    const owner = current?.live ? current.group : null
     const [known] = await db`SELECT 1 FROM engine_accounts WHERE account = ${account}`
     if (!current && !known) return { outcome: `not_found` }
-    if (!inScope(scope, previous) || !inScope(scope, group)) return { outcome: `not_found` }
+    if (!inScope(scope, owner) || !inScope(scope, group)) return { outcome: `not_found` }
     if (!(await liveGroup(db, group))) return { outcome: `not_found` }
     const change = { account, group, previous }
     if (previous === group) return { outcome: `unchanged`, change }
-    if (previous !== expected) return { outcome: `changed`, current: previous }
-    const [used] = await db`SELECT 1 FROM project_accounts WHERE account = ${account} LIMIT 1`
-    if (used) return { outcome: `in_use` }
-    await firstRunDefaults(db, group, actor)
-    await db`
-      INSERT INTO account_groups (account, group_id, updated_by)
-      VALUES (${account}, ${group}, ${actor.userId})
-      ON CONFLICT (account) DO UPDATE
-        SET group_id = EXCLUDED.group_id, updated_by = EXCLUDED.updated_by, updated_at = now()`
-    await db`
-      INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
-      VALUES (
-        ${ACCOUNT_GROUP_SET_EVENT}, ${actor.userId}, ${actor.requestId}, ${ACCOUNT_ENTITY},
-        ${db.json({ account, old: previous, new: group })}
-      )`
-    await announceEngineChange(db, 1)
+    if (owner !== expected) return { outcome: `changed`, current: owner }
+    const projects = await projectsOn(db, account)
+    if (owner !== null && projects.length > 0) return { outcome: `in_use` }
+    await writeAccountMove(db, { ...change, projects }, actor)
     return { outcome: `set`, change }
   }) as SetAccountGroupOutcome
 }
@@ -716,6 +711,56 @@ export async function readGroupSummaries(
   }))
 }
 
+/** The projects on `account`, by name. */
+async function projectsOn(db: postgres.Sql, account: string): Promise<string[]> {
+  const rows = await db<{ project: string }[]>`
+    SELECT project FROM project_accounts WHERE account = ${account} ORDER BY project`
+  return rows.map((row) => row.project)
+}
+
+/**
+ * Writes an account's move with `projects`, all those on it, in the caller's transaction: the rows,
+ * an `account.group_set` audit row, a `project.group_set` row per project and one change notice.
+ * The projects keep their account. The pair (account, group) a project points at must exist at
+ * every statement, so the projects' rows are taken out, the account moved, and the rows put back
+ * with the new group; no other session sees the step between. A project put on the account since
+ * `projects` was read keeps its row, so the database refuses the whole move.
+ */
+async function writeAccountMove(
+  db: postgres.Sql,
+  { account, group, previous, projects }: AccountGroupChange & { projects: string[] },
+  actor: ProjectActor,
+): Promise<void> {
+  await db`
+    DELETE FROM project_accounts WHERE account = ${account} AND project = ANY(${projects}::text[])`
+  await firstRunDefaults(db, group, actor)
+  await db`
+    INSERT INTO account_groups (account, group_id, updated_by)
+    VALUES (${account}, ${group}, ${actor.userId})
+    ON CONFLICT (account) DO UPDATE
+      SET group_id = EXCLUDED.group_id, updated_by = EXCLUDED.updated_by, updated_at = now()`
+  for (const project of projects) {
+    await db`
+      INSERT INTO project_accounts (project, account, group_id, updated_by)
+      VALUES (${project}, ${account}, ${group}, ${actor.userId})`
+  }
+  const audit = (kind: string, entity: string, details: Record<string, string | null>) =>
+    db`
+      INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
+      VALUES (${kind}, ${actor.userId}, ${actor.requestId}, ${entity}, ${db.json(details)})`
+  await audit(ACCOUNT_GROUP_SET_EVENT, ACCOUNT_ENTITY, { account, old: previous, new: group })
+  for (const project of projects) {
+    await audit(PROJECT_GROUP_SET_EVENT, PROJECT_ENTITY, {
+      project,
+      old: previous,
+      new: group,
+      oldAccount: account,
+      newAccount: account,
+    })
+  }
+  await announceEngineChange(db, 1)
+}
+
 /** What an account's move with its projects came to: the change, or why nothing was written. */
 export type MoveAccountOutcome =
   | { outcome: `set` | `unchanged`; change: AccountGroupChange & { projects: string[] } }
@@ -723,14 +768,11 @@ export type MoveAccountOutcome =
 
 /**
  * Moves `account` and every project on it to `group`, in one transaction with an
- * `account.group_set` audit row, a `project.group_set` row per project and one change notice. The
- * projects keep their account. The pair (account, group) a project points at must exist at every
- * statement, so the projects' rows are taken out, the account moved, and the rows put back with the
- * new group; no other session sees the step between. `not_found`: the account is neither on the
- * host nor in a group. `group_not_found`: the group is not live. `unchanged`: it is in `group`
- * already. None of those writes anything. The first account in any group also sets a fresh
- * installation's defaults ({@link firstRunDefaults}). For the operator on the host, who sees every
- * group.
+ * `account.group_set` audit row, a `project.group_set` row per project and one change notice
+ * ({@link writeAccountMove}). `not_found`: the account is neither on the host nor in a group.
+ * `group_not_found`: the group is not live. `unchanged`: it is in `group` already. None of those
+ * writes anything. The first account in any group also sets a fresh installation's defaults
+ * ({@link firstRunDefaults}). For the operator on the host, who sees every group.
  */
 export async function moveAccountWithProjects(
   sql: postgres.Sql,
@@ -747,38 +789,9 @@ export async function moveAccountWithProjects(
     const [known] = await db`SELECT 1 FROM engine_accounts WHERE account = ${account}`
     if (!current && !known) return { outcome: `not_found` }
     if (!(await liveGroup(db, group))) return { outcome: `group_not_found` }
-    const moved = await db<{ project: string }[]>`
-      SELECT project FROM project_accounts WHERE account = ${account} ORDER BY project`
-    const projects = moved.map((row) => row.project)
-    const change = { account, group, previous, projects }
+    const change = { account, group, previous, projects: await projectsOn(db, account) }
     if (previous === group) return { outcome: `unchanged`, change }
-    await db`DELETE FROM project_accounts WHERE account = ${account}`
-    await firstRunDefaults(db, group, actor)
-    await db`
-      INSERT INTO account_groups (account, group_id, updated_by)
-      VALUES (${account}, ${group}, ${actor.userId})
-      ON CONFLICT (account) DO UPDATE
-        SET group_id = EXCLUDED.group_id, updated_by = EXCLUDED.updated_by, updated_at = now()`
-    for (const project of projects) {
-      await db`
-        INSERT INTO project_accounts (project, account, group_id, updated_by)
-        VALUES (${project}, ${account}, ${group}, ${actor.userId})`
-    }
-    const audit = (kind: string, entity: string, details: Record<string, string | null>) =>
-      db`
-        INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
-        VALUES (${kind}, ${actor.userId}, ${actor.requestId}, ${entity}, ${db.json(details)})`
-    await audit(ACCOUNT_GROUP_SET_EVENT, ACCOUNT_ENTITY, { account, old: previous, new: group })
-    for (const project of projects) {
-      await audit(PROJECT_GROUP_SET_EVENT, PROJECT_ENTITY, {
-        project,
-        old: previous,
-        new: group,
-        oldAccount: account,
-        newAccount: account,
-      })
-    }
-    await announceEngineChange(db, 1)
+    await writeAccountMove(db, change, actor)
     return { outcome: `set`, change }
   }) as MoveAccountOutcome
 }

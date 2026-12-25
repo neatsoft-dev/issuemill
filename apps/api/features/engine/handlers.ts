@@ -630,6 +630,7 @@ export function createEngineProjectAccountHandler(
  * a group that is not live, or a group (target or current) the writer is not a member of, is
  * `GROUP_NOT_FOUND`; a group now that is not `expected` is `GROUP_CHANGED`; an account a project
  * still runs on is `ACCOUNT_IN_USE`, since that project would be left on another group's account.
+ * An account of a deleted group counts as one of no group, and its projects move with it.
  * Each refusal writes nothing.
  */
 export function createEngineAccountGroupHandler(
