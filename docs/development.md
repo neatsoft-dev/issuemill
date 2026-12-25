@@ -140,7 +140,7 @@ group, so a new test never skips silently. On a Woodpecker pull request, `deno t
 ([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without Woodpecker's variables,
 runs them all.
 
-Both tasks give each test group thirty minutes, including when you name files. GNU `timeout`
+Both tasks give each test group 45 minutes, including when you name files. GNU `timeout`
 stops the entire group with SIGKILL at the deadline. The runner prints the command
 that timed out and keeps the last output even in the short failure summary. It also names the tests
 that Deno reported running for over a minute and never finished, except where

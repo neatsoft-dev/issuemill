@@ -94,7 +94,7 @@ for (
       const runner = await Deno.readTextFile(new URL(`./test.ts`, import.meta.url))
       await Deno.writeTextFile(
         `${dir}/test.ts`,
-        runner.replace(`GROUP_SECONDS = 1800`, `GROUP_SECONDS = 1`).replace(
+        runner.replace(`GROUP_SECONDS = 2700`, `GROUP_SECONDS = 1`).replace(
           `if (import.meta.main)`,
           `GROUPS.splice(0, GROUPS.length, { flags: [], paths: ["${file}"] })
           if (import.meta.main)`,

@@ -762,7 +762,8 @@ export function checkFlags(env = (name: string) => Deno.env.get(name)): string[]
   return env(`CHECK_WORKSPACE_TYPES`) === `true` ? [`--no-check`] : []
 }
 
-const GROUP_SECONDS = 1800
+// Only a hung group should meet it: every integration file took 29 minutes on the busy CI host.
+const GROUP_SECONDS = 2700
 
 /** Bound the whole process group, including children that keep output pipes open. */
 export async function runGroup(
