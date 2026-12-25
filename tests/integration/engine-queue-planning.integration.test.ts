@@ -1598,7 +1598,7 @@ function readsOnly(fake: FakeGh): GitHub {
     `parent`,
     `isOpenIssue`,
     `isOpen`,
-    `inProgressSince`,
+    `labelledSince`,
     `claimActivity`,
     `ownOpenPulls`,
     `gateView`,

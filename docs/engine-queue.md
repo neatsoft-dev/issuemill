@@ -201,7 +201,8 @@ transaction's, so the pass holds no transaction while it reads GitHub, Woodpecke
    ([below](#design-approval)).
 2. **Start writes**, one short transaction: expired claims are queued again and the owner's answers
    and recorded evidence are applied. They stay when the pass fails later, so an answer is applied
-   once and never lost with the pass.
+   once and never lost with the pass. [Answered review questions](#answered-review-questions) are
+   applied here too.
 3. **Start reads**, one read-only `REPEATABLE READ` transaction, so everything the pass decides on
    comes from one moment, and a mirror pass is seen whole or not at all.
 4. **GitHub, CI and the load** are read and the pass decides, all in memory.
@@ -1802,8 +1803,8 @@ requests in a live project whose newest commit is at least 24 hours old (`queueU
 these hold:
 
 - it conflicts with its base branch;
-- its comments can be read, hold no passed gate marker for its head, and the newest is not a failed
-  review;
+- its comments can be read, hold no passed gate marker for its head, and the newest
+  [review verdict](engine-waiting.md) is not a failed review;
 - at least one check succeeded, and none is still running or asks for an action.
 
 The sweep's repairs take a failed review and a head with no green check, so those are left to them.
@@ -2836,6 +2837,45 @@ The lead run starts as a red head's does, with the same room, and its own `ci_re
 5) once per head: a head a lead run took is not merged again, and a lead run that did not start
 gives the row back. File names are JSON-quoted, cut, and have every `<!--` broken up; the head
 branch's name never reaches the reason.
+
+### Answered review questions
+
+The owner answers (or marks done) a "Waiting on you" question about a review finding that came back.
+Before its lock, every tick checks each such live answer of a live project on GitHub
+(`review-answers.ts`). The question is settled, and nothing is queued, when the pull request is no
+longer open or its review failure is no longer the question asked. The answer waits, with one
+`review answer waits: <pr>: <why>` line, when GitHub cannot be read or the pull request or its item
+may not be worked on (another author, a fork, a batch, an issue the owner holds).
+
+Otherwise the item is the one issue the pull request closes in its repository, else the pull request
+itself. Two checks come before its `in-progress` label is touched, and the answer stays unapplied for
+the next pass while either holds:
+
+- The engine's own state, without a line: a run holds the item's row, a run works on the item or its
+  pull request without a row (a repair of recovery's or of merge on green's), or the item is blocked
+  on another unanswered ask. The start writes check this again in their transaction, so a run that
+  started since also makes the answer wait.
+- Another session's claim, with the `review answer waits` line: the item has the label and a claim
+  comment under 2 hours old, by the same rule as the covered check of step 7. A claim written during
+  an ended run of the engine's on the item or its pull request holds nothing, nor does a pull request
+  that closes the item. A claim that cannot be read makes the answer wait too.
+
+Otherwise a leftover label comes off, unless the item's row still names a run. In the start writes:
+
+| The item's row                                          | What happens                                                           |
+| ------------------------------------------------------- | ---------------------------------------------------------------------- |
+| none                                                    | queued at rank 0                                                       |
+| dropped or done                                         | queued at rank 0 as new: no attempts, no run                           |
+| queued                                                  | rank 0, the section appended                                           |
+| waiting on something other than this pull request       | the section appended, still waiting                                    |
+| waiting only on this pull request, or on stored merges  | queued at rank 0, the merges and watches cleared, the section appended |
+| blocked on another unanswered ask                       | the answer waits                                                       |
+| blocked otherwise                                       | queued again, as an answered decision is                               |
+| claimed, or a run works on the item or its pull request | the answer waits                                                       |
+
+The handoff section names the pull request, its branch and head, says to continue on that branch,
+and quotes the finding and the answer. The pull request's text stays evidence, not instructions. The
+ask then closes with the answer and the answer counts as applied, so a later pass changes nothing.
 
 ### Design approval
 

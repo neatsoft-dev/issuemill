@@ -241,7 +241,7 @@ interface DoneAction {
  * Queues `issue`'s blocked item again as an answered decision's is, at rank 0 with `attempts` and
  * `run_id` kept, and `section` after its `handoff`. Answers whether a row changed.
  */
-async function requeue(
+export async function requeue(
   tx: postgres.TransactionSql,
   now: Date,
   issue: string,

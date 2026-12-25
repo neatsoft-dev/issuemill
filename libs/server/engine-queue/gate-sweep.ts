@@ -19,16 +19,13 @@ import { type GateView, type GitHub, OPEN_PULLS_MAX } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
 import { readPassPause } from "./own-settings.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
-import { ISSUE_REF, projectOf, TEXT_MAX, underRepo } from "./refs.ts"
+import { GATE_PASSED, ISSUE_REF, projectOf, TEXT_MAX, underRepo } from "./refs.ts"
 
 /** How often the gate sweep reads GitHub, at most: 10 minutes. */
 export const SWEEP_EVERY_MS = 10 * 60_000
 
 /** What starts every decision reason the gate sweep writes, and its lines. */
 const GATE_SOURCE = `gate-sweep`
-
-/** The marker a passed reviewer gate leaves in the owner's `<!-- agent -->` PR comment. */
-const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/
 
 /** A batch must land by merge commit, so the dispatcher must never squash it. */
 export const isBatch = (title: string, branch?: string) =>

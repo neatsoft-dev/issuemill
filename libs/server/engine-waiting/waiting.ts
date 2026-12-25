@@ -182,6 +182,14 @@ async function readAll(
         visible,
         now.getTime(),
       )
+      // A question asked again has a new label time. Read here, as no `gh` call runs inside the
+      // transaction, and only for an answered ask.
+      for (const row of rows) {
+        const label = ASK_LABELS[row.kind]
+        if (!label || !(await newestAsk(sql, row))?.answeredAt) continue
+        const since = await github.labelledSince(refOfUrl(row.url)!, label)
+        row.asked = new Date(since).toISOString()
+      }
       const synced = await sql.begin(async (tx) => {
         const changed = await saveWaiting(tx, project, rows)
         const complete = issues.length <= WAITING_ISSUES_LIMIT
@@ -296,11 +304,44 @@ const optionsOf = (row: WaitingItem) =>
 export const contextOf = (row: WaitingItem): string =>
   row.text === `` ? row.reason : `${row.text}\n\n${row.reason}`
 
+/** The label that makes an issue's row of each kind, whose time tells a new question apart. */
+const ASK_LABELS: Partial<Record<WaitingItem[`kind`], string>> = {
+  question: `needs-decision`,
+  manual: `manual`,
+}
+
+const sourceOf = (row: WaitingItem) => `github:${row.kind}:${row.url}`
+
+const questionOf = (row: WaitingItem) =>
+  clipQuestion(
+    row.kind === `gate-failed` || row.kind === `no-green-check` ? row.reason : row.title,
+  )
+
+/**
+ * The newest ask of `row`'s item, kind and question, whichever episode it is (a source that is
+ * `github:<kind>:<url>` or starts with that and `@`), and when the owner answered it, `null` while
+ * he has not. An undone answer is no answer.
+ */
+async function newestAsk(sql: postgres.Sql | postgres.TransactionSql, row: WaitingItem) {
+  const base = sourceOf(row)
+  const [ask] = await sql<{ source: string; answeredAt: Date | null }[]>`
+    SELECT a.source, coalesce(
+      (SELECT w.answered_at FROM ask_answers w WHERE w.ask_id = a.id AND w.undone_at IS NULL
+        ORDER BY w.answered_at DESC LIMIT 1), a.answered_at) AS "answeredAt"
+    FROM asks a
+    WHERE a.kind = ${row.kind} AND a.question = ${questionOf(row)}
+      AND (a.source = ${base} OR starts_with(a.source, ${`${base}@`}))
+    ORDER BY a.id DESC LIMIT 1`
+  return ask
+}
+
 /**
  * Mirror `project`'s current GitHub rows into `asks`, as the old engine's `syncGithubAsks` does:
  * a new row opens an ask sourced `github:<kind>:<url>`, one that went and came back while
- * unanswered opens again. A GitHub PR ask missing from `rows` closes; an issue's ask closes only
- * when `complete`, meaning the issue list was not cut.
+ * unanswered opens again. A row asked ({@link WaitingItem.asked}) after the owner answered the
+ * newest such ask opens a new one, sourced `github:<kind>:<url>@<asked time>`. A GitHub PR ask
+ * missing from `rows` closes; an issue's ask closes only when `complete`, meaning the issue list
+ * was not cut.
  * An unanswered ask takes the row's current options and context. An ask the owner answered stays
  * as it is: one answered on GitHub (`answered_at`) or on Now (a live, not undone `ask_answers`
  * row) neither opens again nor takes new options or context. An ask that would stay as it is is
@@ -326,10 +367,10 @@ export async function syncGithubAsks(
       (row.kind === `no-green-check` && !row.reason.startsWith(CI_APPROVAL)) ||
       (row.kind === `gate-failed` && !row.reason.startsWith(REVIEW_QUESTION))
     ) continue
-    const source = `github:${row.kind}:${row.url}`
-    const question = clipQuestion(
-      row.kind === `gate-failed` || row.kind === `no-green-check` ? row.reason : row.title,
-    )
+    const newest = await newestAsk(sql, row)
+    const again = newest?.answeredAt && row.asked && Date.parse(row.asked) > +newest.answeredAt
+    const source = again ? `${sourceOf(row)}@${row.asked}` : newest?.source ?? sourceOf(row)
+    const question = questionOf(row)
     keep.add(`${source}\n${question}`)
     const options = sql.json(optionsOf(row))
     const context = contextOf(row)

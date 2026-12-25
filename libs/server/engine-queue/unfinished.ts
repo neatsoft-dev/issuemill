@@ -95,10 +95,44 @@ const noteOf = ({ pr, view, since }: Idle) =>
   ].join(`\n\n`)
 
 /**
- * Queues `item` first with a handoff that names `idle`, and takes the head's once-`key`, in one
- * transaction. Answers false and changes nothing when `row` is no longer as it was read. A dropped
- * row starts clean, as a new one does.
+ * Queues `item` first as `UNFINISHED`, with `section` after its handoff: a new row, or `row` as it
+ * was read. A dropped or done row starts clean, as a new one does. Stored merges and watches go.
+ * Answers false and changes nothing when `row` is no longer as it was read. The caller's transaction
+ * holds it.
  */
+export async function queueFirst(
+  tx: postgres.TransactionSql,
+  { item, title, row, section, reason, at }: {
+    item: string
+    title: string
+    row: Pick<Row, `status` | `handoff` | `updatedAt`> | undefined
+    section: string
+    reason: string
+    at: Date
+  },
+): Promise<boolean> {
+  const clean = row?.status === QueueStatus.Dropped || row?.status === QueueStatus.Done
+  const handoff = handoffWith(clean ? null : row?.handoff ?? null, section)
+  const fresh = newItem(item, title, UNFINISHED, 0)
+  const { count } = row
+    ? await tx`
+      UPDATE queue_items SET title = ${title}, source = ${UNFINISHED}, rank = 0,
+        status = ${QueueStatus.Queued}, reason = ${reason}, waits_on = '{}',
+        handoff = ${handoff}, lease_until = NULL, updated_at = ${at}, watches = NULL,
+        merges = NULL, run_id = CASE WHEN ${clean}::boolean THEN NULL ELSE run_id END,
+        last_run_status = CASE WHEN ${clean}::boolean THEN NULL ELSE last_run_status END,
+        attempts = CASE WHEN ${clean}::boolean THEN 0 ELSE attempts END
+      WHERE issue = ${item} AND status = ${row.status} AND updated_at = ${row.updatedAt}`
+    : await tx`
+      INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason, handoff,
+        planned_at, updated_at)
+      VALUES (${fresh.id}, ${item}, ${fresh.project}, ${title}, ${UNFINISHED}, 0,
+        ${QueueStatus.Queued}, ${reason}, ${handoff}, ${at}, ${at})
+      ON CONFLICT (issue) DO NOTHING`
+  return count > 0
+}
+
+/** {@link queueFirst} with a handoff that names `idle`, taking the head's once-`key` with it. */
 const queue = (
   sql: postgres.Sql,
   key: string,
@@ -112,27 +146,9 @@ const queue = (
 ) =>
   sql.begin(async (tx) => {
     const reason = `its pull request ${idle.pr} has had no commit since ${idle.since}`
-    const dropped = row?.status === QueueStatus.Dropped
-    const handoff = handoffWith(dropped ? null : row?.handoff ?? null, noteOf(idle))
-    const fresh = newItem(item, title, UNFINISHED, 0)
-    const { count } = row
-      ? await tx`
-        UPDATE queue_items SET title = ${title}, source = ${UNFINISHED}, rank = 0,
-          status = ${QueueStatus.Queued}, reason = ${reason}, waits_on = '{}',
-          handoff = ${handoff}, lease_until = NULL, updated_at = ${at}, watches = NULL,
-          merges = NULL, run_id = CASE WHEN ${dropped}::boolean THEN NULL ELSE run_id END,
-          last_run_status = CASE WHEN ${dropped}::boolean THEN NULL ELSE last_run_status END,
-          attempts = CASE WHEN ${dropped}::boolean THEN 0 ELSE attempts END
-        WHERE issue = ${item} AND status = ${row.status} AND updated_at = ${row.updatedAt}`
-      : await tx`
-        INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason, handoff,
-          planned_at, updated_at)
-        VALUES (${fresh.id}, ${item}, ${fresh.project}, ${title}, ${UNFINISHED}, 0,
-          ${QueueStatus.Queued}, ${reason}, ${handoff}, ${at}, ${at})
-        ON CONFLICT (issue) DO NOTHING`
-    if (!count) return false
+    if (!await queueFirst(tx, { item, title, row, section: noteOf(idle), reason, at })) return false
     await tx`INSERT INTO recovery_claims (key, at) VALUES (${key}, ${at})`
-    await announceEngineChange(tx, count)
+    await announceEngineChange(tx, 1)
     return true
   })
 

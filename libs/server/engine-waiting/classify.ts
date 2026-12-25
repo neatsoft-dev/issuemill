@@ -8,7 +8,7 @@
  */
 import type { DecisionOption } from "@domain/engine"
 import { checkState, type WaitingIssue, type WaitingPull } from "@server/engine-queue/github.ts"
-import { TEXT_MAX } from "@server/engine-queue/refs.ts"
+import { GATE_PASSED, TEXT_MAX } from "@server/engine-queue/refs.ts"
 import { install } from "@server/engine-settings/install.ts"
 
 /** An owner PR with no passing check is listed once it has not changed for this long. */
@@ -39,6 +39,11 @@ export interface WaitingItem {
   options: DecisionOption[]
   /** What a `manual` or `question` issue's body asks of the owner ({@link askText}); else empty. */
   text: string
+  /**
+   * When the owner was last asked, ISO: a `gate-failed`'s newest verdict, or the time a `question`'s
+   * or `manual`'s issue got its label, which the tick reads only once that ask is answered.
+   */
+  asked?: string
 }
 
 /** The longest {@link askText}, in characters, before it is cut with an ellipsis. */
@@ -61,6 +66,7 @@ export const outsideReason = (login: string): string =>
 /** Only a verdict line counts. A mention of an earlier failure is not a new refusal. */
 const FAILURE =
   /^(?:#{1,6} +)?(?:the )?(?:(?:reviewer gate|review|gate) failed|(?:(?:reviewer verdict|verdict|re-review|security review|design review): *)?needs-fix)\b/i
+const PASS = /^(?:#{1,6} +)?(?:the )?(?:reviewer gate|review|gate) passed\b/i
 const verdictText = (body: string) =>
   body.slice(0, TEXT_MAX).trimStart().replace(/^<!-- agent -->/, ``).trimStart().replaceAll(
     `**`,
@@ -74,25 +80,42 @@ export function saysGateFailed(body: string): boolean {
 export const CI_APPROVAL = `Approve the CI run for `
 export const REVIEW_QUESTION = `Which change should resolve the repeated review finding`
 
-/** Only two distinct, successive refusals naming the same cause warrant an owner question. */
-export function reviewFailure(
-  comments: readonly {
-    author: WaitingPull[`author`]
-    body: string
-    createdAt?: string
-  }[],
-): string | null {
-  const [last, previous] = comments.slice(-2).reverse()
-  const refused = (comment: typeof last) =>
-    comment?.author?.login === install().owner &&
-    comment.body.trimStart().startsWith(`<!-- agent -->`) && saysGateFailed(comment.body)
-  if (!refused(last)) return null
+/** A PR comment, as much of it as a review verdict needs. */
+interface ReviewComment {
+  author: WaitingPull[`author`]
+  body: string
+  createdAt?: string
+}
+
+/**
+ * The reviewer's verdicts among `comments`, oldest first: the owner's `<!-- agent -->` comments that
+ * refuse ({@link saysGateFailed}) or pass (a gate marker or a passed verdict line). Every other
+ * comment, a posted owner answer included, is left out.
+ */
+const verdicts = <T extends ReviewComment>(comments: readonly T[]) =>
+  comments.filter(({ author, body }) =>
+    author?.login === install().owner && body.trimStart().startsWith(`<!-- agent -->`) &&
+    (saysGateFailed(body) || PASS.test(verdictText(body)) ||
+      GATE_PASSED.test(body.slice(0, TEXT_MAX)))
+  )
+
+/** The newest verdict among `comments`, or `undefined` when none of them is one. */
+export const newestVerdict = <T extends ReviewComment>(comments: readonly T[]) =>
+  verdicts(comments).at(-1)
+
+/**
+ * The reason a PR waits for its failed review, or `null` when its newest verdict is a pass or it has
+ * none. Only two distinct, successive refusals naming the same cause warrant an owner question.
+ */
+export function reviewFailure(comments: readonly ReviewComment[]): string | null {
+  const [last, previous] = verdicts(comments).slice(-2).reverse()
+  if (!last || !saysGateFailed(last.body)) return null
   const cause = (body: string) =>
     verdictText(body).replace(FAILURE, ``)
       .match(/^\s*[:—-]\s*([^\n]+)/)?.[1].trim()
   const finding = cause(last.body)
   if (
-    finding && refused(previous) && previous.createdAt !== last.createdAt &&
+    finding && previous && saysGateFailed(previous.body) && previous.createdAt !== last.createdAt &&
     finding === cause(previous.body)
   ) {
     return `${REVIEW_QUESTION} “${finding}”?`
@@ -218,8 +241,8 @@ const hasLabel = (issue: WaitingIssue, name: string) => issue.labels.some((l) =>
  * The rows that wait on the owner among one repository's open issues and PRs, at most one per item.
  * An outsider's item is listed as `outside` whatever its labels. An owner's issue labelled `manual`
  * is `manual`, else one labelled `needs-decision` is `question`, with the options its body names
- * ({@link parseOptions}). An owner's PR whose newest comment is the owner account's
- * `<!-- agent -->` comment saying the gate failed is `gate-failed`; else one with no successful
+ * ({@link parseOptions}). An owner's PR whose newest verdict ({@link reviewFailure}) is a refusal is
+ * `gate-failed`; else one with no successful
  * check that has not changed for {@link IDLE_PR_MS} is `no-green-check`.
  */
 export function classify(
@@ -269,10 +292,11 @@ export function classify(
       row(pr, `no-green-check`, `${CI_APPROVAL}${refOfUrl(pr.url)}`, pr.updatedAt)
       continue
     }
-    const last = (pr.comments ?? []).at(-1)
     const failure = reviewFailure(pr.comments ?? [])
-    if (last && failure) {
-      row(pr, `gate-failed`, failure, last.createdAt)
+    if (failure) {
+      const { createdAt } = newestVerdict(pr.comments ?? [])!
+      row(pr, `gate-failed`, failure, createdAt)
+      rows.at(-1)!.asked = createdAt
       continue
     }
     const green = (pr.statusCheckRollup ?? []).some((check) => checkState(check) === `SUCCESS`)

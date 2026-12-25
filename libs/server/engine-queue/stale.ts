@@ -76,7 +76,7 @@ async function isStale(github: GitHub, ref: string, issue: Issue, now: Date): Pr
   const since = now.getTime() - STALE_CLAIM_MS
   // Adding a label updates the issue, so an issue this old has a label this old.
   if (!(Date.parse(updatedAt) < since)) {
-    reads.label ??= await github.inProgressSince(ref)
+    reads.label ??= await github.labelledSince(ref, `in-progress`)
   }
   const labelLive = reads.label !== undefined && !(reads.label < since)
   if (!labelLive) reads.activity ??= await github.claimActivity(ref)

@@ -30,8 +30,14 @@ Each open item gives at most one row:
 | `outside`        | Its author is not `ENGINE_OWNER`, whatever its labels                                            | Opened               |
 | `manual`         | The owner's issue labelled `manual`                                                       | Last update          |
 | `question`       | The owner's issue labelled `needs-decision`, with the options its body names              | Last update          |
-| `gate-failed`    | The owner's PR whose newest comment is the owner account's `<!-- agent -->` comment saying the gate or review failed | That comment         |
+| `gate-failed`    | The owner's PR whose newest review verdict (below) says the gate or review failed         | That verdict         |
 | `no-green-check` | Any other owner PR with no successful check and no update for an hour                    | Last update          |
+
+A review verdict is a comment by the owner account that starts `<!-- agent -->` and says the gate
+or review failed, or passed (a `<!-- gate-passed <head> -->` marker, or a line that starts with
+"Reviewer gate passed", "Review passed" or "Gate passed"). Every other comment is skipped, so a
+progress note or an answer posted on the pull request leaves the last verdict standing. A refusal is
+repeated when the verdict just before it names the same finding.
 
 A question's options are the list items `A` to `E` under "What I suggest" (else anywhere in the
 body) with a "My pick: X" line, the pick first. Fewer than two, a repeated letter or no pick among
@@ -93,7 +99,11 @@ A mention of a failure on main is not a review verdict. Other rows open asks of 
 `github:<kind>:<url>`, with the project (the repository's name), the issue (`owner/repo#n` of the
 URL), the title as the question, the options and the URL. Its context is the body's text above,
 a blank line and the reason, or the reason alone when the body gives none. A new row opens an
-ask. One that went and came back while unanswered opens again. A missing PR ask closes; when the
+ask. One that went and came back while unanswered opens again. After the owner answers, the same
+question is asked again, under the source `github:<kind>:<url>@<asked time>`, only when it was asked
+after the answer: a newer refusal of the pull request, or `needs-decision` or `manual` put on the
+issue again. The label's time is read from the issue's timeline, and a failed read keeps the
+repository's old rows and asks. A missing PR ask closes; when the
 PR list is cut, only after the individual checks. A missing issue ask closes unless the issue list
 is cut. If either list is cut, the tick names the repository and the cut lists in `errors` and in
 the check's `error`, so Now says that items may be missing. Visible rows still open or update asks.

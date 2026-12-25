@@ -23,7 +23,10 @@ export const mayWorkOn = (
   labels?.some(({ name }) => OWNER_LABELS.includes(name)) === false
 
 /** Whether an open ask on one of `refs`, in any case, waits on the owner. */
-export const hasOpenAsk = async (sql: postgres.Sql, refs: readonly string[]) =>
+export const hasOpenAsk = async (
+  sql: postgres.Sql | postgres.TransactionSql,
+  refs: readonly string[],
+) =>
   (await sql`SELECT 1 FROM asks WHERE lower(issue) = ANY(${
     refs.map((ref) => ref.toLowerCase())
   }::text[])

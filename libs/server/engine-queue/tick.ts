@@ -25,6 +25,7 @@ import {
   closeSessionAsks,
   readyAnswers,
 } from "./answered.ts"
+import { applyReviewAnswers, readyReviewAnswers, type ReviewAnswer } from "./review-answers.ts"
 import { reopenRefused } from "./design-approval.ts"
 import {
   anyIssueClosed,
@@ -603,10 +604,12 @@ async function startWrites(
   tx: postgres.TransactionSql,
   now: Date,
   ready: ReadonlySet<string>,
+  reviews: readonly ReviewAnswer[],
 ): Promise<string[]> {
   const lines = [
     ...(await expireClaims(tx, now)).map((issue) => `lease expired: ${issue}`),
     ...await applyAnswers(tx, now, ready),
+    ...await applyReviewAnswers(tx, now, reviews),
     ...await applyDone(tx, now, ready),
     ...await applyEvidence(tx, now, ready),
     ...await closeSessionAsks(tx, now),
@@ -677,9 +680,10 @@ async function startPass(
   ready: ReadonlySet<string>,
   found: Parameters<typeof adoptGates>[1],
   dry: boolean,
+  reviews: readonly ReviewAnswer[] = [],
 ): Promise<Start> {
   if (!dry) {
-    const lines = await sql.begin((tx) => startWrites(tx, now, ready)) as string[]
+    const lines = await sql.begin((tx) => startWrites(tx, now, ready, reviews)) as string[]
     const read = await sql.begin(
       `ISOLATION LEVEL REPEATABLE READ READ ONLY`,
       (tx) => startReads(tx, now, found),
@@ -687,7 +691,7 @@ async function startPass(
     return { lines, ...read }
   }
   return await sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx): Promise<never> => {
-    const lines = await startWrites(tx, now, ready)
+    const lines = await startWrites(tx, now, ready, reviews)
     throw new DryPass({ lines, ...await startReads(tx, now, found) })
   }).catch((error) => {
     if (error instanceof DryPass) return error.start
@@ -723,10 +727,14 @@ async function onePass(
     ? { ready: new Set<string>(), lines: [] }
     : await readyAnswers(deps.sql, deps.github)
   lines.push(...answers.lines)
+  const reviews = dry
+    ? { ready: [], lines: [] }
+    : await readyReviewAnswers(deps.sql, deps.github, now)
+  lines.push(...reviews.lines)
   const run = async (): Promise<TickResult> => {
     // Before any row is read, as it rewrites reasons without a new `updated_at`.
     if (!dry) lines.push(...await reopenRefused(deps.sql, deps.github))
-    const start = await startPass(deps.sql, now, answers.ready, swept.found, dry)
+    const start = await startPass(deps.sql, now, answers.ready, swept.found, dry, reviews.ready)
     const { live, inputs, records, streaks, rows, versions, carry } = start
     lines.push(...start.lines)
     decisions.push(...start.decisions)

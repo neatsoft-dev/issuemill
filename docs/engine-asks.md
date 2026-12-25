@@ -188,7 +188,8 @@ a comment on its issue, when that issue is the owner's and the ask is neither `o
 `injection`, and takes `needs-decision` off it
 ([engine-queue.md](engine-queue.md#answers-posted-on-github)); the old engine commented on a run's
 pull request instead. It also applies the answer to one of the new engine's own decisions: it closes
-the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions); a design
+the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions); a repeated
+review finding queues its pull request's item, [there](engine-queue.md#answered-review-questions); a design
 issue's run still needs an Approve to end `done`, see [Design
 approval](engine-queue.md#design-approval)), and a Mark done of a blocked item or of a run's own
 action queues that item again ([engine-queue.md](engine-queue.md#marked-done)).

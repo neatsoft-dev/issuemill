@@ -31,7 +31,7 @@ const NAMED = 5
  */
 export function coveredReason(
   activity: ClaimActivity,
-  ended: readonly EndedRun[],
+  ended: readonly Pick<EndedRun, `startedAt` | `endedAt`>[],
   now: Date,
 ): string | null {
   // NaN is inside no run, so a date that cannot be read is never the engine's own.

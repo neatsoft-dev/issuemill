@@ -586,9 +586,9 @@ Deno.test(`hostile handoff text that names no pull request asks gh nothing`, asy
 
 Deno.test(`the claim's time is the latest in-progress label over every timeline page, else 0`, async () => {
   const { fake, github } = setup()
-  expect(await github.inProgressSince(REF)).toBe(0)
+  expect(await github.labelledSince(REF, `in-progress`)).toBe(0)
   fake.labeled.set(REF, [[`2026-11-01T00:00:00Z`], [], [`2026-11-03T00:00:00Z`, `not a time`]])
-  expect(await github.inProgressSince(REF)).toBe(Date.parse(`2026-11-03T00:00:00Z`))
+  expect(await github.labelledSince(REF, `in-progress`)).toBe(Date.parse(`2026-11-03T00:00:00Z`))
   expect(fake.calls.at(-1)?.slice(0, 4)).toEqual([
     `gh`,
     `api`,
@@ -596,7 +596,13 @@ Deno.test(`the claim's time is the latest in-progress label over every timeline 
     `--paginate`,
   ])
   fake.raw.set(`api repos/acme/shop/issues/3/timeline?per_page=100 --paginate --jq`, `[1]\n`)
-  await expect(github.inProgressSince(REF)).rejects.toThrow(`unexpected shape`)
+  await expect(github.labelledSince(REF, `in-progress`)).rejects.toThrow(`unexpected shape`)
+})
+
+Deno.test(`the in-progress label read quotes any label as a jq string`, async () => {
+  const { fake, github } = setup()
+  await github.labelledSince(REF, `a" or true or "\\(env)`)
+  expect(fake.calls.at(-1)?.at(-1)).toContain(`.label.name == "a\\" or true or \\"\\\\(env)")`)
 })
 
 const MERGE_VIEW = {

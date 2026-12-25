@@ -942,9 +942,12 @@ export type Redelivery =
   | { kind: Redelivered.Sent; delivery: string }
   | { kind: Redelivered.Nothing | Redelivered.Refused; why: string }
 
-/** The `--jq` filter that prints, per timeline page, when `in-progress` was added, as a list. */
-const LABELED_JQ =
-  `[.[] | select(.event == "labeled" and .label.name == "in-progress") | .created_at]`
+/**
+ * The `--jq` filter that prints, per timeline page, when `label` was added, as a list. A JSON string
+ * is a jq string literal that holds no interpolation, so no label can change the filter.
+ */
+const labeledJq = (label: string) =>
+  `[.[] | select(.event == "labeled" and .label.name == ${JSON.stringify(label)}) | .created_at]`
 const Times = type(`string[]`)
 
 /** What `gh pr checks --json bucket` prints: anything else counts as no check running. */
@@ -1150,8 +1153,8 @@ export interface GitHub {
   isOpen(ref: string): Promise<boolean>
   /** A repository's open pull requests, at most 100. */
   openPullRequests(repo: string): Promise<PullRequest[]>
-  /** When `ref` last got its `in-progress` label, in milliseconds; 0 when its timeline shows none. */
-  inProgressSince(ref: string): Promise<number>
+  /** When `ref` last got the label `label`, in milliseconds; 0 when its timeline shows none. */
+  labelledSince(ref: string, label: string): Promise<number>
   /** Open issues with bodies, up to WAITING_ISSUES_LIMIT plus one. */
   waitingIssues(repo: string): Promise<WaitingIssue[]>
   /** Open pull requests with checks and comments, up to WAITING_PULLS_LIMIT plus one. */
@@ -1720,7 +1723,7 @@ export function ghCli(exec: Exec): GitHub {
         ],
         PullRequest.array(),
       ),
-    async inProgressSince(ref) {
+    async labelledSince(ref, label) {
       const [repo, n] = parts(ref)
       const pages = await run(
         [
@@ -1728,7 +1731,7 @@ export function ghCli(exec: Exec): GitHub {
           `repos/${repo}/issues/${n}/timeline?per_page=100`,
           `--paginate`,
           `--jq`,
-          LABELED_JQ,
+          labeledJq(label),
         ],
         Times,
         true,

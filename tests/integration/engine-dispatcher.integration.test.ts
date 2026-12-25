@@ -3472,6 +3472,11 @@ Deno.test(`recovery runs a finished sweep again only three hours after its start
 Deno.test(`recovery skips a PR only with no files, no checks and no failed review`, async () => {
   const review = { author: { login: `acme` }, createdAt: NOW.toISOString() }
   const failed = { ...review, body: `<!-- agent -->\nReviewer gate failed: Lost edits` }
+  const note = {
+    ...review,
+    createdAt: FUTURE.toISOString(),
+    body: `<!-- agent -->\nProgress: the fix is half done.`,
+  }
   const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: `x` }
   const rows = [
     { name: `empty`, files: [], starts: 0 },
@@ -3479,6 +3484,12 @@ Deno.test(`recovery skips a PR only with no files, no checks and no failed revie
     { name: `one file`, files: [`a.ts`], starts: 1 },
     { name: `unread files`, starts: 1 },
     { name: `failed review`, files: [], changes: { comments: [failed] }, starts: 1 },
+    {
+      name: `failed review, then a progress note`,
+      files: [],
+      changes: { comments: [failed, note] },
+      starts: 1,
+    },
     { name: `red check`, files: [], changes: { statusCheckRollup: [red] }, starts: 1 },
   ]
   for (const { name, files, changes, repaired, starts } of rows) {
@@ -3497,7 +3508,7 @@ Deno.test(`recovery skips a PR only with no files, no checks and no failed revie
       const claims = await sql`SELECT key FROM recovery_claims WHERE key <> 'sweep'`
       expect({ name, starts: started.length, acts: acts.map((r) => r.act), claims: [...claims] })
         .toEqual({ name, starts, acts: starts ? [RedAct.Lead] : seeded, claims: [] })
-      if (name === `failed review`) {
+      if (name.startsWith(`failed review`)) {
         expect(started[0].brief).toContain(`Repair the failed review`)
       }
     })
@@ -4456,6 +4467,12 @@ for (
     [`has unreadable comments`, { comments: null }],
     [`has a failed review as its newest comment`, {
       comments: [ownerComment(`Reviewer gate failed: Lost edits`)],
+    }],
+    [`has a failed review with a later progress note`, {
+      comments: [
+        ownerComment(`Reviewer gate failed: Lost edits`),
+        ownerComment(`Progress: the fix is half done.`),
+      ],
     }],
     [`has no checks`, { statusCheckRollup: [] }],
     [`has only a failed check`, { statusCheckRollup: [check(`FAILURE`)] }],

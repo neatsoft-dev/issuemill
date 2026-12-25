@@ -622,3 +622,6 @@ export function pullHolds(
     !pull.closes.some((ref) => canon(ref).toLowerCase() === own.toLowerCase())
   ).map(([ref]) => ref).sort()
 }
+
+/** The marker a passed reviewer gate leaves in the owner's `<!-- agent -->` PR comment. */
+export const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/

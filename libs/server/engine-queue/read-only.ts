@@ -25,7 +25,7 @@ export const GITHUB_READS = [
   `isOpenIssue`,
   `isOpen`,
   `openPullRequests`,
-  `inProgressSince`,
+  `labelledSince`,
   `claimActivity`,
   `waitingIssues`,
   `waitingPulls`,
