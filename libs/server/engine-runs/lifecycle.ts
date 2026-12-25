@@ -1105,7 +1105,7 @@ export async function finish(
     try {
       await deps.settle(ended, designRefused)
     } catch (error) {
-      // As with the asks: the run stays closed, and the item's lease brings it back.
+      // As with the asks: the run stays closed; the dispatcher settles it later (`settle-ended.ts`).
       settleError = `the run's queue item was not settled: ${(error as Error).message}`
         .slice(0, 300)
       await addEvent(deps.sql, id, RunEventKind.Error, settleError, deps.now())

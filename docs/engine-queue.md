@@ -2463,12 +2463,19 @@ whose pull request passed its gate; that row starts nothing and changes no queue
 | The start throws                  | Stays claimed, because the unit may be running                 |
 | The dispatcher dies before a unit | Stays claimed until the lease passes, then one failed attempt  |
 | The lease passes, the run runs    | Stays claimed                                                  |
-| The lease passes, the run is over | One failed attempt with the reason `lease expired`             |
+| The lease passes, the run is over | Settled late, else one failed attempt (`lease expired`), below |
 | The run ends                      | Moves as the next table says                                   |
 
 Every tick expires claims first, right after its lock and also while paused, and logs one
 `lease expired: <issue>` line per item. A claim whose run has no row in `runs` counts as not
-running. A failed start and an expired lease both keep the item's `run_id`, so a lead's
+running.
+
+A run can end while its item stays claimed, because `finish` failed or was killed before the item
+moved. Each dispatcher pass, also while paused, settles such a run from its stored answer before the
+tick (`settle-ended.ts`), once it ended 13 minutes (`STOP_TIMEOUT_SEC`) ago; until then its claim
+does not expire. A failed try is an `Error` event `the ended run's item was not settled: …` on the
+run. The claim still expires when its lease passes, and after 20 failed tries the run is not tried
+again. A failed start and an expired lease both keep the item's `run_id`, so a lead's
 `in-progress` label still on the issue stays this item's own claim and the next pass does not drop
 the item and its handoff. The next claim replaces the `run_id`.
 
@@ -2562,7 +2569,7 @@ a waiting one not against what it waits on), and a queued one tells the tick tha
 is not read as a claim nobody holds ([spy4x/issuemill#1651](https://github.com/spy4x/issuemill/issues/1651)).
 The update is conditional on the claim: a second call, or a run that holds
 no claimed item, changes nothing. A failure to settle is an `Error` event on the run (`finish`) or a
-log line (the sweep), the run stays closed, and the lease brings the item back.
+log line (the sweep), the run stays closed, and a later pass settles the item ([Claims](#claims)).
 
 A run's answer is written by a model, so each field is capped before it is stored: a handoff and a
 reason at 65,536 characters, `waits_on` at 20 different references of at most 240 characters, and

@@ -131,7 +131,8 @@ boot (the `btime` of `/proc/stat`), else `failed`. A `stopped` run counts toward
 the row leaves it `stopped` after a stop or a restart, else `failed`, with the cost stored already
 or else the stored estimate. The End event says
 `unit gone without finish`. A row under a minute old, or one whose unit systemd cannot report,
-stays `running`.
+stays `running`. The dispatcher also settles an ended run whose queue item is still claimed
+([engine-queue.md](engine-queue.md#claims)).
 
 `start` takes:
 

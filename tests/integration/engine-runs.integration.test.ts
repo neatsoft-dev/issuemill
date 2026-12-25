@@ -25,7 +25,19 @@ import {
 import { freezeMeter } from "@server/engine-runs/freeze-meter.ts"
 import { ingest } from "@server/engine-runs/ingest.ts"
 import { main as cliMain } from "@server/engine-runs/cli.ts"
-import { LEAD_DEADLINE_SEC, leadInput, NO_WHY, readOwnPause } from "@server/engine-queue/+lib.ts"
+import {
+  expireClaims,
+  ghCli,
+  LEAD_DEADLINE_SEC,
+  leadInput,
+  NO_WHY,
+  QueueStatus,
+  readOwnPause,
+  settleEndedRuns,
+  settleRun,
+} from "@server/engine-queue/+lib.ts"
+import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import { NO_FACTS } from "@server/engine-queue/testing/inputs.ts"
 import {
   accountOutsideGroup,
@@ -4631,5 +4643,43 @@ Deno.test(`the supervisor stops a run at its deadline, a freeze left out`, async
     expect(event.detail.startsWith(DEADLINE_STOP)).toBe(true)
     // The run has 300 s of its own, after an hour frozen.
     expect(event.at.getTime() - T0.getTime()).toBeGreaterThanOrEqual(60 * MINUTE_MS + 300_000)
+  })
+})
+
+Deno.test(`a run whose settle step failed takes its own answer on a later pass`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.claude.run = (events) => {
+      w.files.append(events, `${resultLine()}\n`)
+      return 0
+    }
+    const id = await started(w)
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
+        lease_until, planned_at, updated_at)
+      VALUES (${uuidV7()}, 'acme/shop#1', 'shop', 'Fix it', 'p1', 1, ${QueueStatus.Claimed}, ${id},
+        ${T0}, ${T0}, ${T0})`
+    await supervise(w.deps, id)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    w.settle.run = () => Promise.reject(new Error(`database down`))
+    await finish(w.deps, id)
+
+    w.settle.run = (run) =>
+      settleRun({
+        sql,
+        github: { ...ghCli(fakeGh().exec), isOpen: () => Promise.resolve(false) },
+        now: w.deps.now,
+        push: w.deps.push,
+      }, run)
+    // Past the lease too, so only the settle can keep the claim from expiring.
+    w.clock.at += STOP_TIMEOUT_SEC * 1000
+    await settleEndedRuns(w.deps)
+    expect(await sql.begin((tx) => expireClaims(tx, w.deps.now()))).toEqual([])
+    const [item] = await sql`SELECT status, attempts, reason, last_run_status FROM queue_items`
+    expect(item).toEqual({
+      status: QueueStatus.Done,
+      attempts: 0,
+      reason: ANSWER.summary,
+      last_run_status: RunStatus.Done,
+    })
   })
 })

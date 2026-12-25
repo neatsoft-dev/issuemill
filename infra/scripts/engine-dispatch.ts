@@ -77,6 +77,7 @@ import {
   runtimeScratchFiles,
   saveAccounts,
   scrubbedRun,
+  settleEndedRuns,
   type StarterDeps,
   startingPass,
   sweptRepos,
@@ -220,6 +221,7 @@ function hostStarter(
     readThreads: (repo) => github.ownIssueThreads(repo),
     closeDeadRuns: async () => {
       await activeRuns(engine)
+      await settleEndedRuns(engine)
     },
     signals: hostSignals(),
     openLessons: () => lessonKinds(sql, BRIEF_LESSON_KINDS),

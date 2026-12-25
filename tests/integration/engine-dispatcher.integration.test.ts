@@ -55,6 +55,8 @@ import {
   saveUnlessChanged,
   type ScratchPorts,
   type SettleDeps,
+  type SettleEndedDeps,
+  settleEndedRuns,
   settleRun,
   sqlMarks,
   startDecided,
@@ -692,8 +694,8 @@ async function queueRow(
 }
 
 /** Adds a row to the new engine's `runs` in `status`. */
-async function runRow(sql: postgres.Sql, id: string, status: RunStatus) {
-  const ended = status === RunStatus.Running ? null : NOW
+async function runRow(sql: postgres.Sql, id: string, status: RunStatus, endedAt = NOW) {
+  const ended = status === RunStatus.Running ? null : endedAt
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
       max_turns, started_at, ended_at, status)
     VALUES (${id}, 'lead', 3, 'opus', 'medium', '/home/u/sync/code', 600, 1000000, 10, ${NOW},
@@ -710,6 +712,9 @@ async function startedRow(sql: postgres.Sql, issue: string | undefined, at: Date
 const expire = (sql: postgres.Sql, at = NOW) => sql.begin((tx) => expireClaims(tx, at))
 
 const PAST = new Date(NOW.getTime() - 1)
+/** The latest end a run may have for its claim to be settled or expired at {@link NOW}. */
+const GRACE_END = new Date(NOW.getTime() - STOP_TIMEOUT_SEC * 1000)
+const LONG_ENDED = new Date(GRACE_END.getTime() - 60_000)
 const FUTURE = new Date(NOW.getTime() + 1)
 
 /** Every column a run's end writes on `ISSUE`'s row. */
@@ -1511,7 +1516,7 @@ const expired = (runId: string) => ({
 Deno.test(`a claim past its lease whose run ended is queued again`, async () => {
   await withSchema(async (sql) => {
     const id = uuidV7()
-    await runRow(sql, id, RunStatus.Failed)
+    await runRow(sql, id, RunStatus.Failed, LONG_ENDED)
     await queueRow(sql, QueueStatus.Claimed, id, PAST)
     expect(await expire(sql)).toEqual([ISSUE])
     expect(await claimOf(sql)).toEqual(expired(id))
@@ -2480,7 +2485,8 @@ Deno.test(`a pass closes dead runs before its tick, so their claims expire in th
     const closing: StarterDeps = {
       ...deps,
       closeDeadRuns: async () => {
-        await sql`UPDATE runs SET status = ${RunStatus.Failed}, ended_at = ${NOW} WHERE id = ${id}`
+        await sql`UPDATE runs SET status = ${RunStatus.Failed}, ended_at = ${LONG_ENDED}
+          WHERE id = ${id}`
       },
     }
     const log = await passAt(sql, NOW, closing)
@@ -6103,5 +6109,310 @@ Deno.test(`a step stopped by the dispatcher's signal does not throw`, async () =
     stop.abort()
     const { step } = await watchedShop(sql, ghCli(gatePassedGh().exec), stop.signal)
     await step()
+  })
+})
+
+/** An answer that parks a run with a handoff and one merge. */
+const PARKED = {
+  subtype: `success`,
+  status: `parked`,
+  summary: `S`,
+  handoff: `H`,
+  merge: [{ pr: GATE_PR, head: GATE_HEAD }],
+}
+
+/**
+ * What `settleEndedRuns` reads at {@link NOW}, settling through the real `settleRun`; `calls` holds
+ * each run it settled and the refusal it passed.
+ */
+function endedDeps(sql: postgres.Sql, over: Partial<SettleEndedDeps> = {}) {
+  const calls: [string, string | null][] = []
+  const logged: string[] = []
+  const settle: SettleEndedDeps[`settle`] = (run, refusal = null) =>
+    settleRun(
+      {
+        sql,
+        github: { ...ghCli(fakeGh().exec), isOpen: () => Promise.resolve(true) },
+        now: () => NOW,
+        push: noPush,
+      },
+      run,
+      refusal,
+    )
+  const deps: SettleEndedDeps = {
+    sql,
+    now: () => NOW,
+    log: (line) => logged.push(line),
+    designGate: () => Promise.resolve(null),
+    ...over,
+    settle: (run, refusal) => {
+      calls.push([run.id, refusal ?? null])
+      return (over.settle ?? settle)(run, refusal)
+    },
+  }
+  return { deps, calls, logged, settle }
+}
+
+/** Adds a run that ended `status` with `result` at `endedAt`. */
+async function endedRun(
+  sql: postgres.Sql,
+  status: RunStatus,
+  result: Record<string, unknown> | null = PARKED,
+  endedAt = LONG_ENDED,
+) {
+  const id = uuidV7()
+  await runRow(sql, id, status, endedAt)
+  await sql`UPDATE runs SET result = ${result === null ? null : sql.json(result as never)}
+    WHERE id = ${id}`
+  return id
+}
+
+/** The Error events of run `id`, as their details. */
+const errorsOf = async (sql: postgres.Sql, id: string) =>
+  (await sql<{ detail: string }[]>`SELECT detail FROM run_events
+    WHERE run_id = ${id} AND kind = ${RunEventKind.Error} ORDER BY id`).map((row) => row.detail)
+
+/** `ISSUE`'s row, claimed by run `id` with a lease until `leaseUntil`. */
+const claimedBy = (sql: postgres.Sql, id: string, leaseUntil = FUTURE) =>
+  queueRow(sql, QueueStatus.Claimed, id, leaseUntil)
+
+Deno.test(`an ended run's claimed item takes the run's own answer`, async () => {
+  await withSchema(async (sql) => {
+    const id = await endedRun(sql, RunStatus.Parked)
+    await claimedBy(sql, id)
+    await settleEndedRuns(endedDeps(sql).deps)
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Queued,
+      handoff: `H`,
+      attempts: 0,
+      rank: 0,
+      merges: [{ pr: GATE_PR, head: GATE_HEAD }],
+      last_run_status: RunStatus.Parked,
+      lease_until: null,
+    })
+  })
+})
+
+Deno.test(`a pass settles an ended run before its passed lease can expire it`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    // No merge, so the tick starts the settled item again and ends the pass with its own line.
+    const id = await endedRun(sql, RunStatus.Parked, { ...PARKED, merge: [] })
+    await claimedBy(sql, id, PAST)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const settling = endedDeps(sql)
+    const log = await passAt(sql, NOW, {
+      ...deps,
+      closeDeadRuns: () => settleEndedRuns(settling.deps),
+    })
+    expect(log.join(`\\n`)).not.toContain(`lease expired`)
+    expect(await settledOf(sql)).toMatchObject({
+      attempts: 0,
+      handoff: `H`,
+      last_run_status: RunStatus.Parked,
+    })
+  })
+})
+
+Deno.test(`a run that ended within the stop timeout is left to its finish, lease passed or not`, async () => {
+  await withSchema(async (sql) => {
+    const id = await endedRun(sql, RunStatus.Parked, PARKED, new Date(GRACE_END.getTime() + 1))
+    await claimedBy(sql, id, PAST)
+    const { deps, calls } = endedDeps(sql)
+    await settleEndedRuns(deps)
+    expect(calls).toEqual([])
+    expect(await expire(sql)).toEqual([])
+    expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
+  })
+})
+
+Deno.test(`a run that ended exactly the stop timeout ago is settled`, async () => {
+  await withSchema(async (sql) => {
+    const id = await endedRun(sql, RunStatus.Parked, PARKED, GRACE_END)
+    await claimedBy(sql, id)
+    const { deps, calls } = endedDeps(sql)
+    await settleEndedRuns(deps)
+    expect(calls).toEqual([[id, null]])
+  })
+})
+
+Deno.test(`a claim whose run ended exactly the stop timeout ago can expire`, async () => {
+  await withSchema(async (sql) => {
+    const id = await endedRun(sql, RunStatus.Parked, PARKED, GRACE_END)
+    await claimedBy(sql, id, PAST)
+    expect(await expire(sql)).toEqual([ISSUE])
+  })
+})
+
+Deno.test(`settling ended runs leaves a running run and a claim with no run row`, async () => {
+  await withSchema(async (sql) => {
+    const running = uuidV7()
+    await runRow(sql, running, RunStatus.Running)
+    await claimedBy(sql, running)
+    const { deps, calls } = endedDeps(sql)
+    await settleEndedRuns(deps)
+    await sql`UPDATE queue_items SET run_id = ${uuidV7()}`
+    await settleEndedRuns(deps)
+    expect(calls).toEqual([])
+    expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
+  })
+})
+
+Deno.test(`settling ended runs leaves a settled item and one another run claims`, async () => {
+  await withSchema(async (sql) => {
+    const id = await endedRun(sql, RunStatus.Parked)
+    await queueRow(sql, QueueStatus.Queued, id)
+    const { deps, calls } = endedDeps(sql)
+    await settleEndedRuns(deps)
+    const other = uuidV7()
+    await runRow(sql, other, RunStatus.Running)
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Claimed}, run_id = ${other},
+      lease_until = ${FUTURE}`
+    await settleEndedRuns(deps)
+    expect(calls).toEqual([])
+  })
+})
+
+/** Two ended runs, each claiming an item; `older` ended first. */
+async function twoEnded(sql: postgres.Sql) {
+  const newer = await endedRun(sql, RunStatus.Parked)
+  const older = await endedRun(
+    sql,
+    RunStatus.Parked,
+    PARKED,
+    new Date(LONG_ENDED.getTime() - 1000),
+  )
+  await claimedBy(sql, older)
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
+      lease_until, planned_at, updated_at)
+    VALUES (${uuidV7()}, 'acme/shop#2', 'shop', 'Fix it', 'p1', 2, ${QueueStatus.Claimed},
+      ${newer}, ${FUTURE}, ${NOW}, ${NOW})`
+  return { older, newer }
+}
+
+Deno.test(`a settle that throws is recorded, the next run is settled, and a later pass retries it`, async () => {
+  await withSchema(async (sql) => {
+    const { older, newer } = await twoEnded(sql)
+    const real = endedDeps(sql).settle
+    const failing = endedDeps(sql, {
+      settle: (run, refusal) =>
+        run.id === older ? Promise.reject(new Error(`x`.repeat(400))) : real(run, refusal),
+    })
+    await settleEndedRuns(failing.deps)
+    expect(failing.calls.map(([id]) => id)).toEqual([older, newer])
+    expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
+    expect((await claimOf(sql, `acme/shop#2`)).status).toBe(QueueStatus.Queued)
+    const recorded = `the ended run's item was not settled: ${`x`.repeat(400)}`.slice(0, 300)
+    expect(await errorsOf(sql, older)).toEqual([recorded])
+    expect(failing.logged).toEqual([`settle: run ${older}: ${recorded}`])
+    await settleEndedRuns(endedDeps(sql).deps)
+    expect(await settledOf(sql)).toMatchObject({ status: QueueStatus.Queued, handoff: `H` })
+  })
+})
+
+Deno.test(`a failure that cannot be recorded is logged and the next run is still settled`, async () => {
+  await withSchema(async (sql) => {
+    const { older, newer } = await twoEnded(sql)
+    const { deps, calls, logged } = endedDeps(sql, {
+      settle: async (run) => {
+        if (run.id !== older) return
+        await sql`ALTER TABLE run_events RENAME TO run_events_gone`
+        throw new Error(`database down`)
+      },
+    })
+    try {
+      await settleEndedRuns(deps)
+    } finally {
+      await sql`ALTER TABLE IF EXISTS run_events_gone RENAME TO run_events`
+    }
+    expect(calls.map(([id]) => id)).toEqual([older, newer])
+    expect(logged.join(`\\n`)).toContain(`settle: run ${older}: its failure was not recorded: `)
+  })
+})
+
+Deno.test(`a settled run that cannot be announced is only logged`, async () => {
+  await withSchema(async (sql) => {
+    const id = await endedRun(sql, RunStatus.Parked)
+    await claimedBy(sql, id)
+    const silent = new Proxy(sql, {
+      apply: (target, self, args) =>
+        String(args[0]).includes(`pg_notify`)
+          ? Promise.reject(new Error(`no notify`))
+          : Reflect.apply(target, self, args),
+    })
+    const { deps, logged } = endedDeps(sql, { sql: silent })
+    await settleEndedRuns(deps)
+    expect(logged).toEqual([`settle: run ${id}: not announced: no notify`])
+    expect(await errorsOf(sql, id)).toEqual([])
+  })
+})
+
+for (const [failures, tried] of [[19, true], [20, false]] as const) {
+  Deno.test(`a run with ${failures} failed settles is ${tried ? `` : `not `}tried again`, async () => {
+    await withSchema(async (sql) => {
+      const id = await endedRun(sql, RunStatus.Parked)
+      await claimedBy(sql, id, PAST)
+      for (let n = 0; n < failures; n++) {
+        await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+          VALUES (${uuidV7()}, ${id}, ${NOW}, ${RunEventKind.Error},
+            ${`the ended run's item was not settled: down`})`
+      }
+      // Another step's error never counts against the retries.
+      await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+        VALUES (${uuidV7()}, ${id}, ${NOW}, ${RunEventKind.Error},
+          ${`the run's queue item was not settled: down`})`
+      const { deps, calls } = endedDeps(sql)
+      await settleEndedRuns(deps)
+      expect(calls).toEqual(tried ? [[id, null]] : [])
+      if (!tried) expect(await expire(sql)).toEqual([ISSUE])
+    })
+  })
+}
+
+/** A done answer, which `finish` stores failed when the design gate refuses it. */
+const DONE = { subtype: `success`, status: `done`, summary: `S` }
+
+Deno.test(`a refused design run is settled with the design gate's refusal`, async () => {
+  await withSchema(async (sql) => {
+    const id = await endedRun(sql, RunStatus.Failed, DONE)
+    await claimedBy(sql, id)
+    const asked: RunStatus[] = []
+    const { deps, calls } = endedDeps(sql, {
+      designGate: (run) => {
+        asked.push(run.status)
+        return Promise.resolve(`design not approved`)
+      },
+    })
+    await settleEndedRuns(deps)
+    expect(asked).toEqual([RunStatus.Done])
+    expect(calls).toEqual([[id, `design not approved`]])
+    expect(await settledOf(sql)).toMatchObject({ reason: `design not approved`, attempts: 1 })
+  })
+})
+
+Deno.test(`a design gate that throws leaves the item for a later pass`, async () => {
+  await withSchema(async (sql) => {
+    const id = await endedRun(sql, RunStatus.Failed, DONE)
+    await claimedBy(sql, id)
+    const { deps, calls } = endedDeps(sql, {
+      designGate: () => Promise.reject(new Error(`HTTP 502`)),
+    })
+    await settleEndedRuns(deps)
+    expect(calls).toEqual([])
+    expect(await errorsOf(sql, id)).toEqual([`the ended run's item was not settled: HTTP 502`])
+    expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
+  })
+})
+
+Deno.test(`a failed run with no answer is settled with no refusal and takes its attempt`, async () => {
+  await withSchema(async (sql) => {
+    const id = await endedRun(sql, RunStatus.Failed, null)
+    await claimedBy(sql, id)
+    const { deps, calls } = endedDeps(sql, {
+      designGate: () => Promise.reject(new Error(`not asked without a done answer`)),
+    })
+    await settleEndedRuns(deps)
+    expect(calls).toEqual([[id, null]])
+    expect(await settledOf(sql)).toMatchObject({ reason: `failed: no answer`, attempts: 1 })
   })
 })

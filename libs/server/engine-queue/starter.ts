@@ -94,7 +94,10 @@ export interface StarterDeps {
   readRelations(refs: readonly string[]): Promise<RecordedRelation[]>
   /** The owner's open issues of `repo` with the owner's text alone (`GitHub.ownIssueThreads`). */
   readThreads(repo: string): Promise<IssueThread[]>
-  /** Closes the `runs` rows left running by a unit that died before `finish`. */
+  /**
+   * Closes the `runs` rows left running by a unit that died before `finish`, then settles the ended
+   * runs whose queue item is still claimed.
+   */
   closeDeadRuns(): Promise<void>
   /**
    * The load signals for the lead briefs; a starting pass passes the tick's, so a signal the tick

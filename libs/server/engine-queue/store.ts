@@ -11,6 +11,7 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
+import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import type { HeldPass } from "./load-hold.ts"
 import { type CheckRule, type Diagnosis, LeadState, RedAct, type RedHeads } from "./merge-green.ts"
 import type { PlanInput } from "./mirror.ts"
@@ -254,14 +255,16 @@ export async function recordParked(
  * not running: the dispatcher died before the unit started, or the run ended and nothing took the
  * item further. The row is queued again, or blocked at {@link MAX_ATTEMPTS}. Either way it keeps
  * its `run_id`, so the tick still reads a lead's `in-progress` label on the issue as this item's own
- * claim, and its handoff. A claim with no row in `runs` counts as not running. A claim another
- * writer changes meanwhile is read again once that writer commits, and left when it no longer
- * matches. Answers the issues, sorted.
+ * claim, and its handoff. A claim with no row in `runs` counts as not running. A run that ended
+ * less than {@link STOP_TIMEOUT_SEC} before `now` keeps its claim, so `settle-ended.ts` can settle
+ * the item first. A claim another writer changes meanwhile is read again once that writer commits,
+ * and left when it no longer matches. Answers the issues, sorted.
  */
 export async function expireClaims(
   tx: postgres.TransactionSql,
   now: Date,
 ): Promise<string[]> {
+  const endedBy = new Date(now.getTime() - STOP_TIMEOUT_SEC * 1000)
   const rows = await tx<{ issue: string }[]>`
     UPDATE queue_items q SET
       status = CASE WHEN q.attempts + 1 >= ${MAX_ATTEMPTS}::int2 THEN ${QueueStatus.Blocked}::int2
@@ -269,7 +272,8 @@ export async function expireClaims(
       attempts = q.attempts + 1, reason = 'lease expired', lease_until = NULL, updated_at = ${now}
     WHERE q.status = ${QueueStatus.Claimed} AND q.lease_until <= ${now}
       AND NOT EXISTS (
-        SELECT 1 FROM runs r WHERE r.id = q.run_id AND r.status = ${RunStatus.Running}
+        SELECT 1 FROM runs r WHERE r.id = q.run_id
+          AND (r.status = ${RunStatus.Running} OR r.ended_at > ${endedBy})
       )
     RETURNING q.issue`
   return rows.map((row) => row.issue).sort()
