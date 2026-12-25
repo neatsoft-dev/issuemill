@@ -270,6 +270,13 @@ export default {
   "Reason.CHAT_IMAGE_PENDING":
     "У вас 5 изображений ждут вопроса. Задайте вопрос или подождите час и попробуйте снова.",
   "Reason.CHAT_IMAGE_NOT_FOUND": "Такого изображения нет.",
+  "Reason.CHAT_DICTATION_OFF": "Диктовка не настроена на этом сервере: задайте DICTATION_API_KEY.",
+  "Reason.CHAT_DICTATION_TYPE": "Запишите звук в формате WebM, Ogg, MP4, MP3 или WAV.",
+  "Reason.CHAT_DICTATION_TOO_LARGE": "Запись может весить до 1 МБ, примерно 2 минуты.",
+  "Reason.CHAT_DICTATION_EMPTY": "Запись пустая.",
+  "Reason.CHAT_DICTATION_BUDGET":
+    "Диктовки на этот час закончились. Напишите текст или попробуйте позже.",
+  "Reason.CHAT_DICTATION_FAILED": "Не удалось расшифровать запись. Попробуйте ещё раз.",
   "Reason.MESSAGE_INVALID": "Напишите сообщение от 1 до 2000 символов. Ничего не отправлено.",
   "Reason.SAME_GROUP": "Это уже в той группе.",
   "Reason.SEARCH_RATE_LIMITED":

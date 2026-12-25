@@ -114,6 +114,16 @@ export class Config {
     secretAccessKey: env.S3_SECRET_ACCESS_KEY,
   }
 
+  /** The speech-to-text provider of Chat dictation, or `null` when no key is set (it is off). */
+  dictation = env.DICTATION_API_KEY
+    ? {
+      apiKey: env.DICTATION_API_KEY,
+      baseUrl: env.DICTATION_BASE_URL || `https://api.groq.com/openai/v1`,
+      model: env.DICTATION_MODEL || `whisper-large-v3-turbo`,
+      cleanupModel: env.DICTATION_CLEANUP_MODEL || `openai/gpt-oss-20b`,
+    }
+    : null
+
   kv = {
     hostname: env.KV_HOSTNAME,
     port: env.KV_PORT,

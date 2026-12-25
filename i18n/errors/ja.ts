@@ -254,6 +254,14 @@ export default {
   "Reason.CHAT_IMAGE_PENDING":
     "質問を待っている画像が 5 枚あります。質問を送るか、1 時間待ってからもう一度お試しください。",
   "Reason.CHAT_IMAGE_NOT_FOUND": "そのような画像はありません。",
+  "Reason.CHAT_DICTATION_OFF":
+    "このサーバーでは音声入力が設定されていません。DICTATION_API_KEY を設定してください。",
+  "Reason.CHAT_DICTATION_TYPE": "音声は WebM、Ogg、MP4、MP3、WAV のいずれかで録音してください。",
+  "Reason.CHAT_DICTATION_TOO_LARGE": "録音は 1 MB（約 2 分）まで可能です。",
+  "Reason.CHAT_DICTATION_EMPTY": "録音が空です。",
+  "Reason.CHAT_DICTATION_BUDGET":
+    "この1時間の音声入力の回数を使い切りました。文字で入力するか、しばらくしてからもう一度お試しください。",
+  "Reason.CHAT_DICTATION_FAILED": "録音を文字に起こせませんでした。もう一度お試しください。",
   "Reason.MESSAGE_INVALID": "メッセージを1〜2,000文字で入力してください。何も送信されていません。",
   "Reason.SAME_GROUP": "すでにそのグループにあります。",
   "Reason.SEARCH_RATE_LIMITED": "検索回数が多すぎます。1分ほど待ってから、もう一度お試しください。",

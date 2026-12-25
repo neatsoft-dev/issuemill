@@ -286,6 +286,7 @@ Deno.test(`GET /engine/runs/:id answers 404 RUN_NOT_FOUND to an operator for ano
       keepChatImage: unused,
       chatImage: unused,
       deleteChatImage: unused,
+      dictate: null,
       roleOf: unused,
     })
     const auth = buildAuthData({ user: { id: operator, role: UserRole.OPERATOR } })

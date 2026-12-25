@@ -27,6 +27,11 @@ import { createImportsRoute } from "./routes/imports.ts"
 import { createApiTokensRoute } from "./routes/api-tokens.ts"
 import { createEngineRoute } from "./routes/engine.ts"
 import {
+  createDictation,
+  createDictationLimit,
+  createProviderPorts,
+} from "./features/engine/dictation.ts"
+import {
   readEngineOverview,
   readEngineProject,
   scopedPage,
@@ -330,6 +335,15 @@ const projectOverviews = createFreshCache(
   (name) => readEngineProject(sql, new Date(), name),
   overviewCacheOptions,
 )
+const dictate = config.dictation
+  ? createDictation({
+    ...createProviderPorts(config.dictation),
+    allowed: createDictationLimit({
+      store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
+    }),
+    log: (line) => console.error(line),
+  })
+  : null
 // The old engine's overview, project, run and Spend pages and the "Add project" check, for the SPA,
 // operators only (docs/engine-overview.md, docs/engine-run-page.md). The engine's writes are
 // operations (features/engine/operations.ts).
@@ -339,6 +353,7 @@ app.route(
     auth: signIn.auth,
     mutationGuards,
     limit: rateLimits.normal,
+    dictate,
     // A chat about a run shows to those who see the run, one about no run to its starter only.
     chat: async (id, now, viewer) =>
       readChat(sql, id, now, viewer.id, await readGroupScope(sql, viewer.id, viewer.role)),

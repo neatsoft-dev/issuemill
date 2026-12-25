@@ -61,6 +61,25 @@ Deno.test("the API environment starts without ERROR_REPORT_DSN and carries it th
   ).toBe(`https://k@e.example/1`)
 })
 
+Deno.test("the API environment starts without dictation settings and carries them through when set", () => {
+  const withKv = { ...REQUIRED_ENV, KV_PASSWORD: `kv-secret` }
+
+  expect(readApiEnv(createEnvReader(withKv)).DICTATION_API_KEY).toBeUndefined()
+  const set = readApiEnv(createEnvReader({
+    ...withKv,
+    DICTATION_API_KEY: `test-key`,
+    DICTATION_BASE_URL: `https://stt.example.test/v1`,
+    DICTATION_MODEL: `whisper-x`,
+    DICTATION_CLEANUP_MODEL: `small-x`,
+  }))
+  expect([
+    set.DICTATION_API_KEY,
+    set.DICTATION_BASE_URL,
+    set.DICTATION_MODEL,
+    set.DICTATION_CLEANUP_MODEL,
+  ]).toEqual([`test-key`, `https://stt.example.test/v1`, `whisper-x`, `small-x`])
+})
+
 Deno.test("the API environment starts without any sign-in provider and carries one through when set", () => {
   const withKv = { ...REQUIRED_ENV, KV_PASSWORD: `kv-secret` }
 

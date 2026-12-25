@@ -272,6 +272,15 @@ export default {
   "Reason.CHAT_IMAGE_PENDING":
     "Vous avez 5 images en attente d’une question. Posez une question ou attendez une heure, puis réessayez.",
   "Reason.CHAT_IMAGE_NOT_FOUND": "Cette image n’existe pas.",
+  "Reason.CHAT_DICTATION_OFF":
+    "La dictée n’est pas configurée sur ce serveur : définissez DICTATION_API_KEY.",
+  "Reason.CHAT_DICTATION_TYPE": "Enregistrez l’audio en WebM, Ogg, MP4, MP3 ou WAV.",
+  "Reason.CHAT_DICTATION_TOO_LARGE":
+    "Un enregistrement peut peser jusqu’à 1 Mo, environ 2 minutes.",
+  "Reason.CHAT_DICTATION_EMPTY": "L’enregistrement est vide.",
+  "Reason.CHAT_DICTATION_BUDGET":
+    "Vous avez utilisé vos dictées de cette heure. Saisissez-le plutôt, ou réessayez plus tard.",
+  "Reason.CHAT_DICTATION_FAILED": "L’enregistrement n’a pas pu être transcrit. Réessayez.",
   "Reason.MESSAGE_INVALID": "Écrivez un message de 1 à 2 000 caractères. Rien n’a été envoyé.",
   "Reason.SAME_GROUP": "C’est déjà dans ce groupe.",
   "Reason.SEARCH_RATE_LIMITED": "Trop de recherches. Patientez une minute et réessayez.",

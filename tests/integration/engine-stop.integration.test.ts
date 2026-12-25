@@ -81,6 +81,7 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     digests: () => Promise.reject(new Error(`not read here`)),
     digest: () => Promise.reject(new Error(`not read here`)),
     pushes: () => Promise.reject(new Error(`not read here`)),
+    dictate: null,
     chatImagesFull: () => Promise.reject(new Error(`not read here`)),
     stripChatImage: () => Promise.reject(new Error(`not read here`)),
     keepChatImage: () => Promise.reject(new Error(`not read here`)),

@@ -36,6 +36,7 @@ import type {
   AccountErrorCode,
   AskAnswerErrorCode,
   CeilingErrorCode,
+  ChatDictationErrorCode,
   ChatErrorCode,
   ChatImageErrorCode,
   GroupLimitErrorCode,
@@ -131,6 +132,7 @@ export type ErrorReason =
   | RunMessageErrorCode
   | ChatErrorCode
   | ChatImageErrorCode
+  | ChatDictationErrorCode
   | AskAnswerErrorCode
   | SpendErrorCode
 

@@ -4,9 +4,13 @@ import { type } from "arktype"
 import { PayloadTooLargeError, readBoundedBody, readContentLength } from "@spy4x/net/bounded-body"
 import { matchesContentType, SNIFF_BYTES } from "@spy4x/server/storage"
 import {
+  CHAT_DICTATION_MAX_BYTES,
+  CHAT_DICTATION_MESSAGES,
+  CHAT_DICTATION_TYPES,
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_MESSAGES,
   CHAT_IMAGE_TYPES,
+  type ChatDictationErrorCode,
   type ChatImage,
   type ChatImageErrorCode,
   ChatsQuery,
@@ -41,6 +45,7 @@ import type { DateRange } from "@spy4x/time/date"
 import type { FormatSettings } from "@spy4x/time/format"
 import type { SignIn } from "@api/services/sign-in.ts"
 import type { APIContext } from "../_types.ts"
+import type { DictationOutcome } from "../features/engine/dictation.ts"
 import type { MutationGuards } from "../middlewares/mutation-guards.ts"
 import { errorResponse } from "../services/error-response.ts"
 
@@ -138,6 +143,11 @@ export interface EngineRouteDependencies {
    * later. The bytes are an image of one of the accepted types already.
    */
   stripChatImage(bytes: Uint8Array): Promise<ChatImage | ChatImageRefusal>
+  /**
+   * Dictates one clip for person `userId` (budget, speech-to-text, cleanup); `null` when no
+   * provider key is set. Never stores the audio and never makes a chat turn.
+   */
+  dictate: ((userId: number, audio: Blob) => Promise<DictationOutcome>) | null
   /** Keeps `image` as person `userId`'s as of `now` and answers its id; `null` at the cap. */
   keepChatImage(userId: number, image: ChatImage, now: Date): Promise<string | null>
   /** Reads person `userId`'s chat image `id`; `null` when it is not theirs or not there. */
@@ -212,8 +222,8 @@ export interface EngineRouteDependencies {
  * operator area does. Its reads take a project's name or a run's, chat's or digest's id in the path,
  * and the Spend page's range, the Runs page's filters, the digest list's `before` and the chats
  * list's run in their query; any other query string is ignored, except by the chats list, which refuses it. It
- * holds reads only, besides the chat images' upload and delete: the engine's writes are operations
- * (`features/engine/operations.ts`).
+ * holds reads only, besides the chat images' upload and delete and the chat dictation: the engine's
+ * writes are operations (`features/engine/operations.ts`).
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects the viewer's groups see.
  *   `?group=<uuid>` keeps that group's projects, plus those of no group for an administrator, and
@@ -262,6 +272,9 @@ export interface EngineRouteDependencies {
  *   no question has attached it, both to the uploader only. Refusals are 415, 413, 422 and 429
  *   with a `CHAT_IMAGE_*` reason, a failed conversion 503, and any other person's, unknown or
  *   non-UUID id the same 404 `CHAT_IMAGE_NOT_FOUND` (docs/engine-runs.md, "Chat questions").
+ * - `POST /chat-dictation` requires a live administrator role too. It takes a raw audio clip and
+ *   answers `{ text, raw }`, the cleaned and the raw transcript; it makes no chat turn and keeps no
+ *   audio (docs/engine-runs.md, "Dictation").
  * - `GET /projects/:name/check` answers `{ name, state }`, the {@link ProjectCheck} of a
  *   {@link RepositoryName}, for the "Add project" page's check as you type; any other name is 400
  *   `PROJECT_NAME_INVALID` without a read. Only an administrator, their role read live as for
@@ -397,12 +410,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
     })
     .post(`/chat-images`, async (c) => {
       const userId = c.get(`auth`)!.user.id
-      if (!canSteerEngine(await dependencies.roleOf(userId))) {
-        return errorResponse(c, `forbidden`, {
-          message: ENGINE_ERROR_MESSAGES.ENGINE_ADMIN_ONLY,
-          reason: `ENGINE_ADMIN_ONLY`,
-        })
-      }
+      if (!canSteerEngine(await dependencies.roleOf(userId))) return chatAdminOnly(c)
       const type = (c.req.header(`content-type`) ?? ``).split(`;`)[0].trim().toLowerCase()
       if (!CHAT_IMAGE_TYPES.includes(type)) return chatImageError(c, `CHAT_IMAGE_TYPE`)
       if ((readContentLength(c.req.raw.headers) ?? 0) > CHAT_IMAGE_MAX_BYTES) {
@@ -436,6 +444,36 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const id = await dependencies.keepChatImage(userId, image, now())
       if (id === null) return chatImageError(c, `CHAT_IMAGE_PENDING`)
       return c.json({ id, width: image.width, height: image.height }, 201)
+    })
+    .post(`/chat-dictation`, async (c) => {
+      const userId = c.get(`auth`)!.user.id
+      if (!canSteerEngine(await dependencies.roleOf(userId))) return chatAdminOnly(c)
+      const dictate = dependencies.dictate
+      if (!dictate) return chatDictationError(c, `CHAT_DICTATION_OFF`)
+      const header = c.req.header(`content-type`) ?? ``
+      if (!CHAT_DICTATION_TYPES.includes(header.split(`;`)[0].trim().toLowerCase())) {
+        return chatDictationError(c, `CHAT_DICTATION_TYPE`)
+      }
+      if ((readContentLength(c.req.raw.headers) ?? 0) > CHAT_DICTATION_MAX_BYTES) {
+        return chatDictationError(c, `CHAT_DICTATION_TOO_LARGE`)
+      }
+      let bytes: Uint8Array
+      try {
+        bytes = await readBoundedBody(c.req.raw, { maxBytes: CHAT_DICTATION_MAX_BYTES })
+      } catch (error) {
+        if (error instanceof PayloadTooLargeError) {
+          return chatDictationError(c, `CHAT_DICTATION_TOO_LARGE`)
+        }
+        return errorResponse(c, `bad_request`, {
+          message: `The recording did not arrive whole. Try again.`,
+        })
+      }
+      if (bytes.length === 0) return chatDictationError(c, `CHAT_DICTATION_EMPTY`)
+      const outcome = await dictate(
+        userId,
+        new Blob([bytes as Uint8Array<ArrayBuffer>], { type: header }),
+      )
+      return outcome.success ? c.json(outcome.output) : chatDictationError(c, outcome.reason)
     })
     .get(`/chat-images/:id`, async (c) => {
       const id = runId(c.req.param(`id`))
@@ -494,9 +532,34 @@ const CHAT_IMAGE_ANSWERS: Record<
   CHAT_IMAGE_NOT_FOUND: [`not_found`, 404],
 }
 
+/** The refusal of a chat image or dictation below administrator: only they may ask a question. */
+const chatAdminOnly = (c: Context) =>
+  errorResponse(c, `forbidden`, {
+    message: ENGINE_ERROR_MESSAGES.ENGINE_ADMIN_ONLY,
+    reason: `ENGINE_ADMIN_ONLY`,
+  })
+
 const chatImageError = (c: Context, reason: ChatImageErrorCode) => {
   const [code, status] = CHAT_IMAGE_ANSWERS[reason]
   return errorResponse(c, code, { message: CHAT_IMAGE_MESSAGES[reason], reason, status })
+}
+
+/** The protocol code and HTTP status of each chat dictation refusal. */
+const CHAT_DICTATION_ANSWERS: Record<
+  ChatDictationErrorCode,
+  [`bad_request` | `rate_limited` | `internal`, 400 | 413 | 415 | 429 | 502 | 503]
+> = {
+  CHAT_DICTATION_OFF: [`internal`, 503],
+  CHAT_DICTATION_TYPE: [`bad_request`, 415],
+  CHAT_DICTATION_TOO_LARGE: [`bad_request`, 413],
+  CHAT_DICTATION_EMPTY: [`bad_request`, 400],
+  CHAT_DICTATION_BUDGET: [`rate_limited`, 429],
+  CHAT_DICTATION_FAILED: [`internal`, 502],
+}
+
+const chatDictationError = (c: Context, reason: ChatDictationErrorCode) => {
+  const [code, status] = CHAT_DICTATION_ANSWERS[reason]
+  return errorResponse(c, code, { message: CHAT_DICTATION_MESSAGES[reason], reason, status })
 }
 
 const invalidName = (c: Context) =>

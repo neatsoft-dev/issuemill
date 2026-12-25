@@ -67,6 +67,14 @@ export const envSchema = type({
   "OPERATION_QUERIES_PER_MINUTE?": "string",
   "GUEST_OPERATION_COMMANDS_PER_MINUTE?": "string",
   "GUEST_OPERATION_QUERIES_PER_MINUTE?": "string",
+  /**
+   * Dictating a Chat draft (docs/engine-runs.md, "Dictation"): off while the key is unset or
+   * empty. The base URL, model and cleanup model fall back to Groq's, when unset or empty.
+   */
+  "DICTATION_API_KEY?": "string",
+  "DICTATION_BASE_URL?": "string",
+  "DICTATION_MODEL?": "string",
+  "DICTATION_CLEANUP_MODEL?": "string",
   /** Sign-in with Google is on only when both are set (docs/sign-in-providers.md). */
   "GOOGLE_CLIENT_ID?": "string",
   "GOOGLE_CLIENT_SECRET?": "string",

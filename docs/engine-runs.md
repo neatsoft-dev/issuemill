@@ -628,6 +628,31 @@ earlier image comes back. When the server no longer accepts the image (it expire
 already holds it), the screen drops it, says to look in your chats or attach it again, and reads the
 open page again. A turn with an image shows its preview, which opens full size.
 
+Dictation (spy4x/issuemill#1404). `POST /api/engine/chat-dictation`, with a short recording as the
+raw body and its `content-type` (`audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg` or
+`audio/wav`, a `;codecs=…` parameter allowed), answers 200 `{ text, raw }` for the composer's draft:
+`raw` is the speech-to-text transcript and `text` the transcript a small model cleaned (punctuation,
+capitals, filler words). It makes no chat turn, so nothing reaches the AI until the owner reads the
+draft and sends it, and the audio is never stored or logged: a failed transcription or cleanup
+logs its error code and status only. Operators and supervisors get 403 `ENGINE_ADMIN_ONLY` before the body is read, as for
+an image, since only an administrator can ask. The clip is at most 1 MiB
+(`CHAT_DICTATION_MAX_BYTES`, about 4 minutes of Opus at 32 kbit/s; the recorder stops at 120
+seconds, `CHAT_DICTATION_MAX_SECONDS`), and each person gets 30 clips an hour
+(`CHAT_DICTATIONS_PER_HOUR`), counted when the type and size pass and refused while the counter
+store is down, since each clip costs a provider call. One clip makes one transcription and one
+cleanup request. The cleaned text is answered only when it is not empty, holds each whole number of
+the transcript (`#1404`, `42`) at least as often, and has no fewer English negation words (`not`,
+`no`, `never`, `cannot`, any `n't`) than it; else, and when the cleanup fails or takes over 15 seconds, `text` is `raw`. This
+check catches the cleanup model's common slips but is no proof of meaning: negations in other
+languages are not counted, so the owner reads the draft. A blank transcript answers
+`{ text: "", raw: "" }` without a cleanup. Refusals, after that 403 and in order: 503 `CHAT_DICTATION_OFF` (no
+`DICTATION_API_KEY`), 415 `CHAT_DICTATION_TYPE`, 413 `CHAT_DICTATION_TOO_LARGE`, 400
+`CHAT_DICTATION_EMPTY`, 429 `CHAT_DICTATION_BUDGET`, and 502 `CHAT_DICTATION_FAILED` when the
+transcription fails. The provider is any OpenAI-compatible host: `DICTATION_API_KEY` (empty turns
+dictation off), `DICTATION_BASE_URL` (Groq's by default), `DICTATION_MODEL`
+(`whisper-large-v3-turbo`) and `DICTATION_CLEANUP_MODEL` (`openai/gpt-oss-20b`, asked at the same
+host with the same key).
+
 The chat starter answers each question (`deno task engine:chat`, the systemd user service
 `issuemill-engine-chat.service`, installed as
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-chat-starter) says;

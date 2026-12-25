@@ -772,6 +772,11 @@ services:
       # Guest accounts, "Try it now" (docs/guests.md): on unless `false`.
       - GUEST_MODE=${GUEST_MODE:-}
       - SIGN_UP=${SIGN_UP:-}
+      # Dictating a Chat draft (docs/engine-runs.md, "Dictation"): off while the key is empty.
+      - DICTATION_API_KEY=${DICTATION_API_KEY:-}
+      - DICTATION_BASE_URL=${DICTATION_BASE_URL:-}
+      - DICTATION_MODEL=${DICTATION_MODEL:-}
+      - DICTATION_CLEANUP_MODEL=${DICTATION_CLEANUP_MODEL:-}
       # The installation (docs/engine-runs.md, "The installation"): the engine pages read whose
       # items it trusts and where it works. Empty here fails only the call that needs it.
       - ENGINE_OWNER=${ENGINE_OWNER:-}

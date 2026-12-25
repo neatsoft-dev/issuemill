@@ -255,6 +255,14 @@ export default {
   "Reason.CHAT_IMAGE_PENDING":
     "Você tem 5 imagens esperando uma pergunta. Faça uma pergunta ou espere uma hora e tente de novo.",
   "Reason.CHAT_IMAGE_NOT_FOUND": "Essa imagem não existe.",
+  "Reason.CHAT_DICTATION_OFF":
+    "O ditado não está configurado neste servidor: defina DICTATION_API_KEY.",
+  "Reason.CHAT_DICTATION_TYPE": "Grave o áudio em WebM, Ogg, MP4, MP3 ou WAV.",
+  "Reason.CHAT_DICTATION_TOO_LARGE": "Uma gravação pode ter até 1 MB, cerca de 2 minutos.",
+  "Reason.CHAT_DICTATION_EMPTY": "A gravação está vazia.",
+  "Reason.CHAT_DICTATION_BUDGET":
+    "Você usou seus ditados desta hora. Digite o texto ou tente de novo mais tarde.",
+  "Reason.CHAT_DICTATION_FAILED": "Não foi possível transcrever a gravação. Tente de novo.",
   "Reason.MESSAGE_INVALID": "Escreva uma mensagem de 1 a 2.000 caracteres. Nada foi enviado.",
   "Reason.SAME_GROUP": "Isto já está nesse grupo.",
   "Reason.SEARCH_RATE_LIMITED": "Muitas buscas. Espere um minuto e tente de novo.",

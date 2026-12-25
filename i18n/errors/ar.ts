@@ -267,6 +267,13 @@ export default {
   "Reason.CHAT_IMAGE_PIXELS": "تتجاوز الصورة 40 مليون بكسل. أرفق صورة أصغر.",
   "Reason.CHAT_IMAGE_PENDING": "لديك 5 صور تنتظر سؤالًا. اطرح سؤالًا أو انتظر ساعة ثم حاول مرة أخرى.",
   "Reason.CHAT_IMAGE_NOT_FOUND": "لا توجد صورة بهذا الرقم.",
+  "Reason.CHAT_DICTATION_OFF": "الإملاء الصوتي غير مُعدّ على هذا الخادم: عيّن DICTATION_API_KEY.",
+  "Reason.CHAT_DICTATION_TYPE": "سجّل الصوت بصيغة WebM أو Ogg أو MP4 أو MP3 أو WAV.",
+  "Reason.CHAT_DICTATION_TOO_LARGE": "يمكن أن يصل حجم التسجيل إلى 1 ميغابايت، أي نحو دقيقتين.",
+  "Reason.CHAT_DICTATION_EMPTY": "التسجيل فارغ.",
+  "Reason.CHAT_DICTATION_BUDGET":
+    "استنفدت مرات الإملاء المسموحة في هذه الساعة. اكتب النص بدلًا من ذلك أو حاول لاحقًا.",
+  "Reason.CHAT_DICTATION_FAILED": "تعذّر تحويل التسجيل إلى نص. حاول مرة أخرى.",
   "Reason.MESSAGE_INVALID": "اكتب رسالة من 1 إلى 2000 حرف. لم يُرسَل شيء.",
   "Reason.SAME_GROUP": "هذا موجود في تلك المجموعة بالفعل.",
   "Reason.SEARCH_RATE_LIMITED": "عمليات بحث كثيرة. انتظر دقيقة وحاول مرة أخرى.",
