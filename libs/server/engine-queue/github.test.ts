@@ -2399,3 +2399,58 @@ Deno.test(`a missing p1-tooling label is created with its colour and description
     `Obstacle to building: fix or take right after p1-critical`,
   ])
 })
+
+const TIP = `d`.repeat(40)
+const FORK = `e`.repeat(40)
+const LEFT = `b`.repeat(40)
+const WORKFLOWS = `.github/workflows`
+
+/** The workflow listings of `main`'s tip and of the merge base, and the compare between them. */
+function workflows(tip: string[] | null, fork: string[] | null, base = TIP, left = FORK) {
+  const { fake, github } = setup()
+  fake.compares.set(`acme/shop:main...${LEFT}`, `${base}\n${left}`)
+  for (const [sha, names] of [[TIP, tip], [FORK, fork]] as const) {
+    if (!names) continue
+    const paths = names.map((name) => `${WORKFLOWS}/${name}\n`).join(``)
+    fake.mainFiles.set(`acme/shop:${WORKFLOWS}?ref=${sha}`, paths)
+  }
+  return { fake, github, gained: () => github.workflowsGained(`acme/shop`, `main`, LEFT) }
+}
+
+Deno.test(`workflowsGained names the workflow files the base has and the merge base lacks`, async () => {
+  const { gained } = workflows([`a.yaml`, `b.yml`, `notes.md`, `old.yml`], [`old.yml`, `x.yml`])
+  expect(await gained()).toEqual([`${WORKFLOWS}/a.yaml`, `${WORKFLOWS}/b.yml`])
+  expect(await workflows([`old.yml`], [`old.yml`]).gained()).toEqual([])
+})
+
+Deno.test(`workflowsGained makes one call when the base has not moved past the merge base`, async () => {
+  const { fake, gained } = workflows([`a.yml`], [], TIP, TIP)
+  expect(await gained()).toEqual([])
+  expect(fake.calls).toHaveLength(1)
+})
+
+Deno.test(`workflowsGained reads a missing workflows folder as no files`, async () => {
+  expect(await workflows([`a.yml`], null).gained()).toEqual([`${WORKFLOWS}/a.yml`])
+  expect(await workflows(null, null).gained()).toEqual([])
+})
+
+Deno.test(`workflowsGained throws on a failure that is no 404`, async () => {
+  const { fake, gained } = workflows([`a.yml`], [])
+  fake.failing.add(`acme/shop`)
+  await expect(gained()).rejects.toThrow(`502`)
+  fake.failing.add(`acme/shop:main...${LEFT}`)
+  await expect(gained()).rejects.toThrow(`502`)
+})
+
+Deno.test(`workflowsGained refuses a malformed repository, base, head or answered sha`, async () => {
+  const { fake, github } = setup()
+  await expect(github.workflowsGained(`acme/..`, `main`, LEFT)).rejects.toThrow(`no owner/repo#n`)
+  for (const base of [`a b`, `main#x`, `main?x`]) {
+    await expect(github.workflowsGained(`acme/shop`, base, LEFT)).rejects.toThrow(`branch name`)
+  }
+  await expect(github.workflowsGained(`acme/shop`, `main`, `abc`)).rejects.toThrow(`commit sha`)
+  expect(fake.calls).toEqual([])
+  const bad = workflows([], [], TIP, `main`)
+  await expect(bad.gained()).rejects.toThrow(`commit sha`)
+  expect(bad.fake.calls).toHaveLength(1)
+})

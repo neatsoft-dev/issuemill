@@ -1143,8 +1143,8 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
 | Every check finished and one failed, with at least one check other than `*/wip` | A red pipeline, below |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
-| No checks, only `*/wip` checks, or any check not green | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below |
-| A required check of the project is missing or not green                        | Held, naming it                              |
+| No checks, only `*/wip` checks, or any check not green | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below. With any check not green, a required check the head can never report [merges main in](#required-checks) |
+| A required check of the project is missing or not green                        | Held, naming it, or [main merged in](#required-checks) when it can never report |
 | The newest commit of main with finished checks is red; a red commit whose failed checks all passed on a newer commit is passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue or the PR closes it among several |
 | Main cannot be read (also when one of the commits read of it has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
@@ -1191,7 +1191,8 @@ A head that lacks main's newest commits but does not conflict merges as it
 is, without another CI run, when the repository allows it (`mergeStateStatus` is not `BEHIND`):
 the owner chose merge speed over the rare case of two green PRs that break main together, which the
 fix-first rule on a red main then handles. When a repository requires branches to be up to date
-(`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), merge on green merges
+(`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), or a head can
+[never report a required check](#required-checks), merge on green merges
 `origin/<base>` into the PR's branch after its repository's merges and moves its gate marker instead.
 Each pass attempts at most one base merge per repository, including conflicts, failures in
 untouched files and `audit` reds. Even a failed attempt uses that repository's turn. The update
@@ -1200,8 +1201,8 @@ untouched files and `audit` reds. Even a failed attempt uses that repository's t
 ends. A repository with an update in flight gets no other until it ends, and its PRs wait. Each
 pass logs `merge-green: pass took <s> s over <n> PR(s)`, with `, <k> branch update(s) still running`
 when updates run on. A stop waits for the updates in flight. The dispatcher remembers
-waiting PRs in arrival order within each repository until it restarts. If merging main into a
-behind PR stops, the engine starts a stuck lead run once per head. It reads the fix issue from
+waiting PRs in arrival order within each repository until it restarts. If merging main into such
+a PR stops, the engine starts a stuck lead run once per head. It reads the fix issue from
 its own `tick_red_mains` row
 ([below](#a-red-main-of-a-live-project)). A PR counts as the fix when its own item is the fix issue,
 when it closes the fix issue among several issues of its repository, or when the fix issue's stored
@@ -1413,6 +1414,19 @@ exactly:
 GitHub's branch protection (or a ruleset) that requires the same checks is the recommended second
 guard: it makes GitHub itself refuse a merge the engine should not make, by any hand.
 
+A head cut before a GitHub Actions workflow file reached the base branch can never report its check.
+Merge on green merges the base branch in, as for a `BEHIND` head, when all of these hold: the head
+has checks other than its wip check, one of them from Woodpecker where the project requires a
+Woodpecker check (the other heads recover [as below](#a-head-with-no-checks)); a required check has
+no run at all on the head; main is green, or the PR is the fix for the red main; no branch update of
+the repository is taken or running; the checks have held the head for 10 minutes, so a job that
+waits on others can appear; and `.github/workflows` on the base branch's tip has a file that the
+merge base of the two lacks (`workflowsGained`). An issue that holds the PR, or a project with
+merging off, still stops it. The comment on the PR names the check and the file. When the workflow
+files cannot be read, the head stays held with a note. A job added to an existing workflow file, or
+a new file of another CI such as `.woodpecker/`, is not detected: such a head waits for
+[the stuck lead run](#a-stuck-pr).
+
 #### A head with no checks
 
 A gate-passed head with no checks at all, on a project that lists required checks, most likely lost
@@ -1501,7 +1515,8 @@ them hold it (act 7, given back by a restart, by a triggered pipeline and by a s
 its pipeline queued in Woodpecker), unless a sweep reposted a stale Woodpecker status or every
 non-green check still moves (both above), or whose merge GitHub refused 12 times (act 8 counts
 them), or that still has no checks or only its wip check 15 minutes after its triggered pipeline
-(`TRIGGER_GRACE_MS`, above), gets one lead run on its item with the reason in its brief, as a red
+(`TRIGGER_GRACE_MS`, above), or whose [merge of the base branch](#required-checks) stopped, gets
+one lead run on its item with the reason in its brief, as a red
 head's lead run starts: with the same room, once per head (act 9), and a lead run that did not
 start gives the row back. The
 merge error in that reason is labelled untrusted text, JSON-quoted and cut, as a red head's test

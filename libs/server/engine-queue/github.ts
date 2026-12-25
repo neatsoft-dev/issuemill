@@ -1323,6 +1323,13 @@ export interface GitHub {
    */
   tagContains(repo: string, tag: string, commit: string): Promise<boolean | null>
   /**
+   * The `.yml` and `.yaml` paths in `.github/workflows` that `base`'s tip has and the merge base of
+   * `base` and the commit `head` lacks: the workflow files `base` gained since `head` left it. A
+   * missing folder (404) holds no file. Throws on a malformed `repo`, `base` or `head` before any
+   * `gh` call, on any other failure, and on an answer that is no commit id.
+   */
+  workflowsGained(repo: string, base: string, head: string): Promise<string[]>
+  /**
    * How many commits `repo`'s default branch has past `commit`, or `null` when GitHub knows no
    * such commit (404 or 410). Throws on a malformed `repo` or `commit` before any `gh` call, on any
    * other failure and on an answer that is no count.
@@ -2429,6 +2436,38 @@ export function ghCli(exec: Exec): GitHub {
       )
         .sort((a, b) => a.number - b.number)
         .map(({ number, headRefName, headRefOid }) => ({ number, headRefName, headRefOid }))
+    },
+    async workflowsGained(repo, base, head) {
+      const [checked] = parts(`${repo}#1`)
+      // `#` or `?` would end the API path, so the compare would read the base alone.
+      if (!safeBranch(base) || /[#?]/.test(base)) {
+        throw new Error(`${base.slice(0, 120)} is no branch name`)
+      }
+      const sha = (value: string) => {
+        if (/^[0-9a-f]{40}$/.test(value)) return value
+        throw new Error(`${value.slice(0, 40)} is no commit sha`)
+      }
+      const read = async (path: string, jq: string) => {
+        const argv = [`gh`, `api`, `repos/${checked}/${path}`, `--jq`, jq]
+        return await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      }
+      const failure = (what: string, stderr: string) =>
+        new Error(`gh api ${what} failed: ${stderr.trim().slice(0, 300)}`)
+      const compared = await read(
+        `compare/${base}...${sha(head)}`,
+        `.base_commit.sha, .merge_base_commit.sha`,
+      )
+      if (!compared.success) throw failure(`compare`, compared.stderr)
+      const [tip = ``, fork = ``] = compared.stdout.trim().split(`\n`)
+      if (sha(tip) === sha(fork)) return []
+      const workflows = async (at: string) => {
+        const out = await read(`contents/.github/workflows?ref=${at}`, `.[].path`)
+        if (out.success) return out.stdout.split(`\n`).filter((path) => /\.ya?ml$/.test(path))
+        if (/\bHTTP 404\b/.test(out.stderr)) return []
+        throw failure(`contents`, out.stderr)
+      }
+      const old = new Set(await workflows(fork))
+      return (await workflows(tip)).filter((path) => !old.has(path))
     },
     async tagContains(repo, tag, commit) {
       const [checked] = parts(`${repo}#1`)

@@ -8,7 +8,8 @@
  * it, which gets its base branch merged in first. A PR GitHub calls `CONFLICTING` gets its base
  * branch merged in, or a lead run (`merge-main.ts`); one that is only behind main merges as it is
  * unless GitHub calls its `mergeStateStatus` `BEHIND`, which merges its base branch in after its
- * repository's merges. Each
+ * repository's merges. A head that can never report a required check, because the base branch
+ * gained its workflow file after the branch left it, gets the base branch merged in too. Each
  * repository gets one base merge attempt per pass across all reasons, off the pass when the
  * dispatcher gives `updates`, and none while its update runs. Only active projects
  * enter the sweep. Outcomes are log lines, and one PR's failure never stops the next.
@@ -1467,9 +1468,10 @@ function offPass(
 }
 
 /**
- * What to do about `pr`, read fresh as `view`, which is green and mergeable but behind its base
- * branch (`mergeStateStatus === "BEHIND"`, or `gh pr merge` failed as out of date): merge its base
- * branch into its branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head.
+ * What to do about `pr`, read fresh as `view`, which is behind its base branch
+ * (`mergeStateStatus === "BEHIND"`, or `gh pr merge` failed as out of date), or, for `reason`, can
+ * never report a required check without it ({@link gainedCheck}): merge its base branch into its
+ * branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head.
  * With `deps.updates`, all this after the repository's turn runs off the pass ({@link offPass}),
  * and the repository counts as updated at once.
  */
@@ -1478,6 +1480,7 @@ async function settleBehind(
   view: MergeView,
   deps: MergeSweep,
   behindUpdated: Set<string>,
+  reason?: string,
 ): Promise<string> {
   const repo = repoOf(pr.pr)
   if (behindUpdated.has(repo)) return behindHeld(repo)
@@ -1488,7 +1491,8 @@ async function settleBehind(
   }
   if (!deps.mainTurn(pr.pr)) return MAIN_WAIT
   const update = async () => {
-    const { merged, line } = await mergeBase(pr, view, `it is behind the base branch`, deps)
+    const because = reason ?? `it is behind the base branch`
+    const { merged, line } = await mergeBase(pr, view, because, deps)
     if (line !== null) {
       behindUpdated.add(repo)
       return line
@@ -1496,12 +1500,58 @@ async function settleBehind(
     if (merged.kind === MainMerged.Nothing) {
       return `held: GitHub says it is BEHIND, but ${base} is in its branch at ${head} already`
     }
-    const why = `it is behind ${base} and the engine could not merge it in: ${merged.why}`
+    const why = reason
+      ? `${reason}, and the engine could not merge ${base} in: ${merged.why}`
+      : `it is behind ${base} and the engine could not merge it in: ${merged.why}`
     return await settleStuck(pr, why, deps)
   }
   if (!deps.updates) return await update()
   behindUpdated.add(repo)
   return offPass(pr, base, deps, update)
+}
+
+/**
+ * Whether `pr`, held by its checks for `why`, can never report a required check: one is wholly
+ * absent from `rollup`, and the base branch gained a GitHub workflow file since the branch left it
+ * ({@link GitHub.workflowsGained}). Then `because` says so, for the merge of the base branch. It is
+ * asked only while main is green or `pr` fixes the red main ({@link mainHold}), no branch update of
+ * the repository is taken or running, and the checks have held the head for
+ * {@link STALE_STATUS_AFTER_MS}, so a job that waits on others has had time to appear. `pending`
+ * is the head's pending clock, read at most once; `note` says the question could not be answered.
+ */
+async function gainedCheck(
+  pr: MergeCandidate,
+  view: MergeView,
+  why: string,
+  rollup: Rollup,
+  main: MainRead,
+  behindUpdated: Set<string>,
+  deps: MergeSweep,
+  pending?: Tally,
+): Promise<{ because?: string; note?: string; pending?: Tally }> {
+  const repo = repoOf(pr.pr)
+  const absent = pr.checks.required.filter((required) =>
+    !rollup.some(({ name, context }) => (name ?? context) === required)
+  )
+  if (
+    why === ONLY_WIP || LOST_PIPELINE.includes(why) || absent.length === 0 ||
+    mainHold(main, pr) || behindUpdated.has(repo) || deps.mainAttempted.has(repo) ||
+    deps.updates?.has(repo)
+  ) return { pending }
+  pending ??= await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
+  if (deps.now().getTime() - pending.since.getTime() < STALE_STATUS_AFTER_MS) return { pending }
+  try {
+    const files = await deps.github.workflowsGained(repo, view.baseRefName, pr.head)
+    if (files.length === 0) return { pending }
+    // `namesOf` quotes both: a name must not read as a gate marker.
+    const because = `no run reports ${namesOf(absent)} on it, and ${namesOf(files)} came to the ` +
+      `base branch after the branch was cut`
+    return { because, pending }
+  } catch (error) {
+    const note = `whether origin/${view.baseRefName} gained a workflow file could not be read: ` +
+      quote(messageOf(error), 200)
+    return { note, pending }
+  }
 }
 
 /**
@@ -1792,7 +1842,8 @@ export async function startRepair(
 
 /**
  * Settles a PR whose {@link verdict} is {@link MergeAct.Behind} (or whose merge failed as out of
- * date), checking the repository's pass slot (`behindUpdated`) first so remaining behind PRs in
+ * date, or whose base branch is merged in for `reason`, {@link gainedCheck}), checking the
+ * repository's pass slot (`behindUpdated`) first so remaining behind PRs in
  * the same repository hold without extra GitHub reads.
  */
 async function settleBehindPull(
@@ -1800,6 +1851,7 @@ async function settleBehindPull(
   view: MergeView,
   deps: MergeSweep,
   behindUpdated: Set<string>,
+  reason?: string,
 ): Promise<string[]> {
   const repo = repoOf(pr.pr)
   if (behindUpdated.has(repo)) return [`${pr.pr} ${behindHeld(repo)}`]
@@ -1807,7 +1859,7 @@ async function settleBehindPull(
   const why = await issuesHold(deps, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
-  return [`${pr.pr} ${await settleBehind(pr, view, deps, behindUpdated)}`]
+  return [`${pr.pr} ${await settleBehind(pr, view, deps, behindUpdated, reason)}`]
 }
 
 /** Share successful reads until a merge changes the repository's default branch. */
@@ -2015,6 +2067,7 @@ async function startCleanup(pr: MergeCandidate, checks: Rollup, deps: MergeSweep
  * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
  * ({@link issuesHold}), then by its project's switch ({@link MERGING_OFF}), and merged at its head
  * even when that lacks main's newest commits unless GitHub calls its `mergeStateStatus` `BEHIND`.
+ * A head that can never report a required check ({@link gainedCheck}) is treated as `BEHIND`.
  * A live head its checks hold past {@link MAX_PENDING_MS}, counted from the first sweep that saw them
  * hold it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times ({@link mergeRefused}),
  * goes to {@link settleStuck}; any other failed merge only holds it. A failure throws
@@ -2101,7 +2154,22 @@ async function settlePull(
     if (lost && typeof lost !== `string`) return [`${pr.pr} ${lost.held}`]
     const line = `held: ${decided.why}${lost ? `; ${lost}` : ``}`
     if (!decided.checks) return [`${pr.pr} ${line}`]
-    return [`${pr.pr} ${await holdChecks(pr, decided.why, line, deps, rollup, pending)}`]
+    const gap = await gainedCheck(
+      pr,
+      view,
+      decided.why,
+      rollup,
+      main,
+      behindUpdated,
+      deps,
+      pending,
+    )
+    if (gap.because) {
+      if (defer.includes(Defer.Behind)) return Defer.Behind
+      return await settleBehindPull(pr, view, deps, behindUpdated, gap.because)
+    }
+    const note = gap.note ? `${line}; ${gap.note}` : line
+    return [`${pr.pr} ${await holdChecks(pr, decided.why, note, deps, rollup, gap.pending)}`]
   }
   if (decided.act === MergeAct.Red) {
     return [`${pr.pr} ${await settleRed(pr, view, main, decided.urls, deps)}`]

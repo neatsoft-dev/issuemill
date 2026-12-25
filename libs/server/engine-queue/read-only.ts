@@ -64,6 +64,7 @@ export const GITHUB_READS = [
   `pullsOnBranch`,
   `openPullsTitled`,
   `tagContains`,
+  `workflowsGained`,
   `commitsBehind`,
   `allOpenIssueTexts`,
 ] as const satisfies readonly (keyof GitHub)[]

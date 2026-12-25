@@ -187,7 +187,8 @@ export interface FakeGh {
   mainFiles: Map<string, string>
   /**
    * What `gh api repos/<repo>/compare/<base>...<head>` prints with `--jq .status` or `.ahead_by`,
-   * by `owner/repo:base...head`, such as `behind` or `3`; a missing one fails with a 404, one whose
+   * by `owner/repo:base...head`, such as `behind`, `3` or the base and merge base shas on two
+   * lines; a missing one fails with a 404, one whose
    * key is in `failing` with a 502.
    */
   compares: Map<string, string>
@@ -930,13 +931,15 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     return done(`${fakeRepoId(current)} ${current}\n`)
   }
   const contents = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)$/.exec(path)
-  if (contents && args[2] === `-H` && args[3] === RAW_FILE) {
+  const listing = args[2] === `--jq` && args[3] === `.[].path`
+  if (contents && (listing || (args[2] === `-H` && args[3] === RAW_FILE))) {
     if (fake.failing.has(contents[1])) return failed(`HTTP 502: Bad Gateway`)
     const file = fake.mainFiles.get(`${contents[1]}:${contents[2]}`)
     return file === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(file)
   }
   const compare = /^repos\/([^/]+\/[^/]+)\/compare\/(.+)$/.exec(path)
-  if (compare && args[2] === `--jq` && [`.status`, `.ahead_by`].includes(args[3])) {
+  const answers = [`.status`, `.ahead_by`, `.base_commit.sha, .merge_base_commit.sha`]
+  if (compare && args[2] === `--jq` && answers.includes(args[3])) {
     const key = `${compare[1]}:${compare[2]}`
     if (fake.failing.has(key)) return failed(`HTTP 502: Bad Gateway`)
     const status = fake.compares.get(key)

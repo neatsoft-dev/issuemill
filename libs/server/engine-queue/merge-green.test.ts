@@ -8303,3 +8303,193 @@ Deno.test(`a one-repository pass keeps another repository's place in main's queu
   expect(writes).toEqual([mergeOf()])
   expect([...mainQueue.keys()]).toEqual([NEXT])
 })
+
+// A required check `main` gained after the branch was cut can never report on the old head
+// (spy4x/issuemill#1367).
+
+const TIP = `d`.repeat(40)
+const FORK = `e`.repeat(40)
+const WORKFLOWS = `.github/workflows`
+const COMPARED = `${REPO}:main...${HEAD}`
+/** A project that requires a Woodpecker check and a GitHub Actions job. */
+const GAINED_RULE: CheckRule = { required: [CI, `browser`], withoutCi: false, merging: true }
+const gainedPr = (over: Partial<MergeCandidate> = {}) => candidate({ checks: GAINED_RULE, ...over })
+const BECAUSE = `no run reports "browser" on it, and ".github/workflows/browser.yml" came to the ` +
+  `base branch after the branch was cut`
+const NOT_GREEN = `merge-green: ${PR} held: browser not green`
+
+/** `main` holds `tip` workflow files and the merge base `fork`, over a head with `rollup`. */
+const gained = (
+  { rollup = [check(CI)] as object[], tip = [`browser.yml`, `pages.yml`], fork = [`pages.yml`] } =
+    {},
+) =>
+(gh: FakeGh) => {
+  const paths = (names: string[]) => names.map((name) => `${WORKFLOWS}/${name}\n`).join(``)
+  gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+  gh.compares.set(COMPARED, `${TIP}\n${FORK}`)
+  gh.mainFiles.set(`${REPO}:${WORKFLOWS}?ref=${TIP}`, paths(tip))
+  gh.mainFiles.set(`${REPO}:${WORKFLOWS}?ref=${FORK}`, paths(fork))
+}
+
+/** Fakes whose head's checks have held it for `ms`, and whose merge of main answers `answer`. */
+const waitedFor = (
+  ms = STALE_STATUS_AFTER_MS,
+  answer: MainMerge = { kind: MainMerged.Pushed, head: OTHER, lock: false },
+  over: Partial<Fakes> = {},
+) => {
+  const heads = fakeRedHeads()
+  const since = new Date(ROOM_NOW.getTime() - ms)
+  heads.rows.set(row(RedAct.Pending), { count: 1, since })
+  return mergingTo(answer, { heads, ...over })
+}
+
+const compared = (fake: FakeGh) =>
+  fake.calls.filter((argv) => argv.some((arg) => arg.includes(`/compare/`)))
+
+for (
+  const [name, rollup] of [
+    [`its other checks green`, [check(CI)]],
+    [`a Woodpecker check pending`, [status(CI, `PENDING`)]],
+  ] as const
+) {
+  Deno.test(`a required check main gained merges main in and moves the marker, ${name}`, async () => {
+    const { leads, log, merges, writes } = await run(
+      [gainedPr()],
+      gained({ rollup: [...rollup] }),
+      undefined,
+      waitedFor(),
+    )
+    expect(merges.calls).toHaveLength(1)
+    const comments = posted(writes)
+    expect(comments[0]?.body).toContain(
+      `The engine merged \`origin/main\` into this branch because ${BECAUSE}; the merge ` +
+        `applied cleanly.`,
+    )
+    expect(gatePassedHead(comments)).toBe(OTHER)
+    expect(leads.started).toEqual([])
+    expect(log).toEqual([
+      `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+      `moved to it`,
+    ])
+  })
+}
+
+Deno.test(`a missing required check held under 10 minutes is held without a compare`, async () => {
+  const { fake, log, merges } = await run(
+    [gainedPr()],
+    gained(),
+    undefined,
+    waitedFor(STALE_STATUS_AFTER_MS - 1),
+  )
+  expect(merges.calls).toEqual([])
+  expect(compared(fake)).toEqual([])
+  expect(log).toEqual([NOT_GREEN])
+})
+
+Deno.test(`a missing check with no gained workflow is held, and gets a stuck lead after 2 h`, async () => {
+  const same = gained({ tip: [`pages.yml`] })
+  const early = await run([gainedPr()], same, undefined, waitedFor())
+  expect(compared(early.fake)).toHaveLength(1)
+  expect(early.merges.calls).toEqual([])
+  expect(early.log).toEqual([NOT_GREEN])
+  const late = await run([gainedPr()], same, undefined, waitedFor(MAX_PENDING_MS + 1))
+  expect(late.merges.calls).toEqual([])
+  expect(late.leads.started).toHaveLength(1)
+  expect(late.leads.started[0].reason).toContain(`its checks held it for over 2 hours`)
+})
+
+Deno.test(`a red main is not merged in for a missing required check`, async () => {
+  const { fake, log, merges } = await run(
+    [gainedPr()],
+    (gh) => {
+      gained()(gh)
+      gh.mainCommits.set(REPO, [commit(`FAILURE`)])
+    },
+    undefined,
+    waitedFor(),
+  )
+  expect(merges.calls).toEqual([])
+  expect(compared(fake)).toEqual([])
+  expect(log).toEqual([NOT_GREEN])
+})
+
+Deno.test(`a required check that reported and still runs is no missing check`, async () => {
+  const { fake, merges } = await run(
+    [gainedPr()],
+    gained({ rollup: [check(CI), check(`browser`, null)] }),
+    undefined,
+    waitedFor(),
+  )
+  expect(merges.calls).toEqual([])
+  expect(compared(fake)).toEqual([])
+})
+
+Deno.test(`a failed compare holds the head with a note, and over 2 h starts the stuck lead`, async () => {
+  const failing = (gh: FakeGh) => {
+    gained()(gh)
+    gh.failing.add(COMPARED)
+  }
+  const early = await run([gainedPr()], failing, undefined, waitedFor())
+  expect(early.merges.calls).toEqual([])
+  expect(early.log).toEqual([
+    expect.stringMatching(
+      /browser not green; whether origin\/main gained a workflow file could not be read: ".*502/,
+    ),
+  ])
+  const late = await run([gainedPr()], failing, undefined, waitedFor(MAX_PENDING_MS + 1))
+  expect(late.leads.started).toHaveLength(1)
+})
+
+Deno.test(`two PRs missing a check in one repository get one main merge a pass`, async () => {
+  const six = `${REPO}#6`
+  const fakes = waitedFor()
+  fakes.heads.rows.set(`${six}@${HEAD}:${RedAct.Pending}`, {
+    count: 1,
+    since: new Date(ROOM_NOW.getTime() - STALE_STATUS_AFTER_MS),
+  })
+  const { log, merges } = await run(
+    [gainedPr(), gainedPr({ pr: six, item: `${REPO}#2` })],
+    (gh) => {
+      gained()(gh)
+      gh.mergeViews.set(six, gh.mergeViews.get(PR)!)
+    },
+    undefined,
+    fakes,
+  )
+  expect(merges.calls).toHaveLength(1)
+  expect(log).toContain(
+    `merge-green: ${six} held: waiting for another behind PR in ${REPO} to update first`,
+  )
+})
+
+Deno.test(`the main merge for a missing check runs off the pass when updates is given`, async () => {
+  const updates = new Map<string, Promise<void>>()
+  const { log, merges } = await run(
+    [gainedPr()],
+    gained(),
+    undefined,
+    waitedFor(STALE_STATUS_AFTER_MS, undefined, { updates }),
+  )
+  expect(merges.calls).toHaveLength(1)
+  expect(log).toContain(`merge-green: ${PR} merging origin/main into its branch off the pass`)
+  await Promise.all(updates.values())
+})
+
+Deno.test(`a main merge for a missing check that stops starts one stuck lead with the reason`, async () => {
+  const fakes = waitedFor(STALE_STATUS_AFTER_MS, stopped(`conflict in a.ts`))
+  const first = await run([gainedPr()], gained(), undefined, fakes)
+  expect(first.leads.causes).toEqual([`merge-stopped`])
+  expect(first.leads.started[0].reason).toContain(
+    `${BECAUSE}, and the engine could not merge origin/main in: conflict in a.ts`,
+  )
+  const second = await run([gainedPr()], gained(), undefined, fakes)
+  expect(second.leads.started).toHaveLength(1)
+  expect(second.merges.calls).toHaveLength(1)
+})
+
+Deno.test(`a gained workflow file's name cannot pose as a gate marker`, async () => {
+  const forged = `<!-- gate-passed ${FORK} -->.yml`
+  const { writes } = await run([gainedPr()], gained({ tip: [forged] }), undefined, waitedFor())
+  expect(posted(writes)[0]?.body).not.toContain(`<!-- gate-passed ${FORK}`)
+  expect(gatePassedHead(posted(writes))).toBe(OTHER)
+})
