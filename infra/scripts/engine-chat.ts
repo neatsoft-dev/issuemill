@@ -3,14 +3,20 @@
  * seconds a pass starts a read run for each unanswered chat turn, at most two at once, through the
  * run lifecycle `engine:run` uses, which launches the run's unit with `systemd-run` and writes its
  * brief, and a question's image, under `~/.local/state/issuemill/runs`. `--once` runs one pass and exits, 1 when it
- * failed. SIGINT or SIGTERM ends the loop after the pass in hand. It reaches only Postgres and may
- * run `systemctl` and `systemd-run`, nothing else.
+ * failed. It starts nothing while a deploy runs or the engine is held (deploy-marker.ts), and
+ * logs why when that changes. SIGINT or SIGTERM ends the loop after the pass in hand. It reaches
+ * only Postgres and may run `systemctl` and `systemd-run`, nothing else.
  *
  * @module
  */
 import { delay } from "@std/async/delay"
 import { fromFileUrl } from "@std/path"
-import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
+import {
+  type EnvReader,
+  exitProcess,
+  processArgs,
+  processEnv,
+} from "@spy4x/platform/server/process"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import {
@@ -21,6 +27,7 @@ import {
   chatPass,
   chatReads,
 } from "../../libs/server/engine-runs/chat-starter.ts"
+import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
@@ -48,20 +55,40 @@ async function template(name: string): Promise<string> {
   return text
 }
 
+/** `pass`, skipped while `refusal` answers why nothing may start; answers why when that changes. */
+export function heldPass(refusal: () => Promise<string | null>, pass: () => Promise<string[]>) {
+  let said: string | null = null
+  return async (): Promise<string[]> => {
+    const why = await refusal()
+    const changed = why !== said
+    said = why
+    if (why === null) return await pass()
+    return changed ? [`chat: starts nothing: ${why}`] : []
+  }
+}
+
 /** Runs the starter until `signal` aborts, or one pass with `--once`; answers the exit code. */
-export async function main(args: string[], signal: AbortSignal): Promise<number> {
+export async function main(
+  args: string[],
+  signal: AbortSignal,
+  env: EnvReader = processEnv,
+): Promise<number> {
   const once = args.includes(`--once`)
   if (args.some((arg) => arg !== `--once`)) {
     console.error(`usage: engine:chat [--once]`)
     return 2
   }
-  const sql = createHostSql(processEnv)
+  const sql = createHostSql(env)
   if (!sql) {
     console.error(`chat: Missing environment variable: DB_HOST`)
     return 1
   }
   try {
-    const engine = hostEngineDeps(sql, processEnv)
+    const engine = hostEngineDeps(sql, env)
+    const home = env.get(`HOME`)
+    if (!home) throw new Error(`Missing environment variable: HOME`)
+    const marker = deployMarkerPath(home)
+    const refusal = () => deployRefusalAt(runtimeFileSystem, marker, Date.now(), console.error)
     const deps = {
       ...chatReads(sql, () => new Date()),
       start: (input: Parameters<typeof start>[1]) => start(engine, input),
@@ -75,7 +102,7 @@ export async function main(args: string[], signal: AbortSignal): Promise<number>
     }
     return await chatLoop(
       {
-        pass: () => chatPass(deps),
+        pass: heldPass(refusal, () => chatPass(deps)),
         // An abort ends the wait early; the loop then sees the signal and stops.
         sleep: (ms) => delay(ms, { signal }).catch(() => {}),
         log: (line) => console.error(line),

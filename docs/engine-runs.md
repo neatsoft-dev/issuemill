@@ -698,7 +698,8 @@ host with the same key).
 The chat starter answers each question (`deno task engine:chat`, the systemd user service
 `issuemill-engine-chat.service`, installed as
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-chat-starter) says;
-`libs/server/engine-runs/chat-starter.ts`). Every 5 seconds a pass:
+`libs/server/engine-runs/chat-starter.ts`). Every 5 seconds a pass, unless a deploy runs or holds
+the engine ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)):
 
 1. links every unanswered turn whose run already exists. A chat run's id is its turn's id (its
    `retry_id` after a retry), so a

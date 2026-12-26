@@ -276,7 +276,9 @@ still starts the SPA, website and admin app). There is no manual migration step 
 pending. It stops the old API and worker first, so the API is down for as long as the migration
 runs. When a migration fails, they start again on the old code and the live folder stays as it was;
 fix the migration and deploy again. When several migrations were pending, the ones before the failed
-one stay applied, so that old code then runs on a partly newer schema. A server that still
+one stay applied, so that old code then runs on a partly newer schema; on the engine's host the
+engine then stays held until a deploy succeeds
+([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). A server that still
 holds an older Postgres major version's data refuses to start until `deno task db:upgrade` has
 moved it: [postgres-upgrade.md](postgres-upgrade.md).
 

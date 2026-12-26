@@ -9,6 +9,16 @@ import { fromFileUrl, join } from "@std/path"
 import { walk } from "@std/fs/walk"
 import { shellQuote } from "@spy4x/platform/universal/shell"
 import { type DeployStep, planDeploy } from "./deploy.ts"
+import {
+  DID_NOT_FINISH,
+  DISPATCHER,
+  hold,
+  holdState,
+  linkDispatcher,
+  NO_DATABASE,
+  NOT_COPIED,
+  UPGRADE,
+} from "./deploy-hold-testing.ts"
 
 const ROOT = fromFileUrl(new URL(`../../`, import.meta.url))
 const ENV_FILE = `infra/envs/.env.home`
@@ -37,8 +47,10 @@ Deno.test(`every way to write the app's directory gives one live folder and a st
       files: `h:${live}.next`,
       env: `h:${live}.next/infra/envs/.env`,
     })
-    expect(step(steps, `Starting the app`).args[2])
-      .toBe(`cd '${live}' && ${DENO} task compose up -d`)
+    expect(step(steps, `Starting the app`).args[2]).toBe(
+      `(cd '${live}' && ${DENO} task compose up -d) && ` +
+        `cd '${live}.next' && sh infra/scripts/deploy-hold.sh started`,
+    )
   }
 })
 
@@ -72,7 +84,8 @@ Deno.test(`the switch filters the staged tree as the copy filters this checkout`
     `-tt`,
     `h`,
     `rsync -a --delete ${staged.join(` `)} '/srv/it'\\''s.next/' '/srv/it'\\''s/' && ` +
-    `cp -p '/srv/it'\\''s.next/infra/envs/.env' '/srv/it'\\''s/infra/envs/.env'`,
+    `cp -p '/srv/it'\\''s.next/infra/envs/.env' '/srv/it'\\''s/infra/envs/.env' && ` +
+    `cd '/srv/it'\\''s.next' && sh infra/scripts/deploy-hold.sh switched`,
   ])
 })
 
@@ -80,14 +93,29 @@ Deno.test(`the switch filters the staged tree as the copy filters this checkout`
 const FAKE_SSH = `#!/bin/sh
 while [ "$1" != h ]; do shift; done
 shift
+case "$*" in *"\${FAIL_SSH:-nothing fails}"*) exit 3 ;; esac
+unset XDG_CONFIG_HOME
 cd "$SERVER" && HOME="$SERVER" exec sh -c "$*"
 `
 
-/** Stands in for \`deno task\` on the server; \`$FAIL\` names the task that fails with 3. */
+/**
+ * Stands in for \`deno task\` on the server; \`$FAIL\` names the task that fails with \`$FAIL_CODE\`.
+ * The migration runs the hold verbs in \`$VERBS\`, as deploy-migrate.ts would, and with \`$WAIT\` set
+ * waits for the file \`release\`, 20 s at most.
+ */
 const FAKE_DENO = `#!/bin/sh
 echo "\${PWD##*/}: $*" >>"$SERVER/tasks"
 [ "$2 $3" = "vapid-key:create " ] && echo new-key >infra/configs/vapid.json
-case "$*" in *"$FAIL"*) exit 3 ;; esac
+case "$2" in deploy:migrate)
+  cat "$SERVER/.local/state/issuemill/deploying" >"$SERVER/marker" 2>/dev/null
+  for verb in $VERBS; do sh infra/scripts/deploy-hold.sh "$verb"; done
+  if [ -n "$WAIT" ]; then
+    : >"$SERVER/waiting"
+    i=0
+    while [ ! -e "$SERVER/release" ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i+1)); done
+  fi
+esac
+case "$*" in *"$FAIL"*) exit "\${FAIL_CODE:-3}" ;; esac
 exit 0
 `
 
@@ -110,6 +138,23 @@ interface Deployed {
   tasks: string[]
   live: string
   before: Record<string, string>
+  /** What the server's deploy marker and hold hold after the deploy. */
+  state: { deploying: string | null; held: string | null }
+  /** The marker as the migration ran. */
+  marker: string
+  commit: string
+}
+
+interface Options {
+  env?: Record<string, string>
+  /** The hold an earlier deploy left on the server. */
+  held?: string
+  /** Sent to deploy.ts while the migration runs. */
+  signal?: Deno.Signal
+  /** Leaves the server without the engine's dispatcher. */
+  noEngine?: boolean
+  /** Puts a file where the server's state folder belongs. */
+  unwritable?: boolean
 }
 
 /**
@@ -118,7 +163,11 @@ interface Deployed {
  *
  * @param fail Part of the server task that fails.
  */
-async function deploy(fail: string, check: (result: Deployed) => Promise<void> | void) {
+async function deploy(
+  fail: string,
+  check: (result: Deployed) => Promise<void> | void,
+  { env = {}, held, signal, noEngine, unwritable }: Options = {},
+) {
   const dir = await Deno.realPath(
     await Deno.makeTempDir({ dir: join(ROOT, `tests`), prefix: `.scratch-deploy-plan-` }),
   )
@@ -140,6 +189,12 @@ async function deploy(fail: string, check: (result: Deployed) => Promise<void> |
     )
     await write(`repo/infra/scripts/deploy-units.sh`, `echo units >>"$SERVER/tasks"\n`)
     await write(`repo/apps/api/main.ts`, `new\n`)
+    await write(`repo/infra/systemd/${DISPATCHER}`, `[Unit]\n`)
+    // Old code has no script: the deploy then fails or passes on its own, and the assertions tell.
+    await write(
+      `repo/infra/scripts/deploy-hold.sh`,
+      await Deno.readTextFile(join(ROOT, `infra/scripts/deploy-hold.sh`)).catch(() => ``),
+    )
     await write(`repo/deno.jsonc`, `{}\n`)
 
     const live = join(dir, `server/my app`)
@@ -150,6 +205,10 @@ async function deploy(fail: string, check: (result: Deployed) => Promise<void> |
     await write(`server/my app/infra/configs/vapid.json`, `live key\n`, 0o600)
     await write(`server/my app/.volumes/postgres19/PG_VERSION`, `19\n`)
     await write(`server/my app/.db-upgrade/held-writers.json`, `{}\n`)
+    const server = join(dir, `server`)
+    if (!noEngine) await linkDispatcher(server, live)
+    if (held) await hold(server, held)
+    if (unwritable) await write(`server/.local/state/issuemill`, ``)
     const before = await snapshot(live)
 
     const git = async (...args: string[]) => {
@@ -167,7 +226,7 @@ async function deploy(fail: string, check: (result: Deployed) => Promise<void> |
     }
     const flags = config.tasks.deploy.command
       .match(/deno run (.*) \.\/infra\/scripts\/deploy\.ts/)![1]
-    const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
+    const child = new Deno.Command(Deno.execPath(), {
       args: [
         `run`,
         `--no-prompt`,
@@ -180,9 +239,29 @@ async function deploy(fail: string, check: (result: Deployed) => Promise<void> |
         HOME: dir,
         DENO_DIR: denoDir,
         PATH: `${join(dir, `bin`)}:${Deno.env.get(`PATH`)}`,
-        SERVER: join(dir, `server`),
+        SERVER: server,
         FAIL: fail,
+        WAIT: signal ? `1` : ``,
+        ...env,
       },
+      stdout: `piped`,
+      stderr: `piped`,
+    }).spawn()
+    const output = child.output()
+    if (signal) {
+      for (let tries = 0; !(await Deno.stat(join(server, `waiting`)).catch(() => null)); tries++) {
+        if (tries > 600) break
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      child.kill(signal)
+      await child.status
+      // The fake ssh's child is not deploy.ts's to stop; let it end before its folder goes.
+      await write(`server/release`, ``)
+    }
+    const { code, stdout, stderr } = await output
+    const head = await new Deno.Command(`git`, {
+      args: [`rev-parse`, `HEAD`],
+      cwd: join(dir, `repo`),
     }).output()
     const decoder = new TextDecoder()
     const tasks = await Deno.readTextFile(join(dir, `server/tasks`)).catch(() => ``)
@@ -192,6 +271,9 @@ async function deploy(fail: string, check: (result: Deployed) => Promise<void> |
       tasks: tasks.split(`\n`).filter(Boolean),
       live,
       before,
+      state: await holdState(server).catch(() => ({ deploying: null, held: null })),
+      marker: await Deno.readTextFile(join(server, `marker`)).catch(() => ``),
+      commit: decoder.decode(head.stdout).trim(),
     })
   } finally {
     await Deno.remove(dir, { recursive: true })
@@ -245,4 +327,122 @@ Deno.test(`a failed migration leaves the live folder as it was, and nothing afte
     expect(code, output).toBe(3)
     expect(output).toContain(`Migrating the database failed`)
   })
+})
+
+const GONE = { deploying: null, held: null }
+const heldOnly = (held: string | null) => ({ deploying: null, held })
+
+Deno.test(`the plan passes the commit to the hold step, or none when git cannot say`, () => {
+  for (const [commit, word] of [[`abc`, `'abc'`], [undefined, `''`]]) {
+    const steps = planDeploy({ SSH_TO_SERVER: `h`, PATH_ON_SERVER: `app` }, ENV_FILE, commit)
+    expect(step(steps, `Holding the engine`).args[2])
+      .toBe(`cd 'app.next' && sh infra/scripts/deploy-hold.sh start ${word}`)
+  }
+})
+
+Deno.test(`a deploy by hand marks the commit it deploys while it migrates`, async () => {
+  await deploy(`nothing fails`, ({ code, output, marker, commit, state }) => {
+    expect(code, output).toBe(0)
+    expect(marker).toContain(`{"commit":"${commit}","since":`)
+    expect(state).toEqual(GONE)
+  })
+})
+
+Deno.test(`a deploy that passes lifts an earlier hold`, async () => {
+  await deploy(`nothing fails`, ({ code, output, state }) => {
+    expect(code, output).toBe(0)
+    expect(state).toEqual(GONE)
+  }, { held: `an older reason`, env: { VERBS: `migrating migrated` } })
+})
+
+for (const held of [undefined, `an older reason`]) {
+  Deno.test(`a failed build leaves ${held ?? `no hold`} as it was and writes no marker`, async () => {
+    await deploy(`compose build`, ({ code, output, state }) => {
+      expect(code, output).toBe(3)
+      expect(output).not.toContain(`Holding the engine`)
+      expect(state).toEqual(heldOnly(held ?? null))
+    }, { held })
+  })
+
+  Deno.test(`a migration that applied nothing ends the deploy with ${held ?? `no hold`}`, async () => {
+    await deploy(`deploy:migrate`, ({ code, output, marker, state }) => {
+      expect(code, output).toBe(3)
+      expect(marker).not.toBe(``)
+      expect(state).toEqual(heldOnly(held ?? null))
+    }, { held, env: { VERBS: `migrating unchanged` } })
+  })
+}
+
+Deno.test(`a half-applied migration leaves the engine held, and the deploy says so`, async () => {
+  await deploy(`deploy:migrate`, ({ output, state }) => {
+    expect(state).toEqual(heldOnly(DID_NOT_FINISH))
+    expect(output).toContain(`starts nothing until a deploy succeeds: ${DID_NOT_FINISH}`)
+  }, { env: { VERBS: `migrating` } })
+})
+
+Deno.test(`a switch cut short after the migration leaves the engine held`, async () => {
+  await deploy(`nothing fails`, ({ code, output, state }) => {
+    expect(code, output).toBe(3)
+    expect(state).toEqual(heldOnly(NOT_COPIED))
+  }, { env: { VERBS: `migrating migrated`, FAIL_SSH: `rsync -a --delete` } })
+})
+
+for (
+  const [what, fail, env] of [
+    [`web push key step`, `nothing fails`, { FAIL_SSH: `vapid-key:create` }],
+    [`start`, `compose up`, {}],
+  ] as const
+) {
+  Deno.test(`a failed ${what} after the switch leaves no hold`, async () => {
+    await deploy(fail, ({ code, output, state }) => {
+      expect(code, output).toBe(3)
+      expect(state).toEqual(GONE)
+    }, { env: { VERBS: `migrating migrated`, ...env } })
+  })
+}
+
+Deno.test(`a needed Postgres upgrade keeps the engine held, and the deploy still exits 42`, async () => {
+  await deploy(`compose up`, ({ code, output, state }) => {
+    expect(code, output).toBe(42)
+    expect(state).toEqual(heldOnly(UPGRADE))
+  }, { env: { VERBS: `upgrade`, FAIL_CODE: `42` } })
+})
+
+Deno.test(`a start that fails with no database migrated keeps the engine held`, async () => {
+  await deploy(`compose up`, ({ state }) => expect(state).toEqual(heldOnly(NO_DATABASE)), {
+    env: { VERBS: `no-database` },
+  })
+})
+
+Deno.test(`a server whose engine is not linked from the live folder gets no file`, async () => {
+  await deploy(`deploy:migrate`, ({ code, output, marker, state }) => {
+    expect(code, output).toBe(3)
+    expect(marker).toBe(``)
+    expect(state).toEqual(GONE)
+  }, { noEngine: true, env: { VERBS: `migrating` } })
+})
+
+Deno.test(`a state folder that cannot be written stops the deploy before the migration`, async () => {
+  await deploy(`nothing fails`, async ({ code, output, tasks, live, before }) => {
+    expect(code, output).not.toBe(0)
+    expect(tasks).toEqual([BUILD])
+    expect(await snapshot(live)).toEqual(before)
+  }, { unwritable: true })
+})
+
+for (const signal of [`SIGTERM`, `SIGINT`, `SIGHUP`] as const) {
+  Deno.test(`a deploy stopped by ${signal} removes the marker, keeps the hold and goes no further`, async () => {
+    await deploy(`nothing fails`, ({ code, output, tasks, state }) => {
+      expect(state).toEqual(heldOnly(DID_NOT_FINISH))
+      expect(code, output).not.toBe(0)
+      expect(tasks).toEqual([BUILD, MIGRATE])
+    }, { signal, env: { VERBS: `migrating` } })
+  })
+}
+
+Deno.test(`a marker that cannot be removed only warns, and the deploy still passes`, async () => {
+  await deploy(`nothing fails`, ({ code, output }) => {
+    expect(code, output).toBe(0)
+    expect(output).toContain(`Warning: Releasing the engine failed`)
+  }, { env: { FAIL_SSH: `deploy-hold.sh end` } })
 })

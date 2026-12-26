@@ -1037,10 +1037,11 @@ JSON on one line prefixed `dispatcher:`. Right after the tick has committed, bef
   `systemctl --user is-active runs-dashboard.service` once. Only the output `inactive` or `failed`
   allows a start. Anything else, no output, or a command that cannot run refuses every start of the
   pass, with one `starter: refused` line in the log. A pass without a `start` row checks nothing.
-- **No deploy may run.** Then the pass reads the deploy marker the engine update writes while it
-  deploys ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). A marker younger
-  than 135 minutes, or one that cannot be read, refuses every start the same way; a missing, older
-  or invalid one allows them, and an invalid one is logged.
+- **No deploy may run.** Then the pass reads the deploy marker and the deploy hold every deploy
+  writes ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). A marker younger
+  than 135 minutes, a hold of any age, or either one that cannot be read, refuses every start the
+  same way. With no hold, a missing, older or invalid marker allows them, and an invalid one is
+  logged.
 - **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort, in
   `/srv/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
   its issue in `runs.issue`, and a second lead on an issue a lead runs on is refused
@@ -1103,8 +1104,8 @@ the first pass after the stop is cleared reads its PRs again.
 
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
-every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker, as
-for a start. The pass requests snapshots of the candidate PRs no live lead run holds, across
+every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker or a
+deploy hold, as for a start. The pass requests snapshots of the candidate PRs no live lead run holds, across
 repositories, in GraphQL batches of 20, up to eight at once. A head whose first lead run ended goes
 on without a free lead-run slot when its snapshot is green (every check passed, the required ones
 included, and no conflict), and a fresh read decides the merge; any other waits for a slot with no
@@ -1994,7 +1995,7 @@ Each pass of the dispatcher, after the merges and outside the tick, because the 
 and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
 the old engine's `openBump`). With a live project, it and the merge and tag below first read the
 pause and then the start guard ([when a pass runs](#when-a-pass-runs)). While the engine's own pause holds
-([engine-pause.md](engine-pause.md)), or the old engine may run, or a fresh deploy marker is there,
+([engine-pause.md](engine-pause.md)), or the old engine may run, or a fresh deploy marker or a deploy hold is there,
 both wait, with one line `dispatcher: release steps wait: <why>`, and touch no row. Of the `queued`
 rows whose issue's
 project is live, the oldest of each repository opens, by `created_at` and then `id`, unless a

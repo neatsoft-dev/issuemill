@@ -46,11 +46,11 @@ export { main as tickCli, runTick } from "./cli.ts"
 export { dailyWorktreeSweep, idleWorktrees, runningRuns, sweptRepos } from "./close-out.ts"
 export {
   DEPLOY_MARKER_MAX_MS,
+  deployHoldPath,
   type DeployMarker,
   deployMarkerPath,
   deployRefusalAt,
   removeDeployMarker,
-  writeDeployMarker,
 } from "./deploy-marker.ts"
 export { designGate, readDesignState, reopenRefused } from "./design-approval.ts"
 export {

@@ -53,6 +53,12 @@
  * reloads its user units there, restarts a running dispatcher and chat starter, starts either one
  * again when it had failed, and prints a warning for each part that fails.
  *
+ * The engine on the server starts nothing while a deploy runs, nor after one that left code and
+ * database apart (deploy-hold.sh; docs/homelab-engine-jobs.md, "The engine update"). "Holding the
+ * engine" runs between steps 3 and 4. However the deploy ends from there on, a failed step,
+ * SIGHUP, SIGTERM and SIGINT included, the script's `end` runs last. SIGKILL cannot be caught: the
+ * deploy marker then expires.
+ *
  * @module
  */
 
@@ -177,11 +183,13 @@ export function refuseNonProductionEnv(values: Record<string, string>, envFilePa
  * Every deploy goes through here, so no step is planned for a refused file.
  *
  * @param read Reads one env file; replaced in tests.
+ * @param commit The commit being deployed, when known.
  * @throws {Error} When the example file is missing, a secret is unsafe or a variable is missing.
  */
 export async function planFromEnvFile(
   envFilePath: string,
   read: (path: string) => Promise<Record<string, string>> = readEnvFile,
+  commit?: string,
 ): Promise<DeployStep[]> {
   const values = await read(envFilePath)
   let example: Record<string, string>
@@ -196,7 +204,7 @@ export async function planFromEnvFile(
   }
   refuseNonProductionEnv(values, envFilePath)
   refuseExampleSecrets(values, example, envFilePath)
-  return planDeploy(values, envFilePath)
+  return planDeploy(values, envFilePath, commit)
 }
 
 /** The flag that lets a deploy send a working tree with uncommitted changes. */
@@ -296,11 +304,16 @@ export async function readWorkingTreeStatus(cwd?: string): Promise<string> {
  */
 export const UNITS_SCRIPT = "infra/scripts/deploy-units.sh"
 
+/** Holds the engine on the server; its own comment lists the verbs. */
+export const HOLD_SCRIPT = `infra/scripts/deploy-hold.sh`
+
 /** One program to run, with its arguments, and what to call it in the log. */
 export interface DeployStep {
   label: string
   command: "rsync" | "ssh"
   args: string[]
+  /** Runs after the last step that ran, however the deploy ends once this step began. */
+  end?: DeployStep
 }
 
 /**
@@ -325,9 +338,14 @@ export function readDeployTarget(values: Record<string, string>): DeployTarget {
 /**
  * Builds the deploy steps from the env file's values. Runs nothing.
  *
+ * @param commit The commit being deployed, for the deploy marker; empty when it is unknown.
  * @throws {Error} From {@link readDeployTarget}.
  */
-export function planDeploy(values: Record<string, string>, envFilePath: string): DeployStep[] {
+export function planDeploy(
+  values: Record<string, string>,
+  envFilePath: string,
+  commit = ``,
+): DeployStep[] {
   const { server, path } = readDeployTarget(values)
   // Beside the live directory, so the two never mix and the switch is a copy on one disk.
   const staging = `${path}.next`
@@ -348,6 +366,9 @@ export function planDeploy(values: Record<string, string>, envFilePath: string):
     "--exclude=*",
   ]
   const inStaging = `cd ${shellQuote(staging)} && ${denoPath} task`
+  // From the staging folder, so the script is there before the switch and whatever state the live
+  // folder is in.
+  const holdScript = `cd ${shellQuote(staging)} && sh ${HOLD_SCRIPT}`
   // `-p` keeps the env file's mode: readable by its owner only.
   const switchCommand = [
     [
@@ -358,9 +379,13 @@ export function planDeploy(values: Record<string, string>, envFilePath: string):
         .map(shellQuote),
     ].join(" "),
     `cp -p ${shellQuote(`${staging}/infra/envs/.env`)} ${shellQuote(`${path}/infra/envs/.env`)}`,
+    `${holdScript} switched`,
   ].join(" && ")
   // Without --build: the images were built from the staging folder, from these same files.
-  const startCommand = `cd ${shellQuote(path)} && ${denoPath} task compose up -d`
+  // The subshell keeps the hold script's path relative to the SSH user's home, and `&&` passes
+  // the start's exit code through.
+  const startCommand = `(cd ${shellQuote(path)} && ${denoPath} task compose up -d) && ` +
+    `${holdScript} started`
   // Never fails the deploy: the script warns on each step that fails and exits 0, and a script
   // that cannot run at all prints a warning too.
   const unitsCommand = `cd ${shellQuote(path)} && sh ${UNITS_SCRIPT} || ` +
@@ -412,6 +437,13 @@ export function planDeploy(values: Record<string, string>, envFilePath: string):
       args: ["-tt", server, `${inStaging} compose build`],
     },
     {
+      label: "Holding the engine",
+      command: "ssh",
+      args: ["-tt", server, `${holdScript} start ${shellQuote(commit)}`],
+      // No `-tt`: a hangup must not cut it short.
+      end: { label: "Releasing the engine", command: "ssh", args: [server, `${holdScript} end`] },
+    },
+    {
       label: "Migrating the database",
       command: "ssh",
       args: ["-tt", server, `${inStaging} deploy:migrate ${shellQuote(`../${basename(path)}`)}`],
@@ -429,16 +461,24 @@ export function planDeploy(values: Record<string, string>, envFilePath: string):
   ]
 }
 
-/** Runs one step with the terminal attached. Returns its exit code. */
-async function run(step: DeployStep): Promise<number> {
+/**
+ * Runs one step with the terminal attached. Returns its exit code.
+ *
+ * @param started Gets the running program, so a signal can stop it.
+ */
+async function run(
+  step: DeployStep,
+  started?: (child: Deno.ChildProcess) => void,
+): Promise<number> {
   try {
-    const command = new Deno.Command(step.command, {
+    const child = new Deno.Command(step.command, {
       args: step.args,
       stdin: "inherit",
       stdout: "inherit",
       stderr: "inherit",
-    })
-    return (await command.output()).code
+    }).spawn()
+    started?.(child)
+    return (await child.status).code
   } catch (err) {
     if (!(err instanceof Deno.errors.NotFound)) throw err
     error(`${step.command} is not installed on this machine`)
@@ -446,27 +486,80 @@ async function run(step: DeployStep): Promise<number> {
   }
 }
 
+/** The commit this checkout is at, or nothing when git cannot say (only with `--allow-dirty`). */
+async function readHeadCommit(): Promise<string | undefined> {
+  try {
+    const { success, stdout } = await new Deno.Command("git", {
+      args: ["rev-parse", "HEAD"],
+      stderr: "null",
+    }).output()
+    return success ? new TextDecoder().decode(stdout).trim() : undefined
+  } catch (err) {
+    if (!(err instanceof Deno.errors.NotFound)) throw err
+    return undefined
+  }
+}
+
 /** Checks the working tree and the env file the command line names, and plans the steps. */
 async function prepareDeploy({ envFilePath, allowDirty }: DeployArgs): Promise<DeployStep[]> {
   await refuseUncommittedChanges(allowDirty)
   try {
-    return await planFromEnvFile(envFilePath)
+    return await planFromEnvFile(envFilePath, readEnvFile, await readHeadCommit())
   } catch (err) {
     throw new Error(describeEnvFileError(err, envFilePath), { cause: err })
   }
 }
 
-/** Runs the steps in order. Resolves with the exit code of the first that fails, or 0. */
-async function runSteps(steps: readonly DeployStep[]): Promise<number> {
-  for (const step of steps) {
-    log(`${step.label}...`)
+/** Runs the last step a deploy owes its server. A failure only warns. */
+async function release(step: DeployStep): Promise<void> {
+  try {
     const code = await run(step)
-    if (code !== 0) {
-      error(`${step.label} failed (${step.command} exited with ${code})`)
-      return code
+    if (code !== 0) error(`Warning: ${step.label} failed (${step.command} exited with ${code})`)
+  } catch (err) {
+    error(`Warning: ${step.label} failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+/**
+ * Runs the steps in order. Resolves with the exit code of the first that fails, or 0. Once a step
+ * with an `end` began, SIGHUP, SIGTERM and SIGINT stop the running step, no further one starts and
+ * the `end` still runs.
+ */
+async function runSteps(steps: readonly DeployStep[]): Promise<number> {
+  const signals = ["SIGHUP", "SIGTERM", "SIGINT"] as const
+  let running: Deno.ChildProcess | undefined
+  let interrupted = false
+  const stop = () => {
+    interrupted = true
+    try {
+      running?.kill("SIGTERM")
+    } catch {
+      // It ended on its own.
     }
   }
-  return 0
+  let end: DeployStep | undefined
+  let code = 0
+  try {
+    for (const step of steps) {
+      if (interrupted) break
+      if (step.end) {
+        end = step.end
+        for (const signal of signals) Deno.addSignalListener(signal, stop)
+      }
+      log(`${step.label}...`)
+      code = await run(step, (child) => running = child)
+      if (code !== 0) {
+        error(`${step.label} failed (${step.command} exited with ${code})`)
+        break
+      }
+    }
+  } finally {
+    if (end) {
+      await release(end)
+      for (const signal of signals) Deno.removeSignalListener(signal, stop)
+    }
+  }
+  return code || (interrupted ? 1 : 0)
 }
 
 /** The lock file of the app the env file at `envFilePath` deploys to. */

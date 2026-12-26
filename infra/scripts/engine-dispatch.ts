@@ -16,7 +16,8 @@
  * `gitleaks`, which scans each test push asked for before it goes to the ntfy server: `ENGINE_NTFY_URL`, or else the
  * `NTFY_URL` of the account tokens file, whose host the task appends to its network permission
  * with that of `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`). It reads the deploy
- * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
+ * marker and hold (`deploy-marker.ts`) and starts and merges nothing while a deploy runs or holds
+ * the engine. Under its unit's
  * watchdog it runs `systemd-notify` on polls outside a pass, at each pass start and every 10
  * minutes for the pass's first 2 hours. All beats stop while a merge chain part runs past 2 hours
  * ({@link watchdogBeat}, {@link loopDeps}). Once a day, before a pass, it sweeps the worktrees

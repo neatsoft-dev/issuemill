@@ -40,9 +40,9 @@ ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
 # after it 30 minutes; the rest leaves 15 minutes of slack. The deploy marker expires after the same
 # time (DEPLOY_MARKER_MAX_MS in deploy-marker.ts).
 TimeoutStartSec=135min
-# The pass removes the deploy marker itself; this removes it when the pass was killed at the
-# timeout above or by `systemctl stop`, so the dispatcher starts runs again at once. `-`: a failed
-# removal never fails the unit.
+# The deploy removes its marker itself; this removes it when the pass was killed at the timeout
+# above or by `systemctl stop`, so only a deploy hold, if one stays, keeps the dispatcher from
+# starting runs. `-`: a failed removal never fails the unit.
 ExecStopPost=-/usr/bin/rm -f %h/.local/state/issuemill/deploying
 # If a pass running `db:upgrade` was killed while engine units were held, release them now.
 ExecStopPost=-/bin/sh %Y/../scripts/engine-db-env.sh /bin/sh -c 'test -f %Y/../../.db-upgrade/held-writers.json && cd %Y/../.. && %h/.deno/bin/deno task --config=%Y/../../deno.jsonc db:upgrade --release'

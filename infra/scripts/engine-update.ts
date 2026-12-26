@@ -33,7 +33,7 @@ import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import {
   canceled,
   type ConditionHost,
-  type DeployMarker,
+  deployHoldPath,
   deployMarkerPath,
   ghCli,
   type GitHub,
@@ -43,7 +43,6 @@ import {
   RED,
   removeDeployMarker,
   UNFINISHED,
-  writeDeployMarker,
 } from "../../libs/server/engine-queue/+lib.ts"
 import {
   AGE_KEY,
@@ -60,7 +59,7 @@ import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 /**
  * Fixed permissions for `engine:update`. The task also grants network access to the configured
  * Woodpecker host. The pass reads the accounts file for its Woodpecker token. It reads and
- * writes only its clone, state and deploy marker at their `HOME` defaults ({@link updatePaths}),
+ * writes only its clone, state, deploy marker and hold at their `HOME` defaults ({@link updatePaths}),
  * and reads the main checkout's age key, whose path `engine-read-paths.ts` appends from
  * `ENGINE_CODE_ROOT`. `timeout` bounds the deploy ({@link deploy}).
  */
@@ -351,6 +350,8 @@ export interface UpdateDeps {
   installation: string
   /** The main checkout's age key, copied into the clone; `null` when there is none to copy. */
   key: string | null
+  /** The file in which a deploy says why the engine stays held (deploy-hold.sh). */
+  hold: string
   /** Where the clone and the age keys are. */
   fs: Pick<FileSystemPort, `exists` | `readText` | `writeText` | `rename` | `remove` | `mkdirp`>
   /** Runs `argv` in `cwd`, by default the clone, and kills it after `ms`. */
@@ -359,9 +360,10 @@ export interface UpdateDeps {
   github: Pick<GitHub, `mainCommits`>
   readState(): Promise<UpdateState>
   writeState(state: UpdateState): Promise<void>
-  /** Writes the deploy marker (`deploy-marker.ts`), which holds the dispatcher's starts. */
-  writeMarker(marker: DeployMarker): Promise<void>
-  /** Removes the deploy marker; a missing one is not an error. */
+  /**
+   * Removes the deploy marker (`deploy-marker.ts`), which the deploy writes and removes itself
+   * (deploy-hold.sh): this covers a deploy that was killed. A missing one is not an error.
+   */
   removeMarker(): Promise<void>
   log(line: string): void
   /** The time now, in epoch milliseconds. */
@@ -659,6 +661,19 @@ async function recordSkip(
 /** The message of a thrown value. */
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
+/** What a failed deploy's push adds when the engine is held, else `null`. Never throws. */
+async function heldNote(deps: UpdateDeps): Promise<string | null> {
+  try {
+    const held = await deps.fs.readText(deps.hold)
+    if (held === null) return null
+    const reason = held.trim() || `no reason was written`
+    return `The engine starts nothing until a deploy succeeds: ${reason}.`
+  } catch (error) {
+    deps.log(JSON.stringify({ msg: `engine-update hold not read`, error: message(error) }))
+    return `The engine may be held: the hold file could not be read.`
+  }
+}
+
 /** One pass: gather, decide, act, record. Never throws. */
 export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
   try {
@@ -692,8 +707,6 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
       return { success: true, output: `deployed nothing: ${action.why}` }
     }
     const short = action.commit.slice(0, 7)
-    // No deploy without the marker: a write that fails throws into the catch below.
-    await deps.writeMarker({ commit: action.commit, since: deps.now() })
     let failed: DeployFailure | null
     try {
       failed = await deploy(deps, action.commit)
@@ -704,18 +717,21 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
       )
     }
     const next = afterDeploy(state, action.commit, failed === null, failed?.upgradeFailed ?? false)
+    // Before the state is stored: an unsent push keeps the note for its retry.
+    const held = failed && await heldNote(deps)
+    const readWhy = held ? `${held} ${READ_WHY}` : READ_WHY
     if (!next.push) await deps.writeState(next.state)
     else {
       const unsent = failed?.upgradeFailed
         ? {
           title: `issuemill: Postgres upgrade failed`,
           body: `The engine update's Postgres upgrade failed for ${short} of ${REPO} ` +
-            `and skips it until main moves. ${READ_WHY}`,
+            `and skips it until main moves. ${readWhy}`,
         }
         : {
           title: `issuemill: deploy failed`,
           body: `The engine update could not deploy ${short} of ${REPO} ` +
-            `${MAX_FAILURES} times and skips it until main moves. ${READ_WHY}`,
+            `${MAX_FAILURES} times and skips it until main moves. ${readWhy}`,
         }
       // Before any write: when one throws, the catch below records this state, not the old one.
       state = { ...next.state, unsent }
@@ -725,7 +741,8 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
     return {
       success: false,
       error:
-        `deploy of ${short} failed (${next.state.failures} of ${MAX_FAILURES}): ${failed.error}`,
+        `deploy of ${short} failed (${next.state.failures} of ${MAX_FAILURES}): ${failed.error}` +
+        (held ? `. ${held}` : ``),
     }
   } catch (error) {
     const failure = message(error)
@@ -749,20 +766,20 @@ export interface UpdatePaths {
   key: string | null
   state: string
   marker: string
+  hold: string
 }
 
 /**
- * Where the update's own clone, the state file and the deploy marker (all under `HOME`) are,
- * unless the environment names them. The clone is never the main checkout (`ringmaster` in
- * `ENGINE_CODE_ROOT`), which sessions work in: a stray file or branch there stopped every deploy
- * (#866). The main checkout is only where the age key comes from, `null` without
- * `ENGINE_CODE_ROOT`. Pushes run from the installation, this script's own checkout, never from
- * the clone ({@link UpdateDeps.installation}). The dispatcher reads the marker only at its `HOME` default
- * (`deployMarkerPath`), so `ENGINE_UPDATE_MARKER` is for a pass run by hand that must not hold the
- * live engine. The task may read and write only `HOME`'s {@link SHARE_DIR} and {@link STATE_DIR}
- * ({@link PERMISSIONS}), so a hand run that points one of the three variables elsewhere fails on
- * permission; a state file it may not read counts as nothing deployed, so it may redeploy main
- * before it fails to record that.
+ * Where the update's own clone, the state file, the deploy marker and the hold (all under `HOME`)
+ * are, unless the environment names the first two. The clone is never the main checkout
+ * (`ringmaster` in `ENGINE_CODE_ROOT`), which sessions work in: a stray file or branch there
+ * stopped every deploy (#866). The main checkout is only where the age key comes from, `null`
+ * without `ENGINE_CODE_ROOT`. Pushes run from the installation, this script's own checkout, never
+ * from the clone ({@link UpdateDeps.installation}). The deploy writes the marker and the hold at
+ * their `HOME` defaults, where the dispatcher reads them. The task may read and write only `HOME`'s
+ * {@link SHARE_DIR} and {@link STATE_DIR} ({@link PERMISSIONS}), so a hand run that points one of
+ * the two variables elsewhere fails on permission; a state file it may not read counts as nothing
+ * deployed, so it may redeploy main before it fails to record that.
  */
 export function updatePaths(env: EnvReader): UpdatePaths {
   const home = env.get(`HOME`)
@@ -771,14 +788,14 @@ export function updatePaths(env: EnvReader): UpdatePaths {
     (home && `${home}/${SHARE_DIR}/checkout`)
   const state = env.get(`ENGINE_UPDATE_STATE`) ||
     (home && `${home}/${STATE_DIR}/engine-update.json`)
-  const marker = env.get(`ENGINE_UPDATE_MARKER`) || (home && deployMarkerPath(home))
-  if (!checkout || !state || !marker) throw new Error(`Missing environment variable: HOME`)
+  if (!home || !checkout || !state) throw new Error(`Missing environment variable: HOME`)
   return {
     checkout,
     installation: INSTALLATION,
     key: root ? `${root}/${CHECKOUT_DIR}/${AGE_KEY}` : null,
     state,
-    marker,
+    marker: deployMarkerPath(home),
+    hold: deployHoldPath(home),
   }
 }
 
@@ -832,6 +849,7 @@ export function updateDeps(
     checkout: paths.checkout,
     installation: paths.installation,
     key: paths.key,
+    hold: paths.hold,
     fs,
     run: (argv, ms, cwd = paths.checkout) => start(argv, { cwd, signal: AbortSignal.timeout(ms) }),
     ci: {
@@ -844,7 +862,6 @@ export function updateDeps(
     writeState: async (state) => {
       await atomicWriteJson(fs, paths.state, state, { pid: processId() ?? 0, sequence: 0 })
     },
-    writeMarker: (marker) => writeDeployMarker(fs, paths.marker, marker, processId() ?? 0),
     removeMarker: () => removeDeployMarker(fs, paths.marker),
     log: (line) => console.log(line),
     now: Date.now,

@@ -68,8 +68,8 @@ export interface StarterDeps {
   /** What `systemctl --user is-active` printed for {@link OLD_ENGINE_UNIT}; throws if it never ran. */
   oldEngineState(): Promise<string>
   /**
-   * Why the deploy marker refuses starts (`deployRefusal`, `deploy-marker.ts`), or `null` when
-   * no deploy runs; throws when it cannot tell.
+   * Why the deploy marker or hold refuses starts (`deployRefusalAt`, `deploy-marker.ts`), or
+   * `null` when neither does; throws when it cannot tell.
    */
   deployRefusal(): Promise<string | null>
   /** The text of {@link LEAD_BRIEF_FILE}. */
@@ -498,7 +498,8 @@ async function briefOf(read: () => Promise<string>, name: string): Promise<strin
 
 /**
  * Why this pass may not start or merge anything, or `null` when it may: the old engine may be
- * running, or a deploy rewrites the live instance's code. A failed read refuses.
+ * running, or a deploy rewrites the live instance's code or holds the engine. A failed read
+ * refuses.
  */
 export async function guard(
   deps: Pick<StarterDeps, `oldEngineState` | `deployRefusal`>,

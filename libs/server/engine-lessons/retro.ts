@@ -118,7 +118,7 @@ export interface RetroDeps {
   expire(): Promise<number>
   /** What `systemctl --user is-active` printed for the old engine; throws if it never ran. */
   oldEngineState(): Promise<string>
-  /** Why a running deploy refuses starts (`deploy-marker.ts`), or null. */
+  /** Why a running deploy or its hold refuses starts (`deploy-marker.ts`), or null. */
   deployRefusal(): Promise<string | null>
   /** Why the new engine is paused (`engine_pause`), or null. */
   ownPause(): Promise<string | null>

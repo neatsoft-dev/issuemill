@@ -11,6 +11,8 @@ OnFailure=issuemill-engine-failed@%N.service
 
 [Service]
 Type=oneshot
+# No pass while a deploy holds the engine, or after one left code and database apart.
+ExecCondition=/usr/bin/test ! -e %h/.local/state/issuemill/deploy-held
 # The database credentials come from infra/envs/.env, which `deno task engine:import` loads;
 # engine-db-env.sh sets DB_HOST and DB_PORT from its DB_HOST_PORT, where this host reaches
 # Postgres, over the file's own, which name the Compose network. The import's lock lives for its

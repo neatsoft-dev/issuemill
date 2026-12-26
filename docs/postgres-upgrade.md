@@ -263,6 +263,10 @@ sudo mv .volumes/postgres19 .volumes/postgres19-rolled-back-$(date +%F)
 Then, on your machine, deploy the last commit before the upgrade. A deploy from an older commit
 replaces every newer file on the server, the Compose file included.
 
+`deno task db:upgrade` run by hand on the engine's host leaves the deploy's hold in place: deploy
+once more afterwards, and the engine starts again
+([The engine update](homelab-engine-jobs.md#the-engine-update)).
+
 ```bash
 git switch --detach <last commit that ran the old Postgres>
 deno task deploy

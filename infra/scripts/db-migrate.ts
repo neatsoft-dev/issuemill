@@ -5,10 +5,12 @@
  * and the migrations folder are the only things this script decides, the mechanics
  * (locking, checksums, history table) live in the package. It runs on Deno, Node and Bun: the
  * Node and Bun images run it from a bundle (`apps/api/dockerfile.node`, `apps/api/dockerfile.bun`).
+ * A failed run exits 3 when it certainly applied nothing, else 1 (migration-run.ts).
  */
 import { createSqlFromEnv, PostgresMigrationDriver, runMigrations } from "@spy4x/server/db"
 import { exitProcess } from "@spy4x/platform/server/process"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { trackMigrations } from "./migration-run.ts"
 
 const migrationsFolder = "./libs/server/db/migrations"
 
@@ -18,9 +20,9 @@ if (!sql) {
   exitProcess(1)
 }
 
+const tracked = trackMigrations(new PostgresMigrationDriver({ sql }))
 try {
-  const driver = new PostgresMigrationDriver({ sql })
-  const report = await runMigrations(driver, { folder: migrationsFolder })
+  const report = await runMigrations(tracked.driver, { folder: migrationsFolder })
 
   if (report.applied.length) {
     console.log(`Applied ${report.applied.length} migration(s):`)
@@ -41,7 +43,7 @@ try {
   console.log("\n✅ Migrations successfully applied.")
 } catch (err) {
   console.error("\n❌ Failed to apply migrations\n", err)
-  exitProcess(1)
+  exitProcess(tracked.failureCode())
 } finally {
   await sql.end({ timeout: 5 })
 }

@@ -20,6 +20,10 @@
  * (the later `compose up` then exits 42, postgres-data.ts) or when no database container runs (a
  * first deploy). `compose up` runs the `migrate` service itself, so a skip loses nothing.
  *
+ * The engine is held through deploy-hold.sh while code and database may be apart: from just before
+ * the migration runs, and after a skip. Only a migration that says it applied nothing (exit 3,
+ * db-migrate.ts) lifts its own hold.
+ *
  * @module
  */
 import { join } from "@std/path"
@@ -33,6 +37,7 @@ import {
   postgresUpgradeRefusal,
   readPostgresDataFacts,
 } from "./postgres-data.ts"
+import { NOTHING_APPLIED } from "./migration-run.ts"
 
 const ENV_FILE = `./infra/envs/.env`
 
@@ -68,6 +73,17 @@ async function readProject(engine: string, command: string[]): Promise<typeof Co
   return config
 }
 
+/**
+ * Holds the engine or lifts this run's hold (deploy-hold.sh), in a process group of its own like
+ * the engine's calls.
+ *
+ * @throws {Error} When the hold could not be written.
+ */
+async function hold(verb: `migrating` | `unchanged` | `migrated` | `upgrade` | `no-database`) {
+  const result = await runCommand([`sh`, `infra/scripts/deploy-hold.sh`, verb], { killGroup: true })
+  if (!result.success) throw new Error(`Could not hold the engine: ${result.stderr}`)
+}
+
 /** Migrates the database of the app in `livePath`. Resolves with the exit code. */
 async function deployMigrate(livePath: string): Promise<number> {
   // The data lives in the live folder; the staging folder has none and would always pass.
@@ -78,6 +94,7 @@ async function deployMigrate(livePath: string): Promise<number> {
   )
   const refusal = postgresUpgradeRefusal([`up`], facts)
   if (refusal && postgresUpgradeNeedsMove(facts)) {
+    await hold(`upgrade`)
     log(`The data waits for a Postgres upgrade, so no migration runs before it.`)
     return 0
   }
@@ -102,6 +119,7 @@ async function deployMigrate(livePath: string): Promise<number> {
   )
   const database = services.db.container_name
   if (states.get(database) !== `running`) {
+    await hold(`no-database`)
     log(`${database} is not running, so "Starting the app" applies the migrations.`)
     return 0
   }
@@ -135,6 +153,18 @@ async function deployMigrate(livePath: string): Promise<number> {
       halted = true
     }
   }
+  let held = false
+  if (!halted) {
+    try {
+      await hold(`migrating`)
+      held = true
+    } catch (err) {
+      failure += ` ${err instanceof Error ? err.message : String(err)}`
+      halted = true
+    }
+  }
+  // Nothing ran yet, or the migration says it applied nothing.
+  let unchanged = true
   if (!halted) {
     const { image, command, user, environment } = services.migrate
     // Compose prints a `$` of a value as `$$`.
@@ -169,6 +199,9 @@ async function deployMigrate(livePath: string): Promise<number> {
     }).output()
     migrating = false
     migrated = code === 0
+    unchanged = code === NOTHING_APPLIED
+    // Before anything that can fail or exit.
+    if (migrated) await hold(`migrated`)
   }
   if (migrated && !halted) return 0
   if (migrated) {
@@ -178,6 +211,7 @@ async function deployMigrate(livePath: string): Promise<number> {
 
   // Before any message: a write to a terminal that hung up throws.
   const started = stopped.length > 0 ? await run(`start`, ...stopped) : undefined
+  if (held && unchanged) await hold(`unchanged`)
   error(failure)
   if (started?.success) log(`Started ${stopped.join(`, `)} again.`)
   if (started?.success === false) {

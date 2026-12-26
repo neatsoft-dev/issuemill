@@ -30,6 +30,18 @@ Deno.test(`every engine unit finds the installation from its own file, so any in
   }
 })
 
+Deno.test(`the mirror, import and report start nothing while the engine is held, and the update still runs`, async () => {
+  const held = `ExecCondition=/usr/bin/test ! -e %h/.local/state/issuemill/deploy-held`
+  const holding = (await services())
+    .filter(({ text }) => text.split(`\n`).includes(held))
+    .map(({ name }) => name)
+  expect(holding).toEqual([
+    `issuemill-engine-import.service`,
+    `issuemill-engine-mirror.service`,
+    `issuemill-engine-report.service`,
+  ])
+})
+
 /** The prefix that sets DB_HOST and DB_PORT from the installation's env file. */
 const DB_ENV = `/bin/sh %Y/../scripts/engine-db-env.sh `
 

@@ -91,6 +91,16 @@ export const GROUPS: TestGroup[] = [
   // postgres.js reads a PG* variable for each of its options when it builds a client, which the
   // host pool's test does without connecting.
   { flags: [`--allow-env=PG*`], paths: [`apps/api/services/db-direct.test.ts`] },
+  // The chat starter's test runs one pass of the real `main` against a held engine, which reads the
+  // brief templates and builds a client, which reads PG* variables, without connecting.
+  {
+    flags: [
+      `--allow-env=PG*`,
+      `--allow-read=deno.jsonc,infra/systemd,libs/server/engine-runs,tests`,
+      `--allow-write=tests`,
+    ],
+    paths: [`infra/scripts/engine-chat.test.ts`],
+  },
   // The starter's test renders the planning brief from its file.
   {
     flags: [`--allow-read=libs/server/engine-queue/plan-brief.md`],
@@ -285,6 +295,8 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/process-group.test.ts`,
       `infra/scripts/heavy.test.ts`,
       `infra/scripts/deploy-units.test.ts`,
+      `infra/scripts/deploy-hold.test.ts`,
+      `infra/scripts/engine-chat.test.ts`,
       `infra/scripts/deploy-lock.test.ts`,
       `infra/scripts/deploy-migrate.test.ts`,
       `infra/scripts/deploy-plan.test.ts`,
@@ -330,10 +342,10 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-run=deno`],
     paths: [`infra/scripts/engine-read-paths.test.ts`],
   },
-  // The deploy's units step runs under sh with a fake systemctl, in a temporary home.
+  // The deploy's units and hold scripts run under sh, in a temporary home.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
-    paths: [`infra/scripts/deploy-units.test.ts`],
+    paths: [`infra/scripts/deploy-units.test.ts`, `infra/scripts/deploy-hold.test.ts`],
   },
   // Run the deploy's scripts as Deno subprocesses in scratch folders under tests/, with fake ssh and
   // docker first on PATH.

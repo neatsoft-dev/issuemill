@@ -82,6 +82,9 @@ still fails, and its last lines name the services that are not up, leaving out t
   run on the new database. The app is down until a deploy succeeds.
 - **Killed with SIGKILL, or by a power cut, during the migration:** the old API and worker stay
   stopped too. Deploy again, or start them with `docker start <PROJECT>-api <PROJECT>-worker`.
+- **On a server that runs the engine:** a deploy holds the engine, and the hold stays when the code
+  and the database were left apart, so nothing starts until a deploy succeeds
+  ([The engine update](homelab-engine-jobs.md#the-engine-update)).
 
 The staging folder stays on the server between deploys. It holds a copy of the code and of the env
 file, passwords included, with the same mode 600.

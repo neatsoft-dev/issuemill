@@ -491,9 +491,9 @@ The task reads and writes only `~/.local/share/issuemill` and `~/.local/state/is
 reads the main checkout's age key, whose path `infra/scripts/engine-read-paths.ts key` appends
 from `ENGINE_CODE_ROOT`; a root with a comma or white space adds none, so the pass cannot copy the
 key. The task also reads `infra/envs/.env.accounts` or `ENGINE_ACCOUNTS_FILE` for the Woodpecker
-token. A pass run by hand with `ENGINE_UPDATE_CHECKOUT`, `ENGINE_UPDATE_STATE` or
-`ENGINE_UPDATE_MARKER` outside those two folders fails on permission; a state file it may not read
-counts as nothing deployed, so such a run may redeploy main before it fails to record that.
+token. A pass run by hand with `ENGINE_UPDATE_CHECKOUT` or `ENGINE_UPDATE_STATE` outside those two
+folders fails on permission; a state file it may not read counts as nothing deployed, so such a run
+may redeploy main before it fails to record that.
 
 The deploy runs under `timeout --kill-after=10s 1800s`, which signals its whole process group at
 the 30-minute deadline, so its `rsync` and `ssh` die with it. Each `ssh` step of `deploy.ts` runs
@@ -549,16 +549,30 @@ Lead runs live in their own units and survive the deploy, so a pass never waits 
 is a oneshot, so a pass that is still deploying when the timer fires again is not started twice.
 
 A run unit loads its code from `~/apps/issuemill`, the folder the deploy rewrites, so no run
-starts during a deploy. Right before step 4 the pass writes the deploy marker,
-`~/.local/state/issuemill/deploying` (the commit and since when, `deploy-marker.ts`), and
-removes it however the deploy ends; a marker it cannot write deploys nothing that pass. The unit's
-`ExecStopPost=` removes it too, after a pass killed at `TimeoutStartSec=135min` or by `systemctl
-stop`, and runs `deno task db:upgrade --release` if `.db-upgrade/held-writers.json` was left behind.
-While the marker is fresh the dispatcher starts and merges nothing
-([engine-queue.md](engine-queue.md#when-a-pass-runs)). A marker 135 minutes old, the unit's own time
-limit, is ignored, so one left behind never stops the engine for good. A run that ends during a
-deploy can still fail its `finish`; the dispatcher then runs that `finish` itself
-([engine-runs.md](engine-runs.md)), so the run keeps its answer.
+starts during a deploy. Every deploy, the update's and one by hand, holds the engine itself
+(`infra/scripts/deploy-hold.sh`), on a server whose dispatcher is linked from the app's folder. Two
+files in `~/.local/state/issuemill` say so:
+
+- `deploying`, the deploy marker (the commit and since when, `deploy-marker.ts`), written after the
+  images are built and removed however the deploy ends. One 135 minutes old is ignored.
+- `deploy-held`, one line saying why. It is written before the migration and stays when the deploy
+  ends with code and database apart: a migration that did not finish, a database that was migrated
+  while the new files were not all copied, a Postgres upgrade still to run, or a database that was
+  not running. A deploy whose migration applied nothing puts back what was there, and one that
+  starts the new app removes it. It never expires.
+
+While either file is there, the dispatcher starts and merges nothing
+([engine-queue.md](engine-queue.md#when-a-pass-runs)), and no chat answer, retro or review starts.
+While `deploy-held` is there, the mirror, import and report units also skip their passes; the
+update still runs, since its next deploy is what lifts the hold. A failed deploy's push names the
+hold. Read it with `cat ~/.local/state/issuemill/deploy-held`, and deploy again. Delete the file by
+hand only once the code and the database match.
+
+The update unit's `ExecStopPost=` removes the marker too, after a pass killed at
+`TimeoutStartSec=135min` or by `systemctl stop`, and runs `deno task db:upgrade --release` if
+`.db-upgrade/held-writers.json` was left behind. A run that ends during a deploy can still fail its
+`finish`; the dispatcher then runs that `finish` itself ([engine-runs.md](engine-runs.md)), so the
+run keeps its answer.
 
 The state file is `~/.local/state/issuemill/engine-update.json`: the deployed commit, the
 commit last tried and its failures. A missing or unreadable file means nothing is deployed yet, so
