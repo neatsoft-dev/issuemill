@@ -278,7 +278,8 @@ export const GROUPS: TestGroup[] = [
     ignore: [
       `infra/scripts/engine-mirror.test.ts`,
       `infra/scripts/engine-import.test.ts`,
-      `infra/scripts/engine-update-failed.test.ts`,
+      `infra/scripts/engine-unit-failed.test.ts`,
+      `infra/scripts/engine-alert.test.ts`,
       `infra/scripts/engine-dispatcher-failed.test.ts`,
       `infra/scripts/engine-db-env.test.ts`,
       `infra/scripts/process-group.test.ts`,
@@ -365,12 +366,13 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-run`, `--allow-read=/tmp`, `--allow-write=/tmp`],
     paths: [`infra/scripts/process-group.test.ts`],
   },
-  // The update's and the dispatcher's failed handlers run under sh with fake tools, in a temporary
-  // folder, and the units' database wrapper under sh, in a temporary installation.
+  // The units' failure handlers, alarm and database wrapper run under sh with fake tools, in a
+  // temporary home, folder or installation.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
     paths: [
-      `infra/scripts/engine-update-failed.test.ts`,
+      `infra/scripts/engine-unit-failed.test.ts`,
+      `infra/scripts/engine-alert.test.ts`,
       `infra/scripts/engine-dispatcher-failed.test.ts`,
       `infra/scripts/engine-db-env.test.ts`,
     ],

@@ -22,6 +22,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-mirror.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-mirror.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-mirror.timer
 ```
@@ -70,6 +71,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-import.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-import.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-import.timer
 ```

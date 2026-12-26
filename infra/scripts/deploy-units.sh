@@ -6,7 +6,9 @@
 # 1. links each unit file in infra/systemd that no unit of that name is linked for yet, and names
 #    it; a new timer is linked but not started, and the line says how to start it;
 # 2. reloads systemd's user units;
-# 3. restarts the dispatcher and the chat starter when they run, and checks they still run after.
+# 3. restarts the dispatcher and the chat starter when they run; resets and starts either one when
+#    it is failed and enabled, so the deploy of a fix brings it back; names one it leaves alone,
+#    such as one a person stopped; and checks that those it restarted or started still run.
 #
 # It acts only when the dispatcher is linked from this folder, so a server without the engine, or
 # a second copy of the app on the engine's host, is left alone. It never fails the deploy, whose
@@ -49,24 +51,43 @@ if ! systemctl --user daemon-reload; then
 fi
 
 running=""
+started=""
 for unit in $dispatcher $chat; do
-  if systemctl --user is-active --quiet "$unit"; then running="$running $unit"; fi
+  if systemctl --user is-active --quiet "$unit"; then
+    running="$running $unit"
+    continue
+  fi
+  state=$(systemctl --user is-active "$unit")
+  # A unit a person stopped is inactive, not failed, so it stays stopped.
+  if [ "$state" != failed ] || ! systemctl --user is-enabled --quiet "$unit"; then
+    echo "$unit is ${state:-unknown}, so the deploy leaves it alone: it restarts a running unit and starts only a failed, enabled one."
+    continue
+  fi
+  # Past its start limit a unit refuses to start until it is reset.
+  if systemctl --user reset-failed "$unit" && systemctl --user start "$unit"; then
+    echo "Started $unit, which had failed."
+    started="$started $unit"
+  else
+    warn "could not start the failed $unit. Read why: journalctl --user -u $unit -n 50 --no-pager"
+  fi
 done
-[ -n "$running" ] || exit 0
+[ -n "$running$started" ] || exit 0
 
-case $running in
-  *"$dispatcher"*) echo "Restarting$running. The dispatcher finishes its current pass first, which can take up to 5 minutes." ;;
-  *) echo "Restarting$running." ;;
-esac
-# Unquoted on purpose: one word per unit.
-# shellcheck disable=SC2086
-if ! systemctl --user try-restart $running; then
-  warn "systemctl --user try-restart$running failed."
+if [ -n "$running" ]; then
+  case $running in
+    *"$dispatcher"*) echo "Restarting$running. The dispatcher finishes its current pass first, which can take up to 5 minutes." ;;
+    *) echo "Restarting$running." ;;
+  esac
+  # Unquoted on purpose: one word per unit.
+  # shellcheck disable=SC2086
+  if ! systemctl --user try-restart $running; then
+    warn "systemctl --user try-restart$running failed."
+  fi
 fi
 
 # A unit that cannot load its code exits within seconds of its start.
 sleep 10
-for unit in $running; do
+for unit in $running $started; do
   state=$(systemctl --user is-active "$unit")
   if [ "$state" != active ]; then
     warn "$unit is ${state:-unknown} after its restart. Read why: journalctl --user -u $unit -n 50 --no-pager"

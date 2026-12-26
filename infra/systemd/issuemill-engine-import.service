@@ -7,6 +7,7 @@
 [Unit]
 Description=Issuemill (next): import Claude Code transcripts into Postgres
 After=network-online.target
+OnFailure=issuemill-engine-failed@%N.service
 
 [Service]
 Type=oneshot
@@ -23,5 +24,6 @@ Environment=CLAUDE_PROJECTS_DIR=%h/.claude/projects
 EnvironmentFile=-%h/.config/issuemill/github.env
 ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/issuemill/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
 ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:import
+ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
 TimeoutStartSec=10min
 Nice=10

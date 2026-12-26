@@ -13,7 +13,9 @@ const CHAT = engineUnit(`chat`)
  * the symlink the real one makes, unless FAKE_LINK_EXIT is set; `daemon-reload` exits with
  * FAKE_RELOAD_EXIT; `is-active` reads the state from FAKE_STATE/<unit> (none: inactive);
  * `try-restart` exits with FAKE_RESTART_EXIT, else writes FAKE_AFTER (`active` when unset) as the
- * state of each unit that was active.
+ * state of each unit that was active. `is-enabled` succeeds unless FAKE_STATE/<unit>.disabled
+ * exists; `reset-failed` exits with FAKE_RESET_EXIT, else makes a failed unit inactive; `start`
+ * exits with FAKE_START_EXIT, else writes FAKE_AFTER as the unit's state.
  */
 const FAKE_SYSTEMCTL = `#!/bin/sh
 printf '%s\\n' "$*" >>"$FAKE_CALLS"
@@ -38,6 +40,15 @@ case $cmd in
         echo "\${FAKE_AFTER-active}" >"$FAKE_STATE/$unit"
       fi
     done ;;
+  is-enabled)
+    [ "$1" != --quiet ] || shift
+    [ ! -e "$FAKE_STATE/$1.disabled" ] ;;
+  reset-failed)
+    [ "\${FAKE_RESET_EXIT:-0}" = 0 ] || exit "$FAKE_RESET_EXIT"
+    echo inactive >"$FAKE_STATE/$1" ;;
+  start)
+    [ "\${FAKE_START_EXIT:-0}" = 0 ] || exit "$FAKE_START_EXIT"
+    echo "\${FAKE_AFTER-active}" >"$FAKE_STATE/$1" ;;
   *) exit 64 ;;
 esac
 `
@@ -256,16 +267,95 @@ Deno.test(`the units step restarts only the units that run, and nothing when non
     const one = await server.deploy()
     expect(one.out).toContain(`The dispatcher finishes its current pass first`)
     expect(one.calls).toContain(`--user try-restart ${DISPATCHER}`)
-    expect(one.calls).not.toContain(`--user is-active ${CHAT}`)
+    expect(one.calls).not.toContain(`--user start ${CHAT}`)
     await server.setState(DISPATCHER, `failed`)
+    await server.setState(DISPATCHER, `inactive`)
     const none = await server.deploy()
     expect(none.code).toBe(0)
     expect(none.out).not.toContain(`Restarting`)
     expect(none.calls.slice(one.calls.length)).toEqual([
       `--user daemon-reload`,
       `--user is-active --quiet ${DISPATCHER}`,
+      `--user is-active ${DISPATCHER}`,
       `--user is-active --quiet ${CHAT}`,
+      `--user is-active ${CHAT}`,
     ])
+  })
+})
+
+for (const unit of [DISPATCHER, CHAT]) {
+  const other = unit === DISPATCHER ? CHAT : DISPATCHER
+
+  Deno.test(`a failed, enabled ${unit} is reset, started and checked, beside the running one`, async () => {
+    await withEngine([], async (server) => {
+      await server.setState(unit, `failed`)
+      const { code, out, calls } = await server.deploy()
+      expect(code).toBe(0)
+      const reset = calls.indexOf(`--user reset-failed ${unit}`)
+      expect(calls.slice(reset, reset + 2)).toEqual([
+        `--user reset-failed ${unit}`,
+        `--user start ${unit}`,
+      ])
+      expect(calls).toContain(`--user try-restart ${other}`)
+      expect(calls.slice(calls.indexOf(`sleep 10`))).toContain(`--user is-active ${unit}`)
+      expect(out).toContain(`Started ${unit}, which had failed.`)
+      expect(out).not.toContain(`Warning`)
+    })
+  })
+
+  Deno.test(`a failed, disabled ${unit} is named and left alone`, async () => {
+    await withEngine([], async (server) => {
+      await server.setState(unit, `failed`)
+      await server.setState(`${unit}.disabled`, ``)
+      const { code, out, calls } = await server.deploy()
+      expect(code).toBe(0)
+      expect(out).toContain(`${unit} is failed, so the deploy leaves it alone`)
+      expect(calls.some((call) => /(reset-failed|start) /.test(call) && call.endsWith(unit)))
+        .toBe(false)
+    })
+  })
+
+  Deno.test(`a stopped ${unit}, inactive though enabled, is named and left alone`, async () => {
+    await withEngine([], async (server) => {
+      await server.setState(unit, `inactive`)
+      const { code, out, calls } = await server.deploy()
+      expect(code).toBe(0)
+      expect(out).toContain(`${unit} is inactive, so the deploy leaves it alone`)
+      expect(calls.some((call) => / (reset-failed|start) /.test(call))).toBe(false)
+    })
+  })
+
+  Deno.test(`a ${unit} started again but failed 10 seconds later is named in a warning`, async () => {
+    await withEngine([], async (server) => {
+      await server.setState(unit, `failed`)
+      const { code, out } = await server.deploy({ FAKE_AFTER: `failed` })
+      expect(code).toBe(0)
+      expect(out).toContain(`Warning: ${unit} is failed after its restart.`)
+    })
+  })
+}
+
+Deno.test(`a reset or a start that fails prints a warning, and the deploy goes on`, async () => {
+  await withEngine([], async (server) => {
+    const failures: Record<string, string>[] = [{ FAKE_RESET_EXIT: `1` }, { FAKE_START_EXIT: `1` }]
+    for (const env of failures) {
+      await server.setState(CHAT, `failed`)
+      const { code, out } = await server.deploy(env)
+      expect(code).toBe(0)
+      expect(out).toContain(`Warning: could not start the failed ${CHAT}.`)
+    }
+  })
+})
+
+Deno.test(`a failed starter alone is started when neither unit runs`, async () => {
+  await withEngine([], async (server) => {
+    await server.setState(DISPATCHER, `inactive`)
+    await server.setState(CHAT, `failed`)
+    const { out, calls } = await server.deploy()
+    expect(calls).toContain(`--user start ${CHAT}`)
+    expect(calls).toContain(`--user is-active ${CHAT}`)
+    expect(calls.some((call) => call.includes(`try-restart`))).toBe(false)
+    expect(out).not.toContain(`Restarting`)
   })
 })
 

@@ -41,10 +41,44 @@ Deno.test(`every engine command reaches the database the installation's env file
     const fixed = lines.filter((line) => /^Environment=.*\bDB_(HOST|PORT)=/.test(line))
     // A pass or a push that loads the env file needs the host's Postgres address, not Compose's.
     const direct = lines.filter((line) =>
-      /^Exec\w+=/.test(line) &&
-      /deno task |engine-update-failed\.sh failed|engine-dispatcher-failed\.sh/.test(line) &&
+      /^Exec\w+=/.test(line) && /deno task |engine-dispatcher-failed\.sh/.test(line) &&
       !line.replace(/^Exec\w+=-?/, ``).startsWith(DB_ENV)
     )
     expect({ name, fixed, direct }).toEqual({ name, fixed: [], direct: [] })
+  }
+})
+
+/** The units that report another's failure: the journal is where their own shows. */
+const HANDLERS = [
+  `issuemill-engine-dispatcher-failed.service`,
+  `issuemill-engine-failed@.service`,
+]
+
+Deno.test(`every service has a failure handler that exists, unless it is one`, async () => {
+  const units = await services()
+  const names = units.map(({ name }) => name)
+  expect(names).toEqual(expect.arrayContaining(HANDLERS))
+  for (const { name, text } of units) {
+    const handler = text.match(/^OnFailure=(.*)$/m)?.[1].replace(`@%N.`, `@.`) ?? null
+    expect({ name, handled: HANDLERS.includes(name) || names.includes(handler ?? ``) })
+      .toEqual({ name, handled: true })
+  }
+})
+
+Deno.test(`the chat starter's handler starts when systemd gives up, not at every crash`, async () => {
+  const chat = await Deno.readTextFile(`infra/systemd/issuemill-engine-chat.service`)
+  expect(chat).toMatch(/^RestartMode=direct$/m)
+})
+
+Deno.test(`every job that reports to the shared handler ends its streak when a run passes`, async () => {
+  const jobs = (await services()).filter(({ text }) =>
+    text.includes(`OnFailure=issuemill-engine-failed@%N.service`) && /^Type=oneshot$/m.test(text)
+  )
+  expect(jobs.length).toBeGreaterThan(0)
+  for (const { name, text } of jobs) {
+    expect({ name, ok: text.match(/^ExecStartPost=.*engine-unit-failed.*$/m)?.[0] }).toEqual({
+      name,
+      ok: `ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N`,
+    })
   }
 })

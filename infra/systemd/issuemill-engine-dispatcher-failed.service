@@ -8,6 +8,7 @@
 # topic or the token. engine-dispatcher-failed.sh words it, and tries again when it could not go
 # out, unless the dispatcher runs again. The leading `-` keeps a push that never went out from
 # failing this unit; each try's JSON line says why.
+# It has no handler of its own: it is the notice, and its own failure shows only in the journal.
 [Unit]
 Description=Issuemill (next): push that the engine dispatcher stopped
 

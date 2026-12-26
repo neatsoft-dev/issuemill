@@ -29,7 +29,7 @@ const FILES = [
   `engine-review.service`,
   `engine-review.timer`,
   `engine-update.service`,
-  `engine-update-failed.service`,
+  `engine-failed@.service`,
   `engine-update.timer`,
 ]
 
@@ -46,7 +46,7 @@ const LINKED = [
   `engine-dispatcher-failed.service`,
   `engine-import.service`,
   `engine-update.service`,
-  `engine-update-failed.service`,
+  `engine-failed@.service`,
 ]
 
 type Entry = { dir: true } | { link: string } | { text: string }

@@ -575,7 +575,7 @@ const READ_WHY = `Read why: journalctl --user -u ${engineUnit(`update`)}`
 /**
  * Sends one push through the installation's `engine:push`, from the installation, and logs it;
  * answers whether it went out. Fail-open. The clone is no place for it: a push is due exactly when
- * the clone cannot be made or its env file cannot be decrypted, as `engine-update-failed.sh` knows.
+ * the clone cannot be made or its env file cannot be decrypted, as `engine-unit-failed.sh` knows.
  */
 async function push(
   deps: UpdateDeps,

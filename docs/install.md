@@ -183,7 +183,7 @@ them from the checkout, so they find it by their own path:
 
 ```sh
 for unit in engine-mirror.service engine-mirror.timer engine-dispatcher.service \
-  engine-dispatcher-failed.service; do
+  engine-dispatcher-failed.service engine-failed@.service; do
   systemctl --user link "$PWD/infra/systemd/issuemill-$unit"
 done
 systemctl --user enable --now issuemill-engine-mirror.timer

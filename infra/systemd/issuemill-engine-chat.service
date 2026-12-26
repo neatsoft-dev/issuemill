@@ -9,6 +9,8 @@ After=network-online.target
 # A crash loop ends: past 5 starts in 10 minutes systemd stops restarting it and the unit fails.
 StartLimitIntervalSec=10min
 StartLimitBurst=5
+# One urgent push when systemd gives up (docs/homelab-engine-jobs.md, "When a unit fails").
+OnFailure=issuemill-engine-failed@%N.service
 
 [Service]
 Type=simple
@@ -20,6 +22,9 @@ Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:chat
 Restart=on-failure
 RestartSec=30s
+# A restart passes through no failed state, so OnFailure= starts once, at the start limit, and not
+# at every crash.
+RestartMode=direct
 # SIGTERM ends the loop after the pass in hand, which starts at most two runs: seconds.
 TimeoutStopSec=1min
 # A stop sends SIGTERM to `deno task` alone, which hands it to the starter once; the default

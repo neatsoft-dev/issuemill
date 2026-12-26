@@ -1424,7 +1424,7 @@ Deno.test(`the engine:update task may run git, gh, deno and timeout, and read an
 
 const UNIT = `infra/systemd/issuemill-engine-update.service`
 // %Y is the unit file's real folder, so the handler is the installation's own copy.
-const HANDLER = `/bin/sh %Y/../scripts/engine-update-failed.sh`
+const HANDLER = `/bin/sh %Y/../scripts/engine-unit-failed.sh`
 
 /** The values of `key` in a unit file, in order. */
 function values(unit: string, key: string): string[] {
@@ -1441,12 +1441,10 @@ Deno.test(`a reported failure succeeds the update unit, and only a pass that can
   const unit = await Deno.readTextFile(UNIT)
   expect(values(unit, `SuccessExitStatus`)).toEqual([String(REPORTED_FAILURE)])
   const [failed] = values(unit, `OnFailure`)
-  const handler = await Deno.readTextFile(`infra/systemd/${failed}`)
+  expect(failed).toBe(`issuemill-engine-failed@%N.service`)
+  const handler = await Deno.readTextFile(`infra/systemd/issuemill-engine-failed@.service`)
   // `-`: a handler that fails never fails its own unit.
-  // engine-db-env.sh: the handler writes to the database the installation's env file names.
-  expect(values(handler, `ExecStart`)).toEqual([
-    `-/bin/sh %Y/../scripts/engine-db-env.sh ${HANDLER} failed`,
-  ])
+  expect(values(handler, `ExecStart`)).toEqual([`-${HANDLER} failed %i`])
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, unknown>
   }
@@ -1455,7 +1453,7 @@ Deno.test(`a reported failure succeeds the update unit, and only a pass that can
 
 Deno.test(`a pass that ran ends the failing streak of the update's failed handler`, async () => {
   const unit = await Deno.readTextFile(UNIT)
-  expect(values(unit, `ExecStartPost`)).toEqual([`-${HANDLER} ok`])
+  expect(values(unit, `ExecStartPost`)).toEqual([`-${HANDLER} ok %N`])
 })
 
 Deno.test(`the deploy marker expires when the update unit kills its pass`, async () => {

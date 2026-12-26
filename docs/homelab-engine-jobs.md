@@ -22,15 +22,40 @@ each question the owner asks; the dispatcher starts runs only for a project off 
   retro run and the review runs.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
-linked units and restarts the dispatcher and the chat starter when each runs, so a changed unit or new engine code needs no
-step by hand. A unit names no folder of its own: `%Y` is the real folder of its linked file, the
-installation's `infra/systemd`, so each runs `deno task --config=%Y/../../deno.jsonc` and works
+linked units, restarts the dispatcher and the chat starter when each runs, and starts either one
+that had failed, so a changed unit or new engine code needs no step by hand. A unit names no
+folder of its own: `%Y` is the real folder of its linked file, the installation's `infra/systemd`, so each runs `deno task --config=%Y/../../deno.jsonc` and works
 from wherever the installation is. An engine unit runs its command through
 `infra/scripts/engine-db-env.sh`, which sets `DB_HOST` and `DB_PORT` from the env file's
 `DB_HOST_PORT`, where Compose publishes Postgres on this host (`127.0.0.1:<DB_PORT>` when empty),
 since the file's own `DB_HOST` and `DB_PORT` name the Compose network. A value of another shape
 stops the unit with a line that names the variable. Install a job by hand once, or after a deploy that brings a new unit. Each command is
 safe to run again.
+
+## When a unit fails
+
+Every job's unit but the dispatcher's has `OnFailure=issuemill-engine-failed@%N.service`; the
+dispatcher has [a handler of its own](#when-the-dispatcher-stops). The shared handler,
+`infra/scripts/engine-unit-failed.sh`, sends one urgent push, `issuemill: <job> failed`, with the
+unit's result and the command that reads its journal:
+
+- **The chat starter:** each time systemd gives up restarting it, past 5 starts in 10 minutes, a
+  deploy's failed retry included. A stop that timed out, after which it runs again, sends none.
+- **The update, mirror, import and retro**, whose timers run them again within 15 minutes: once
+  they have failed for an hour.
+- **The other jobs:** at the first failure.
+
+A timer job pushes once per failing streak: its stamp file in `~/.local/state/issuemill/failed/`
+holds when the streak began, a run that passes deletes it, and deleting it by hand starts a new
+streak. The push goes out through `infra/scripts/engine-alert.sh`: first `deno task engine:push`,
+and when that fails or runs past 60 seconds, a plain `curl` to the same topic, so a merge that
+breaks how tasks start cannot silence it. The `curl` fallback sends only when
+`ENGINE_PUSHES_LIVE` is `true`, so a development copy stays quiet. A push that did not go out
+leaves the stamp unmarked, and the next failure tries again.
+
+The handler and the dispatcher's have no handler of their own: their failures show only in the
+journal (`journalctl --user -u 'issuemill-engine-failed@*'`). A job linked by hand needs
+`issuemill-engine-failed@.service` linked too; the deploy links it.
 
 ## GitHub sign-in after a reboot
 
@@ -223,6 +248,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-report.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-report.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-report.timer
 ```
@@ -263,6 +289,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-retro.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-retro.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-retro.timer
 ```
@@ -303,6 +330,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-review.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-review.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-review.timer
 ```
@@ -341,6 +369,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-direction-review.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-direction-review.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-direction-review.timer
 ```
@@ -377,6 +406,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-website-numbers.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-website-numbers.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-website-numbers.timer
 ```
@@ -404,13 +434,16 @@ opened stays open until a pull request closes it.
 A systemd user service answers the owner's chat questions: every 5 seconds it starts a read run
 for each unanswered question, at most two at once, and links it to the question
 ([engine-runs.md](engine-runs.md#chat-questions)). It runs in its own service, not in the
-dispatcher, whose passes take minutes. A deploy restarts it when it runs, so it runs the new code.
+dispatcher, whose passes take minutes. A deploy restarts it when it runs, so it runs the new code,
+and starts it when it had failed. Past 5 starts in 10 minutes systemd stops restarting it and
+[one push goes out](#when-a-unit-fails).
 
 Install or refresh it:
 
 ```sh
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-chat.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-chat.service
 ```
@@ -491,9 +524,11 @@ Each pass, `deno task engine:update`:
    `issuemill: Postgres upgrade failed`.
    The deploy's last step (`infra/scripts/deploy-units.sh`) also links each unit file in
    `infra/systemd` that is not linked yet and names it; a new timer still needs
-   `systemctl --user enable --now <timer>`. It prints a warning, and never fails the deploy, when
-   the reload or the restart fails or the dispatcher is not running 10 seconds after its restart.
-   It does nothing when the dispatcher is not linked from the deployed folder.
+   `systemctl --user enable --now <timer>`. The dispatcher or the chat starter that had failed and
+   is enabled gets `reset-failed` and `start`; one that is neither running nor started, such as one
+   a person stopped, is named and left alone. It prints a warning, and never fails the deploy, when
+   the reload, the restart or the start fails, or either one it restarted or started is not running
+   10 seconds later. It does nothing when the dispatcher is not linked from the deployed folder.
 
 A commit turns green only when its push pipeline runs, so Woodpecker must not cancel a waiting
 push pipeline when the next merge lands: the repository's **Cancel previous pipelines** setting
@@ -563,13 +598,10 @@ hold does not write the file.
 A pass that ran and failed exits 3, which the unit counts as a success, since the pass pushes for
 itself. A pass that cannot run at all (the script does not load: a syntax or import error, a wrong
 task flag) exits 1 and fails the unit, whose `OnFailure=` starts
-`issuemill-engine-update-failed.service`. Its handler,
-`infra/scripts/engine-update-failed.sh`, is plain `sh` and loads nothing of the update. It
-records when the failing streak began in `~/.local/state/issuemill/engine-update-broken`,
-and an hour in sends one urgent push, `issuemill: update cannot run`, once per streak; a
-push that fails goes out on the next failure. Any pass that runs ends the streak and deletes the
-file; deleting it by hand starts a new streak, which pushes again an hour on. A reported failure
-therefore shows the unit as succeeded; its JSON line still says `"success":false`.
+[the shared failure handler](#when-a-unit-fails). An hour into such a streak it sends
+`issuemill: update failed`, which says main is not deployed. Any pass that runs ends the streak. A
+reported failure therefore shows the unit as succeeded; its JSON line still says
+`"success":false`.
 
 The deploy needs the age key in the main checkout, and SSH with a key and no agent, as the unit has
 none, to GitHub for the clone and to `spy4x@localhost` for the deploy.
@@ -580,7 +612,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-update.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-update.timer"
-systemctl --user link "$PWD/infra/systemd/issuemill-engine-update-failed.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-update.timer
 ```

@@ -50,8 +50,8 @@
  * the old code never runs on the new schema. The next deploy starts the new ones.
  *
  * An eighth step never stops it: `infra/scripts/deploy-units.sh` links the engine's new unit files,
- * reloads its user units and restarts a running dispatcher there, and prints a warning for each
- * part that fails.
+ * reloads its user units there, restarts a running dispatcher and chat starter, starts either one
+ * again when it had failed, and prints a warning for each part that fails.
  *
  * @module
  */
