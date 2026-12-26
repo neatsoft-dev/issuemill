@@ -34,7 +34,7 @@ import {
   redSteps,
 } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
-import { OWNER_LABELS } from "./owner-held.ts"
+import { MANUAL, OWNER_LABELS } from "./owner-held.ts"
 import { fullCiPace } from "./full-ci-pace.ts"
 import { type GatePassed, gatePassedHead, isBatch } from "./gate-sweep.ts"
 import {
@@ -1837,9 +1837,28 @@ export async function blockerHold(
 }
 
 /**
+ * Why no repair run starts on `pr`, as a log line; else `null`: its item, an issue it closes or the
+ * issue it was built for is open and labelled `manual`, or its labels could not be read.
+ */
+async function manualHold(
+  github: Pick<GitHub, `issueClosure`>,
+  { item, closes = [], builtFor }: MergeCandidate,
+): Promise<string | null> {
+  for (const ref of new Set([item, ...closes, ...builtFor ? [builtFor] : []])) {
+    const read = await github.issueClosure(ref).catch(() => null)
+    if (!read) return `held: gh could not read the labels of ${ref}`
+    if (read.state === `open` && read.labels.includes(MANUAL)) {
+      return `held: ${ref} is labelled manual`
+    }
+  }
+  return null
+}
+
+/**
  * Claims `act` on `pr`'s head and starts a lead run on its item. A run that did not start gives the
  * claim back; else it takes its room. `null` means the head was already claimed, so none started.
- * A {@link blockerHold} takes no claim and starts none.
+ * A {@link manualHold} takes no claim and starts none, whatever the cause; neither does a
+ * {@link blockerHold}.
  */
 export async function startRepair(
   pr: MergeCandidate,
@@ -1849,7 +1868,8 @@ export async function startRepair(
   brief: Omit<BriefItem, `issue`>,
 ): Promise<LeadStart | null> {
   // A stuck PR passed its gate and only waits to merge, and a merge never waits for blockers.
-  const hold = cause === `merge-stopped` ? null : await blockerHold(deps.github, pr.item)
+  const hold = await manualHold(deps.github, pr) ??
+    (cause === `merge-stopped` ? null : await blockerHold(deps.github, pr.item))
   if (hold) return { line: hold, notStarted: true, held: true }
   // Only now: a claim given back here would burn the head's one retake.
   if (!await deps.redHeads.claim(pr.pr, pr.head, act, pr.item)) return null
@@ -2267,8 +2287,9 @@ const UNWANTED: ReadonlyMap<string, string> = new Map([
  * Checks fresh issue states and the sweep's open PR list right before a merge.
  * Why the issues of `pr` ({@link prIssues}) hold its merge, or `null`: an
  * issue closed as not planned or as a duplicate, since its work is not wanted; an issue that is
- * gone; or another open PR by the owner that closes one of them, since two PRs for one issue need a
- * person to choose. An issue closed as completed holds nothing: the work may still land. Another
+ * gone; an open issue labelled `manual`, which the owner took back; or another open PR by the
+ * owner that closes one of them, since two PRs for one issue need a person to choose. An issue
+ * closed as completed holds nothing: the work may still land. Another
  * author's PR never merges here, so it holds nothing either. A failed or incomplete read holds
  * the merge. Reads nothing when `pr` has no issue. A PR that fixes its repository's red main
  * skips the open PR read and its holds, so a duplicate PR never holds the fix that unblocks every
@@ -2287,6 +2308,9 @@ async function issuesHold(
     if (read.state === `gone`) return `its issue ${issue} is gone`
     const unwanted = read.state === `closed` ? UNWANTED.get(read.reason ?? ``) : undefined
     if (unwanted) return `its issue ${issue} is closed as ${unwanted}`
+    if (read.state === `open` && read.labels.includes(MANUAL)) {
+      return `its issue ${issue} is labelled manual`
+    }
   }
   if (fixesRedMain) return null
   const repo = repoOf(pr)
@@ -2653,8 +2677,14 @@ export async function mergeGreen(
             deps.pulls.delete(repo)
           },
           async ownerHeld(pr) {
-            const { labels } = await deps.github.mergeView(pr.pr)
-            return !!labels?.some(({ name }) => OWNER_LABELS.includes(name))
+            const view = await deps.github.mergeView(pr.pr)
+            if (view.labels?.some(({ name }) => OWNER_LABELS.includes(name))) return true
+            const refs = view.closingIssuesReferences
+            for (const issue of prIssues(pr.pr, refs, pr.builtFor, pr.listedAs)) {
+              const read = await deps.github.issueClosure(issue)
+              if (read.state === `open` && read.labels.includes(MANUAL)) return true
+            }
+            return false
           },
           async inspect(pr, base) {
             if (await deps.redHeads.lead(pr.pr, pr.head, pr.item) !== LeadState.None) return null

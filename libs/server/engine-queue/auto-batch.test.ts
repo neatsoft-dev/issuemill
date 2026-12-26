@@ -622,6 +622,78 @@ Deno.test(`a left-out change that moved, or had its two hours, no longer holds o
   }
 })
 
+/** Builds `pr` for issue #42, open with `labels`; returns a setter of its labels. */
+function builtForLabelled(
+  f: ReturnType<typeof fixture>,
+  pr: MergeCandidate,
+  labels: string[] = [],
+) {
+  const issue = `${repo}#42`
+  pr.builtFor = issue
+  const label = (names: string[]) =>
+    void f.gh.restIssues.set(issue, {
+      number: 42,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/${repo}`,
+      labels: names,
+    })
+  label(labels)
+  return label
+}
+
+Deno.test(`a source whose issue is manual stays out of the batch and is not merged alone`, async () => {
+  const f = fixture()
+  const pr = leftOut(f)
+  builtForLabelled(f, pr, [`manual`])
+  await land(f)
+  expect(f.plans[0]).toEqual([1, 2])
+  await f.pass()
+  expect(merged(f)).toEqual([])
+})
+
+Deno.test(`a published batch whose source issue becomes manual is not merged`, async () => {
+  const f = fixture()
+  const label = builtForLabelled(f, f.candidates[0])
+  await f.pass()
+  await f.pass()
+  expect(f.events).toContain(`publish`)
+  label([`manual`])
+  f.batches.git.status = async () => `green`
+  await f.pass()
+  expect(f.events).not.toContain(`merge`)
+  expect(merged(f)).not.toContain(1)
+})
+
+Deno.test(`a manual label on the left-out change's issue ends its turn`, async () => {
+  const f = fixture()
+  const pr = leftOut(f)
+  const label = builtForLabelled(f, pr)
+  await land(f)
+  label([`manual`])
+  await f.pass()
+  expect(f.events[0]).toBe(`plan`)
+})
+
+Deno.test(`a rejected source whose item is manual gets no lead run`, async () => {
+  const f = fixture()
+  const leads = fakeLeads()
+  const heads = fakeRedHeads()
+  f.ports.startLead = leads.startLead
+  f.ports.redHeads = heads
+  f.gh.restIssues.set(`${repo}#1`, {
+    number: 1,
+    state: `open`,
+    repository_url: `https://api.github.com/repos/${repo}`,
+    labels: [`manual`],
+  })
+  f.batches.review = async (_, __, previous) => previous ? { rejected: [1] } : codeRun
+  await f.pass()
+  await f.pass()
+  expect(leads.started).toEqual([])
+  expect([...heads.rows.keys()]).toEqual([])
+  expect(f.log).toContain(`merge-green: ${f.candidates[0].pr} held: ${repo}#1 is labelled manual`)
+})
+
 /** Answers each PR's prefetch with a green snapshot, whatever its fresh read says. */
 function greenSnapshot(f: ReturnType<typeof fixture>, ...prs: MergeCandidate[]) {
   const views = prs.map((pr) => f.gh.mergeViews.get(pr.pr) as Record<string, unknown>)
@@ -1867,11 +1939,12 @@ function twoAlone() {
 }
 
 Deno.test(`#2370 an owner-held or unreadable alone PR passes the turn to the next`, async () => {
-  for (const answer of [`held`, `failed`]) {
+  for (const answer of [`held`, `failed`, `issue held`]) {
     const f = twoAlone()
     await f.pass()
     const view = greenSnapshot(f, f.candidates[0])
     if (answer === `failed`) f.gh.mergeViews.delete(`${repo}#1`)
+    else if (answer === `issue held`) builtForLabelled(f, f.candidates[0], [`manual`])
     else f.gh.mergeViews.set(`${repo}#1`, { ...view, ...manual })
     await f.pass()
     expect(f.stored()).toMatchObject({ turn: { pr: `${repo}#2` } })

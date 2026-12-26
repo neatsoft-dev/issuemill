@@ -1208,6 +1208,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | The newest commit of main with finished checks is red; `error` or `CANCELLED` alone under a newer commit, or failed checks that all passed on a newer one, are passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue or the PR closes it among several |
 | Main cannot be read (also when one of the commits read of it has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
+| One of its open issues is labelled `manual`, also for a PR that fixes its repository's red main. `needs-decision` on the issue does not hold yet: an answered issue can keep it ([#1965](https://github.com/spy4x/issuemill/issues/1965)) | Held, naming the issue |
 | It has a linked issue and the open PR list or an owner PR's closing issues are incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
 | Another open PR by `ENGINE_OWNER` closes one of its issues; never a PR that fixes its repository's red main | Held, naming that PR |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
@@ -1332,9 +1333,9 @@ The planner adds changes smallest first, so the combined diff stays within the r
 component or stylesheet (`.tsx`, `.jsx`, `.vue`, `.css`, `.scss`) outside tests and docs: the design
 reader refuses nearly all of them, so it merges on its own and no reader is paid for it. After the batch merges,
 or its code review rejects it, one change it left out goes first: the next batch waits up to two
-hours, or until that change lands, moves or is held. A change left out because a review could not
-judge it counts too. With no cooldown and no such turn, a ready change that must merge on its own
-gets the same turn.
+hours, or until that change lands, moves or is held, also by `manual` on its issue. A change left
+out because a review could not judge it counts too. With no cooldown and no such turn, a ready change
+that must merge on its own gets the same turn.
 
 The dispatcher saves the pinned base, sources and combined head in `queue_batches`.
 One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
@@ -1400,6 +1401,10 @@ The rejection gives a change the plan left out the same turn as a merge does: it
 the next batch waits for it up to two hours, so repaired changes cannot take every batch ahead of
 it. Individual merges and repair leads carry on meanwhile. With no change left out and none ready
 that must merge on its own, the next batch can start at once.
+
+`manual` on a source's open issue leaves that source out of the batch, and put there before the
+combined merge, it stops that merge. `needs-decision` on the issue does neither yet
+([#1965](https://github.com/spy4x/issuemill/issues/1965)).
 
 The owner can put `manual` or `needs-decision` on the combined PR. While it is open, that holds
 both the batch and individual merges, even past expiry or when no source PR appears in a sweep.
@@ -1780,6 +1785,12 @@ cannot be read holds it too. A held head takes no claim and writes no row, so it
 repair run. This covers the sweep's failed jobs that name an issue; one the queue claimed goes back
 to the queue, which checks blockers itself. The stuck lead run does not wait: its PR passed the
 gate and only waits to merge, and a merge never waits for blockers.
+
+No repair run of the merge sweep, the stuck lead run included, starts while an open issue its PR
+closes, or the open issue it was built for, is labelled `manual`, or while the labels of one cannot
+be read. It takes no claim either, so a later pass or sweep starts it once the label is gone.
+`needs-decision` on such an issue does not hold it by this rule
+([#1965](https://github.com/spy4x/issuemill/issues/1965)).
 
 The same sweep diagnoses recent failed jobs outside that repair path, including failed jobs
 without an issue when the checkout identifies a live project. It uses the project's checkout

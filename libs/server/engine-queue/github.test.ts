@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
+  CLOSURE_JQ,
   ghCli,
   ISSUES_MAX,
   type MainCommit,
@@ -634,24 +635,27 @@ Deno.test(`issueClosure reads the state with the reason it closed, calls a 404 g
     state_reason: `not_planned`,
     repository_url,
   })
-  fake.restIssues.set(`acme/shop#4`, { number: 4, state: `open`, repository_url })
-  expect(await github.issueClosure(REF)).toEqual({ state: `closed`, reason: `not_planned` })
-  expect(await github.issueClosure(`acme/shop#4`)).toEqual({ state: `open`, reason: null })
-  expect(await github.issueClosure(`acme/shop#5`)).toEqual({ state: `gone`, reason: null })
+  const labels = [{ name: `help wanted` }, `manual`]
+  fake.restIssues.set(`acme/shop#4`, { number: 4, state: `open`, repository_url, labels })
+  expect(await github.issueClosure(REF))
+    .toEqual({ state: `closed`, reason: `not_planned`, labels: [] })
+  expect(await github.issueClosure(`acme/shop#4`))
+    .toEqual({ state: `open`, reason: null, labels: [`help wanted`, `manual`] })
+  expect(await github.issueClosure(`acme/shop#5`))
+    .toEqual({ state: `gone`, reason: null, labels: [] })
   expect(fake.calls[0]).toEqual([
     `gh`,
     `api`,
     `repos/acme/shop/issues/3`,
     `--jq`,
-    `.state+" "+(.state_reason//"")`,
+    `{state,reason:.state_reason,labels:[.labels[].name]}|tojson`,
   ])
   fake.failing.add(REF)
   await expect(github.issueClosure(REF)).rejects.toThrow(`HTTP 502`)
-  fake.raw.set(
-    `api repos/acme/shop/issues/4 --jq .state+" "+(.state_reason//"")`,
-    `{"state":"open"}\n`,
-  )
-  await expect(github.issueClosure(`acme/shop#4`)).rejects.toThrow(`answered the state`)
+  for (const answer of [`{"state":"open"}`, `{"state":"open","reason":null,"labels":[null]}`]) {
+    fake.raw.set(`api repos/acme/shop/issues/4 --jq ${CLOSURE_JQ}`, `${answer}\n`)
+    await expect(github.issueClosure(`acme/shop#4`)).rejects.toThrow(`answered the state`)
+  }
 })
 
 Deno.test(`closingPulls reads open PRs with their authors and what they close, and checks them`, async () => {

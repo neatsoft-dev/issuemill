@@ -10,13 +10,11 @@
 import type { Canon } from "./aliases.ts"
 import type { BlockerStates, IssuesReason } from "./build.ts"
 import type { GitHub } from "./github.ts"
+import { MANUAL } from "./owner-held.ts"
 import { refsIn, TEXT_MAX, visible } from "./refs.ts"
 
 /** How the reason of an item held on its manual children begins. */
 export const MANUAL_CHILDREN = `its open children are all manual: `
-
-/** The label only the owner works. */
-const MANUAL = `manual`
 
 /** The most children counted: GitHub's page of sub-issues and the blocker states' cap. */
 const CHILDREN_MAX = 100

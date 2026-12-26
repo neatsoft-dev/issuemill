@@ -969,6 +969,13 @@ const labeledJq = (label: string) =>
   `[.[] | select(.event == "labeled" and .label.name == ${JSON.stringify(label)}) | .created_at]`
 const Times = type(`string[]`)
 
+/** What {@link CLOSURE_JQ} prints. */
+const Closure = type(`string.json.parse`).to({
+  state: `'open' | 'closed'`,
+  reason: `string | null`,
+  labels: `string[]`,
+})
+
 /** What `gh pr checks --json bucket` prints: anything else counts as no check running. */
 const Checks = type(`string.json.parse`).to(type({ "bucket?": `unknown` }).array())
 
@@ -1094,10 +1101,12 @@ export interface IssueClosure {
   state: IssueState
   /** Why a closed issue closed, as GitHub's `state_reason` says: `completed`, `not_planned`. */
   reason: string | null
+  /** The names of its labels, none when it is gone. */
+  labels: string[]
 }
 
-/** The `--jq` filter that prints an issue's state and the reason it closed, on one line. */
-export const CLOSURE_JQ = `.state+" "+(.state_reason//"")`
+/** The `--jq` filter that prints an issue's state, the reason it closed and its label names. */
+export const CLOSURE_JQ = `{state,reason:.state_reason,labels:[.labels[].name]}|tojson`
 
 /** The filter {@link GitHub.repoName} reads a repository's current `owner/name` with. */
 export const REPO_NAME_JQ = `.full_name`
@@ -1358,7 +1367,8 @@ export interface GitHub {
    */
   pendingChecks(text: string, known?: Map<string, boolean>, stop?: AbortSignal): Promise<string[]>
   /**
-   * {@link GitHub.issueState} with the reason a closed issue closed, `null` when GitHub gives none.
+   * {@link GitHub.issueState} with the reason a closed issue closed, `null` when GitHub gives none,
+   * and the issue's label names.
    * Throws on any failure but a 404 or 410, and on an answer it cannot read.
    */
   issueClosure(ref: string): Promise<IssueClosure>
@@ -2421,12 +2431,16 @@ export function ghCli(exec: Exec): GitHub {
       const argv = [`gh`, `api`, `repos/${repo}/issues/${n}`, `--jq`, CLOSURE_JQ]
       const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
       if (!out.success) {
-        if (/\bHTTP (404|410)\b/.test(out.stderr)) return { state: `gone`, reason: null }
+        if (/\bHTTP (404|410)\b/.test(out.stderr)) {
+          return { state: `gone`, reason: null, labels: [] }
+        }
         throw ghFailed(`gh api`, out)
       }
-      const answer = /^(open|closed) ?([a-z_]*)$/.exec(out.stdout.trim())
-      if (!answer) throw new Error(`gh api answered the state "${out.stdout.trim().slice(0, 40)}"`)
-      return { state: answer[1] as IssueState, reason: answer[2] || null }
+      const answer = Closure(out.stdout)
+      if (answer instanceof type.errors) {
+        throw new Error(`gh api answered the state "${out.stdout.trim().slice(0, 40)}"`)
+      }
+      return answer
     },
     async closingPulls(repo) {
       const pulls = new Map<number, ClosingPull>()

@@ -5404,7 +5404,7 @@ Deno.test(`a red head's lead run starts once its item's last blocker is closed`,
 Deno.test(`a red head's lead run waits, unrecorded, when its item's blockers cannot be read`, async () => {
   const { heads, leads, log } = await run([candidate()], (gh, fakes) => {
     redOn(REAL)(gh, fakes)
-    gh.failing.add(BLOCKED_ITEM)
+    gh.failing.add(`blocked_by ${BLOCKED_ITEM}`)
   })
   expect(log).toEqual([`merge-green: ${PR} held: gh could not read what blocks ${BLOCKED_ITEM}`])
   expect([leads.started, [...heads.rows.keys()]]).toEqual([[], []])
@@ -5589,6 +5589,171 @@ Deno.test(`a PR whose issue cannot be read is held with the error`, async () => 
   expect(log).toEqual([
     `merge-green: ${PR} held: its issue ${REPO}#1 could not be read: gh api failed: HTTP 502: Bad Gateway`,
   ])
+})
+
+/** Issue `n` of {@link REPO}, open and labelled `label`. */
+const labelled = (n: number, label = `manual`): RestIssue => ({
+  ...openRest(n),
+  labels: [{ name: label }],
+})
+
+const MANUAL_ISSUE = `merge-green: ${PR} held: its issue ${REPO}#1 is labelled manual`
+
+Deno.test(`a PR whose open issue is labelled manual is held, naming the issue`, async () => {
+  const { log, writes } = await closingRun(labelled(1))
+  expect(log).toEqual([MANUAL_ISSUE])
+  expect(writes).toEqual([])
+})
+
+Deno.test(`a needs-decision label on the issue does not hold the merge`, async () => {
+  const { writes } = await closingRun(labelled(1, `needs-decision`))
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`a label that only contains the word manual does not hold the merge`, async () => {
+  const { writes } = await closingRun(labelled(1, `manual-qa`))
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`a PR whose manual issue closed as completed still merges`, async () => {
+  const { writes } = await closingRun({
+    ...openRest(1, `completed`),
+    labels: [{ name: `manual` }],
+  })
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`a manual label on the second of two issues holds the PR`, async () => {
+  const { log, writes } = await closingRun(openRest(1), (fake) => {
+    const closingIssuesReferences = [closingRef(1), closingRef(2)]
+    fake.mergeViews.set(PR, view({ closingIssuesReferences }))
+    fake.restIssues.set(`${REPO}#2`, labelled(2))
+  })
+  expect(log).toEqual([`merge-green: ${PR} held: its issue ${REPO}#2 is labelled manual`])
+  expect(writes).toEqual([])
+})
+
+Deno.test(`a BEHIND PR whose issue is manual is held without a base merge`, async () => {
+  const { log, merges } = await closingRun(
+    labelled(1),
+    behind({ closingIssuesReferences: [closingRef(1)] }),
+  )
+  expect(log).toEqual([MANUAL_ISSUE])
+  expect(merges.calls).toEqual([])
+})
+
+Deno.test(`a red-main fix whose issue is manual is held`, async () => {
+  const { log, writes } = await closingRun(
+    labelled(1),
+    undefined,
+    candidate({ fixesRedMain: true }),
+  )
+  expect(log).toEqual([MANUAL_ISSUE])
+  expect(writes).toEqual([])
+})
+
+Deno.test(`a PR held on its manual issue merges once the label is removed`, async () => {
+  const first = await closingRun(labelled(1))
+  expect(first.writes).toEqual([])
+  // Only the fakes: passing `first` itself would answer its own writes back.
+  const { gh, ci, heads, leads } = first
+  const { writes } = await run(
+    [candidate()],
+    (fake) => fake.restIssues.set(`${REPO}#1`, openRest(1)),
+    undefined,
+    { gh, ci, heads, leads },
+  )
+  expect(writes).toEqual([mergeOf()])
+})
+
+const MANUAL_ITEM = `merge-green: ${PR} held: ${BLOCKED_ITEM} is labelled manual`
+
+/** `setup`, with {@link BLOCKED_ITEM} labelled `manual`. */
+const manualItem = (setup: (gh: FakeGh, fakes: Fakes) => void) => (gh: FakeGh, fakes: Fakes) => {
+  setup(gh, fakes)
+  gh.restIssues.set(BLOCKED_ITEM, labelled(1))
+}
+
+Deno.test(`a red head's lead run waits, unrecorded, while its item is manual`, async () => {
+  const first = await run([candidate()], manualItem(redOn(REAL)))
+  expect(first.log).toEqual([MANUAL_ITEM])
+  expect([first.leads.started, [...first.heads.rows.keys()]]).toEqual([[], []])
+  await run(
+    [candidate()],
+    (gh) => gh.restIssues.set(BLOCKED_ITEM, openRest(1)),
+    undefined,
+    first,
+  )
+  expect(first.leads.started.map(({ issue }) => issue)).toEqual([BLOCKED_ITEM])
+})
+
+Deno.test(`a manual head whose first lead run ended keeps its second run for later`, async () => {
+  const fakes = leftBy(true, RedAct.Lead)
+  await run([candidate()], manualItem(redOn(REAL)), undefined, fakes)
+  expect(fakes.leads.started).toEqual([])
+  expect([...fakes.heads.rows.keys()]).toEqual([row(RedAct.Lead)])
+})
+
+Deno.test(`a conflict's lead run waits, unrecorded, while its item is manual`, async () => {
+  const fakes = mergingTo(stopped(`these files conflict: "a.ts"`))
+  const { heads, leads, log } = await run(
+    [candidate()],
+    manualItem(conflicting()),
+    undefined,
+    fakes,
+  )
+  expect(log).toEqual([MANUAL_ITEM])
+  expect([leads.started, [...heads.rows.keys()]]).toEqual([[], []])
+})
+
+Deno.test(`a stuck PR's lead run waits, unrecorded, while its item is manual`, async () => {
+  const fakes = sweepWith(fakeRedHeads(pendingSince(1)))
+  const { heads, leads, log } = await run(
+    [candidate()],
+    manualItem(pendingView),
+    undefined,
+    fakes,
+  )
+  expect(log).toEqual([MANUAL_ITEM])
+  expect(leads.started).toEqual([])
+  expect(heads.rows.has(row(RedAct.Stuck))).toBe(false)
+})
+
+const SECOND = `${REPO}#2`
+
+const MANUAL_SECOND: [string, Partial<MergeCandidate>][] = [
+  [`one of two issues it closes`, { closes: [BLOCKED_ITEM, SECOND] }],
+  [`the issue it was built for, closing none,`, { builtFor: SECOND }],
+]
+
+for (const [name, over] of MANUAL_SECOND) {
+  Deno.test(`a red PR's lead run waits, unrecorded, while ${name} is manual`, async () => {
+    const { heads, leads, log } = await run([candidate({ item: PR, ...over })], (gh, fakes) => {
+      redOn(REAL)(gh, fakes)
+      gh.restIssues.set(PR, openRest(5))
+      gh.restIssues.set(BLOCKED_ITEM, openRest(1))
+      gh.restIssues.set(SECOND, labelled(2))
+    })
+    expect(log).toEqual([`merge-green: ${PR} held: ${SECOND} is labelled manual`])
+    expect([leads.started, [...heads.rows.keys()]]).toEqual([[], []])
+  })
+}
+
+Deno.test(`a lead run waits, unrecorded, when its item's labels cannot be read`, async () => {
+  const { heads, leads, log } = await run([candidate()], (gh, fakes) => {
+    redOn(REAL)(gh, fakes)
+    gh.failing.add(BLOCKED_ITEM)
+  })
+  expect(log).toEqual([`merge-green: ${PR} held: gh could not read the labels of ${BLOCKED_ITEM}`])
+  expect([leads.started, [...heads.rows.keys()]]).toEqual([[], []])
+})
+
+Deno.test(`a closed item's manual label does not hold its lead run`, async () => {
+  const { leads } = await run([candidate()], (gh, fakes) => {
+    redOn(REAL)(gh, fakes)
+    gh.restIssues.set(BLOCKED_ITEM, { ...openRest(1, `completed`), labels: [`manual`] })
+  })
+  expect(leads.started.map(({ issue }) => issue)).toEqual([BLOCKED_ITEM])
 })
 
 Deno.test(`the issue a PR was built for holds it as its closing issues do`, async () => {

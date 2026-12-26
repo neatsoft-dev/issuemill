@@ -11,8 +11,11 @@ import type postgres from "postgres"
 import type { GitHub, HistoryEntry, MergeView } from "./github.ts"
 import { install } from "@server/engine-settings/install.ts"
 
+/** The label only the owner works. */
+export const MANUAL = `manual`
+
 /** The labels only the owner may lift. */
-export const OWNER_LABELS = [`manual`, `needs-decision`]
+export const OWNER_LABELS = [MANUAL, `needs-decision`]
 
 /** Whether recovery may work on an issue or a PR: the owner's, open, with no owner label. */
 export const mayWorkOn = (

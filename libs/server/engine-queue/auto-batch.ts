@@ -146,7 +146,10 @@ interface Sweep {
   /** The PRs GitHub did not return this pass, to the sweep or to the lane. */
   unread: ReadonlySet<string>
   inspect(pr: MergeCandidate, base?: string): Promise<Source | null>
-  /** Whether a fresh read shows an owner label. Throws when `pr` cannot be read. */
+  /**
+   * Whether a fresh read shows an owner label on `pr`, or `manual` on one of its open issues.
+   * Throws when `pr` or an issue cannot be read.
+   */
   ownerHeld(pr: MergeCandidate): Promise<boolean>
   refresh(): void
   close(source: Source): Promise<void>
@@ -199,7 +202,7 @@ export async function autoBatch(
       [...sweep.unsettled].find((r) => r.pr === turn.pr && r.head === turn.head)
     // A left-out change's wait ends early once it has landed, moved or been held. GitHub calls it
     // UNKNOWN for minutes after the batch merges, which must not end it. It is read again only
-    // for an owner label, which neither a snapshot nor an UNKNOWN answer shows.
+    // for an owner hold, which neither a snapshot nor an UNKNOWN answer shows.
     if (
       now().getTime() < state.retryAt &&
       (!turn || (waiting && !await sweep.ownerHeld(waiting).catch(() => false)))

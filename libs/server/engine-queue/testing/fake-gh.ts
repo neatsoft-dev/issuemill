@@ -983,7 +983,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (!issue) return failed(`HTTP 404: Not Found`)
     // `--jq` prints the filter's bare answer, as `gh` does.
     if (args[2] === `--jq` && args[3] === CLOSURE_JQ) {
-      return done(`${issue.state} ${issue.state_reason ?? ``}\n`)
+      const labels = (issue.labels ?? []).map((l) => typeof l === `string` ? l : l.name)
+      const closure = { state: issue.state, reason: issue.state_reason ?? null, labels }
+      return done(`${JSON.stringify(closure)}\n`)
     }
     return args[2] === `--jq` && args[3] === `.state` ? done(`${issue.state}\n`) : json(issue)
   }
