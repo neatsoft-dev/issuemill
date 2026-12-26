@@ -81,9 +81,6 @@ export enum DecisionKind {
   Plan = 16,
 }
 
-/** The kinds that choose an item for a lead run, recorded in shadow mode or off it. */
-export const START_KINDS = [DecisionKind.WouldStart, DecisionKind.Start]
-
 /** The kinds that choose a parked run to continue, recorded in shadow mode or off it. */
 export const CONTINUE_KINDS = [DecisionKind.WouldContinue, DecisionKind.Continue]
 
@@ -97,12 +94,6 @@ export const RED_MAIN_KINDS = [
 
 /** The kinds the release step records. */
 export const RELEASE_KINDS = [DecisionKind.WouldHoldRelease, DecisionKind.WouldReleaseStep]
-
-/**
- * The kinds the shadow report's queue comparison leaves out: they sit beside an item's other rows
- * and say nothing about whether it would start.
- */
-export const UNCOMPARED_KINDS = [...RED_MAIN_KINDS, ...RELEASE_KINDS]
 
 /**
  * Why an item the old tick merges in code is skipped: its queue row has a PR to merge once the

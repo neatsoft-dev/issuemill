@@ -1,7 +1,9 @@
 # Mirror the old engine's data
 
 The engine mirror gives this instance a current copy of the old Issuemill's state, so its screens
-and the shadow tick work on real data. The old engine is off, so the copy no longer changes. It copies one way, from the old engine's SQLite file into
+and the shadow tick work on real data. The old engine starts no more leads, but its `agent-run`
+command still records lessons, pushes and a few runs from sessions outside this engine, so the copy
+still gains rows. It copies one way, from the old engine's SQLite file into
 Postgres, and never writes to that file.
 
 **You need:** this instance's Postgres with its migrations applied, and read access to the old

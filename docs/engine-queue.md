@@ -8,7 +8,7 @@ live project an item gets `start`, and the dispatcher starts its lead run after 
 run. A project is in shadow mode unless its `queue_projects` row says otherwise
 ([engine-projects.md](engine-projects.md#set-a-project-live)), and there its items get
 `would_start` and nothing starts. The old engine is off; the rules the tick follows are ported from
-it, and the [shadow report](engine-shadow-report.md) compares the decisions with what it did.
+it.
 
 **You need:** this instance's Postgres with its migrations applied, the mirror filling the
 `engine_*` tables ([engine-mirror.md](engine-mirror.md)), `gh` signed in on the `PATH`, and
@@ -672,7 +672,7 @@ The pass writes its decisions to `tick_decisions` in one INSERT, all at the pass
 live project's `skipped` decisions: about 99% of every pass and read by nothing, they are no row.
 A planning refusal stays a row, read to write each refusal once
 ([below](#planning-runs-on-a-live-project)), and so does every skipped decision of a shadow
-project, which the shadow report reads. The pass's output still lists every decision,
+project, so its decisions can be read back. The pass's output still lists every decision,
 and the dispatcher reads them all ([Trouble pushes](#trouble-pushes)).
 
 A live project's skip is kept as `queue_items.skip_reason`, set in the same transaction by one
@@ -3461,5 +3461,4 @@ Code outside the folder imports its `+lib.ts`, whose module doc lists the except
 
 ## Next
 
-- [Compare the shadow tick with the old engine](engine-shadow-report.md): one UTC day.
 - [Engine waiting](engine-waiting.md): what the tick reads as waiting on the owner.

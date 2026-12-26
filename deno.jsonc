@@ -238,10 +238,6 @@
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts) -R=./infra/envs/.env.accounts$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts),$HOME/.config,$HOME/.gemini/antigravity-cli/settings.json,$HOME/.gemini/config/hooks.json,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying,$HOME/.local/state/issuemill/deploy-held -W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins --allow-run=gh,git,deno,timeout,/usr/bin/cat,/usr/bin/which,systemctl,systemd-run,systemd-notify,claude,claude-as,gitleaks,docker ./infra/scripts/engine-dispatch.ts",
       "description": "Runs the new engine's dispatcher until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, while the old engine is stopped (docs/engine-queue.md)"
     },
-    "engine:shadow-report": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-shadow-report.ts",
-      "description": "Compares one UTC day of the new engine's shadow tick with the old engine's lead starts, per project, read only; --day <yyyy-mm-dd>, --markdown for a GitHub comment (docs/engine-shadow-report.md)"
-    },
     "engine:report": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks,git,systemctl,systemd-run ./infra/scripts/engine-report.ts",
       "description": "Prints the new engine's daily report of the window from the mirror tables; --since <duration> (24h), --store stores it as a digests row (it pushes nothing) (docs/engine-report.md)"
@@ -249,10 +245,6 @@
     "engine:lesson": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-lesson.ts",
       "description": "Records or closes a lesson of the new engine: --kind <k> [--minutes n] [--tokens n] <detail>, --close <id> <reason>, close --kind <k> --reason <text> (docs/engine-lessons.md)"
-    },
-    "engine:sign-in-reconcile": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R ./infra/scripts/engine-sign-in-reconcile.ts",
-      "description": "Gives back the attempts that past sign-in refusals spent, once; --dry-run only reports (docs/engine-runs.md)"
     },
     "engine:issue": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -W=/tmp --allow-run=gh,gitleaks ./infra/scripts/engine-issue.ts",
@@ -289,14 +281,6 @@
     "engine:retro-sql": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=PROJECT,DB_NAME --allow-run=docker ./infra/scripts/engine-retro-sql.ts",
       "description": "Runs one read-only query for the retro run, as its read-only database role, and prints the rows (docs/engine-lessons.md)"
-    },
-    "engine:cutover": {
-      "command": "deno run --no-prompt -E -R=$HOME/apps/issuemill,$HOME/.local/state/issuemill -W=$HOME/.local/state/issuemill --allow-run=systemctl,gh,git,deno,stat,mv,ln,unlink ./infra/scripts/engine-cutover.ts",
-      "description": "Moves the live engine from ringmaster-next to Issuemill, or back with --rollback; started once by hand from a clone (docs/homelab-engine-jobs.md, \"Cutover to Issuemill\")"
-    },
-    "engine:checkout-move": {
-      "command": "deno run --no-prompt -E=HOME,ENGINE_CODE_ROOT -R=$HOME/.local/state/issuemill -W=$HOME/.local/state/issuemill --allow-run=systemctl,stat,find,mv,ln,git,deno ./infra/scripts/engine-checkout-move.ts",
-      "description": "Moves the main checkout and its worktrees from ringmaster to issuemill in the code root, links the old paths, and restarts the engine; started once by hand (docs/homelab-engine-jobs.md, \"Move the checkout\")"
     },
     "engine:chat": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-chat.ts",

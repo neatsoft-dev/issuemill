@@ -44,8 +44,6 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   and starts its lead run, and what a project in shadow mode records instead.
 - [The lead brief](engine-lead-brief.md): the rules a one-issue lead reads only for some kinds of
   change, and the reasons behind its brief's rules.
-- [Compare the shadow tick with the old engine](engine-shadow-report.md): one UTC day of the
-  tick's choices against the old engine's lead starts, with a reason for each.
 - [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, the guard that keeps every
   instance but the live one off the owner's real topic, `engine:push`, and the push state and test
   pushes the API reads and asks for.

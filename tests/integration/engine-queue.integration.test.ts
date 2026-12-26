@@ -530,7 +530,7 @@ Deno.test(`a live project's skipped items are no rows, though the pass returns t
   })
 })
 
-Deno.test(`a shadow project's skipped items stay rows for the shadow report`, async () => {
+Deno.test(`a shadow project's skipped items stay rows to be read back`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
     await planned(sql)

@@ -786,91 +786,12 @@ timer stopped, once no run is going:
    unpause and start the timer. Without the new origin the update refuses with an Origin reason.
 
 That rename kept the instance's names: the `ringmaster-next-*` units, its app, state and config
-folders and its image. The next one, below, moved the units and folders. The
+folders and its image. A later cutover moved the units and folders. The
 mirror's `engine_*` tables keep the old engine's names, so in
 `engine_pr_stats` `ringmaster` names the prototype in rows checked before the rename and this
 repository in rows checked after it. The retro views read `engine_pr_stats` through
 `v_pr_stats`, which maps the names by the cutover date
 ([engine-mirror-views.md](engine-mirror-views.md#the-views)).
-
-## Cutover to Issuemill
-
-`deno task engine:cutover` (`infra/scripts/engine-cutover.ts`) moves the live engine from
-`ringmaster-next` to `issuemill`: it stops the old timers, the dispatcher and the chat starter,
-waits up to 4 hours for every run to end, renames `spy4x/ringmaster` to `spy4x/issuemill`, has the
-old update service deploy `main` until the new unit files are there, moves `~/apps`,
-`~/.local/state`, `~/.local/share` and `~/.config` from `ringmaster-next` to `issuemill` with a
-link left at each old path, swaps the unit links, enables the units that were enabled, waits for a
-run to start and comments the outcome on spy4x/issuemill#850. Each step it finds done already is
-skipped, so a rerun after a kill finishes the job. A folder that exists under both names refuses
-the run before anything changes. Runs still going at the deadline, or a deploy that never lands,
-start the old engine again with its update timer stopped and send an urgent push; rerun later.
-
-1. Stop the old update timer before the cutover PR merges, so the old engine never deploys the
-   renamed unit files under its own running units:
-   `systemctl --user stop ringmaster-next-engine-update.timer`.
-2. Merge the PR, then start the script from a clone of `main` outside every folder it moves:
-
-   ```sh
-   git clone --depth 1 git@github.com:spy4x/ringmaster.git /tmp/issuemill-cutover
-   systemd-run --user --unit=issuemill-cutover -p RuntimeMaxSec=6h \
-     -p EnvironmentFile="$HOME/.config/ringmaster-next/github.env" \
-     --setenv=HOME="$HOME" \
-     --setenv=PATH="$HOME/.local/bin:$HOME/.deno/bin:/usr/local/bin:/usr/bin:/bin" \
-     --setenv=DB_HOST=127.0.0.1 --setenv=DB_PORT=5442 \
-     --working-directory=/tmp/issuemill-cutover "$HOME/.deno/bin/deno" task engine:cutover
-   journalctl --user -u issuemill-cutover -f
-   ```
-
-   The calling shell expands `$HOME`, so the unit gets absolute paths; `deno` is not in
-   `/usr/bin` on the host. If the old update timer deployed this `main` anyway, its unit files
-   are gone and systemd lists the old units as `bad`: the script then links the old units it
-   finds and enables the set the host had enabled (dispatcher, chat and the import, mirror,
-   report, retro and update timers), or the set a killed run stored in `cutover.json`.
-
-3. Exit 0 and a comment on #850 mean done. Then run `repair` on the Woodpecker repository
-   (`~/sync/code/dotfiles/tools/woodpecker-api.sh repos/<id>/repair -X POST`), as after the
-   2026-11-28 rename above, so Woodpecker takes the new name and the engine's
-   `repos/lookup/spy4x/issuemill` finds it. `PATH_ON_SERVER` in `infra/envs/.env.prod.age` names
-   `~/apps/issuemill`, and every deploy copies that file over the deployed `.env` and rsyncs to
-   its path, so no deploy needs the links at the old paths.
-
-The `engine:cutover` task on `main` no longer reaches the old folders, so a rerun or a rollback
-runs from a clone of the cutover commit (`8226f431`). The rollback runs the script with
-`--rollback`. Stop `issuemill-engine-update.timer`, merge the revert, then start
-it as above with `--unit=issuemill-rollback`, `-p EnvironmentFile="$HOME/.config/issuemill/github.env"`
-and `"$HOME/.deno/bin/deno" task engine:cutover --rollback`. It records the units enabled under
-`issuemill` in `cutover.json` in the state folder, deploys the reverted `main`, removes the links,
-moves the folders back and enables the same units under `ringmaster-next`. The
-repository keeps its new name, which GitHub redirects from the old one, unless
-`--rename-repo-back` is passed too. On a machine never cut over it changes nothing.
-
-## Move the checkout
-
-`deno task engine:checkout-move` (`infra/scripts/engine-checkout-move.ts`) moves the main checkout
-`~/sync/code/ringmaster` to `~/sync/code/issuemill` and `~/sync/code/worktrees/ringmaster` to
-`~/sync/code/worktrees/issuemill` (in `ENGINE_CODE_ROOT`, which it requires), and leaves a link at each
-old path, so the deployed code that still names `ringmaster` keeps working. It records the active
-dispatcher, chat starter and timers in `~/.local/state/issuemill/checkout-move.json` and stops
-them, waits up to 4 hours until no process works in an old folder and no engine update runs, moves
-both folders, repairs the moved worktrees, points origin at `spy4x/issuemill`, starts the recorded
-units again and sends a push. A pair it cannot judge (both names real, neither there, a link with
-no folder) refuses the run before anything stops. The deadline starts the units again and sends
-an urgent push. A rerun after a kill finishes the job; a rerun after success only checks the
-worktrees and origin. Since spy4x/issuemill#1263 the engine names the `issuemill` folder itself
-(its project stays `ringmaster` in the registry), so the old links can be removed once that
-version is deployed.
-
-Start it detached from the deployed app, so it outlives the session that starts it:
-
-```sh
-systemd-run --user --unit=issuemill-checkout-move -p RuntimeMaxSec=5h \
-  -p EnvironmentFile="$HOME/.config/issuemill/github.env" --setenv=HOME="$HOME" \
-  --setenv=ENGINE_CODE_ROOT="$HOME/sync/code" \
-  --setenv=PATH="$HOME/.local/bin:$HOME/.deno/bin:/usr/local/bin:/usr/bin:/bin" \
-  --working-directory="$HOME/apps/issuemill" "$HOME/.deno/bin/deno" task engine:checkout-move
-journalctl --user -u issuemill-checkout-move -f
-```
 
 ## Next
 

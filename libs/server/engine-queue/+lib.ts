@@ -185,8 +185,6 @@ export {
 export { hostSeedSyncDeps, hourlySeedSyncs, readSeedLags, type SeedLag } from "./seed-sync.ts"
 export { LIMITED_REASON, type SettleDeps, settleRun } from "./settle.ts"
 export { type SettleEndedDeps, settleEndedRuns } from "./settle-ended.ts"
-export { main as reportCli, readReportInputs } from "./shadow-report-cli.ts"
-export { reconcileSignInRefusals } from "./sign-in-reconcile.ts"
 export {
   causeKey,
   fixLine,

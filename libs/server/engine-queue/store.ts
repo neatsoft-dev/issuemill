@@ -305,7 +305,7 @@ export async function unrecordedRefusals<T extends Pick<Decision, `project` | `r
 /**
  * Adds the rows worth keeping of one tick's decisions, in order, all at `now`, in one INSERT. A
  * `skipped` decision is a row only as a planning refusal ({@link unrecordedRefusals} reads it) or
- * of a shadow project, not in `live` (the shadow report reads those); a live project's
+ * of a shadow project, not in `live` (kept so its decisions can be read back); a live project's
  * skip, about every item of every pass, is no row.
  */
 export async function insertDecisions(

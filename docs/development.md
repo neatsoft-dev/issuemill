@@ -29,7 +29,6 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:run`                 | Starts, waits for, stops and reports the engine's runs ([guide](engine-runs.md))                |
 | `engine:push`                | One push to the engine's ntfy topic, the owner's real topic only where `ENGINE_PUSHES_LIVE=true` ([guide](engine-pushes.md)) |
 | `engine:ask`                 | One ask of the new engine, what waits on the owner; a new decision pushes once ([guide](engine-asks.md)) |
-| `engine:sign-in-reconcile`   | Gives back the attempts that past sign-in refusals spent; `--dry-run` only reports ([guide](engine-runs.md#a-refusal-at-the-usage-limit)) |
 | `engine:lesson`              | Records or closes a lesson of the new engine ([guide](engine-lessons.md#enginelesson)) |
 | `engine:issue`               | Creates, comments on or closes a project or tooling issue after scanning standard input ([guide](engine-lessons.md#engineissue)) |
 | `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link`, `push` and `lesson` ([guide](engine-runs.md#inside-a-run)) |
@@ -43,12 +42,9 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:tick`                | One tick: builds the queue, records its decisions, starts nothing ([guide](engine-queue.md)) |
 | `engine:batch`               | Prepares a local branch from selected reviewed PRs ([guide](engine-queue.md#reviewed-batches)) |
 | `engine:dispatch`            | Runs until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, refusing every start while the old engine's unit is active ([guide](engine-queue.md#when-a-pass-runs)) |
-| `engine:shadow-report`       | History: one UTC day of the shadow tick against the old engine's lead starts, per project, from before the old engine went off, read only ([guide](engine-shadow-report.md)) |
 | `engine:report`              | The daily report of the window, from both engines' tables; `--store` stores it and starts where the last stored one ended; it pushes nothing ([guide](engine-report.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
 | `engine:update` | Deploys a newer green commit on `origin/main` from the update's own clean clone ([guide](homelab-engine-jobs.md#the-engine-update)) |
-| `engine:cutover` | Moves the live engine from ringmaster-next to Issuemill, or back with `--rollback` ([guide](homelab-engine-jobs.md#cutover-to-issuemill)) |
-| `engine:checkout-move` | Moves the main checkout and worktrees from ringmaster to issuemill, links the old paths and restarts the engine ([guide](homelab-engine-jobs.md#move-the-checkout)) |
 | **Checks and tests**         |                                                                                                 |
 | `check`                      | `check:all` in a slot of `heavy.sh` (below the table)                                           |
 | `check:all`                  | Lint, format check, type check, the focused-test and clock-bound checks and unit tests          |
