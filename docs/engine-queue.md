@@ -359,11 +359,15 @@ Any other database error still fails the whole pass, which starts nothing.
    queue items, the focus's first, and last to continuations outside the focus.
 4. **No project with a lead limit above 0** continues the parked runs outside the focus, then is
    a `stopped` row, and the pass ends.
-5. **The queue**, planned again from GitHub only when the old engine would plan again: no item
-   is queued, there is no plan yet, the list of focus repositories changed, a focus repository's
-   current milestone or the set of the owner's open issues in it changed, the set of
-   `p1-critical`, `p1-tooling` and `p2-high` tooling candidates changed, or the plan is 7 days
-   old. Otherwise the queue keeps its order: an issue whose `needs-decision` label is removed waits for the next plan. Before that,
+5. **The queue**, planned again from GitHub only when a focus project is drained, there is no plan
+   yet, the list of focus repositories changed, a focus repository's current milestone or the set
+   of the owner's open issues in it changed, the set of `p1-critical`, `p1-tooling` and `p2-high`
+   tooling candidates changed, or the plan is 7 days old. A project is drained when no queued item
+   is in its own repository and its plan would add one: a candidate with no row or a dropped one.
+   The line reads `planned N item(s): no queued item in <owner>/<repo>, …`. Another project's queued
+   item does not count, so one busy project never leaves another waiting (the old engine looked at
+   the whole queue). Otherwise the queue keeps its order: an issue whose `needs-decision` label is
+   removed waits for the next plan. Before that,
    a live project's items whose stored merges landed leave merging ([Merges that
    landed](#merges-that-landed)). Next, the pass reads the state (and an issue's labels) of every issue a waiting item waits on, then of the other
    issue of each open `related` link in `issue_links` (the one recorded longest ago first), in one
@@ -2484,9 +2488,9 @@ go out is tried again, at most every 5 minutes. Its lines start with `tick-outag
 ### Milestone pushes
 
 Right after the trouble pushes, the dispatcher reads the focus repositories the tick read this pass
-and its queue rows for two milestone pushes (`milestone-pushes.ts`), ported from the old engine's
-`pushStuckMilestones` and `milestoneNews`. Only the focus repositories of live projects count; a
-pass that read no focus (paused, the ceiling, no focus) sends neither.
+and its queue rows for three pushes (`milestone-pushes.ts`): two milestone pushes, ported from the
+old engine's `pushStuckMilestones` and `milestoneNews`, and one for a wait cycle. Only live
+projects count; a pass that read no focus (paused, the ceiling, no focus) sends none.
 
 - **Stuck:** every open issue the owner opened in an open milestone is `waiting`, and every end of
   their `waitsOn` chains (walked through waiting rows, each ref once, so a cycle ends) is a row the queue cannot
@@ -2496,6 +2500,12 @@ pass that read no focus (paused, the ceiling, no focus) sends neither.
   the queue`) and the issues waiting on it. The old engine named a blocker's skip reason from
   `queueBlockers`' lines first; the new `queueBlockers` writes no such line. Its mark,
   `stuck_pushed:<repo>:<milestone>:<blocker>`, is never cleared, so each blocker is pushed once.
+- **Wait cycle:** waiting items that wait on each other (`a → b → a`, or one on itself), in a
+  milestone or not, send one urgent push naming the path, as no run can start for them until a wait
+  is removed. It is the shortest cycle through each waiting item, counted once from whichever
+  member and in any letter case. At least one member must be in a live project. An item that also
+  waits on a JSR version, a start date or a pipelines hold is in no cycle, as that wakes it. Its
+  mark, `wait_cycle_pushed:<members>`, is never cleared, so each cycle is pushed once.
 - **Done:** an open milestone with no open issue and at least one closed one sends one good push,
   `Milestone done: <title>`. Its mark, `milestone_done:<repo>:<title>`, is cleared by a pass that
   sees an open issue in it again, so a reopened milestone that finishes again pushes again. An
@@ -3325,7 +3335,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 | `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after` (the first item's step, kept as history: the tick reads `queue_items.releases`); the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](#the-releases-build-and-publish)) |
 | `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
-| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `ci_stuck`, `stale_handoff:<issue>`, `no_tick`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
+| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `ci_stuck`, `stale_handoff:<issue>`, `no_tick`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `wait_cycle_pushed:<members>`, `milestone_done:<repo>:<title>`) |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
 `continue`, and its planning runs get `plan` ([below](#planning-runs-on-a-live-project)).
@@ -3411,7 +3421,10 @@ candidates come from its `tick_plan_inputs` row, never from the answer. A run th
 ranks the candidates' queued items now, tooling candidates included, as in the old engine: the
 ranks they hold are handed out again in that order, so items that are no candidate keep their
 places. Each `blocked_by` relation from a candidate to another `<owner>/` issue is linked on GitHub
-and recorded in `issue_links`, at most 50 relations of both kinds. A `related` one from a
+and recorded in `issue_links`, at most 50 relations of both kinds. A `blocked_by` one that would
+close a wait cycle is left out, with no GitHub call and a note naming the path: the blocker already
+leads back through the open `blocked_by` links in `issue_links`, what the waiting items wait on, or
+an open link written earlier from the same answer. A `related` one from a
 candidate to another `<owner>/` issue is recorded in `issue_links` only, with that issue's state and
 title from one GitHub read for all of them: GitHub has no link of that kind, and the next plan's
 brief is the only reader. One GitHub cannot find is left out, and a read that fails is one note. A

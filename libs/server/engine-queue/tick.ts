@@ -106,7 +106,7 @@ import { referencedReason } from "./referenced.ts"
 import { fileNotes, sqlNoteStore } from "./owner-notes.ts"
 import { continueParked } from "./parked.ts"
 import {
-  buildPlans,
+  drainedProjects,
   type FocusState,
   hasLabel,
   isCandidate,
@@ -1161,22 +1161,19 @@ async function buildQueue(
       inputs.running,
     ),
   ]
-  const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
-    .length
+  const plans = projectPlans(
+    focus,
+    tooling,
+    settledIssues(rows.items.values(), inputs),
+    inputs.orders,
+    ours,
+    inputs.repoAccounts,
+  )
   const hashes = await planHashes(focus, tooling)
-  const why = replanReason(queued, await readPlan(sql), hashes, now)
+  const drained = drainedProjects(plans, rows.items, canon)
+  const why = replanReason(drained, await readPlan(sql), hashes, now)
   if (why) {
-    const plan = canonPlan(
-      buildPlans(
-        focus,
-        tooling,
-        settledIssues(rows.items.values(), inputs),
-        inputs.orders,
-        ours,
-        inputs.repoAccounts,
-      ),
-      canon,
-    )
+    const plan = canonPlan(plans.flatMap((p) => p.plan), canon)
     // A watch read this pass, settled or not, still sits on its row until `landWatches` clears it.
     const watched = [...wakes.woken.values()].filter((wake) => wake.kind === WakeKind.Watch)
     replan(

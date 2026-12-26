@@ -245,6 +245,115 @@ Deno.test(`marks that throw log one line and the done push still runs`, async ()
   expect(log).toContain(`milestone-push: the stuck push of ${BLOCKER} failed: marks down`)
 })
 
+/** Waiting rows `#n` of {@link REPO}, each waiting on the issues listed for it. */
+const waits = (edges: Record<number, number[]>) =>
+  Object.entries(edges).map(([n, on]) => waiting(ref(Number(n)), on.map(ref)))
+const WAIT_CYCLE_KEY = `wait_cycle_pushed:${ref(10)},${ref(11)}`
+
+/** The pushes of one pass over `items` outside any milestone. */
+async function cyclePushes(items: QueueItem[], options: Parameters<typeof fake>[0] = {}) {
+  const faked = fake(options)
+  await milestonePushes(focus([], []), items, faked.deps)
+  return faked
+}
+
+Deno.test(`two issues waiting on each other send one push naming both, once`, async () => {
+  const items = waits({ 10: [11], 11: [10] })
+  const { deps, pushes, marks, log } = await cyclePushes(items)
+  await milestonePushes(focus([], []), items, deps)
+  const path = `${ref(10)} → ${ref(11)} → ${ref(10)}`
+  expect(pushes).toEqual([{
+    kind: PushKind.Urgent,
+    title: `shop: issues wait on each other in a circle`,
+    body: [
+      `Each waits on the next: ${path}.`,
+      `No run can start for them until one of these waits is removed.`,
+    ].join(`\n`),
+  }])
+  expect([...marks]).toEqual([[WAIT_CYCLE_KEY, NOW.toISOString()]])
+  expect(log).toEqual([`milestone-push: wait cycle ${path}: sent`])
+})
+
+Deno.test(`a cycle of three issues sends one push`, async () => {
+  const { pushes } = await cyclePushes(waits({ 10: [11], 11: [12], 12: [10] }))
+  expect(pushes).toHaveLength(1)
+})
+
+Deno.test(`two separate cycles send one push each`, async () => {
+  const { pushes } = await cyclePushes(waits({ 10: [11], 11: [10], 12: [13], 13: [12] }))
+  expect(pushes).toHaveLength(2)
+})
+
+Deno.test(`an issue waiting on itself sends a push`, async () => {
+  const { pushes } = await cyclePushes(waits({ 10: [10] }))
+  expect(pushes.map((push) => push.body.split(`\n`)[0])).toEqual([
+    `Each waits on the next: ${ref(10)} → ${ref(10)}.`,
+  ])
+})
+
+Deno.test(`an issue that only leads into a cycle adds no push`, async () => {
+  const { pushes } = await cyclePushes(waits({ 9: [10], 10: [11], 11: [10] }))
+  expect(pushes).toHaveLength(1)
+})
+
+Deno.test(`waits written in another letter case still make one cycle, marked once`, async () => {
+  const items = [
+    waiting(ref(10), [ref(11).toUpperCase()]),
+    waiting(`Acme/Shop#11`, [`ACME/shop#10`]),
+  ]
+  const { deps, pushes, marks } = await cyclePushes(items)
+  await milestonePushes(focus([], []), waits({ 11: [10], 10: [11] }), deps)
+  expect(pushes).toHaveLength(1)
+  expect([...marks.keys()]).toEqual([WAIT_CYCLE_KEY])
+})
+
+Deno.test(`a cycle through a shadow project sends one push while one member is live`, async () => {
+  const items = [waiting(`acme/api#2`, [ref(10)]), waiting(ref(10), [`acme/api#2`])]
+  const { pushes } = await cyclePushes(items)
+  expect(pushes.map((push) => push.title)).toEqual([
+    `shop: issues wait on each other in a circle`,
+  ])
+})
+
+Deno.test(`a cycle with no live member sends nothing`, async () => {
+  const { pushes, log } = await cyclePushes(waits({ 10: [11], 11: [10] }), { live: [`api`] })
+  expect(pushes).toEqual([])
+  expect(log).toEqual([])
+})
+
+Deno.test(`a cycle whose member also waits on what wakes it sends nothing`, async () => {
+  for (
+    const wake of [
+      `jsr:@scope/name@1.2.3`,
+      notBeforeEntry(`2026-12-01`),
+      pipelinesEntry(`acme/shop`, `push`, 3, 10),
+    ]
+  ) {
+    const items = [waiting(ref(10), [ref(11), wake]), waiting(ref(11), [ref(10)])]
+    expect((await cyclePushes(items)).pushes).toEqual([])
+  }
+})
+
+Deno.test(`a cycle push that was not sent sets no mark and goes out next pass`, async () => {
+  const items = waits({ 10: [11], 11: [10] })
+  const { marks } = await cyclePushes(items, { sent: false })
+  expect(marks.size).toBe(0)
+  expect((await cyclePushes(items)).pushes).toHaveLength(1)
+})
+
+Deno.test(`a cycle push that throws logs one line and the next cycle is still pushed`, async () => {
+  const { deps, pushes, log } = fake()
+  const send = deps.push
+  let calls = 0
+  deps.push = (push, run) =>
+    ++calls === 1 ? Promise.reject(new Error(`ntfy down`)) : send(push, run)
+  await milestonePushes(focus([], []), waits({ 10: [11], 11: [10], 12: [13], 13: [12] }), deps)
+  expect(pushes).toHaveLength(1)
+  expect(log[0]).toBe(
+    `milestone-push: the wait cycle push of ${ref(10)} → ${ref(11)} → ${ref(10)} failed: ntfy down`,
+  )
+})
+
 Deno.test(`live projects that cannot be read log one line and send nothing`, async () => {
   const { deps, pushes, log } = fake()
   deps.live = () => Promise.reject(new Error(`db down`))

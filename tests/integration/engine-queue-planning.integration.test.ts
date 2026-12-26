@@ -720,7 +720,7 @@ Deno.test(`the queue keeps its order until the old engine would plan again`, asy
     const a = issue(5)
     const fake = github(a, issue(1, [`needs-decision`]))
     const first = await tick(deps(sql, fake))
-    expect(first?.lines).toEqual([`planned 1 item(s): no queued item`])
+    expect(first?.lines).toEqual([`planned 1 item(s): no queued item in ${SHOP}`])
     const raised = issue(1)
     fake.issues.set(SHOP, [a, raised])
     fake.views.set(`${SHOP}#1`, fake.view(raised, SHOP))
@@ -741,6 +741,43 @@ Deno.test(`the queue keeps its order until the old engine would plan again`, asy
       [DecisionKind.Skipped, `${SHOP}#5`],
     ])
     expect(await sql`SELECT planned_at FROM queue_plan`).toEqual([{ planned_at: NOW }])
+  })
+})
+
+/** Live acme/shop with a new issue 1, and acme/seed with none, after their first pass. */
+async function twoProjects(sql: postgres.Sql) {
+  await project(sql, SHOP, 1)
+  await project(sql, SEED, 1, 1)
+  await planned(sql)
+  await planned(sql, SEED)
+  const fake = github(issue(1))
+  fake.issues.set(SEED, [])
+  await tick(deps(sql, fake))
+  return fake
+}
+
+/** The `planned …` lines of the next pass. */
+const planLines = async (sql: postgres.Sql, fake: FakeGh) =>
+  (await tick(deps(sql, fake)))?.lines.filter((line) => line.startsWith(`planned `))
+
+Deno.test(`a drained project is planned while another has a queued item`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoProjects(sql)
+    fake.issues.set(SEED, [issue(2)])
+    fake.views.set(`${SEED}#2`, fake.view(issue(2), SEED))
+    expect(await planLines(sql, fake)).toEqual([`planned 2 item(s): no queued item in ${SEED}`])
+  })
+})
+
+Deno.test(`a project with nothing to add is not planned again, whatever the queue holds`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoProjects(sql)
+    expect(await planLines(sql, fake)).toEqual([])
+    for (const status of [QueueStatus.Waiting, QueueStatus.Blocked]) {
+      await sql`UPDATE queue_items SET status = ${status}, waits_on = ${[`other/lib#4`]},
+        reason = 'held'`
+      expect(await planLines(sql, fake)).toEqual([])
+    }
   })
 })
 
@@ -1289,7 +1326,7 @@ Deno.test(`old items blocked, done or claimed settle their milestone, so the pla
       closed_issues: 0,
     }])
     const result = await tick(deps(sql, fake))
-    expect(result?.lines[0]).toBe(`planned 1 item(s): no queued item`)
+    expect(result?.lines[0]).toBe(`planned 1 item(s): no queued item in ${SHOP}`)
     expect((await items(sql)).map((row) => [row.issue, row.source])).toEqual([
       [`${SHOP}#4`, `backlog`],
     ])
@@ -1311,7 +1348,7 @@ Deno.test(`in a full project, a blocked item waits from its plan on and its bloc
     fake.views.set(`acme/seed#4`, fake.view(issue(4, [`p4-low`]), `acme/seed`))
     const first = await tick(deps(sql, fake))
     expect(first?.lines).toEqual([
-      `planned 2 item(s): no queued item`,
+      `planned 2 item(s): no queued item in ${SHOP}`,
       `${SHOP}#1 waits: blocked by acme/seed#4`,
       `queued acme/seed#4 first: acme/shop#1 waits on it`,
     ])

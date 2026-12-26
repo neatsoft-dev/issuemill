@@ -1,10 +1,11 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { canonOf } from "./aliases.ts"
 import type { Issue } from "./github.ts"
 import {
   buildPlan,
-  buildPlans,
   byDue,
+  drainedProjects,
   type FocusState,
   isCandidate,
   ordered,
@@ -14,13 +15,17 @@ import {
   replanReason,
   settledIssues,
 } from "./plan.ts"
-import { QueueStatus, UNBLOCK } from "./queue.ts"
+import { type QueueItem, QueueStatus, UNBLOCK } from "./queue.ts"
 import { inputs, item, running } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
 
 /** acme/dotfiles' open issues, as the tick hands them to the plan. */
 const fixes = (...issues: Issue[]) => [{ repo: `acme/dotfiles`, issues }]
 const none = new Set<string>()
+
+/** Every project's plan, one after the other. */
+const buildPlans = (...args: Parameters<typeof projectPlans>) =>
+  projectPlans(...args).flatMap((p) => p.plan)
 
 Deno.test(`every priority counts, other authors and claims never`, () => {
   expect(isCandidate(issue(1, [`p4-low`]))).toBe(true)
@@ -374,10 +379,10 @@ async function replanAfter(
   before: [FocusState[], ReturnType<typeof tooling>],
   after: [FocusState[], ReturnType<typeof tooling>],
   at = later(60_000),
-  queued = 1,
+  drained: string[] = [],
 ): Promise<string | null> {
   const last = { ...await planHashes(...before), plannedAt: PLANNED }
-  return replanReason(queued, last, await planHashes(...after), at)
+  return replanReason(drained, last, await planHashes(...after), at)
 }
 
 Deno.test(`the queue keeps its order while nothing the old engine hashes changed`, async () => {
@@ -393,14 +398,67 @@ Deno.test(`the queue keeps its order while nothing the old engine hashes changed
     .toBe(null)
 })
 
-Deno.test(`no queued item plans again`, async () => {
+Deno.test(`a drained project plans again and is named`, async () => {
   const same: [FocusState[], ReturnType<typeof tooling>] = [[shop()], tooling()]
-  expect(await replanAfter(same, same, later(60_000), 0)).toBe(`no queued item`)
+  expect(await replanAfter(same, same, later(60_000), [`acme/shop`, `spy4x/seed`]))
+    .toBe(`no queued item in acme/shop, spy4x/seed`)
+})
+
+/**
+ * The drained repositories when acme/shop's plan holds `issues` and the queue holds `rows`, with
+ * `canon` naming each.
+ */
+const drained = (rows: QueueItem[], issues = [`acme/shop#1`], canon = canonOf(new Map())) =>
+  drainedProjects(
+    [{ repo: `acme/shop`, plan: issues.map((ref) => ({ issue: ref, title: ref, source: `p1` })) }],
+    new Map(rows.map((row) => [row.issue, row])),
+    canon,
+  )
+
+Deno.test(`a project with a queued item of its own is not drained`, () => {
+  expect(drained([item(`acme/shop#9`)])).toEqual([])
+})
+
+Deno.test(`a project is drained when a candidate of its plan has no row`, () => {
+  expect(drained([])).toEqual([`acme/shop`])
+})
+
+Deno.test(`a project is drained when a candidate of its plan has a dropped row`, () => {
+  expect(drained([item(`acme/shop#1`, { status: QueueStatus.Dropped })])).toEqual([`acme/shop`])
+})
+
+Deno.test(`a project is not drained when every candidate's row waits, runs, is blocked or done`, () => {
+  for (
+    const status of [
+      QueueStatus.Waiting,
+      QueueStatus.Claimed,
+      QueueStatus.Blocked,
+      QueueStatus.Done,
+    ]
+  ) {
+    expect(drained([item(`acme/shop#1`, { status })])).toEqual([])
+  }
+})
+
+Deno.test(`a project whose plan holds no candidate is not drained`, () => {
+  expect(drained([], [])).toEqual([])
+})
+
+Deno.test(`another repository's queued item does not keep a drained project from being planned`, () => {
+  const rows = [item(`spy4x/seed#2`), item(`acme/dotfiles#3`)]
+  expect(drained(rows, [`acme/dotfiles#3`, `acme/shop#1`])).toEqual([`acme/shop`])
+})
+
+Deno.test(`a renamed repository's candidate and queued row count under its registered name`, () => {
+  const canon = canonOf(new Map([[`acme/store`, `acme/shop`]]))
+  expect(drained([item(`acme/store#9`)], [`acme/shop#1`], canon)).toEqual([])
+  const claimed = item(`acme/shop#1`, { status: QueueStatus.Claimed })
+  expect(drained([claimed], [`acme/store#1`], canon)).toEqual([])
 })
 
 Deno.test(`no plan yet, or another list of focus repositories, plans again`, async () => {
   const now = await planHashes([shop()], tooling())
-  expect(replanReason(1, null, now, PLANNED)).toBe(`the project list changed`)
+  expect(replanReason([], null, now, PLANNED)).toBe(`the project list changed`)
   const seed = { ...shop(), repo: `spy4x/seed` }
   expect(await replanAfter([[shop()], tooling()], [[shop(), seed], tooling()]))
     .toBe(`the project list changed`)

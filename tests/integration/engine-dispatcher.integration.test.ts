@@ -1830,6 +1830,154 @@ Deno.test(`a planning run links only a candidate's blocked_by relation to the ow
   })
 })
 
+/** A `gh` that knows each `owner/repo#n` of `refs` as an open issue a blocker link can name. */
+function knowing(...refs: string[]): FakeGh {
+  const gh = fakeGh()
+  for (const [index, ref] of refs.entries()) {
+    const [repo, number] = ref.split(`#`)
+    gh.restIssues.set(ref, {
+      ...SEED_4,
+      id: 100 + index,
+      number: Number(number),
+      repository_url: `https://api.github.com/repos/${repo}`,
+    })
+  }
+  return gh
+}
+
+/** Records the open link `from` blocked by `to`, or one of `kind` or closed. */
+const recorded = (
+  sql: postgres.Sql,
+  from: string,
+  to: string,
+  kind = `blocked_by`,
+  open = true,
+) =>
+  sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+    VALUES (${from}, ${to}, ${kind}, ${open}, ${NOW})`
+
+/** Settles a plan proposing `pairs` as blocked_by relations; answers the refusal and count notes. */
+async function propose(sql: postgres.Sql, gh: FakeGh, ...pairs: [string, string][]) {
+  const relations = pairs.map(([from, to]) => ({ from, to, kind: `blocked_by` }))
+  const id = await settlePlan(sql, { order: [], relations }, RunStatus.Done, gh)
+  return await notesOf(sql, id)
+}
+
+/** The notes of an answer of `all` relations that wrote `written` and refused `cycles`. */
+const linkNotes = (written: number, all: number, ...cycles: string[]) => [
+  ...cycles.map((path) => {
+    const [from, to] = path.split(` → `)
+    return `plan: left out ${from} blocked by ${to}: it closes a wait cycle: ${path}`
+  }),
+  `plan: order of 0 applied to acme/shop, 0 entries left out; ` +
+  `${written} of ${all} relations written, ${all - written} left out`,
+]
+
+Deno.test(`a planning run leaves out a link that closes a cycle through a recorded link`, async () => {
+  await withSchema(async (sql) => {
+    const gh = knowing(`acme/shop#2`)
+    await recorded(sql, `acme/shop#2`, `acme/shop#1`)
+    expect(await propose(sql, gh, [`acme/shop#1`, `acme/shop#2`])).toEqual(
+      linkNotes(0, 1, `acme/shop#1 → acme/shop#2 → acme/shop#1`),
+    )
+    expect(linkPosts(gh)).toEqual([])
+    expect(await issueLinks(sql)).toHaveLength(1)
+  })
+})
+
+Deno.test(`a planning run leaves out a link that closes a longer chain into a cycle`, async () => {
+  await withSchema(async (sql) => {
+    const gh = knowing(`acme/shop#2`)
+    await recorded(sql, `acme/shop#2`, `acme/seed#4`)
+    await recorded(sql, `acme/seed#4`, `acme/shop#1`)
+    expect(await propose(sql, gh, [`acme/shop#1`, `acme/shop#2`])).toEqual(
+      linkNotes(0, 1, `acme/shop#1 → acme/shop#2 → acme/seed#4 → acme/shop#1`),
+    )
+    expect(linkPosts(gh)).toEqual([])
+  })
+})
+
+Deno.test(`a planning run leaves out a link that closes a cycle through a waiting row`, async () => {
+  await withSchema(async (sql) => {
+    const gh = knowing(`acme/seed#4`)
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, 'acme/seed#4', 'seed', 't', 'backlog', 9, ${QueueStatus.Waiting},
+        ${[`acme/shop#1`]}, ${NOW}, ${NOW})`
+    expect(await propose(sql, gh, [`acme/shop#1`, `acme/seed#4`])).toEqual(
+      linkNotes(0, 1, `acme/shop#1 → acme/seed#4 → acme/shop#1`),
+    )
+    expect(linkPosts(gh)).toEqual([])
+  })
+})
+
+Deno.test(`of two relations pointing at each other in one answer the second is left out`, async () => {
+  await withSchema(async (sql) => {
+    const gh = knowing(`acme/shop#1`, `acme/shop#2`)
+    const notes = await propose(
+      sql,
+      gh,
+      [`acme/shop#1`, `acme/shop#2`],
+      [`acme/shop#2`, `acme/shop#1`],
+    )
+    expect(notes).toEqual(linkNotes(1, 2, `acme/shop#2 → acme/shop#1 → acme/shop#2`))
+    expect(linkPosts(gh)).toHaveLength(1)
+  })
+})
+
+Deno.test(`a cycle is found whatever the letter case of the recorded link`, async () => {
+  await withSchema(async (sql) => {
+    const gh = knowing(`acme/shop#2`)
+    await recorded(sql, `ACME/Shop#2`, `Acme/SHOP#1`)
+    // The relation is named as proposed, the path's other member as the link recorded it.
+    expect(await propose(sql, gh, [`acme/shop#1`, `acme/shop#2`])).toEqual([
+      `plan: left out acme/shop#1 blocked by acme/shop#2: it closes a wait cycle: ` +
+      `acme/shop#1 → ACME/Shop#2 → acme/shop#1`,
+      ...linkNotes(0, 1),
+    ])
+    expect(linkPosts(gh)).toEqual([])
+  })
+})
+
+Deno.test(`a closed link and a related link close no cycle`, async () => {
+  await withSchema(async (sql) => {
+    const gh = knowing(`acme/shop#2`, `acme/shop#3`)
+    await recorded(sql, `acme/shop#2`, `acme/shop#1`, `blocked_by`, false)
+    await recorded(sql, `acme/shop#3`, `acme/shop#1`, `related`)
+    const notes = await propose(
+      sql,
+      gh,
+      [`acme/shop#1`, `acme/shop#2`],
+      [`acme/shop#1`, `acme/shop#3`],
+    )
+    expect(notes).toEqual(linkNotes(2, 2))
+    expect(linkPosts(gh)).toHaveLength(2)
+  })
+})
+
+Deno.test(`a link this answer wrote to a closed blocker closes no cycle`, async () => {
+  await withSchema(async (sql) => {
+    const gh = knowing(`acme/shop#1`, `acme/shop#2`)
+    gh.restIssues.set(`acme/shop#2`, { ...gh.restIssues.get(`acme/shop#2`)!, state: `closed` })
+    const notes = await propose(
+      sql,
+      gh,
+      [`acme/shop#1`, `acme/shop#2`],
+      [`acme/shop#2`, `acme/shop#1`],
+    )
+    expect(notes).toEqual(linkNotes(2, 2))
+  })
+})
+
+Deno.test(`a planning run may propose a link that is already recorded`, async () => {
+  await withSchema(async (sql) => {
+    const gh = knowing(`acme/shop#2`)
+    await recorded(sql, `acme/shop#1`, `acme/shop#2`)
+    expect(await propose(sql, gh, [`acme/shop#1`, `acme/shop#2`])).toEqual(linkNotes(1, 1))
+    expect(linkPosts(gh)).toHaveLength(1)
+  })
+})
+
 Deno.test(`a planning run orders and links its tooling candidates as its own`, async () => {
   await withSchema(async (sql) => {
     const gh = fakeGh()
@@ -2190,8 +2338,9 @@ Deno.test(`a pass keeps its work when a run settles its item during the pass`, a
     const { deps } = starter(sql, () => Promise.resolve())
     await passAt(sql, NOW, deps)
     expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
-    // Gives the next pass a write for the claimed row: the title GitHub has.
+    // Gives the next pass a write for the claimed row: a new plan sets the title GitHub has.
     await sql`UPDATE queue_items SET title = 'Old title' WHERE issue = ${ISSUE}`
+    await sql`DELETE FROM queue_plan`
     const log = await passWith(sql, writtenDuringPass(sql, settleIssue))
     expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
     expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)

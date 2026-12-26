@@ -15,7 +15,7 @@ import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
 import type { GitHub } from "./github.ts"
 import { ordered } from "./plan.ts"
-import { QueueStatus } from "./queue.ts"
+import { type QueueItem, QueueStatus, waitCycle } from "./queue.ts"
 
 /** The most relations one answer may write. */
 export const PLAN_RELATIONS_MAX = 50
@@ -49,7 +49,9 @@ export type PlanRun = Pick<Run, `id` | `name` | `mode` | `status` | `result`>
  *   (`tick_plan_inputs.order_refs`) and ranks the repository's queued items now: the ranks they
  *   hold are handed out again in the new order, so items that are no candidate keep their places.
  * - Each `blocked_by` relation from a candidate to another of the owner's issues is linked on GitHub
- *   and recorded in `issue_links`; a link that fails is a note. Each `related` one is recorded in
+ *   and recorded in `issue_links`; a link that fails is a note. One that would close a wait cycle
+ *   through the known links ({@link knownWaits}) or an earlier one of this answer is left out, with
+ *   a note naming the cycle. Each `related` one is recorded in
  *   `issue_links` only, with its other issue's state from one GitHub read for all of them; an
  *   issue GitHub cannot find is left out, and a read that fails is one note.
  *
@@ -83,6 +85,7 @@ export async function applyPlan(deps: ApplyPlanDeps, run: PlanRun): Promise<void
   let written = 0
   let skipped = all.length - proposed.length
   const related: typeof Relation.infer[] = []
+  const waits: Waits = proposed.length ? await knownWaits(deps.sql) : new Map()
   for (const raw of proposed) {
     const relation = Relation(raw)
     if (
@@ -96,9 +99,23 @@ export async function applyPlan(deps: ApplyPlanDeps, run: PlanRun): Promise<void
       related.push(relation)
       continue
     }
+    // The later entry wins: `from` waits on `to` alone, so only a way back from `to` is a cycle.
+    const cycle = waitCycle(
+      [...waits.values(), { issue: relation.from, waitsOn: [relation.to] }],
+      relation.from,
+    )
+    if (cycle) {
+      skipped++
+      await note(
+        `left out ${relation.from} blocked by ${relation.to}: ` +
+          `it closes a wait cycle: ${cycle.join(` → `)}`,
+      )
+      continue
+    }
     try {
       const blocker = await deps.github.linkBlockedBy(relation.from, relation.to)
       await saveIssueLink(deps.sql, relation.from, relation.to, blocker, deps.now())
+      if (blocker.open) addWait(waits, relation.from, relation.to)
       written++
     } catch (error) {
       await note(
@@ -126,6 +143,28 @@ export async function applyPlan(deps: ApplyPlanDeps, run: PlanRun): Promise<void
     `order of ${order.length} applied to ${repo}, ${ignored} entries left out; ` +
       `${written} of ${all.length} relations written, ${skipped} left out`,
   )
+}
+
+/** Who waits on what, one row per issue, by its lower-cased name. */
+type Waits = Map<string, Pick<QueueItem, `issue` | `waitsOn`>>
+
+/** Adds that `issue` waits on `ref`, in the row the issue has whatever its letter case. */
+function addWait(waits: Waits, issue: string, ref: string): void {
+  const key = issue.toLowerCase()
+  const row = waits.get(key)
+  if (row) row.waitsOn.push(ref)
+  else waits.set(key, { issue, waitsOn: [ref] })
+}
+
+/** The waits the engine knows: the open `blocked_by` links and what the waiting rows wait on. */
+async function knownWaits(sql: postgres.Sql): Promise<Waits> {
+  const rows = await sql<{ issue: string; ref: string }[]>`
+    SELECT from_issue AS issue, to_issue AS ref FROM issue_links WHERE kind = 'blocked_by' AND open
+    UNION ALL
+    SELECT issue, unnest(waits_on) FROM queue_items WHERE status = ${QueueStatus.Waiting}`
+  const waits: Waits = new Map()
+  for (const { issue, ref } of rows) addWait(waits, issue, ref)
+  return waits
 }
 
 /**

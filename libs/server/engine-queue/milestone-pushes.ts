@@ -1,11 +1,12 @@
 /**
  * The dispatcher's milestone pushes (docs/engine-queue.md, "Milestone pushes"), ported from the
  * old engine's `pushStuckMilestones` and `milestoneNews` in `src/agent-run.ts`: after each pass,
- * one urgent push per focus milestone stuck on a blocker the queue cannot take, and one good push
- * when a focus milestone has no open issue left. Only live projects count: the old engine still
- * sends both for the projects in shadow mode. A mark in `tick_push_marks` is written only once its
- * push was sent, so a failed push is tried again next pass. Fails open: an error is one line and
- * never stops the pass or the other pushes.
+ * one urgent push per focus milestone stuck on a blocker the queue cannot take, one urgent push per
+ * wait cycle among the waiting rows, and one good push when a focus milestone has no open issue
+ * left. Only live projects count: the old engine still sends the milestone ones for the projects in
+ * shadow mode. A mark in `tick_push_marks` is written only once its push was sent, so a failed
+ * push is tried again next pass. Fails open: an error is one line and never stops the pass or the
+ * other pushes.
  *
  * @module
  */
@@ -13,8 +14,8 @@ import type postgres from "postgres"
 import { type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
 import type { Milestone } from "./github.ts"
 import type { FocusState } from "./plan.ts"
-import { type QueueItem, QueueStatus } from "./queue.ts"
-import { JSR_REF, NOT_BEFORE_REF, PIPELINES_REF } from "./refs.ts"
+import { type QueueItem, QueueStatus, waitCycle } from "./queue.ts"
+import { JSR_REF, NOT_BEFORE_REF, PIPELINES_REF, repoOf } from "./refs.ts"
 import { liveProjects } from "./store.ts"
 import { type PushMarks, sqlMarks } from "./trouble-pushes.ts"
 
@@ -62,6 +63,10 @@ const TAKEABLE = new Set([
 /** The repository name of `owner/repo`, the project the queue names: `spy4x/seed` → `seed`. */
 const projectOf = (repo: string) => repo.split(`/`)[1]
 
+/** Whether `ref` is a wait that wakes its row by itself: a JSR version, a date or pipelines. */
+const wakesItself = (ref: string) =>
+  JSR_REF.test(ref) || NOT_BEFORE_REF.test(ref) || PIPELINES_REF.test(ref)
+
 /**
  * The open milestones of the live focus repositories that cannot move: every open issue read in the
  * milestone waits in the queue, and every end of their `waitsOn` chains (walked through waiting
@@ -89,10 +94,7 @@ export function stuckMilestones(
         const work = [...rows.get(root)!.waitsOn]
         while (work.length > 0) {
           const ref = work.shift()!
-          if (
-            seen.has(ref) || JSR_REF.test(ref) || NOT_BEFORE_REF.test(ref) ||
-            PIPELINES_REF.test(ref)
-          ) continue
+          if (seen.has(ref) || wakesItself(ref)) continue
           seen.add(ref)
           const row = rows.get(ref)
           if (row?.status === QueueStatus.Waiting) work.push(...row.waitsOn)
@@ -131,6 +133,55 @@ async function pushStuck(deps: MilestoneDeps, entry: StuckMilestone): Promise<vo
     ].join(`\n`),
   }, null)
   deps.log(`${LOG} ${repo} "${milestone}" stuck on ${blocker}: ${outcome.detail}`)
+  if (outcome.sent) await deps.marks.set(key, deps.now().toISOString())
+}
+
+/**
+ * The wait cycles among the waiting rows of `items` with a member in a `live` project, each once
+ * under its mark's key, as its path (first and last element the same). A row that waits on
+ * something that wakes it by itself is in no cycle.
+ */
+function waitCycles(
+  items: readonly QueueItem[],
+  live: ReadonlySet<string>,
+): Map<string, string[]> {
+  const waiting = items.filter((item) =>
+    item.status === QueueStatus.Waiting && !item.waitsOn.some(wakesItself)
+  )
+  const cycles = new Map<string, string[]>()
+  for (const { issue } of waiting) {
+    const path = waitCycle(waiting, issue)
+    if (!path || !path.some((ref) => live.has(projectOf(repoOf(ref))))) continue
+    // The same cycle found from another member starts elsewhere: begin it at its smallest one.
+    const members = path.slice(1)
+    const names = members.map((ref) => ref.toLowerCase())
+    const first = names.indexOf(names.reduce((a, b) => a < b ? a : b))
+    const circle = [...members.slice(first), ...members.slice(0, first)]
+    const key = `wait_cycle_pushed:${circle.join(`,`).toLowerCase()}`
+    cycles.set(key, [...circle, circle[0]])
+  }
+  return cycles
+}
+
+/** One urgent push for a wait cycle, unless it went out before. */
+async function pushCycle(
+  deps: MilestoneDeps,
+  live: ReadonlySet<string>,
+  key: string,
+  path: readonly string[],
+): Promise<void> {
+  if (await deps.marks.get(key)) return
+  const member = path.find((ref) => live.has(projectOf(repoOf(ref))))!
+  const circle = path.join(` → `)
+  const outcome = await deps.push({
+    kind: PushKind.Urgent,
+    title: `${projectOf(repoOf(member))}: issues wait on each other in a circle`,
+    body: [
+      `Each waits on the next: ${circle}.`,
+      `No run can start for them until one of these waits is removed.`,
+    ].join(`\n`),
+  }, null)
+  deps.log(`${LOG} wait cycle ${circle}: ${outcome.detail}`)
   if (outcome.sent) await deps.marks.set(key, deps.now().toISOString())
 }
 
@@ -176,6 +227,10 @@ export async function milestonePushes(
   }
   for (const entry of stuckMilestones(focus, items, live)) {
     await pushStuck(deps, entry).catch(failed(`the stuck push of ${entry.blocker}`))
+  }
+  for (const [key, path] of waitCycles(items, live)) {
+    await pushCycle(deps, live, key, path)
+      .catch(failed(`the wait cycle push of ${path.join(` → `)}`))
   }
   for (const { repo, milestones } of focus.filter(({ repo }) => live.has(projectOf(repo)))) {
     for (const milestone of milestones) {
