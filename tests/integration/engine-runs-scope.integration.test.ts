@@ -10,7 +10,8 @@ import {
 } from "@server/engine-overview/read-overview.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { readRunList, readRunPage } from "@server/engine-overview/runs.ts"
-import { readEngineRun } from "@server/engine-run/read-run.ts"
+import { readAround, readEngineRun } from "@server/engine-run/read-run.ts"
+import { readRunTextScope } from "@server/engine-runs/run-text.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
@@ -258,6 +259,105 @@ Deno.test(`a run's previous and next skip the runs out of scope, and are null wh
       previousId: RUNS.notesClient.id,
       nextId: RUNS.notesStray.id,
     })
+  })
+})
+
+/** `sql`, noting each neighbour query it runs: the call, and how many rows Postgres answered. */
+function watched(sql: postgres.Sql) {
+  const reads: { call: [TemplateStringsArray, ...never[]]; rows: number }[] = []
+  const proxy = new Proxy(sql, {
+    apply(target, self, call: [TemplateStringsArray, ...never[]]) {
+      const query = Reflect.apply(target, self, call) as PromiseLike<unknown[]>
+      if (call[0].raw?.join(``).includes(`(r.started_at, r.id)`)) {
+        const read = { call, rows: -1 }
+        reads.push(read)
+        query.then((rows) => read.rows = rows.length)
+      }
+      return query
+    },
+  })
+  return { sql: proxy, reads }
+}
+
+/** What the operator of G1 may open, as `readEngineRun` asks it. */
+async function operatorSees({ app, operator }: World) {
+  return await readRunTextScope(app, await readGroupScope(app, operator, UserRole.OPERATOR))
+}
+
+Deno.test(`a run's page fetches one row on each side when the nearest run is one its reader may open (#2229)`, async () => {
+  await withWorld(async (world) => {
+    const { sql, app } = world
+    const jobs: string[] = []
+    for (let minute = 1; minute <= 7; minute++) {
+      jobs.push(await folderRun(sql, `job`, uuidV7(), minute))
+    }
+    const page = { id: jobs[3], startedAt: new Date(NOW.getTime() + 4 * 60_000).toISOString() }
+    for (const sees of [null, await operatorSees(world)]) {
+      const read = watched(app)
+      expect(await readAround(read.sql, page, sees))
+        .toMatchObject({ previousId: jobs[2], nextId: jobs[4] })
+      expect(read.reads.map(({ rows }) => rows)).toEqual([1, 1])
+    }
+  })
+})
+
+Deno.test(`a run's previous and next are found past more hidden runs than one read takes, and are null when nothing beyond may be opened (#2229)`, async () => {
+  await withWorld(async ({ sql, app, operator }) => {
+    await sql`DELETE FROM runs`
+    await sql`DELETE FROM engine_runs`
+    const [low, high] = [
+      `01a1cd00-0000-7000-8000-0000000000a1`,
+      `01a1cd00-0000-7000-a000-000000000001`,
+    ]
+    const at = new Date(NOW.getTime() + 60_000)
+    await folderRun(sql, `job`, low, 1)
+    await folderRun(sql, `job`, high, 1)
+    await sql`UPDATE runs SET started_at = ${new Date(at.getTime() + 1)} WHERE id = ${high}`
+    // 400 hidden runs between them by (started_at, id): half started at the same moment as `low`,
+    // half at the same moment as `high`, so only the id tells where a read broke off.
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, ended_at, status)
+      SELECT ('01a1cd00-0000-7000-9000-' || lpad(i::text, 12, '0'))::uuid, 'digest-summary', 3,
+        'opus', 'medium', '/home/u/sync/code/shop', 1, 1, 1, t, t, ${RunStatus.Done}
+      FROM generate_series(1, 400) AS i,
+        LATERAL (SELECT ${at}::timestamptz + ((i - 1) / 200) * interval '1 millisecond' AS t) AS s`
+    const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
+    const around = async (id: string) => {
+      const page = await readEngineRun(app, id, NOW, scope)
+      return { previousId: page?.previousId, nextId: page?.nextId }
+    }
+    expect(await around(low)).toEqual({ previousId: null, nextId: high })
+    expect(await around(high)).toEqual({ previousId: low, nextId: null })
+    // Exactly as many runs are left as the reads so far took, and none may be opened.
+    await sql`UPDATE runs SET name = 'digest-summary' WHERE id = ${low}`
+    expect(await around(high)).toEqual({ previousId: null, nextId: null })
+    await sql`UPDATE runs SET name = 'job' WHERE id = ${low}`
+    await sql`UPDATE runs SET name = 'digest-summary' WHERE id = ${high}`
+    expect(await around(low)).toEqual({ previousId: null, nextId: null })
+  })
+})
+
+Deno.test(`Postgres takes only the nearest runs from the runs_by_start index to find a run's neighbours (#2229)`, async () => {
+  await withWorld(async ({ sql, app }) => {
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, ended_at, status)
+      SELECT uuidv7(), 'job', 3, 'opus', 'medium', '/work', 1, 1, 1, t, t, ${RunStatus.Done}
+      FROM generate_series(1, 5000) AS i,
+        LATERAL (SELECT ${NOW}::timestamptz + i * interval '1 second' AS t) AS s`
+    await sql`ANALYZE runs`
+    const page = { id: uuidV7(), startedAt: new Date(NOW.getTime() + 2_500_500).toISOString() }
+    const read = watched(app)
+    let asked = 0
+    // Refuses each side's nearest run, so that the further read is explained too.
+    await readAround(read.sql, page, () => ++asked % 2 === 0)
+    for (const { call } of read.reads) {
+      const plan = await app`EXPLAIN ANALYZE ${app(...call)}`
+      const text = plan.map((row) => Object.values(row)[0]).join(`\n`)
+      // 2500 runs lie on each side; a read that sorted them would take them all from the index.
+      const taken = text.match(/using runs_by_start on runs .*\(actual [^)]*?rows=([\d.]+)/)?.[1]
+      expect(Number(taken)).toBeLessThan(500)
+    }
+    expect(read.reads).toHaveLength(4)
   })
 })
 

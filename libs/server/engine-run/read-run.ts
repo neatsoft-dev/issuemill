@@ -173,12 +173,43 @@ export async function readEngineRun(
   })
 }
 
+/** How many runs a further read takes once the nearest run is one the reader may not open. */
+const NEIGHBOUR_BATCH = 200
+
+/**
+ * The id of the nearest run on `side` of run `from` that `sees` keeps (any run for `null`), or
+ * `null` when there is none. Reads the two run tables and not `allRuns`, whose joins and casts keep
+ * Postgres from using the index on `runs.started_at`.
+ */
+async function nearestRun(
+  sql: postgres.Sql,
+  from: { id: string; startedAt: string },
+  side: `previous` | `next`,
+  sees: ((run: RunTextOwner) => boolean) | null,
+): Promise<string | null> {
+  const [beyond, direction] = side === `previous` ? [sql`<`, sql`DESC`] : [sql`>`, sql`ASC`]
+  let after = from
+  for (let limit = 1;; limit = NEIGHBOUR_BATCH) {
+    const runs = await sql<(RunTextOwner & { startedAt: string })[]>`
+      SELECT r.id, r.name, r.issue, r.cwd, r.account, r.started_at::text AS "startedAt" FROM (
+        SELECT id, name, issue, cwd, NULL::text AS account, started_at FROM engine_runs
+        UNION ALL
+        SELECT id, name, issue, cwd, account, started_at FROM runs) AS r
+      WHERE (r.started_at, r.id) ${beyond} (${after.startedAt}::timestamptz, ${after.id}::uuid)
+      ORDER BY r.started_at ${direction}, r.id ${direction} LIMIT ${limit}`
+    const found = sees === null ? runs[0] : runs.find(sees)
+    if (found) return found.id
+    if (runs.length < limit) return null
+    after = runs[runs.length - 1]
+  }
+}
+
 /**
  * What the page shows around run `page`: its rows of Now's "Needs you", the very rows Now lists
  * (so an answer the page offers is one the API takes), and the runs that started just before and
  * just after it among both engines' runs `sees` keeps (every run for `null`), in the Runs page's
- * order (`started_at`, then `id`). A run's group is worked out in code, so with `sees` every run
- * before and after it is read, slim, and the nearest one kept is taken.
+ * order (`started_at`, then `id`). A run's group is worked out in code, so each side is read from
+ * the nearest run outwards until `sees` keeps one ({@link nearestRun}).
  */
 export async function readAround(
   sql: postgres.Sql,
@@ -186,22 +217,9 @@ export async function readAround(
   sees: ((run: RunTextOwner) => boolean) | null,
 ): Promise<Pick<EngineRunPage, `needsYou` | `previousId` | `nextId`>> {
   const { rows } = await readWaiting(sql)
-  const at = page.startedAt
-  const limit = sees === null ? sql`LIMIT 1` : sql``
-  const nearest = (runs: RunTextOwner[]) => (sees === null ? runs[0] : runs.find(sees))?.id ?? null
-  const previous = await sql<RunTextOwner[]>`
-    SELECT r.id, r.name, r.issue, r.cwd, r.account FROM ${allRuns(sql)}
-    WHERE (r.started_at, r.id) < (${at}::timestamptz, ${page.id}::uuid)
-    ORDER BY r.started_at DESC, r.id DESC ${limit}`
-  const next = await sql<RunTextOwner[]>`
-    SELECT r.id, r.name, r.issue, r.cwd, r.account FROM ${allRuns(sql)}
-    WHERE (r.started_at, r.id) > (${at}::timestamptz, ${page.id}::uuid)
-    ORDER BY r.started_at, r.id ${limit}`
-  return {
-    needsYou: rows.filter((row) => row.runId === page.id),
-    previousId: nearest(previous),
-    nextId: nearest(next),
-  }
+  const previousId = await nearestRun(sql, page, `previous`, sees)
+  const nextId = await nearestRun(sql, page, `next`, sees)
+  return { needsYou: rows.filter((row) => row.runId === page.id), previousId, nextId }
 }
 
 /** The mirror's run `id` as of `now`, or `null`; `sql` is the caller's read-only transaction. */

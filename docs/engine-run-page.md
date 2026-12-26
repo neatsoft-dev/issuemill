@@ -44,8 +44,9 @@ run hold text the group may not read, so they open for fewer of them
 
 The same rule decides the previous and next run, the MCP server's `get_run` (a personal token opens
 no chat's run there), which run a chat may ask about, and which runs a chat about recent runs is
-told of. The Runs list, the counts and Spend
-go by the group alone, so they still show these runs and their cost.
+told of. The Runs list, the counts and Spend go by the group alone, so they still show these runs
+and their cost. The previous and next run are
+read from the nearest one outwards, until one the reader may open is found.
 
 ## What it shows
 
