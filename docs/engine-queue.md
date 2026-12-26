@@ -57,7 +57,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Account holds   | `engine_accounts`, `engine_account_pauses` and `engine_account_holds`: an account with no sign-in, one the owner paused ([engine-pause.md](engine-pause.md#pause-one-account)), one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold or a pause. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher. The default is 0. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once, or the defaults. |
-| Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing, and its releases are held. The old engine has no such stop, so a pass with no live project reads none. |
+| Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing, merge on green holds its PRs and its releases are held. A project whose [group is deleted](engine-projects.md#groups) stops the same way, except that a release already queued still merges its version PR and publishes. The old engine has no such stop, so a pass with no live project reads none. |
 | Idle holds      | A live project's from `project_idle_holds` only ([Idle holds](#idle-holds)); another project's from the mirror's `idle_hold:<project>`. |
 | Empty parks     | A live project's issue's last ended runs from `runs` only, never `engine_runs`; another project's from the mirror.                         |
 | Finishing runs  | The old engine's running runs marked `finishing` in `engine_events`, plus the own running runs with `runs.finishing` set.                     |
@@ -513,7 +513,8 @@ Any other database error still fails the whole pass, which starts nothing.
      and has no handoff or merge to finish (reason `held for the focus: <why>`);
    - `skipped`, checked next, on a pass with a live project: its project is stopped
      (`project_stops`, [engine-projects.md](engine-projects.md#stop-a-project); reason
-     `its project is stopped: <reason>`);
+     `its project is stopped: <reason>`; a deleted group's project reads the same way, the reason
+     `group <name> was deleted` unless the owner stopped it by hand);
    - `skipped`, checked next, before the lead slot (`holds.ts`,
      [spy4x/ringmaster-prototype#405](https://github.com/spy4x/ringmaster-prototype/issues/405)): its project's idle
      hold (`engine_meta` key `idle_hold:<project>`; for a live project `project_idle_holds`, see
@@ -1132,7 +1133,9 @@ project that existed then, so they merge as before.
 A project stop ([Stop a project](engine-projects.md#stop-a-project)) holds every PR of the
 project without reading it: no fresh read, no read of main, nothing written. Each stopped project
 logs one line, `merge-green: held <n> PR(s) of <project>: its project is stopped: <reason>`, and
-the first pass after the stop is cleared reads its PRs again.
+the first pass after the stop is cleared reads its PRs again. A project whose group is deleted is
+held the same way, its reason `group <name> was deleted`, until the group is restored or the project
+moves to a live one. A group at its daily limit holds no PR: its finished work still merges.
 
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
@@ -1376,8 +1379,9 @@ Each sweep advances the design review, then the code review, or checks the combi
 The code reader starts only after the design reader passed: the design reader refuses most batches,
 and a code review of a refused batch is paid for and not used.
 A pass whose sweep could not list the PRs, or whose merges a pause stops, leaves the saved batch
-as it is. A failed read of one of its sources also leaves it as it is, holding its sources,
-until a later sweep reads it or the batch's two hours end.
+as it is. A saved batch of a stopped project, or of one whose group is deleted, is not resumed
+until the stop is cleared or the group is live again. A failed read of one of its sources also
+leaves it as it is, holding its sources, until a later sweep reads it or the batch's two hours end.
 Both readers prefer Claude. When the configured Claude reviewer is out of quota, each
 can use an eligible Codex account in the same [group pool](engine-providers.md#group-pools).
 Only these two tool-free readers can switch. A full queue defers the next reader. If no

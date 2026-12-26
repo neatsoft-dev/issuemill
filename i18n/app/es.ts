@@ -235,6 +235,8 @@ export default {
     "other":
       "Desaparece al instante para todos los miembros, con todo su contenido. Quien lo tenga abierto pasará a otro de sus grupos, y quien se quede sin grupo recibirá uno nuevo y vacío llamado «Personal». Puedes restaurarlo desde la página Grupos durante {count} días. Después se eliminará para siempre con todo su contenido.",
   },
+  "GroupEditor.deleteProjects":
+    "Sus proyectos también se detienen: no se inicia ni se fusiona nada en ellos hasta que restaures el grupo o un administrador los mueva a otro. Las ejecuciones en curso y los lanzamientos que ya están en cola terminan con normalidad.",
   "GroupEditor.optional": "Opcional",
   "GroupEditor.offlineCreate":
     "Puedes completarlo ahora, pero necesitas conexión para crear el grupo.",

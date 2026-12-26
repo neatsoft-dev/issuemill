@@ -119,7 +119,8 @@ export const groupHeld = (reason: string) => `its group is held: ${reason}`
  * Why nothing of `project` starts now, or `null`: its own stop (`inputs.stops`) first, else the
  * hold of the account it runs on (`inputs.accountHolds`), else its group's daily limit
  * (`inputs.groupHolds`). A project with no account is in `inputs.stops` already
- * (`readOwnInputs`). A run already going is never stopped by any of them.
+ * (`readOwnInputs`), and so is one whose group is deleted. A run already going is never stopped
+ * by any of them.
  */
 export function projectHold(
   inputs: Pick<Inputs, `stops` | `accounts` | `accountHolds` | `groupHolds`>,

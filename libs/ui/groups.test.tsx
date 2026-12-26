@@ -549,6 +549,15 @@ describe("GroupEditorScreen header", () => {
     expect(focused()).toBe("group-delete-error")
   })
 
+  it("says in the delete dialog that the group's projects stop", async () => {
+    await mount(<GroupEditorScreen {...defaults} onDelete={() => {}} />)
+    await click("[data-e2e=group-delete-open]")
+    expect(has("[data-e2e=group-delete-projects]")).toBe(true)
+    const text = find("[data-e2e=group-delete-projects]").textContent
+    expect(text).toContain("Its projects stop too: nothing starts or merges in them")
+    expect(text).toContain("so do releases already queued")
+  })
+
   describe("move all data", () => {
     const targets = [{ id: "g2", name: "Archive" }, { id: "g3", name: "Home" }]
     const mover = { ...defaults, moveTargets: targets }

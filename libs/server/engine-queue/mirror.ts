@@ -196,6 +196,7 @@ export interface Inputs {
   /**
    * Each stopped project with why (`project_stops`, docs/engine-projects.md, "Stop a project"): the
    * new engine's own setting, so the mirror gives none and a pass with a live project reads it.
+   * A project with no account or a deleted group is here too.
    */
   stops: Map<string, string>
   /**
@@ -217,7 +218,8 @@ export interface Inputs {
   accountHolds: Map<string, string>
   /**
    * Why nothing of each project whose group spent its daily limit today starts, by project
-   * (docs/engine-budget.md, "A group's daily limit"). Only a pass with a live project reads them;
+   * (docs/engine-budget.md, "A group's daily limit"), or whose group is deleted (those are in
+   * `stops` too). Only a pass with a live project reads them;
    * a project with no entry is free.
    */
   groupHolds: Map<string, string>

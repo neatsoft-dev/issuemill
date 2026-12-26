@@ -55,6 +55,29 @@ Deno.test(`only one dispatcher writes each repository and a fresh session resume
   })
 })
 
+Deno.test(`a saved batch of a deleted group's project is resumed only once it is restored`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await sql`UPDATE queue_projects SET merge_on_green = TRUE, required_checks = ARRAY['ci']`
+    const session = await sql.reserve()
+    try {
+      const store = batchStore(session, () => NOW)
+      const plan = { repo: SHOP, base: `base`, head: `head`, branch: `batch/head`, included: [] }
+      await store.locked(SHOP, async (_, save) => {
+        await save({ retryAt: 0, cleanup: [{ plan, pr: null }] })
+      })
+      await sql`UPDATE groups SET deleted_at = ${NOW}`
+      expect(await store.pending()).toEqual([])
+      expect(await store.enabled(`shop`, null, [])).toBe(false)
+      await sql`UPDATE groups SET deleted_at = NULL`
+      expect(await store.pending()).toEqual([SHOP])
+      expect(await store.enabled(`shop`, null, [])).toBe(true)
+    } finally {
+      session.release()
+    }
+  })
+})
+
 Deno.test(`#2061 a leftover batch keeps its repository pending until its project stops`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)

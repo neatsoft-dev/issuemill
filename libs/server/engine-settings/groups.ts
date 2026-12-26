@@ -614,11 +614,18 @@ export async function readGroupHolds(
     const stop = groupLimitStop(group.name, spend.get(group.id) ?? 0, limits.get(group.id) ?? 0)
     if (stop !== null) holds.set(project, stop)
   }
+  for (const [project, stop] of await readDeletedGroupStops(sql)) holds.set(project, stop)
+  return holds
+}
+
+/** Each project whose group is deleted, with why it stops (`deletedGroupStop`). */
+export async function readDeletedGroupStops(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<Map<string, string>> {
   const orphans = await sql<{ project: string; name: string }[]>`
     SELECT p.project, g.name FROM project_accounts p JOIN groups g ON g.id = p.group_id
      WHERE g.deleted_at IS NOT NULL`
-  for (const { project, name } of orphans) holds.set(project, deletedGroupStop(name))
-  return holds
+  return new Map(orphans.map(({ project, name }) => [project, deletedGroupStop(name)]))
 }
 
 /**

@@ -250,6 +250,8 @@ export default {
     "other":
       "Il disparaît immédiatement pour tous les membres, avec tout son contenu. Les membres qui l’ont ouvert basculent vers un autre de leurs groupes, et ceux qui n’en ont plus aucun reçoivent un nouveau groupe vide nommé « Personnel ». Vous pouvez le restaurer depuis la page Groupes pendant {count} jours. Ensuite, il est supprimé définitivement avec tout son contenu.",
   },
+  "GroupEditor.deleteProjects":
+    "Ses projets s’arrêtent aussi : rien n’y démarre ni n’y est fusionné tant que vous n’avez pas restauré le groupe ou qu’un administrateur ne les a pas déplacés dans un autre. Les exécutions déjà en cours et les publications de version déjà dans la file se terminent normalement.",
   "GroupEditor.optional": "Facultatif",
   "GroupEditor.offlineCreate":
     "Vous pouvez remplir ce formulaire maintenant, mais il vous faut une connexion pour créer le groupe.",

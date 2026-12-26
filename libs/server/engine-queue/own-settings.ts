@@ -11,7 +11,7 @@ import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { readRunPools } from "@server/engine-settings/group-pools.ts"
 import { install } from "@server/engine-settings/install.ts"
-import { readGroupHolds } from "@server/engine-settings/groups.ts"
+import { readDeletedGroupStops, readGroupHolds } from "@server/engine-settings/groups.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import { readOwnIdleHolds } from "./idle-hold.ts"
@@ -242,7 +242,8 @@ export async function readOwnAccountHolds(
 }
 
 /**
- * `mirrored` with the pause, lead limits, project stops, focus (in the priorities' order),
+ * `mirrored` with the pause, lead limits, project stops (a deleted group's projects among them),
+ * focus (in the priorities' order),
  * "Focus today" replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
  * group's daily limit or its group's deletion (`readGroupHolds`) added, read
  * in the tick's start reads along with the ceiling and load limits. A newer planning
@@ -298,9 +299,11 @@ export async function ownInputs(
       loadLimits,
       limits: new Map(limits.map((row) => [row.project, row.max_leads])),
       // A project with no account belongs to no group: nothing of it starts (docs/engine-projects.md,
-      // "Groups"), so it is held like a stopped one, with that reason.
+      // "Groups"), so it is held like a stopped one, with that reason; so is one whose group is
+      // deleted. A hand stop comes last, so its own reason wins.
       stops: new Map([
         ...projects.filter((p) => !accounts.has(p.name)).map((p) => [p.name, noAccount(p.name)]),
+        ...await readDeletedGroupStops(tx),
         ...stops.map((row) => [row.project, row.reason]),
       ] as [string, string][]),
       accounts,

@@ -169,9 +169,10 @@ write can put a project on another group's account. So an account of a live grou
 group from the app while a project runs on it. The supervisor checks the pair again before a run starts
 ([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose account sits in
 another group, runs nothing, and its page says why; the other projects keep running. A project whose group is
-deleted runs nothing either: it counts as one of no group, so only an administrator sees it, and
-its page names the deleted group and offers to move it to a live one. Its account cannot change
-until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was. An account of a
+deleted runs nothing either, and merge on green holds its PRs; a release already queued still
+merges its version PR and publishes. The project counts as one of no group, so only an administrator
+sees it, and its page names the deleted group and offers to move it to a live one. Its account
+cannot change until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was. An account of a
 deleted group shows "No group" on Limits too, and when an administrator assigns it to a live group
 there, every project on it moves with it. A group's hard
 delete takes its accounts and its projects' rows with it, so those projects then run nothing.
@@ -341,9 +342,10 @@ The tick reads the stops only on a pass with a live project, as it reads every o
 project live a stop does nothing. A stopped project's queue items are skipped with
 `its project is stopped: <reason>`, its parked runs stay parked, it plans nothing, and merge on
 green holds its PRs without reading them, with one line per pass
-([engine-queue.md](engine-queue.md#merge-on-green)). Every other project in the same pass starts
-and merges as before. A stop never ends runs already going. No page sets it yet, so the command
-is sent over the socket or `POST /api/call/engine.project.stop`.
+([engine-queue.md](engine-queue.md#merge-on-green)). A project whose group is deleted is held the
+same way, without a `project_stops` row ([Groups](#groups)). Every other project in the
+same pass starts and merges as before. A stop never ends runs already going. No page sets it yet,
+so the command is sent over the socket or `POST /api/call/engine.project.stop`.
 
 A recorded [release](engine-queue.md#the-releases-bump-pr) is held before its version PR opens,
 before that PR merges and before its tag is pushed, while either the released repository's project

@@ -1217,6 +1217,34 @@ Deno.test(`a group whose projects spent its daily limit today holds only its own
   })
 })
 
+for (const hand of [null, `broken CI`]) {
+  const reason = hand ?? `group ${OTHER_GROUP} was deleted`
+  Deno.test(`a deleted group stops only its own projects, saying ${reason}`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await project(sql, `acme/seed`, 1, 1)
+      await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+        VALUES ('seed', FALSE, ${NOW})`
+      await ownUsage(sql)
+      await signedIn(sql, `neatsoft`)
+      const client = await otherGroup(sql)
+      await accountInGroup(sql, `neatsoft`, client)
+      await onAccount(sql, `seed`, `neatsoft`)
+      await sql`UPDATE groups SET deleted_at = ${NOW} WHERE id = ${client}`
+      if (hand) {
+        await sql`INSERT INTO project_stops (project, reason, updated_by) VALUES ('seed', ${hand}, 1)`
+      }
+      const fake = github(issue(1, [`p1-critical`]))
+      fake.issues.set(`acme/seed`, [issue(2, [`p1-critical`])])
+      fake.views.set(`acme/seed#2`, fake.view(issue(2, [`p1-critical`]), `acme/seed`))
+      expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
+        [DecisionKind.Start, `${SHOP}#1`, `next in the queue: p1`],
+        [DecisionKind.Skipped, `acme/seed#2`, projectStopped(reason)],
+      ])
+    })
+  })
+}
+
 Deno.test(`with a live project and every own setting clear, the project's issue starts`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)

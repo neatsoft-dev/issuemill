@@ -95,6 +95,7 @@ export function batchStore(db: postgres.ReservedSql, now: () => Date) {
       const rows = await db<{ repo: string }[]>`SELECT repo FROM queue_batches b
         JOIN queue_projects p ON p.project = split_part(b.repo, '/', 2)
         JOIN project_accounts a ON a.project = p.project
+        JOIN groups g ON g.id = a.group_id AND g.deleted_at IS NULL
         WHERE (state ? 'plan' OR state ? 'cleanup') AND NOT shadow AND merge_on_green
           AND NOT EXISTS (SELECT FROM project_stops s WHERE s.project = p.project)
           AND NOT EXISTS (SELECT FROM engine_pause WHERE until IS NULL OR until > ${now()})`
@@ -121,7 +122,8 @@ export function batchStore(db: postgres.ReservedSql, now: () => Date) {
       }
     },
     async enabled(project: string, required: string[] | null, items: string[], repair = false) {
-      const rows = await db`SELECT 1 FROM queue_projects p JOIN project_accounts USING (project)
+      const rows = await db`SELECT 1 FROM queue_projects p JOIN project_accounts a USING (project)
+        JOIN groups g ON g.id = a.group_id AND g.deleted_at IS NULL
         WHERE project = ${project} AND NOT shadow AND merge_on_green
           AND (${required}::text[] IS NULL OR required_checks = ${required}::text[])
           AND NOT EXISTS (SELECT FROM project_stops WHERE project = p.project)

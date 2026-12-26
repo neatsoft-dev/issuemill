@@ -238,7 +238,8 @@ export interface MergeCandidate extends GatePassed {
   checks: CheckRule
   /**
    * Why the owner stopped its project (`project_stops`, docs/engine-projects.md, "Stop a
-   * project"), or `null`. A stop holds the PR: merge on green reads nothing for it.
+   * project"), or why it is stopped with no hand stop (no account, a deleted group), or `null`.
+   * A stop holds the PR: merge on green reads nothing for it.
    */
   stopped: string | null
 }

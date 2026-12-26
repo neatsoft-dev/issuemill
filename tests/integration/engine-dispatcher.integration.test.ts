@@ -95,7 +95,14 @@ import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inpu
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { landsFirst } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
-import { accountInGroup, engineGroup, onAccount } from "./engine-groups.ts"
+import {
+  accountInGroup,
+  ENGINE_GROUP,
+  engineGroup,
+  onAccount,
+  otherGroup,
+} from "./engine-groups.ts"
+import { readGroupHolds } from "@server/engine-settings/groups.ts"
 
 /**
  * The dispatcher (docs/engine-queue.md, "When a pass runs") on a real Postgres with the mirror's
@@ -3164,6 +3171,76 @@ Deno.test(`a red gate-passed PR of a stopped project is held unread and starts n
     ])
     expect(fake.calls.filter((argv) => argv.includes(MERGE_PR_FIELDS))).toEqual([])
     expect(await sql`SELECT pr FROM ci_red_heads`).toEqual([])
+  })
+})
+
+/**
+ * shop on an account of the {@link engineGroup} with the green reviewed PR of {@link gatePassedGh}.
+ * `pass` runs one pass `minutes` after NOW; `merges` counts the merge calls of all passes.
+ */
+async function greenShop(sql: postgres.Sql) {
+  await liveShop(sql)
+  await onAccount(sql, `shop`, `personal`)
+  const fake = gatePassedGh()
+  const { deps } = starter(sql, () => Promise.resolve())
+  const github = ghCli(fake.exec)
+  return {
+    merges: () => fake.calls.filter(isMerge).length,
+    pass: async (minutes: number) => {
+      const at = new Date(NOW.getTime() + minutes * 60_000)
+      const log: string[] = []
+      await freshUsage(sql, at)
+      await startingPass(
+        { ...tickDeps(sql, at), github },
+        { ...deps, now: () => at },
+        (line) => log.push(line),
+      )
+      return log.filter((line) => line.startsWith(`merge-green:`))
+    },
+  }
+}
+
+const deletedHeld = `merge-green: held 1 PR(s) of shop: its project is stopped: ` +
+  `group ${ENGINE_GROUP} was deleted`
+
+Deno.test(`a green PR of a project whose group is deleted is held until the group is restored`, async () => {
+  await withSchema(async (sql) => {
+    const shop = await greenShop(sql)
+    const group = await engineGroup(sql)
+    await sql`UPDATE groups SET deleted_at = ${NOW} WHERE id = ${group}`
+    expect(await shop.pass(0)).toEqual([deletedHeld])
+    expect(shop.merges()).toBe(0)
+    await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${group}`
+    await shop.pass(60)
+    expect(shop.merges()).toBe(1)
+  })
+})
+
+Deno.test(`a green PR held for a deleted group merges once its project moves to a live one`, async () => {
+  await withSchema(async (sql) => {
+    const shop = await greenShop(sql)
+    await sql`UPDATE groups SET deleted_at = ${NOW} WHERE id = ${await engineGroup(sql)}`
+    expect(await shop.pass(0)).toEqual([deletedHeld])
+    expect(shop.merges()).toBe(0)
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    await onAccount(sql, `shop`, `client`)
+    await shop.pass(60)
+    expect(shop.merges()).toBe(1)
+  })
+})
+
+Deno.test(`a green PR of a group that reached its daily limit still merges`, async () => {
+  await withSchema(async (sql) => {
+    const shop = await greenShop(sql)
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${await engineGroup(sql)}`
+    // A run of shop that ended today at its $5 estimate fills the limit.
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, ended_at, status, issue, estimate_micros)
+      VALUES (${uuidV7()}, 'lead acme/shop#9', 3, 'opus', 'medium', '/home/u/sync/code', 10800,
+        100000000, 99999, ${NOW}, ${NOW}, ${RunStatus.Done}, 'acme/shop#9', 5000000)`
+    expect([...(await readGroupHolds(sql, NOW)).keys()]).toEqual([`shop`])
+    await shop.pass(0)
+    expect(shop.merges()).toBe(1)
   })
 })
 

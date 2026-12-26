@@ -45,15 +45,17 @@ counts for none: its table names no account.
 
 A group at or over its limit starts no new run until the next day: each of its projects records
 `its group is held: group <name> spent $X today, its $Y daily limit`, while other groups keep
-running. A run already going finishes. A tick reads the holds once per pass, so one pass can start
-several runs of a group that was under its limit when the pass began, and the group can end the
-day above its limit by what those runs cost. A limit of 0 starts nothing: `its group is held: group
+running. A run already going finishes, and merge on green still merges finished work. A tick reads
+the holds once per pass, so one pass can start several runs of a group that was under its limit when
+the pass began, and the group can end the day above its limit by what those runs cost. A limit of 0 starts nothing: `its group is held: group
 <name> has no daily limit set yet`. A deleted group's projects and accounts start nothing either,
-since no limit counts for them any more: `its group is held: group <name> was deleted`. They show
-no group, and their page names the deleted one. They run again once the group is restored or an
-administrator moves them to a live group; their account cannot change until they move
+since no limit counts for them any more, and merge on green holds those projects' PRs: each of the
+projects records `its project is stopped: group <name> was deleted`. They show no group, and their
+page names the deleted one. They run again once the group is restored or an administrator
+moves them to a live group; their account cannot change until they move
 ([engine-projects.md](engine-projects.md#groups)). The daily retro checks the group of the
-account it would run on the same way, and stops with that line. No usage percentage stops anything; only a refusal at
+account it would run on the same way, and stops with `group <name> was deleted` or the limit's own
+line. No usage percentage stops anything; only a refusal at
 the usage limit holds its account
 ([engine-queue.md](engine-queue.md#a-refusal-at-the-usage-limit)).
 

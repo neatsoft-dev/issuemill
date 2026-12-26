@@ -748,6 +748,7 @@ GroupEditor.creating	c79ed9492e3c1719
 GroupEditor.currentGroup	21f4a39317919b75
 GroupEditor.delete	3f7374ac08ea87dc
 GroupEditor.deleteConfirmation	4f420c65fc869647
+GroupEditor.deleteProjects	47271814913608bf
 GroupEditor.deleteTitle	1e0ef443d7b22929
 GroupEditor.description	526e0087cc3f254d
 GroupEditor.descriptionCount	6a1fa8b9cd7ae1bd

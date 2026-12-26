@@ -233,6 +233,8 @@ export default {
     "other":
       "O grupo some na hora para todos os membros, com tudo o que tem dentro. Quem estiver com ele aberto vai para outro dos próprios grupos, e quem ficar sem nenhum grupo ganha um novo, vazio, chamado “Pessoal”. Você pode restaurá-lo na página Grupos por {count} dias. Depois disso, ele é excluído de vez, com tudo o que tem dentro.",
   },
+  "GroupEditor.deleteProjects":
+    "Os projetos do grupo também param: nenhuma execução começa e nenhum pull request é mesclado neles até você restaurar o grupo ou um administrador movê-los para outro. As execuções em andamento e os lançamentos que já estão na fila terminam normalmente.",
   "GroupEditor.optional": "Opcional",
   "GroupEditor.offlineCreate": "Você já pode preencher, mas precisa de conexão para criar o grupo.",
   "GroupEditor.offlineSave":

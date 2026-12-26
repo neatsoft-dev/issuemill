@@ -715,6 +715,9 @@ function ExistingGroup(props: GroupEditorScreenProps & { group: GroupRow }): JSX
             <p class="text-sm text-muted" data-e2e="group-delete-confirmation">
               {t.t(`GroupEditor.deleteConfirmation`, { count: GROUP_RESTORE_DAYS })}
             </p>
+            <p class="text-sm text-muted" data-e2e="group-delete-projects">
+              {t.t(`GroupEditor.deleteProjects`)}
+            </p>
             <ErrorState focusOnAppear message={freshDeleteError} dataE2E="group-delete-error" />
           </div>
         </ConfirmDialog>
