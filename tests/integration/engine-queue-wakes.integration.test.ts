@@ -1599,3 +1599,21 @@ Deno.test(`an alias row the pass deletes wakes nothing with its settled watch`, 
     ])
   })
 })
+
+// https://github.com/spy4x/issuemill/issues/2230
+Deno.test(`a waiting item of the old queue starts for the owner's comment, not a stranger's`, async () => {
+  for (const author of [`mallory`, `acme`]) {
+    await withSchema(async (sql) => {
+      await project(sql, SHOP, 1)
+      await planned(sql)
+      await oldItem(sql, `${SHOP}#1`, { status: `waiting`, waitsOn: [`acme/seed#9`] })
+      const at = `2026-11-12T05:01:00Z`
+      const fake = github({ ...P1(1), updatedAt: at }, P1(2))
+      const comment = { createdAt: at, author: { login: author }, lastEditedAt: null, editor: null }
+      fake.changes.set(`${SHOP}#1`, { comments: [comment] })
+      await tick(deps(sql, fake))
+      const first = (await decisions(sql)).find((d) => d.issue === `${SHOP}#1`)
+      expect(first?.kind).toBe(author === `acme` ? DecisionKind.WouldStart : DecisionKind.Skipped)
+    })
+  }
+})

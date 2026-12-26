@@ -101,6 +101,7 @@ import { type MergeCandidate, mergeCandidates, type RoomState } from "./merge-gr
 import { type Inputs, type ParkedRun, readInputs, type RunningRun, runProject } from "./mirror.ts"
 import { milestoneFirst } from "./milestone-first.ts"
 import { otherRunOverlap } from "./overlap.ts"
+import { ownerChanged } from "./owner-change.ts"
 import { ownerHold } from "./owner-held.ts"
 import { referencedReason } from "./referenced.ts"
 import { fileNotes, sqlNoteStore } from "./owner-notes.ts"
@@ -1150,6 +1151,7 @@ async function buildQueue(
       published,
       now,
       finished.finished,
+      github,
     ),
     ...await requeueCycles(
       rows,
@@ -1329,6 +1331,7 @@ async function pass(
   let tries = 0
   // Tries that kept nothing, by project.
   const failed = new Map<string, number>()
+  const changed = ownerChanged(github, state.updated, state.now, (line) => state.lines.push(line))
   for (const item of queued) {
     if (only && (standby.length >= STANDBY_MAX || tries >= STANDBY_TRIES)) break
     // Before the old queue's requeue read: only a live project's item can be kept.
@@ -1356,7 +1359,7 @@ async function pass(
         await requeueReason(
             anyIssueClosed(github),
             held,
-            state.updated,
+            changed,
             state.wakes.published,
             state.now,
           ) !== null)

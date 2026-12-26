@@ -10,6 +10,7 @@ const ISSUE = `acme/ledger#410`
 const pull = (number: number, merged: boolean, repo = `acme/ledger`) => ({
   merged,
   number,
+  author: { login: `acme` },
   repository: { nameWithOwner: repo },
 })
 
@@ -22,7 +23,7 @@ Deno.test(`an issue a merged PR references gets a note naming that PR`, async ()
   const { fake, github } = setup()
   fake.references.set(ISSUE, [pull(411, true), {}, pull(12, true, `spy4x/ts-libs`)])
   expect(await mergedReferenceNote(github, ISSUE)).toEqual({
-    note: `a merged PR references it: acme/ledger#411, spy4x/ts-libs#12`,
+    note: `a merged PR references it: acme/ledger#411`,
     line: null,
   })
   const query = fake.calls[0].find((arg) => arg.startsWith(`query=`))

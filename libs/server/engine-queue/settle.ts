@@ -302,7 +302,7 @@ export function settlement(
         // Prefixed here, so the second attempt's blocked row names the worktrees too.
         return failed(unpushedReason(summary), kept, false)
       }
-      // A newer issue update or 24 hours queue it again (`requeueReason`, `build.ts`): say so first.
+      // The owner's later change or 24 hours queue it again (`requeueReason`, `build.ts`): say so.
       const wait =
         `waits until its issue changes or for 24 hours, its run named nothing it waits on`
       return row({ status: QueueStatus.Waiting, reason: summary ? `${wait}: ${summary}` : wait })

@@ -123,7 +123,8 @@ const WAITS_IN_QUEUE = `it waits in the new queue`
 /**
  * Why a waiting item is skipped: {@link WAITS_IN_QUEUE} and what it waits on, as stored, or, when
  * it names nothing, that it waits until its issue changes or for 24 hours, as `requeueWaiting`
- * (`build.ts`) then queues it again. A `cycle` ({@link waitCycle}) is named after the waits.
+ * (`build.ts`) then queues it again. Only the owner's change counts (`owner-change.ts`). A `cycle`
+ * ({@link waitCycle}) is named after the waits.
  */
 export function waitsInQueue(waitsOn: readonly string[], cycle?: readonly string[] | null): string {
   const reason = waitsOn.length > 0

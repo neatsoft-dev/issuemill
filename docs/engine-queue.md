@@ -36,7 +36,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | Own settings         | On a pass with a live project: the pause, group limits, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
-| GitHub, through `gh` | Focus repositories' milestones and the open issues `ENGINE_OWNER` opened in them (at most 1,000 each), the same issues of the tooling repositories in `ENGINE_TOOLING_REPOS` ([the installation](engine-runs.md#the-installation)), blockers, stale claims (a claimed issue's comments and the pull requests that reference it), the same comments and the open pull requests that close an issue about to start as new work, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
+| GitHub, through `gh` | Focus repositories' milestones and the open issues `ENGINE_OWNER` opened in them (at most 1,000 each), the same issues of the tooling repositories in `ENGINE_TOOLING_REPOS` ([the installation](engine-runs.md#the-installation)), blockers, who changed a waiting item's issue, stale claims (a claimed issue's comments and the pull requests that reference it), the same comments and the open pull requests that close an issue about to start as new work, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
@@ -386,16 +386,24 @@ Any other database error still fails the whole pass, which starts nothing.
    tick. Without
    this a closed issue's item that waited on an open one stayed `waiting` for good. Then each
    waiting item whose issue
-   changed on
+   the owner changed on
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
    refs is met, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
-   queued again. An item held on its manual children (reason `its open children are all manual:
+   queued again. The owner's changes are an edit of the body or title, a label added or removed, a
+   removed "blocked by" link, and a comment or an edit of a comment. Nobody else's change counts,
+   nor does a mention or a cross-reference. While an item waits on a JSR version that is not
+   published, a comment alone does not queue it, and his other changes do. The issue's `updatedAt`
+   is the cheap first check: only when it is later than the row's last write does GitHub get one
+   more GraphQL call for that issue (`owner-change.ts`), which reads the newest 100 comments and,
+   apart from them, the newest 100 of the other events. The answer is reused for up to an hour
+   while `updatedAt` stays the same. A failed read counts as no change, is a line of the pass's
+   output, and the next tick reads again. An item held on its manual children (reason `its open children are all manual:
    …`, step 7) is queued again instead once any one child that call found is closed or no longer
    `manual`; a child it did not find counts as unchanged. A blocker GitHub cannot find counts as open. An open pull request last updated over 7
    days ago counts as closed once: only for a row last written before the pull request went
    stale (its last update plus 7 days). A row written after that, such as by a run that looked at
-   the stale pull request and chose to wait again, keeps waiting until its issue changes or the
-   blocker closes, is finished or is updated again. An open blocker counts as finished
+   the stale pull request and chose to wait again, keeps waiting until the owner changes its issue or
+   the blocker closes, is finished or is updated again. An open blocker counts as finished
    when its own queue row is dropped and a PR the newest ended run on it (in `runs` or
    `engine_runs`) named in `prs` merged (`finished-blockers.ts`): a library issue can stay open on
    the waiting issue's own work. Only such blockers cost a `gh pr view`, and a failed read counts
@@ -472,7 +480,7 @@ Any other database error still fails the whole pass, which starts nothing.
 7. **Each item already `waiting`** in the shadow queue gets one `skipped` row before the walk below:
    `it waits in the new queue on <its waits_on>`, or, when its `waits_on` is empty,
    `it waits in the new queue until its issue changes or for 24 hours: it names nothing it waits
-   on`, since `requeueWaiting` then queues it again after its issue is updated or 24 hours after
+   on`, since `requeueWaiting` then queues it again after the owner changes its issue or 24 hours after
    its row's last write (reason `it named nothing it waits on for 24 hours`). An item on a wait
    cycle, where following the issues each waiting item waits on leads back to it, adds the
    shortest one: `; a wait cycle holds it: a → b → a`, so a lead or the owner breaks it. A lead
@@ -505,9 +513,9 @@ Any other database error still fails the whole pass, which starts nothing.
      `waiting`, which the reason names (`the old queue holds it done`), so it takes no slot. The
      old tick starts only `queued` items, but first queues a `waiting` one again when its issue
      changed after the row's `updated_at`, an issue in its `waits_on` is closed, a JSR version in it
-     or a newer one is published, a pipelines hold in it is met or a start date in it arrived, as
-     step 5 does for the new queue; such an item is
-     not skipped
+     or a newer one is published, a pipelines hold in it is met or a start date in it arrived. This
+     pass does not skip an item it finds so, but of the changes to its issue it counts only the
+     owner's, by the rules of step 5
      ([spy4x/ringmaster-prototype#394](https://github.com/spy4x/ringmaster-prototype/issues/394));
    - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus
      and has no handoff or merge to finish (reason `held for the focus: <why>`);
@@ -653,7 +661,7 @@ Any other database error still fails the whole pass, which starts nothing.
      focus, or an item that continues an unfinished pull request, checks its own claim. The reason of an item a condition woke starts with `woken: ` and
      names the condition. A `start` of new work (no handoff, no merge to finish) reads the issue's
      newest 100 cross-references first, in one GraphQL call (`referenced.ts`): when a merged pull
-     request references it, the reason ends `; a merged PR references it: <owner/repo#n, …>`
+     request the owner opened in one of his own project repositories references it, the reason ends `; a merged PR references it: <owner/repo#n, …>`
      (at most 5 named), and the lead brief tells the run to verify the issue and close it before
      any implementation, because a fix PR without a `Closes #n` line leaves its issue open
      ([spy4x/ringmaster#606](https://github.com/spy4x/ringmaster/issues/606)). Open and

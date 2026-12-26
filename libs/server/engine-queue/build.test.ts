@@ -33,6 +33,9 @@ const rowsOf = (...items: QueueItem[]): Rows => ({
 })
 const plan = (...refs: string[]) => refs.map((ref) => ({ issue: ref, title: `new`, source: `p1` }))
 const NO_MERGES = { mergeAfter: [], mergeStopped: [] }
+/** A client for passes that list no issue, so no change is read. */
+const GH = ghCli(fakeGh().exec)
+const UNCHANGED = () => Promise.resolve(null)
 
 Deno.test(`a planned queued item that finishes a merge keeps its reason and waits, and gets its rank`, () => {
   const kept = { reason: `the merge stopped`, waitsOn: [`acme/seed#9`], rank: 7 }
@@ -240,7 +243,7 @@ Deno.test(`a waiting item on a published JSR version is queued, and GitHub is no
   const rows = rowsOf(waiting(1, [unmet, met]), waiting(2, [unmet]))
   const fake = fakeGh()
   const { states } = await refreshBlockers(rows, ghCli(fake.exec))
-  const lines = await requeueWaiting(rows, states, [], new Map([[met, met]]), NOW)
+  const lines = await requeueWaiting(rows, states, [], new Map([[met, met]]), NOW, new Map(), GH)
   expect(lines).toEqual([`queued acme/seed#1 again: ${met} is published`])
   expect(rows.items.get(`acme/seed#2`)?.status).toBe(QueueStatus.Waiting)
   expect(fake.calls).toEqual([])
@@ -278,7 +281,7 @@ Deno.test(`a stale open pull request releases a waiting row once, not after the 
         waitsOn: [`acme/seed#20`],
         updatedAt: writtenAgo === null ? null : new Date(NOW.getTime() - writtenAgo),
       }),
-      new Map(),
+      UNCHANGED,
       new Map(),
       NOW,
     )
@@ -293,7 +296,7 @@ Deno.test(`a waiting item is queued on its start date, and GitHub is not asked a
   const rows = rowsOf(waiting(1, `2026-11-12`), waiting(2, `2026-11-13`))
   const fake = fakeGh()
   const { states } = await refreshBlockers(rows, ghCli(fake.exec))
-  const lines = await requeueWaiting(rows, states, [], new Map(), NOW)
+  const lines = await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)
   expect(lines).toEqual([`queued acme/seed#1 again: its start date 2026-11-12 arrived`])
   expect(rows.items.get(`acme/seed#2`)?.status).toBe(QueueStatus.Waiting)
   expect(fake.calls).toEqual([])
@@ -304,7 +307,7 @@ const reasonOf = (waitsOn: string[], published: string[] = []) =>
   requeueReason(
     anyIssueClosed(ghCli(fakeGh().exec)),
     item(`acme/seed#1`, { status: QueueStatus.Waiting, waitsOn }),
-    new Map(),
+    UNCHANGED,
     new Map(published.map((ref) => [ref, ref])),
     NOW,
   )
@@ -317,7 +320,7 @@ const reasonAfter = (waitsOn: string[], ago: number | null) =>
       waitsOn,
       updatedAt: ago === null ? null : new Date(NOW.getTime() - ago),
     }),
-    new Map(),
+    UNCHANGED,
     new Map(),
     NOW,
   )
@@ -364,7 +367,7 @@ Deno.test(`a JSR version met by a newer one queues the item again, the newer one
   const newer = `jsr:@spy4x/platform@99.0.0`
   const row = item(`acme/seed#1`, { status: QueueStatus.Waiting, waitsOn: [VERSION] })
   const github = anyIssueClosed(ghCli(fakeGh().exec))
-  expect(await requeueReason(github, row, new Map(), new Map([[VERSION, newer]]), NOW))
+  expect(await requeueReason(github, row, UNCHANGED, new Map([[VERSION, newer]]), NOW))
     .toBe(`${newer} is published, newer than the awaited ${VERSION}`)
 })
 
@@ -379,10 +382,10 @@ Deno.test(`a pipelines hold never asks GitHub, and alone queues nothing again`, 
     },
   }
   const row = item(`acme/seed#1`, { status: QueueStatus.Waiting, waitsOn: [hold] })
-  expect(await requeueReason(anyIssueClosed(github), row, new Map(), new Map(), NOW)).toBe(null)
+  expect(await requeueReason(anyIssueClosed(github), row, UNCHANGED, new Map(), NOW)).toBe(null)
   expect(asked).toEqual([])
   const both = { ...row, waitsOn: [hold, `acme/seed#2`] }
-  expect(await requeueReason(anyIssueClosed(github), both, new Map(), new Map(), NOW))
+  expect(await requeueReason(anyIssueClosed(github), both, UNCHANGED, new Map(), NOW))
     .toBe(`an issue it waits on is closed`)
   expect(asked).toEqual([`acme/seed#2`])
 })
@@ -393,7 +396,7 @@ Deno.test(`the first entry of waits_on that holds names why an item is queued ag
   const waiting = (number: number, waitsOn: string[]) =>
     item(`acme/seed#${number}`, { status: QueueStatus.Waiting, waitsOn })
   const rows = rowsOf(waiting(1, [date, met]), waiting(2, [met, date]))
-  const lines = await requeueWaiting(rows, new Map(), [], new Map([[met, met]]), NOW)
+  const lines = await requeueWaiting(rows, new Map(), [], new Map([[met, met]]), NOW, new Map(), GH)
   expect(lines).toEqual([
     `queued acme/seed#1 again: its start date 2026-11-12 arrived`,
     `queued acme/seed#2 again: ${met} is published`,
@@ -713,7 +716,19 @@ Deno.test(`a waiting item is queued again when its issue changed or its last blo
   const refreshed = await refreshBlockers(rows, github)
   expect(refreshed.lines).toEqual([])
   const lists = [{ repo: `acme/seed`, issues: [changed, same] }]
-  const lines = await requeueWaiting(rows, refreshed.states, lists, new Map(), NOW)
+  fake.changes.set(`acme/seed#1`, {
+    lastEditedAt: changed.updatedAt,
+    editor: { login: `acme` },
+  })
+  const lines = await requeueWaiting(
+    rows,
+    refreshed.states,
+    lists,
+    new Map(),
+    NOW,
+    new Map(),
+    github,
+  )
   expect(lines).toEqual([
     `queued acme/seed#1 again: its issue changed`,
     `queued acme/seed#6 again: every issue it waits on is closed`,
@@ -727,7 +742,11 @@ Deno.test(`a waiting item is queued again when its issue changed or its last blo
     expect(rows.items.get(`acme/seed#${n}`)?.status).toBe(QueueStatus.Waiting)
   }
   expect([...rows.changed].sort()).toEqual([`acme/seed#1`, `acme/seed#6`])
-  expect(fake.calls.map((argv) => argv.slice(0, 3))).toEqual([[`gh`, `api`, `graphql`]])
+  // The blockers, then who changed the one updated issue.
+  expect(fake.calls.map((argv) => argv.slice(0, 3))).toEqual([
+    [`gh`, `api`, `graphql`],
+    [`gh`, `api`, `graphql`],
+  ])
 })
 
 /** 150 waiting items, each on its own closed blocker, and a GitHub that counts the refs per call. */
@@ -763,7 +782,7 @@ Deno.test(`every waiting item's blockers are read each tick, at most the cap per
   expect(sizes).toEqual([BLOCKER_STATES_MAX, count - BLOCKER_STATES_MAX])
   expect(states?.size).toBe(count)
   expect(states?.get(`acme/oko#${count}`)?.open).toBe(false)
-  expect((await requeueWaiting(rows, states, [], new Map(), NOW)).length).toBe(count)
+  expect((await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).length).toBe(count)
 })
 
 Deno.test(`a failed blocker chunk logs one line and leaves only its blockers unread`, async () => {
@@ -774,7 +793,9 @@ Deno.test(`a failed blocker chunk logs one line and leaves only its blockers unr
   expect(states?.size).toBe(BLOCKER_STATES_MAX)
   expect(states?.has(`acme/oko#${count}`)).toBe(false)
   // An unread blocker counts as open, so only the read items are queued again.
-  expect((await requeueWaiting(rows, states, [], new Map(), NOW)).length).toBe(BLOCKER_STATES_MAX)
+  expect((await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).length).toBe(
+    BLOCKER_STATES_MAX,
+  )
 })
 
 Deno.test(`a blocker refresh whose every chunk fails has no states and one line per chunk`, async () => {
@@ -810,7 +831,9 @@ Deno.test(`a failed blocker refresh logs one line and queues nothing again`, asy
   expect(refreshed.lines).toEqual([
     `could not refresh blocker states: gh api graphql failed: HTTP 502`,
   ])
-  expect(await requeueWaiting(rows, refreshed.states, [], new Map(), NOW)).toEqual([])
+  expect(await requeueWaiting(rows, refreshed.states, [], new Map(), NOW, new Map(), GH)).toEqual(
+    [],
+  )
   expect(rows.changed.size).toBe(0)
 })
 
@@ -830,7 +853,7 @@ Deno.test(`a row held on manual children is queued again once one child closes`,
     [`acme/seed#60`, childState(false, [`manual`])],
     [`acme/seed#61`, childState(true, [`manual`])],
   ])
-  expect(await requeueWaiting(rows, states, [], new Map(), NOW)).toEqual([
+  expect(await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).toEqual([
     `queued acme/seed#1 again: acme/seed#60 is closed`,
   ])
 })
@@ -838,7 +861,7 @@ Deno.test(`a row held on manual children is queued again once one child closes`,
 Deno.test(`a row held on manual children is queued again once one child loses manual`, async () => {
   const rows = rowsOf(manualHeld(1, [`acme/seed#60`]))
   const states = new Map([[`acme/seed#60`, childState(true, [])]])
-  expect(await requeueWaiting(rows, states, [], new Map(), NOW)).toEqual([
+  expect(await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).toEqual([
     `queued acme/seed#1 again: acme/seed#60 is no longer manual`,
   ])
 })
@@ -846,13 +869,13 @@ Deno.test(`a row held on manual children is queued again once one child loses ma
 Deno.test(`a row held on manual children stays while they are open and manual or unread`, async () => {
   const rows = rowsOf(manualHeld(1, [`acme/seed#60`]), manualHeld(2, [`acme/seed#61`]))
   const states = new Map([[`acme/seed#60`, childState(true, [`manual`])]])
-  expect(await requeueWaiting(rows, states, [], new Map(), NOW)).toEqual([])
+  expect(await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).toEqual([])
 })
 
 Deno.test(`a plain blocker wait is not woken by its open blocker lacking manual`, async () => {
   const rows = rowsOf(manualHeld(1, [`acme/seed#60`], false))
   const states = new Map([[`acme/seed#60`, childState(true, [])]])
-  expect(await requeueWaiting(rows, states, [], new Map(), NOW)).toEqual([])
+  expect(await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).toEqual([])
 })
 
 Deno.test(`a blocker with a stale in-progress claim is queued first, a live claim is not`, async () => {

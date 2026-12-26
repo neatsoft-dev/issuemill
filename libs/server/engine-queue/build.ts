@@ -13,6 +13,7 @@ import { isOwnRef } from "@server/engine-settings/install.ts"
 import { type BlockerState, type GitHub, type Issue, ISSUES_MAX, READ_POOL } from "./github.ts"
 import { finishesStuckMerge } from "./landed.ts"
 import { MANUAL_CHILDREN, manualWake } from "./manual-children.ts"
+import { type OwnerChanged, ownerChanged } from "./owner-change.ts"
 import { type Candidate, hasLabel, isCandidate, type RepoIssues } from "./plan.ts"
 import {
   blockedReason,
@@ -159,8 +160,9 @@ export const allIssuesClosed = (
 export const UNNAMED_WAIT_MS = 24 * 60 * 60 * 1000
 
 /**
- * Why a waiting row would be queued again, or `null`: its issue's `updatedAt` in `updated`
- * ({@link updatedTimes}) is later than the row's own last write, or it names nothing it waits on
+ * Why a waiting row would be queued again, or `null`: `changed` ({@link ownerChanged}) says the
+ * owner changed its issue after the row's own last write (a comment alone does not count while a
+ * JSR version it waits on is not in `published`), or it names nothing it waits on
  * and that write is {@link UNNAMED_WAIT_MS} old at `now`, or, in the order of its `waitsOn`,
  * its start date has arrived at `now` while every JSR version it waits on is in `published`, or a
  * JSR version it waits on is in `published` (with the version that met it); else, when it
@@ -172,15 +174,13 @@ export const UNNAMED_WAIT_MS = 24 * 60 * 60 * 1000
 export async function requeueReason(
   issues: IssuesReason,
   row: Pick<QueueItem, `issue` | `updatedAt` | `waitsOn`>,
-  updated: ReadonlyMap<string, number>,
+  changed: OwnerChanged,
   published: ReadonlyMap<string, string>,
   now: Date,
 ): Promise<string | null> {
-  const at = updated.get(row.issue)
-  // An unreadable `updatedAt` is NaN, which is never later: the row is not counted as changed.
-  if (at !== undefined && row.updatedAt !== null && at > row.updatedAt.getTime()) {
-    return `its issue changed`
-  }
+  const change = await changed(row)
+  const versionsOut = row.waitsOn.some((ref) => JSR_REF.test(ref) && !published.has(ref))
+  if (change === `edited` || (change === `commented` && !versionsOut)) return `its issue changed`
   // `updatedAt` is the row's last write, which a tick that keeps it waiting does not stamp.
   if (
     row.waitsOn.length === 0 && row.updatedAt !== null &&
@@ -188,7 +188,6 @@ export async function requeueReason(
   ) {
     return `it named nothing it waits on for 24 hours`
   }
-  const versionsOut = row.waitsOn.some((ref) => JSR_REF.test(ref) && !published.has(ref))
   for (const ref of row.waitsOn) {
     if (NOT_BEFORE_REF.test(ref)) {
       if (!versionsOut && startDateArrived(ref, now)) return startDateReason(ref)
@@ -307,8 +306,9 @@ export async function dropClosedWaiting(
  * reason from `states` (this tick's {@link refreshBlockers}, through {@link allIssuesClosed}),
  * `lists` (the open issues just read), `published` (the JSR versions that count as published),
  * `now` (which also ages out a waited-on open pull request) and `finished` (the open blockers that
- * count as finished). A row held on its manual children wakes by {@link manualWake} instead.
- * Returns one line per item, by rank.
+ * count as finished). `github` says who changed an issue updated since its row's write. A row held
+ * on its manual children wakes by {@link manualWake} instead.
+ * Returns one line per item, by rank, and one per failed read of an issue's changes.
  */
 export async function requeueWaiting(
   rows: Rows,
@@ -316,15 +316,16 @@ export async function requeueWaiting(
   lists: readonly RepoIssues[],
   published: ReadonlyMap<string, string>,
   now: Date,
-  finished: Finished = new Map(),
+  finished: Finished,
+  github: Pick<GitHub, `ownerChanges`>,
 ): Promise<string[]> {
-  const updated = updatedTimes(lists)
   const issues = allIssuesClosed(states, now, finished)
   const lines: string[] = []
+  const changed = ownerChanged(github, updatedTimes(lists), now, (line) => lines.push(line))
   const manual = manualWake(states)
   for (const item of waitingByRank(rows)) {
     const held = item.reason?.startsWith(MANUAL_CHILDREN)
-    const why = await requeueReason(held ? manual : issues, item, updated, published, now)
+    const why = await requeueReason(held ? manual : issues, item, changed, published, now)
     if (!why) continue
     item.status = QueueStatus.Queued
     item.reason = null

@@ -151,6 +151,16 @@ export interface FakeGh {
    */
   history: Map<string, unknown[]>
   /**
+   * What the owner-changes query reads of an issue, by `owner/repo#n`; no change when missing, and
+   * a ref in `failing` makes the read fail.
+   */
+  changes: Map<string, {
+    lastEditedAt?: string
+    editor?: { login: string } | null
+    comments?: unknown[]
+    events?: unknown[]
+  }>
+  /**
    * The claim-activity nodes by issue `owner/repo#n`, as the claim activity query reads them, such
    * as `{ __typename: "IssueComment", createdAt: "…", body: "…", author: { login: "acme" } }`;
    * none when missing, and a ref in `failing` makes the read fail.
@@ -367,6 +377,7 @@ export function fakeGh(): FakeGh {
     prStates: new Map(),
     references: new Map(),
     history: new Map(),
+    changes: new Map(),
     activity: new Map(),
     closedBy: new Map(),
     closing: new Map(),
@@ -867,6 +878,17 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       const number = args.find((arg) => arg.startsWith(`number=`))?.slice(`number=`.length)
       const ref = `${owner}/${name}#${number}`
       if (fake.failing.has(ref)) return failed(`HTTP 502`)
+      // Before the label history: this query names `UNLABELED_EVENT` too.
+      if (args[3].includes(`BLOCKED_BY_REMOVED_EVENT`)) {
+        const found = fake.changes.get(ref)
+        const issue = {
+          lastEditedAt: found?.lastEditedAt ?? null,
+          editor: found?.editor ?? null,
+          comments: { nodes: found?.comments ?? [] },
+          events: { nodes: found?.events ?? [] },
+        }
+        return json({ data: { repository: { issue } } })
+      }
       const nodes = args[3].includes(`UNLABELED_EVENT`)
         ? fake.history.get(ref) ?? []
         : args[3].includes(`ISSUE_COMMENT`)

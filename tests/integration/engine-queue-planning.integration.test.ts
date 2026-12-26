@@ -1026,14 +1026,16 @@ Deno.test(`an item the old queue holds done, blocked or waiting is skipped and t
 /**
  * The decisions of one tick with shop at one lead, issue 1 planned and the old queue holding it
  * `waiting` on `acme/seed#4`, whose state is `seed4`; `edited` moves issue 1's `updatedAt` past
- * the old row's `updated_at`.
+ * the old row's `updated_at`, with the owner's edit of its body as the cause.
  */
 async function oldWaiting(sql: postgres.Sql, seed4: `OPEN` | `CLOSED`, edited = false) {
   await project(sql, SHOP, 1)
   await planned(sql)
   await oldItem(sql, `${SHOP}#1`, { status: `waiting`, waitsOn: [`acme/seed#4`] })
   const one = issue(1, [`p1-critical`])
-  const fake = github(edited ? { ...one, updatedAt: `2026-11-12T05:01:00Z` } : one)
+  const at = `2026-11-12T05:01:00Z`
+  const fake = github(edited ? { ...one, updatedAt: at } : one)
+  if (edited) fake.changes.set(`${SHOP}#1`, { lastEditedAt: at, editor: { login: `acme` } })
   fake.views.set(`acme/seed#4`, { ...fake.view(issue(4), `acme/seed`), state: seed4 })
   await tick(deps(sql, fake))
   return (await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])
@@ -1678,6 +1680,7 @@ function readsOnly(fake: FakeGh): GitHub {
     `isOpen`,
     `labelledSince`,
     `claimActivity`,
+    `ownerChanges`,
     `ownOpenPulls`,
     `gateView`,
     `closes`,
@@ -2343,6 +2346,7 @@ Deno.test(`a waiting item is queued again when what it waits on closes or its is
     await tick(deps(sql, fake))
     const edited = { ...issue(1, [`p1-critical`]), updatedAt: `2026-11-12T05:01:00Z` }
     fake.issues.set(SHOP, [edited])
+    fake.changes.set(`${SHOP}#1`, { lastEditedAt: edited.updatedAt, editor: { login: `acme` } })
     const later = { ...deps(sql, fake), now: () => new Date(`2026-11-12T05:02:00Z`) }
     const changed = await tick(later)
     expect(changed?.lines[0]).toBe(`queued ${SHOP}#1 again: its issue changed`)

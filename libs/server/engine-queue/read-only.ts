@@ -46,6 +46,7 @@ export const GITHUB_READS = [
   `namedPulls`,
   `mergedReferences`,
   `labelHistory`,
+  `ownerChanges`,
   `mergeView`,
   `mergeSnapshots`,
   `bumpView`,

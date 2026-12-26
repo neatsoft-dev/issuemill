@@ -31,10 +31,12 @@
  */
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import { install } from "@server/engine-settings/install.ts"
+import { install, isOwnRef } from "@server/engine-settings/install.ts"
 import { ISSUE_REF, type NamedPull, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 import { DiagnosticError, GhError } from "./failure.ts"
+// `stale.ts` imports from here too; neither side uses the other's values before a call.
+import { byOwner } from "./stale.ts"
 
 /** Runs one command; the tick's only way to start a process. */
 export type Exec = (argv: string[], options: { signal: AbortSignal }) => Promise<RunCommandResult>
@@ -646,7 +648,7 @@ const REFERENCES_QUERY = `query($owner: String!, $name: String!, $number: Int!) 
     issue(number: $number) {
       timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 100) {
         nodes { ... on CrossReferencedEvent { source {
-          ... on PullRequest { merged number repository { nameWithOwner } }
+          ... on PullRequest { merged number author { login } repository { nameWithOwner } }
         } } }
       }
     }
@@ -663,6 +665,7 @@ const References = type({
             "source?": type({
               "merged?": `boolean`,
               "number?": `number.integer > 0`,
+              "author?": Login,
               "repository?": { nameWithOwner: `string` },
             }).or(`null`),
           }).array(),
@@ -671,6 +674,61 @@ const References = type({
     },
   },
 })
+
+/**
+ * Who last edited an issue's body, and two lists of its timeline, each the newest 100 of its own:
+ * the comments, and apart from them the label, title and removed "blocked by" events, so no number
+ * of comments pushes those out.
+ */
+const OWNER_CHANGES_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      lastEditedAt editor { login }
+      comments: timelineItems(itemTypes: [ISSUE_COMMENT], last: 100) {
+        nodes { ... on IssueComment {
+          createdAt author { login } lastEditedAt editor { login }
+        } }
+      }
+      events: timelineItems(itemTypes: [
+        LABELED_EVENT, UNLABELED_EVENT, RENAMED_TITLE_EVENT, BLOCKED_BY_REMOVED_EVENT
+      ], last: 100) {
+        nodes {
+          ... on LabeledEvent { createdAt actor { login } }
+          ... on UnlabeledEvent { createdAt actor { login } }
+          ... on RenamedTitleEvent { createdAt actor { login } }
+          ... on BlockedByRemovedEvent { createdAt actor { login } }
+        }
+      }
+    }
+  }
+}`
+
+/** What {@link OWNER_CHANGES_QUERY} answers. */
+const OwnerChangesView = type({
+  data: {
+    repository: {
+      issue: {
+        lastEditedAt: Time.or(`null`),
+        editor: Login,
+        comments: {
+          nodes: type({
+            createdAt: Time,
+            author: Login,
+            lastEditedAt: Time.or(`null`),
+            editor: Login,
+          }).array(),
+        },
+        events: { nodes: type({ createdAt: Time, actor: Login }).array() },
+      },
+    },
+  },
+})
+
+/** When the owner last changed an issue, and last commented on it; `null` when he never did. */
+export interface OwnerChangeTimes {
+  edited: string | null
+  commented: string | null
+}
 
 /**
  * The newest 100 label removals and comments of an issue, oldest first, as the check for a hold
@@ -1258,6 +1316,13 @@ export interface GitHub {
    * "none".
    */
   labelHistory(ref: string): Promise<HistoryEntry[]>
+  /**
+   * When the owner last edited the body or title of the issue `ref`, added or removed a label or
+   * removed a "blocked by" link (`edited`), and last wrote or edited a comment (`commented`). It
+   * sees the newest 100 comments and, apart from them, the newest 100 of the other events. Throws
+   * when `gh` fails or answers another shape.
+   */
+  ownerChanges(ref: string): Promise<OwnerChangeTimes>
   /**
    * The comments of the issue `ref` and the pull requests that reference it (the newest 100 of
    * both together), and the first 10 open pull requests that close it. Throws when `gh` fails or
@@ -2057,12 +2122,48 @@ export function ghCli(exec: Exec): GitHub {
         ],
         References,
       )
+      // Only the owner's own work in his own repository: anyone can reference an issue.
       const merged = data.repository.issue.timelineItems.nodes.flatMap(({ source }) =>
-        source?.merged && source.number && source.repository
+        source?.merged && source.number && source.repository &&
+          byOwner(source.author?.login ?? null)
           ? [`${source.repository.nameWithOwner}#${source.number}`]
           : []
       )
-      return [...new Set(merged)].sort()
+      return [...new Set(merged)].filter(isOwnRef).sort()
+    },
+    async ownerChanges(ref) {
+      const [repo, n] = parts(ref)
+      const [owner, name] = repo.split(`/`)
+      const { data } = await gh(
+        [
+          `api`,
+          `graphql`,
+          `-f`,
+          `query=${OWNER_CHANGES_QUERY}`,
+          `-f`,
+          `owner=${owner}`,
+          `-f`,
+          `name=${name}`,
+          `-F`,
+          `number=${n}`,
+        ],
+        OwnerChangesView,
+      )
+      const { lastEditedAt, editor, comments, events } = data.repository.issue
+      const his = (actor: typeof Login.infer, at: string | null) =>
+        byOwner(actor?.login ?? null) && at !== null ? [at] : []
+      // GitHub writes every time in one form, so they sort as text.
+      const newest = (times: string[]) => times.sort().at(-1) ?? null
+      return {
+        edited: newest([
+          ...his(editor, lastEditedAt),
+          ...events.nodes.flatMap((event) => his(event.actor, event.createdAt)),
+        ]),
+        commented: newest(comments.nodes.flatMap((comment) => [
+          ...his(comment.author, comment.createdAt),
+          ...his(comment.editor, comment.lastEditedAt),
+        ])),
+      }
     },
     async labelHistory(ref) {
       const [repo, n] = parts(ref)
