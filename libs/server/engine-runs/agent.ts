@@ -22,6 +22,7 @@ import {
   agyRunEnv,
   agyRunFiles,
   agyStdin,
+  agyToolInput,
   checkAgyHook,
   readAgyChildCost,
   readAgyEvents,
@@ -34,6 +35,7 @@ import {
   codexArgs,
   codexModel,
   codexRunFiles,
+  codexToolInput,
   readCodexChildCost,
   readCodexEvents,
   readCodexLimits,
@@ -43,7 +45,7 @@ import {
 import type { RunFilesPort } from "./files.ts"
 import { type LimitRefusal, readRefusal } from "./limit-refusal.ts"
 import type { Run } from "./run.ts"
-import { readEvents, type StreamFacts, type StreamState } from "./stream.ts"
+import { claudeToolInput, readEvents, type StreamFacts, type StreamState } from "./stream.ts"
 import type { UsageReading } from "./usage.ts"
 
 /** The run's files a command line names: its folder, the stop flag and the owner's messages. */
@@ -96,6 +98,11 @@ export interface Agent {
    */
   readRefusal(lines: readonly string[], stderr?: readonly string[]): LimitRefusal | null
   /**
+   * The text of the tool calls the run made itself, from its event log `events`; `null` when a
+   * non-empty log holds no line this reader knows.
+   */
+  ownToolInput(events: string): string | null
+  /**
    * Whether the CLI reports the run's cost itself. When it does not, the run's cost is the
    * engine's estimate from its calls, plus {@link readChildCost} when the agent has one.
    */
@@ -132,6 +139,7 @@ export const claudeAgent: Agent = {
     signIn.startsWith(ANTHROPIC_API_KEY_PREFIX) ? { ANTHROPIC_API_KEY: signIn } : {},
   readEvents: (lines, _run, state) => readEvents(lines, state),
   readRefusal,
+  ownToolInput: claudeToolInput,
   reportsCost: true,
   enforcesBudget: true,
 }
@@ -151,6 +159,7 @@ export const codexAgent: Agent = {
   signInEnv: (dir) => ({ CODEX_HOME: dir }),
   readEvents: readCodexEvents,
   readRefusal: readCodexRefusal,
+  ownToolInput: codexToolInput,
   reportsCost: false,
   enforcesBudget: false,
   readLimits: readCodexLimits,
@@ -177,6 +186,7 @@ export const agyAgent: Agent = {
   runEnv: agyRunEnv,
   readEvents: (lines, run, state) => readAgyEvents(lines, agyModel(run.model), state),
   readRefusal: readAgyRefusal,
+  ownToolInput: agyToolInput,
   reportsCost: false,
   enforcesBudget: false,
   readChildCost: (files, signIn, events, run) =>

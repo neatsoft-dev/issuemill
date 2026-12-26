@@ -3,7 +3,7 @@
 A run starts one coding agent: Claude Code, OpenAI's Codex CLI or Google's Antigravity CLI. Each
 account on the host is signed in to one of them, and a run starts its account's agent. Everything the engine knows of
 one agent's CLI lives in one `Agent` (`libs/server/engine-runs/agent.ts`): its command line, its
-sign-in, what its stream says, and its limits. The supervisor, the ingest and `finish` reach the
+sign-in, what its stream says (the tool calls the run made included), and its limits. The supervisor, the ingest and `finish` reach the
 CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
 
 | Provider    | `provider` | Sign-in on the host                              | Handed to the child as                           |

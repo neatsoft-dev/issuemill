@@ -2,7 +2,11 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
+import type postgres from "postgres"
 import { runCommand } from "@spy4x/platform/server/run-command"
+import { Provider } from "@domain/engine"
+import { agyWorktreeLog } from "@server/engine-runs/testing/agy-stream.ts"
+import { codexRelativeLog } from "@server/engine-runs/testing/codex-stream.ts"
 import {
   closeOut,
   dailyWorktreeSweep,
@@ -10,6 +14,7 @@ import {
   IN_PROGRESS,
   mergedComment,
   prIssues,
+  runningRuns,
   SWEEP_EVERY_MS,
   sweepWorktrees,
   unrebuildable,
@@ -369,7 +374,7 @@ const pull = (state: string, headRefOid: string, isCrossRepository = false) => (
 async function sweepOn(
   r: Rig,
   pulls: ReturnType<typeof pull>[] | null,
-  active: { id: string; cwd: string; events: string | null }[] | null = [],
+  active: { id: string; cwd: string; toolInput: string | null }[] | null = [],
   days = 0,
 ) {
   const origin = join(r.home, `origin.git`)
@@ -869,11 +874,11 @@ rigTest(
   `a worktree a running run uses is kept, and an unreadable run log keeps every one`,
   async (r) => {
     const { path, head } = await r.worktree()
-    const used = await sweepOn(r, [pull(`MERGED`, head)], [{ id: `a`, cwd: path, events: `` }])
+    const used = await sweepOn(r, [pull(`MERGED`, head)], [{ id: `a`, cwd: path, toolInput: `` }])
     expect(await sweepWorktrees(used)).toEqual([`kept the worktree ${path}: a running run uses it`])
     const unread = {
       ...used,
-      active: () => Promise.resolve([{ id: `b`, cwd: r.main, events: null }]),
+      active: () => Promise.resolve([{ id: `b`, cwd: r.main, toolInput: null }]),
     }
     expect(await sweepWorktrees(unread)).toEqual([
       `kept the worktree ${path}: the log of a running run could not be read`,
@@ -885,6 +890,29 @@ rigTest(
     expect(await exists(path)).toBe(true)
   },
 )
+
+for (
+  const [name, provider, events, tree] of [
+    [
+      `Codex`,
+      Provider.Codex,
+      codexRelativeLog,
+      (path: string) => path.slice(path.indexOf(`/worktrees/`) + 1),
+    ],
+    [`Antigravity`, Provider.Antigravity, agyWorktreeLog, (path: string) => path],
+  ] as const
+) {
+  rigTest(`a worktree a running ${name} run names is kept`, async (r) => {
+    const { path, head } = await r.worktree()
+    const rows = [{ id: `live`, cwd: `/elsewhere`, provider }]
+    const sql = (() => Promise.resolve(rows)) as unknown as postgres.Sql
+    const read = () => Promise.resolve(events(tree(path), `/nowhere`))
+    const deps = await sweepOn(r, [pull(`MERGED`, head)])
+    const lines = await sweepWorktrees({ ...deps, active: () => runningRuns(sql, read) })
+    expect(lines).toEqual([`kept the worktree ${path}: a running run uses it`])
+    expect(await exists(path)).toBe(true)
+  })
+}
 
 /**
  * Two worktrees of merged PRs on `r`, on branches `feat/one` and `feat/two`, with sweep ports

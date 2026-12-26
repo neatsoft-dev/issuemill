@@ -12,7 +12,7 @@
 import { type } from "arktype"
 import { type RunOutcome, toOutcome } from "./answer.ts"
 import { type Call, callTokens } from "./cost.ts"
-import { parse, tokens } from "./lines.ts"
+import { collectToolInput, parse, strings, tokens } from "./lines.ts"
 import type { UsageReading, UsageWindow } from "./usage.ts"
 
 /** The longest activity text kept, and the longest tool description. */
@@ -108,6 +108,28 @@ const window = (value: typeof Window.infer | undefined): UsageWindow | null =>
   value
     ? { percent: Math.round(value.utilization * 100), resetsAt: new Date(value.resetsAt * 1000) }
     : null
+
+/** The lines of the stream the tool-input reader knows. */
+const Envelope = type({ type: `'assistant' | 'user' | 'system' | 'result'` })
+const OwnMessage = type({ type: `'assistant'`, message: { content: `unknown[]` } })
+const OwnCall = type({ type: `'tool_use'`, input: `unknown` })
+
+/**
+ * `Agent.ownToolInput` (agent.ts) for Claude Code: the `input` of its `tool_use` items. Text, user
+ * messages, tool results and system lines are left out: they can quote any path on the machine,
+ * such as the output of `git worktree list`, without the run having worked there.
+ */
+export function claudeToolInput(events: string): string | null {
+  return collectToolInput(events, (value) => {
+    if (Envelope(value) instanceof type.errors) return null
+    const own = OwnMessage(value)
+    if (own instanceof type.errors) return []
+    return own.message.content.flatMap((item) => {
+      const call = OwnCall(item)
+      return call instanceof type.errors ? [] : strings(call.input)
+    })
+  })
+}
 
 /** What a batch of lines shows. */
 export interface StreamFacts {

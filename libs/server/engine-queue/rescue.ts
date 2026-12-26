@@ -7,10 +7,13 @@
  * @module
  */
 import type postgres from "postgres"
+import { Provider } from "@domain/engine"
+import { agentFor } from "@server/engine-runs/agent.ts"
 import { checkoutOf } from "@server/engine-settings/install.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { addEvent } from "@server/engine-runs/store.ts"
 import { RESCUE_PUSH_MS, type Run, RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { beforeDeadline } from "./deadline.ts"
 import { type Exec, GH_TIMEOUT_MS } from "./github.ts"
 
 /** The most of a command's output a handoff quotes. */
@@ -35,11 +38,11 @@ export function parseWorktrees(porcelain: string): Worktree[] {
   }))
 }
 
-/** The run whose work is being saved. `events` is its event log. */
+/** The run whose work is being saved. `toolInput` is its own tool calls' ({@link readToolInput}). */
 export interface RescuedRun {
   cwd: string
   startedAt: Date
-  events: string
+  toolInput: string
   /**
    * The commits handed over for merging and still pending, by this run or another item's; a branch
    * whose open pull request is at one of them is not pushed.
@@ -49,11 +52,11 @@ export interface RescuedRun {
   leftBefore?: string[]
 }
 
-/** Another run still going. `events` is its event log; `null`: the log could not be read. */
+/** Another run still going. `toolInput` is as above; `null`: the log could not be read. */
 export interface ActiveRun {
   id: string
   cwd: string
-  events: string | null
+  toolInput: string | null
 }
 
 /** What {@link rescueUnpushed} needs from the host: commands, and the home the checkouts are in. */
@@ -75,32 +78,32 @@ export function namesPath(text: string, path: string): boolean {
   return false
 }
 
-/** Every string inside a tool call's input, however deep. */
-function strings(value: unknown): string[] {
-  if (typeof value === `string`) return [value]
-  return value && typeof value === `object` ? Object.values(value).flatMap(strings) : []
+/**
+ * Whether `text` names the worktree `path` ({@link namesPath}). A run may name it from the code
+ * root (`worktrees/<repo>/…`), so a path under a `worktrees` folder is looked for from that folder
+ * on, which also finds the absolute path.
+ */
+export function namesTree(text: string, path: string): boolean {
+  const at = path.indexOf(`/worktrees/`)
+  return namesPath(text, at < 0 ? path : path.slice(at + 1))
 }
 
 /**
- * The text of the tool calls a run made itself, from its event log. Tool results, user messages,
- * system lines and malformed lines are left out: they can quote any path on the machine, such as
- * the output of `git worktree list`, without the run having worked there.
+ * The text of run `id`'s own tool calls, read by the agent of `provider` (absent: Claude Code, as
+ * in `agentOf`). `null` when the log is missing or cannot be read, is in a shape that agent does
+ * not know, or no agent has that number.
  */
-export function ownToolInput(events: string): string {
-  const own: string[] = []
-  for (const line of events.split(`\n`)) {
-    try {
-      const event = JSON.parse(line)
-      const content = event?.type === `assistant` ? event.message?.content : null
-      if (!Array.isArray(content)) continue
-      for (const item of content) {
-        if (item?.type === `tool_use`) own.push(...strings(item.input))
-      }
-    } catch {
-      continue
-    }
+export async function readToolInput(
+  readEvents: (id: string) => Promise<string | null>,
+  id: string,
+  provider = Provider.Claude,
+): Promise<string | null> {
+  try {
+    const events = await readEvents(id)
+    return events === null ? null : agentFor(provider).ownToolInput(events)
+  } catch {
+    return null
   }
-  return own.join(`\n`)
 }
 
 /** Runs a command; one that throws counts as a failed one. */
@@ -130,24 +133,6 @@ export function git(
 export function outputTail(result: RunCommandResult): string {
   const text = (result.stderr || result.stdout).replace(/\s+/g, ` `).trim()
   return text.slice(-OUTPUT_TAIL_CHARS) || `the command exited with code ${result.code}`
-}
-
-/**
- * The result of `start`, or `null` when the deadline cut it off. It answers at the deadline even
- * while a hook still runs: aborting kills git, but the hook's children keep git's output pipe open,
- * and the command's result waits for that pipe to close.
- */
-export function beforeDeadline(
-  signal: AbortSignal,
-  start: () => Promise<RunCommandResult>,
-): Promise<RunCommandResult | null> {
-  if (signal.aborted) return Promise.resolve(null)
-  return Promise.race([
-    start(),
-    new Promise<null>((resolve) =>
-      signal.addEventListener(`abort`, () => resolve(null), { once: true })
-    ),
-  ])
 }
 
 /** What a rescue did with a run's unpushed commits. */
@@ -238,10 +223,10 @@ async function pushBlocker(
 
 /**
  * The text that names the folders the `active` runs use: each one's working folder and its own tool
- * calls ({@link ownToolInput}). A run whose log could not be read adds only its folder.
+ * calls. A run whose log could not be read adds only its folder.
  */
 export function runsText(active: readonly ActiveRun[]): string {
-  return active.map(({ cwd, events }) => `${cwd}\n${ownToolInput(events ?? ``)}`).join(`\n`)
+  return active.map(({ cwd, toolInput }) => `${cwd}\n${toolInput ?? ``}`).join(`\n`)
 }
 
 /**
@@ -252,9 +237,9 @@ export function runsText(active: readonly ActiveRun[]): string {
  *
  * A worktree counts when it is linked to the main checkout `<code root>/<repo name>` of
  * `issue`'s repository, is on a branch other than `main` or `master`, and the run's `cwd` or its
- * own tool calls name its path. One that an `active` run's `cwd` or tool calls name is left to that
- * run. While an active run's log cannot be read, only the run's `cwd` is pushed, since that run may
- * be using any other worktree.
+ * own tool calls name its path ({@link namesTree}). One that an `active` run's `cwd` or tool calls
+ * name is left to that run. While an active run's log cannot be read, only the run's `cwd` is
+ * pushed, since that run may be using any other worktree.
  *
  * A worktree in `run.leftBefore` counts even when this run never named it, and its push is tried
  * again whatever the age of its tip.
@@ -280,13 +265,13 @@ export async function rescueUnpushed(
     const line = `- Could not list the worktrees of ${main}: ${outputTail(list)}`
     return { lines: [HEADING, line], unpushed: [] }
   }
-  const own = `${run.cwd}\n${ownToolInput(run.events)}`
+  const own = `${run.cwd}\n${run.toolInput}`
   const taken = runsText(active)
   const leftBefore = new Set(run.leftBefore)
-  const unread = active.find(({ events }) => events === null)
+  const unread = active.find(({ toolInput }) => toolInput === null)
   const trees = parseWorktrees(list.stdout).slice(1).filter(({ path, branch }) =>
     path && branch && ![`main`, `master`].includes(branch) &&
-    (leftBefore.has(path) || namesPath(own, path)) && !namesPath(taken, path)
+    (leftBefore.has(path) || namesTree(own, path)) && !namesTree(taken, path)
   )
   // Git stores whole seconds, so a commit in the run's first second counts as made during it.
   const startedSec = Math.floor(run.startedAt.getTime() / 1000)
@@ -390,24 +375,28 @@ export interface RescueDeps extends RescuePorts {
  */
 export async function rescueRun(
   deps: RescueDeps,
-  run: Pick<Run, `id` | `cwd` | `startedAt`>,
+  run: Pick<Run, `id` | `cwd` | `startedAt` | `provider`>,
   issue: string,
   mergeHeads: string[],
   leftBefore: string[] = [],
   pushMs?: number,
 ): Promise<Rescued> {
-  const read = (id: string) => deps.readEvents(id).catch(() => null)
-  const others = await deps.sql<{ id: string; cwd: string }[]>`
-    SELECT id, cwd FROM runs WHERE status = ${RunStatus.Running} AND id != ${run.id}`
+  const read = (id: string, provider?: Provider) => readToolInput(deps.readEvents, id, provider)
+  const others = await deps.sql<{ id: string; cwd: string; provider?: Provider }[]>`
+    SELECT id, cwd, provider FROM runs WHERE status = ${RunStatus.Running} AND id != ${run.id}`
     .catch(() => null)
   const active: ActiveRun[] = others
-    ? await Promise.all(others.map(async ({ id, cwd }) => ({ id, cwd, events: await read(id) })))
-    : [{ id: `unknown`, cwd: ``, events: null }]
-  const events = await read(run.id)
+    ? await Promise.all(others.map(async ({ id, cwd, provider }) => ({
+      id,
+      cwd,
+      toolInput: await read(id, provider),
+    })))
+    : [{ id: `unknown`, cwd: ``, toolInput: null }]
+  const own = await read(run.id, run.provider)
   const { cwd, startedAt } = run
-  const rescued = { cwd, startedAt, events: events ?? ``, mergeHeads, leftBefore }
+  const rescued = { cwd, startedAt, toolInput: own ?? ``, mergeHeads, leftBefore }
   const { lines, unpushed } = await rescueUnpushed(deps, issue, rescued, active, pushMs)
-  if (events === null) {
+  if (own === null) {
     if (!lines.length) lines.push(HEADING)
     lines.push(
       `- The log of this run could not be read, so only its working folder \`${run.cwd}\` was ` +

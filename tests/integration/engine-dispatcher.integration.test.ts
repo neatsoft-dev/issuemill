@@ -3,7 +3,7 @@ import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { limitHold, RunMode } from "@domain/engine"
+import { limitHold, Provider, RunMode } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import {
   accountHeld,
@@ -72,6 +72,7 @@ import {
   watchedRepos,
   withTickLock,
 } from "@server/engine-queue/+lib.ts"
+import { runningRuns } from "@server/engine-queue/close-out.ts"
 import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
 import { answerRow } from "@server/engine-asks/answers.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
@@ -1400,6 +1401,41 @@ Deno.test(`a later run does not push a branch holding a commit another item hand
     expect(row.handoff).toContain(
       `not pushed, because commit ${head.slice(0, 7)} of it was handed over for merging`,
     )
+  })
+})
+
+Deno.test(`a running Codex run's log is read by its stored provider`, async () => {
+  await withSchema(async (sql) => {
+    const [ended, running] = [uuidV7(), uuidV7()]
+    await runRow(sql, running, RunStatus.Running)
+    await sql`UPDATE runs SET provider = ${Provider.Codex} WHERE id = ${running}`
+    const log = JSON.stringify({
+      type: `item.started`,
+      item: { type: `command_execution`, command: `git -C ${CWD} status` },
+    })
+    const readEvents = (id: string) => Promise.resolve(id === running ? log : ``)
+    const porcelain = [`/w/main`, CWD].map((path, n) =>
+      `worktree ${path}\nHEAD ${`0`.repeat(40)}\nbranch refs/heads/${n ? `fix/rescue` : `main`}\n`
+    ).join(`\n`)
+    const pushes: string[][] = []
+    const exec = (argv: string[]) => {
+      if (argv.includes(`push`)) pushes.push(argv)
+      const stdout = argv[0] === `gh`
+        ? `[]`
+        : argv.includes(`worktree`)
+        ? porcelain
+        : argv.includes(`rev-list`)
+        ? `1\n`
+        : argv.includes(`log`)
+        ? `2000000000\n`
+        : ``
+      return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+    }
+    const ports = { sql, exec, home: `/h`, now: () => NOW, readEvents }
+    await rescueRun(ports, { id: ended, cwd: CWD, startedAt: NOW }, ISSUE, [])
+    expect(pushes).toEqual([])
+    expect((await runningRuns(sql, readEvents)).map(({ toolInput }) => toolInput))
+      .toEqual([`git -C ${CWD} status`])
   })
 })
 

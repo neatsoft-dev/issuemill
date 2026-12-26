@@ -14,7 +14,7 @@ import { hookSettings } from "./claude-args.ts"
 import { callCost } from "./cost.ts"
 import type { RunFilesPort } from "./files.ts"
 import type { LimitRefusal } from "./limit-refusal.ts"
-import { parse, readLines, tokens } from "./lines.ts"
+import { collectToolInput, parse, readLines, strings, tokens } from "./lines.ts"
 import type { Run } from "./run.ts"
 import { ACTIVITY_MAX, type StreamFacts, type StreamState, TOOL_DETAIL_MAX } from "./stream.ts"
 import type { UsageReading, UsageWindow } from "./usage.ts"
@@ -286,6 +286,44 @@ const ReviewEnd = TurnCompleted.onUndeclaredKey(`reject`)
 const FileChange = type({ type: `'file_change'`, changes: type({ path: `string` }).array() })
 const McpCall = type({ type: `'mcp_tool_call'`, server: `string`, tool: `string` })
 const Collab = type({ type: `'collab_tool_call'`, tool: `string` })
+
+/** The lines of the stream the tool-input reader knows. */
+const Envelope = type({
+  type: `'thread.started' | 'turn.started' | 'turn.completed' | 'turn.failed' | 'error' |
+    'item.started' | 'item.updated' | 'item.completed'`,
+})
+const ItemEvent = type({
+  type: `'item.started' | 'item.updated' | 'item.completed'`,
+  item: `unknown`,
+})
+const OwnCommand = type({ type: `'command_execution'`, command: `string` })
+const OwnMcpCall = type({ type: `'mcp_tool_call'`, arguments: `unknown` })
+const OwnPrompt = type({ type: `'collab_tool_call'`, prompt: `string` })
+
+/** The paths, command or prompt `item` names as the run's own input. */
+function itemInput(item: unknown): string[] {
+  const command = OwnCommand(item)
+  if (!(command instanceof type.errors)) return [command.command]
+  const change = FileChange(item)
+  if (!(change instanceof type.errors)) return change.changes.map(({ path }) => path)
+  const mcp = OwnMcpCall(item)
+  if (!(mcp instanceof type.errors)) return strings(mcp.arguments)
+  const collab = OwnPrompt(item)
+  return collab instanceof type.errors ? [] : [collab.prompt]
+}
+
+/**
+ * `Agent.ownToolInput` (agent.ts) for Codex: commands, changed files, MCP arguments and subagent
+ * prompts, also of an item only started, so a command still running protects its worktree. Command
+ * output, results, errors and the model's messages are left out: they can quote any path.
+ */
+export function codexToolInput(events: string): string | null {
+  return collectToolInput(events, (value) => {
+    if (Envelope(value) instanceof type.errors) return null
+    const event = ItemEvent(value)
+    return event instanceof type.errors ? [] : itemInput(event.item)
+  })
+}
 
 /** JSON.parse silently keeps only the last duplicate key. A verdict must be unambiguous. */
 function reviewValue(line: string): Record<string, unknown> | undefined {

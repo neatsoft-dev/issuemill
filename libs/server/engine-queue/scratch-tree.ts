@@ -19,7 +19,7 @@ import {
 } from "@spy4x/platform/server/run-command"
 import { KEPT_ENV, RUN_LOCALE } from "@server/engine-runs/run.ts"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { beforeDeadline } from "./rescue.ts"
+import { beforeDeadline } from "./deadline.ts"
 
 /** How long one `gh` read or `git` step other than the push may take. */
 export const STEP_MS = 120_000

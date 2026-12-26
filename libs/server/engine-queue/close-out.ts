@@ -27,9 +27,10 @@ import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import {
   type ActiveRun,
   git,
-  namesPath,
+  namesTree,
   outputTail,
   parseWorktrees,
+  readToolInput,
   runsText,
   type Worktree,
 } from "./rescue.ts"
@@ -402,7 +403,7 @@ export interface SurveyPorts extends CheckoutPorts {
  * using any worktree.
  */
 function takenText(active: readonly ActiveRun[]): string | null {
-  if (active.some(({ events }) => events === null)) return null
+  if (active.some(({ toolInput }) => toolInput === null)) return null
   return runsText(active)
 }
 
@@ -462,7 +463,7 @@ async function surveyTree(
     return keep(`it is not under ${root}`)
   }
   if (taken === null) return keep(`the log of a running run could not be read`)
-  if (namesPath(taken, path)) return keep(`a running run uses it`)
+  if (namesTree(taken, path)) return keep(`a running run uses it`)
   if (branch && ODD_BRANCH.test(branch)) return keep(`its branch name is odd`)
   const pulls = branch
     ? await branchPulls(ports.exec, repo, branch).catch((error) => messageOf(error))
@@ -666,12 +667,12 @@ export async function runningRuns(
   sql: postgres.Sql,
   readEvents: (id: string) => Promise<string | null>,
 ): Promise<ActiveRun[]> {
-  const rows = await sql<{ id: string; cwd: string }[]>`
-    SELECT id, cwd FROM runs WHERE status = ${RunStatus.Running}`
-  return Promise.all(rows.map(async ({ id, cwd }) => ({
+  const rows = await sql<{ id: string; cwd: string; provider: number }[]>`
+    SELECT id, cwd, provider FROM runs WHERE status = ${RunStatus.Running}`
+  return Promise.all(rows.map(async ({ id, cwd, provider }) => ({
     id,
     cwd,
-    events: await readEvents(id).catch(() => null),
+    toolInput: await readToolInput(readEvents, id, provider),
   })))
 }
 

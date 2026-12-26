@@ -1,7 +1,7 @@
 /**
  * A bounded line reader for the large JSONL files an agent writes on the host: a Codex child's
- * rollout, an Antigravity run's stream and its subagents' transcripts. Also the line parser and
- * token-count shape that the event readers share.
+ * rollout, an Antigravity run's stream and its subagents' transcripts. Also the line parser, the
+ * token-count shape and the walk over a run's tool calls that the event readers share.
  *
  * @module
  */
@@ -26,6 +26,36 @@ export function parse(line: string): unknown {
   } catch {
     return undefined
   }
+}
+
+/** Every string inside a tool call's input, however deep. */
+export function strings(value: unknown): string[] {
+  if (typeof value === `string`) return [value]
+  return value && typeof value === `object` ? Object.values(value).flatMap(strings) : []
+}
+
+/**
+ * The text of the tool calls in the event log `events`. `read` gives the strings of one parsed
+ * line, or `null` for a line whose shape it does not know. A malformed line is such a line. `null`
+ * when the log is not blank and `read` knows no line of it; a blank log is a run that did nothing
+ * yet.
+ */
+export function collectToolInput(
+  events: string,
+  read: (value: unknown) => string[] | null,
+): string | null {
+  const own: string[] = []
+  let known = false
+  let blank = true
+  for (const line of events.split(`\n`)) {
+    if (!line.trim()) continue
+    blank = false
+    const found = read(parse(line))
+    if (!found) continue
+    known = true
+    for (const text of found) own.push(text)
+  }
+  return known || blank ? own.join(`\n`) : null
 }
 
 /**

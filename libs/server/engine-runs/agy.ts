@@ -14,7 +14,7 @@ import { RESULT_JSON_SCHEMA, type RunOutcome, toOutcome } from "./answer.ts"
 import { quoted } from "./claude-args.ts"
 import { type Call, callCost, type Usage } from "./cost.ts"
 import type { LimitRefusal } from "./limit-refusal.ts"
-import { type LineFiles, parse, readLines, tokens } from "./lines.ts"
+import { collectToolInput, type LineFiles, parse, readLines, strings, tokens } from "./lines.ts"
 import type { Run } from "./run.ts"
 import { ACTIVITY_MAX, type StreamFacts, type StreamState } from "./stream.ts"
 
@@ -237,6 +237,42 @@ export function readAgyRefusal(
   const refused = failed ||
     stderr.some((line) => line.includes(`AGY_ERROR`) && QUOTA_TEXT.test(line))
   return refused ? { resetsAt: null, weeklyReset: null, signIn: false } : null
+}
+
+/** The lines of the stream the tool-input reader knows. */
+const Envelope = type({ event: `'init' | 'step_update' | 'result'` })
+const OwnParameters = type({
+  event: `'step_update'`,
+  step_update: { tool_info: { parameters: `unknown` } },
+})
+const OwnSubagents = type({
+  event: `'step_update'`,
+  step_update: {
+    subagent_info: {
+      subagents: type({ "initial_prompt?": `unknown`, "workspace_uris?": `unknown` }).array(),
+    },
+  },
+})
+
+/**
+ * `Agent.ownToolInput` (agent.ts) for Antigravity: a tool's parameters and a subagent's prompt and
+ * workspaces, in any state of the step. Tool output, errors, the model's text and `init`'s working
+ * folder are left out.
+ */
+export function agyToolInput(events: string): string | null {
+  return collectToolInput(events, (value) => {
+    if (Envelope(value) instanceof type.errors) return null
+    const own: string[] = []
+    const tool = OwnParameters(value)
+    if (!(tool instanceof type.errors)) own.push(...strings(tool.step_update.tool_info.parameters))
+    const step = OwnSubagents(value)
+    if (!(step instanceof type.errors)) {
+      for (const { initial_prompt, workspace_uris } of step.step_update.subagent_info.subagents) {
+        own.push(...strings([initial_prompt, workspace_uris]))
+      }
+    }
+    return own
+  })
 }
 
 /** The account identifier used to locate child transcripts. Plain agy needs no folder. */

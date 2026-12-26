@@ -1857,8 +1857,9 @@ In each main checkout `/srv/code/<repository>` it takes every linked worktree an
 when all of these hold:
 
 - it lies under `/srv/code/worktrees/<repository>/`, where engine runs make worktrees;
-- no running run names it, by its working folder or its own tool calls; when any running run's
-  log cannot be read, or the runs cannot be read at all, nothing is removed that day;
+- no running run names it, by its working folder or its own tool calls, read as under
+  [Claims](#claims), relative names included; when any running run's log cannot be read, or the
+  runs cannot be read at all, nothing is removed that day;
 - its branch has a PR from this repository (a fork's PR of the same branch name counts for nothing)
   that is merged or closed, and none that is open;
 - no file in it keeps it, by the rule below;
@@ -2525,8 +2526,10 @@ again. Settling first extends the claim's lease to at least the unit's stop limi
 (`TimeoutStopSec`, 780 seconds) ahead, so no tick hands the item to another run while the pushes
 run. A worktree counts when it is linked to `/srv/code/<repo name>`, is on a branch other than
 `main` or `master`, and the run's working folder or its own tool calls (never a tool result or a
-message) name it. A worktree is unpushed again when its path is in the list the row's reason starts
-with (`unpushed commits in <paths>`, up to the first `: `) and the run before this one on the row,
+message) name it. The calls are read by the run's provider, a path under a `worktrees` folder counts
+from `worktrees/` on, so a relative name counts too, and a log in no shape the provider's reader
+knows counts as one that cannot be read. A worktree is unpushed again when its path is in the list
+the row's reason starts with (`unpushed commits in <paths>`, up to the first `: `) and the run before this one on the row,
 its `last_run_status`, parked or stopped. A worktree another running run's working folder or tool calls name is left
 alone; while such a run's log cannot be read, only this run's own working folder is pushed. A
 branch is pushed only when its tip was committed at or after the run's start, and always with a
