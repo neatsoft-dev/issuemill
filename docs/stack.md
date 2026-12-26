@@ -56,7 +56,8 @@ Defined in `infra/compose/`:
 - **node-exporter, cAdvisor** - watch the whole host (CPU, disk, network, every container's
   resources). Behind the `host-monitoring` compose profile, off by default so a shared server
   does not get a second copy of its own monitoring. vmagent keeps their scrape jobs and shows
-  them as down while they are off. In development vmagent is off too, so `host-monitoring` goes
+  them as down while they are off, except in the shared-host mode, whose scrape list has no such
+  jobs. In development vmagent is off too, so `host-monitoring` goes
   with `monitoring` or `telemetry` there; alone it starts exporters nothing reads.
 - Images are pinned to a version tag, and PgBouncer's to a digest too, since every query passes
   through it; change a pin on purpose, not by a moving `latest`. The one moving tag is the nginx
@@ -74,7 +75,7 @@ always run there, whatever the profiles say.
 
 | Part | Bundled | External | Off |
 | ---- | ------- | -------- | --- |
-| Monitoring ("Monitoring" below) | `monitoring` in `COMPOSE_PROFILES`; `VM_REMOTE_WRITE_URL=` and `VLOGS_URL=` empty | `telemetry` in `COMPOSE_PROFILES`, not `monitoring`; `VM_REMOTE_WRITE_URL=https://…/api/v1/write`, `VLOGS_URL=https://…` and their user names and passwords | development only: neither `monitoring` nor `telemetry` |
+| Monitoring ("Monitoring" below) | `monitoring` in `COMPOSE_PROFILES`; `VM_REMOTE_WRITE_URL=` and `VLOGS_URL=` empty | `telemetry` in `COMPOSE_PROFILES`, not `monitoring`; `VM_REMOTE_WRITE_URL=https://…/api/v1/write`, `VLOGS_URL=https://…` and their user names and passwords; for a stack on the same host, `MONITORING_NETWORK=…` and `VLOGS_SHIP=false` instead ("Shared stack on the same host" below) | development only: neither `monitoring` nor `telemetry` |
 | Host metrics (node-exporter, cAdvisor) | `host-monitoring`, in development next to `monitoring` or `telemetry` | leave `host-monitoring` out; the host's own exporters report it | leave `host-monitoring` out |
 | Error tracking ("Error tracking" below) | not in Compose | `ERROR_REPORT_DSN=https://…` and `SPA_ERROR_REPORT_DSN=https://…` | both empty |
 | Files ([files.md](files.md)) | `files` in `COMPOSE_PROFILES`; `S3_ENDPOINT=`, `S3_PUBLIC_ENDPOINT=`, `S3_BUCKET=` empty | leave `files` out; the six `S3_*` settings name the store | not yet: see below |
@@ -162,7 +163,8 @@ working without a profile change. The two collectors that send data are:
   every sample on, with a `project` label.
 - **Vector** reads the log of every container of this Compose project, and of no other container
   on the host, and sends each line on with `project`, `container_name` and `stream`
-  (`infra/configs/vector.yml`). It picks them by the label Compose sets
+  (`infra/configs/vector.yml`, and `infra/configs/vector-logs.yml` for the sending, which
+  `VLOGS_SHIP=false` leaves out). It picks them by the label Compose sets
   (`com.docker.compose.project`), which is exact: a project named `app` does not get the logs of
   a project named `app-staging`. It also counts the API's answers from its request log as
   `api_requests_total`, one series per status class (`status="2xx"` to `"5xx"`), because the API
@@ -208,14 +210,65 @@ are then the other server's.
 Without `monitoring` or external addresses, any running collectors retry the missing bundled
 destinations and nothing is stored.
 
+### Shared stack on the same host
+
+A host that already runs a shared monitoring stack, such as rostok's `victoria-metrics` stack,
+keeps its stores on internal Docker networks with no route from outside and no password. A
+project there joins vmagent to that stack's metrics network and sends no logs itself:
+
+```sh
+MONITORING_NETWORK=victoria-metrics_metrics
+VM_REMOTE_WRITE_URL=http://hl-victoria-metrics:8428/api/v1/write
+VLOGS_SHIP=false
+```
+
+`COMPOSE_PROFILES` holds no `monitoring`. Production runs the collectors anyway; development needs
+`telemetry` there.
+
+- **Metrics.** With `MONITORING_NETWORK` set, `deno task compose` adds
+  `infra/compose/compose.monitoring-network.yml`, which puts vmagent on that network next to
+  this project's own, and swaps its scrape list for `infra/configs/vmagent.shared-host.yml`. That
+  list holds only what runs in this mode: vmagent itself, Vector and the Postgres exporter. On the
+  host's network the names `vmagent` and `cadvisor` are the host's own containers too, and the
+  bundled-only targets would stay down and fire the host's `TargetDown` rule. No other service
+  joins the network.
+- **Logs.** The host's own shipper (promtail in rostok's stack) stores the containers' logs,
+  labelled with `project`, the Compose project name. Check that it collects this project: a host
+  may keep only some folders' containers. `VLOGS_SHIP=false` stops Vector from sending the logs a
+  second time; it still reads them and makes `api_requests_total` and the backup's gauge for
+  vmagent. Query them in the host's Grafana as `project:<PROJECT>`. Any value of `VLOGS_SHIP` but
+  empty, `true` or `false` stops Vector at its start.
+- **Alerts.** The host's vmalert needs the rules of `infra/configs/alerts.yml` once per host, not
+  once per project, because every rule fires per project ("Alerts" below). A host that already
+  holds them for another Seed project, as the host of this repository's own install does
+  ([homelab.md](homelab.md#monitoring)), needs no second copy, and a rule changed here does nothing
+  live until copied there. Otherwise copy the file into the stack's alert folder (rostok:
+  `configs/victoria-metrics/alerts/` on the server), deploy it, and restart `hl-vmalert`. Keep
+  `host-monitoring` off: the host's own exporters report the host.
+
+Check each part (`app` is `PROJECT`):
+
+```sh
+# Metrics: the counter with "project":"app".
+docker exec app-vmagent wget -qO- \
+  'http://hl-victoria-metrics:8428/api/v1/query?query=api_requests_total'
+# Alerts: the rule groups of alerts.yml are listed.
+docker exec hl-vmalert wget -qO- http://127.0.0.1:8880/api/v1/rules
+# Logs: one line of this project's log, from a throwaway container on the logs network.
+docker run --rm --network victoria-metrics_logs alpine:3 wget -qO- \
+  'http://hl-victoria-logs:9428/select/logsql/query?query=project:app&limit=1'
+```
+
 ### Alerts
 
-Bundled mode only. vmalert evaluates `infra/configs/alerts.yml` every minute:
+In the bundled mode this project's vmalert evaluates `infra/configs/alerts.yml` every minute; on a
+shared host the host's vmalert does ("Shared stack on the same host" above), where the two disk
+rules have no data and the host's own disk rule watches the disk instead:
 
 - **ApiErrors** - the API answered 5 or more requests with a 5xx status within 5 minutes.
 - **DataDiskSpaceLow** - the disk holding `.volumes` (Postgres' data too) has under 2 GiB free
-  for 10 minutes. VictoriaMetrics reports this about its own storage and vmagent scrapes it, so no
-  host exporter is needed.
+  for 10 minutes. The bundled VictoriaMetrics reports this about its own storage and vmagent
+  scrapes it, so no host exporter is needed. It has data only in the bundled mode.
 - **HostDiskSpaceLow** - any disk of the host has under 10% free for 10 minutes. It has data only
   with the `host-monitoring` profile.
 - **BackupMissing** - no backup has completed for two days. Vector reads the backup service's
@@ -231,7 +284,9 @@ topic). ntfy formats the message itself (`?template=alertmanager`, ntfy 2.14 or 
 message starts with the project's name, so several projects can share a topic. With
 `ALERT_NTFY_URL` empty the alerts show in vmalert and Alertmanager and are sent nowhere. In the
 external mode, give the same rules file to the other server's vmalert: every series carries the
-`project` label.
+`project` label. Each rule fires per project, and the two disk rules take only series with a
+`project` label, so the file loads as is next to a host's own rules, which watch the host's own
+disks.
 
 There is no alert for failing event listeners yet: the API counts them
 (`event_listener_failures_total`) but exposes no endpoint to scrape.

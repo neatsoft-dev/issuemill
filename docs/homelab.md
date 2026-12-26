@@ -19,6 +19,7 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 | The admin app      | `https://issuemill-admin.antonshubin.com`; the old `ringmaster-admin.antonshubin.com` redirects |
 | The website        | `https://issuemill.com` (`MPA_DOMAIN`); `www.issuemill.com` redirects    |
 | Profiles           | `admin,files,mpa`                                                        |
+| Monitoring         | the host's shared stack ([Monitoring](#monitoring))                      |
 | Postgres, Valkey   | `127.0.0.1:5442`, `127.0.0.1:6390`                                       |
 | Env file           | `infra/envs/.env`, decrypted from `infra/envs/.env.prod.age`             |
 
@@ -156,6 +157,37 @@ The deploy's last step reloads the engine's systemd units, links new ones, and r
 It also starts either one that is enabled and had failed, and leaves a stopped one stopped: start
 that one yourself. A new timer is linked but not started: enable it with
 `systemctl --user enable --now <timer>`.
+
+## Monitoring
+
+This instance has no stores or alerts of its own: it uses the machine's shared stack, rostok's
+`victoria-metrics` ([Shared stack on the same host](stack.md#shared-stack-on-the-same-host)). A
+deploy starts the collectors (vmagent, Vector, its socket proxy and the Postgres exporter), and it
+fails if the network `victoria-metrics_metrics` is missing.
+
+- **Metrics:** the host's VictoriaMetrics, `project="ringmaster"`, kept 14 days.
+- **Logs:** the host's VictoriaLogs, `project:ringmaster`, kept 14 days. The host's promtail stores
+  them; Vector sends none.
+- **Grafana:** `127.0.0.1:3000` on this machine.
+- **Alerts:** the host's `hl-vmalert` evaluates them and `hl-alertmanager` sends them to the owner's
+  ntfy. The rules are `servers/mini/configs/victoria-metrics/alerts/seed-projects.yml` in the
+  `homelab` repository, a copy of Seed's rules: a rule changed in this repository does nothing live
+  until it is copied there. Of these rules only `ApiErrors` has data for this instance: the two disk
+  rules need the bundled stack, and `BackupMissing` needs the `backup` profile. The host's own
+  `HostDiskSpaceLow` (under 10% free) watches the disk that holds this instance's data.
+
+Check each part:
+
+```sh
+# Metrics: the API's request counter.
+docker exec hl-victoria-metrics wget -qO- \
+  'http://127.0.0.1:8428/api/v1/query?query=api_requests_total{project="ringmaster"}'
+# Alerts: ApiErrors is among the rules.
+curl -s http://127.0.0.1:8880/api/v1/rules
+# Logs: one line of this project's log.
+curl -s http://127.0.0.1:9428/select/logsql/query \
+  --data-urlencode 'query=project:ringmaster' --data-urlencode 'limit=1'
+```
 
 ## Backups
 
