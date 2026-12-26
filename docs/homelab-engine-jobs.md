@@ -693,7 +693,8 @@ changed between the read and the set is refused, as on the page. `live`, `review
 setting holds. The last three send only the field they change, so two of them run at once on one
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
-engine-wide budget, and the message points to `set group-limit`.
+engine-wide budget, and the message points to `set group-limit`. `on` and `off` count in any letter
+case. A flag's value, or a word of a `group` command, that starts with `--` is refused.
 
 One repository can be registered under two names, such as before and after a GitHub rename
 ([Renamed repositories](engine-queue.md#renamed-repositories)). A `--project` set on a shadow

@@ -61,10 +61,10 @@ Deno.test(`the retro unit reads this repository's brief, which names only tasks 
   }
 })
 
-Deno.test(`the retro may run exactly the agent-run commands its brief names, so never done`, () => {
+Deno.test(`the retro may run exactly the agent-run commands its brief names, so never link or done`, () => {
   const named = RETRO_COMMANDS.match(/engine:agent-run`, with the commands (.+?);/)?.[1]
     .split(/, | and /)
-  expect(named).toEqual([`note`, `link`, `push`, `lesson`])
+  expect(named).toEqual([`note`, `push`, `lesson`])
   expect(RETRO_ALLOW.filter((rule) => rule.includes(`engine:agent-run`)))
     .toEqual(named!.map((command) => `Bash(deno task engine:agent-run ${command}:*)`))
 })
@@ -157,7 +157,7 @@ Deno.test(`every post command the retro's brief names is allowed and, with a mul
   }
 })
 
-Deno.test(`engine:issue accepts the repository of every post command in the retro's brief under a renamed registry`, async () => {
+Deno.test(`engine:issue accepts the repository of every post command in the retro's brief`, async () => {
   const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
   const brief = retroBrief(
     fillInstall(template, `/opt/ringmaster`),
@@ -168,9 +168,6 @@ Deno.test(`engine:issue accepts the repository of every post command in the retr
   expect(new Set(posts.map(([, action]) => action)))
     .toEqual(new Set([`create`, `comment`, `close`]))
   const deps: IssueCliDeps = {
-    repos: () => Promise.resolve([`acme/ringmaster`]),
-    currentNames: (repos) =>
-      Promise.resolve(repos.map((repo) => repo === `acme/ringmaster` ? `acme/issuemill` : repo)),
     readStdin: () => Promise.resolve(new TextEncoder().encode(`<!-- agent -->\nThe tick waits.\n`)),
     scan: () => Promise.resolve(true),
     exec: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),

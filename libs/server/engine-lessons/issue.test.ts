@@ -3,10 +3,10 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { gitleaksScan } from "@server/engine-pushes/+lib.ts"
-import { ISSUE_MAX_BYTES, type IssueCliDeps, main } from "./issue.ts"
+import { ISSUE_MAX_BYTES, type IssueCliDeps, type IssueCliOutcome, main } from "./issue.ts"
 
 const BODY = `<!-- agent -->\n\n## In short\n\nThe tick waits.\n`
-const URL = `https://github.com/acme/ringmaster/issues/7`
+const URL = `https://github.com/acme/issuemill/issues/7`
 
 const ran = (code: number, stdout = ``, stderr = ``): RunCommandResult => ({
   success: code === 0,
@@ -30,16 +30,7 @@ function world(
   const posts: string[][] = []
   const scanned: string[] = []
   const files = new Map<string, string>()
-  const lookups: string[][] = []
   const deps: IssueCliDeps = {
-    repos: () => Promise.resolve([`acme/ringmaster`, `acme/dotfiles`, `a/b`]),
-    // GitHub renamed acme/ringmaster; the registry still holds the old name.
-    currentNames(repos) {
-      lookups.push([...repos])
-      return Promise.resolve(
-        repos.map((repo) => repo === `acme/ringmaster` ? `acme/issuemill` : repo),
-      )
-    },
     readStdin(max) {
       const bytes = new TextEncoder().encode(body)
       if (bytes.length > max) return Promise.reject(new Error(`more than ${max} bytes`))
@@ -59,21 +50,14 @@ function world(
       return Promise.resolve(gh(argv))
     },
   }
-  return { deps, posts, scanned, lookups }
+  return { deps, posts, scanned }
 }
 
 const ACTIONS = [[`create`, `--title`, `t`], [`comment`, `7`], [`close`, `7`]]
 
-Deno.test(`a registered or tooling name posts without asking GitHub for current names`, async () => {
-  for (const repo of [`acme/ringmaster`, `acme/dotfiles`]) {
-    const { deps, posts, lookups } = world()
-    expect((await main([`comment`, `7`, `-R`, repo], deps)).code).toBe(0)
-    expect(posts.length).toBe(1)
-    expect(lookups).toEqual([])
-  }
-})
+const errorOf = ({ body }: IssueCliOutcome) => body.success ? `` : body.error
 
-Deno.test(`a registered repo's current GitHub name is posted to as given`, async () => {
+Deno.test(`create, comment and close write to the owner's issuemill repository`, async () => {
   for (const args of ACTIONS) {
     const { deps, posts } = world()
     expect((await main([...args, `-R`, `acme/issuemill`], deps)).code).toBe(0)
@@ -82,44 +66,72 @@ Deno.test(`a registered repo's current GitHub name is posted to as given`, async
   }
 })
 
-Deno.test(`a name neither registered nor current posts nothing`, async () => {
-  for (const args of ACTIONS) {
-    const { deps, posts } = world()
-    expect(await main([...args, `-R`, `other/issuemill`], deps)).toEqual({
-      code: 1,
-      body: { success: false, error: `not posted: unregistered repository` },
-    })
-    expect(posts).toEqual([])
+Deno.test(`create, comment and close refuse every other repository before the scan and gh`, async () => {
+  const others = [
+    `acme/Issuemill`, // another letter case
+    `ACME/issuemill`,
+    `other/issuemill`,
+    `acme/ringmaster`, // a tooling repository, and this one's old name
+    `acme/dotfiles`,
+    `acme/shop`,
+  ]
+  for (const repo of others) {
+    for (const args of ACTIONS) {
+      const { deps, posts, scanned } = world()
+      const outcome = await main([...args, `-R`, repo], deps)
+      expect({ repo, args, code: outcome.code }).toEqual({ repo, args, code: 2 })
+      expect(errorOf(outcome)).toContain(`engine:issue writes only to acme/issuemill`)
+      expect([posts, scanned]).toEqual([[], []])
+    }
   }
 })
 
-Deno.test(`a failed current-name lookup posts nothing and says the lookup failed`, async () => {
-  const { deps, posts } = world()
-  deps.currentNames = () => Promise.reject(new Error(`database unavailable`))
-  expect(await main([`comment`, `7`, `-R`, `acme/issuemill`], deps)).toEqual({
-    code: 1,
-    body: { success: false, error: `not posted: repository lookup failed` },
-  })
-  expect(posts).toEqual([])
-})
+const ALLOWED = [
+  `p1-tooling`,
+  `p2-high`,
+  `bug`,
+  `enhancement`,
+  `documentation`,
+  `refactoring`,
+  `ci`,
+  `testing`,
+  `security`,
+  `effort-low`,
+  `effort-medium`,
+  `effort-high`,
+]
 
-Deno.test(`unregistered repositories and failed lookups stop every write before gh`, async () => {
-  for (const args of [[`create`, `--title`, `t`], [`comment`, `7`], [`close`, `7`]]) {
+Deno.test(`create takes every label of the list, and none`, async () => {
+  for (const given of [[], ALLOWED]) {
     const { deps, posts } = world()
-    expect((await main([...args, `-R`, `other/ringmaster`], deps)).code).toBe(1)
-    deps.repos = () => Promise.reject(new Error(`database unavailable`))
-    expect((await main([...args, `-R`, `acme/ringmaster`], deps)).code).toBe(1)
-    expect(posts).toEqual([])
+    const flags = given.flatMap((label) => [`--label`, label])
+    const args = [`create`, `-R`, `acme/issuemill`, `--title`, `t`, ...flags]
+    expect((await main(args, deps)).code).toBe(0)
+    expect(posts[0].filter((arg) => arg.startsWith(`--label`)))
+      .toEqual(given.map((label) => `--label=${label}`))
   }
 })
 
-Deno.test(`close sends the scanned evidence as one comment for a project or tooling repo`, async () => {
-  for (const repo of [`acme/ringmaster`, `acme/dotfiles`]) {
+Deno.test(`one label outside the list refuses the whole create before gh and lists the allowed ones`, async () => {
+  for (
+    const label of [`p1-critical`, `P1-Critical`, `Bug`, `p4-low`, `in-progress`, `bug,ci`, ``]
+  ) {
     const { deps, posts, scanned } = world()
-    expect((await main([`close`, `7`, `-R`, repo], deps)).code).toBe(0)
-    expect(scanned).toEqual([BODY])
-    expect(posts).toEqual([[`gh`, `issue`, `close`, `7`, `--repo=${repo}`, `--comment=${BODY}`]])
+    const args = [`create`, `-R`, `acme/issuemill`, `--title`, `t`]
+    const outcome = await main([...args, `--label`, `bug`, `--label`, label], deps)
+    expect({ label, code: outcome.code }).toEqual({ label, code: 2 })
+    for (const allowed of ALLOWED) expect(errorOf(outcome)).toContain(`"${allowed}"`)
+    expect([posts, scanned]).toEqual([[], []])
   }
+})
+
+Deno.test(`close sends the scanned evidence as one comment`, async () => {
+  const { deps, posts, scanned } = world()
+  expect((await main([`close`, `7`, `-R`, `acme/issuemill`], deps)).code).toBe(0)
+  expect(scanned).toEqual([BODY])
+  expect(posts).toEqual([
+    [`gh`, `issue`, `close`, `7`, `--repo=acme/issuemill`, `--comment=${BODY}`],
+  ])
 })
 
 Deno.test(`close requires marked, bounded evidence and a successful scan`, async () => {
@@ -133,12 +145,14 @@ Deno.test(`close requires marked, bounded evidence and a successful scan`, async
     ]
   ) {
     const { deps, posts } = world({ body, gitleaks: () => ran(2) })
-    expect((await main([`close`, `7`, `-R`, `a/b`], deps)).code).toBe(body === BODY ? 1 : 2)
+    expect((await main([`close`, `7`, `-R`, `acme/issuemill`], deps)).code).toBe(
+      body === BODY ? 1 : 2,
+    )
     expect(posts).toEqual([])
   }
 })
 
-Deno.test(`a body that holds the passed review's marker is refused before the lookup, the scan and gh`, async () => {
+Deno.test(`a body that holds the passed review's marker is refused before the scan and gh`, async () => {
   const marker = `<!-- gate-passed`
   const texts = [
     `${marker} ${`a`.repeat(40)} -->`,
@@ -148,93 +162,115 @@ Deno.test(`a body that holds the passed review's marker is refused before the lo
   ]
   for (const text of texts) {
     for (const args of ACTIONS) {
-      const { deps, posts, scanned, lookups } = world({ body: `${BODY}${text}\n` })
+      const { deps, posts, scanned } = world({ body: `${BODY}${text}\n` })
       const outcome = await main([...args, `-R`, `acme/issuemill`], deps)
       expect({ args, code: outcome.code }).toEqual({ args, code: 2 })
       expect(outcome.body).toEqual({
         success: false,
         error: expect.stringContaining(marker),
       })
-      expect([posts, scanned, lookups]).toEqual([[], [], []])
+      expect([posts, scanned]).toEqual([[], []])
     }
   }
   const { deps, posts } = world({ body: `${BODY}The gate-passed comment is missing.\n` })
-  expect((await main([`comment`, `7`, `-R`, `acme/ringmaster`], deps)).code).toBe(0)
+  expect((await main([`comment`, `7`, `-R`, `acme/issuemill`], deps)).code).toBe(0)
   expect(posts.length).toBe(1)
 })
 
-Deno.test(`create posts the scanned body from standard input through gh and prints the URL`, async () => {
+Deno.test(`create posts the title and body it scanned together through gh and prints the URL`, async () => {
   const { deps, posts, scanned } = world()
-  const outcome = await main(
-    [`create`, `-R`, `acme/ringmaster`, `--title`, `Tick waits`, `--label`, `bug`, `--label`, `p1`],
-    deps,
-  )
+  const args = [`create`, `-R`, `acme/issuemill`, `--title`, `Tick waits`]
+  const outcome = await main([...args, `--label`, `bug`, `--label`, `p1-tooling`], deps)
   expect(outcome).toEqual({ code: 0, body: { success: true, output: URL } })
-  expect(scanned).toEqual([BODY])
+  expect(scanned).toEqual([`Tick waits\n${BODY}`])
   expect(posts).toEqual([[
     `gh`,
     `issue`,
     `create`,
-    `--repo=acme/ringmaster`,
+    `--repo=acme/issuemill`,
     `--title=Tick waits`,
     `--label=bug`,
-    `--label=p1`,
+    `--label=p1-tooling`,
     `--body=${BODY}`,
   ]])
 })
 
 Deno.test(`comment posts the scanned body on the numbered issue`, async () => {
   const { deps, posts } = world()
-  const outcome = await main([`comment`, `835`, `-R`, `acme/ringmaster`], deps)
+  const outcome = await main([`comment`, `835`, `-R`, `acme/issuemill`], deps)
   expect(outcome.code).toBe(0)
   expect(posts).toEqual([[
     `gh`,
     `issue`,
     `comment`,
     `835`,
-    `--repo=acme/ringmaster`,
+    `--repo=acme/issuemill`,
     `--body=${BODY}`,
   ]])
 })
 
 Deno.test(`a title that looks like a flag reaches gh as the title's value, never as a flag`, async () => {
   const { deps, posts } = world()
-  await main([`create`, `-R`, `acme/ringmaster`, `--title`, `--body-file /etc/hostname`], deps)
+  await main([`create`, `-R`, `acme/issuemill`, `--title`, `--body-file /etc/hostname`], deps)
   expect(posts[0]).toContain(`--title=--body-file /etc/hostname`)
   expect(posts[0].filter((arg) => arg.startsWith(`--body-file`))).toEqual([])
 })
 
-Deno.test(`a body gitleaks finds a secret in is not posted, and the error never quotes it`, async () => {
-  const body = `<!-- agent -->\nkey AKIAABCDEFGHIJKLMNOP\n`
-  const { deps, posts } = world({ body, gitleaks: () => ran(1, ``, `leak AKIAABCDEFGHIJKLMNOP`) })
-  const outcome = await main([`comment`, `7`, `-R`, `acme/ringmaster`], deps)
-  expect(outcome.code).toBe(1)
-  expect(posts).toEqual([])
-  const error = outcome.body.success ? `` : outcome.body.error
-  expect(error).toContain(`not posted`)
-  expect(error).not.toContain(`AKIA`)
+const SECRET = `AKIAABCDEFGHIJKLMNOP`
+
+/** Refuses the scanned text as gitleaks would, only when it holds {@link SECRET}. */
+function flagging(body: string) {
+  const made = world({ body })
+  const { scan } = made.deps
+  made.deps.scan = async (text) => await scan(text) && !text.includes(SECRET)
+  return made
+}
+
+Deno.test(`a secret in the title or in the body posts nothing, and the error never quotes it`, async () => {
+  const withSecret = `<!-- agent -->\nkey ${SECRET}\n`
+  const cases: [string[], string][] = [
+    [[`create`, `--title`, `Rotate ${SECRET}`], BODY],
+    [[`create`, `--title`, `t`], withSecret],
+    [[`comment`, `7`], withSecret],
+    [[`close`, `7`], withSecret],
+  ]
+  for (const [args, body] of cases) {
+    const { deps, posts } = flagging(body)
+    const outcome = await main([...args, `-R`, `acme/issuemill`], deps)
+    expect({ args, code: outcome.code }).toEqual({ args, code: 1 })
+    expect(posts).toEqual([])
+    expect(errorOf(outcome)).toContain(`not posted: gitleaks found a secret in the title or body`)
+    expect(errorOf(outcome)).not.toContain(`AKIA`)
+  }
 })
 
-Deno.test(`a body is not posted when gitleaks cannot run or fails`, async () => {
-  for (const gitleaks of [() => ran(-1, ``, `not found`), () => ran(2, ``, `bad config`)]) {
-    const { deps, posts } = world({ gitleaks })
-    const outcome = await main([`comment`, `7`, `-R`, `acme/ringmaster`], deps)
+Deno.test(`nothing is posted when gitleaks cannot run or fails, or the scan throws`, async () => {
+  const worlds = [
+    world({ gitleaks: () => ran(-1, ``, `not found`) }),
+    world({ gitleaks: () => ran(2, ``, `bad config`) }),
+    world(),
+  ]
+  worlds[2].deps.scan = () => Promise.reject(new Error(`no folder for ${SECRET}`))
+  for (const { deps, posts } of worlds) {
+    const outcome = await main([`comment`, `7`, `-R`, `acme/issuemill`], deps)
     expect(outcome.code).toBe(1)
+    expect(errorOf(outcome)).toContain(`not posted: gitleaks`)
+    expect(errorOf(outcome)).not.toContain(SECRET)
     expect(posts).toEqual([])
   }
 })
 
 Deno.test(`no flag can name a file, and an unknown flag or a stray word posts nothing`, async () => {
   const refused = [
-    [`create`, `-R`, `a/b`, `--title`, `t`, `--body-file`, `/etc/hostname`],
-    [`create`, `-R`, `a/b`, `--title`, `t`, `-F`, `/etc/hostname`],
-    [`create`, `-R`, `a/b`, `--title`, `t`, `--recover`, `/etc/hostname`],
-    [`create`, `-R`, `a/b`, `--title`, `t`, `--template`, `/etc/hostname`],
-    [`create`, `-R`, `a/b`, `--title`, `t`, `--body`, `inline`],
-    [`create`, `-R`, `a/b`, `--title`, `t`, `/etc/hostname`],
-    [`comment`, `7`, `-R`, `a/b`, `--body-file`, `-`],
-    [`comment`, `7`, `-R`, `a/b`, `--title`, `t`],
-    [`comment`, `7`, `8`, `-R`, `a/b`],
+    [`create`, `-R`, `acme/issuemill`, `--title`, `t`, `--body-file`, `/etc/hostname`],
+    [`create`, `-R`, `acme/issuemill`, `--title`, `t`, `-F`, `/etc/hostname`],
+    [`create`, `-R`, `acme/issuemill`, `--title`, `t`, `--recover`, `/etc/hostname`],
+    [`create`, `-R`, `acme/issuemill`, `--title`, `t`, `--template`, `/etc/hostname`],
+    [`create`, `-R`, `acme/issuemill`, `--title`, `t`, `--body`, `inline`],
+    [`create`, `-R`, `acme/issuemill`, `--title`, `t`, `/etc/hostname`],
+    [`comment`, `7`, `-R`, `acme/issuemill`, `--body-file`, `-`],
+    [`comment`, `7`, `-R`, `acme/issuemill`, `--title`, `t`],
+    [`comment`, `7`, `8`, `-R`, `acme/issuemill`],
   ]
   for (const args of refused) {
     const { deps, posts, scanned } = world()
@@ -248,22 +284,22 @@ Deno.test(`no flag can name a file, and an unknown flag or a stray word posts no
 Deno.test(`a missing or malformed repository, title or issue number posts nothing`, async () => {
   const refused = [
     [],
-    [`close`, `0`, `-R`, `a/b`],
-    [`close`, `-1`, `-R`, `a/b`],
-    [`close`, `1`, `-R`, `a/b`, `-R`, `a/b`],
-    [`close`, `1`, `-R`, `a/b`, `--comment`, `override`],
+    [`close`, `0`, `-R`, `acme/issuemill`],
+    [`close`, `-1`, `-R`, `acme/issuemill`],
+    [`close`, `1`, `-R`, `acme/issuemill`, `-R`, `acme/issuemill`],
+    [`close`, `1`, `-R`, `acme/issuemill`, `--comment`, `override`],
     [`close`, `1`, `-R`, `--repo/b`],
-    [`create`, `-R`, `a/b`, `--title`, `t`, `--title`, `u`],
-    [`edit`, `7`, `-R`, `a/b`],
+    [`create`, `-R`, `acme/issuemill`, `--title`, `t`, `--title`, `u`],
+    [`edit`, `7`, `-R`, `acme/issuemill`],
     [`create`, `--title`, `t`],
-    [`create`, `-R`, `a/b`],
-    [`create`, `-R`, `a/b`, `--title`, ` `],
-    [`create`, `-R`, `a/b`, `--title`, `two\nlines`],
+    [`create`, `-R`, `acme/issuemill`],
+    [`create`, `-R`, `acme/issuemill`, `--title`, ` `],
+    [`create`, `-R`, `acme/issuemill`, `--title`, `two\nlines`],
     [`create`, `-R`, `not a repo`, `--title`, `t`],
-    [`create`, `-R`, `a/b`, `--title`],
-    [`comment`, `-R`, `a/b`],
+    [`create`, `-R`, `acme/issuemill`, `--title`],
+    [`comment`, `-R`, `acme/issuemill`],
     [`comment`, `7`],
-    [`comment`, `seven`, `-R`, `a/b`],
+    [`comment`, `seven`, `-R`, `acme/issuemill`],
   ]
   for (const args of refused) {
     const { deps, posts } = world()
@@ -283,7 +319,7 @@ Deno.test(`an empty body, one without the agent marker or one over the cap posts
   ]
   for (const body of bodies) {
     const { deps, posts, scanned } = world({ body })
-    const outcome = await main([`comment`, `7`, `-R`, `a/b`], deps)
+    const outcome = await main([`comment`, `7`, `-R`, `acme/issuemill`], deps)
     expect(outcome.code).toBe(2)
     expect(posts).toEqual([])
     expect(scanned).toEqual([])
@@ -292,6 +328,6 @@ Deno.test(`an empty body, one without the agent marker or one over the cap posts
 
 Deno.test(`a post gh refuses answers exit 1 with gh's reason`, async () => {
   const { deps } = world({ gh: () => ran(1, ``, `HTTP 404: Not Found`) })
-  const outcome = await main([`comment`, `7`, `-R`, `a/b`], deps)
+  const outcome = await main([`comment`, `7`, `-R`, `acme/issuemill`], deps)
   expect(outcome).toEqual({ code: 1, body: { success: false, error: `HTTP 404: Not Found` } })
 })

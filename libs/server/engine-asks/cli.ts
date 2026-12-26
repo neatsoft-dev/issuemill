@@ -39,7 +39,10 @@ export const USAGE = [
 /** A run id `ENGINE_RUN_ID` may hold; any other value is ignored. */
 const RunId = type(`string.uuid`)
 
-/** Flags that take a value; `--option` may repeat, every other flag keeps its last value. */
+/**
+ * Flags that take a value, never one that starts with `--`; `--option` may repeat, every other
+ * flag keeps its last value.
+ */
 const FLAGS = new Set([`kind`, `issue`, `option`, `context`])
 
 /**
@@ -59,7 +62,7 @@ export function askArgs(args: readonly string[], runId: string | null, cwd: stri
     const name = arg.slice(2)
     if (!FLAGS.has(name)) throw new Error(`unknown flag ${arg.slice(0, 40)}`)
     const value = args[++i]
-    if (value === undefined) throw new Error(`${arg} needs a value`)
+    if (value === undefined || value.startsWith(`--`)) throw new Error(`${arg} needs a value`)
     flags.set(name, [...(flags.get(name) ?? []), value])
   }
   const issue = flags.get(`issue`)?.at(-1) ?? null

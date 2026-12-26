@@ -60,6 +60,7 @@ function run(sql: postgres.Sql, args: string[], runId?: string, fake: FakeGh = f
     env: { get: (name) => name === `ENGINE_RUN_ID` ? runId : undefined },
     github: ghCli(fake.exec),
     now: () => T0,
+    scan: () => Promise.resolve(true),
   })
 }
 

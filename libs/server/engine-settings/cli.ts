@@ -284,11 +284,14 @@ const USAGE = `usage: engine:settings [set <name> <value> [--project <name>] [--
 
 /**
  * Reads the arguments: none is a read, `set` a change, `group` a group command. Flags take the
- * word after them. A group name may have spaces: the words after `create` are the name.
+ * word after them, never one that starts with `--`. A group name may have spaces: the words after
+ * `create` are the name, and none may start with `--` either.
  */
 export function settingsAction(args: readonly string[]): SettingsAction {
   if (args.length === 0) return { read: true }
   if (args[0] === `group`) {
+    const flag = args.slice(2).find((word) => word.startsWith(`--`))
+    if (flag) return { refused: `unknown flag ${flag}` }
     if (args[1] === `create` && args.length > 2) return { create: args.slice(2).join(` `) }
     if (args[1] === `move-account` && args.length > 3) {
       return { move: { account: args[2], group: args.slice(3).join(` `) } }
@@ -302,7 +305,7 @@ export function settingsAction(args: readonly string[]): SettingsAction {
     const arg = args[i]
     if ([`--project`, `--group`, `--account`, `--until`].includes(arg)) {
       const value = args[++i]
-      if (value === undefined) return { refused: `${arg} takes a value` }
+      if (value === undefined || value.startsWith(`--`)) return { refused: `${arg} takes a value` }
       flags[arg.slice(2)] = value
     } else if (arg.startsWith(`--`)) return { refused: `unknown flag ${arg}` }
     else words.push(arg)
@@ -349,10 +352,12 @@ interface Setting {
 
 /** A whole number, or `NaN`, which the setting's body then refuses. */
 const whole = (text: string) => /^-?\d+$/.test(text) ? Number(text) : NaN
-/** `on` or `off`, or `undefined`, which the setting's body then refuses. */
-const onOff = (text: string) => text === `on` ? true : text === `off` ? false : undefined
+/** Whether the value is the word `off`, in any letter case. */
+const isOff = (text: string) => text.toLowerCase() === `off`
+/** `on` or `off` in any letter case, or `undefined`, which the setting's body then refuses. */
+const onOff = (text: string) => text.toLowerCase() === `on` ? true : isOff(text) ? false : undefined
 /** A reason, or `null` for `off`, which clears it. */
-const reasonOrOff = (text: string) => text === `off` ? null : text
+const reasonOrOff = (text: string) => isOff(text) ? null : text
 
 /** `body(payload)`, or the setting's `INVALID` error when the payload is not one. */
 function checked<T>(
@@ -528,7 +533,7 @@ export const SETTINGS: Record<string, Setting> = {
   },
   checks: projectChecks(
     `required`,
-    (value) => value === `off` ? [] : value.split(`,`).map((name) => name.trim()),
+    (value) => isOff(value) ? [] : value.split(`,`).map((name) => name.trim()),
   ),
   "merge-without-ci": projectChecks(`withoutCi`, onOff),
   "merge-on-green": projectChecks(`merging`, onOff),
@@ -588,7 +593,7 @@ export const SETTINGS: Record<string, Setting> = {
     set({ store, state, value, account, actor }) {
       if (!state.signedIn.includes(account)) throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
       if (state.providers[account] !== Provider.Claude) throw new Refusal(NOT_CLAUDE)
-      const command = value === `off` ? null : AccountCommand(value)
+      const command = isOff(value) ? null : AccountCommand(value)
       if (
         command instanceof type.errors ||
         !matchesClaudeAccount(account, command === null ? null : commandArgv(command))

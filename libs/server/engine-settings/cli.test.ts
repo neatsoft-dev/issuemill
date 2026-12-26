@@ -1,7 +1,14 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { Provider } from "@domain/engine"
-import { type EngineSettings, main, NO_BUDGET, SETTINGS, type SettingsStore } from "./cli.ts"
+import {
+  type EngineSettings,
+  main,
+  NO_BUDGET,
+  SETTINGS,
+  settingsAction,
+  type SettingsStore,
+} from "./cli.ts"
 
 const NOW = new Date(`2026-11-27T20:00:00Z`)
 const PERSONAL = `019ac9a0-0000-7000-8000-000000000001`
@@ -210,6 +217,10 @@ Deno.test(`an unknown setting, a missing or unknown project and a stray flag exi
     [`set lead-limit 2 --project nope`, `unknown project "nope"; one of: ringmaster-next, seed`],
     [`set ceiling 2 --until 2026-11-28T08:00:00Z`, `only pause takes --until`],
     [`set ceiling 2 --force`, `unknown flag --force`],
+    [`set lead-limit 2 --project --group x`, `--project takes a value`],
+    [`set pause busy --until --project`, `--until takes a value`],
+    [`set group-limit 2 --group --force`, `--group takes a value`],
+    [`set account-pause busy --account --force`, `--account takes a value`],
     [`set ceiling`, `usage: engine:settings`],
     [`ceiling 2`, `usage: engine:settings`],
   ]
@@ -220,6 +231,60 @@ Deno.test(`an unknown setting, a missing or unknown project and a stray flag exi
     expect((outcome.body as { error: string }).error).toContain(error)
     expect(calls).toEqual([])
   }
+})
+
+Deno.test(`on and off are read in any letter case by every setting that takes them`, async () => {
+  for (const off of [`off`, `Off`, `OFF`]) {
+    const { store, calls } = fakeStore()
+    const lines = [
+      `set pause ${off}`,
+      `set stop ${off} --project seed`,
+      `set account-pause ${off} --account work`,
+      `set command ${off} --account work`,
+      `set checks ${off} --project seed`,
+      `set live ${off} --project seed`,
+      `set review ${off} --project seed`,
+      `set merge-on-green ${off} --project seed`,
+      `set merge-without-ci ${off} --project seed`,
+    ]
+    for (const line of lines) {
+      expect({ line, code: (await run(line, store)).code }).toEqual({ line, code: 0 })
+    }
+    expect(calls.map(({ name, args }) => [name, args[name === `setPause` ? 0 : 1]])).toEqual([
+      [`setPause`, null],
+      [`setProjectStop`, null],
+      [`setAccountPause`, null],
+      [`setAccountCommand`, null],
+      [`setProjectChecks`, { required: [] }],
+      [`setProjectLive`, false],
+      [`setProjectReview`, false],
+      [`setProjectChecks`, { merging: false }],
+      [`setProjectChecks`, { withoutCi: false }],
+    ])
+  }
+  const { store, calls } = fakeStore()
+  await run(`set review On --project seed`, store)
+  await run(`set live ON --project seed`, store)
+  expect(calls.map(({ args }) => args[1])).toEqual([true, true])
+  await run(`set focus ON --project seed`, store)
+  expect(calls[2].args[0]).toMatchObject({ focus: [`seed`] })
+})
+
+Deno.test(`a reason that only holds the word off, or starts with one dash, is still a reason`, async () => {
+  for (const reason of [`Off for lunch`, `cut off`, `-off`]) {
+    const { store, calls } = fakeStore()
+    expect((await run(`set pause ${reason}`, store)).code).toBe(0)
+    expect((await run(`set stop ${reason} --project seed`, store)).code).toBe(0)
+    expect((await run(`set account-pause ${reason} --account work`, store)).code).toBe(0)
+    expect(calls.map(({ name, args }) => args[name === `setPause` ? 0 : 1]))
+      .toEqual([reason, reason, reason])
+  }
+})
+
+Deno.test(`a flag's value and a group's name may start with one dash`, () => {
+  expect(settingsAction([`set`, `lead-limit`, `2`, `--project`, `-x`]))
+    .toMatchObject({ set: { project: `-x` } })
+  expect(settingsAction([`group`, `create`, `-x`])).toEqual({ create: `-x` })
 })
 
 Deno.test(`a set with no live administrator to act as exits 1 unwritten`, async () => {
@@ -401,6 +466,10 @@ Deno.test(`a group command with a missing word, no owner, or an unknown account 
     [`group create`, `usage: engine:settings`, {}],
     [`group move-account work`, `usage: engine:settings`, {}],
     [`group rename Personal Home`, `usage: engine:settings`, {}],
+    [`group create --help`, `unknown flag --help`, {}],
+    [`group create Client --force`, `unknown flag --force`, {}],
+    [`group move-account --force Personal`, `unknown flag --force`, {}],
+    [`group move-account work --group Personal`, `unknown flag --group`, {}],
     [`group create Home`, `no live administrator`, { owner: null }],
     [`group move-account work Personal`, `no live administrator`, { owner: null }],
     [`group move-account work Nope`, `unknown group "Nope"`, {}],

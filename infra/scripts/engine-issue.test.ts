@@ -1,8 +1,9 @@
 /// <reference lib="deno.ns" />
+import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import type { CommandSpawner } from "@spy4x/platform/server/run-command"
-import { main, PERMISSIONS } from "./engine-issue.ts"
+import { main, PERMISSIONS, tempScan } from "./engine-issue.ts"
 
 Deno.test(`gitleaks and gh get no DB_* variable from the install, and only gh gets GH_TOKEN`, async () => {
   const install: Record<string, string> = {
@@ -26,11 +27,9 @@ Deno.test(`gitleaks and gh get no DB_* variable from the install, and only gh ge
       })
     },
   })
-  const code = await main([`comment`, `7`, `-R`, `o/r`], {
+  const code = await main([`comment`, `7`, `-R`, `acme/issuemill`], {
     env: { get: (name) => install[name] },
     spawn,
-    repos: () => Promise.resolve([`o/r`]),
-    currentNames: (repos) => Promise.resolve(repos),
     readStdin: () => Promise.resolve(new TextEncoder().encode(`<!-- agent -->\nA comment.\n`)),
   })
   expect(code).toBe(0)
@@ -46,7 +45,33 @@ Deno.test(`gitleaks and gh get no DB_* variable from the install, and only gh ge
   expect(seen.map(({ clearEnv }) => clearEnv)).toEqual([true, true])
 })
 
-Deno.test(`the engine:issue task loads the install, reaches only Postgres, writes only /tmp and runs only gh and gitleaks`, async () => {
+Deno.test(`the scan hands gitleaks a file in a /tmp folder of its own and the clean environment, and removes the folder`, async () => {
+  for (const code of [0, 1]) {
+    const seen: { command: string; path: string; env?: Record<string, string> }[] = []
+    const scan = tempScan({ get: (name) => name === `DB_PASS` ? `db-pass` : undefined }, (
+      command,
+      options,
+    ) => ({
+      output() {
+        seen.push({ command, path: options.args?.at(-1) ?? ``, env: options.env })
+        return Promise.resolve({
+          success: code === 0,
+          code,
+          stdout: new Uint8Array(),
+          stderr: new Uint8Array(),
+        })
+      },
+    }))
+    expect(await scan(`a text`)).toBe(code === 0)
+    expect(seen.map(({ command }) => command)).toEqual([`gitleaks`])
+    expect(Object.values(seen[0].env ?? {})).not.toContain(`db-pass`)
+    const folder = seen[0].path.slice(0, seen[0].path.lastIndexOf(`/`))
+    expect(folder).toMatch(/^\/tmp\/./)
+    await expect(Deno.remove(folder)).rejects.toThrow(Deno.errors.NotFound)
+  }
+})
+
+Deno.test(`the engine:issue task loads the install, reaches no network, writes only /tmp and runs only gh and gitleaks`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
@@ -59,7 +84,6 @@ Deno.test(`the engine:issue task loads the install, reaches only Postgres, write
   expect([...PERMISSIONS]).toEqual([
     `--no-prompt`,
     `-E`,
-    `-N=$DB_HOST:$DB_PORT`,
     `-W=/tmp`,
     `--allow-run=gh,gitleaks`,
   ])

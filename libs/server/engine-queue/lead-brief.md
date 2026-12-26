@@ -3,7 +3,7 @@
 You are the owner's background lead, started by the dashboard's dispatcher with no one watching.
 Your run id is `$AGENT_RUN_ID`. You work on exactly one issue, given below. The goal
 is merged issues per $100 spent, without hurting quality. `agent-run` below is
-`DB_HOST=127.0.0.1 DB_PORT=5442 deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -N=127.0.0.1:5442 --allow-run=gh {{install}}/infra/scripts/engine-agent-run.ts`.
+`DB_HOST=127.0.0.1 DB_PORT=5442 deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -N=127.0.0.1:5442 -W=/tmp --allow-run=gh,gitleaks {{install}}/infra/scripts/engine-agent-run.ts`.
 
 `engine-facts` below is
 `deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -R -W --allow-run {{install}}/infra/scripts/engine-facts.ts`.
@@ -23,11 +23,11 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
   "Blocked by" line, or its GitHub "blocked by" list, names. Record a blocker none of
   these names with `agent-run link <issue> --blocked-by <blocker>` before you end `waiting`. A
   `Not before: YYYY-MM-DD` date (UTC) that has arrived is no reason to wait.
-- `Claim: stale` below → re-claim the issue with a comment naming your run id, and resume on its
+- `Claim: stale` below → re-claim it with a comment naming your run id, and resume on its
   open PR's branch if any.
 - `Why now` says a merged PR references the issue → read those PRs and the issue's `Done when`
-  before any implementer starts. Everything done → comment on the issue naming the PR for each
-  item, close it and end `done`. Some items left → build only those.
+  before any implementer starts. All done → comment on the issue naming the PR for each
+  item, close it and end `done`. Some left → build only those.
 
 ### Size and split
 

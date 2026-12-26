@@ -18,7 +18,13 @@ import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { type LessonCliOutcome, main as lessonCli } from "@server/engine-lessons/cli.ts"
 import type { GitHub } from "@server/engine-queue/+lib.ts"
-import { NTFY_MAX_BYTES, PUSH_KINDS, pushArgs } from "@server/engine-pushes/+lib.ts"
+import {
+  HELD_BACK,
+  NTFY_MAX_BYTES,
+  PUSH_KINDS,
+  pushArgs,
+  type SecretScan,
+} from "@server/engine-pushes/+lib.ts"
 import { askPush } from "./push-request.ts"
 import { saveEvidence, saveIssueLink, saveNote } from "./store.ts"
 
@@ -28,6 +34,8 @@ export interface AgentRunDeps {
   env: EnvReader
   github: Pick<GitHub, `linkBlockedBy`>
   now(): Date
+  /** Whether a push's title and body are safe to save; a scan that cannot run answers false. */
+  scan: SecretScan
 }
 
 /** The commands, as a refusal lists them. */
@@ -107,7 +115,8 @@ async function done(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
 /**
  * Asks for one push about the run in `ENGINE_RUN_ID`: `--urgent`, `--notice` or `--good` is
  * required. The title and body are checked as `engine:push` checks them; the run's supervisor
- * sends it.
+ * sends it. The run's page shows a saved push, also one never sent, so the secret scan reads the
+ * text first and {@link HELD_BACK} is saved for one it flags or cannot scan.
  */
 async function push(args: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {
   let flag: string | undefined
@@ -146,10 +155,16 @@ async function push(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
   }
   const id = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? ``)
   if (id instanceof type.errors) return refuse(`push works only inside a run (no ENGINE_RUN_ID)`)
-  if (!await askPush(deps.sql, id.toLowerCase(), parsed, deps.now())) {
+  const clean = await deps.scan(`${parsed.title}\n${parsed.body}`).catch(() => false)
+  const saved = clean ? parsed : { kind: parsed.kind, ...HELD_BACK }
+  if (!await askPush(deps.sql, id.toLowerCase(), saved, deps.now())) {
     return refuse(`no running run ${id}`)
   }
-  return { code: 0, body: { success: true, output: `asked: the run's supervisor sends it` } }
+  const output = clean
+    ? `asked: the run's supervisor sends it`
+    : `asked, but the text was held back: gitleaks found a secret in the title or body, or could ` +
+      `not run; redact it and ask again`
+  return { code: 0, body: { success: true, output } }
 }
 
 /** Runs the command `args` names and answers its outcome. */

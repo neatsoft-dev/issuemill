@@ -7,7 +7,8 @@ import { createOldEngine, OTHER_RUN_ID, RUN_ID } from "@server/engine-mirror/tes
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { getRun as getMirroredRun } from "@server/engine-mirror/read.ts"
-import { PushKind } from "@server/engine-pushes/+lib.ts"
+import { HELD_BACK, PushKind } from "@server/engine-pushes/+lib.ts"
+import { main as agentRun } from "@server/engine-runs/agent-run.ts"
 import { askPush } from "@server/engine-runs/push-request.ts"
 import { DEADLINE_STOP, RunEventKind } from "@server/engine-runs/run.ts"
 import { addEvent, insertRun, saveIssueLink } from "@server/engine-runs/store.ts"
@@ -416,6 +417,26 @@ Deno.test(`a run of the new engine lists the owner's messages oldest first, each
       },
       { id: second, text: `and the second`, sentAt: at(20).toISOString(), deliveredAt: null },
     ])
+  })
+})
+
+Deno.test(`a secret in a push a run asks for is nowhere on its page, which shows the push held back`, async () => {
+  const secret = `AKIAABCDEFGHIJKLMNOP`
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    for (const [title, body] of [[`Key ${secret}`, `Now.`], [`Rotate it`, `The key: ${secret}`]]) {
+      const outcome = await agentRun([`push`, `--urgent`, title, body], {
+        sql,
+        env: { get: (name) => name === `ENGINE_RUN_ID` ? RUN.id : undefined },
+        github: { linkBlockedBy: () => Promise.reject(new Error(`touched gh`)) },
+        now: () => NOW,
+        scan: (text) => Promise.resolve(!text.includes(secret)),
+      })
+      expect(outcome.code).toBe(0)
+    }
+    const page = JSON.stringify(await readEngineRun(app, RUN.id, NOW, null))
+    expect(page).not.toContain(secret)
+    expect(page.split(HELD_BACK.title).length - 1).toBe(2)
   })
 })
 

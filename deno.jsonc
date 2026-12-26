@@ -247,15 +247,15 @@
       "description": "Records or closes a lesson of the new engine: --kind <k> [--minutes n] [--tokens n] <detail>, --close <id> <reason>, close --kind <k> --reason <text> (docs/engine-lessons.md)"
     },
     "engine:issue": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -W=/tmp --allow-run=gh,gitleaks ./infra/scripts/engine-issue.ts",
-      "description": "Creates, comments on or closes an issue in a project or tooling repository after scanning standard input (docs/engine-lessons.md)"
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -W=/tmp --allow-run=gh,gitleaks ./infra/scripts/engine-issue.ts",
+      "description": "Creates, comments on or closes an issue in the owner's issuemill repository after scanning its title and body (docs/engine-lessons.md)"
     },
     "engine:settings": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT --allow-run=gh ./infra/scripts/engine-settings.ts",
       "description": "Prints the new engine's settings as JSON, or changes one as the owner: set <name> <value> [--project <name>] [--group <name>] [--until <time>], group create <name>, group move-account <account> <group> (docs/homelab-engine-jobs.md)"
     },
     "engine:agent-run": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT --allow-run=gh ./infra/scripts/engine-agent-run.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -W=/tmp --allow-run=gh,gitleaks ./infra/scripts/engine-agent-run.ts",
       "description": "What a lead of the new engine calls agent-run: note <text>, link <owner/repo#n> --blocked-by <owner/repo#n>, push [--urgent] <title> <body>, lesson <args> (docs/engine-runs.md)"
     },
     "engine:experiment": {

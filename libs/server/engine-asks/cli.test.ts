@@ -36,6 +36,9 @@ const BAD: [string, string[]][] = [
   [`a malformed issue`, [`--kind`, `info`, `--issue`, `seed#1`, `FYI`]],
   [`an unknown flag`, [`--kind`, `info`, `--urgent`, `yes`, `FYI`]],
   [`a flag without its value`, [`--kind`, `info`, `FYI`, `--context`]],
+  [`a flag as a context`, [`--kind`, `info`, `--context`, `--issue`, `FYI`]],
+  [`a flag as an option`, [`--kind`, `decision`, `--option`, `--context`, `Ship?`]],
+  [`an unknown -- word as a context`, [`--kind`, `info`, `--context`, `--x`, `FYI`]],
   [`a question over the limit`, [`--kind`, `info`, `q`.repeat(QUESTION_MAX + 1)]],
   [`a label over the limit`, [`--kind`, `decision`, `--option`, `l`.repeat(LABEL_MAX + 1), `?`]],
   [`a context over the limit`, [`--kind`, `info`, `--context`, `c`.repeat(CONTEXT_MAX + 1), `?`]],
@@ -60,6 +63,11 @@ Deno.test(`a project folder name too long for an ask exits 2 and touches nothing
   deps.cwd = `/home/u/sync/code/${`p`.repeat(101)}`
   expect((await main([`--kind`, `info`, `FYI`], deps)).code).toBe(2)
   expect(touched).toEqual([])
+})
+
+Deno.test(`a flag's value may start with one dash`, () => {
+  const ask = askArgs([`--kind`, `info`, `--context`, `-5 C`, `FYI`], null, `/code/seed`)
+  expect(ask.context).toBe(`-5 C`)
 })
 
 Deno.test(`the question is every word joined, and --option repeats in order`, () => {

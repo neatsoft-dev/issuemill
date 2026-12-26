@@ -41,7 +41,8 @@ deno task engine:ask --kind decision --option "Ship today" --option "Wait a week
 | `--context <text>`       | What the owner needs to decide, at most 4000 characters                 |
 | the words after          | The question, at most 500 characters                                    |
 
-A decision needs at least one `--option`; no other kind takes one. Without `--issue`, the project
+A decision needs at least one `--option`; no other kind takes one. A flag's value that starts with
+`--` is a bad argument, so a forgotten value never takes the next flag. Without `--issue`, the project
 is the folder the command runs in (`/srv/code/<project>`, or `worktrees/<project>/` inside it).
 
 Inside a run (`ENGINE_RUN_ID` is set) the ask records its run and is sourced `ask:<run id>`;

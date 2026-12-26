@@ -444,7 +444,9 @@ characters, for an issue with no blocked queue item (`<issue> is not blocked`), 
 whose run has an open decision or injection report (`<issue> waits on the owner's answer`); it
 stores nothing then ([Recorded evidence](engine-queue.md#recorded-evidence)).
 `push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
-refused outside a running run. It records a `PushRequest` run event and sends nothing itself, so
+refused outside a running run. It scans both with `gitleaks` before it saves them, since the run's
+page shows a push also when it is never sent. When the scan finds a secret or cannot run, it saves
+`Push held back` with the same kind instead, and its output says so. It records a `PushRequest` run event and sends nothing itself, so
 the task never reads the account tokens file. The run's supervisor sends it within 5 seconds, or
 right after `claude` exits, or `finish` sends it when a stop or the deadline took the supervisor
 first, through the engine's push path (daily cap, guard, secret scan), then
@@ -456,7 +458,8 @@ Settling a waiting run writes the same links for its `waits_on`
 `issue_links` is the new engine's own table: the mirror's `engine_issue_links` holds the old
 engine's links, which no longer change, since the old engine is off.
 
-The task may reach only Postgres and run only `gh`.
+The task may reach only Postgres, write only `/tmp`, where `push`'s scan file waits and is removed
+after, and run only `gh` and `gitleaks`.
 
 ### Facts
 

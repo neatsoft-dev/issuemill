@@ -61,7 +61,7 @@ too.
 3. **The secret scan.** The title and body are written to a private file (mode 600) in the runs
    folder and scanned with `gitleaks detect --no-git`; the file is removed after. A finding, or a
    scan that cannot run (no `gitleaks`, over 60 seconds), sends `Push held back` instead, with a
-   body that says to read it on the machine.
+   body that says a run's final answer is on the machine (`deno task engine:run status <run id>`).
 4. **The send**, with `NtfyClient` from `@spy4x/integrations`: priority urgent for an urgent push,
    default for every other kind, retried for up to 20 seconds. The client makes the title
    header-safe, so a non-ASCII character arrives as `?` ([spy4x/ts-libs#928](https://github.com/spy4x/ts-libs/issues/928)). A body is cut to 4096 bytes, where ntfy would
@@ -108,7 +108,7 @@ ENGINE_NTFY_TOPIC" }` (`sent to the live topic` under `ENGINE_PUSHES_LIVE=true`)
 sent nothing with exit code 1. A bad argument exits with 2 and sends nothing.
 
 A run pushes with `agent-run push <--urgent|--notice|--good> <title> <body>` instead
-([engine-runs.md](engine-runs.md)): the command only records the push, and the run's supervisor
+([engine-runs.md](engine-runs.md)): the command scans the text and records the push, and the run's supervisor
 (or `finish`, when the run ended first) sends it through the same path, so the run never reads the account tokens file.
 
 Neither the daily report nor a red main sends a push

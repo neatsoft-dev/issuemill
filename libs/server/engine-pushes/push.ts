@@ -44,5 +44,5 @@ export const NTFY_MAX_BYTES = 4096
 export const HELD_BACK = {
   title: `Push held back`,
   body: `The text was held back: the secret scan flagged it or could not run. ` +
-    `Read it on the machine with deno task engine:run status.`,
+    `A run's final answer is on the machine: deno task engine:run status <run id>.`,
 } as const

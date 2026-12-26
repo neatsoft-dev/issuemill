@@ -143,7 +143,7 @@ The daily retro, in this order:
    never stops the retro (the sentence never names the file's path, since the retro is refused a
    read outside its start folder), and
    `{{lessonKinds}}` the kinds a run is told to use, then `## Open lessons by kind` and
-   `## Commands`, which names `deno task engine:agent-run` (`note`, `link`, `push` and `lesson`),
+   `## Commands`, which names `deno task engine:agent-run` (`note`, `push` and `lesson`),
    `deno task engine:lesson` and `deno task engine:experiment`.
 5. It starts the run `retro` through the run lifecycle: mode `read`, `opus` at effort `high`, in
    `~/apps/issuemill`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks
@@ -151,7 +151,7 @@ The daily retro, in this order:
    `systemctl --user` and `journalctl --user` reads (no `git`: the start
    folder has no history), `gh` issue and pull
    request reads, exactly `gitleaks stdin --redact`, and five engine tasks: the
-   three above (`engine:agent-run` with those four commands only, so never `done`),
+   three above (`engine:agent-run` with those three commands only, so never `link` or `done`),
    `deno task engine:issue` and `deno task engine:retro-sql`. It cannot write a file, so the brief scans an issue
    body on standard input and posts it the same way, through [`engine:issue`](#engineissue). A
    read run refuses every command that carries `--body-file` (`SECRET_READS` in `claude-args.ts`),
@@ -258,18 +258,19 @@ Evidence that the target was met.
 EOF
 ```
 
-The task looks up registered projects in Postgres and tooling repositories in
-`ENGINE_TOOLING_REPOS`. A registered project's current GitHub name is accepted too, and GitHub is
-asked for it only when the given name is not registered. An unknown repository or a failed lookup
-stops the write before `gh`.
+The task writes only to the owner's `issuemill` repository: any other `-R`, the same name in
+another letter case included, is a bad argument. A new issue may carry only the labels `p1-tooling`,
+`p2-high`, `bug`, `enhancement`, `documentation`, `refactoring`, `ci`, `testing`, `security`,
+`effort-low`, `effort-medium` and `effort-high`, or none. Another one, such as `p1-critical`,
+refuses the whole create.
 The body arrives on standard input, at most 65,536 bytes, its first line `<!-- agent -->`,
 and never holds `<!-- gate-passed`, how a passed review's comment starts.
-The task scans it with `gitleaks` and posts the issue or comment only when the scan finds
+The task scans the title and the body together with `gitleaks` and posts the issue or comment only when the scan finds
 nothing. For `close`, the body becomes the closing comment. A finding or a
 `gitleaks` that cannot run, posts nothing and exits 1 without quoting the finding. It accepts
 `-R`, `--title` and `--label` for `create`, `-R` for `comment` and `close`, and nothing else: no flag names a
 file, so it cannot post a file from disk. A bad argument or body exits 2. It prints one JSON line,
-`{"success":true,"output":"<gh output>"}` or the error. It may write only `/tmp`, where the scan's
+`{"success":true,"output":"<gh output>"}` or the error. It reaches no network itself. It may write only `/tmp`, where the scan's
 file waits and is removed after, and run only `gh` and `gitleaks`
 (`libs/server/engine-lessons/issue.ts`). Both get only a lead run's kept variables and locale, and
 `gh` its `GH_TOKEN` too: no `DB_*` variable or other install secret reaches them.
