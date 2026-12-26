@@ -69,6 +69,7 @@ export const GITHUB_READS = [
   `tagContains`,
   `workflowsGained`,
   `migrationsGained`,
+  `overlaps`,
   `commitsBehind`,
   `allOpenIssueTexts`,
   `ownIssueThreads`,

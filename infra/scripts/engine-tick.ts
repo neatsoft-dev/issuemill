@@ -85,9 +85,9 @@ export const hostTagPipeline = () => {
 }
 
 /** This host's read of the newest push pipeline on a repository's main, for the dispatcher. */
-export const hostMainPipeline = () => {
+export const hostMainPipeline = (trialTip: (repo: string) => Promise<string | undefined>) => {
   const host = conditionHost()
-  return (repo: string) => mainPipeline(host, repo)
+  return (repo: string) => mainPipeline(host, repo, trialTip)
 }
 
 /** This host's Woodpecker, for merge on green's red pipelines in the dispatcher. */

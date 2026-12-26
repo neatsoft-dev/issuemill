@@ -687,10 +687,10 @@ deno task engine:settings set group-limit 100 --group NeatSoft
 administrator who is neither blocked nor deleted, the one `operator:create` made
 ([The operator](homelab.md#the-operator)). The row, the audit row and the change notice are the
 ones a set from the page writes, and the value is checked by the same rules with the same
-messages. Every setter but six also gets the value just read as `expected`, so a value that
+messages. Every setter but seven also gets the value just read as `expected`, so a value that
 changed between the read and the set is refused, as on the page. `live`, `review`, `command`, `checks`,
-`merge-without-ci` and `merge-on-green` take no `expected`: they write the new value whatever the
-setting holds. The last three send only the field they change, so two of them run at once on one
+`merge-without-ci`, `merge-on-green` and `merge-all` take no `expected`: they write the new value whatever the
+setting holds. The last four send only the field they change, so two of them run at once on one
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
 engine-wide budget, and the message points to `set group-limit`. `on` and `off` count in any letter
@@ -721,6 +721,7 @@ These take `--project <name or owner/repo>` too:
 | `checks`     | the required checks, comma-separated, replacing the list; `off` lists none |
 | `merge-without-ci` | `on` or `off`: whether a head with no checks may merge |
 | `merge-on-green` | `on` or `off`: whether merge on green merges the project's green PRs; off on a new project |
+| `merge-all` | `on` or `off` (CLI only). Merge every ready PR on the last finished green main push. Default off. See [Merge on green](engine-queue.md#merge-on-green). |
 | `stop`       | a reason; `off` clears the stop   |
 | `lead-limit` | a whole number, 0 for off         |
 | `account`    | a signed-in account's name        |

@@ -824,6 +824,24 @@ export function mergeRunOf(issue: string, wakes: Wakes, runs: MergeRuns): MergeR
 /** The `would_start` reason of a woken item, or `null` when nothing woke it. */
 export const wokenReason = (wake: Wake | undefined) => wake ? `woken: ${wake.why}` : null
 
+// A cancellation stops the whole pipeline. Leave any unfamiliar step or second workflow alone.
+const MainBuild = type({
+  event: "'push'",
+  "deploy_to?": "''",
+  "deploy_task?": "''",
+  ref: "'refs/heads/main'",
+  number: "number.integer",
+  commit: "string",
+  status: "'pending' | 'running'",
+  workflows: [{
+    name: "'ci'",
+    children: type({
+      name:
+        "'git' | 'postgres' | 'valkey' | 'check' | 'secrets' | 'image-api' | 'image-spa-prod' | 'image-admin-prod' | 'image-mpa-prod'",
+    }).array().atLeastLength(1),
+  }],
+})
+
 /**
  * The newest push pipeline on `repo`'s main among Woodpecker's last 10, or `null` when none is
  * listed, there is no token, or a read fails (see {@link woodpecker}) or has another shape.
@@ -831,6 +849,7 @@ export const wokenReason = (wake: Wake | undefined) => wake ? `woken: ${wake.why
 export async function mainPipeline(
   host: ConditionHost,
   repo: string,
+  trialTip?: (repo: string) => Promise<string | undefined>,
 ): Promise<MainPipeline | null> {
   try {
     const token = await tokenOf(host)
@@ -840,9 +859,29 @@ export async function mainPipeline(
     const path = `repos/${found.id}/pipelines?event=push&branch=main&perPage=10`
     const list = PipelinePage(await woodpecker(host, token, path))
     if (list instanceof type.errors) return null
-    const [newest] = list
+    const [newest, ...older] = list
       .filter(({ event, ref }) => event === `push` && ref === `refs/heads/main`)
       .sort((a, b) => b.number - a.number)
+    if (
+      trialTip && newest?.commit && [`pending`, `running`, `success`].includes(newest.status ?? ``)
+    ) {
+      const stale = older.filter((run) =>
+        run.number < newest.number && run.commit && run.commit !== newest.commit &&
+        (run.status === `pending` || run.status === `running`)
+      )
+      // A rerun of an old commit can have the highest number. Confirm the tip with GitHub.
+      if (stale.length && await trialTip(repo).catch(() => undefined) === newest.commit) {
+        for (const run of stale) {
+          const detail = `repos/${found.id}/pipelines/${run.number}`
+          const build = MainBuild(await woodpecker(host, token, detail).catch(() => null))
+          if (
+            build instanceof type.errors || build.number !== run.number ||
+            build.commit !== run.commit
+          ) continue
+          await woodpecker(host, token, `${detail}/cancel`, `POST`).catch(() => null)
+        }
+      }
+    }
     return newest?.status ? { number: newest.number, status: newest.status } : null
   } catch {
     return null

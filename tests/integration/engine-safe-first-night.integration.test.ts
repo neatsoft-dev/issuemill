@@ -213,7 +213,11 @@ Deno.test(`the checks migration gives the owner's live projects their CI's check
         ('caldav-mcp', now(), TRUE, '{}', FALSE),
         ('ringmaster-prototype', now(), TRUE, '{}', FALSE)`
 
-    await applyMigrations(sql, [CHECKS_MIGRATION])
+    // The current settings reader also reads merge_all, added after the checks migration.
+    await applyMigrations(sql, [
+      CHECKS_MIGRATION,
+      `t_2026_12_26_200437_queue_projects_merge_all.sql`,
+    ])
 
     const rule = (required: string[], withoutCi = false) => ({ required, withoutCi, merging: true })
     const after = Object.fromEntries(

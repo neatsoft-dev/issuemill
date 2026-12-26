@@ -33,15 +33,21 @@ export async function readProjectChecks(
   project: string,
 ): Promise<ProjectChecks> {
   const [row] = await sql<ProjectChecks[]>`
-    SELECT required_checks AS required, merge_without_ci AS "withoutCi", merge_on_green AS merging
+    SELECT required_checks AS required, merge_without_ci AS "withoutCi", merge_on_green AS merging,
+           merge_all AS "mergeAll"
       FROM queue_projects WHERE project = ${project}`
   return row
-    ? { required: row.required, withoutCi: row.withoutCi, merging: row.merging }
+    ? {
+      required: row.required,
+      withoutCi: row.withoutCi,
+      merging: row.merging,
+      ...(row.mergeAll && { mergeAll: true }),
+    }
     : { required: [], withoutCi: false, merging: false }
 }
 
 const same = (a: ProjectChecks, b: ProjectChecks) =>
-  a.withoutCi === b.withoutCi && a.merging === b.merging &&
+  a.withoutCi === b.withoutCi && a.merging === b.merging && a.mergeAll === b.mergeAll &&
   a.required.length === b.required.length && a.required.every((name, i) => name === b.required[i])
 
 /** The fields of a check rule a set changes; a missing field keeps the project's value. */
@@ -49,6 +55,7 @@ export interface CheckRuleChange {
   required?: readonly string[]
   withoutCi?: boolean
   merging?: boolean
+  mergeAll?: boolean
 }
 
 /**
@@ -74,16 +81,18 @@ export async function setProjectChecks(
       required: [...new Set(rule.required ?? previous.required)],
       withoutCi: rule.withoutCi ?? previous.withoutCi,
       merging: rule.merging ?? previous.merging,
+      ...((rule.mergeAll ?? previous.mergeAll) && { mergeAll: true }),
     }
     const change = { name: project, ...next, previous }
     if (same(previous, next)) return { outcome: `unchanged`, change }
     await db`
       INSERT INTO queue_projects
-        (project, updated_at, required_checks, merge_without_ci, merge_on_green)
-      VALUES (${project}, now(), ${next.required}::text[], ${next.withoutCi}, ${next.merging})
+        (project, updated_at, required_checks, merge_without_ci, merge_on_green, merge_all)
+      VALUES (${project}, now(), ${next.required}::text[], ${next.withoutCi}, ${next.merging},
+                ${next.mergeAll ?? false})
       ON CONFLICT (project) DO UPDATE SET required_checks = EXCLUDED.required_checks,
         merge_without_ci = EXCLUDED.merge_without_ci, merge_on_green = EXCLUDED.merge_on_green,
-        updated_at = EXCLUDED.updated_at`
+        merge_all = EXCLUDED.merge_all, updated_at = EXCLUDED.updated_at`
     await db`
       INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
       VALUES (

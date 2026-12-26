@@ -1532,7 +1532,14 @@ export interface GitHub {
    * merge base lacks too, else none. Throws on a malformed `repo`, `base` or `head` before any `gh`
    * call, on any other failure, on an answer that is no commit id and on a truncated file tree.
    */
-  migrationsGained(repo: string, base: string, head: string): Promise<string[]>
+  migrationsGained(
+    repo: string,
+    base: string,
+    head: string,
+    expectedTip?: string,
+  ): Promise<string[]>
+  /** Whether the PR and main changed a common non-Markdown path since CI began (Unix seconds). */
+  overlaps(repo: string, tip: string, head: string, since: number): Promise<boolean>
   /**
    * How many commits `repo`'s default branch has past `commit`, or `null` when GitHub knows no
    * such commit (404 or 410). Throws on a malformed `repo` or `commit` before any `gh` call, on any
@@ -2734,8 +2741,39 @@ export function ghCli(exec: Exec): GitHub {
         .sort((a, b) => a.number - b.number)
         .map(({ number, headRefName, headRefOid }) => ({ number, headRefName, headRefOid }))
     },
-    async migrationsGained(repo, base, head) {
+    async overlaps(repo, tip, head, since) {
+      const [checked] = parts(`${repo}#1`)
+      const sha = /^[0-9a-f]{40}$/
+      if (!sha.test(tip) || !sha.test(head)) throw new Error(`expected commit shas`)
+      // Include pushes in the same second as the check. Pin both comparisons to the tip we read.
+      const until = new Date((since - 1) * 1000).toISOString()
+      const base = `repos/${checked}`
+      const [before] = await gh(
+        [`api`, `${base}/commits?sha=${tip}&until=${until}&per_page=1`],
+        type({ sha }).array().atLeastLength(1),
+      )
+      if (before.sha === tip) return false
+      const paths = async (from: string, to: string) => {
+        const files = await gh(
+          [`api`, `${base}/compare/${from}...${to}`, `--jq`, `.files`],
+          type({ filename: `string`, "previous_filename?": `string` }).array(),
+        )
+        // GitHub may truncate either side at 300. Refresh the branch to get a new baseline.
+        if (files.length >= 300) return null
+        return files.flatMap((file) =>
+          file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]
+        )
+      }
+      const [landed, changed] = await Promise.all([paths(before.sha, tip), paths(tip, head)])
+      if (!landed || !changed) return true
+      const onMain = new Set(landed)
+      return changed.some((path) => !path.endsWith(`.md`) && onMain.has(path))
+    },
+    async migrationsGained(repo, base, head, expectedTip) {
       const { tip, fork, read } = await sinceFork(repo, base, head)
+      if (expectedTip && tip !== expectedTip) {
+        throw new Error(`main moved during the file comparison`)
+      }
       if (tip === fork) return []
       const migrations = async (at: string) => {
         // `jq` only shortens the answer: the folder rule is applied here.

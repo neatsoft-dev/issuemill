@@ -581,6 +581,7 @@ const RED = [`failure`, `error`, `killed`]
  * repository's time limit, which {@link CiPipelines.pipeline} adds from a second read.
  */
 export const Pipeline = type({
+  "created?": `number.integer > 0`,
   "commit?": `string`,
   status: `string`,
   /** When it started and finished, in Unix seconds; 0 or absent when it did not. */

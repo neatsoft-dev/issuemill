@@ -659,6 +659,7 @@ const PROJECT_VALUES: Record<string, string> = {
   checks: `test`,
   "merge-without-ci": `on`,
   "merge-on-green": `on`,
+  "merge-all": `on`,
   stop: `broken`,
   "lead-limit": `1`,
   account: `personal`,
@@ -728,4 +729,15 @@ Deno.test(`GitHub is not asked for a live project, a project with no repository,
     expect((await run(line, store, github)).code).toBe(0)
     expect(reads).toEqual([])
   }
+})
+
+Deno.test(`merge-all only changes the named project's merge pace`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set merge-all on --project seed`, store)).code).toBe(0)
+  expect((await run(`set merge-all off --project seed`, store)).code).toBe(0)
+  expect((await run(`set merge-all maybe --project seed`, store)).code).toBe(1)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { mergeAll: true }],
+    [`seed`, { mergeAll: false }],
+  ])
 })

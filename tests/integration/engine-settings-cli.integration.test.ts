@@ -4,7 +4,7 @@ import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { CEILING_SET_EVENT } from "@domain/engine"
 import { main, NO_BUDGET, sqlSettingsStore } from "@server/engine-settings/cli.ts"
-import { usageStore } from "@server/engine-queue/+lib.ts"
+import { checkRules, usageStore } from "@server/engine-queue/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -320,5 +320,24 @@ Deno.test(`engine:settings refuses a setting on another name of a live project u
     expect(await rows()).toEqual(
       [{ project: `new-name` }, { project: `old-name` }, { project: `third` }],
     )
+  })
+})
+
+Deno.test(`#2571 merge-all is off by default and survives other settings until switched off`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('one', 'acme/one'), ('two', 'acme/two')`
+    output(await run(sql, `set merge-on-green on --project one`))
+    output(await run(sql, `set merge-on-green on --project two`))
+    const enabled = async (project: string) =>
+      (await checkRules(sql)).get(project)?.mergeAll ?? false
+    expect(await enabled(`one`)).toBe(false)
+    output(await run(sql, `set merge-all on --project one`))
+    output(await run(sql, `set checks test --project one`))
+    expect(await enabled(`one`)).toBe(true)
+    expect(await enabled(`two`)).toBe(false)
+    output(await run(sql, `set merge-all off --project one`))
+    expect(await enabled(`one`)).toBe(false)
+    expect((await checkRules(sql)).get(`one`)).toMatchObject({ required: [`test`], merging: true })
   })
 })

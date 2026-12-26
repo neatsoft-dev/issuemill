@@ -411,6 +411,9 @@ function priority(perProject: boolean, change: (input: SetInput) => Priorities):
   }
 }
 
+// Keep the trial local to the operator CLI. The API still rejects the extra field.
+const CLI_CHECKS = ProjectChecksBody.merge({ "mergeAll?": `boolean` })
+
 /**
  * One field of a project's check rule, `parse`d from the value: the rule read with the new field
  * must pass the API's body, but only that field is sent, so the store keeps the other fields as
@@ -425,7 +428,7 @@ function projectChecks<K extends keyof ProjectChecks>(
     perProject: true,
     async set({ store, state, value, project, actor }) {
       const rule = { ...projectIn(state, project).checks, [field]: parse(value) }
-      const body = checked(ProjectChecksBody, rule, `PROJECT_CHECKS_INVALID`)
+      const body = checked(CLI_CHECKS, rule, `PROJECT_CHECKS_INVALID`)
       const result = await store.setProjectChecks(project, { [field]: body[field] }, actor)
       if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
       return result.change
@@ -537,6 +540,7 @@ export const SETTINGS: Record<string, Setting> = {
   ),
   "merge-without-ci": projectChecks(`withoutCi`, onOff),
   "merge-on-green": projectChecks(`merging`, onOff),
+  "merge-all": projectChecks(`mergeAll`, onOff),
   stop: {
     perProject: true,
     async set({ store, state, value, project, actor }) {

@@ -1278,7 +1278,7 @@ failed or waits for approval was not cancelled, so only a job of its own name st
 that was itself replaced replaces nothing. The newer runs' checks then decide, also for merging a
 release's bump PR.
 
-When `ci/woodpecker/push/ci` appears on any commit read of main, the dispatcher
+By default, when `ci/woodpecker/push/ci` appears on any commit read of main, the dispatcher
 merges at most one PR per pass or merge step ([When a pass runs](#when-a-pass-runs)) for that
 repository. It refreshes main before merging and waits
 for that push check to pass on main's newest commit. It reads the branch tip on its own before
@@ -1287,6 +1287,21 @@ used, since GitHub leaves it behind main. Only a reviewed
 fix for red main may merge on a failed push. The dispatcher remembers the tips of main its last 20
 merges per repository used until it restarts, so a stale green result on any of them cannot
 release another merge.
+
+For the seven-day trial ending 3 January 2027, `engine:settings set merge-all on --project <name>`
+lets each ready PR merge while newer pushes run, if the last finished main push passed. A red
+main still admits only its fix. Finding a ready PR or merging one renews the repository's 40-second
+action budget. The dispatcher finishes existing batch plans but starts no new ones.
+Use `off` to restore one merge per green push. This leaves the required checks and
+stopped projects alone.
+
+The dispatcher compares the PR's paths with changes on main since its oldest full Woodpecker
+check was queued, including both names of a renamed file. A shared path other than Markdown
+or a comparison at GitHub's 300-file limit sends the PR through the existing base update and
+fresh checks. An unreadable check or a tip that moved during the comparison holds the PR.
+The main watch cancels older pending or running push builds only after matching the newest push
+to GitHub's main tip. It leaves deployments, other workflows and unknown steps alone.
+
 The pull requests merge in this order. The fix of a red main goes first. Next comes the change the
 last batch [left out](#reviewed-batches), or one that must merge on its own, while it has its turn.
 Then comes the pull request whose review passed first, counted from its first gate marker: a marker

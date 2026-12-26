@@ -225,7 +225,8 @@ updates the demo in the same PR:
   to answer.
 - **The engine's queue** (`queue_items`, `tick_decisions`, `queue_projects`, `queue_plan`, `queue_batches`,
   `tick_load_holds`, `tick_passes`, `recovery_claims`, `tick_red_mains`, `red_main_streaks`, `tick_release_steps`, `tick_push_marks`, `queue_releases`, [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
-  `engine:tick` and the dispatcher (`engine:dispatch`) on the host fill it.
+  `engine:tick` and the dispatcher (`engine:dispatch`) on the host fill it. The demo has no
+  project opted into the merge trial (`queue_projects.merge_all` defaults to false).
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the
   rest and seeded with nothing: only the engine on the host sends them.
 - **The engine's asks** (`asks`, [engine-asks.md](engine-asks.md)) are wiped like the rest and

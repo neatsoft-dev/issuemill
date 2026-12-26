@@ -182,6 +182,8 @@ export interface ProjectChecks {
   withoutCi: boolean
   /** Whether merge on green merges its green, gate-passed PRs; off on a new project. */
   merging: boolean
+  /** CLI trial. Only present on projects merging all ready PRs per green main. */
+  mergeAll?: boolean
 }
 
 /** What a checks set answers: the project's rule now, and the one before. */

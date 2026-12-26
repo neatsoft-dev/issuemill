@@ -676,12 +676,13 @@ export async function checkRules(
 ): Promise<Map<string, CheckRule>> {
   const rows = await sql<({ project: string } & CheckRule)[]>`
     SELECT project, required_checks AS required, merge_without_ci AS "withoutCi",
-           merge_on_green AS merging
+           merge_on_green AS merging, merge_all AS "mergeAll"
       FROM queue_projects`
   return new Map(rows.map((row) => [row.project, {
     required: row.required,
     withoutCi: row.withoutCi,
     merging: row.merging,
+    ...(row.mergeAll && { mergeAll: true }),
   }]))
 }
 

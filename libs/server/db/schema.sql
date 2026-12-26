@@ -2680,7 +2680,9 @@ CREATE TABLE queue_projects (
     -- Whether merge on green merges the project's green PRs at all; off on a new project.
     merge_on_green BOOLEAN NOT NULL DEFAULT FALSE,
     -- The repository's GitHub id, which a rename keeps; NULL until the tick reads it.
-    repo_id BIGINT
+    repo_id BIGINT,
+    -- Merge every ready PR while the last completed main build is green.
+    merge_all BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- The mirror views that read the new engine's tables too (migrations

@@ -9019,3 +9019,73 @@ Deno.test(`a gained migration's name cannot pose as a gate marker`, async () => 
   expect(posted(writes)[0]?.body).not.toContain(`<!-- gate-passed ${FORK}`)
   expect(gatePassedHead(posted(writes))).toBe(OTHER)
 })
+
+/** A green full pipeline on each head. Each merge leaves a newer push still running. */
+function trial(pulls: MergeCandidate[], landed = 0, main = [pushed], inspectionMs = 0) {
+  for (const pr of pulls) pr.checks = { ...WOODPECKER_RULE, mergeAll: true }
+  return run(pulls, (gh, fakes) => {
+    gh.mainCommits.set(REPO, main)
+    gh.compares.set(`${REPO}:main...${HEAD}`, `${main[0].oid}\n${main[0].oid}`)
+    let now = ROOM_NOW
+    fakes.now = () => now
+    fakes.previousBases = new Map()
+    fakes.ci.pipelines.set(`3/41`, { commit: HEAD, created: 123, status: `success` })
+    const statusCheckRollup = [CI, BROWSER].map((name) => ({ ...status(name), targetUrl: RED_URL }))
+    for (const { pr } of pulls) gh.mergeViews.set(pr, view({ statusCheckRollup }))
+    if (inspectionMs) {
+      batch(gh, [snapshot({}, `SUCCESS`)])
+      slowMainRead(gh, fakes, inspectionMs)
+    }
+    onMerge(gh, (pr) => {
+      now = new Date(now.getTime() + 25_000)
+      const tip = checked(`PENDING`, pr.slice(-1).repeat(40), [PUSH_CI, `PENDING`])
+      gh.mainCommits.set(REPO, [tip, ...gh.mainCommits.get(REPO)!])
+      gh.compares.set(`${REPO}:main...${HEAD}`, `${tip.oid}\n${tip.oid}`)
+    })
+    const exec = gh.exec
+    gh.exec = (args, options) => {
+      const path = args[2]
+      const tip = gh.mainCommits.get(REPO)![0].oid
+      const data =
+        path === `repos/${REPO}/commits?sha=${tip}&until=1970-01-01T00:02:02.000Z&per_page=1`
+          ? [{ sha: landed ? FORK : tip }]
+          : path === `repos/${REPO}/compare/${FORK}...${tip}`
+          ? Array.from({ length: landed }, (_, i) => ({ filename: `${i}.ts` }))
+          : path === `repos/${REPO}/compare/${tip}...${HEAD}`
+          ? [{ filename: landed === 1 ? `0.ts` : `different.ts` }]
+          : null
+      if (!data) return exec(args, options)
+      return Promise.resolve({ success: true, code: 0, stdout: JSON.stringify(data), stderr: `` })
+    }
+  })
+}
+
+Deno.test(`#2571 merge all ready PRs in one pass over pending pushes`, async () => {
+  const { writes } = await trial(numbered(5, 6, 7))
+  expect(writes).toEqual([mergeOf(), mergeOf(`6`), mergeOf(`7`)])
+})
+
+Deno.test(`#2571 overlapping code must pass checks with the new main before merging`, async () => {
+  const { merges, writes } = await trial(numbered(5), 1)
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+  expect(mergesOf(writes)).toEqual([])
+})
+
+Deno.test(`#2571 a pending push cannot hide a failed main`, async () => {
+  const { writes } = await trial(numbered(5, 6), 0, [
+    checked(`PENDING`, STALE_BASE, [PUSH_CI, `PENDING`]),
+    checked(`FAILURE`, OTHER, [PUSH_CI, `FAILURE`]),
+  ])
+  expect(writes).toEqual([])
+})
+
+Deno.test(`#2571 refresh the branch when GitHub may have cut off main's changed files`, async () => {
+  const { merges, writes } = await trial(numbered(5), 300)
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+  expect(mergesOf(writes)).toEqual([])
+})
+
+Deno.test(`#2571 a slow inspection still gives the first ready PR its merge turn`, async () => {
+  const { writes } = await trial(numbered(5), 0, [pushed], 41_000)
+  expect(writes).toEqual([mergeOf()])
+})

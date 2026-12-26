@@ -948,3 +948,32 @@ Deno.test(`main's pipeline is null when none is listed or the read fails`, async
     expect(await mainPipeline(hostOf(answer).host, `acme/seed`)).toBe(null)
   }
 })
+
+Deno.test(`#2571 the trial cancels superseded main CI but never a deploy or the current tip`, async () => {
+  const tip = `a`.repeat(40)
+  const old = `b`.repeat(40)
+  const root = MAIN_LIST.split(`?`)[0]
+  const rows = [
+    onMain(55, { status: `pending`, commit: tip }),
+    onMain(54, { status: `running`, commit: tip }),
+    onMain(53, { status: `running`, commit: old }),
+    onMain(52, { status: `running`, commit: old }),
+    onMain(51, { status: `pending`, commit: old }),
+    onMain(50, { status: `running`, commit: old, event: `deployment` }),
+    onMain(49, { status: `running`, commit: old }),
+  ]
+  const start = (live?: string) => {
+    const { host, calls } = hostOf((url) => {
+      const row = rows.find(({ number }) => url === `${root}/${number}`)
+      if (!row) return url.endsWith(`/cancel`) ? json(true) : mainOf(rows)(url)
+      const ci = { name: `ci`, children: [{ name: row.number === 52 ? `deploy` : `check` }] }
+      return json({ ...row, workflows: row.number === 53 ? [ci, { name: `deploy` }] : [ci] })
+    })
+    return mainPipeline(host, `acme/seed`, () => Promise.resolve(live)).then(() =>
+      calls.filter((c) => c.init?.method === `POST`).map((c) => c.url)
+    )
+  }
+  expect(await start()).toEqual([])
+  expect(await start(old)).toEqual([])
+  expect(await start(tip)).toEqual([`${root}/51/cancel`, `${root}/49/cancel`])
+})

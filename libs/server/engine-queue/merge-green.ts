@@ -208,6 +208,8 @@ export interface CheckRule {
    * first gate-passed PR waits for the person ({@link MERGING_OFF}).
    */
   merging: boolean
+  /** Opt into merging all waiting green PRs on the last finished green main build. */
+  mergeAll?: boolean
 }
 
 /**
@@ -892,8 +894,8 @@ interface MergeSweep extends MergeDeps {
   failedReads: Set<string>
   /** The PRs left to a fresh read only because another PR holds main's turn. */
   mainWaiters: Set<string>
-  /** The repositories this pass merged a PR of. */
-  merged: Set<string>
+  /** Last merge time per repository in this pass, used to renew the trial's action budget. */
+  merged: Map<string, number>
   mainAttempted: Set<string>
   mainTurn(pr: string): boolean
   pace: ReturnType<typeof fullCiPace>
@@ -1915,13 +1917,30 @@ async function readMain(repo: string, deps: MergeSweep): Promise<MainRead> {
 
 const PUSH_CI = `ci/woodpecker/push/ci`
 
+/** Use the oldest full check when two pipelines supplied the green statuses. */
+async function checkedSince(rollup: Rollup, head: string, ci: CiPipelines) {
+  const seen = new Set<string>()
+  let since: number | undefined
+  for (const check of rollup.filter(isFull)) {
+    const ref = pipelineRef(check.targetUrl ?? ``)
+    if (!ref) return
+    const key = `${ref.id}/${ref.number}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const run = await ci.pipeline(ref)
+    if (!run?.created || run.commit !== head || run.status !== `success`) return
+    since = Math.min(since ?? run.created, run.created)
+  }
+  return since
+}
+
 /**
  * A recent push CI status identifies repositories that run it on main. PR checks alone cannot:
  * some run only on pull requests. Refresh once at merge time. Before each merge, read the default
  * branch's name and tip, never cached: the PR's base must be that branch and the history's newest
  * commit that tip. The PR's
- * `baseRefOid` says nothing here: GitHub leaves it at an old commit. A successful merge spends the
- * turn even if GitHub still serves the previous green commit. `why` holds the merge; else `tip` is
+ * `baseRefOid` says nothing here: GitHub leaves it at an old commit. A merge spends the
+ * tip even in the trial, which can proceed on a newer pending push. `why` holds the merge; `tip` is
  * the commit of main the merge would use, absent where no push check runs.
  */
 async function pushHold(
@@ -1934,7 +1953,8 @@ async function pushHold(
   const held = deps.pushes.get(repo)
   if (held) return { why: held }
   if (
-    held === undefined && !deps.previousBases?.has(repo) && `commits` in main &&
+    held === undefined && !pr.checks.mergeAll && !deps.previousBases?.has(repo) &&
+    `commits` in main &&
     !main.commits.some((c) => c.contexts.some(({ context }) => context === PUSH_CI))
   ) return { why: null }
   if (held === undefined) {
@@ -1963,6 +1983,12 @@ async function pushHold(
     return admit()
   }
   if (push && RED.includes(push.state)) return { why: mainHold(main, pr) ?? `main push failed` }
+  if (pr.checks.mergeAll) {
+    const last = main.commits.flatMap((commit) => commit.contexts).find(({ context, state }) =>
+      context === PUSH_CI && !UNFINISHED.includes(state) && !STOPPED.includes(state)
+    )
+    if (last?.state === MAIN_GREEN) return admit()
+  }
   return hold(`waiting for ${PUSH_CI} at ${tip.oid.slice(0, 7)}`)
 }
 
@@ -2257,9 +2283,23 @@ async function settlePull(
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
   const push = await pushHold(pr, view, main, deps)
   if (push.why !== null) return [`${pr.pr} held: ${push.why}`]
+  if (pr.checks.mergeAll && push.tip) {
+    const since = await checkedSince(rollup, pr.head, deps.ci)
+    if (!since) return [`${pr.pr} held: could not date its full checks`]
+    if (await deps.github.overlaps(repo, push.tip, pr.head, since)) {
+      if (defer.includes(Defer.Behind)) return Defer.Behind
+      const because = `main changed a file in this PR since its checks began`
+      return await settleBehindPull(pr, view, deps, behindUpdated, because)
+    }
+  }
   // The head's checks ran without the migrations the base gained since, so the two were never
   // applied together. A failed read throws, which holds the PR.
-  const migrations = await deps.github.migrationsGained(repo, view.baseRefName, pr.head)
+  const migrations = await deps.github.migrationsGained(
+    repo,
+    view.baseRefName,
+    pr.head,
+    pr.checks.mergeAll ? push.tip : undefined,
+  )
   if (migrations.length > 0) {
     if (defer.includes(Defer.Behind)) return Defer.Behind
     // `namesOf` quotes them: a name must not read as a gate marker.
@@ -2290,11 +2330,11 @@ async function settlePull(
     // Cover the 20-commit history window without requiring an old tip to remain in it.
     const bases = deps.previousBases?.get(repo) ?? []
     deps.previousBases?.set(repo, [...bases, push.tip].slice(-20))
-    deps.pushes.set(repo, `waiting for the previous merge's push`)
+    if (!pr.checks.mergeAll) deps.pushes.set(repo, `waiting for the previous merge's push`)
   }
   deps.commits.delete(repo)
   deps.pulls.delete(repo)
-  deps.merged.add(repo)
+  deps.merged.set(repo, deps.now().getTime())
   // The line starts with the registered name in every record; a renamed repository adds its new one.
   const now = pr.listedAs ? ` (now ${underRepo(pr.pr, pr.listedAs, repoOf(pr.pr))})` : ``
   const merged = `${pr.pr} merged at ${head}${now}`
@@ -2369,8 +2409,8 @@ const FRESH_READ_LIMIT_MS = 30_000
 const VIEWS_AHEAD = 3
 
 /**
- * No action starts later than this into a pass. Passes ran up to 8 to 17 s past a 30 s limit at
- * worst, so 40 s keeps a pass under a minute.
+ * Action budget per pass, renewed on trial progress. Passes ran up to 8 to 17 s past a 30 s limit at
+ * worst, so 40 s normally keeps a pass without renewals under a minute.
  */
 const ACTION_LIMIT_MS = 40_000
 
@@ -2462,7 +2502,7 @@ export async function mergeGreen(
         return early ?? readView(ref)
       },
     },
-    merged: new Set(),
+    merged: new Map(),
     snapshots: new Map(),
     failedReads: new Set(ports.unread),
     mainWaiters: new Set(),
@@ -2603,8 +2643,12 @@ export async function mergeGreen(
       inspected += [...remaining].filter((pr) => answered.has(pr)).length
       left += remaining.size
     }
+    const trial = open.some((pr) => pr.checks.mergeAll)
+    let readyAt: number | undefined
     const stopped = () => {
-      if (!deps.signal?.aborted && elapsed() < ACTION_LIMIT_MS) return false
+      const last = trial ? deps.merged.get(repo) ?? readyAt : undefined
+      const spent = last === undefined ? elapsed() : deps.now().getTime() - last
+      if (!deps.signal?.aborted && spent < ACTION_LIMIT_MS) return false
       // A landed batch may have no source refs left to promote on the next pass.
       if (state && `plan` in state) deferred.set(repo, state.plan.head)
       yieldLane()
@@ -2624,8 +2668,11 @@ export async function mergeGreen(
       }
       answered.add(pr)
       if (deferred === Defer.Conflict) conflicts.push(pr)
-      else if (deferred === Defer.Merge) merging.push(pr)
-      else if (deferred === Defer.Unknown) unknown.push(pr)
+      else if (deferred === Defer.Merge) {
+        merging.push(pr)
+        // A slow inspection can otherwise use up the whole pass before its first merge.
+        if (trial) readyAt = deps.now().getTime()
+      } else if (deferred === Defer.Unknown) unknown.push(pr)
       else behind.push({ pr, outOfDate: deferred === Defer.OutOfDate })
     }
     const first = [Defer.Unknown, Defer.Merge, Defer.Behind]
@@ -2685,7 +2732,9 @@ export async function mergeGreen(
     deferred.delete(repo)
     const busy = deps.updates?.has(repo) || deps.mainAttempted.has(repo)
     if (busy && state && `plan` in state) return
-    if (deps.batches && !deps.signal?.aborted && !busy) {
+    // Finish an existing plan, but the trial needs no new batches.
+    const batch = (state && `plan` in state) || !trial
+    if (deps.batches && batch && !deps.signal?.aborted && !busy) {
       const ready = [...merging, ...behind.map(({ pr }) => pr)]
       let batchMain: Promise<MainRead> | undefined
       if (
@@ -2795,7 +2844,7 @@ export async function mergeGreen(
         const answer = await settleOrLog(pr, deps, [Defer.Behind])
         record(pr, answer)
         const late = answer === Defer.Behind || answer === Defer.OutOfDate
-        if (late && deps.merged.has(repo)) {
+        if (!trial && late && deps.merged.has(repo)) {
           behind.push(...unknown.slice(i + 1).map((pr) => ({ pr, outOfDate: false })))
           break
         }
