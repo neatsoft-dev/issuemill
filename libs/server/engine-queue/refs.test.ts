@@ -3,6 +3,8 @@ import { expect } from "@std/expect"
 import {
   COMMENTS_MAX,
   declaredWaits,
+  GATE_MARKER,
+  GATE_PASSED,
   JSR_REF,
   NAMED_REFS_MAX,
   type NamedPull,
@@ -26,6 +28,17 @@ import {
 
 const OWN = `acme/shop#3`
 const owner = (body: string) => ({ author: { login: `acme` }, body })
+
+Deno.test(`every comment the gate accepts holds the marker's start that read runs may not post`, () => {
+  // The pattern begins with the start's literal text, so no match can lack it: no alternative, no
+  // flag that would ignore case, and nothing before it.
+  expect(GATE_PASSED.source.startsWith(GATE_MARKER)).toBe(true)
+  expect(GATE_PASSED.source).not.toContain(`|`)
+  expect(GATE_PASSED.flags).toBe(``)
+  const accepted = `<!-- agent -->\n<!-- gate-passed ${`a1`.repeat(20)} -->`
+  expect(GATE_PASSED.test(accepted)).toBe(true)
+  expect(accepted).toContain(GATE_MARKER)
+})
 
 Deno.test(`a start date arrives at 00:00 UTC on its own day`, () => {
   const ref = `not before 2026-11-23`

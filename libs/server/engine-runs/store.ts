@@ -7,6 +7,7 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { waitsOnOwner } from "@server/engine-asks/ask.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { readable } from "@server/engine-mirror/columns.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
@@ -125,7 +126,8 @@ export async function saveIssueLink(
  * Records that run `runId` found the blocked item `issue` done (docs/engine-queue.md, "Recorded
  * evidence"), against the item's current `reason`, in the item's own spelling. A second record of
  * the same block before the tick applies the first keeps the first. Answers `no run` or
- * `not blocked`, and stores nothing, when no run has that id or the issue has no blocked item.
+ * `not blocked`, and stores nothing, when no run has that id or the issue has no blocked item, and
+ * `waits on owner` when the item's run has an open decision or injection report.
  */
 export async function saveEvidence(
   sql: postgres.Sql,
@@ -133,14 +135,15 @@ export async function saveEvidence(
   issue: string,
   evidence: string,
   at: Date,
-): Promise<`recorded` | `no run` | `not blocked`> {
+): Promise<`recorded` | `no run` | `not blocked` | `waits on owner`> {
   return await sql.begin(async (tx) => {
     const [run] = await tx`SELECT 1 FROM runs WHERE id = ${runId}`
     if (!run) return `no run`
-    const [item] = await tx<{ issue: string; reason: string | null }[]>`
-      SELECT issue, reason FROM queue_items
-      WHERE lower(issue) = lower(${issue}) AND status = ${QueueStatus.Blocked}`
+    const [item] = await tx<{ issue: string; reason: string | null; waits: boolean }[]>`
+      SELECT q.issue, q.reason, ${waitsOnOwner(tx)} AS waits FROM queue_items q
+      WHERE lower(q.issue) = lower(${issue}) AND q.status = ${QueueStatus.Blocked}`
     if (!item) return `not blocked`
+    if (item.waits) return `waits on owner`
     await tx`INSERT INTO queue_evidence (id, issue, run_id, reason, evidence, created_at)
       VALUES (${uuidV7()}, ${item.issue}, ${runId}, ${item.reason}, ${evidence}, ${at})
       ON CONFLICT (lower(issue), COALESCE(reason, '')) WHERE applied_at IS NULL DO NOTHING`

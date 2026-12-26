@@ -7,8 +7,7 @@
  * holds. That run may open pages of the product's own site, when the checkout names its host
  * ({@link SITE_HOST_KEY}). Projects go oldest review first. A review that cannot start is sent to
  * the owner in one
- * notice. The run's filing and commenting rules name the product's own repository (two gaps in
- * docs/engine-review.md, "Tools"). One project's check
+ * notice. The run files and comments only in the product's own repository. One project's check
  * and start hold a lock, so two jobs at once start one review. `--dry-run <project>` does the same
  * with `claude` in the foreground and read-only tools, starting no run; it is the owner's own
  * command, so it checks no stop and its cost is not counted. Every machine access is a port, so
@@ -100,17 +99,16 @@ const pushRule = (): string => `Bash(${pushCommand()}:*)`
 
 /**
  * What a review run of `project` may run besides the read tools: {@link REVIEW_READ_ALLOW}, filing
- * and commenting with `--repo <owner>/<project>`, the scan and the push. Claude Code reads `:*` as
- * a space and then anything, so `--repo acme/seed:*` does not match `--repo acme/seed-other`. Not
- * refused: a second `--repo` later in the command, and a comment given another repository's issue
- * URL, which `gh` posts there whatever `--repo` says. With `host`, it may also fetch from it.
+ * and commenting with `--repo <owner>/<project>`, the scan and the push. The filing rules end in
+ * ` *`, the form `claudeArgs` adds the filing hook for: it refuses a second `--repo`, another
+ * repository's issue URL and the passed review's marker. With `host`, it may also fetch from it.
  */
 export function reviewAllow(project: string, host: string | null = null): string[] {
   const repo = ownerRepo(project)
   return [
     ...REVIEW_READ_ALLOW,
-    `Bash(gh issue create --repo ${repo}:*)`,
-    `Bash(gh issue comment --repo ${repo}:*)`,
+    `Bash(gh issue create --repo ${repo} *)`,
+    `Bash(gh issue comment --repo ${repo} *)`,
     `Bash(gitleaks stdin --redact)`,
     pushRule(),
     ...(host ? [fetchRule(host)] : []),
@@ -288,7 +286,7 @@ export interface RunnerNotes {
 
 /**
  * The checkout's brief with the runner's notes after it: where today's bundle is, that it is
- * written already, the `--repo` every filing and comment must name ({@link reviewAllow}), the push
+ * written already, the one form a filing and a comment may take (`filingHookCommand`), the push
  * that replaces the product's own notifier, the address of the product's site when it has one, and,
  * for a dry run, to file nothing.
  */
@@ -301,9 +299,12 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
     `- Project \`${notes.project}\`, ${notes.date}.`,
     `- Today's bundle is written already: \`${notes.out}/signals.md\` and ` +
     `\`${notes.out}/signals.json\`. Do not run \`deno task signals\` again.`,
-    `- File and comment only in \`${notes.repo}\`, with \`--repo\` right after the command: ` +
-    `\`gh issue create --repo ${notes.repo}\` and \`gh issue comment --repo ${notes.repo} ` +
-    `<number>\`, then the other flags. Any other form is refused.`,
+    `- File and comment only in \`${notes.repo}\`, one command alone: ` +
+    `\`gh issue create --repo ${notes.repo} --title '…' --body '…' --label <label>\` or ` +
+    `\`gh issue comment --repo ${notes.repo} <number> --body '…'\`. Quote the title and body ` +
+    `inline, in single quotes when the text has backticks or \`$\` (write a \`'\` in it as ` +
+    `\`'\\''\`). Give the issue's number, never its URL, and no heredoc, pipe, \`$(…)\` or other ` +
+    `flag. Any other form is refused.`,
     `- Notify the owner with \`${notes.push} --notice "Decided: <issue title>" "<one sentence ` +
     `and the link>"\` instead of \`deno task signals:notify\`.`,
     ...(notes.host

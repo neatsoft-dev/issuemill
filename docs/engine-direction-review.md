@@ -113,7 +113,8 @@ written. Two things limit what such text can make it do:
   only when all of it is one `gh issue create --repo R` with titles, bodies and labels, or one
   `gh issue comment --repo R <number>` with a body, where `R` is one of the file's repositories and
   the text is quoted inline with nothing for the shell to expand. It refuses every other command
-  that spells `gh issue create` or `gh issue comment`, and tells the run the accepted form.
+  that spells `gh issue create` or `gh issue comment`, and tells the run the accepted form. A text
+  that holds `<!-- gate-passed`, how a passed review's comment starts, is refused too.
 
 Still not checked: nothing scans what the run files or pushes for the direction's words, so hostile
 text could still get them into an issue in one of the named repositories. The limit of ten issues a

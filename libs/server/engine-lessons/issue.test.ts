@@ -138,6 +138,31 @@ Deno.test(`close requires marked, bounded evidence and a successful scan`, async
   }
 })
 
+Deno.test(`a body that holds the passed review's marker is refused before the lookup, the scan and gh`, async () => {
+  const marker = `<!-- gate-passed`
+  const texts = [
+    `${marker} ${`a`.repeat(40)} -->`,
+    `quoted: \`${marker}\``,
+    // GitHub may drop a control character, which would leave a whole marker.
+    `<!-- gate-\u0001passed ${`a`.repeat(40)} -->`,
+  ]
+  for (const text of texts) {
+    for (const args of ACTIONS) {
+      const { deps, posts, scanned, lookups } = world({ body: `${BODY}${text}\n` })
+      const outcome = await main([...args, `-R`, `acme/issuemill`], deps)
+      expect({ args, code: outcome.code }).toEqual({ args, code: 2 })
+      expect(outcome.body).toEqual({
+        success: false,
+        error: expect.stringContaining(marker),
+      })
+      expect([posts, scanned, lookups]).toEqual([[], [], []])
+    }
+  }
+  const { deps, posts } = world({ body: `${BODY}The gate-passed comment is missing.\n` })
+  expect((await main([`comment`, `7`, `-R`, `acme/ringmaster`], deps)).code).toBe(0)
+  expect(posts.length).toBe(1)
+})
+
 Deno.test(`create posts the scanned body from standard input through gh and prints the URL`, async () => {
   const { deps, posts, scanned } = world()
   const outcome = await main(

@@ -10,6 +10,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { waitsOnOwner } from "@server/engine-asks/ask.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { CARRIED_PREFIX } from "./carry-over.ts"
 import { IN_PROGRESS } from "./close-out.ts"
@@ -113,14 +114,15 @@ const doneIssues = (sql: postgres.Sql) =>
 
 /**
  * The blocked items a run's live evidence ({@link applyEvidence}) would queue again: the issue's
- * item is blocked with the reason the run saw. `updated_at` is no key, since the tick moves it.
+ * item is blocked with the reason the run saw, and does not wait on the owner's answer, which no
+ * run's evidence replaces. `updated_at` is no key, since the tick moves it.
  */
 const EVIDENCE_MATCH = (sql: postgres.Sql | postgres.TransactionSql) =>
   sql`
     FROM queue_evidence ev
     JOIN queue_items q ON lower(q.issue) = lower(ev.issue) AND q.status = ${QueueStatus.Blocked}
       AND q.reason IS NOT DISTINCT FROM ev.reason
-    WHERE ev.applied_at IS NULL`
+    WHERE ev.applied_at IS NULL AND NOT ${waitsOnOwner(sql)}`
 
 /**
  * Takes `needs-decision` off each issue with a live answer, or a live Mark done or evidence that
@@ -350,12 +352,12 @@ interface EvidenceRow {
  * Applies the live evidence runs recorded for blocked items (docs/engine-queue.md, "Recorded
  * evidence"): an item of a `ready` issue ({@link readyAnswers}) that is still blocked with the
  * reason the run saw is queued again, at rank 0 with its `attempts` and `run_id` kept and the
- * evidence section in its handoff. The open asks of the run it names close, and the evidence
- * is marked applied. An item blocked again with another reason, or no longer blocked, keeps its
- * evidence unapplied and changes nothing. At most one live row exists for a block (the unique
- * index), so no second row meets an item already queued. The rows stay locked until the start
- * writes commit. A second call finds nothing live and changes nothing. Answers one line per applied
- * row.
+ * evidence section in its handoff. The open action asks of the run it names close, and the evidence
+ * is marked applied. An item blocked again with another reason, no longer blocked, or whose run
+ * waits on the owner's answer keeps its evidence unapplied and changes nothing. At most one live
+ * row exists for a block (the unique index), so no second row meets an item already queued. The
+ * rows stay locked until the start writes commit. A second call finds nothing live and changes
+ * nothing. Answers one line per applied row.
  */
 export async function applyEvidence(
   tx: postgres.TransactionSql,
@@ -376,7 +378,8 @@ export async function applyEvidence(
       await tx`
         UPDATE asks SET answer = ${`Done by run ${row.runId}.\n\n${row.evidence}`},
           answered_at = ${now}, closed_at = ${now}
-        WHERE run_id = ${row.itemRun} AND closed_at IS NULL AND source = 'run:' || run_id::text`
+        WHERE run_id = ${row.itemRun} AND closed_at IS NULL AND kind = 'action'
+          AND source = 'run:' || run_id::text`
     }
     await tx`UPDATE queue_evidence SET applied_at = ${now} WHERE id = ${row.id}`
     lines.push(`evidence applied: ${row.issue}`)

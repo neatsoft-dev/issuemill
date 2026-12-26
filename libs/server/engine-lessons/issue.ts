@@ -10,6 +10,7 @@
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
+import { GATE_MARKER } from "@server/engine-queue/refs.ts"
 
 /** What the command needs from the machine. */
 export interface IssueCliDeps {
@@ -119,12 +120,18 @@ function postArgv(args: readonly string[]) {
   }
 }
 
-/** The body from standard input: at most {@link ISSUE_MAX_BYTES}, not blank, marked. */
+/**
+ * The body from standard input: at most {@link ISSUE_MAX_BYTES}, not blank, marked, and without
+ * {@link GATE_MARKER}, also with invisible characters in it, so no run forges a passed review.
+ */
 async function bodyText(deps: IssueCliDeps): Promise<string> {
   const text = new TextDecoder(`utf-8`, { fatal: true }).decode(
     await deps.readStdin(ISSUE_MAX_BYTES),
   )
   if (text.includes(`\0`)) throw new Error(`invalid body`)
+  if (text.replace(/\p{C}/gu, ``).includes(GATE_MARKER)) {
+    throw new Error(`the body may never hold ${GATE_MARKER}`)
+  }
   if (!text.startsWith(`${AGENT_MARKER}\n`) && !text.startsWith(`${AGENT_MARKER}\r\n`)) {
     throw new Error(`the body's first line must be ${AGENT_MARKER}`)
   }

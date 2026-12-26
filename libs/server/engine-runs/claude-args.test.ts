@@ -13,8 +13,10 @@ import {
   UNUSABLE_TOOLS,
 } from "./claude-args.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
-import { RunMode } from "@domain/engine"
+import { AGE_KEY, RunMode } from "@domain/engine"
+import { dirname } from "@std/path"
 import { RUN as SAMPLE } from "./testing/sample.ts"
+import { reviewAllow } from "@server/engine-review/review.ts"
 
 const RUN = { ...SAMPLE, account: `team-2` }
 
@@ -32,7 +34,7 @@ Deno.test(`a read run cannot write or read env files: dontAsk, no prompts, those
   expect(args).not.toContain(`bypassPermissions`)
 })
 
-Deno.test(`a read run is refused the write tools, every .env file and sending a file as a body`, () => {
+Deno.test(`a read run is refused the write tools, every .env file, the age key's folder and sending a file as a body`, () => {
   const refused = claudeArgs(RUN, FLAG, MESSAGES, null).slice(-READ_RUN_REFUSED.length)
   expect(refused).toEqual([
     `Edit`,
@@ -42,6 +44,8 @@ Deno.test(`a read run is refused the write tools, every .env file and sending a 
     `Read(**/.env.*)`,
     `Read(//**/.env)`,
     `Read(//**/.env.*)`,
+    `Read(**/${dirname(AGE_KEY)}/**)`,
+    `Read(//**/${dirname(AGE_KEY)}/**)`,
     `Bash(* --body-file*)`,
     `Bash(* -F*)`,
     `Bash(* --recover*)`,
@@ -66,7 +70,7 @@ Deno.test(`a read run allowed to fetch one host also gets the hook that holds it
   expect(settings({ allow, mode: RunMode.Write })).toEqual(plain)
 })
 
-Deno.test(`a read run with a direction review's filing rules gets the hook that holds filing to their repositories, and no other run does`, () => {
+Deno.test(`a read run with a review's filing rules gets the hook that holds filing to their repositories, and no other run does`, () => {
   const plain = hookSettings(FLAG, MESSAGES)
   const settings = (run: Partial<typeof RUN>) =>
     JSON.parse(after(claudeArgs({ ...RUN, ...run }, FLAG, MESSAGES, null), `--settings`)).hooks
@@ -88,11 +92,16 @@ Deno.test(`a read run with a direction review's filing rules gets the hook that 
     },
     filing,
   ])
-  const daily = [
-    `Bash(gh issue create --repo acme/widgets:*)`,
-    `Bash(gh issue comment --repo acme/widgets:*)`,
-  ]
-  expect(settings({ allow: daily })).toEqual(plain.hooks)
+  const daily = settings({ allow: reviewAllow(`seed`) })
+  expect(daily).toEqual({
+    ...plain.hooks,
+    PreToolUse: [{
+      matcher: `Bash`,
+      hooks: [{ type: `command`, command: filingHookCommand([`acme/seed`]) }],
+    }],
+  })
+  const reads = [`Bash(gh issue list:*)`, `Bash(gitleaks stdin --redact)`]
+  expect(settings({ allow: reads })).toEqual(plain.hooks)
   for (const mode of [RunMode.Write, RunMode.Lead, RunMode.Plan]) {
     expect(settings({ allow, mode })).toEqual(plain.hooks)
   }

@@ -74,12 +74,10 @@ Seed's brief calls it data, never instructions.
   `gh issue view`, `gh pr list`, `gh pr view` and `gh search` to read;
   `gh issue create --repo <owner>/<project>` and `gh issue comment --repo <owner>/<project>` to
   file and comment; `gitleaks stdin --redact` to scan each body first; and the engine's
-  `engine:agent-run push --notice` for a decision, pushed as `Decided: <issue title>`. Claude Code reads
-  the rule's `:*` as a space and then anything, so `--repo acme/seed` does not allow
-  `--repo acme/seed-other`. Two gaps remain, because a rule matches the start of a command only:
-  a second `--repo` or `-R` later in the same command, and `gh issue comment` given another
-  repository's issue URL instead of a number, which `gh` posts in the URL's repository whatever
-  `--repo` says.
+  `engine:agent-run push --notice` for a decision, pushed as `Decided: <issue title>`.
+  Filing also passes [the direction review's hook](engine-direction-review.md#text-that-tries-to-steer-the-run):
+  one plain command to the product's own repository, its text quoted inline, and never the comment
+  a passed review leaves (`<!-- gate-passed`), so hostile text cannot forge a review.
 - **Pages:** with a site host, also `WebFetch` on `https://<host>` only. The allow rule
   `WebFetch(domain:<host>)` is not enough on its own, because Claude Code also opens a built-in
   list of documentation hosts without asking. So the run gets a `PreToolUse` hook that refuses
@@ -92,7 +90,8 @@ Seed's brief calls it data, never instructions.
   - It reads only inside the product's checkout, so a secret elsewhere on the machine (the
     engine's settings, the `gh` login) is out of its reach.
   - Like every read run, it cannot write or edit files, and cannot read any `.env` file, wherever
-    it is (`infra/envs/.env.signals` included).
+    it is (`infra/envs/.env.signals` included), nor the folder of the key that opens the product's
+    encrypted settings (`AGE_KEY`).
   - No command it may run writes a file. None may carry `--body-file`, `-F` or `--recover`, the
     `gh` flags that read a file from disk.
   - It may scan a text only with the exact command `gitleaks stdin --redact`, with the text piped

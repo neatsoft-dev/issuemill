@@ -1258,7 +1258,7 @@ interface EvidenceOver {
   spelled?: (issue: string) => string
 }
 
-/** Adds a blocked item with its run and an open ask of that run, and a run's evidence for it. */
+/** Adds a blocked item with its run and an open action of that run, and a run's evidence for it. */
 async function blockedEvidence(sql: postgres.Sql, over: EvidenceOver = {}) {
   const runId = await addRun(sql)
   const recorder = await addRun(sql)
@@ -1270,7 +1270,7 @@ async function blockedEvidence(sql: postgres.Sql, over: EvidenceOver = {}) {
       ${[`acme/shop#900`]}::text[], ${runId}, null, ${over.handoff ?? null}, 1,
       ${EARLIER}, ${EARLIER})`
   const askId = await recordDecision(sql, runId, issue)
-  await sql`UPDATE asks SET source = ${`run:${runId}`} WHERE id = ${askId}`
+  await sql`UPDATE asks SET source = ${`run:${runId}`}, kind = 'action' WHERE id = ${askId}`
   const evidenceId = uuidV7()
   if (!over.none) {
     await sql`INSERT INTO queue_evidence (id, issue, run_id, reason, evidence, created_at)
@@ -1391,6 +1391,96 @@ Deno.test(`a blocked item without evidence stays blocked`, async () => {
     const before = await itemOf(sql, made.issue)
     expect(await applyProof(sql)).toEqual([])
     expect(await itemOf(sql, made.issue)).toEqual(before)
+  })
+})
+
+/** Opens an ask of `kind` of run `runId`, sourced `<prefix>:<run id>`; answers its id. */
+async function openAsk(sql: postgres.Sql, runId: string, kind: string, prefix = `run`) {
+  const id = await recordAsk(sql, EARLIER, {
+    project: `shop`,
+    source: `${prefix}:${runId}`,
+    kind,
+    question: `A ${kind} for the owner`,
+    issue: null,
+    runId,
+    options: kind === `decision` ? OPTIONS : [],
+    context: ``,
+  })
+  if (!id) throw new Error(`the ${kind} was not recorded`)
+  return id
+}
+
+const closeAsk = (sql: postgres.Sql, id: string) =>
+  sql`UPDATE asks SET closed_at = ${NOW} WHERE id = ${id}`
+
+for (const kind of [`decision`, `injection`]) {
+  Deno.test(`evidence never releases an item whose run has an open ${kind}, and applies once it closed`, async () => {
+    await withSchema(async (sql) => {
+      // Recorded by the run's answer or with `engine:ask` inside it.
+      for (const prefix of [`run`, `ask`]) {
+        const made = await blockedEvidence(sql)
+        await closeAsk(sql, made.askId)
+        // The evidence row is there already when the ask opens.
+        const askId = await openAsk(sql, made.runId, kind, prefix)
+        await expectEvidenceUntouched(sql, { ...made, askId })
+        await closeAsk(sql, askId)
+        expect(await applyProof(sql, LATER)).toEqual([`evidence applied: ${made.issue}`])
+        expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+        expect((await askOf(sql, askId)).answer).toBeNull()
+      }
+    })
+  })
+}
+
+Deno.test(`an open injection beside the run's action keeps the item blocked and both open`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedEvidence(sql)
+    const askId = await openAsk(sql, made.runId, `injection`)
+    await expectEvidenceUntouched(sql, made)
+    expect((await askOf(sql, askId)).closed_at).toBeNull()
+  })
+})
+
+Deno.test(`another run's open decision does not hold the item, and evidence leaves it open`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedEvidence(sql)
+    const askId = await openAsk(sql, made.recorder, `decision`)
+    expect(await applyProof(sql)).toEqual([`evidence applied: ${made.issue}`])
+    expect((await askOf(sql, askId)).closed_at).toBeNull()
+  })
+})
+
+Deno.test(`evidence queues a blocked item that names no run`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedEvidence(sql)
+    await sql`UPDATE queue_items SET run_id = NULL WHERE issue = ${made.issue}`
+    expect(await applyProof(sql)).toEqual([`evidence applied: ${made.issue}`])
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+    expect((await askOf(sql, made.askId)).closed_at).toBeNull()
+  })
+})
+
+Deno.test(`applied evidence closes the run's action only, no other kind of ask`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedEvidence(sql)
+    const askId = await openAsk(sql, made.runId, `info`)
+    expect(await applyProof(sql)).toEqual([`evidence applied: ${made.issue}`])
+    expect((await askOf(sql, made.askId)).closed_at).toEqual(NOW)
+    expect((await askOf(sql, askId)).closed_at).toBeNull()
+  })
+})
+
+Deno.test(`a pass leaves needs-decision on an item with evidence whose decision is open`, async () => {
+  await withSchema(async (sql) => {
+    await focusShop(sql)
+    const made = await blockedEvidence(sql)
+    await openAsk(sql, made.runId, `decision`)
+    const fake = githubWith(made.issue, LABELLED)
+    const lines = (await tickWith(sql, fake))?.lines ?? []
+    expect(removals(fake)).toEqual([])
+    expect(lines.filter((line) => line.startsWith(`evidence`))).toEqual([])
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Blocked)
+    expect(await evidenceApplied(sql, made.evidenceId)).toBeNull()
   })
 })
 

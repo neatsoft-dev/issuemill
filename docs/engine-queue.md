@@ -3029,11 +3029,15 @@ that. An item blocked again with another reason, or no longer blocked, keeps the
 changes nothing; an item without a row stays blocked. Two records of one block before the tick keep
 the first (a unique index).
 
+Evidence never replaces the owner's answer. While the item's run has an open decision or injection
+report, `done` is refused and stores nothing, and a row recorded before the ask opened matches
+nothing. It applies on a later pass, once the ask is closed and the item is still the same block.
+
 The tick treats a matching item as a Mark done does ([Marked done](#marked-done)): it removes
 `needs-decision`, and `in-progress` when the item names no run; when GitHub fails it logs
 `evidence answer waits: <issue>: <error>` and the item stays blocked. Then, after Mark done and
 also while paused, it queues the item again at rank 0, with `attempts` and `run_id` kept, closes
-the item's run's open asks with `Done by run <id>.` and the evidence, sets `applied_at`, and logs
+the item's run's open action asks with `Done by run <id>.` and the evidence, sets `applied_at`, and logs
 `evidence applied: <issue>`. A dry pass applies nothing. The handoff gets:
 
 ```markdown

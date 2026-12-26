@@ -61,6 +61,14 @@ Deno.test(`the retro unit reads this repository's brief, which names only tasks 
   }
 })
 
+Deno.test(`the retro may run exactly the agent-run commands its brief names, so never done`, () => {
+  const named = RETRO_COMMANDS.match(/engine:agent-run`, with the commands (.+?);/)?.[1]
+    .split(/, | and /)
+  expect(named).toEqual([`note`, `link`, `push`, `lesson`])
+  expect(RETRO_ALLOW.filter((rule) => rule.includes(`engine:agent-run`)))
+    .toEqual(named!.map((command) => `Bash(deno task engine:agent-run ${command}:*)`))
+})
+
 Deno.test(`the retro's brief names the new engine's tables as today's source, every lesson kind and both repositories`, async () => {
   const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
   const brief = retroBrief(

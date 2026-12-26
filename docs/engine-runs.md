@@ -87,7 +87,8 @@ and with `noTools` it gets `Read` alone, its checkout and Claude Code's saved se
 `https://<host>` of such rules, because Claude Code opens some documentation hosts whatever the
 rules say ([the daily review](engine-review.md#the-run)). One whose `--allow` holds a rule
 `Bash(gh issue create --repo <repo> *)` gets a `PreToolUse` hook that refuses every filing command
-that is not one plain command to such a repository ([the direction review](engine-direction-review.md#text-that-tries-to-steer-the-run)). **Write mode** runs with
+that is not one plain command to such a repository, or whose text holds `<!-- gate-passed`
+([the direction review](engine-direction-review.md#text-that-tries-to-steer-the-run)). **Write mode** runs with
 `bypassPermissions`. **Lead mode** runs with `bypassPermissions` too, and is the only mode that
 gets the handoff advice. Write and lead mode leave out `Workflow` and `ScheduleWakeup`
 (`UNUSABLE_TOOLS`): a headless run can use neither, and their schemas cost tokens on every call. **Plan mode**, a
@@ -413,8 +414,9 @@ deno task engine:agent-run note "Waiting on CI"
 
 `note` is refused outside a run: without a valid `ENGINE_RUN_ID`, or with an id that names no run.
 `done` is refused outside a run, for a bad reference, for blank evidence or evidence over 2000
-characters, and for an issue with no blocked queue item (`<issue> is not blocked`); it stores
-nothing then ([Recorded evidence](engine-queue.md#recorded-evidence)).
+characters, for an issue with no blocked queue item (`<issue> is not blocked`), and for an item
+whose run has an open decision or injection report (`<issue> waits on the owner's answer`); it
+stores nothing then ([Recorded evidence](engine-queue.md#recorded-evidence)).
 `push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
 refused outside a running run. It records a `PushRequest` run event and sends nothing itself, so
 the task never reads the account tokens file. The run's supervisor sends it within 5 seconds, or

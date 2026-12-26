@@ -4,7 +4,7 @@
  * - `note <text...>` records the run's progress;
  * - `link <owner/repo#n> --blocked-by <owner/repo#n>` makes one issue wait for another on GitHub;
  * - `done <owner/repo#n> <evidence...>` records that a blocked item's prerequisite or action is
- *   done, so the tick queues the item again;
+ *   done, so the tick queues the item again; refused while the item waits on the owner's answer;
  * - `push <--urgent|--notice|--good> <title> <body>` asks for one push about the run, which its
  *   supervisor or `finish` sends;
  * - `lesson ...` is `engine:lesson` (docs/engine-lessons.md).
@@ -97,6 +97,7 @@ async function done(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
   const saved = await saveEvidence(deps.sql, id.toLowerCase(), issue, evidence, deps.now())
   if (saved === `no run`) return refuse(`no run ${id}`)
   if (saved === `not blocked`) return refuse(`${issue} is not blocked`)
+  if (saved === `waits on owner`) return refuse(`${issue} waits on the owner's answer`)
   return {
     code: 0,
     body: { success: true, output: `recorded: ${issue} is released at the next tick` },

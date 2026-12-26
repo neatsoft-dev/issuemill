@@ -21,6 +21,14 @@ export const ASK_KINDS = [`decision`, `action`, `injection`, `outside`, `info`] 
 export type AskKind = typeof ASK_KINDS[number]
 
 /**
+ * SQL: whether the run of the queue item `q` has an open decision or injection report, which only
+ * the owner's answer closes. False when the item names no run.
+ */
+export const waitsOnOwner = (sql: postgres.Sql | postgres.TransactionSql) =>
+  sql`EXISTS (SELECT 1 FROM asks a WHERE a.run_id = q.run_id AND a.closed_at IS NULL
+    AND a.kind IN ('decision', 'injection'))`
+
+/**
  * The longest question, in UTF-16 units. The question is part of the unique key, whose index entry
  * Postgres caps at about 2,700 bytes: 500 units are at most 1,500 bytes of UTF-8.
  */

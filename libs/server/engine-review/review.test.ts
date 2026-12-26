@@ -1,7 +1,8 @@
 import "@server/engine-settings/testing.ts"
 import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
 import { expect } from "@std/expect"
-import { RunMode } from "@domain/engine"
+import { dirname } from "@std/path"
+import { AGE_KEY, RunMode } from "@domain/engine"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { OLD_ENGINE_UNIT } from "@server/engine-queue/+lib.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
@@ -195,8 +196,10 @@ Deno.test(`writes the day's bundle in each checkout first, and the brief is the 
   expect(brief).toContain(`\`.signals/2026-12-02/signals.md\``)
   expect(brief).toContain(`Do not run \`deno task signals\` again.`)
   expect(brief).toContain(`\`${pushCommand()} --notice "Decided: <issue title>"`)
-  expect(brief).toContain(`\`gh issue create --repo acme/seed\``)
-  expect(brief).toContain(`\`gh issue comment --repo acme/seed <number>\``)
+  expect(brief).toContain(
+    `\`gh issue create --repo acme/seed --title '…' --body '…' --label <label>\``,
+  )
+  expect(brief).toContain(`\`gh issue comment --repo acme/seed <number> --body '…'\``)
   expect(brief).not.toContain(`dry run`)
 })
 
@@ -210,8 +213,8 @@ Deno.test(`a review run may read, file and comment with its own product's --repo
     `Bash(gh pr list:*)`,
     `Bash(gh pr view:*)`,
     `Bash(gh search:*)`,
-    `Bash(gh issue create --repo acme/seed:*)`,
-    `Bash(gh issue comment --repo acme/seed:*)`,
+    `Bash(gh issue create --repo acme/seed *)`,
+    `Bash(gh issue comment --repo acme/seed *)`,
     `Bash(gitleaks stdin --redact)`,
     `Bash(deno task --config ${INSTALL_DIR}/deno.jsonc engine:agent-run push:*)`,
   ])
@@ -427,6 +430,8 @@ Deno.test(`a dry run writes the bundle, asks claude with read tools only, in the
     `Read(**/.env.*)`,
     `Read(//**/.env)`,
     `Read(//**/.env.*)`,
+    `Read(**/${dirname(AGE_KEY)}/**)`,
+    `Read(//**/${dirname(AGE_KEY)}/**)`,
     `Bash(* --body-file*)`,
     `Bash(* -F*)`,
     `Bash(* --recover*)`,

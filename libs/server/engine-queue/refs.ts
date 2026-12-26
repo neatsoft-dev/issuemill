@@ -625,3 +625,6 @@ export function pullHolds(
 
 /** The marker a passed reviewer gate leaves in the owner's `<!-- agent -->` PR comment. */
 export const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/
+
+/** How every {@link GATE_PASSED} marker starts; no read run may post a text that holds it. */
+export const GATE_MARKER = `<!-- gate-passed`

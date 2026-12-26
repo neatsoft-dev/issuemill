@@ -6,8 +6,10 @@
  *
  * @module
  */
+import { dirname } from "@std/path"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
-import { claudeCommand, RunMode } from "@domain/engine"
+import { AGE_KEY, claudeCommand, RunMode } from "@domain/engine"
+import { GATE_MARKER } from "@server/engine-queue/refs.ts"
 import { type Harness, harnessArgs } from "./harness.ts"
 import { GRACEFUL_STOP_SEC, HANDOFF_AT_SEC, type Run } from "./run.ts"
 
@@ -16,15 +18,18 @@ export const WRITE_TOOLS = [`Edit`, `Write`, `NotebookEdit`] as const
 
 /**
  * Ways a read-only run could get a secret into the public text it files. `.env` files hold
- * secrets, so the run may not read one, inside its folder (`**`) or anywhere else on the machine
- * (`//**`); Claude Code applies these rules to `Grep` and `Glob` too. And `gh` reads any file on
- * disk with `--body-file`, `-F` or `--recover`, so no command may carry one of those flags.
+ * secrets and the folder of {@link AGE_KEY} the key that decrypts the committed ones, so the run
+ * may not read them, inside its folder (`**`) or anywhere else on the machine (`//**`); Claude Code
+ * applies these rules to `Grep` and `Glob` too. And `gh` reads any file on disk with `--body-file`,
+ * `-F` or `--recover`, so no command may carry one of those flags.
  */
 export const SECRET_READS = [
   `Read(**/.env)`,
   `Read(**/.env.*)`,
   `Read(//**/.env)`,
   `Read(//**/.env.*)`,
+  `Read(**/${dirname(AGE_KEY)}/**)`,
+  `Read(//**/${dirname(AGE_KEY)}/**)`,
   `Bash(* --body-file*)`,
   `Bash(* -F*)`,
   `Bash(* --recover*)`,
@@ -119,8 +124,9 @@ export function fetchHooks(hosts: readonly string[]) {
 }
 
 /**
- * A direction review's rule for filing in one `owner/repo` or `owner/*`, which it captures. The
- * daily review's rules end in `:*` instead, so its runs do not get {@link filingHookCommand}.
+ * A daily or direction review's rule for filing in one `owner/repo` or `owner/*`, which it
+ * captures. A rule that ends in `:*` instead does not match, so its run would file without
+ * {@link filingHookCommand}.
  */
 const FILING_RULE = /^Bash\(gh issue create --repo (\S+) \*\)$/
 
@@ -129,8 +135,9 @@ const FILING_RULE = /^Bash\(gh issue create --repo (\S+) \*\)$/
  * how a command starts, while `gh` also honours a later `--repo` or `-R` and posts to whatever
  * repository an issue URL names. So a call passes when its command is, as a whole, one
  * `gh issue create` or `gh issue comment` in the form `refusal` below gives, with no text the shell
- * would expand; any other call whose letters spell one of the two is refused with exit 2; the rest
- * is left to the allow rules. It reads the raw bytes of the compact JSON on standard input, where a
+ * would expand, and no text holds {@link GATE_MARKER}, which merge on green would take for a passed
+ * review; any other call whose letters spell one of the two is refused with exit 2; the rest is
+ * left to the allow rules. It reads the raw bytes of the compact JSON on standard input, where a
  * quote inside a string is `\"`, so no description can forge the `command` key.
  */
 export function filingHookCommand(repos: readonly string[]): string {
@@ -146,9 +153,11 @@ export function filingHookCommand(repos: readonly string[]): string {
   const refusal = `Filing is refused: run one command alone, ` +
     `gh issue create --repo R --title '…' --body '…' --label L or ` +
     `gh issue comment --repo R <number> --body '…', with R one of: ${repos.join(`, `)}. ` +
-    `Quote the text inline: no $(…), heredoc or pipe, and no other flag or issue URL.`
+    `Quote the text inline: no $(…), heredoc or pipe, and no other flag or issue URL. ` +
+    `The text may never hold ${GATE_MARKER}.`
   const accepted = quoted(`"command":"gh issue (${create}|${comment})"`)
-  return `export LC_ALL=C; i=$(cat); printf %s "$i" | grep -qE ${accepted} && exit 0; ` +
+  return `export LC_ALL=C; i=$(cat); printf %s "$i" | grep -qE ${accepted} && ` +
+    `case "$i" in *${quoted(GATE_MARKER)}*) ;; *) exit 0 ;; esac; ` +
     // An escaped backslash goes first, so the `n` of a shell `\n` stays a letter.
     `printf %s "$i" | sed 's/\\\\[nrt\\]//g' | tr -cd a-z | ` +
     `grep -qE 'ghissue(create|comment)' || exit 0; echo ${quoted(refusal)} >&2; exit 2`
@@ -156,7 +165,7 @@ export function filingHookCommand(repos: readonly string[]): string {
 
 /**
  * {@link hookSettings}, plus, for a read run, {@link fetchHooks} when its `allow` names fetch hosts
- * and {@link filingHookCommand} when it holds a direction review's filing rules.
+ * and {@link filingHookCommand} when it holds a review's filing rules.
  */
 function runSettings(run: Run, stopFlag: string, messagesDir: string) {
   const { hooks } = hookSettings(stopFlag, messagesDir)
