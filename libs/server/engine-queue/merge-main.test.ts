@@ -358,6 +358,8 @@ for (
         mkdirp: () => Promise.resolve(),
         makeTempDir: (parent) => Promise.resolve(`${parent}/tmp.x`),
         removeTree: () => Promise.resolve(),
+        readDir: () => Promise.resolve([]),
+        lock: () => Promise.resolve({ release: () => Promise.resolve() }),
       },
       home: `/nowhere`,
     })

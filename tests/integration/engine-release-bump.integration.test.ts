@@ -85,6 +85,8 @@ const FILES: ScratchFiles = {
   mkdirp: () => Promise.resolve(),
   makeTempDir: () => Promise.resolve(`/scratch/t`),
   removeTree: () => Promise.resolve(),
+  readDir: () => Promise.resolve([]),
+  lock: () => Promise.resolve({ release: () => Promise.resolve() }),
 }
 
 /**

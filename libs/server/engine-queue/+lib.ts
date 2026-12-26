@@ -174,6 +174,7 @@ export {
 } from "./release-tag.ts"
 export { type RescueDeps, rescueRun } from "./rescue.ts"
 export { noLeadRoom, NoSlot, noSlotIn, projectFull } from "./room.ts"
+export { clearScratchTrees } from "./scratch-leftovers.ts"
 export {
   runtimeScratchFiles,
   type ScratchFiles,

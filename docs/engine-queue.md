@@ -767,8 +767,8 @@ pull request by `ENGINE_OWNER`, from the repository itself, that closes the issu
 branch from that data; `main`, `master`, or a name with a character outside a short safe set or
 one `git` would read as an option or a range, stops the bump before any git command, and the name
 never enters the reason, not even in `git`'s own error output. In a detached worktree of the main checkout
-`/srv/code/<repo>`, in a fresh folder under `~/.local/state/issuemill/pins` that it always
-removes, it moves every exact pin of the awaited package below the version that met the wait in
+`/srv/code/<repo>`, in a fresh folder under `~/.local/state/issuemill/pins` that it
+removes (a killed dispatcher's goes at the next start, [Worktree sweep](#worktree-sweep)), it moves every exact pin of the awaited package below the version that met the wait in
 each tracked `deno.json` and `deno.jsonc`: `jsr:` imports, subpath pins and `npm:@jsr/` copies alike. A range
 stays as written, a package pinned above that version anywhere is left out, and no pin is
 ever lowered.
@@ -1933,6 +1933,12 @@ else is kept, with one `sweep:` log line saying why. A worktree with no PR whose
 days old or more is kept too, and the daily report lists it under "Obstacles" (`idleWorktrees`,
 docs/engine-report.md).
 
+Apart from the daily sweep, each start of the dispatcher clears the scratch folders a killed one
+left in `~/.local/state/issuemill/pins`, where its git work in code runs
+(`scratch-leftovers.ts`). It takes only a folder named as that code names one, holding nothing but
+`tree` and `lock`, whose lock no live process holds, and removes git's record of its worktree too.
+A folder it cannot remove is a `dispatcher:` log line and stays for the next start.
+
 ### Merges that landed
 
 A run that parks with `merge` entries leaves them on its row (`queue_items.merges`), and step 7
@@ -2804,8 +2810,9 @@ Two leads work on one repository at once, so a PR whose gate passed often confli
 lead's PR merges. Merge on green then merges the base branch into it in code (`merge-main.ts`,
 ported from the old engine's `mergeBase`), with a merge commit, never a rebase or a force push. It
 works in a detached worktree of the main checkout `/srv/code/<repo>` at the gate's head, in a
-temporary folder under `~/.local/state/issuemill/pins` that is removed on every path, shared
-with the pin bump (`scratch-tree.ts`).
+temporary folder under `~/.local/state/issuemill/pins` that is removed on every path (a killed
+dispatcher's at the next start, [Worktree sweep](#worktree-sweep)), shared with the pin bump
+(`scratch-tree.ts`).
 
 | What the merge finds                                                         | Result                                   |
 | ---------------------------------------------------------------------------- | ---------------------------------------- |

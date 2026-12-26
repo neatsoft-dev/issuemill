@@ -76,6 +76,8 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/merge-main.test.ts`,
       `libs/server/engine-queue/release-bump.test.ts`,
       `libs/server/engine-queue/release-tag.test.ts`,
+      `libs/server/engine-queue/scratch-tree.test.ts`,
+      `libs/server/engine-queue/scratch-leftovers.test.ts`,
       `apps/api/services/db-direct.test.ts`,
       `apps/api/services/cache.test.ts`,
       `apps/api/services/config.test.ts`,
@@ -152,14 +154,17 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
     paths: [`apps/mpa/changelog-start.test.ts`],
   },
-  // The rescue of a run's unpushed work pushes with real git in a temporary home, and the close-out
-  // after a merge removes worktrees and branches there.
+  // The rescue of a run's unpushed work pushes with real git in a temporary home, the close-out
+  // after a merge removes worktrees and branches there, and the scratch code locks and clears its
+  // folders there.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
     paths: [
       `libs/server/engine-queue/rescue.test.ts`,
       `libs/server/engine-queue/batch.test.ts`,
       `libs/server/engine-queue/close-out.test.ts`,
+      `libs/server/engine-queue/scratch-tree.test.ts`,
+      `libs/server/engine-queue/scratch-leftovers.test.ts`,
     ],
   },
   // The pin bump, the merge of main, a release's bump and its tag push with real git in a

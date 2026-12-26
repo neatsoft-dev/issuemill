@@ -1,6 +1,69 @@
 import { expect } from "@std/expect"
 import type { CommandSpawner, SpawnOptions } from "@spy4x/platform/server/run-command"
-import { scratchEnv, scrubbedRun, stepsOf } from "./scratch-tree.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
+import { join } from "@std/path"
+import { clearScratchTrees } from "./scratch-leftovers.ts"
+import {
+  inScratchTree,
+  runtimeScratchFiles,
+  scratchEnv,
+  type ScratchPorts,
+  scratchRoot,
+  scrubbedRun,
+  stepsOf,
+  type TreeSpec,
+} from "./scratch-tree.ts"
+
+/** Ports over real files in a temporary home, with every command answering success unrun. */
+async function withPorts(test: (ports: ScratchPorts, temps: () => Promise<string[]>) => unknown) {
+  const home = await Deno.makeTempDir()
+  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `code`) })
+  const ports: ScratchPorts = {
+    run: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
+    files: runtimeScratchFiles,
+    home,
+  }
+  try {
+    await test(
+      ports,
+      async () => (await runtimeScratchFiles.readDir(scratchRoot(home))).map((entry) => entry.name),
+    )
+  } finally {
+    await Deno.remove(home, { recursive: true })
+  }
+}
+
+const SPEC: TreeSpec = { repo: `o/shop`, fetch: [], refs: [], at: `HEAD`, fetchStep: `fetching` }
+
+Deno.test(`the folder of running work is kept from the clearing, and removed after the work`, async () => {
+  await withPorts(async (ports, temps) => {
+    const lines = await inScratchTree(
+      ports,
+      stepsOf(ports.run),
+      SPEC,
+      () => clearScratchTrees(ports),
+    )
+    expect(lines).toEqual([expect.stringMatching(/^kept the scratch folder .*: a live process/)])
+    expect(await temps()).toEqual([])
+  })
+})
+
+Deno.test(`a lock that fails stops the work and still removes the folder`, async () => {
+  await withPorts(async (ports, temps) => {
+    const held = () => Promise.resolve(null)
+    const thrown = () => Promise.reject(new Error(`no locks here`))
+    for (const [lock, reason] of [[held, /another process/], [thrown, /no locks here/]] as const) {
+      let worked = false
+      const work = () => Promise.resolve(worked = true)
+      const files = { ...ports.files, lock }
+      await expect(inScratchTree({ ...ports, files }, stepsOf(ports.run), SPEC, work))
+        .rejects.toThrow(reason)
+      expect(worked).toBe(false)
+      expect(await temps()).toEqual([])
+    }
+  })
+})
 
 /** The dispatcher's environment as the unit and its env file give it, values made up. */
 const DISPATCHER: Record<string, string> = {

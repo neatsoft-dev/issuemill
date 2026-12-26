@@ -18,7 +18,8 @@
  * `NTFY_URL` of the account tokens file, whose host the task appends to its network permission
  * with that of `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`). It reads the deploy
  * marker and hold (`deploy-marker.ts`) and starts and merges nothing while a deploy runs or holds
- * the engine. Under its unit's
+ * the engine. As it starts, it removes the scratch folders a killed one left in that folder
+ * (`scratch-leftovers.ts`). Under its unit's
  * watchdog it runs `systemd-notify` on polls outside a pass, at each pass start and every 10
  * minutes for the pass's first 2 hours. All beats stop while a merge chain part runs past 2 hours
  * ({@link watchdogBeat}, {@link loopDeps}). Once a day, before a pass, it sweeps the worktrees
@@ -43,6 +44,7 @@ import {
   claimItem,
   claimParked,
   claimPlan,
+  clearScratchTrees,
   type ConflictHold,
   dailyWorktreeSweep,
   deleteReleaseBranch,
@@ -306,6 +308,9 @@ export async function main(signal: AbortSignal): Promise<number> {
       run: scrubbedRun(processEnv),
       files: runtimeScratchFiles,
       home,
+    }
+    for (const line of await clearScratchTrees(scratch, signal)) {
+      console.error(`dispatcher: ${line}`)
     }
     const tick = {
       sql,

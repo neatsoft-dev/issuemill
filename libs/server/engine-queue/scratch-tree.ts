@@ -3,8 +3,8 @@
  * merge of main into a conflicting gate-passed PR (`merge-main.ts`). Every command runs through the
  * injected {@link ScratchRun}, each argument its own array element, never through a shell, and each
  * step has a deadline. The work happens in a detached worktree of the project's main checkout in a
- * fresh temporary folder, removed on every path, and a push is bounded, keeps the repository's
- * hooks and is never forced.
+ * fresh temporary folder, removed on every path (a killed process's by `scratch-leftovers.ts`),
+ * and a push is bounded, keeps the repository's hooks and is never forced.
  *
  * @module
  */
@@ -87,7 +87,14 @@ export interface ScratchFiles {
   mkdirp(path: string): Promise<void>
   makeTempDir(parent: string): Promise<string>
   removeTree(path: string): Promise<void>
+  /** A missing folder lists as empty. */
+  readDir(path: string): Promise<{ name: string; isDirectory: boolean; isFile: boolean }[]>
+  /** Takes `path`'s lock, or null when another holder has it; the kernel frees a dead holder's. */
+  lock(path: string): Promise<{ release(): Promise<void> } | null>
 }
+
+/** Where every scratch folder lives under `home`. */
+export const scratchRoot = (home: string) => join(home, STATE_DIR, `pins`)
 
 /** {@link ScratchFiles} over the runtime's file system. */
 export const runtimeScratchFiles: ScratchFiles = {
@@ -96,6 +103,8 @@ export const runtimeScratchFiles: ScratchFiles = {
   mkdirp: (path) => runtimeFileSystem.mkdirp(path),
   makeTempDir: (parent) => runtimeFileSystem.makeTempDir!(parent),
   removeTree: (path) => runtimeFileSystem.removeTree!(path),
+  readDir: (path) => runtimeFileSystem.readDir!(path),
+  lock: (path) => runtimeFileSystem.lock!(path),
 }
 
 /** What the work needs from the host. */
@@ -202,8 +211,9 @@ export interface Tree {
  * Runs `work` in a detached worktree of `spec.repo`'s main checkout at `spec.at`, after fetching
  * `spec.fetch`, in a fresh temporary folder under `<home>/.local/state/issuemill/pins`, the
  * one folder the dispatcher may write there for this. The worktree, the refs the fetch wrote and
- * the folder are removed on every path. Fetching into refs of its own, never `FETCH_HEAD`, keeps
- * it from racing another fetch in the shared checkout.
+ * the folder are removed on every path the process lives through; `clearScratchTrees` removes the
+ * folder and worktree of a killed one, told apart by the folder's lock. Fetching into refs of its
+ * own, never `FETCH_HEAD`, keeps it from racing another fetch in the shared checkout.
  */
 export async function inScratchTree<T>(
   ports: ScratchPorts,
@@ -213,13 +223,17 @@ export async function inScratchTree<T>(
 ): Promise<T> {
   const { run, files } = ports
   const main = checkoutOf(spec.repo)
-  const parent = join(ports.home, STATE_DIR, `pins`)
+  const parent = scratchRoot(ports.home)
   await files.mkdirp(parent)
   const temp = await files.makeTempDir(parent)
   const dir = join(temp, `tree`)
   const inMain = (...args: string[]) => [`git`, `-C`, main, ...args]
   let added = false
+  let lock: Awaited<ReturnType<ScratchFiles[`lock`]>> = null
   try {
+    // Held while the work runs, so `clearScratchTrees` leaves a live process's folder.
+    lock = await files.lock(join(temp, `lock`))
+    if (!lock) throw new StepStop(`another process holds the scratch folder's lock`)
     await steps.step(spec.fetchStep, inMain(`fetch`, `origin`, ...spec.fetch))
     await steps.step(`adding the worktree`, inMain(`worktree`, `add`, `--detach`, dir, spec.at))
     added = true
@@ -233,6 +247,7 @@ export async function inScratchTree<T>(
       await run(inMain(`update-ref`, `-d`, ref), { signal: timeout() }).catch(() => null)
     }
     await files.removeTree(temp).catch(() => null)
+    await lock?.release().catch(() => null)
     await run(inMain(`worktree`, `prune`), { signal: timeout() }).catch(() => null)
   }
 }
