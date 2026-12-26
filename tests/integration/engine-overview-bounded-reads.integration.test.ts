@@ -554,7 +554,10 @@ Deno.test(`the bounded slow-step read gives v_slow_steps' five slowest calls in 
   })
 })
 
-/** A session of `project` with one API call per cost, started `startedAt` s after {@link SINCE}. */
+/**
+ * A session of `project`, started `startedAt` s after {@link SINCE}, with one API call per cost, an
+ * hour apart, so each in a bin of its own.
+ */
 async function spent(
   sql: postgres.Sql,
   project: string,
@@ -565,7 +568,7 @@ async function spent(
   await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project, started_at)
     VALUES (${id}, ${id}, false, ${project},
       ${startedAt === null ? null : after(startedAt)})`
-  for (const cost of costs) await apiCall(sql, id, 0, cost)
+  for (const [hour, cost] of costs.entries()) await apiCall(sql, id, hour * 3600, cost)
 }
 
 Deno.test(`the spend read gives v_sessions' cost and session count by slug in a span`, async () => {

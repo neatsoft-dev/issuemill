@@ -38,9 +38,9 @@ const NOW = new Date(FIXTURE_NOW)
 
 /** A statement only that read sends, by the read's name. */
 const READS = {
-  "daily spend": /FROM v_sessions|engine_api_call_bins/,
+  "daily spend": /FROM v_sessions|engine_api_call_bins b/,
   stalls: /LAG\(at\) OVER/,
-  "spend by project": /SELECT SUM\(cost_micros\) AS micros FROM engine_api_calls/,
+  "spend by project": /SELECT SUM\(micros\) AS micros FROM engine_api_call_bins/,
   "time lost": /FROM (engine_)?lessons/,
   "slow steps": /t\.duration_ms >= COALESCE/,
   outcomes: /SELECT status, COUNT\(\*\)::int4 AS runs/,

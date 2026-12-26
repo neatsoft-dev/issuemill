@@ -52,7 +52,7 @@ right after another one changes nothing.
 | `engine_pr_stats`         | linked or run-named PR | `checked_at` takes the new time; the fields read from GitHub take its values, or keep theirs when it failed |
 
 Triggers on `engine_api_calls` keep `engine_api_call_bins`, each session's calls and cost per 15
-minutes, equal to the calls through every write. The overview's daily spend sums those bins.
+minutes, equal to the calls through every write. The overview's daily and project spend sum them.
 Transactions that write calls queue on one lock. The bins drift only when a write fires no
 triggers: with triggers disabled, or with `session_replication_role = replica`. To recount them:
 

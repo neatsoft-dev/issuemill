@@ -340,7 +340,16 @@ Deno.test(`the stall and run stats reads touch only the sessions they answer for
   })
 })
 
-Deno.test(`the spend read touches only the API calls of its span's sessions`, async () => {
+/** The rows of engine_api_calls read so far in `tx`, once its statistics are flushed. */
+async function apiCallsRead(tx: postgres.Sql): Promise<number> {
+  const [{ calls }] = await tx<{ calls: number }[]>`
+    SELECT COALESCE(SUM(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0)::float8 AS calls
+    FROM pg_stat_xact_user_tables
+    WHERE schemaname = current_schema() AND relname = 'engine_api_calls'`
+  return calls
+}
+
+Deno.test(`the spend read reads no API call, only sessions and their bins`, async () => {
   await withSchema(async (sql) => {
     // 3,000 sessions with 20 API calls each, 50 of them started in the span.
     await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project,
@@ -354,15 +363,17 @@ Deno.test(`the spend read touches only the API calls of its span's sessions`, as
       SELECT 'm' || n || '-' || i, 's' || n, ${ANCIENT}, 'opus', 1, 1, 0, 0, 0, 10
       FROM generate_series(0, 2999) n, generate_series(1, 20) i`
     await analyze(sql)
-    const spend = await rowsRead(sql, async (tx) => {
+    const { result, rows } = await rowsRead(sql, async (tx) => {
       await tx`SET LOCAL max_parallel_workers_per_gather = 0`
-      const result = await readSlugSpendIn(tx, { since: daysAgo(7), until: null })
+      const spend = await readSlugSpendIn(tx, { since: daysAgo(7), until: null })
       await tx`SELECT pg_stat_force_next_flush()`
-      return result
+      return { spend, calls: await apiCallsRead(tx) }
     })
-    expect(spend.result).toEqual([{ project: `p`, micros: 10_000, sessions: 50 }])
-    // The 3,000 sessions once and the 50 recent ones' 1,000 calls. `v_sessions` sums all 60,000.
-    expect(spend.rows).toBeLessThan(6_000)
+    expect(result.spend).toEqual([{ project: `p`, micros: 10_000, sessions: 50 }])
+    expect(result.calls).toBe(0)
+    // The 3,000 sessions once and the 50 recent ones' bins: 3,050 measured. All 3,000 bins would
+    // make 6,000. `v_sessions` sums all 60,000 calls.
+    expect(rows).toBeLessThan(4_000)
   })
 })
 
@@ -385,11 +396,7 @@ Deno.test(`the session spend read reads no API call, only sessions and bins`, as
       await tx`SET LOCAL max_parallel_workers_per_gather = 0`
       const sessions = await readSessionSpend(tx, { since: daysAgo(7), until: null })
       await tx`SELECT pg_stat_force_next_flush()`
-      const [{ calls }] = await tx<{ calls: number }[]>`
-        SELECT COALESCE(SUM(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0)::float8 AS calls
-        FROM pg_stat_xact_user_tables
-        WHERE schemaname = current_schema() AND relname = 'engine_api_calls'`
-      return { sessions, calls }
+      return { sessions, calls: await apiCallsRead(tx) }
     })
     expect(result.sessions.map((session) => session.micros)).toEqual(Array(50).fill(200))
     // The 3,000 sessions twice (once for their kind) and the 6,000 bins once: 12,008 measured.
