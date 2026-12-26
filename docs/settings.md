@@ -193,8 +193,8 @@ The worker sends the mail, such as sign-in and password reset codes.
 
 ## Contact page
 
-Where each message from the website's [contact page](contact.md) goes. The mail uses the settings
-above.
+Where each message from the website's [contact page](contact.md) goes, and how many it accepts. The
+mail uses the settings above.
 
 | Variable        | What it does                                                                                                                   | Example | Guide                     |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------- | ------------------------- |
@@ -202,6 +202,7 @@ above.
 | `CONTACT_NTFY_URL` | The ntfy server each contact page message is pushed to. Empty takes `ALERT_NTFY_URL`; both empty send no push. | empty | [Contact page](contact.md) |
 | `CONTACT_NTFY_TOPIC` | Its topic. Empty takes `ALERT_NTFY_TOPIC`. | empty | [Contact page](contact.md) |
 | `CONTACT_NTFY_TOKEN` | Its access token. Empty takes `ALERT_NTFY_TOKEN`. | empty | [Contact page](contact.md) |
+| `CONTACT_MESSAGES_PER_HOUR` | Messages accepted an hour from one client address, 1 or more. Empty: 5. | empty | [Contact page](contact.md) |
 
 ## Billing
 

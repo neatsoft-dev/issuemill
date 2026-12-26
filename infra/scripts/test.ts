@@ -78,13 +78,15 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/release-tag.test.ts`,
       `apps/api/services/db-direct.test.ts`,
       `apps/api/services/cache.test.ts`,
+      `apps/api/services/config.test.ts`,
     ],
   },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
-  // The cache's test starts the API's cache module in a child `deno` against a fake local Valkey.
+  // The cache's test starts the API's cache module in a child `deno` against a fake local Valkey,
+  // and the config's test loads the config in one.
   {
     flags: [`--allow-net=127.0.0.1`, `--allow-run`, `--allow-read`],
-    paths: [`apps/api/services/cache.test.ts`],
+    paths: [`apps/api/services/cache.test.ts`, `apps/api/services/config.test.ts`],
   },
   // postgres.js reads a PG* variable for each of its options when it builds a client, which the
   // host pool's test does without connecting.

@@ -67,6 +67,8 @@ export const envSchema = type({
   "OPERATION_QUERIES_PER_MINUTE?": "string",
   "GUEST_OPERATION_COMMANDS_PER_MINUTE?": "string",
   "GUEST_OPERATION_QUERIES_PER_MINUTE?": "string",
+  /** Contact page messages accepted an hour per client address (docs/contact.md): 5 when empty. */
+  "CONTACT_MESSAGES_PER_HOUR?": "string",
   /**
    * Dictating a Chat draft (docs/engine-runs.md, "Dictation"): off while the key is unset or
    * empty. The base URL, model and cleanup model fall back to Groq's, when unset or empty.

@@ -64,8 +64,11 @@ website's). `servers/mini/configs/newt/README.md` lists the steps outside that r
 
 Every request reaches the API from the same address, because no hop carries the client's own, so
 the per-address rate limits are one budget for every visitor
-([#64](https://github.com/spy4x/ringmaster/issues/64)). The password sign-in keeps the owner
-out of that budget, and out of the lock on their name that strangers' wrong passwords set off: a
+([#64](https://github.com/spy4x/ringmaster/issues/64)). The contact form's limit is one such
+budget, so it is set higher here ([contact.md](contact.md#what-happens-on-send)).
+
+The password sign-in keeps the owner out of the shared sign-in budget, and out of the lock on
+their name that strangers' wrong passwords set off: a
 right password leaves a signed device cookie for that login, and the browser's later sign-ins to it
 spend a budget of their own, 10 attempts in 15 minutes per device
 ([#77](https://github.com/spy4x/ringmaster/issues/77), `apps/api/services/sign-in-device.ts`).

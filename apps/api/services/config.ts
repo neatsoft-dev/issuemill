@@ -1,4 +1,5 @@
 import { ATTACHMENT_UPLOAD_BUDGET } from "@domain/notes"
+import { CONTACT_MESSAGES_PER_IP } from "../middlewares/contact-rate-limit.ts"
 import { OPERATION_BUDGET, type OperationBudget } from "../middlewares/operation-rate-limits.ts"
 import { processEnv } from "@spy4x/platform/server/process"
 import { isSpaOn, readApiEnv } from "./config-env.ts"
@@ -83,6 +84,12 @@ export class Config {
       OPERATION_BUDGET.guestQueries,
     ),
   }
+  /** Contact page messages one client address may send an hour (docs/contact.md). */
+  contactMessagesPerHour = wholeNumber(
+    "CONTACT_MESSAGES_PER_HOUR",
+    env.CONTACT_MESSAGES_PER_HOUR,
+    CONTACT_MESSAGES_PER_IP,
+  )
   rateLimiter = {
     windowMs: env.RATE_LIMITER_WINDOW_MS,
     strictLimit: env.RATE_LIMITER_STRICT_LIMIT,

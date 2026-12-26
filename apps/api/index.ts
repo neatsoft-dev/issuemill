@@ -782,6 +782,7 @@ app.route(
       store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
       onStoreError: (error) =>
         log(`contact rate limit store failed, letting the message through: ${error}`),
+      limit: config.contactMessagesPerHour,
     }),
     store: (message) => storeContactMessage(sql, message),
     log,

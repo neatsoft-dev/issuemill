@@ -793,6 +793,8 @@ services:
       - OPERATION_QUERIES_PER_MINUTE=${OPERATION_QUERIES_PER_MINUTE:-}
       - GUEST_OPERATION_COMMANDS_PER_MINUTE=${GUEST_OPERATION_COMMANDS_PER_MINUTE:-}
       - GUEST_OPERATION_QUERIES_PER_MINUTE=${GUEST_OPERATION_QUERIES_PER_MINUTE:-}
+      # Contact page messages accepted an hour per client address (docs/contact.md): empty for 5.
+      - CONTACT_MESSAGES_PER_HOUR=${CONTACT_MESSAGES_PER_HOUR:-}
       # The Telegram bot (docs/telegram.md): off while the token is unset. Only the API takes the
       # webhook, so only it receives the webhook secret.
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
