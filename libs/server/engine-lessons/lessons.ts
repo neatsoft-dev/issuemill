@@ -42,7 +42,7 @@ export const LESSON_KINDS: Readonly<Record<string, string>> = {
   "slow-implementer": `an implementer took much longer than the work needed`,
   "slow-review": `a review took much longer than the diff needed`,
   "slow-test": `a test, end-to-end or check run took too long`,
-  "rejected-review": `a reviewer's needs-fix verdict, a false claim in the PR included`,
+  "rejected-review": `a reviewer's needs-fix verdict, one over wording alone included`,
   "design-fix-round": `a design reviewer's needs-fix verdict`,
   "false-finding": `a reviewer flagged something that was not a defect`,
   "wrong-brief": `the issue or brief was wrong, too big or missing a fact`,

@@ -64,6 +64,22 @@ sign-in, permissions, secrets, payments, webhooks, uploads, raw SQL or what a ho
 - `needs-fix` → send the cause back to the implementer, then have the reviewer check the fix. At
   most three `needs-fix` verdicts per pull request; after that leave it open with a comment on
   what is left.
+- A wrong or unclear sentence in documentation, a comment, a commit message or the pull request
+  body never fails a review, unless following it as an instruction would lose data, open a security
+  hole or break a deploy. A `needs-fix` whose every cause is such wording counts as a pass. A
+  refuted `Mutation:` line is not wording: the test it names catches nothing, so it always fails.
+- The reviewer lists such sentences under **Wording to correct**. Fix one in the pull request body
+  by editing the body. Post the others as one comment before the merge, in this shape, and push no
+  commit, ask for no new review and file no issue for wording alone:
+
+  ```
+  <!-- agent -->
+  <!-- wording-findings -->
+  ### Wording to correct
+
+  - `<file>:<line>`: <the correct text>
+  ```
+
 - `pass` → comment on the pull request once per passed head commit, starting `<!-- agent -->`,
   with `Reviewer gate passed on <full head commit>.` and the marker
   `<!-- gate-passed <full head commit> -->` (the full 40-character hash). Issuemill reads that
