@@ -2,8 +2,9 @@
  * The daily digests (spy4x/ringmaster-next#340): the list of what the lead reported each night,
  * newest first, 30 at a time with "Show more", and one digest's page with its whole text. `j`/`k`
  * and Enter move through the list's rows and open one; on a digest's page `[` opens the older
- * digest and `]` the newer. The text is agent text: it stays escaped text on its own lines, and only
- * an address of a GitHub issue or pull request becomes a link.
+ * digest and `]` the newer. Both are agent text, never HTML. The summary renders formatted
+ * through `AgentText`; the full text stays escaped text on its own lines, and there only an address
+ * of a GitHub issue or pull request becomes a link.
  *
  * @module
  */
@@ -426,7 +427,12 @@ function DigestBody(
       {digest.summary
         ? (
           <div data-e2e="digest-summary">
-            <AgentText text={digest.summary} class="border-s-2 border-strong ps-4 font-medium" />
+            {/* Inline: its root takes the text's direction, so the line stays on the text's side. */}
+            <AgentText
+              as="span"
+              class="block border-s-2 border-strong ps-4 font-medium"
+              text={digest.summary}
+            />
           </div>
         )
         : null}

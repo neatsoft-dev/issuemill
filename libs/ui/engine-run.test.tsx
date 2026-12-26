@@ -534,6 +534,77 @@ describe(`run page text`, () => {
   })
 })
 
+describe(`a run's formatted texts`, () => {
+  const window = new Window()
+  afterAll(() => window.happyDOM.close())
+
+  /** The page's markup as elements, so a test reads tags and their text. */
+  const dom = (run: Partial<EngineRunPage>) => {
+    const element = window.document.createElement(`div`)
+    element.innerHTML = html({ run: page(run) })
+    return element
+  }
+  const texts = (element: ReturnType<typeof dom>, selector: string) =>
+    [...element.querySelectorAll(selector)].map((found) => found.textContent)
+
+  /** `name` in bold, the mark each text below is looked up by. */
+  const bold = (name: string) => `**${name}**`
+  const BLOCKS = [`summary`, `handoff`, `needsOwner`, `alert`, `goodNews`] as const
+
+  it(`formats bold, a list and inline code in a run's summary`, () => {
+    const summary = `**Fixed** it:\n\n- the \`sync\`\n- the test`
+    const shown = dom({ report: { ...REPORT, summary } })
+    expect(texts(shown, `strong`)).toContain(`Fixed`)
+    expect(texts(shown, `li`)).toEqual(expect.arrayContaining([`the sync`, `the test`]))
+    expect(texts(shown, `code`)).toEqual([`sync`])
+  })
+
+  it(`formats each report text in paragraphs, and each one-line text inline`, () => {
+    const shown = dom({
+      mode: RunMode.Plan,
+      report: {
+        ...REPORT,
+        ...Object.fromEntries(BLOCKS.map((field) => [field, bold(field)])),
+        noticed: [bold(`noticed`)],
+        relations: [
+          { from: `a/b#1`, to: `a/b#2`, kind: `blocked_by`, reason: bold(`reason`) },
+        ],
+      },
+      lessons: [{ at: NOW, kind: `ci`, detail: bold(`lesson`), minutes: null }],
+      events: [{ at: NOW, kind: `note`, detail: bold(`note`) }],
+    })
+    expect(texts(shown, `p > strong`).sort()).toEqual([...BLOCKS, `lesson`].sort())
+    expect(texts(shown, `span > strong`).sort()).toEqual([`note`, `noticed`, `reason`])
+  })
+
+  it(`keeps every mark of the injection, the run's names and the owner's own words`, () => {
+    const marked = (name: string) => `**${name}** _x_ \`y\``
+    const words = [`injection`, `model`, `title`, `activity`, `kind`, `message`, `event`]
+    const shown = dom({
+      model: marked(`model`),
+      title: marked(`title`),
+      activity: marked(`activity`),
+      report: { ...REPORT, injection: marked(`injection`) },
+      lessons: [{ at: NOW, kind: marked(`kind`), detail: `Slow.`, minutes: null }],
+      events: [{ at: NOW, kind: `odd`, detail: marked(`event`) }],
+      messages: [{ ...MESSAGE, text: marked(`message`) }],
+    })
+    for (const word of words) expect(shown.textContent).toContain(marked(word))
+    expect(shown.querySelectorAll(`strong`).length).toBe(0)
+  })
+
+  it(`shows markup and a javascript: address in a report as plain text, with no link`, () => {
+    const hostile =
+      `<a href="javascript:alert(1)">click</a> <img src=x onerror=alert(1)> javascript:alert(2) ` +
+      `[x](javascript:alert(1))`
+    const shown = dom({ report: { ...REPORT, summary: hostile, noticed: [hostile] } })
+    expect(texts(shown, `p`)).toContain(hostile)
+    expect(texts(shown, `li`)).toContain(hostile)
+    expect(shown.querySelector(`img, a[href^="javascript"]`)).toBeNull()
+    expect(texts(shown, `a`).filter((label) => label === `click` || label === `x`)).toEqual([])
+  })
+})
+
 describe(`EngineRunScreen in a browser`, () => {
   const window = new Window({ url: `http://app.localhost/` })
   const own = {
@@ -1196,7 +1267,7 @@ describe(`EngineRunScreen in a browser`, () => {
 
   it(`gives the draft back to copy once the run ends under the form, with focus on it`, async () => {
     const copied: string[] = []
-    const { props } = messageCalls({ messageOpen: true, messageDraft: ` Hold on ` })
+    const { props } = messageCalls({ messageOpen: true, messageDraft: ` Hold **on** ` })
     const root = await mount({ run: STOPPABLE, ...props, onCopyDraft: (t) => copied.push(t) })
     field()!.blur()
     await rerender(root, {
@@ -1208,8 +1279,9 @@ describe(`EngineRunScreen in a browser`, () => {
     const notice = button(`engine-run-message-ended`)
     expect(document.activeElement === notice).toBe(true)
     expect(notice.textContent).toContain(`The run ended before you sent this.`)
+    expect(notice.textContent).toContain(`Hold **on**`)
     await act(() => void click(button(`engine-run-message-copy`)))
-    expect(copied).toEqual([`Hold on`])
+    expect(copied).toEqual([`Hold **on**`])
   })
 
   it(`says the message was sent, then delivered, in the form's live region`, async () => {

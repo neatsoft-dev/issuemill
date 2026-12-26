@@ -321,11 +321,75 @@ describe(`one chat`, () => {
 
   it(`shows markup and a javascript: address in an answer as plain text, with no link`, async () => {
     const text =
-      `<a href="javascript:alert(1)">click</a> <img src=x onerror=alert(1)> javascript:alert(2)`
+      `<a href="javascript:alert(1)">click</a> <img src=x onerror=alert(1)> javascript:alert(2) ` +
+      `[x](javascript:alert(1))`
     await mount(oneChat({ chat: chat([answer({ text })]) }))
     const shown = one(`chat-answer-text`)!
     expect(shown.textContent).toBe(text)
     expect(shown.querySelector(`a, img`)).toBeNull()
+  })
+
+  it(`formats bold, a list and inline code in an answer`, async () => {
+    const text = `**Two** causes:\n\n- slow \`deno task check\`\n- a flaky test`
+    await mount(oneChat({ chat: chat([answer({ text })]) }))
+    const shown = one(`chat-answer-text`)!
+    expect(shown.querySelector(`strong`)?.textContent).toBe(`Two`)
+    expect([...shown.querySelectorAll(`li`)].map((li) => li.textContent)).toEqual([
+      `slow deno task check`,
+      `a flaky test`,
+    ])
+    expect(shown.querySelector(`code`)?.textContent).toBe(`deno task check`)
+  })
+
+  it(`links a pull request address inside a sentence, its full stop or bracket outside`, async () => {
+    const text = `Opened https://github.com/a/b/pull/3. See (https://github.com/a/c/pull/4).`
+    await mount(oneChat({ chat: chat([answer({ text })]) }))
+    const shown = one(`chat-answer-text`)!
+    const links = [...shown.querySelectorAll(`a`)]
+    expect(links.map((a) => [a.textContent, a.getAttribute(`href`)])).toEqual([
+      [`b#3`, `https://github.com/a/b/pull/3`],
+      [`c#4`, `https://github.com/a/c/pull/4`],
+    ])
+    expect(shown.textContent).toBe(`Opened b#3. See (c#4).`)
+  })
+
+  it(`leaves every other address, and one inside inline code, as text with no link`, async () => {
+    for (
+      const text of [
+        `https://evil.test/?u=https://github.com/a/b/pull/3`,
+        `https://github.com/a/b/pull/3/files`,
+        `https://github.com/a/b/pull/3.diff`,
+        `https://github.com/a/b/pull/3#discussion_r1`,
+        `https://github.com/a/b/issues/3`,
+        `https://github.com.evil.test/a/b/pull/3`,
+        `\`https://github.com/a/b/pull/3\``,
+      ]
+    ) {
+      await mount(oneChat({ chat: chat([answer({ text })]) }))
+      const shown = one(`chat-answer-text`)!
+      expect(shown.textContent).toBe(text.replaceAll(`\``, ``))
+      expect(shown.querySelector(`a`)).toBeNull()
+    }
+  })
+
+  it(`keeps every *, _ and backtick of the question and of a tool call`, async () => {
+    const detail = `ls **/*.ts __tests__ \`x\``
+    const asked = chat([answer({ tools: [{ at: `2026-11-29T10:00:30.000Z`, detail }] })])
+    asked.turns[0].text = `Why **now**, _really_ \`x\`?`
+    await mount(oneChat({ chat: asked }))
+    expect(one(`chat-question`)!.textContent).toContain(asked.turns[0].text)
+    await act(() => one(`chat-tools`)!.querySelector(`summary`)!.click())
+    expect(one(`chat-tools`)!.querySelector(`li`)!.textContent).toBe(detail)
+  })
+
+  it(`draws a blank answer, and the API's longest one of addresses or stars, without a link`, async () => {
+    const address = `https://github.com/a/b/pull/`
+    for (const text of [` \n `, address.repeat(715).slice(0, 20_000), `*`.repeat(20_000)]) {
+      await mount(oneChat({ chat: chat([answer({ text })]) }))
+      const shown = one(`chat-answer-text`)!
+      expect(shown.textContent).toBe(text.trim())
+      expect(shown.querySelector(`a`)).toBeNull()
+    }
   })
 
   it(`shows each answer with its cost, a link to its run and its tool calls collapsed`, async () => {

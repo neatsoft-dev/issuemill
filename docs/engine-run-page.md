@@ -183,8 +183,13 @@ Everything the run wrote is untrusted. Its answer (`runs.result`) is checked fie
 arktype, and a malformed field is left out. Each text keeps at most 20,000 characters, a list at
 most 50 entries, the timeline the newest 500 events, and the lessons and relations 100 each. The
 timeline's details are at most 200,000 characters together, counted before other groups' issues are
-replaced: the oldest events that do not fit are left out, for every reader. A pull request links only when it is a GitHub one (`https://github.com/<owner>/<repo>/pull/<n>`),
-and the run's text renders as plain text, never as markup or a link.
+replaced. Every reader sees only the newest events that fit.
+
+The run's text never renders as HTML. Reports, lessons, notes and reasons show bold text, lists
+and code. Only GitHub pull request addresses (`https://github.com/<owner>/<repo>/pull/<n>`)
+become links, shown as `repo#n` in a sentence. Commands, names, the owner's own words and a quoted
+injection appear exactly as written. Chat answers and questions follow the same split
+(`AgentText`, `libs/ui/engine-parts.tsx`).
 
 ## Issues of other groups
 

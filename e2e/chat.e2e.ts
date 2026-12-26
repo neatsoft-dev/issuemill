@@ -79,7 +79,9 @@ test.describe("the chat", () => {
       const answered = await request.post(`${appBase}/api/test/engine-chat/answer`, {
         data: {
           turnId,
-          summary: `It waited on CI for 40 minutes.`,
+          summary: `It waited on CI for 40 minutes.\n\n**Two** causes:\n\n` +
+            `- a slow \`deno task check\`\n- a flaky test\n\n` +
+            `Log: https://example.com/${`a`.repeat(150)}`,
           costMicros: 420_000,
           tool: `Read the runs table`,
         },
@@ -88,6 +90,16 @@ test.describe("the chat", () => {
       await expect(turn.locator("[data-e2e=chat-answer-text]")).toContainText(
         `It waited on CI for 40 minutes.`,
       )
+      const answerText = turn.locator("[data-e2e=chat-answer-text]")
+      await expect(answerText.locator(`strong`)).toBeVisible()
+      await expect(answerText.locator(`li`).first()).toBeVisible()
+      await expect(answerText.locator(`code`)).toBeVisible()
+      expect(
+        await page.evaluate(() =>
+          document.documentElement.scrollWidth - document.documentElement.clientWidth
+        ),
+        `a formatted answer scrolls sideways at 390 px`,
+      ).toBeLessThanOrEqual(0)
       await expect(turn.locator("[data-e2e=chat-answer-cost]")).toHaveText(`$0.42`)
       const tools = turn.locator("[data-e2e=chat-tools]")
       await expect(tools).not.toHaveAttribute(`open`)

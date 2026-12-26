@@ -1,8 +1,9 @@
 /**
  * One run's page (docs/engine-run-page.md): its status and figures, its report, its timeline and
  * its facts, read from the old engine's mirror. A section or a fact with nothing to show is left
- * out. Every text the run wrote is untrusted and renders through `AgentText`; only issue
- * references and GitHub PR addresses become links.
+ * out. Every text the run wrote is untrusted and renders through `AgentText`, formatted when it is
+ * prose and verbatim when it is a name, a command or quoted hostile text; only issue references and
+ * GitHub PR addresses become links.
  *
  * @module
  */
@@ -751,7 +752,7 @@ function Status(
   const showCost = run.costMicros !== null && !(running && run.costMicros === 0)
   const figures: ComponentChildren[] = [
     projectLabel(run.project),
-    run.model ? <AgentText key="model" as="span" text={run.model} /> : null,
+    run.model ? <AgentText key="model" as="span" verbatim text={run.model} /> : null,
     <span key="started">
       <Rich
         parts={t.parts(`RunPage.started`, { when: when(run.startedAt) })}
@@ -789,7 +790,7 @@ function Status(
           <p data-e2e="engine-run-activity">
             <span class="font-medium">{t.t(`RunPage.now`)}</span>
             {` `}
-            <AgentText as="span" text={run.activity} />
+            <AgentText as="span" verbatim text={run.activity} />
           </p>
         )
         : null}
@@ -812,7 +813,7 @@ function Part(
   return <Section title={title} description={lead}>{children}</Section>
 }
 
-/** A list of the run's own lines, each escaped. */
+/** A list of the run's own lines, each formatted inline. */
 function TextList({ items }: { items: string[] }): JSX.Element {
   return (
     <ul class="flex list-disc flex-col gap-1 ps-6">
@@ -839,7 +840,7 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
         ? (
           <Notice tone="danger" title={t.t(`RunPage.injectionTitle`)}>
             <p class="mb-1 text-sm">{t.t(`RunPage.injectionLead`)}</p>
-            <AgentText text={r.injection} />
+            <AgentText verbatim text={r.injection} />
           </Notice>
         )
         : null}
@@ -928,11 +929,12 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
       {run.lessons.length
         ? (
           <Part title={t.t(`RunPage.lessons`)}>
-            <ul class="flex flex-col gap-3">
+            <ul class="flex flex-col gap-6">
               {run.lessons.map((lesson, i) => (
                 <li key={i} class="flex flex-col gap-1">
                   <AgentText
                     as="span"
+                    verbatim
                     class="text-xs text-muted"
                     text={[
                       lesson.kind,
@@ -1056,7 +1058,7 @@ function facts(
           <span class="wrap-anywhere" data-e2e="engine-run-issue">
             <IssueLink issue={run.issue} />
             {run.title ? ` ` : null}
-            {run.title ? <AgentText as="span" text={run.title} /> : null}
+            {run.title ? <AgentText as="span" verbatim text={run.title} /> : null}
           </span>
         ),
       }
@@ -1208,7 +1210,7 @@ function EndedDraft(props: { draft: string; onCopy?: (text: string) => void }): 
         : undefined}
       data-e2e="engine-run-message-ended"
     >
-      <AgentText text={props.draft.trim()} />
+      <AgentText verbatim text={props.draft.trim()} />
     </Notice>
   )
 }
@@ -1263,7 +1265,7 @@ function messageItem(
     when: when(message.sentAt),
     description: (
       <>
-        <AgentText as="span" class="block" text={message.text} />
+        <AgentText as="span" verbatim class="block" text={message.text} />
         <span class="block text-muted" data-e2e="engine-run-message-status">{status}</span>
       </>
     ),
@@ -1290,6 +1292,7 @@ function timelineItem(
     description: note || event.kind === `stop` ? null : (
       <AgentText
         as="span"
+        verbatim
         text={event.kind === `end` ? endedLine(event.detail, t) : event.detail}
       />
     ),

@@ -247,13 +247,15 @@ describe(`a digest's page`, () => {
     expect(phoneCopy?.className.split(/\s+/)).toContain(`min-w-11`)
   })
 
-  it(`shows the summary first, as plain text, and nothing when there is none`, async () => {
+  it(`shows the summary first, its lines and tags as text, and nothing when there is none`, async () => {
     const summary = `Merged 2 issues.\n<b>spy4x/seed#1</b> needs you.`
     await draw(<DigestScreen {...pageProps({ digest: page(2, { summary }) })} />)
     const shown = one(`digest-summary`)
-    expect(shown?.textContent).toBe(summary)
+    expect(shown?.textContent).toBe(`Merged 2 issues.<b>spy4x/seed#1</b> needs you.`)
+    expect(shown?.querySelectorAll(`br`).length).toBe(1)
     expect(shown?.querySelector(`b, a`)).toBeNull()
-    expect(shown?.querySelector(`p`)?.getAttribute(`dir`)).toBe(`auto`)
+    // The line beside the summary follows the text's direction, not the page's.
+    expect(shown?.querySelector(`.border-s-2`)?.getAttribute(`dir`)).toBe(`auto`)
     const first = [
       ...document.querySelectorAll(`[data-e2e=digest-summary], [data-e2e=digest-text]`),
     ]

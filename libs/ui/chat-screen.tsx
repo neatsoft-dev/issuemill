@@ -3,7 +3,8 @@
  * read-only run answers. {@link NewChatScreen} asks the first question in the context the owner
  * picks; {@link ChatScreen} shows one chat, each answer with its cost and its run, and asks
  * follow-ups. Both open the chats asked in last on demand. Every text a run wrote, and every
- * question, is untrusted and renders through `AgentText`.
+ * question, is untrusted and renders through `AgentText`: an answer formatted, a question and a
+ * tool call verbatim.
  *
  * @module
  */
@@ -525,7 +526,7 @@ function Turn(
         <div class="max-w-[85%] rounded-lg bg-selected-soft px-4 py-3" data-e2e="chat-question">
           <span class="sr-only">{t.t(`Chat.youAsked`)}</span>
           {turn.image ? <TurnImage src={imageSrc(turn.image.id)} /> : null}
-          <AgentText text={turn.text} />
+          <AgentText verbatim text={turn.text} />
         </div>
         <time dir="auto" class="text-xs text-muted" dateTime={turn.askedAt}>
           {format.time(turn.askedAt)}
@@ -700,7 +701,7 @@ function ToolCalls({ tools }: { tools: ChatAnswer[`tools`] }): JSX.Element {
           <ol class="mt-2 flex flex-col gap-1 border-s border-subtle ps-3">
             {tools.map((tool, index) => (
               <li key={`${tool.at}-${index}`} class="text-muted">
-                <AgentText as="span" text={tool.detail} />
+                <AgentText as="span" verbatim text={tool.detail} />
               </li>
             ))}
           </ol>

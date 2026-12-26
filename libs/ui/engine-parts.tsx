@@ -1,7 +1,7 @@
 /**
  * The small pieces the dashboard and a run's page share: links to GitHub, a status mark and the
- * run's own text. Every text a run wrote renders through {@link AgentText}; only an issue
- * reference and GitHub PR addresses become links.
+ * run's own text. Every text a run wrote renders through {@link AgentText}, formatted or verbatim,
+ * never as HTML; only an issue reference and GitHub PR addresses become links.
  *
  * @module
  */
@@ -12,6 +12,7 @@ import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { isolate } from "@spy4x/preact-ui/bdi"
+import { MarkdownText } from "@spy4x/preact-ui/markdown-text"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import { Progress } from "@spy4x/preact-ui/progress"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
@@ -253,16 +254,37 @@ export function InlineLinks(
 }
 
 /**
- * Text a run wrote (its report, notes, lessons): escaped like any text, kept on its own lines and
- * broken anywhere, so a long address never widens the page. It never becomes markup or a link.
+ * A GitHub pull request address inside a sentence: it starts the text or follows whitespace, a
+ * bracket or a quote, and ends after its number, so an address that carries one, or goes on past
+ * it, is not taken. The group keeps each address in `split`'s result.
+ */
+const PR_IN_TEXT =
+  /(?<=^|[\s([<"'])(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)(?![\w/?#%&=:@-]|\.\w)/g
+
+/** `text` with each pull request address in it as a {@link PrLink}. */
+const linkPrs = (text: string) =>
+  text.split(PR_IN_TEXT).map((part, i) => i % 2 ? <PrLink key={i} url={part} /> : part)
+
+/**
+ * Text a run wrote, never HTML. By default it is formatted ({@link MarkdownText}: bold, lists,
+ * code), in blocks, or inline with `as="span"`, and a pull request address becomes a link.
+ * `verbatim` is for text that is not markdown (commands, names, the owner's words, quoted hostile
+ * text): every character shows as written, on its own lines, with no link. Both break anywhere, so
+ * a long address never widens the page.
  */
 export function AgentText(
-  { text, as: Tag = `p`, class: className = `` }: {
+  { text, as: Tag = `div`, verbatim = false, class: className = `` }: {
     text: string
-    as?: `p` | `span`
+    as?: `div` | `span`
+    verbatim?: boolean
     class?: string
   },
 ): JSX.Element {
+  if (!verbatim) {
+    return (
+      <MarkdownText text={text} inline={Tag === `span`} renderText={linkPrs} class={className} />
+    )
+  }
   return (
     <Tag class={`whitespace-pre-wrap wrap-anywhere ${className}`.trim()} dir="auto">{text}</Tag>
   )
@@ -273,5 +295,5 @@ export function PrLink({ url }: { url: string }): JSX.Element {
   const link = prLink(url)
   return link
     ? <a class={LINK} href={link.href}>{link.label}</a>
-    : <AgentText as="span" text={url} />
+    : <AgentText as="span" verbatim text={url} />
 }
