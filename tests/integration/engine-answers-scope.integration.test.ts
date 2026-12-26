@@ -169,10 +169,10 @@ Deno.test(`an answer with no scope, the host's, is stored for a project of any g
   })
 })
 
-/** A decision of project `shop` on its blocked item, its one option `label`; answers its id. */
-async function shopDecision(sql: postgres.Sql, label: string): Promise<string> {
+/** A decision of project `shop` on its blocked item, its options `labels`; answers its id. */
+async function shopDecision(sql: postgres.Sql, ...labels: string[]): Promise<string> {
   const id = uuidV7()
-  const options = [{ label, detail: `` }]
+  const options = labels.map((label) => ({ label, detail: `` }))
   await sql`INSERT INTO asks (id, project, issue, source, kind, question, options, created_at)
     VALUES (${id}, 'shop', ${ISSUE}, 'ask:session', 'decision', 'Which first?', ${
     sql.json(options)
@@ -193,7 +193,7 @@ async function shopAdministrator(sql: postgres.Sql): Promise<number> {
 Deno.test(`an option whose label the run's page shortened is answered by that label, and stored in full (#2045)`, async () => {
   const label = `Wait for acme/site#6`
   const cut = `Wait for another group's issue`
-  for (const optionLabel of [cut, label, undefined]) {
+  for (const optionLabel of [cut, undefined]) {
     await withSchema(async (sql, app) => {
       const admin = await shopAdministrator(sql)
       const askId = await shopDecision(sql, label)
@@ -204,7 +204,7 @@ Deno.test(`an option whose label the run's page shortened is answered by that la
       })
       expect(response.status).toBe(200)
       // A page that sent no label is not told the full one.
-      expect((await response.json()).option).toBe(optionLabel ?? cut)
+      expect((await response.json()).option).toBe(cut)
       const { answers, audit } = await written(sql)
       expect(answers[0].option_label).toBe(label)
       expect(audit[0].details.option).toBe(label)
@@ -278,6 +278,34 @@ Deno.test(`a label that is neither the option's nor its shortened form is refuse
     const input = { askId, option: 0, optionLabel: `Wait for another group's issue` }
     expect(await answerRow(app, input, host, null)).toEqual({ outcome: `option_invalid` })
     expect(await written(sql)).toEqual({ answers: [], audit: [] })
+  })
+})
+
+Deno.test(`a right guess of a hidden label gets the same reply as a wrong one and writes nothing (#2095)`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await shopAdministrator(sql)
+    const askId = await shopDecision(sql, `Wait for acme/site#6`)
+    const reply = async (optionLabel: string) => {
+      const response = await api(app, admin).answer({ askId, option: 0, optionLabel })
+      return { status: response.status, body: await response.json() }
+    }
+    const right = await reply(`Wait for acme/site#6`)
+    expect(right.status).toBe(400)
+    expect(right).toEqual(await reply(`Wait for acme/site#7`))
+    expect(await written(sql)).toEqual({ answers: [], audit: [] })
+  })
+})
+
+Deno.test(`an option is answered by its numbered label when another's is cut to the same text (#2095)`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await shopAdministrator(sql)
+    const askId = await shopDecision(sql, `Wait for acme/site#7`, `Wait for acme/site#6`)
+    const answer = (optionLabel: string) =>
+      api(app, admin).answer({ askId, option: 0, optionLabel })
+    expect((await answer(`Wait for another group's issue (1)`)).status).toBe(400)
+    const response = await answer(`Wait for another group's issue (2)`)
+    expect((await response.json()).option).toBe(`Wait for another group's issue (2)`)
+    expect((await written(sql)).answers[0].option_label).toBe(`Wait for acme/site#7`)
   })
 })
 

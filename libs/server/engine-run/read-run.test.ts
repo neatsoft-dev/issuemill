@@ -3,7 +3,13 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { PushKind } from "@server/engine-pushes/+lib.ts"
 import { RunEventKind } from "@server/engine-runs/run.ts"
-import { type RunPageRow, timelineDetail, toRunPage } from "./read-run.ts"
+import {
+  leadingEvents,
+  MAX_EVENTS_TEXT,
+  type RunPageRow,
+  timelineDetail,
+  toRunPage,
+} from "./read-run.ts"
 
 const NOW = new Date(`2026-11-12T10:00:00.000Z`)
 const RUN = `01900000-0000-7000-8000-000000000001`
@@ -134,5 +140,29 @@ describe(`timelineDetail`, () => {
 
   it(`keeps any other event's detail as it is`, () => {
     expect(timelineDetail(RunEventKind.Note, `${REQUEST} merged`)).toBe(`${REQUEST} merged`)
+  })
+})
+
+describe(`leadingEvents`, () => {
+  /** Events of these detail lengths; the answer is the kept ones' lengths. */
+  const kept = (...lengths: number[]) =>
+    leadingEvents(lengths.map((length) => ({ detail: `x`.repeat(length) })))
+      .map((event) => event.detail.length)
+
+  it(`keeps every event at or under the total, in order`, () => {
+    expect(kept(1, 2, 3)).toEqual([1, 2, 3])
+    expect(kept(MAX_EVENTS_TEXT - 3, 1, 2)).toEqual([MAX_EVENTS_TEXT - 3, 1, 2])
+  })
+
+  it(`drops the first event over the total and every one after it`, () => {
+    expect(kept(MAX_EVENTS_TEXT - 3, 1, 3, 1)).toEqual([MAX_EVENTS_TEXT - 3, 1])
+  })
+
+  it(`keeps the first event even when it alone is over the total`, () => {
+    expect(kept(MAX_EVENTS_TEXT + 1, 0)).toEqual([MAX_EVENTS_TEXT + 1])
+  })
+
+  it(`keeps an empty list empty`, () => {
+    expect(kept()).toEqual([])
   })
 })

@@ -4,6 +4,7 @@ import type postgres from "postgres"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { createOldEngine, OTHER_RUN_ID, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { getRun as getMirroredRun } from "@server/engine-mirror/read.ts"
 import { PushKind } from "@server/engine-pushes/+lib.ts"
@@ -434,5 +435,48 @@ Deno.test(`a run of the old engine shows its handoff nudge on the page and to th
     expect(page?.events.at(-1)).toEqual({ at: at.toISOString(), ...nudge })
     const mirrored = await getMirroredRun(app, RUN_ID)
     expect(mirrored?.events.at(-1)).toMatchObject(nudge)
+  })
+})
+
+/** Twelve notes of {@link MAX_TEXT} characters and more, each beginning with its number. */
+const LONG_NOTES = Array.from(
+  { length: 12 },
+  (_, i) => `${i + 10}`.padEnd(MAX_TEXT + 1, `x`),
+)
+
+/** The numbers the first and last of `events` begin with, their count and their longest length. */
+const span = (events: { detail: string }[] = []) => ({
+  count: events.length,
+  first: events[0]?.detail.slice(0, 2),
+  last: events.at(-1)?.detail.slice(0, 2),
+  longest: Math.max(...events.map((event) => event.detail.length)),
+})
+
+/** What the page keeps of {@link LONG_NOTES}: the newest ten. MCP keeps the oldest ten. */
+const NEWEST = { count: 10, first: `12`, last: `21`, longest: MAX_TEXT }
+const OLDEST = { count: 10, first: `10`, last: `19`, longest: MAX_TEXT }
+
+Deno.test(`a long timeline of the old engine keeps its newest events on the page and its oldest for MCP`, async () => {
+  await withMirror(async (sql, app) => {
+    await sql`DELETE FROM engine_events WHERE run_id = ${RUN_ID}`
+    for (const [i, detail] of LONG_NOTES.entries()) {
+      await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+        VALUES (${9100 + i}, ${RUN_ID}, ${new Date(NOW.getTime() + i)}, 'note', ${detail})`
+    }
+    expect(span((await readEngineRun(app, RUN_ID, NOW, null))?.events)).toEqual(NEWEST)
+    expect(span((await getMirroredRun(app, RUN_ID))?.events)).toEqual(OLDEST)
+  })
+})
+
+Deno.test(`a long timeline of the new engine keeps its newest events on the page and its oldest for MCP`, async () => {
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    for (const [i, detail] of LONG_NOTES.entries()) {
+      await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+        VALUES (${uuidV7()}, ${RUN.id}, ${new Date(NOW.getTime() + i)}, ${RunEventKind.Note},
+          ${detail})`
+    }
+    expect(span((await readEngineRun(app, RUN.id, NOW, null))?.events)).toEqual(NEWEST)
+    expect(span((await getMirroredRun(app, RUN.id))?.events)).toEqual(OLDEST)
   })
 })

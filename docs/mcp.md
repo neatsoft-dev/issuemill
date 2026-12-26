@@ -166,7 +166,8 @@ project; `queue` filters by the repository name of each item's issue.
 
 `list_runs`, `get_run` and `spend` cover both engines' runs. A run of the new engine has no parent,
 costs its estimate until it has a cost, and `get_run` shows its timeline from `run_events`, named
-as on its run page.
+as on its run page. `get_run` answers at most the oldest 200 events, each detail cut to 20,000
+characters and all of them together to 200,000, counted before other groups' issues are replaced.
 
 `queue` and `needs_me` read through Now's queries ([engine-overview.md](engine-overview.md)), so
 they answer by the same rules as the Now page. For `queue`, `limit` caps only `open`. The status

@@ -52,6 +52,15 @@ const REFERENCE = new RegExp(
   `gi`,
 )
 
+/** A byte of an ASCII character written as `%` and two hex digits, `%00` to `%7F`. */
+const ENCODED = /%([0-7][\da-f])/gi
+
+/** A file's name, by its extension. No `js`: repositories are often named like `next.js`. */
+const SOURCE_FILE = /\.(?:ts|tsx|jsx|css|html|json|jsonc|md|sql|sh|yml|yaml|toml|py|go|rs)$/
+
+/** A digit later on the line: a number that may belong to the name before it, however written. */
+const DIGIT_LATER = /^[^\d\n]*\d/
+
 /** What a viewer sees of the issues a row or a text names ({@link issueScope}). */
 export interface IssueScope {
   /** Whether the viewer sees the project a repository's name, in any letter case, stands for. */
@@ -60,8 +69,18 @@ export interface IssueScope {
   seesIssue: (issue: string) => boolean
   /** The text with each reference to an issue the viewer does not see as {@link HIDDEN_ISSUE}. */
   cutText: (text: string) => string
-  /** An option's label as {@link IssueScope.cutText} cuts it, at most {@link LABEL_MAX} long. */
-  cutLabel: (label: string) => string
+  /**
+   * Whether a list entry or an address names no issue the viewer does not see. It is no prose, so
+   * `owner/file.ts#12` is an issue in it.
+   */
+  keepsEntry: (entry: string) => boolean
+  /**
+   * The labels of one decision's options, each as {@link IssueScope.cutText} cuts it, at most
+   * {@link LABEL_MAX} long. Different labels that come out the same are each numbered, as
+   * in ` (2)`, by their place among all the full labels in code unit order: no two of a decision
+   * share a number, and it follows its option when the order changes.
+   */
+  cutLabels: (labels: readonly string[]) => string[]
 }
 
 /**
@@ -71,8 +90,12 @@ export interface IssueScope {
  * page, and of `groups`. A name no known project has is a project of no group. `own`, the project
  * of the run or row being read, is seen even when it has no group: the viewer sees the run through
  * its account's group. `repo#n`, its other spellings and a command's repository name an issue only
- * when a known project has that name, so `PR#12` stays; the punctuation before a name (`_shop#3_`)
- * is not part of it.
+ * when a known project has that name, so `PR#12` stays; the punctuation around a name (`_shop#3_`,
+ * `#3 in _shop_`) is not part of it. A known name written against its number (`shop#5 from site`)
+ * owns it, so a name after it does not count, unless a digit follows later on the line, which may
+ * be that name's number (`shop#5 from site, PR **#8**`). `to/file.ts#12` stays in a text when no known project is named `file.ts`. A word with a percent-encoded ASCII byte is also read decoded, once (`%2569` becomes
+ * `%69` and no more): when the decoded word names an unseen issue, its cut form takes the word's
+ * place, else the word stays as written.
  */
 export function issueScope(
   scope: GroupScope | null,
@@ -90,36 +113,67 @@ export function issueScope(
     groups.has(name) || name === own
       ? seesOne(name)
       : (known.get(name.toLowerCase()) ?? [name]).every(seesOne)
-  const cutText = (text: string) =>
-    text.replace(REFERENCE, (match, ...found: (string | undefined)[]) => {
-      const [address, issue, command, short, after] = found
+  const isKnown = (name?: string) => name !== undefined && known.has(name.toLowerCase())
+  const bare = (name?: string) => isKnown(name) ? name : name?.replace(/^[_.-]+|_{1,2}$/g, ``)
+  const cutReferences = (text: string, files: boolean) =>
+    text.replace(REFERENCE, (match, ...found) => {
+      const [address, issue, command, short, after] = found as (string | undefined)[]
+      const end = (found[5] as number) + match.length
+      if (files && issue !== undefined && !isKnown(issue) && SOURCE_FILE.test(issue)) return match
       const full = address ?? issue
       if (full !== undefined) return seesName(full) ? match : HIDDEN_ISSUE
-      const bare = short?.replace(/^[_.-]+|_{1,2}$/g, ``)
-      const isKnown = (name?: string) => name !== undefined && known.has(name.toLowerCase())
-      const named = [command, isKnown(short) ? short : bare, after].filter(isKnown) as string[]
+      const before = bare(short)
+      const owns = isKnown(before) && /^\d/.test(match.split(`${short}#`)[1] ?? ``) &&
+        !DIGIT_LATER.test(text.slice(end))
+      const named = [command, before, owns ? undefined : bare(after)].filter(isKnown) as string[]
       return named.every(seesName) ? match : HIDDEN_ISSUE
     })
+  // Word by word, so that reading a text stays linear in its length.
+  const cut = (text: string, files: boolean) =>
+    cutReferences(
+      text.replace(/\S+/g, (word) => {
+        const decoded = word.replace(
+          ENCODED,
+          (_, hex: string) => String.fromCharCode(parseInt(hex, 16)),
+        )
+        if (decoded === word) return word
+        const shown = cutReferences(decoded, files)
+        return shown === decoded ? word : shown
+      }),
+      files,
+    )
+  const cutText = (text: string) => cut(text, true)
+  const cutLabels = (labels: readonly string[]) => {
+    const shown = labels.map((label) => cutText(label).slice(0, LABEL_MAX))
+    const sorted = [...new Set(labels)].sort()
+    return labels.map((label, i) => {
+      if (labels.every((one, j) => one === label || shown[j] !== shown[i])) return shown[i]
+      const number = ` (${sorted.indexOf(label) + 1})`
+      return shown[i].slice(0, LABEL_MAX - number.length) + number
+    })
+  }
   return {
     seesName,
     seesIssue: (issue) => seesName(projectOf(issue, ``, ``)),
     cutText,
-    cutLabel: (label) => cutText(label).slice(0, LABEL_MAX),
+    keepsEntry: (entry) => cut(entry, false) === entry,
+    cutLabels,
   }
 }
 
 /**
  * A "Needs you" row with each issue the viewer does not see replaced in its texts, and its address
- * or issue `null` when it is one. `cutLabel` must be that of the row's own project, as `answerRow`
+ * or issue `null` when it is one. `cutLabels` must be that of the row's own project, as `answerRow`
  * cuts the label an answer posts.
  */
 export function cutRow(
   row: WaitingRow,
-  { cutText, cutLabel }: Pick<IssueScope, `cutText` | `cutLabel`>,
+  { cutText, keepsEntry, cutLabels }: Pick<IssueScope, `cutText` | `keepsEntry` | `cutLabels`>,
 ): WaitingRow {
-  const keptOrNull = (entry: string | null) =>
-    entry !== null && cutText(entry) === entry ? entry : null
+  const keptOrNull = (entry: string | null) => entry !== null && keepsEntry(entry) ? entry : null
   const { answer } = row
+  const full = row.options.map((choice) => choice.label)
+  const shown = cutLabels(full)
   return {
     ...row,
     title: cutText(row.title),
@@ -127,13 +181,12 @@ export function cutRow(
     issue: keptOrNull(row.issue),
     reason: cutText(row.reason),
     context: cutText(row.context),
-    options: row.options.map(({ label, detail }) => ({
-      label: cutLabel(label),
-      detail: cutText(detail),
-    })),
+    options: row.options.map(({ detail }, i) => ({ label: shown[i], detail: cutText(detail) })),
     answer: answer && {
       ...answer,
-      option: answer.option === null ? null : cutLabel(answer.option),
+      option: answer.option === null
+        ? null
+        : shown[full.indexOf(answer.option)] ?? cutLabels([answer.option])[0],
       note: answer.note === null ? null : cutText(answer.note),
     },
   }

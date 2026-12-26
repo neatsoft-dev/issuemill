@@ -30,8 +30,26 @@ import { readRunStop } from "@server/engine-runs/stop-request.ts"
 import { MAX_TEXT, parseReport } from "./report.ts"
 import { scopedRun } from "./scoped-run.ts"
 
-/** The timeline keeps the newest this many events. */
+/** The timeline keeps at most the newest this many events, and {@link MAX_EVENTS_TEXT} of text. */
 export const MAX_EVENTS = 500
+
+/** The events' details are at most this long together. */
+export const MAX_EVENTS_TEXT = 200_000
+
+/**
+ * The leading `events` whose details are together at most {@link MAX_EVENTS_TEXT} long: the first
+ * that does not fit and all after it are dropped. The first is always kept.
+ */
+export function leadingEvents<T extends { detail: string }>(events: readonly T[]): T[] {
+  let total = 0
+  const over = events.findIndex((event, i) =>
+    (total += event.detail.length) > MAX_EVENTS_TEXT && i > 0
+  )
+  return over === -1 ? [...events] : events.slice(0, over)
+}
+
+/** The page's timeline: the newest of `events` (oldest first) that {@link leadingEvents} keeps. */
+const newestEvents = (events: RunEvent[]) => leadingEvents(events.toReversed()).reverse()
 
 /** At most this many lessons and this many relations are read. */
 export const MAX_LESSONS = 100
@@ -214,7 +232,9 @@ async function readMirrorRun(
       SELECT at, left(kind, ${MAX_TEXT}) AS kind, left(detail, ${MAX_TEXT}) AS detail, minutes
       FROM engine_lessons WHERE run_id = ${id} ORDER BY at, id LIMIT ${MAX_LESSONS}`
   return toRunPage(row, stats, {
-    events: events.map((e) => ({ at: e.at.toISOString(), kind: e.kind, detail: e.detail })),
+    events: newestEvents(
+      events.map((e) => ({ at: e.at.toISOString(), kind: e.kind, detail: e.detail })),
+    ),
     lessons: lessons.map((l) => ({
       at: l.at.toISOString(),
       kind: l.kind,
@@ -300,11 +320,11 @@ export async function readNewRun(
       ORDER BY id DESC LIMIT ${MAX_EVENTS}
     ) newest ORDER BY id`
   const page = toRunPage({ ...row, status: STATUS_NAMES[row.status] }, undefined, {
-    events: events.map((e) => ({
+    events: newestEvents(events.map((e) => ({
       at: e.at.toISOString(),
       kind: TIMELINE[e.kind]!,
       detail: timelineDetail(e.kind, e.detail),
-    })),
+    }))),
     lessons: [],
     links: await readLinks(sql, row.issue),
   }, now)

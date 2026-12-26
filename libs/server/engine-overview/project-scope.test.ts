@@ -1,9 +1,9 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { LABEL_MAX } from "@domain/engine"
+import { LABEL_MAX, type WaitingRow } from "@domain/engine"
 import type { GroupScope } from "@server/engine-settings/groups.ts"
-import { HIDDEN_ISSUE as CUT, issueScope } from "./project-scope.ts"
+import { cutRow, HIDDEN_ISSUE as CUT, issueScope } from "./project-scope.ts"
 
 const G1 = `01900000-0000-7000-8000-000000000001`
 const G2 = `01900000-0000-7000-8000-000000000002`
@@ -129,6 +129,64 @@ describe(`issueScope`, () => {
     [`numbers of no known project`, `PR#12, step#3, #4`, `PR#12, step#3, #4`],
     [`a text with none`, `jsr:@scope/name@1.2.3 v2`, `jsr:@scope/name@1.2.3 v2`],
     [`an empty text`, ``, ``],
+    [`an encoded slash and hash`, `see acme%2Fsite%236.`, `see ${CUT}.`],
+    [`an encoded owner`, `%61cme/site#6`, CUT],
+    [`an encoded slug in an address`, `https://github.com/acme/s%69te/issues/6`, CUT],
+    [`an encoded digit`, `site#%36`, CUT],
+    [`hex in either letter case`, `acme%2fsite%236 acme%2Fsite%236`, `${CUT} ${CUT}`],
+    [
+      `an encoded address of a seen project`,
+      `https://github.com/acme/s%68op/issues/6`,
+      `https://github.com/acme/s%68op/issues/6`,
+    ],
+    [`percent signs that encode nothing`, `100% of %zz, %E2%9C`, `100% of %zz, %E2%9C`],
+    [`an encoding of an encoding`, `acme/s%2569te#6`, `acme/s%2569te#6`],
+    [
+      `a Markdown link with an encoded address`,
+      `[fix](https://github.com/acme/site%2Fissues%2F6)`,
+      `[fix](${CUT})`,
+    ],
+    [
+      `an address nested in a query`,
+      `/go?u=https%3A%2F%2Fgithub.com%2Facme%2Fsite%2Fissues%2F6`,
+      `/go?u=${CUT}`,
+    ],
+    [`an emphasised seen name after a number`, `#6 in _shop_`, `#6 in _shop_`],
+    [`an emphasised name after a number`, `#6 in _site_, #7 in __site__`, `${CUT}, ${CUT}`],
+    [`a source file and a line`, `to/file.ts#12 a/b.jsonc#3`, `to/file.ts#12 a/b.jsonc#3`],
+    [
+      `an address of a repository named like a file`,
+      `https://github.com/acme/file.ts/issues/3`,
+      CUT,
+    ],
+    [`a repository named like no source file`, `other/lib#3 vercel/next.js#4`, `${CUT} ${CUT}`],
+    [`a seen name against its number, then another`, `shop#5 from site`, `shop#5 from site`],
+    [`an unseen name against its number, then another`, `site#5 from shop`, CUT],
+    [
+      `a name between two numbers`,
+      `shop#5 from site.#8; shop#5 from site; PR 8`,
+      `${CUT}.#8; ${CUT}; PR 8`,
+    ],
+    [
+      `an emphasised name between two numbers`,
+      `shop#5 from **site**: **#8**, shop#5 from **site** — PR #8, shop#5 from __site__: __#8__`,
+      `${CUT}**: **#8**, ${CUT}** — PR #8, ${CUT}: __#8__`,
+    ],
+    [
+      `any name with a number later on its line`,
+      `shop#5 from site PR **#8**\nshop#5 from site: issue **#8**\nshop#5 from site, see the PR (8)`,
+      `${CUT} PR **#8**\n${CUT}: issue **#8**\n${CUT}, see the PR (8)`,
+    ],
+    [
+      `a name with a number on the next line only`,
+      `shop#5 from site\n8 left`,
+      `shop#5 from site\n8 left`,
+    ],
+    [
+      `a number apart from the name before it`,
+      `shop: #5 in site, shop PR #5 in site, PR#6 in site, shop# PR#6 in site`,
+      `${CUT}, ${CUT}, ${CUT}, ${CUT}`,
+    ],
   ]
   for (const [what, text, cut] of texts) {
     it(`cuts what an operator does not see from ${what}`, () => {
@@ -138,16 +196,86 @@ describe(`issueScope`, () => {
 
   it(`leaves a long text of one name, or of many, as it is and still cuts the reference after it`, () => {
     const { cutText } = issueScope(operator, GROUPS, NAMES)
-    for (const long of [`a`.repeat(20_000), `a/`.repeat(10_000), `github.com/`.repeat(1_800)]) {
+    const longs = [
+      `a`.repeat(20_000),
+      `a/`.repeat(10_000),
+      `github.com/`.repeat(1_800),
+      `%41`.repeat(6_667),
+      `a%`.repeat(10_000),
+    ]
+    for (const long of longs) {
       expect(cutText(long)).toBe(long)
       expect(cutText(`${long} acme/site#6`)).toBe(`${long} ${CUT}`)
     }
   })
 
+  it(`cuts a known project named like a source file`, () => {
+    const groups = new Map([...GROUPS, [`site.ts`, { group: { id: G2 } }]])
+    expect(issueScope(operator, groups, NAMES).cutText(`acme/site.ts#3`)).toBe(CUT)
+  })
+
+  const own = issueScope(operator, GROUPS, NAMES)
+  const { cutLabels, keepsEntry } = own
+
   it(`keeps a cut option label within the length an answer may post`, () => {
-    const { cutLabel } = issueScope(operator, GROUPS, NAMES)
     const label = `site#6 `.repeat(28)
     expect(label.length).toBeLessThan(LABEL_MAX)
-    expect(cutLabel(label)).toBe(`${CUT} `.repeat(28).slice(0, LABEL_MAX))
+    expect(cutLabels([label])).toEqual([`${CUT} `.repeat(28).slice(0, LABEL_MAX)])
+  })
+
+  it(`numbers labels cut to one text by their full labels, whatever their order`, () => {
+    const [first, second] = [`Wait for site#1`, `Wait for site#2`]
+    expect(cutLabels([second, first])).toEqual([`Wait for ${CUT} (2)`, `Wait for ${CUT} (1)`])
+    expect(cutLabels([first, second])).toEqual([`Wait for ${CUT} (1)`, `Wait for ${CUT} (2)`])
+    expect(cutLabels([`site#3`, `site#1`, `site#2`]))
+      .toEqual([`${CUT} (3)`, `${CUT} (1)`, `${CUT} (2)`])
+  })
+
+  it(`gives equal full labels one number, and none when no other label shares their text`, () => {
+    expect(cutLabels([`site#1`, `site#1`, `site#2`]))
+      .toEqual([`${CUT} (1)`, `${CUT} (1)`, `${CUT} (2)`])
+    expect(cutLabels([`site#1`, `site#1`, `Skip`])).toEqual([CUT, CUT, `Skip`])
+  })
+
+  it(`shortens a numbered label so that its number fits the length`, () => {
+    const start = `x`.repeat(LABEL_MAX - 6)
+    const labels = cutLabels([`${start} site#1`, `${start} site#2`])
+    expect(labels).toEqual([`${start} a (1)`, `${start} a (2)`])
+    expect(labels[0]).toHaveLength(LABEL_MAX)
+  })
+
+  it(`keeps four labels apart when shortening them for their numbers drops what differs`, () => {
+    const start = `x`.repeat(174)
+    const labels = [`site#1 A`, `site#2 A`, `site#3 B`, `site#4 B`].map((end) => `${start} ${end}`)
+    const shown = cutLabels(labels)
+    expect(new Set(shown).size).toBe(4)
+    expect(cutLabels(labels.toReversed())).toEqual(shown.toReversed())
+  })
+
+  it(`keeps no entry of a list that names an unseen repository, even one named like a file`, () => {
+    const entries = [`acme/private.ts#12`, `acme/shop#1`, `acme/site#2`, `not an issue`]
+    expect(entries.filter(keepsEntry)).toEqual([`acme/shop#1`, `not an issue`])
+  })
+
+  it(`shows a row's answered option as that option, one the row lost as a label alone, and no unseen issue`, () => {
+    const row = (option: string): WaitingRow => ({
+      project: `shop`,
+      kind: `decision`,
+      title: ``,
+      url: null,
+      issue: `acme/private.ts#12`,
+      runId: null,
+      reason: ``,
+      options: [{ label: `site#1`, detail: `` }, { label: `site#2`, detail: `` }],
+      context: ``,
+      since: `2026-11-12T09:00:00.000Z`,
+      ask: true,
+      askId: null,
+      answer: { id: G1, kind: `answer`, option, note: null, at: `2026-11-12T09:00:00.000Z` },
+      pushedAt: null,
+    })
+    const shown = (option: string) => cutRow(row(option), own).answer!.option
+    expect([shown(`site#2`), shown(`site#9`)]).toEqual([`${CUT} (2)`, CUT])
+    expect(cutRow(row(``), own).issue).toBeNull()
   })
 })

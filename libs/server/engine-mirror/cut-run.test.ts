@@ -39,10 +39,25 @@ Deno.test(`cutRunDetail keeps a result's null summary, needs_owner and decision 
   expect(cutRunDetail({ ...run, result }, own).result).toEqual(result)
 })
 
+Deno.test(`cutRunDetail drops a pull request of an unseen repository named like a file`, () => {
+  const prs = [`acme/private.ts#7`, `acme/site#8`, `acme/shop#9`]
+  const result = { summary: null, needsOwner: null, prs, decision: null }
+  expect(cutRunDetail({ ...run, result }, own).result!.prs).toEqual([`acme/shop#9`])
+})
+
 Deno.test(`cutRunDetail holds a label the cut made longer to the label limit`, () => {
   const label = `${`x`.repeat(LABEL_MAX - 12)} acme/site#6`
   const decision = { question: `q`, options: [{ label, detail: `` }], context: `` }
   const result = { summary: null, needsOwner: null, prs: [], decision }
   expect(cutRunDetail({ ...run, result }, own).result!.decision!.options[0].label)
     .toBe(`${`x`.repeat(LABEL_MAX - 12)} another gro`)
+})
+
+Deno.test(`cutRunDetail numbers the labels of a decision that the cut made equal`, () => {
+  const options = [`acme/site#2`, `acme/site#1`].map((label) => ({ label, detail: `` }))
+  const decision = { question: `q`, options, context: `` }
+  const result = { summary: null, needsOwner: null, prs: [], decision }
+  expect(
+    cutRunDetail({ ...run, result }, own).result!.decision!.options.map((o) => o.label),
+  ).toEqual([`another group's issue (2)`, `another group's issue (1)`])
 })

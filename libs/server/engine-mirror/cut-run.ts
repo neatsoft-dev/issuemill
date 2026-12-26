@@ -18,20 +18,21 @@ export function cutRunRow<T extends RunRow>(run: T, { cutText }: IssueScope): T 
  * `prs` that names one dropped, as a run's page drops it (`scopedRun`).
  */
 export function cutRunDetail(run: RunDetail, own: IssueScope): RunDetail {
-  const { cutText, cutLabel } = own
+  const { cutText, keepsEntry, cutLabels } = own
   const { result } = run
   const decision = result && result.decision
+  const labels = cutLabels(decision?.options.map((choice) => choice.label) ?? [])
   return {
     ...cutRunRow(run, own),
     model: cutText(run.model),
     result: result && {
       summary: result.summary && cutText(result.summary),
       needsOwner: result.needsOwner && cutText(result.needsOwner),
-      prs: result.prs.filter((pr) => cutText(pr) === pr),
+      prs: result.prs.filter(keepsEntry),
       decision: decision && {
         question: cutText(decision.question),
-        options: decision.options.map(({ label, detail }) => ({
-          label: cutLabel(label),
+        options: decision.options.map(({ detail }, i) => ({
+          label: labels[i],
           detail: cutText(detail),
         })),
         context: cutText(decision.context),

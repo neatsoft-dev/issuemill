@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { type EngineRunPage, LABEL_MAX, RunMode, type WaitingRow } from "@domain/engine"
 import type { GroupScope } from "@server/engine-settings/groups.ts"
+import { leadingEvents } from "./read-run.ts"
 import { scopedRun } from "./scoped-run.ts"
 
 const G1 = `01900000-0000-7000-8000-000000000001`
@@ -65,8 +66,8 @@ const page = (): EngineRunPage => ({
     alert: TEXT,
     goodNews: TEXT,
     handoff: TEXT,
-    waitsOn: [`acme/site#2`, `site#2`, `acme/inbox#3`, `jsr:@acme/site@1.2.3`],
-    order: [`acme/notes#4`, `acme/shop#1`, `not an issue`],
+    waitsOn: [`acme/site#2`, `site#2`, `acme/private.ts#2`, `acme/inbox#3`, `jsr:@acme/site@1.2.3`],
+    order: [`acme/notes#4`, `acme/private.ts#4`, `acme/shop#1`, `not an issue`],
     relations: [
       { from: `acme/shop#1`, to: `acme/inbox#3`, kind: `blocks`, reason: TEXT },
       { from: `acme/site#2`, to: `acme/shop#1`, kind: `blocks`, reason: `` },
@@ -80,6 +81,7 @@ const page = (): EngineRunPage => ({
   lessons: [{ at: AT, kind: TEXT, detail: TEXT, minutes: 3 }],
   links: [
     { kind: `parent`, issue: `acme/site#2`, open: true },
+    { kind: `related`, issue: `acme/private.ts#2`, open: true },
     { kind: `related`, issue: `acme/inbox#3`, open: null },
   ],
   stop: null,
@@ -169,6 +171,14 @@ describe(`scopedRun`, () => {
     const [row] = scopedRun(long, OPERATOR, GROUPS, NAMES).needsYou
     expect(row.options[0].label).toHaveLength(LABEL_MAX)
     expect(row.answer!.option).toBe(row.options[0].label)
+  })
+
+  it(`has no more than the events' total to cut from 500 events of 20,000 characters`, () => {
+    const detail = `acme/site#6 `.repeat(2_000).slice(0, 20_000)
+    const events = Array.from({ length: 500 }, () => ({ at: AT, kind: `note`, detail }))
+    const kept = leadingEvents(events)
+    expect(kept.reduce((total, event) => total + event.detail.length, 0)).toBe(200_000)
+    expect(scopedRun({ ...page(), events: kept }, OPERATOR, GROUPS, NAMES).events).toHaveLength(10)
   })
 
   it(`leaves the page of an administrator in every group as the host reads it`, () => {

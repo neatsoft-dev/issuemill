@@ -11,7 +11,8 @@
 import type postgres from "postgres"
 import { type Decision, readRunResult, type RunMode } from "@domain/engine"
 import { allRuns } from "@server/engine-overview/runs.ts"
-import { TIMELINE, timelineDetail } from "@server/engine-run/read-run.ts"
+import { leadingEvents, TIMELINE, timelineDetail } from "@server/engine-run/read-run.ts"
+import { MAX_TEXT } from "@server/engine-run/report.ts"
 import type { RunEventKind } from "@server/engine-runs/run.ts"
 import type { RunTextOwner } from "@server/engine-runs/run-text.ts"
 import { codeProject, engineTimeZone } from "@server/engine-settings/install.ts"
@@ -151,7 +152,8 @@ export interface RunDetail extends RunRow {
 }
 
 /**
- * Run `id` of either engine with its first {@link RUN_EVENTS_MAX} timeline events; `null` when
+ * Run `id` of either engine with its first {@link RUN_EVENTS_MAX} timeline events, each detail cut
+ * to {@link MAX_TEXT} and together at most what {@link leadingEvents} keeps; `null` when
  * there is none, or when `sees` does not let it through. A new run's events come from
  * `run_events`, named and worded as its run page shows them ({@link TIMELINE},
  * {@link timelineDetail}).
@@ -178,7 +180,7 @@ export async function getRun(
   const events = row.newEngine ? await readNewEvents(sql, id) : await sql<
     { at: Date; kind: string; detail: string }[]
   >`
-    SELECT at, kind, detail FROM engine_events
+    SELECT at, kind, left(detail, ${MAX_TEXT}) AS detail FROM engine_events
     WHERE run_id = ${id} AND kind IN ${sql(TIMELINE_KINDS)}
     ORDER BY at, source_rowid
     LIMIT ${RUN_EVENTS_MAX}
@@ -189,7 +191,7 @@ export async function getRun(
     parent: row.parent,
     turns: row.turns,
     result: parseResult(fromJson(row.result)),
-    events: events.map((event) => ({ ...event, at: event.at.toISOString() })),
+    events: leadingEvents(events.map((event) => ({ ...event, at: event.at.toISOString() }))),
   }
 }
 
@@ -199,7 +201,7 @@ async function readNewEvents(
   id: string,
 ): Promise<{ at: Date; kind: string; detail: string }[]> {
   const rows = await sql<{ at: Date; kind: RunEventKind; detail: string }[]>`
-    SELECT at, kind, detail FROM run_events
+    SELECT at, kind, left(detail, ${MAX_TEXT}) AS detail FROM run_events
     WHERE run_id = ${id} AND kind = ANY(${Object.keys(TIMELINE).map(Number)}::int2[])
     ORDER BY at, id
     LIMIT ${RUN_EVENTS_MAX}

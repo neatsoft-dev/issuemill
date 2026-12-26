@@ -242,8 +242,12 @@ keys are ignored.
   every other row is cut as for a member of that group alone.
   Such a text may name it as `owner/repo#n`, by its GitHub address or API path, or, when `repo` is a
   known project, as `repo#n`, `repo: #n`, `repo PR n`, `#n in repo` or a command's `--repo
-  owner/repo`. GitHub ignores a name's letter case and Issuemill's projects do not: the exact name
-  of a project in a group is that project, and any other name is seen only by someone who sees every
+  owner/repo`. A name after a number is read without the emphasis around it, a known name written
+  against its number (`shop#5 from site`) owns it unless another digit follows on the line,
+  `to/file.ts#12` stays in a text, not in a list of issues, when no known project is named
+  `file.ts`, and a word with percent-encoded characters is also read decoded once. GitHub ignores
+  a name's letter case and Issuemill's projects do not: the exact name of a project in a group is
+  that project, and any other name is seen only by someone who sees every
   known project it may mean. A repository of no project counts as one of no group (`issueScope` in
   `libs/server/engine-overview/project-scope.ts`).
 - **A project's page:** a member of its group gets that project's own rows, and only the groups

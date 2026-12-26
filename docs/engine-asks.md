@@ -214,9 +214,11 @@ another reason is a new row that waits again ([Marked done](engine-queue.md#mark
 `option` is the option's index, from 0, and `optionLabel` (up to 200 characters) the label the page
 showed for it. A re-read of the issue may rewrite an ask's options in place under the same id, so
 an answer whose `optionLabel` is no longer that option's label is refused; one without it is
-checked by index alone. The label as Now, a project's page or the run's page cut it for the
-writer's groups ([Issues of other groups](engine-run-page.md#issues-of-other-groups)) is accepted
-too: the full one is stored, and the answer returned has the cut one. `note` is trimmed and may be up to 2,000 characters. Each
+checked by index alone. Only the label as Now, a project's page or the run's page show it for the
+writer's groups ([Issues of other groups](engine-run-page.md#issues-of-other-groups)) is accepted,
+so a guess of a hidden full label is refused like any wrong one. Different labels cut to one text
+are each numbered, as in ` (2)`, by their place among all the row's full labels in order. The full
+label is stored, and the answer returned has the shown one. `note` is trimmed and may be up to 2,000 characters. Each
 row in Now's data carries `answer`: `null`, or its live answer as `engine.answer` returns it. An answered
 row stays listed, but the rail's count, Now's first line and the "Needs you" counts count only the
 unanswered ones (the rail's count and the first line also add each group held by its daily limit). Now reads only the live answers of the rows it lists, never one of a closed ask or
