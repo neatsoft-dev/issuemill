@@ -152,9 +152,10 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
   }
 
   /**
-   * Sends `value` over `expected`. Landed: put into the read and taken as saved, the draft too when
-   * `follow` (a save, or an Undo over a clean draft). A 409: the priorities now taken as saved and
-   * the draft carried onto them, with the notice. Any other refusal: its words, the draft kept.
+   * Sends `value` over `expected`. Landed: put into the read and taken as saved; the draft becomes
+   * them when `follow` (a save), else its edits are carried onto them (an Undo). A 409: the
+   * priorities now taken as saved and the draft carried onto them, with the notice. Any other
+   * refusal: its words, the draft kept.
    * Resolves with the change, or `null` when refused or disposed.
    */
   async function send(
@@ -168,8 +169,11 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
       const change = await engine.setPriorities({ value, expected })
       engine.applied(change.priorities)
       if (disposed) return null
+      const old = saved.peek()!
       saved.value = change.priorities
-      if (follow) draft.value = draftOf(change.priorities)
+      draft.value = follow
+        ? draftOf(change.priorities)
+        : rebaseDraft(draft.peek()!, old, change.priorities)
       conflict.value = false
       return change
     } catch (cause) {
@@ -235,7 +239,7 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
   async function undo(previous: Priorities, landed: Priorities): Promise<void> {
     if (pending.peek() || disposed) return
     ports.focusList?.()
-    const change = await send(previous, landed, unsaved.peek() === 0)
+    const change = await send(previous, landed, false)
     if (change) announce(change)
   }
 

@@ -90,17 +90,27 @@ Save sends one `engine.priorities.set` with:
 
 A landed save toasts "Priorities saved." with who goes first now and Undo. Undo sends the
 priorities from before as `value` and the saved ones as `expected`, and focuses the list. When the
-API finds the priorities already set as sent, the toast says so, with no Undo.
+API finds the priorities already set as sent, the toast says so, with no Undo. Edits made after the
+save stay in the draft over the restored priorities, carried the same way as after a 409 (below), so
+the next save does not write the undone change back.
 
 A 409 `PRIORITIES_CHANGED` shows a warning above the list: "Someone else changed the priorities
 while you were editing. Your changes are kept: save again to replace theirs, or discard to take
-theirs." The page takes `details.current` as saved, so the next save sends it as `expected`. The
-draft keeps its order for the projects it knows, drops a project no longer listed with its
-weight, and adds a new one at the end with its focus and weight now. A weight, the share mode and
-the longest wait keep the draft's value only where the owner changed it from the priorities the
-page held as saved before the 409; else they take `details.current`'s. Any other refusal shows the API's words under the form, or
-"Couldn't save the priorities. Check your connection, then try again." when it never answered; the
-draft stays.
+theirs." It shows only while the draft, carried as below, still differs from `details.current`: for
+example, an Undo with no later edits, or a save whose only edit was moving a project since removed,
+shows the new priorities without a message. The page takes `details.current` as saved, so the next
+save sends it as `expected`. Any other refusal shows the API's words under the form, or "Couldn't
+save the priorities. Check your connection, then try again." when it never answered; the draft stays.
+
+The draft is carried onto `details.current` by one rule: it keeps its own value only where the owner
+changed it from the priorities the page held as saved before; else it takes the new one. This holds
+for each switch and weight, the share mode and the longest wait. For the order:
+
+- The order is the new one, except for the projects the owner moved.
+- Each project the owner moved goes back past the projects they had moved it past, and otherwise
+  stands where the new order has it.
+- A project no longer listed is dropped with its weight. A new one stands where the new order has
+  it, with its focus and weight.
 
 ## Live reads
 
@@ -114,7 +124,7 @@ hands.
 | File                                             | What                                                     |
 | ------------------------------------------------ | -------------------------------------------------------- |
 | `libs/ui/priorities-screen.tsx`                  | The screen: props in, callbacks out.                     |
-| `libs/ui/priorities-draft.ts`                    | The draft's pure functions: moves, weights, the count, the "was" marks, the carry onto a 409's priorities, the value a save sends. Tested in `priorities-draft.test.ts`. |
+| `libs/ui/priorities-draft.ts`                    | The draft's pure functions: moves, weights, the count, the "was" marks, the carry onto new saved priorities (a 409's or Undo's), the value a save sends. Tested in `priorities-draft.test.ts`. |
 | `i18n/app/en.ts`                                 | The page's words, the `Priorities.*` keys, translated in the other catalogs of `i18n/app/`. |
 | `apps/spa/src/state/priorities-actions.ts`       | The page's state: the saved priorities, the draft and its edits, the save, Undo, the 409. |
 | `apps/spa/src/views/PrioritiesView.tsx`          | The wiring: the projects read, the operator guard, `UnsavedGuard`. |

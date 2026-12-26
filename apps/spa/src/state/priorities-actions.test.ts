@@ -25,6 +25,7 @@ const OPENED: Priorities = {
 }
 
 type Body = { value: Priorities; expected: Priorities }
+type Page = ReturnType<typeof createPrioritiesPage>
 
 /** A page whose API answers each body with `answer`, recording bodies, toasts and what landed. */
 function pageWith(answer: (body: Body) => Promise<PrioritiesChange>) {
@@ -141,6 +142,7 @@ describe(`A Priorities page`, () => {
     expect(page.draft.value).toEqual({
       ...draftOf(OPENED),
       order: [`seed`, `ringmaster-next`, `shop`],
+      moved: [`seed`],
     })
     finish({ priorities: OPENED, previous: OPENED })
     await first
@@ -167,13 +169,16 @@ describe(`A Priorities page`, () => {
     expect(page.conflict.value).toBe(true)
     expect(page.saved.value).toEqual(current)
     expect(applied).toEqual([current])
-    // shop is no longer registered; zond is new, at the end, with its focus.
+    // shop is no longer registered; zond is new, at the end. The owner moved only shop, so the
+    // rest take their new order and focus.
     expect(page.draft.value).toMatchObject({
-      order: [`ringmaster-next`, `seed`, `zond`],
-      focus: [`ringmaster-next`, `zond`],
+      order: [`seed`, `ringmaster-next`, `zond`],
+      focus: [`zond`],
     })
     expect(toasts).toHaveLength(0)
 
+    // Their only move was of the removed project, so a further edit makes something to save.
+    page.setWeight(`seed`, 5)
     await page.save()
     expect(bodies[1].expected).toEqual(current)
     expect(page.conflict.value).toBe(false)
@@ -228,6 +233,110 @@ describe(`A Priorities page`, () => {
 
     expect(bodies[1].value.weights).toEqual(OPENED.weights)
     expect(page.draft.value!.weights).toEqual(OPENED.weights)
+  })
+
+  /** Presses the last toast's Undo and waits for its answer. */
+  async function pressUndo(toasts: LimitsToast[]): Promise<void> {
+    toasts.at(-1)!.action!.onAction()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  const overEdits = [
+    {
+      name: `Undo keeps a later weight edit and takes the restored order`,
+      change: (page: Page) => page.move(0, 2),
+      edit: (page: Page) => page.setWeight(`seed`, 9),
+      result: { ...OPENED, weights: { "ringmaster-next": 3, seed: 9, shop: 0 } },
+      moved: [],
+    },
+    {
+      name: `Undo keeps a later move of another project and takes the undone move back`,
+      change: (page: Page) => page.move(0, 2),
+      edit: (page: Page) => page.move(1, 0),
+      result: { ...OPENED, order: [`ringmaster-next`, `shop`, `seed`] },
+      moved: [`shop`],
+    },
+    {
+      // B up, save, C up: the neighbour C passed is the one the undone move put first.
+      name: `Undo after two moves of neighbours takes back only the saved one`,
+      change: (page: Page) => page.move(1, 0),
+      edit: (page: Page) => page.move(2, 1),
+      result: { ...OPENED, order: [`shop`, `ringmaster-next`, `seed`] },
+      moved: [`shop`],
+    },
+    {
+      name: `Undo takes a saved focus change back and keeps a later wait edit`,
+      change: (page: Page) => page.setFocus(`seed`, true),
+      edit: (page: Page) => page.setWait(0),
+      result: { ...OPENED, waitHours: 0 },
+      moved: [],
+    },
+  ]
+  for (const { name, change, edit, result, moved } of overEdits) {
+    it(name, async () => {
+      const { page, bodies, toasts } = pageWith(landed)
+      page.read(OPENED)
+      change(page)
+      await page.save()
+      edit(page)
+
+      await pressUndo(toasts)
+
+      expect(page.draft.value).toEqual({ ...draftOf(result), moved })
+      expect(page.unsaved.value).toBe(1)
+      await page.save()
+      expect(bodies[2]).toEqual({ value: result, expected: OPENED })
+    })
+  }
+
+  it(`Undo, then Undo of that, still replays the move made after the save`, async () => {
+    const { page, toasts } = pageWith(landed)
+    page.read(OPENED)
+    page.move(0, 2) // seed, shop, ringmaster-next
+    await page.save()
+    page.move(1, 0) // shop before seed
+
+    await pressUndo(toasts)
+    await pressUndo(toasts)
+
+    expect(page.draft.value!.order).toEqual([`shop`, `seed`, `ringmaster-next`])
+  })
+
+  it(`Undo refused with a 409 over a clean draft shows details.current`, async () => {
+    const current: Priorities = { ...OPENED, order: [`shop`, `ringmaster-next`, `seed`], focus: [] }
+    let calls = 0
+    const { page, toasts } = pageWith((body) =>
+      calls++ === 0 ? landed(body) : Promise.reject(conflict(current))
+    )
+    page.read(OPENED)
+    page.move(0, 2)
+    await page.save()
+
+    await pressUndo(toasts)
+
+    expect(page.draft.value).toEqual(draftOf(current))
+    expect(page.unsaved.value).toBe(0)
+  })
+
+  it(`Undo refused for another reason keeps the draft and the saved priorities`, async () => {
+    let calls = 0
+    const { page, toasts } = pageWith((body) =>
+      calls++ === 0
+        ? landed(body)
+        : Promise.reject(new RealtimeRequestError(`forbidden`, `Only an admin changes the engine.`))
+    )
+    page.read(OPENED)
+    page.move(0, 2)
+    await page.save()
+    const saved = page.saved.value
+    page.setWeight(`seed`, 9)
+    const draft = page.draft.value
+
+    await pressUndo(toasts)
+
+    expect(page.message.value).toBe(`Only an admin changes the engine.`)
+    expect(page.draft.value).toEqual(draft)
+    expect(page.saved.value).toEqual(saved)
   })
 
   it(`on any other refusal shows its words under the form and keeps the draft`, async () => {

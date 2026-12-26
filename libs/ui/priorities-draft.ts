@@ -19,6 +19,8 @@ export interface PrioritiesDraft {
   mode: ShareMode
   /** The longest wait in hours, 0 for off. */
   waitHours: number
+  /** The projects the owner moved since the draft was last taken from saved priorities. */
+  moved: readonly string[]
 }
 
 /** `name`'s weight in `weights`, or the default when it has none. */
@@ -32,6 +34,7 @@ export const draftOf = (saved: Priorities): PrioritiesDraft => ({
   weights: saved.weights,
   mode: saved.mode,
   waitHours: saved.waitHours,
+  moved: [],
 })
 
 /** `focus` in `order`'s order, without names `order` lacks. */
@@ -44,7 +47,9 @@ const inOrder = (order: readonly string[], focus: Iterable<string>): string[] =>
 export function moveDraft(draft: PrioritiesDraft, from: number, to: number): PrioritiesDraft {
   const order = [...draft.order]
   order.splice(to, 0, ...order.splice(from, 1))
-  return { ...draft, order, focus: inOrder(order, draft.focus) }
+  const name = draft.order[from]
+  const moved = from === to || draft.moved.includes(name) ? draft.moved : [...draft.moved, name]
+  return { ...draft, order, focus: inOrder(order, draft.focus), moved }
 }
 
 /** `draft` with `name`'s "Focus today" turned `on` or off. */
@@ -120,22 +125,66 @@ export function unsavedChanges(saved: Priorities, draft: PrioritiesDraft): numbe
 }
 
 /**
- * `draft`, edited over `old`, carried onto `current`, the priorities a 409 named: the draft's order
- * and switches for the projects both know, a project `current` no longer lists dropped with its
- * weight, and each one only `current` lists added at the end, in its order, with its focus and
- * weight there. A weight, the share mode and the longest wait keep the draft's value only where the
- * owner changed it from `old`; else they take `current`'s.
+ * The order of `draft`, edited over `old`, carried onto `current`. Projects the owner did not move
+ * stand as in `current`. Each one they moved goes back past the projects they moved it past, and
+ * otherwise stands where `current` has it.
+ */
+function rebaseOrder(
+  draft: PrioritiesDraft,
+  old: readonly string[],
+  current: readonly string[],
+): string[] {
+  const places = (order: readonly string[]) => new Map(order.map((name, index) => [name, index]))
+  const was = places(old)
+  const mine = places(draft.order)
+  const theirs = places(current)
+  const owned = new Set(draft.moved)
+  const moved = draft.order.filter((name) => owned.has(name) && theirs.has(name))
+  const order = current.filter((name) => !owned.has(name))
+  for (const name of moved) {
+    // How much worse each place is than the first one, counting the pairs it gets wrong.
+    let cost = 0
+    let best = 0
+    let at = 0
+    order.forEach((other, index) => {
+      // A project only `current` lists is in neither `old` nor the draft, so never passed.
+      const wanted = mine.get(name)! < mine.get(other)!
+      const passed = wanted !== was.get(name)! < was.get(other)!
+      // A pair the owner passed outweighs all the others together.
+      const before = passed ? wanted : theirs.get(name)! < theirs.get(other)!
+      const weight = passed ? current.length : 1
+      cost += before ? weight : -weight
+      if (cost < best) {
+        best = cost
+        at = index + 1
+      }
+    })
+    order.splice(at, 0, name)
+  }
+  return order
+}
+
+/**
+ * `draft`, edited over `old`, carried onto `current`, new saved priorities (a 409's, or the ones an
+ * Undo restored). Every field keeps the draft's value only where the owner changed it from `old`,
+ * else takes `current`'s; for the order, project by project ({@link rebaseOrder}). A project
+ * `current` no longer lists is dropped with its weight.
  */
 export function rebaseDraft(
   draft: PrioritiesDraft,
   old: Priorities,
   current: Priorities,
 ): PrioritiesDraft {
-  const registered = new Set(current.order)
   const known = new Set(draft.order)
-  const added = current.order.filter((name) => !known.has(name))
-  const order = [...draft.order.filter((name) => registered.has(name)), ...added]
-  const addedOn = inOrder(added, current.focus)
+  const order = rebaseOrder(draft, old.order, current.order)
+  const listed = new Set(current.order)
+  const mineOn = new Set(draft.focus)
+  const oldOn = new Set(old.focus)
+  const currentOn = new Set(current.focus)
+  const focus = order.filter((name) => {
+    const mine = mineOn.has(name)
+    return known.has(name) && mine !== oldOn.has(name) ? mine : currentOn.has(name)
+  })
   const weights = Object.fromEntries(order.map((name) => {
     const mine = weightOf(draft.weights, name)
     const edited = known.has(name) && mine !== weightOf(old.weights, name)
@@ -143,10 +192,11 @@ export function rebaseDraft(
   }))
   return {
     order,
-    focus: inOrder(order, [...draft.focus, ...addedOn]),
+    focus,
     weights,
     mode: draft.mode !== old.mode ? draft.mode : current.mode,
     waitHours: draft.waitHours !== old.waitHours ? draft.waitHours : current.waitHours,
+    moved: draft.moved.filter((name) => listed.has(name)),
   }
 }
 
