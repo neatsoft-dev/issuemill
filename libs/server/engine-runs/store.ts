@@ -52,6 +52,18 @@ function toRun(row: postgres.Row): Run {
   }
 }
 
+/** A competing launch took the room this lead expected. */
+export class NoLeadRoom extends Error {}
+
+export interface RunAdmission {
+  /** It finishes work, so the load hold counts it while it runs (`runs.finishing`). */
+  finishing?: boolean
+  /** Occupies the emergency slot for a red main while the run is active. */
+  redFix?: boolean
+  /** Trusted callers only. Read through tx alone while the launch lock is held. */
+  hasRoom?: (tx: postgres.TransactionSql) => Promise<boolean>
+}
+
 /**
  * Adds a run, `running` from `run.startedAt`. Answers false, adding nothing, when it is a lead run
  * on an issue another running lead holds (`runs_one_lead_per_issue`); any other error throws.
@@ -61,9 +73,14 @@ function toRun(row: postgres.Row): Run {
 export async function insertRun(
   sql: postgres.Sql,
   run: Run,
-  { finishing = false, redFix = false }: { finishing?: boolean; redFix?: boolean } = {},
+  { finishing = false, redFix = false, hasRoom }: RunAdmission = {},
 ): Promise<boolean> {
-  return await sql.begin(async (tx) => {
+  return await sql.begin(hasRoom ? `isolation level read committed` : ``, async (tx) => {
+    if (hasRoom) {
+      // A separate statement after the wait sees the previous launch's committed insert.
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended('engine-lead-room', 0))`
+      if (!await hasRoom(tx)) throw new NoLeadRoom()
+    }
     const added = await tx`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
       allow, issue, started_at, status, cause, account, finishing, red_fix, resume_id, provider)

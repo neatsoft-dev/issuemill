@@ -1809,6 +1809,121 @@ const LEAD: StartInput = { ...INPUT, mode: RunMode.Lead, issue: LEAD_ISSUE }
 const rowsOn = async (sql: postgres.Sql, issue: string) =>
   (await sql<{ id: string }[]>`SELECT id FROM runs WHERE issue = ${issue}`).map((row) => row.id)
 
+const noLeadRoom = { code: 1, body: { success: false, error: `no longer room for a lead` } }
+
+async function freeSlot(sql: postgres.Sql | postgres.TransactionSql, project = ``) {
+  const [row] = await sql<{ free: boolean }[]>`SELECT NOT EXISTS (
+    SELECT FROM runs WHERE status = ${RunStatus.Running} AND mode = ${RunMode.Lead}
+      AND issue LIKE ${project + `%`}
+  ) AS free`
+  return row.free
+}
+
+/** Hold this launch at sign-in until a competing lead has started. */
+async function delayedLead(w: World, competing: () => Promise<void>, project = ``) {
+  const input = { ...LEAD, hasRoom: (tx: postgres.TransactionSql) => freeSlot(tx, project) }
+  return await start({
+    ...w.deps,
+    async signIn(provider, account) {
+      await competing()
+      return await w.deps.signIn(provider, account)
+    },
+  }, input)
+}
+
+// https://github.com/spy4x/issuemill/issues/2471
+Deno.test(`a delayed lead loses the last global slot to another issue without a trace`, async () => {
+  await withSchema((sql) =>
+    withHints(sql, async (hints) => {
+      const w = world(sql)
+      expect(await freeSlot(sql)).toBe(true)
+      let first: string | undefined
+      let files: number | undefined
+      const before = await hints.fence()
+      const result = await delayedLead(w, async () => {
+        first = await started(w, { ...LEAD, issue: `acme/seed#8` })
+        files = w.files.files.size
+      })
+      expect(result).toEqual(noLeadRoom)
+      expect(await rowsOn(sql, LEAD_ISSUE)).toEqual([])
+      expect(w.runner.started.map((unit) => unit.id)).toEqual([first])
+      expect(w.files.files.size).toBe(files)
+      expect(await hints.fence()).toBe(before + 1)
+    })
+  )
+})
+
+Deno.test(`a guarded lead inserts in the transaction that found room`, async () => {
+  await withSchema(async (sql) => {
+    let checked: string | undefined
+    const id = await started(world(sql), {
+      ...LEAD,
+      async hasRoom(tx) {
+        const [row] = await tx`SELECT pg_current_xact_id()::text AS id`
+        checked = row.id
+        return true
+      },
+    })
+    const [row] = await sql`SELECT xmin::text AS id FROM runs WHERE id = ${id}`
+    expect(checked).toBe(row.id)
+  })
+})
+
+Deno.test(`a full project refuses a guarded lead while another project proceeds`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const result = await delayedLead(w, async () => {
+      await started(w, { ...LEAD, issue: `acme/shop#8` })
+    }, `acme/shop#`)
+    expect(result).toEqual(noLeadRoom)
+    await started(w, {
+      ...LEAD,
+      issue: `acme/seed#9`,
+      hasRoom: (tx) => freeSlot(tx, `acme/seed#`),
+    })
+  })
+})
+
+Deno.test(`a failed lead room check releases the lock without starting`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await expect(start(w.deps, {
+      ...LEAD,
+      hasRoom: () => Promise.reject(new Error(`room unavailable`)),
+    })).rejects.toThrow(`room unavailable`)
+    expect(await rowsOn(sql, LEAD_ISSUE)).toEqual([])
+    expect(w.runner.started).toEqual([])
+    const locks = await sql`SELECT FROM pg_locks
+      WHERE pid = pg_backend_pid() AND locktype = 'advisory'`
+    expect(locks).toHaveLength(0)
+  })
+})
+
+Deno.test(`concurrent guarded leads serialize their room checks until commit`, async () => {
+  await migratedSchema({ max: 2 }).withFreshSchema(async (sql) => {
+    await onAccount(sql, `shop`, `personal`)
+    const w = world(sql)
+    const checks: boolean[] = []
+    const outcomes = await Promise.all([7, 8].map((n) =>
+      start(w.deps, {
+        ...LEAD,
+        issue: `acme/shop#${n}`,
+        async hasRoom(tx) {
+          const [lock] = await tx`SELECT granted FROM pg_locks
+            WHERE pid = pg_backend_pid() AND locktype = 'advisory'`
+          expect(lock?.granted).toBe(true)
+          const free = await freeSlot(tx)
+          checks.push(free)
+          return free
+        },
+      })
+    ))
+    expect(checks).toEqual([true, false])
+    expect(outcomes.map((result) => result.code).sort()).toEqual([0, 1])
+    expect(w.runner.started.length).toBe(1)
+  })
+})
+
 Deno.test(`a second lead on a running issue is refused and leaves no trace`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)

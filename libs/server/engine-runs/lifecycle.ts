@@ -90,6 +90,8 @@ import {
   ingestState,
   insertRun,
   lastEvent,
+  NoLeadRoom,
+  type RunAdmission,
   runningRuns,
 } from "./store.ts"
 
@@ -183,7 +185,7 @@ const CODEX_CHECK_MS = 30_000
 export const WAIT_POLL_MS = 10_000
 
 /** What `start` takes, checked already (`flags.ts`). */
-export interface StartInput {
+export interface StartInput extends RunAdmission {
   account?: string
   name: string
   mode: RunMode
@@ -201,10 +203,6 @@ export interface StartInput {
   issue?: string
   /** Why the starter starts it, for a follow-up run; none for a fresh one. */
   cause?: FollowUpCause
-  /** It finishes work, so the load hold counts it while it runs (`runs.finishing`). */
-  finishing?: boolean
-  /** Occupies the emergency slot for a red main while the run is active. */
-  redFix?: boolean
   /** The run whose Claude session it continues, forked under its own id (`runs.resume_id`). */
   resume?: string
   /** The start event's text, for a brief that must stay private; the brief's start otherwise. */
@@ -432,6 +430,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   try {
     if (!await insertRun(deps.sql, run, input)) return fail(`a lead already runs on ${run.issue}`)
   } catch (error) {
+    if (error instanceof NoLeadRoom) return fail(`no longer room for a lead`)
     if (error instanceof postgres.PostgresError && error.constraint_name === `runs_one_red_fix`) {
       return fail(`a red main fix already runs`)
     }
