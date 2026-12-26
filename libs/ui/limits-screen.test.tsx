@@ -1571,6 +1571,7 @@ describe(`The Limits page's other states`, () => {
   })
 
   it(`says online that it shows the device's copy of this page, with the time it was taken`, async () => {
+    using _time = new FakeTime(COPY_AT)
     await mount({ readAt: COPY_AT })
     expect(text(`limits-copy`)).toBe(
       `Not live: showing this page as of ${
@@ -1592,6 +1593,7 @@ describe(`The Limits page's other states`, () => {
   })
 
   it(`says in Arabic that it shows the device's copy, with the time in the sentence`, async () => {
+    using _time = new FakeTime(COPY_AT)
     await mount({ readAt: COPY_AT }, newCalls(), ARABIC)
     expect(text(`limits-copy`)).toBe(
       ARABIC.t(`OfflineCopy.page`, { time: formats.time(COPY_AT) }),

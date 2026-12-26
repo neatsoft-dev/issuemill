@@ -129,7 +129,7 @@ In the SPA, the rows Now's "Needs you" lists for this run ([engine-asks.md](engi
 sit after the header, before the report. Each is the decision dock's answer body, inline: a decision with
 its options and a note, any other ask with **Mark done**. No option is preselected. The answer,
 Undo (in the toast, or Ctrl+Z), the messages and a refusal are Now's. An answered row reads
-"Answered: Ship today · 14:32" and moves below the waiting ones; the page reads the run again. The
+"Answered: Ship today · 14:32" (with the date when not today) and moves below the waiting ones; the page reads the run again. The
 answer keys (`1`–`9`, `e`, `n`) work only while focus is in that row, so they never answer a row
 the person is not looking at. **Answer** in the header moves focus to the first waiting question.
 The decision dock on this page leaves out this run's rows, and an answer here offers its Undo in the

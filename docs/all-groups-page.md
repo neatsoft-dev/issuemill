@@ -53,7 +53,8 @@ do nothing while single-key shortcuts are off.
 
 The page shows nothing for 300 ms, then skeletons. When the server cannot be reached (no network,
 or a proxy's 502 during a deploy), the page shows the device's copy and warns, online too, that it
-is one, with its time ("Not live: showing groups as of 14:00. …"); offline with no copy it says
+is one, with its time, and its date when that was not today ("Not live: showing groups as of
+14:00. …"); offline with no copy it says
 "You're offline. Groups show here once you're back online." With no copy, a failed read says
 "Couldn't load groups. Check your connection, then try again." with "Try again", over the groups
 already shown if any; a refusal (401, 403 or 404) says "The server refused to show these groups.

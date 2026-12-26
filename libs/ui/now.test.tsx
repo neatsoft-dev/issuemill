@@ -25,7 +25,7 @@ import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
 import { duration } from "./engine-overview-text.ts"
 import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
-import { age, firstLine, SKELETON_DELAY_MS } from "./now-text.ts"
+import { age, dayAwareTime, firstLine, SKELETON_DELAY_MS } from "./now-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -523,11 +523,12 @@ describe(`Now's alarms`, () => {
 
 describe(`Now's banners`, () => {
   it(`warns once the GitHub check is older than 15 minutes, not at 15`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ overview: overview({ waiting: { rows: [], checkedAt: ago(15), failures: [] } }) })
     expect(all(`now-banner`).length).toBe(0)
     await mount({ overview: overview({ waiting: { rows: [], checkedAt: ago(16), failures: [] } }) })
     expect(all(`now-banner`).map((n) => n.textContent)).toEqual([
-      `Last checked GitHub at 09:44. The lead may have stopped, so this list may be out of date.`,
+      `Last GitHub check: 09:44. The lead may have stopped, so this list may be out of date.`,
     ])
   })
 
@@ -702,6 +703,7 @@ describe(`Now's rows`, () => {
   })
 
   it(`shows a row's kind, project, age and when it was pushed`, async () => {
+    using _time = new FakeTime(NOW)
     const rows = [
       waitingRow({ kind: `manual`, project: `ts-libs`, since: ago(11 * 24 * 60) }),
       waitingRow({ pushedAt: ago(118) }),
@@ -923,10 +925,11 @@ describe(`Now while loading, failing and offline`, () => {
   })
 
   it(`keeps a 12-hour time and its AM whole in the offline and stale notices`, async () => {
+    using _time = new FakeTime(NOW)
     const us = createFormatters({ locale: `en-US`, timeZone: `UTC` })
     const at = `2026-11-12T01:37:00.000Z`
     await mount({ readAt: at }, ENGLISH, us)
-    expect(one(`now-offline`)?.textContent).toContain(`at 1:37${NO_BREAK_SPACE}AM.`)
+    expect(one(`now-offline`)?.textContent).toContain(`as of 1:37${NO_BREAK_SPACE}AM.`)
     await act(() => render(null, root!))
     await mount(
       {
@@ -935,7 +938,7 @@ describe(`Now while loading, failing and offline`, () => {
       ENGLISH,
       us,
     )
-    expect(one(`now-banner`)?.textContent).toContain(`at 9:44${NO_BREAK_SPACE}AM.`)
+    expect(one(`now-banner`)?.textContent).toContain(`: 9:44${NO_BREAK_SPACE}AM.`)
   })
 
   it(`keeps the last overview with one error over it when a later read failed`, async () => {
@@ -946,18 +949,20 @@ describe(`Now while loading, failing and offline`, () => {
   })
 
   it(`shows what was running when the device went offline`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ online: false, connection: `closed`, failure: `unreachable` })
     expect(one(`now-offline`)?.textContent).toBe(
-      `Not live: showing what was running at 10:00. Live updates resume once the server answers.`,
+      `Not live: showing what was running as of 10:00. Live updates resume once the server answers.`,
     )
     expect(all(`now-error`).length).toBe(0)
     expect(all(`now-running-row`).length).toBe(1)
   })
 
   it(`says what it shows is a copy, with the time it was taken, even while online`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ readAt: ago(30) })
     expect(one(`now-offline`)?.textContent).toBe(
-      `Not live: showing what was running at 09:30. Live updates resume once the server answers.`,
+      `Not live: showing what was running as of 09:30. Live updates resume once the server answers.`,
     )
     expect(all(`now-error`).length).toBe(0)
     await mount({ readAt: null })
@@ -994,6 +999,72 @@ describe(`Now while loading, failing and offline`, () => {
     await mount({ connection: `open` })
     expect(one(`now-live-again`)?.outerHTML ?? null).toBeNull()
     expect(one(`now-reconnecting`)?.outerHTML ?? null).toBeNull()
+  })
+})
+
+describe(`dayAwareTime`, () => {
+  it(`gives the time alone for a moment of the same day`, () => {
+    expect(dayAwareTime(formats, `2026-11-12T09:30:00.000Z`, new Date(NOW))).toBe(`09:30`)
+  })
+
+  it(`names the date of a moment 2 minutes ago, before midnight`, () => {
+    const now = new Date(`2026-11-12T00:01:00.000Z`)
+    expect(dayAwareTime(formats, `2026-11-11T23:59:00.000Z`, now)).toBe(`11 Nov 2026, 23:59`)
+  })
+
+  it(`counts the day in the person's time zone, not in UTC`, () => {
+    const vietnam = createFormatters({ locale: `en-GB`, timeZone: `Asia/Ho_Chi_Minh` })
+    const now = new Date(`2026-11-12T17:30:00.000Z`)
+    expect(dayAwareTime(vietnam, `2026-11-12T16:30:00.000Z`, now)).toBe(`12 Nov 2026, 23:30`)
+  })
+})
+
+describe(`Now's times from another day`, () => {
+  /** The device's clock a day after the overview's, as over a saved copy read the next morning. */
+  const NEXT_DAY = `2026-11-13T08:00:00.000Z`
+  const dated = (time: string) => time.replace(/ /g, NO_BREAK_SPACE)
+
+  it(`names the date a copy from another day was taken`, async () => {
+    using _time = new FakeTime(NEXT_DAY)
+    await mount({ readAt: ago(30) })
+    expect(one(`now-offline`)?.textContent).toBe(
+      `Not live: showing what was running as of ${
+        dated(`12 Nov 2026, 09:30`)
+      }. Live updates resume once the server answers.`,
+    )
+  })
+
+  it(`names the date in the Arabic copy notice`, async () => {
+    using _time = new FakeTime(NEXT_DAY)
+    await mount({ readAt: ago(30) }, ARABIC)
+    expect(one(`now-offline`)?.textContent).toBe(
+      ARABIC.t(`Now.offline`, { time: dated(`12 Nov 2026, 09:30`) }),
+    )
+  })
+
+  it(`names the date of a saved copy's last GitHub check`, async () => {
+    using _time = new FakeTime(NEXT_DAY)
+    await mount({ overview: overview({ waiting: { rows: [], checkedAt: ago(16), failures: [] } }) })
+    expect(one(`now-banner`)?.textContent).toBe(
+      `Last GitHub check: ${
+        dated(`12 Nov 2026, 09:44`)
+      }. The lead may have stopped, so this list may be out of date.`,
+    )
+  })
+
+  it(`names the date a row was pushed or answered on another day`, async () => {
+    using _time = new FakeTime(NEXT_DAY)
+    const rows = [
+      waitingRow({ pushedAt: ago(118) }),
+      waitingRow({
+        runId: ASK_RUN,
+        answer: { id: ASK_RUN, kind: `done`, option: `Ship today`, note: null, at: ago(28) },
+      }),
+    ]
+    await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
+    const [pushed, answered] = all(`now-needs-row`).map((row) => row.textContent)
+    expect(pushed).toContain(`Pushed 12 Nov 2026, 08:02`)
+    expect(answered).toContain(`Answered: Ship today · 12 Nov 2026, 09:32`)
   })
 })
 
@@ -1203,6 +1274,7 @@ describe(`Now in another language`, () => {
 
   for (const [name, translator] of [[`en-XA`, PSEUDO], [`Arabic`, ARABIC]] as const) {
     it(`leaves no English word in ${name} in any state, data and durations aside`, async () => {
+      using _time = new FakeTime(NOW)
       const left: Record<string, string[]> = {}
       for (const [state, props] of STATES) {
         await mount(props, translator)

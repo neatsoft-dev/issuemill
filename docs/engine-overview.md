@@ -66,7 +66,7 @@ every app language; durations stay English until #539):
    [engine's own pause](engine-pause.md) while any project is live (none once its end has passed), else the mirrored one (no button,
    so it is no red alarm: `engine.pause.set` lifts the own pause, and `agent-run unpause` on the old
    engine lifts the mirrored one); a timed own pause says "Resumes at 18:30." (`banner.pausedUntil`;
-   the date too when the end is not today) and the page reads again when it passes; the newest GitHub check older than 15 minutes, and one per
+   the date too when the end is not today) and the page reads again when it passes; the newest GitHub check older than 15 minutes (with its date when not today), and one per
    repository the last check could not read or whose list it cut, both from the new engine's
    `waiting_checks`.
 5. **Running now**: the newest 50 runs with status `running` in either engine (`RUNNING_MAX`: an
@@ -82,10 +82,10 @@ every app language; durations stay English until #539):
    old one's, as engine-asks.md says), oldest first, one line
    each with its kind (an outlined badge, or for a blocked item the queue's "Blocked" status mark),
    project, age and "Pushed 14:02", the time of the run's first `ask` push at or after the row's
-   start. The first 10 show; "Show N more" reveals the rest in place and moves
+   start (with the date when not today). The first 10 show; "Show N more" reveals the rest in place and moves
    focus to the first new row. Each row in the data carries its address (`askId`, or `issue` and
    `since`) and its live `answer`, or `null`. An answered row stays listed after the ones that
-   wait, as "Answered: Ship today · 14:32" ("Done" for Mark done, "Own answer" for a decision
+   wait, as "Answered: Ship today · 14:32", with the date when not today ("Done" for Mark done, "Own answer" for a decision
    answered in words, and a question's typed answer, its first line cut at 40 characters), and
    keeps its link. The title counts only what waits ("Needs you · 3"),
    and reads "Answered" when nothing does.
@@ -153,7 +153,7 @@ do nothing in a field, with a modifier, or with single-key shortcuts turned off.
 With no projects Now asks for one (**Add project**). While it loads it shows nothing for 300 ms,
 then skeletons shaped like Now: the first line, the "Today" meter and rows. A failed first read shows an error with **Try again** per section; a failed later
 read keeps the last overview under one error. When the server cannot be reached (no network, or a
-proxy's 502 during a deploy), it shows the device's copy, says it is not live with the copy's time,
+proxy's 502 during a deploy), it shows the device's copy, says it is not live with the copy's time (and date, when not today),
 online too, and stops the clocks; offline with nothing read yet it says so in a card. A refusal
 (401, 403 or 404) clears the page and says once that the server refused, not to check the connection. Times read "1 h 27 min"
 and every run's cost has cents ("$12.00"), since a run often costs under a dollar; the day's spend

@@ -172,6 +172,7 @@ describe(`EngineRunScreen`, () => {
   })
 
   it(`says offline that a running run is a copy: no "Working now", no live timeline, a stopped clock`, () => {
+    using _time = new FakeTime(NOW)
     const events = [{ at: NOW, kind: `note`, detail: `Read the issue.` }]
     const offline = html({ run: page({ events }), online: false })
     expect(text(offline)).toContain(
@@ -187,6 +188,7 @@ describe(`EngineRunScreen`, () => {
   })
 
   it(`says online too that the run is a copy when it shows one: no "Now:" line, no live meaning`, () => {
+    using _time = new FakeTime(NOW)
     const copy = html({ run: page(), readAt: `2026-11-11T21:30:00.000Z` })
     expect(text(copy)).toContain(`showing this run as of 21:30.`)
     expect(copy).toContain(`data-e2e="engine-run-offline"`)
@@ -1409,7 +1411,17 @@ describe(`a run's "Needs you"`, () => {
     expect(markup).not.toContain(`aria-checked="true"`)
   })
 
+  it(`names the date of an answer given on another day`, () => {
+    using _time = new FakeTime(`2026-11-12T08:00:00.000Z`)
+    const markup = html({
+      run: page({ needsYou: [{ ...DECISION, answer: ANSWER }] }),
+      ...answer,
+    })
+    expect(text(markup)).toContain(`Answered: Ship today · 11 Nov 2026, 21:45`)
+  })
+
   it(`reads an answered row as "Answered: {option} · time"`, () => {
+    using _time = new FakeTime(NOW)
     const markup = html({
       run: page({ needsYou: [{ ...DECISION, answer: ANSWER }, ACTION] }),
       ...answer,
@@ -1492,6 +1504,7 @@ describe(`run status and mode words in the person's language`, () => {
   const events = [{ at: NOW, kind: `note`, detail: `Claimed #2.` }]
 
   it(`says offline in Arabic that the run shown is a copy, with the time in the sentence`, () => {
+    using _time = new FakeTime(NOW)
     const markup = arabic(page({ events }), false)
     // The translator isolates the time in a right-to-left sentence, so build the sentence with it.
     expect(markup).toContain(ARABIC.t(`OfflineCopy.run`, { time: `22:00` }))
@@ -1587,6 +1600,7 @@ describe(`run status and mode words in the person's language`, () => {
   })
 
   it(`reads an answered row and an ask's badge in Arabic`, () => {
+    using _time = new FakeTime(NOW)
     const card = needsYou(ARABIC, [{ ...DECISION, answer: ANSWER }, ACTION])
     const answered = card.querySelector(`[data-e2e="engine-run-answered"]`)?.textContent ?? ``
     expect(answered).toContain(

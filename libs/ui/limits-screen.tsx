@@ -61,7 +61,7 @@ import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
 import { type LimitsPushes, PUSH_TEST_BUTTON, PushesList } from "./limits-pushes.tsx"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
 import { useAppText } from "./i18n.ts"
-import { pauseEndLabel, SKELETON_DELAY_MS } from "./now-text.ts"
+import { dayAwareTime, SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
 import type { LeadLimitState } from "./project-screen.tsx"
 import { LEAD_LIMIT_MAX } from "./project-text.ts"
@@ -564,7 +564,7 @@ function PauseDialog(
             <span>
               {T.pauseEndWeeklyResetLead}
               <time dir="auto" dateTime={resetAt}>
-                {pauseEndLabel(format, resetAt, openedAt)}
+                {dayAwareTime(format, resetAt, openedAt)}
               </time>
               {`)`}
             </span>
@@ -657,7 +657,7 @@ function EngineList(
                   <>
                     {`${T.pausedUntil} `}
                     <time dateTime={engine.pauseUntil}>
-                      {pauseEndLabel(format, engine.pauseUntil, (now ?? deviceNow)())}
+                      {dayAwareTime(format, engine.pauseUntil, (now ?? deviceNow)())}
                     </time>
                     {`: ${engine.pause}`}
                   </>
@@ -1118,7 +1118,7 @@ function AccountList(
                           <>
                             {`${T.pausedUntil} `}
                             <time dir="auto" dateTime={paused.until}>
-                              {pauseEndLabel(format, paused.until, (now ?? deviceNow)())}
+                              {dayAwareTime(format, paused.until, (now ?? deviceNow)())}
                             </time>
                             {`: `}
                             <bdi>{paused.reason}</bdi>

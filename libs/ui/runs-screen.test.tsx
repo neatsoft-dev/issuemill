@@ -445,6 +445,7 @@ describe(`Runs' keys`, () => {
 
 describe(`Runs' states`, () => {
   it(`says the runs shown are a copy, with the time it was taken, even while online`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ readAt: NOW, failure: `unreachable` })
     expect(one(`runs-offline`)?.textContent).toBe(
       `Not live: showing runs as of 10:00. Live updates resume once the server answers.`,
@@ -456,7 +457,16 @@ describe(`Runs' states`, () => {
     expect(one(`runs-offline`)).toBeNull()
   })
 
+  it(`names the date of a copy taken on another day`, async () => {
+    using _time = new FakeTime(Date.parse(NOW) + 24 * 3_600_000)
+    await mount({ readAt: NOW, failure: `unreachable` })
+    expect(one(`runs-offline`)?.textContent?.replace(/\s/g, ` `)).toBe(
+      `Not live: showing runs as of 12 Nov 2026, 10:00. Live updates resume once the server answers.`,
+    )
+  })
+
   it(`says the runs shown are a copy in Arabic, with the time in the sentence`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ readAt: NOW, failure: `unreachable` }, ARABIC)
     const notice = one(`runs-offline`)?.textContent
     expect(notice).toBe(ARABIC.t(`OfflineCopy.runs`, { time: `10:00` }))

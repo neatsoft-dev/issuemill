@@ -72,7 +72,7 @@ import { useAppText } from "./i18n.ts"
 import type { Navigate } from "./progressive.tsx"
 import { AnswerBody, type NowAnswer } from "./now-answer-panel.tsx"
 import type { AnswerState } from "./now-screen.tsx"
-import { answeredLine } from "./now-text.ts"
+import { answeredLine, dayAwareTime } from "./now-text.ts"
 import { TextComposer } from "./text-composer.tsx"
 
 export interface EngineRunScreenProps {
@@ -697,7 +697,12 @@ function NeedsYou(
                   <Badge text={badge.text} color={badge.color} type="outline" />
                   <span class="min-w-0 wrap-anywhere" dir="auto">{row.title}</span>
                   <span class="text-sm text-muted wrap-anywhere" dir="auto">
-                    {answeredLine(row.kind, row.answer, format.time(row.answer.at), t)}
+                    {answeredLine(
+                      row.kind,
+                      row.answer,
+                      dayAwareTime(format, row.answer.at, new Date()),
+                      t,
+                    )}
                   </span>
                 </p>
               )

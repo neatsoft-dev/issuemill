@@ -25,6 +25,7 @@ import {
   waitingBadge,
 } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
+import { dayAwareTime } from "./now-text.ts"
 
 /** The engine page whose saved copy {@link OfflineCopy} warns about. */
 export enum OfflinePage {
@@ -62,7 +63,7 @@ export function OfflineCopy(
   const t = useAppText()
   return (
     <Notice tone="warning" id={id} data-e2e={dataE2E}>
-      {t.t(OFFLINE_KEYS[page], { time: unbroken(format.time(at)) })}
+      {t.t(OFFLINE_KEYS[page], { time: unbroken(dayAwareTime(format, at, new Date())) })}
     </Notice>
   )
 }

@@ -2754,17 +2754,17 @@ export default {
   "RunName.onIssue": "Exécution sur {issue}",
   "RunName.at": "{name}, {when}",
   "OfflineCopy.runs":
-    "Pas en direct : vous voyez les exécutions telles qu’elles étaient à {time}. Le direct reprend dès que le serveur répond.",
+    "Pas en direct : vous voyez les exécutions enregistrées (dernière mise à jour : {time}). Le direct reprend dès que le serveur répond.",
   "OfflineCopy.projects":
-    "Pas en direct : vous voyez les projets tels qu’ils étaient à {time}. Le direct reprend dès que le serveur répond.",
+    "Pas en direct : vous voyez les projets enregistrés (dernière mise à jour : {time}). Le direct reprend dès que le serveur répond.",
   "OfflineCopy.spend":
-    "Pas en direct : vous voyez les dépenses telles qu’elles étaient à {time}. Le direct reprend dès que le serveur répond.",
+    "Pas en direct : vous voyez les dépenses enregistrées (dernière mise à jour : {time}). Le direct reprend dès que le serveur répond.",
   "OfflineCopy.groups":
-    "Pas en direct : vous voyez les groupes tels qu’ils étaient à {time}. Le direct reprend dès que le serveur répond.",
+    "Pas en direct : vous voyez les groupes enregistrés (dernière mise à jour : {time}). Le direct reprend dès que le serveur répond.",
   "OfflineCopy.page":
-    "Pas en direct : vous voyez cette page telle qu’elle était à {time}. Le direct reprend dès que le serveur répond.",
+    "Pas en direct : vous voyez cette page enregistrée (dernière mise à jour : {time}). Le direct reprend dès que le serveur répond.",
   "OfflineCopy.run":
-    "Pas en direct : vous voyez cette exécution telle qu’elle était à {time}. Le direct reprend dès que le serveur répond.",
+    "Pas en direct : vous voyez cette exécution enregistrée (dernière mise à jour : {time}). Le direct reprend dès que le serveur répond.",
   "AnswerPanel.withKey": "{label} ({key})",
   "AnswerPanel.withKeys": "{label} ({first} ou {second})",
   "AnswerPanel.runOn": "exécution sur {issue}",
@@ -2859,7 +2859,7 @@ export default {
   "Now.pausedBody": "Aucune nouvelle exécution ne démarre tant qu’il est en pause.",
   "Now.resumesAt": "Reprise à <value>{time}</value>.",
   "Now.stale":
-    "Dernière vérification de GitHub à {time}. Le lead s’est peut-être arrêté, cette liste n’est donc peut-être plus à jour.",
+    "Dernière vérification de GitHub : {time}. Le lead s’est peut-être arrêté, cette liste n’est donc peut-être plus à jour.",
   "Now.unread": "Impossible de lire GitHub pour {repo}. Certains éléments peuvent manquer.",
   "Now.runningTitle": {
     "one": "En cours · {count}",
@@ -2874,7 +2874,7 @@ export default {
     "other": "Vous attend · {count}",
   },
   "Now.answerNext": "Répondre au suivant",
-  "Now.pushed": "Notifié à {time}",
+  "Now.pushed": "Notifié : {time}",
   "Now.showMore": {
     "one": "Afficher {count} de plus",
     "many": "Afficher {count} de plus",
@@ -2888,7 +2888,7 @@ export default {
   "Now.noProjectsBody": "Ajoutez un projet pour que le lead puisse travailler sur ses issues.",
   "Now.addProject": "Ajouter un projet",
   "Now.offline":
-    "Pas en direct : vous voyez ce qui tournait à {time}. Le direct reprend dès que le serveur répond.",
+    "Pas en direct : vous voyez ce qui tournait en dernier (dernière mise à jour : {time}). Le direct reprend dès que le serveur répond.",
   "Now.offlineEmpty":
     "Vous êtes hors ligne. Maintenant s’affichera ici dès que vous serez de nouveau en ligne.",
   "Now.reconnecting": "Direct en pause. Reconnexion…",

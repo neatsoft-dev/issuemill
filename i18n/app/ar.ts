@@ -2915,8 +2915,7 @@ export default {
   "Now.paused": "القائد متوقف مؤقتًا",
   "Now.pausedBody": "لا يبدأ أي تشغيل جديد ما دام متوقفًا.",
   "Now.resumesAt": "يُستأنف عند <value>{time}</value>.",
-  "Now.stale":
-    "آخر تحقّق من GitHub كان عند {time}. ربما توقف القائد، لذا قد لا تكون هذه القائمة محدّثة.",
+  "Now.stale": "آخر تحقّق من GitHub: {time}. ربما توقف القائد، لذا قد لا تكون هذه القائمة محدّثة.",
   "Now.unread": "تعذّرت قراءة GitHub من أجل {repo}. قد تنقص بعض عناصره.",
   "Now.runningTitle": {
     "zero": "قيد التنفيذ الآن · {count}",
@@ -2937,7 +2936,7 @@ export default {
     "other": "بحاجة إليك · {count}",
   },
   "Now.answerNext": "الرد على التالي",
-  "Now.pushed": "أُرسل تنبيه عند {time}",
+  "Now.pushed": "أُرسل تنبيه: {time}",
   "Now.showMore": {
     "zero": "عرض {count} عنصر آخر",
     "one": "عرض عنصر آخر",

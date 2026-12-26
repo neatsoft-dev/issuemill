@@ -24,7 +24,7 @@ import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, SpentToday } from "./engine-
 import { CursorRowBox, ROW } from "./engine-rows.tsx"
 import { AccountStatsLines, Loading, ReadError } from "./limits-screen.tsx"
 import { LIMITS_TEXT as L } from "./limits-text.ts"
-import { pauseEndLabel } from "./now-text.ts"
+import { dayAwareTime } from "./now-text.ts"
 import { RINGMASTER_PATHS } from "./progressive.tsx"
 
 /** What the page shows, from one unscoped read of the projects list. */
@@ -290,7 +290,7 @@ function AccountRow(
                   <>
                     {`${L.pausedUntil} `}
                     <time dir="auto" dateTime={paused.until}>
-                      {pauseEndLabel(format, paused.until, now())}
+                      {dayAwareTime(format, paused.until, now())}
                     </time>
                     {`: `}
                     <bdi>{paused.reason}</bdi>

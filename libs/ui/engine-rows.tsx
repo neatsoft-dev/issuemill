@@ -13,7 +13,7 @@ import { githubHref, issueUrl, type RunningRun, type WaitingRow } from "@domain/
 import { EngineStatus, WaitingKind } from "./engine-parts.tsx"
 import { centsMicros, duration, issueNumber, modeName, runStatus } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
-import { age, answeredLine } from "./now-text.ts"
+import { age, answeredLine, dayAwareTime } from "./now-text.ts"
 import { ProjectMark } from "./project-mark.tsx"
 import type { Navigate } from "./progressive.tsx"
 
@@ -145,9 +145,10 @@ export function CursorRowBox(
 }
 
 /**
- * A "Needs you" row: its kind, title, project, age and when it was pushed, on one line from `sm`.
- * An unanswered row is a button that opens the decision dock; an answered one says what it was
- * answered with and when, and links to its run, or to GitHub in a new tab.
+ * A "Needs you" row: its kind, title, project, age and when it was pushed, on one line from `sm`
+ * while they fit, else the time under the title. An unanswered row is a button that opens the
+ * decision dock; an answered one says what it was answered with and when, and links to its run, or
+ * to GitHub in a new tab.
  */
 export function WaitingLine(
   { row, now, target, navigate, cursor, onOpenAsk }: {
@@ -163,15 +164,15 @@ export function WaitingLine(
   const format = useFormat()
   const meta = [
     row.answer !== null
-      ? answeredLine(row.kind, row.answer, format.time(row.answer.at), t)
+      ? answeredLine(row.kind, row.answer, dayAwareTime(format, row.answer.at, new Date()), t)
       : age(now - Date.parse(row.since)),
     row.answer === null && row.pushedAt
-      ? t.t(`Now.pushed`, { time: format.time(row.pushedAt) })
+      ? t.t(`Now.pushed`, { time: dayAwareTime(format, row.pushedAt, new Date()) })
       : null,
   ].filter(Boolean).join(` · `)
   const body = (
     <>
-      <span class="flex min-w-0 flex-col gap-1 sm:flex-1 sm:flex-row sm:items-center sm:gap-2">
+      <span class="flex min-w-0 flex-col gap-1 sm:grow sm:basis-md sm:flex-row sm:items-center sm:gap-2">
         <span class="flex min-w-0 items-center gap-2 sm:max-w-[50%] sm:shrink-0">
           <span class="shrink-0">
             <WaitingKind kind={row.kind} />
@@ -182,10 +183,11 @@ export function WaitingLine(
           {row.title}
         </span>
       </span>
-      <span class="shrink-0 text-sm text-muted">{meta}</span>
+      <span class="min-w-0 text-sm wrap-anywhere text-muted">{meta}</span>
     </>
   )
-  const layout = `${ROW} sm:flex-row sm:items-center sm:gap-4`
+  // The title's side asks for `basis-md`; a time or answer that does not fit beside it wraps under.
+  const layout = `${ROW} sm:flex-row sm:flex-wrap sm:items-center sm:justify-start sm:gap-x-4`
   const href = target.page ?? target.github
   return (
     <CursorRowBox cursor={cursor} e2e="now-needs-row">

@@ -2640,17 +2640,17 @@ export default {
   "RunName.onIssue": "Lauf zu {issue}",
   "RunName.at": "{name}, {when}",
   "OfflineCopy.runs":
-    "Nicht live: Du siehst den Stand der Läufe von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst die Läufe (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.projects":
-    "Nicht live: Du siehst den Stand der Projekte von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst die Projekte (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.spend":
-    "Nicht live: Du siehst den Stand der Ausgaben von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst die Ausgaben (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.groups":
-    "Nicht live: Du siehst den Stand der Gruppen von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst die Gruppen (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.run":
-    "Nicht live: Du siehst den Stand dieses Laufs von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst diesen Lauf (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.page":
-    "Nicht live: Du siehst den Stand dieser Seite von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst diese Seite (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "AnswerPanel.withKey": "{label} ({key})",
   "AnswerPanel.withKeys": "{label} ({first} oder {second})",
   "AnswerPanel.runOn": "Lauf zu {issue}",
@@ -2743,7 +2743,7 @@ export default {
   "Now.pausedBody": "Solange er pausiert ist, startet kein neuer Lauf.",
   "Now.resumesAt": "Geht um <value>{time}</value> weiter.",
   "Now.stale":
-    "Zuletzt um {time} bei GitHub nachgesehen. Der Lead ist vielleicht gestoppt, also ist diese Liste eventuell nicht aktuell.",
+    "Letzte GitHub-Prüfung: {time}. Der Lead ist vielleicht gestoppt, also ist diese Liste eventuell nicht aktuell.",
   "Now.unread": "GitHub konnte für {repo} nicht gelesen werden. Einträge daraus fehlen eventuell.",
   "Now.runningTitle": {
     "one": "Läuft gerade · {count}",
@@ -2756,7 +2756,7 @@ export default {
     "other": "Braucht dich · {count}",
   },
   "Now.answerNext": "Nächste beantworten",
-  "Now.pushed": "Benachrichtigt um {time}",
+  "Now.pushed": "Benachrichtigt: {time}",
   "Now.showMore": {
     "one": "{count} weiteren anzeigen",
     "other": "{count} weitere anzeigen",
@@ -2769,7 +2769,7 @@ export default {
   "Now.noProjectsBody": "Füge ein Projekt hinzu, damit der Lead an seinen Issues arbeiten kann.",
   "Now.addProject": "Projekt hinzufügen",
   "Now.offline":
-    "Nicht live: Du siehst, was um {time} lief. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst, was zuletzt lief (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "Now.offlineEmpty": "Du bist offline. „Jetzt“ erscheint hier, sobald du wieder online bist.",
   "Now.reconnecting": "Live-Updates pausiert. Verbindung wird wiederhergestellt …",
   "Now.liveAgain": "Wieder live.",

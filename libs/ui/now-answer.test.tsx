@@ -5,6 +5,7 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
@@ -231,6 +232,7 @@ describe(`Now's answered rows`, () => {
   })
 
   it(`says an own answer to a decision is the owner's own`, async () => {
+    using _time = new FakeTime(NOW, { advanceRate: 1 })
     await mount([ask(1, { answer: answer({ option: null, note: `Later` }) })])
     expect(one(`now-needs-row`)?.textContent).toContain(`Answered: Own answer · 09:32`)
   })

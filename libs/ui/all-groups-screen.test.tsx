@@ -410,6 +410,7 @@ describe(`AllGroupsScreen`, () => {
     })
 
     it(`warns online that the groups are the device's copy of a given time, and gives no verdict`, async () => {
+      using _time = new FakeTime(READ_AT)
       await mount({ readAt: READ_AT })
       expect(text(`all-groups-offline`)).toBe(
         `Not live: showing groups as of ${
@@ -440,6 +441,7 @@ describe(`AllGroupsScreen`, () => {
     })
 
     it(`warns offline in Arabic that the groups are a copy, with the time in the sentence`, async () => {
+      using _time = new FakeTime(READ_AT)
       await mount({ online: false, readAt: READ_AT }, ARABIC)
       const notice = text(`all-groups-offline`)
       expect(notice).toBe(

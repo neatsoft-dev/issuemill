@@ -74,15 +74,15 @@ export type NowBanner =
   | { kind: `unread`; repo: string }
 
 /**
- * A pause's end as a screen shows it: the time alone when it falls on the same calendar day as
+ * A moment as a screen shows it: the time alone when `at` falls on the same calendar day as
  * `now` in the person's time zone, else the date and time.
  */
-export function pauseEndLabel(
+export function dayAwareTime(
   format: Pick<Formatters, `date` | `time` | `dateTime`>,
-  until: string,
+  at: string,
   now: Date | string,
 ): string {
-  return format.date(until) === format.date(now) ? format.time(until) : format.dateTime(until)
+  return format.date(at) === format.date(now) ? format.time(at) : format.dateTime(at)
 }
 
 /**

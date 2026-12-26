@@ -39,13 +39,13 @@ import { Rich } from "@spy4x/preact-ui/i18n"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { useAppText } from "./i18n.ts"
 import {
+  dayAwareTime,
   firstLine,
   LIVE_AGAIN_MS,
   NEEDS_YOU_SHOWN,
   type NowAlarm,
   nowAlarms,
   nowBanners,
-  pauseEndLabel,
   SKELETON_DELAY_MS,
 } from "./now-text.ts"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
@@ -188,7 +188,7 @@ function Connection(
   if (copyAt !== null) {
     return (
       <Notice tone="warning" data-e2e="now-offline">
-        {t.t(`Now.offline`, { time: unbroken(format.time(copyAt)) })}
+        {t.t(`Now.offline`, { time: unbroken(dayAwareTime(format, copyAt, new Date())) })}
       </Notice>
     )
   }
@@ -421,7 +421,7 @@ function NowBody(
                           <span data-e2e="now-paused-until">
                             <Rich
                               parts={t.parts(`Now.resumesAt`, {
-                                time: pauseEndLabel(format, banner.until, overview.now),
+                                time: dayAwareTime(format, banner.until, overview.now),
                               })}
                               tags={{
                                 value: (text) => <time dateTime={banner.until!}>{text}</time>,
@@ -439,7 +439,9 @@ function NowBody(
                     data-e2e="now-banner"
                   >
                     {banner.kind === `stale`
-                      ? t.t(`Now.stale`, { time: unbroken(format.time(banner.checkedAt)) })
+                      ? t.t(`Now.stale`, {
+                        time: unbroken(dayAwareTime(format, banner.checkedAt, new Date())),
+                      })
                       : t.t(`Now.unread`, { repo: banner.repo })}
                   </Notice>
                 )

@@ -2665,17 +2665,17 @@ export default {
   "RunName.onIssue": "Execução de {issue}",
   "RunName.at": "{name}, {when}",
   "OfflineCopy.runs":
-    "Não está ao vivo: mostrando as execuções como estavam às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+    "Não está ao vivo: mostrando as execuções salvas (última atualização: {time}). As atualizações ao vivo voltam quando o servidor responder.",
   "OfflineCopy.projects":
-    "Não está ao vivo: mostrando os projetos como estavam às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+    "Não está ao vivo: mostrando os projetos salvos (última atualização: {time}). As atualizações ao vivo voltam quando o servidor responder.",
   "OfflineCopy.spend":
-    "Não está ao vivo: mostrando os gastos como estavam às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+    "Não está ao vivo: mostrando os gastos salvos (última atualização: {time}). As atualizações ao vivo voltam quando o servidor responder.",
   "OfflineCopy.groups":
-    "Não está ao vivo: mostrando os grupos como estavam às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+    "Não está ao vivo: mostrando os grupos salvos (última atualização: {time}). As atualizações ao vivo voltam quando o servidor responder.",
   "OfflineCopy.run":
-    "Não está ao vivo: mostrando esta execução como estava às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+    "Não está ao vivo: mostrando esta execução salva (última atualização: {time}). As atualizações ao vivo voltam quando o servidor responder.",
   "OfflineCopy.page":
-    "Não está ao vivo: mostrando esta página como estava às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+    "Não está ao vivo: mostrando esta página salva (última atualização: {time}). As atualizações ao vivo voltam quando o servidor responder.",
   "AnswerPanel.withKey": "{label} ({key})",
   "AnswerPanel.withKeys": "{label} ({first} ou {second})",
   "AnswerPanel.runOn": "execução em {issue}",
@@ -2768,7 +2768,7 @@ export default {
   "Now.pausedBody": "Nenhuma execução nova começa enquanto ele estiver pausado.",
   "Now.resumesAt": "Volta às <value>{time}</value>.",
   "Now.stale":
-    "A última verificação no GitHub foi às {time}. O lead pode ter parado, então esta lista pode estar desatualizada.",
+    "Última verificação no GitHub: {time}. O lead pode ter parado, então esta lista pode estar desatualizada.",
   "Now.unread": "Não foi possível ler o GitHub de {repo}. Alguns itens podem estar faltando.",
   "Now.runningTitle": {
     "one": "Em andamento · {count}",
@@ -2783,7 +2783,7 @@ export default {
     "other": "Precisa de você · {count}",
   },
   "Now.answerNext": "Responder o próximo",
-  "Now.pushed": "Notificado às {time}",
+  "Now.pushed": "Notificado: {time}",
   "Now.showMore": {
     "one": "Mostrar mais {count}",
     "many": "Mostrar mais {count}",
@@ -2797,7 +2797,7 @@ export default {
   "Now.noProjectsBody": "Adicione um projeto para o lead poder trabalhar nas issues dele.",
   "Now.addProject": "Adicionar projeto",
   "Now.offline":
-    "Não está ao vivo: mostrando o que estava rodando às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+    "Não está ao vivo: mostrando o que estava rodando por último (última atualização: {time}). As atualizações ao vivo voltam quando o servidor responder.",
   "Now.offlineEmpty": "Você está offline. Agora aparece aqui quando você voltar a ficar online.",
   "Now.reconnecting": "Atualizações ao vivo pausadas. Reconectando…",
   "Now.liveAgain": "Ao vivo de novo.",

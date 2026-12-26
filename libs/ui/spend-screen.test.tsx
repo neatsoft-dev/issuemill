@@ -525,6 +525,7 @@ describe(`Spend's states`, () => {
   })
 
   it(`shows the spend it has while offline, and says so when it has none`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ online: false })
     expect(text(`spend-offline`)).toContain(`showing spend as of 05:00`)
     expect(text(`spend-figures`)).toContain(`US$42 of US$200`)
@@ -537,6 +538,7 @@ describe(`Spend's states`, () => {
   })
 
   it(`says offline in Arabic that the spend shown is a copy, with the time in the sentence`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ online: false }, english, ARABIC)
     const notice = text(`spend-offline`)
     expect(notice).toBe(ARABIC.t(`OfflineCopy.spend`, { time: `05:00` }))
@@ -544,6 +546,7 @@ describe(`Spend's states`, () => {
   })
 
   it(`keeps a 12-hour time and its AM whole in the offline and stale notices`, async () => {
+    using _time = new FakeTime(NOW)
     const us = createFormatters({ locale: `en-US`, timeZone: `UTC` })
     await mount({ online: false }, us)
     expect(text(`spend-offline`)).toContain(`as of 5:00${NO_BREAK_SPACE}AM.`)

@@ -2587,7 +2587,7 @@ export default {
   "Now.pausedBody": "No new run starts while it is paused.",
   "Now.resumesAt": "Resumes at <value>{time}</value>.",
   "Now.stale":
-    "Last checked GitHub at {time}. The lead may have stopped, so this list may be out of date.",
+    "Last GitHub check: {time}. The lead may have stopped, so this list may be out of date.",
   "Now.unread": "Couldn't read GitHub for {repo}. Its items may be missing.",
   "Now.runningTitle": {
     "one": "Running now · {count}",
@@ -2613,7 +2613,7 @@ export default {
   "Now.noProjectsBody": "Add a project so the lead can work on its issues.",
   "Now.addProject": "Add project",
   "Now.offline":
-    "Not live: showing what was running at {time}. Live updates resume once the server answers.",
+    "Not live: showing what was running as of {time}. Live updates resume once the server answers.",
   "Now.offlineEmpty": "You're offline. Now shows here once you're back online.",
   "Now.reconnecting": "Live updates paused. Reconnecting…",
   "Now.liveAgain": "Live again.",

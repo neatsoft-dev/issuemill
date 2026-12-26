@@ -253,6 +253,7 @@ describe(`Projects' rows`, () => {
 
 describe(`Projects' states`, () => {
   it(`says the projects shown are a copy, with the time it was taken, even while online`, async () => {
+    using _time = new FakeTime(`2026-11-12T10:00:00.000Z`)
     await mount({ readAt: `2026-11-12T10:00:00.000Z`, failure: `unreachable` })
     expect(one(`projects-offline`)?.textContent).toBe(
       `Not live: showing projects as of 10:00. Live updates resume once the server answers.`,
@@ -265,6 +266,7 @@ describe(`Projects' states`, () => {
   })
 
   it(`says the projects shown are a copy in Arabic, with the time in the sentence`, async () => {
+    using _time = new FakeTime(`2026-11-12T10:00:00.000Z`)
     await mount({ readAt: `2026-11-12T10:00:00.000Z`, failure: `unreachable` }, ARABIC)
     const notice = one(`projects-offline`)?.textContent
     expect(notice).toBe(ARABIC.t(`OfflineCopy.projects`, { time: `10:00` }))

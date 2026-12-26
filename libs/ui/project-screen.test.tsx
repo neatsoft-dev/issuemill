@@ -1227,6 +1227,7 @@ describe(`A project's other states`, () => {
   })
 
   it(`says online that it shows the device's copy, with the time it was taken`, async () => {
+    using _time = new FakeTime(COPY_AT)
     await mount({ readAt: COPY_AT })
     expect(text(`project-copy`)).toBe(
       `Not live: showing this page as of ${
@@ -1248,6 +1249,7 @@ describe(`A project's other states`, () => {
   })
 
   it(`says in Arabic that it shows the device's copy, with the time in the sentence`, async () => {
+    using _time = new FakeTime(COPY_AT)
     await mount({ readAt: COPY_AT }, ARABIC)
     expect(text(`project-copy`)).toBe(
       ARABIC.t(`OfflineCopy.page`, { time: formats.time(COPY_AT) }),
