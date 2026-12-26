@@ -1,6 +1,7 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
+import type { CommandSpawner } from "@spy4x/platform/server/run-command"
 import {
   bootTime,
   engineEnv,
@@ -86,17 +87,36 @@ Deno.test(`a systemctl that cannot run is no shutdown`, async () => {
   expect(await systemdStopping(() => Promise.reject(new Error(`no systemctl`)))).toBe(false)
 })
 
+/** The variables the rescue's commands keep, values made up. */
+const KEPT = { PATH: `/usr/bin:/bin`, HOME: `/h` }
+
+/** The engine's environment: {@link KEPT}, its database login and its tokens. */
+const ENGINE = {
+  ...KEPT,
+  DB_HOST: `127.0.0.1`,
+  DB_PORT: `5442`,
+  DB_USER: `engine`,
+  DB_PASS: `db-pass`,
+  STRIPE_SECRET_KEY: `stripe-key`,
+  AUTH_COOKIE_SECRET: `cookie-secret`,
+  GH_TOKEN: `gh-token`,
+}
+
+/** The locale every child gets. */
+const LOCALE = { LANG: `en_US.UTF-8`, LC_ALL: `en_US.UTF-8` }
+
 /**
  * A run's rescue on a faked machine with one worktree, `/w/a`, whose commit an earlier run left: the
- * commands it ran, and what it reported.
+ * commands it ran, each with the environment it was handed, and what it reported.
  */
 async function rescueOnHost(stopping: boolean) {
-  const ran: string[][] = []
+  const children: { argv: string[]; env: unknown; clearEnv: unknown }[] = []
   const porcelain = [`/w/main`, `/w/a`].map((path, n) =>
     `worktree ${path}\nHEAD ${`0`.repeat(40)}\nbranch refs/heads/${n ? `fix/a` : `main`}\n`
   ).join(`\n`)
-  const exec = (argv: string[]) => {
-    ran.push(argv)
+  const spawn: CommandSpawner = (command, { args, env, clearEnv }) => {
+    const argv = [command, ...args]
+    children.push({ argv, env, clearEnv })
     const stdout = argv[0] === `gh`
       ? `[]`
       : argv.includes(`worktree`)
@@ -106,22 +126,27 @@ async function rescueOnHost(stopping: boolean) {
       : argv.includes(`log`)
       ? `2000000000\n`
       : ``
-    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+    const [out, stderr] = [new TextEncoder().encode(stdout), new Uint8Array()]
+    return { output: () => Promise.resolve({ success: true, code: 0, stdout: out, stderr }) }
   }
   // No other run is running, and a note is saved nowhere.
   const sql = (() => Promise.resolve([])) as never
-  const rescue = hostRescue({
-    sql,
-    exec,
-    home: `/h`,
-    now: () => new Date(0),
-    readEvents: () => Promise.resolve(``),
-  }, () => Promise.resolve(stopping))
+  const rescue = hostRescue(
+    {
+      sql,
+      home: `/h`,
+      now: () => new Date(0),
+      readEvents: () => Promise.resolve(``),
+    },
+    env(ENGINE),
+    () => Promise.resolve(stopping),
+    spawn,
+  )
   const run = { id: `r1`, cwd: `/elsewhere`, startedAt: new Date(0) }
   const rescued = await rescue(run, `acme/shop#1`, [], [`/w/a`])
-  const asked = ran.filter((argv) => argv[0] === `gh`).length
-  const pushed = ran.filter((argv) => argv.includes(`push`)).length
-  return { ...rescued, asked, pushed }
+  const asked = children.filter(({ argv }) => argv[0] === `gh`).length
+  const pushed = children.filter(({ argv }) => argv.includes(`push`)).length
+  return { ...rescued, asked, pushed, children }
 }
 
 Deno.test(`while systemd stops, the rescue asks gh nothing, pushes nothing and says so`, async () => {
@@ -135,6 +160,30 @@ Deno.test(`while systemd runs, the rescue pushes the worktree's commits`, async 
   const { unpushed, pushed } = await rescueOnHost(false)
   expect(pushed).toBe(1)
   expect(unpushed).toEqual([])
+})
+
+Deno.test(`the rescue's push and every other git command get no DB_* variable or token`, async () => {
+  const { children } = await rescueOnHost(false)
+  const git = children.filter(({ argv }) => argv[0] === `git`)
+  // Named by the subcommand in `git -C <folder> <subcommand>`.
+  expect(git.map(({ argv, env, clearEnv }) => ({ command: argv[3], env, clearEnv }))).toEqual(
+    [`worktree`, `rev-list`, `log`, `push`].map((command) => ({
+      command,
+      env: { ...KEPT, ...LOCALE },
+      clearEnv: true,
+    })),
+  )
+})
+
+Deno.test(`the rescue's gh pr list gets GH_TOKEN, and no DB_* variable or other token`, async () => {
+  const { children } = await rescueOnHost(false)
+  const gh = children.filter(({ argv }) => argv[0] === `gh`)
+  expect(gh.map(({ argv, env, clearEnv }) => ({ command: argv.slice(1, 3), env, clearEnv })))
+    .toEqual([{
+      command: [`pr`, `list`],
+      env: { ...KEPT, ...LOCALE, GH_TOKEN: `gh-token` },
+      clearEnv: true,
+    }])
 })
 
 Deno.test(`the boot time is /proc/stat's btime, or null without one`, () => {

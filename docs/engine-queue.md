@@ -2672,7 +2672,9 @@ item that is neither done nor dropped. The first of these that fits decides:
 The checks and the pushes share one 10-minute deadline, and while the machine shuts down nothing is
 asked or pushed; a branch that holds a handed-over commit then gets the line that says so. The outcome is a `## Unpushed work` section after the handoff the end
 keeps, one line per worktree, and each line is also a note event on the run. A rescue that fails
-settles the item without the section.
+settles the item without the section. The rescue's commands, and so the branch's pre-push hook, get
+only a lead run's variables, never the database login or an engine token; `gh` alone also gets
+`GH_TOKEN`.
 
 A worktree's commits stay unpushed when the push is refused or misses the deadline, when the pull
 request check fails, or when another run's log cannot be read. They also stay unpushed when the

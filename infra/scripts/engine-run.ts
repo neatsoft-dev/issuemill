@@ -18,7 +18,7 @@ import {
   processEnv,
   processStdin,
 } from "@spy4x/platform/server/process"
-import { runCommand } from "@spy4x/platform/server/run-command"
+import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import type postgres from "postgres"
 import {
@@ -32,6 +32,7 @@ import {
   ghCli,
   type RescueDeps,
   rescueRun,
+  scrubbedRun,
   type SettleDeps,
   settleRun,
 } from "../../libs/server/engine-queue/+lib.ts"
@@ -288,15 +289,20 @@ export async function hostBootTime(run: typeof runCommand = runCommand): Promise
 
 /**
  * {@link rescueRun} as settling calls it. Nothing is pushed while systemd stops, so a push never
- * holds up a reboot.
+ * holds up a reboot. Its commands run through {@link scrubbedRun}: the push runs the branch's
+ * unreviewed pre-push hook, which never sees the database login or a token of `env`. Only a test
+ * hands a `spawn`.
  */
 export function hostRescue(
-  deps: RescueDeps,
+  deps: Omit<RescueDeps, `exec`>,
+  env: EnvReader,
   shuttingDown: () => Promise<boolean>,
+  spawn?: CommandSpawner,
 ): NonNullable<SettleDeps[`rescue`]> {
+  const exec = scrubbedRun(env, spawn)
   return async (ended, issue, mergeHeads, leftBefore) => {
     const pushMs = await shuttingDown() ? 0 : undefined
-    return rescueRun(deps, ended, issue, mergeHeads, leftBefore, pushMs)
+    return rescueRun({ ...deps, exec }, ended, issue, mergeHeads, leftBefore, pushMs)
   }
 }
 
@@ -306,7 +312,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
   const home = env.get(`HOME`)
   const exec = (argv: string[], { signal }: { signal: AbortSignal }) => runCommand(argv, { signal })
   const now = () => new Date()
-  const rescue = { sql, exec, now, readEvents: (id: string) => readEvents(hostFiles, dir, id) }
+  const rescue = { sql, now, readEvents: (id: string) => readEvents(hostFiles, dir, id) }
   const push = hostPusher(sql, env)
   // Read now, so a wrong ENGINE_HARNESS or installation setting stops every engine command at its
   // start.
@@ -344,7 +350,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
           now: () => new Date(),
           push,
           // Without a home there is no main checkout to find the worktrees from.
-          ...(home ? { rescue: hostRescue({ ...rescue, home }, shuttingDown) } : {}),
+          ...(home ? { rescue: hostRescue({ ...rescue, home }, env, shuttingDown) } : {}),
         },
         run,
         refusal,
