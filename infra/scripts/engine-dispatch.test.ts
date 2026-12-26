@@ -44,9 +44,9 @@ Deno.test(`a dispatcher that crash-loops stops restarting and starts its failed 
   const [failed] = values(unit, `OnFailure`)
   const handler = await Deno.readTextFile(`infra/systemd/${failed}`)
   const [start] = values(handler, `ExecStart`)
-  // `-`: a push that cannot go out never fails the handler.
-  expect(start.startsWith(`-`)).toBe(true)
-  expect(start).toContain(`/bin/sh %Y/../scripts/engine-dispatcher-failed.sh`)
+  // `-`: a push that cannot go out never fails the handler. No engine-db-env.sh in front: it
+  // stops on a malformed env file without running the handler, and the push would be lost.
+  expect(start).toBe(`-/bin/sh %Y/../scripts/engine-dispatcher-failed.sh`)
 })
 
 Deno.test(`a dispatcher whose poll stops pinging is killed by its watchdog and sends one urgent push`, async () => {

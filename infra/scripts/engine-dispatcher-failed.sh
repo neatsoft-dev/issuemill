@@ -31,8 +31,8 @@ for wait in 0 60 120 240 480 900; do
       exit 0
     fi
   fi
-  # The installation's own tasks: this script lives in its infra/scripts.
-  if timeout 120 deno task --config="$(dirname "$0")/../../deno.jsonc" engine:push --urgent --title "issuemill: dispatcher stopped" \
+  # engine-alert.sh falls back to curl, so the push goes out even when deno cannot start tasks.
+  if timeout 120 sh "$(dirname "$0")/engine-alert.sh" "issuemill: dispatcher stopped" \
     "The engine dispatcher $why, and no run starts. Read why: journalctl --user -u issuemill-engine-dispatcher -n 50 --no-pager. Start it again: systemctl --user reset-failed issuemill-engine-dispatcher && systemctl --user start issuemill-engine-dispatcher"; then
     exit 0
   fi

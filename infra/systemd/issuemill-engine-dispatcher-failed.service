@@ -4,10 +4,10 @@
 # timed out. systemd hands this unit the dispatcher's result as MONITOR_SERVICE_RESULT (systemd 251
 # and later): `start-limit-hit` keeps the crash-loop wording, any other result is named in the push,
 # except a `timeout` after which the dispatcher runs again.
-# The push goes through `deno task engine:push` (docs/engine-pushes.md), which never prints the
-# topic or the token. engine-dispatcher-failed.sh words it, and tries again when it could not go
-# out, unless the dispatcher runs again. The leading `-` keeps a push that never went out from
-# failing this unit; each try's JSON line says why.
+# The push goes through engine-alert.sh: `deno task engine:push` (docs/engine-pushes.md), then curl
+# when that fails, neither of which prints the topic or the token. engine-dispatcher-failed.sh words
+# it, and tries again when it could not go out, unless the dispatcher runs again. The leading `-`
+# keeps a push that never went out from failing this unit; the journal says why each try failed.
 # It has no handler of its own: it is the notice, and its own failure shows only in the journal.
 [Unit]
 Description=Issuemill (next): push that the engine dispatcher stopped
@@ -16,9 +16,9 @@ Description=Issuemill (next): push that the engine dispatcher stopped
 Type=oneshot
 # deno, and gitleaks for engine:push.
 Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
-# engine:push reads infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network;
-# engine-db-env.sh sets them from its DB_HOST_PORT, where this host reaches Postgres.
-ExecStart=-/bin/sh %Y/../scripts/engine-db-env.sh /bin/sh %Y/../scripts/engine-dispatcher-failed.sh
+# No engine-db-env.sh here: it stops on a malformed env file without running its command, which
+# would lose the push. engine-alert.sh runs it for engine:push alone.
+ExecStart=-/bin/sh %Y/../scripts/engine-dispatcher-failed.sh
 # Above the script's worst case: 5 s, 30 minutes of waits and 6 tries of 2 minutes each. If the
 # dispatcher fails again while the handler waits, systemd keeps the one running handler, which is
 # fine: it goes on with its tries.

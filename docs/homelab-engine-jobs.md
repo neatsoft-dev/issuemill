@@ -25,8 +25,8 @@ Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy
 linked units, restarts the dispatcher and the chat starter when each runs, and starts either one
 that had failed, so a changed unit or new engine code needs no step by hand. A unit names no
 folder of its own: `%Y` is the real folder of its linked file, the installation's `infra/systemd`, so each runs `deno task --config=%Y/../../deno.jsonc` and works
-from wherever the installation is. An engine unit runs its command through
-`infra/scripts/engine-db-env.sh`, which sets `DB_HOST` and `DB_PORT` from the env file's
+from wherever the installation is. An engine unit, the failure handlers aside, runs its command
+through `infra/scripts/engine-db-env.sh`, which sets `DB_HOST` and `DB_PORT` from the env file's
 `DB_HOST_PORT`, where Compose publishes Postgres on this host (`127.0.0.1:<DB_PORT>` when empty),
 since the file's own `DB_HOST` and `DB_PORT` name the Compose network. A value of another shape
 stops the unit with a line that names the variable. Install a job by hand once, or after a deploy that brings a new unit. Each command is
@@ -201,18 +201,20 @@ minutes of it.
 
 ### When the dispatcher stops
 
-Two cases send one urgent push each through `deno task engine:push`
-([engine-pushes.md](engine-pushes.md)), with the command that shows why:
+Two cases send one urgent push each ([engine-pushes.md](engine-pushes.md)), with the command that
+shows why:
 
 - **It fails.** systemd restarts a crashed dispatcher 30 seconds later. Past 5 starts in 10
   minutes it stops restarting and the unit fails; other failures, such as a stop that timed out,
   fail it too. Its `OnFailure=` starts `issuemill-engine-dispatcher-failed.service`, which sends
-  `issuemill: dispatcher stopped`. The push names the unit's result, which systemd hands the
-  handler as `MONITOR_SERVICE_RESULT`: `start-limit-hit` says it crashed 5 times in 10 minutes,
-  any other result says the dispatcher stopped with that result, such as `timeout`. A stop that
-  timed out during a restart, such as a deploy's, sends no push: the handler waits 5 seconds and,
-  when the dispatcher is active again, writes one journal line instead. A push that cannot go out is
-  tried up to 6 times, waiting 1, 2, 4, 8 and 15 minutes between tries, each try cut off after 2
+  `issuemill: dispatcher stopped` through `infra/scripts/engine-alert.sh`: `deno task engine:push`,
+  then `curl` when that fails or runs past 60 seconds, only where `ENGINE_PUSHES_LIVE` is `true`
+  ([When a unit fails](#when-a-unit-fails)). The push names the unit's result, which systemd hands
+  the handler as `MONITOR_SERVICE_RESULT`: `start-limit-hit` says it crashed 5 times in 10
+  minutes, any other result says the dispatcher stopped with that result, such as `timeout`. A stop
+  that timed out during a restart, such as a deploy's, sends no push: the handler waits 5 seconds
+  and, when the dispatcher is active again, writes one journal line instead. A push that cannot go
+  out is tried up to 6 times, waiting 1, 2, 4, 8 and 15 minutes between tries, each try cut off after 2
   minutes and the unit after 45. Before each retry the handler looks again, and sends nothing once
   the dispatcher is active. Once the cause is fixed, start it again with
   `systemctl --user reset-failed issuemill-engine-dispatcher.service` and
@@ -223,10 +225,10 @@ Two cases send one urgent push each through `deno task engine:push`
   until that part ends. The journal says
   `dispatcher: merge chain running past 2 hours, the watchdog is no longer told` once per hung
   part. After 30 minutes without a ping, systemd kills and restarts the dispatcher and
-  `ExecStopPost=` sends `issuemill: dispatcher hung`.
+  `ExecStopPost=` sends `issuemill: dispatcher hung` through `deno task engine:push` alone.
 
 A push that cannot go out, such as one [the guard](engine-pushes.md#settings) holds back, fails
-neither unit; each try's JSON line is in the journal. Check that the failure unit is linked and that the
+neither unit; the journal says why. Check that the failure unit is linked and that the
 dispatcher runs under its watchdog and start limit:
 
 ```sh
