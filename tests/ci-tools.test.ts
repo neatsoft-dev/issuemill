@@ -96,6 +96,8 @@ Deno.test(`the tools image copies only from pinned stages and smoke tests the in
       `curl --version`,
       `rsync --version`,
       `ssh -V`,
+      `vips --version`,
+      `vips black /tmp/smoke.avif`,
     ]
   ) expect(dockerfile).toContain(command)
 })
