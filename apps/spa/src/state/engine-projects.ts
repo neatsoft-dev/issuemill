@@ -62,8 +62,10 @@ export const engineProjectsHttp: EngineProjectsDependencies = {
  * `null` while the rows shown are the server's answer). It reads only while a
  * page is open (`open` returns the close), so a hint that the mirror changed costs nothing on any
  * other page. An answer older than a later
- * read, or one that arrives after the page closed or the person signed out, is dropped. A failed
- * read keeps the projects already shown, unless the server refused this person.
+ * read, or one that arrives after the page closed or the person signed out, is dropped. An answer
+ * that arrives after a saved change was shown (`saved`) may predate it, so it is dropped too and
+ * the rows are read again. A failed read keeps the projects already shown, unless the server
+ * refused this person.
  *
  * The rows, accounts and group limits are those of the `selected` group (`null`: every group).
  * While a page is open, choosing another group reads again and clears the rows, accounts and group
@@ -94,6 +96,7 @@ export function createEngineProjectsStore(
   let opened = 0
   const isOpen = () => opened > 0
   let reads = 0
+  let saves = 0
   // The group the rows shown were read for; `undefined` while none are shown.
   let shownFor: string | null | undefined
   let stopWatching: (() => void) | null = null
@@ -126,9 +129,18 @@ export function createEngineProjectsStore(
     groupLimits.value = list?.groupLimits ?? []
   }
 
+  /**
+   * A saved change is about to be shown: the answer of a read already on its way may predate it,
+   * so it is dropped and read again.
+   */
+  function saved(): void {
+    saves++
+  }
+
   async function refresh(): Promise<void> {
     if (!isOpen()) return
     const read = ++reads
+    const savesBefore = saves
     const group = selected.peek()
     const current = () => read === reads && opened > 0
     try {
@@ -146,6 +158,7 @@ export function createEngineProjectsStore(
         },
       )
       if (!current()) return
+      if (saves !== savesBefore) return refresh()
       show(answer.value, group, copyTime(answer))
       error.value = null
       failure.value = null
@@ -251,6 +264,7 @@ export function createEngineProjectsStore(
     failure,
     isOpen,
     refresh,
+    saved,
     open,
     reset,
   }

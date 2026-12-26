@@ -200,6 +200,7 @@ export const engineAnswersHttp: EngineAnswersDependencies = {
   remove: (id) => answerCall(callCommand<{ id: string }>(`engine.answer.undo`, { id })),
   patch: (key, answer) => {
     for (const store of [engineOverviewStore, needsYouStore]) {
+      store.saved()
       const overview = store.overview.peek()
       if (overview !== null) store.overview.value = withAnswer(overview, key, answer)
     }

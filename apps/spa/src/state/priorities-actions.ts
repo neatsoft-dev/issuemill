@@ -45,6 +45,7 @@ export interface PrioritiesDependencies {
 
 /** Puts `priorities` into the projects read, if it holds one. */
 function applyPriorities(priorities: Priorities): void {
+  engineProjectsStore.saved()
   const engine = engineProjectsStore.engine.peek()
   if (engine) engineProjectsStore.engine.value = { ...engine, priorities }
 }

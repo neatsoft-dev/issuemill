@@ -22,8 +22,10 @@ export const projectReviewHttp: ProjectReviewDependencies = {
   setReview: (project, on) => callCommand(`engine.project.review`, { name: project, on }),
   applied: (project, on) => {
     const store = engineOverviewStore
+    if (store.scope.peek() !== project) return
+    store.saved()
     const overview = store.overview.peek()
-    if (store.scope.peek() !== project || !overview) return
+    if (!overview) return
     store.overview.value = { ...overview, review: on }
   },
 }

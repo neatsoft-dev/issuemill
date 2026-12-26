@@ -47,10 +47,10 @@ export const projectActionsHttp: ProjectActionsDependencies = {
   stopRun: (id, body) => callCommand(`engine.run.stop`, { id, ...body }),
   applied: (project, leadLimit) => {
     const store = engineOverviewStore
+    if (store.scope.peek() !== project) return
+    store.saved()
     const overview = store.overview.peek()
-    if (store.scope.peek() === project && overview) {
-      store.overview.value = { ...overview, leadLimit }
-    }
+    if (overview) store.overview.value = { ...overview, leadLimit }
   },
 }
 

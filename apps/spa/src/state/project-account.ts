@@ -32,8 +32,10 @@ export const projectAccountHttp: ProjectAccountDependencies = {
   setGroup: (project, body) => callCommand(`engine.project.group`, { name: project, ...body }),
   applied: (project, name) => {
     const store = engineOverviewStore
+    if (store.scope.peek() !== project) return
+    store.saved()
     const overview = store.overview.peek()
-    if (store.scope.peek() !== project || !overview?.account) return
+    if (!overview?.account) return
     const offered = overview.account.offered
     store.overview.value = {
       ...overview,

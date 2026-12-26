@@ -460,3 +460,126 @@ describe(`engine overview store, following a group`, () => {
     expect(data.failure.value).toBeNull()
   })
 })
+
+describe(`engine overview store, a save shown while a read is on its way`, () => {
+  const at = (leadLimit: number) => ({ ...OVERVIEW, leadLimit }) as EngineOverview
+  const answer = (leadLimit: number): EngineOverviewRead => ({ ok: true, overview: at(leadLimit) })
+
+  /** Shows a save of `leadLimit`, as a writer does. */
+  function save(data: ReturnType<typeof createEngineOverviewStore>, leadLimit: number): void {
+    data.saved()
+    data.overview.value = at(leadLimit)
+  }
+
+  /** A page showing lead limit 0, with a second read on its way. */
+  async function reading() {
+    const built = store()
+    built.data.open(`shop`)
+    built.pending[0](answer(0))
+    await settle()
+    void built.data.refresh()
+    return built
+  }
+
+  it(`reads once more after two saves, and again after a save during that read`, async () => {
+    const { data, pending } = await reading()
+    save(data, 1)
+    save(data, 2)
+    pending[1](answer(0))
+    await settle()
+    expect(pending).toHaveLength(3)
+    save(data, 3)
+    pending[2](answer(2))
+    await settle()
+    expect(data.overview.value).toEqual(at(3))
+    expect(pending).toHaveLength(4)
+    pending[3](answer(4))
+    await settle()
+    expect(data.overview.value).toEqual(at(4))
+    expect(pending).toHaveLength(4)
+  })
+
+  it(`shows nothing and reads nothing for a page closed, changed or signed out since`, async () => {
+    for (
+      const [leave, shown, sent] of [
+        [(_: Awaited<ReturnType<typeof reading>>, close: () => void) => close(), at(1), 2],
+        [({ data }: Awaited<ReturnType<typeof reading>>) => void data.open(`blog`), null, 3],
+        [({ data }: Awaited<ReturnType<typeof reading>>) => data.reset(), null, 2],
+      ] as const
+    ) {
+      const built = store()
+      const close = built.data.open(`shop`)
+      built.pending[0](answer(0))
+      await settle()
+      void built.data.refresh()
+      save(built.data, 1)
+      leave(built, close)
+      built.pending[1](answer(0))
+      await settle()
+      expect(built.data.overview.value).toEqual(shown)
+      expect(built.pending).toHaveLength(sent)
+    }
+  })
+
+  it(`reads nothing extra for a save with no read under way, or with a later one`, async () => {
+    const { data, pending } = store()
+    data.open(`shop`)
+    pending[0](answer(0))
+    await settle()
+    save(data, 1)
+    await settle()
+    expect(pending).toHaveLength(1)
+    void data.refresh()
+    save(data, 2)
+    void data.refresh()
+    pending[1](answer(1))
+    pending[2](answer(3))
+    await settle()
+    expect(data.overview.value).toEqual(at(3))
+    expect(pending).toHaveLength(3)
+  })
+
+  it(`keeps the saved value while the server is unreachable for the older read`, async () => {
+    const { data, pending } = storeWithCopy(at(0))
+    data.open(`shop`)
+    pending[0](answer(0))
+    await settle()
+    void data.refresh()
+    save(data, 1)
+    pending[1]({ ok: false, status: 502, error: `Bad gateway` })
+    await settle()
+    expect(data.overview.value).toEqual(at(1))
+    expect(pending).toHaveLength(3)
+  })
+
+  it(`puts the answer read again into the device's copy over the older one`, async () => {
+    const { data, pending, copies } = storeWithCopy(at(0))
+    data.open()
+    await settle()
+    save(data, 1)
+    pending[0](answer(0))
+    await settle()
+    expect(pending).toHaveLength(2)
+    pending[1](answer(2))
+    await settle()
+    expect(data.overview.value).toEqual(at(2))
+    expect(copies.get(`engine-overview:`)?.value).toEqual(at(2))
+  })
+
+  it(`handles an older read that fails as before: saved value kept, or page refused`, async () => {
+    const { data, pending } = await reading()
+    save(data, 1)
+    pending[1]({ ok: false, error: `Offline` })
+    await settle()
+    expect(data.overview.value).toEqual(at(1))
+    expect(data.error.value).toBe(`Offline`)
+    expect(pending).toHaveLength(2)
+    void data.refresh()
+    save(data, 2)
+    pending[2]({ ok: false, error: `Sign in again`, status: 401, code: `unauthorized` })
+    await settle()
+    expect(data.overview.value).toBeNull()
+    expect(data.error.value).toBe(`Sign in again`)
+    expect(pending).toHaveLength(3)
+  })
+})

@@ -33,6 +33,7 @@ export interface GroupLimitDependencies {
 export const groupLimitHttp: GroupLimitDependencies = {
   setGroupLimit: (body) => callCommand(`engine.group.limit`, body),
   applied: (group, limitUsd, todayMicros) => {
+    engineProjectsStore.saved()
     const store = engineProjectsStore.groupLimits
     store.value = store.peek().map((row) =>
       row.id === group ? { ...row, limitUsd, todayMicros: todayMicros ?? row.todayMicros } : row

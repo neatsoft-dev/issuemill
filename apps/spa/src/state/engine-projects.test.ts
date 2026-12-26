@@ -436,3 +436,84 @@ describe(`engine projects store, a timed pause`, () => {
     expect(pending).toHaveLength(2)
   })
 })
+
+describe(`engine projects store, a save shown while a read is on its way`, () => {
+  const rows = (leadLimit: number) => [{ ...ROW, leadLimit }]
+  const answer = (leadLimit: number): EngineProjectsRead => ({
+    ok: true,
+    projects: rows(leadLimit),
+    pause: null,
+    ceiling: 0,
+  })
+
+  /** Shows a save of `leadLimit`, as a writer does. */
+  function save(data: ReturnType<typeof createEngineProjectsStore>, leadLimit: number): void {
+    data.saved()
+    data.projects.value = rows(leadLimit)
+  }
+
+  /** A page showing lead limit 0, with a second read on its way. */
+  async function reading() {
+    const built = store(signal<string | null>(GROUP_A))
+    const close = built.data.open()
+    built.pending[0](answer(0))
+    await tick()
+    void built.data.refresh()
+    return { ...built, close }
+  }
+
+  it(`reads once more after two saves, and again after a save during that read`, async () => {
+    const { data, pending } = await reading()
+    save(data, 1)
+    save(data, 2)
+    pending[1](answer(0))
+    await tick()
+    expect(pending).toHaveLength(3)
+    save(data, 3)
+    pending[2](answer(2))
+    await tick()
+    expect(data.projects.value).toEqual(rows(3))
+    expect(pending).toHaveLength(4)
+    pending[3](answer(4))
+    await tick()
+    expect(data.projects.value).toEqual(rows(4))
+    expect(pending).toHaveLength(4)
+  })
+
+  it(`shows nothing and reads nothing for a page closed, regrouped or signed out since`, async () => {
+    type Reading = Awaited<ReturnType<typeof reading>>
+    for (
+      const [leave, shown, sent] of [
+        [({ close }: Reading) => close(), rows(1), 2],
+        [({ selected }: Reading) => void (selected.value = GROUP_B), null, 3],
+        [({ data }: Reading) => data.reset(), null, 2],
+      ] as const
+    ) {
+      const built = await reading()
+      save(built.data, 1)
+      leave(built)
+      built.pending[1](answer(0))
+      await tick()
+      expect(built.data.projects.value).toEqual(shown)
+      expect(built.pending).toHaveLength(sent)
+      built.close()
+    }
+  })
+
+  it(`handles an older read that fails as before: saved value kept, or rows refused`, async () => {
+    const { data, pending } = await reading()
+    save(data, 1)
+    pending[1]({ ok: false, error: `Offline` })
+    await tick()
+    expect(data.projects.value).toEqual(rows(1))
+    expect(data.error.value).toBe(`Offline`)
+    expect(pending).toHaveLength(2)
+    void data.refresh()
+    save(data, 2)
+    pending[2]({ ok: false, error: `Sign in again`, status: 401, code: `unauthorized` })
+    await tick()
+    expect(data.projects.value).toBeNull()
+    expect(data.error.value).toBe(`Sign in again`)
+    expect(pending).toHaveLength(3)
+  })
+})

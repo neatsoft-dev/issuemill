@@ -41,6 +41,7 @@ import {
 export const limitsLeadLimitHttp: ProjectActionsDependencies = {
   ...projectActionsHttp,
   applied: (project, leadLimit) => {
+    engineProjectsStore.saved()
     const rows = engineProjectsStore.projects.peek()
     if (!rows?.some((row) => row.name === project)) return
     engineProjectsStore.projects.value = rows.map((row) =>
@@ -98,6 +99,7 @@ function applyEngine(
     | { account: string; pause: { reason: string; until: string | null } | null },
 ): void {
   const store = engineProjectsStore
+  store.saved()
   if (`account` in change) {
     const list = store.accounts.peek()
     if (list.some((item) => item.name === change.account)) {

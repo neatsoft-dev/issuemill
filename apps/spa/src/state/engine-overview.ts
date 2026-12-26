@@ -74,8 +74,9 @@ export const engineOverviewHttp: EngineOverviewDependencies = {
  * (`open` returns the close), so a hint that the mirror changed costs nothing on any other page,
  * and the hint reads the open scope again. Opening another scope forgets the last one's answer. An
  * answer older than a later read, or one that arrives after the page closed, the scope changed or
- * the person signed out, is dropped. The device's last copy of the scope shows at once, until the
- * server's answer replaces it.
+ * the person signed out, is dropped. An answer that arrives after a saved change was shown
+ * (`saved`) may predate it, so it is dropped too and the scope is read again. The device's last
+ * copy of the scope shows at once, until the server's answer replaces it.
  *
  * Now's overview is that of the `group` signal's group (`null`: every group). While Now is open,
  * choosing another group clears what was shown (rows, copy time, error) and reads again, and an
@@ -97,6 +98,7 @@ export function createEngineOverviewStore(
   let opened = 0
   const isOpen = () => opened > 0
   let reads = 0
+  let saves = 0
   // The group Now's last read was for; `undefined` while none was, or after a project's page's.
   let readFor: string | null | undefined
   let stopGroup: (() => void) | null = null
@@ -107,9 +109,18 @@ export function createEngineOverviewStore(
     readAt.value = shown ? copiedAt : null
   }
 
+  /**
+   * A saved change is about to be shown: the answer of a read already on its way may predate it,
+   * so it is dropped and read again.
+   */
+  function saved(): void {
+    saves++
+  }
+
   async function refresh(): Promise<void> {
     if (!isOpen()) return
     const read = ++reads
+    const savesBefore = saves
     const current = () => read === reads && opened > 0
     const asked = scope.value
     const askedGroup = asked === null ? group.peek() : null
@@ -128,6 +139,7 @@ export function createEngineOverviewStore(
         },
       )
       if (!current()) return
+      if (saves !== savesBefore) return refresh()
       show(answer.value, copyTime(answer))
       notFound.value = false
       error.value = null
@@ -201,7 +213,7 @@ export function createEngineOverviewStore(
     notFound.value = false
   }
 
-  return { scope, overview, readAt, error, failure, notFound, isOpen, refresh, open, reset }
+  return { scope, overview, readAt, error, failure, notFound, isOpen, refresh, saved, open, reset }
 }
 
 export type EngineOverviewStore = ReturnType<typeof createEngineOverviewStore>
