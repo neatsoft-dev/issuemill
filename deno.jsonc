@@ -300,7 +300,7 @@
     },
     "website:numbers-issue": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -W --allow-run=gh ./infra/scripts/website-numbers-issue.ts",
-      "description": "Opens this week's issue to refresh the website's numbers in spy4x/ringmaster, or updates the open one (docs/website-numbers.md)"
+      "description": "Opens this week's issue to refresh the website's numbers in spy4x/issuemill, or updates the open one (docs/website-numbers.md)"
     },
     "db:reset": {
       "command": "deno run -N -E -R=./infra/envs --allow-run=deno ./infra/scripts/db-reset.ts",

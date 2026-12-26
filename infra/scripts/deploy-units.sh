@@ -5,7 +5,8 @@
 #
 # 1. links each unit file in infra/systemd that no unit of that name is linked for yet, and names
 #    it; a new timer is linked but not started, and the line says how to start it;
-# 2. reloads systemd's user units;
+# 2. reloads systemd's user units, then sends one notice push naming the timers it just linked
+#    that are not enabled, since only this log would say so;
 # 3. restarts the dispatcher and the chat starter when they run; resets and starts either one when
 #    it is failed and enabled, so the deploy of a fix brings it back; names one it leaves alone,
 #    such as one a person stopped; and checks that those it restarted or started still run. A
@@ -31,6 +32,7 @@ if [ "$(readlink -f "$units/$dispatcher")" != "$here/infra/systemd/$dispatcher" 
   exit 0
 fi
 
+timers=""
 for file in infra/systemd/*.service infra/systemd/*.timer; do
   [ -f "$file" ] || continue
   name=${file##*/}
@@ -41,7 +43,10 @@ for file in infra/systemd/*.service infra/systemd/*.timer; do
     continue
   fi
   case $name in
-    *.timer) echo "Linked the new $name. Start it with: systemctl --user enable --now $name" ;;
+    *.timer)
+      echo "Linked the new $name. Start it with: systemctl --user enable --now $name"
+      timers="$timers $name"
+      ;;
     *) echo "Linked the new $name." ;;
   esac
 done
@@ -49,6 +54,22 @@ done
 if ! systemctl --user daemon-reload; then
   warn "systemctl --user daemon-reload failed, so systemd may still run the old unit files." \
     "Run it by hand."
+fi
+
+waiting=""
+for timer in $timers; do
+  systemctl --user is-enabled --quiet "$timer" || waiting="$waiting $timer"
+done
+waiting=${waiting# }
+if [ -n "$waiting" ]; then
+  enable="systemctl --user enable --now $waiting"
+  # The title names a timer because a notice goes out once per title per day. The PATH is the
+  # engine units' own: the deploy's ssh shell may not have deno on it.
+  PATH=$HOME/.deno/bin:/usr/local/bin:/usr/bin:/bin sh infra/scripts/engine-db-env.sh \
+    timeout -k 5 60 deno task engine:push --notice \
+    --title "issuemill: new timer not enabled: ${waiting%% *}" \
+    "The deploy linked $waiting. A linked timer does not run until it is enabled. Enable it on the server with: $enable" ||
+    warn "the push about $waiting did not go out. Enable it with: $enable"
 fi
 
 running=""

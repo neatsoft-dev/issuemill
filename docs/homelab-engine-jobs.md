@@ -399,7 +399,7 @@ To stop it, `systemctl --user disable --now issuemill-engine-direction-review.ti
 
 ## The weekly numbers issue
 
-A systemd user timer opens an issue in spy4x/ringmaster every Monday at 09:00
+A systemd user timer opens an issue in spy4x/issuemill every Monday at 09:00
 ([website-numbers.md](website-numbers.md#the-weekly-issue)). The issue asks a lead to rerun
 `deno task website:numbers` and open a pull request with the new `apps/mpa/numbers.json`. When the
 last week's issue is still open, the job updates it instead of opening a second. The job runs only
@@ -530,13 +530,14 @@ Each pass, `deno task engine:update`:
    `issuemill: Postgres upgrade failed`.
    The deploy's last step (`infra/scripts/deploy-units.sh`) also links each unit file in
    `infra/systemd` that is not linked yet and names it; a new timer still needs
-    `systemctl --user enable --now <timer>`. The dispatcher or the chat starter that had failed and
-    is enabled gets `reset-failed` and `start`; one that is neither running nor started, such as one
-    a person stopped, is named and left alone. It prints a warning, and never fails the deploy, when
-    the reload, the restart or the start fails, or either one it restarted or started is not running
-    10 seconds later. It does nothing when the dispatcher is not linked from the deployed folder. It
-    waits at most 5 minutes for the restart: a dispatcher still finishing its work then is said in
-    one line and not checked, and systemd restarts it when it ends.
+   `systemctl --user enable --now <timer>`, and one notice push names the newly linked timers that
+   are not enabled. The dispatcher or the chat starter that had failed and
+   is enabled gets `reset-failed` and `start`; one that is neither running nor started, such as one
+   a person stopped, is named and left alone. It prints a warning, and never fails the deploy, when
+   the reload, the restart or the start fails, or either one it restarted or started is not running
+   10 seconds later. It does nothing when the dispatcher is not linked from the deployed folder. It
+   waits at most 5 minutes for the restart: a dispatcher still finishing its work then is said in
+   one line and not checked, and systemd restarts it when it ends.
 
 A commit turns green only when its push pipeline runs, so Woodpecker must not cancel a waiting
 push pipeline when the next merge lands: the repository's **Cancel previous pipelines** setting

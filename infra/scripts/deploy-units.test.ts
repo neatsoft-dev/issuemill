@@ -69,6 +69,24 @@ const FAKE_SLEEP = `#!/bin/sh
 printf 'sleep %s\\n' "$*" >>"$FAKE_CALLS"
 `
 
+/**
+ * A fake `deno` in the temporary home, so no test can send a push. It appends the database address
+ * and each argument to FAKE_PUSHES and exits with FAKE_PUSH_EXIT.
+ */
+const FAKE_DENO = `#!/bin/sh
+printf 'deno %s %s\\n' "$1" "$2" >>"$FAKE_CALLS"
+printf '%s\\0' "$DB_HOST:$DB_PORT" "$@" >>"$FAKE_PUSHES"
+printf '\\036' >>"$FAKE_PUSHES"
+exit "\${FAKE_PUSH_EXIT:-0}"
+`
+
+/** A fake `timeout` beside the fake `deno`: records the limit, then runs the command. */
+const FAKE_PUSH_TIMEOUT = `#!/bin/sh
+printf 'timeout %s %s %s\\n' "$1" "$2" "$3" >>"$FAKE_CALLS"
+shift 3
+exec "$@"
+`
+
 interface Server {
   /** The app's folder, as PATH_ON_SERVER names it. */
   app: string
@@ -79,7 +97,9 @@ interface Server {
   /** Sets a unit's state for `is-active`. */
   setState(unit: string, state: string): Promise<void>
   /** Runs planDeploy's last step in a shell, as ssh would, with `env` for the fakes. */
-  deploy(env?: Record<string, string>): Promise<{ code: number; out: string; calls: string[] }>
+  deploy(env?: Record<string, string>): Promise<
+    { code: number; out: string; calls: string[]; pushes: string[][] }
+  >
 }
 
 /**
@@ -97,6 +117,10 @@ async function withServer(
     await Deno.mkdir(join(real, `infra/scripts`), { recursive: true })
     await Deno.mkdir(join(real, `infra/systemd`))
     await Deno.copyFile(UNITS_SCRIPT, join(real, UNITS_SCRIPT))
+    const dbEnv = `infra/scripts/engine-db-env.sh`
+    await Deno.copyFile(dbEnv, join(real, dbEnv))
+    await Deno.mkdir(join(real, `infra/envs`))
+    await Deno.writeTextFile(join(real, `infra/envs/.env`), `DB_PORT=5999\n`)
     for (const name of files) {
       await Deno.writeTextFile(join(real, `infra/systemd`, name), `[Unit]\n`)
     }
@@ -109,10 +133,15 @@ async function withServer(
     await Deno.mkdir(bin)
     await Deno.writeTextFile(join(bin, `systemctl`), FAKE_SYSTEMCTL, { mode: 0o755 })
     await Deno.writeTextFile(join(bin, `sleep`), FAKE_SLEEP, { mode: 0o755 })
+    const denoBin = join(home, `.deno/bin`)
+    await Deno.mkdir(denoBin, { recursive: true })
+    await Deno.writeTextFile(join(denoBin, `deno`), FAKE_DENO, { mode: 0o755 })
+    await Deno.writeTextFile(join(denoBin, `timeout`), FAKE_PUSH_TIMEOUT, { mode: 0o755 })
     await Deno.writeTextFile(join(bin, `timeout`), FAKE_TIMEOUT, { mode: 0o755 })
     const state = join(dir, `state`)
     await Deno.mkdir(state)
     const calls = join(dir, `calls`)
+    const pushes = join(dir, `pushes`)
     await body({
       app,
       units,
@@ -130,6 +159,7 @@ async function withServer(
             PATH: `${bin}:/usr/bin:/bin`,
             FAKE_CALLS: calls,
             FAKE_STATE: state,
+            FAKE_PUSHES: pushes,
             ...env,
           },
           stdout: `piped`,
@@ -141,6 +171,8 @@ async function withServer(
           code: output.code,
           out: decoder.decode(output.stdout) + decoder.decode(output.stderr),
           calls: text.split(`\n`).filter(Boolean),
+          pushes: (await Deno.readTextFile(pushes).catch(() => ``))
+            .split(`\x1e`).filter(Boolean).map((push) => push.split(`\0`).slice(0, -1)),
         }
       },
     })
@@ -175,11 +207,12 @@ const RESTARTS = [
 ]
 
 Deno.test(`the units step leaves a server without the engine alone and does not fail`, async () => {
-  await withServer([DISPATCHER], async (server) => {
-    const { code, out, calls } = await server.deploy()
+  await withServer([DISPATCHER, `issuemill-x.timer`], async (server) => {
+    const { code, out, calls, pushes } = await server.deploy()
     expect(code).toBe(0)
     expect(out).toContain(`is not linked from`)
     expect(calls).toEqual([])
+    expect(pushes).toEqual([])
   })
 })
 
@@ -222,7 +255,97 @@ Deno.test(`the units step links a unit file new in infra/systemd and names it`, 
     // Linked once each, the linked dispatcher and chat starter not again, and nothing enabled.
     expect(calls.filter((call) => call.includes(` link `)).map((call) => call.split(`/`).at(-1)))
       .toEqual([`issuemill-x.service`, `issuemill-x.timer`])
-    expect(calls.some((call) => call.includes(`enable`))).toBe(false)
+    expect(calls.some((call) => call.startsWith(`--user enable`))).toBe(false)
+  })
+})
+
+/** The push for new timers `names`, as the fake `deno` records it. */
+const timerPush = (...names: string[]) => [
+  `127.0.0.1:5999`,
+  `task`,
+  `engine:push`,
+  `--notice`,
+  `--title`,
+  `issuemill: new timer not enabled: ${names[0]}`,
+  `The deploy linked ${names.join(` `)}. A linked timer does not run until it is enabled. ` +
+  `Enable it on the server with: systemctl --user enable --now ${names.join(` `)}`,
+]
+
+Deno.test(`a new timer that is not enabled gets one notice push with the command to run`, async () => {
+  await withEngine([`issuemill-x.timer`], async (server) => {
+    await server.setState(`issuemill-x.timer.disabled`, ``)
+    const { code, out, calls, pushes } = await server.deploy()
+    expect(code).toBe(0)
+    expect(pushes).toEqual([timerPush(`issuemill-x.timer`)])
+    expect(calls).toContain(`timeout -k 5 60`)
+    expect(calls.indexOf(`deno task engine:push`))
+      .toBeGreaterThan(calls.indexOf(`--user daemon-reload`))
+    expect(out).toContain(`Start it with: systemctl --user enable --now issuemill-x.timer`)
+    expect(out).not.toContain(`Warning`)
+  })
+})
+
+Deno.test(`two new timers get one push that names both`, async () => {
+  await withEngine([`issuemill-x.timer`, `issuemill-y.timer`], async (server) => {
+    await server.setState(`issuemill-x.timer.disabled`, ``)
+    await server.setState(`issuemill-y.timer.disabled`, ``)
+    const { pushes } = await server.deploy()
+    expect(pushes).toEqual([timerPush(`issuemill-x.timer`, `issuemill-y.timer`)])
+  })
+})
+
+Deno.test(`no push goes out unless a timer newly linked by this deploy is not enabled`, async () => {
+  const cases: { files: string[]; linked?: string; env?: Record<string, string> }[] = [
+    // Only a new service.
+    { files: [`issuemill-x.service`] },
+    // A timer linked before this deploy.
+    { files: [`issuemill-x.timer`], linked: `issuemill-x.timer` },
+    // The link failed.
+    { files: [`issuemill-x.timer`], env: { FAKE_LINK_EXIT: `1` } },
+  ]
+  for (const { files, linked, env } of cases) {
+    await withEngine(files, async (server) => {
+      if (linked) await server.link(linked)
+      for (const name of files) await server.setState(`${name}.disabled`, ``)
+      const { code, pushes } = await server.deploy(env)
+      expect(code).toBe(0)
+      expect(pushes).toEqual([])
+    })
+  }
+})
+
+Deno.test(`a new timer that is already enabled gets no push`, async () => {
+  await withEngine([`issuemill-x.timer`], async (server) => {
+    const { code, out, pushes } = await server.deploy()
+    expect(code).toBe(0)
+    expect(out).toContain(`Linked the new issuemill-x.timer.`)
+    expect(pushes).toEqual([])
+  })
+})
+
+Deno.test(`a push that fails or times out prints one warning, and the restart still runs`, async () => {
+  for (const exit of [`1`, `124`]) {
+    await withEngine([`issuemill-x.timer`], async (server) => {
+      await server.setState(`issuemill-x.timer.disabled`, ``)
+      const { code, out, calls } = await server.deploy({ FAKE_PUSH_EXIT: exit })
+      expect(code).toBe(0)
+      expect(out.match(/Warning:.*/g)).toEqual([
+        `Warning: the push about issuemill-x.timer did not go out. ` +
+        `Enable it with: systemctl --user enable --now issuemill-x.timer`,
+      ])
+      expect(calls).toContain(`--user try-restart ${DISPATCHER} ${CHAT}`)
+    })
+  }
+})
+
+Deno.test(`the push about a new timer goes out though the deploy has no unit to restart`, async () => {
+  await withEngine([`issuemill-x.timer`], async (server) => {
+    await server.setState(`issuemill-x.timer.disabled`, ``)
+    await server.setState(DISPATCHER, `inactive`)
+    await server.setState(CHAT, `inactive`)
+    const { calls, pushes } = await server.deploy()
+    expect(calls).not.toContain(`sleep 10`)
+    expect(pushes).toEqual([timerPush(`issuemill-x.timer`)])
   })
 })
 

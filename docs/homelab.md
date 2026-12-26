@@ -156,7 +156,8 @@ The deploy's last step reloads the engine's systemd units, links new ones, and r
 [chat starter](homelab-engine-jobs.md#the-chat-starter) when each runs, so they load the new code.
 It also starts either one that is enabled and had failed, and leaves a stopped one stopped: start
 that one yourself. A new timer is linked but not started: enable it with
-`systemctl --user enable --now <timer>`.
+`systemctl --user enable --now <timer>`. The deploy sends one notice push naming the new timers that
+are not enabled.
 
 ## Monitoring
 

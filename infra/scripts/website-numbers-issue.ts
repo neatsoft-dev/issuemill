@@ -1,5 +1,5 @@
 /**
- * `deno task website:numbers-issue`: opens this week's issue in spy4x/ringmaster asking a lead to
+ * `deno task website:numbers-issue`: opens this week's issue in spy4x/issuemill asking a lead to
  * refresh the website's numbers (docs/website-numbers.md), or, when one is open, updates its title
  * and body; never a second one. The issue is found by {@link MARKER} in its body, not by its title.
  * It carries `p2-high` and `documentation` and goes in the open milestone due first, so the engine's
@@ -82,12 +82,16 @@ export function issueBody(monday: string): string {
     ``,
     `## What I suggest`,
     ``,
-    `1. In a fresh worktree of \`main\`, run ` +
-    `\`DB_HOST=127.0.0.1 DB_PORT=5442 deno task website:numbers\`. It reads the owner's Postgres ` +
-    `over a read-only connection and rewrites \`apps/mpa/numbers.json\`.`,
-    `2. Check the diff: the dates moved forward, no number dropped or fell without a reason you ` +
+    `1. In a fresh worktree of \`main\`, copy the age key from the main checkout: ` +
+    `\`deno run --allow-read --allow-write --allow-run=git ` +
+    `<dotfiles>/tools/env-key-copy.ts\`, where \`<dotfiles>\` is the folder of the dotfiles ` +
+    `checkout.`,
+    `2. Decrypt the env files: \`deno task env:decrypt\`.`,
+    `3. Run \`DB_HOST=127.0.0.1 DB_PORT=5442 deno task website:numbers\`. It reads the owner's ` +
+    `Postgres over a read-only connection and rewrites \`apps/mpa/numbers.json\`.`,
+    `4. Check the diff: the dates moved forward, no number dropped or fell without a reason you ` +
     `can name, and the file holds counts and dates only, no project, repository or issue name.`,
-    `3. Run \`deno task check\`, then open a pull request with the diff of \`numbers.json\` that ` +
+    `5. Run \`deno task check\`, then open a pull request with the diff of \`numbers.json\` that ` +
     `closes this issue.`,
     ``,
     `How each number is defined: ` +

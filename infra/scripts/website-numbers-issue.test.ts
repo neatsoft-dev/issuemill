@@ -102,6 +102,20 @@ Deno.test(`the body starts with the agent mark, the marker and the owner's reque
   }
 })
 
+Deno.test(`the body's steps copy the key and decrypt the env files before the numbers task`, () => {
+  const body = issueBody(`2026-11-30`)
+  const commands = [
+    `deno run --allow-read --allow-write --allow-run=git ` +
+    `<dotfiles>/tools/env-key-copy.ts`,
+    `deno task env:decrypt`,
+    `DB_HOST=127.0.0.1 DB_PORT=5442 deno task website:numbers`,
+  ]
+  const at = commands.map((command) => body.indexOf(`\`${command}\``))
+  expect(at.every((index) => index >= 0)).toBe(true)
+  expect(at).toEqual([...at].sort((a, b) => a - b))
+  expect(body.match(/^\d+\. /gm)).toEqual([`1. `, `2. `, `3. `, `4. `, `5. `])
+})
+
 Deno.test(`creates the issue with both labels in the milestone due first when none is open`, async () => {
   const gh = fakeGh([listed(9, `unrelated`, `2026-11-01T00:00:00Z`)])
   const result = await main(gh.deps)
