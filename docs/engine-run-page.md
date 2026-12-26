@@ -2,8 +2,9 @@
 
 A run's page shows an operator one run of either engine: its report, its facts and its progress
 notes. A run of the old engine is read from the [engine mirror](engine-mirror.md), and a run of
-the new engine ([engine runs](engine-runs.md)), which the mirror does not hold, from `runs` and
-`run_events`. Previous and next step through the runs of both engines together, by start time.
+the new engine ([engine runs](engine-runs.md)), which the mirror does not hold, from `runs`,
+`run_events` and `lessons`. Previous and next step through the runs of both engines together, by
+start time.
 It updates itself when a mirror pass changes rows, so the status, the activity line and the cost
 follow a running run.
 
@@ -162,12 +163,15 @@ format and time zone.
 
 A run's relations are those recorded from its issue in both engines' tables (`issue_links` and
 the mirror's `engine_issue_links`), each pair and kind once whatever its letter case, the new
-engine's row winning. A run of the new engine has no parent, review rounds, CI wait or lessons;
-its timeline holds its stop asks (its wrap-up request before the deadline among them), its handoff
+engine's row winning. A run of the new engine has no parent, review rounds or CI wait; its
+timeline holds its stop asks (its wrap-up request before the deadline among them), its handoff
 advice, its notes, its stop, its cost alert, its end, and each push it asked for ("Push
 requested": the push's title and body) with what came of it ("Push result": sent, held by the
 daily cap, or failed). A push request the page cannot read, such as one cut at 20,000 characters,
 shows its stored text.
+
+A run's lessons, open and closed, are read from `lessons` for a run of the new engine and from the
+mirror's `engine_lessons` for the old one's.
 
 ## How it reads
 

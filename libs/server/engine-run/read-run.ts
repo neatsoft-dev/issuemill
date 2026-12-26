@@ -1,6 +1,6 @@
 /**
  * One run's page, read from the mirrored `engine_*` tables and `v_sessions`, or for a run of the
- * new engine from `runs` and `run_events` (docs/engine-run-page.md).
+ * new engine from `runs`, `run_events` and `lessons` (docs/engine-run-page.md).
  *
  * @module
  */
@@ -228,21 +228,33 @@ async function readMirrorRun(
         WHERE run_id = ${id} AND kind = ANY(${[...TIMELINE_KINDS]}::text[])
         ORDER BY at DESC, source_rowid DESC LIMIT ${MAX_EVENTS}
       ) newest ORDER BY at, source_rowid`
-  const lessons = await db<{ at: Date; kind: string; detail: string; minutes: number | null }[]>`
-      SELECT at, left(kind, ${MAX_TEXT}) AS kind, left(detail, ${MAX_TEXT}) AS detail, minutes
-      FROM engine_lessons WHERE run_id = ${id} ORDER BY at, id LIMIT ${MAX_LESSONS}`
   return toRunPage(row, stats, {
     events: newestEvents(
       events.map((e) => ({ at: e.at.toISOString(), kind: e.kind, detail: e.detail })),
     ),
-    lessons: lessons.map((l) => ({
-      at: l.at.toISOString(),
-      kind: l.kind,
-      detail: l.detail,
-      minutes: l.minutes,
-    })),
+    lessons: await readLessons(db, `engine_lessons`, id),
     links: await readLinks(db, row.issue),
   }, now)
+}
+
+/**
+ * The lessons of run `id` from `table`, the mirror's or the new engine's, open and closed: the
+ * oldest {@link MAX_LESSONS}, each text cut to {@link MAX_TEXT} characters in the query.
+ */
+async function readLessons(
+  sql: postgres.Sql,
+  table: `engine_lessons` | `lessons`,
+  id: string,
+): Promise<RunLesson[]> {
+  const rows = await sql<{ at: Date; kind: string; detail: string; minutes: number | null }[]>`
+    SELECT at, left(kind, ${MAX_TEXT}) AS kind, left(detail, ${MAX_TEXT}) AS detail, minutes
+    FROM ${sql(table)} WHERE run_id = ${id} ORDER BY at, id LIMIT ${MAX_LESSONS}`
+  return rows.map((row) => ({
+    at: row.at.toISOString(),
+    kind: row.kind,
+    detail: row.detail,
+    minutes: row.minutes,
+  }))
 }
 
 /**
@@ -325,7 +337,7 @@ export async function readNewRun(
       kind: TIMELINE[e.kind]!,
       detail: timelineDetail(e.kind, e.detail),
     }))),
-    lessons: [],
+    lessons: await readLessons(sql, `lessons`, id),
     links: await readLinks(sql, row.issue),
   }, now)
   return {
