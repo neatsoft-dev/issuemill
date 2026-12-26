@@ -74,6 +74,7 @@ import {
   withTickLock,
 } from "@server/engine-queue/+lib.ts"
 import { runningRuns } from "@server/engine-queue/close-out.ts"
+import { afterChain } from "@server/engine-queue/dispatcher.ts"
 import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
 import { answerRow } from "@server/engine-asks/answers.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
@@ -2608,6 +2609,47 @@ Deno.test(`a deploy-refused merge sweep retries on the next pass after the tick 
     await startingPass({ ...tickDeps(sql, later), github }, deps, () => {})
     expect(fake.calls.filter(isMerge)).toHaveLength(1)
     expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: later }])
+  })
+})
+
+/**
+ * A busy merge chain on which the after part of a pass at {@link NOW}, which searched, is replaced
+ * by that of a pass `minutes` later. Answers once the chain is idle again.
+ */
+async function replacedPass(sql: postgres.Sql, fake: FakeGh, deps: StarterDeps, minutes: number) {
+  const chain = afterChain(() => {}, new AbortController().signal, () => 0)
+  const github = ghCli(fake.exec)
+  const busy = Promise.withResolvers<void>()
+  chain.due(() => busy.promise)
+  for (const at of [NOW, new Date(NOW.getTime() + minutes * 60_000)]) {
+    chain.due((await passUntilStarts({ ...tickDeps(sql, at), github }, deps, () => {}))!)
+  }
+  busy.resolve()
+  await chain.settled()
+}
+
+Deno.test(`merges whose after part a pass with no search replaced are found by the next pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = gatePassedGh()
+    const { deps } = starter(sql, () => Promise.resolve())
+    await replacedPass(sql, fake, deps, 1)
+    expect(fake.calls.filter(isMerge)).toHaveLength(0)
+    const next = new Date(NOW.getTime() + 2 * 60_000)
+    await startingPass({ ...tickDeps(sql, next), github: ghCli(fake.exec) }, deps, () => {})
+    expect(fake.calls.filter(isMerge)).toHaveLength(1)
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: next }])
+  })
+})
+
+Deno.test(`a replaced after part leaves the newer pass's sweep time alone`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = gatePassedGh()
+    const { deps } = starter(sql, () => Promise.resolve())
+    await replacedPass(sql, fake, deps, 10)
+    const newer = new Date(NOW.getTime() + 10 * 60_000)
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: newer }])
   })
 })
 

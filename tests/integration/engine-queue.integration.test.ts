@@ -209,6 +209,79 @@ Deno.test(`a tick stopped listing issues leaves its gate sweep due on restart`, 
   })
 })
 
+/** The first tick on `sql` fails with `error` once `before` ran, while listing issues. */
+function failingList(
+  sql: postgres.Sql,
+  fake: FakeGh,
+  error: Error,
+  before: () => Promise<unknown> = () => Promise.resolve(),
+) {
+  const pass = deps(sql, fake)
+  pass.github.listIssues = async () => {
+    await before()
+    throw error
+  }
+  return tick(pass)
+}
+
+Deno.test(`a tick that fails after its gate sweep leaves the sweep due`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    const error = new Error(`the list broke`)
+    await expect(failingList(sql, fake, error)).rejects.toBe(error)
+    expect(sweepCalls(fake)).toBe(2)
+    expect(await gateRows(sql)).toEqual([])
+    await tick({ ...deps(sql, fake), now: () => minutesLater(1) })
+    expect(await gateRows(sql)).toEqual([adopted()])
+  })
+})
+
+Deno.test(`a tick that fails after a failed gate search keeps the sweep's 10 minute wait`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    const listed = fake.search
+    fake.search = null
+    const error = new Error(`the list broke`)
+    await expect(failingList(sql, fake, error)).rejects.toBe(error)
+    fake.search = listed
+    const at = (minutes: number) => tick({ ...deps(sql, fake), now: () => minutesLater(minutes) })
+    await at(1)
+    expect(await gateRows(sql)).toEqual([])
+    await at(10)
+    expect(await gateRows(sql)).toEqual([adopted()])
+  })
+})
+
+Deno.test(`a tick that cannot give its gate sweep back still fails with the pass's own error`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await sweepDue(sql)
+    const error = new Error(`the list broke`)
+    const broken = () => sql`ALTER TABLE gate_sweep RENAME TO gate_sweep_gone`
+    try {
+      await expect(failingList(sql, gatePassed(github()), error, broken)).rejects.toBe(error)
+    } finally {
+      // The next test reuses this schema.
+      await sql`ALTER TABLE gate_sweep_gone RENAME TO gate_sweep`
+    }
+  })
+})
+
+Deno.test(`a tick that fails leaves a newer gate sweep alone`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await sweepDue(sql)
+    const error = new Error(`the list broke`)
+    const newer = () => sql`UPDATE gate_sweep SET swept_at = ${minutesLater(10)}`
+    await expect(failingList(sql, gatePassed(github()), error, newer)).rejects.toBe(error)
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: minutesLater(10) }])
+  })
+})
+
 Deno.test(`a deploy cancels handoff checks and the next tick adopts the missed gate`, async () => {
   await withSchema(async (sql) => {
     await ready(sql)
@@ -2600,7 +2673,7 @@ Deno.test(`a hold that cannot be recorded leaves none of the pass's rows`, async
     await sql`DROP TABLE tick_load_holds`
     await sweepDue(sql)
     await expect(tick(deps(sql, github(P1(1)), BUSY))).rejects.toThrow(`tick_load_holds`)
-    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([])
     expect(await decisions(sql)).toEqual([])
     expect(await items(sql)).toEqual([])
   })

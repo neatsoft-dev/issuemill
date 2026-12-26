@@ -182,10 +182,10 @@ lookup, or a failed read of one PR, is a line of the output's `queue` (an unread
 the [batch step](#reviewed-batches)); the other PRs are still
 read, and the sweep never fails the pass.
 
-If the dispatcher stops before the tick commits, the tick releases its own sweep time so the
-first pass after restart can read the PRs again. It also releases its time when the pass
-finds a pause that stops the merges, unless the sweep could not list the PRs, which
-keeps its ten-minute wait. A tick that skipped the sweep or whose time a
+If the pass fails or the dispatcher stops before the tick commits, the tick releases its own
+sweep time so the next pass can read the PRs again. It also releases its time when the pass
+finds a pause that stops the merges. A sweep that could not list the PRs keeps its ten-minute
+wait after a failed pass or a pause. A tick that skipped the sweep or whose time a
 newer sweep replaced leaves that sweep's ten-minute interval intact.
 
 Then, still before the lock, the owner's answers are posted on their issues
@@ -851,8 +851,10 @@ release steps and the pushes, runs on the dispatcher's merge chain, so the next 
 can start while the last pass's merges run (spy4x/issuemill#1075). One chain runs at a time. A
 chain that is due while another runs waits for it, and a newer pass's chain replaces a waiting
 pass's chain, which never runs (`dispatcher: a waiting merge chain is dropped for a newer pass's`),
-since the newer tick read fresher candidates. A chain that fails is one `dispatcher: merge chain
-failed: <category>` line, and the next one still runs. On a stop, no chain starts (`dispatcher:
+since the newer tick read fresher candidates. A replaced chain whose tick searched for gate-passed
+PRs releases that sweep time, so the next pass searches again. A chain that fails is one
+`dispatcher: merge chain failed: <category>` line, and the next one still runs.
+On a stop, no chain starts (`dispatcher:
 stopping, no merge chain starts`), a waiting one never runs, and the dispatcher exits once the chain
 in hand finishes. Merges that throw are one `dispatcher: merge step failed: <category>` line, and
 the release steps and the pushes still run. When the check before the release steps throws, those

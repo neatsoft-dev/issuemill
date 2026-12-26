@@ -302,16 +302,22 @@ async function beatingPass(
   }
 }
 
-/** What a pass leaves for after its starts: merge on green, the release steps and the pushes. */
-export type AfterPass = () => Promise<void>
+/**
+ * What a pass leaves for after its starts: merge on green, the release steps and the pushes.
+ * `dropped` runs instead when a newer pass's part replaces this one while it waits.
+ */
+export type AfterPass = (() => Promise<void>) & { dropped?(): Promise<void> }
 
 /** The single-flight chain the after parts run on ({@link afterChain}). */
 export interface AfterChain {
-  /** Runs `after` now when the chain is idle, else keeps it waiting for the one that runs. */
+  /**
+   * Runs `after` now when the chain is idle, else keeps it waiting for the one that runs, in place
+   * of any after part already waiting, whose `dropped` runs.
+   */
   due(after: AfterPass): void
   /** Runs `run`, one repository's merge step, now when the chain is idle, else keeps it waiting. */
   step(repo: string, run: AfterPass): void
-  /** Resolves once no after part runs or waits. */
+  /** Resolves once no after part runs or waits and every `dropped` has ended. */
   settled(): Promise<void>
   /** When the after part in hand started, by the chain's clock; `null` while the chain is idle. */
   busySince(): number | null
@@ -320,7 +326,8 @@ export interface AfterChain {
 /**
  * Runs the after parts of passes, and the merge steps, one at a time. One due while another runs
  * waits for it. A newer pass's after part replaces the waiting one, which never runs, with one
- * logged line, since the newer tick read fresher candidates. A step waits beside it, since a pass
+ * logged line, since the newer tick read fresher candidates; its `dropped` runs, and a failure of
+ * that is one logged line. A step waits beside it, since a pass
  * without a due sweep merges nothing: a repository has one waiting step, the newest, and waiting
  * steps run before the waiting after part. A failed part is logged and the next one still runs.
  * Once `signal` aborts, no part starts: one due then, or waiting then, is dropped with one logged
@@ -336,6 +343,8 @@ export function afterChain(
   let waiting: AfterPass | null = null
   const steps = new Map<string, AfterPass>()
   let since: number | null = null
+  /** The `dropped` calls of the replaced parts. */
+  let drops: Promise<unknown> = Promise.resolve()
   /** Takes the next part to run: the oldest waiting step, else the waiting after part. */
   const take = () => {
     for (const [repo, step] of steps) {
@@ -375,11 +384,20 @@ export function afterChain(
     step: (repo, run) => queue(run, () => steps.set(repo, run)),
     due(after) {
       queue(after, () => {
-        if (waiting) log(`dispatcher: a waiting merge chain is dropped for a newer pass's`)
+        const replaced = waiting
         waiting = after
+        if (!replaced) return
+        log(`dispatcher: a waiting merge chain is dropped for a newer pass's`)
+        const freed = replaced.dropped?.().catch((error) =>
+          log(`dispatcher: a dropped merge chain was not cleaned up: ${failureCategory(error)}`)
+        )
+        drops = Promise.all([drops, freed])
       })
     },
-    settled: () => running ?? Promise.resolve(),
+    async settled() {
+      await running
+      await drops
+    },
   }
 }
 
@@ -733,7 +751,7 @@ export async function startingPass(
     }),
   )
   const failed = await startDecided(tick.decisions, starts, withRoom)
-  const after = {
+  const rest = {
     deps,
     starter,
     starts,
@@ -746,7 +764,15 @@ export async function startingPass(
     bumps,
     signal,
   }
-  return () => afterPass(tick, after)
+  const after: AfterPass = () => afterPass(tick, rest)
+  const { sweptAt } = tick
+  if (sweptAt) {
+    // Its search's merges never ran, so the next pass searches again. A newer search's time stays.
+    after.dropped = async () => {
+      await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${sweptAt}`
+    }
+  }
+  return after
 }
 
 /** Whether `signal` aborted, logging the phase a pass then skips. */

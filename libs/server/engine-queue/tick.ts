@@ -508,7 +508,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * read-only (docs/engine-queue.md, "Standby items"). Answers `null`
  * when another tick holds the lock.
  * Throws, keeping only what it wrote before its decisions, when the mirror or a GitHub list cannot
- * be read, or when `deps.signal` has aborted before the pass saves its rows.
+ * be read, or when `deps.signal` has aborted before the pass saves its rows. The time of a gate
+ * sweep that did not fail is given back.
  */
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const now = deps.now()
@@ -520,11 +521,15 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     return result
   } finally {
     // The reservation predates the save step. A later sweep may already have replaced it.
-    // A pause that stops the merges leaves a listed sweep unused, so the next pass sweeps again.
+    // A pause that stops the merges, or a pass that throws, leaves a listed sweep unused, so the
+    // next pass sweeps again. A failed search keeps its wait.
     const unused = result === null || (!result && deps.signal?.aborted) ||
-      (!!result && !result.sweptAt && !swept.failed)
+      (!result?.sweptAt && !swept.failed)
     if (swept.reserved && unused) {
-      await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${now}`
+      // `undefined` is a pass that is throwing: its error must reach the caller, not this one's.
+      await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${now}`.catch((error) => {
+        if (result !== undefined) throw error
+      })
     }
   }
 }

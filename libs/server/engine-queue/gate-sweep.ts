@@ -269,8 +269,8 @@ export async function sweptProjects(
  * pause with a live project, else the old engine's), or when the last sweep started under
  * {@link SWEEP_EVERY_MS} ago. The sweep's time is stored first,
  * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
- * Only the winner gets `reserved`, so a tick that stops, or finds the merges paused, can give its
- * own sweep back.
+ * Only the winner gets `reserved`, so a tick that stops, throws or finds the merges paused can give
+ * its own sweep back.
  * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs, the
  * ones off shadow mode first: a repository two projects were renamed to is the live project's, so
  * its PRs are merged and not only judged.

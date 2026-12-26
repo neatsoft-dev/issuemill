@@ -176,8 +176,8 @@ for (const [name, end, error, undo] of ENDS) {
       expect([...await sql`SELECT 1 FROM tick_red_mains`]).toEqual([])
       expect([...await sql`SELECT 1 FROM gate_adoptions`]).toEqual([])
       await undo(sql)
-      // The gate sweep reads GitHub again 10 minutes after one whose pass failed.
-      const next = await tick({ ...deps(sql, fake), now: () => minutesLater(11) })
+      // A failed or stopped pass gives its gate sweep back, so the next one searches at once.
+      const next = await tick({ ...deps(sql, fake), now: () => minutesLater(1) })
       const kinds = next?.decisions.map((decision) => decision.kind)
       for (
         const kind of [

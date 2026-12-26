@@ -944,6 +944,84 @@ Deno.test(`a newer after part replaces the waiting one, which never runs, with o
   ])
 })
 
+/** An after part like {@link ran} whose `dropped` logs, then answers `drop`. */
+const droppable = (name: string, seen: string[], drop = () => Promise.resolve()): AfterPass =>
+  Object.assign(ran(name, seen), {
+    dropped: () => {
+      seen.push(`${name} dropped`)
+      return drop()
+    },
+  })
+
+const DROP_LINE = `dispatcher: a waiting merge chain is dropped for a newer pass's`
+
+Deno.test(`each replaced after part's dropped runs once, and none of a part that runs`, async () => {
+  const { seen, chain } = steppedChain()
+  const merges = blocked(`merges 1`, seen)
+  const dropped = () => Promise.resolve(void seen.push(`merges 1 dropped`))
+  chain.due(Object.assign(merges.after, { dropped }))
+  chain.due(droppable(`merges 2`, seen))
+  chain.due(droppable(`merges 3`, seen))
+  chain.due(droppable(`merges 4`, seen))
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([
+    `merges 1 starts`,
+    DROP_LINE,
+    `merges 2 dropped`,
+    DROP_LINE,
+    `merges 3 dropped`,
+    `merges 1 ends`,
+    `merges 4 runs`,
+  ])
+})
+
+Deno.test(`a replaced part whose dropped rejects is one line, and the newer part still runs`, async () => {
+  const { seen, chain } = steppedChain()
+  const merges = blocked(`merges 1`, seen)
+  chain.due(merges.after)
+  chain.due(droppable(`merges 2`, seen, () => Promise.reject(secret())))
+  chain.due(ran(`merges 3`, seen))
+  await settle()
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([
+    `merges 1 starts`,
+    DROP_LINE,
+    `merges 2 dropped`,
+    `dispatcher: a dropped merge chain was not cleaned up: unexpected error`,
+    `merges 1 ends`,
+    `merges 3 runs`,
+  ])
+})
+
+Deno.test(`settled waits for a replaced part's dropped`, async () => {
+  const { seen, chain } = steppedChain()
+  const drop = Promise.withResolvers<void>()
+  chain.due(ran(`merges 1`, seen))
+  chain.due(droppable(`merges 2`, seen, () => drop.promise))
+  chain.due(ran(`merges 3`, seen))
+  let settled = false
+  const done = chain.settled().then(() => settled = true)
+  await settle()
+  expect(seen).toContain(`merges 3 runs`)
+  expect(settled).toBe(false)
+  drop.resolve()
+  await done
+})
+
+Deno.test(`a repository's step drops no after part`, async () => {
+  const { seen, chain } = steppedChain()
+  const merges = blocked(`merges`, seen)
+  chain.due(merges.after)
+  chain.due(droppable(`pass`, seen))
+  chain.step(`acme/a`, droppable(`old step`, seen))
+  chain.step(`acme/a`, droppable(`new step`, seen))
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([`merges starts`, `merges ends`, `new step runs`, `pass runs`])
+})
+
 /**
  * Runs the loop over `passes`, one per poll, every poll with new settings so each starts a pass;
  * a pass gets the loop's abort. The loop aborts once every pass ran.
