@@ -4,14 +4,23 @@
  * at most {@link CHAT_RUNNING_MAX} at once, through the run lifecycle, and links each run to its
  * turn. The run's id is its turn's id, or its `retry_id` once the owner retried the turn, so a
  * crash between the start and the link starts no second run: the next pass finds the run by that
- * id and links it. A follow-up resumes the Claude session
- * of its chat's newest earlier answer. Every machine access is a port, so the tests start no run.
+ * id and links it. A follow-up resumes the Claude session of its chat's newest earlier run that
+ * ran `claude`, when the new run is placed on that run's account, since only that account can
+ * resume it; otherwise it starts a fresh session that is given the chat's earlier questions and
+ * answers. Every machine access is a port, so the tests start no run.
  *
  * @module
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { ChatContext, DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
+import {
+  ChatContext,
+  DEFAULT_ACCOUNT,
+  type OfferedAccount,
+  Provider,
+  RunMode,
+} from "@domain/engine"
+import { parseReport } from "@server/engine-run/report.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { type Outcome, runView, type StartInput } from "./lifecycle.ts"
 import { type Run, RunEventKind, runFiles, RunStatus } from "./run.ts"
@@ -48,6 +57,12 @@ export const EVENTS_MAX_CHARS = 60_000
 /** The run's answer's share of the brief: the biggest real answer was 5,537 characters. */
 export const ANSWER_MAX_CHARS = 20_000
 
+/**
+ * The share of a fresh brief that the chat's earlier questions and answers get, newest kept whole:
+ * one question and one capped answer ({@link ANSWER_MAX_CHARS}) always fit.
+ */
+export const HISTORY_MAX_CHARS = 60_000
+
 /** How many recent runs a chat about no run gets. */
 export const RECENT_RUNS = 30
 
@@ -83,6 +98,15 @@ export interface RunData {
   eventCount: number
 }
 
+/** An earlier turn of a chat as a fresh session is told of it. */
+export interface EarlierTurn {
+  text: string
+  /** The answer the panel shows, or `null` when the turn was not answered. */
+  answer: string | null
+  /** It came with an image. */
+  image: boolean
+}
+
 /** What a pass needs from the machine. */
 export interface ChatDeps {
   /**
@@ -94,8 +118,18 @@ export interface ChatDeps {
   runningChats(): Promise<number>
   /** The oldest unanswered turns, at most `limit`. */
   unanswered(limit: number): Promise<ChatTurn[]>
-  /** The run of the newest earlier turn of `turn`'s chat that ran `claude`, or `null`. */
-  resumable(turn: ChatTurn): Promise<string | null>
+  /**
+   * The account and agent a chat run starting now is placed on, or was meant for when none can be
+   * (`runTarget`); `null` when its project has no account.
+   */
+  target(): Promise<OfferedAccount | null>
+  /**
+   * The run of the newest earlier turn of `turn`'s chat that ran `claude`, when that was Claude
+   * Code on `target`'s account; else `null`, never an older run.
+   */
+  resumable(turn: ChatTurn, target: OfferedAccount | null): Promise<string | null>
+  /** The earlier turns of `turn`'s chat, oldest first. */
+  earlier(turn: ChatTurn): Promise<EarlierTurn[]>
   /** Run `id` with its newest {@link EVENTS_READ_MAX} events, or `null`. */
   runData(id: string): Promise<RunData | null>
   /**
@@ -106,8 +140,11 @@ export interface ChatDeps {
   recentRuns(asker: number | null): Promise<Run[]>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
-  /** Records `input` as a failed run with `error`, unless a run with its id exists already. */
-  recordFailure(input: StartInput, error: string): Promise<void>
+  /**
+   * Records `input` as a failed run on `target` (the default account when `null`) with `error`,
+   * unless a run with its id exists already.
+   */
+  recordFailure(input: StartInput, error: string, target: OfferedAccount | null): Promise<void>
   /** The three templates' text. */
   templates: { first: string; followUp: string; general: string }
   /** The deployed checkout every chat run starts in, so each finds the sessions it resumes. */
@@ -154,6 +191,32 @@ export function eventLines(events: readonly BriefEvent[], total: number): string
     lines.unshift(`(the oldest ${total - lines.length} of ${total} events are cut)`)
   }
   return lines.join(`\n`)
+}
+
+/**
+ * The earlier turns as text, oldest first, the newest kept whole within {@link HISTORY_MAX_CHARS};
+ * a cut is said in the first line.
+ */
+function historyText(turns: readonly EarlierTurn[]): string {
+  const entries: string[] = []
+  let size = 0
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const { text, answer, image } = turns[i]
+    const entry = [
+      `Question: ${text}`,
+      ...(image ? [`(it came with an image, which is not shown here)`] : []),
+      `Answer: ${answer === null ? `(not answered)` : capped(answer, ANSWER_MAX_CHARS)}`,
+    ].join(`\n`)
+    if (size + entry.length + 2 > HISTORY_MAX_CHARS) break
+    entries.unshift(entry)
+    size += entry.length + 2
+  }
+  if (entries.length < turns.length) {
+    entries.unshift(
+      `(the oldest ${turns.length - entries.length} of ${turns.length} questions are cut)`,
+    )
+  }
+  return entries.join(`\n\n`)
 }
 
 /** A run's row as the brief shows it, without its answer, which has a block of its own. */
@@ -204,20 +267,22 @@ function questionBlock(turn: ChatTurn, runsDir: string): string {
 }
 
 /**
- * The brief of `turn` and the run it resumes, if any. A follow-up whose chat has an earlier answer
- * that ran `claude` resumes it, with the new question and the run's current row. Anything else (a
- * first turn, or a follow-up whose earlier runs all failed before `claude` ran) gets the first
- * brief: the question with the asked-about run's row, answer and events, the recent runs for a
- * `recent` chat, or the question alone for a `none` chat. A question with an image names its file.
+ * The brief of `turn` and the run it resumes, if any. A follow-up that may resume
+ * ({@link ChatDeps.resumable}) gets the new question and the run's current row. Anything else (a
+ * first turn, or a follow-up with no run it may resume on `target`) gets the first brief: the
+ * question with the asked-about run's row, answer and events, the recent runs for a `recent` chat,
+ * or the question alone for a `none` chat. A follow-up's holds the chat's earlier questions and
+ * answers before the question. A question with an image names its file.
  */
 export async function chatBrief(
   deps: ChatDeps,
   turn: ChatTurn,
+  target: OfferedAccount | null,
 ): Promise<{ brief: string; resume: string | null }> {
   const data = turn.chatRunId === null || turn.context === ChatContext.None
     ? null
     : await deps.runData(turn.chatRunId)
-  const resume = await deps.resumable(turn)
+  const resume = await deps.resumable(turn, target)
   if (resume !== null) {
     const row = turn.context === ChatContext.None
       ? `This chat carries no engine data.`
@@ -232,9 +297,14 @@ export async function chatBrief(
       resume,
     }
   }
+  const earlier = await deps.earlier(turn)
+  let question = questionBlock(turn, deps.runsDir)
+  if (earlier.length > 0) {
+    const label = `The earlier questions and answers of this chat, oldest first`
+    question = `${fenced(label, historyText(earlier))}\n\n${question}`
+  }
   if (turn.context === ChatContext.None) {
     const tools = turn.image === null ? `no tools` : `the Read tool, for the question's image only,`
-    const question = questionBlock(turn, deps.runsDir)
     return { brief: fill(deps.templates.general, { tools, question }), resume: null }
   }
   const blocks = data !== null
@@ -249,7 +319,7 @@ export async function chatBrief(
     ]
   return {
     brief: fill(deps.templates.first, {
-      question: questionBlock(turn, deps.runsDir),
+      question,
       data: blocks.join(`\n\n`),
     }),
     resume: null,
@@ -300,13 +370,14 @@ export async function chatPass(deps: ChatDeps): Promise<string[]> {
   const slots = CHAT_RUNNING_MAX - await deps.runningChats()
   if (slots <= 0) return lines
   for (const turn of await deps.unanswered(slots)) {
-    const { brief, resume } = await chatBrief(deps, turn)
+    const target = await deps.target()
+    const { brief, resume } = await chatBrief(deps, turn, target)
     const input = chatInput(turn, brief, resume, deps.cwd)
     const { body } = await deps.start(input)
     if (body.success) {
       lines.push(`chat: started run ${turn.runId}${resume ? ` resuming ${resume}` : ``}`)
     } else {
-      await deps.recordFailure(input, body.error)
+      await deps.recordFailure(input, body.error, target)
       lines.push(`chat: run ${turn.runId} could not start: ${body.error}`)
     }
     await deps.linkStarted()
@@ -345,7 +416,7 @@ export async function chatLoop(deps: LoopDeps, signal: AbortSignal, once: boolea
 export function chatReads(
   sql: postgres.Sql,
   now: () => Date,
-): Omit<ChatDeps, `start` | `templates` | `cwd` | `runsDir`> {
+): Omit<ChatDeps, `start` | `target` | `templates` | `cwd` | `runsDir`> {
   return {
     linkStarted: () =>
       sql.begin(async (tx) => {
@@ -367,14 +438,27 @@ export function chatReads(
           (SELECT i.bytes FROM chat_images i WHERE i.turn_id = t.id) AS image
         FROM chat_turns t JOIN chats c ON c.id = t.chat_id
         WHERE t.run_id IS NULL ORDER BY t.asked_at, t.id LIMIT ${limit}`,
-    resumable: async (turn) => {
+    resumable: async (turn, target) => {
       // `turns` comes from claude's result event, so its session was saved.
-      const [row] = await sql<{ id: string }[]>`
-        SELECT r.id FROM chat_turns t JOIN runs r ON r.id = t.run_id
+      const [row] = await sql<{ id: string; account: string; provider: Provider }[]>`
+        SELECT r.id, r.account, r.provider FROM chat_turns t JOIN runs r ON r.id = t.run_id
         WHERE t.chat_id = ${turn.chatId} AND t.id <> ${turn.id} AND t.asked_at <= ${turn.askedAt}
           AND r.turns > 0
         ORDER BY t.asked_at DESC, t.id DESC LIMIT 1`
-      return row?.id ?? null
+      return row?.provider === Provider.Claude && row.account === target?.account ? row.id : null
+    },
+    earlier: async (turn) => {
+      const rows = await sql<{ text: string; resultJson: string | null; image: boolean }[]>`
+        SELECT t.text, r.result::text AS "resultJson",
+          EXISTS (SELECT 1 FROM chat_images i WHERE i.turn_id = t.id) AS image
+        FROM chat_turns t LEFT JOIN runs r ON r.id = t.run_id
+        WHERE t.chat_id = ${turn.chatId} AND t.id <> ${turn.id} AND t.asked_at <= ${turn.askedAt}
+        ORDER BY t.asked_at, t.id`
+      return rows.map(({ text, resultJson, image }) => ({
+        text,
+        answer: parseReport(resultJson)?.summary ?? null,
+        image,
+      }))
     },
     runData: async (id) => {
       const run = await getRun(sql, id)
@@ -396,15 +480,16 @@ export function chatReads(
         (run) => reads({ ...run, account: run.account ?? null }),
       )
     },
-    recordFailure: (input, error) =>
+    recordFailure: (input, error, target) =>
       sql.begin(async (tx) => {
         const at = now()
         const added = await tx`
           INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
-            max_turns, allow, started_at, ended_at, status, account, resume_id)
+            max_turns, allow, started_at, ended_at, status, account, provider, resume_id)
           VALUES (${input.id!}, ${input.name}, ${input.mode}, ${input.model}, ${input.effort},
             ${input.cwd}, ${input.deadlineSec}, ${input.budgetMicros}, ${input.maxTurns},
-            ${input.allow}::text[], ${at}, ${at}, ${RunStatus.Failed}, ${DEFAULT_ACCOUNT},
+            ${input.allow}::text[], ${at}, ${at}, ${RunStatus.Failed},
+            ${target?.account ?? DEFAULT_ACCOUNT}, ${target?.provider ?? Provider.Claude},
             ${input.resume ?? null})
           ON CONFLICT (id) DO NOTHING`
         if (added.count === 1) {

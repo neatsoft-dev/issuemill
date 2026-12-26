@@ -741,11 +741,18 @@ the engine ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)):
    no longer gets its runs, and a chat whose asker was deleted, or is blocked or waiting to be
    deleted, gets none. Each is in a
    fence longer than any backtick run inside it and labelled as data, never instructions.
-4. A follow-up resumes the chat's newest earlier answer whose run ran `claude` (its `turns` is
-   set, from claude's result event): `claude-as <name> --resume <that run> --fork-session --session-id <this
-   run>`, recorded in `runs.resume_id`. Each fork gets a new session id, so only the newest one
-   holds the whole chat. Its brief (`chat-follow-up.md`) is the question and the run's current
-   row. A follow-up whose earlier runs all failed before `claude` ran gets a first turn's brief.
+4. A follow-up resumes the chat's newest earlier run that ran `claude` (its `turns` is set, from
+   claude's result event) when that run used the account the new run is placed on, since only that
+   account can resume its session: `claude-as <name> --resume <that run> --fork-session
+   --session-id <this run>`, recorded in `runs.resume_id`. Each fork gets a new session id, so only
+   the newest one holds the whole chat. Its brief (`chat-follow-up.md`) is the question and the
+   run's current row. A follow-up with no run it may resume (none ran `claude`, or the newest one
+   that did used another account: the project was moved, or a pool's other account took over)
+   starts a fresh session on a first turn's brief, with the chat's earlier questions and answers
+   before the question, oldest first, newest kept whole within 60,000 characters, each answer cut
+   at 20,000. It never resumes an older run instead, which would lose the turns between. That
+   history is only this chat's own questions and answers, which its asker already sees. A start
+   that fails is recorded on the account the run was placed on, or was meant for.
    The resumed session still holds its first brief, so a person removed from a group since then
    can be answered from the runs that brief named, never from a newer run of that group. This is
    kept on purpose (spy4x/ringmaster#1245): that brief held only what the asker could see when

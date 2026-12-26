@@ -46,9 +46,11 @@ import {
   type FollowUpCause,
   limitHold,
   noSignIn,
+  type OfferedAccount,
   pauseHold,
   Provider,
   PROVIDER_NAMES,
+  type ProviderPool,
   RunMode,
   runPlacement,
   signInHold,
@@ -293,6 +295,47 @@ function pathWith(dir: string, path = ``): string {
   return [dir, ...path.split(`:`).filter((d) => d && d !== dir)].join(`:`)
 }
 
+/** Where {@link start} places a run, or why it places none. */
+export type RunTarget =
+  | { problem: null; target: OfferedAccount; pool?: ProviderPool }
+  /** `target`: the account the run was meant for, or `null` when its project has none. */
+  | { problem: string; unavailable: boolean; target: OfferedAccount | null }
+
+/**
+ * The account and agent a run of `input` starts on at `now`. When none can be placed, the account
+ * it was meant for is the project's own; for a read run whose project is on another agent than
+ * Claude Code, the pool's configured Claude account, when the group has a pool.
+ */
+export async function runTarget(
+  sql: postgres.Sql,
+  input: Pick<StartInput, `mode` | `issue` | `cwd` | `account` | `batchReview`>,
+  now: Date,
+): Promise<RunTarget> {
+  const signIn = await readRunAccount(sql, runProject(input.issue ?? null, input.cwd), {
+    mode: input.mode,
+    now,
+    account: input.account,
+  })
+  if (signIn.problem !== null) {
+    const { account, problem } = signIn
+    const target = account === null
+      ? null
+      : { account, provider: await readAccountProvider(sql, account) }
+    return { problem, unavailable: false, target }
+  }
+  const { account, pool } = signIn
+  const provider = await readAccountProvider(sql, account)
+  const placement = runPlacement(input.mode, account, provider, pool, input.batchReview)
+  if (placement) return { problem: null, target: placement, pool }
+  return {
+    problem: `no eligible account in the group pool for ${MODE_NAMES[input.mode]}`,
+    unavailable: true,
+    target: input.mode === RunMode.Read && provider !== Provider.Claude && pool
+      ? { account: pool.claude, provider: Provider.Claude }
+      : { account, provider },
+  }
+}
+
 /**
  * Records a run, writes its brief and launches its unit. A unit that cannot start ends the run as
  * failed with an error event. A second lead on an issue a lead runs on is refused, and so is a run
@@ -317,25 +360,11 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
       input.resume !== undefined || input.issue !== undefined || input.account !== undefined ||
       !BATCH_NAME.test(input.name))
   ) return fail(`invalid batch reader`)
-  const binding = runProject(input.issue ?? null, input.cwd)
-  const signIn = await readRunAccount(deps.sql, binding, {
-    mode: input.mode,
-    now: deps.now(),
-    account: input.account,
-  })
-  if (signIn.problem !== null) return fail(signIn.problem)
-  const { pool } = signIn
-  const placement = runPlacement(
-    input.mode,
-    signIn.account,
-    await readAccountProvider(deps.sql, signIn.account),
-    pool,
-    input.batchReview,
-  )
-  if (!placement) {
-    return unavailable(`no eligible account in the group pool for ${MODE_NAMES[input.mode]}`)
+  const placed = await runTarget(deps.sql, input, deps.now())
+  if (placed.problem !== null) {
+    return placed.unavailable ? unavailable(placed.problem) : fail(placed.problem)
   }
-  const { account, provider } = placement
+  const { pool, target: { account, provider } } = placed
   if (input.account && input.account !== account) {
     return fail(`--account does not match the selected project account`)
   }
