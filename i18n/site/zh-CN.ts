@@ -400,7 +400,7 @@ export default {
     "所以，请把 {site} 放在这样的服务器和用户下：上面只有你愿意让智能体接触到的东西。",
   "Security.loginsTitle": "它用的是谁的订阅和登录",
   "Security.loginsText1":
-    "你的。每次运行都用你为该项目选择的 <subscription>Claude 订阅</subscription>登录，费用计入该订阅。{site} 不接受 API 密钥，运行也绝不会退而改用其他账号。",
+    "你的。每次 Claude Code 运行都用你为所属项目选择的账号登录：<subscription>Claude 订阅</subscription>或 Anthropic API 密钥。费用计在这个账号上。只有当你把两个账号放进同一个群组时，运行才可能改用另一个账号启动。",
   "Security.loginsText2":
     "Claude 登录是你服务器上的一个文件，只在运行启动时交给 Claude Code。{site} 的命令行、日志、页面和数据库行中都不包含它。GitHub 上的工作使用你提供给这台服务器的 GitHub 登录。",
   "Security.termsTitle": "Anthropic 的条款怎么说",
@@ -640,7 +640,7 @@ export default {
     "OpenAI Codex、GitHub Copilot、Google Jules 和 Devin 在各自厂商的云上执行你的任务。",
   "CmpHosted.short2": "从我读过的页面看，它们每一个都要从人交给它的任务开始。",
   "CmpHosted.short3":
-    "{site} 只运行 Claude Code。如果你的团队主要用 ChatGPT、GitHub 或 Google 的工具，那家厂商的智能体更合适。",
+    "{site} 是为 Claude Code 打造的。它也能运行 OpenAI Codex 和 Google Antigravity，但这项支持仍处于实验阶段。如果你的团队主要用 ChatGPT、GitHub 或 Google 的工具，那家厂商的智能体更合适。",
   "CmpHosted.factsTitle": "逐一看托管智能体",
   "CmpHosted.factsText": "每一条都链接到我阅读的厂商页面，并注明日期。价格以美元计，不含税。",
   "CmpHosted.codexWhere": "在云上为每项任务分配独立的工作空间，等你准备好了再开拉取请求。",
@@ -855,7 +855,7 @@ export default {
   "HiwLimits.see1":
     "“限额”页面显示每个账号今天的花费与每日预算的对比，以及一行显示它的<pace>每周用量节奏</pace>，例如“落后于节奏：本周还剩 62% · 30 小时后重置”。",
   "HiwLimits.see2":
-    "每个账号负责用它登录的那些项目。一次运行总是使用自己项目的账号，从不借用别的账号。",
+    "每个账号负责用它登录的那些项目。一次运行使用自己项目的账号，只有当你把两个账号放进同一个群组时，它才可能改用另一个账号启动。",
   "HiwLimits.decidesTitle": "它如何决定",
   "HiwLimits.decides1":
     "这里的“一天”按你所在的时区计算。预算可以设为 $0 起的任意整数美元金额，设为 $0 的账号不会启动任何运行。",
@@ -989,7 +989,8 @@ export default {
     "每次运行都产出完成的代码。从 {from} 到 {to}，在我的项目上，{runs} 次运行中有 {done} 次完成了任务，{parked} 次把任务交给了下一次运行；其余的向我提问、被阻塞或失败了。",
   "Service.limitTerms":
     "Anthropic 会保持现在的条款和用量上限不变。如果它们变了，你的订阅能做的事也可能随之改变。",
-  "Service.limitAgents": "支持 Claude Code 以外的智能体。目前 {site} 只运行 Claude Code。",
+  "Service.limitAgents":
+    "支持 Claude Code 以外的智能体。{site} 也能运行其他一些智能体，但这项支持仍处于实验阶段。",
   "Service.questionsTitle": "常见问题",
   "Service.otherTitle": "不太合适？",
   "Service.cardSetup": "部署，固定价格 {setup}",

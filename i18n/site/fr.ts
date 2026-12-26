@@ -457,7 +457,7 @@ export default {
     "Installez donc {site} sur un serveur, et sous un utilisateur, qui ne contient que ce que vous acceptez de laisser à la portée des agents.",
   "Security.loginsTitle": "À qui appartiennent l’abonnement et les connexions qu’il utilise",
   "Security.loginsText1":
-    "À vous. Chaque exécution se connecte avec l’<subscription>abonnement Claude</subscription> que vous avez choisi pour ce projet, et son coût est décompté de cet abonnement. {site} n’accepte pas de clés d’API, et une exécution ne bascule jamais sur un autre compte.",
+    "À vous. Chaque exécution de Claude Code se connecte avec le compte que vous avez choisi pour son projet : un <subscription>abonnement Claude</subscription> ou une clé d’API Anthropic. Son coût est décompté de ce compte. Une exécution ne peut démarrer sur un autre compte que si vous placez les deux dans un même groupe.",
   "Security.loginsText2":
     "La connexion Claude est un fichier sur votre serveur, remis uniquement à Claude Code au démarrage d’une exécution. Aucune ligne de commande, aucun journal, aucune page ni aucune ligne de base de données de {site} ne la contient. Le travail sur GitHub se fait sous la connexion GitHub que vous donnez au serveur.",
   "Security.termsTitle": "Ce que disent les conditions d’Anthropic",
@@ -717,7 +717,7 @@ export default {
   "CmpHosted.short2":
     "D’après les pages que j’ai lues, chacun part d’une tâche qu’une personne lui donne.",
   "CmpHosted.short3":
-    "{site} fait tourner Claude Code uniquement. Si votre équipe vit dans ChatGPT, GitHub ou les outils de Google, l’agent de cet éditeur est le meilleur choix.",
+    "{site} est conçu pour Claude Code. Il peut aussi faire tourner OpenAI Codex et Google Antigravity, mais cette prise en charge est expérimentale. Si votre équipe vit dans ChatGPT, GitHub ou les outils de Google, l’agent de cet éditeur est le meilleur choix.",
   "CmpHosted.factsTitle": "Les agents hébergés, un par un",
   "CmpHosted.factsText":
     "Chaque ligne renvoie à la page de l’éditeur où je l’ai lue, avec le jour. Les prix sont en dollars américains, hors taxes.",
@@ -965,7 +965,7 @@ export default {
   "HiwLimits.see1":
     "La page Limites montre, pour chaque compte, la dépense du jour face à son plafond quotidien, et une ligne pour son <pace>rythme hebdomadaire</pace>, par exemple « En retard sur le rythme : 62 % de la semaine restante · remise à zéro dans 30 heures ».",
   "HiwLimits.see2":
-    "Chaque compte couvre les projets qui se connectent avec lui. Une exécution utilise toujours le compte de son propre projet et n’emprunte jamais celui d’un autre.",
+    "Chaque compte couvre les projets qui se connectent avec lui. Une exécution utilise le compte de son propre projet, et ne peut démarrer sur un autre que si vous placez les deux dans un même groupe.",
   "HiwLimits.decidesTitle": "Comment il décide",
   "HiwLimits.decides1":
     "La journée commence quand votre propre journée commence. Un plafond peut être n’importe quel nombre entier de dollars, à partir de 0 $, et un plafond de 0 $ ne lance rien pour ce compte.",
@@ -1108,7 +1108,7 @@ export default {
   "Service.limitTerms":
     "Qu’Anthropic garde ses conditions et ses limites telles qu’elles sont aujourd’hui. Si elles changent, ce que permet votre abonnement peut changer aussi.",
   "Service.limitAgents":
-    "D’autres agents que Claude Code. Aujourd’hui, {site} fait tourner Claude Code uniquement.",
+    "D’autres agents que Claude Code. {site} peut aussi en faire tourner quelques autres, mais cette prise en charge est expérimentale.",
   "Service.questionsTitle": "Questions",
   "Service.otherTitle": "Ce n’est pas ce qu’il vous faut ?",
   "Service.cardSetup": "Installation, {setup} au forfait",

@@ -428,7 +428,7 @@ export default {
     "So put {site} on a server, and under a user, that holds only what you are happy for the agents to reach.",
   "Security.loginsTitle": "Whose subscription and logins it uses",
   "Security.loginsText1":
-    "Yours. Each run signs in with the <subscription>Claude subscription</subscription> you chose for that project, and its cost counts against that subscription. {site} does not take API keys, and a run never falls back to another account.",
+    "Yours. Each Claude Code run signs in with the account you chose for its project: a <subscription>Claude subscription</subscription> or an Anthropic API key. Its cost counts against that account. A run can start on another account only if you put both in one group.",
   "Security.loginsText2":
     "The Claude login is a file on your server, handed only to Claude Code when a run starts. No command line, log, page or database row of {site} holds it. Work on GitHub happens under the GitHub login you give the server.",
   "Security.termsTitle": "What Anthropic's terms say",
@@ -681,7 +681,7 @@ export default {
     "OpenAI Codex, GitHub Copilot, Google Jules and Devin run your tasks on their vendors' clouds.",
   "CmpHosted.short2": "On the pages I read, each one starts from a task a person gives it.",
   "CmpHosted.short3":
-    "{site} runs Claude Code only. If your team lives in ChatGPT, GitHub or Google's tools, that vendor's agent is the better pick.",
+    "{site} is built for Claude Code. It can also run OpenAI Codex and Google Antigravity, but that support is experimental. If your team lives in ChatGPT, GitHub or Google's tools, that vendor's agent is the better pick.",
   "CmpHosted.factsTitle": "The hosted agents, one by one",
   "CmpHosted.factsText":
     "Each line links to the vendor's own page where I read it, with the day. Prices are in US dollars, before tax.",
@@ -917,7 +917,7 @@ export default {
   "HiwLimits.see1":
     'The Limits page shows each account\'s spend today against its daily limit, and a line for its <pace>weekly pace</pace>, such as "Behind pace: 62% of the week left · resets in 30 hours".',
   "HiwLimits.see2":
-    "Each account covers the projects that sign in with it. A run always uses its own project's account and never borrows another's.",
+    "Each account covers the projects that sign in with it. A run uses its own project's account, and can start on another only if you put both in one group.",
   "HiwLimits.decidesTitle": "How it decides",
   "HiwLimits.decides1":
     "The day starts when your own day starts. A limit can be any whole number of dollars, from $0 up, and a limit of $0 starts nothing for that account.",
@@ -1057,7 +1057,8 @@ export default {
     "Finished code from every run. From {from} to {to}, {done} of {runs} runs on my projects finished their task and {parked} handed it on to the next run; the rest asked me a question, were blocked or failed.",
   "Service.limitTerms":
     "That Anthropic keeps its terms and limits as they are today. If they change, what your subscription allows may change too.",
-  "Service.limitAgents": "Agents other than Claude Code. Today {site} runs Claude Code only.",
+  "Service.limitAgents":
+    "Agents other than Claude Code. {site} can also run some others, but that support is experimental.",
   "Service.questionsTitle": "Questions",
   "Service.otherTitle": "Not the right fit?",
   "Service.cardSetup": "Setup, {setup} fixed",

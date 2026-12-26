@@ -441,7 +441,7 @@ export default {
     "ですから、{site} は、エージェントに触れられても構わないものだけを置いたサーバーとユーザーで動かしてください。",
   "Security.loginsTitle": "誰のサブスクリプションとログインを使うか",
   "Security.loginsText1":
-    "お客様のものです。各実行は、そのプロジェクトにお客様が選んだ <subscription>Claude のサブスクリプション</subscription>でサインインし、そのコストはそのサブスクリプションに計上されます。{site} は API キーを受け付けず、実行が別のアカウントに切り替わることもありません。",
+    "お客様のものです。Claude Code の各実行は、そのプロジェクトにお客様が選んだアカウント（<subscription>Claude のサブスクリプション</subscription>または Anthropic の API キー）でサインインします。コストはそのアカウントに計上されます。実行を別のアカウントで開始できるのは、お客様が両方のアカウントを同じグループに入れた場合だけです。",
   "Security.loginsText2":
     "Claude のログインはお客様のサーバー上のファイルで、実行の開始時に Claude Code にだけ渡されます。{site} のコマンドライン、ログ、ページ、データベースの行のどれにも含まれません。GitHub での作業は、お客様がサーバーに与えた GitHub ログインで行われます。",
   "Security.termsTitle": "Anthropic の規約に書かれていること",
@@ -696,7 +696,7 @@ export default {
     "OpenAI Codex、GitHub Copilot、Google Jules、Devin は、タスクをそれぞれのベンダーのクラウドで動かします。",
   "CmpHosted.short2": "私が読んだページによると、どれも人が渡したタスクから作業を始めます。",
   "CmpHosted.short3":
-    "{site} が動かせるのは Claude Code だけです。チームが主に ChatGPT、GitHub、Google のツールを使っているなら、そのベンダーのエージェントのほうが合っています。",
+    "{site} は Claude Code 向けに作られています。OpenAI Codex と Google Antigravity も動かせますが、その対応は実験的なものです。チームが主に ChatGPT、GitHub、Google のツールを使っているなら、そのベンダーのエージェントのほうが合っています。",
   "CmpHosted.factsTitle": "ホスト型エージェントを一つずつ",
   "CmpHosted.factsText":
     "各行には、私が読んだベンダー自身のページへのリンクと日付を付けています。価格は米ドル、税抜きです。",
@@ -937,7 +937,7 @@ export default {
   "HiwLimits.see1":
     "「上限」ページには、各アカウントの今日の支出と1日の上限額が並び、<pace>週のペース</pace>の行も表示されます。たとえば「ペースより遅れています：週の残り62% · 30時間後にリセット」のような行です。",
   "HiwLimits.see2":
-    "各アカウントは、そのアカウントでサインインするプロジェクトを受け持ちます。実行は必ず自分のプロジェクトのアカウントを使い、ほかのアカウントを借りることはありません。",
+    "各アカウントは、そのアカウントでサインインするプロジェクトを受け持ちます。実行は自分のプロジェクトのアカウントを使います。別のアカウントで開始できるのは、お客様が両方のアカウントを同じグループに入れた場合だけです。",
   "HiwLimits.decidesTitle": "決め方",
   "HiwLimits.decides1":
     "1日は、お客様の1日が始まる時刻に始まります。上限は $0 以上の任意の整数のドル額に設定でき、$0 にするとそのアカウントでは何も始まりません。",
@@ -1080,7 +1080,7 @@ export default {
   "Service.limitTerms":
     "Anthropic が今の規約と上限を変えないこと。変われば、お客様のサブスクリプションでできることも変わる可能性があります。",
   "Service.limitAgents":
-    "Claude Code 以外のエージェント。今の {site} が動かせるのは Claude Code だけです。",
+    "Claude Code 以外のエージェント。{site} はほかのエージェントもいくつか動かせますが、その対応は実験的なものです。",
   "Service.questionsTitle": "よくある質問",
   "Service.otherTitle": "合わないと感じたら",
   "Service.cardSetup": "導入：{setup}（定額）",

@@ -454,7 +454,7 @@ export default {
     "Stell {site} also auf einen Server und unter einen Benutzer, der nur das enthält, worauf die Agenten ruhig zugreifen dürfen.",
   "Security.loginsTitle": "Wessen Abo und Logins es nutzt",
   "Security.loginsText1":
-    "Deine. Jeder Lauf meldet sich mit dem <subscription>Claude-Abo</subscription> an, das du für dieses Projekt gewählt hast, und seine Kosten zählen gegen dieses Abo. {site} nimmt keine API-Schlüssel an, und ein Lauf weicht nie auf ein anderes Konto aus.",
+    "Deine. Jeder Lauf von Claude Code meldet sich mit dem Konto an, das du für sein Projekt gewählt hast: mit einem <subscription>Claude-Abo</subscription> oder einem API-Schlüssel von Anthropic. Seine Kosten zählen gegen dieses Konto. Auf einem anderen Konto kann ein Lauf nur starten, wenn du beide in dieselbe Gruppe legst.",
   "Security.loginsText2":
     "Der Claude-Login ist eine Datei auf deinem Server, die nur Claude Code übergeben wird, wenn ein Lauf startet. Keine Befehlszeile, kein Log, keine Seite und keine Datenbankzeile von {site} enthält ihn. Die Arbeit auf GitHub läuft unter dem GitHub-Login, den du dem Server gibst.",
   "Security.termsTitle": "Was die Bedingungen von Anthropic sagen",
@@ -712,7 +712,7 @@ export default {
   "CmpHosted.short2":
     "Laut den Seiten, die ich gelesen habe, beginnt jeder mit einer Aufgabe, die ihm ein Mensch gibt.",
   "CmpHosted.short3":
-    "{site} betreibt nur Claude Code. Wenn dein Team in ChatGPT, GitHub oder Googles Werkzeugen zu Hause ist, ist der Agent dieses Anbieters die bessere Wahl.",
+    "{site} ist für Claude Code gebaut. Es kann auch OpenAI Codex und Google Antigravity betreiben, aber diese Unterstützung ist experimentell. Wenn dein Team in ChatGPT, GitHub oder Googles Werkzeugen zu Hause ist, ist der Agent dieses Anbieters die bessere Wahl.",
   "CmpHosted.factsTitle": "Die gehosteten Agenten im Einzelnen",
   "CmpHosted.factsText":
     "Jede Zeile verlinkt auf die Seite des Anbieters, auf der ich es gelesen habe, mit dem Tag. Preise in US-Dollar, ohne Steuern.",
@@ -957,7 +957,7 @@ export default {
   "HiwLimits.see1":
     "Die Seite „Limits“ zeigt für jedes Konto die heutigen Ausgaben im Vergleich zum Tageslimit und eine Zeile zu seinem <pace>Wochentempo</pace>, etwa „Hinter dem Tempo: 62 % der Woche übrig · Reset in 30 Stunden“.",
   "HiwLimits.see2":
-    "Jedes Konto deckt die Projekte ab, die sich damit anmelden. Ein Lauf nutzt immer das Konto seines eigenen Projekts und leiht sich nie ein anderes.",
+    "Jedes Konto deckt die Projekte ab, die sich damit anmelden. Ein Lauf nutzt das Konto seines eigenen Projekts und kann nur dann auf einem anderen starten, wenn du beide in dieselbe Gruppe legst.",
   "HiwLimits.decidesTitle": "Wie es entscheidet",
   "HiwLimits.decides1":
     "Der Tag beginnt, wenn dein eigener Tag beginnt. Ein Limit kann jeder ganze Dollarbetrag ab 0 $ sein, und mit einem Limit von 0 $ startet für dieses Konto nichts.",
@@ -1101,7 +1101,8 @@ export default {
     "Fertigen Code aus jedem Lauf. Vom {from} bis zum {to} haben in meinen Projekten {done} von {runs} Läufen ihre Aufgabe erledigt und {parked} sie an den nächsten Lauf übergeben; der Rest stellte mir eine Frage, wurde blockiert oder schlug fehl.",
   "Service.limitTerms":
     "Dass Anthropic seine Bedingungen und Limits so lässt, wie sie heute sind. Ändern sie sich, kann sich auch ändern, was dein Abo erlaubt.",
-  "Service.limitAgents": "Andere Agenten als Claude Code. Heute betreibt {site} nur Claude Code.",
+  "Service.limitAgents":
+    "Andere Agenten als Claude Code. {site} kann auch einige andere betreiben, aber diese Unterstützung ist experimentell.",
   "Service.questionsTitle": "Fragen",
   "Service.otherTitle": "Nicht das Richtige?",
   "Service.cardSetup": "Einrichtung, {setup} pauschal",

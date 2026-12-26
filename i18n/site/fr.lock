@@ -143,7 +143,7 @@ CmpHosted.pick2	d8a0e9ff46d67967
 CmpHosted.pickTitle	e239ee5a27a56ee4
 CmpHosted.short1	76ffcef5e48086aa
 CmpHosted.short2	2db014ffc0f20385
-CmpHosted.short3	16ae2363ce6e3c90
+CmpHosted.short3	89eb0fdd41a2d5dd
 CmpHosted.title	9979b4babe1bd440
 CmpHub.capability	e17c85cc990b6b6f
 CmpHub.caption	aa1d4737242d6470
@@ -393,7 +393,7 @@ HiwLimits.lead	5e826f8ec07979c4
 HiwLimits.not1	c4824e2b9cea2e3d
 HiwLimits.notTitle	b3a53baf5dfd2607
 HiwLimits.see1	7d0ba587e89e6eec
-HiwLimits.see2	c1122c93f02d3e71
+HiwLimits.see2	585806cc7e7e625c
 HiwLimits.seeTitle	fd4e554fab6a718c
 HiwLimits.title	b3f0fc68b60c26de
 HiwLimits.video1	9466f1a64d7145c6
@@ -721,7 +721,7 @@ Security.crumb	8f6fb4eb7f42c0e2
 Security.description	d0dfd39602cf62b4
 Security.heading	009bdd6b2a00eb6e
 Security.lead	67a857dfe9c686d7
-Security.loginsText1	2957efb3fe913390
+Security.loginsText1	85061b5292b6a70c
 Security.loginsText2	ffd6d3452f02afaa
 Security.loginsTitle	6a1382a823885e3e
 Security.readDevelopers	dca9e28673876b7e
@@ -799,7 +799,7 @@ Service.feeClaudeLabel	89ca768b3bdab2a8
 Service.feeHost	0b05088b9e52d079
 Service.feeHostLabel	913dc20a2d196a2a
 Service.feeMeLabel	9e61984a5c7b476b
-Service.limitAgents	b8e04c628a2cb9e0
+Service.limitAgents	70876ee1d438328b
 Service.limitRuns	44465abc2c90b425
 Service.limitTerms	4468438b4c0827b3
 Service.limitsTitle	e4fa50cf9b5722cd
