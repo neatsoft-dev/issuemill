@@ -180,6 +180,8 @@ variables), `DENO_JOBS`, CI's locale and the run's id, as both `ENGINE_RUN_ID` a
 A read run's `claude` also gets `DB_HOST` and `DB_PORT` when they are set, so its engine tasks, such as
 `deno task engine:lesson`, reach the database. A write run never gets them: it runs the
 repository's integration tests, and the engine's address would aim them at its Postgres. A
+[batch reader](engine-queue.md#reviewed-batches) also gets `DISABLE_PROMPT_CACHING=1`: most
+make one request, so a prompt cache write, billed at twice the input price, seldom pays off. A
 `claude` the unit cannot find means it is not on the `PATH` you start from.
 The unit's `PATH` is the one you start from with this checkout's `infra/bin` put first ("Inside a
 run").

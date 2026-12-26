@@ -192,8 +192,9 @@ export async function openHeads(repo: string, run: Exec) {
 /**
  * Read the selected PRs concurrently, then merge their pinned commits in the requested order.
  * A conflict leaves the last good tree as the next PR's starting point. No checkout or push.
- * A finite `maxPatch` tries test-only sources first, smallest first within each group. Hold
- * changes that would make the combined patch too large or otherwise unsupported for review.
+ * A finite `maxPatch` holds a change to a component or stylesheet outside tests and docs, tries
+ * test-only sources first, smallest first within each group, and holds changes that would make the
+ * combined patch too large or otherwise unsupported for review.
  */
 export async function prepareBatch(
   [project, names, ...numbers]: string[] | [string, string[], ...string[]],
@@ -216,7 +217,7 @@ export async function prepareBatch(
   const github = ghCli(run)
   const { step, attempt } = stepsOf(run)
   const held: { pr: number; reason: string }[] = []
-  const ready: { pr: number; head: string }[] = []
+  let ready: { pr: number; head: string }[] = []
   const included: typeof ready = []
   const read = (pr: number) => github.mergeView(`${repo}#${pr}`)
   for await (const [pr, result] of readRepos(numbers.map(Number), read)) {
@@ -254,7 +255,6 @@ export async function prepareBatch(
     for (const { pr, head } of ready) {
       const from = (await step(`finding the merge base of #${pr}`, git(`merge-base`, base, head)))
         .trim()
-      size.set(pr, (await reviewPatch({ attempt }, dir, from, head)).length)
       // Count both sides of a rename, including a production file moved into tests.
       const paths = await attempt(
         `reading changed paths`,
@@ -271,14 +271,26 @@ export async function prepareBatch(
       )
       if (!paths.success) throw new Error(`reading changed paths failed`)
       const names = paths.stdout
+      const changed = names.endsWith(`\0`) && !names.includes(`�`)
+        ? names.slice(0, -1).split(`\0`)
+        : null
+      // The design reader refuses nearly every such change, so no reader is paid to see one.
       if (
-        names.endsWith(`\0`) && !names.includes(`�`) &&
-        names.slice(0, -1).split(`\0`).every((path) =>
-          path.startsWith(`tests/`) || /\.test\.[jt]sx?$/.test(path)
+        changed?.some((path) =>
+          /\.(?:[jt]sx|vue|s?css)$/.test(path) &&
+          !/\.(?:test|spec)\.|(?:^|\/)(?:tests?|e2e|testing|fixtures|docs)\//.test(path)
         )
+      ) {
+        held.push({ pr, reason: `visible change` })
+        continue
+      }
+      size.set(pr, (await reviewPatch({ attempt }, dir, from, head)).length)
+      if (
+        changed?.every((path) => path.startsWith(`tests/`) || /\.test\.[jt]sx?$/.test(path))
       ) tests.add(pr)
     }
-    ready.sort((a, b) =>
+    // Only a sized PR goes on: the visible ones were left out above.
+    ready = ready.filter(({ pr }) => size.has(pr)).sort((a, b) =>
       Number(tests.has(b.pr)) - Number(tests.has(a.pr)) || size.get(a.pr)! - size.get(b.pr)!
     )
   }

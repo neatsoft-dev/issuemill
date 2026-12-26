@@ -816,3 +816,79 @@ Deno.test(`#2201 a requested path is read from the commit, never the working cop
     await Deno.remove(home, { recursive: true })
   }
 })
+
+/** A PR head changing `paths`, or renaming `from` (already on main) to the only path. */
+async function changed(
+  git: (...args: string[]) => Promise<string>,
+  dir: string,
+  paths: string[],
+  from?: string,
+) {
+  const write = async (path: string) => {
+    const folder = path.slice(0, Math.max(0, path.lastIndexOf(`/`)))
+    await Deno.mkdir(`${dir}/${folder}`, { recursive: true })
+    await Deno.writeTextFile(`${dir}/${path}`, `change`)
+    await git(`add`, path)
+  }
+  if (from) {
+    await write(from)
+    await git(`commit`, `-m`, `on main`)
+  }
+  await git(`checkout`, `-b`, `change-${paths[0].replaceAll(/\W/g, `-`)}`)
+  if (from) await git(`mv`, from, paths[0])
+  else for (const path of paths) await write(path)
+  await git(`commit`, `-m`, `change`)
+  const head = await git(`rev-parse`, `HEAD`)
+  await git(`checkout`, `main`)
+  return view(head)
+}
+
+const PATHS: { paths: string[]; held: boolean; from?: string }[] = [
+  { paths: [`page.tsx`], held: true },
+  { paths: [`page.jsx`], held: true },
+  { paths: [`page.vue`], held: true },
+  { paths: [`page.css`], held: true },
+  { paths: [`page.scss`], held: true },
+  { paths: [`page.tsx`, `api.ts`], held: true },
+  { paths: [`page.ts`], from: `page.tsx`, held: true },
+  { paths: [`latest/x.tsx`], held: true },
+  { paths: [`api.ts`], held: false },
+  { paths: [`page.test.tsx`], held: false },
+  { paths: [`page.spec.tsx`], held: false },
+  { paths: [`tests/x.tsx`], held: false },
+  { paths: [`e2e/x.tsx`], held: false },
+  { paths: [`ui/testing/x.tsx`], held: false },
+  { paths: [`docs/x.css`], held: false },
+  // Names Git's output cannot be trusted for are left to the readers, as before.
+  { paths: [`�.tsx`], held: false },
+]
+
+for (const { paths, held, from } of PATHS) {
+  const change = from ? `renaming ${from} to ${paths[0]}` : `changing ${paths.join(` and `)}`
+  const verdict = held ? `stays out of` : `joins`
+  Deno.test(`#2342 a PR ${change} ${verdict} an automatic batch`, () =>
+    fixture(async ({ git, sized, dir }) => {
+      const result = await sized(MAX_REVIEW_PATCH, await changed(git, dir, paths, from))
+      expect(result.held).toEqual(held ? [{ pr: 1, reason: `visible change` }] : [])
+      expect(result.included.map(({ pr }) => pr)).toEqual(held ? [] : [1])
+    }))
+}
+
+Deno.test(`#2342 a requested batch without a limit keeps a visible PR`, () =>
+  fixture(async ({ git, batch, dir }) => {
+    const result = await batch(await changed(git, dir, [`page.tsx`]))
+    expect(result.included.map(({ pr }) => pr)).toEqual([1])
+    expect(result.held).toEqual([])
+  }))
+
+Deno.test(`#2342 two visible PRs and one other make no batch branch`, () =>
+  fixture(async ({ git, sized, dir }) => {
+    const views = [
+      await changed(git, dir, [`page.tsx`]),
+      await changed(git, dir, [`page.css`]),
+      await changed(git, dir, [`api.ts`]),
+    ]
+    const result = await sized(MAX_REVIEW_PATCH, ...views)
+    expect(result.branch).toBeNull()
+    expect(result.included.map(({ pr }) => pr)).toEqual([3])
+  }))

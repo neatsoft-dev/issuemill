@@ -677,6 +677,12 @@ export function childEnv(
   if (agent.provider === Provider.Antigravity) {
     child.PATH = agyPath(child.PATH ?? ``) || `/usr/bin:/bin`
   }
+  // Most batch readers make one request, so a cache write, billed at twice input, seldom pays.
+  if (
+    agent.provider === Provider.Claude && run.mode === RunMode.Read && BATCH_NAME.test(run.name)
+  ) {
+    child.DISABLE_PROMPT_CACHING = `1`
+  }
   return child
 }
 
