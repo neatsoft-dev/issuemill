@@ -15,7 +15,7 @@ import { fromFileUrl } from "@std/path"
 import { RunMode } from "@domain/engine"
 import { type } from "arktype"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
-import { memoryDir } from "@server/engine-report/memory.ts"
+import { memoryDir } from "@server/engine-report/+lib.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import {
   type CommandAnswer,

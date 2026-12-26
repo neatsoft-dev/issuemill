@@ -7,7 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { SUMMARY_NAME } from "@server/engine-report/summary.ts"
+import { SUMMARY_NAME } from "@server/engine-report/+lib.ts"
 import {
   type GroupScope,
   readRunScope,

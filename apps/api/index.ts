@@ -38,7 +38,7 @@ import {
   readSelectedScope,
 } from "@server/engine-settings/groups.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { readDigestListFor, readDigestPageFor } from "@server/engine-report/history.ts"
+import { readDigestListFor, readDigestPageFor } from "@server/engine-report/+lib.ts"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
 import {
   chatImagesFull,

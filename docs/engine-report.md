@@ -46,6 +46,9 @@ The report goes to no push: the owner reads it in the panel ([The push](#the-pus
 **You need:** this instance's Postgres with its migrations applied and the mirror running
 ([engine-mirror.md](engine-mirror.md)) and `gh` signed in.
 
+The report's code is in `libs/server/engine-report/`. Code outside the folder imports its `+lib.ts`,
+whose module doc lists the exceptions.
+
 ## engine:report
 
 ```sh

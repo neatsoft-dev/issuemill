@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { readStretches } from "@server/engine-report/standstills.ts"
+import { readStretches } from "@server/engine-report/+lib.ts"
 import { ENGINE_GROUP, engineGroup, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
