@@ -608,8 +608,9 @@ its context, and a follow-up names none.) The same guards as `engine.run.stop`: 
 only, with the second factor and the same-origin check; anyone else signed in gets 403 `ENGINE_ADMIN_ONLY`. A
 retry with the same idempotency key records once. `text` is trimmed and holds 1 to 4,000
 characters. It answers `{ chatId, turnId }`. A new chat's `runId` that is no run of this engine,
-or a run of a group the writer is not in, answers 404 `RUN_NOT_FOUND`; a `chatId` that is no chat,
-a chat someone else started (or whose starter was deleted), or a chat about a run of such a group,
+or a run the writer may not open ([Who may open a run](engine-run-page.md#who-may-open-a-run)),
+answers 404 `RUN_NOT_FOUND`; a `chatId` that is no chat,
+a chat someone else started (or whose starter was deleted), or a chat about such a run,
 404 `CHAT_NOT_FOUND`, checked before the other refusals below, so it tells nothing of that chat;
 neither writes anything. A chat takes follow-ups only from its starter because a follow-up
 resumes their Claude session, which holds their earlier answers. A follow-up whose
@@ -717,7 +718,8 @@ The chat starter answers each question (`deno task engine:chat`, the systemd use
    events with its notes, newest kept within 60,000 characters (the biggest real run's 474 events
    came to 42,774), and a `recent` chat's, the newest 30 runs of the groups its asker is in
    now, plus runs of no group for an administrator ([Groups](engine-projects.md#groups)), one
-   line each. The groups are read when the run starts, so a person removed from a group meanwhile
+   line each. Runs the asker may not open are left out, such as the answer to another person's
+   private chat ([Who may open a run](engine-run-page.md#who-may-open-a-run)). The groups are read when the run starts, so a person removed from a group meanwhile
    no longer gets its runs, and a chat whose asker was deleted, or is blocked or waiting to be
    deleted, gets none. Each is in a
    fence longer than any backtick run inside it and labelled as data, never instructions.
@@ -734,8 +736,8 @@ The chat starter answers each question (`deno task engine:chat`, the systemd use
 
 `engine.chat.retry` with `{ turnId }` asks a chat's last question again after its run ended
 without `done`. It answers `{ chatId, turnId }` and has the same guards as `engine.chat.send`. A
-`turnId` that is no UUID, no turn, a turn of a chat someone else started or of a group the writer
-is not in is 404 `CHAT_NOT_FOUND`; a turn that is not its chat's last, or whose answer is `done`,
+`turnId` that is no UUID, no turn, a turn of a chat someone else started or of a chat about a run
+the writer may not open is 404 `CHAT_NOT_FOUND`; a turn that is not its chat's last, or whose answer is `done`,
 400 `CHAT_INVALID`; a turn with no run linked yet, or whose run still runs, 409 `CHAT_BUSY`. In one
 transaction that locks the chat's row it clears the turn's `run_id`, sets a new `retry_id`
 (`chat_turns.retry_id`, `t_2026_12_18_100000_chat_retry.sql`), writes a `chat.question_retried`
@@ -769,7 +771,7 @@ below operator gets the engine's 404.
   `error` its newest error event, `tools` its newest 50 tool calls, oldest first. An id that is no
   UUID, no chat, or a chat the reader may not see answers 404 `CHAT_NOT_FOUND`: a chat about no
   run shows to the person who started it only (never once they are deleted), a chat about a run
-  to those who see the run ([Groups](engine-projects.md#groups)).
+  to those who may open the run ([Who may open a run](engine-run-page.md#who-may-open-a-run)).
 - `GET /api/engine/chats` answers `{ now, chats }`: the 50 chats asked in last that the reader may
   see, as above, each `{ id, runId,
   context, createdAt, firstQuestion, lastAskedAt, turns, costMicros }`, the first question cut to 200

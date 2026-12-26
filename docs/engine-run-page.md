@@ -22,11 +22,28 @@ Both reads hold `messages` too: the owner's messages to a run of the new engine,
 was delivered ([engine-runs.md](engine-runs.md#messages)). The page shows them in the timeline
 ([Messaging a run](#messaging-a-run)).
 
-An id that is no UUID, a run neither the mirror nor the new engine holds, or a run of a group the
-reader does not see ([Groups](engine-projects.md#groups)), answers 404, and the page says "Run not
+An id that is no UUID, a run neither the mirror nor the new engine holds, or a run the reader may
+not open ([Who may open a run](#who-may-open-a-run)), answers 404, and the page says "Run not
 found". Both reads are cut to the person's groups ([Issues of other
 groups](#issues-of-other-groups)). The run a run picks up from links to its own page. The project shows as text,
 not as a link.
+
+## Who may open a run
+
+A run opens for the people who see its group ([Groups](engine-projects.md#groups)). Two kinds of
+run hold text the group may not read, so they open for fewer of them
+(`libs/server/engine-runs/run-text.ts`):
+
+- **A chat's run**, every attempt of it, opens for those who may open the chat. For a chat about no
+  run that is its starter; once the starter is deleted, nobody. For a chat about a run it is whoever
+  may open that run. A chat run no question names any more (after two retries, the attempt in the
+  middle) opens for nobody.
+- **The digest's summary run** (`digest-summary`) opens for those who may read the digest
+  ([Who may read them](digest-pages.md#who-may-read-them)).
+
+The same rule decides the previous and next run, the MCP server's `get_run`, which run a chat may
+ask about, and which runs a chat about recent runs is told of. The Runs list, the counts and Spend
+go by the group alone, so they still show these runs and their cost.
 
 ## What it shows
 

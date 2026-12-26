@@ -30,6 +30,7 @@ import {
 } from "./read.ts"
 import { engineTimeZone } from "@server/engine-settings/install.ts"
 import { type GroupScope, readProjectGroups, readRunScope } from "@server/engine-settings/groups.ts"
+import { readRunTextScope } from "@server/engine-runs/run-text.ts"
 import {
   cutQueueItem,
   cutRow,
@@ -107,11 +108,13 @@ export interface EngineReader {
  * of the projects of those groups, as Now and the Spend page read them (`projectScope`). The queue
  * and the waiting rows are Now's reads, so the tools and Now answer by one rule. In the runs, the
  * queue and the waiting rows, an issue of a project `scope` does not see is cut by each one's own
- * project ({@link issueScope}), as Now and a run's page cut it.
+ * project ({@link issueScope}), as Now and a run's page cut it. One run's text is read by the run
+ * page's rule, for person `viewerId` ({@link readRunTextScope}).
  */
 export function engineReader(
   sql: postgres.Sql,
   scope: GroupScope,
+  viewerId: number,
   now: () => Date = () => new Date(),
 ): EngineReader {
   const sees = async () => projectScope(scope, await readProjectGroups(sql)).sees
@@ -131,7 +134,7 @@ export function engineReader(
       return runs.map((run) => cutRunRow(run, from(run.project)))
     },
     getRun: async (id) => {
-      const run = await getRun(sql, id, await readRunScope(sql, scope))
+      const run = await getRun(sql, id, await readRunTextScope(sql, scope, viewerId))
       return run && cutRunDetail(run, (await viewer()).from(run.project))
     },
     queue: async (project, limit) => {

@@ -271,6 +271,25 @@ Deno.test(`a chat about no run briefs the runs of its asker's groups only, not a
   })
 })
 
+Deno.test(`a chat about no run briefs its asker's own chat runs, never another person's nor the digest's summary (#2235)`, async () => {
+  await withSchema(async (sql) => {
+    const [admin, other] = [await person(sql, UserRole.ADMIN), await person(sql, UserRole.ADMIN)]
+    // A group the asker is not in, so the digest is not theirs to read.
+    await otherGroup(sql)
+    for (const [starter, summary] of [[admin, `my answer`], [other, `their answer`]] as const) {
+      const run = await endedRun(sql, 2, summary)
+      await sql`UPDATE runs SET name = 'chat' WHERE id = ${run}`
+      await turn(sql, await chat(sql, null, starter), 0, `Why?`, run)
+    }
+    const digest = await endedRun(sql, 2, `every group's work`)
+    await sql`UPDATE runs SET name = 'digest-summary' WHERE id = ${digest}`
+    const brief = await generalBrief(sql, admin)
+    expect(brief).toContain(`my answer`)
+    expect(brief).not.toContain(`their answer`)
+    expect(brief).not.toContain(`every group's work`)
+  })
+})
+
 Deno.test(`a chat about no run still finds its asker's runs behind more than a page of newer runs of another group`, async () => {
   await withSchema(async (sql) => {
     const admin = await person(sql, UserRole.ADMIN)

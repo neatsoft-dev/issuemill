@@ -164,7 +164,8 @@ export async function buildApp(
       auditRefusal,
       limitByIp: passThrough,
       limitByToken: passThrough,
-      reader: async (userId, role) => engineReader(sql, await readGroupScope(sql, userId, role)),
+      reader: async (userId, role) =>
+        engineReader(sql, await readGroupScope(sql, userId, role), userId),
     }),
   )
   const unreached = () => Promise.reject(new Error("no token reaches a note in this test"))

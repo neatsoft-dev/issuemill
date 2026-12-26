@@ -13,6 +13,7 @@ import { type Decision, readRunResult, type RunMode } from "@domain/engine"
 import { allRuns } from "@server/engine-overview/runs.ts"
 import { TIMELINE, timelineDetail } from "@server/engine-run/read-run.ts"
 import type { RunEventKind } from "@server/engine-runs/run.ts"
+import type { RunTextOwner } from "@server/engine-runs/run-text.ts"
 import { codeProject, engineTimeZone } from "@server/engine-settings/install.ts"
 import type { RunOwner } from "@server/engine-settings/groups.ts"
 
@@ -158,7 +159,7 @@ export interface RunDetail extends RunRow {
 export async function getRun(
   sql: postgres.Sql,
   id: string,
-  sees: (run: RunOwner) => boolean = () => true,
+  sees: (run: RunTextOwner) => boolean = () => true,
 ): Promise<RunDetail | null> {
   const [row] = await sql<(RunRecord & {
     model: string

@@ -11,8 +11,10 @@ import {
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { readRunList, readRunPage } from "@server/engine-overview/runs.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { insertRun } from "@server/engine-runs/store.ts"
+import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
+import { closeRun, insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type GroupScope, readGroupScope } from "@server/engine-settings/groups.ts"
 import { Hono, type MiddlewareHandler } from "hono"
 import type { APIContext } from "../../apps/api/_types.ts"
@@ -259,6 +261,168 @@ Deno.test(`a run's previous and next skip the runs out of scope, and are null wh
   })
 })
 
+/**
+ * A run named `name` that ended `done` in `shop`'s folder, as the engine's chat and digest runs work
+ * in the Issuemill checkout: its group is G1. It costs $3 and starts `minute` minutes after
+ * {@link NOW}, so after every one of {@link RUNS}.
+ */
+async function folderRun(
+  sql: postgres.Sql,
+  name: string,
+  id: string = uuidV7(),
+  minute = 0,
+): Promise<string> {
+  const startedAt = new Date(NOW.getTime() + minute * 60_000)
+  await insertRun(sql, { ...RUN, id, name, cwd: `/home/u/sync/code/shop`, startedAt })
+  await closeRun(sql, id, RunStatus.Done, startedAt, 3_000_000)
+  await sql`UPDATE runs SET result = ${sql.json({ summary: `private` })} WHERE id = ${id}`
+  return id
+}
+
+/** A new chat by `starter` about `about` with one question; answers its turn's id. */
+async function question(
+  sql: postgres.Sql,
+  starter: number | null,
+  about: string | null = null,
+): Promise<string> {
+  const [chat, turn] = [uuidV7(), uuidV7()]
+  await sql`INSERT INTO chats (id, run_id, user_id, created_at, context)
+    VALUES (${chat}, ${about}, ${starter}, ${NOW}, ${about === null ? 2 : 3})`
+  await sql`INSERT INTO chat_turns (id, chat_id, text, user_id, asked_at)
+    VALUES (${turn}, ${chat}, 'Why?', ${starter}, ${NOW})`
+  return turn
+}
+
+/** Has `turn` answered again: its next run's id, which the turn names from now on. */
+async function retry(sql: postgres.Sql, turn: string): Promise<string> {
+  const next = uuidV7()
+  await sql`UPDATE chat_turns SET run_id = NULL, retry_id = ${next} WHERE id = ${turn}`
+  return next
+}
+
+/** Who of `world` opens run `id`: the operator, the administrator (both of G1 only) and the host. */
+async function openedBy({ app, operator, admin }: World, id: string): Promise<string[]> {
+  const people = [[`operator`, operator, UserRole.OPERATOR], [`admin`, admin, UserRole.ADMIN]]
+  const opened: string[] = []
+  for (const [name, viewer, role] of people as [string, number, UserRole][]) {
+    const scope = await readGroupScope(app, viewer, role)
+    if (await readEngineRun(app, id, NOW, scope, viewer)) opened.push(name)
+  }
+  if (await readEngineRun(app, id, NOW, null)) opened.push(`host`)
+  return opened
+}
+
+Deno.test(`the run of a chat about no run opens for its starter and the host only, before and after it is linked to its question (#2235)`, async () => {
+  await withWorld(async (world) => {
+    const { sql, operator } = world
+    const turn = await question(sql, operator)
+    await folderRun(sql, `chat`, turn)
+    expect(await openedBy(world, turn)).toEqual([`operator`, `host`])
+    await sql`UPDATE chat_turns SET run_id = id WHERE id = ${turn}`
+    expect(await openedBy(world, turn)).toEqual([`operator`, `host`])
+  })
+})
+
+Deno.test(`after a retry, the first attempt's run and the new one open for the chat's starter and the host only (#2235)`, async () => {
+  await withWorld(async (world) => {
+    const { sql, operator } = world
+    const turn = await question(sql, operator)
+    await folderRun(sql, `chat`, turn)
+    const second = await folderRun(sql, `chat`, await retry(sql, turn))
+    expect(await openedBy(world, turn)).toEqual([`operator`, `host`])
+    expect(await openedBy(world, second)).toEqual([`operator`, `host`])
+  })
+})
+
+Deno.test(`a chat run no question names any more, as the middle attempt of two retries, opens for the host only (#2235)`, async () => {
+  await withWorld(async (world) => {
+    const { sql, operator } = world
+    const turn = await question(sql, operator)
+    const middle = await folderRun(sql, `chat`, await retry(sql, turn))
+    await retry(sql, turn)
+    expect(await openedBy(world, middle)).toEqual([`host`])
+  })
+})
+
+Deno.test(`the run of a chat about a run opens for those who may open that run (#2235)`, async () => {
+  await withWorld(async (world) => {
+    const { sql, operator } = world
+    const visible = await folderRun(sql, `chat`, await question(sql, operator, RUNS.shop.id))
+    expect(await openedBy(world, visible)).toEqual([`operator`, `admin`, `host`])
+    const unseen = await folderRun(sql, `chat`, await question(sql, operator, RUNS.siteFirst.id))
+    expect(await openedBy(world, unseen)).toEqual([`host`])
+    // A chat about the run of a private chat is as private, whoever asks.
+    const secret = await folderRun(sql, `chat`, await question(sql, operator))
+    const about = await folderRun(sql, `chat`, await question(sql, operator, secret))
+    expect(await openedBy(world, about)).toEqual([`operator`, `host`])
+  })
+})
+
+Deno.test(`the run of a chat that asks about that same run opens for the host only (#2235)`, async () => {
+  await withWorld(async (world) => {
+    const { sql, operator } = world
+    const id = await folderRun(sql, `chat`)
+    await sql`UPDATE chat_turns SET run_id = ${id} WHERE id = ${await question(sql, operator, id)}`
+    expect(await openedBy(world, id)).toEqual([`host`])
+  })
+})
+
+Deno.test(`once its starter is deleted, a chat's run opens for the host only, or for those who may open the run it is about, and no chat's run opens for a reader without an id (#2235)`, async () => {
+  await withWorld(async (world) => {
+    const { sql, app, operator } = world
+    const gone = await folderRun(sql, `chat`, await question(sql, null))
+    const goneAbout = await folderRun(sql, `chat`, await question(sql, null, RUNS.shop.id))
+    expect(await openedBy(world, gone)).toEqual([`host`])
+    expect(await openedBy(world, goneAbout)).toEqual(await openedBy(world, RUNS.shop.id))
+    const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
+    for (const about of [null, RUNS.shop.id]) {
+      const id = await folderRun(sql, `chat`, await question(sql, operator, about))
+      expect(await readEngineRun(app, id, NOW, scope)).toBe(null)
+    }
+  })
+})
+
+Deno.test(`the digest's summary run, of either engine, opens only for an administrator in every group and the host (#2235)`, async () => {
+  await withWorld(async (world) => {
+    const { sql, operator, admin } = world
+    const digests = [await folderRun(sql, `digest-summary`), RUNS.oldShop.id]
+    await sql`UPDATE engine_runs SET name = 'digest-summary' WHERE id = ${RUNS.oldShop.id}`
+    for (const id of digests) expect(await openedBy(world, id)).toEqual([`host`])
+    for (const person of [operator, admin]) {
+      await joinEngineGroup(sql, person, await otherGroup(sql))
+    }
+    for (const id of digests) expect(await openedBy(world, id)).toEqual([`admin`, `host`])
+  })
+})
+
+Deno.test(`a run's previous and next skip another person's chat run and the digest's summary run (#2235)`, async () => {
+  await withWorld(async ({ sql, app, operator, admin }) => {
+    const first = await folderRun(sql, `job`, uuidV7(), 1)
+    const secret = await folderRun(sql, `chat`, await question(sql, admin), 2)
+    const digest = await folderRun(sql, `digest-summary`, uuidV7(), 3)
+    const last = await folderRun(sql, `job`, uuidV7(), 4)
+    const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
+    expect((await readEngineRun(app, first, NOW, scope, operator))?.nextId).toBe(last)
+    expect((await readEngineRun(app, last, NOW, scope, operator))?.previousId).toBe(first)
+    expect((await readEngineRun(app, first, NOW, null))?.nextId).toBe(secret)
+    expect((await readEngineRun(app, last, NOW, null))?.previousId).toBe(digest)
+  })
+})
+
+Deno.test(`the Runs list and Spend keep the runs whose page the reader may not open, with their cost (#2235)`, async () => {
+  await withWorld(async ({ sql, app, operator, admin }) => {
+    const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
+    const before = (await readEngineSpend(app, NOW, null, scope)).todayMicros
+    const hidden = [
+      await folderRun(sql, `digest-summary`),
+      await folderRun(sql, `chat`, await question(sql, admin)),
+    ]
+    const rows = (await readRunList(app, scope)).filter((run) => hidden.includes(run.id))
+    expect(rows.map((run) => run.costMicros)).toEqual([3_000_000, 3_000_000])
+    expect((await readEngineSpend(app, NOW, null, scope)).todayMicros).toBe(before + 6_000_000)
+  })
+})
+
 /** Issues of G1's `shop`, G2's `site` and `notes` of no group, in the text and lists of every run. */
 const NAMED = `acme/shop#5, acme/site#6, https://github.com/acme/site/pull/7#issuecomment-1, site#8`
 const HIDDEN = `another group's issue`
@@ -427,6 +591,28 @@ Deno.test(`GET /engine/runs/:id answers 404 RUN_NOT_FOUND to an operator for ano
     const body = await shown.text()
     expect(body).toContain(HIDDEN)
     expect(body).not.toContain(`site`)
+  })
+})
+
+Deno.test(`the admin app answers a private chat's run to its starter, and the 404 of a missing run to anyone else (#2235)`, async () => {
+  await withWorld(async ({ sql, app, operator, admin }) => {
+    const run = await folderRun(sql, `chat`, await question(sql, admin))
+    const routes = engineAdminModule.routes({
+      sql: app,
+      limit: (async (_c, next) => await next()) satisfies MiddlewareHandler<APIContext>,
+      now: () => NOW,
+    } as Partial<AdminModuleContext> as AdminModuleContext)
+    const status = async (id: number, role: UserRole) => {
+      const mounted = new Hono<APIContext>()
+        .use(async (c, next) => {
+          c.set(`auth`, buildAuthData({ user: { id, role } }))
+          await next()
+        })
+        .route(`/`, routes)
+      return (await mounted.request(`/engine/runs/${run}`)).status
+    }
+    expect([await status(admin, UserRole.ADMIN), await status(operator, UserRole.OPERATOR)])
+      .toEqual([200, 404])
   })
 })
 

@@ -16,17 +16,9 @@ import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { type Outcome, runView, type StartInput } from "./lifecycle.ts"
 import { type Run, RunEventKind, runFiles, RunStatus } from "./run.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
-import {
-  inScope,
-  readAccountGroups,
-  readGroupScope,
-  readProjectGroups,
-  runGroup,
-} from "@server/engine-settings/groups.ts"
+import { readGroupScope } from "@server/engine-settings/groups.ts"
+import { CHAT_NAME, readRunTextScope } from "./run-text.ts"
 import { DETAIL_MAX, getRun, recentRunsWhere } from "./store.ts"
-
-/** Every chat run's name. */
-export const CHAT_NAME = `chat`
 
 /** At most this many chat runs run at once; further turns wait for a later pass. */
 export const CHAT_RUNNING_MAX = 2
@@ -108,8 +100,8 @@ export interface ChatDeps {
   runData(id: string): Promise<RunData | null>
   /**
    * The newest {@link RECENT_RUNS} runs of the groups person `asker` is in now, and of no group
-   * when they are an administrator (docs/engine-projects.md, "Groups"); none for `null`, nor for a
-   * blocked or deleted asker.
+   * when they are an administrator (docs/engine-projects.md, "Groups"), whose text they may read
+   * ({@link readRunTextScope}); none for `null`, nor for a blocked or deleted asker.
    */
   recentRuns(asker: number | null): Promise<Run[]>
   /** Starts one run through the lifecycle. */
@@ -397,11 +389,12 @@ export function chatReads(
       const scope = asker === null
         ? { groups: new Set<string>(), unassigned: false }
         : await readGroupScope(sql, asker, await liveUserRole(sql, asker))
-      const owners = await readProjectGroups(sql)
-      const accounts = await readAccountGroups(sql)
-      const groupOf = (run: Run) =>
-        runGroup({ ...run, account: run.account ?? null }, owners, accounts)
-      return await recentRunsWhere(sql, RECENT_RUNS, (run) => inScope(scope, groupOf(run)))
+      const reads = await readRunTextScope(sql, scope, asker ?? undefined)
+      return await recentRunsWhere(
+        sql,
+        RECENT_RUNS,
+        (run) => reads({ ...run, account: run.account ?? null }),
+      )
     },
     recordFailure: (input, error) =>
       sql.begin(async (tx) => {

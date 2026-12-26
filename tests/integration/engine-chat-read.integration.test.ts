@@ -55,7 +55,7 @@ async function run(
   result: Record<string, string> | null = null,
 ): Promise<string> {
   const id = uuidV7()
-  await insertRun(sql, { ...RUN, id, name: `chat`, startedAt: at(start) })
+  await insertRun(sql, { ...RUN, id, startedAt: at(start) })
   if (status !== RunStatus.Running) await closeRun(sql, id, status, at(start + 1), costMicros)
   if (result !== null) await sql`UPDATE runs SET result = ${sql.json(result)} WHERE id = ${id}`
   return id
@@ -207,7 +207,7 @@ Deno.test(`a chat about a run names the run and its status`, async () => {
     await turn(sql, id, `why did it fail?`, 3, null)
     expect((await readBoth(sql, app, id))?.about).toEqual({
       id: about,
-      name: `chat`,
+      name: RUN.name,
       issue: null,
       title: null,
       status: `failed`,
@@ -482,6 +482,16 @@ Deno.test(`a chat about a run of another group shows to no one outside it, an ad
   await withGroups(async ({ sql, app, runs, operator, admin }) => {
     const id = await chat(sql, runs.g2, 1, operator)
     expect(await sees(app, id, operator, UserRole.OPERATOR)).toBe(false)
+    expect(await sees(app, id, admin, UserRole.ADMIN)).toBe(false)
+  })
+})
+
+Deno.test(`a chat about the run of a private chat shows to that chat's starter only (#2235)`, async () => {
+  await withGroups(async ({ sql, app, runs, operator, admin }) => {
+    await sql`UPDATE runs SET name = 'chat' WHERE id = ${runs.g1}`
+    await turn(sql, await chat(sql, null, 1, operator), `why?`, 1, runs.g1)
+    const id = await chat(sql, runs.g1, 2, admin)
+    expect(await sees(app, id, operator, UserRole.OPERATOR)).toBe(true)
     expect(await sees(app, id, admin, UserRole.ADMIN)).toBe(false)
   })
 })

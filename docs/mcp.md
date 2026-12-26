@@ -205,7 +205,9 @@ on one of their group's accounts. `queue`, `needs_me` and `spend` take the proje
 and Spend do, so they leave that run's project out; `queue`'s counts and total and `spend`'s
 totals count only the projects shown. Another group's run answers `get_run` with `{ "run": null }`,
 as a missing id does, and a `project` naming another group's project answers an empty result,
-never an error.
+never an error. `get_run` answers the same for a run the owner may not open on its page, such as
+another person's private chat's ([Who may open a run](engine-run-page.md#who-may-open-a-run));
+`list_runs` still lists it.
 
 The rows `list_runs`, `get_run`, `queue` and `needs_me` show can still mention an issue of a project
 you do not see. Such a reference reads `another group's issue`, and a link, list entry or queue

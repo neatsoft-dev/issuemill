@@ -181,7 +181,8 @@ facts without the run list, each list capped at 10 items (5 for lessons and slow
 of the rest, and each agent text cut to 300 characters (`libs/server/engine-report/summary.ts`).
 
 The call is a read run named `digest-summary` on Haiku, started through the run lifecycle as the
-retro is, so it shows on the Runs page with its cost. It gets no tools at all (`--tools ""`), not
+retro is, so it shows on the Runs page with its cost. Its own page opens only for those who may read
+the digest ([Who may open a run](engine-run-page.md#who-may-open-a-run)). It gets no tools at all (`--tools ""`), not
 even the read tools, so text injected into the facts cannot make it read a file from the engine's
 checkout into the stored summary. It has a 90-second deadline and $0.25 budget,
 and the report waits at most 2 minutes for it. A run that cannot start, ends other than done, still

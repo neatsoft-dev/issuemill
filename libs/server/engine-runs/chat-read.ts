@@ -22,8 +22,9 @@ import {
 } from "@domain/engine"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { MAX_TEXT, parseReport } from "@server/engine-run/report.ts"
-import { type GroupScope, readRunScope, type RunOwner } from "@server/engine-settings/groups.ts"
+import type { GroupScope, RunOwner } from "@server/engine-settings/groups.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "./run.ts"
+import { readRunTextScope, type RunTextOwner } from "./run-text.ts"
 
 const numberOrNull = (value: number | string | null) => value === null ? null : Number(value)
 
@@ -36,7 +37,7 @@ const numberOrNull = (value: number | string | null) => value === null ? null : 
  * only to the person who uploaded it, `null` for others and for none. `id` must be a UUID: the
  * route checks it first. Texts are cut to {@link MAX_TEXT} in the query. Also `null` when person
  * `viewerId` may not see the chat: one about no run shows to its starter only, one about a run to
- * those whose `scope` sees the run.
+ * those who may read the run's text ({@link readRunTextScope}).
  */
 export async function readChat(
   sql: postgres.Sql,
@@ -65,9 +66,10 @@ export async function readChat(
       FROM chats c LEFT JOIN runs r ON r.id = c.run_id LEFT JOIN queue_items q ON q.issue = r.issue
       WHERE c.id = ${id}`
     if (!chat) return null
-    if (chat.runId === null ? chat.userId !== viewerId : !(await readRunScope(db, scope))(chat)) {
-      return null
-    }
+    const seen = chat.runId === null
+      ? chat.userId === viewerId
+      : (await readRunTextScope(db, scope, viewerId))({ ...chat, id: chat.runId, name: chat.name! })
+    if (!seen) return null
     const turns = await db<
       {
         id: string
@@ -157,9 +159,9 @@ export async function readChat(
  * not `null`: each with its first question cut to {@link CHAT_FIRST_QUESTION_MAX} characters, its
  * last question's time, its number of turns and the sum of its answering runs' costs. A turn
  * counts the run linked to it now, so a run a retry replaced no longer counts here (Spend still
- * counts it once). Only the chats person `viewerId` may see ({@link readChat}): a run's group is
- * known in code only, so the runs with chats are read first, one row each, and the list keeps the
- * chats of those `scope` sees.
+ * counts it once). Only the chats person `viewerId` may see ({@link readChat}): who may read a run
+ * is known in code only, so the runs with chats are read first, one row each, and the list keeps
+ * the chats of those the person may read.
  */
 export async function readChats(
   sql: postgres.Sql,
@@ -170,9 +172,9 @@ export async function readChats(
 ): Promise<EngineChatList> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    const sees = await readRunScope(db, scope)
-    const runs = await db<({ id: string } & RunOwner)[]>`
-      SELECT r.id, r.issue, r.cwd, r.account FROM runs r
+    const sees = await readRunTextScope(db, scope, viewerId)
+    const runs = await db<RunTextOwner[]>`
+      SELECT r.id, r.name, r.issue, r.cwd, r.account FROM runs r
        WHERE r.id IN (SELECT run_id FROM chats) ${runId === null ? db`` : db`AND r.id = ${runId}`}`
     const seen = runs.filter(sees).map((run) => run.id)
     const rows = await db<

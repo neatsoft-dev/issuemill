@@ -139,7 +139,7 @@ async function asPerson<T extends keyof Answers>(
   name: T,
   args: Record<string, unknown> = {},
 ): Promise<Answers[T]> {
-  const reader = engineReader(app, await readGroupScope(app, userId, role), () => NOW)
+  const reader = engineReader(app, await readGroupScope(app, userId, role), userId, () => NOW)
   return await callTool(reader, name, args) as Answers[T]
 }
 
@@ -231,6 +231,32 @@ Deno.test(`get_run answers another group's run and a run of no group to an opera
     expect(await get(`01a1ce00-0000-7000-8000-0000000000ff`)).toBe(null)
     expect(await get(runId(`shop`))).toBe(runId(`shop`))
     expect(await get(NOTES_OWN)).toBe(NOTES_OWN)
+  })
+})
+
+Deno.test(`get_run answers a private chat's run, a retry's first attempt too, to its starter only, and the digest's summary to no one who misses a group, while list_runs keeps them (#2235)`, async () => {
+  await withWorld(async ({ app, operator, admin }) => {
+    const chat = uuidV7()
+    const [first, second, digest] = [uuidV7(), uuidV7(), uuidV7()]
+    await app`INSERT INTO chats (id, user_id, created_at, context)
+      VALUES (${chat}, ${operator}, ${NOW}, 2)`
+    await app`INSERT INTO chat_turns (id, chat_id, text, asked_at, retry_id)
+      VALUES (${first}, ${chat}, 'Why?', ${NOW}, ${second})`
+    for (const id of [first, second, digest]) {
+      const name = id === digest ? `digest-summary` : `chat`
+      await insertRun(app, { ...RUN, id, name, account: `own`, startedAt: NOW })
+    }
+    const get = async (userId: number, role: UserRole) => {
+      const { runs } = await asPerson(app, userId, role, `list_runs`)
+      expect(runs.map((run) => run.id)).toEqual(expect.arrayContaining([first, second, digest]))
+      const read = async (id: string) =>
+        (await asPerson(app, userId, role, `get_run`, { id })).run?.id ?? null
+      return [await read(first), await read(second), await read(digest)]
+    }
+    expect(await get(admin, UserRole.ADMIN)).toEqual([null, null, null])
+    expect(await get(operator, UserRole.OPERATOR)).toEqual([first, second, null])
+    await joinEngineGroup(app, admin, await otherGroup(app))
+    expect(await get(admin, UserRole.ADMIN)).toEqual([null, null, digest])
   })
 })
 

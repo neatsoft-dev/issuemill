@@ -727,6 +727,59 @@ Deno.test(`a follow-up in a chat about a run of a group the administrator is not
   })
 })
 
+/** A run that answered a chat about no run `starter` opened, so only they may read it. */
+async function privateRun(sql: postgres.Sql, app: postgres.Sql, starter: number) {
+  const { turnId } = await (await asker(app, starter)({ text: `What failed?` })).json()
+  const id = await endedRun(sql)
+  await sql`UPDATE runs SET name = 'chat' WHERE id = ${id}`
+  await answer(sql, turnId, id)
+  return id
+}
+
+Deno.test(`a question about the run of another administrator's private chat answers 404 RUN_NOT_FOUND and writes nothing, and its starter's is recorded (#2235)`, async () => {
+  await withSchema(async (sql, app) => {
+    const [admin, other] = [
+      await account(sql, UserRole.ADMIN),
+      await account(sql, UserRole.ADMIN),
+    ]
+    const runId = await privateRun(sql, app, other)
+    const before = await written(sql)
+    const response = await asker(app, admin)({ runId, text: `What does it say?` })
+    expect(response.status).toBe(404)
+    expect((await response.json()).error.message).toBe(`No such run`)
+    expect(await written(sql)).toEqual(before)
+    expect((await asker(app, other)({ runId, text: `What does it say?` })).status).toBe(200)
+  })
+})
+
+Deno.test(`a follow-up and a retry in a chat about the run of another administrator's private chat answer 404 CHAT_NOT_FOUND and write nothing (#2235)`, async () => {
+  await withSchema(async (sql, app) => {
+    const [admin, other] = [
+      await account(sql, UserRole.ADMIN),
+      await account(sql, UserRole.ADMIN),
+    ]
+    const runId = await privateRun(sql, app, other)
+    // Asked from the host, which reads every run.
+    const chat = await sendChat(
+      app,
+      { chatId: null, runId, context: ChatContext.Run, imageId: null, text: `Why?` },
+      { userId: admin, requestId: null },
+      null,
+      NOW,
+    )
+    if (chat.outcome !== `sent`) throw new Error(`the chat was not opened: ${chat.outcome}`)
+    await answer(sql, chat.turnId, await endedWith(sql, RunStatus.Failed))
+    const before = await written(sql)
+    const followUp = await asker(app, admin)({ chatId: chat.chatId, text: `And then?` })
+    expect(followUp.status).toBe(404)
+    expect((await followUp.json()).error.reason).toBe(`CHAT_NOT_FOUND`)
+    const retried = await retrier(app, admin)({ turnId: chat.turnId })
+    expect(retried.status).toBe(404)
+    expect((await retried.json()).error.reason).toBe(`CHAT_NOT_FOUND`)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
 Deno.test(`a question and a follow-up about a run of a group the administrator is in are recorded`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)

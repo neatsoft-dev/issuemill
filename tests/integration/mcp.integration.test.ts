@@ -88,7 +88,7 @@ function buildApp(sql: postgres.Sql) {
       limitByIp: passThrough,
       limitByToken: passThrough,
       reader: async (userId, role) =>
-        engineReader(sql, await readGroupScope(sql, userId, role), () => NOW),
+        engineReader(sql, await readGroupScope(sql, userId, role), userId, () => NOW),
     }),
   )
   let id = 1

@@ -54,8 +54,8 @@ export const engineAdminModule: AdminApiModule = {
           viewer,
           now(),
         ))!,
-      // Only a run of the viewer's groups, as the main app's run page.
+      // Only a run whose text the viewer may read, as the main app's run page.
       run: async (id, viewer) =>
-        readEngineRun(sql, id, now(), await readGroupScope(sql, viewer.id, viewer.role)),
+        readEngineRun(sql, id, now(), await readGroupScope(sql, viewer.id, viewer.role), viewer.id),
     }),
 }

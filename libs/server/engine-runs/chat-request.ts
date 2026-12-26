@@ -14,13 +14,9 @@ import {
   type ChatContext,
 } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
-import {
-  type GroupScope,
-  inScope,
-  readRunGroup,
-  type RunOwner,
-} from "@server/engine-settings/groups.ts"
+import type { GroupScope } from "@server/engine-settings/groups.ts"
 import { RunStatus } from "./run.ts"
+import { readRunTextScope, type RunTextOwner } from "./run-text.ts"
 import type { StopActor } from "./stop-request.ts"
 
 /** The audit entity of a chat question: the chat it was asked in. */
@@ -53,13 +49,13 @@ export type SendChatOutcome =
 /**
  * Records `question` at `at`. One transaction writes the chat when it is new, the turn, its
  * `chat.question_asked` audit row (the ids, never the text) and a change notice. A new chat's run
- * must be in `runs`, whatever its status, and in `scope` (docs/engine-projects.md, "Groups";
- * `null`, the host's, sees all), else `run_not_found`. A follow-up locks its chat's row first, so
- * two follow-ups at once cannot both find the chat free: the chat must exist, have been started by
- * `actor` (a follow-up resumes the starter's Claude session, which holds their earlier answers;
- * a chat whose starter is deleted takes none), and its run, when it has one, be in `scope`
- * (`chat_not_found`, before any other check, so another's chat or one out of scope tells
- * nothing), a `runId` or `context` given must be the chat's own (`run_mismatch`), and its last turn
+ * must be in `runs`, whatever its status, and `actor`, who sees `scope`, may read its text
+ * ({@link readRunTextScope}; `null`, the host's, reads all), else `run_not_found`. A follow-up
+ * locks its chat's row first, so two follow-ups at once cannot both find the chat free: the chat
+ * must exist, have been started by `actor` (a follow-up resumes the starter's Claude session, which
+ * holds their earlier answers; a chat whose starter is deleted takes none), and be about no run or
+ * one whose text `actor` may read (`chat_not_found`, before any other check, so another's chat or
+ * one out of scope tells nothing), a `runId` or `context` given must be the chat's own (`run_mismatch`), and its last turn
  * must be answered, by a run that is not running any more (`busy`). An image the question names
  * is locked after those checks and before any write: it must be `actor`'s own, attached to no
  * turn and kept no more than {@link CHAT_IMAGE_EXPIRY_MINUTES} before `at`, else `image_not_found`,
@@ -79,21 +75,22 @@ export async function sendChat(
     let chatId = question.chatId
     if (chatId === null) {
       if (question.runId !== null) {
-        const [run] = await db<RunOwner[]>`
-          SELECT issue, cwd, account FROM runs WHERE id = ${question.runId}`
-        if (!run || !inScope(scope, await readRunGroup(db, run))) {
+        const [run] = await db<RunTextOwner[]>`
+          SELECT id, name, issue, cwd, account FROM runs WHERE id = ${question.runId}`
+        if (!run || !(await readRunTextScope(db, scope, actor.userId))(run)) {
           return { outcome: `run_not_found` }
         }
       }
     } else {
       const [chat] = await db<
-        ({ runId: string | null; userId: number | null; context: ChatContext } & RunOwner)[]
+        ({ runId: string | null; userId: number | null; context: ChatContext } & RunTextOwner)[]
       >`
-        SELECT c.run_id AS "runId", c.user_id AS "userId", c.context, r.issue, r.cwd, r.account
+        SELECT c.run_id AS "runId", c.user_id AS "userId", c.context, r.id, r.name, r.issue, r.cwd,
+          r.account
           FROM chats c LEFT JOIN runs r ON r.id = c.run_id
          WHERE c.id = ${chatId} FOR UPDATE OF c`
       if (!chat || chat.userId !== actor.userId) return { outcome: `chat_not_found` }
-      if (chat.runId !== null && !inScope(scope, await readRunGroup(db, chat))) {
+      if (chat.runId !== null && !(await readRunTextScope(db, scope, actor.userId))(chat)) {
         return { outcome: `chat_not_found` }
       }
       if (
@@ -154,9 +151,9 @@ export type RetryChatOutcome =
 /**
  * Has the chat starter answer turn `turnId` again, in a new run. One transaction locks the
  * turn's chat row, as a follow-up does, and checks the turn like {@link sendChat} checks a chat:
- * it must exist and its chat be `actor`'s and in `scope` (`chat_not_found`). It must be its
- * chat's last turn, answered by a run that did not end `done` (`invalid`); a turn with no run
- * linked yet, or whose run still runs, is `busy`. It then clears the turn's `run_id` and sets a
+ * it must exist, its chat be `actor`'s and about no run or one whose text they may read
+ * (`chat_not_found`). It must be its chat's last turn, answered by a run that did not end `done`
+ * (`invalid`); a turn with no run linked yet, or whose run still runs, is `busy`. It then clears the turn's `run_id` and sets a
  * new `retry_id`, only where `run_id` is still the ended run read under the lock, and writes a
  * `chat.question_retried` audit row (the ids and the replaced run's, never the text) and a change
  * notice. The replaced run stays in `runs`. A second retry finds no run linked: `busy`, writes
@@ -171,14 +168,14 @@ export async function retryChat(
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     const [chat] = await db<
-      ({ chatId: string; userId: number | null; chatRunId: string | null } & RunOwner)[]
+      ({ chatId: string; userId: number | null; chatRunId: string | null } & RunTextOwner)[]
     >`
-      SELECT c.id AS "chatId", c.user_id AS "userId", c.run_id AS "chatRunId", r.issue, r.cwd,
-        r.account
+      SELECT c.id AS "chatId", c.user_id AS "userId", c.run_id AS "chatRunId", r.id, r.name,
+        r.issue, r.cwd, r.account
         FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN runs r ON r.id = c.run_id
        WHERE t.id = ${turnId} FOR UPDATE OF c`
     if (!chat || chat.userId !== actor.userId) return { outcome: `chat_not_found` }
-    if (chat.chatRunId !== null && !inScope(scope, await readRunGroup(db, chat))) {
+    if (chat.chatRunId !== null && !(await readRunTextScope(db, scope, actor.userId))(chat)) {
       return { outcome: `chat_not_found` }
     }
     const [last] = await db<{ id: string; runId: string | null; status: number | null }[]>`

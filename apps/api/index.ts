@@ -358,7 +358,7 @@ app.route(
     mutationGuards,
     limit: rateLimits.normal,
     dictate,
-    // A chat about a run shows to those who see the run, one about no run to its starter only.
+    // A chat about a run shows to those who may open the run, one about no run to its starter only.
     chat: async (id, now, viewer) =>
       readChat(sql, id, now, viewer.id, await readGroupScope(sql, viewer.id, viewer.role)),
     chats: async (now, run, viewer) =>
@@ -387,7 +387,8 @@ app.route(
       const scope = await readSelectedScope(sql, viewer.id, viewer.role, group)
       return scope && readProjectList(sql, now, scope.rows, scope.choices)
     },
-    // Runs and a run's page show the runs of the viewer's groups (`readRunScope`).
+    // Runs shows the runs of the viewer's groups (`readRunScope`), a run's page only one whose text
+    // the viewer may read (`readRunTextScope`).
     runs: async (request, format, language, viewer) =>
       readRunPage(
         sql,
@@ -398,7 +399,7 @@ app.route(
       ),
     runCursor: runListCursor,
     run: async (id, now, viewer) =>
-      readEngineRun(sql, id, now, await readGroupScope(sql, viewer.id, viewer.role)),
+      readEngineRun(sql, id, now, await readGroupScope(sql, viewer.id, viewer.role), viewer.id),
     // Spend shows the spend of the viewer's groups only (`readEngineSpend`).
     spend: async (now, range, viewer) =>
       readEngineSpend(sql, now, range, await readGroupScope(sql, viewer.id, viewer.role)),
@@ -444,7 +445,8 @@ app.route(
     limitByIp: tokenRateLimits.failuresByIp,
     limitByToken: tokenRateLimits.byToken,
     // The tools read what the token owner's groups see, never the token's group alone.
-    reader: async (userId, role) => engineReader(sql, await readGroupScope(sql, userId, role)),
+    reader: async (userId, role) =>
+      engineReader(sql, await readGroupScope(sql, userId, role), userId),
   }),
 )
 // A person's copy of their data: asked for here, built by the worker, kept in the file store.
