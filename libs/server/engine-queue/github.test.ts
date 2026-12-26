@@ -2741,3 +2741,38 @@ Deno.test(`a gh call killed at its deadline is logged as timed out, whatever it 
   expect(error.message).toBe(`gh issue list failed: HTTP 502: ${PRIVATE}`)
   expect(failureCategory(error)).toBe(`GitHub: timed out`)
 })
+
+const baseAnswer = (nodes: object[], over: object = {}) => ({
+  data: {
+    repository: {
+      defaultBranchRef: { name: `trunk` },
+      pullRequest: { timelineItems: { nodes } },
+      ...over,
+    },
+  },
+})
+const pullBaseOf = (answer: object) =>
+  ghCli(() =>
+    Promise.resolve({ success: true, code: 0, stdout: JSON.stringify(answer), stderr: `` })
+  ).pullBase(REF)
+
+Deno.test(`#2259 pullBase reads the default branch and when the PR last changed base`, async () => {
+  const createdAt = `2026-12-03T22:59:02Z`
+  for (const __typename of [`BaseRefChangedEvent`, `AutomaticBaseChangeSucceededEvent`]) {
+    expect(await pullBaseOf(baseAnswer([{ __typename, createdAt }])))
+      .toEqual({ main: `trunk`, changedAt: createdAt })
+  }
+  expect(await pullBaseOf(baseAnswer([]))).toEqual({ main: `trunk`, changedAt: null })
+})
+
+Deno.test(`#2259 pullBase throws on an incomplete or unexpected answer`, async () => {
+  for (
+    const answer of [
+      baseAnswer([], { pullRequest: null }),
+      baseAnswer([], { defaultBranchRef: null }),
+      baseAnswer([{ __typename: `BaseRefChangedEvent` }]),
+      baseAnswer([{ __typename: `BaseRefChangedEvent`, createdAt: `soon` }]),
+      baseAnswer([{ __typename: `ClosedEvent`, createdAt: `2026-12-03T22:59:02Z` }]),
+    ]
+  ) await expect(pullBaseOf(answer)).rejects.toThrow(`unexpected shape`)
+})

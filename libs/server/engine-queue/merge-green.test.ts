@@ -3789,16 +3789,15 @@ Deno.test(`a PR red on a passing fault other than untouched is restarted, with n
   expect(ci.restarts).toEqual([`3/41`])
 })
 
-Deno.test(`a PR red in untouched files whose base is not the default branch is restarted, with no merge of main`, async () => {
+Deno.test(`a PR red in untouched files whose base is not the default branch is only held`, async () => {
   const { ci, heads, log, merges } = await run([candidate()], (gh, f) => {
     untouchedBy(gh, f)
     gh.mergeViews.set(PR, redView({ baseRefName: `release` }))
-    gh.defaultBranches.set(REPO, `main`)
   })
   expect(merges.calls).toEqual([])
-  expect(ci.restarts).toEqual([`3/41`])
-  expect([...heads.rows.keys()]).toEqual([row(RedAct.Restarted)])
-  expect(log).toEqual([`merge-green: ${PR} restarted 1 pipeline(s) on untouched at aaaaaaa`])
+  expect(ci.restarts).toEqual([])
+  expect([...heads.rows.keys()]).toEqual([])
+  expect(log).toEqual([NOT_DEFAULT])
 })
 
 Deno.test(`a PR red in untouched files whose default branch cannot be read is restarted, with no merge of main`, async () => {
@@ -3827,7 +3826,7 @@ for (const [base, merged] of [[`main`, 0], [`trunk`, 1]] as const) {
       fakes,
     )
     expect(merges.calls).toHaveLength(merged)
-    expect(ci.restarts).toEqual(merged ? [] : [`3/41`])
+    expect(ci.restarts).toEqual([])
   })
 }
 
@@ -4003,11 +4002,7 @@ Deno.test(`a PR red only on audit that had main merged in before goes to a lead 
   await leadsInsteadOfMerging(`merged before`, () => {}, fakes)
 })
 
-Deno.test(`a PR red only on audit whose base is not a readable default branch goes to a lead run`, async () => {
-  await leadsInsteadOfMerging(`other base`, (gh) => {
-    gh.mergeViews.set(PR, redView({ baseRefName: `release` }))
-    gh.defaultBranches.set(REPO, `main`)
-  })
+Deno.test(`a PR red only on audit whose default branch cannot be read goes to a lead run`, async () => {
   await leadsInsteadOfMerging(
     `default unread`,
     (gh) => void gh.failing.add(`default-branch ${REPO}`),
@@ -5326,35 +5321,6 @@ Deno.test(`a held conflict is pruned and retried when head changes`, async () =>
   await run(
     [candidate({ head: OTHER })],
     blockedBy(conflicting({ headRefOid: OTHER, comments: [passed(OTHER)] })),
-    undefined,
-    fakes,
-  )
-  expect(merges.calls).toHaveLength(2)
-})
-
-Deno.test(`a conflict on a non-default base branch is not recorded in conflictHolds`, async () => {
-  const conflictHolds = new Map<string, ConflictHold>()
-  const merges = fakeMergeMain(stopped(`these files conflict: "a.ts"`))
-  const fakes: Fakes = {
-    gh: fakeGh(),
-    ci: fakeCi(),
-    heads: fakeRedHeads(),
-    leads: fakeLeads(),
-    merges,
-    conflictHolds,
-  }
-  await run(
-    [candidate()],
-    blockedBy(conflicting({ baseRefName: `release` })),
-    undefined,
-    fakes,
-  )
-  expect(merges.calls).toHaveLength(1)
-  expect(conflictHolds.has(PR)).toBe(false)
-
-  await run(
-    [candidate()],
-    blockedBy(conflicting({ baseRefName: `release` })),
     undefined,
     fakes,
   )
@@ -7127,12 +7093,13 @@ Deno.test(`a landing whose issue close fails keeps the PR open, and the next swe
   expect(ghWrites(fakes.gh)).toEqual([`issue close 1`, `pr close 5`])
 })
 
-Deno.test(`#1857 a landing on the old default branch closes nothing and merges the base as before`, async () => {
+Deno.test(`#1857 a landing on the old default branch closes nothing and merges no base`, async () => {
   const fakes = await readMain()
   fakes.gh.defaultBranches.set(REPO, `trunk`)
-  const { fake, merges } = await run([candidate()], landedOn(`main`), undefined, fakes)
-  expect(ghWrites(fake)).toEqual([`pr comment 5`])
-  expect(merges.calls.map((pull) => pull.base)).toEqual([`main`])
+  const { fake, merges, log } = await run([candidate()], landedOn(`main`), undefined, fakes)
+  expect(ghWrites(fake)).toEqual([])
+  expect(merges.calls).toEqual([])
+  expect(log).toEqual([NOT_DEFAULT])
 })
 
 Deno.test(`#1857 an unreadable default branch at the landing check writes nothing and holds`, async () => {
@@ -8797,6 +8764,119 @@ Deno.test(`a gained workflow file's name cannot pose as a gate marker`, async ()
   const { writes } = await run([gainedPr()], gained({ tip: [forged] }), undefined, waitedFor())
   expect(posted(writes)[0]?.body).not.toContain(`<!-- gate-passed ${FORK}`)
   expect(gatePassedHead(posted(writes))).toBe(OTHER)
+})
+
+// #2259: a PR whose base is not the default branch, or changed after its gate passed.
+const CHANGED_AT = `2026-12-02T00:00:00Z`
+const gateAt = (createdAt: string) => ({ ...passed(), createdAt })
+const NOT_DEFAULT = `merge-green: ${PR} held: its base is not the default branch`
+
+/** One pass over {@link PR} whose base changed at `at`, its gate markers `markers`. */
+const retargeted = (at: string, markers: object[] = [passed()], over = {}, fakes?: Fakes) =>
+  run(
+    [candidate()],
+    (gh) => {
+      gh.baseChanges.set(PR, at)
+      gh.mergeViews.set(PR, view({ comments: markers, ...over }))
+    },
+    undefined,
+    fakes,
+  )
+
+Deno.test(`#2259 a gate marker newer than the last base change merges`, async () => {
+  expect((await retargeted(`2026-11-30T00:00:00Z`)).writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#2259 a second marker for the head, newer than the base change, merges`, async () => {
+  const markers = [passed(), gateAt(`2026-12-03T00:00:00Z`)]
+  expect((await retargeted(CHANGED_AT, markers)).writes).toEqual([mergeOf()])
+})
+
+for (
+  const [name, at, markers] of [
+    [`before the base change`, CHANGED_AT, [passed()]],
+    [`at the second of the base change`, passed().createdAt, [passed()]],
+    [`at no known time`, CHANGED_AT, [{ ...passed(), createdAt: undefined }]],
+    [
+      `after the base change by another account only`,
+      CHANGED_AT,
+      [passed(), { ...gateAt(`2026-12-03T00:00:00Z`), author: { login: `mallory` } }],
+    ],
+  ] as const
+) {
+  Deno.test(`#2259 a gate marker written ${name} goes to one lead run, not a merge`, async () => {
+    const first = await retargeted(at, [...markers])
+    expect(first.writes).toEqual([])
+    expect(first.leads.causes).toEqual([`merge-stopped`])
+    expect(first.leads.started[0].reason).toContain(`changes against main`)
+    const second = await retargeted(at, [...markers], {}, {
+      gh: fakeGh(),
+      ci: fakeCi(),
+      heads: first.heads,
+      leads: fakeLeads(),
+    })
+    expect(second.writes).toEqual([])
+    expect(second.leads.started).toEqual([])
+  })
+}
+
+Deno.test(`#2259 a conflicting PR whose base changed gets a review lead run, no merge of main`, async () => {
+  const { leads, merges } = await retargeted(CHANGED_AT, [passed()], { mergeable: `CONFLICTING` })
+  expect(merges.calls).toEqual([])
+  expect(leads.started[0]?.reason).toContain(`its base branch changed`)
+})
+
+for (
+  const [name, over, main] of [
+    [`green, with no push check on main`, {}, GREEN_MAIN],
+    [`green, with a push check on main`, {}, [pushed]],
+    [`conflicting`, { mergeable: `CONFLICTING` }, GREEN_MAIN],
+    [`behind`, { mergeStateStatus: `BEHIND` }, GREEN_MAIN],
+    [`titled [WIP]`, { title: `[WIP] feat: thing` }, GREEN_MAIN],
+  ] as const
+) {
+  Deno.test(`#2259 a PR into another branch, ${name}, is only held`, async () => {
+    const { log, writes, merges, leads } = await run([candidate()], (gh) => {
+      gh.mainCommits.set(REPO, [...main])
+      gh.mergeViews.set(PR, view({ baseRefName: `feat/parent`, ...over }))
+    })
+    expect(log).toEqual([NOT_DEFAULT])
+    expect(writes).toEqual([])
+    expect(merges.calls).toEqual([])
+    expect(leads.started).toEqual([])
+  })
+}
+
+Deno.test(`#2259 a PR into another branch gets no base merge for a check it can never report`, async () => {
+  const { log, merges } = await run(
+    [gainedPr()],
+    (gh) => {
+      gained()(gh)
+      gh.mergeViews.set(PR, view({ baseRefName: `feat/parent`, statusCheckRollup: [check(CI)] }))
+    },
+    undefined,
+    waitedFor(),
+  )
+  expect(merges.calls).toEqual([])
+  expect(log).toEqual([NOT_DEFAULT])
+})
+
+Deno.test(`#2259 a PR whose base cannot be read is not merged, and says why`, async () => {
+  const { log, writes } = await run([candidate()], (gh) => {
+    gh.failing.add(`pull-base ${PR}`)
+  })
+  expect(writes).toEqual([])
+  expect(log[0]).toContain(`merge-green: ${PR} failed: gh api graphql failed: HTTP 502`)
+})
+
+// The parent's merge retargets its child seconds later, after the child's first read of the pass.
+Deno.test(`#2259 a base change seen only on the read right before the merge holds the PR`, async () => {
+  const child = `${REPO}#6`
+  const { writes } = await run([candidate(), candidate({ pr: child })], (gh) => {
+    gh.mergeViews.set(child, view())
+    onMerge(gh, () => gh.baseChanges.set(child, CHANGED_AT))
+  })
+  expect(writes).toEqual([mergeOf()])
 })
 
 // A migration `main` gained after the branch was cut can sort after the PR's own, so the PR's green

@@ -37,7 +37,7 @@ import {
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { MANUAL, OWNER_LABELS } from "./owner-held.ts"
 import { fullCiPace } from "./full-ci-pace.ts"
-import { type GatePassed, gatePassedHead, isBatch } from "./gate-sweep.ts"
+import { gateOutdated, type GatePassed, gatePassedHead, isBatch } from "./gate-sweep.ts"
 import {
   checkState,
   type ClosingPull,
@@ -2107,7 +2107,9 @@ async function startCleanup(pr: MergeCandidate, checks: Rollup, deps: MergeSweep
 /**
  * Holds a head from the batch or reads `pr` fresh and acts on it. Returns the outcome, then after a
  * merge the close-out's lines (`close-out.ts`) and one per narrowed issue it closed or could not
- * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
+ * (`narrowed.ts`). Before anything acts on a fresh read, a PR into another branch than the default
+ * one is held, and one whose base changed after its gate ({@link gateOutdated}) goes to
+ * {@link settleStuck}. A PR {@link verdict} would merge is held first by its issues
  * ({@link issuesHold}), then by its project's switch ({@link MERGING_OFF}), and merged at its head
  * even when that lacks main's newest commits unless GitHub calls its `mergeStateStatus` `BEHIND`.
  * A head that can never report a required check ({@link gainedCheck}) is treated as `BEHIND`, and
@@ -2187,6 +2189,17 @@ async function settlePull(
     await deps.redHeads.recordEnd(pr.pr, pr.head, true)
   }
   const decided = verdict(pr, { ...view, statusCheckRollup: rollup }, main)
+  // The gate read a diff against one base. A plain hold acts on nothing, so it needs no read.
+  if (decided.act !== MergeAct.Hold || decided.checks) {
+    const base = await deps.github.pullBase(pr.pr)
+    if (view.baseRefName !== base.main) return [`${pr.pr} held: its base is not the default branch`]
+    if (gateOutdated(view.comments ?? [], view.headRefOid, base.changedAt)) {
+      const why = `its base branch changed after that gate passed, so the gate covered another ` +
+        `diff: run the reviewer gate again on its changes against ${base.main} and comment a new ` +
+        `gate marker`
+      return [`${pr.pr} ${await settleStuck(pr, why, deps)}`]
+    }
+  }
   // Clean up on the first read only. A deferred green batch head had no pending checks.
   if (
     defer.includes(Defer.Merge) && view.state === `OPEN` &&

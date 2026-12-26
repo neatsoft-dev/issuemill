@@ -617,6 +617,27 @@ export const MAIN_QUERY = `query($owner: String!, $name: String!) {
   }
 }`
 
+/**
+ * A repository's default branch, and one PR's last base change: a person or an agent editing it,
+ * or GitHub retargeting it when the parent branch is deleted.
+ */
+const PULL_BASE_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    pullRequest(number: $number) {
+      timelineItems(
+        last: 1, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]
+      ) {
+        nodes {
+          __typename
+          ... on BaseRefChangedEvent { createdAt }
+          ... on AutomaticBaseChangeSucceededEvent { createdAt }
+        }
+      }
+    }
+  }
+}`
+
 /** A repository's default branch and the commit at its tip. */
 const DEFAULT_TIP_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) { defaultBranchRef { name target { oid } } }
@@ -939,6 +960,23 @@ const DefaultTip = type({
   data: {
     repository: {
       defaultBranchRef: { name: `string > 0`, target: { oid: /^[0-9a-f]{40}$/ } },
+    },
+  },
+})
+
+/** What {@link PULL_BASE_QUERY} answers. */
+const PullBase = type({
+  data: {
+    repository: {
+      defaultBranchRef: { name: `string > 0` },
+      pullRequest: {
+        timelineItems: {
+          nodes: type({
+            __typename: `"BaseRefChangedEvent" | "AutomaticBaseChangeSucceededEvent"`,
+            createdAt: Time,
+          }).array(),
+        },
+      },
     },
   },
 })
@@ -1335,6 +1373,11 @@ export interface GitHub {
    * or still does not know leaves it `UNKNOWN`.
    */
   mergeView(ref: string): Promise<MergeView>
+  /**
+   * The default branch of the repository of one pull request, `owner/repo#n`, and when that PR's
+   * base last changed, `null` when never. Throws when the read fails or the answer is incomplete.
+   */
+  pullBase(ref: string): Promise<{ main: string; changedAt: string | null }>
   /** Open PRs for holds and deferrals only. Actions still require a fresh mergeView. */
   mergeSnapshots(refs: readonly string[]): Promise<Map<string, typeof MergeSnapshot.infer>>
   /**
@@ -2254,6 +2297,15 @@ export function ghCli(exec: Exec): GitHub {
         }
       }
       return snapshots
+    },
+    async pullBase(ref) {
+      const [repo, n] = parts(ref)
+      const args = [...openPullPage(PULL_BASE_QUERY, repo, null), `-F`, `number=${n}`]
+      const { repository } = (await gh(args, PullBase)).data
+      return {
+        main: repository.defaultBranchRef.name,
+        changedAt: repository.pullRequest.timelineItems.nodes[0]?.createdAt ?? null,
+      }
     },
     async mergeView(ref) {
       const [repo, n] = parts(ref)

@@ -1242,6 +1242,9 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | Its head differs from the head the sweep found                                 | Held                                         |
 | The newest gate marker names another commit, or a newer comment says it failed | Held                                         |
 | It is a draft                                                                  | Held                                         |
+| No row above or a plain hold decides it, and its base or the default branch cannot be read | Failure line, not merged |
+| It targets another branch than the default one, so its gate read a diff on that branch | Held: no merge, base merge, restart or `[WIP]` drop |
+| Its base changed after the newest gate marker naming its head (an edit, or GitHub retargeting it) | One lead run per head reviews it again; it goes on once a newer marker names the head |
 | GitHub calls it `CONFLICTING`                                                  | Main merged in, below                        |
 | GitHub calls it anything else but `MERGEABLE`, also after a second read of an `UNKNOWN` one, made after the other PRs settle and one 5 s wait that all such PRs of its repository share | Held |
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
@@ -1280,7 +1283,7 @@ merges at most one PR per pass or merge step ([When a pass runs](#when-a-pass-ru
 repository. It refreshes main before merging and waits
 for that push check to pass on main's newest commit. It reads the branch tip on its own before
 each merge and holds while the history and the tip differ. The PR's recorded base commit is not
-used, since GitHub leaves it behind main; a PR into another branch is held alone. Only a reviewed
+used, since GitHub leaves it behind main. Only a reviewed
 fix for red main may merge on a failed push. The dispatcher remembers the tips of main its last 20
 merges per repository used until it restarts, so a stale green result on any of them cannot
 release another merge.
@@ -1498,7 +1501,8 @@ A manual batch still follows the steps below.
    clean or behind state and successful checks. It skips drafts, WIP, forks, uncertain reads,
    GitHub and Woodpecker CI changes and conflicts. List stacked PRs parent first. A source
    containing another open PR's head waits until the batch includes that PR, even for a fork.
-   A shared head is held. Check `held` before proceeding. No included PR means
+   A shared head is held, as is a source whose base changed after its gate or cannot be read.
+   Check `held` before proceeding. No included PR means
    exit 1 and no branch. Each local merge has the previous tip and the source commit as parents.
    No source branch, index or working file changes. The command never pushes or edits a PR.
 3. In a separate worktree of the printed `branch`, independently review the entire diff from
@@ -2945,7 +2949,8 @@ A red PR gets the same merge without a conflict: when every failing test is in a
 does not change (an `untouched` fault), the newest finished commit of main is green and this head
 was not restarted before, the engine merges `origin/<base>` in instead of restarting, because the
 fix is likely on main and the branch lacks it. Only a PR whose base is the repository's default
-branch gets it (a base that differs, or a default branch that cannot be read, restarts as before),
+branch gets it (a base that differs is held before this; a default branch that cannot be read at
+this step restarts as before),
 and a PR gets it once, not once per head: its `ci_red_heads` row (act 11, under the head `''`) is
 written before the merge and given back when the merge adds nothing or stops, so a later untouched
 red restarts and goes to a lead run. The comment says the checks failed only in files the
@@ -2960,7 +2965,7 @@ must show no passing fault (when all end on one, such as a network fault, they r
 the next advisory red can still merge), and the PR's changed files, read in full, must hold no
 lockfile (`deno.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`,
 `bun.lock` or `bun.lockb`, in any folder). The newest finished commit of main must be green and have
-a pipeline whose `audit` step succeeded, the base must be the default branch, no lead run may hold
+a pipeline whose `audit` step succeeded, the default branch must be readable, no lead run may hold
 the head, and the PR must not have had main merged in before. Otherwise it goes to a lead run and is
 never restarted. A merge that adds nothing or stopped goes to a lead run too, and keeps its act 11
 row, so no later sweep merges again while that run waits for room.

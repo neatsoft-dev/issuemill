@@ -126,6 +126,11 @@ export interface FakeGh {
    * repository not here answers `main`, and `default-branch <repo>` in `failing` fails the read.
    */
   defaultBranches: Map<string, string>
+  /**
+   * When each `owner/repo#n` last changed base, as `pullBase` reads it; never when not here.
+   * `pull-base <ref>` in `failing` fails the read.
+   */
+  baseChanges: Map<string, string>
   /** `gh pr view` answers for the gate sweep by `owner/repo#n`; a missing one fails. */
   gateViews: Map<string, unknown>
   /** `gh pr view` answers for merge on green by `owner/repo#n`; a missing one fails. */
@@ -371,6 +376,7 @@ export function fakeGh(): FakeGh {
     search: [],
     renames: new Map(),
     defaultBranches: new Map(),
+    baseChanges: new Map(),
     gateViews: new Map(),
     mergeViews: new Map(),
     snapshots: new Map(),
@@ -873,6 +879,16 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       const pageInfo = { hasNextPage: end < list.length, endCursor: String(end) }
       const pullRequests = { nodes, pageInfo, totalCount: list.length }
       return json({ data: { repository: { pullRequests } } })
+    }
+    if (args[3]?.includes(`BASE_REF_CHANGED_EVENT`)) {
+      const repo = `${owner}/${name}`
+      const ref = `${repo}#${args.find((arg) => arg.startsWith(`number=`))?.slice(7)}`
+      if (fake.failing.has(`pull-base ${ref}`)) return failed(`HTTP 502`)
+      const at = fake.baseChanges.get(ref)
+      const nodes = at ? [{ __typename: `BaseRefChangedEvent`, createdAt: at }] : []
+      const defaultBranchRef = { name: fake.defaultBranches.get(repo) ?? `main` }
+      const pullRequest = { timelineItems: { nodes } }
+      return json({ data: { repository: { defaultBranchRef, pullRequest } } })
     }
     if (args[3]?.includes(`timelineItems`)) {
       const number = args.find((arg) => arg.startsWith(`number=`))?.slice(`number=`.length)

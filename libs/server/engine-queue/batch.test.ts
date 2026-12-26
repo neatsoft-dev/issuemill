@@ -73,6 +73,8 @@ async function fixture(
     sized: (limit: number, ...views: Record<string, unknown>[]) => ReturnType<typeof prepareBatch>
     patch: (base: string, head: string) => Promise<string>
     open: { number: number; headRefOid: string }[]
+    retargets: Map<string, string>
+    failing: Set<string>
     dir: string
     base: string
   }) => Promise<void>,
@@ -104,8 +106,12 @@ async function fixture(
       return await git(`rev-parse`, name)
     }
     const open: { number: number; headRefOid: string }[] = []
+    const retargets = new Map<string, string>()
+    const failing = new Set<string>()
     const prepare = (limit: number | undefined, views: Record<string, unknown>[]) => {
       const gh = fakeGh()
+      gh.baseChanges = retargets
+      gh.failing = failing
       const prs = views.map((view, i) => {
         gh.mergeViews.set(`acme/shop#${i + 1}`, view)
         return String(i + 1)
@@ -135,7 +141,7 @@ async function fixture(
     const sized = (limit: number, ...views: Record<string, unknown>[]) => prepare(limit, views)
     const steps = stepsOf((argv, opts) => runCommand(argv, opts))
     const patch = (from: string, to: string) => reviewPatch(steps, dir, from, to)
-    await test({ git, commit, batch, sized, patch, dir, base, open })
+    await test({ git, commit, batch, sized, patch, dir, base, open, retargets, failing })
   } finally {
     setInstall(TEST_INSTALL)
     await Deno.remove(home, { recursive: true })
@@ -907,4 +913,22 @@ Deno.test(`#2342 two visible PRs and one other make no batch branch`, () =>
     const result = await sized(MAX_REVIEW_PATCH, ...views)
     expect(result.branch).toBeNull()
     expect(result.included.map(({ pr }) => pr)).toEqual([3])
+  }))
+
+Deno.test(`#2259 a batch holds a source whose base changed after its gate, or cannot be read`, () =>
+  fixture(async ({ commit, batch, retargets, failing }) => {
+    const views = []
+    for (const [name, at] of [[`older`, `2026-11-30`], [`newer`, `2026-12-02`], [`unread`, ``]]) {
+      const source = view(await commit(name, name))
+      const marker = { ...source.comments[0], createdAt: `2026-12-01T00:00:00Z` }
+      views.push({ ...source, comments: [marker] })
+      if (at) retargets.set(`acme/shop#${views.length}`, `${at}T00:00:00Z`)
+    }
+    failing.add(`pull-base acme/shop#3`)
+    const result = await batch(...views)
+    expect(result.included.map(({ pr }) => pr)).toEqual([1])
+    expect(result.held).toEqual([
+      { pr: 2, reason: `its base changed after its gate passed` },
+      { pr: 3, reason: `could not read its base` },
+    ])
   }))

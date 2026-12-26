@@ -8,7 +8,7 @@ import { RepositoryName } from "@domain/engine"
 import { checkoutOf, install, ownerRepo } from "@server/engine-settings/install.ts"
 import { type } from "arktype"
 import { type CiPipelines, pipelineRef } from "./ci-flake.ts"
-import { gatePassedHead, isBatch } from "./gate-sweep.ts"
+import { gateOutdated, gatePassedHead, isBatch } from "./gate-sweep.ts"
 import {
   checkState,
   type Exec,
@@ -226,8 +226,16 @@ export async function prepareBatch(
       continue
     }
     const reason = await sourceHold(result.value, required, ci)
-    if (reason) held.push({ pr, reason })
-    else ready.push({ pr, head: result.value.headRefOid })
+    if (reason) {
+      held.push({ pr, reason })
+      continue
+    }
+    const { comments, headRefOid: head } = result.value
+    const base = await github.pullBase(`${repo}#${pr}`).catch(() => null)
+    if (!base) held.push({ pr, reason: `could not read its base` })
+    else if (gateOutdated(comments ?? [], head, base.changedAt)) {
+      held.push({ pr, reason: `its base changed after its gate passed` })
+    } else ready.push({ pr, head })
   }
   // A merge commit can also close an unselected PR, including one from a fork.
   const open = ready.length ? await openHeads(repo, run) : new Map<string, number>()

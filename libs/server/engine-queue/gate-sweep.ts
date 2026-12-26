@@ -83,6 +83,21 @@ export const gatePassedAt = (
 ): string | null =>
   comments.find((c) => GATE_PASSED.exec(gateBody(c) ?? ``)?.[1] === head)?.createdAt ?? null
 
+/**
+ * Whether the gate on `head` is older than the PR's last base change at `changedAt`, so it covered
+ * another diff: no comment {@link gateBody} accepts whose marker names `head` was written after it.
+ * A marker without a readable time, or written in the same second, counts as older.
+ */
+export const gateOutdated = (
+  comments: readonly (GateComment & { createdAt?: string })[],
+  head: string,
+  changedAt: string | null,
+): boolean =>
+  changedAt !== null && !comments.some((c) =>
+    GATE_PASSED.exec(gateBody(c) ?? ``)?.[1] === head &&
+    Date.parse(c.createdAt ?? ``) > Date.parse(changedAt)
+  )
+
 /** A PR whose gate passed on its head, and the item merge on green takes it under. */
 export interface GatePassed {
   /** `<owner>/repo#n`. */
