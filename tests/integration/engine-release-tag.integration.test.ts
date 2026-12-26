@@ -98,6 +98,7 @@ function greenPr(gh: FakeGh): void {
     mergeable: `MERGEABLE`,
     statusCheckRollup: [{ name: `ci/woodpecker/pr/ci`, conclusion: `SUCCESS` }],
     mergeCommit: null,
+    comments: [],
   })
   gh.squashes.set(PR, SQUASH)
 }
@@ -127,6 +128,7 @@ function host(gh: FakeGh) {
     github: ghCli(gh.exec),
     held: () => Promise.resolve(null),
     now: () => NOW,
+    refused: new Map<string, string>(),
   }
   return {
     ports,

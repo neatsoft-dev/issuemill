@@ -49,6 +49,7 @@ const SOURCE_VIEW = {
   mergeable: `UNKNOWN`,
   statusCheckRollup: [],
   mergeCommit: { oid: FIX },
+  comments: [],
 }
 
 /** The options `git` needs for a commit on any machine. */
@@ -203,11 +204,21 @@ async function rig() {
   }
 }
 
-/** Pushes a commit with `subject` on top of main to `branch` on origin; answers its id. */
-async function pushBranch(main: string, branch: string, subject: string): Promise<string> {
+/**
+ * Pushes a commit with `subject` on top of main to `branch` on origin: what the default bump to
+ * 1.4.3 makes, plus the file `extra` when given. Answers its id.
+ */
+async function pushBranch(
+  main: string,
+  branch: string,
+  subject: string,
+  extra?: string,
+): Promise<string> {
   await git(main, `checkout`, `-q`, `-b`, branch)
   await Deno.writeTextFile(join(main, `version.txt`), `1.4.3\n`)
-  await git(main, `commit`, `-q`, `-am`, subject)
+  if (extra) await Deno.writeTextFile(join(main, extra), `export {}\n`)
+  await git(main, `add`, `.`)
+  await git(main, `commit`, `-q`, `-m`, subject)
   await git(main, `push`, `-q`, `origin`, branch)
   const head = await git(main, `rev-parse`, `HEAD`)
   await git(main, `checkout`, `-q`, `main`)
@@ -443,7 +454,7 @@ Deno.test(`a published release that left queued meanwhile settles nothing`, asyn
   }
 })
 
-Deno.test(`a rerun after a crash between the push and the head's save adopts the branch tip and bumps nothing`, async () => {
+Deno.test(`a rerun after a crash between the push and the head's save adopts the branch tip and pushes nothing`, async () => {
   const r = await rig()
   try {
     const head = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
@@ -451,7 +462,7 @@ Deno.test(`a rerun after a crash between the push and the head's save adopts the
       `release of ${REPO} 1.4.3: opened ${REPO}#1`,
     ])
     expect(r.state.saved).toEqual({ head, opened: `${REPO}#1 ${head}` })
-    expect(r.state.log.some((line) => line.includes(`release:bump`) || line.includes(` push `)))
+    expect(r.state.log.some((line) => line.includes(` commit `) || line.includes(` push `)))
       .toBe(false)
     expect(await r.tip(`release/v1.4.3`)).toBe(head)
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
@@ -644,6 +655,94 @@ Deno.test(`a pushed branch waits, untouched, while its PR list cannot be read`, 
     ])
     expect(r.state.saved).toEqual({ clock: `` })
     expect(await r.tip(`release/v1.4.3`)).toBe(old)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+const EXTRA_REFUSED =
+  `the queued step stopped: release/v1.4.3 exists on origin with changes the bump does not make`
+
+Deno.test(`a pushed branch holding a change the bump does not make is refused, with no PR or an open one`, async () => {
+  for (const open of [false, true]) {
+    const r = await rig()
+    try {
+      const old = await pushBranch(
+        r.main,
+        `release/v1.4.3`,
+        `chore: release 1.4.3`,
+        `src.ts`,
+      )
+      if (open) r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(7, old, `OPEN`)])
+      await r.open({ version: `1.4.3` })
+      expect(r.state.saved).toEqual({ failed: EXTRA_REFUSED })
+      expect(r.gh.createdPulls).toEqual([])
+      expect(await r.tip(`release/v1.4.3`)).toBe(old)
+      expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+    } finally {
+      await r.cleanup()
+    }
+  }
+})
+
+Deno.test(`a pushed branch holding an extra change whose PRs are all closed is deleted and bumped afresh`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`, `src.ts`)
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(7, old, `CLOSED`)])
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#8`,
+    ])
+    expect(await r.tip(`release/v1.4.3`)).not.toBe(old)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a pushed branch with a merged PR at its tip is adopted with no comparison`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`, `src.ts`)
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(7, old, `MERGED`)])
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#7`,
+    ])
+    expect(r.state.log.some((line) => line.includes(`release:bump`))).toBe(false)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a pushed branch cut before main moved on is compared with the bump of its merge base and adopted`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    await Deno.writeTextFile(join(r.main, `later.ts`), `export {}\n`)
+    await git(r.main, `add`, `.`)
+    await git(r.main, `commit`, `-q`, `-m`, `later`)
+    await git(r.main, `push`, `-q`, `origin`, `main`)
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#1`,
+    ])
+    expect(r.state.saved.head).toBe(old)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a pushed branch whose comparison bump fails is one attempt, untouched`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    r.state.bump = () => Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `boom` })
+    await r.open({ version: `1.4.3` })
+    expect(r.state.saved).toEqual({
+      error: `the queued step stopped: running the bump failed: boom`,
+      attempts: `1`,
+    })
+    expect(await r.tip(`release/v1.4.3`)).toBe(old)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
   } finally {
     await r.cleanup()
   }

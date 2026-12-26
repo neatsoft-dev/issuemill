@@ -17,7 +17,8 @@
  *
  * Each part is saved as soon as it is done, so a rerun never repeats it: the version first, then
  * the pushed head, before any pull request call. A rerun adopts a pushed branch whose tip is the
- * bump commit, and an open or merged pull request on the branch at the saved head, so a crash never
+ * bump commit and holds only what the bump makes ({@link isPureBump}), or has a merged pull
+ * request, and an open or merged pull request on the branch at the saved head, so a crash never
  * opens a second one. A closed pull request is never adopted: a branch with only that at its tip is
  * an abandoned release's leftover, deleted before a fresh bump ({@link deleteReleaseBranch}). The
  * other branches' pull requests are looked up before the bump and again right before a pull request
@@ -451,13 +452,62 @@ export async function deleteReleaseBranch(
   )
 }
 
+/** Runs the bump of `recipe` to `version` in the scratch tree `tree`. */
+async function runBump(steps: Steps, tree: Tree, recipe: Recipe, version: string): Promise<void> {
+  const bump = recipe.bump.map((word) => word.replaceAll(`{version}`, version))
+  const bounded = [`timeout`, `--kill-after=5s`, `${BUMP_MS / 1000}s`, ...bump]
+  await steps.step(`running the bump`, bounded, BUMP_MS + BUMP_GRACE_MS, tree.dir)
+}
+
+/**
+ * Whether the commit `head`, which origin holds at the ref `source`, is exactly what `r`'s bump to
+ * `version` makes: the bump runs at the merge base of `head` and `origin/main`, and its tree is
+ * compared with `head`'s. The merge base, not main's tip, since main may have moved since `head`
+ * was cut. `head` is unreviewed, so it is never checked out and nothing of it runs. Throws when
+ * origin's `source` is not at `head` or a step fails.
+ */
+export async function isPureBump(
+  scratch: ScratchPorts,
+  r: Pick<QueuedRelease, `id` | `repo` | `recipe`>,
+  version: string,
+  source: string,
+  head: string,
+): Promise<boolean> {
+  const steps = stepsOf(scratch.run)
+  const [main, pushed] = [`main`, `pushed`].map((name) =>
+    `refs/ringmaster-next/release/${r.id}-${name}`
+  )
+  const spec = {
+    repo: r.repo,
+    fetch: [`+refs/heads/main:${main}`, `+${source}:${pushed}`],
+    refs: [main, pushed],
+    at: main,
+    fetchStep: `fetching the bump to compare`,
+  }
+  return await inScratchTree(scratch, steps, spec, async (tree) => {
+    const read = async (name: string, ...args: string[]) =>
+      (await steps.step(name, tree.git(...args))).trim()
+    if (await read(`reading the fetched commit`, `rev-parse`, pushed) !== head) {
+      throw new StepStop(`${source} on origin is not at ${head}`)
+    }
+    const base = await read(`finding the merge base`, `merge-base`, main, head)
+    await read(`checking out the merge base`, `checkout`, `--detach`, base)
+    await runBump(steps, tree, r.recipe, version)
+    await read(`staging the bump`, `add`, `-A`)
+    const made = await read(`writing the bump's tree`, `write-tree`)
+    return made === await read(`reading the compared tree`, `rev-parse`, `${head}^{tree}`)
+  })
+}
+
 /**
  * The pushed head of `r`'s bump on `branch`. When the branch already exists on origin with a tip
  * whose subject is {@link bumpSubject}, the tip is adopted as the leftover of a crash after the
  * push, unless every pull request at it is closed: that release was abandoned, so the branch is
- * deleted and bumped afresh. Another subject stops the bump: the tick never overwrites a branch it
- * did not push. Else the recipe's bump runs at `origin/main`, its change is committed and pushed,
- * never forced. `null` when the pull requests of an existing branch cannot be listed.
+ * deleted and bumped afresh. A tip with no merged pull request is adopted only when it is exactly
+ * what the bump makes ({@link isPureBump}), since a session can push to the branch too; else the
+ * release fails. Another subject stops the bump: the tick never overwrites a branch it did not
+ * push. Else the recipe's bump runs at `origin/main`, its change is committed and pushed, never
+ * forced. `null` when the pull requests of an existing branch cannot be listed.
  */
 async function pushedHead(
   ports: BumpPorts,
@@ -495,7 +545,11 @@ async function pushedHead(
       return null
     }
     const at = pulls.filter((pull) => pull.headRefOid === head)
-    if (at.length === 0 || at.some((pull) => pull.state !== `closed`)) return head
+    if (at.length === 0 || at.some((pull) => pull.state !== `closed`)) {
+      if (at.some((pull) => pull.state === `merged`)) return head
+      if (await isPureBump(scratch, r, version, `refs/heads/${branch}`, head)) return head
+      throw new FinalStop(`${branch} exists on origin with changes the bump does not make`)
+    }
     await deleteReleaseBranch(scratch, r.repo, version, head)
   }
   const spec = {
@@ -506,9 +560,7 @@ async function pushedHead(
     fetchStep: `fetching main`,
   }
   return await inScratchTree(scratch, steps, spec, async (tree) => {
-    const bump = r.recipe.bump.map((word) => word.replaceAll(`{version}`, version))
-    const bounded = [`timeout`, `--kill-after=5s`, `${BUMP_MS / 1000}s`, ...bump]
-    await steps.step(`running the bump`, bounded, BUMP_MS + BUMP_GRACE_MS, tree.dir)
+    await runBump(steps, tree, r.recipe, version)
     const status = await steps.step(`reading the bump's changes`, tree.git(`status`, `--porcelain`))
     if (!status.trim()) throw new StepStop(`the bump changed no file`)
     await steps.step(`staging the bump`, tree.git(`add`, `-A`))

@@ -412,7 +412,7 @@ function firstParentChain<T extends { oid: string; parents: { nodes: { oid: stri
 
 /** The fields the merge of a release's bump PR reads of it (`BumpView`). */
 export const BUMP_PR_FIELDS =
-  `state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
+  `state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit,comments`
 
 /** A release's bump PR as its merge reads it; `mergeCommit` is `null` until it merges. */
 export const BumpView = MergeView.pick(
@@ -423,6 +423,7 @@ export const BumpView = MergeView.pick(
   `isDraft`,
   `mergeable`,
   `statusCheckRollup`,
+  `comments`,
 ).and({
   headRefName: `string`,
   baseRefName: `string`,

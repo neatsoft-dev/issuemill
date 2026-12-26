@@ -921,9 +921,10 @@ const BUMP_VIEW = {
   mergeable: `UNKNOWN`,
   statusCheckRollup: [{ name: `ci/woodpecker/pr/ci`, conclusion: `SUCCESS` }],
   mergeCommit: { oid: `b`.repeat(40) },
+  comments: [{ author: { login: `acme` }, body: `<!-- agent -->\nLooks fine.` }],
 }
 
-Deno.test(`a bump PR's read asks for its state, head, checks and merge commit`, async () => {
+Deno.test(`a bump PR's read asks for its state, head, checks, merge commit and comments`, async () => {
   const { fake, github } = setup()
   fake.bumpViews.set(REF, BUMP_VIEW)
   expect(await github.bumpView(REF)).toEqual(BUMP_VIEW)
@@ -935,7 +936,7 @@ Deno.test(`a bump PR's read asks for its state, head, checks and merge commit`, 
     `-R`,
     `acme/shop`,
     `--json`,
-    `state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`,
+    `state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit,comments`,
   ]])
   fake.bumpViews.set(REF, { ...BUMP_VIEW, state: `OPEN`, mergeCommit: null })
   expect((await github.bumpView(REF)).mergeCommit).toBeNull()
@@ -966,6 +967,9 @@ Deno.test(`a bump PR's read of the wrong shape or a failed one throws`, async ()
   await expect(github.bumpView(REF)).rejects.toThrow(`unexpected shape`)
   const { mergeCommit: _, ...noMergeCommit } = BUMP_VIEW
   fake.bumpViews.set(REF, noMergeCommit)
+  await expect(github.bumpView(REF)).rejects.toThrow(`unexpected shape`)
+  const { comments: __, ...noComments } = BUMP_VIEW
+  fake.bumpViews.set(REF, noComments)
   await expect(github.bumpView(REF)).rejects.toThrow(`unexpected shape`)
 })
 

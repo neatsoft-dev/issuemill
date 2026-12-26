@@ -5,7 +5,8 @@
  * saved as the row moves to `checks`. A `checks` row runs each recipe check in the scratch
  * worktree of `scratch-tree.ts` at that commit, then pushes the tag `recipe.tag` on it, and moves
  * to `tag-build`. A bump PR on another branch than the tick's is a followed one, opened by the
- * owner's session: it is merged at the head just read, and waits while it is a draft or `[WIP]`.
+ * owner's session: it is merged at the head just read, only when the review marker names that head
+ * or it changes nothing but the version bump, and waits while it is a draft or `[WIP]`.
  * It runs in the dispatcher after the tick commits, before the bump of the next
  * release (`release-bump.ts`), so neither the checks nor the push holds a transaction open.
  *
@@ -33,6 +34,7 @@ import { join } from "@std/path"
 import type postgres from "postgres"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import { checkState, type GitHub, isTitled } from "./github.ts"
+import { gatePassedHead } from "./gate-sweep.ts"
 import {
   type CheckRule,
   checksHold,
@@ -43,7 +45,7 @@ import {
 } from "./merge-green.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
-import { bumpSubject, checkRepo, releaseBranch, SHA, VERSION } from "./release-bump.ts"
+import { bumpSubject, checkRepo, isPureBump, releaseBranch, SHA, VERSION } from "./release-bump.ts"
 import {
   announcing,
   failRelease,
@@ -109,6 +111,11 @@ export interface TagPorts {
   saves: TagSaves
   held: ReleaseHold
   now: () => Date
+  /**
+   * The followed PRs' heads the bump comparison refused, by release id, so one head is compared
+   * once; held in memory, so a restart compares it again.
+   */
+  refused: Map<string, string>
 }
 
 /**
@@ -178,7 +185,11 @@ const squashOf = (view: { state: string; mergeCommit: { oid: string } | null }) 
  * tick would not merge and a red check fail it at once.
  *
  * A followed PR (on another branch than {@link releaseBranch}) differs: its head may move, and it
- * is merged or adopted at the head just read; as a draft or `[WIP]` it waits; every wait is up to
+ * is merged or adopted at the head just read. An open one is merged only when the review marker
+ * ({@link gatePassedHead}) names that head, or the head is exactly the version bump
+ * ({@link isPureBump}); else it waits, and a head refused once is not compared again. A comparison
+ * that fails is retried, up to `MAX_ATTEMPTS` times, and a merged one needs neither proof, its code
+ * being on main. As a draft or `[WIP]` it waits; every wait is up to
  * `QUEUE_MS`, since its session may take `[WIP]` off hours later; a title that no longer is this
  * version's bump subject, with or without `[WIP]`, or a target other than main fails it, merged or
  * not.
@@ -250,6 +261,34 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
     if (hold) {
       const running = rollup.some((check) => checkState(check) === `PENDING`)
       return await wait(hold, undefined, running ? QUEUE_LIMIT : undefined)
+    }
+    // A followed PR publishes code a session wrote: it needs the review marker on this head, or to
+    // be exactly the version bump.
+    const at = view.headRefOid
+    if (followed && gatePassedHead(view.comments ?? []) !== at) {
+      const unproven = `${pr} changes more than the version bump and has no review marker on ${
+        at.slice(0, 40)
+      }`
+      if (ports.refused.get(r.id) === at) return await wait(unproven)
+      let pure
+      try {
+        const source = `refs/pull/${pr.slice(pr.indexOf(`#`) + 1)}/head`
+        pure = await isPureBump(ports.scratch, r, r.version!, source, at)
+      } catch (error) {
+        return await retryRelease(saves, r, `bump-pr`, reason(error))
+      }
+      if (!pure) {
+        ports.refused.set(r.id, at)
+        return await wait(unproven)
+      }
+      // The bump takes up to minutes, so a stop may be set, or the PR changed, since.
+      const since = await ports.held(r, `bump-pr`)
+      if (since !== null) return [`${name} held: ${since}`]
+      const now = await github.bumpView(pr).catch(() => null)
+      const kept = [`state`, `headRefOid`, `title`, `baseRefName`, `isDraft`] as const
+      if (!now || kept.some((key) => now[key] !== view[key])) {
+        return await wait(`${pr} changed or could not be read while its diff was compared`)
+      }
     }
     try {
       // The head just read: the saved one for the tick's own PR, else wherever its session is.
@@ -407,10 +446,16 @@ export type ReleaseTags = () => Promise<string[]>
  */
 export function releaseTagger(
   sql: postgres.Sql,
-  ports: Omit<TagPorts, `saves` | `held` | `now`>,
+  ports: Omit<TagPorts, `saves` | `held` | `now` | `refused`>,
   now: () => Date,
 ): ReleaseTags {
-  const all = { ...ports, saves: sqlTagSaves(sql, now), held: releaseHold(sql, now), now }
+  const all = {
+    ...ports,
+    saves: sqlTagSaves(sql, now),
+    held: releaseHold(sql, now),
+    now,
+    refused: new Map<string, string>(),
+  }
   return async () => {
     const lines: string[] = []
     try {

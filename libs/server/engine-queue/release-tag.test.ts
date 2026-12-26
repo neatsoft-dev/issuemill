@@ -110,6 +110,7 @@ const view = (over: Record<string, unknown> = {}) => ({
   mergeable: `MERGEABLE`,
   statusCheckRollup: [{ name: `ci/woodpecker/pr/ci`, conclusion: `SUCCESS` }],
   mergeCommit: null,
+  comments: [],
   ...over,
 })
 
@@ -154,6 +155,13 @@ async function rig() {
     /** A git subcommand that fails, as a network or disk fault would. */
     broken: ``,
     check: (_argv: string[]): Promise<RunCommandResult> => Promise.resolve(ok()),
+    /** The recipe's bump, by default a changelog holding the version. */
+    bump: async (dir: string, version: string): Promise<RunCommandResult> => {
+      await Deno.writeTextFile(join(dir, `CHANGELOG.md`), `${version}\n`)
+      return ok()
+    },
+    /** Why the release is held, as a stopped project holds it. */
+    stopped: null as string | null,
   }
   const run: ScratchRun = (argv, options) => {
     state.log.push(argv.join(` `))
@@ -162,6 +170,7 @@ async function rig() {
     }
     if (argv[0] === `timeout` && argv[3] !== `git`) {
       state.log.push(`in ${options.cwd}`)
+      if (argv.includes(`release:bump`)) return state.bump(options.cwd!, argv.at(-1)!)
       return state.check(argv.slice(3))
     }
     if (argv[0] !== `git`) return runCommand(argv, options)
@@ -195,8 +204,9 @@ async function rig() {
       fail: (id, _stage, error) => save(`failed`)(id, error),
       clock: (id) => save(`clock`)(id),
     },
-    held: () => Promise.resolve(null),
+    held: () => Promise.resolve(state.stopped),
     now: () => NOW,
+    refused: new Map(),
   }
   return {
     gh,
@@ -209,6 +219,24 @@ async function rig() {
     merge: (over: Partial<MergingRelease> = {}) => mergeBump(ports, release(over)),
     tag: (over: Partial<MergingRelease> = {}) =>
       checkAndTag(ports, release({ mergeCommit: squash, ...over })),
+    /** The runs of the recipe's bump. */
+    bumps: () => state.log.filter((line) => line.startsWith(`timeout`) && line.includes(`bump`)),
+    /**
+     * Pushes the followed PR's head, a commit on main writing `files`, to `refs/pull/7/head` on
+     * origin; answers its id.
+     */
+    async pushPr(files: Record<string, string>): Promise<string> {
+      await git(main, `checkout`, `-q`, `-B`, `pr`, `main`)
+      for (const [name, text] of Object.entries(files)) {
+        await Deno.writeTextFile(join(main, name), text)
+      }
+      await git(main, `add`, `.`)
+      await git(main, `commit`, `-q`, `-m`, `chore: release 1.4.3`)
+      const head = await git(main, `rev-parse`, `HEAD`)
+      await git(main, `push`, `-q`, `-f`, `origin`, `pr:refs/pull/7/head`)
+      await git(main, `checkout`, `-q`, `main`)
+      return head
+    },
     /** The `gh pr merge` calls. */
     merges: () => gh.calls.filter((argv) => argv[2] === `merge`),
     /** The recipe checks run. */
@@ -515,6 +543,8 @@ Deno.test(`a green bump PR is squash-merged at the saved head and its squash com
       HEAD,
     ]])
     expect(r.state.saved).toEqual({ merged: r.squash })
+    // The engine's own PR is at the head it pushed: no comparison.
+    expect(r.bumps()).toEqual([])
   }))
 
 Deno.test(`a merge whose squash commit cannot be read back is a line, and the next pass adopts it`, () =>
@@ -794,13 +824,139 @@ Deno.test(`a malformed merge commit, version, tag or repository fails the releas
 const followed = (over: Record<string, unknown> = {}) =>
   view({ headRefName: `chore/release-1-4-3`, headRefOid: OTHER, ...over })
 
-Deno.test(`a followed bump PR whose head moved is merged at the new head and moves to checks`, () =>
+/** What the followed PR's head holds: exactly what the rig's bump writes. */
+const PURE = { "CHANGELOG.md": `1.4.3\n` }
+/** {@link PURE} with a source file the bump does not make. */
+const EXTRA = { ...PURE, "src.ts": `export {}\n` }
+
+/** A comment holding the review marker for `commit`, by `login`. */
+const passed = (commit: string, login = `acme`) => ({
+  author: { login },
+  body: `<!-- agent -->\n<!-- gate-passed ${commit} -->`,
+})
+
+/** The line of a followed PR neither proof clears at `head`. */
+const unproven = (head: string) =>
+  `${NAME} waits: ${PR} changes more than the version bump and has no review marker on ${head}`
+
+Deno.test(`a followed bump PR whose head moved is merged once it is exactly the version bump`, () =>
   withRig(async (r) => {
-    r.gh.bumpViews.set(PR, followed())
+    const head = await r.pushPr(PURE)
+    r.gh.bumpViews.set(PR, followed({ headRefOid: head }))
     r.gh.squashes.set(PR, r.squash)
     expect(await r.merge()).toEqual([`${NAME}: merged ${PR} as ${r.squash}`])
-    expect(r.merges()[0].slice(-2)).toEqual([`--match-head-commit`, OTHER])
+    expect(r.merges()[0].slice(-2)).toEqual([`--match-head-commit`, head])
     expect(r.state.saved).toEqual({ merged: r.squash })
+    expect(r.bumps().length).toBe(1)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  }))
+
+Deno.test(`a followed bump PR with the review marker on its head merges without running the bump`, () =>
+  withRig(async (r) => {
+    const head = await r.pushPr(EXTRA)
+    r.gh.bumpViews.set(PR, followed({ headRefOid: head, comments: [passed(head)] }))
+    r.gh.squashes.set(PR, r.squash)
+    expect(await r.merge()).toEqual([`${NAME}: merged ${PR} as ${r.squash}`])
+    expect(r.bumps()).toEqual([])
+  }))
+
+Deno.test(`a followed bump PR cut before main moved on is compared with the bump of its merge base`, () =>
+  withRig(async (r) => {
+    const head = await r.pushPr(PURE)
+    await Deno.writeTextFile(join(r.main, `later.ts`), `export {}\n`)
+    await git(r.main, `add`, `.`)
+    await git(r.main, `commit`, `-q`, `-m`, `later`)
+    await git(r.main, `push`, `-q`, `origin`, `main`)
+    r.gh.bumpViews.set(PR, followed({ headRefOid: head }))
+    r.gh.squashes.set(PR, r.squash)
+    expect(await r.merge()).toEqual([`${NAME}: merged ${PR} as ${r.squash}`])
+  }))
+
+Deno.test(`an unreviewed followed bump PR with an extra change waits, compares each head once and fails after 24 hours`, () =>
+  withRig(async (r) => {
+    const head = await r.pushPr(EXTRA)
+    r.gh.bumpViews.set(PR, followed({ headRefOid: head }))
+    expect(await r.merge()).toEqual([unproven(head)])
+    expect(await r.merge()).toEqual([unproven(head)])
+    expect(r.bumps().length).toBe(1)
+    const next = await r.pushPr({ ...EXTRA, "other.ts": `export {}\n` })
+    r.gh.bumpViews.set(PR, followed({ headRefOid: next }))
+    expect(await r.merge({ since: before(QUEUE_MS - 1) })).toEqual([unproven(next)])
+    expect(r.bumps().length).toBe(2)
+    await r.merge({ since: before(QUEUE_MS) })
+    expect(r.state.saved.failed).toBe(
+      `the bump-pr step stopped: ${unproven(next).replace(`${NAME} waits: `, ``)} after 24 hours`,
+    )
+    expect(r.merges()).toEqual([])
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  }))
+
+Deno.test(`a review marker on an older commit does not merge a newer commit with a source change`, () =>
+  withRig(async (r) => {
+    const old = await r.pushPr(PURE)
+    const head = await r.pushPr(EXTRA)
+    r.gh.bumpViews.set(PR, followed({ headRefOid: head, comments: [passed(old)] }))
+    expect(await r.merge()).toEqual([unproven(head)])
+    expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`a followed bump PR with no comments, or a marker from another account, is not merged`, () =>
+  withRig(async (r) => {
+    const head = await r.pushPr(EXTRA)
+    for (const comments of [null, [passed(head, `mallory`)]]) {
+      r.gh.bumpViews.set(PR, followed({ headRefOid: head, comments }))
+      expect(await r.merge()).toEqual([unproven(head)])
+    }
+    expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`a followed bump PR whose comparison cannot finish is a retry, unmerged, and compared again`, () =>
+  withRig(async (r) => {
+    const head = await r.pushPr(PURE)
+    r.gh.squashes.set(PR, r.squash)
+    const bump = r.state.bump
+    r.state.bump = () => Promise.resolve(failed(1, `boom`))
+    // A failed bump, then a view whose head is not what origin holds for the PR.
+    const cases = [[head, `running the bump failed: boom`], [OTHER, `is not at ${OTHER}`]]
+    for (const [at, why] of cases) {
+      r.state.saved = {}
+      r.gh.bumpViews.set(PR, followed({ headRefOid: at }))
+      await r.merge()
+      expect(r.state.saved.error).toContain(why)
+      expect(r.state.saved.attempts).toBe(`1`)
+    }
+    expect(r.merges()).toEqual([])
+    r.state.bump = bump
+    r.gh.bumpViews.set(PR, followed({ headRefOid: head }))
+    expect(await r.merge()).toEqual([`${NAME}: merged ${PR} as ${r.squash}`])
+  }))
+
+Deno.test(`a followed bump PR stopped or changed while its diff was compared is not merged`, () =>
+  withRig(async (r) => {
+    const head = await r.pushPr(PURE)
+    const bump = r.state.bump
+    const changed = `${NAME} waits: ${PR} changed or could not be read while its diff was compared`
+    const set = (over: Record<string, unknown>) => () =>
+      r.gh.bumpViews.set(PR, followed({ headRefOid: head, ...over }))
+    const cases: [() => unknown, string][] = [
+      [() => r.state.stopped = `broken CI`, `${NAME} held: broken CI`],
+      [set({ state: `CLOSED` }), changed],
+      [set({ title: `chore: release 1.5.0` }), changed],
+      [set({ baseRefName: `maintenance` }), changed],
+      [set({ headRefOid: OTHER }), changed],
+      [set({ isDraft: true }), changed],
+      [() => r.gh.bumpViews.delete(PR), changed],
+    ]
+    for (const [change, line] of cases) {
+      r.state.stopped = null
+      set({})()
+      r.state.bump = (dir, version) => {
+        change()
+        return bump(dir, version)
+      }
+      expect(await r.merge()).toEqual([line])
+    }
+    expect(r.merges()).toEqual([])
   }))
 
 Deno.test(`a followed bump PR merged at another head is adopted with its squash commit`, () =>

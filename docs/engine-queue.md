@@ -2082,7 +2082,7 @@ looked up before the bump (no `head` yet) and again right before a PR opens:
 | No `version`, the tag of `latest` contains the fix   | Before saving a version, reads the merge commit of `source` (`gh pr view`) and asks GitHub whether the recipe's `tag` of `latest` contains it (`gh api repos/<repo>/compare/<tag>...<commit>`: `identical` or `behind`). If so: `stage = 'done'`, `version = latest`, `error` cleared, `attempts = 0`, `since` now, and `release of <repo>: <source> already shipped in <latest>, settled done without a bump`; no bump, push or PR. A source with no merge commit or a tag GitHub does not have opens the bump as before, since a later pass would read the same; a read that fails is a wait |
 | No `head`, a PR to follow                            | Follows it: no bump, push or PR                                                           |
 | No `head`, no `release/v<version>` on origin         | In a scratch worktree at `origin/main`: the recipe's `bump` with `{version}` filled (argv, under `timeout 600s`), `git add -A`, a commit `chore: release <version>`, a push that is never forced; saves the commit as `head` |
-| No `head`, the branch's tip is `chore: release <version>` | Adopts that tip as `head`: a crash after the push. No bump, no push. With pull requests at that tip and every one closed, the release was abandoned: deletes the branch (a push leased on that tip) and bumps afresh, as with no branch |
+| No `head`, the branch's tip is `chore: release <version>` | With a merged pull request at that tip, adopts it as `head`. With pull requests at that tip and every one closed, the release was abandoned: deletes the branch (a push leased on that tip) and bumps afresh, as with no branch. Else (no pull request, or an open one) adopts it only when it is exactly the version bump: the recipe's `bump`, run at the tip's merge base with `main`, makes the same git tree. Nothing is pushed. Another tree fails the release, review marker or not: `release/v<version> exists on origin with changes the bump does not make` |
 | No `head`, the branch holds another commit           | Fails: the tick never overwrites a branch it did not push                                 |
 | A `head`, an open or merged PR on the branch at that head | Adopts it. A closed one is never adopted |
 | A `head`, no open or merged PR on the branch at it, a PR to follow | Follows it, and opens none                                     |
@@ -2134,18 +2134,26 @@ In the same pass, before the bumps, the dispatcher moves each release of a live 
 as the bump does. A [project stop](engine-projects.md#stop-a-project) holds the merge and the tag
 push. Every save is guarded by the row still
 being in the stage it was read in. The bump PR is read with
-`gh pr view --json state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
+`gh pr view --json state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit,comments`
 and its checks as merge on green reads them, under the merge switch and required checks of the released
-repository's own project, never those of the project whose issue asked; no gate comment is
-needed, since the PR is the tick's or `ENGINE_OWNER`'s own version bump, and main's state does not
+repository's own project, never those of the project whose issue asked; the tick's own PR needs no
+gate comment, since it is at the head the tick pushed, and main's state does not
 hold it, since the recipe's checks
 run on the merged commit. An open bump PR GraphQL calls `UNKNOWN` takes the REST read's `mergeable`, as
 merge on green's read does; a merged or closed one asks no REST read.
 
-A followed PR (its branch is not `release/v<version>`) differs from the table in four ways. Its
+A followed PR (its branch is not `release/v<version>`) differs from the table in five ways. Its
 head may move: it is merged, or adopted, at the head just read. As a draft or `[WIP]` it waits.
 Every wait is up to 24 hours. A title that is no longer `chore: release <version>`, with or without
-`[WIP] `, or a target other than `main` fails it, open or merged.
+`[WIP] `, or a target other than `main` fails it, open or merged. An open one, after every other
+check, is merged only when the [review marker](#merge-on-green) names its head, or its tree is
+exactly the version bump: the recipe's `bump`, run at the head's merge base with `main`, makes the
+same git tree; the head itself is never checked out. A head with neither waits, `… waits: <pr>
+changes more than the version bump and has no review marker on <head>`, so it fails after 24 hours;
+the same head is not compared again until the dispatcher restarts. A comparison that fails is a
+retry. After a comparison the stop and the PR are read again: a stop holds it, and a PR that changed
+state, head, title, target or draft, or cannot be read, waits. A merged one is adopted, its code
+being on `main` already.
 
 | `bump-pr`, the PR                                     | What the pass does                                                                |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------- |

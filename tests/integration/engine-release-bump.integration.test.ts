@@ -246,6 +246,7 @@ const SOURCE_VIEW = {
   isDraft: false,
   mergeable: `UNKNOWN`,
   statusCheckRollup: [],
+  comments: [],
 }
 
 const row = async (sql: postgres.Sql, id: string) =>
