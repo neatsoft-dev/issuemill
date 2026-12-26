@@ -22,13 +22,13 @@ The admin app has no Priorities page: its counterpart waits for the owner's word
 
 One card with a row per project the Projects page lists (registered, or known only from runs, the
 queue or a lead limit) in a group the person sees, first first: a drag handle, the position, the name
-(two lines at most) with a muted line under it, Move up and Move down buttons (named "Move
-<project> up" and "down"), the word "Weight" with a stepper from 0 to 10 (named "Weight:
-<project>"), and the "Focus today" switch (named "Focus today: <project>"). The muted line says
+(two lines at most) with a muted line under it, the word "Weight" with a stepper from 0 to 10 (named
+"Weight: <project>"), the "Focus today" switch (named "Focus today: <project>") and, at the row's
+end, a menu (named "Move <project>") with Move up and Move down. The muted line says
 "was N" when the row stands somewhere other than where it was saved, "weight was N" when its
-weight differs from the saved one, or both, as "was 3 · weight was 1". The first row has no Move
-up and the last no Move down, each leaving an empty slot so the columns line up; with one project
-there are none. On a phone the row takes two lines, the weight and the switch on the second; from
+weight differs from the saved one, or both, as "was 3 · weight was 1". Move up is disabled on the
+first row and Move down on the last; with one project there is no menu.
+On a phone the row takes two lines, the weight and the switch on the second; from
 640 px it is one line. A line under the card says Focus today ends at midnight on the engine's
 clock, that in share mode a higher weight gets more of the free runs, and that weight 0 runs only
 when no other project has work, unless Focus today is on for it.
@@ -65,10 +65,9 @@ when that was not today ("Not live: showing this page as of 14:00. …").
 
 Every move, switch, weight, mode and wait changes a draft, not the engine. A row moves by dragging its handle, by the
 keyboard on the handle (Space or Enter picks it up, the arrows move it, Space or Enter drops it,
-Escape puts it back), or with its Move buttons, which stay out of the Tab order so the handle, the weight and
-the switch are a row's three stops; Share mode and Longest wait come after the list, before
-Discard and Save. After a button move focus stays on that button of the moved row,
-or on the row's other one when the move took the row to an end.
+Escape puts it back), or through its Move menu. The handle, the weight, the switch and the menu are
+a row's four Tab stops; Share mode and Longest wait come after the list, before
+Discard and Save. After a menu move focus stays on the moved row's menu button.
 
 While the draft differs from the saved priorities, a footer counts the changes: the fewest
 projects that must move to get from the saved order to the draft's (one project moved from 12th to

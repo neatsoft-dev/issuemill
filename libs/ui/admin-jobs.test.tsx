@@ -276,6 +276,15 @@ describe("admin jobs list", () => {
     expect(dialog).not.toContain("Each")
   })
 
+  it("announces a changed run list once, through the count", async () => {
+    await mount(jobsPage().node)
+    await mount(jobsPage({ list: { ...list, jobs: list.jobs.slice(1), total: 1 } }).node)
+    const spoken = [...document.querySelectorAll("[role=status], [aria-live]")]
+      .map((region) => region.textContent?.trim()).filter(Boolean)
+    expect(spoken).toContain("1 job")
+    expect(spoken).not.toContain("1 row")
+  })
+
   it("moves focus to the run count once the failed jobs started again", async () => {
     const confirm = { kind: "retryAll", count: 1 } as const
     await mount(jobsPage({ confirm, confirmPending: true }).node)

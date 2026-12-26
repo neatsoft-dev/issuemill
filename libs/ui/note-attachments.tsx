@@ -39,8 +39,6 @@ export interface NoteAttachmentsProps {
   refusals: readonly Message[]
   /** The group's plan refused a file. */
   plan: PlanRefusal | null
-  /** The last finished upload, such as "scan.pdf uploaded", for the status region. */
-  announcement: Message
   /** A viewer's page: the list only, with no "Attach files" and no "Remove". */
   readOnly?: boolean
   /** The note is not created yet: a waiting file reads "Uploads when you create the note". */
@@ -266,9 +264,6 @@ export function NoteAttachments(props: NoteAttachmentsProps): JSX.Element | null
           />
         </p>
       )}
-      <p role="status" class="sr-only" data-e2e="note-attachments-status">
-        {messageText(t, props.announcement)}
-      </p>
       {asking && (
         <ConfirmDialog
           title={t.t(`NoteAttachments.removeTitle`)}

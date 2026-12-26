@@ -25,7 +25,6 @@ export default {
     "many": "Cada nota aceita até {max} arquivos. {count} de arquivos ficaram de fora: {names}.",
     "other": "Cada nota aceita até {max} arquivos. {count} ficaram de fora: {names}.",
   },
-  "AttachmentMessages.uploaded": "{name} enviado",
   "AttachmentMessages.notReallyPdf": "{name} não é um PDF de verdade, por isso não foi anexado.",
   "AttachmentMessages.notReallyJpeg":
     "{name} não é uma imagem JPEG de verdade, por isso não foi anexado.",
@@ -3264,8 +3263,6 @@ export default {
   "Priorities.waitOff": "Desligada",
   "Priorities.waitOffHint": "Desligada. Nenhum projeto vai primeiro por estar esperando.",
   "Priorities.focus": "Foco de hoje: {name}",
-  "Priorities.moveUp": "Mover {name} para cima",
-  "Priorities.moveDown": "Mover {name} para baixo",
   "Priorities.unsaved": {
     "one": "{count} alteração não salva",
     "many": "{count} de alterações não salvas",

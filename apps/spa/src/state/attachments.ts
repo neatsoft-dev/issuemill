@@ -165,8 +165,6 @@ export function createAttachmentsStore(dependencies: AttachmentDependencies) {
   const refusals = signal<readonly Message[]>([])
   /** The group's plan refused a file: the notice to show, or `null`. */
   const plan = signal<PlanRefusal | null>(null)
-  /** The last finished upload, for one `role="status"` region: "scan.pdf uploaded". */
-  const announcement = signal<Message>(``)
   const files = new Map<string, File>()
   const aborts = new Map<string, AbortController>()
   /** The signed upload of each row that has one and is not confirmed yet. */
@@ -357,7 +355,6 @@ export function createAttachmentsStore(dependencies: AttachmentDependencies) {
           bytes: usage.value.bytes + attachment.size,
         }
       }
-      announcement.value = { key: `AttachmentMessages.uploaded`, values: { name: attachment.name } }
       void linkImages(read, group)
     } catch (cause) {
       if (!isCurrent(read) || abort.signal.aborted) return
@@ -455,7 +452,6 @@ export function createAttachmentsStore(dependencies: AttachmentDependencies) {
     error,
     refusals,
     plan,
-    announcement,
     open,
     created,
     add,

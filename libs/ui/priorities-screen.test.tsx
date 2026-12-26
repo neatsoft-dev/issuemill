@@ -1,7 +1,6 @@
 /**
  * The Priorities page, `PrioritiesScreen`, in a happy-dom page over the real draft functions: the
- * Move up and Move down buttons and where focus goes after them, "was N", the footer's count with
- * Discard and Save, the switches, the weights, the share mode and the longest wait, a pending save, the notice after a 409, a refusal, and the
+ * rows' Move menu, "was N", the footer's count with Discard and Save, the switches, the weights, the share mode and the longest wait, a pending save, the notice after a 409, a refusal, and the
  * loading, error, empty and one-project states.
  */
 import { expect } from "@std/expect"
@@ -14,7 +13,6 @@ import type { Priorities } from "@domain/engine"
 import { draftOf, focusDraft, moveDraft, unsavedChanges, weightDraft } from "./priorities-draft.ts"
 import {
   focusId,
-  moveId,
   PrioritiesScreen,
   type PrioritiesScreenProps,
   WAIT_ID,
@@ -51,6 +49,8 @@ const own = {
   getComputedStyle: globalThis.getComputedStyle,
   // A link's navigate port takes only a click to this page's own origin.
   location: globalThis.location,
+  // The list finds a moved row's Move button by `CSS.escape`.
+  CSS: globalThis.CSS,
 }
 
 beforeAll(() => {
@@ -61,6 +61,7 @@ beforeAll(() => {
     FormData: window.FormData,
     getComputedStyle: window.getComputedStyle.bind(window),
     location: window.location,
+    CSS: window.CSS,
   })
 })
 
@@ -118,7 +119,6 @@ const was = () => all(`[data-e2e="priorities-was"]`).map((mark) => mark.textCont
 const byId = (id: string) => document.getElementById(id)
 // Presence as a boolean: a failed `expect` on a happy-dom element takes minutes to print it.
 const has = (selector: string) => $(selector) !== null
-const hasId = (id: string) => byId(id) !== null
 const footer = () => has(`[data-e2e="priorities-footer"]`)
 const unsaved = () => $(`[data-e2e="priorities-unsaved"]`)?.textContent ?? null
 
@@ -145,6 +145,19 @@ async function click(element: HTMLElement | null) {
   await act(() => element.click())
 }
 
+/** `name`'s row. */
+const rowOf = (name: string) => $(`[data-sortable-item="${name}"]`)
+/** The button that opens `name`'s Move menu. */
+const moveTrigger = (name: string) =>
+  rowOf(name)?.querySelector<HTMLElement>(`button[aria-label="Move ${name}"]`) ?? null
+
+/** Moves `name` one place through its Move menu. */
+async function move(name: string, direction: `up` | `down`) {
+  await click(moveTrigger(name))
+  const items = [...rowOf(name)?.querySelectorAll<HTMLElement>(`[role="menuitem"]`) ?? []]
+  await click(items.find((item) => item.textContent?.trim() === `Move ${direction}`) ?? null)
+}
+
 describe(`PrioritiesScreen`, () => {
   it(`opened with nothing changed shows the saved order, no footer and no "was" marks`, async () => {
     await show()
@@ -154,44 +167,19 @@ describe(`PrioritiesScreen`, () => {
     expect($(`[data-e2e="page-title"]`)?.textContent).toBe(`Priorities`)
   })
 
-  it(`moves row 3 up by its button, marks it "was 3", counts one change and keeps focus on Move up`, async () => {
+  it(`moves row 3 up through its menu, marks it "was 3" and counts one change`, async () => {
     await show()
-    const up = byId(moveId(`shop`, true))
-    up?.focus()
-    await click(up)
+    await move(`shop`, `up`)
     expect(names()).toEqual([`ringmaster-next`, `shop`, `seed`])
     expect(was()).toEqual([`was 3`, `was 2`])
     expect(unsaved()).toBe(`1 unsaved change`)
-    expect(document.activeElement?.id).toBe(moveId(`shop`, true))
-  })
-
-  it(`moves row 2 up to first, where Move up is gone and focus moves to its Move down`, async () => {
-    await show()
-    await click(byId(moveId(`seed`, true)))
-    expect(names()).toEqual([`seed`, `ringmaster-next`, `shop`])
-    expect(hasId(moveId(`seed`, true))).toBe(false)
-    expect(document.activeElement?.id).toBe(moveId(`seed`, false))
-  })
-
-  it(`gives the last row no Move down and the first no Move up, each an empty slot instead`, async () => {
-    await show()
-    expect(hasId(moveId(`shop`, false))).toBe(false)
-    expect(hasId(moveId(`ringmaster-next`, true))).toBe(false)
-    expect(all(`[data-e2e="priorities-row"] span.size-11[aria-hidden="true"]`)).toHaveLength(2)
-  })
-
-  it(`keeps the move buttons out of the Tab order and names them by project`, async () => {
-    await show()
-    const down = byId(moveId(`seed`, false))
-    expect(down?.getAttribute(`tabindex`)).toBe(`-1`)
-    expect(down?.getAttribute(`aria-label`)).toBe(`Move seed down`)
   })
 
   it(`is clean again after a move and the move back`, async () => {
     await show()
-    await click(byId(moveId(`seed`, false)))
+    await move(`seed`, `down`)
     expect(unsaved()).toBe(`1 unsaved change`)
-    await click(byId(moveId(`seed`, true)))
+    await move(`seed`, `up`)
     expect(footer()).toBe(false)
     expect(was()).toEqual([])
   })
@@ -229,7 +217,7 @@ describe(`PrioritiesScreen`, () => {
 
   it(`joins a moved row's "was" and its changed weight on one line`, async () => {
     await show()
-    await click(byId(moveId(`shop`, true)))
+    await move(`shop`, `up`)
     await press(byId(weightId(`shop`)), `0`)
     expect(was()).toContain(`was 3 · weight was 1`)
   })
@@ -259,16 +247,20 @@ describe(`PrioritiesScreen`, () => {
     expect($(`[data-e2e="priorities-wait-hint"]`)?.textContent).toContain(`in 6 hours`)
   })
 
-  it(`gives each row three Tab stops, handle, weight and switch, and the settings before the footer`, async () => {
+  it(`gives each row four Tab stops, handle, weight, switch and menu, and the settings before the footer`, async () => {
     await show()
-    await click(byId(moveId(`seed`, true)))
+    await move(`seed`, `up`)
     const stops = all(`[tabindex="0"], button:not([tabindex="-1"]), [role="switch"]`)
     const row = stops.filter((stop) => stop.closest(`[data-sortable-item="seed"]`) !== null)
     expect(row.map((stop) => stop.getAttribute(`aria-label`))).toEqual([
       `Reorder seed`,
       `Weight: seed`,
       `Focus today: seed`,
+      `Move seed`,
     ])
+    // The menu is a row's one move control.
+    const moves = [...rowOf(`seed`)!.querySelectorAll(`button[aria-label^="Move "]`)]
+    expect(moves.map((button) => button.getAttribute(`aria-label`))).toEqual([`Move seed`])
     const at = (element: HTMLElement | null) => element ? stops.indexOf(element) : -1
     const strict = at($(`[role="radio"][aria-checked="true"]`))
     expect(strict > at(byId(focusId(`shop`)))).toBe(true)
@@ -278,7 +270,7 @@ describe(`PrioritiesScreen`, () => {
 
   it(`counts two changes in the plural, and Discard puts the saved priorities back`, async () => {
     await show()
-    await click(byId(moveId(`shop`, true)))
+    await move(`shop`, `up`)
     await click(byId(focusId(`seed`)))
     expect(unsaved()).toBe(`2 unsaved changes`)
     await click($(`[data-e2e="priorities-discard"]`))
@@ -289,7 +281,7 @@ describe(`PrioritiesScreen`, () => {
   it(`submits through onSave from the Save button`, async () => {
     let saves = 0
     await show({ onSave: () => saves++ })
-    await click(byId(moveId(`seed`, true)))
+    await move(`seed`, `up`)
     expect($(`[data-e2e="priorities-save"]`)?.getAttribute(`type`)).toBe(`submit`)
     await submit()
     expect(saves).toBe(1)
@@ -326,7 +318,7 @@ describe(`PrioritiesScreen`, () => {
 
   it(`hides Save while offline and says why`, async () => {
     await show({ online: false })
-    await click(byId(moveId(`seed`, true)))
+    await move(`seed`, `up`)
     expect($(`[data-e2e="priorities-offline"]`)?.textContent).toBe(
       `You're offline. Connect to save.`,
     )
@@ -334,11 +326,10 @@ describe(`PrioritiesScreen`, () => {
     expect(has(`[data-e2e="priorities-discard"]`)).toBe(true)
   })
 
-  it(`with one project shows no move buttons`, async () => {
+  it(`with one project shows no move control`, async () => {
     await show({ saved: { ...SAVED, order: [`seed`], weights: { seed: 1 }, focus: [] } })
     expect(names()).toEqual([`seed`])
-    expect(all(`[data-e2e="priorities-row"] button[aria-label^="Move "]`)).toHaveLength(0)
-    expect(all(`[data-e2e="priorities-row"] span.size-11`)).toHaveLength(0)
+    expect(all(`[data-e2e="priorities-list"] button[aria-label^="Move "]`)).toHaveLength(0)
   })
 
   it(`with no projects shows how to add the first one`, async () => {

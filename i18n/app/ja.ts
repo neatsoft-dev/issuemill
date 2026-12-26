@@ -22,7 +22,6 @@ export default {
     "other":
       "1つのメモに添付できるファイルは{max}件までです。{count}件は添付されませんでした：{names}。",
   },
-  "AttachmentMessages.uploaded": "{name}をアップロードしました",
   "AttachmentMessages.notReallyPdf": "{name}は実際にはPDFではないため、添付されませんでした。",
   "AttachmentMessages.notReallyJpeg":
     "{name}は実際にはJPEG画像ではないため、添付されませんでした。",
@@ -2965,8 +2964,6 @@ export default {
   "Priorities.waitOff": "オフ",
   "Priorities.waitOffHint": "オフ。待ち時間を理由に先に進むプロジェクトはありません。",
   "Priorities.focus": "今日のフォーカス：{name}",
-  "Priorities.moveUp": "{name}を上へ移動",
-  "Priorities.moveDown": "{name}を下へ移動",
   "Priorities.unsaved": {
     "other": "未保存の変更 {count}件",
   },

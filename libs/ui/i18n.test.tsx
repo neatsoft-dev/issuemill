@@ -189,12 +189,19 @@ function Everything({ t }: { t: Translator<string> }): VNode {
 /** What a person reads: every text node, and the names and hints in attributes. */
 function readable(): string[] {
   const texts: string[] = []
+  const split = new Set<Element>()
   const walker = document.createTreeWalker(document.body, 4 /* NodeFilter.SHOW_TEXT */)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     // A picker's options are data (region and zone names from `Intl`), not the screen's words.
     if (node.parentElement?.closest(`script, style, [role="listbox"]`)) continue
-    texts.push(node.textContent ?? ``)
+    // A `<wbr>` only marks where a line may break, so what it splits (an e-mail) reads as one text.
+    const whole = [node.parentElement, node.parentElement?.parentElement].find((element) =>
+      element?.querySelector(`:scope > wbr`)
+    )
+    if (whole) split.add(whole)
+    else texts.push(node.textContent ?? ``)
   }
+  for (const element of split) texts.push(element.textContent ?? ``)
   for (const element of document.body.querySelectorAll(`*`)) {
     for (const name of [`aria-label`, `placeholder`, `title`]) {
       const value = element.getAttribute(name)

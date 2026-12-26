@@ -173,11 +173,14 @@ async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): P
     await open(page, `/priorities`, PRIORITY_ROW)
     await take.begin(screen)
     await say(take, `Want ${PROJECT} sooner? Move it up the list`)
-    const up = page.locator(`#priorities-up-${PROJECT}`)
-    await clickLike(page, p, up, { scroll: false })
-    await pause(700)
-    await clickLike(page, p, up, { scroll: false })
-    await pause(900)
+    const menu = page.getByRole(`button`, { name: `Move ${PROJECT}`, exact: true })
+    const up = page.getByRole(`menuitem`, { name: `Move up` })
+    // The menu closes after each move, so each place takes two clicks.
+    for (let place = 0; place < 2; place++) {
+      await clickLike(page, p, menu, { scroll: false })
+      await clickLike(page, p, up, { scroll: false })
+      await pause(800)
+    }
     await say(take, `Save, and ${PROJECT} gets the next free run`)
     // Save sits under the sharing settings, below the fold: the page scrolls to it, as a person's.
     await clickLike(page, p, page.locator(SAVE))

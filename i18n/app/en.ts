@@ -23,7 +23,6 @@ export default {
     "one": "A note can hold up to {max} files. {count} wasn't attached: {names}.",
     "other": "A note can hold up to {max} files. {count} weren't attached: {names}.",
   },
-  "AttachmentMessages.uploaded": "{name} uploaded",
   "AttachmentMessages.notReallyPdf": "{name} isn't really a PDF, so it wasn't attached.",
   "AttachmentMessages.notReallyJpeg": "{name} isn't really a JPEG image, so it wasn't attached.",
   "AttachmentMessages.notReallyPng": "{name} isn't really a PNG image, so it wasn't attached.",
@@ -3028,8 +3027,6 @@ export default {
   "Priorities.waitOff": "Off",
   "Priorities.waitOffHint": "Off. No project goes first for waiting.",
   "Priorities.focus": "Focus today: {name}",
-  "Priorities.moveUp": "Move {name} up",
-  "Priorities.moveDown": "Move {name} down",
   "Priorities.unsaved": {
     "one": "{count} unsaved change",
     "other": "{count} unsaved changes",

@@ -138,7 +138,6 @@ const base: NoteAttachmentsProps = {
   },
   refusals: [],
   plan: null,
-  announcement: ``,
 }
 
 describe(`note attachments section`, () => {
@@ -274,17 +273,20 @@ describe(`note attachments section`, () => {
     expect(find(`[data-e2e=note-attachments]`).textContent).toContain(`1 МБ`)
   })
 
-  it(`names each refused file and announces a finished upload`, async () => {
+  it(`names each refused file`, async () => {
     await mount(
-      <NoteAttachments
-        {...base}
-        items={[pdf]}
-        refusals={[`photo.heic cannot be attached.`]}
-        announcement={`scan.pdf uploaded`}
-      />,
+      <NoteAttachments {...base} items={[pdf]} refusals={[`photo.heic cannot be attached.`]} />,
     )
     expect(find(`[data-e2e=note-attachments-refusals]`).textContent).toContain(`photo.heic`)
-    expect(find(`[role=status]`).textContent).toBe(`scan.pdf uploaded`)
+  })
+
+  it(`announces the first file's finished upload in one status region`, async () => {
+    await mount(<NoteAttachments {...base} />)
+    for (const status of [`uploading`, `ready`] as const) {
+      await act(() => render(<NoteAttachments {...base} items={[{ ...pdf, status }]} />, root!))
+    }
+    const regions = [...root!.querySelectorAll(`[role=status]`)]
+    expect(regions.map((region) => region.textContent)).toEqual([`scan.pdf uploaded.`])
   })
 })
 

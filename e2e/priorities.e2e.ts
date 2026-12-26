@@ -7,7 +7,7 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
 
 /**
  * Priorities (`/priorities`, spy4x/ringmaster-next#338): Limits' last row opens it, a project moves
- * by its handle's keyboard and by its Move buttons, the footer counts the draft, a focus switch
+ * by its handle's keyboard and by its Move menu, the footer counts the draft, a focus switch
  * flips, a weight, the share mode and the longest wait change by the keyboard (spy4x/ringmaster-next#407), Save lands
  * with a toast, a reload shows all of it saved, and the page passes axe-core at 390 px without
  * sideways scrolling, with every control at least 44 px tall.
@@ -79,7 +79,7 @@ const shortTargets = (page: Page) =>
   )
 
 /**
- * The height of each icon-only button, the − and + beside every stepper and each Move button, in
+ * The height of each icon-only button, the − and + beside every stepper and each Move menu button, in
  * whole pixels, so a spec can say both that there are some and that none is under 44 px.
  */
 const iconButtonHeights = (page: Page) =>
@@ -92,6 +92,27 @@ const iconButtonHeights = (page: Page) =>
     ].map((button) => Math.round(button.getBoundingClientRect().height))
   )
 
+/** The Move menu buttons that cover part of their row's weight stepper or "Focus today" switch. */
+const coveredByMove = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(`main button[aria-label^="Move "]`)].filter((button) => {
+      const menu = button.getBoundingClientRect()
+      return [...button.closest(`li`)!.querySelectorAll(`[role=spinbutton] ~ button, label`)]
+        .some((control) => {
+          const box = control.getBoundingClientRect()
+          return box.right > menu.left && box.left < menu.right && box.bottom > menu.top &&
+            box.top < menu.bottom
+        })
+    }).map((button) => button.getAttribute(`aria-label`))
+  )
+
+/** Moves the project `name` one place up through its Move menu. */
+const moveUp = async (page: Page, name: string) => {
+  await page.getByRole(`button`, { name: `Move ${name}`, exact: true }).click()
+  await page.getByRole(`menu`, { name: `Move ${name}` }).getByRole(`menuitem`, { name: `Move up` })
+    .click()
+}
+
 /** The page's project names, first first. */
 const names = (page: Page) => page.locator(`[data-e2e=priorities-name]`).allTextContents()
 
@@ -102,7 +123,7 @@ const directlyAbove = async (page: Page, a: string, b: string) => {
 }
 
 test.describe(`the Priorities page`, () => {
-  test(`opens from Limits, moves a project by keyboard and by button, flips focus, sets a weight, the mode and the wait, saves, keeps it after a reload, and passes axe-core at 390 px`, async ({ page, request }) => {
+  test(`opens from Limits, moves a project by keyboard and by menu, flips focus, sets a weight, the mode and the wait, saves, keeps it after a reload, and passes axe-core at 390 px`, async ({ page, request }) => {
     test.setTimeout(120_000)
     const email = `e2e-priorities-${uuidV7().slice(-8)}@example.com`
     const one = `e2e-${uuidV7().slice(-8)}a`
@@ -149,12 +170,12 @@ test.describe(`the Priorities page`, () => {
       await expect(page.locator(`[data-e2e=priorities-unsaved]`)).toHaveText(`1 unsaved change`)
       await expect(page.locator(`[data-e2e=priorities-was]`).first()).toBeVisible()
 
-      // The upper's Move up button takes it back above the lower.
-      await page.getByRole(`button`, { name: `Move ${upper} up` }).click()
+      // Move up in the upper's menu takes it back above the lower.
+      await moveUp(page, upper)
       await expect.poll(() => directlyAbove(page, upper, lower)).toBe(true)
 
       // The lower's Move up puts it first of the two again, and its focus switch flips on.
-      await page.getByRole(`button`, { name: `Move ${lower} up` }).click()
+      await moveUp(page, lower)
       await expect.poll(() => directlyAbove(page, lower, upper)).toBe(true)
       const focus = page.getByRole(`switch`, { name: `Focus today: ${lower}` })
       await expect(focus).toHaveAttribute(`aria-checked`, `false`)
@@ -189,12 +210,16 @@ test.describe(`the Priorities page`, () => {
       await expect(wait).toHaveAttribute(`aria-valuenow`, `6`)
       await expect(page.locator(`[data-e2e=priorities-wait-hint]`)).toContainText(`6 hours`)
 
-      // Each weight's and the wait's − and +, and the Move buttons: two rows give at least 2 × 2
-      // step buttons, the wait 2 more, and 2 Move buttons. Named before the general checks below.
+      // Each weight's and the wait's − and +, and the Move menu buttons: two rows give at least 2 × 2
+      // step buttons, the wait 2 more, and 2 Move menu buttons. Named before the general checks below.
       const icons = await iconButtonHeights(page)
       expect(icons.length, `icon buttons found at 390 px`).toBeGreaterThanOrEqual(8)
       expect(icons.filter((height) => height < 44), `icon buttons under 44 px at 390 px`)
         .toEqual([])
+      expect(await coveredByMove(page)).toEqual([])
+      for (const name of await page.locator(`[data-e2e=priorities-name]`).all()) {
+        expect((await name.boundingBox())!.width).toBeGreaterThan(100)
+      }
       expect(await violationsInMain(page)).toEqual([])
       expect(await overflow(page)).toBeLessThanOrEqual(0)
       expect(await shortTargets(page)).toEqual([])

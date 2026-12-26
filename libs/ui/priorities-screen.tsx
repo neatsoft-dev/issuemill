@@ -2,8 +2,8 @@
  * Priorities (spy4x/ringmaster#338 and #407): every registered project in order, the first
  * getting the next free run, each with a weight and a "Focus today" switch, then the share mode and
  * the longest wait. The owner edits a draft (drags a row by its handle, moves it with the keyboard
- * on the handle or with its Move up and Move down buttons, steps weights, flips switches, picks the
- * mode and the wait) and saves it once; while the draft differs from the saved priorities a footer
+ * on the handle or through its Move menu, steps weights, flips switches, picks the mode and the
+ * wait) and saves it once; while the draft differs from the saved priorities a footer
  * counts the changes and offers Discard and Save. Under them, each repository's newest planning
  * order (spy4x/ringmaster#560). Pure: the draft and every outcome come in as
  * props, and every change goes out through a callback.
@@ -12,7 +12,7 @@
  */
 import { Fragment, type JSX } from "preact"
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
-import { IconArrowDown, IconArrowUp, IconChevronDown } from "@spy4x/preact-icons"
+import { IconChevronDown } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
@@ -43,23 +43,17 @@ import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type PrioritiesDraft, savedPosition, savedWeight, weightOf } from "./priorities-draft.ts"
 import { type Navigate, PROJECT_NEW_PATH, runPath, ScreenForm } from "./progressive.tsx"
 
-/** A 44 px icon button, and the empty slot that stands in for one at an end of the list. */
-const MOVE = `size-11 shrink-0`
-
 /**
  * The library's rows drawn as one card's lines: no border, corner or gap of their own, a rule
  * between them, and the page's row padding, less at the start, where the 44 px handle already
- * pads its icon, so a phone leaves the name more room.
+ * pads its icon, so a phone leaves the name more room. A phone keeps the Move menu on the first
+ * line, so the second runs under it at the row's full width.
  */
 const ROWS =
-  `[&>ul]:gap-0 [&>ul]:divide-y [&>ul]:divide-subtle [&_li]:min-h-14 [&_li]:rounded-none [&_li]:border-0 [&_li]:py-3 [&_li]:ps-2 [&_li]:pe-4 sm:[&_li]:ps-4 sm:[&_li]:pe-6`
+  `[&>ul]:gap-0 [&>ul]:divide-y [&>ul]:divide-subtle [&_li]:min-h-14 [&_li]:rounded-none [&_li]:border-0 [&_li]:py-3 [&_li]:ps-2 [&_li]:pe-4 sm:[&_li]:ps-4 sm:[&_li]:pe-6 max-sm:[&_[data-sortable-move]]:self-start`
 
 /** The id of the offline line, shown instead of Save while offline. */
 const PRIORITIES_OFFLINE_ID = `priorities-offline`
-
-/** The id of a project's Move up or Move down button, which keeps focus after a move. */
-export const moveId = (name: string, up: boolean): string =>
-  `priorities-${up ? `up` : `down`}-${encodeURIComponent(name)}`
 
 /** The id of a project's "Focus today" switch. */
 export const focusId = (name: string): string => `priorities-focus-${encodeURIComponent(name)}`
@@ -203,27 +197,10 @@ function PrioritiesForm(
 ): JSX.Element {
   const { saved, draft, unsaved, pending, online, onMove } = props
   const t = useAppText()
-  const root = useRef<HTMLDivElement>(null)
-  // The button a move came from, so focus stays on it (or on the row's other one at an end).
-  const moved = useRef<{ name: string; up: boolean } | null>(null)
-  useLayoutEffect(() => {
-    const from = moved.current
-    if (!from || !root.current) return
-    moved.current = null
-    const page = root.current.ownerDocument
-    ;(page.getElementById(moveId(from.name, from.up)) ??
-      page.getElementById(moveId(from.name, !from.up)))?.focus()
-  }, [draft])
   const items = draft.order.map((name) => ({ id: name }))
-  const last = items.length - 1
   const on = new Set(draft.focus)
-  const move = (name: string, up: boolean) => {
-    const at = draft.order.indexOf(name)
-    moved.current = { name, up }
-    onMove(at, up ? at - 1 : at + 1)
-  }
   return (
-    <div ref={root}>
+    <div>
       <ScreenForm pending={pending} onSubmit={props.onSave}>
         <Stack gap="md">
           <Card class="overflow-hidden" data-e2e="priorities-list">
@@ -246,7 +223,7 @@ function PrioritiesForm(
                     data-e2e="priorities-row"
                   >
                     <span class="w-5 shrink-0 text-end tabular-nums text-muted">{index + 1}</span>
-                    <span class="flex min-w-0 flex-1 flex-col">
+                    <span class="flex min-w-0 flex-1 flex-col justify-center max-sm:min-h-11">
                       <span
                         class="line-clamp-2 wrap-anywhere font-medium"
                         data-e2e="priorities-name"
@@ -255,28 +232,13 @@ function PrioritiesForm(
                       </span>
                       {was}
                     </span>
-                    {last === 0 ? null : (
-                      <>
-                        <MoveButton
-                          shown={index > 0}
-                          id={moveId(item.id, true)}
-                          label={t.t(`Priorities.moveUp`, { name: label })}
-                          onClick={() => move(item.id, true)}
-                        >
-                          <IconArrowUp class="size-5" aria-hidden="true" />
-                        </MoveButton>
-                        <MoveButton
-                          shown={index < last}
-                          id={moveId(item.id, false)}
-                          label={t.t(`Priorities.moveDown`, { name: label })}
-                          onClick={() => move(item.id, false)}
-                        >
-                          <IconArrowDown class="size-5" aria-hidden="true" />
-                        </MoveButton>
-                      </>
-                    )}
                     {/* Line 2 on a phone, under the position; the row's end from `sm`. */}
-                    <div class="flex basis-full items-center gap-2 sm:ms-auto sm:basis-auto sm:gap-3">
+                    <div
+                      // Wider than the line by the menu's 44 px and the row's 8 px gap.
+                      class={`flex basis-full items-center gap-2 sm:ms-auto sm:basis-auto sm:gap-3 ${
+                        items.length > 1 ? `max-sm:shrink-0 max-sm:basis-[calc(100%+3.25rem)]` : ``
+                      }`}
+                    >
                       <span class="text-sm text-muted" aria-hidden="true">
                         {t.t(`Priorities.weight`)}
                       </span>
@@ -351,37 +313,6 @@ function PrioritiesForm(
         </Stack>
       </ScreenForm>
     </div>
-  )
-}
-
-/**
- * A Move up or Move down icon button, out of the Tab order (the handle, the weight and the switch
- * are a row's three stops), or an empty slot of its size at an end of the list, so the columns line
- * up.
- */
-function MoveButton(
-  { shown, id, label, onClick, children }: {
-    shown: boolean
-    id: string
-    label: string
-    onClick: () => void
-    children: JSX.Element
-  },
-): JSX.Element {
-  if (!shown) return <span class={MOVE} aria-hidden="true" />
-  return (
-    <Button
-      type="button"
-      variant="icon"
-      id={id}
-      class={MOVE}
-      tabIndex={-1}
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-    >
-      {children}
-    </Button>
   )
 }
 

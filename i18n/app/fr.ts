@@ -28,7 +28,6 @@ export default {
     "other":
       "Une note peut contenir jusqu’à {max} fichiers. {count} fichiers n’ont pas été joints : {names}.",
   },
-  "AttachmentMessages.uploaded": "{name} importé",
   "AttachmentMessages.notReallyPdf": "{name} n’est pas vraiment un PDF, il n’a donc pas été joint.",
   "AttachmentMessages.notReallyJpeg":
     "{name} n’est pas vraiment une image JPEG, elle n’a donc pas été jointe.",
@@ -3360,8 +3359,6 @@ export default {
   "Priorities.waitOff": "Désactivée",
   "Priorities.waitOffHint": "Désactivée. Aucun projet ne passe en premier parce qu’il attend.",
   "Priorities.focus": "Focus du jour : {name}",
-  "Priorities.moveUp": "Monter {name}",
-  "Priorities.moveDown": "Descendre {name}",
   "Priorities.unsaved": {
     "one": "{count} modification non enregistrée",
     "many": "{count} de modifications non enregistrées",

@@ -18,7 +18,6 @@ export default {
   "AttachmentMessages.overflow": {
     "other": "一条笔记最多只能有 {max} 个文件，有 {count} 个未添加：{names}。",
   },
-  "AttachmentMessages.uploaded": "{name}已上传",
   "AttachmentMessages.notReallyPdf": "{name}并不是真正的 PDF 文件，因此未添加。",
   "AttachmentMessages.notReallyJpeg": "{name}并不是真正的 JPEG 图片，因此未添加。",
   "AttachmentMessages.notReallyPng": "{name}并不是真正的 PNG 图片，因此未添加。",
@@ -2712,8 +2711,6 @@ export default {
   "Priorities.waitOff": "关闭",
   "Priorities.waitOffHint": "关闭。不会有项目因等待而优先。",
   "Priorities.focus": "今日聚焦：{name}",
-  "Priorities.moveUp": "上移 {name}",
-  "Priorities.moveDown": "下移 {name}",
   "Priorities.unsaved": {
     "other": "{count} 项更改未保存",
   },

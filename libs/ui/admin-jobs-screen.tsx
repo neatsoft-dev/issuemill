@@ -502,6 +502,7 @@ function Runs(props: AdminJobsScreenProps): JSX.Element {
                     rows={list.jobs}
                     sort={[]}
                     onSortChange={() => {}}
+                    announce={false}
                     caption={t.t(`AdminJobs.runsCaption`)}
                     captionHidden
                     rowKey={(job) => job.id}

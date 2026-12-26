@@ -25,7 +25,6 @@ export default {
     "other":
       "Eine Notiz kann höchstens {max} Dateien haben. {count} Dateien wurden nicht angehängt: {names}.",
   },
-  "AttachmentMessages.uploaded": "{name} hochgeladen",
   "AttachmentMessages.notReallyPdf":
     "{name} ist in Wahrheit keine PDF-Datei und wurde deshalb nicht angehängt.",
   "AttachmentMessages.notReallyJpeg":
@@ -3208,8 +3207,6 @@ export default {
   "Priorities.waitOff": "Aus",
   "Priorities.waitOffHint": "Aus. Kein Projekt kommt wegen Wartens zuerst.",
   "Priorities.focus": "Heute im Fokus: {name}",
-  "Priorities.moveUp": "{name} nach oben schieben",
-  "Priorities.moveDown": "{name} nach unten schieben",
   "Priorities.unsaved": {
     "one": "{count} ungespeicherte Änderung",
     "other": "{count} ungespeicherte Änderungen",

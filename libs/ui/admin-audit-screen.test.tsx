@@ -321,6 +321,14 @@ describe("audit log screen", () => {
     expect(calls).toEqual([["view", "timeline"]])
   })
 
+  it("announces more entries once, through the count", async () => {
+    await mount(<AdminAuditScreen {...props([], { entries: [retried, blocked] })} />)
+    await mount(<AdminAuditScreen {...props([])} />)
+    const spoken = [...document.querySelectorAll("[role=status], [aria-live]")]
+      .map((region) => region.textContent).filter(Boolean)
+    expect(spoken).toEqual(["3 entries"])
+  })
+
   it("asks for older entries only while there are more", async () => {
     const calls: unknown[][] = []
     await mount(<AdminAuditScreen {...props(calls)} />)

@@ -1182,11 +1182,10 @@ describe("figure problems in the editor (#620)", () => {
     expect(warning.textContent).toContain("Readers will see the post without them.")
     expect(warning.textContent).toContain("Line 5")
     const goTo = find("[data-e2e=admin-blog-go-to-problems]")
-    // The dialog's first focus: `showModal()` focuses the control marked `autofocus`.
+    // The dialog's first focus: `showModal()` focuses the first control marked `autofocus`; the
+    // library marks Cancel too.
     expect(goTo.hasAttribute("autofocus")).toBe(true)
-    expect(
-      [...find("dialog").querySelectorAll("[autofocus]")].map((element) => element.textContent),
-    ).toEqual(["Go to problems"])
+    expect(find("dialog").querySelector("[autofocus]")?.textContent).toBe("Go to problems")
     await clickOn(button("Publish anyway"))
     expect(calls.at(-1)).toEqual(["publish", { at: null, list: null }])
   })
@@ -1204,6 +1203,7 @@ describe("figure problems in the editor (#620)", () => {
   it("says Schedule anyway when a post with problems is scheduled", async () => {
     await mount(<AdminBlogEditorScreen {...figureProps([], { dialog: "reschedule" })} />)
     expect(button("Schedule anyway")).toBeTruthy()
+    expect(find("dialog").querySelector("[autofocus]")?.textContent).toBe("Go to problems")
   })
 
   it("leaves the publish dialog as it was without problems", async () => {

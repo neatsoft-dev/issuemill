@@ -49,7 +49,7 @@ it needs".
    the source and rank the planner would give them, so seed's page shows each one's reason line.
    Before the Priorities shot, the recipe clears the showcase's "Focus today" (shop), so the
    project at the top of the list is the one whose work goes first.
-3. On camera, the screens above. seed moves up with its arrow button, twice, and the list is
+3. On camera, the screens above. seed moves up twice through its Move menu, and the list is
    saved, as a person would. The engine ranks projects, not the rows inside one: seed's own order
    (critical, milestone, backlog) stays as it is, and moving seed up only puts its first item ahead
    of the other projects'. The development route `/api/test/engine-run` then starts the run on

@@ -251,12 +251,16 @@ test("an operator adds a sharing channel, pastes a live post's link on it, and t
     await ops.goto(`${adminBase}/blog/new`)
     await ops.locator("[data-e2e=admin-blog-title-field]").fill(title)
     await ops.locator("[data-e2e=admin-blog-description]").fill("A post to share.")
-    await ops.locator("[data-e2e=admin-blog-body]").fill("Worth sharing.")
+    // An unknown figure, so the publish dialog warns about a problem.
+    await ops.locator("[data-e2e=admin-blog-body]").fill("Worth sharing.\n\n<CostCalc />")
     await ops.getByRole("button", { name: "Add point" }).click()
     await ops.getByLabel("Key point 1", { exact: true }).fill("Worth sharing")
     await ops.keyboard.press("ControlOrMeta+s")
     await expect(ops).toHaveURL(/\/blog\/[0-9a-f-]{36}$/)
+    await expect(ops.locator("[data-e2e=admin-blog-problems]")).toBeVisible()
     await ops.locator("[data-e2e=admin-blog-publish]").click()
+    // The dialog opens on the problem, not on Cancel, which the library marks `autofocus` too.
+    await expect(ops.locator("[data-e2e=admin-blog-go-to-problems]")).toBeFocused()
     await ops.getByRole("alertdialog").locator("[data-e2e=confirm-dialog-confirm]").click()
     await expect(ops.locator("[data-e2e=toasts]")).toContainText("Published.")
 

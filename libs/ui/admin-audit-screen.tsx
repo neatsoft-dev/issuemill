@@ -684,6 +684,7 @@ function AuditTable(
         rows={entries}
         sort={[]}
         onSortChange={() => {}}
+        announce={false}
         caption={t.t(`AdminAudit.caption`)}
         captionHidden
         rowKey={(entry) => entry.key}
