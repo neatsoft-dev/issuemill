@@ -1824,6 +1824,10 @@ failure there is logged and the repairs still run.
 It reads the current PR before claiming work, skips forks, drafts, batches, other authors and
 owner holds, and shares the repair claims with merge on green. Diagnosis includes both recent
 run outcomes and the check logs to inspect. It never grants approval or records an owner answer.
+It also skips a PR while an open issue it closes, in any repository, or one it was built for, is
+labelled `manual` or `needs-decision`, is another author's, or cannot be read. A closed one does
+not hold, except the PR's one closing issue in its own repository, which holds closed too. Such a
+skip takes no claim.
 A changed head has its own limit. All the usual review and merge checks still apply.
 A queued PR whose head still conflicts, or is still `BEHIND`, after its conflict or stuck lead run
 ended or never began gets one more run for that head from this sweep.

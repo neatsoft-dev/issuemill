@@ -3703,6 +3703,177 @@ Deno.test(`recovery rechecks owner requests, and repairs still run when that thr
   })
 })
 
+Deno.test(`recovery holds a PR for every issue it closes or was built for`, async () => {
+  const closes = (...refs: [string, number][]) => ({
+    closingIssuesReferences: refs.map(([name, number]) => ({
+      number,
+      repository: { name, owner: { login: `acme` } },
+    })),
+  })
+  /** An issue `ref` as `gh` answers it: `#2` is `acme/shop#2`, open and the owner's by default. */
+  const views = (
+    fake: ReturnType<typeof gatePassedGh>,
+    ref: string,
+    { labels = [] as string[], state = `OPEN`, author = `acme` } = {},
+  ) => {
+    const [repo, number] = ref.split(`#`)
+    fake.views.set(ref, {
+      ...fake.view(issue(Number(number), labels), repo),
+      state,
+      author: { login: author },
+    })
+  }
+  const manual = { labels: [`manual`] }
+  const url = (repo: string) => `https://github.com/${repo}/pull/9`
+  const queued = (sql: postgres.Sql, ref: string) =>
+    sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, merges,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, ${ref}, 'shop', 'Fix it', 'p1', 1, ${QueueStatus.Done},
+        ${sql.json([{ pr: GATE_PR }])}, ${NOW}, ${NOW})`
+  const ran = async (sql: postgres.Sql, ref: string | null, pr: string) => {
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Done)
+    await sql`UPDATE runs SET issue = ${ref}, result = ${sql.json({ prs: [pr] })} WHERE id = ${id}`
+  }
+  interface Row {
+    name: string
+    starts: boolean
+    changes?: object
+    issues?: Record<string, Parameters<typeof views>[2]>
+    rows?: (sql: postgres.Sql) => Promise<unknown>
+    renamed?: string
+    /** What the run is on; the PR by default. */
+    item?: string
+  }
+  const two = closes([`shop`, 2], [`shop`, 3])
+  const rows: Row[] = [
+    {
+      name: `closes two, one manual`,
+      starts: false,
+      changes: two,
+      issues: { "acme/shop#2": {}, "acme/shop#3": manual },
+    },
+    {
+      name: `closes two, one needs-decision`,
+      starts: false,
+      changes: two,
+      issues: { "acme/shop#2": {}, "acme/shop#3": { labels: [`needs-decision`] } },
+    },
+    {
+      name: `closes two, the manual one closed`,
+      starts: true,
+      changes: two,
+      issues: { "acme/shop#2": {}, "acme/shop#3": { ...manual, state: `CLOSED` } },
+    },
+    {
+      name: `closes two, one unreadable`,
+      starts: false,
+      changes: two,
+      issues: { "acme/shop#2": {} },
+    },
+    {
+      name: `closes two free issues`,
+      starts: true,
+      changes: two,
+      issues: { "acme/shop#2": {}, "acme/shop#3": {} },
+    },
+    {
+      name: `closes none, a queue merge of a manual issue names it`,
+      starts: false,
+      issues: { "acme/shop#2": manual },
+      rows: (sql) => queued(sql, `acme/shop#2`),
+    },
+    {
+      name: `closes none, a run's PR list of a manual issue names it`,
+      starts: false,
+      issues: { "acme/shop#2": manual },
+      rows: (sql) => ran(sql, `acme/shop#2`, url(`acme/shop`)),
+    },
+    {
+      name: `closes none, built for a manual issue under the repository's new name`,
+      starts: false,
+      renamed: `acme/store`,
+      issues: { "acme/shop#2": manual },
+      rows: (sql) => ran(sql, `acme/shop#2`, url(`acme/store`)),
+    },
+    {
+      name: `closes none, built for a closed manual issue`,
+      starts: true,
+      issues: { "acme/shop#2": { ...manual, state: `CLOSED` } },
+      rows: (sql) => queued(sql, `acme/shop#2`),
+    },
+    {
+      name: `closes two, one manual in another repository`,
+      starts: false,
+      changes: closes([`shop`, 2], [`dotfiles`, 5]),
+      issues: { "acme/shop#2": {}, "acme/dotfiles#5": manual },
+    },
+    {
+      name: `closes one free issue, built for a manual one`,
+      starts: false,
+      changes: closes([`shop`, 2]),
+      issues: { "acme/shop#2": {}, "acme/shop#3": manual },
+      rows: (sql) => queued(sql, `acme/shop#3`),
+    },
+    {
+      name: `the same PR number in another repository, built for a manual issue`,
+      starts: true,
+      issues: { "acme/shop#2": manual },
+      rows: (sql) => ran(sql, `acme/shop#2`, url(`acme/other`)),
+    },
+    {
+      name: `closes two, one by another author`,
+      starts: false,
+      changes: two,
+      issues: { "acme/shop#2": {}, "acme/shop#3": { author: `mallory` } },
+    },
+    {
+      name: `closes none, a run without an issue names it`,
+      starts: true,
+      rows: (sql) => ran(sql, null, url(`acme/shop`)),
+    },
+    {
+      name: `closes one free issue, built for the PR itself`,
+      starts: true,
+      item: `acme/shop#2`,
+      changes: closes([`shop`, 2]),
+      issues: { "acme/shop#2": {} },
+      rows: (sql) => queued(sql, GATE_PR),
+    },
+  ]
+  for (const row of rows) {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await waitingClaimPr(sql)
+      await row.rows?.(sql)
+      const lines: string[] = []
+      const started = await sweepClaimPr(sql, NOW, row.changes ?? {}, undefined, {
+        log: (line) => lines.push(line),
+      }, {
+        setup: (fake) => {
+          if (row.renamed) fake.renames.set(`acme/shop`, row.renamed)
+          for (const [ref, view] of Object.entries(row.issues ?? {})) views(fake, ref, view)
+        },
+      })
+      const got = {
+        name: row.name,
+        starts: started.map((input) => input.issue),
+        acts: await headActs(sql),
+        claims: await repairClaims(sql),
+      }
+      expect(got).toEqual({
+        name: row.name,
+        starts: row.starts ? [row.item ?? GATE_PR] : [],
+        acts: row.starts ? expect.anything() : [],
+        claims: row.starts ? expect.anything() : [],
+      })
+      if (row.name === `closes two, one unreadable`) {
+        expect(lines).toContain(`recovery: could not check or start ${GATE_PR}`)
+      }
+    })
+  }
+})
+
 /** One sweep at `at` over {@link GATE_PR} with `changes`. Without `files`, reading them fails. */
 async function sweepClaimPr(
   sql: postgres.Sql,

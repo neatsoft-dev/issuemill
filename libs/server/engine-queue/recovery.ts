@@ -1,4 +1,5 @@
 /** Three-hour dispatcher sweep for stale owner requests, unattended PRs and failed jobs. */
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { OTHER, RunMode, WORKSPACE } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
@@ -6,11 +7,12 @@ import { BATCH_NAME } from "@server/engine-runs/lifecycle.ts"
 import { checkoutOf, codeProject, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
 import { refOfUrl, REVIEW_QUESTION, reviewFailure } from "@server/engine-waiting/classify.ts"
 import { recheckActions } from "./action-recheck.ts"
+import { type Canon, repoAliases } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
 import { hasOpenAsk, mayWorkOn } from "./owner-held.ts"
 import { gatePassedHead, isBatch, itemOf } from "./gate-sweep.ts"
 import type { startRoom } from "./dispatcher.ts"
-import { checkState } from "./github.ts"
+import { checkState, type GateView, type GitHub } from "./github.ts"
 import { blockerHold, type LeadRoom, LeadState, readLog, RedAct, redChecks } from "./merge-green.ts"
 import { MAX_ATTEMPTS, QueueStatus } from "./queue.ts"
 import { ISSUE_REF, projectOf } from "./refs.ts"
@@ -37,6 +39,38 @@ const SAFETY =
 interface Claim {
   take(): Promise<boolean>
   release(): Promise<unknown>
+}
+
+/**
+ * Whether an issue besides `item` that `pr` closes, in any repository, or was built for keeps a run
+ * off it: an open one {@link mayWorkOn} refuses. Throws when one cannot be read.
+ */
+async function otherIssueHolds(
+  sql: postgres.Sql,
+  github: GitHub,
+  canon: Canon,
+  pr: string,
+  item: string,
+  view: Pick<GateView, `closingIssuesReferences`>,
+): Promise<boolean> {
+  const named = (ref: string) => canon(ref).toLowerCase()
+  const built = await sql<{ issue: string; url: string }[]>`
+    SELECT issue, url FROM v_own_prs
+    WHERE issue IS NOT NULL AND url LIKE ${`%/pull/${pr.split(`#`)[1]}`}`
+  const refs = new Set([
+    ...(view.closingIssuesReferences ?? []).map(({ repository: r, number }) =>
+      named(`${r.owner.login}/${r.name}#${number}`)
+    ),
+    ...built.filter(({ url }) => named(refOfUrl(url) ?? ``) === pr.toLowerCase())
+      .map(({ issue }) => named(issue)),
+  ])
+  refs.delete(named(pr))
+  refs.delete(named(item))
+  for (const ref of refs) {
+    const issue = await github.viewIssue(ref)
+    if (issue.state === `OPEN` && !mayWorkOn(issue)) return true
+  }
+  return false
 }
 
 /**
@@ -112,6 +146,7 @@ export async function recover(
         WHERE status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting})
           AND merges @> jsonb_build_array(jsonb_build_object('pr', h.pr)))
     ORDER BY url`
+  const { canon } = await repoAliases(sql, github, [])
   const seen = new Set<string>()
   for (const { url } of candidates) {
     if (signal.aborted) return
@@ -130,6 +165,7 @@ export async function recover(
       seen.add(item)
       if (await hasOpenAsk(sql, [item, pr]) || (pr !== item && await room.why(item))) continue
       if (pr !== item && !mayWorkOn(await github.viewIssue(item))) continue
+      if (await otherIssueHolds(sql, github, canon, pr, item, view)) continue
       const comments = view.comments ?? []
       const failure = reviewFailure(comments)
       const checks = view.statusCheckRollup ?? []
