@@ -57,7 +57,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Account holds   | `engine_accounts`, `engine_account_pauses` and `engine_account_holds`: an account with no sign-in, one the owner paused ([engine-pause.md](engine-pause.md#pause-one-account)), one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold or a pause. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher. The default is 0. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once, or the defaults. |
-| Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
+| Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing, and its releases are held. The old engine has no such stop, so a pass with no live project reads none. |
 | Idle holds      | A live project's from `project_idle_holds` only ([Idle holds](#idle-holds)); another project's from the mirror's `idle_hold:<project>`. |
 | Empty parks     | A live project's issue's last ended runs from `runs` only, never `engine_runs`; another project's from the mirror.                         |
 | Finishing runs  | The old engine's running runs marked `finishing` in `engine_events`, plus the own running runs with `runs.finishing` set.                     |
@@ -1995,6 +1995,8 @@ release of that repository is in `bump-pr`, `checks`, `tag-build` or `publish`; 
 one after another, in name order. A `failed` row of the repository holds it too, until it is
 resolved ([a stopped release](#a-stopped-release)). Each part is saved as soon as it is done,
 every save only while the row is still `queued`, so a rerun never repeats it.
+A row with a saved version goes before an older one without. A
+[project stop](engine-projects.md#stop-a-project) holds the bump and the pull request.
 
 A session may have opened the version's bump PR itself. An open PR into `main` by `ENGINE_OWNER`,
 from the repository's own branch other than `release/v<version>`, titled `chore: release <version>`
@@ -2049,7 +2051,8 @@ stage it read changes nothing and announces nothing.
 In the same pass, before the bumps, the dispatcher moves each release of a live project on from
 `bump-pr` and then from `checks` (`release-tag.ts`, ported from the old engine's `mergeBump` and
 `checkAndTag`), so one pass can merge a bump PR and tag it. It waits out the old engine or a deploy
-as the bump does. Every save is guarded by the row still
+as the bump does. A [project stop](engine-projects.md#stop-a-project) holds the merge and the tag
+push. Every save is guarded by the row still
 being in the stage it was read in. The bump PR is read with
 `gh pr view --json state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
 and its checks as merge on green reads them, under the merge switch and required checks of the released
@@ -2145,6 +2148,9 @@ the push is leased on `head` and runs the repository's hook.
 So the way out of a stopped release is to finish it by hand until its version is on JSR, to
 publish a newer version of every package by hand, or to close its bump PR unmerged while it is
 open. The lead the tick hands the item to (below) is told which of these its PR still allows.
+
+A release that a [project stop](engine-projects.md#stop-a-project) holds has not failed, and its
+wait limit does not run meanwhile.
 
 After resolving, the pass reports each `failed` row, of any project, whose repository has `queued`
 releases of live projects waiting 4 hours or more, counted from the later of the queued row's

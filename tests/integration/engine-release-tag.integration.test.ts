@@ -123,6 +123,7 @@ function host(gh: FakeGh) {
   const ports = {
     scratch: { run, files: FILES, home: `/home/x` },
     github: ghCli(gh.exec),
+    held: () => Promise.resolve(null),
     now: () => NOW,
   }
   return {
@@ -424,5 +425,167 @@ Deno.test(`a release that followed a PR its session pushed to and merged ends at
     ])
     expect(await row(sql, id)).toMatchObject({ stage: `tag-build`, merge_commit: SQUASH })
     expect(h.merges()).toBe(0)
+  })
+})
+
+const stop = (sql: postgres.Sql, project: string) =>
+  sql`INSERT INTO project_stops (project, reason, updated_by) VALUES (${project}, 'broken CI', 1)`
+const clear = (sql: postgres.Sql) => sql`DELETE FROM project_stops`
+const HELD = `release of ${UI} 1.5.0 held: its project is stopped: broken CI`
+/** Starts the release's clock ten days before the pass, past every limit. */
+const aged = (sql: postgres.Sql, id: string) =>
+  sql`UPDATE queue_releases SET since = ${new Date(NOW.getTime() - 10 * 24 * 60 * 60_000)}
+    WHERE id = ${id}`
+const TAGGED = `release of ${UI} 1.5.0: checked and pushed v1.5.0 at ${SQUASH}`
+
+for (
+  const [whose, project] of [
+    [`its issue's`, `ringmaster-next`],
+    [`the released repository's own`, `preact-components`],
+  ]
+) {
+  Deno.test(`a bump PR is not merged while ${whose} project is stopped, and is once the stop is cleared`, async () => {
+    await withSchema(async (sql, _app, schema) => {
+      const id = await release(sql, `bump-pr`)
+      await aged(sql, id)
+      await stop(sql, project)
+      const gh = fakeGh()
+      greenPr(gh)
+      const h = host(gh)
+      const pass = releaseTagger(sql, h.ports, () => NOW)
+      expect(await pass()).toEqual([HELD])
+      expect([h.calls, gh.calls]).toEqual([[], []])
+      expect(await row(sql, id)).toMatchObject({ stage: `bump-pr`, since: null, attempts: 0 })
+      // A second held pass writes and announces nothing.
+      expect(await hintsDuring(sql, schema, pass)).toEqual([])
+      await clear(sql)
+      expect(await pass()).toEqual([`release of ${UI} 1.5.0: merged ${PR} as ${SQUASH}`, TAGGED])
+    })
+  })
+}
+
+Deno.test(`a bump PR's stopped time does not count toward its wait limit`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `bump-pr`)
+    await aged(sql, id)
+    await stop(sql, `ringmaster-next`)
+    const gh = fakeGh()
+    greenPr(gh)
+    gh.bumpViews.set(PR, {
+      ...gh.bumpViews.get(PR) as Record<string, unknown>,
+      mergeable: `CONFLICTING`,
+    })
+    const pass = releaseTagger(sql, host(gh).ports, () => NOW)
+    expect(await pass()).toEqual([HELD])
+    await clear(sql)
+    expect(await pass()).toEqual([
+      `release of ${UI} 1.5.0 waits: GitHub says ${PR} is CONFLICTING`,
+    ])
+    expect(await row(sql, id)).toMatchObject({ stage: `bump-pr`, since: NOW })
+  })
+})
+
+Deno.test(`a stopped project's checks release runs no check and pushes no tag until the stop is cleared`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `checks`, { mergeCommit: SQUASH })
+    await aged(sql, id)
+    await stop(sql, `ringmaster-next`)
+    const h = host(fakeGh())
+    const pass = releaseTagger(sql, h.ports, () => NOW)
+    expect(await pass()).toEqual([HELD])
+    expect([h.checks(), h.pushes()]).toEqual([0, 0])
+    expect(await row(sql, id)).toMatchObject({ stage: `checks`, since: null, tag: null })
+    await clear(sql)
+    expect(await pass()).toEqual([TAGGED])
+    expect(await row(sql, id)).toMatchObject({ stage: `tag-build`, tag: `v1.5.0` })
+  })
+})
+
+Deno.test(`a stop set during a recipe check pushes no tag and counts no attempt`, async () => {
+  await withSchema(async (sql) => {
+    const error = `the checks step stopped: fetching main failed`
+    const id = await release(sql, `checks`, { mergeCommit: SQUASH, error, attempts: 1 })
+    const h = host(fakeGh())
+    const run = h.ports.scratch.run
+    h.ports.scratch.run = async (argv, options) => {
+      if (argv[0] === `timeout` && argv[3] === `deno`) await stop(sql, `ringmaster-next`)
+      return await run(argv, options)
+    }
+    const pass = releaseTagger(sql, h.ports, () => NOW)
+    expect(await pass()).toEqual([HELD])
+    expect([h.checks(), h.pushes(), h.tags.size]).toEqual([1, 0, 0])
+    expect(await row(sql, id)).toMatchObject({ stage: `checks`, since: null, attempts: 1 })
+    await clear(sql)
+    h.ports.scratch.run = run
+    expect(await pass()).toEqual([TAGGED])
+  })
+})
+
+Deno.test(`a tag already pushed at the squash commit is followed while the project is stopped`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `checks`, { mergeCommit: SQUASH })
+    await stop(sql, `preact-components`)
+    const h = host(fakeGh())
+    h.tags.set(`v1.5.0`, SQUASH)
+    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
+      `release of ${UI} 1.5.0: adopted v1.5.0 at ${SQUASH}`,
+    ])
+    expect(await row(sql, id)).toMatchObject({ stage: `tag-build` })
+  })
+})
+
+Deno.test(`a stopped project's release fails for no unfinished checks, wrong tag or unreadable tags`, async () => {
+  await withSchema(async (sql) => {
+    const error = `the checks step stopped: started at ${NOW.toISOString()} and did not finish`
+    const id = await release(sql, `checks`, { mergeCommit: SQUASH, error, attempts: 3 })
+    await aged(sql, id)
+    await stop(sql, `ringmaster-next`)
+    const h = host(fakeGh())
+    const run = h.ports.scratch.run
+    const held = async () => {
+      expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([HELD])
+      expect(await row(sql, id)).toMatchObject({ stage: `checks`, attempts: 3 })
+    }
+    await held()
+    h.tags.set(`v1.5.0`, `f`.repeat(40))
+    await held()
+    await aged(sql, id)
+    h.ports.scratch.run = (argv, options) =>
+      argv.includes(`ls-remote`)
+        ? Promise.resolve({ success: false, code: 128, stdout: ``, stderr: `offline` })
+        : run(argv, options)
+    await held()
+  })
+})
+
+Deno.test(`a stop that cannot be read holds every release, with no attempt and no failure`, async () => {
+  await withSchema(async (sql) => {
+    const merging = await release(sql, `bump-pr`)
+    const checking = await release(sql, `checks`, { mergeCommit: SQUASH })
+    const gh = fakeGh()
+    greenPr(gh)
+    const h = host(gh)
+    const line = expect.stringContaining(
+      `release of ${UI} 1.5.0 held: its project's stop could not be read: `,
+    )
+    // The schema outlives the test, so the table gets its name back.
+    await sql`ALTER TABLE project_stops RENAME TO project_stops_gone`
+    try {
+      expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([line, line])
+    } finally {
+      await sql`ALTER TABLE project_stops_gone RENAME TO project_stops`
+    }
+    expect([h.merges(), h.checks(), h.pushes()]).toEqual([0, 0, 0])
+    expect(await row(sql, merging)).toMatchObject({ stage: `bump-pr`, attempts: 0, error: null })
+    expect(await row(sql, checking)).toMatchObject({ stage: `checks`, attempts: 0, error: null })
+  })
+})
+
+Deno.test(`another project's stop holds no release`, async () => {
+  await withSchema(async (sql) => {
+    await release(sql, `checks`, { mergeCommit: SQUASH })
+    await stop(sql, `shop`)
+    const h = host(fakeGh())
+    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([TAGGED])
   })
 })

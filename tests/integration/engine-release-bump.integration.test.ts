@@ -94,11 +94,14 @@ const FILES: ScratchFiles = {
  */
 function bumper(sql: postgres.Sql, gh: FakeGh, shipped = false) {
   const calls: string[][] = []
-  const run: ScratchRun = (argv) => {
+  /** What a test changes: what happens during a command, and JSR's status. */
+  const hooks = { onRun: (_argv: string[]): PromiseLike<unknown> => Promise.resolve(), jsr: 200 }
+  const run: ScratchRun = async (argv) => {
     calls.push(argv)
-    if (argv.includes(`status`)) return Promise.resolve(ok(` M deno.json\n`))
-    if (argv.includes(`rev-parse`)) return Promise.resolve(ok(`${HEAD}\n`))
-    return Promise.resolve(ok())
+    await hooks.onRun(argv)
+    if (argv.includes(`status`)) return ok(` M deno.json\n`)
+    if (argv.includes(`rev-parse`)) return ok(`${HEAD}\n`)
+    return ok()
   }
   const fetches: string[] = []
   const bumps = releaseBumper(sql, {
@@ -106,7 +109,7 @@ function bumper(sql: postgres.Sql, gh: FakeGh, shipped = false) {
     github: ghCli(gh.exec),
     fetch: (url) => {
       fetches.push(url)
-      return Promise.resolve(new Response(`{"latest":"1.4.2"}`))
+      return Promise.resolve(new Response(`{"latest":"1.4.2"}`, { status: hooks.jsr }))
     },
   }, () => NOW)
   const merged = async () => {
@@ -116,8 +119,118 @@ function bumper(sql: postgres.Sql, gh: FakeGh, shipped = false) {
       gh.compares.set(`${repo}:v1.4.2...${FIX}`, shipped ? `behind` : `ahead`)
     }
   }
-  return { bumps: async () => (await merged(), await bumps()), calls, fetches }
+  return { bumps: async () => (await merged(), await bumps()), calls, fetches, hooks }
 }
+
+const stop = (sql: postgres.Sql, project: string) =>
+  sql`INSERT INTO project_stops (project, reason, updated_by) VALUES (${project}, 'broken CI', 1)`
+const clear = (sql: postgres.Sql) => sql`DELETE FROM project_stops`
+const HELD = `release of ${UI} held: its project is stopped: broken CI`
+/** An issue of a second live project, which {@link secondProject} adds. */
+const OTHER_ISSUE = `acme/other#1`
+const secondProject = (sql: postgres.Sql) =>
+  sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('other', false, ${NOW})`
+/** How many `gh pr create` calls ran. */
+const creates = (gh: FakeGh) => gh.calls.filter((argv) => argv.includes(`create`)).length
+const waitColumns = async (sql: postgres.Sql, id: string) =>
+  (await sql`SELECT stage, since, attempts, error FROM queue_releases WHERE id = ${id}`)[0]
+
+/** Gives the queued release `id` the saved version 1.5.0 and its pushed head. */
+const pushed = (sql: postgres.Sql, id: string) =>
+  sql`UPDATE queue_releases SET version = '1.5.0', head = ${HEAD} WHERE id = ${id}`
+
+Deno.test(`a held release with no saved version is passed over for another project's release of its repository`, async () => {
+  await withSchema(async (sql) => {
+    await secondProject(sql)
+    const held = await release(sql, UI, `queued`)
+    await release(sql, UI, `queued`, 1, OTHER_ISSUE)
+    await stop(sql, `ringmaster-next`)
+    const gh = fakeGh()
+    expect(await bumper(sql, gh).bumps()).toEqual([HELD, `release of ${UI} 1.5.0: opened ${UI}#1`])
+    expect(await row(sql, held)).toMatchObject({ stage: `queued`, version: null })
+  })
+})
+
+Deno.test(`nothing of a stopped project's repository opens, with no command, read or gh call`, async () => {
+  await withSchema(async (sql) => {
+    await secondProject(sql)
+    await release(sql, UI, `queued`)
+    await release(sql, UI, `queued`, 1, OTHER_ISSUE)
+    await stop(sql, `preact-components`)
+    const gh = fakeGh()
+    const pass = bumper(sql, gh)
+    expect(await pass.bumps()).toEqual([HELD, HELD])
+    expect([pass.calls, pass.fetches, gh.calls]).toEqual([[], [], []])
+  })
+})
+
+Deno.test(`a held release with a saved version keeps its place, and opens from its saved head once the stop is cleared`, async () => {
+  await withSchema(async (sql) => {
+    await secondProject(sql)
+    const held = await release(sql, UI, `queued`)
+    await pushed(sql, held)
+    const younger = await release(sql, UI, `queued`, 1, OTHER_ISSUE)
+    await stop(sql, `ringmaster-next`)
+    const gh = fakeGh()
+    const pass = bumper(sql, gh)
+    expect(await pass.bumps()).toEqual([
+      `release of ${UI} 1.5.0 held: its project is stopped: broken CI`,
+    ])
+    expect(creates(gh)).toBe(0)
+    expect((await row(sql, younger)).version).toBe(null)
+    await clear(sql)
+    expect(await pass.bumps()).toEqual([`release of ${UI} 1.5.0: opened ${UI}#1`])
+    expect(pass.calls.filter((argv) => argv.includes(`commit`))).toEqual([])
+  })
+})
+
+Deno.test(`a stop set while the bump runs opens no pull request and keeps the release queued`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, UI, `queued`)
+    const gh = fakeGh()
+    const pass = bumper(sql, gh)
+    pass.hooks.onRun = async (argv) => {
+      if (argv.includes(`commit`)) await stop(sql, `ringmaster-next`)
+    }
+    expect(await pass.bumps()).toEqual([
+      `release of ${UI} 1.5.0 held: its project is stopped: broken CI`,
+    ])
+    expect(creates(gh)).toBe(0)
+    expect(await row(sql, id)).toMatchObject({ stage: `queued`, version: `1.5.0`, head: HEAD })
+  })
+})
+
+Deno.test(`a queued release's stopped time does not count toward its wait limit`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, UI, `queued`)
+    const longAgo = new Date(NOW.getTime() - 10 * 24 * 60 * 60_000)
+    await sql`UPDATE queue_releases SET since = ${longAgo} WHERE id = ${id}`
+    await stop(sql, `ringmaster-next`)
+    const pass = bumper(sql, fakeGh())
+    pass.hooks.jsr = 500
+    expect(await pass.bumps()).toEqual([HELD])
+    expect(await waitColumns(sql, id)).toEqual({
+      stage: `queued`,
+      since: null,
+      attempts: 0,
+      error: null,
+    })
+    await clear(sql)
+    expect(await pass.bumps()).toEqual([
+      `release of ${UI} waits: JSR gives no latest version of @spy4x/preact-ui`,
+    ])
+    expect(await waitColumns(sql, id)).toMatchObject({ stage: `queued`, since: NOW })
+  })
+})
+
+Deno.test(`a queued release with a saved version opens before an older one with none`, async () => {
+  await withSchema(async (sql) => {
+    await release(sql, UI, `queued`)
+    const versioned = await release(sql, UI, `queued`, 1)
+    await pushed(sql, versioned)
+    expect(await ids(sql)).toEqual([versioned])
+  })
+})
 
 /** A source PR as `gh pr view` answers it. */
 const SOURCE_VIEW = {

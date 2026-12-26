@@ -212,6 +212,19 @@ Deno.test(`passes follow a tag build to publish and then to done, with one comme
   })
 })
 
+Deno.test(`a stopped project's pushed tag is followed to its end`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `tag-build`)
+    await sql`INSERT INTO project_stops (project, reason, updated_by)
+      VALUES ('ringmaster-next', 'broken CI', 1), ('preact-components', 'broken CI', 1)`
+    const gh = fakeGh()
+    issueOf(gh)
+    const { reads } = readsOf({ found: PIPELINE, status: `success`, published: true })
+    await releasePublisher(sql, { reads, github: ghCli(gh.exec) }, () => LATER)()
+    expect(await row(sql, id)).toMatchObject({ stage: `done` })
+  })
+})
+
 Deno.test(`a rerun after a crash between the comment and the save posts no second comment`, async () => {
   await withSchema(async (sql) => {
     const id = await release(sql, `publish`, { pipeline: PIPELINE })

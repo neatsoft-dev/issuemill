@@ -7,6 +7,7 @@
  * retryable stop fails on its {@link MAX_ATTEMPTS}th time; a final stop fails at once. A `failed`
  * row holds its repository (`queuedToOpen`) until {@link resolveFailed} sees it abandoned, finished
  * by hand or overtaken, and the tick hands its item to a lead (`landReleases` in `landed.ts`).
+ * Before its tag is pushed, a release of a stopped project is held instead ({@link releaseHold}).
  *
  * Every save is guarded by the row still being in the stage it was read in, and every error keeps
  * the convention `the <stage> step stopped: <why>`, at most {@link TAIL_CHARS} characters.
@@ -16,6 +17,7 @@
 import type postgres from "postgres"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import type { GitHub } from "./github.ts"
+import { projectStopped } from "./holds.ts"
 import { compareVersions } from "./pin-bump.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
@@ -112,6 +114,42 @@ export function sqlStopSaves(sql: postgres.Sql, now: () => Date): StopSaves {
         await sql`UPDATE queue_releases SET since = ${now()}, updated_at = ${now()}
           WHERE id = ${id} AND stage = ${stage} AND since IS NULL`,
       ),
+  }
+}
+
+/** A stage before the release's tag is pushed, where a project stop holds it. */
+export type HeldStage = `queued` | `bump-pr` | `checks`
+
+/** Why the release `r` in `stage` is held, or `null` when it may go on. Never throws. */
+export type ReleaseHold = (
+  r: StoppableRelease & { issue: string },
+  stage: HeldStage,
+) => Promise<string | null>
+
+/**
+ * Holds a release while the project of its repository or of its issue is stopped
+ * (`project_stops`), or while that cannot be read. A held release's wait clock is cleared, so its
+ * limit starts anew after the stop is cleared, and `attempts` goes back to what the step read, so
+ * checks a stop interrupted count none. A row that already is so is not written.
+ */
+export function releaseHold(sql: postgres.Sql, now: () => Date): ReleaseHold {
+  const changed = announcing(sql)
+  return async (r, stage) => {
+    try {
+      const projects = [r.repo.split(`/`)[1], projectOf(r.issue)]
+      const [stop] = await sql<{ reason: string }[]>`
+        SELECT reason FROM project_stops WHERE project IN ${sql(projects)} ORDER BY project LIMIT 1`
+      if (!stop) return null
+      await changed(
+        await sql`UPDATE queue_releases SET since = NULL, attempts = ${r.attempts},
+            updated_at = ${now()}
+          WHERE id = ${r.id} AND stage = ${stage}
+            AND (since IS NOT NULL OR attempts <> ${r.attempts})`,
+      )
+      return projectStopped(stop.reason)
+    } catch (error) {
+      return `its project's stop could not be read: ${reason(error).slice(0, TAIL_CHARS)}`
+    }
   }
 }
 

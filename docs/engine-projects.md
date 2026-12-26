@@ -343,6 +343,15 @@ green holds its PRs without reading them, with one line per pass
 and merges as before. A stop never ends runs already going. No page sets it yet, so the command
 is sent over the socket or `POST /api/call/engine.project.stop`.
 
+A recorded [release](engine-queue.md#the-releases-bump-pr) is held before its version PR opens,
+before that PR merges and before its tag is pushed, while either the released repository's project
+or the project of the issue it is for is stopped, or while the stop cannot be read. Each pass logs
+`release of <repo> held: <why>`, with the version once one is saved, and nothing fails. The time
+limits of a held release start anew after the stop is cleared. A tag already pushed is followed to
+its end. A held release with no saved version is passed over, so another project's release of the
+same repository can open; one with a saved version keeps its place, and the others wait behind it.
+While the released repository's own project is stopped, every release of the repository is held.
+
 ## Turn on the daily review
 
 With the daily review on, every morning one read-only run reads the product's signals and files at

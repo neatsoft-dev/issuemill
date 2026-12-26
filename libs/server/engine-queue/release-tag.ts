@@ -20,6 +20,9 @@
  * checks again, or, after `MAX_ATTEMPTS` starts, fails. The tag's build and publish follow in
  * `release-publish.ts`.
  *
+ * While the project of the repository or of the issue is stopped, a row is held: no merge, check or
+ * tag push, and nothing fails ({@link releaseHold}). A tag already pushed is still adopted.
+ *
  * The recipe was checked by `recipe.ts` when the row was recorded: each check is an argv array,
  * run as a child of `timeout`, never through a shell. GitHub's answers are checked by arktype
  * (`BumpView`), and the squash commit must be a 40-hex id on origin's main before any check runs.
@@ -49,6 +52,8 @@ import {
   MAX_ATTEMPTS,
   QUEUE_LIMIT,
   reason,
+  type ReleaseHold,
+  releaseHold,
   retryRelease,
   sqlStopSaves,
   type StoppableRelease,
@@ -102,6 +107,7 @@ export interface TagPorts {
   scratch: ScratchPorts
   github: Pick<GitHub, `bumpView` | `mergePull`>
   saves: TagSaves
+  held: ReleaseHold
   now: () => Date
 }
 
@@ -181,6 +187,8 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
   const { github, saves } = ports
   const name = `release of ${r.repo} ${r.version}`
   const moved = [`${name} left bump-pr meanwhile`]
+  const stopped = await ports.held(r, `bump-pr`)
+  if (stopped !== null) return [`${name} held: ${stopped}`]
   let followed = false
   const wait = (why: string, line = `${name} waits: ${why}`, limit?: Limit) =>
     waitRelease(saves, r, `bump-pr`, ports.now(), why, [line], followed ? QUEUE_LIMIT : limit)
@@ -298,6 +306,8 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
   const left = `${name} left checks meanwhile`
   // Once the start is saved, a stop counts no second attempt.
   let started = false
+  /** Why a project stop holds the push, once the checks are done. */
+  let stopped: string | null = null
   try {
     checkRepo(r.repo)
     const version = r.version ?? ``
@@ -321,11 +331,16 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
         `refs/tags/${tag}^{}`,
       ])
       .catch(() => null)
+    const at = listed?.success ? remoteTag(listed.stdout, tag) : null
+    // A tag already at the squash commit is publishing: it is followed, stopped or not.
+    if (at !== commit) {
+      const why = await ports.held(r, `checks`)
+      if (why !== null) return [`${name} held: ${why}`]
+    }
     if (!listed?.success) {
       const why = `could not read its tags on origin`
       return await waitRelease(saves, r, `checks`, ports.now(), why, [`${name}: ${why}`])
     }
-    const at = remoteTag(listed.stdout, tag)
     // A pass that died during the checks: the tag it pushed is adopted below, else they rerun.
     if (r.error?.startsWith(CHECKS_STARTED) && at !== commit && r.attempts >= MAX_ATTEMPTS) {
       return await failRelease(saves, r, `checks`, `the checks did not finish ${r.attempts} times`)
@@ -363,11 +378,14 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
             throw new FinalStop(reason(error))
           })
         }
+        // The checks take minutes, so a stop may be set since.
+        stopped = await ports.held(r, `checks`)
+        if (stopped !== null) return false
         await steps.step(`tagging the merge commit`, tree.git(`tag`, `-f`, tag, commit))
         await pushRef(scratch, steps, tree, `refs/tags/${tag}`, `pushing the tag`)
         return true
       })
-      if (!stayed) return [left]
+      if (!stayed) return [stopped === null ? left : `${name} held: ${stopped}`]
     }
     if (!await ports.saves.tagged(r.id, tag)) return [left]
     return [`${name}: ${at ? `adopted` : `checked and pushed`} ${tag} at ${commit}`]
@@ -389,10 +407,10 @@ export type ReleaseTags = () => Promise<string[]>
  */
 export function releaseTagger(
   sql: postgres.Sql,
-  ports: Omit<TagPorts, `saves` | `now`>,
+  ports: Omit<TagPorts, `saves` | `held` | `now`>,
   now: () => Date,
 ): ReleaseTags {
-  const all = { ...ports, saves: sqlTagSaves(sql, now), now }
+  const all = { ...ports, saves: sqlTagSaves(sql, now), held: releaseHold(sql, now), now }
   return async () => {
     const lines: string[] = []
     try {

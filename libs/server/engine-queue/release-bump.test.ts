@@ -164,6 +164,7 @@ async function rig() {
       fail: (id, _stage, error) => save(`failed`)(id, error),
       clock: (id) => save(`clock`)(id),
     },
+    held: () => Promise.resolve(null),
     now: () => NOW,
   }
   return {

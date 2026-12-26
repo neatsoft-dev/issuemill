@@ -24,6 +24,8 @@
  * `queued`. A stop at any step is retried on the
  * next pass, up to `MAX_ATTEMPTS` times, and a JSR or pull request list it cannot read waits up to
  * `PENDING_MS`; past either, or at a stop no retry fixes, the row is `failed` (`release-stop.ts`).
+ * While the project of the repository or of the issue is stopped, a row is held: no bump starts and
+ * no pull request opens, and nothing fails (`releaseHold`).
  *
  * The recipe was checked by `recipe.ts` when the row was recorded: its `bump` is an argv array,
  * run as a child of `timeout`, never through a shell. The version comes only from JSR's `latest`
@@ -51,6 +53,8 @@ import {
 import {
   announcing,
   FinalStop,
+  type ReleaseHold,
+  releaseHold,
   sqlStopSaves,
   type StoppableRelease,
   stopRelease,
@@ -124,6 +128,7 @@ export interface BumpPorts {
   >
   fetch: (input: string, init: RequestInit) => Promise<Response>
   saves: BumpSaves
+  held: ReleaseHold
   now: () => Date
 }
 
@@ -163,22 +168,28 @@ export async function jsrLatest(fetch: BumpPorts[`fetch`], name: string): Promis
  * The `queued` releases that may open their bump now, at most one per repository, by repository:
  * of the rows whose issue's project is live, the oldest (by `created_at`, then `id`) of each
  * repository with no release {@link IN_FLIGHT} or `failed`: a failed one holds its repository
- * until `resolveFailed` (`release-stop.ts`) resolves it.
+ * until `resolveFailed` (`release-stop.ts`) resolves it. A row with a saved version goes before an
+ * older one without: it may have a pushed branch. A row with none that `passOver` answers true for
+ * is left out, so the repository's next one may open.
  */
-export async function queuedToOpen(sql: postgres.Sql): Promise<QueuedRelease[]> {
+export async function queuedToOpen(
+  sql: postgres.Sql,
+  passOver?: (row: QueuedRelease) => Promise<boolean>,
+): Promise<QueuedRelease[]> {
   const live = await liveProjects(sql)
   const holding = [...IN_FLIGHT, `failed`]
   const rows = await sql<QueuedRelease[]>`
     SELECT id, repo, issue, source, level, recipe, version, head, attempts, since FROM queue_releases r
      WHERE stage = 'queued' AND NOT EXISTS (
        SELECT 1 FROM queue_releases o WHERE o.repo = r.repo AND o.stage IN ${sql(holding)})
-     ORDER BY repo, created_at, id`
-  const seen = new Set<string>()
-  return rows.filter((row) => {
-    if (!live.has(projectOf(row.issue)) || seen.has(row.repo)) return false
-    seen.add(row.repo)
-    return true
-  })
+     ORDER BY repo, version IS NULL, created_at, id`
+  const open = new Map<string, QueuedRelease>()
+  for (const row of rows) {
+    if (!live.has(projectOf(row.issue)) || open.has(row.repo)) continue
+    if (row.version === null && await passOver?.(row)) continue
+    open.set(row.repo, row)
+  }
+  return [...open.values()]
 }
 
 /** {@link BumpSaves} on `queue_releases`, each guarded by the row still being `queued`. */
@@ -533,6 +544,11 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
   let row = r
   const wait = (why: string, line: string) =>
     waitRelease(saves, row, `queued`, ports.now(), why, [line])
+  const held = (version: string | null, why: string) => [
+    `release of ${r.repo}${version === null ? `` : ` ${version}`} held: ${why}`,
+  ]
+  const stopped = await ports.held(r, `queued`)
+  if (stopped !== null) return held(r.version, stopped)
   try {
     checkRepo(r.repo)
     let version = r.version
@@ -602,13 +618,14 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
       // Someone abandoned this very release: `release-stop.ts` then frees its repository.
       if (at.length > 0) throw new FinalStop(`${r.repo}#${at[0].number} was closed unmerged`)
     }
-    const pr = found ? `${r.repo}#${found.number}` : await github.createPull(
-      r.repo,
-      `main`,
-      branch,
-      subject,
-      bumpBody(r.issue, await readFloors(ports.scratch, r, version, branch, head)),
-    )
+    let pr = found && `${r.repo}#${found.number}`
+    if (!pr) {
+      const body = bumpBody(r.issue, await readFloors(ports.scratch, r, version, branch, head))
+      // The bump takes minutes, so a stop may be set since.
+      const why = await ports.held(row, `queued`)
+      if (why !== null) return held(version, why)
+      pr = await github.createPull(r.repo, `main`, branch, subject, body)
+    }
     if (!await saves.opened(r.id, pr, head)) return moved
     return [`${name}: opened ${pr}`]
   } catch (error) {
@@ -623,19 +640,25 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
  */
 export function releaseBumper(
   sql: postgres.Sql,
-  ports: Omit<BumpPorts, `saves` | `now`>,
+  ports: Omit<BumpPorts, `saves` | `held` | `now`>,
   now: () => Date,
 ): ReleaseBumps {
   const saves = sqlBumpSaves(sql, now)
+  const held = releaseHold(sql, now)
   return async () => {
+    const lines: string[] = []
+    const passOver = async (row: QueuedRelease) => {
+      const why = await held(row, `queued`)
+      if (why !== null) lines.push(`release of ${row.repo} held: ${why}`)
+      return why !== null
+    }
     let rows: QueuedRelease[]
     try {
-      rows = await queuedToOpen(sql)
+      rows = await queuedToOpen(sql, passOver)
     } catch (error) {
       return [`releases not read: ${error instanceof Error ? error.message : String(error)}`]
     }
-    const lines: string[] = []
-    for (const row of rows) lines.push(...await openBump({ ...ports, saves, now }, row))
+    for (const row of rows) lines.push(...await openBump({ ...ports, saves, held, now }, row))
     return lines
   }
 }
