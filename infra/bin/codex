@@ -1,4 +1,4 @@
 #!/bin/sh
 # agent-run-account-shim (this marker makes every copy skip the others). A run's `codex`: it
-# refuses a paused account (infra/scripts/account-shim.sh).
+# refuses a paused or spent account (infra/scripts/account-shim.sh).
 . "$(dirname "$(readlink -f "$0")")/../scripts/account-shim.sh"

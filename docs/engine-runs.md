@@ -325,6 +325,13 @@ test fixture (`testing/limit-refusal.ts`) is a reconstruction made before any re
 on the engine's host, and its module says from what. Codex and
 Antigravity runs read their refusals differently ([engine-providers.md](engine-providers.md)).
 
+While that hold lasts, other runs are told: a new lead's brief names the account of its group and
+the reset, and a call to its command line is refused until then ([Inside a run](#inside-a-run)).
+The run's own account is exempt, so the engine's own start of a run on a held account meets the
+provider's answer and ends `limited`. Only a limit met by one of the engine's own runs is recorded:
+a call a lead makes itself that the provider refuses leaves no hold
+(https://github.com/spy4x/issuemill/issues/2345).
+
 A refusal of the sign-in reads the same way and ends `limited` too (spy4x/issuemill#1717): the
 last line that decides is a `result` with `is_error` or an `assistant` message with
 `is_api_error_message`, and `api_error_status` 401 or 403 (a 403 `oauth_org_not_allowed` is
@@ -366,13 +373,16 @@ Every run, the unit and `claude` alike, gets:
   owner's `harness-rules` gh shim is on `PATH`, it still scans each post, once per call.
 - **The account shims beside them.** `infra/bin/codex`, `agy` and `claude-as` exec the real program
   with its arguments, stdin and environment unchanged. Inside a run they first ask the database, at
-  each call, whether the owner [paused the account](engine-pause.md#pause-one-account), and if so
-  print the reason, exit 1 and start nothing. `claude-as <name>` is judged by that account, and
-  `codex` with `CODEX_HOME` at `~/.config/codex-<name>` by `<name>`. Any other `codex`, and every
-  `agy`, is refused while any account of that agent in the group of the run's account is paused.
-  A check that cannot read the run or the database refuses too
+  each call, whether the owner [paused the account](engine-pause.md#pause-one-account) or a
+  [usage limit holds it](#a-refusal-at-the-usage-limit), and if so print the reason, exit 1 and
+  start nothing; a pause's reason wins over a hold's. `claude-as <name>` is judged by that account,
+  and `codex` with `CODEX_HOME` at `~/.config/codex-<name>` by `<name>`. Any other `codex`, and every
+  `agy`, is refused while any account of that agent in the group of the run's account is paused or
+  held. A hold never refuses the run's own account, and a hold after failed leads or a refused
+  sign-in refuses no call. A check that cannot read the run or the database refuses too
   (`infra/scripts/account-shim.sh`, `libs/server/engine-runs/account-call.ts`). A lead's brief also
-  ends with the paused accounts of its group.
+  ends with the accounts of its group that are paused or held at their usage limit, each once, its
+  own only for a pause.
 - **Container removal at the end.** `finish`, however the run ended, removes every container
   labelled with its id (`docker ps -aq --filter label=agent-run=<id>`, then `docker rm -f`). A
   docker that is missing or fails records one error event, `removing containers failed: …`, and

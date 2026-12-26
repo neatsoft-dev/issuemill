@@ -328,12 +328,18 @@ const HOME = `/home/owner`
 
 /**
  * Group A holds `claude-a`, `chatgpt-a`, `chatgpt-spare`, `agy-a` and `ghost` (no sign-in); group
- * B holds `chatgpt-b` and `agy-b`. Calls `body` with `pause`, which pauses an account until `until`.
+ * B holds `chatgpt-b` and `agy-b`. Calls `body` with `pause`, which pauses an account until `until`,
+ * and `hold`, which writes its hold row: a usage limit's unless `kind` says otherwise.
  */
 async function withGroups(
   body: (
     sql: postgres.Sql,
     pause: (account: string, until?: Date | null) => Promise<unknown>,
+    hold: (
+      account: string,
+      until?: Date,
+      kind?: { failuresWaitMs?: number; signIn?: boolean },
+    ) => Promise<unknown>,
   ) => Promise<void>,
 ) {
   await withSchema(async (sql) => {
@@ -383,9 +389,119 @@ async function withGroups(
     await body(sql, (account, until = null) =>
       sql`
         INSERT INTO engine_account_pauses (account, reason, until, updated_by)
-        VALUES (${account}, 'saving quota', ${until}, ${userId})`)
+        VALUES (${account}, 'saving quota', ${until}, ${userId})`, (
+      account,
+      until = after(HOUR),
+      { failuresWaitMs, signIn = false } = {},
+    ) =>
+      sql`
+        INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms, sign_in)
+        VALUES (${account}, ${until}, ${RUN_ID}, ${failuresWaitMs ?? null}, ${signIn})`)
   })
 }
+
+/** The refusal of `command` for `account`, held at its usage limit until `after(HOUR)`. */
+const spent = (command: string, account: string) =>
+  `${command}: A run of ${account} hit its usage limit; it waits until ${after(HOUR).toISOString()}`
+
+/** `CODEX_HOME` of `account`. */
+const folderOf = (account: string) => ({ codexHome: `${HOME}/.config/codex-${account}` })
+
+Deno.test(`a usage-limit hold refuses a call that names its account or could use it, and no other`, async () => {
+  await withGroups(async (sql, _pause, hold) => {
+    await hold(`chatgpt-a`)
+    expect(await answer(sql, `codex`, folderOf(`chatgpt-a`))).toBe(spent(`codex`, `chatgpt-a`))
+    expect(await answer(sql, `claude-as`, { argument: `chatgpt-a` }))
+      .toBe(spent(`claude-as`, `chatgpt-a`))
+    expect(await answer(sql, `codex`)).toBe(spent(`codex`, `chatgpt-a`))
+    expect(await answer(sql, `codex`, folderOf(`chatgpt-spare`))).toBeNull()
+    expect(await answer(sql, `agy`)).toBeNull()
+  })
+})
+
+Deno.test(`a usage-limit hold of an Antigravity account refuses agy and leaves codex allowed`, async () => {
+  await withGroups(async (sql, _pause, hold) => {
+    await hold(`agy-a`)
+    expect(await answer(sql, `agy`)).toBe(spent(`agy`, `agy-a`))
+    expect(await answer(sql, `codex`)).toBeNull()
+  })
+})
+
+Deno.test(`a usage-limit hold that ended, at the call or before it, refuses nothing`, async () => {
+  await withGroups(async (sql, _pause, hold) => {
+    await hold(`chatgpt-a`, NOW)
+    await hold(`agy-a`, after(-HOUR))
+    expect(await answer(sql, `codex`)).toBeNull()
+    expect(await answer(sql, `codex`, folderOf(`chatgpt-a`))).toBeNull()
+    expect(await answer(sql, `agy`)).toBeNull()
+    expect(await answer(sql, `claude-as`, { argument: `chatgpt-a` })).toBeNull()
+  })
+})
+
+Deno.test(`another group's held account is refused when named and leaves a bare codex or agy allowed`, async () => {
+  await withGroups(async (sql, _pause, hold) => {
+    await hold(`chatgpt-b`)
+    await hold(`agy-b`)
+    expect(await answer(sql, `codex`)).toBeNull()
+    expect(await answer(sql, `agy`)).toBeNull()
+    expect(await answer(sql, `claude-as`, { argument: `chatgpt-b` }))
+      .toBe(spent(`claude-as`, `chatgpt-b`))
+  })
+})
+
+Deno.test(`a held account with no sign-in row is refused when claude-as names it`, async () => {
+  await withGroups(async (sql, _pause, hold) => {
+    await hold(`ghost`)
+    expect(await answer(sql, `claude-as`, { argument: `ghost` })).toBe(spent(`claude-as`, `ghost`))
+  })
+})
+
+Deno.test(`an account both paused and held is refused with its pause`, async () => {
+  await withGroups(async (sql, pause, hold) => {
+    await hold(`chatgpt-a`)
+    await pause(`chatgpt-a`)
+    expect(await answer(sql, `codex`)).toBe(paused(`codex`, `chatgpt-a`))
+    expect(await answer(sql, `claude-as`, { argument: `chatgpt-a` }))
+      .toBe(paused(`claude-as`, `chatgpt-a`))
+  })
+})
+
+Deno.test(`the run's own account is never refused for a hold, only for a pause`, async () => {
+  await withGroups(async (sql, pause, hold) => {
+    await sql`UPDATE runs SET account = 'chatgpt-a' WHERE id = ${RUN_ID}`
+    await hold(`chatgpt-a`)
+    expect(await answer(sql, `codex`)).toBeNull()
+    expect(await answer(sql, `codex`, folderOf(`chatgpt-a`))).toBeNull()
+    expect(await answer(sql, `claude-as`, { argument: `chatgpt-a` })).toBeNull()
+    await hold(`chatgpt-spare`)
+    expect(await answer(sql, `codex`)).toBe(spent(`codex`, `chatgpt-spare`))
+    await pause(`chatgpt-a`)
+    expect(await answer(sql, `codex`, folderOf(`chatgpt-a`))).toBe(paused(`codex`, `chatgpt-a`))
+  })
+})
+
+Deno.test(`a hold after failed leads or a refused sign-in refuses nothing`, async () => {
+  await withGroups(async (sql, _pause, hold) => {
+    await hold(`chatgpt-a`, after(HOUR), { failuresWaitMs: HOUR })
+    await hold(`agy-a`, after(HOUR), { signIn: true })
+    expect(await answer(sql, `codex`)).toBeNull()
+    expect(await answer(sql, `codex`, folderOf(`chatgpt-a`))).toBeNull()
+    expect(await answer(sql, `agy`)).toBeNull()
+    expect(await answer(sql, `claude-as`, { argument: `agy-a` })).toBeNull()
+  })
+})
+
+Deno.test(`a call is refused when the holds cannot be read`, async () => {
+  await withGroups(async (sql) => {
+    // The schema is shared with the other tests, so the table is moved aside and put back.
+    await sql`ALTER TABLE engine_account_holds RENAME TO holds_aside`
+    try {
+      expect(await answer(sql, `codex`)).toBe(`codex: cannot tell whether the account is paused`)
+    } finally {
+      await sql`ALTER TABLE holds_aside RENAME TO engine_account_holds`
+    }
+  })
+})
 
 /** What the call `command argument` of the lead run is answered. */
 const answer = (

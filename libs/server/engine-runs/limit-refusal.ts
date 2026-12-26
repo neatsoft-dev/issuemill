@@ -16,7 +16,7 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { LIMIT_HOLD_MS, limitHoldUntil } from "@domain/engine"
+import { LIMIT_HOLD_MS, limitHoldUntil, type Provider } from "@domain/engine"
 import type { RunFilesPort } from "./files.ts"
 import { parse } from "./lines.ts"
 
@@ -141,6 +141,40 @@ export const STDERR_MAX_BYTES = 1024 * 1024
 
 /** How many of the stderr file's last lines a refusal reader gets. */
 export const STDERR_TAIL_LINES = 200
+
+/** An account a usage limit holds until `until`, and its agent, `null` when it has no sign-in. */
+export interface SpentAccount {
+  account: string
+  provider: Provider | null
+  until: Date
+}
+
+/**
+ * The usage-limit holds in force at `now`, by account: of the account `named`, in whatever group,
+ * or without one of the accounts in `own`'s group, where the accounts of no group count as one
+ * group. Holds after failed leads or a refused sign-in are left out. So is `own`, the account of
+ * the asking run: the engine's own start of a run goes through the same check, and a run on a held
+ * account has to meet the provider's answer and end `limited`, not `failed`.
+ */
+export async function readSpentAccounts(
+  sql: postgres.Sql,
+  own: string,
+  now: Date,
+  named: string | null = null,
+): Promise<SpentAccount[]> {
+  const asked = named === null
+    ? sql`a.group_id IS NOT DISTINCT FROM
+        (SELECT group_id FROM account_groups WHERE account = ${own})`
+    : sql`h.account = ${named}`
+  const rows = await sql<SpentAccount[]>`
+    SELECT h.account, e.provider, h.until FROM engine_account_holds h
+      LEFT JOIN engine_accounts e ON e.account = h.account
+      LEFT JOIN account_groups a ON a.account = h.account
+     WHERE h.failures_wait_ms IS NULL AND NOT h.sign_in AND h.until > ${now}
+       AND h.account <> ${own} AND ${asked}
+     ORDER BY h.account`
+  return [...rows]
+}
 
 /**
  * Holds `account` after its provider refused run `runId` at its usage limit at `now`, until the time

@@ -1,8 +1,8 @@
 # Sourced by the `codex`, `agy` and `claude-as` of infra/bin, so `$0` is that file. It execs the
 # real program, the first one of that name on PATH that is no such shim. Inside a run (AGENT_RUN_ID
 # set, even to nothing) it first asks engine-account-call.ts whether the owner paused the account
-# the call would use, and refuses the call if so or if it cannot tell. Variables are set only in
-# subshells: setting one the caller exported would change it for the real program too, so the real
+# the call would use or a usage limit holds it, and refuses the call if so or if it cannot tell.
+# Variables are set only in subshells: setting one the caller exported would change it for the real program too, so the real
 # program's path is kept as `$1`, before the call's own arguments.
 # Design: docs/engine-runs.md, "Inside a run".
 set -- "$(

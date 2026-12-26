@@ -26,7 +26,12 @@ import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { holdOnTwoFailures } from "./failure-pause.ts"
 import { freezeMeter } from "./freeze-meter.ts"
 import { answerStatus, finalStatus } from "./final-status.ts"
-import { holdAccount, type LimitRefusal, readRunRefusal } from "./limit-refusal.ts"
+import {
+  holdAccount,
+  type LimitRefusal,
+  readRunRefusal,
+  readSpentAccounts,
+} from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
 import { type Harness, rulesThenBrief, runProject } from "./harness.ts"
 import { BRIEF_MAX_BYTES } from "./flags.ts"
@@ -380,7 +385,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   const reading = await deps.signIn(agentOf(run).provider, account)
   if (reading.signIn === null) return fail(noSignIn(account, reading.cause))
   const brief = input.mode === RunMode.Lead
-    ? input.brief + await pausedAccounts(deps.sql, account, deps.now())
+    ? input.brief + await unusableAccounts(deps.sql, account, deps.now())
     : input.brief
   try {
     if (!await insertRun(deps.sql, run, input)) return fail(`a lead already runs on ${run.issue}`)
@@ -431,18 +436,30 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
 }
 
 /**
- * What a lead's brief ends with while accounts of its run's group are paused: a section naming
- * them, else nothing. Their command line refuses the call (`infra/scripts/account-shim.sh`).
+ * What a lead's brief ends with while accounts of its run's group are paused, or spent at their
+ * usage limit: a section naming each once, its pause before its hold, else nothing. Their command
+ * line refuses the call (`infra/scripts/account-shim.sh`). The run's own account is named for a
+ * pause only ({@link readSpentAccounts}).
  */
-async function pausedAccounts(sql: postgres.Sql, account: string, now: Date): Promise<string> {
+async function unusableAccounts(sql: postgres.Sql, account: string, now: Date): Promise<string> {
   const pauses = await readGroupAccountPauses(sql, account, now)
-  if (!pauses.length) return ``
-  const lines = pauses.map(({ account, provider, reason, until }) => {
+  const paused = new Set(pauses.map((pause) => pause.account))
+  const spent = (await readSpentAccounts(sql, account, now))
+    .filter((hold) => !paused.has(hold.account))
+  const entries = [
+    ...pauses.map((pause) => ({
+      ...pause,
+      text: pauseHold(pause.account, pause.reason, pause.until?.toISOString() ?? null),
+    })),
+    ...spent.map((hold) => ({ ...hold, text: limitHold(hold.account, hold.until.toISOString()) })),
+  ].sort((a, b) => a.account.localeCompare(b.account))
+  if (!entries.length) return ``
+  const lines = entries.map(({ provider, text }) => {
     const name = provider === null ? `` : `${PROVIDER_NAMES[provider]}: `
-    const text = pauseHold(account, reason, until?.toISOString() ?? null)
     return `- ${name}${text.replace(/\s+/g, ` `)}\n`
   })
-  return `\n\n## Paused accounts\n\nCall none of these accounts: their command line refuses. ` +
+  return `\n\n## Paused or spent accounts\n\n` +
+    `Call none of these accounts: their command line refuses. ` +
     `Pick another reviewer.\n\n${lines.join(``)}`
 }
 

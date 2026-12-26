@@ -37,7 +37,9 @@ the set changes. Remove one of the two folders to offer it again.
   not ended (`engine_account_holds`); a write or lead run is not refused by it, except in a
   [group pool](#group-pools), where holds can leave it no account. The owner's pause of the
   account refuses every run
-  ([engine-pause.md](engine-pause.md#pause-one-account)).
+  ([engine-pause.md](engine-pause.md#pause-one-account)). A usage-limit hold, unlike the other
+  holds, also refuses the account's command line inside runs of other accounts
+  ([engine-runs.md](engine-runs.md#inside-a-run)).
 - Only a Claude Code run can continue another run's session: `start` refuses a Codex or
   Antigravity run with `--resume`.
 

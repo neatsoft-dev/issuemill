@@ -2826,8 +2826,8 @@ Deno.test(`a failure hold that throws in finish leaves the run closed and record
   await withFreshSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
-    await sql`DROP TABLE engine_account_holds`
     const id = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
+    await sql`DROP TABLE engine_account_holds`
     w.env.set(`SERVICE_RESULT`, `exit-code`)
     const { body } = await finish(w.deps, id)
     expect(body).toMatchObject({ success: true, output: { id, status: `failed` } })
@@ -2861,8 +2861,8 @@ Deno.test(`a failure hold that throws for a dead lead is recorded on it and the 
   await withFreshSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
-    await sql`DROP TABLE engine_account_holds`
     const dead = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
+    await sql`DROP TABLE engine_account_holds`
     w.runner.states.set(dead, { alive: false, result: `signal` })
     w.clock.at += 61_000
     expect(await activeRuns(w.deps)).toEqual([])
@@ -4299,15 +4299,20 @@ Deno.test(`a run on a paused account is refused in every mode with the pause's r
   })
 })
 
-/** The prompt file of a run started with `input`, with `codex-b` in another group. */
+/**
+ * The prompt file of a run of `personal` started with `input`, with `codex-b` in another group.
+ * A hold is a usage limit's unless it carries a failure wait or a refused sign-in.
+ */
 async function briefWith(
   input: StartInput,
   pauses: [account: string, until: Date | null][],
+  holds: [account: string, until: Date, failuresWaitMs?: number | null, signIn?: boolean][] = [],
 ): Promise<string | undefined> {
   let brief: string | undefined
   await withSchema(async (sql) => {
     const w = world(sql)
     await accountInGroup(sql, `personal`)
+    await accountInGroup(sql, `spare`)
     await accountInGroup(sql, `codex-a`)
     await accountInGroup(sql, `agy-a`)
     await accountInGroup(sql, `codex-b`, await otherGroup(sql))
@@ -4315,6 +4320,10 @@ async function briefWith(
       ('codex-a', ${Provider.Codex}), ('agy-a', ${Provider.Antigravity}),
       ('codex-b', ${Provider.Codex})`
     for (const [account, until] of pauses) await pauseAccount(sql, account, until)
+    for (const [account, until, failuresWaitMs = null, signIn = false] of holds) {
+      await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms, sign_in)
+        VALUES (${account}, ${until}, ${uuidV7()}, ${failuresWaitMs}, ${signIn})`
+    }
     brief = w.files.text(runFiles(RUNS_DIR, await started(w, input)).prompt)
   })
   return brief
@@ -4334,11 +4343,39 @@ Deno.test(`a lead's brief names the paused accounts of its group, and no others`
   expect(brief).not.toContain(`codex-b`)
 })
 
-Deno.test(`a brief is unchanged by a pause that ended, a pause of another group, none, or a run that is no lead`, async () => {
+Deno.test(`a lead's brief names each spent account of its group once, with its reset`, async () => {
+  const [one, two] = [1, 2].map((hours) => new Date(T0.getTime() + hours * 3_600_000))
+  const brief = await briefWith(LEAD, [[`codex-a`, null]], [
+    [`spare`, two],
+    [`codex-a`, one],
+    [`agy-a`, one],
+    [`codex-b`, one],
+    [`personal`, one],
+  ])
+  expect(brief?.startsWith(`${LEAD.brief}\n\n## Paused or spent accounts\n\n`)).toBe(true)
+  expect(brief?.split(`\n`).filter((line) => line.startsWith(`- `))).toEqual([
+    `- antigravity: A run of agy-a hit its usage limit; it waits until ${one.toISOString()}`,
+    `- codex: codex-a is paused: saving quota; it waits until it is resumed`,
+    `- A run of spare hit its usage limit; it waits until ${two.toISOString()}`,
+  ])
+})
+
+Deno.test(`a brief is unchanged by a pause or hold that does not count, none, or a run that is no lead`, async () => {
+  const later = new Date(T0.getTime() + 3_600_000)
   expect(await briefWith(LEAD, [])).toBe(LEAD.brief)
   expect(await briefWith(LEAD, [[`codex-a`, T0]])).toBe(LEAD.brief)
   expect(await briefWith(LEAD, [[`codex-b`, null]])).toBe(LEAD.brief)
   expect(await briefWith(INPUT, [[`codex-a`, null]])).toBe(INPUT.brief)
+  expect(
+    await briefWith(LEAD, [], [
+      [`codex-a`, T0],
+      [`codex-b`, later],
+      [`personal`, later],
+      [`agy-a`, later, 900_000],
+      [`spare`, later, null, true],
+    ]),
+  ).toBe(LEAD.brief)
+  expect(await briefWith(INPUT, [], [[`codex-a`, later]])).toBe(INPUT.brief)
 })
 
 Deno.test(`group pool passes over paused accounts and returns to the primary when its pause ends or is lifted`, async () => {

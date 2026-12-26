@@ -41,9 +41,9 @@ PATH="$dir/checkout/infra/bin:$dir/bin:$PATH" "$dir/checkout/infra/bin/claude-as
 const quoted = (value: string) => value.includes(`'`) ? `"${value}"` : `'${value}'`
 
 /**
- * Runs `body` against a database of its own holding one running lead and a pause of `work`. A
- * database, not a schema: the shim's script connects with the database's default `search_path`.
- * `claudeAs` calls the run's `claude-as` with those arguments.
+ * Runs `body` against a database of its own holding one running lead, a pause of `work` and a
+ * usage-limit hold of `spent`. A database, not a schema: the shim's script connects with the
+ * database's default `search_path`. `claudeAs` calls the run's `claude-as` with those arguments.
  */
 async function withRun(
   body: (
@@ -114,6 +114,9 @@ async function withRun(
       await sql`
         INSERT INTO engine_account_pauses (account, reason, until, updated_by)
         VALUES ('work', 'saving quota', NULL, ${userId})`
+      await sql`
+        INSERT INTO engine_account_holds (account, until, run_id)
+        VALUES ('spent', '2999-01-01T00:00:00Z', ${RUN_ID})`
     } finally {
       await sql.end({ timeout: 5 })
     }
@@ -140,6 +143,17 @@ Deno.test(`a run's claude-as for a paused account says why and starts nothing`, 
       code: 1,
       stdout: ``,
       stderr: `claude-as: work is paused: saving quota; it waits until it is resumed\n`,
+    })
+  })
+})
+
+Deno.test(`a run's claude-as for a spent account says until when and starts nothing`, async () => {
+  await withRun(async (claudeAs) => {
+    expect(await claudeAs(`spent`, `-p`)).toEqual({
+      code: 1,
+      stdout: ``,
+      stderr:
+        `claude-as: A run of spent hit its usage limit; it waits until 2999-01-01T00:00:00.000Z\n`,
     })
   })
 })
