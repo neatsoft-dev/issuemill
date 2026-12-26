@@ -59,6 +59,11 @@ Deno.test(`the daily report unit allows 15 minutes`, async () => {
   expect(unit).toMatch(/^TimeoutStartSec=15min$/m)
 })
 
+Deno.test(`the daily report unit names no window, so it starts where the last report ended`, async () => {
+  const unit = await Deno.readTextFile(`infra/systemd/issuemill-engine-report.service`)
+  expect(unit).toMatch(/^ExecStart=.* engine:report --store$/m)
+})
+
 Deno.test(`the engine:report task may run gh, gitleaks, git and the run unit's programs and no other`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>

@@ -1,6 +1,6 @@
-# The new engine's daily report (docs/engine-report.md): reads the last 24 hours from the mirror's
-# engine_ tables and the new engine's own runs and queue in this checkout's Postgres, read only,
-# and the open p1-tooling issues with /usr/bin/gh, signed in as the user. --store stores the
+# The new engine's daily report (docs/engine-report.md): reads the time since the last one from the
+# mirror's engine_ tables and the new engine's own runs and queue in this checkout's Postgres, read
+# only, and the open p1-tooling issues with /usr/bin/gh, signed in as the user. --store stores the
 # report in its digests row and the journal; it pushes nothing. Started by the timer of the same
 # name; install and check it as docs/homelab-engine-jobs.md, "The daily report", says.
 [Unit]
@@ -24,7 +24,7 @@ Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 # below logs one line that says so. The token reaches no argument list and no log.
 EnvironmentFile=-%h/.config/issuemill/github.env
 ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/issuemill/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
-ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:report --since 24h --store
+ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:report --store
 ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
 # A digest is lost when the unit is stopped, so this leaves room for one slow day.
 TimeoutStartSec=15min

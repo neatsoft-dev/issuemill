@@ -13,6 +13,7 @@ interface World {
   stored: StoredDigest[]
 }
 
+/** The command's ports over `facts`, with no digest stored before. */
 function world(facts = FULL): World {
   const reads: World[`reads`] = []
   const stored: StoredDigest[] = []
@@ -31,9 +32,58 @@ function world(facts = FULL): World {
         stored.push(digest)
         return Promise.resolve(`digest-${stored.length}`)
       },
+      lastStored: () => Promise.resolve(null),
     },
   }
 }
+
+const HOUR_MS = 3_600_000
+/** `hours` before {@link NOW}. */
+const before = (hours: number) => new Date(NOW.getTime() - hours * HOUR_MS)
+
+Deno.test(`a stored report without --since starts where the last stored one ended`, async () => {
+  const w = world()
+  const asked: Date[] = []
+  w.deps.lastStored = (now) => {
+    asked.push(now)
+    return Promise.resolve(before(50))
+  }
+  expect((await main([`--store`], w.deps)).code).toBe(0)
+  expect(asked).toEqual([NOW])
+  expect(w.reads).toEqual([{ since: before(50), now: NOW }])
+  expect(w.stored.map(({ since, at }) => [since, at])).toEqual([[before(50), NOW]])
+})
+
+Deno.test(`the first stored report covers the last 24 hours`, async () => {
+  const w = world()
+  await main([`--store`], w.deps)
+  expect(w.reads).toEqual([{ since: before(24), now: NOW }])
+})
+
+Deno.test(`--since, or a report that is not stored, does not ask for the last stored one`, async () => {
+  const w = world()
+  w.deps.lastStored = () => Promise.reject(new Error(`asked`))
+  expect((await main([`--store`, `--since`, `6h`], w.deps)).code).toBe(0)
+  expect((await main([], w.deps)).code).toBe(0)
+  expect(w.reads.map(({ since }) => since)).toEqual([before(6), before(24)])
+})
+
+Deno.test(`a last stored report that cannot be read exits with 1 and stores nothing`, async () => {
+  for (
+    const fail of [() => Promise.reject(new Error(`no digests`)), () => {
+      throw new Error(`no digests`)
+    }]
+  ) {
+    const w = world()
+    w.deps.lastStored = fail
+    expect(await main([`--store`], w.deps)).toEqual({
+      code: 1,
+      text: `the report could not be read: no digests`,
+    })
+    expect(w.reads).toEqual([])
+    expect(w.stored).toEqual([])
+  }
+})
 
 Deno.test(`the report of the last 24 hours is printed by default`, async () => {
   const w = world(QUIET)

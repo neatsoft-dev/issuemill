@@ -242,6 +242,8 @@ journalctl --user -u issuemill-engine-dispatcher-failed.service -n 5 --no-pager
 
 A systemd user timer writes the new engine's daily report at 09:00 every day
 ([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row and writes it to the journal; it pushes nothing.
+It covers the time since the last stored report, so the one after a failed run covers that run's
+hours too.
 The unit allows a run 15 minutes.
 
 Install or refresh it:

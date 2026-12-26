@@ -4,7 +4,7 @@ How the new engine records what a run or the owner learned about the flow, and h
 reads those lessons, as the old engine's `agent-run lesson` and `agent-run retro` do
 ([spy4x/ringmaster-prototype#183](https://github.com/spy4x/ringmaster-prototype/issues/183)). Lessons go to the
 engine's own `lessons` table; the mirrored `engine_lessons` stays the old engine's. The morning
-report ([engine-report.md](engine-report.md)) groups the open lessons of both tables. "Time lost"
+report ([engine-report.md](engine-report.md)) groups the open lessons of `lessons` only. "Time lost"
 ([engine-admin-overview.md](engine-admin-overview.md), [spend-page.md](spend-page.md)) counts the
 lessons of both by when they were recorded, open or closed.
 

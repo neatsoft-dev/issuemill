@@ -2828,7 +2828,7 @@ own_done AS MATERIALIZED (
     AND q.project IN (SELECT project FROM queue_projects WHERE NOT shadow)
     AND (q.status = 6 OR (q.status = 3 AND q.reason = 'closed'
       AND (q.merges IS NOT NULL OR q.last_run_status = 2))))
-SELECT d.issue, engine_local_day(d.at) AS day FROM (
+SELECT d.issue, engine_local_day(d.at) AS day, d.at FROM (
   SELECT q.issue, q.updated_at AS at FROM engine_queue q WHERE q.status = 'done'
     AND NOT EXISTS (SELECT 1 FROM own_done o WHERE lower(o.issue) = lower(q.issue))
   UNION ALL

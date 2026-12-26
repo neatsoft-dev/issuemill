@@ -44,7 +44,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:batch`               | Prepares a local branch from selected reviewed PRs ([guide](engine-queue.md#reviewed-batches)) |
 | `engine:dispatch`            | Runs until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, refusing every start while the old engine's unit is active ([guide](engine-queue.md#when-a-pass-runs)) |
 | `engine:shadow-report`       | History: one UTC day of the shadow tick against the old engine's lead starts, per project, from before the old engine went off, read only ([guide](engine-shadow-report.md)) |
-| `engine:report`              | The daily report of the window from the mirror's tables; `--store` stores it; it pushes nothing ([guide](engine-report.md)) |
+| `engine:report`              | The daily report of the window, from both engines' tables; `--store` stores it and starts where the last stored one ended; it pushes nothing ([guide](engine-report.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
 | `engine:update` | Deploys a newer green commit on `origin/main` from the update's own clean clone ([guide](homelab-engine-jobs.md#the-engine-update)) |
 | `engine:cutover` | Moves the live engine from ringmaster-next to Issuemill, or back with `--rollback` ([guide](homelab-engine-jobs.md#cutover-to-issuemill)) |

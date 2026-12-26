@@ -346,13 +346,8 @@ Deno.test(`a renamed repository is shown under its current name in every field t
   const shown = renameDigest(facts, toStore)
   const engineFields = (d: Digest) => [
     d.runs.map(({ name, issue, answer }) => [name, issue, answer?.prs]),
-    d.done.map(({ issue, prs, stepOf, steps, dependents }) => [
-      issue,
-      prs,
-      stepOf,
-      steps,
-      dependents,
-    ]),
+    d.done.map(({ issue, prs, dependents }) => [issue, prs, dependents]),
+    d.needsYou.map(({ issue }) => issue),
     d.blocked.map(({ issue }) => issue),
     d.waiting.map(({ issue, waitsOn, prs }) => [issue, waitsOn, prs]),
     d.redMains,
@@ -386,6 +381,7 @@ Deno.test(`text an agent or a person wrote is quoted word for word`, () => {
     }],
     notes: new Map([[RUNS[1].id, [said]]]),
     done: [{ ...FULL.done[0], title: said, summary: said }],
+    needsYou: [{ kind: `question`, issue: `acme/seed#1`, title: said, reason: said }],
     blocked: [{ issue: `acme/seed#1`, reason: said, runId: null }],
     obstacles: [{ issue: `acme/seed#2`, title: said }],
     paused: said,
@@ -394,8 +390,8 @@ Deno.test(`text an agent or a person wrote is quoted word for word`, () => {
   const shown = renameDigest(facts, toStore)
   expect(shown.standstills).toEqual(facts.standstills)
   expect(shown.runs[0].answer).toEqual(facts.runs[0].answer)
-  expect([shown.notes, shown.blocked, shown.obstacles, shown.paused])
-    .toEqual([facts.notes, facts.blocked, facts.obstacles, facts.paused])
+  expect([shown.notes, shown.needsYou, shown.blocked, shown.obstacles, shown.paused])
+    .toEqual([facts.notes, facts.needsYou, facts.blocked, facts.obstacles, facts.paused])
   expect([shown.done[0].title, shown.done[0].summary]).toEqual([said, said])
 })
 

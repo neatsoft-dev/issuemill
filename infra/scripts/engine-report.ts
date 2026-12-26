@@ -36,7 +36,7 @@ import { readObstacles } from "../../libs/server/engine-report/obstacles.ts"
 import { readDigest } from "../../libs/server/engine-report/read.ts"
 import { readRedMains } from "../../libs/server/engine-report/red-mains.ts"
 import { readStretches } from "../../libs/server/engine-report/standstills.ts"
-import { storeDigest } from "../../libs/server/engine-report/store.ts"
+import { lastDigestAt, storeDigest } from "../../libs/server/engine-report/store.ts"
 import { digestSummary } from "../../libs/server/engine-report/summary.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { getRun } from "../../libs/server/engine-runs/store.ts"
@@ -88,6 +88,7 @@ export function hostReportDeps(
     standstills: (since, now) => readStretches(sql, since, now),
     seedLags: async () => readSeedLags(ghCli(exec), await liveRepos(sql)),
     names: () => readCurrentNames(sql, exec),
+    lastStored: (now) => lastDigestAt(sql, now),
     store: (digest) => storeDigest(sql, digest),
     summarise: (facts) => {
       const engine = hostEngineDeps(sql, env)

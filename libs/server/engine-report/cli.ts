@@ -1,7 +1,8 @@
 /**
  * `engine:report [--since <duration>] [--store]`: the daily report of the window that ends now
- * (docs/engine-report.md). Prints the report's text. `--store` stores it as a `digests` row. It
- * pushes nothing: the owner reads the digest in the panel.
+ * (docs/engine-report.md). Prints the report's text. `--store` stores it as a `digests` row, and
+ * without `--since` its window starts where the last stored one ended, so a night whose report
+ * failed is in the next one. It pushes nothing: the owner reads the digest in the panel.
  *
  * @module
  */
@@ -63,6 +64,8 @@ export interface ReportCliDeps {
    * left out, or when it fails, both keep the registered names. Stored facts always keep them.
    */
   names?(): Promise<Rename>
+  /** When the newest digest stored before `now` was made, `null` for none: see `lastDigestAt`. */
+  lastStored(now: Date): Promise<Date | null>
   /** Stores the digest a `--store` run made and answers its id: see `storeDigest`. */
   store(digest: StoredDigest): Promise<string>
   /**
@@ -84,9 +87,8 @@ export const USAGE =
 
 /** The checked arguments. */
 export interface ReportArgs {
-  /** The window's length as given, such as `24h`. */
-  since: string
-  seconds: number
+  /** The window's length `--since` gives, in seconds; `null` without it. */
+  seconds: number | null
   store: boolean
 }
 
@@ -103,9 +105,11 @@ export function reportArgs(args: readonly string[]): ReportArgs {
     } else if (arg === `--store` || arg === `--since`) throw new Error(`${arg} is given twice`)
     else throw new Error(`unknown argument ${arg.slice(0, 40)}`)
   }
-  const window = since ?? `24h`
-  return { since: window, seconds: parseDuration(window), store }
+  return { seconds: since === undefined ? null : parseDuration(since), store }
 }
+
+/** The window's length without `--since`, when no stored digest says where it starts. */
+const DAY_SEC = 86_400
 
 /**
  * Makes the report and, with `--store`, asks for its summary and stores both. A summary that fails
@@ -123,11 +127,12 @@ export async function main(
     return { code: 2, text: `${(error as Error).message}\n${USAGE}` }
   }
   const now = deps.now()
-  const since = new Date(now.getTime() - parsed.seconds * 1000)
+  let since = new Date(now.getTime() - (parsed.seconds ?? DAY_SEC) * 1000)
   let facts: Digest
   let shown: Digest
   let text
   try {
+    if (parsed.store && parsed.seconds === null) since = await deps.lastStored(now) ?? since
     const [read, obstacles, memory, worktrees, rename] = await Promise.all([
       deps.read(since, now),
       deps.obstacles(),

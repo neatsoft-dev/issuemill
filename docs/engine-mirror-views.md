@@ -142,6 +142,11 @@ Migration `t_2026_12_25_221635_goal_merged_issues.sql` adds `v_goal_merged_issue
 figures read these rows, overall and per group, so both count the same issues on the same engine
 days.
 
+Migration `t_2026_12_26_090458_goal_merged_issues_at.sql` adds the column `at` to
+`v_goal_merged_issues`, the instant `day` comes from, for the daily report's window
+([spy4x/issuemill#2286](https://github.com/spy4x/issuemill/issues/2286)). The rows, `issue`, `day`
+and `v_goal_merged` stay as they were.
+
 Three functions give SQLite's results:
 
 - `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.

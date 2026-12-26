@@ -159,8 +159,6 @@ export const FULL: Digest = {
       title: `Budget screen`,
       prs: [`https://github.com/acme/shop/pull/41`],
       summary: `Merged the budget screen.\nAll green.`,
-      stepOf: null,
-      steps: [],
       dependents: [`acme/shop#12`],
     },
     {
@@ -168,8 +166,6 @@ export const FULL: Digest = {
       title: `Split: import CSV`,
       prs: [],
       summary: null,
-      stepOf: null,
-      steps: [`acme/shop#21`, `acme/shop#22`],
       dependents: [],
     },
     {
@@ -177,8 +173,6 @@ export const FULL: Digest = {
       title: `Import CSV: parse`,
       prs: [],
       summary: null,
-      stepOf: `acme/shop#20`,
-      steps: [],
       dependents: [],
     },
     {
@@ -186,10 +180,12 @@ export const FULL: Digest = {
       title: `Plain feature`,
       prs: [],
       summary: null,
-      stepOf: null,
-      steps: [],
       dependents: [],
     },
+  ],
+  needsYou: [
+    { kind: `decision`, issue: `acme/shop#11`, title: `Pick a chart library`, reason: `` },
+    { kind: `blocked`, issue: `acme/shop#14`, title: `Export`, reason: `No\naccess` },
   ],
   blocked: [
     {
@@ -258,6 +254,7 @@ export const QUIET: Digest = {
   runs: [],
   notes: new Map(),
   done: [],
+  needsYou: [],
   blocked: [],
   waiting: [],
   lessons: [],

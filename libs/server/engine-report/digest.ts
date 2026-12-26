@@ -55,7 +55,7 @@ export interface ReportRun {
   answer: RunAnswer | null
 }
 
-/** A done queue issue, with its relations from `engine_issue_links`. */
+/** A merged issue, as the dashboard counts them (`v_goal_merged_issues`). */
 export interface DoneItem {
   issue: string
   title: string
@@ -63,10 +63,6 @@ export interface DoneItem {
   prs: string[]
   /** The summary its last run wrote, or `null`. */
   summary: string | null
-  /** The split issue this one is a later step of (its `step_of` link), or `null`. */
-  stepOf: string | null
-  /** The later steps whose `step_of` link names this issue, the split's first step. */
-  steps: string[]
   /** The queue issues, except dropped ones, that are blocked by this one. */
   dependents: string[]
 }
@@ -82,6 +78,16 @@ export interface BlockedItem {
 export interface WaitingItem extends BlockedItem {
   waitsOn: string[]
   prs: string[]
+}
+
+/** One row of the Now page's "Needs you" list: a question, a blocked issue or another ask. */
+export interface NeedsYouItem {
+  /** An ask's kind (`decision`, `question`, `manual`, …), or `blocked` for a queue item. */
+  kind: string
+  issue: string | null
+  title: string
+  /** An ask's context or why the issue is blocked; empty for a decision. */
+  reason: string
 }
 
 /** One kind of open lesson: how many, their total cost, and the newest one's text and run. */
@@ -116,6 +122,8 @@ export interface Digest {
   done: DoneItem[]
   blocked: BlockedItem[]
   waiting: WaitingItem[]
+  /** What waits unanswered on the owner when the report is made, oldest first, whatever the window. */
+  needsYou: NeedsYouItem[]
   lessons: LessonKind[]
   slow: SlowStep[]
   /** Open `p1-tooling` issues in every repository of the owner's; `null` when gh could not list them. */
@@ -241,20 +249,6 @@ export function goalText(span: string, merged: number, micros: number): string {
   return `Merged issues per $100, ${span}: ${value} (${merged} merged for ${dollars(micros)})`
 }
 
-/**
- * How a done issue counts: a feature when no queue issue waits on it (so a split's last step is a
- * feature and a step), a split step when it has a `step_of` link either way, and a dependency
- * when something waits on it and it is no split step.
- */
-export function doneKind(item: DoneItem): { feature: boolean; step: boolean; dependency: boolean } {
-  const step = item.stepOf !== null || item.steps.length > 0
-  return {
-    feature: item.dependents.length === 0,
-    step,
-    dependency: !step && !!item.dependents.length,
-  }
-}
-
 /** A lesson kind's count and cost, as `3 open, 40 min, 5000 tokens`. */
 function lessonCost(kind: LessonKind): string {
   return [
@@ -345,11 +339,11 @@ function spend(d: Digest): string[] {
     goalText(`this window`, d.done.length, windowMicros),
   ]
   if (d.done.length > 0) {
-    const kinds = d.done.map(doneKind)
-    const count = (key: keyof ReturnType<typeof doneKind>) => kinds.filter((k) => k[key]).length
+    // A done issue that a queue issue waited on is a dependency, any other a feature.
+    const features = d.done.filter((item) => item.dependents.length === 0).length
     out.push(
-      `Done: ${d.done.length} issues: ${count(`feature`)} features, ${count(`step`)} split steps, ${
-        count(`dependency`)
+      `Done: ${d.done.length} issues: ${features} features, ${
+        d.done.length - features
       } dependencies`,
     )
   }
@@ -569,8 +563,6 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
       ...item,
       issue: rename(item.issue),
       prs: all(item.prs),
-      stepOf: maybe(item.stepOf),
-      steps: all(item.steps),
       dependents: all(item.dependents),
     })),
     blocked: d.blocked.map((item) => ({ ...item, issue: rename(item.issue) })),
@@ -580,6 +572,7 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
       waitsOn: all(item.waitsOn),
       prs: all(item.prs),
     })),
+    needsYou: d.needsYou.map((item) => ({ ...item, issue: maybe(item.issue) })),
     ...d.redMains
       ? {
         // After ` is held: ` comes the queue's reason, which can quote an agent (`fixLine`).

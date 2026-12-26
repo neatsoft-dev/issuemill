@@ -11,22 +11,28 @@ from this instance as well:
   file and reaches this report only through the mirror, while a run the new engine starts is only in
   `runs`. A run in both counts once, as the new engine's row. The starter records a follow-up
   run's cause in `runs.cause` ([engine-queue.md](engine-queue.md#when-a-pass-runs)), so those runs
-  count in the follow-up line. The new engine has no child runs, so its runs add nothing to the
-  deadline-request line; a run that hit its deadline counts as timed out.
-- **The new engine's queue** (`queue_items`) joins the mirrored queue for its projects live in the
-  window only: a project in shadow mode starts nothing, so its items are only what the tick would
-  have done. A project counts as live in the window when it is live now or the tick recorded a
+  count in the follow-up line.
+- **The merged issues** are the ones the dashboard counts, the rows of `v_goal_merged_issues`
+  whose time (`at`) is in the window ([engine-mirror-views.md](engine-mirror-views.md)), so the
+  report of a whole engine day names as many as the dashboard's chart. An issue dropped as closed
+  after its work merged counts, and one of a project in shadow mode now does not. An issue's time is
+  when its last pull request merged, and it is a row only once its queue item settled. So when a
+  report is made between the two, the issue belongs to that report's window, as on the dashboard,
+  and no stored report lists it. The PRs and the summary of an issue come from the lead run that
+  settled it: the last lead run on its issue that ended by the item's last change, else the last
+  one that ended before the report's end. A later read-only or failed run does not hide them.
+- **What waits on the owner** is what "Needs you" on Now lists without an answer
+  ([engine-asks.md](engine-asks.md)), as of when the report is made, however old. Only the
+  [summary](#the-summary) and the stored `facts` (`needsYou`) have it.
+- **The new engine's queue** (`queue_items`) joins the mirrored queue's blocked and waiting issues
+  for its projects live in the window only: a project in shadow mode starts nothing, so its items
+  are only what the tick would have done. A project counts as live in the window when it is live now or the tick recorded a
   start, continue or plan for it in the window, which it does only off shadow mode, so a project
   set back to shadow keeps its earlier rows. An
   issue the new engine worked in the window (waiting, claimed, blocked or done) shows once, as the
-  new engine's row. A queued or dropped row is only the tick's plan, so the mirror's row stays: an
-  issue the old engine finished, which the tick then dropped, still counts as merged. A done item
-  keeps no run,
-  so its PRs and summary come from the lead run that settled it: the last lead run on its issue
-  that ended by the item's last change, else the last one that ended before the report's end. A
-  later read-only or failed run does not hide them.
-- **The new engine's lessons** (`lessons`) join the old engine's (`engine_lessons`): each kind's
-  open lessons of both count together, its newest detail shown.
+  new engine's row. A queued or dropped row is only the tick's plan, so the mirror's row stays.
+- **The open lessons** are this engine's (`lessons`), by kind with the newest detail shown. The old
+  engine is off, so nobody closes its lessons (`engine_lessons`) any more, and they are left out.
 - **The tick's load holds** (`tick_load_holds`) join the mirrored ones while a project is live in
   the window. A tick hold within 5 minutes of a mirrored one is the same load, seen by both
   engines, and counts once, as the mirror's.
@@ -44,15 +50,18 @@ The report goes to no push: the owner reads it in the panel ([The push](#the-pus
 ```sh
 deno task engine:report
 deno task engine:report --since 6h
-deno task engine:report --since 24h --store
+deno task engine:report --store
 ```
 
-| Flag                 | What it does                                             | Default |
-| -------------------- | -------------------------------------------------------- | ------- |
-| `--since <duration>` | The window, ending now: `90`, `90s`, `30m`, `2h` or `1d` | `24h`   |
-| `--store`            | Stores the report as a `digests` row                     | off     |
+| Flag                 | What it does                                             | Default   |
+| -------------------- | -------------------------------------------------------- | --------- |
+| `--since <duration>` | The window, ending now: `90`, `90s`, `30m`, `2h` or `1d` | see below |
+| `--store`            | Stores the report as a `digests` row                     | off       |
 
-The window is 1 second to 7 days. A bad argument (`--ntfy` too, which is gone) exits with 2 and
+Without `--since`, a `--store` run's window starts where the last stored report ended (the newest
+`at` in `digests`), however long ago, so the report after a failed one covers its hours too. With
+no stored report yet, or without `--store`, the window is the last 24 hours. A `--since` window is
+1 second to 7 days. A bad argument (`--ntfy` too, which is gone) exits with 2 and
 reads nothing; a failed read exits with 1 and stores nothing.
 
 ## What is stored
@@ -97,19 +106,19 @@ window's runs ended:
 - `Follow-up runs: merge 4 ($3.10, median wait 12 min), conflict 2 ($1.05)`, when the tick started
   any: by cause, the most expensive first. The wait runs from the end of the issue's previous
   top-level lead run of either engine to the follow-up's start, and a run with no such lead run
-  has no wait.
+  has no wait. A new-engine run's cost is its estimate until its cost is known.
 - `Deadline: 2 lead runs ended at their deadline, $4.00`, when there are any: top-level lead runs
-  that timed out, or that parked when their latest stop request since their last launch was the
-  deadline's.
+  that timed out, or that parked after the deadline asked them to wrap up. For a mirrored run, that
+  is when its latest stop request since its last launch was the deadline's.
 
 Then, in this order, each section only when it has something:
 
-1. **Achievements**: the queue issues done in the window, under one `<repo>:` header per
+1. **Achievements**: the issues merged in the window, under one `<repo>:` header per
    repository (the one with the most first), each as `#<n> <title>` with the first sentence of its
    last run's summary under it, then the runs' good news. `- none` when there is neither.
 2. **Spend**: today's spend against the sum of the group limits
    ([Daily dollar limits](engine-budget.md)), the window's, the merged issues per $100,
-   and how many done issues were features, split steps and dependencies.
+   and how many done issues were features and dependencies.
 3. **Failures**: failed, timed-out, over-budget and out-of-turns runs, and the blocked issues.
 4. **Waiting**: the waiting issues with their PRs and what they wait on. A blocker the database
    knows is closed reads `spy4x/seed#4 (closed)`: it is done in either queue, or a link recorded it
@@ -175,10 +184,12 @@ the report's own line.
 ## The summary
 
 Before it stores the digest, a `--store` run asks a cheap model for three to five plain sentences:
-what was merged and spent, every item waiting on the owner by its issue (or exactly "Nothing waits
-on you."), the failures and blocked items, and the biggest bottleneck. The model reads the digest's
-facts without the run list, each list capped at 10 items (5 for lessons and slow steps) with a count
+what was merged and spent, every listed item waiting on the owner by its issue (or exactly "Nothing
+waits on you."), the failures and blocked items, and the biggest bottleneck. The model reads the
+digest's facts without the run list, each list capped at 10 items (5 for lessons and slow steps) with a count
 of the rest, and each agent text cut to 300 characters (`libs/server/engine-report/summary.ts`).
+What waits on the owner is listed with agents' questions first, then blocked issues, other asks and
+his own GitHub chores, the oldest first in each.
 
 The call is a read run named `digest-summary` on Haiku, started through the run lifecycle as the
 retro is, so it shows on the Runs page with its cost. Its own page opens only for those who may read
@@ -198,7 +209,7 @@ There is none. The owner asked on 2026-12-17 that the digest not go to his phone
 from him, and a push that needs nothing teaches him to ignore the ones that do. The digest is
 stored and read on `/digests`, and `ENGINE_PUSHES_LIVE` does not matter to it.
 
-The daily unit runs `engine:report --since 24h --store` at 09:00 local time
+The daily unit runs `engine:report --store` at 09:00 local time
 (`infra/systemd/issuemill-engine-report.timer`, missed runs caught up on boot):
 [install and enable it](homelab-engine-jobs.md#the-daily-report).
 
