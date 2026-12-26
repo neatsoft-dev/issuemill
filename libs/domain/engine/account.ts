@@ -253,8 +253,8 @@ export interface AccountWeek {
 
 /**
  * One account's activity on the engine day of the read (`…Today`) and in the 7 × 24 hours before
- * it (`…7`): both engines' runs started, the distinct PRs of its runs that ended done, by when they
- * ended, and what its runs cost in micros, each at its cost or, without one, at its estimate.
+ * it (`…7`): both engines' runs started, the distinct merged PRs its new-engine runs name, by when
+ * they merged, and what its runs cost in micros, each at its cost or, without one, at its estimate.
  */
 export interface AccountStats {
   runsToday: number

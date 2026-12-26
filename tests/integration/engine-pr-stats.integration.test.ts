@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { compareTables } from "@server/engine-mirror/compare.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
 import { PR_STATS_TABLE } from "@server/engine-mirror/tables.ts"
@@ -302,9 +303,11 @@ Deno.test("never-read PRs go first by first link then URL in byte order, then th
     await linkPr(sql, `o/r`, 3, 5, `${SESSION}:a`)
     // The same minute: `O` (0x4F) before `o` (0x6F) by bytes. The image's default collation sorts
     // by bytes too, so the column takes ICU's, which puts `o/r/pull/4` first, as glibc's would. The
-    // views over the column go first; this schema is thrown away.
+    // views over the column go first (not v_run_prs, which the refresh reads); this schema is
+    // thrown away.
     await sql`DO $$ DECLARE v record; BEGIN
-      FOR v IN SELECT viewname FROM pg_views WHERE schemaname = current_schema() LOOP
+      FOR v IN SELECT viewname FROM pg_views
+        WHERE schemaname = current_schema() AND viewname <> 'v_run_prs' LOOP
         EXECUTE format('DROP VIEW IF EXISTS %I CASCADE', v.viewname);
       END LOOP; END $$`
     await sql`ALTER TABLE engine_session_prs ALTER COLUMN url TYPE TEXT COLLATE "und-x-icu"`
@@ -633,7 +636,8 @@ Deno.test("main CI breaks a tie of merge times by URL in byte order", async () =
     // The same merge time: `O` (0x4F) before `o` (0x6F) by bytes. The column takes ICU's collation,
     // which puts `o` first, so only `COLLATE "C"` gives the bytes' order; the views go first.
     await sql`DO $$ DECLARE v record; BEGIN
-      FOR v IN SELECT viewname FROM pg_views WHERE schemaname = current_schema() LOOP
+      FOR v IN SELECT viewname FROM pg_views
+        WHERE schemaname = current_schema() AND viewname <> 'v_run_prs' LOOP
         EXECUTE format('DROP VIEW IF EXISTS %I CASCADE', v.viewname);
       END LOOP; END $$`
     await sql`ALTER TABLE engine_pr_stats ALTER COLUMN url TYPE TEXT COLLATE "und-x-icu"`
@@ -678,5 +682,95 @@ Deno.test("a main CI refresh that cannot read its table reports the error", asyn
     expect(result.success).toBe(false)
     expect(result.error).toContain(`engine_pr_stats`)
     expect(result.output).toEqual({ stored: 0, changed: 0 })
+  })
+})
+
+/** A run of the new engine with `result`, ended `ended` (`null`: still running). */
+async function runNaming(
+  sql: postgres.Sql,
+  result: postgres.JSONValue,
+  ended: Date | null = at(0),
+) {
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, result)
+    VALUES (${uuidV7()}, 'lead', 3, 'opus', 'medium', '/home/me/sync/code', 600, 1000000, 10,
+      ${at(0)}, ${ended}, ${ended === null ? 1 : 3}, ${sql.json(result)})`
+}
+
+const daysBefore = (days: number) => new Date(at(0).getTime() - days * 24 * 3600_000)
+
+const storedRows = async (sql: postgres.Sql) =>
+  await sql`SELECT url, state FROM engine_pr_stats ORDER BY url COLLATE "C"`
+
+Deno.test("a PR only a run names, with no transcript link, gets its state from GitHub", async () => {
+  await withSchema(async (sql) => {
+    await runNaming(sql, { prs: [`https://github.com/o/r/pull/1`], merge: [{ pr: `o/r#2` }] })
+    const calls: string[] = []
+    await refresh(sql, gh({ "o/r#1": OPEN, "o/r#2": OPEN }, calls), 10)
+    expect(calls).toEqual([`o/r#1`, `o/r#2`])
+    expect(await storedRows(sql)).toEqual([
+      { url: `https://github.com/o/r/pull/1`, state: `OPEN` },
+      { url: `https://github.com/o/r/pull/2`, state: `OPEN` },
+    ])
+  })
+})
+
+Deno.test("after 14 days a run's PR is followed only when its stored state is not final", async () => {
+  await withSchema(async (sql) => {
+    await runNaming(sql, { prs: [`o/r#1`, `o/r#2`] }, daysBefore(15))
+    await runNaming(sql, { prs: [`o/r#3`] }, daysBefore(13))
+    await sql`INSERT INTO engine_pr_stats (url, repo, number, state, checked_at)
+      VALUES ('https://github.com/o/r/pull/2', 'o/r', 2, 'OPEN', ${daysBefore(15)})`
+    const calls: string[] = []
+    await refresh(sql, gh({}, calls), 10)
+    expect(calls).toEqual([`o/r#3`, `o/r#2`])
+  })
+})
+
+Deno.test("a PR named by a session and runs in other letter cases is read once", async () => {
+  await withSchema(async (sql) => {
+    await linkPr(sql, `o/r`, 1, 1)
+    await runNaming(sql, { prs: [`O/R#1`], merge: [{ pr: `https://github.com/o/R/pull/1` }] })
+    await runNaming(sql, { prs: [`O/r#2`] })
+    await sql`INSERT INTO engine_pr_stats (url, repo, number, state, checked_at)
+      VALUES ('https://github.com/o/r/pull/2', 'o/r', 2, 'OPEN', ${daysBefore(1)})`
+    const calls: string[] = []
+    await refresh(sql, gh({ "o/r#1": OPEN, "O/r#2": OPEN }, calls), 10)
+    expect(calls).toEqual([`o/r#1`, `O/r#2`])
+    expect(await storedRows(sql)).toEqual([
+      { url: `https://github.com/o/r/pull/1`, state: `OPEN` },
+      { url: `https://github.com/o/r/pull/2`, state: `OPEN` },
+    ])
+  })
+})
+
+Deno.test("a final stored PR is not read again when a run spells it in another case", async () => {
+  await withSchema(async (sql) => {
+    await mergedRow(sql, 1, at(0))
+    await runNaming(sql, { prs: [`O/R#1`] })
+    const calls: string[] = []
+    await refresh(sql, gh({}, calls), 120)
+    expect(calls).toEqual([])
+    expect(await storedRows(sql)).toHaveLength(1)
+  })
+})
+
+Deno.test("a running run's PRs are not read", async () => {
+  await withSchema(async (sql) => {
+    await runNaming(sql, { prs: [`o/r#1`] }, null)
+    const calls: string[] = []
+    await refresh(sql, gh({}, calls), 10)
+    expect(calls).toEqual([])
+  })
+})
+
+Deno.test("untrusted repository text from a run reaches no gh call and stops no pass", async () => {
+  await withSchema(async (sql) => {
+    // Too long for the url key's index, in text that does not compress.
+    const long = Array.from({ length: 200 }, () => uuidV7()).join(``)
+    await runNaming(sql, { prs: [`--web/x#1`, `o/${long}#1`, `o/r#0`, `o/r#3`] })
+    const calls: string[] = []
+    await refresh(sql, gh({ "o/r#3": OPEN }, calls), 10)
+    expect(calls).toEqual([`o/r#3`])
   })
 })

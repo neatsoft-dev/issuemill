@@ -3,7 +3,8 @@
 The transcript import reads Claude Code's session transcripts into this instance's Postgres, so the
 dashboard's spend, sessions and tool calls come from the new engine. It replaces the old engine's
 `agent-import.ts` row for row: it only reads the transcripts, then asks GitHub for the state of the
-PRs they link ([PR stats](#pr-stats)) and for the CI of their merge commits ([Main CI](#main-ci)).
+PRs they link and the engine's runs name ([PR stats](#pr-stats)), and for the CI of their merge
+commits ([Main CI](#main-ci)).
 
 **You need:** this instance's Postgres with its migrations applied, reached directly rather than
 through PgBouncer, read access to `~/.claude/projects`, and `gh` signed in to GitHub.
@@ -26,8 +27,8 @@ One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homela
    is stored only once the file is read to its end, so a pass stopped between two chunks leaves the
    rest for the next one. An unfinished last line waits for the next pass.
 6. Links each subagent to the session whose tool call spawned it, else to its main session.
-7. Reads up to 50 linked PRs from GitHub into `engine_pr_stats`, each open one at most once an
-   hour ([PR stats](#pr-stats)), then the
+7. Reads up to 50 linked or run-named PRs from GitHub into `engine_pr_stats`, each open one at most
+   once an hour ([PR stats](#pr-stats)), then the
    CI state of up to 50 recent merges ([Main CI](#main-ci)), still under the lock.
 8. Announces on `engine_change` when it changed rows, as the mirror does
    ([engine-mirror.md](engine-mirror.md#change-notifications)).
@@ -48,7 +49,7 @@ right after another one changes nothing.
 | `engine_tool_calls`       | `tool_use` block       | Kept; a `tool_result` sets its end, error, output (cut to 16 KiB) and `duration_ms`                      |
 | `engine_session_prs`      | `pr-link` line         | Kept as it is                                                                                            |
 | `engine_transcript_files` | transcript file        | Offset and modification time take the new value                                                          |
-| `engine_pr_stats`         | linked PR              | `checked_at` takes the new time; the fields read from GitHub take its values, or keep theirs when it failed |
+| `engine_pr_stats`         | linked or run-named PR | `checked_at` takes the new time; the fields read from GitHub take its values, or keep theirs when it failed |
 
 Triggers on `engine_api_calls` keep `engine_api_call_bins`, each session's calls and cost per 15
 minutes, equal to the calls through every write. The overview's daily spend sums those bins.
@@ -96,12 +97,20 @@ again on every pass until it ends.
 ## PR stats
 
 After the transcripts, the pass reads the state, merge time, size, title and merge commit of
-linked PRs with
+those PRs with
 `gh pr view <number> --repo <repo> --json state,mergedAt,additions,deletions,title,mergeCommit`,
 as the old engine did (`libs/server/engine-import/pr-stats.ts`):
 
-- It reads up to 50 PRs of `engine_session_prs` that are not MERGED or CLOSED in
-  `engine_pr_stats`. Those two states are final, so a merged PR is never asked about again.
+- It reads up to 50 PRs that are not MERGED or CLOSED in `engine_pr_stats`. Those two states are
+  final, so a merged PR is never asked about again.
+- The PRs are those the transcripts link (`engine_session_prs`) and those the new engine's runs
+  name (`v_run_prs`: `result.prs` and `result.merge`, as `https://github.com/owner/repo/pull/n` or
+  `owner/repo#n`). A PR only a run names is read when such a run ended in the last 14 days, or when
+  it has a stored row that is not final, so an open PR is still followed after that. A PR only
+  running runs name, with no stored row, waits until one ends.
+- A PR is read once a pass, whatever letter case or source names it: its stored row keeps its URL,
+  else the first session link's URL is used, else one built from the run's text. It counts as
+  linked at the session link's time, or without one at the first run's end.
 - A PR read before, open or left without a state by a failed read, is read again only when its
   `checked_at` is an hour old or older. The old engine read every open PR on each pass, so PRs
   left open cost a `gh` call every 10 minutes forever.

@@ -50,8 +50,8 @@ export interface ImportOptions {
   /** Bytes per chunk; tests make it small. */
   chunkBytes?: number
   /**
-   * Runs `gh`. When given, the pass ends by reading linked PRs (`pr-stats.ts`), then the CI state
-   * of recent merges (`main-ci.ts`), from GitHub.
+   * Runs `gh`. When given, the pass ends by reading linked and run-named PRs (`pr-stats.ts`), then
+   * the CI state of recent merges (`main-ci.ts`), from GitHub.
    */
   gh?: Gh
   /** Milliseconds one `gh` call may take; tests make it small. */

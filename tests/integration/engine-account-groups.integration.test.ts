@@ -401,6 +401,12 @@ Deno.test(`a run of another group's account never counts in this group's numbers
       VALUES (${uuidV7()}, 'old lead', 3, 'opus', 'medium', '/home/u/sync/code', 'acme/clientapp#2',
         10800, 100000000, 99999, '[]', ${NOW}, ${NOW}, 'done', 7000000,
         ${sql.json({ prs: [`https://github.com/acme/clientapp/pull/2`] })})`
+    // All three PRs merged; the old run's names no account, so it counts for none.
+    for (const [repo, number] of [[`shop`, 1], [`clientapp`, 1], [`clientapp`, 2]] as const) {
+      await sql`INSERT INTO engine_pr_stats (url, repo, number, state, merged_at, checked_at)
+        VALUES (${`https://github.com/acme/${repo}/pull/${number}`}, ${`acme/${repo}`}, ${number},
+          'MERGED', ${NOW}, ${NOW})`
+    }
     const stats = async (group: string) => {
       const scope = await readSelectedScope(app, admin, UserRole.ADMIN, group)
       const read = await readProjectList(app, NOW, scope!.rows, scope!.choices)
@@ -428,8 +434,8 @@ Deno.test(`a run of another group's account never counts in this group's numbers
       client: {
         runsToday: 2,
         runs7: 2,
-        mergedToday: 2,
-        merged7: 2,
+        mergedToday: 1,
+        merged7: 1,
         spendTodayMicros: 16_000_000,
         spend7Micros: 16_000_000,
       },

@@ -1,23 +1,18 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { type AccountRun, accountStats } from "./account-stats.ts"
+import { type AccountMerged, type AccountRun, accountStats } from "./account-stats.ts"
 
 // `shop` runs on account A, `stray` on none.
 const ACCOUNTS = new Map([[`shop`, `A`]])
 
-/** A new engine's run of A that started and ended done today, naming PR u1, at $2. */
+/** A new engine's run of A that started today, at $2. */
 const run = (over: Partial<AccountRun> = {}): AccountRun => ({
   account: `A`,
   issue: `acme/shop#1`,
   cwd: `/home/u/sync/code/shop`,
   micros: `2000000`,
   startedToday: true,
-  started7: true,
-  done: true,
-  endedToday: true,
-  ended7: true,
-  prs: [`u1`],
   ...over,
 })
 
@@ -30,57 +25,32 @@ const ZERO = {
   spend7Micros: 0,
 }
 
-const statsOf = (runs: AccountRun[], names = [`A`]) => accountStats(names, runs, ACCOUNTS)
+const statsOf = (runs: AccountRun[], names = [`A`], merged: AccountMerged[] = []) =>
+  accountStats(names, runs, ACCOUNTS, merged)
 
 describe(`accountStats`, () => {
-  it(`counts a done run of today in every today and 7-day number`, () => {
-    expect(statsOf([run()]).get(`A`)).toEqual({
+  it(`counts a run of today in the today and 7-day numbers, with the merged PRs given`, () => {
+    expect(statsOf([run()], [`A`], [{ account: `A`, today: 1, week: 3 }]).get(`A`)).toEqual({
       runsToday: 1,
       runs7: 1,
       mergedToday: 1,
-      merged7: 1,
+      merged7: 3,
       spendTodayMicros: 2_000_000,
       spend7Micros: 2_000_000,
     })
   })
 
-  it(`counts a run that started 3 days ago and ended yesterday in the 7-day numbers only`, () => {
-    const old = run({ startedToday: false, endedToday: false })
-    expect(statsOf([old]).get(`A`)).toEqual({
+  it(`counts a run that started 3 days ago in the 7-day numbers only`, () => {
+    expect(statsOf([run({ startedToday: false })]).get(`A`)).toEqual({
       ...ZERO,
       runs7: 1,
-      merged7: 1,
       spend7Micros: 2_000_000,
     })
   })
 
-  it(`counts a run that started 8 days ago and ended done today only in the merged numbers`, () => {
-    const late = run({ startedToday: false, started7: false })
-    expect(statsOf([late]).get(`A`)).toEqual({ ...ZERO, mergedToday: 1, merged7: 1 })
-  })
-
-  it(`counts a run that started and ended 8 days ago nowhere`, () => {
-    const gone = run({ startedToday: false, started7: false, endedToday: false, ended7: false })
-    expect(statsOf([gone]).get(`A`)).toEqual(ZERO)
-  })
-
-  it(`counts a run that did not end done in runs and spend, but not its PRs as merged`, () => {
-    const failed = run({ done: false, prs: [`u2`] })
-    expect(statsOf([failed]).get(`A`)).toEqual({
-      ...ZERO,
-      runsToday: 1,
-      runs7: 1,
-      spendTodayMicros: 2_000_000,
-      spend7Micros: 2_000_000,
-    })
-  })
-
-  it(`counts a PR two done runs name once`, () => {
-    expect(statsOf([run(), run()]).get(`A`)).toMatchObject({
-      runsToday: 2,
-      mergedToday: 1,
-      merged7: 1,
-    })
+  it(`gives merged PRs of an account not listed to no account`, () => {
+    const stats = statsOf([], [`A`], [{ account: `B`, today: 1, week: 1 }])
+    expect(stats).toEqual(new Map([[`A`, ZERO]]))
   })
 
   it(`never counts a run of another account in this one's numbers`, () => {
@@ -90,7 +60,7 @@ describe(`accountStats`, () => {
   })
 
   it(`counts an old engine's run for its project's account`, () => {
-    expect(statsOf([run({ account: null })]).get(`A`)).toMatchObject({ runsToday: 1, merged7: 1 })
+    expect(statsOf([run({ account: null })]).get(`A`)).toMatchObject({ runsToday: 1, runs7: 1 })
   })
 
   it(`counts an old engine's run of a project with no account for no account`, () => {
@@ -117,9 +87,5 @@ describe(`accountStats`, () => {
 
   it(`gives an account with no runs all zeros`, () => {
     expect(statsOf([], [`A`, `C`])).toEqual(new Map([[`A`, ZERO], [`C`, ZERO]]))
-  })
-
-  it(`reads a malformed PR list as no PRs`, () => {
-    expect(statsOf([run({ prs: `u1` })]).get(`A`)).toMatchObject({ mergedToday: 0, merged7: 0 })
   })
 })

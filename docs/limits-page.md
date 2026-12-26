@@ -174,17 +174,22 @@ reads as a deleted account. Of two rows at the same instant the higher id wins.
 An older server sends no `changes`, and the page then shows no line. Each save is one request; the page's savers are made when it opens and dropped when it
 closes, so a save still on its way never reports on the next page.
 
-Each account carries `stats`, its numbers, from one query over both engines' runs for every account
-at once (`readAccountRuns` and `accountStats`, `libs/server/engine-overview/account-stats.ts`,
-called by `readAccountUsage`). A new engine's run counts for the account it signed in as. An old
-engine's run, whose table names no account, counts for its project's account now, and for none when
-that project has none. Runs and spend count by when the run started: "today" is the engine day
-(`engine_local_day`, as the group spend counts it), "7 days" the 7 × 24 hours before the read. Spend
-is a run's cost or, for a new engine's run without one, its estimate, as the group spend reads it.
-A run ends done once its PRs merged, so a merged PR is a distinct entry of `result -> 'prs'` of a
-run that ended done, counted by when that run ended, once per account and period even when two runs
-name it; the PR state the old engine imports (`engine_pr_stats`) is not read. Only the accounts the
-selected group sees are listed, so another group's runs never reach these numbers: the integration
+Each account carries `stats`, its numbers, for every account at once: runs and spend from one query
+over both engines' runs, merged PRs from a second (`readAccountRuns`, `readAccountMerged` and
+`accountStats`, `libs/server/engine-overview/account-stats.ts`, called by `readAccountUsage`). A new
+engine's run counts for the account it signed in as. An old engine's run, whose table names no
+account, counts for its project's account now, and for none when that project has none. Runs and
+spend count by when the run started: "today" is the engine day (`engine_local_day`, as the group
+spend counts it), "7 days" the 7 × 24 hours before the read. Spend is a run's cost or, for a new
+engine's run without one, its estimate, as the group spend reads it.
+
+A merged PR is one a new engine's run of the account names, in `result.prs` or `result.merge`
+(`v_run_prs`), that `engine_pr_stats` stores as MERGED ([PR stats](engine-import.md#pr-stats) reads
+it from GitHub). The run's status and end time do not matter, so a parked run's PR the engine merged
+later counts. It counts by when it merged, once per account and period. A PR is its merge commit and
+number, so one named under a repository's old and new name counts once, and two PRs merged in one
+commit count twice; without a stored merge commit it is its repository, in any letter case, and
+number. An old engine's run adds no merged PRs. Only the accounts the selected group sees are listed, so another group's runs never reach these numbers: the integration
 test "a run of another group's account never counts in this group's numbers"
 (`tests/integration/engine-account-groups.integration.test.ts`) covers it. An older server sends
 no `stats`, and the row then shows no numbers lines.

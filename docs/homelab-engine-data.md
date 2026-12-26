@@ -62,7 +62,8 @@ journalctl --user -u issuemill-engine-mirror.service -n 20 --no-pager | grep che
 
 A systemd user timer reads what Claude Code's transcripts in `~/.claude/projects` gained into this
 instance's Postgres every 10 minutes ([engine-import.md](engine-import.md)). It only reads the
-transcripts, then reads the linked PRs' state and the CI of their merge commits with `gh`, signed
+transcripts, then reads the state of the PRs they link or the engine's runs name, and the CI of
+their merge commits, with `gh`, signed
 in as the user who runs the timer.
 
 Install or refresh it:
