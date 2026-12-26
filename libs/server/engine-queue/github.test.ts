@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   ghCli,
+  ISSUES_MAX,
   type MainCommit,
   MAX_CONTEXT_PAGES,
   PENDING_PULLS_MAX,
@@ -746,9 +747,55 @@ Deno.test(`#1711 closingPulls keeps equally numbered issues in distinct reposito
     number: 8,
     repository: { name, owner: { login: `acme` } },
   }))
-  const pull = { number: 6, author: null, closingIssuesReferences: refs }
+  const pull = { number: 6, author: { login: `acme` }, closingIssuesReferences: refs }
   fake.closingPulls.set(`acme/shop`, [pull])
   expect(await github.closingPulls(`acme/shop`)).toEqual([pull])
+})
+
+for (
+  const [who, author] of [
+    [`a stranger`, { __typename: `User`, login: `stranger` }],
+    [`a bot with the owner's login`, { __typename: `Bot`, login: `acme` }],
+    [`a deleted account`, null],
+  ] as const
+) {
+  for (const fault of [`truncated issues`, `wrong issue count`, `duplicate closing issue`]) {
+    Deno.test(`closingPulls reads no closing issues for ${who}'s PR with ${fault}`, async () => {
+      const ref = { number: 8, repository: { name: `shop`, owner: { login: `acme` } } }
+      const whole = { nodes: [ref], totalCount: 1, pageInfo: { hasNextPage: false } }
+      const broken = {
+        nodes: fault === `duplicate closing issue` ? [ref, ref] : [ref],
+        totalCount: fault === `truncated issues` ? 1 : 2,
+        pageInfo: { hasNextPage: fault === `truncated issues` },
+      }
+      const nodes = [
+        { number: 6, author, closingIssuesReferences: broken },
+        {
+          number: 7,
+          author: { __typename: `User`, login: `acme` },
+          closingIssuesReferences: whole,
+        },
+      ]
+      const pageInfo = { hasNextPage: false, endCursor: null }
+      const pullRequests = { nodes, totalCount: 2, pageInfo }
+      const stdout = JSON.stringify({ data: { repository: { pullRequests } } })
+      const github = ghCli(() => Promise.resolve({ success: true, code: 0, stdout, stderr: `` }))
+      const pulls = await github.closingPulls(`acme/shop`)
+      expect(pulls.map((pull) => pull.closingIssuesReferences)).toEqual([[], [ref]])
+    })
+  }
+}
+
+Deno.test(`listIssues reads the owner's issues behind a full list of strangers' ones`, async () => {
+  const { fake, github } = setup()
+  const strangers = Array.from(
+    { length: ISSUES_MAX },
+    (_, i) => ({ ...issue(i + 1), author: { login: `stranger` } }),
+  )
+  fake.issues.set(`acme/shop`, [...strangers, issue(ISSUES_MAX + 1)])
+  expect((await github.listIssues(`acme/shop`)).map((found) => found.number)).toEqual([
+    ISSUES_MAX + 1,
+  ])
 })
 
 Deno.test(`#1711 closingPulls never attributes a bot's PR to the user with the same login`, async () => {
@@ -1751,11 +1798,7 @@ Deno.test(`open issue texts request one past 100 to detect a cut without a searc
   const { fake, github } = setup()
   const named = Object.assign(issue(4), { body: `fixes the spec` })
   const deleted = Object.assign(issue(6), { body: null, author: null })
-  fake.issues.set(`acme/shop`, [
-    named,
-    deleted,
-    Object.assign(issue(7), { author: { login: `x` } }),
-  ])
+  fake.issues.set(`acme/shop`, [named, deleted])
   expect(await github.openIssueTexts(`acme/shop`)).toEqual([
     {
       number: 4,
@@ -1771,15 +1814,6 @@ Deno.test(`open issue texts request one past 100 to detect a cut without a searc
       title: `Issue 6`,
       body: ``,
       author: null,
-      mergedAt: null,
-      closedAt: null,
-      mergeCommit: null,
-    },
-    {
-      number: 7,
-      title: `Issue 7`,
-      body: ``,
-      author: `x`,
       mergedAt: null,
       closedAt: null,
       mergeCommit: null,

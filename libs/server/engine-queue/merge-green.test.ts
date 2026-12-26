@@ -5660,6 +5660,18 @@ Deno.test(`another open PR by someone else for the same issue does not hold the 
   expect(writes).toEqual([mergeOf()])
 })
 
+for (const [login, held] of [[`stranger`, false], [`acme`, true]] as const) {
+  Deno.test(`an open PR by ${login} with over 100 closing issues ${held ? `holds` : `does not hold`} the merge`, async () => {
+    const refs = Array.from({ length: 101 }, (_, i) => closingRef(i + 2))
+    const { log, writes } = await closingRun(openRest(1), (fake) =>
+      fake.closingPulls.set(REPO, [
+        { number: 6, author: { login }, closingIssuesReferences: refs },
+      ]))
+    expect(writes).toEqual(held ? [] : [mergeOf()])
+    if (held) expect(log[0]).toContain(`incomplete closing issues for ${REPO}#6`)
+  })
+}
+
 Deno.test(`#1711 only a rival on the second page holds a linked PR in a large repository`, async () => {
   for (const rival of [false, true]) {
     const { fake, log, writes } = await closingRun(openRest(1), (gh) => {

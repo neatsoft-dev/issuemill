@@ -74,6 +74,55 @@ Deno.test(`a plan that no longer lists an item keeps it for merge_after, not for
   expect([...rows.changed]).toEqual([`acme/seed#2`])
 })
 
+/** `repo`'s open issues as read: `count` of them, numbered from 2. */
+const listOf = (repo: string, count: number) => ({
+  repo,
+  issues: Array.from({ length: count }, (_, i) => issue(i + 2)),
+})
+const LEFT = { rank: 7, handoff: `Next: open the PR.`, source: `p1`, reason: `kept` }
+
+for (const repo of [`acme/seed`, `Acme/Seed`]) {
+  Deno.test(`a plan keeps a queued item that the full list of ${repo} does not hold`, () => {
+    const left = { ...LEFT, waitsOn: [`acme/seed#9`], status: QueueStatus.Queued }
+    const rows = rowsOf(item(`acme/seed#1`, left))
+    replan(rows, plan(), NO_MERGES, [], new Set(), [listOf(repo, ISSUES_MAX)])
+    expect(rows.items.get(`acme/seed#1`)).toMatchObject(left)
+    expect([...rows.changed]).toEqual([])
+  })
+}
+
+for (
+  const [why, ref, list] of [
+    [`its full list holds`, `acme/seed#2`, listOf(`acme/seed`, ISSUES_MAX)],
+    [`a list one short of full does not hold`, `acme/seed#1`, listOf(`acme/seed`, ISSUES_MAX - 1)],
+    [`only another repository's full list lacks`, `acme/seed#1`, listOf(`acme/oko`, ISSUES_MAX)],
+  ] as const
+) {
+  Deno.test(`a plan drops a queued item that ${why}`, () => {
+    const rows = rowsOf(item(ref, LEFT))
+    replan(rows, plan(), NO_MERGES, [], new Set(), [list])
+    expect(rows.items.get(ref)).toMatchObject({
+      status: QueueStatus.Dropped,
+      reason: `no longer a candidate`,
+      handoff: null,
+    })
+  })
+}
+
+for (
+  const [why, ref, count, exclusive] of [
+    [`its full list does not hold`, `acme/seed#1`, ISSUES_MAX, true],
+    [`its full list holds without the label`, `acme/seed#2`, ISSUES_MAX, false],
+    [`a list one short of full does not hold`, `acme/seed#1`, ISSUES_MAX - 1, false],
+  ] as const
+) {
+  Deno.test(`an exclusive item that ${why} is left ${exclusive ? `` : `not `}exclusive`, () => {
+    const rows = rowsOf(item(ref, { exclusive: true }))
+    syncExclusive(rows, [listOf(`acme/seed`, count)])
+    expect(rows.items.get(ref)!.exclusive).toBe(exclusive)
+  })
+}
+
 Deno.test(`a plan that no longer lists a parked item with stored merges keeps it queued`, () => {
   const merges = [{ pr: `acme/seed#8`, head: `a`.repeat(40) }]
   const rows = rowsOf(item(`acme/seed#1`, { rank: 0, merges }), item(`acme/seed#2`))

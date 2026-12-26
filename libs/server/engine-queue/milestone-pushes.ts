@@ -63,7 +63,7 @@ const TAKEABLE = new Set([
 const projectOf = (repo: string) => repo.split(`/`)[1]
 
 /**
- * The open milestones of the live focus repositories that cannot move: every open issue of the
+ * The open milestones of the live focus repositories that cannot move: every open issue read in the
  * milestone waits in the queue, and every end of their `waitsOn` chains (walked through waiting
  * rows, each ref once) has no row in a {@link TAKEABLE} status. One entry per such end. A JSR
  * version, a start date and a pipelines hold are no ends: each wakes its waiter. Its `why` is the

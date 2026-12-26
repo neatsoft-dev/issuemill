@@ -334,6 +334,19 @@ export async function requeueWaiting(
 }
 
 /**
+ * Whether the list of `ref`'s repository in `lists` came back full ({@link ISSUES_MAX}), so it may
+ * be cut short, and does not hold `ref`'s number: its absence then proves nothing.
+ */
+function missedByFullList(lists: readonly RepoIssues[], ref: string): boolean {
+  const repo = repoOf(ref).toLowerCase()
+  const number = Number(ref.slice(ref.lastIndexOf(`#`) + 1))
+  return lists.some((list) =>
+    list.issues.length >= ISSUES_MAX && list.repo.toLowerCase() === repo &&
+    !list.issues.some((issue) => issue.number === number)
+  )
+}
+
+/**
  * Puts `plan` in the queue, ranked from 1 in its order. A new issue is queued. A queued or dropped
  * one is queued with its new rank, title and source (a dropped one loses its reason), except that
  * an unblock or unfinished item ({@link keptOutsidePlan}) that is not dropped keeps rank 0 and its
@@ -347,7 +360,8 @@ export async function requeueWaiting(
  * because they cannot merge on green ({@link finishesStuckMerge}), is in
  * `releasing` (a release the tick cuts) or in `watching` (a pipeline watch not cleared yet, which
  * a drop would lose with its follow-up steps); `merge_stopped` alone does not keep it, as in the
- * old `replan`.
+ * old `replan`. An item a full list of `lists` (the open issues just read) does not hold
+ * ({@link missedByFullList}) is not dropped either.
  */
 export function replan(
   rows: Rows,
@@ -355,6 +369,7 @@ export function replan(
   merges: MergeRuns,
   releasing: readonly string[] = [],
   watching: ReadonlySet<string> = new Set(),
+  lists: readonly RepoIssues[] = [],
 ): void {
   const { items, changed } = rows
   for (const [index, candidate] of plan.entries()) {
@@ -386,7 +401,8 @@ export function replan(
       item.status !== QueueStatus.Queued || planned.has(item.issue) ||
       keptOutsidePlan(item.source) || merges.mergeAfter.includes(item.issue) ||
       item.merges !== null || finishesStuckMerge(item) ||
-      releasing.includes(item.issue) || watching.has(item.issue)
+      releasing.includes(item.issue) || watching.has(item.issue) ||
+      missedByFullList(lists, item.issue)
     ) continue
     item.status = QueueStatus.Dropped
     item.reason = `no longer a candidate`
@@ -548,7 +564,7 @@ export async function queueBlockers(
 /**
  * Mirrors the `exclusive` label onto the queue from the open issues just read: an item whose issue
  * is open with the label is exclusive, every other item of a repository in `lists` is not. Items of
- * other repositories keep theirs.
+ * other repositories, and items a full list does not hold ({@link missedByFullList}), keep theirs.
  */
 export function syncExclusive(rows: Rows, lists: readonly RepoIssues[]): void {
   for (const { repo, issues } of lists) {
@@ -560,7 +576,7 @@ export function syncExclusive(rows: Rows, lists: readonly RepoIssues[]): void {
     for (const item of rows.items.values()) {
       if (repoOf(item.issue) !== repo) continue
       const exclusive = labelled.has(item.issue)
-      if (item.exclusive === exclusive) continue
+      if (item.exclusive === exclusive || missedByFullList(lists, item.issue)) continue
       item.exclusive = exclusive
       rows.changed.add(item.issue)
     }

@@ -1180,6 +1180,7 @@ async function buildQueue(
       inputs,
       releasing,
       new Set([...wakes.unsettled, ...watched.map((w) => w.issue)]),
+      [...focus, ...tooling],
     )
     lines.push(`planned ${plan.length} item(s): ${why}`)
     lines.push(...await waitOnBlockers(rows, github, plan, inputs, canon))

@@ -431,7 +431,7 @@ export type BumpView = typeof BumpView.infer
 /** A pull request's changed files as {@link GitHub.pullFiles} reads them. */
 const PullFiles = type({ files: type({ path: `string` }).array() })
 
-/** The duplicate check needs all open PRs, including complete issue lists. */
+/** The duplicate check needs all open PRs, and complete issue lists of the owner's own. */
 const CLOSING_QUERY = `query ClosingPulls($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 100, states: OPEN, after: $after) {
@@ -1133,7 +1133,7 @@ function oncePerRepo<T>(
   }
 }
 
-/** The most open issues {@link GitHub.listIssues} reads: a list this long may be cut short. */
+/** The most of the owner's open issues {@link GitHub.listIssues} reads; a full list may be cut. */
 export const ISSUES_MAX = 1000
 
 /** The waiting read requests one more of each to detect a cut list. */
@@ -1142,7 +1142,7 @@ export const WAITING_PULLS_LIMIT = 100
 
 /** The issue reads the queue and the tick need. */
 export interface GitHub {
-  /** A repository's open issues, at most {@link ISSUES_MAX}. */
+  /** The open issues the owner (`ENGINE_OWNER`) opened in a repository, at most {@link ISSUES_MAX}. */
   listIssues(repo: string): Promise<Issue[]>
   /** A repository's open milestones, at most 100. */
   listMilestones(repo: string): Promise<Milestone[]>
@@ -1362,7 +1362,11 @@ export interface GitHub {
    * Throws on any failure but a 404 or 410, and on an answer it cannot read.
    */
   issueClosure(ref: string): Promise<IssueClosure>
-  /** Throws unless all open PRs and their closing issues could be read. */
+  /**
+   * Every open PR with its author and, for the owner's (`ENGINE_OWNER`) only, the issues it closes;
+   * any other author's has none. Throws unless all open PRs and the owner's closing issues could be
+   * read.
+   */
   closingPulls(repo: string): Promise<ClosingPull[]>
   /** Comments `body` on the issue `ref`; throws when `gh` fails. */
   commentIssue(ref: string, body: string): Promise<void>
@@ -1645,6 +1649,8 @@ export function ghCli(exec: Exec): GitHub {
           `list`,
           `-R`,
           repo,
+          `--author`,
+          install().owner,
           `--state`,
           `open`,
           `--limit`,
@@ -2437,6 +2443,11 @@ export function ghCli(exec: Exec): GitHub {
         }
         for (const { number, author, closingIssuesReferences: issues } of nodes) {
           if (pulls.has(number)) throw new Error(`duplicate open PR ${repo}#${number}`)
+          // Another author's PR never holds a merge, so its issue list cannot fail the read.
+          if (user(author)?.login !== install().owner) {
+            pulls.set(number, { number, author: user(author), closingIssuesReferences: [] })
+            continue
+          }
           const refs = new Set(
             issues.nodes.map(({ repository, number }) =>
               `${repository.owner.login}/${repository.name}#${number}`.toLowerCase()

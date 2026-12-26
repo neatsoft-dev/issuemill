@@ -907,7 +907,13 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (args[0] === `issue` && args[1] === `list`) {
     const repo = args[3]
     const list = fake.issues.get(repo)
-    return list && !fake.failing.has(repo) ? json(list) : failed(`could not list ${repo}`)
+    if (!list || fake.failing.has(repo)) return failed(`could not list ${repo}`)
+    const flag = (name: string) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+    const author = flag(`--author`)
+    const mine = author
+      ? list.filter(({ author: by }) => !by || by.login.toLowerCase() === author.toLowerCase())
+      : list
+    return json(mine.slice(0, Number(flag(`--limit`) ?? mine.length)))
   }
   if (args[0] === `issue` && args[1] === `view`) {
     const ref = `${args[4]}#${args[2]}`

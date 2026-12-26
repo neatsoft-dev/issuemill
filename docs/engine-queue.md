@@ -36,7 +36,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | Own settings         | On a pass with a live project: the pause, group limits, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
-| GitHub, through `gh` | Focus repositories' issues and milestones, the issues of the tooling repositories in `ENGINE_TOOLING_REPOS` ([the installation](engine-runs.md#the-installation)), blockers, stale claims (a claimed issue's comments and the pull requests that reference it), the same comments and the open pull requests that close an issue about to start as new work, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
+| GitHub, through `gh` | Focus repositories' milestones and the open issues `ENGINE_OWNER` opened in them (at most 1,000 each), the same issues of the tooling repositories in `ENGINE_TOOLING_REPOS` ([the installation](engine-runs.md#the-installation)), blockers, stale claims (a claimed issue's comments and the pull requests that reference it), the same comments and the open pull requests that close an issue about to start as new work, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
@@ -361,9 +361,9 @@ Any other database error still fails the whole pass, which starts nothing.
    a `stopped` row, and the pass ends.
 5. **The queue**, planned again from GitHub only when the old engine would plan again: no item
    is queued, there is no plan yet, the list of focus repositories changed, a focus repository's
-   current milestone or its set of open issues changed, the set of `p1-critical`, `p1-tooling`
-   and `p2-high` tooling candidates changed, or the plan is 7 days old. Otherwise the queue keeps
-   its order: an issue whose `needs-decision` label is removed waits for the next plan. Before that,
+   current milestone or the set of the owner's open issues in it changed, the set of
+   `p1-critical`, `p1-tooling` and `p2-high` tooling candidates changed, or the plan is 7 days
+   old. Otherwise the queue keeps its order: an issue whose `needs-decision` label is removed waits for the next plan. Before that,
    a live project's items whose stored merges landed leave merging ([Merges that
    landed](#merges-that-landed)). Next, the pass reads the state (and an issue's labels) of every issue a waiting item waits on, then of the other
    issue of each open `related` link in `issue_links` (the one recorded longest ago first), in one
@@ -374,9 +374,9 @@ Any other database error still fails the whole pass, which starts nothing.
    call of their own. A link that already says the same is not written, except that an open
    `related` one takes the pass's time once its own is 10 minutes old, which keeps the oldest-first
    turns going. Then each waiting or blocked item whose own issue is closed is dropped as `closed`, with
-   what it waited on and its handoff: its repository's open issues were just read (fewer than
-   1,000, so the list is whole) and do not hold it, no parked run stored merges for it, and GitHub,
-   asked for that one issue, answers it closed or gone. An issue moved to another repository is
+   what it waited on and its handoff: the owner's open issues of its repository were just read
+   (fewer than 1,000, so the list is whole) and do not hold it, no parked run stored merges for
+   it, and GitHub, asked for that one issue, answers it closed or gone. An issue moved to another repository is
    missing from the old list but still open through GitHub's redirect, so its item stays `waiting`
    (`kept <issue>: its issue is open elsewhere (moved)`); a failed read keeps it until the next
    tick. Without
@@ -423,7 +423,9 @@ Any other database error still fails the whole pass, which starts nothing.
    milestone whose open issues are all settled: waiting or claimed in this queue, claimed in the
    old one or worked on by a running run, or `blocked` or `done` in the old queue. New issues are queued,
    items the plan no longer holds are dropped (an item that continues an
-   [unfinished pull request](#unfinished-pull-requests) stays), waiting items stay waiting. Then each planned item
+   [unfinished pull request](#unfinished-pull-requests) stays, and so does one its repository's list
+   does not hold while that list is full at 1,000 and so may be cut), waiting items stay waiting.
+   Then each planned item
    GitHub shows "blocked by" an open issue waits on it, whatever its project's room. The replan
    reads up to 50 issues per GraphQL query, including each repository's current name. A lone
    issue or a missing, failed or incomplete answer gets an individual REST read, 8 at once.
@@ -443,9 +445,10 @@ Any other database error still fails the whole pass, which starts nothing.
    `in-progress` claim is stale: a row dropped while its claim was live comes back only at the next
    replan, up to 7 days later, so it is queued as an unblock item too
    ([spy4x/issuemill#1651](https://github.com/spy4x/issuemill/issues/1651)). The `exclusive`
-   label is copied onto the items. An exclusive item that waits after a run holds its project, but
-   not what it waits on, directly or through queued and waiting items of any project, unless it is
-   running now. A queued exclusive item that never started then does not hold that blocker either
+   label is copied onto the items; one a full list does not hold keeps what it had. An exclusive
+   item that waits after a run holds its project, but not what it waits on, directly or through
+   queued and waiting items of any project, unless it is running now. A queued exclusive item that
+   never started then does not hold that blocker either
    ([spy4x/issuemill#2227](https://github.com/spy4x/issuemill/issues/2227)).
 
    **The lower limits** are read next, unless the load hold holds the pass. They are
@@ -1154,9 +1157,10 @@ same repository share successful reads of the default branch and the open PR lis
 merge clears both reads for that repository before close-out. Closing a PR whose changes already
 landed removes only that PR from the shared list. For PRs linked to issues, the pass reads
 open PRs in pages of 100, up to 1,000. Each page must agree on the total and contain distinct
-PRs. A failed or incomplete read, including any PR with more than 100 closing issues, holds
-the merge. The next candidate retries the read. A PR that fixes its repository's red main reads
-no open PRs, so none of these holds applies to it.
+PRs. A failed or incomplete read, including a PR by `ENGINE_OWNER` with more than 100 closing
+issues, holds the merge. The closing issues of anyone else's PR (another user, a bot, a deleted
+account) are ignored, so they hold nothing. The next candidate retries the read. A PR that fixes
+its repository's red main reads no open PRs, so none of these holds applies to it.
 
 After a merge, a fresh read of main can hold all remaining green snapshots in that repository
 without reading each PR again. A red-main repair still gets its own decision. Once the pass merged
@@ -1204,7 +1208,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | The newest commit of main with finished checks is red; `error` or `CANCELLED` alone under a newer commit, or failed checks that all passed on a newer one, are passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue or the PR closes it among several |
 | Main cannot be read (also when one of the commits read of it has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
-| It has a linked issue and the open PR or closing issue list is incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
+| It has a linked issue and the open PR list or an owner PR's closing issues are incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
 | Another open PR by `ENGINE_OWNER` closes one of its issues; never a PR that fixes its repository's red main | Held, naming that PR |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
 | `mergeStateStatus` is `BEHIND`                                                 | Main merged in after merges if the repository still has its turn |
@@ -2411,8 +2415,8 @@ and its queue rows for two milestone pushes (`milestone-pushes.ts`), ported from
 `pushStuckMilestones` and `milestoneNews`. Only the focus repositories of live projects count; a
 pass that read no focus (paused, the ceiling, no focus) sends neither.
 
-- **Stuck:** every open issue of an open milestone is `waiting`, and every end of their `waitsOn`
-  chains (walked through waiting rows, each ref once, so a cycle ends) is a row the queue cannot
+- **Stuck:** every open issue the owner opened in an open milestone is `waiting`, and every end of
+  their `waitsOn` chains (walked through waiting rows, each ref once, so a cycle ends) is a row the queue cannot
   take: dropped, or no row at all. A JSR version, a start date or a pipelines hold is no end, as
   each wakes its waiter; a queued, claimed, blocked or done end keeps the milestone moving. One
   urgent push per blocker names it, why the queue cannot take it (its status and reason, or `not in

@@ -744,6 +744,26 @@ Deno.test(`the queue keeps its order until the old engine would plan again`, asy
   })
 })
 
+Deno.test(`a queued item with a handoff survives a plan from a full issue list without it`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    const ref = `${SHOP}#2000`
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, ${ref}, 'shop', 't', 'p1', 1, ${QueueStatus.Queued},
+        'Next: open the PR.', ${NOW}, ${NOW})`
+    const fake = github()
+    fake.issues.set(SHOP, Array.from({ length: 1000 }, (_, i) => issue(i + 1, [`manual`])))
+    fake.views.set(ref, fake.view(issue(2000, [`p1-critical`]), SHOP))
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(`planned 0 item(s): the project list changed`)
+    expect(await sql`SELECT status, handoff FROM queue_items WHERE issue = ${ref}`).toEqual([
+      { status: QueueStatus.Queued, handoff: `Next: open the PR.` },
+    ])
+  })
+})
+
 Deno.test(`p2-high fixes in acme/dotfiles and acme/ringmaster are queued as tooling`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
