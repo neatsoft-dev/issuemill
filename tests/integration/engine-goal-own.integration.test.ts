@@ -10,7 +10,8 @@ import { migratedSchema } from "./migrated-schema.ts"
 /**
  * `v_session_kind` and `v_goal` count the new engine's own tables (`runs`, `queue_items`) beside
  * the mirror's `engine_*` ones, a run or an issue in both once (docs/engine-mirror.md); `v_output`
- * counts the PRs the new engine opened or names as headless, and `v_goal` puts an issue on the day
+ * counts both engines' runs' spend and the PRs they opened or the new one names as headless, each PR
+ * once, and the finished issues of both queues; `v_goal` puts an issue on the day
  * its PR merged and counts red periods; `v_pr_stats` maps the repository renamed on 2026-11-28,
  * which `v_red_main` and `v_goal` read (docs/engine-mirror-views.md). The key figures' merged
  * counts, overall and per group, read the same issues as `v_goal`. Needs
@@ -121,13 +122,15 @@ async function pr(
     mergedAt?: Date
     mainCi?: string | null
     checkedAt?: Date
+    mergeCommit?: string
   } = {},
 ) {
   const repo = over.repo ?? `spy4x/ringmaster-next`
   await sql`INSERT INTO engine_pr_stats (url, repo, number, state, merged_at, additions, deletions,
-      checked_at, main_ci)
+      checked_at, main_ci, merge_commit)
     VALUES (${prUrl(n, repo)}, ${repo}, ${n}, ${over.state ?? `MERGED`},
-      ${over.mergedAt ?? NOON}, 10, 2, ${over.checkedAt ?? NOON}, ${over.mainCi ?? null})`
+      ${over.mergedAt ?? NOON}, 10, 2, ${over.checkedAt ?? NOON}, ${over.mainCi ?? null},
+      ${over.mergeCommit ?? null})`
 }
 
 /** The session that opened a PR, as `engine_session_prs` records it. */
@@ -140,6 +143,29 @@ async function output(sql: postgres.Sql) {
     WHERE day = ${DAY} AND merged_prs > 0 ORDER BY kind`
   return rows.map((row) => ({ ...row }))
 }
+
+/** `v_output`'s finished features, steps and dependencies on `DAY`; `null` without a row. */
+async function finished(sql: postgres.Sql) {
+  const [row] = await sql`SELECT features_done::int, steps_done::int, dependencies_done::int
+    FROM v_output WHERE day = ${DAY} AND kind = 'headless'`
+  return row ? { ...row } : null
+}
+
+/** One API call of a session on `DAY`, costing `usd`. */
+const call = (sql: postgres.Sql, sessionId: string, usd: number) =>
+  sql`INSERT INTO engine_api_calls (message_id, session_id, at, model, input_tokens,
+      output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_micros)
+    VALUES (${uuidV7()}, ${sessionId}, ${NOON}, 'opus', 1, 1, 0, 0, 0, ${usd * 1_000_000})`
+
+/** `from` is `blocked_by` `to`, as the new engine records it. */
+const ownBlockedBy = (sql: postgres.Sql, from: string, to: string) =>
+  sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+    VALUES (${from}, ${to}, 'blocked_by', true, ${NOON})`
+
+/** A link as the old engine recorded it. */
+const mirroredLink = (sql: postgres.Sql, from: string, to: string, kind: string) =>
+  sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, seen_at)
+    VALUES (${from}, ${to}, ${kind}, ${NOON})`
 
 /** `v_goal`'s days with merged issues. */
 async function issueDays(sql: postgres.Sql) {
@@ -779,5 +805,158 @@ Deno.test(`a group's merged counts and cost cover the same 7 and 30 engine days 
     expect((await readEngineSpend(app, NOON, null, scope)).kpis).toMatchObject(expected)
     expect(await readKpis(app, NOON, () => true)).toMatchObject(expected)
     expect(await readKpis(app, NOON)).toMatchObject(expected)
+  })
+})
+
+Deno.test(`a call of either engine's run or its subagent is headless, a run in both once`, async () => {
+  await withSchema(async (sql) => {
+    const own = await ownRun(sql)
+    const old = await mirroredRun(sql)
+    const both = await mirroredRun(sql)
+    await ownRun(sql, { id: both })
+    await call(sql, own, 1)
+    await call(sql, `${own}:agent`, 2)
+    await call(sql, old, 4)
+    await call(sql, both, 8)
+    await call(sql, uuidV7(), 16)
+    const rows = await sql`SELECT kind, cost_usd, start_cost_usd FROM v_output
+      WHERE day = ${DAY} ORDER BY kind`
+    expect(rows.map((one) => ({ ...one }))).toEqual([
+      { kind: `headless`, cost_usd: 15, start_cost_usd: 13 },
+      { kind: `interactive`, cost_usd: 16, start_cost_usd: 16 },
+    ])
+  })
+})
+
+const OLD_NAME = `spy4x/ringmaster`
+const NEW_NAME = `spy4x/issuemill`
+
+Deno.test(`a PR stored under two repository names counts once, headless when one name is known`, async () => {
+  await withSchema(async (sql) => {
+    await opened(sql, uuidV7(), prUrl(1, OLD_NAME))
+    await ownRun(sql, { result: { prs: [prUrl(1, NEW_NAME)] } })
+    await pr(sql, 1, { repo: OLD_NAME, mergeCommit: `abc` })
+    await pr(sql, 1, { repo: NEW_NAME, mergeCommit: `abc` })
+    expect(await output(sql)).toEqual(HEADLESS_ONE)
+  })
+})
+
+/** Two stored rows without a session, both named by a run, and how many PRs they are. */
+const PAIRS: [string, [number, string, string?][], number][] = [
+  [`two PRs merged in one commit count twice`, [[1, NEW_NAME, `abc`], [2, NEW_NAME, `abc`]], 2],
+  [`one number in two repositories without a merge commit counts twice`, [
+    [1, NEW_NAME],
+    [1, `spy4x/seed`],
+  ], 2],
+  [`one PR under one repository in two letter cases, no merge commit, counts once`, [
+    [1, NEW_NAME],
+    [1, `Spy4x/IssueMill`],
+  ], 1],
+]
+
+for (const [name, rows, count] of PAIRS) {
+  Deno.test(name, async () => {
+    await withSchema(async (sql) => {
+      await ownRun(sql, { result: { prs: rows.map(([n, repo]) => prUrl(n, repo)) } })
+      for (const [n, repo, mergeCommit] of rows) await pr(sql, n, { repo, mergeCommit })
+      expect(await output(sql)).toEqual([
+        { kind: `headless`, merged_prs: count, changed_lines: 12 * count },
+      ])
+    })
+  })
+}
+
+const OTHER = `spy4x/ringmaster-next#2`
+/** `ISSUE` in other letter case. */
+const CASED = `Spy4x/RingMaster-next#1`
+/** An item that has not run yet, or was dropped (status 3): only a dependent, never merged. */
+const waiting = (sql: postgres.Sql, issue: string, status = 1) =>
+  ownItem(sql, issue, { status, lastRunStatus: null })
+const FEATURE = { features_done: 1, steps_done: 0, dependencies_done: 0 }
+const DEPENDENCY = { features_done: 0, steps_done: 0, dependencies_done: 1 }
+const HELD_STEP = { features_done: 0, steps_done: 1, dependencies_done: 0 }
+
+/** What the live project `ringmaster-next` holds, and what `v_output` counts as finished. */
+const FINISHED: [string, (sql: postgres.Sql) => Promise<unknown>, typeof FEATURE][] = [
+  [`a new-queue issue nothing waits on is a feature`, (sql) => ownItem(sql, ISSUE), FEATURE],
+  [`a new-queue issue a new-queue item is blocked by is a dependency`, async (sql) => {
+    await ownItem(sql, ISSUE)
+    await waiting(sql, OTHER)
+    await ownBlockedBy(sql, OTHER.toUpperCase(), CASED)
+  }, DEPENDENCY],
+  [`a new-queue issue only a dropped item waits on is a feature`, async (sql) => {
+    await ownItem(sql, ISSUE)
+    await waiting(sql, OTHER, 3)
+    await ownBlockedBy(sql, OTHER, ISSUE)
+  }, FEATURE],
+  [`a held issue a step_of link starts at is a step, not a dependency`, async (sql) => {
+    await ownItem(sql, ISSUE)
+    await waiting(sql, OTHER)
+    await ownBlockedBy(sql, OTHER, ISSUE)
+    await mirroredLink(sql, CASED, `spy4x/ringmaster-next#3`, `step_of`)
+  }, HELD_STEP],
+  [`a held issue a step_of link ends at is a step, not a dependency`, async (sql) => {
+    await ownItem(sql, ISSUE)
+    await waiting(sql, OTHER)
+    await ownBlockedBy(sql, OTHER, ISSUE)
+    await mirroredLink(sql, `spy4x/ringmaster-next#3`, CASED, `step_of`)
+  }, HELD_STEP],
+  [`a shadow project's and a carried-over issue are not finished features`, async (sql) => {
+    await project(sql, `seed`, true)
+    await ownItem(sql, ISSUE)
+    await ownItem(sql, `spy4x/seed#1`)
+    await ownItem(sql, OTHER, { lastRunStatus: null })
+  }, FEATURE],
+  [
+    `an issue dropped as closed with a parked run's merges is a feature`,
+    (sql) =>
+      ownItem(sql, ISSUE, {
+        status: 3,
+        reason: `closed`,
+        lastRunStatus: 3,
+        merges: [{ pr: prUrl(1), head: `abc` }],
+      }),
+    FEATURE,
+  ],
+  [`an issue done in both queues is one finished feature`, async (sql) => {
+    await ownItem(sql, ISSUE)
+    await mirroredDone(sql, CASED)
+  }, FEATURE],
+  [`a mirrored-queue issue counts with its dependents, a dropped one aside`, async (sql) => {
+    await mirroredDone(sql, `spy4x/seed#1`)
+    await mirroredDone(sql, `spy4x/seed#2`)
+    for (const [issue, status] of [[`spy4x/seed#3`, `queued`], [`spy4x/seed#4`, `dropped`]]) {
+      await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at,
+          updated_at)
+        VALUES (${issue}, 't', 'backlog', 1, ${status}, ${NOON}, ${NOON})`
+    }
+    await mirroredLink(sql, `spy4x/seed#3`, `spy4x/seed#1`, `blocked_by`)
+    await mirroredLink(sql, `spy4x/seed#4`, `spy4x/seed#2`, `blocked_by`)
+  }, { features_done: 1, steps_done: 0, dependencies_done: 1 }],
+  [`a mirrored-queue issue a new-queue item is blocked by is a dependency`, async (sql) => {
+    await mirroredDone(sql, `spy4x/seed#1`)
+    await waiting(sql, OTHER)
+    await ownBlockedBy(sql, OTHER, `spy4x/seed#1`)
+  }, DEPENDENCY],
+]
+
+for (const [name, arrange, expected] of FINISHED) {
+  Deno.test(name, async () => {
+    await withSchema(async (sql) => {
+      await project(sql, `ringmaster-next`, false)
+      await arrange(sql)
+      expect(await finished(sql)).toEqual(expected)
+    })
+  })
+}
+
+Deno.test(`v_goal counts a new-queue feature and the start cost of its new-engine run`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `ringmaster-next`, false)
+    await ownItem(sql, ISSUE)
+    await call(sql, await ownRun(sql, { issue: ISSUE }), 3)
+    const [row] = await sql`SELECT features_done::int, start_cost_usd FROM v_goal
+      WHERE day = ${DAY}`
+    expect({ ...row }).toEqual({ features_done: 1, start_cost_usd: 3 })
   })
 })

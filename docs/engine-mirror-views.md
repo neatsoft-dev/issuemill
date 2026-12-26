@@ -63,7 +63,8 @@ engines, since the old one stopped on 2026-11-19
 ([spy4x/ringmaster#265](https://github.com/spy4x/ringmaster/issues/265)):
 
 - A session whose id is a new-engine run (`runs`) is `headless`, so `v_sessions` and `v_goal`'s
-  review rounds count it. `v_output`'s spend still splits by the old engine's runs only.
+  review rounds count it. `v_output`'s spend splits by both engines' runs too, since
+  `t_2026_12_26_135900_output_new_engine.sql` (below).
 - `merged_issues` adds each issue a new-engine run finished in a live project: a `queue_items`
   row with a `last_run_status`, done, or dropped as closed while it still holds a parked run's
   merges (the tick merged them and GitHub closed the issue) or after its last run ended done
@@ -146,6 +147,22 @@ Migration `t_2026_12_26_090458_goal_merged_issues_at.sql` adds the column `at` t
 `v_goal_merged_issues`, the instant `day` comes from, for the daily report's window
 ([spy4x/issuemill#2286](https://github.com/spy4x/issuemill/issues/2286)). The rows, `issue`, `day`
 and `v_goal_merged` stay as they were.
+
+Migration `t_2026_12_26_135900_output_new_engine.sql` makes `v_output` count the new engine in
+spend and finished issues, with the same columns and types
+([spy4x/issuemill#2383](https://github.com/spy4x/issuemill/issues/2383)):
+
+- A call is `headless` when its session, or the session it is a subagent of, is a run of either
+  engine (`engine_runs` or `runs`, a run in both once).
+- A merged PR counts once by its merge commit (without one, its repository in any letter case) and
+  its number, as Limits counts it, so one stored under a repository's old and new name adds its
+  lines once. It is `headless` when any of those rows is.
+- `features_done`, `steps_done` and `dependencies_done` count the rows of
+  `v_goal_merged_issues`, so the merged issues of both queues. A feature is one that no issue
+  waits on: no issue of either queue that is not dropped is `blocked_by` it. A step has a
+  `step_of` link, and a dependency is a held issue that is not a step. Only the old engine
+  recorded `step_of` links (`engine_issue_links`), so a later step the new engine finishes counts
+  as a dependency or a feature unless the old engine recorded its link.
 
 Three functions give SQLite's results:
 
