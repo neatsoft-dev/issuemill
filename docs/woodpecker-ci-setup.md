@@ -276,13 +276,17 @@ branch runs the deploy. A failed deploy turns that push pipeline red; fix it bef
 1. In the Woodpecker server, make the global secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
    available to the `tag` event.
 2. Set `IMAGE_PREFIX` at the top of `release.yml` (the Docker Hub name, without the image suffix).
-3. Keep the images public: the product images start from the published base image.
+3. Keep only the base image public, because the builds pull it without a login. Create the other
+   seven repositories as private: [Before the first release](releases.md#before-the-first-release).
 
 Steps: `guard` (the tagged commit must be an ancestor of `main`), `build-base`, `publish-base`, then
-`build-api`, `build-spa` and `build-mpa` in parallel, each followed by its `publish-*`. Kaniko
-builds into a tar file without any secret, and crane, the only step with the token, pushes it. A
-version without a pre-release suffix also gets `latest`. The worker and the migration run the API
-image, so there is no worker image. How to cut a release: [Publish a release](releases.md).
+`build-api`, `build-spa` and `build-mpa` in parallel, each followed by its `publish-*`.
+`check-private` runs after `guard`, and every `publish-*` but `publish-base` waits for it: it asks
+Docker Hub whether the other seven repositories exist and are private, and fails when one is not.
+Kaniko builds into a tar file without any secret, and crane pushes it. Only `check-private` and the
+`publish-*` steps hold the token. A version without a pre-release suffix also gets `latest`. The
+worker and the migration run the API image, so there is no worker image. How to cut a release:
+[Publish a release](releases.md).
 
 ## The CI image
 

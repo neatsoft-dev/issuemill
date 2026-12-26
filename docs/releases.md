@@ -9,12 +9,15 @@ and `IMAGE_PREFIX` set in [`.woodpecker/release.yml`](../.woodpecker/release.yml
 
 ## Before the first release
 
-Make your Docker Hub repositories private, unless the product is open source. A new Docker Hub
-repository is public unless the account says otherwise, and the API image holds the whole source
-tree, not only the build output.
+Keep `<IMAGE_PREFIX>-base` public: the release pipeline pulls it without a login, and it holds
+Deno, the system packages and the installed dependencies, not the source tree. Create it as public
+before the first tag, or leave the account's default visibility public: a base repository created
+as private fails the builds that pull it.
 
-Make `<IMAGE_PREFIX>-base`, `-api`, `-api-node`, `-api-bun`, `-spa`, `-mpa`, `-mpa-node` and `-mpa-bun` private, or set the account's default
-visibility to private, before the first tag.
+The other images hold the built product or its source tree. Create `-api`, `-api-node`,
+`-api-bun`, `-spa`, `-mpa`, `-mpa-node` and `-mpa-bun` as private before the first tag. The
+pipeline's `check-private` step stops the release when one of them is missing or public. Remove
+that step only when the product is open source.
 
 ## Releases
 

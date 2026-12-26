@@ -21,13 +21,16 @@
 # Building and pushing are separate steps, because kaniko runs the Dockerfiles' RUN lines (deno
 # install, Vite and every dependency) in its own container: a token in that container would be
 # readable by all of them. The `build-*` steps hold no secret and write an image to a tar file in
-# the workspace; the `publish-*` steps run only crane, never repository code, and are the only ones
-# that receive DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (the Woodpecker server's global secrets,
-# enabled for the tag event).
+# the workspace. Only `check-private` and the `publish-*` steps receive DOCKERHUB_USERNAME and
+# DOCKERHUB_TOKEN (the Woodpecker server's global secrets, enabled for the tag event); they run
+# only curl or crane, never repository code.
 #
 # The three product images start from the base image, and kaniko can only start from an image in a
-# registry, so `publish-base` runs first and the others pull the base from Docker Hub. The images
-# are therefore public, as the base must be readable without a login.
+# registry, so `publish-base` runs first and the others pull the base from Docker Hub without a
+# login. Only the base is therefore public: it holds Deno, the system packages, the dependency
+# manifests and the installed dependencies, no source. The other images must be private, and
+# `check-private` stops the release when one is not. Drop that step when the product's source is
+# opened.
 #
 # Every runtime variable is written `$$`, so Woodpecker leaves it for the shell. Step images are
 # pinned by digest, so a moved tag cannot change what runs next to the token; the clone image,
@@ -119,6 +122,48 @@ steps:
           fi
           echo "$${CI_COMMIT_TAG} ($${CI_COMMIT_SHA}) is on main."
 
+  check-private:
+    # Every published image but the base holds source or the built product, and a push creates a
+    # missing repository, public by default. So each one must already exist and be private; any
+    # other answer from Docker Hub stops the release. The secrets reach curl on stdin, never on a
+    # command line. It is a curl step, not a crane one, because crane's image has only busybox wget,
+    # which does not validate TLS certificates and could hand the login to an impostor.
+    image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+    depends_on: [guard]
+    environment:
+      <<: *image_env
+      DOCKERHUB_USERNAME:
+        from_secret: DOCKERHUB_USERNAME
+      DOCKERHUB_TOKEN:
+        from_secret: DOCKERHUB_TOKEN
+    commands:
+      - |
+          set -eu
+          ask() {
+            curl -fsS --max-time 20 --retry 2 --retry-max-time 60 "$$@"
+          }
+          login=$(printf '{"identifier":"%s","secret":"%s"}' "$$DOCKERHUB_USERNAME" "$$DOCKERHUB_TOKEN" |
+            ask -H 'Content-Type: application/json' --data-binary @- https://hub.docker.com/v2/auth/token) || login=
+          jwt=$(printf '%s' "$$login" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+          if test -z "$$jwt"; then
+            echo "Refusing to publish: the sign-in to Docker Hub failed. Check the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN, then restart the pipeline." >&2
+            exit 1
+          fi
+          refused=0
+          for name in api api-node api-bun spa mpa mpa-node mpa-bun; do
+            repository="$$IMAGE_PREFIX-$$name"
+            if answer=$(printf 'Authorization: Bearer %s' "$$jwt" |
+              ask -H @- -w ' %{http_code}' "https://hub.docker.com/v2/repositories/$$repository/") &&
+              test "$${answer##* }" = 200 &&
+              printf '%s' "$$answer" | grep -q '"is_private":true'; then
+              echo "$$repository is private."
+            else
+              echo "Refusing to publish: $$repository is not confirmed private on Docker Hub (HTTP $${answer##* }). Create it as private, or make it private, then restart the pipeline." >&2
+              refused=1
+            fi
+          done
+          exit "$$refused"
+
   changelog:
     # Writes apps/mpa/changelog.json from the history of the tagged commit, for the website's
     # /changelog and its docs' dates: the MPA image is built without .git. It runs repository code
@@ -167,7 +212,7 @@ steps:
 
   publish-api:
     <<: *crane
-    depends_on: [build-api]
+    depends_on: [build-api, check-private]
     environment:
       <<: *image_env
       NAME: api
@@ -191,7 +236,7 @@ steps:
 
   publish-api-node:
     <<: *crane
-    depends_on: [build-api-node]
+    depends_on: [build-api-node, check-private]
     environment:
       <<: *image_env
       NAME: api-node
@@ -215,7 +260,7 @@ steps:
 
   publish-api-bun:
     <<: *crane
-    depends_on: [build-api-bun]
+    depends_on: [build-api-bun, check-private]
     environment:
       <<: *image_env
       NAME: api-bun
@@ -239,7 +284,7 @@ steps:
 
   publish-spa:
     <<: *crane
-    depends_on: [build-spa]
+    depends_on: [build-spa, check-private]
     environment:
       <<: *image_env
       NAME: spa
@@ -263,7 +308,7 @@ steps:
 
   publish-mpa:
     <<: *crane
-    depends_on: [build-mpa]
+    depends_on: [build-mpa, check-private]
     environment:
       <<: *image_env
       NAME: mpa
@@ -286,7 +331,7 @@ steps:
 
   publish-mpa-node:
     <<: *crane
-    depends_on: [build-mpa-node]
+    depends_on: [build-mpa-node, check-private]
     environment:
       <<: *image_env
       NAME: mpa-node
@@ -309,7 +354,7 @@ steps:
 
   publish-mpa-bun:
     <<: *crane
-    depends_on: [build-mpa-bun]
+    depends_on: [build-mpa-bun, check-private]
     environment:
       <<: *image_env
       NAME: mpa-bun
