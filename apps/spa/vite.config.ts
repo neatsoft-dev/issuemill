@@ -155,6 +155,11 @@ export default defineConfig({
       replacement: fromFileUrl(new URL("../../i18n/", import.meta.url)),
     }],
   },
+  build: {
+    // Maps for the error tracker, which turns a minified stack trace back into source lines. Hidden:
+    // no bundle names its map, and dockerfile.prod uploads the maps and keeps them out of nginx.
+    sourcemap: `hidden`,
+  },
   // Vite's default cache is the repository root's node_modules/.vite, which the admin app's dev
   // server uses too: whichever starts second rewrites the other's pre-bundled dependencies, and a
   // page asking for one it dropped gets "Outdated Optimize Dep" and stays blank. One cache each.

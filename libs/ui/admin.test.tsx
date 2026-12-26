@@ -341,13 +341,13 @@ describe("the admin user list", () => {
     expect(has(".border-dashed")).toBe(false)
   })
 
-  it("keeps each chip row on one line that scrolls sideways on a phone, and caps the search", async () => {
+  it("wraps each chip row onto a second line instead of hiding chips off-screen, and caps the search", async () => {
     await mount(<AdminUsersScreen {...listProps([])} />)
 
     for (const row of ["[data-e2e=admin-users-blocked]", "[data-e2e=admin-users-role]"]) {
-      expect(find(row).className).toContain("overflow-x-auto")
-      expect(find(row).className).toContain("sm:flex-wrap")
-      expect(find(`${row} [role=group]`).className).toContain("flex-nowrap")
+      expect(find(row).className).toContain("flex-wrap")
+      expect(find(row).className).not.toContain("overflow-x-auto")
+      expect(find(`${row} [role=group]`).className).not.toContain("flex-nowrap")
     }
     expect(find("[data-e2e=admin-users-search]").closest(".basis-60")?.className).toContain(
       "sm:max-w-md",
@@ -424,6 +424,16 @@ function userProps(calls: unknown[][], props: Partial<AdminUserScreenProps> = {}
 }
 
 describe("one person in the admin app", () => {
+  it("draws each tab's focus ring inside the tab, where the sideways-scrolling row cannot cut it", async () => {
+    await mount(<AdminUserScreen {...userProps([])} />)
+    expect(document.querySelector("[role=tablist]")?.className).toContain("overflow-x-auto")
+    for (const tab of document.querySelectorAll("[role=tab]")) {
+      expect(tab.className).toContain("focus-visible:ring-inset")
+      expect(tab.className).toContain("focus-visible:ring-offset-0")
+      expect(tab.className).not.toContain("focus-visible:ring-offset-2")
+    }
+  })
+
   it("shows the person in a header card and their account on the Overview tab", async () => {
     await mount(<AdminUserScreen {...userProps([])} />)
 
@@ -870,6 +880,31 @@ describe("the admin dashboard", () => {
     expect(find("[data-e2e=admin-dashboard-error]").textContent).toContain("The numbers are down")
     await press("main, body", "Try again")
     expect(calls).toEqual(["retry"])
+  })
+})
+
+describe("the admin dashboard with the notes switched", () => {
+  /** The text of each element with no child element: a parent's text runs its children together. */
+  const leafTexts = (scope: Element) =>
+    [...scope.querySelectorAll(`*`)].filter((element) => element.children.length === 0)
+      .map((element) => element.textContent ?? ``)
+
+  it("shows the Notes card with the notes on or left out", async () => {
+    for (const notes of [true, undefined]) {
+      await mount(
+        <AdminDashboardScreen stats={stats} error={null} onRetry={() => {}} notes={notes} />,
+      )
+      expect(find("[data-e2e=admin-dashboard-stats]").textContent).toContain("Notes")
+    }
+  })
+
+  it("leaves the Notes card out with the notes off, and no card names notes", async () => {
+    await mount(
+      <AdminDashboardScreen stats={stats} error={null} onRetry={() => {}} notes={false} />,
+    )
+    const cards = leafTexts(find("[data-e2e=admin-dashboard-stats]"))
+    expect(cards.filter((text) => /\b(notes?|tags?|files?)\b/i.test(text))).toEqual([])
+    expect(cards).toContain("Groups")
   })
 })
 

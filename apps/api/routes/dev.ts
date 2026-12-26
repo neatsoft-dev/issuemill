@@ -80,9 +80,9 @@ export interface DevRouteDeps {
  * sign-in, sign-up and password-reset codes this way.
  *
  * `POST /starter-data` with `{ login }` answers `{ done }`: whether the worker has handled every
- * starter data request of that user (the welcome note), or 404 when the user does not exist. The
- * e2e sign-up fixture waits for it before it pays for a new group, so the welcome note never
- * depends on which of the two came first.
+ * starter data request of that user, with the notes on or off, or 404 when the user does not
+ * exist. The e2e sign-up fixture waits for it before it pays for a new group, so the welcome note
+ * never depends on which of the two came first.
  *
  * `POST /engine-run` with `{ name }` adds a finished lead run of that name, started now and costing
  * $1.25, to the mirrored engine tables, and announces the change in the same transaction the way a

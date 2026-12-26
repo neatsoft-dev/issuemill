@@ -25,6 +25,7 @@ import {
   ADMIN_AUDIT_EXPORTED_KIND,
   ADMIN_AUDIT_NO_FILTER,
   ADMIN_AUDIT_SEARCH_MAX,
+  ADMIN_FILE_AUDIT_KINDS,
   ADMIN_FILE_DOWNLOADED_KIND,
   ADMIN_FILE_OPENED_KIND,
   ADMIN_JOB_CANCELLED_KIND,
@@ -172,14 +173,23 @@ function entryTone(entry: AdminAuditEntry): TimelineTone {
   return entry.byOperator ? "warning" : "neutral"
 }
 
+/** Whether an event kind is about notes, tags or their files, which exist only with the notes on. */
+function notesKind(kind: string): boolean {
+  return kind.startsWith(`note.`) || kind.startsWith(`tag.`) ||
+    ADMIN_FILE_AUDIT_KINDS.includes(kind)
+}
+
 /**
  * Every event the filter offers: the account events, then group activity (Seed's kinds, then the
- * product's), then operator actions.
+ * product's), then operator actions. With the notes off (`notes: false`) the note, tag and file
+ * events are left out.
  */
 export function eventOptions(
   t: Translator<string>,
   productKinds: readonly ProductActivityKind[] = PRODUCT_ACTIVITY_KINDS,
+  notes = true,
 ): SelectOption[] {
+  const offered = (kind: string) => notes || !notesKind(kind)
   const label = (key: string, event: string | undefined, code: string) =>
     t.t(key, { event: event ? t.t(event) : code })
   return [
@@ -187,7 +197,7 @@ export function eventOptions(
       value: accountAuditEvent(Number(eventType)),
       label: label(`AdminAudit.optionAccount`, event, eventType),
     })),
-    ...ACTIVITY_KINDS.map((kind) => ({
+    ...ACTIVITY_KINDS.filter(offered).map((kind) => ({
       value: activityAuditEvent(kind),
       label: label(`AdminAudit.optionGroup`, ACTIVITY_LABELS[kind], kind),
     })),
@@ -195,7 +205,7 @@ export function eventOptions(
       value: activityAuditEvent(kind),
       label: label(`AdminAudit.optionGroup`, event, kind),
     })),
-    ...ADMIN_OPERATOR_ACTIVITY_KINDS.map((kind) => ({
+    ...ADMIN_OPERATOR_ACTIVITY_KINDS.filter(offered).map((kind) => ({
       value: activityAuditEvent(kind),
       label: label(`AdminAudit.optionOperator`, ACTIVITY_LABELS[kind], kind),
     })),
@@ -234,6 +244,8 @@ export interface AdminAuditScreenProps {
   onFilter: (filter: AdminAuditFilter) => void
   onView: (view: AdminAuditView) => void
   onMore: () => void
+  /** Whether the notes are on (`NOTES`). Off, the event filter offers no note, tag or file event. Left out: on. */
+  notes?: boolean
   navigate?: Navigate
 }
 
@@ -268,6 +280,7 @@ export function AdminAuditScreen(props: AdminAuditScreenProps): JSX.Element {
         filter={filter}
         operators={props.operators}
         pending={props.pending}
+        notes={props.notes !== false}
         onFilter={props.onFilter}
       />
 
@@ -331,10 +344,11 @@ export function AdminAuditScreen(props: AdminAuditScreenProps): JSX.Element {
 
 /** The filter form: what the operator types, applied together. */
 function FilterForm(
-  { filter, operators, pending, onFilter }: {
+  { filter, operators, pending, notes, onFilter }: {
     filter: AdminAuditFilter
     operators: readonly AdminAuditOperator[]
     pending: boolean
+    notes: boolean
     onFilter: (filter: AdminAuditFilter) => void
   },
 ): JSX.Element {
@@ -364,7 +378,7 @@ function FilterForm(
               <Select
                 name="event"
                 data-e2e="admin-audit-event"
-                options={eventOptions(t)}
+                options={eventOptions(t, PRODUCT_ACTIVITY_KINDS, notes)}
                 placeholder={t.t(`AdminAudit.everyEvent`)}
                 value={draft.event ?? ""}
                 onChange={(event) => set({ event: text(event) || null })}
@@ -557,6 +571,22 @@ function PersonCell(
 }
 
 /**
+ * A name that is an e-mail address with a line break allowed after its `@`, so a narrow line
+ * breaks there rather than inside the domain ("example.c" / "om"). Any other name as it is.
+ */
+function breakAfterAt(text: string): string | JSX.Element {
+  const at = text.lastIndexOf(`@`)
+  if (at < 1) return text
+  return (
+    <>
+      {text.slice(0, at + 1)}
+      <wbr />
+      {text.slice(at + 1)}
+    </>
+  )
+}
+
+/**
  * The people of an entry inside its Event cell on a phone, which hides the About and Done by
  * columns: "About Ada · by Olga", or only the name when they did it themselves. Plain text: the
  * links are the columns', which a phone hides.
@@ -566,14 +596,14 @@ function PhonePeople({ entry }: { entry: AdminAuditEntry }): JSX.Element | null 
   const name = (person: AdminAuditPerson | null) =>
     person?.name ?? (entry.source === "account" ? t.t(`AdminAudit.deletedAccount`) : null)
   const who = (text: string) => (
-    <bdi class="font-medium text-foreground" translate={false}>{text}</bdi>
+    <bdi class="font-medium text-foreground" translate={false}>{breakAfterAt(text)}</bdi>
   )
   // An operator's billing action is about a group, which no person stands for.
   const about = entry.person === null && entry.group ? entry.group.name : name(entry.person)
   const by = selfDone(entry) ? null : name(entry.actor)
   if (!about && !by) return null
   return (
-    <span class="text-muted wrap-anywhere sm:hidden" data-e2e="admin-audit-people-phone">
+    <span class="text-muted wrap-break-word sm:hidden" data-e2e="admin-audit-people-phone">
       {about && <Rich parts={t.parts(`AdminAudit.phoneAbout`, { about })} tags={{ who }} />}
       {about && by && " · "}
       {by && <Rich parts={t.parts(`AdminAudit.phoneBy`, { by })} tags={{ who }} />}

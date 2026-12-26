@@ -27,6 +27,7 @@ default, never a value to keep for a secret.
 | `MPA_UMAMI_ORIGIN`     | The website's self-hosted Umami. Set both Umami values or neither.                                           | empty              | [Analytics](analytics.md)                      |
 | `MPA_UMAMI_WEBSITE_ID` | The website's id in that Umami. It is public.                                                                | empty              | [Analytics](analytics.md)                      |
 | `ADMIN_DOMAIN`         | The admin app's host, with the `admin` profile. Empty turns the operator area off.                           | `admin.localhost`  | [The three apps](apps.md#deploy-the-admin-app) |
+| `ERRORS_DOMAIN` | GlitchTip's host, with the `errors` profile. | `errors.localhost` | [The stack](stack.md#error-tracking) |
 
 ### Compose profiles
 
@@ -41,6 +42,7 @@ Each profile in `COMPOSE_PROFILES` starts one optional part of the stack.
 | `admin`           | The admin app at `ADMIN_DOMAIN`.                                                 | [The three apps](apps.md)               |
 | `backup`          | The daily backup. Needs the backup variables.                                    | [Backups](backups.md)                   |
 | `files`           | The bundled file store, Garage. Leave it out to use another S3 store.            | [Files](files.md)                       |
+| `errors`          | This project's own error tracker, GlitchTip, at `ERRORS_DOMAIN`. Then run `deno task errors:setup` once. | [The stack](stack.md#error-tracking) |
 
 ## Database
 
@@ -91,6 +93,7 @@ that let anyone become an administrator.
 
 | Variable                               | What it does                                                                              | Example       | Guide             |
 | -------------------------------------- | ----------------------------------------------------------------------------------------- | ------------- | ----------------- |
+| `FILES`                                | On unless `false`, which runs without a store, needs none of the `S3_*` settings and hides the apps' upload controls. | empty         | [Files](files.md#without-files) |
 | `S3_ENDPOINT`                          | Where the API reaches the store. Empty: this project's Garage.                            | empty         | [Files](files.md) |
 | `S3_PUBLIC_ENDPOINT`                   | Where browsers reach it, in the links the API signs. Empty: `https://<DOMAIN>`.           | empty         | [Files](files.md) |
 | `S3_REGION`                            | The store's region.                                                                       | `garage`      | [Files](files.md) |
@@ -274,6 +277,11 @@ them with `ENV=dev`, because the web app's address is then `http` and the instal
 | -------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------ |
 | `ERROR_REPORT_DSN`               | A GlitchTip or Sentry DSN for the API's unhandled errors. Empty: no reporting.                      | [The stack](stack.md#error-tracking) |
 | `SPA_ERROR_REPORT_DSN`           | The same for the browser. Public; the SPA container reads it on start, so a restart applies it.     | [The stack](stack.md#error-tracking) |
+| `GLITCHTIP_DB_PASS`, `GLITCHTIP_SECRET_KEY` | With the `errors` profile: the password of GlitchTip's database user, and its signing key. Secret; `deno task init` generates them. | [The stack](stack.md#error-tracking) |
+| `GLITCHTIP_ADMIN_PASSWORD`       | With the `errors` profile: the first password of GlitchTip's superuser, `DEV_EMAIL`. Secret; `deno task init` generates it. | [The stack](stack.md#error-tracking) |
+| `GLITCHTIP_CPU_LIMIT`, `GLITCHTIP_MEM_LIMIT` | GlitchTip's CPU and memory limit. Example: `1`, `1G`. |  |
+| `SOURCEMAPS_URL`, `SOURCEMAPS_TOKEN` | Production: the tracker's public address and an API token with the `project:releases` scope, for the upload of the SPA's source maps on each deploy. The token is secret. Either empty: nothing is uploaded. | [The stack](stack.md#error-tracking) |
+| `SOURCEMAPS_ORG`, `SOURCEMAPS_PROJECT` | The organization's slug and the SPA's project slug (empty: `spa`) the maps go to. | [The stack](stack.md#error-tracking) |
 | `SPA_REALTIME`                   | `false` or `0` turns the WebSocket off: the page uses HTTP and checks for changes every 30 seconds. | [Offline](offline.md)                |
 | `SPA_OFFLINE`                    | `false` or `0` turns the offline layer off: no device copy and no queue of writes.                  | [Offline](offline.md)                |
 | `SPA_NOTES`                      | `false` or `0` hides the notes screens. Set it together with the API's `NOTES=false`.               |                                      |

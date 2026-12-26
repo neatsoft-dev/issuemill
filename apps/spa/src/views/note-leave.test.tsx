@@ -20,7 +20,7 @@ import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 import { AppShell } from "./AppShell.tsx"
 import { noteEditorPageActions, NoteEditorView } from "./NoteEditorView.tsx"
-import { runNoteCommand } from "./shortcuts.ts"
+import { runActionCommand } from "./shortcuts.ts"
 
 const window = new Window({ url: `http://app.localhost/notes` })
 const NAMES = [
@@ -196,7 +196,7 @@ async function typeTitle(value: string): Promise<void> {
 /** Runs the palette's Duplicate as the palette does: the command, then its dialog's `close`. */
 async function duplicate(): Promise<void> {
   await act(() => {
-    runNoteCommand(`note-duplicate`, noteEditorPageActions.value)
+    runActionCommand(`note-duplicate`, { noteEditor: noteEditorPageActions.value })
     document.dispatchEvent(new window.Event(`close`) as unknown as Event)
   })
   await settle()

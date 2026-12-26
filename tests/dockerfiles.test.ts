@@ -393,7 +393,9 @@ Deno.test("an install is unfrozen without --frozen, with --frozen=false, or besi
 Deno.test("the SPA image makes what nginx serves readable, whatever the checkout's modes", async () => {
   // Under umask 077 every file of the checkout is mode 600, and `COPY` keeps that mode (#394).
   const lines = instructions(await read("apps/spa/dockerfile.prod"))
-  expect(lines).toContain(`RUN deno task spa:build && chmod -R a+rX apps/spa`)
+  // After the build and the source map split, so the split copy gets its modes too.
+  expect(lines.find((line) => line.startsWith(`RUN deno task spa:build`)))
+    .toMatch(/&& chmod -R a\+rX apps\/spa$/)
   const fromBuild = lines.filter((line) => /^COPY\s+(--\S+\s+)*--from=build\b/.test(line))
   expect(fromBuild.length).toBeGreaterThan(0)
   for (const line of fromBuild) expect(line).toMatch(/\s\/app\/apps\/spa\//)

@@ -1,4 +1,5 @@
 import type { APIResponse, ConsoleMessage, Locator, Page, Request } from "@playwright/test"
+import process from "node:process"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 
 /**
@@ -170,16 +171,42 @@ export async function submitAuthForm(page: Page, url: string, ready: Locator): P
 
 /**
  * Waits until sign-in or sign-up has landed: on Now (`/`) for the operator, once its title shows,
- * or for anyone else where Seed's home sends them on, the notes list or the group's Billing tab when
- * the catalog's free plan allows nothing. Everyone passes through `/` first, so the address alone
- * cannot tell an operator's landing from the step before another person's.
+ * or for anyone else where Seed's home sends them on: the notes list (the overview with the notes
+ * off, `spaNotesOff`), or the group's Billing tab when the catalog's free plan allows nothing.
+ * Everyone passes through `/` first, so the address alone cannot tell an operator's landing from
+ * the step before another person's.
  */
 export async function waitForLanding(page: Page): Promise<void> {
-  await page.waitForFunction(() =>
-    /^\/(notes|groups\/[0-9a-f-]{36}\/billing)$/.test(location.pathname) ||
-    (location.pathname === `/` &&
-      document.querySelector(`[data-e2e=now-title]`) !== null)
+  await page.waitForFunction(
+    (home) =>
+      location.pathname === home ||
+      /^\/groups\/[0-9a-f-]{36}\/billing$/.test(location.pathname) ||
+      (location.pathname === `/` &&
+        document.querySelector(`[data-e2e=now-title]`) !== null),
+    signedInHome(),
   )
+}
+
+/**
+ * Whether the API of this stack runs with the notes off: `NOTES=false`, which `deno task e2e:local`
+ * passes on to it and to Playwright, read as the API reads it (`readNotesSetup`).
+ */
+export function apiNotesOff(): boolean {
+  return process.env.NOTES?.trim() === `false`
+}
+
+/**
+ * Whether the SPA of this stack runs with the notes off: `SPA_NOTES` `false` or `0`, which
+ * `deno task e2e:local` writes into the SPA's `/config.json`, read as the SPA reads it
+ * (`apps/spa/src/runtime-config.ts`).
+ */
+export function spaNotesOff(): boolean {
+  return [`false`, `0`].includes(process.env.SPA_NOTES?.toLowerCase() ?? ``)
+}
+
+/** The page a signed-in person's home is: the notes, or the overview with the notes off. */
+export function signedInHome(): string {
+  return spaNotesOff() ? `/overview` : `/notes`
 }
 
 /**

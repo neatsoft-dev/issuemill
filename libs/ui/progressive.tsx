@@ -61,6 +61,17 @@ export const API_TOKEN_PATHS = {
   new: "/tokens/new",
 } as const
 
+/**
+ * Where a file is imported into the current group (`docs/imports.md`). The addresses name no
+ * kind of record, so a product's own kind takes the same pages.
+ */
+export const IMPORT_PATHS = {
+  /** The file picker for one kind, with the person's recent imports under it. */
+  new: (kind: string) => `/imports/new?kind=${encodeURIComponent(kind)}`,
+  /** One import as it stands: reading, matching the columns, saved or undone. */
+  import: (importId: string) => `/imports/${encodeURIComponent(importId)}`,
+} as const
+
 /** Where a person connects an app, such as an AI assistant. */
 export const APP_PATHS = {
   /** The server's address and the form for a Client ID and secret, then both, shown once. */
@@ -115,9 +126,17 @@ export const PROFILE_SECTIONS = [
 /** One section of the profile, the last part of its address. */
 export type ProfileSectionId = typeof PROFILE_SECTIONS[number]
 
-/** Whether `value` names a section of the profile. */
-export function isProfileSection(value: string): value is ProfileSectionId {
-  return (PROFILE_SECTIONS as readonly string[]).includes(value)
+/**
+ * The profile's sections the app shows: with the notes example off (`notes` false), no API tokens,
+ * since the personal-token API serves the notes only and is not mounted then.
+ */
+export function profileSections(notes = true): readonly ProfileSectionId[] {
+  return notes ? PROFILE_SECTIONS : PROFILE_SECTIONS.filter((id) => id !== `api-tokens`)
+}
+
+/** Whether `value` names a section of the profile the app shows, with the notes on or off. */
+export function isProfileSection(value: string, notes = true): value is ProfileSectionId {
+  return (profileSections(notes) as readonly string[]).includes(value)
 }
 
 /** Where each section of the profile lives: `/profile/<section>`. */

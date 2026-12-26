@@ -29,6 +29,7 @@ them to it: `apps/admin/src/modules/registry.test.ts` and `apps/api/routes/admin
 | `catalog`       | `/catalog`, `/catalog/:id`, `/catalog/categories` and `/:id` | `/catalog*`            |
 | `audit`         | `/audit`                                                    | `/audit*`              |
 | `jobs`          | `/jobs`, `/jobs/:id`                                        | `/jobs*`               |
+| `imports`       | `/imports`                                                  | `GET /imports`         |
 | `system`        | `/system`                                                   | `/system*`             |
 | `api-tokens`    | `/api-tokens`                                               | `/api-tokens*`         |
 | `engine`        | `/engine`, `/engine/runs/:id`                               | `GET /engine/*`        |
@@ -55,6 +56,12 @@ not mounted and `GET /api/admin/modules` leaves it out. The catalog is the one o
 (`apps/admin/src/shortcuts.ts`) gets a `g` sequence and a Go to command in the Ctrl K palette;
 the other words that find the command, in English and Russian, are its entry in `GO_TO_ALIASES`
 (`libs/ui/admin-palette-commands.ts`).
+
+A page's own actions get a command under the palette's "This page": the view hands them over with
+`usePageCommands` (`apps/admin/src/page-commands.ts`), built with `adminPageCommand`, and they
+leave with the view. Each runs the handler of its button, tab or menu entry, and is left out
+wherever that entry is hidden or disabled; a destructive one only opens its confirmation. A
+page's `c` action in `ADMIN_PAGE_ACTIONS` gets its command without that.
 
 Each page is a view that gets the `AdminContext`:
 
@@ -105,7 +112,12 @@ One exception helps the operator remove abusive content. A group's Files tab sho
 and the title of its note. The operator can open or download the file through the admin API, since
 the admin host's `img-src 'self'` cannot load the file store.
 With the notes off (`NOTES=false`), the group's file and overview widget routes are not mounted
-and answer 404, since every file sits on a note and every widget counts notes.
+and answer 404, since every file sits on a note and every widget counts notes. `GET
+/api/admin/modules` lists the id `notes` only while they are on, so the admin app then asks for
+neither: the group page shows the member overview's empty card, no Files tab and no note, tag or
+file counts, and an address with `?tab=files` opens Members. The dashboard, the group list and the
+audit log's event filter leave the notes out too. Until that list is read, the group page draws the note widgets as
+loading and asks for nothing of the notes, and every page draws as with the notes on.
 
 | Route under `/api/admin/groups/:id/files/:fileId` | Audit row |
 | ------------------------------------------------- | --------- |

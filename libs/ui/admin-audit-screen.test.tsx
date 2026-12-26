@@ -11,6 +11,8 @@ import {
   accountAuditEvent,
   activityAuditEvent,
   ADMIN_AUDIT_NO_FILTER,
+  ADMIN_FILE_DOWNLOADED_KIND,
+  ADMIN_FILE_OPENED_KIND,
   ADMIN_JOB_RETRIED_KIND,
   type AdminAuditEntry,
   type AdminAuditFilter,
@@ -291,6 +293,20 @@ describe("audit log screen", () => {
     expect(about.split("lin@example.com")).toHaveLength(2)
   })
 
+  it("lets a phone line break an address after its @, never a plain name", async () => {
+    const plain = { id: 12, name: "lin@example.com", email: "lin@example.com" }
+    const entry = { ...blocked, key: "account-6", person: plain }
+    const handle = { ...blocked, key: "account-7", person: { ...plain, id: 13, name: "@lin" } }
+    await mount(<AdminAuditScreen {...props([], { entries: [entry, blocked, handle] })} />)
+    const lines = [...document.querySelectorAll("[data-e2e=admin-audit-people-phone]")]
+    const [address, named, leading] = lines.map((line) => [...line.querySelectorAll("bdi")])
+
+    expect(address[0].innerHTML).toBe("lin@<wbr>example.com")
+    expect(lines[0].className).toContain("wrap-break-word")
+    expect(named.map((bdi) => bdi.innerHTML)).toEqual(["Ada Lovelace", "Grace Hopper"])
+    expect(leading[0].innerHTML).toBe("@lin")
+  })
+
   it("shows the same entries on a timeline, people still linked", async () => {
     await mount(<AdminAuditScreen {...props([], { view: "timeline" })} />)
     const timeline = find("[data-e2e=admin-audit-timeline]")
@@ -453,6 +469,35 @@ describe("audit log screen", () => {
     const options = [...document.querySelectorAll("[data-e2e=admin-audit-event] option")]
     expect(options.map((option) => option.textContent)).toContain(
       "Operator: Cancellation undone by an operator",
+    )
+  })
+})
+
+describe("the audit event filter with the notes switched", () => {
+  const offered =
+    () => [...document.querySelectorAll<HTMLOptionElement>("[data-e2e=admin-audit-event] option")]
+  const notesEvents = /^activity:(note\.|tag\.|operator\.file_)/
+
+  it("offers the note, tag and file events with the notes on or left out", async () => {
+    for (const notes of [true, undefined]) {
+      await mount(<AdminAuditScreen {...props([], { notes })} />)
+      const values = offered().map((option) => option.value)
+      expect(values).toContain(activityAuditEvent("note.created"))
+      expect(values).toContain(activityAuditEvent("tag.deleted"))
+      expect(values).toContain(activityAuditEvent(ADMIN_FILE_OPENED_KIND))
+      expect(values).toContain(activityAuditEvent(ADMIN_FILE_DOWNLOADED_KIND))
+    }
+  })
+
+  it("offers no note, tag or file event with the notes off, and no option names them", async () => {
+    await mount(<AdminAuditScreen {...props([], { notes: false })} />)
+    const options = offered()
+    expect(options.some((option) => notesEvents.test(option.value))).toBe(false)
+    expect(options.some((option) => /\b(notes?|tags?|files?)\b/i.test(option.textContent ?? "")))
+      .toBe(false)
+    expect(options.map((option) => option.value)).toContain(activityAuditEvent("group.renamed"))
+    expect(options.map((option) => option.value)).toContain(
+      activityAuditEvent(ADMIN_JOB_RETRIED_KIND),
     )
   })
 })

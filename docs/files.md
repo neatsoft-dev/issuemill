@@ -56,10 +56,34 @@ env file, then run `deno task init` again.
 
 The store's own backups replace Seed's ([backups.md](backups.md)).
 
+## Without files
+
+A product that keeps no files can run without a store:
+
+1. Take `files` out of `COMPOSE_PROFILES`.
+2. Set `FILES=false`.
+
+An empty `S3_ENDPOINT` cannot mean off: Compose fills it with the bundled Garage's address. With
+`FILES=false` the API and the worker start without any `S3_*` setting, and `/api/health` leaves the
+store out of its checks. Every upload, download and data export answers 409 with the reason
+`FILES_OFF` and "Files are not set up on this server.", and the admin app's System page shows the
+file store as off.
+
+The apps hide every control that could only fail. Compose passes `FILES` to the SPA as
+`SPA_FILES`, so its `/config.json` says `files: false`, and the API's `GET /api/admin/modules`
+leaves out `files`:
+
+- **The SPA** shows no profile picture row, no "Your data" export row and no link to it on the
+  delete card, no Attachments section in the note editor, and no "Change profile picture",
+  "Download your data" or "Attach files" command in the palette.
+- **The admin app** shows no photo upload on a catalog item and no Files tab on a group's page.
+  Photos an item already has stay listed. Until the module list is read, it draws as with files on.
+
 ## Settings
 
 | Setting                | Bundled Garage (default)                     | Another S3 store            |
 | ---------------------- | -------------------------------------------- | --------------------------- |
+| `FILES`                | empty: on                                    | empty: on                   |
 | `COMPOSE_PROFILES`     | includes `files`                             | without `files`             |
 | `S3_ENDPOINT`          | empty: `http://<PROJECT>-garage:3900`        | the store's address         |
 | `S3_PUBLIC_ENDPOINT`   | empty: `https://<DOMAIN>` (`http://` in dev) | the same address            |

@@ -75,7 +75,7 @@ export const OUTBOX_LANES: readonly OutboxKindFilter[] = [
  * `fetcher` is how `blog.publish` asks the website whether a post is live; tests pass a fake.
  * With `shareResults`, the hourly `blog.share-results` job reads each posted copy's numbers;
  * without it, that job reads nothing. With `notes` off (`NOTES=false`), a data export holds no
- * notes, attachments or tags.
+ * notes, attachments or tags, and a new account gets no welcome note.
  *
  * `lane` limits the rows this processor claims to one of {@link OUTBOX_LANES}, so the worker runs
  * one processor per lane side by side. Without it, the processor claims every row.

@@ -1,6 +1,7 @@
 import "./app.css"
 import type { JSX } from "preact"
 import { useEffect, useMemo, useState } from "preact/hooks"
+import { signal } from "@preact/signals"
 import { LoadingSpinner } from "@spy4x/preact-ui/loading-spinner"
 import { Toastr } from "@spy4x/preact-ui/toastr"
 import { createLeaveGuard } from "@spy4x/preact-ui/unsaved-guard"
@@ -35,7 +36,14 @@ import { isLanguage, LANGUAGES } from "@domain/identity"
 import { languageSetting, pickLanguage } from "@platform/i18n.ts"
 import { kept, languages as pageLanguages } from "./i18n.ts"
 import { createOperatorFormat, type OperatorFormat } from "./preferences.ts"
-import { adminGoTo, adminShortcutRows, focusListFilter, onListPage } from "./shortcuts.ts"
+import {
+  adminGoTo,
+  adminPageActionCommands,
+  adminShortcutRows,
+  focusListFilter,
+  onListPage,
+} from "./shortcuts.ts"
+import { pageCommands } from "./page-commands.ts"
 import { type AdminSearchChoice, AdminSearchPalette } from "@ui/admin-palette.tsx"
 import { guardNavigate } from "./leave.ts"
 import {
@@ -101,14 +109,16 @@ function Operator(
   const leave = useMemo(() => guardNavigate(leaveGuard, navigate), [leaveGuard, navigate])
   const user = session.step === "signed-in" ? session.user : null
   // The optional modules the API has on (`GET /api/admin/modules`), read once per session; `null`
-  // until read. The rail shows an optional module only once it is listed.
-  const [moduleIds, setModuleIds] = useState<ReadonlySet<string> | null>(null)
+  // until read. The rail shows an optional module only once it is listed. A signal, so the modules
+  // read it through the context (`AdminContext.moduleIds`), which is built before it arrives.
+  const moduleList = useMemo(() => signal<ReadonlySet<string> | null>(null), [])
+  const moduleIds = moduleList.value
   useEffect(() => {
-    setModuleIds(null)
+    moduleList.value = null
     if (!user || !hasAdminAccess(user)) return
     let current = true
     void store.request<{ ids: string[] }>("/api/admin/modules").then((result) => {
-      if (current) setModuleIds(new Set(result.ok ? result.data.ids : []))
+      if (current) moduleList.value = new Set(result.ok ? result.data.ids : [])
     })
     return () => {
       current = false
@@ -201,6 +211,7 @@ function Operator(
         leaveGuard,
         // An optional module adds no person tabs, so the context need not wait for the list.
         personTabs: adminPersonTabs(allModules.filter((module) => !module.optional)),
+        moduleIds: moduleList,
         format: () => own.format.value,
       },
     [user?.id, allModules],
@@ -216,9 +227,12 @@ function Operator(
   })
   // Bound only in the signed-in shell, which draws the list too.
   useShortcuts(user && hasAdminAccess(user) ? shortcutRows : [], singleKeys.on.value)
+  // The open page's commands: the view's own, then its `c` action, as its key opens it.
+  const page = [...pageCommands.value, ...adminPageActionCommands(t, path, leave)]
   // A palette pick runs what its shortcut, menu entry or switch runs.
   const pick = (choice: AdminSearchChoice) => {
     if (choice.kind === "page") leave(choice.href)
+    else if (choice.kind === "command") page.find((command) => command.id === choice.id)?.run()
     // The account menu's Theme sets it the same way.
     else if (choice.kind === "theme") theme.set(choice.theme as Parameters<typeof theme.set>[0])
     else if (choice.kind === "single-keys") singleKeys.set(choice.on)
@@ -285,6 +299,7 @@ function Operator(
             listFilter={onListPage(modules, path)}
             theme={theme.preference.value}
             singleKeys={singleKeys.on.value}
+            page={page}
             onSelect={pick}
           />
         }

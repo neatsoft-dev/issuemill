@@ -25,6 +25,7 @@ import { engineProjectsStore } from "../state/engine-projects.ts"
 import { selectionStore } from "../state/selection.ts"
 import { newNoteStore } from "../state/new-note.ts"
 import {
+  type ActionPages,
   NOW_ASK_COMMAND,
   pageCommands,
   PROJECT_LEAD_LIMIT_COMMAND,
@@ -37,7 +38,7 @@ import {
   RUN_PR_COMMAND,
   RUN_PREVIOUS_COMMAND,
   RUN_STOP_COMMAND,
-  runNoteCommand,
+  runActionCommand,
   RUNS_CLEAR_COMMAND,
   RUNS_SEARCH_COMMAND,
   spaShortcutRows,
@@ -63,6 +64,8 @@ import { leaveGuard } from "../state/leave.ts"
 import { GuestRefusalDialog } from "@ui/guest-profile.tsx"
 import { overviewPageActions } from "./OverviewView.tsx"
 import { noteEditorPageActions } from "./NoteEditorView.tsx"
+import { tagEditorPageActions } from "./TagEditorView.tsx"
+import { groupEditorPageActions } from "./GroupEditorView.tsx"
 import { nowPageActions } from "./NowView.tsx"
 import { DecisionDockView, dockActions } from "./DecisionDockView.tsx"
 import { projectPageActions } from "./ProjectView.tsx"
@@ -71,12 +74,24 @@ import { runPageActions } from "./RunView.tsx"
 import { useAppText } from "@ui/i18n.ts"
 import { guardNavigate } from "@platform/leave.ts"
 
+/**
+ * The open note, tag or group page's palette actions. With the notes off (`notes`), no note or tag
+ * page offers any.
+ */
+function actionPages(notes: boolean): ActionPages {
+  return {
+    noteEditor: notes ? noteEditorPageActions.value : null,
+    tagEditor: notes ? tagEditorPageActions.value : null,
+    groupEditor: groupEditorPageActions.value,
+  }
+}
+
 /** Runs the page command `id` of `pageCommands` on the open page. */
 function runPageCommand(id: string): void {
   const actions = overviewPageActions.value
   if (id === "overview-range") actions?.openRange()
   if (id === "overview-customise") actions?.openCustomise()
-  runNoteCommand(id, noteEditorPageActions.value)
+  runActionCommand(id, actionPages(notesOn()))
   if (id === "benchmark-run") benchmarkPageActions.value?.run()
   if (id === "benchmark-copy") benchmarkPageActions.value?.copy()
   const now = nowPageActions.value
@@ -308,7 +323,7 @@ export function AppShell(
           pageCommands={pageCommands(t, {
             overview: Boolean(overviewPageActions.value),
             benchmark: Boolean(benchmarkPageActions.value),
-            noteEditor: notes ? noteEditorPageActions.value : null,
+            ...actionPages(notes),
             now: nowPageActions.value?.rows,
             runs: runsPageActions.value,
             project: projectPageActions.value,

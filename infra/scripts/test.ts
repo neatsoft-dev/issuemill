@@ -212,6 +212,10 @@ export const GROUPS: TestGroup[] = [
     ],
   },
   {
+    flags: [`--allow-read=apps/api,apps/worker`],
+    paths: [`tests/api-files-switch.test.ts`],
+  },
+  {
     flags: [
       `--allow-read=deno.jsonc,Dockerfile.base,apps/api/dockerfile.node,apps/api/dockerfile.bun,apps/mpa/dockerfile.node,apps/mpa/dockerfile.bun`,
     ],
@@ -253,6 +257,10 @@ export const GROUPS: TestGroup[] = [
       `--allow-read=infra/compose,infra/postgres,infra/ci/tools.dockerfile,infra/envs/.env.example,infra/scripts/e2e-local.sh,tests/engine-systemd/proof.sh,.woodpecker/ci.yml,.woodpecker/ci-browser.yml,docs/handoff.md,docs/woodpecker-ci-setup.md`,
     ],
     paths: [`tests/compose-postgres.test.ts`],
+  },
+  {
+    flags: [`--allow-read=infra/compose,infra/configs/glitchtip-db.sql,infra/envs/.env.example`],
+    paths: [`tests/compose-errors.test.ts`],
   },
   {
     flags: [
@@ -433,6 +441,14 @@ export const GROUPS: TestGroup[] = [
       `--allow-run=sh`,
     ],
     paths: [`tests/spa-runtime-config.test.ts`],
+  },
+  {
+    flags: [
+      `--allow-read=apps/spa,tests,.woodpecker/release.yml`,
+      `--allow-write=tests`,
+      `--allow-run=sh`,
+    ],
+    paths: [`tests/spa-sourcemaps.test.ts`],
   },
   {
     flags: [

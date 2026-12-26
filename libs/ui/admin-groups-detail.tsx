@@ -55,8 +55,10 @@ import { useFormat, When } from "@spy4x/preact-ui/format"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { useAdminText } from "./i18n.ts"
+import { SCROLLING_TABS } from "./tab-row.ts"
 import { isolate, Isolated } from "@spy4x/preact-ui/bdi"
 import { zoneLabel } from "@spy4x/time/tz"
+import { type AdminPageCommand, adminPageCommand } from "./admin-palette-commands.ts"
 
 /** The signed-in operator, as far as the page needs them. */
 export interface AdminGroupOperatorView {
@@ -80,6 +82,31 @@ export type AdminGroupAction =
 
 /** The group page's tabs, in order. */
 export const ADMIN_GROUP_TABS = [`members`, `invitations`, `files`, `activity`] as const
+
+/** The catalog key of each tab, as the tab row names it. */
+const GROUP_TAB_KEYS: Record<typeof ADMIN_GROUP_TABS[number], string> = {
+  members: `AdminGroup.members`,
+  invitations: `AdminGroup.invitations`,
+  files: `AdminGroup.files`,
+  activity: `AdminGroup.activity`,
+}
+
+/**
+ * The group page's commands for the admin palette: one per tab the page shows, each running what
+ * clicking the tab runs. No Files while the notes or files are off, as the page draws no Files tab
+ * then, and none while the group is not shown. `files` left out: on.
+ */
+export function adminGroupPageCommands(
+  t: Translator<string>,
+  page: { shown: boolean; notes: boolean; files?: boolean },
+  onTab: (tab: string) => void,
+): AdminPageCommand[] {
+  if (!page.shown) return []
+  const filesTab = page.notes && page.files !== false
+  return ADMIN_GROUP_TABS.filter((id) => id !== `files` || filesTab).map((id) =>
+    adminPageCommand(t, `group-tab-${id}`, GROUP_TAB_KEYS[id], () => onTab(id), [`tab`, `вкладка`])
+  )
+}
 
 /** Each subscription state's word, by catalog key. */
 const BILLING_STATUS: Record<number, string> = {
@@ -178,6 +205,17 @@ export interface AdminGroupScreenProps {
   fileNotice: string | null
   /** The read-only "Overview widgets" section (`AdminGroupOverview`), under the header card. */
   overview?: ComponentChildren
+  /**
+   * Whether the notes are on (`NOTES`). Off, the Files tab and the notes, tags and files counts are
+   * left out, since every file sits on a note, and `tab: "files"` shows the Members tab. Left out:
+   * on.
+   */
+  notes?: boolean
+  /**
+   * Whether files are on (`FILES`). Off, the Files tab is left out, since without a store a file
+   * can be neither shown nor removed, and `tab: "files"` shows the Members tab. Left out: on.
+   */
+  filesOn?: boolean
   navigate?: Navigate
 }
 
@@ -238,11 +276,11 @@ export function AdminGroupScreen(props: AdminGroupScreenProps): JSX.Element {
       label: <TabLabel text={t.t(`AdminGroup.invitations`)} count={pending.length} />,
       content: <Invitations {...props} detail={detail} deleted={deleted} />,
     },
-    {
+    ...(props.notes === false || props.filesOn === false ? [] : [{
       id: `files`,
       label: <TabLabel text={t.t(`AdminGroup.files`)} count={counts.files} />,
       content: <Files {...props} detail={detail} deleted={deleted} />,
-    },
+    }]),
     {
       id: `activity`,
       label: t.t(`AdminGroup.activity`),
@@ -293,23 +331,29 @@ export function AdminGroupScreen(props: AdminGroupScreenProps): JSX.Element {
         {/* The counts are facts like the dates: no card inside the header card. */}
         <dl class="grid grid-cols-2 gap-4 sm:grid-cols-4" data-e2e="admin-group-counts">
           <Fact label={t.t(`AdminGroup.members`)}>{format.number(detail.members.length)}</Fact>
-          <Fact label={t.t(`AdminGroup.notes`)}>
-            {format.number(counts.notes)}
-            <span class="font-normal text-muted">
-              {` · `}
-              {t.t(`AdminGroup.notesInTrash`, { count: counts.deletedNotes })}
-            </span>
-          </Fact>
-          <Fact label={t.t(`AdminGroup.tags`)}>{format.number(counts.tags)}</Fact>
+          {props.notes !== false && (
+            <Fact label={t.t(`AdminGroup.notes`)}>
+              {format.number(counts.notes)}
+              <span class="font-normal text-muted">
+                {` · `}
+                {t.t(`AdminGroup.notesInTrash`, { count: counts.deletedNotes })}
+              </span>
+            </Fact>
+          )}
+          {props.notes !== false && (
+            <Fact label={t.t(`AdminGroup.tags`)}>{format.number(counts.tags)}</Fact>
+          )}
           <Fact label={t.t(`AdminGroup.openInvitations`)}>
             {format.number(counts.pendingInvitations)}
           </Fact>
-          <Fact label={t.t(`AdminGroup.files`)}>
-            {format.number(counts.files)}
-            <span class="font-normal text-muted">
-              {` · ${formatBytes(counts.fileBytes, format.locale)}`}
-            </span>
-          </Fact>
+          {props.notes !== false && (
+            <Fact label={t.t(`AdminGroup.files`)}>
+              {format.number(counts.files)}
+              <span class="font-normal text-muted">
+                {` · ${formatBytes(counts.fileBytes, format.locale)}`}
+              </span>
+            </Fact>
+          )}
           <Fact label={t.t(`AdminGroup.owner`)}>
             <Link
               href={ADMIN_PATHS.user(group.owner.id)}
@@ -398,7 +442,7 @@ export function AdminGroupScreen(props: AdminGroupScreenProps): JSX.Element {
         onChange={props.onTab}
         lazy
         label={t.t(`AdminGroup.about`)}
-        listClass="flex-nowrap overflow-x-auto pb-px"
+        {...SCROLLING_TABS}
         panelClass="pt-4"
         tabDataE2E="admin-group-tab"
       />

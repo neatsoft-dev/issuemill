@@ -60,14 +60,15 @@ Defined in `infra/compose/`:
   jobs. In development vmagent is off too, so `host-monitoring` goes
   with `monitoring` or `telemetry` there; alone it starts exporters nothing reads.
 - Images are pinned to a version tag, and PgBouncer's to a digest too, since every query passes
-  through it; change a pin on purpose, not by a moving `latest`. The one moving tag is the nginx
+  through it, as is GlitchTip's, which runs its own migrations on start; change a pin on purpose, not by a moving `latest`. The one moving tag is the nginx
   base of the SPA and admin images (`nginx-unprivileged:stable-alpine`).
 - Traefik router, service and middleware names all end in `-${PROJECT}`.
 
 ## Optional parts
 
 The app needs only Postgres, PgBouncer, Valkey, the migration, the API, the worker and the SPA, the
-must-haves. Every other part has up to three modes, picked in the env file: **bundled**
+must-haves; production adds the one-shot `sourcemaps` upload, which does nothing until it is set
+up ("Source maps" below). Every other part has up to three modes, picked in the env file: **bundled**
 (this project runs it), **external** (the project uses an instance elsewhere, such as a stack
 shared by several projects on the host) and **off** (nothing of it runs and nothing retries).
 Monitoring has no "off" in production: vmagent, Vector, its socket proxy and the Postgres exporter
@@ -77,21 +78,24 @@ always run there, whatever the profiles say.
 | ---- | ------- | -------- | --- |
 | Monitoring ("Monitoring" below) | `monitoring` in `COMPOSE_PROFILES`; `VM_REMOTE_WRITE_URL=` and `VLOGS_URL=` empty | `telemetry` in `COMPOSE_PROFILES`, not `monitoring`; `VM_REMOTE_WRITE_URL=https://…/api/v1/write`, `VLOGS_URL=https://…` and their user names and passwords; for a stack on the same host, `MONITORING_NETWORK=…` and `VLOGS_SHIP=false` instead ("Shared stack on the same host" below) | development only: neither `monitoring` nor `telemetry` |
 | Host metrics (node-exporter, cAdvisor) | `host-monitoring`, in development next to `monitoring` or `telemetry` | leave `host-monitoring` out; the host's own exporters report it | leave `host-monitoring` out |
-| Error tracking ("Error tracking" below) | not in Compose | `ERROR_REPORT_DSN=https://…` and `SPA_ERROR_REPORT_DSN=https://…` | both empty |
-| Files ([files.md](files.md)) | `files` in `COMPOSE_PROFILES`; `S3_ENDPOINT=`, `S3_PUBLIC_ENDPOINT=`, `S3_BUCKET=` empty | leave `files` out; the six `S3_*` settings name the store | not yet: see below |
+| Error tracking ("Error tracking" below) | `errors` in `COMPOSE_PROFILES` and `ERRORS_DOMAIN=errors.example.com`, then `deno task errors:setup` once, which fills both DSNs; for readable SPA traces, the four `SOURCEMAPS_*` settings ("Source maps" below) | `ERROR_REPORT_DSN=https://…` and `SPA_ERROR_REPORT_DSN=https://…`, and the `SOURCEMAPS_*` settings | both DSNs and `SOURCEMAPS_URL` empty |
+| Files ([files.md](files.md)) | `files` in `COMPOSE_PROFILES`; `S3_ENDPOINT=`, `S3_PUBLIC_ENDPOINT=`, `S3_BUCKET=` empty | leave `files` out; the six `S3_*` settings name the store | leave `files` out; `FILES=false` |
 | Backup ([backups.md](backups.md)) | `backup` in `COMPOSE_PROFILES`; `BACKUP_RESTIC_REPOSITORY=…`, `BACKUP_RESTIC_PASSWORD=…` | none | leave `backup` out |
 | Traefik | `deno task proxy:start` (`compose.proxy.yml`); `deno task dev` starts it too | a container named `traefik` already on the `proxy` network | none: the apps need a proxy |
 | Website ([apps.md](apps.md)) | `mpa` in `COMPOSE_PROFILES`; `MPA_DOMAIN=…` | none | leave `mpa` out |
 | Admin app ([apps.md](apps.md)) | `admin` in `COMPOSE_PROFILES`; `ADMIN_DOMAIN=…` | none | leave `admin` out |
 
-The lines of a part left out may stay in the env file or go, since every one of them has a default.
+With only the must-haves the env file says `COMPOSE_PROFILES=` and `FILES=false`, and nothing else
+changes; the lines of the parts left out may stay or go, since every one of them has a default.
 `tests/compose-profiles.test.ts` holds each profile to the services it starts.
 
-**Files have no "off" yet.** Without the `files` profile and without another store, the API starts,
-but its health route waits two seconds for a store that does not answer and reports
-`"files": false`. The container's health probe gives up at the same two seconds, so the API turns
-unhealthy and Traefik stops routing to it: the SPA loads, and every `/api` call answers 404. Keep
-the bundled Garage or name another store until the API can run without one.
+**Files off needs `FILES=false`, not only the missing profile.** Compose fills an empty
+`S3_ENDPOINT` with the bundled Garage's address, so an empty setting cannot mean off. With
+`FILES=false` the API and the worker read no `S3_*` setting, `/api/health` leaves the store out of
+its checks, and every upload, download and data export answers 409 "Files are not set up on this
+server." ([files.md](files.md#without-files)). Without the profile and without `FILES=false`, the
+API's health check waits on a store nobody runs, the container turns unhealthy and Traefik stops
+routing to it.
 
 ## Database connections
 
@@ -433,20 +437,68 @@ envelope format, about 270 lines and no dependency, instead of the 30 KB `@sentr
 | Layout | Use when | Cost |
 | ------ | -------- | ---- |
 | External, one instance shared by several projects | You run more than one project on a host. The default. | One more thing to keep up, shared by all |
-| Bundled, an optional Compose profile of this project | One project runs alone on its host | Its own web and worker containers, and a database and cache of its own |
+| Bundled, the `errors` Compose profile of this project | One project runs alone on its host | One more container, about 200 MB of memory, and a database in this project's Postgres |
 
-The bundled profile is not in `infra/compose` yet: this template does not deploy GlitchTip. To
-bring one up, use GlitchTip's own Compose file, point its database at this project's Postgres (a
-separate database and user) and its cache at Valkey, and put it behind Traefik with the same router
-pattern as Grafana. Create two projects (API, SPA) and put their DSNs in the env file.
+**The bundled profile.** Put `errors` in `COMPOSE_PROFILES`, set `ERRORS_DOMAIN` to the host
+GlitchTip answers on, start the stack, and once the `errors` container is healthy run
+`deno task errors:setup`. `deno task init` generates the three passwords it needs
+(`GLITCHTIP_DB_PASS`, `GLITCHTIP_SECRET_KEY`, `GLITCHTIP_ADMIN_PASSWORD`); on a server that already
+has an env file, set them by hand. The profile runs:
 
-**Source maps.** The SPA build does not produce source maps, so a browser stack trace shows the
-minified bundle. To get readable traces: set `build.sourcemap: "hidden"` in
-`apps/spa/vite.config.ts`, upload `apps/spa/dist/**/*.map` for the release with `sentry-cli
-sourcemaps upload` (GlitchTip accepts it) in the deploy step, and delete the `.map` files before
-the image is built, so they are never served. The release name must match the `release` option of
-the reporter, which the SPA does not set yet. This is not wired in: it needs a running GlitchTip to
-verify.
+- `errors-db`, a one-shot that creates the `glitchtip` user and database in this project's Postgres
+  when they are missing and sets the user's password from `GLITCHTIP_DB_PASS` on every start
+  (`infra/configs/glitchtip-db.sql`).
+- `errors`, GlitchTip 7 pinned by digest: one process serves the site, takes the events and runs the
+  background jobs. It runs its own migrations on start, keeps its queue in Valkey database 1 (the app
+  uses 0), and opens at most 4 Postgres connections. Sign-up, new organizations and uptime checks
+  are off: Gatus watches uptime.
+
+`deno task errors:setup` signs nothing in and opens no port: it runs
+`infra/configs/glitchtip-setup.py` inside the `errors` container. That makes the superuser
+(`DEV_EMAIL`, with `GLITCHTIP_ADMIN_PASSWORD` as its first password), an organization named after
+`PROJECT`, and the projects `api` and `spa`, each only when missing. Then it writes
+`ERROR_REPORT_DSN` and `SPA_ERROR_REPORT_DSN` into `infra/envs/.env` while they are empty, and keeps
+a value someone set. A second run changes nothing. The API's DSN names the container
+(`http://…@<PROJECT>-errors:8000/1`), so the API reports over the project's own network; the SPA's
+names `ERRORS_DOMAIN`. Apply the DSNs with `deno task compose up -d`. On a server, run the task in the
+deployed checkout, then copy the two lines into `infra/envs/.env.prod`: the next
+`deno task deploy` replaces the server's env file with it.
+
+Not bundled: email (GlitchTip sends no alert mail until you set its `EMAIL_URL`), and GlitchTip's
+database is not in the backup, which covers the app's database only.
+
+**Source maps.** A browser error shows source file names and lines, not the minified bundle's,
+once the deploy uploads the SPA's source maps. How it works:
+
+- The SPA build writes hidden source maps (`build.sourcemap: "hidden"` in
+  `apps/spa/vite.config.ts`): no bundle names its map.
+- `deno task deploy` passes the checkout's commit to the server as `APP_COMMIT`. The SPA image bakes
+  it in as `VITE_RELEASE`, and the reporter sends it as each report's `release`. Without a commit
+  (no git, no commit yet) the SPA sends no release and nothing is uploaded.
+- `apps/spa/dockerfile.prod` copies the built files with their maps to its `sourcemaps` stage and
+  deletes the maps from the served files in the same step, so no layer of the nginx image holds one.
+- Production's one-shot `sourcemaps` service (`infra/compose/compose.prod.yml`) runs that stage on
+  every deploy: `sentry-cli sourcemaps upload` for the release (`apps/spa/upload-sourcemaps.sh`).
+  It reads the tracker's address and token at run time, so neither is in an image. GlitchTip pairs
+  a frame with its map by the bundle's file name within the release.
+- It never fails a deploy: with `SOURCEMAPS_URL` or `SOURCEMAPS_TOKEN` empty, or when the upload
+  fails, it prints one line and exits 0. `SPA=false` keeps it off with the SPA.
+- The release pipeline (`.woodpecker/release.yml`) skips the stage: a published image uploads
+  nothing and reports no release.
+
+To turn it on, set four variables in `infra/envs/.env.prod`:
+
+| Variable | Bundled profile | External GlitchTip |
+| -------- | --------------- | ------------------ |
+| `SOURCEMAPS_URL` | `https://<ERRORS_DOMAIN>` | its address, such as `https://errors.example.com` |
+| `SOURCEMAPS_TOKEN` | a token made as below | the same, on that instance |
+| `SOURCEMAPS_ORG` | the slug of the organization `errors:setup` named after `PROJECT` | its organization's slug |
+| `SOURCEMAPS_PROJECT` | empty, which means `spa` | the SPA's project slug |
+
+Make the token in GlitchTip: sign in, open your profile's Auth Tokens page, create a token with the
+`project:releases` scope only, and copy it. The slugs are in the address of the organization's and
+the project's pages. Use the public address even for the bundled profile: GlitchTip sends the
+uploader its upload address built from `GLITCHTIP_DOMAIN`, so the container's own name fails.
 
 ## Runtime configuration
 
@@ -456,8 +508,9 @@ baked into the build; the container writes them to `/config.json` when it starts
 - **The allow list:** `apps/spa/public-env.allow` names the only container variables that reach the
   file (`SPA_ENV` as `env`, `SPA_ERROR_REPORT_DSN` as `errorReportDsn`, and the module switches
   `SPA_REALTIME` as `realtime` and `SPA_OFFLINE` as `offline`; `docs/offline.md`, "Switching a
-  module off"; `SPA_NOTES` as `notes`, set with the API's `NOTES`; `docs/settings.md`; `SPA_DEMO`
-  as `demo`, set from `DEMO_MODE`; `docs/demo.md`; `SPA_GUEST` as `guest`,
+  module off"; `SPA_NOTES` as `notes`, set with the API's `NOTES`; `docs/settings.md`;
+  `SPA_FILES` as `files`, set from `FILES`; `docs/files.md`; `SPA_DEMO` as `demo`, set from
+  `DEMO_MODE`; `docs/demo.md`; `SPA_GUEST` as `guest`,
   set from `GUEST_MODE`; `docs/guests.md`; `SPA_SIGN_UP` as `signUp`, set from `SIGN_UP`;
   `docs/deploy.md`, "Who may sign up"; and `SPA_SITE` as `site`, set from `MPA_DOMAIN`). Anything
   else in the container's environment is ignored. The file goes to every visitor's browser, so list

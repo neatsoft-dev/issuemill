@@ -296,6 +296,8 @@ export default {
   "Reason.TOO_MANY_CREDENTIALS":
     "これ以上認証情報を追加できません。先に不要なものを削除してください。",
   "Reason.TOO_SOON": "前回のリクエストから1日経っていません。明日もう一度お試しください。",
+  "Reason.FILES_OFF":
+    "このサーバーではファイル機能が設定されていないため、アップロードもダウンロードもできません。",
   "Reason.TRACKING_OFF": "トラッキングリンクにはウェブサイトのアドレスが必要です。",
   "Reason.UNKNOWN_PLAN": "このプランは存在しません。",
   "Reason.UPLOADS_PENDING": "先に、進行中のアップロードが終わるまでお待ちください。",

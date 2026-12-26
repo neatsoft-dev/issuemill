@@ -28,7 +28,7 @@ import {
   themeName,
 } from "./preferences.tsx"
 import type { PictureRowProps } from "./profile-picture.tsx"
-import { AccountSection } from "./profile-account.tsx"
+import { AccountSection, EmailLoading } from "./profile-account.tsx"
 import type { DataExportRowProps } from "./profile-export.tsx"
 import { PushDevicesSection } from "./profile-notifications.tsx"
 import { SlackCard, type SlackCardProps } from "./profile-slack.tsx"
@@ -36,9 +36,9 @@ import { TelegramLink, type TelegramLinkProps } from "./profile-telegram.tsx"
 import { SecuritySection } from "./profile-security.tsx"
 import {
   type Navigate,
-  PROFILE_SECTIONS,
   profilePath,
   type ProfileSectionId,
+  profileSections,
   SCREEN_PATHS,
 } from "./progressive.tsx"
 import { type ProviderProof, providerProofOf } from "./provider-proof.tsx"
@@ -194,6 +194,11 @@ export interface ProfileScreenProps {
   devices?: SignedInDevicesProps
   /** The API tokens section's list. Without it the section is empty. */
   apiTokens?: ApiTokensProps
+  /**
+   * Whether the notes example is on; left out, it is. Off, the list has no API tokens section,
+   * since the personal-token API serves the notes only.
+   */
+  notes?: boolean
   /** The region and appearance settings. Without them those sections are empty. */
   preferences?: PreferencesProps
   /**
@@ -298,7 +303,7 @@ export function ProfileScreen(props: ProfileScreenProps): JSX.Element {
     ? props.providerProof
     : providerProofOf(methods?.methods, props.providerProofFresh ?? false, methods?.emailLink)
   const twoFactorOn = user.mfa === UserMFAStatus.CONFIGURED
-  const sections: SettingsSection[] = PROFILE_SECTIONS.map((id) => ({
+  const sections: SettingsSection[] = profileSections(props.notes).map((id) => ({
     id,
     label: t.t(PROFILE_SECTION_TEXT[id].label),
     description: t.t(PROFILE_SECTION_TEXT[id].description),
@@ -340,6 +345,7 @@ export function ProfileScreen(props: ProfileScreenProps): JSX.Element {
             {email?.email && (
               <span class="truncate text-sm text-muted" translate={false}>{email.email}</span>
             )}
+            {email === null && !props.guest && !props.onRetryEmail && <EmailLoading />}
           </div>
         </div>
       }

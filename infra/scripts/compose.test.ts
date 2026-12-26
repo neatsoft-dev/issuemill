@@ -283,15 +283,15 @@ Deno.test("a start that names a service, and any other command, asks the engine 
   }
 })
 
-Deno.test("with SPA=false a deploy starts the product without the SPA and keeps the SPA at no container", async () => {
+Deno.test("with SPA=false a deploy starts the product without the SPA and keeps the SPA and its source map upload at no container", async () => {
   const base = host({}, { config: CONFIG })
   const h = { ...base, readEnv: () => Promise.resolve({ ...ENV, SPA: "false" }) }
   expect(await runCompose(["up", "-d", "--build"], h)).toBe(0)
   expect(base.ran).toEqual([
     "proxy network",
     "build deno-base",
-    "up --scale spa=0 -d --build db migrate api spa",
-    "up --scale spa=0 -d --build",
+    "up --scale spa=0 --scale sourcemaps=0 -d --build db migrate api spa sourcemaps",
+    "up --scale spa=0 --scale sourcemaps=0 -d --build",
   ])
 })
 
@@ -476,7 +476,8 @@ Deno.test("with SPA=false the SPA is neither verified nor started by the fallbac
   })
   expect(await runCompose(DEPLOY, { ...down, readEnv: off })).toBe(1)
   // Named at no container, or Compose refuses `--scale spa=0` ("no such service").
-  expect(down.ran.at(-1)).toBe(`up --scale spa=0 ${FALLBACK.slice(3)} mpa spa`)
+  expect(down.ran.at(-1))
+    .toBe(`up --scale spa=0 --scale sourcemaps=0 ${FALLBACK.slice(3)} mpa spa sourcemaps`)
   expect(down.errors.join()).toContain("Then started without waiting for the API: mpa.")
 })
 

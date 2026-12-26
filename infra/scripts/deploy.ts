@@ -35,7 +35,8 @@
  *    from an older commit is a full rollback), and deleting files under those paths that are gone
  *    here.
  * 2. Copy the chosen env file to `infra/envs/.env` there, readable by its owner only.
- * 3. Build the images there.
+ * 3. Build the images there, with `APP_COMMIT` set to this checkout's commit (the SPA's release,
+ *    whose source maps the `sourcemaps` service uploads).
  * 4. Apply pending migrations from the new image, with the old API and worker stopped
  *    (deploy-migrate.ts).
  * 5. Switch: rsync the staging folder into the live one with the filters of step 1, then copy the
@@ -335,10 +336,37 @@ export function readDeployTarget(values: Record<string, string>): DeployTarget {
   return { server, path }
 }
 
+/** A full commit id as `git rev-parse HEAD` prints it: the only form the deploy passes on. */
+const COMMIT = /^[0-9a-f]{40}$/
+
+/**
+ * The commit this checkout is at, or `undefined` when git cannot say (not installed, no commit
+ * yet). The deploy passes it to the server as `APP_COMMIT`, the SPA's release; without it the SPA
+ * reports no release and no source map is uploaded, and the deploy goes on.
+ *
+ * @param cwd The checkout to read; the current directory by default. A test passes its own.
+ */
+export async function readHeadCommit(cwd?: string): Promise<string | undefined> {
+  try {
+    const output = await new Deno.Command("git", {
+      args: ["rev-parse", "HEAD"],
+      cwd,
+      stdout: "piped",
+      stderr: "null",
+    }).output()
+    const commit = new TextDecoder().decode(output.stdout).trim()
+    return output.success && COMMIT.test(commit) ? commit : undefined
+  } catch (err) {
+    if (err instanceof Deno.errors.NotFound) return undefined
+    throw err
+  }
+}
+
 /**
  * Builds the deploy steps from the env file's values. Runs nothing.
  *
- * @param commit The commit being deployed, for the deploy marker; empty when it is unknown.
+ * @param commit The commit being deployed ({@link readHeadCommit}), for the deploy marker and the SPA's
+ *   release (`APP_COMMIT`, only a full commit id); empty when it is unknown.
  * @throws {Error} From {@link readDeployTarget}.
  */
 export function planDeploy(
@@ -365,6 +393,8 @@ export function planDeploy(
     `--include-from=${root}infra/deploy/include.txt`,
     "--exclude=*",
   ]
+  // The SPA image bakes the commit in as its release.
+  const release = COMMIT.test(commit) ? `APP_COMMIT=${commit} ` : ``
   const inStaging = `cd ${shellQuote(staging)} && ${denoPath} task`
   // From the staging folder, so the script is there before the switch and whatever state the live
   // folder is in.
@@ -434,7 +464,11 @@ export function planDeploy(
     {
       label: "Building the app",
       command: "ssh",
-      args: ["-tt", server, `${inStaging} compose build`],
+      args: [
+        "-tt",
+        server,
+        `cd ${shellQuote(staging)} && ${release}${denoPath} task compose build`,
+      ],
     },
     {
       label: "Holding the engine",
@@ -486,25 +520,13 @@ async function run(
   }
 }
 
-/** The commit this checkout is at, or nothing when git cannot say (only with `--allow-dirty`). */
-async function readHeadCommit(): Promise<string | undefined> {
-  try {
-    const { success, stdout } = await new Deno.Command("git", {
-      args: ["rev-parse", "HEAD"],
-      stderr: "null",
-    }).output()
-    return success ? new TextDecoder().decode(stdout).trim() : undefined
-  } catch (err) {
-    if (!(err instanceof Deno.errors.NotFound)) throw err
-    return undefined
-  }
-}
-
 /** Checks the working tree and the env file the command line names, and plans the steps. */
 async function prepareDeploy({ envFilePath, allowDirty }: DeployArgs): Promise<DeployStep[]> {
   await refuseUncommittedChanges(allowDirty)
+  const commit = await readHeadCommit()
+  if (!commit) log(`No commit found, so the SPA reports no release and no source map is uploaded.`)
   try {
-    return await planFromEnvFile(envFilePath, readEnvFile, await readHeadCommit())
+    return await planFromEnvFile(envFilePath, readEnvFile, commit)
   } catch (err) {
     throw new Error(describeEnvFileError(err, envFilePath), { cause: err })
   }

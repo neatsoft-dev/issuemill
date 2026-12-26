@@ -294,6 +294,8 @@ export default {
   "Reason.TOO_MANY_TOKENS": "Não cabem mais tokens nem apps. Revogue um antes.",
   "Reason.TOO_MANY_CREDENTIALS": "Não cabem mais credenciais. Exclua algumas antes.",
   "Reason.TOO_SOON": "Você pediu isto há menos de um dia. Tente de novo amanhã.",
+  "Reason.FILES_OFF":
+    "Os arquivos não estão configurados neste servidor, então não dá para enviar nem baixar nada.",
   "Reason.TRACKING_OFF": "Links de rastreamento precisam do endereço do site.",
   "Reason.UNKNOWN_PLAN": "Este plano não existe.",
   "Reason.UPLOADS_PENDING": "Espere os envios em andamento terminarem.",

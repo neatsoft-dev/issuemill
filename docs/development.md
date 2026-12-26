@@ -45,6 +45,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:report`              | The daily report of the window, from both engines' tables; `--store` stores it and starts where the last stored one ended; it pushes nothing ([guide](engine-report.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
 | `engine:update` | Deploys a newer green commit on `origin/main` from the update's own clean clone ([guide](homelab-engine-jobs.md#the-engine-update)) |
+| `errors:setup`               | With the `errors` profile: makes GlitchTip's projects and fills the two DSNs ([guide](stack.md#error-tracking)) |
 | **Checks and tests**         |                                                                                                 |
 | `check`                      | `check:all` in a slot of `heavy.sh` (below the table)                                           |
 | `check:all`                  | Lint, format check, type check, the focused-test and clock-bound checks and unit tests          |
@@ -256,6 +257,13 @@ Deno uses the link only when the versions match; otherwise it warns "Linked pack
 used" and loads JSR's copy. Afterwards delete the checkout and its cache
 (`git worktree remove --force ../try-lib`, then `find "$DENO_DIR" -delete`). Never commit the
 changed `deno.jsonc` or `deno.lock`: release the library and take the new version instead.
+## Browser tests with the notes off
+
+`NOTES=false SPA_NOTES=false deno task e2e:local e2e/notes-off.e2e.ts` runs the stack with the notes
+example off, as a product that turns it off does ([settings](settings.md)). The API
+and the worker read `NOTES`, the warm-up writes no note, and the SPA's `/config.json` carries
+`SPA_NOTES` from the dev server, the image and nginx alike. `notes-off.e2e.ts` skips, saying why,
+on a stack with the notes on, and the other specs expect them on.
 
 ## Env files
 

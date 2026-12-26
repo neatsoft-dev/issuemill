@@ -3,7 +3,7 @@
 > Also on the website: [seedsaas.com/docs/aggregate-extras](https://seedsaas.com/docs/aggregate-extras).
 
 This page connects a feature to the rest of the app: group settings, the activity log, the
-overview, the inbox, a new account's first minutes and the public demo. Each section copies what notes or groups already
+overview, the inbox, a new account's first minutes, the search palette and the public demo. Each section copies what notes or groups already
 do.
 
 You need:
@@ -154,10 +154,11 @@ sentence, in the person's language.
 
 A new account should not open onto an empty app. Sign-up queues one worker job per account with
 `tx.starterData.queue(user.id)`. The job, `starterDataJob` in `libs/server/jobs/starter-data.ts`,
-creates one welcome note. Sign-up never waits for it and never fails because of it.
+creates one welcome note. Sign-up never waits for it and never fails because of it. With the notes
+off (`NOTES=false`) the job still runs and skips only the welcome note.
 
-1. Add your data inside `starterDataJob`, after the welcome note. Use your repository's own create,
-   with the person as the actor.
+1. Add your data inside `starterDataJob`, after the welcome note and outside its notes check, so it
+   runs with the notes off too. Use your repository's own create, with the person as the actor.
 2. Make the write repeatable. Derive each row's id from the request id, or use
    `ON CONFLICT DO NOTHING`. The welcome note's id is the request's id, so a retry adds none.
 3. Skip quietly when the group is gone: that means "nothing to seed", not a failure to retry.
@@ -184,6 +185,17 @@ stores.
 To add a screen to the tour, add it to `tourSteps` with the selector of its control and its text
 keys. Dismissing the card and finishing the tour are stored on the person's `users` row, so both
 follow the person to every device.
+
+## Find its records in the search palette
+
+Ctrl K (⌘K) finds notes, groups and commands. To find the new aggregate's records there too, pass
+`SearchPalette` (in `apps/spa/src/views/AppShell.tsx`) a `records` source: a translated `heading`
+and a `records()` function that returns what the store holds now, each record as
+`{ id, label, detail?, aliases?, href }`. A typed query matches them on the device with the same
+forgiving matching as the commands (a typo, word order, the other keyboard layout); the empty query
+lists none. Each source is its own section after the commands, at most `limit` rows (five by
+default), and a pick opens `href`. Return the same record objects while they are unchanged: the
+matcher prepares each object once and reuses that work.
 
 ## Show it in the public demo
 

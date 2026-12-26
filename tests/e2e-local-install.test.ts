@@ -78,7 +78,7 @@ const FAKES = {
 async function run(installs: string, playwrightStatus = 0) {
   const dir = await Deno.makeTempDir({ prefix: `e2e-local-` })
   try {
-    for (const sub of [`bin`, `infra/scripts`, `e2e/fixtures`, `tmp`]) {
+    for (const sub of [`bin`, `infra/scripts`, `e2e/fixtures`, `apps/spa`, `tmp`]) {
       await Deno.mkdir(`${dir}/${sub}`, { recursive: true })
     }
     for (const [name, body] of Object.entries(FAKES)) {
@@ -89,6 +89,8 @@ async function run(installs: string, playwrightStatus = 0) {
     }
     await Deno.writeTextFile(`${dir}/e2e/fixtures/one.txt`, ``)
     await Deno.writeTextFile(`${dir}/e2e/x.e2e.ts`, ``)
+    await Deno.writeTextFile(`${dir}/apps/spa/public-env.allow`, ``)
+    await Deno.writeTextFile(`${dir}/apps/spa/runtime-config.sh`, ``)
     for (const log of [`deno`, `waits`, `deadlines`]) {
       await Deno.writeTextFile(`${dir}/${log}.log`, ``)
     }

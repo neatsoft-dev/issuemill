@@ -22,6 +22,12 @@ const OVERRIDES = [
 ]
 
 const MUST_HAVES = [`api`, `db`, `kv`, `migrate`, `pgbouncer`, `spa`, `worker`]
+// Production also uploads the SPA's source maps once per deploy (compose.prod.yml).
+const PROD_MUST_HAVES = [...MUST_HAVES, `sourcemaps`]
+const MUST_HAVES_BY_FILE = [
+  [`compose.dev.yml`, MUST_HAVES],
+  [`compose.prod.yml`, PROD_MUST_HAVES],
+] as const
 const SHIPPERS = [`postgres-prometheus-exporter`, `socket-proxy`, `vector`, `vmagent`]
 const BACKENDS = [`alertmanager`, `grafana`, `victorialogs`, `victoriametrics`, `vmalert`]
 const HOST_EXPORTERS = [`cadvisor`, `nodeexporter`]
@@ -69,9 +75,11 @@ for (const overrides of OVERRIDES) {
   const files = overrides.join(` + `)
 
   // Production always collects its metrics and logs, whatever the profiles say.
-  const shippers = overrides.includes(`compose.dev.yml`) ? [] : SHIPPERS
   Deno.test(`${files}: with no profile the must-haves start, in production with the shippers`, async () => {
-    expect(started(await stack(overrides), [])).toEqual([...MUST_HAVES, ...shippers].sort())
+    const expected = overrides.includes(`compose.dev.yml`)
+      ? MUST_HAVES
+      : [...PROD_MUST_HAVES, ...SHIPPERS]
+    expect(started(await stack(overrides), [])).toEqual([...expected].sort())
   })
 
   Deno.test(`${files}: no must-have waits for a service in a profile`, async () => {
@@ -89,16 +97,16 @@ for (const overrides of OVERRIDES) {
 }
 
 Deno.test("the telemetry profile starts the shippers and no monitoring backend", async () => {
-  for (const file of [`compose.dev.yml`, `compose.prod.yml`]) {
+  for (const [file, mustHaves] of MUST_HAVES_BY_FILE) {
     expect(started(await stack([file]), [`telemetry`]), file)
-      .toEqual([...MUST_HAVES, ...SHIPPERS].sort())
+      .toEqual([...mustHaves, ...SHIPPERS].sort())
   }
 })
 
 Deno.test("the monitoring profile starts the shippers and the backends", async () => {
-  const bundled = [...MUST_HAVES, ...SHIPPERS, ...BACKENDS].sort()
-  for (const file of [`compose.dev.yml`, `compose.prod.yml`]) {
+  for (const [file, mustHaves] of MUST_HAVES_BY_FILE) {
     const services = await stack([file])
+    const bundled = [...mustHaves, ...SHIPPERS, ...BACKENDS].sort()
     expect(started(services, [`monitoring`]), file).toEqual(bundled)
     expect(started(services, [`monitoring`, `telemetry`]), file).toEqual(bundled)
   }
@@ -107,6 +115,11 @@ Deno.test("the monitoring profile starts the shippers and the backends", async (
 Deno.test("the host-monitoring profile starts the host exporters and no shipper of its own", async () => {
   expect(started(await stack([`compose.dev.yml`]), [`host-monitoring`]))
     .toEqual([...MUST_HAVES, ...HOST_EXPORTERS].sort())
+})
+
+Deno.test("the errors profile adds GlitchTip and its database setup, and nothing else", async () => {
+  expect(started(await stack([`compose.prod.yml`]), [`errors`]))
+    .toEqual([...PROD_MUST_HAVES, ...SHIPPERS, `errors`, `errors-db`].sort())
 })
 
 Deno.test("a service in a profile reads no variable bare that no must-have reads", async () => {

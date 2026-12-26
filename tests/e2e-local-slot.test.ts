@@ -96,7 +96,17 @@ async function checkout() {
     `echo "$$ website" >> "$FAKE_DIR/holders"; exec sleep 60\n`,
   )
   await Deno.writeTextFile(`${dir}/e2e/x.e2e.ts`, ``)
-  for (const file of [`holders`, `podman.log`, `running`, `stopped`, `out.log`]) {
+  await Deno.mkdir(`${dir}/apps/spa`, { recursive: true })
+  const empty = [
+    `apps/spa/public-env.allow`,
+    `apps/spa/runtime-config.sh`,
+    `holders`,
+    `podman.log`,
+    `running`,
+    `stopped`,
+    `out.log`,
+  ]
+  for (const file of empty) {
     await Deno.writeTextFile(`${dir}/${file}`, ``)
   }
   const read = async (file: string) =>

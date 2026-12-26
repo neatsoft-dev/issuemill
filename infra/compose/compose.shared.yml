@@ -188,7 +188,8 @@ services:
         max-file: '3'
 
   # The file store (docs/files.md): Garage, which speaks the S3 API. Only with
-  # COMPOSE_PROFILES=files; without the profile the API uses the S3 store S3_ENDPOINT names.
+  # COMPOSE_PROFILES=files; without the profile the API uses the S3 store S3_ENDPOINT names, or
+  # none with FILES=false.
   # `--single-node --default-bucket` lays out the one node and creates the key and the bucket from
   # the environment on every start; a start with both already there changes nothing. The image is
   # the `garage` binary alone, with no shell. The bucket is private: every request needs a
@@ -635,6 +636,125 @@ services:
         max-file: '3'
   # endregion Monitoring
 
+  # region Error tracking
+  # Three modes, chosen in the env file (docs/stack.md, "Error tracking"):
+  # - Bundled: COMPOSE_PROFILES=errors starts GlitchTip here, then `deno task errors:setup` makes
+  #   its two projects and writes their DSNs into the env file.
+  # - External: leave `errors` out and set ERROR_REPORT_DSN and SPA_ERROR_REPORT_DSN to another
+  #   GlitchTip or Sentry.
+  # - Off: leave `errors` out and both DSNs empty.
+  # `${…:-}`, not `${…:?}`, as for garage: Compose interpolates profiled services too.
+
+  # Makes GlitchTip's own user and database in this project's Postgres, then exits; GlitchTip
+  # starts only after it exits with 0. On every `up`, and a second run changes nothing
+  # (infra/configs/glitchtip-db.sql). The database server's own image, for its psql.
+  errors-db:
+    container_name: ${PROJECT}-errors-db
+    profiles: [errors]
+    image: docker.io/library/postgres:19.0
+    restart: "no"
+    user: postgres
+    command: [ 'psql', '--no-psqlrc', '--quiet', '-f', '/setup/glitchtip-db.sql' ]
+    volumes:
+      - ../../infra/configs/glitchtip-db.sql:/setup/glitchtip-db.sql:ro,z
+    environment:
+      - PGHOST=db
+      - PGUSER=${DB_USER}
+      - PGPASSWORD=${DB_PASS}
+      - PGDATABASE=${DB_NAME}
+      - GLITCHTIP_DB_PASS=${GLITCHTIP_DB_PASS:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.2'
+          memory: '64M'
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  # GlitchTip, the error tracker the API and the SPA report to (docs/stack.md, "Error tracking").
+  # Since 7.0 one process serves the web app, ingests events and runs the background tasks, so
+  # there is no separate worker. It applies its own migrations when it starts, under a lock. It
+  # keeps events in its database and its task queue and cache in Valkey's database 1; the API uses
+  # database 0. Pinned by digest as well as version: it runs migrations on this project's Postgres.
+  errors:
+    container_name: ${PROJECT}-errors
+    profiles: [errors]
+    image: docker.io/glitchtip/glitchtip:7.0.0@sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01
+    restart: unless-stopped
+    volumes:
+      # `deno task errors:setup` runs it in this container.
+      - ../../infra/configs/glitchtip-setup.py:/seed/glitchtip-setup.py:ro,z
+    environment:
+      - DATABASE_HOST=${PROJECT}-db
+      - DATABASE_PORT=5432
+      - DATABASE_NAME=glitchtip
+      - DATABASE_USER=glitchtip
+      - DATABASE_PASSWORD=${GLITCHTIP_DB_PASS:-}
+      # Postgres takes 30 connections and PgBouncer holds 20 of them (docs/stack.md, "Database
+      # connections"); GlitchTip's own pool would take 20 more.
+      - DATABASE_POOL_MAX_SIZE=4
+      - VALKEY_HOST=${PROJECT}-kv
+      - VALKEY_PORT=6379
+      - VALKEY_DATABASE=1
+      - VALKEY_PASSWORD=${KV_PASSWORD}
+      - SECRET_KEY=${GLITCHTIP_SECRET_KEY:-}
+      # The address in every DSN it shows; compose.prod.yml makes it https.
+      - GLITCHTIP_DOMAIN=http://${ERRORS_DOMAIN:-}
+      # Browsers come by ERRORS_DOMAIN, the API by the container's name
+      # (infra/scripts/errors-setup.ts) and the healthcheck by localhost.
+      - ALLOWED_HOSTS=${ERRORS_DOMAIN:-},${PROJECT}-errors,localhost
+      # Accounts come from `deno task errors:setup` and invitations, never from a sign-up form.
+      - ENABLE_USER_REGISTRATION=false
+      - ENABLE_ORGANIZATION_CREATION=false
+      # Uptime checks are Gatus' job.
+      - GLITCHTIP_ENABLE_UPTIME=false
+    depends_on:
+      errors-db:
+        condition: service_completed_successfully
+      kv:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '${GLITCHTIP_CPU_LIMIT:-1}'
+          memory: '${GLITCHTIP_MEM_LIMIT:-1G}'
+    healthcheck:
+      # The image's own check of /_health/. The first start migrates an empty database first.
+      test: [ 'CMD', 'python', '/code/healthcheck.py' ]
+      interval: 10s
+      timeout: 6s
+      retries: 5
+      start_period: 5m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+    # Browsers post the SPA's reports to ERRORS_DOMAIN, and the operator signs in there.
+    labels:
+      - 'traefik.enable=true'
+      - 'traefik.http.routers.errors-${PROJECT}.rule=Host(`${ERRORS_DOMAIN:-}`)'
+      - 'traefik.http.routers.errors-${PROJECT}.entrypoints=web'
+      - 'traefik.http.routers.errors-${PROJECT}.service=errors-${PROJECT}'
+      - 'traefik.http.services.errors-${PROJECT}.loadbalancer.server.port=8000'
+      - 'traefik.docker.network=proxy'
+    networks:
+      - default
+      - proxy
+  # endregion Error tracking
+
   # Only with COMPOSE_PROFILES=backup (docs/backups.md): a restic snapshot of the database and of
   # the web push keys when it starts and every 24 hours after. Built on the db service's own image,
   # so pg_dump is the server's version. Unhealthy when the last complete backup is more than two
@@ -888,6 +1008,9 @@ services:
       # shared `proxy` network that sends such a header is refused
       # (apps/api/middlewares/proxy-peer.ts).
       - PROXY_HOSTS=traefik,${PROJECT}-mpa
+      # Files (docs/files.md, "Without files"): `false` turns uploads, downloads and data exports
+      # off, and the API then reads no S3_* below. On unless `false`.
+      - FILES=${FILES:-}
       # The file store (docs/files.md). Empty ones stop the API with an error naming them. The
       # endpoint defaults to the bundled Garage; the public one is what browsers sign against.
       - S3_ENDPOINT=${S3_ENDPOINT:-http://${PROJECT}-garage:3900}
@@ -1036,7 +1159,8 @@ services:
       - AUTH_PEPPER=${AUTH_PEPPER:-}
       # The file store (docs/files.md): the worker keeps a person's data export there
       # (docs/data-export.md) and deletes removed attachments and abandoned uploads. The same store
-      # and key as the API's.
+      # and key as the API's. `FILES=false` (docs/files.md, "Without files"): none is read.
+      - FILES=${FILES:-}
       - S3_ENDPOINT=${S3_ENDPOINT:-http://${PROJECT}-garage:3900}
       - S3_REGION=${S3_REGION:-garage}
       - S3_BUCKET=${S3_BUCKET:-${PROJECT}-files}
@@ -1085,6 +1209,8 @@ services:
       - SPA_REALTIME=${SPA_REALTIME:-}
       - SPA_OFFLINE=${SPA_OFFLINE:-}
       - SPA_NOTES=${SPA_NOTES:-}
+      # The API's own switch, so `FILES=false` also hides the upload controls (docs/files.md).
+      - SPA_FILES=${FILES:-}
       # The public demo (docs/demo.md) shows its line on the sign-in and sign-up pages.
       - SPA_DEMO=${DEMO_MODE:-}
       - SPA_GUEST=${GUEST_MODE:-}

@@ -23,6 +23,7 @@ import { type AdminUserDetail, DEFAULT_PREFERENCES, UserRole } from "@domain/ide
 import { AdminGroupsListScreen, type AdminGroupsListScreenProps } from "./admin-groups-list.tsx"
 import {
   activityTone,
+  adminGroupPageCommands,
   AdminGroupScreen,
   type AdminGroupScreenProps,
   transferCandidates,
@@ -30,7 +31,7 @@ import {
 import { AdminUserScreen, type AdminUserScreenProps } from "./admin-user-screen.tsx"
 
 import { I18nContext } from "@spy4x/preact-ui/i18n"
-import { ADMIN_PSEUDO, englishLeft, ZONE_LABEL } from "./i18n-testing.ts"
+import { ADMIN_ENGLISH, ADMIN_PSEUDO, englishLeft, ZONE_LABEL } from "./i18n-testing.ts"
 
 const window = new Window({ url: `http://admin.localhost/` })
 const own = {
@@ -193,6 +194,38 @@ describe(`the admin group list`, () => {
     )
     expect(table()).toContain(`1,234`)
     expect(table()).toContain(`5,678`)
+  })
+
+  it(`shows the Notes column with the notes on or left out`, async () => {
+    for (const notes of [true, undefined]) {
+      await mount(<AdminGroupsListScreen {...listProps([], { notes })} />)
+      const headers = [...document.querySelectorAll(`[data-e2e=admin-groups-list] th`)]
+        .map((header) => header.textContent)
+      expect(headers).toContain(`Notes`)
+    }
+  })
+
+  it(`leaves the Notes column out with the notes off, and no header names notes`, async () => {
+    await mount(<AdminGroupsListScreen {...listProps([], { notes: false })} />)
+    const headers = [...document.querySelectorAll(`[data-e2e=admin-groups-list] th`)]
+      .map((header) => header.textContent ?? ``)
+    expect(headers.length).toBeGreaterThan(0)
+    expect(headers.some((header) => /\b(notes?|tags?|files?)\b/i.test(header))).toBe(false)
+    expect(document.querySelectorAll(`[data-e2e=admin-groups-list] tbody tr:first-child td`).length)
+      .toBe(headers.length)
+  })
+
+  it(`hides the plan and creation date below 1280px by their place, with or without notes`, async () => {
+    // The Notes column is 4th; without it the plan is 4th and the creation date 6th.
+    const hidden = (place: number) => `max-xl:[&_:is(th,td):nth-child(${place})]:hidden`
+    const tableClass = () =>
+      find(`[data-e2e=admin-groups-list]`).querySelector(`[class*="min-h-0"]`)?.className ?? ``
+    await mount(<AdminGroupsListScreen {...listProps([], { notes: true })} />)
+    for (const place of [4, 5, 7]) expect(tableClass()).toContain(hidden(place))
+    expect(tableClass()).not.toContain(hidden(6))
+    await mount(<AdminGroupsListScreen {...listProps([], { notes: false })} />)
+    for (const place of [4, 6]) expect(tableClass()).toContain(hidden(place))
+    for (const place of [5, 7]) expect(tableClass()).not.toContain(hidden(place))
   })
 
   it(`filters by a pressed status chip at once and drops it when pressed again`, async () => {
@@ -491,6 +524,28 @@ describe(`one group in the admin app`, () => {
     expect(find(`[data-e2e=admin-group-status]`).textContent).toBe(`Active`)
   })
 
+  it(`counts notes, tags and files with the notes on or left out`, async () => {
+    for (const notes of [true, undefined]) {
+      await mount(<AdminGroupScreen {...groupProps([], { notes })} />)
+      const terms = [...find(`[data-e2e=admin-group-counts]`).querySelectorAll(`dt`)]
+        .map((term) => term.textContent?.trim())
+      expect(terms).toEqual(expect.arrayContaining([`Notes`, `Tags`, `Files`]))
+    }
+  })
+
+  it(`leaves the notes, tags and files counts out with the notes off`, async () => {
+    await mount(<AdminGroupScreen {...groupProps([], { notes: false })} />)
+    const counts = find(`[data-e2e=admin-group-counts]`)
+    // Each element on its own: the list's whole text runs a count into the next label.
+    const texts = [...counts.querySelectorAll(`*`)].filter((element) =>
+      element.children.length === 0
+    )
+      .map((element) => element.textContent ?? ``)
+    expect(texts.filter((text) => /\b(notes?|tags?|files?|in trash)\b/i.test(text))).toEqual([])
+    const terms = [...counts.querySelectorAll(`dt`)].map((term) => term.textContent?.trim())
+    expect(terms).toEqual(expect.arrayContaining([`Members`, `Open invitations`]))
+  })
+
   it(`shows the group's time zone as a fact after Created`, async () => {
     await mount(<AdminGroupScreen {...groupProps([])} />)
 
@@ -574,6 +629,35 @@ describe(`one group in the admin app`, () => {
     const activity = await shown(`activity`, `[data-e2e=admin-group-activity]`)
     expect(activity.textContent).toContain(`Bob Builder`)
     expect(activity.textContent).toContain(`By an operator`)
+  })
+
+  it(`draws each tab's focus ring inside the tab, where the sideways-scrolling row cannot cut it`, async () => {
+    await mount(<AdminGroupScreen {...groupProps([])} />)
+    expect(document.querySelector(`[role=tablist]`)?.className).toContain(`overflow-x-auto`)
+    for (const tab of document.querySelectorAll(`[role=tab]`)) {
+      expect(tab.className).toContain(`focus-visible:ring-inset`)
+      expect(tab.className).toContain(`focus-visible:ring-offset-0`)
+      expect(tab.className).not.toContain(`focus-visible:ring-offset-2`)
+    }
+  })
+
+  it(`leaves the Files tab out with the notes off, and shows Members for a files address`, async () => {
+    await mount(<AdminGroupScreen {...groupProps([], { tab: `files`, notes: false })} />)
+
+    const tabs = [...document.querySelectorAll(`[role=tab]`)].map((tab) => tab.textContent)
+    expect(tabs.some((name) => name?.startsWith(`Files`))).toBe(false)
+    expect(tabs.some((name) => name?.startsWith(`Members`))).toBe(true)
+    expect(has(`[role=tabpanel] [data-e2e=admin-group-members]`)).toBe(true)
+    expect(has(`[data-e2e=admin-group-files]`)).toBe(false)
+  })
+
+  it(`shows the Files tab with the notes on or left out`, async () => {
+    for (const notes of [true, undefined]) {
+      await mount(<AdminGroupScreen {...groupProps([], { tab: `files`, notes })} />)
+      const tabs = [...document.querySelectorAll(`[role=tab]`)].map((tab) => tab.textContent)
+      expect(tabs.some((name) => name?.startsWith(`Files`))).toBe(true)
+      expect(has(`[role=tabpanel] [data-e2e=admin-group-files]`)).toBe(true)
+    }
   })
 
   it(`names each file with its kind, size, uploader, date and note, and a thumbnail for an image`, async () => {
@@ -914,6 +998,41 @@ describe(`one group in the admin app`, () => {
 
     await mount(<AdminGroupScreen {...groupProps([], { detail: null, error: `No such group` })} />)
     expect(find(`[data-e2e=admin-group-error]`).textContent).toContain(`No such group`)
+  })
+})
+
+describe(`the group page's palette commands`, () => {
+  it(`offers a command per tab, each opening its tab as clicking it does`, () => {
+    const opened: string[] = []
+    const commands = adminGroupPageCommands(
+      ADMIN_ENGLISH,
+      { shown: true, notes: true },
+      (tab) => void opened.push(tab),
+    )
+    for (const command of commands) command.run()
+    expect(commands.map((command) => command.label)).toEqual([
+      `Members`,
+      `Invitations`,
+      `Files`,
+      `Activity`,
+    ])
+    expect(opened).toEqual([`members`, `invitations`, `files`, `activity`])
+  })
+
+  it(`offers no Files with the notes off, and nothing while the group is not shown`, () => {
+    const ids = (page: { shown: boolean; notes: boolean }) =>
+      adminGroupPageCommands(ADMIN_ENGLISH, page, () => {}).map((command) => command.id)
+    expect(ids({ shown: true, notes: false })).not.toContain(`group-tab-files`)
+    expect(ids({ shown: false, notes: true })).toEqual([])
+  })
+
+  it(`offers no Files with files off, and offers it when the page leaves files out`, () => {
+    const ids = (files?: boolean) =>
+      adminGroupPageCommands(ADMIN_ENGLISH, { shown: true, notes: true, files }, () => {})
+        .map((command) => command.id)
+    expect(ids(false)).not.toContain(`group-tab-files`)
+    expect(ids(false)).toContain(`group-tab-members`)
+    expect(ids()).toContain(`group-tab-files`)
   })
 })
 
