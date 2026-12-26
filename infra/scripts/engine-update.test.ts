@@ -143,9 +143,15 @@ Deno.test(`decide switches a clean checkout off main back to main when its head 
 Deno.test(`afterDeploy pushes once, on the second failure of one commit`, () => {
   const fresh: UpdateState = { deployed: OLD, tried: OLD, failures: 0 }
   const first = afterDeploy(fresh, NEW, false)
-  expect(first).toEqual({ state: { deployed: OLD, tried: NEW, failures: 1 }, push: false })
+  expect(first).toEqual({
+    state: { deployed: OLD, tried: NEW, failures: 1, inRow: 1 },
+    push: false,
+  })
   const second = afterDeploy(first.state, NEW, false)
-  expect(second).toEqual({ state: { deployed: OLD, tried: NEW, failures: 2 }, push: true })
+  expect(second).toEqual({
+    state: { deployed: OLD, tried: NEW, failures: 2, inRow: 2 },
+    push: true,
+  })
   expect(afterDeploy(second.state, NEW, false).push).toBe(false)
   expect(afterDeploy(second.state, OLD, false).state.failures).toBe(1)
   expect(afterDeploy(first.state, NEW, true)).toEqual({
@@ -1111,7 +1117,7 @@ Deno.test(`a deploy that fails once leaves the hold as it was`, async () => {
     ...holding(held),
   })
   expect((await updatePass(deps)).success).toBe(false)
-  expect(written).toEqual([holding(held, { tried: NEW, failures: 1 })])
+  expect(written).toEqual([holding(held, { tried: NEW, failures: 1, inRow: 1 })])
 })
 
 Deno.test(`a skip that changes nothing writes no state`, async () => {
@@ -1679,9 +1685,77 @@ Deno.test(`a failed db:upgrade skips the commit immediately, does not retry, and
 Deno.test(`afterDeploy with stopNow marks MAX_FAILURES and pushes once`, () => {
   const fresh: UpdateState = { deployed: OLD, tried: OLD, failures: 0 }
   expect(afterDeploy(fresh, NEW, false, true)).toEqual({
-    state: { deployed: OLD, tried: NEW, failures: MAX_FAILURES },
+    state: { deployed: OLD, tried: NEW, failures: MAX_FAILURES, inRow: MAX_FAILURES },
     push: true,
   })
+})
+
+Deno.test(`afterDeploy pushes on the second failure in a row when each is another commit`, () => {
+  const fresh: UpdateState = { deployed: OLD, tried: OLD, failures: 0 }
+  const commits = [`a`, `b`, `c`].map((letter) => letter.repeat(40))
+  let state = fresh
+  const pushes = commits.map((commit) => {
+    const next = afterDeploy(state, commit, false)
+    state = next.state
+    return next.push
+  })
+  expect(pushes).toEqual([false, true, false])
+  const worked = afterDeploy(state, NEW, true).state
+  expect(afterDeploy(worked, commits[0], false).push).toBe(false)
+})
+
+/** The pushes of deploys that all fail, one per commit named by a letter. */
+function pushesOf(letters: string, from: UpdateState): boolean[] {
+  let state = from
+  return [...letters].map((letter) => {
+    const next = afterDeploy(state, letter.repeat(40), false)
+    state = next.state
+    return next.push
+  })
+}
+
+Deno.test(`afterDeploy pushes once for a run of failures, also when a commit fails twice in it`, () => {
+  const fresh: UpdateState = { deployed: OLD, tried: OLD, failures: 0 }
+  expect(pushesOf(`abb`, fresh)).toEqual([false, true, false])
+  expect(pushesOf(`aabbcc`, fresh)).toEqual([false, true, false, false, false, false])
+  const upgrade = afterDeploy(fresh, NEW, false, true)
+  expect(pushesOf(`ab`, upgrade.state)).toEqual([false, false])
+})
+
+Deno.test(`a failure push that never went out goes out again at each new failed commit, until it does`, async () => {
+  const answers: Record<string, RunCommandResult> = {
+    [DEPLOY]: no(1, `ssh: refused`),
+    [PUSH]: no(1, `ntfy down`),
+  }
+  let state: UpdateState = { deployed: OLD, tried: `c`.repeat(40), failures: 1, inRow: 1 }
+  const sent: number[] = []
+  for (const letter of [`d`, `e`, `f`, `a`]) {
+    const oid = letter.repeat(40)
+    if (letter === `f`) answers[PUSH] = ok()
+    const { deps, ran } = host(
+      { ...answers, "git rev-parse --verify --quiet origin/main^{commit}": ok(`${oid}\n`) },
+      [{ oid, state: `SUCCESS`, contexts: [] }],
+      state,
+    )
+    await updatePass(deps)
+    sent.push(failurePushes(ran).length)
+    state = await deps.readState()
+  }
+  expect(sent).toEqual([1, 1, 1, 0])
+  expect(state.unsent).toBeUndefined()
+})
+
+Deno.test(`a pass whose deploy fails after another commit's did pushes that both failed`, async () => {
+  const { deps, ran } = host(
+    { [DEPLOY]: no(1, `ssh: refused`) },
+    undefined,
+    { deployed: OLD, tried: `c`.repeat(40), failures: 1, inRow: 1 },
+    cloned({}),
+  )
+  await updatePass(deps)
+  const push = ran.find((command) => command.startsWith(PUSH))
+  expect(push).toContain(`last 2 deploys`)
+  expect(push).toContain(`tries again every hour`)
 })
 
 /** A pass whose deploy fails for the second time, so it pushes; answers the push and the result. */
@@ -1866,10 +1940,11 @@ Deno.test(`a newer commit that deploys drops the unsent push`, async () => {
   expect(state.unsent).toBeUndefined()
 })
 
-Deno.test(`a newer commit that fails once drops the unsent push`, async () => {
+Deno.test(`a newer commit that fails sends its own push in place of the unsent one`, async () => {
   const { deps, ran } = newer(`SUCCESS`, { [DEPLOY]: no(1, `ssh: refused`) })
   await updatePass(deps)
-  expect(failurePushes(ran)).toEqual([])
+  expect(failurePushes(ran)).toHaveLength(1)
+  expect(failurePushes(ran)[0]).toContain(`last 3 deploys`)
   const state = await deps.readState()
   expect(state).toMatchObject({ tried: NEWER, failures: 1 })
   expect(state.unsent).toBeUndefined()

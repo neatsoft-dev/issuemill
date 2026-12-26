@@ -1,10 +1,11 @@
-# Runs the engine update every 5 minutes. A pass still running when the timer fires again is not
-# started twice. Persistent=true runs a pass missed while the machine was off as soon as it is back.
+# Runs the engine update once an hour, since each deploy restarts the dispatcher and cuts off its
+# pass. A pass still running when the timer fires again is not started twice. Persistent=true runs a
+# pass missed while the machine was off as soon as it is back.
 [Unit]
-Description=Issuemill (next): deploy main to the live instance every 5 minutes
+Description=Issuemill (next): deploy main to the live instance once an hour
 
 [Timer]
-OnCalendar=*:0/5
+OnCalendar=hourly
 Persistent=true
 
 [Install]

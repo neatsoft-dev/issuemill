@@ -132,8 +132,9 @@ while it runs: [Moving a server to a new Postgres major version](postgres-upgrad
 
 ### After a merge that adds a migration
 
-A merge to `main` reaches this instance through the engine update's next pass, within about five
-minutes once its checks are green ([The engine update](homelab-engine-jobs.md#the-engine-update)).
+A merge to `main` reaches this instance through the engine update's next pass, within about an
+hour once its checks are green, or at once by hand
+([The engine update](homelab-engine-jobs.md#the-engine-update)).
 Until that deploy, or while the update skips a commit, the database stays behind `main`.
 Two pull requests can land their migrations in either order, so the newest name alone can match
 while an older one is still pending. From a checkout of `main`, list every migration file the

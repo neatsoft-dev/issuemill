@@ -4,8 +4,9 @@
 #
 #   failed <unit>  run by issuemill-engine-failed@<unit>.service, the unit's OnFailure=.
 #                  A timer job's stamp file holds when its failing streak began, and `pushed` on
-#                  its second line once the push went out, so a streak pushes once. The update,
-#                  mirror, import and retro run again within 15 minutes, so they push an hour in;
+#                  its second line once the push went out, so a streak pushes once. The mirror,
+#                  import and retro run again within 15 minutes and the update within the hour,
+#                  so they push once they have failed for an hour;
 #                  the others push at the first failure. The chat starter keeps no stamp: systemd
 #                  runs this only when it gave up, so each time is one push.
 #   ok <unit>      run by the unit's ExecStartPost=, after a run that passed: ends the streak.

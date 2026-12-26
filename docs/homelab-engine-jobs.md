@@ -41,8 +41,8 @@ unit's result and the command that reads its journal:
 
 - **The chat starter:** each time systemd gives up restarting it, past 5 starts in 10 minutes, a
   deploy's failed retry included. A stop that timed out, after which it runs again, sends none.
-- **The update, mirror, import and retro**, whose timers run them again within 15 minutes: once
-  they have failed for an hour.
+- **The mirror, import and retro**, whose timers run them again within 15 minutes, and **the
+  update**, which runs again within the hour: at the first failure an hour or more after the first.
 - **The other jobs:** at the first failure.
 
 A timer job pushes once per failing streak: its stamp file in `~/.local/state/issuemill/failed/`
@@ -472,8 +472,14 @@ asked meanwhile wait, and the next start answers them.
 
 ## The engine update
 
-A systemd user timer brings `main` to this instance every 5 minutes, so a pull request the engine
-merges changes how it runs within minutes.
+A systemd user timer brings `main` to this instance once an hour, on the hour, so a pull request the
+engine merges changes how it runs within about an hour. It is no more often because every deploy
+restarts the dispatcher, which cuts off its pass and starts and merges nothing meanwhile. A fix that
+cannot wait is deployed by hand, once its checks on `main` are green:
+
+```sh
+systemctl --user start issuemill-engine-update.service
+```
 
 The update works in a clone of its own, `~/.local/share/issuemill/checkout`
 (`ENGINE_UPDATE_CHECKOUT`, set by the unit), never in the main checkout `~/sync/code/issuemill`,
@@ -584,13 +590,14 @@ The update unit's `ExecStopPost=` removes the marker too, after a pass killed at
 run keeps its answer.
 
 The state file is `~/.local/state/issuemill/engine-update.json`: the deployed commit, the
-commit last tried and its failures. A missing or unreadable file means nothing is deployed yet, so
-the next green pass deploys. A deploy that fails counts one failure; the second failure of one
-commit sends one urgent push, `issuemill: deploy failed`, through `engine:push`
-([engine-pushes.md](engine-pushes.md)), and that commit is skipped until `main` moves. To retry it
-sooner, delete the state file. If that push, or `issuemill: Postgres upgrade failed`, does not go
-out, the file keeps it, and each pass that skips the commit sends it again until it goes out or a
-newer commit is tried.
+commit last tried, its failures, and the failed deploys in a row. A missing or unreadable file
+means nothing is deployed yet, so the next green pass deploys. The second failed deploy in a row,
+whatever the commits, sends one urgent push, `issuemill: deploy failed`, through `engine:push`
+([engine-pushes.md](engine-pushes.md)); later failures send none until a deploy works. A failed
+Postgres upgrade always sends its own, `issuemill: Postgres upgrade failed`. A commit that failed
+twice is skipped until `main` moves. To retry it sooner, delete the state file. If a push does not
+go out, the file keeps it, and each pass that skips the commit sends it again; a newer commit that
+fails sends its own push in its place, and one that deploys drops it.
 
 A clone left off `main` (a detached head after `git checkout origin/main`, or another branch, put
 there by hand since no session should work in it) goes back to `main` by itself when it is clean and
@@ -606,7 +613,8 @@ The file also holds why the update is stuck: the skip reason of the last pass (a
 when deploys have been held. A new reason takes over the hold and keeps its start and its last
 push, so checks that still run while `main` moves, or alternate with a failing fetch, count as one
 hold. A file whose hold or unsent push is malformed loses both, never the deployed commit. When
-the hold has lasted an hour while `origin/main` is ahead of the deployed commit, the pass sends a
+the hold has lasted an hour while `origin/main` is ahead of the deployed commit, the next pass (so
+one to two hours after the hold began) sends a
 push (a pass that fails cannot tell whether `main` is ahead,
 so failing for an hour pushes either way), `issuemill: update stuck`, naming the reason and
 since when, and sends it again every 24 hours while the hold lasts. The push is urgent, so the

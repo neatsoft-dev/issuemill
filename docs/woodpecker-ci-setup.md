@@ -226,7 +226,8 @@ as `@daily`, with no seconds field, in the cron's time zone, UTC unless set.
 ## How a merge reaches the live instance
 
 Woodpecker runs the checks. It does not deploy Issuemill. Once the checks on `main` are green,
-the engine update normally deploys the merge on its next pass, within about five minutes.
+the engine update normally deploys the merge on its next pass, within about an hour
+([The engine update](homelab-engine-jobs.md#the-engine-update) names the command that does it at once).
 If the database still lacks a migration, see
 [After a merge that adds a migration](homelab.md#after-a-merge-that-adds-a-migration).
 
@@ -275,7 +276,7 @@ branch runs the deploy. A failed deploy turns that push pipeline red; fix it bef
    its database only, so set it again on a rebuilt CI server, with the API too:
    `tools/woodpecker-api.sh repos/<repo id> -X PATCH -H 'Content-Type: application/json' -d
    '{"cancel_previous_pipeline_events":["pull_request","pull_request_metadata"]}'` from the
-   dotfiles repository. Every five minutes the engine update checks this repository and removes
+   dotfiles repository. Every hour the engine update checks this repository and removes
    `push` if it returns. It leaves the other events alone and sends one push about the change.
 
 ## Releases

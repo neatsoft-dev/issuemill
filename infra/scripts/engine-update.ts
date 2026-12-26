@@ -119,12 +119,14 @@ export const REPEAT_MS = 24 * 60 * 60_000
  * What the state file records. `held` is the skip reason that holds now, since when deploys have
  * been held for any reason that is not quiet, and when its last push went out; `held` and
  * `pushedAt` are optional, so a file written before them still reads as is. `unsent` is the urgent
- * failure push of a deploy that has not gone out, and is absent otherwise.
+ * failure push of a deploy that has not gone out, and is absent otherwise. `failures` counts the
+ * failed deploys of `tried`; `inRow` counts those of any commit since the last one that worked.
  */
 const UpdateState = type({
   deployed: type(COMMIT).or(`null`),
   tried: type(COMMIT).or(`null`),
   failures: `number.integer >= 0`,
+  "inRow?": `number.integer >= 0`,
   "held?": type({
     reason: type.valueOf(SkipReason),
     why: `string`,
@@ -315,10 +317,13 @@ export function stoppedDeploys(
 }
 
 /**
- * The state after a deploy of `commit`, and whether to push: once, when its failures reach
- * {@link MAX_FAILURES}. A success clears the failures and the hold; a failure keeps the hold.
- * Either drops an older unsent push. When `stopNow` is true (a failed Postgres upgrade), failures
- * jump to {@link MAX_FAILURES} so the next pass skips `commit` instead of retrying the upgrade. Pure.
+ * The state after a deploy of `commit`, and whether to push. A run of failed deploys, whatever the
+ * commits, pushes once, at its {@link MAX_FAILURES}th failure: `main` has mostly moved on by the
+ * next hourly pass, so counting one commit's failures would miss it. While that push has not gone
+ * out, each later failure pushes in its place. A success clears the failures and the hold; a
+ * failure keeps the hold. When `stopNow` is true (a failed Postgres upgrade), it always pushes, and
+ * both counts reach {@link MAX_FAILURES}, so the next pass skips `commit` instead of retrying the
+ * upgrade. Pure.
  */
 export function afterDeploy(
   state: UpdateState,
@@ -330,9 +335,11 @@ export function afterDeploy(
     return { state: { deployed: commit, tried: commit, failures: 0, held: null }, push: false }
   }
   const failures = stopNow ? MAX_FAILURES : state.tried === commit ? state.failures + 1 : 1
+  const before = state.inRow ?? state.failures
+  const inRow = stopNow ? Math.max(before + 1, MAX_FAILURES) : before + 1
   return {
-    state: { ...state, tried: commit, failures, unsent: undefined },
-    push: failures === MAX_FAILURES,
+    state: { ...state, tried: commit, failures, inRow, unsent: undefined },
+    push: stopNow || inRow === MAX_FAILURES || state.unsent !== undefined,
   }
 }
 
@@ -730,8 +737,11 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
         }
         : {
           title: `issuemill: deploy failed`,
-          body: `The engine update could not deploy ${short} of ${REPO} ` +
-            `${MAX_FAILURES} times and skips it until main moves. ${readWhy}`,
+          body: next.state.failures === MAX_FAILURES
+            ? `The engine update could not deploy ${short} of ${REPO} ` +
+              `${MAX_FAILURES} times and skips it until main moves. ${readWhy}`
+            : `The engine update's last ${next.state.inRow} deploys of ${REPO} failed, ` +
+              `the newest of ${short}. It tries again every hour. ${readWhy}`,
         }
       // Before any write: when one throws, the catch below records this state, not the old one.
       state = { ...next.state, unsent }
