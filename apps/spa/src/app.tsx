@@ -396,7 +396,11 @@ export function App() {
     void emailStore.refresh()
     // The calls port, the device copy, and what triggers the pull: the socket's hints, or without
     // the socket the page's own events and a timer (`modules.ts`).
-    startModules(userId, { pull: createPull(reads), check: createChangeCheck(reads) })
+    startModules(userId, {
+      pull: createPull(reads),
+      check: createChangeCheck(reads),
+      engine: engineReads,
+    })
     // After the calls port exists: the server keeps the first device's zone, as the sign-up one.
     preferencesState.start()
     return () => stopChanges()

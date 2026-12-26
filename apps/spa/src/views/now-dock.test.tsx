@@ -14,7 +14,7 @@ import { type EngineOverview, waitingKey, type WaitingRow } from "@domain/engine
 import { type User, UserRole } from "@domain/identity"
 import { dockSetting } from "../state/decision-dock.ts"
 import { engineAnswers } from "../state/engine-answers.ts"
-import { engineOverviewStore, needsYouStore } from "../state/engine-overview.ts"
+import { needsYouStore } from "../state/engine-overview.ts"
 import { sessionState } from "../state/session.ts"
 import { DecisionDockView } from "./DecisionDockView.tsx"
 import { nowPageActions, NowView } from "./NowView.tsx"
@@ -26,7 +26,7 @@ const own = Object.fromEntries(
 )
 const ownNavigator = Object.getOwnPropertyDescriptor(globalThis, `navigator`)
 const ownUndo = engineAnswers.undo
-const ownOpen = engineOverviewStore.open
+const ownOpen = needsYouStore.open
 const NOW = `2026-11-12T10:00:00.000Z`
 
 const row = (n: number, title: string, minutes: number): WaitingRow => ({
@@ -73,8 +73,7 @@ afterEach(async () => {
   root?.remove()
   root = null
   needsYouStore.overview.value = null
-  engineOverviewStore.overview.value = null
-  engineOverviewStore.open = ownOpen
+  needsYouStore.open = ownOpen
   engineAnswers.offer.value = null
   engineAnswers.undo = ownUndo
   sessionState.value = { ...sessionState.value, user: null }
@@ -119,8 +118,7 @@ async function mount(open: boolean): Promise<void> {
     waiting: { rows: [NEWER, OLDER], checkedAt: NOW, failures: [] },
     queue: null,
   }
-  engineOverviewStore.open = () => () => {}
-  engineOverviewStore.overview.value = overview
+  needsYouStore.open = () => () => {}
   needsYouStore.overview.value = overview
   sessionState.value = { ...sessionState.value, user: { id: 7, role: UserRole.OPERATOR } as User }
   dockSetting.open.value = open

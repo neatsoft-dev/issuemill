@@ -14,6 +14,7 @@ import { type EngineOverview, needsYouCount, type WaitingRow } from "@domain/eng
 import { type User, UserRole } from "@domain/identity"
 import { dockSetting } from "../state/decision-dock.ts"
 import { engineOverviewStore, needsYouStore } from "../state/engine-overview.ts"
+import { engineReads } from "../state/engine-reads.ts"
 import { groupsStore } from "../state/groups.ts"
 import { allMyGroups } from "../state/now-scope.ts"
 import { selectionStore } from "../state/selection.ts"
@@ -193,12 +194,22 @@ describe(`Now following the selected group`, () => {
     expect(needsRows()).toEqual([])
     expect(railCount()).toBe(0)
     expect(dock()).not.toContain(`Alpha question?`)
-    expect(asked.map((read) => read.group)).toEqual([BETA, BETA])
+    expect(asked.map((read) => read.group)).toEqual([BETA])
 
     await answerAll()
     expect(text(`now-title`)).toBe(`Now · ⁨Beta⁩`)
     expect(needsRows()).toEqual([])
     expect(railCount()).toBe(0)
+  })
+
+  it(`sends one overview request for a hint`, async () => {
+    await mount()
+    await answerAll()
+
+    const hinted = engineReads.refresh()
+    expect(asked.map((read) => read.group)).toEqual([ALPHA])
+    await answerAll()
+    await hinted
   })
 
   it(`keeps an empty group empty until All my groups is pressed, then shows every group's rows`, async () => {

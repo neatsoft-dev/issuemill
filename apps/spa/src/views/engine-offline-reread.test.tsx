@@ -12,7 +12,7 @@ import { Router } from "wouter-preact"
 import { memoryLocation } from "wouter-preact/memory-location"
 import { type User, UserRole } from "@domain/identity"
 import { allGroupsStore, engineProjectsStore } from "../state/engine-projects.ts"
-import { engineOverviewStore } from "../state/engine-overview.ts"
+import { needsYouStore } from "../state/engine-overview.ts"
 import { sessionState } from "../state/session.ts"
 import { AllGroupsView } from "./AllGroupsView.tsx"
 import { NowView } from "./NowView.tsx"
@@ -111,7 +111,7 @@ describe(`An engine page going offline`, () => {
   })
 
   it(`reads Now again, so its copy shows with the time it was taken`, async () => {
-    const reads = await readsOnOffline(NowView, `/`, engineOverviewStore)
+    const reads = await readsOnOffline(NowView, `/`, needsYouStore)
     expect(reads).toEqual({ before: 0, after: 1 })
   })
 })

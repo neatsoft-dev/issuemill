@@ -206,15 +206,11 @@ export function createEngineOverviewStore(
 
 export type EngineOverviewStore = ReturnType<typeof createEngineOverviewStore>
 
-/** The store of Now, which follows {@link nowGroup}, and of every project's page. */
-export const engineOverviewStore = createEngineOverviewStore(
-  engineOverviewHttp,
-  localReads,
-  nowGroup,
-)
+/** The store of every project's page. */
+export const engineOverviewStore = createEngineOverviewStore(engineOverviewHttp, localReads)
 
 /**
- * The rail's own read of Now's groups ({@link nowGroup}), for Now's badge and the decision dock on
- * every page. Kept apart from {@link engineOverviewStore}, whose scope follows the open page.
+ * The read of Now's groups ({@link nowGroup}), shared by Now, the rail's badge and the decision
+ * dock on every page. Kept apart from {@link engineOverviewStore}, whose scope is a project.
  */
 export const needsYouStore = createEngineOverviewStore(engineOverviewHttp, localReads, nowGroup)

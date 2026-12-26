@@ -156,7 +156,7 @@ async function stopAll(project: string): Promise<void> {
 }
 
 /**
- * Wires `/projects/:name`, one project's page, to the engine overview store, which Now shares: it
+ * Wires `/projects/:name`, one project's page, to the engine overview store: it
  * reads while the page is open and again on every hint that the mirror changed the old engine's
  * tables. The lead limit applies as it changes ({@link createLeadLimit}); "Stop all runs" asks first. A
  * person below operator has no engine pages and goes to the app's home.

@@ -170,6 +170,11 @@ export interface ChangeReads {
   pull(gap?: GapReport): void | Promise<void>
   /** `full` runs the pull; otherwise the cheap check (`createChangeCheck` in `state/pull.ts`). */
   check(full: boolean): Promise<void>
+  /**
+   * The open engine pages (`state/engine-reads.ts`): `refresh` reads them, which a hidden tab only
+   * notes, and `shown` reads them if such a note is left.
+   */
+  engine?: { refresh(): Promise<void>; shown(): Promise<void> }
 }
 
 /**
@@ -270,12 +275,14 @@ export function startModules(userId: number, reads: ChangeReads, options: StartO
     void forgetUser(options.storage)
     stopQueue = sendLeftQueue(opened, options)
   }
-  // The runner runs on these events too; marking the run first makes it the pull, not the check.
-  // A hidden tab reads nothing, and an open socket brings the page up to date itself.
+  // The runner starts its own run on these events, after this listener: marking that run makes it
+  // the pull, not the check. Starting one here too would read everything twice.
+  // A hidden tab reads nothing. An open socket brings the page up to date itself, but for the
+  // engine read a hidden tab owes; while polling, the full check reads the engine.
   const wake = () => {
-    if (!opened.polling || document.visibilityState === "hidden") return
+    if (document.visibilityState === "hidden") return
+    if (!opened.polling) return void reads.engine?.shown().catch(() => {})
     opened.full = true
-    void runner.kick()
   }
   const stopNetwork = network.watch(globalThis)
   addEventListener("online", wake)
@@ -296,7 +303,11 @@ export function startModules(userId: number, reads: ChangeReads, options: StartO
   // The socket's hints replace the timer while it is open, and only then. It starts opening before
   // the first call is made: the calls port decides once, at its first call, whether to wait for
   // the first open, and must find it pending.
-  if (switches.realtime) connectRealtime(userId, reads.pull, (open) => poll(!open))
+  if (switches.realtime) {
+    // A change made before the server adopted the new socket reaches this page by no hint.
+    const reconnected = () => void reads.engine?.refresh().catch(() => {})
+    connectRealtime(userId, reads.pull, (open) => poll(!open), reconnected)
+  }
   // The first run is the start-up pull.
   poll(true)
 }

@@ -170,12 +170,15 @@ function cursorsFor(userId: number): PersistentCursorStore {
  * page up to date: the transport calls it after every open, the first one included, and for every
  * hint that is news.
  * `onOpenChange` hears whether the socket is open, every time its status changes.
+ * `onReconnect` hears that the server has adopted a socket after a reconnect, so it sends this page
+ * hints again.
  * Calling it again for the same user does nothing.
  */
 export function connectRealtime(
   userId: number,
   pull: (gap?: GapReport) => void | Promise<void>,
   onOpenChange?: (open: boolean) => void,
+  onReconnect?: () => void,
 ) {
   if (current?.userId === userId) return
   disconnectRealtime()
@@ -201,6 +204,9 @@ export function connectRealtime(
     if (wsStatus === "open") clearResumeNotice()
     sessionState.value = { ...sessionState.value, wsStatus }
     onOpenChange?.(wsStatus === "open")
+  })
+  const stopReconnect = transport.onHandshakeAcknowledged(({ reconnect }) => {
+    if (reconnect) onReconnect?.()
   })
   // The app came back (shown again, back online, restored from the back-forward cache): do not
   // wait for the next reconnect timer. Only a page that was hidden stays quiet about the gap for a
@@ -238,6 +244,7 @@ export function connectRealtime(
     cursors,
     stopStatus: () => {
       stopStatus()
+      stopReconnect()
       settleFirstOpen()
     },
     stopWatching,

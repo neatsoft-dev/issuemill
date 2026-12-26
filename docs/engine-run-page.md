@@ -201,7 +201,8 @@ Someone who sees every group and the projects of no group reads the page whole. 
 
 The page uses the dashboard's path ([engine-overview.md](engine-overview.md#live-updates)): a pass
 that changed rows sends `engine_change`. The API sends one `engine` hint per batch to every
-operator's sockets, and the SPA reads the open run again. There is no polling.
+operator's sockets, and the SPA reads the open run again. While no socket is open, a visible page
+checks on a timer instead.
 
 The mirror passes every 5 minutes, so the activity line is at most about 5 minutes behind the
 run. A pass rewrites only the rows that changed.

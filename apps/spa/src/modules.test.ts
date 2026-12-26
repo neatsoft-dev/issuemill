@@ -16,6 +16,8 @@ import {
 import { installLocalStorage } from "@spy4x/platform/browser/testing"
 import { sessionState, type SessionUser } from "./state/session.ts"
 import { apiFetch } from "./state/api.ts"
+import { needsYouStore } from "./state/engine-overview.ts"
+import { engineReads } from "./state/engine-reads.ts"
 import { createChangeCheck } from "./state/pull.ts"
 import { apiAsUser } from "./state/realtime-call.ts"
 
@@ -391,6 +393,119 @@ describe("a page whose socket module is on", () => {
 
     expect(await answer).toEqual({ groups: [] })
     expect(overHttp).toEqual([])
+  })
+
+  /** The engine reads the modules ask for, by name, and reads that do nothing else. */
+  function engineReadsAsked() {
+    const asked: string[] = []
+    const reads = {
+      pull: () => {},
+      check: () => Promise.resolve(),
+      engine: {
+        refresh: () => Promise.resolve(void asked.push("refresh")),
+        shown: () => Promise.resolve(void asked.push("shown")),
+      },
+    }
+    return { asked, reads }
+  }
+
+  /** The server accepts `socket` and acknowledges that it has adopted it. */
+  async function adopt(socket: FakeWebSocket): Promise<void> {
+    socket.accept()
+    await until(() => socket.sent.some((frame) => frame.kind === "client.sync"))
+    const sync = socket.sent.find((frame) => frame.kind === "client.sync")!
+    socket.receive({ kind: "server.ack", ackId: sync.id })
+    await pause(5)
+  }
+
+  it("reads the engine again once the server has adopted a reconnected socket, not the first", async () => {
+    pageWithSockets()
+    configureModules({ realtime: true, offline: false })
+    const backoff = globalThis as { __REALTIME_BACKOFF__?: unknown }
+    backoff.__REALTIME_BACKOFF__ = { baseMs: 1, maxMs: 1 }
+    const { asked, reads } = engineReadsAsked()
+    try {
+      startModules(7, reads)
+      await adopt(FakeWebSocket.opened[0])
+      expect(asked).toEqual([])
+
+      FakeWebSocket.opened[0].drop()
+      await until(() => FakeWebSocket.opened.length === 2)
+      await adopt(FakeWebSocket.opened[1])
+
+      expect(asked).toEqual(["refresh"])
+    } finally {
+      delete backoff.__REALTIME_BACKOFF__
+    }
+  })
+
+  it("asks for the read a hidden tab owes when it is shown with the socket open", async () => {
+    const page = pageWithSockets()
+    configureModules({ realtime: true, offline: false })
+    const { asked, reads } = engineReadsAsked()
+    startModules(7, reads)
+    await adopt(FakeWebSocket.opened[0])
+
+    page.show(false)
+    expect(asked).toEqual([])
+    page.show(true)
+
+    expect(asked).toEqual(["shown"])
+  })
+
+  it("leaves the engine to the full check when a polling tab is shown", async () => {
+    const page = pageWithSockets()
+    configureModules({ realtime: true, offline: false })
+    const { asked, reads } = engineReadsAsked()
+    startModules(7, reads)
+
+    page.show(false)
+    page.show(true)
+    await pause(5)
+
+    expect(asked).toEqual([])
+  })
+
+  it("reads the overview once when a hidden tab whose socket dropped is shown", async () => {
+    const page = pageWithSockets()
+    configureModules({ realtime: true, offline: false })
+    let overviewReads = 0
+    globalThis.fetch = ((input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (url.includes("/api/engine/overview")) overviewReads++
+      return Promise.resolve(Response.json({}))
+    }) as typeof fetch
+    const done = () => Promise.resolve()
+    const check = createChangeCheck({
+      userId: 7,
+      flushOutbox: done,
+      profile: { refresh: done },
+      selection: { refresh: done },
+      groups: { groups: signal([]), refresh: done },
+      notes: { groupId: signal(null), refresh: done },
+      members: { groupId: signal(null), refresh: done },
+      notifications: { refresh: done },
+      engine: engineReads,
+    })
+    const close = needsYouStore.open()
+    try {
+      startModules(7, { pull: () => {}, check, engine: engineReads })
+      await adopt(FakeWebSocket.opened[0])
+      page.show(false)
+      overviewReads = 0
+      await engineReads.refresh() // what an engine hint does
+      FakeWebSocket.opened[0].drop()
+      await pause(5)
+      expect(overviewReads).toBe(0)
+
+      page.show(true)
+      await pause(20)
+
+      expect(overviewReads).toBe(1)
+    } finally {
+      close()
+      engineReads.reset()
+    }
   })
 
   it("checks on the timer while the socket is not open, stops once it opens, and starts again when it drops", async () => {

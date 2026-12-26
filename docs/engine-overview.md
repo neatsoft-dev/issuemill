@@ -257,7 +257,8 @@ keys are ignored.
 
 The SPA reads Now with `?group=` for the group the rail's picker holds (`nowGroup` in
 `apps/spa/src/state/now-scope.ts`), so the title ("Now · <group>"), both lists, their counts, the
-rail's count and the decision dock all show that group (`needsYouStore` follows the same scope).
+rail's count and the decision dock all show that group (Now, the rail and the dock share one read,
+`needsYouStore`).
 A person with two groups or more also gets **All my groups**, a button with `aria-pressed` under
 the title: pressed, the SPA reads with no `?group=`, the title says "Now · All my groups", and
 everything above shows every group they see. Choosing another group in the picker, on this device
@@ -283,14 +284,18 @@ project's page never sends `group`.
    that work start another window once it finishes. A failed operator lookup retries after a
    second, even without a new write.
 3. The SPA reads the open page again, `/api/engine/overview` or `/api/engine/projects/:name`, only
-   while one of the two is open; Runs reads `/api/engine/runs` and a run's page its run again the
-   same way.
+   while it is open; Runs reads `/api/engine/runs` and a run's page its run again the same way. An
+   operator's rail reads `/api/engine/overview` for Now's groups on every page. Each of these has
+   one read at a time for hints, reconnects and polls: any number asked while it runs share one
+   more, started after it ends. A page's own read, on opening or after an answer, does not wait.
+   A hidden tab reads nothing on a hint and reads once when it is shown.
 
 A group change, such as a rename, also drops the kept overviews and project pages, which show group
 names. It sends no `engine` hint.
 
-A reconnecting socket pulls everything, the dashboard included, so a change missed while offline
-shows up. There is no polling.
+Once the server has adopted a reconnected socket, the SPA reads the open engine pages again, so a
+change made meanwhile shows up. While no socket is open, a visible page checks on a timer instead
+([offline.md](offline.md)).
 
 Two copies keep these pages fast:
 

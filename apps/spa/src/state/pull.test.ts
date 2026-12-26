@@ -260,6 +260,35 @@ describe("the pull after a hint", () => {
     }
   })
 
+  it("reads once more for several engine hints that arrive during a slow read", async () => {
+    using _offline = stub(localReads, "through", () => Promise.reject(new Error("offline")))
+    const reads: PromiseWithResolvers<void>[] = []
+    using _slow = stub(needsYouStore, "refresh", () => {
+      reads.push(Promise.withResolvers<void>())
+      return reads.at(-1)!.promise
+    })
+    const close = needsYouStore.open()
+    const { pull } = harness({ open: null, groupsAfterRead: [], engine: engineReads })
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+    // As the transport does it: each hint's pull starts when the one before has ended.
+    let transport = Promise.resolve()
+    for (let hint = 0; hint < 3; hint++) {
+      transport = transport.then(() => pull({ groupId: ENGINE_CHANGE_GROUP_ID }))
+    }
+    try {
+      await settle()
+      expect(reads).toHaveLength(1)
+      for (let index = 0; index < reads.length; index++) {
+        reads[index].resolve()
+        await settle()
+      }
+      expect(reads).toHaveLength(2)
+    } finally {
+      close()
+      engineReads.reset()
+    }
+  })
+
   it("refreshes only engine reads for the engine's hint, and includes them at start-up", async () => {
     const hint = harness({ open: "home", groupsAfterRead: ["home"] })
     await hint.pull({ groupId: ENGINE_CHANGE_GROUP_ID })

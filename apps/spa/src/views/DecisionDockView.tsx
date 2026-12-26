@@ -38,11 +38,11 @@ const focusRequest = signal<FocusRequest | null>(null)
 export const dockActions = signal<{ answerNext(): void; openRow(key: string): void } | null>(null)
 
 /**
- * Wires the decision dock to the rail's read of Now's groups (`needsYouStore`, which the socket's
- * hints refresh), the shared answer and Undo controller and this device's dock setting. `AppShell`
- * mounts it for the operator on every page. On a run's page it leaves out that run's rows,
- * which the page answers in place. While Undo is offered, Ctrl+Z (⌘Z on a Mac) takes the answer
- * back.
+ * Wires the decision dock to the read of Now's groups it shares with Now and the rail
+ * (`needsYouStore`, which the socket's hints refresh), the shared answer and Undo controller and
+ * this device's dock setting. `AppShell` mounts it for the operator on every page. On a run's page
+ * it leaves out that run's rows, which the page answers in place. While Undo is offered, Ctrl+Z
+ * (⌘Z on a Mac) takes the answer back.
  */
 export function DecisionDockView() {
   const [location, navigate] = useLocation()

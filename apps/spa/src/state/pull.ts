@@ -58,7 +58,9 @@ export function createPull(dependencies: PullDependencies) {
   return async (gap?: { groupId: string }): Promise<void> => {
     // Only open engine pages and the rail badge need a mirror change.
     if (gap?.groupId === ENGINE_CHANGE_GROUP_ID) {
-      await engine?.refresh()
+      // Not awaited: the transport runs pulls one at a time, so awaiting would queue a read per
+      // hint instead of letting hints share one.
+      void engine?.refresh().catch(() => {})
       return
     }
     // The hint for this person's own changes (profile, push devices, selected group, inbox, the
