@@ -46,10 +46,12 @@ when:
   - event: tag
   - event: cron
 
-# Route `now/<slug>` pull requests to the reserved `!lane=now/` CI lanes; other PRs match
-# general `lane=*` agents, and push/tag/cron events leave CI_COMMIT_SOURCE_BRANCH empty.
-labels:
-  lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}"
+# One row keeps the check name unchanged. Substitution turns the selector below into
+# a YAML merge (e.g. <<: *route_push) before Woodpecker reads the workflow. Even
+# events filtered out by when have to parse.
+matrix:
+  include:
+    - { SELECT: "<<", ROUTE: "*route_" }
 
 variables:
   # Markdown that only `check`, Lighthouse and the browser tests read. A pull request that
@@ -94,6 +96,18 @@ variables:
     event: [cron, tag]
   - &release_tag
     event: tag
+  - &route_push { lane: "now/", main: fast }
+  - &route_pull_request { lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}" }
+  - &route_pull_request_metadata { lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}" }
+  - &route_pull_request_closed { lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}" }
+  - &route_cron {}
+  - &route_tag {}
+  - &route_release {}
+  - &route_deployment {}
+  - &route_manual {}
+
+labels:
+  ${SELECT}: ${ROUTE}${CI_PIPELINE_EVENT}
 
 # The clone takes the whole history, for `secrets`, and on a `pull_request` event also fetches the
 # target branch into `refs/remotes/origin/<target>`, for `relatedFlags` in infra/scripts/test.ts

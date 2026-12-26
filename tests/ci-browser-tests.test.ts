@@ -905,3 +905,27 @@ Deno.test("the nginx test builds the SPA once", async () => {
   expect(runs(browser, `deno task build`)).toBe(false)
   expect(runs(browser, `SPA_SERVER=nginx e2e/spa/run.sh`)).toBe(true)
 })
+
+Deno.test(`only main pushes share the fast reserved slots with urgent PRs (#2570)`, async () => {
+  const source = await read(CI)
+  const { matrix } = parse(source) as { matrix?: { include: Record<string, string>[] } }
+  // One axis leaves the required GitHub status unsuffixed. Expand before parsing as CI does.
+  const axes = matrix?.include ?? [{}]
+  expect(axes).toHaveLength(1)
+  const labels = (event: string, branch = ``) => {
+    let yaml = source.replaceAll(`\${CI_PIPELINE_EVENT}`, event)
+      .replaceAll(`\${CI_COMMIT_SOURCE_BRANCH:0:4}`, branch.slice(0, 4))
+    for (const [key, value] of Object.entries(axes[0])) {
+      yaml = yaml.replaceAll(`\${${key}}`, value)
+    }
+    return (parse(yaml) as { labels: Record<string, string> }).labels
+  }
+  expect(labels(`push`)).toEqual({ lane: `now/`, main: `fast` })
+  for (const event of [`pull_request`, `pull_request_metadata`, `pull_request_closed`]) {
+    expect(labels(event, `now/urgent`)).toEqual({ lane: `now/` })
+    expect(labels(event, `fix/routine`)).toEqual({ lane: `fix/` })
+  }
+  for (const event of [`tag`, `cron`, `release`, `deployment`, `manual`]) {
+    expect(labels(event)).toEqual({})
+  }
+})
