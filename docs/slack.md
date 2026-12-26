@@ -1,13 +1,28 @@
 # Slack app
 
 A Slack workspace installs Issuemill's Slack app, so that later steps can post to a channel there
-([#290](https://github.com/spy4x/issuemill/issues/290)). This page covers what exists now: the
-install on the server, the stored install and its removal. Connecting from the dashboard
-([#1107](https://github.com/spy4x/issuemill/issues/1107)), posting
-([#1108](https://github.com/spy4x/issuemill/issues/1108)) and answers from Slack
+([#290](https://github.com/spy4x/issuemill/issues/290)). This page covers what exists now:
+connecting a workspace from the profile, picking its channel, the stored install and its removal.
+Posting ([#1108](https://github.com/spy4x/issuemill/issues/1108)) and answers from Slack
 ([#1109](https://github.com/spy4x/issuemill/issues/1109)) come next.
 
+## Connect a workspace
+
+Profile, Notifications has a Slack card while the app is on. "Add to Slack" opens Slack in the same
+tab; back in the app, the person picks a public channel, which saves at once. The card says whether
+Issuemill is in that channel: until it is, someone adds the app to the channel in Slack.
+"Disconnect" asks first. When the same person adds the workspace again, the token is replaced and
+the channel stays, which is also the way out when Slack no longer accepts the token. A guest account
+has to [keep the account](guests.md#keep-the-account) first.
+
 ## What it does
+
+- `GET /api/slack`: whether the app is on, and the person's workspaces with their channels, never a
+  token.
+- `GET /api/slack/:id/channels`: the workspace's public, unarchived channels, read from Slack in at
+  most ten pages of 200 and 20 seconds. A token Slack refuses answers 409 with reason
+  `SLACK_REFUSED`; any other failure of Slack's answers 502.
+- `PATCH /api/slack/:id`: keeps the channel to post in. Only the format of its id is checked.
 
 - `GET /api/slack/install`: a signed-in person with their second factor is sent to Slack to pick a
   workspace. The API keeps a random `state` for them in Valkey for ten minutes.
@@ -35,8 +50,8 @@ The app asks for two scopes: `chat:write` to post and `channels:read` to list ch
 
 `slack_installs` holds one row per workspace: the person who installed it, the workspace, the
 app, the bot user, the granted scopes, the channel to post in (empty until
-[#1107](https://github.com/spy4x/issuemill/issues/1107)) and the bot token. A second install of
-the same workspace replaces the row.
+the person picks one) and the bot token. A second install of the same workspace replaces the row. It
+keeps the channel only for the same person: another person's install starts without one.
 
 The token is encrypted with AES-GCM under `SLACK_TOKEN_KEY`, with `slack_installs:<team id>` as
 context, so a ciphertext copied onto another row does not open. No answer and no log line carries
@@ -64,8 +79,10 @@ the token. Deleting the person deletes their installs. A person's
 | `SLACK_SIGNING_SECRET` | "Basic Information", App Credentials             |
 | `SLACK_TOKEN_KEY`      | `openssl rand -hex 32` (64 hex characters)       |
 
-All four empty turn the app off: the routes answer 404 (401 without a session) and the API logs
-one line at start. Some set but not all, or a key that is not 64 hex characters, stops the API
-at start with the variable's name. So does the app being on with `ENV=dev`: the web app's address
-is then `http`, and the install needs an `https` one to send the browser back to. Changing
-`SLACK_TOKEN_KEY` makes every stored token unreadable: each workspace then installs again.
+Leaving all four empty turns the app off. The API logs one line at startup. For signed-in
+users, `GET /api/slack` returns `enabled: false` and the other routes answer 404.
+
+If only some variables are set or the key is not 64 hex characters, the API stops at startup
+and names the variable. It also stops if Slack is enabled with `ENV=dev` because the web app
+uses HTTP and Slack requires an HTTPS redirect. Changing `SLACK_TOKEN_KEY` makes every stored
+token unreadable. Each workspace must then install the app again.

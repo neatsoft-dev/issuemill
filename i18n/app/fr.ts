@@ -1568,6 +1568,56 @@ export default {
     "La connexion ne demandera plus que votre mot de passe. Saisissez votre mot de passe pour confirmer qu’il s’agit bien de vous. Vous pourrez réactiver la double authentification à tout moment.",
   "ProfileSecurity.turningOff": "Désactivation…",
   "ProfileSecurity.turnOff": "Désactiver",
+  "ProfileSlack.title": "Slack",
+  "ProfileSlack.description":
+    "Associez un espace de travail Slack et choisissez le canal des notifications d’Issuemill.",
+  "ProfileSlack.statusFailedTitle": "Impossible de charger votre association Slack",
+  "ProfileSlack.statusFailed": "Vérifiez votre connexion et réessayez.",
+  "ProfileSlack.tryAgain": "Réessayer",
+  "ProfileSlack.workspace": "Espace de travail",
+  "ProfileSlack.notConnected": "Non associé",
+  "ProfileSlack.unnamed": "Espace de travail Slack",
+  "ProfileSlack.add": "Ajouter à Slack",
+  "ProfileSlack.cancelledTitle": "Slack n’a pas été associé",
+  "ProfileSlack.cancelled":
+    "Rien n’a été ajouté à votre espace de travail. Vous pouvez réessayer à tout moment.",
+  "ProfileSlack.failedTitle": "Impossible d’associer Slack",
+  "ProfileSlack.failed":
+    "La demande a peut-être expiré. Choisissez à nouveau « Ajouter à Slack » et terminez en moins de 10 minutes.",
+  "ProfileSlack.channel": "Canal",
+  "ProfileSlack.channelNamed": "Canal dans {workspace}",
+  "ProfileSlack.channelPlaceholder": "Choisir un canal",
+  "ProfileSlack.channelsLoading": "Chargement des canaux…",
+  "ProfileSlack.channelNoMatch": "Aucun canal public ne correspond à « {query} ».",
+  "ProfileSlack.channelsNone": "Aucun canal à afficher.",
+  "ProfileSlack.publicOnly": "Seuls les canaux publics sont affichés.",
+  "ProfileSlack.firstOnly": "Seuls les {count} premiers canaux publics sont affichés.",
+  "ProfileSlack.channelsCapped":
+    "La liste affiche jusqu’à {count} canaux à la fois. Saisissez un nom pour en trouver d’autres.",
+  "ProfileSlack.saving": "Enregistrement…",
+  "ProfileSlack.member": "Issuemill peut publier dans {channel}.",
+  "ProfileSlack.notMember":
+    "Issuemill n’est pas encore dans {channel}. Pour lui permettre d’y publier, ouvrez le canal dans Slack et ajoutez-y l’application Issuemill.",
+  "ProfileSlack.channelMissing":
+    "Le canal que vous avez choisi n’est pas dans cette liste. S’il a été archivé ou rendu privé, choisissez-en un autre.",
+  "ProfileSlack.saveFailed":
+    "Impossible d’enregistrer le canal. Vérifiez votre connexion et réessayez.",
+  "ProfileSlack.channelsFailedTitle": "Impossible de charger les canaux",
+  "ProfileSlack.channelsFailed":
+    "Slack est peut-être surchargé. Patientez une minute et réessayez.",
+  "ProfileSlack.channelsEmptyTitle": "Aucun canal public pour l’instant",
+  "ProfileSlack.channelsEmpty": "Créez un canal public dans Slack, puis vérifiez à nouveau.",
+  "ProfileSlack.checkAgain": "Vérifier à nouveau",
+  "ProfileSlack.refusedTitle": "Slack n’accepte plus cette association",
+  "ProfileSlack.refused": "Pour la rétablir, ajoutez à nouveau Issuemill à {workspace}.",
+  "ProfileSlack.disconnectHidden": "Dissocier<hidden> {workspace}</hidden>",
+  "ProfileSlack.disconnectTitle": "Dissocier Slack ?",
+  "ProfileSlack.disconnectText":
+    "Issuemill n’aura plus accès à {workspace} et oubliera le canal que vous avez choisi. Vous pourrez ajouter à nouveau Issuemill à tout moment.",
+  "ProfileSlack.disconnect": "Dissocier",
+  "ProfileSlack.disconnecting": "Dissociation…",
+  "ProfileSlack.disconnectFailed":
+    "Impossible de dissocier Slack. Vérifiez votre connexion et réessayez.",
   "ProfileTelegram.title": "Telegram",
   "ProfileTelegram.statusFailed":
     "Impossible de charger votre association Telegram. Vérifiez votre connexion et réessayez.",

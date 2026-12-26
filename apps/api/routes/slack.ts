@@ -14,12 +14,22 @@ import {
 import { randomBase64Url } from "@spy4x/platform/tokens"
 import { isUuid } from "@spy4x/platform/universal/uuid"
 import { CryptoError } from "@spy4x/server/crypto"
+import { validate } from "@spy4x/validation"
 import { SLACK_SCOPES, type SlackSetup } from "@server/slack/setup.ts"
+import {
+  isGuest,
+  OAUTH_PAGES,
+  SLACK_REFUSED,
+  slackChannelSchema,
+  type SlackChannelsResponse,
+  type SlackStatusResponse,
+} from "@domain/identity"
 import type { APIContext } from "../_types.ts"
 import type { MutationGuards } from "../middlewares/mutation-guards.ts"
+import { readApiJson } from "@api/services/json-body.ts"
 import type { SignIn } from "@api/services/sign-in.ts"
 import type { SlackInstalls } from "@api/services/slack.ts"
-import { errorResponse } from "../services/error-response.ts"
+import { errorResponse, validationResponse } from "../services/error-response.ts"
 
 /** The Slack app while it is on. `index.ts` passes the app's singletons. */
 export interface SlackApp {
@@ -58,13 +68,33 @@ const STATE = /^[A-Za-z0-9_-]{1,128}$/
 /** The most the events route reads; Slack's events are a few KiB. */
 const EVENT_MAX_BYTES = 1024 * 1024
 
+/** Pages of `conversations.list` one read takes, of 200 channels each: `SLACK_CHANNELS_MAX`. */
+const CHANNEL_PAGES = 10
+/** The longest one read of the channels takes, its pages, retries and waits together. */
+const CHANNELS_DEADLINE_MS = 20_000
+/** Slack's codes for a token that never works again; the person adds the app once more. */
+const REFUSED_CODES = new Set([
+  `invalid_auth`,
+  `account_inactive`,
+  `token_revoked`,
+  `token_expired`,
+  `not_authed`,
+])
+
 const stateKey = (state: string) => `slack:install:${state}`
 
 /**
  * The person's Slack install, mounted at `/api/slack`. Only a signed-in session with its second
  * factor reaches it: an install posts as the person's workspace bot.
  *
- * - `GET /install` keeps a single-use `state` for the person and sends the browser to Slack.
+ * - `GET /` lists the person's workspaces and their channels, never a token. While the app is off
+ *   it answers 200 with `enabled: false`.
+ * - `GET /:id/channels` reads the workspace's public channels from Slack. A token Slack refuses
+ *   answers 409 with reason `SLACK_REFUSED`; any other failure 502, worth another try.
+ * - `PATCH /:id` keeps the channel to post in. Its id's format is checked, not that it exists: it
+ *   is only ever used with this workspace's own token.
+ * - `GET /install` keeps a single-use `state` for the person and sends the browser to Slack. A
+ *   guest account goes to "Keep your account" instead.
  * - `GET /oauth` is where Slack sends the browser back. It takes the `state` out of the KV, so a
  *   second callback with it finds none, trades the code for the bot token and stores the install.
  *   For a token it cannot store (the save failed, or an Enterprise organization install names no
@@ -73,7 +103,8 @@ const stateKey = (state: string) => `slack:install:${state}`
  * - `DELETE /:id` disconnects: revokes the token with Slack, then deletes the install whatever
  *   Slack answered. `{ disconnected }`; 404 for an install that is not the person's.
  *
- * Each answers 404 while the app is off, after the session guard (401 without a session).
+ * Each but `GET /` answers 404 while the app is off, after the session guard (401 without a
+ * session).
  */
 export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<APIContext> {
   const { auth, limit, slack } = dependencies
@@ -90,9 +121,58 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
     }
   const redirectUri = () => new URL(`/api/slack/oauth`, slack!.webAppUrl).href
 
+  const notFound = (c: Context<APIContext>) =>
+    errorResponse(c, `not_found`, { message: `Slack is not connected` })
+
   return new Hono<APIContext>()
+    .get(`/`, auth.isAuthenticated2FA, limit, async (c) => {
+      const installs = slack ? await slack.installs.list(c.get(`auth`)!.user.id) : []
+      return c.json({ enabled: slack !== null, installs } satisfies SlackStatusResponse)
+    })
+    .get(`/:id/channels`, auth.isAuthenticated2FA, limit, async (c) => {
+      if (!slack) return off(c)
+      const id = c.req.param(`id`)
+      if (!isUuid(id)) return notFound(c)
+      let token: string | null
+      try {
+        token = await slack.installs.openToken(c.get(`auth`)!.user.id, id)
+      } catch (error) {
+        if (!(error instanceof CryptoError)) throw error
+        slack.log(`error: a Slack install's token did not open, code ${error.code}`)
+        return refused(c)
+      }
+      if (token === null) return notFound(c)
+      const read = await readChannels(slack, token)
+      if (read.ok) return c.json(read.result)
+      slack.log(`error: Slack did not list a workspace's channels: ${read.code}`)
+      if (REFUSED_CODES.has(read.code)) return refused(c)
+      return errorResponse(c, `internal`, {
+        message: `Slack did not list the channels`,
+        status: 502,
+      })
+    })
+    .patch(
+      `/:id`,
+      auth.isAuthenticated2FA,
+      dependencies.mutationGuards.signedIn,
+      limit,
+      async (c) => {
+        if (!slack) return off(c)
+        const id = c.req.param(`id`)
+        if (!isUuid(id)) return notFound(c)
+        const body = validate(slackChannelSchema, await readApiJson(c))
+        if (body.error) return validationResponse(c, body.error.details)
+        const { channelId } = body.data
+        const kept = await slack.installs.setChannel(c.get(`auth`)!.user.id, id, channelId)
+        return kept ? c.json({ channelId }) : notFound(c)
+      },
+    )
     .get(`/install`, auth.isAuthenticated2FA, limit, async (c) => {
       if (!slack) return off(c)
+      // The same limit as linking Telegram (docs/guests.md); this is a page, so it is a redirect.
+      if (isGuest(c.get(`auth`)!.user)) {
+        return c.redirect(new URL(OAUTH_PAGES.keep, slack.webAppUrl).href, 302)
+      }
       const state = randomBase64Url()
       await slack.kv.set(stateKey(state), String(c.get(`auth`)!.user.id), STATE_TTL_SEC)
       const { clientId } = slack.setup
@@ -158,12 +238,11 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
         if (!slack) return off(c)
         const userId = c.get(`auth`)!.user.id
         const id = c.req.param(`id`)
-        const notFound = () => errorResponse(c, `not_found`, { message: `Slack is not connected` })
-        if (!isUuid(id)) return notFound()
+        if (!isUuid(id)) return notFound(c)
         let token: string | null = null
         try {
           token = await slack.installs.openToken(userId, id)
-          if (token === null) return notFound()
+          if (token === null) return notFound(c)
         } catch (error) {
           if (!(error instanceof CryptoError)) throw error
           slack.log(`error: a Slack install's token did not open, code ${error.code}`)
@@ -172,6 +251,75 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
         return c.json({ disconnected: await slack.installs.remove(userId, id) })
       },
     )
+}
+
+/** The answer for a token that does not work any more: the screen offers "Add to Slack" again. */
+function refused(c: Context<APIContext>): Response {
+  return errorResponse(c, `conflict`, {
+    message: `Slack no longer accepts this connection`,
+    reason: SLACK_REFUSED,
+  })
+}
+
+/**
+ * The workspace's public, unarchived channels by name, read page by page. Never throws: a failure
+ * is Slack's or the client's code. A failed page fails the whole read.
+ */
+async function readChannels(
+  slack: SlackApp,
+  token: string,
+): Promise<{ ok: true; result: SlackChannelsResponse } | { ok: false; code: string }> {
+  let client: SlackClient
+  try {
+    client = new SlackClient({ token }, withDeadline(slack.clientOptions, CHANNELS_DEADLINE_MS))
+  } catch {
+    // Only the constructor throws, for a token that is not one.
+    return { ok: false, code: `invalid_auth` }
+  }
+  const channels: SlackChannelsResponse["channels"] = []
+  let cursor: string | undefined
+  for (let page = 0; page < CHANNEL_PAGES; page++) {
+    const listed = await client.conversationsList({
+      types: `public_channel`,
+      exclude_archived: true,
+      limit: 200,
+      ...(cursor ? { cursor } : {}),
+    })
+    if (!listed.ok) return { ok: false, code: listed.code }
+    for (const { id, name, is_member } of listed.result.channels) {
+      channels.push({
+        id,
+        name: typeof name === `string` ? name : id,
+        isMember: is_member === true,
+      })
+    }
+    cursor = listed.result.response_metadata?.next_cursor
+    if (!cursor) break
+  }
+  channels.sort((a, b) => a.name.localeCompare(b.name))
+  return { ok: true, result: { channels, more: Boolean(cursor) } }
+}
+
+/**
+ * `options` whose requests and waits all end `ms` from now; a request after that is refused unsent.
+ * The client bounds each call on its own (90 seconds with its retries), and one read makes up to
+ * ten.
+ */
+function withDeadline(options: SlackClientOptions = {}, ms: number): SlackClientOptions {
+  const { clock = Date.now, fetch: send = fetch } = options
+  const sleep = options.sleep ?? ((wait) => new Promise((resolve) => setTimeout(resolve, wait)))
+  const end = clock() + ms
+  const left = () => Math.max(end - clock(), 0)
+  return {
+    ...options,
+    fetch: async (input, init) => {
+      const rest = left()
+      if (rest === 0) throw new DOMException(`The time for Slack is over`, `TimeoutError`)
+      const signals = [AbortSignal.timeout(rest), ...(init?.signal ? [init.signal] : [])]
+      return await send(input, { ...init, signal: AbortSignal.any(signals) })
+    },
+    sleep: (wait) => sleep(Math.min(wait, left())),
+  }
 }
 
 /** Asks Slack to revoke `token`; a failure is logged by its code and changes nothing else. */

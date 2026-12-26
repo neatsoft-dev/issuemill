@@ -1355,6 +1355,56 @@ export default {
     "ログイン時にはパスワードだけが求められるようになります。本人確認のため、パスワードを入力してください。2段階認証はいつでもオンに戻せます。",
   "ProfileSecurity.turningOff": "オフにしています…",
   "ProfileSecurity.turnOff": "オフにする",
+  "ProfileSlack.title": "Slack",
+  "ProfileSlack.description":
+    "Slackのワークスペースと連携して、Issuemillの通知に使うチャンネルを選べます。",
+  "ProfileSlack.statusFailedTitle": "Slackの連携状態を読み込めませんでした",
+  "ProfileSlack.statusFailed": "接続を確認して、もう一度お試しください。",
+  "ProfileSlack.tryAgain": "再試行",
+  "ProfileSlack.workspace": "ワークスペース",
+  "ProfileSlack.notConnected": "未連携",
+  "ProfileSlack.unnamed": "Slackワークスペース",
+  "ProfileSlack.add": "Slackに追加",
+  "ProfileSlack.cancelledTitle": "Slackとの連携は行われませんでした",
+  "ProfileSlack.cancelled": "ワークスペースには何も追加されていません。いつでもやり直せます。",
+  "ProfileSlack.failedTitle": "Slackと連携できませんでした",
+  "ProfileSlack.failed":
+    "リクエストの有効期限が切れた可能性があります。もう一度「Slackに追加」を押して、10分以内に完了してください。",
+  "ProfileSlack.channel": "チャンネル",
+  "ProfileSlack.channelNamed": "{workspace}のチャンネル",
+  "ProfileSlack.channelPlaceholder": "チャンネルを選択",
+  "ProfileSlack.channelsLoading": "チャンネルを読み込んでいます…",
+  "ProfileSlack.channelNoMatch": "「{query}」に一致するパブリックチャンネルはありません。",
+  "ProfileSlack.channelsNone": "表示できるチャンネルがありません。",
+  "ProfileSlack.publicOnly": "パブリックチャンネルのみ表示されます。",
+  "ProfileSlack.firstOnly": "パブリックチャンネルのうち、最初の{count}件のみ表示されます。",
+  "ProfileSlack.channelsCapped":
+    "一覧に一度に表示されるのは{count}件までです。ほかのチャンネルは名前を入力して検索できます。",
+  "ProfileSlack.saving": "保存しています…",
+  "ProfileSlack.member": "Issuemillは{channel}に投稿できます。",
+  "ProfileSlack.notMember":
+    "Issuemillはまだ{channel}に参加していません。投稿できるようにするには、Slackでこのチャンネルを開き、Issuemillアプリを追加してください。",
+  "ProfileSlack.channelMissing":
+    "選択したチャンネルがこの一覧にありません。アーカイブされたか、プライベートに変更された場合は、別のチャンネルを選んでください。",
+  "ProfileSlack.saveFailed":
+    "チャンネルを保存できませんでした。接続を確認して、もう一度お試しください。",
+  "ProfileSlack.channelsFailedTitle": "チャンネルを読み込めませんでした",
+  "ProfileSlack.channelsFailed":
+    "Slackが混み合っている可能性があります。1分ほど待ってから、もう一度お試しください。",
+  "ProfileSlack.channelsEmptyTitle": "パブリックチャンネルがまだありません",
+  "ProfileSlack.channelsEmpty":
+    "Slackでパブリックチャンネルを作成してから、もう一度確認してください。",
+  "ProfileSlack.checkAgain": "もう一度確認",
+  "ProfileSlack.refusedTitle": "Slackとの連携が無効になりました",
+  "ProfileSlack.refused": "もう一度連携するには、Issuemillを{workspace}に追加し直してください。",
+  "ProfileSlack.disconnectHidden": "<hidden>{workspace}の</hidden>連携を解除",
+  "ProfileSlack.disconnectTitle": "Slackの連携を解除しますか？",
+  "ProfileSlack.disconnectText":
+    "Issuemillは{workspace}にアクセスできなくなり、チャンネルの選択も解除されます。Issuemillはいつでも追加し直せます。",
+  "ProfileSlack.disconnect": "連携を解除",
+  "ProfileSlack.disconnecting": "連携を解除しています…",
+  "ProfileSlack.disconnectFailed":
+    "Slackの連携を解除できませんでした。接続を確認して、もう一度お試しください。",
   "ProfileTelegram.title": "Telegram",
   "ProfileTelegram.statusFailed":
     "Telegramの連携状態を読み込めませんでした。接続を確認して、もう一度お試しください。",

@@ -655,10 +655,10 @@
 
     // client
     // spy4x/preact-components 19.4.0. Every package is published at one version together, so all
-    // seven move in one change, and so does the npm copy of `@spy4x/preact-system` further down
-    // (the Playwright config imports it under that name). They take preact and the signals
-    // packages as caret ranges, so the versions below are the one copy that loads. wouter-preact
-    // must stay on the version they pin, or two copies load.
+    // seven move in one change, and so do the npm copies of `@spy4x/preact-system` and
+    // `@spy4x/preact-playwright` further down (Playwright's loader needs those names). They take
+    // preact and the signals packages as caret ranges, so the versions below are the one copy that
+    // loads. wouter-preact must stay on the version they pin, or two copies load.
     "@spy4x/preact-charts": "jsr:@spy4x/preact-charts@19.4.0",
     "@spy4x/preact-icons": "jsr:@spy4x/preact-icons@19.4.0",
     "@spy4x/preact-server": "jsr:@spy4x/preact-server@19.4.0",
@@ -691,8 +691,10 @@
     "playwright": "npm:playwright@1.57.0",
     // The website's browser tests check each page with axe-core (e2e/mpa).
     "@axe-core/playwright": "npm:@axe-core/playwright@4.13.0",
-    // The npm name of `@spy4x/preact-system` above, for Playwright's loader; it moves with the seven.
+    // The npm name of `@spy4x/preact-system` above, for Playwright's loader, and the layout checks
+    // the browser tests use; both move with the seven.
     "@jsr/spy4x__preact-system": "npm:@jsr/spy4x__preact-system@19.4.0",
+    "@jsr/spy4x__preact-playwright": "npm:@jsr/spy4x__preact-playwright@19.4.0",
     // The npm name of `@spy4x/platform` above, for the same reason: every e2e spec takes `uuidV7`
     // from it. It moves with the `@spy4x/*` packages.
     "@jsr/spy4x__platform": "npm:@jsr/spy4x__platform@1.160.0",

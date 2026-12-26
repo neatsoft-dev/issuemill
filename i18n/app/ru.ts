@@ -1577,6 +1577,56 @@ export default {
     "При входе понадобится только пароль. Чтобы подтвердить, что это вы, введите пароль. Включить защиту снова можно в любой момент.",
   "ProfileSecurity.turningOff": "Отключаем…",
   "ProfileSecurity.turnOff": "Отключить",
+  "ProfileSlack.title": "Slack",
+  "ProfileSlack.description":
+    "Подключите рабочее пространство Slack и выберите канал для уведомлений Issuemill.",
+  "ProfileSlack.statusFailedTitle": "Не удалось загрузить данные о подключении к Slack",
+  "ProfileSlack.statusFailed": "Проверьте подключение к интернету и попробуйте ещё раз.",
+  "ProfileSlack.tryAgain": "Повторить",
+  "ProfileSlack.workspace": "Рабочее пространство",
+  "ProfileSlack.notConnected": "Не подключено",
+  "ProfileSlack.unnamed": "Рабочее пространство Slack",
+  "ProfileSlack.add": "Добавить в Slack",
+  "ProfileSlack.cancelledTitle": "Подключение Slack отменено",
+  "ProfileSlack.cancelled":
+    "В вашем рабочем пространстве ничего не изменилось. Попробовать снова можно в любой момент.",
+  "ProfileSlack.failedTitle": "Не удалось подключить Slack",
+  "ProfileSlack.failed":
+    "Возможно, запрос устарел. Нажмите «Добавить в Slack» ещё раз и завершите подключение в течение 10 минут.",
+  "ProfileSlack.channel": "Канал",
+  "ProfileSlack.channelNamed": "Канал в «{workspace}»",
+  "ProfileSlack.channelPlaceholder": "Выберите канал",
+  "ProfileSlack.channelsLoading": "Загружаем каналы…",
+  "ProfileSlack.channelNoMatch": "Нет публичных каналов по запросу «{query}».",
+  "ProfileSlack.channelsNone": "Список каналов пуст.",
+  "ProfileSlack.publicOnly": "В списке только публичные каналы.",
+  "ProfileSlack.firstOnly": "В списке только первые {count} публичных каналов.",
+  "ProfileSlack.channelsCapped":
+    "В списке видно не больше {count} каналов сразу. Чтобы найти другие, начните вводить название.",
+  "ProfileSlack.saving": "Сохраняем…",
+  "ProfileSlack.member": "Issuemill может писать в {channel}.",
+  "ProfileSlack.notMember":
+    "Issuemill ещё нет в {channel}. Чтобы он мог туда писать, откройте канал в Slack и добавьте приложение Issuemill.",
+  "ProfileSlack.channelMissing":
+    "Выбранного канала нет в этом списке. Если его убрали в архив или сделали приватным, выберите другой.",
+  "ProfileSlack.saveFailed":
+    "Не удалось сохранить канал. Проверьте подключение к интернету и попробуйте ещё раз.",
+  "ProfileSlack.channelsFailedTitle": "Не удалось загрузить каналы",
+  "ProfileSlack.channelsFailed":
+    "Возможно, Slack перегружен. Подождите минуту и попробуйте ещё раз.",
+  "ProfileSlack.channelsEmptyTitle": "Публичных каналов пока нет",
+  "ProfileSlack.channelsEmpty": "Создайте публичный канал в Slack, а потом проверьте снова.",
+  "ProfileSlack.checkAgain": "Проверить снова",
+  "ProfileSlack.refusedTitle": "Slack больше не принимает это подключение",
+  "ProfileSlack.refused": "Чтобы это исправить, снова добавьте Issuemill в «{workspace}».",
+  "ProfileSlack.disconnectHidden": "Отключить<hidden> {workspace}</hidden>",
+  "ProfileSlack.disconnectTitle": "Отключить Slack?",
+  "ProfileSlack.disconnectText":
+    "Issuemill потеряет доступ к «{workspace}» и забудет выбранный канал. Подключить Slack снова можно в любой момент.",
+  "ProfileSlack.disconnect": "Отключить",
+  "ProfileSlack.disconnecting": "Отключаем…",
+  "ProfileSlack.disconnectFailed":
+    "Не удалось отключить Slack. Проверьте подключение к интернету и попробуйте ещё раз.",
   "ProfileTelegram.title": "Telegram",
   "ProfileTelegram.statusFailed":
     "Не удалось загрузить привязку Telegram. Проверьте подключение к интернету и попробуйте ещё раз.",

@@ -1309,6 +1309,7 @@ export * from "./preferences.ts"
 export * from "./guests.ts"
 export * from "./data-export.ts"
 export * from "./telegram.ts"
+export * from "./slack.ts"
 export * from "./profile-picture.ts"
 
 /**

@@ -10,6 +10,7 @@
 import type postgres from "postgres"
 import type { SecretCipher } from "@spy4x/server/crypto"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type { SlackInstallView } from "@domain/identity"
 
 /** What a finished install stores. */
 export interface SlackInstallInput {
@@ -27,7 +28,10 @@ export interface SlackInstallInput {
 
 /** The installs store; each `remove*` answers whether a row went. */
 export interface SlackInstalls {
-  /** Stores an install, replacing the workspace's row when it has one. */
+  /**
+   * Stores an install, replacing the workspace's row when it has one. The channel stays only when
+   * the same person installs again.
+   */
   save(install: SlackInstallInput): Promise<void>
   /**
    * The bot token of the person's install `id`; `null` when they own no such row.
@@ -35,6 +39,10 @@ export interface SlackInstalls {
    * @throws CryptoError when the stored token does not open.
    */
   openToken(userId: number, id: string): Promise<string | null>
+  /** The person's installs, oldest first, without their tokens. */
+  list(userId: number): Promise<SlackInstallView[]>
+  /** Keeps the channel to post in; `false` when the person owns no install `id`. */
+  setChannel(userId: number, id: string, channelId: string): Promise<boolean>
   /**
    * Whether the workspace's row holds this very bot token.
    *
@@ -65,6 +73,8 @@ export function createSlackInstalls(
           ${install.appId}, ${install.botUserId}, ${install.scopes}, ${sealed})
         ON CONFLICT (team_id) DO UPDATE SET
           user_id = EXCLUDED.user_id,
+          channel_id = CASE WHEN slack_installs.user_id = EXCLUDED.user_id
+            THEN slack_installs.channel_id END,
           team_name = EXCLUDED.team_name,
           app_id = EXCLUDED.app_id,
           bot_user_id = EXCLUDED.bot_user_id,
@@ -81,6 +91,18 @@ export function createSlackInstalls(
       `
       return row ? await cipher.decrypt(row.sealed, contextOf(row.team)) : null
     },
+
+    list: async (userId) =>
+      await sql<SlackInstallView[]>`
+        SELECT id, team_name, channel_id FROM slack_installs
+        WHERE user_id = ${userId} ORDER BY created_at, id
+      `,
+
+    setChannel: async (userId, id, channelId) =>
+      (await sql`
+        UPDATE slack_installs SET channel_id = ${channelId}, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ${id} AND user_id = ${userId}
+      `).count > 0,
 
     holdsToken: async (teamId, token) => {
       const [row] = await sql<{ sealed: string }[]>`

@@ -1516,6 +1516,56 @@ export default {
     "Al iniciar sesión solo se pedirá tu contraseña. Escríbela para confirmar que eres tú. Puedes volver a activar la verificación en dos pasos cuando quieras.",
   "ProfileSecurity.turningOff": "Desactivando…",
   "ProfileSecurity.turnOff": "Desactivar",
+  "ProfileSlack.title": "Slack",
+  "ProfileSlack.description":
+    "Conecta un espacio de trabajo de Slack y elige el canal para las notificaciones de Issuemill.",
+  "ProfileSlack.statusFailedTitle": "No se pudo cargar tu conexión con Slack",
+  "ProfileSlack.statusFailed": "Revisa tu conexión a internet y vuelve a intentarlo.",
+  "ProfileSlack.tryAgain": "Reintentar",
+  "ProfileSlack.workspace": "Espacio de trabajo",
+  "ProfileSlack.notConnected": "Sin conectar",
+  "ProfileSlack.unnamed": "Espacio de trabajo de Slack",
+  "ProfileSlack.add": "Añadir a Slack",
+  "ProfileSlack.cancelledTitle": "Slack no se conectó",
+  "ProfileSlack.cancelled":
+    "No se añadió nada a tu espacio de trabajo. Puedes volver a intentarlo cuando quieras.",
+  "ProfileSlack.failedTitle": "No se pudo conectar Slack",
+  "ProfileSlack.failed":
+    "Puede que la solicitud haya caducado. Pulsa «Añadir a Slack» otra vez y termina en menos de 10 minutos.",
+  "ProfileSlack.channel": "Canal",
+  "ProfileSlack.channelNamed": "Canal en {workspace}",
+  "ProfileSlack.channelPlaceholder": "Elige un canal",
+  "ProfileSlack.channelsLoading": "Cargando los canales…",
+  "ProfileSlack.channelNoMatch": "Ningún canal público coincide con «{query}».",
+  "ProfileSlack.channelsNone": "No hay canales que mostrar.",
+  "ProfileSlack.publicOnly": "Solo aparecen los canales públicos.",
+  "ProfileSlack.firstOnly": "Solo aparecen los primeros {count} canales públicos.",
+  "ProfileSlack.channelsCapped":
+    "La lista muestra hasta {count} canales a la vez. Escribe para buscar otros.",
+  "ProfileSlack.saving": "Guardando…",
+  "ProfileSlack.member": "Issuemill puede publicar en {channel}.",
+  "ProfileSlack.notMember":
+    "Issuemill todavía no está en {channel}. Para que pueda publicar allí, abre el canal en Slack y añade la app Issuemill.",
+  "ProfileSlack.channelMissing":
+    "El canal que elegiste no está en esta lista. Si se archivó o ahora es privado, elige otro.",
+  "ProfileSlack.saveFailed":
+    "No se pudo guardar el canal. Revisa tu conexión a internet y vuelve a intentarlo.",
+  "ProfileSlack.channelsFailedTitle": "No se pudieron cargar los canales",
+  "ProfileSlack.channelsFailed":
+    "Puede que Slack esté saturado. Espera un minuto y vuelve a intentarlo.",
+  "ProfileSlack.channelsEmptyTitle": "Todavía no hay canales públicos",
+  "ProfileSlack.channelsEmpty": "Crea un canal público en Slack y vuelve a comprobarlo.",
+  "ProfileSlack.checkAgain": "Volver a comprobar",
+  "ProfileSlack.refusedTitle": "Slack ya no acepta esta conexión",
+  "ProfileSlack.refused": "Para solucionarlo, vuelve a añadir Issuemill a {workspace}.",
+  "ProfileSlack.disconnectHidden": "Desconectar<hidden> {workspace}</hidden>",
+  "ProfileSlack.disconnectTitle": "¿Desconectar Slack?",
+  "ProfileSlack.disconnectText":
+    "Issuemill perderá el acceso a {workspace} y olvidará el canal que elegiste. Puedes volver a añadir Issuemill cuando quieras.",
+  "ProfileSlack.disconnect": "Desconectar",
+  "ProfileSlack.disconnecting": "Desconectando…",
+  "ProfileSlack.disconnectFailed":
+    "No se pudo desconectar Slack. Revisa tu conexión a internet y vuelve a intentarlo.",
   "ProfileTelegram.title": "Telegram",
   "ProfileTelegram.statusFailed":
     "No se pudo cargar tu vinculación con Telegram. Revisa tu conexión y vuelve a intentarlo.",

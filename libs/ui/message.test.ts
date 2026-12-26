@@ -153,6 +153,7 @@ const REASONS: Record<ErrorReason, true> = {
   SEAT_PRICE_NOT_ACCEPTED: true,
   SHARE_NOT_FOUND: true,
   SIGN_UP_CLOSED: true,
+  SLACK_REFUSED: true,
   SLUG_LOCKED: true,
   TRANSLATION_INVALID: true,
   SLUG_TAKEN: true,

@@ -1482,6 +1482,57 @@ export default {
     "Die Anmeldung fragt dann nur noch nach deinem Passwort. Gib dein Passwort ein, um zu bestätigen, dass du es bist. Du kannst den Zwei-Faktor-Schutz jederzeit wieder einschalten.",
   "ProfileSecurity.turningOff": "Wird ausgeschaltet …",
   "ProfileSecurity.turnOff": "Ausschalten",
+  "ProfileSlack.title": "Slack",
+  "ProfileSlack.description":
+    "Verbinde einen Slack-Workspace und wähle den Channel für die Benachrichtigungen von Issuemill.",
+  "ProfileSlack.statusFailedTitle": "Deine Slack-Verbindung konnte nicht geladen werden",
+  "ProfileSlack.statusFailed": "Prüfe deine Internetverbindung und versuche es noch einmal.",
+  "ProfileSlack.tryAgain": "Erneut versuchen",
+  "ProfileSlack.workspace": "Workspace",
+  "ProfileSlack.notConnected": "Nicht verbunden",
+  "ProfileSlack.unnamed": "Slack-Workspace",
+  "ProfileSlack.add": "Zu Slack hinzufügen",
+  "ProfileSlack.cancelledTitle": "Slack wurde nicht verbunden",
+  "ProfileSlack.cancelled":
+    "In deinem Workspace wurde nichts hinzugefügt. Du kannst es jederzeit noch einmal versuchen.",
+  "ProfileSlack.failedTitle": "Slack konnte nicht verbunden werden",
+  "ProfileSlack.failed":
+    "Vielleicht ist die Anfrage abgelaufen. Tippe noch einmal auf „Zu Slack hinzufügen“ und schließe den Vorgang innerhalb von 10 Minuten ab.",
+  "ProfileSlack.channel": "Channel",
+  "ProfileSlack.channelNamed": "Channel in {workspace}",
+  "ProfileSlack.channelPlaceholder": "Channel auswählen",
+  "ProfileSlack.channelsLoading": "Channels werden geladen …",
+  "ProfileSlack.channelNoMatch": "Kein öffentlicher Channel passt zu „{query}“.",
+  "ProfileSlack.channelsNone": "Keine Channels zum Anzeigen.",
+  "ProfileSlack.publicOnly": "Hier stehen nur öffentliche Channels.",
+  "ProfileSlack.firstOnly": "Hier stehen nur die ersten {count} öffentlichen Channels.",
+  "ProfileSlack.channelsCapped":
+    "Die Liste zeigt höchstens {count} Channels auf einmal. Tippe, um weitere zu finden.",
+  "ProfileSlack.saving": "Wird gespeichert …",
+  "ProfileSlack.member": "Issuemill kann in {channel} posten.",
+  "ProfileSlack.notMember":
+    "Issuemill ist noch nicht in {channel}. Damit es dort posten kann, öffne den Channel in Slack und füge die Issuemill-App hinzu.",
+  "ProfileSlack.channelMissing":
+    "Der ausgewählte Channel ist nicht in dieser Liste. Falls er archiviert oder auf privat umgestellt wurde, wähle einen anderen.",
+  "ProfileSlack.saveFailed":
+    "Der Channel konnte nicht gespeichert werden. Prüfe deine Internetverbindung und versuche es noch einmal.",
+  "ProfileSlack.channelsFailedTitle": "Die Channels konnten nicht geladen werden",
+  "ProfileSlack.channelsFailed":
+    "Slack ist vielleicht gerade überlastet. Warte eine Minute und versuche es noch einmal.",
+  "ProfileSlack.channelsEmptyTitle": "Noch keine öffentlichen Channels",
+  "ProfileSlack.channelsEmpty":
+    "Erstelle in Slack einen öffentlichen Channel und prüfe es dann noch einmal.",
+  "ProfileSlack.checkAgain": "Erneut prüfen",
+  "ProfileSlack.refusedTitle": "Slack akzeptiert diese Verbindung nicht mehr",
+  "ProfileSlack.refused": "Füge Issuemill noch einmal zu {workspace} hinzu, um das zu beheben.",
+  "ProfileSlack.disconnectHidden": "Trennen<hidden>: {workspace}</hidden>",
+  "ProfileSlack.disconnectTitle": "Slack trennen?",
+  "ProfileSlack.disconnectText":
+    "Issuemill verliert den Zugriff auf {workspace} und vergisst den ausgewählten Channel. Du kannst es jederzeit wieder hinzufügen.",
+  "ProfileSlack.disconnect": "Trennen",
+  "ProfileSlack.disconnecting": "Wird getrennt …",
+  "ProfileSlack.disconnectFailed":
+    "Slack konnte nicht getrennt werden. Prüfe deine Internetverbindung und versuche es noch einmal.",
   "ProfileTelegram.title": "Telegram",
   "ProfileTelegram.statusFailed":
     "Deine Telegram-Verknüpfung konnte nicht geladen werden. Prüfe deine Verbindung und versuche es noch einmal.",

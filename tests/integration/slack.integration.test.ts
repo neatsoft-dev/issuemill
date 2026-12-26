@@ -74,6 +74,57 @@ Deno.test(`slack installs: a reinstall of the same workspace replaces its row an
   })
 })
 
+Deno.test(`slack installs: a person lists only their own, oldest first, and never a token`, async () => {
+  await withSchema(async (sql) => {
+    const installs = createSlackInstalls({ sql, cipher })
+    const owner = await insertUser(sql)
+    const stranger = await insertUser(sql)
+    await installs.save(install(owner, { teamId: `T2`, teamName: null }))
+    await installs.save(install(owner))
+    await installs.save(install(stranger, { teamId: `T3` }))
+    const idOf = async (teamId: string) => (await rows(sql)).find((r) => r.teamId === teamId)!.id
+
+    expect([...await installs.list(owner)]).toEqual([
+      { id: await idOf(`T2`), teamName: null, channelId: null },
+      { id: await idOf(`T1`), teamName: `Acme`, channelId: null },
+    ])
+  })
+})
+
+Deno.test(`slack installs: only the owner sets the channel, and a reinstall keeps it`, async () => {
+  await withSchema(async (sql) => {
+    const installs = createSlackInstalls({ sql, cipher })
+    const owner = await insertUser(sql)
+    const stranger = await insertUser(sql)
+    await installs.save(install(owner))
+    await installs.save(install(owner, { teamId: `T2` }))
+    const [{ id }] = await rows(sql)
+    const channels = async () => (await installs.list(owner)).map((row) => row.channelId)
+
+    expect(await installs.setChannel(owner, id, `C1`)).toBe(true)
+    expect(await installs.setChannel(stranger, id, `C2`)).toBe(false)
+    expect(await channels()).toEqual([`C1`, null])
+
+    await installs.save(install(owner, { token: `xoxb-new` }))
+    expect(await channels()).toEqual([`C1`, null])
+  })
+})
+
+Deno.test(`slack installs: another person's install of the workspace starts without a channel`, async () => {
+  await withSchema(async (sql) => {
+    const installs = createSlackInstalls({ sql, cipher })
+    const first = await insertUser(sql)
+    const second = await insertUser(sql)
+    await installs.save(install(first))
+    await installs.setChannel(first, (await rows(sql))[0].id, `C1`)
+
+    await installs.save(install(second))
+
+    expect((await installs.list(second)).map((row) => row.channelId)).toEqual([null])
+    expect(await installs.list(first)).toEqual([])
+  })
+})
+
 Deno.test(`slack installs: each way out deletes only its own rows, and a person's go with them`, async () => {
   await withSchema(async (sql) => {
     const installs = createSlackInstalls({ sql, cipher })

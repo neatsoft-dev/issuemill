@@ -39,6 +39,8 @@ export const SETUPS = {
   "chat-failed": { role: `admin` },
   "now-standstill": { role: `admin` },
   "projects-long-name": { role: `admin` },
+  "slack-connected": { role: `user` },
+  "slack-not-connected": { role: `user` },
 } as const
 
 export const WALK_USAGE =

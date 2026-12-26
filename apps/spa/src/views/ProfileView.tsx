@@ -52,6 +52,7 @@ import {
   hasPasswordAddress,
   OAUTH_NOTICE_PARAM,
   oauthNotice,
+  SLACK_OUTCOMES,
   UserMFAStatus,
   userProfileBaseSchema,
 } from "@domain/identity"
@@ -67,6 +68,7 @@ import { DataExportStatus, PictureState, pictureUrl, shownPictureId } from "@dom
 import { DATA_EXPORT_ANCHOR } from "@ui/profile-export.tsx"
 import { PICTURE_BUTTON_ID } from "@ui/profile-picture.tsx"
 import { createPictureStore, pictureCalls } from "../state/profile-picture.ts"
+import { createSlackStore } from "../state/slack.ts"
 import { createTelegramStore, telegramHttp } from "../state/telegram.ts"
 import { passwordChangedMessage } from "./password-changed-message.ts"
 import { isProviderProofFresh, withPasskeyProof } from "./provider-proof-fresh.ts"
@@ -160,6 +162,7 @@ function ProfileSections({ section }: { section?: ProfileSectionId }) {
         }),
     })
   )
+  const [slack] = useState(() => createSlackStore())
   // The wait for the bot stops with the page.
   useEffect(() => () => telegram.closeCode(), [])
   const groups = groupsStore.groups.value
@@ -278,6 +281,20 @@ function ProfileSections({ section }: { section?: ProfileSectionId }) {
     } else toasts.error({ title: t.t(`ProfileView.methodNotLinked`), ...toast })
     navigate(path, { replace: true })
   }, [search])
+
+  // "Add to Slack" comes back with `?slack=`: the card itself says how it ended, once.
+  useEffect(() => {
+    const value = new URLSearchParams(search).get("slack")
+    const outcome = SLACK_OUTCOMES.find((known) => known === value)
+    if (!outcome) return
+    slack.outcome.value = outcome
+    navigate(profilePath("notifications"), { replace: true })
+  }, [search])
+  useEffect(() => {
+    if (section !== "notifications" || !session.user || session.isMfaRequired) return
+    void slack.load()
+    return () => (slack.outcome.value = null)
+  }, [section, session.user?.id, session.isMfaRequired])
 
   /** Unlinks one method. When this device signed in with it, the page reloads signed out. */
   const unlinkMethod = async (methodId: number, password?: string) => {
@@ -822,6 +839,16 @@ function ProfileSections({ section }: { section?: ProfileSectionId }) {
         onLink: () => void telegram.link(),
         onCloseCode: telegram.closeCode,
         onUnlink: () => void telegram.unlink(),
+      }}
+      slack={{
+        workspaces: slack.workspaces.value,
+        failed: slack.failed.value,
+        loading: slack.loading.value,
+        outcome: slack.outcome.value,
+        onReload: () => void slack.load(),
+        onReadChannels: (id) => void slack.readChannels(id),
+        onPick: (id, channelId) => void slack.pick(id, channelId),
+        onDisconnect: (id) => void slack.disconnect(id),
       }}
       accountDeletion={{
         blockers,

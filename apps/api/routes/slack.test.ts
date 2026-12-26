@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { stub } from "@std/testing/mock"
 import { FakeTime } from "@std/testing/time"
 import { encodeHex } from "@std/encoding/hex"
 import { Hono, type MiddlewareHandler } from "hono"
@@ -24,15 +25,19 @@ const TOKEN = `xoxb-1-secret-token`
 const INSTALL_ID = `0193f4c4-7a10-7000-8000-000000000001`
 const passThrough: MiddlewareHandler<APIContext> = async (_c, next) => await next()
 
-/** What Slack's Web API answers each method with, and every call it got. */
+/** What Slack's Web API answers each method with (or `(body) => answer`), and every call it got. */
 function fakeSlack(answers: Record<string, unknown>) {
   const calls: { method: string; headers: Headers; body: string }[] = []
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init)
     const method = new URL(request.url).pathname.replace(`/api/`, ``)
-    calls.push({ method, headers: request.headers, body: await request.text() })
-    if (answers[method] instanceof Error) throw answers[method]
-    return Response.json(answers[method] ?? { ok: false, error: `unknown_method` })
+    const body = await request.text()
+    calls.push({ method, headers: request.headers, body })
+    const known = answers[method]
+    const answer = typeof known === `function` ? known(new URLSearchParams(body)) : known
+    if (answer instanceof Error) throw answer
+    if (answer instanceof Response) return answer
+    return Response.json(answer ?? { ok: false, error: `unknown_method` })
   }
   return { fetch: fetch as typeof globalThis.fetch, calls }
 }
@@ -67,8 +72,20 @@ function fakeKv() {
 function fakeInstalls(open: () => Promise<string> = () => Promise.resolve(TOKEN)) {
   const saved: SlackInstallInput[] = []
   const removed: unknown[][] = []
+  const channels: string[] = []
   let present = true
   const installs: SlackInstalls = {
+    list: (userId) =>
+      Promise.resolve(
+        userId === 7
+          ? [{ id: INSTALL_ID, teamName: `Acme`, channelId: channels.at(-1) ?? null }]
+          : [],
+      ),
+    setChannel: (userId, id, channelId) => {
+      const owned = userId === 7 && id === INSTALL_ID
+      if (owned) channels.push(channelId)
+      return Promise.resolve(owned)
+    },
     save: (install) => (saved.push(install), Promise.resolve()),
     openToken: (userId, id) =>
       present && userId === 7 && id === INSTALL_ID ? open() : Promise.resolve(null),
@@ -82,7 +99,7 @@ function fakeInstalls(open: () => Promise<string> = () => Promise.resolve(TOKEN)
     removeByTeam: (teamId) => (removed.push([`team`, teamId]), Promise.resolve(true)),
     removeByBot: (teamId, bots) => (removed.push([`bot`, teamId, bots]), Promise.resolve(true)),
   }
-  return { installs, saved, removed }
+  return { installs, saved, removed, channels }
 }
 
 interface Options {
@@ -90,6 +107,7 @@ interface Options {
   auth?: APIContext["Variables"]["auth"]
   answers?: Record<string, unknown>
   open?: () => Promise<string>
+  clientOptions?: SlackApp["clientOptions"]
   save?: SlackInstalls["save"]
   holdsToken?: SlackInstalls["holdsToken"]
 }
@@ -112,7 +130,7 @@ function setUp({ on = true, auth = buildAuthData({ user: { id: 7 } }), ...rest }
     kv,
     webAppUrl: WEB_APP_URL,
     log: (message) => logged.push(message),
-    clientOptions: { fetch: slack.fetch },
+    clientOptions: { fetch: slack.fetch, ...rest.clientOptions },
   }
   const api = new Hono<APIContext>().basePath(`/api`)
   api.use(`*`, async (c, next) => {
@@ -168,6 +186,252 @@ describe(`starting a Slack install`, () => {
     expect(location.searchParams.get(`redirect_uri`)).toBe(`${WEB_APP_URL}/api/slack/oauth`)
     const state = location.searchParams.get(`state`)!
     expect(kv.values.get(`slack:install:${state}`)).toBe(`7`)
+  })
+
+  it(`sends a guest to keep their account first, and keeps no state`, async () => {
+    const { api, kv } = setUp({ auth: buildAuthData({ user: { id: 7, guestSince: new Date() } }) })
+
+    const response = await get(api, `/slack/install`)
+
+    expect(response.headers.get(`location`)).toBe(`${WEB_APP_URL}/keep`)
+    expect(kv.values.size).toBe(0)
+  })
+})
+
+describe(`the Slack status`, () => {
+  it(`lists the person's workspaces and never the token`, async () => {
+    const response = await get(setUp().api, `/slack`)
+
+    expect(response.status).toBe(200)
+    const text = await response.text()
+    expect(JSON.parse(text)).toEqual({
+      enabled: true,
+      installs: [{ id: INSTALL_ID, teamName: `Acme`, channelId: null }],
+    })
+    expect(text).not.toContain(TOKEN)
+  })
+
+  it(`says "off" with no workspaces while the app is off, and refuses no session`, async () => {
+    const response = await get(setUp({ on: false }).api, `/slack`)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ enabled: false, installs: [] })
+    expect((await get(setUp({ auth: null }).api, `/slack`)).status).toBe(401)
+  })
+})
+
+describe(`a workspace's channels`, () => {
+  const PATH = `/slack/${INSTALL_ID}/channels`
+  /** Slack with `pages` pages of one channel each; a page's cursor is its number. */
+  const paged = (pages: number) => ({
+    "conversations.list": (body: URLSearchParams) => {
+      const page = Number(body.get(`cursor`) ?? 1)
+      return {
+        ok: true,
+        channels: [{ id: `C${page}`, name: `c${pages - page}`, is_member: page === 1 }],
+        response_metadata: { next_cursor: page < pages ? String(page + 1) : `` },
+      }
+    },
+  })
+
+  it(`reads every page and answers them by name, each with whether Issuemill is in it`, async () => {
+    const { api, slack } = setUp({ answers: paged(3) })
+
+    expect(await (await get(api, PATH)).json()).toEqual({
+      channels: [
+        { id: `C3`, name: `c0`, isMember: false },
+        { id: `C2`, name: `c1`, isMember: false },
+        { id: `C1`, name: `c2`, isMember: true },
+      ],
+      more: false,
+    })
+    const asked = new URLSearchParams(slack.calls[0].body)
+    expect([asked.get(`types`), asked.get(`exclude_archived`), asked.get(`limit`)])
+      .toEqual([`public_channel`, `true`, `200`])
+    expect(slack.calls[0].headers.get(`authorization`)).toBe(`Bearer ${TOKEN}`)
+  })
+
+  it(`stops after ten pages and says there are more`, async () => {
+    const { api, slack } = setUp({ answers: paged(12) })
+
+    const answer = await (await get(api, PATH)).json()
+
+    expect(slack.calls).toHaveLength(10)
+    expect([answer.channels.length, answer.more]).toEqual([10, true])
+  })
+
+  it(`tells a token Slack or the server refuses apart, and logs only the code`, async () => {
+    const refusals: Options[] = [
+      ...[`invalid_auth`, `account_inactive`, `token_revoked`, `token_expired`, `not_authed`]
+        .map((error) => ({ answers: { "conversations.list": { ok: false, error } } })),
+      { open: () => Promise.reject(new CryptoError(CryptoErrorCode.DecryptionFailed, TOKEN)) },
+      { open: () => Promise.resolve(`${TOKEN}\n`) },
+    ]
+    for (const options of refusals) {
+      const { api, logged } = setUp(options)
+      const response = await get(api, PATH)
+      expect(response.status).toBe(409)
+      const text = await response.text()
+      expect(JSON.parse(text).error.reason).toBe(`SLACK_REFUSED`)
+      expect(logged).toHaveLength(1)
+      expect(text + logged[0]).not.toContain(TOKEN)
+    }
+  })
+
+  it(`answers 502 without that reason when Slack fails in passing`, async () => {
+    const { api, logged } = setUp({
+      answers: { "conversations.list": { ok: false, error: `internal_error` } },
+      clientOptions: { sleep: () => Promise.resolve() },
+    })
+
+    const response = await get(api, PATH)
+
+    expect(response.status).toBe(502)
+    expect((await response.json()).error.reason).toBeUndefined()
+    expect(logged).toEqual([`error: Slack did not list a workspace's channels: internal_error`])
+  })
+
+  it(`shows the id of a channel whose name is not text`, async () => {
+    const { api } = setUp({
+      answers: {
+        "conversations.list": {
+          ok: true,
+          channels: [{ id: `C2`, name: 2 }, { id: `C1`, name: 1 }],
+        },
+      },
+    })
+
+    const response = await get(api, PATH)
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).channels.map(({ name }: { name: string }) => name))
+      .toEqual([`C1`, `C2`])
+  })
+
+  it(`gives up after 20 seconds in all, however long Slack asks to wait`, async () => {
+    let now = 0
+    const sentAt: number[] = []
+    const { api, logged } = setUp({
+      answers: {
+        "conversations.list": (body: URLSearchParams) => {
+          sentAt.push(now)
+          return body.has(`cursor`)
+            ? new Response(`{}`, { status: 429, headers: { "retry-after": `30` } })
+            : { ok: true, channels: [], response_metadata: { next_cursor: `2` } }
+        },
+      },
+      clientOptions: { clock: () => now, sleep: (ms) => (now += ms, Promise.resolve()) },
+    })
+
+    expect((await get(api, PATH)).status).toBe(502)
+    expect(now).toBe(20_000)
+    // The last wait ends at 20 seconds, and nothing is asked of Slack from then on.
+    expect(sentAt).toEqual([0, 0])
+    expect(logged).toEqual([`error: Slack did not list a workspace's channels: request_failed`])
+  })
+
+  it(`gives each request only the time that is left of the 20 seconds`, async () => {
+    let now = 0
+    using timeout = stub(AbortSignal, `timeout`, () => new AbortController().signal)
+    const { api } = setUp({
+      answers: {
+        "conversations.list": (body: URLSearchParams) => {
+          now += 5_000
+          return {
+            ok: true,
+            channels: [],
+            response_metadata: { next_cursor: body.has(`cursor`) ? `` : `2` },
+          }
+        },
+      },
+      clientOptions: { clock: () => now },
+    })
+
+    expect((await get(api, PATH)).status).toBe(200)
+    // The client sets its own limit for each request too.
+    const limits = timeout.calls.map(({ args }) => args[0])
+    expect(limits.filter((ms) => ms === 20_000 || ms === 15_000)).toEqual([20_000, 15_000])
+  })
+
+  it(`is refused to a session without its second factor, and asks Slack nothing`, async () => {
+    const { api, slack } = setUp({
+      answers: paged(1),
+      auth: buildAuthData({
+        user: { id: 7, mfa: UserMFAStatus.CONFIGURED },
+        session: { secondFactor: SecondFactorStatus.Pending },
+      }),
+    })
+
+    expect((await get(api, PATH)).status).toBe(401)
+    expect(slack.calls).toEqual([])
+  })
+
+  it(`is not found for another person's install, an unknown id, or while the app is off`, async () => {
+    const { api, slack } = setUp({ answers: paged(1) })
+    for (const id of [`0193f4c4-7a10-7000-8000-000000000002`, `not-a-uuid`]) {
+      expect((await get(api, `/slack/${id}/channels`)).status).toBe(404)
+    }
+    const stranger = setUp({ auth: buildAuthData({ user: { id: 8 } }) })
+    expect((await get(stranger.api, PATH)).status).toBe(404)
+    expect([...slack.calls, ...stranger.slack.calls]).toEqual([])
+    expect((await get(setUp({ on: false }).api, PATH)).status).toBe(404)
+  })
+})
+
+describe(`picking a Slack channel`, () => {
+  const patch = (
+    api: Hono<APIContext>,
+    channelId: unknown,
+    { id = INSTALL_ID, headers = sameOriginHeaders } = {},
+  ) =>
+    api.request(`${API_URL}/slack/${id}`, {
+      method: `PATCH`,
+      headers,
+      body: JSON.stringify({ channelId }),
+    })
+
+  it(`keeps the channel`, async () => {
+    const { api, channels } = setUp()
+    const response = await patch(api, `C024BE91L`)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ channelId: `C024BE91L` })
+    expect(channels).toEqual([`C024BE91L`])
+  })
+
+  it(`refuses anything that is not a public channel's id`, async () => {
+    const { api, channels } = setUp()
+    for (
+      const bad of [
+        ``,
+        `general`,
+        `#general`,
+        `G024BE91L`,
+        `D1`,
+        `C1 `,
+        `C${`1`.repeat(32)}`,
+        1,
+        null,
+      ]
+    ) {
+      expect((await patch(api, bad)).status).toBe(400)
+    }
+    expect(channels).toEqual([])
+  })
+
+  it(`is not found for another person's install, an unknown id, or while the app is off`, async () => {
+    const { api, channels } = setUp()
+    for (const id of [`0193f4c4-7a10-7000-8000-000000000002`, `not-a-uuid`]) {
+      expect((await patch(api, `C1`, { id })).status).toBe(404)
+    }
+    const stranger = setUp({ auth: buildAuthData({ user: { id: 8 } }) })
+    expect((await patch(stranger.api, `C1`)).status).toBe(404)
+    expect([...channels, ...stranger.channels]).toEqual([])
+    expect((await patch(setUp({ on: false }).api, `C1`)).status).toBe(404)
+  })
+
+  it(`refuses a change a cross-site page asks for`, async () => {
+    const { api, channels } = setUp()
+    expect((await patch(api, `C1`, { headers: crossSiteHeaders })).status).toBe(403)
+    expect(channels).toEqual([])
   })
 })
 

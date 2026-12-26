@@ -26,6 +26,7 @@ import type {
   GUEST_REFUSAL_CODE,
   PictureErrorCode,
   SIGN_UP_CLOSED,
+  SLACK_REFUSED,
 } from "@domain/identity"
 import type { ImportErrorCode } from "@domain/imports"
 import type { AttachmentErrorCode, NoteErrorCode } from "@domain/notes"
@@ -100,6 +101,7 @@ export type ErrorReason =
   | EngineWriteRefusal
   | typeof GUEST_REFUSAL_CODE
   | typeof SIGN_UP_CLOSED
+  | typeof SLACK_REFUSED
   | ApiTokenErrorCode
   | BillingErrorCode
   | BlogErrorCode

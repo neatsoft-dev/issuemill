@@ -61,7 +61,8 @@ These actions answer 403 with the code `GUEST_NEEDS_SIGN_IN_METHOD`:
 - linking Telegram.
 
 The SPA keeps every button. Pressing one shows the refusal with a "Keep your account" button. The
-API enforces the limits, not the screens.
+API enforces the limits, not the screens. "Add to Slack" is a link, so the API answers a guest with
+a redirect to `/keep` instead ([slack.md](slack.md)).
 
 Signing out of a guest account asks first, because nobody can open that account again.
 

@@ -597,6 +597,30 @@ describe("ProfileView", () => {
     })
   })
 
+  it("opens Notifications on a person back from Slack, says how it ended once, and ignores the unknown", async () => {
+    const refuse = answer({
+      "/api/slack": () => Response.json({ enabled: true, installs: [] }),
+    })
+    const outcome = () => root!.querySelector("[data-e2e=slack-outcome]")
+    try {
+      const { history, go } = await open("/profile?slack=cancelled", ROUTED)
+      await settle()
+      expect(history).toEqual(["/profile/notifications"])
+      expect(outcome()?.textContent).toContain("Slack was not connected")
+
+      await go("/profile/account")
+      await go("/profile/notifications")
+      await settle()
+      expect(root!.querySelector("[data-e2e=slack-add]")).not.toBe(null)
+      expect(outcome()?.textContent).toBe(undefined)
+
+      await go("/profile?slack=nonsense")
+      expect(history.at(-1)).toBe("/profile?slack=nonsense")
+    } finally {
+      globalThis.fetch = refuse
+    }
+  })
+
   it("says the data file holds the profile and groups, without notes, with the notes off", async () => {
     const state = () => root!.querySelector("[data-e2e=data-export-state]")?.textContent ?? ""
     await open("/profile/account", <ProfileView section="account" />)

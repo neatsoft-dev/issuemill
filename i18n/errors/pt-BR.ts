@@ -270,6 +270,8 @@ export default {
   "Reason.SHARE_NOT_FOUND": "Esta divulgação não existe mais.",
   "Reason.SIGN_UP_CLOSED":
     "Neste servidor, só é possível criar conta com um convite. Peça um convite a um membro.",
+  "Reason.SLACK_REFUSED":
+    "O Slack não aceita mais esta conexão. Adicione o Issuemill ao Slack de novo.",
   "Reason.SLUG_LOCKED":
     "O endereço fica travado depois que o post é publicado. Use Alterar URL para mudá-lo.",
   "Reason.SLUG_TAKEN": "Este endereço já está em uso. Escolha outro.",

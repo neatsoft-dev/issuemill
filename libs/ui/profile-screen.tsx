@@ -31,6 +31,7 @@ import type { PictureRowProps } from "./profile-picture.tsx"
 import { AccountSection } from "./profile-account.tsx"
 import type { DataExportRowProps } from "./profile-export.tsx"
 import { PushDevicesSection } from "./profile-notifications.tsx"
+import { SlackCard, type SlackCardProps } from "./profile-slack.tsx"
 import { TelegramLink, type TelegramLinkProps } from "./profile-telegram.tsx"
 import { SecuritySection } from "./profile-security.tsx"
 import {
@@ -221,6 +222,8 @@ export interface ProfileScreenProps {
   onRemovePush: (deviceId: string) => void
   /** Telegram, under Notifications. Without it, or while the bot is off, no row shows. */
   telegram?: TelegramLinkProps
+  /** Slack, under Notifications. Without it, or while the server has no Slack app, nothing shows. */
+  slack?: SlackCardProps
   /**
    * The "Delete account" section. Without it the section is empty. `twoFactor` and `navigate`
    * come from this screen's own props.
@@ -460,6 +463,7 @@ function ProfileSection(
             />
           </SettingGroup>
           {props.telegram && <TelegramLink {...props.telegram} />}
+          {props.slack && <SlackCard {...props.slack} />}
         </>
       )
     case "api-tokens":

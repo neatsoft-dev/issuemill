@@ -289,6 +289,8 @@ export default {
   "Reason.SHARE_NOT_FOUND": "Ce partage n’existe plus.",
   "Reason.SIGN_UP_CLOSED":
     "Sur ce serveur, on ne peut créer un compte que sur invitation. Demandez une invitation à un membre.",
+  "Reason.SLACK_REFUSED":
+    "Slack n’accepte plus cette association. Ajoutez à nouveau Issuemill à Slack.",
   "Reason.SLUG_LOCKED":
     "L’adresse est verrouillée une fois l’article publié. Utilisez « Changer l’URL » pour la changer.",
   "Reason.SLUG_TAKEN": "Cette adresse est déjà prise. Choisissez-en une autre.",

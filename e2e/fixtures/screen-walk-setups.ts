@@ -3,6 +3,7 @@ import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { expect } from "./stack.ts"
 import { gotoApp } from "./app.ts"
 import type { SETUPS } from "./screen-walk.ts"
+import { stubSlack } from "./slack.ts"
 
 /**
  * The setups of `deno task screens --setup <name>`: each seeds what its route needs through the
@@ -69,5 +70,16 @@ export const SETUP_FUNCTIONS: Record<
       expect(run.ok(), await run.text()).toBe(true)
     }
     return `/projects`
+  },
+  /** Slack with a workspace whose name and channel are long, on a channel it cannot post in yet. */
+  "slack-connected": async (page) => {
+    const stub = await stubSlack(page, true)
+    stub.installs[0].channelId = `C0002`
+    return `/profile/notifications`
+  },
+  /** Slack set up on the server, with no workspace yet. */
+  "slack-not-connected": async (page) => {
+    await stubSlack(page, false)
+    return `/profile/notifications`
   },
 }
