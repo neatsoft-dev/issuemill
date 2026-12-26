@@ -542,7 +542,10 @@ const newest = (names: string[], pattern: RegExp) =>
   names.filter((n) => pattern.test(n)).sort().reverse()
 
 /** The {@link SESSION_DAYS} newest `sessions/YYYY/MM/DD` folders under `codexHomeDir`. */
-async function sessionDays(files: AccountFilesPort, codexHomeDir: string): Promise<string[]> {
+export async function sessionDays(
+  files: AccountFilesPort,
+  codexHomeDir: string,
+): Promise<string[]> {
   const root = `${codexHomeDir}/sessions`
   const days: string[] = []
   for (const year of newest(await files.list(root), /^\d{4}$/)) {

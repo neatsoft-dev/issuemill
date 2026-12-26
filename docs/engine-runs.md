@@ -330,9 +330,25 @@ Antigravity runs read their refusals differently ([engine-providers.md](engine-p
 While that hold lasts, other runs are told: a new lead's brief names the account of its group and
 the reset, and a call to its command line is refused until then ([Inside a run](#inside-a-run)).
 The run's own account is exempt, so the engine's own start of a run on a held account meets the
-provider's answer and ends `limited`. Only a limit met by one of the engine's own runs is recorded:
-a call a lead makes itself that the provider refuses leaves no hold
-(https://github.com/spy4x/issuemill/issues/2345).
+provider's answer and ends `limited`.
+
+A run's own `codex` call, such as a lead's review, goes straight to Codex, whose session file keeps
+the answer. The engine reads it before each `codex` call inside a run and when a lead starts
+(`libs/server/engine-runs/codex-refusal.ts`), so a refused call holds its account until the reset
+the answer names:
+
+- The folder names the account: `CODEX_HOME` at `~/.config/codex-<name>` is `<name>`. A bare
+  `codex` uses `~/.codex`, which counts as the Codex account of the run's group only when the group
+  has exactly one; with none or several, nothing is recorded. A lead's start reads the folder of
+  each Codex account of its group, and `~/.codex` by the same rule.
+- The newest session whose last finished turn succeeded or met the limit decides, among the 20
+  newest files. Only the last 256 KiB of each is read; `auth.json` never is.
+- A reset is read in the host's time zone, as Codex prints it. With none named, the hold ends
+  one hour after the refusal, and the same refusal never starts it again.
+- A failure to read or record is a warning: it refuses no call and delays no start.
+
+A refused `agy` or `claude-as` call of a run is not recorded, as no answer of either has been
+captured.
 
 A refusal of the sign-in reads the same way and ends `limited` too (spy4x/issuemill#1717): the
 last line that decides is a `result` with `is_error` or an `assistant` message with
@@ -380,7 +396,9 @@ Every run, the unit and `claude` alike, gets:
   `agy`, is refused while any account of that agent in the group of the run's account is paused or
   held. A hold never refuses the run's own account, and a hold after failed leads or a refused
   sign-in refuses no call. A check that cannot read the run or the database refuses too
-  (`infra/scripts/account-shim.sh`, `libs/server/engine-runs/account-call.ts`). A lead's brief also
+  (`infra/scripts/account-shim.sh`, `libs/server/engine-runs/account-call.ts`). Before a `codex`
+  call the check also reads the call's session files, its one read permission, and
+  [remembers a limit](#a-refusal-at-the-usage-limit) they show. A lead's brief also
   ends with the accounts of its group that are paused or held at their usage limit, each once, its
   own only for a pause.
 - **Container removal at the end.** `finish`, however the run ended, removes every container

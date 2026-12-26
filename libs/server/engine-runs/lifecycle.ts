@@ -21,6 +21,7 @@ import type { AccountFilesPort, SignInReading } from "./account-token.ts"
 import { type Agent, agentOf, type AgentPaths, offeredAccounts } from "./agent.ts"
 import { agyPath } from "./agy.ts"
 import { reviewCatalog } from "./codex.ts"
+import { rememberLeadRefusals } from "./codex-refusal.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { holdOnTwoFailures } from "./failure-pause.ts"
@@ -421,6 +422,10 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   }
   const reading = await deps.signIn(agentOf(run).provider, account)
   if (reading.signIn === null) return fail(noSignIn(account, reading.cause))
+  if (input.mode === RunMode.Lead) {
+    const asking = { home: deps.env.get(`HOME`), own: account, runId: run.id, now: deps.now() }
+    await rememberLeadRefusals(deps.sql, deps.accountFiles, asking, deps.log)
+  }
   const brief = input.mode === RunMode.Lead
     ? input.brief + await unusableAccounts(deps.sql, account, deps.now())
     : input.brief

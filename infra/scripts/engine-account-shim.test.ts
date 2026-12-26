@@ -218,6 +218,22 @@ Deno.test(`the check gets a clean environment and the install's own database add
   expect(check!.join(`\n`)).toMatch(/--env-file=.*\/ours\/infra\/envs\/\.env\.prod\n/)
 })
 
+Deno.test(`the check may read only the sessions folder a codex call would use`, async () => {
+  const cases = [
+    [`codex`, { CODEX_HOME: `/x/codex-a b` }, `/x/codex-a b/sessions`],
+    [`codex`, {}, `/x/home/.codex/sessions`],
+    [`codex`, { CODEX_HOME: `` }, `/x/home/.codex/sessions`],
+    // Deno reads a comma as the end of one path, so such a folder is not granted at all.
+    [`codex`, { CODEX_HOME: `/x/a,/` }, `/dev/null`],
+    [`agy`, {}, `/dev/null`],
+    [`claude-as`, {}, `/dev/null`],
+  ] as const
+  for (const [name, env, path] of cases) {
+    const { check } = await shim({ name, env: { AGENT_RUN_ID: ID, HOME: `/x/home`, ...env } })
+    expect(check!.filter((arg) => arg.startsWith(`-R`))).toEqual([`-R=${path}`])
+  }
+})
+
 Deno.test(`every copy of the shim is skipped, a symlinked one too`, async () => {
   for (const name of NAMES) {
     for (const path of [[`ours`, `copy`, `real`], [`link`, `ours`, `copy`, `real`]] as const) {

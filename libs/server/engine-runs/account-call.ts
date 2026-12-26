@@ -29,7 +29,7 @@ export const cannotTell = (command: string) =>
   `${command}: cannot tell whether the account is paused`
 
 /** The account whose sign-in folder `CODEX_HOME` is, `$HOME/.config/codex-<account>`. */
-function codexAccount({ codexHome, home }: AccountCall): string | null {
+export function codexAccount({ codexHome, home }: AccountCall): string | null {
   const prefix = `${home}/.config/codex-`
   if (!home || !codexHome?.startsWith(prefix)) return null
   const name = codexHome.slice(prefix.length).replace(/\/+$/, ``)

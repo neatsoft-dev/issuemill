@@ -150,7 +150,7 @@ Deno.test(`the engine:dispatch task may start runs, read usage, the account toke
     `--no-prompt`,
     `-E`,
     `-N=$DB_HOST:$DB_PORT,jsr.io<net-hosts>`,
-    `-R=./infra/envs/.env.accounts<read-paths>,$HOME/.config,$HOME/.gemini/antigravity-cli/settings.json,$HOME/.gemini/config/hooks.json,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying,$HOME/.local/state/issuemill/deploy-held`,
+    `-R=./infra/envs/.env.accounts<read-paths>,$HOME/.config,$HOME/.codex/sessions,$HOME/.gemini/antigravity-cli/settings.json,$HOME/.gemini/config/hooks.json,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying,$HOME/.local/state/issuemill/deploy-held`,
     `-W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins`,
     `--allow-run=gh,git,deno,timeout,/usr/bin/cat,/usr/bin/which,systemctl,systemd-run,systemd-notify,claude,claude-as,gitleaks,docker`,
   ])

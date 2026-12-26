@@ -4,10 +4,11 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { RunMode } from "@domain/engine"
+import { Provider, RunMode } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
+import { refusedSession, rollout } from "@server/engine-runs/testing/codex-session.ts"
 // The shim runs it in a child process; imported so that a change it reaches runs this file.
 import "../../infra/scripts/engine-account-call.ts"
 import { applyMigrations } from "./migrations.ts"
@@ -22,8 +23,8 @@ import { applyMigrations } from "./migrations.ts"
 const RUN_ID = uuidV7()
 
 /**
- * Builds a stand-in checkout naming the database of `$ENV_FILE`, puts a fake `claude-as` behind its
- * shim, calls the shim with the script's arguments and removes everything.
+ * Builds a stand-in checkout naming the database of `$ENV_FILE`, puts a fake of `$SHIM` (else
+ * `claude-as`) behind its shim, calls the shim with the script's arguments and removes everything.
  */
 const CALL = `
 set -eu
@@ -33,9 +34,20 @@ trap 'exit 1' INT TERM
 mkdir "$dir/checkout" "$dir/bin"
 sh tests/engine-systemd/checkout.sh "$dir/checkout"
 (umask 077 && printf '%s' "$ENV_FILE" >"$dir/checkout/infra/envs/.env")
-printf '#!/bin/sh\\necho fake-claude-as\\nprintf "[%%s]\\\\n" "$@"\\nexit 7\\n' >"$dir/bin/claude-as"
-chmod 700 "$dir/bin/claude-as"
-PATH="$dir/checkout/infra/bin:$dir/bin:$PATH" "$dir/checkout/infra/bin/claude-as" "$@"
+name=\${SHIM:-claude-as}
+printf '#!/bin/sh\\necho fake-%s\\nprintf "[%%s]\\\\n" "$@"\\nexit 7\\n' "$name" >"$dir/bin/$name"
+chmod 700 "$dir/bin/$name"
+# A home of its own, whose Codex folder \$LINK is a symlink to the one holding the session \$SESSION.
+if [ -n "\${SESSION-}" ]; then
+  DENO_DIR=$(deno info --json | sed -n 's/.*"denoDir": *"\\([^"]*\\)".*/\\1/p')
+  export DENO_DIR HOME="$dir/home"
+  file="$HOME/shared$ROLLOUT"
+  mkdir -p "\${file%/*}" "$HOME/.config"
+  printf '%s' "$SESSION" >"$file"
+  ln -s "$HOME/shared" "$HOME/$LINK"
+  [ "$LINK" = .codex ] || export CODEX_HOME="$HOME/$LINK"
+fi
+PATH="$dir/checkout/infra/bin:$dir/bin:$PATH" "$dir/checkout/infra/bin/$name" "$@"
 `
 
 const quoted = (value: string) => value.includes(`'`) ? `"${value}"` : `'${value}'`
@@ -49,6 +61,7 @@ async function withRun(
   body: (
     claudeAs: (...args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>,
   ) => Promise<void>,
+  extraEnv: Record<string, string> = {},
 ) {
   const connection = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...connection, max: 1, onnotice: () => {} })
@@ -67,6 +80,7 @@ async function withRun(
       const value = Deno.env.get(name)
       if (value !== undefined) env[name] = value
     }
+    Object.assign(env, extraEnv)
     const output = await new Deno.Command(`sh`, {
       args: [`-c`, CALL, `sh`, ...args],
       clearEnv: true,
@@ -111,6 +125,7 @@ async function withRun(
         account: `personal`,
         resumeId: null,
       })
+      await sql`INSERT INTO engine_accounts (account, provider) VALUES ('solo', ${Provider.Codex})`
       await sql`
         INSERT INTO engine_account_pauses (account, reason, until, updated_by)
         VALUES ('work', 'saving quota', NULL, ${userId})`
@@ -156,4 +171,30 @@ Deno.test(`a run's claude-as for a spent account says until when and starts noth
         `claude-as: A run of spent hit its usage limit; it waits until 2999-01-01T00:00:00.000Z\n`,
     })
   })
+})
+
+/**
+ * The real shim, `deno` and permissions: the check reads the refused session through a symlinked
+ * sign-in folder, as the accounts' folders are on the engine's host.
+ */
+Deno.test(`a run's codex after a refused one says until when and starts nothing`, async () => {
+  // A reset in three days: a hold never lasts over a week, and a passed one holds nothing.
+  const reset = new Date(Date.now() + 3 * 86_400_000)
+  const month = reset.toLocaleString(`en-US`, { month: `short` })
+  const again = `at ${month} ${reset.getDate()}th, ${reset.getFullYear()} 4:59 AM.`
+  for (const link of [`.codex`, `.config/codex-solo`]) {
+    await withRun(async (codex) => {
+      const { code, stdout, stderr } = await codex(`exec`)
+      expect({ code, stdout }).toEqual({ code: 1, stdout: `` })
+      // The hour is the host's local time, which the check's clean environment keeps to.
+      expect(stderr).toMatch(
+        /^codex: A run of solo hit its usage limit; it waits until \d{4}-\d\d-\d\dT\d\d:\d\d:00\.000Z\n$/,
+      )
+    }, {
+      SHIM: `codex`,
+      SESSION: refusedSession(new Date(), again),
+      ROLLOUT: rollout(``, `2026/12/26`, `05-34-00`),
+      LINK: link,
+    })
+  }
 })
