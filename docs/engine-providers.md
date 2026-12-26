@@ -97,7 +97,8 @@ configuration and rules, with hooks, MCP servers, skills, subagents and built-in
 Only the path, locale and the selected account's `CODEX_HOME` reach Codex. Just before launch,
 the supervisor checks `codex login status` using the same file credential store as `exec`.
 It requires an unambiguous ChatGPT login and discards the output, which can contain key
-fragments. It avoids `forced_login_method` because that can delete a different login.
+fragments. It avoids `forced_login_method` because that can delete a different login. That check,
+and the version and model catalog checks before it, each end after 30 seconds.
 The patch comes on standard input. An unknown catalog, a tool call, a malformed stream or an
 unsuccessful exit cannot pass. The completed turn still contributes its token cost. An
 ephemeral run leaves no rollout for the plan usage reader.

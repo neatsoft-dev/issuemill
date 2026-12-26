@@ -5,8 +5,8 @@
  * task was called from (`INIT_CWD`), and a relative facts file is read from there too. Temporary
  * files go in a private folder in `TMPDIR` or `/tmp`, removed at the end. Prints one line (a claims
  * or unproven-facts refusal adds one per problem) and exits with the command's code. A command
- * that times out loses its whole process group (`process-group.ts`), so a pipe inside `bash -c`
- * leaves nothing running.
+ * that times out loses its whole process group, so a pipe inside `bash -c` leaves nothing
+ * running.
  *
  * It runs whatever the lead's facts file names, so `--allow-run` is whole.
  *
@@ -18,8 +18,8 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { gitleaksScan } from "../../libs/server/engine-pushes/+lib.ts"
 import { factsCli } from "../../libs/server/engine-queue/+lib.ts"
+import type { FactExec } from "../../libs/server/engine-queue/facts.ts"
 import { tmpParent } from "./engine-experiment.ts"
-import { groupSpawner, groupSpawnerWith } from "./process-group.ts"
 
 /** The `engine:facts` task's permissions; its test holds the task to them. */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run`] as const
@@ -48,6 +48,18 @@ export function factEnv(get: (name: string) => string | undefined): Record<strin
   return env
 }
 
+/**
+ * Runs one command of the task, a `clean` one with {@link factEnv} as its whole env. One that times
+ * out loses its whole process group.
+ */
+export const factExec: FactExec = (argv, { signal, cwd, clean }) =>
+  runCommand(argv, {
+    signal,
+    cwd,
+    killGroup: true,
+    ...(clean ? { clearEnv: true, env: factEnv(processEnv.get) } : {}),
+  })
+
 /** Runs the facts and answers the exit code. */
 export async function main(args: string[]): Promise<number> {
   const cwd = processEnv.get(`INIT_CWD`) || processEnv.get(`PWD`)
@@ -55,12 +67,10 @@ export async function main(args: string[]): Promise<number> {
     console.log(`facts not written: neither INIT_CWD nor PWD is set`)
     return 1
   }
-  const cleanSpawner = groupSpawnerWith(Deno.kill, factEnv(processEnv.get))
   const scanDir = await fs.makeTempDir!(tmpParent(processEnv))
   try {
     const outcome = await factsCli(args, {
-      exec: (argv, { signal, cwd, clean }) =>
-        runCommand(argv, { signal, cwd, spawn: clean ? cleanSpawner : groupSpawner }),
+      exec: factExec,
       async readText(path) {
         const text = await fs.readText(path)
         if (text === null) throw new Error(`cannot read ${path}`)

@@ -1,6 +1,7 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
+import { stub } from "@std/testing/mock"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
@@ -4209,6 +4210,69 @@ Deno.test(`#1942 a Codex batch reader that cannot start records why on its run`,
       answering(`status`, true, `private placeholder`)
       await recorded(`Codex batch reviews require a ChatGPT login`)
       expect(JSON.stringify(await runEvents(sql, id))).not.toContain(`private placeholder`)
+    })
+  )
+})
+
+Deno.test(`each Codex start-up check gets a time limit of its own and the agent gets none`, async () => {
+  await withSchema((sql) =>
+    withBatchPool(sql, async (w) => {
+      await heldBefore(w, null, 60_000)
+      const id = await started(w, BATCH)
+      const exec = w.deps.exec
+      const calls: [string, AbortSignal | undefined][] = []
+      w.deps.exec = (args, env, signal) => {
+        calls.push([args[0] === `codex` ? args.at(-1)! : args[0], signal])
+        return exec(args, env)
+      }
+      await supervise(w.deps, id, { noTools: true })
+      expect(calls.map(([call, signal]) => [call, signal !== undefined])).toEqual([
+        [`--version`, true],
+        [`--bundled`, true],
+        [`status`, true],
+        [`/bin/sh`, false],
+      ])
+      expect(new Set(calls.slice(0, 3).map(([, signal]) => signal)).size).toBe(3)
+    })
+  )
+})
+
+Deno.test(`a Codex start-up check ended by its 30 second limit fails the run with its reason`, async () => {
+  await withSchema((sql) =>
+    withBatchPool(sql, async (w) => {
+      await heldBefore(w, null, 60_000)
+      const exec = w.deps.exec
+      const realTimeout = AbortSignal.timeout.bind(AbortSignal)
+      // The 30 second limits pass at once; every other limit stays real.
+      using _ = stub(AbortSignal, `timeout`, (ms: number) => {
+        if (ms !== 30_000) return realTimeout(ms)
+        const limit = new AbortController()
+        setTimeout(() => limit.abort(), 0)
+        return limit.signal
+      })
+      for (
+        const [hung, reason] of [
+          [`--version`, `unsupported Codex batch reader version`],
+          [`--bundled`, `Codex model catalog unavailable`],
+          [`status`, `Codex batch reviews require a ChatGPT login`],
+        ]
+      ) {
+        const id = await started(w, BATCH)
+        // This check answers only when its signal aborts, as a killed command does.
+        w.deps.exec = (args, env, signal) =>
+          args.at(-1) === hung && signal
+            ? new Promise((resolve) =>
+              signal.addEventListener(
+                `abort`,
+                () => resolve({ success: false, code: 137, stdout: ``, stderr: `` }),
+              )
+            )
+            : exec(args, env)
+        expect((await supervise(w.deps, id, { noTools: true })).body).toEqual({
+          success: false,
+          error: reason,
+        })
+      }
     })
   )
 })

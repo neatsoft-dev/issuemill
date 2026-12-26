@@ -90,16 +90,17 @@ export type UsageRead = { success: true; output: UsageReading } | { success: fal
 export async function readAccountUsage(
   run: AccountExec,
   account: UsageAccount,
+  limitMs = USAGE_READ_TIMEOUT_MS,
 ): Promise<UsageRead> {
   if (!matchesClaudeAccount(account.account, account.command)) {
     return { success: false, error: `invalid Claude account command` }
   }
   const command = claudeCommand(account.account)
   const name = command.join(` `)
-  const signal = AbortSignal.timeout(USAGE_READ_TIMEOUT_MS)
+  const signal = AbortSignal.timeout(limitMs)
   const result = await run(account, [...command, ...PING_ARGS], { signal })
   if (signal.aborted) {
-    return { success: false, error: `${name} timed out after ${USAGE_READ_TIMEOUT_MS / 1000} s` }
+    return { success: false, error: `${name} timed out after ${limitMs / 1000} s` }
   }
   const limits = readEvents(result.stdout.split(`\n`)).limits
   if (limits?.weekly) return { success: true, output: limits }

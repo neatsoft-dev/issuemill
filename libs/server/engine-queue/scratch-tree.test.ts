@@ -20,12 +20,14 @@ const DISPATCHER: Record<string, string> = {
 }
 const env = { get: (name: string) => DISPATCHER[name] }
 
-/** The env each spawned child was handed, as a `clearEnv` spawner hands it whole. */
-function recording(): { spawn: CommandSpawner; seen: Record<string, string>[] } {
+/** The env each spawned child was handed, and `clearEnv`: without it the child inherits more. */
+function recording() {
   const seen: Record<string, string>[] = []
+  const cleared: unknown[] = []
   const spawn: CommandSpawner = (_command, options: SpawnOptions) => ({
     output() {
       seen.push(options.env ?? {})
+      cleared.push(options.clearEnv)
       return Promise.resolve({
         success: true,
         code: 0,
@@ -34,7 +36,7 @@ function recording(): { spawn: CommandSpawner; seen: Record<string, string>[] } 
       })
     },
   })
-  return { spawn, seen }
+  return { spawn, seen, cleared }
 }
 
 const KEPT = {
@@ -48,7 +50,7 @@ const KEPT = {
 }
 
 Deno.test(`a push, its hook and deno install see a lead run's variables and no DB_* or token`, async () => {
-  const { spawn, seen } = recording()
+  const { spawn, seen, cleared } = recording()
   const run = scrubbedRun(env, spawn)
   const signal = AbortSignal.timeout(1000)
   await run([`timeout`, `5s`, `git`, `-C`, `/tmp/tree`, `push`, `origin`, `HEAD:refs/heads/x`], {
@@ -57,6 +59,7 @@ Deno.test(`a push, its hook and deno install see a lead run's variables and no D
   await run([`deno`, `install`], { signal, cwd: `/tmp/tree` })
   await run([`git`, `fetch`, `origin`], { signal })
   expect(seen).toEqual([KEPT, KEPT, KEPT])
+  expect(cleared).toEqual([true, true, true])
 })
 
 Deno.test(`a gh read gets GH_TOKEN as well, and still no DB_* variable`, async () => {

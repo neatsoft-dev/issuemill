@@ -788,7 +788,7 @@ since the wake clears its `waits_on`. A project in shadow mode only records the 
 a slow `deno install` or pre-push hook holds the pass, with no transaction open; each step has its
 own deadline. The push runs under `timeout`, whose 15-minute deadline kills the whole process group,
 the pre-push hook and its children included, and the bump answers at that deadline even if something
-outlives it.
+outlives it. Each `deno install` runs under `timeout` the same way, with a 10-minute deadline.
 
 A merge run skips the blockers, "Needs first" and named pull request reads, and is still dropped
 when its issue is closed or no candidate. The overall ceiling, an exclusive item and "runs alone"

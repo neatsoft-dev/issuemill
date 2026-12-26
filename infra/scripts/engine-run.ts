@@ -18,7 +18,7 @@ import {
   processEnv,
   processStdin,
 } from "@spy4x/platform/server/process"
-import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
+import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import type postgres from "postgres"
 import {
@@ -150,7 +150,7 @@ export async function agyOnPath(path: string): Promise<boolean> {
   if (!absolute) return false
   const result = await runCommand([`/usr/bin/which`, `agy`], {
     env: { PATH: absolute },
-    spawn: clearEnvSpawner,
+    clearEnv: true,
     signal: AbortSignal.timeout(5000),
   })
   return result.success
@@ -181,13 +181,6 @@ export const hostAccountFiles: AccountFilesPort = {
     }
   },
 }
-
-/**
- * A spawner whose child gets exactly the `env` it is given and nothing inherited, so a token set
- * there reaches that child alone and never a command line.
- */
-export const clearEnvSpawner: CommandSpawner = (command, options) =>
-  new Deno.Command(command, { ...options, clearEnv: true })
 
 /** The longest account tokens file read. */
 const ACCOUNTS_MAX_BYTES = 64 * 1024
@@ -328,7 +321,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     harness: () =>
       harness === null ? Promise.resolve(null) : readHarness(harness, runtimeFileSystem),
     accountFiles: hostAccountFiles,
-    exec: (argv, childEnv) => runCommand(argv, { env: childEnv, spawn: clearEnvSpawner }),
+    exec: (argv, childEnv, signal) => runCommand(argv, { env: childEnv, clearEnv: true, signal }),
     // Without a home there is no sign-in, so no run starts.
     signIn: (provider, account) =>
       home

@@ -14,10 +14,10 @@ Deno.test(`gitleaks and gh get no DB_* variable from the install, and only gh ge
     DB_PASS: `db-pass`,
     GH_TOKEN: `gh-token`,
   }
-  const seen: { command: string; env: Record<string, string> }[] = []
+  const seen: { command: string; env: Record<string, string>; clearEnv?: boolean }[] = []
   const spawn: CommandSpawner = (command, options) => ({
     output() {
-      seen.push({ command, env: options.env ?? {} })
+      seen.push({ command, env: options.env ?? {}, clearEnv: options.clearEnv })
       return Promise.resolve({
         success: true,
         code: 0,
@@ -43,6 +43,7 @@ Deno.test(`gitleaks and gh get no DB_* variable from the install, and only gh ge
   }
   expect(seen[0].env).toEqual(scrubbed)
   expect(seen[1].env).toEqual({ ...scrubbed, GH_TOKEN: `gh-token` })
+  expect(seen.map(({ clearEnv }) => clearEnv)).toEqual([true, true])
 })
 
 Deno.test(`the engine:issue task loads the install, reaches only Postgres, writes only /tmp and runs only gh and gitleaks`, async () => {

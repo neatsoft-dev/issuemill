@@ -98,7 +98,6 @@ import { activeRuns, keptEnv, start } from "../../libs/server/engine-runs/lifecy
 import { install, warnOwnerCasing } from "../../libs/server/engine-settings/install.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import {
-  clearEnvSpawner,
   hostAccountFiles,
   hostEngineDeps,
   hostFiles,
@@ -136,7 +135,7 @@ export const usageRun =
       signal,
       env: { ...keptEnv(env), ...signIn },
       cwd: `/`,
-      spawn: clearEnvSpawner,
+      clearEnv: true,
     })
   }
 
@@ -252,7 +251,7 @@ export async function main(signal: AbortSignal): Promise<number> {
   const updates = new Map<string, Promise<void>>()
   try {
     const scratch = {
-      run: scrubbedRun(processEnv, clearEnvSpawner),
+      run: scrubbedRun(processEnv),
       files: runtimeScratchFiles,
       home,
     }

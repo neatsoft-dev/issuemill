@@ -53,6 +53,17 @@ case $cmd in
 esac
 `
 
+/**
+ * A fake `timeout` that records its call and runs the command, unless FAKE_TIMEOUT_EXIT is set:
+ * then it answers that code at once, as 124 when the limit passed.
+ */
+const FAKE_TIMEOUT = `#!/bin/sh
+printf 'timeout %s\\n' "$*" >>"$FAKE_CALLS"
+[ -z "\${FAKE_TIMEOUT_EXIT:-}" ] || exit "$FAKE_TIMEOUT_EXIT"
+shift
+exec "$@"
+`
+
 /** A fake `sleep` that returns at once and records the wait. */
 const FAKE_SLEEP = `#!/bin/sh
 printf 'sleep %s\\n' "$*" >>"$FAKE_CALLS"
@@ -98,6 +109,7 @@ async function withServer(
     await Deno.mkdir(bin)
     await Deno.writeTextFile(join(bin, `systemctl`), FAKE_SYSTEMCTL, { mode: 0o755 })
     await Deno.writeTextFile(join(bin, `sleep`), FAKE_SLEEP, { mode: 0o755 })
+    await Deno.writeTextFile(join(bin, `timeout`), FAKE_TIMEOUT, { mode: 0o755 })
     const state = join(dir, `state`)
     await Deno.mkdir(state)
     const calls = join(dir, `calls`)
@@ -155,6 +167,7 @@ const RESTARTS = [
   `--user daemon-reload`,
   `--user is-active --quiet ${DISPATCHER}`,
   `--user is-active --quiet ${CHAT}`,
+  `timeout 300 systemctl --user try-restart ${DISPATCHER} ${CHAT}`,
   `--user try-restart ${DISPATCHER} ${CHAT}`,
   `sleep 10`,
   `--user is-active ${DISPATCHER}`,
@@ -246,6 +259,34 @@ Deno.test(`a failing restart prints a warning`, async () => {
     const { code, out } = await server.deploy({ FAKE_RESTART_EXIT: `1` })
     expect(code).toBe(0)
     expect(out).toContain(`Warning: systemctl --user try-restart ${DISPATCHER} ${CHAT} failed.`)
+  })
+})
+
+Deno.test(`a restart still stopping after 5 minutes is said in one line, with no warning and no check`, async () => {
+  await withEngine([], async (server) => {
+    const { code, out, calls } = await server.deploy({ FAKE_TIMEOUT_EXIT: `124` })
+    expect(code).toBe(0)
+    expect(out).toContain(
+      `The dispatcher is still finishing its work; systemd restarts it when it ends.\n`,
+    )
+    expect(out).not.toContain(`Warning`)
+    expect(calls.at(-1)).toBe(`timeout 300 systemctl --user try-restart ${DISPATCHER} ${CHAT}`)
+  })
+})
+
+Deno.test(`a restart still stopping after 5 minutes does not skip the check of a started unit`, async () => {
+  await withEngine([], async (server) => {
+    await server.setState(CHAT, `failed`)
+    const { code, out, calls } = await server.deploy({
+      FAKE_TIMEOUT_EXIT: `124`,
+      FAKE_AFTER: `failed`,
+    })
+    expect(code).toBe(0)
+    expect(out).toContain(`Warning: ${CHAT} is failed after its restart.`)
+    expect(calls.slice(calls.indexOf(`sleep 10`))).toEqual([
+      `sleep 10`,
+      `--user is-active ${CHAT}`,
+    ])
   })
 })
 

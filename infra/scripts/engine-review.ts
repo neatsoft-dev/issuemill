@@ -32,7 +32,7 @@ import { parseEnvValues } from "./env-file.ts"
 import { readProjectReviews } from "../../libs/server/engine-review/settings.ts"
 import { ghShimEnv, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
-import { clearEnvSpawner, hostEngineDeps } from "./engine-run.ts"
+import { hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { claudeCommand, noSignIn } from "../../libs/domain/engine/account.ts"
 import { Provider, runPlacement } from "../../libs/domain/engine/provider.ts"
@@ -147,7 +147,7 @@ async function answer(
   const result = await runCommand(argv, {
     cwd,
     env,
-    spawn: clearEnvSpawner,
+    clearEnv: true,
     signal: AbortSignal.timeout(timeoutMs),
   })
   return {

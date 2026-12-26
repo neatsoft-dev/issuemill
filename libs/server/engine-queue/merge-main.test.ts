@@ -161,7 +161,7 @@ Deno.test(`a clean merge of main is pushed as a merge commit on the gate's head`
     expect(await r.remote()).toBe(merged.head)
     expect(await r.parents(merged.head)).toBe(`${head} ${mainHead}`)
     expect(await r.file(`b.txt`)).toBe(`b on main`)
-    expect(r.state.calls.some((argv) => argv[0] === `deno`)).toBe(false)
+    expect(r.state.calls.some((argv) => argv.includes(`deno`))).toBe(false)
     const push = r.state.calls.find((argv) => argv.includes(`push`))!
     expect(push.slice(-3)).toEqual([`push`, `origin`, `HEAD:refs/heads/${BRANCH}`])
     expect(await r.leftovers()).toEqual(CLEAN)
@@ -204,7 +204,7 @@ Deno.test(`a conflict in another file pushes nothing and names the files`, async
     })
     expect(await r.remote()).toBe(head)
     expect(r.pushes()).toBe(0)
-    expect(r.state.calls.some((argv) => argv[0] === `deno`)).toBe(false)
+    expect(r.state.calls.some((argv) => argv.includes(`deno`))).toBe(false)
     expect(await r.leftovers()).toEqual(CLEAN)
   } finally {
     await r.cleanup()
@@ -613,7 +613,8 @@ Deno.test(`a lock-only conflict never reads the generated list or runs a generat
       lock: true,
     })
     expect(r.state.calls.some((argv) => argv.includes(`ls-tree`))).toBe(false)
-    expect(r.denos().map((argv) => argv[1])).toEqual([`install`, `install`])
+    // Past `timeout --kill-after=5s 600s deno`.
+    expect(r.denos().map((argv) => argv[4])).toEqual([`install`, `install`])
   }))
 
 for (
@@ -631,8 +632,8 @@ for (
       await pushed(r, head, [`deno.json`])
       expect(await r.file(`deno.json`)).toBe(manifest(kept).trim())
       expect(r.denos().map((argv) => argv.join(` `))).toEqual([
-        `deno install`,
-        `deno install --frozen`,
+        `timeout --kill-after=5s 600s deno install`,
+        `timeout --kill-after=5s 600s deno install --frozen`,
       ])
     }))
 }

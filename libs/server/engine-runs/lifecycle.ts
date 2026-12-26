@@ -117,9 +117,14 @@ export interface EngineDeps {
   env: EnvReader
   /**
    * Runs a command to its end in exactly the environment `env`, nothing inherited: the
-   * supervisor's agent. The environment never shows on a command line.
+   * supervisor's agent. The environment never shows on a command line. `signal` ends a command
+   * that has a time limit; the agent has none.
    */
-  exec(argv: string[], env: Record<string, string>): Promise<RunCommandResult>
+  exec(
+    argv: string[],
+    env: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<RunCommandResult>
   files: RunFilesPort
   /**
    * The installation's harness (`harness.ts`), read when a run's agent starts; `null` for
@@ -168,6 +173,8 @@ const unavailable = (error: string): Outcome => ({ ...fail(error), accountUnavai
 
 /** A run that is younger than this may still be starting its unit, so it is never closed. */
 const YOUNG_MS = 60_000
+/** How long each Codex start-up check may take. */
+const CODEX_CHECK_MS = 30_000
 
 /** How often `wait` looks. */
 export const WAIT_POLL_MS = 10_000
@@ -581,13 +588,14 @@ export async function supervise(
     }
   }
   const env = childEnv(deps.env, run, agent, signIn, paths)
+  const limit = () => AbortSignal.timeout(CODEX_CHECK_MS)
   if (isolated) {
     const probe = { PATH: env.PATH, ...RUN_LOCALE }
-    const version = await deps.exec([`codex`, `--version`], probe)
+    const version = await deps.exec([`codex`, `--version`], probe, limit())
     if (!version.success || version.stdout.trim() !== `codex-cli 0.179.0`) {
       return await failed(`unsupported Codex batch reader version`)
     }
-    const catalog = await deps.exec([`codex`, `debug`, `models`, `--bundled`], probe)
+    const catalog = await deps.exec([`codex`, `debug`, `models`, `--bundled`], probe, limit())
     if (!catalog.success) return await failed(`Codex model catalog unavailable`)
     try {
       await deps.files.writePrivate(
@@ -602,13 +610,17 @@ export async function supervise(
   if (isolated) {
     // Check the same file login as exec immediately before launch. Status can print key
     // fragments, and forced_login_method can delete an incompatible login.
-    const login = await deps.exec([
-      `codex`,
-      `-c`,
-      `cli_auth_credentials_store="file"`,
-      `login`,
-      `status`,
-    ], env)
+    const login = await deps.exec(
+      [
+        `codex`,
+        `-c`,
+        `cli_auth_credentials_store="file"`,
+        `login`,
+        `status`,
+      ],
+      env,
+      limit(),
+    )
     if (!login.success || login.stdout !== `` || login.stderr !== `Logged in using ChatGPT\n`) {
       return await failed(`Codex batch reviews require a ChatGPT login`)
     }

@@ -107,7 +107,9 @@ async function rig(pushMs?: number) {
   const run: PinRun = (argv, options) => {
     state.calls.push(argv)
     if (argv[0] === `gh`) return Promise.resolve(ok(JSON.stringify(state.pulls)))
-    if (argv[0] === `deno`) return state.install(options.cwd!, argv.includes(`--frozen`))
+    // An install comes behind `timeout`, as a push does.
+    const inner = argv[0] === `timeout` ? argv.slice(3) : argv
+    if (inner[0] === `deno`) return state.install(options.cwd!, inner.includes(`--frozen`))
     if (argv[0] !== `git`) return runCommand(argv, options)
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
   }
@@ -207,6 +209,21 @@ Deno.test(`a lock the frozen install refuses commits nothing`, async () => {
   }
 })
 
+Deno.test(`a deno install ended by its deadline commits nothing and names its step`, async () => {
+  for (const [late, step] of [[false, `refreshing the lock`], [true, `checking the lock`]]) {
+    const r = await rig()
+    r.state.install = (_dir, frozen) =>
+      Promise.resolve(frozen === late ? { ...ok(), success: false, code: 124 } : ok())
+    try {
+      const reason = await r.bump(ISSUE, [X])
+      expect(reason).toContain(`stopped: ${step} did not finish by its deadline.`)
+      expect(await r.commits()).toBe(1)
+    } finally {
+      await r.cleanup()
+    }
+  }
+})
+
 Deno.test(`an older pin that survives the bump refuses the commit and names the version left`, async () => {
   const r = await rig()
   r.state.install = async (dir) => {
@@ -228,7 +245,7 @@ Deno.test(`a branch already at the awaited version is left alone`, async () => {
   const r = await rig()
   try {
     expect(await r.bump(ISSUE, [`jsr:@spy4x/y@2.0.0`])).toBe(`No pin to move on the branch of #12.`)
-    expect(r.state.calls.some((argv) => argv[0] === `deno`)).toBe(false)
+    expect(r.state.calls.some((argv) => argv.includes(`deno`))).toBe(false)
     expect(await r.commits()).toBe(1)
   } finally {
     await r.cleanup()
@@ -301,7 +318,7 @@ Deno.test(`a manifest tracked as a symlink stops the bump before any pin moves`,
     expect(await r.bump(ISSUE, [X])).toContain(
       `stopped: a tracked manifest or lock is no regular file (mode 120000)`,
     )
-    expect(r.state.calls.some((argv) => argv[0] === `deno`)).toBe(false)
+    expect(r.state.calls.some((argv) => argv.includes(`deno`))).toBe(false)
     expect(await r.commits()).toBe(2)
   } finally {
     await r.cleanup()
@@ -351,7 +368,7 @@ function stopsBump(what: string, arrange: (r: Rig) => Promise<unknown>, why: str
       expect(await r.bump(ISSUE, [X])).toBe(
         `The pin bump to ${X} stopped: ${why}. The lead must bump them itself.`,
       )
-      expect(r.state.calls.some((argv) => argv[0] === `deno`)).toBe(false)
+      expect(r.state.calls.some((argv) => argv.includes(`deno`))).toBe(false)
       expect(await r.commits()).toBe(before)
       expect(await r.leftovers()).toEqual({ trees: 1, kept: 0, refs: `` })
     } finally {
@@ -449,7 +466,7 @@ for (
       expect(reason).toContain(`stopped: ${why}`)
       // The head's name is a prefix of the base's: neither may leave a rest behind.
       expect(reason).not.toContain(`gone`)
-      expect(r.state.calls.some((argv) => argv[0] === `deno`)).toBe(false)
+      expect(r.state.calls.some((argv) => argv.includes(`deno`))).toBe(false)
       expect(await r.commits()).toBe(1)
       expect(await r.leftovers()).toEqual({ trees: 1, kept: 0, refs: `` })
     } finally {

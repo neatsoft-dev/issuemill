@@ -13,6 +13,7 @@ import {
   WOODPECKER_PLACE,
 } from "../../libs/server/engine-runs/harness.ts"
 import { BEAT_COMMAND, loopDeps, readLeadBrief, watchdogBeat } from "./engine-dispatch.ts"
+import { KILL_AFTER_S, PUSH_MS } from "../../libs/server/engine-queue/scratch-tree.ts"
 
 const UNIT = `infra/systemd/issuemill-engine-dispatcher.service`
 
@@ -57,6 +58,12 @@ Deno.test(`a dispatcher whose poll stops pinging is killed by its watchdog and s
   expect(post.startsWith(`-`)).toBe(true)
   expect(post).toContain(`test "$$SERVICE_RESULT" = watchdog || exit 0;`)
   expect(await taskNames()).toContain(urgentTask(post))
+})
+
+Deno.test(`a stop waits longer than a push and its kill may take`, async () => {
+  const [stop] = values(await Deno.readTextFile(UNIT), `TimeoutStopSec`)
+  const minutes = Number(stop.match(/^(\d+)min$/)?.[1])
+  expect(minutes * 60).toBeGreaterThan(PUSH_MS / 1000 + KILL_AFTER_S)
 })
 
 Deno.test(`a stop or restart sends SIGTERM to the task's main process alone, and a SIGTERM exit stays a failure`, async () => {

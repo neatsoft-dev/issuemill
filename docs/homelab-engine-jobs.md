@@ -195,7 +195,9 @@ chain, which runs a pass's merges, release steps and pushes after the pass ends,
 chain, and the dispatcher exits once the chain in hand has finished its phase in hand. The next
 pass does the rest. The old engine is untouched either way. A stop or a restart, such as the
 deploy's, exits 0 and sends no push: the unit's `KillMode=mixed` signals only `deno task`, which
-hands the dispatcher one SIGTERM.
+hands the dispatcher one SIGTERM. systemd waits up to 25 minutes (`TimeoutStopSec`) for it: a push
+may take 15. That covers a push running when the stop comes, or one that starts within about 10
+minutes of it.
 
 ### When the dispatcher stops
 
@@ -524,11 +526,13 @@ Each pass, `deno task engine:update`:
    `issuemill: Postgres upgrade failed`.
    The deploy's last step (`infra/scripts/deploy-units.sh`) also links each unit file in
    `infra/systemd` that is not linked yet and names it; a new timer still needs
-   `systemctl --user enable --now <timer>`. The dispatcher or the chat starter that had failed and
-   is enabled gets `reset-failed` and `start`; one that is neither running nor started, such as one
-   a person stopped, is named and left alone. It prints a warning, and never fails the deploy, when
-   the reload, the restart or the start fails, or either one it restarted or started is not running
-   10 seconds later. It does nothing when the dispatcher is not linked from the deployed folder.
+    `systemctl --user enable --now <timer>`. The dispatcher or the chat starter that had failed and
+    is enabled gets `reset-failed` and `start`; one that is neither running nor started, such as one
+    a person stopped, is named and left alone. It prints a warning, and never fails the deploy, when
+    the reload, the restart or the start fails, or either one it restarted or started is not running
+    10 seconds later. It does nothing when the dispatcher is not linked from the deployed folder. It
+    waits at most 5 minutes for the restart: a dispatcher still finishing its work then is said in
+    one line and not checked, and systemd restarts it when it ends.
 
 A commit turns green only when its push pipeline runs, so Woodpecker must not cancel a waiting
 push pipeline when the next merge lands: the repository's **Cancel previous pipelines** setting

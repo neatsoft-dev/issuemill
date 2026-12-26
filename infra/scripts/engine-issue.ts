@@ -23,7 +23,6 @@ import { readCurrentNames, scrubbedRun, sweptRepos } from "../../libs/server/eng
 import { gitleaksScan } from "../../libs/server/engine-pushes/+lib.ts"
 import { type IssueCliDeps, main as issueCli } from "../../libs/server/engine-lessons/issue.ts"
 import { readBounded } from "../../libs/server/engine-runs/files.ts"
-import { clearEnvSpawner } from "./engine-run.ts"
 
 /**
  * The task reads install settings, reaches Postgres and writes only the scan under /tmp.
@@ -41,7 +40,7 @@ const fs = runtimeFileSystem
 /** What {@link main} takes from the host: a test hands fakes, with no database or terminal. */
 export interface IssueHost extends Pick<IssueCliDeps, `repos` | `currentNames` | `readStdin`> {
   env: EnvReader
-  spawn: CommandSpawner
+  spawn?: CommandSpawner
 }
 
 /** Runs `read` on a host pool of its own, closed after. */
@@ -57,10 +56,9 @@ async function withSql<T>(read: (sql: postgres.Sql) => Promise<T>): Promise<T> {
 
 const host: IssueHost = {
   env: processEnv,
-  spawn: clearEnvSpawner,
   repos: () => withSql(sweptRepos),
   async currentNames(repos) {
-    const run = scrubbedRun(processEnv, clearEnvSpawner)
+    const run = scrubbedRun(processEnv)
     const rename = await withSql((sql) => readCurrentNames(sql, run))
     return repos.map(rename)
   },

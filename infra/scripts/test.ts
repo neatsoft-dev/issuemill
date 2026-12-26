@@ -292,7 +292,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-alert.test.ts`,
       `infra/scripts/engine-dispatcher-failed.test.ts`,
       `infra/scripts/engine-db-env.test.ts`,
-      `infra/scripts/process-group.test.ts`,
+      `infra/scripts/engine-facts-exec.test.ts`,
       `infra/scripts/heavy.test.ts`,
       `infra/scripts/deploy-units.test.ts`,
       `infra/scripts/deploy-hold.test.ts`,
@@ -372,11 +372,11 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`, `--allow-env=PATH`],
     paths: [`tests/e2e-local-slot.test.ts`],
   },
-  // The process-group spawner starts real detached children and signals their groups, which Deno
-  // allows only with the whole `--allow-run`. Its scripts write their pids to a file in /tmp.
+  // A fact command's real children: signalling their process group takes the whole `--allow-run`.
+  // The script writes its pid to a file in /tmp.
   {
-    flags: [`--allow-run`, `--allow-read=/tmp`, `--allow-write=/tmp`],
-    paths: [`infra/scripts/process-group.test.ts`],
+    flags: [`--allow-run`, `--allow-env`, `--allow-read=/tmp`, `--allow-write=/tmp`],
+    paths: [`infra/scripts/engine-facts-exec.test.ts`],
   },
   // The units' failure handlers, alarm and database wrapper run under sh with fake tools, in a
   // temporary home, folder or installation.

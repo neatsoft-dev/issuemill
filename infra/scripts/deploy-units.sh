@@ -8,7 +8,8 @@
 # 2. reloads systemd's user units;
 # 3. restarts the dispatcher and the chat starter when they run; resets and starts either one when
 #    it is failed and enabled, so the deploy of a fix brings it back; names one it leaves alone,
-#    such as one a person stopped; and checks that those it restarted or started still run.
+#    such as one a person stopped; and checks that those it restarted or started still run. A
+#    restart that takes over 5 minutes is left to systemd and not checked.
 #
 # It acts only when the dispatcher is linked from this folder, so a server without the engine, or
 # a second copy of the app on the engine's host, is left alone. It never fails the deploy, whose
@@ -75,14 +76,22 @@ done
 
 if [ -n "$running" ]; then
   case $running in
-    *"$dispatcher"*) echo "Restarting$running. The dispatcher finishes its current pass first, which can take up to 5 minutes." ;;
+    *"$dispatcher"*) echo "Restarting$running. The dispatcher finishes its current pass first; the deploy waits up to 5 minutes for it." ;;
     *) echo "Restarting$running." ;;
   esac
   # Unquoted on purpose: one word per unit.
   # shellcheck disable=SC2086
-  if ! systemctl --user try-restart $running; then
-    warn "systemctl --user try-restart$running failed."
-  fi
+  timeout 300 systemctl --user try-restart $running
+  case $? in
+    0) ;;
+    # Ending the client leaves systemd's restart job queued.
+    124)
+      echo "The dispatcher is still finishing its work; systemd restarts it when it ends."
+      [ -n "$started" ] || exit 0
+      running=""
+      ;;
+    *) warn "systemctl --user try-restart$running failed." ;;
+  esac
 fi
 
 # A unit that cannot load its code exits within seconds of its start.

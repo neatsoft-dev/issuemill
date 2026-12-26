@@ -3,8 +3,10 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { fromFileUrl, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
-import { agyOnPath, clearEnvSpawner, hostAccountFiles, hostFiles } from "./engine-run.ts"
+import type postgres from "postgres"
+import { agyOnPath, hostAccountFiles, hostEngineDeps, hostFiles } from "./engine-run.ts"
 import { usageRun } from "./engine-dispatch.ts"
+import { readAccountUsage } from "../../libs/server/engine-queue/usage-reader.ts"
 
 /** The `env` binary every Debian image, CI's `denoland/deno` included, has at this path. */
 const ENV_BIN = `/usr/bin/env`
@@ -78,10 +80,48 @@ Deno.test(`a missing file has no size, a real one its byte count`, async () => {
 
 Deno.test(`a clean-env child sees only the variables it is given, no inherited API key`, async () => {
   await withApiKey(async () => {
-    const result = await runCommand([ENV_BIN], { env: { ONLY: `1` }, spawn: clearEnvSpawner })
+    const result = await runCommand([ENV_BIN], { env: { ONLY: `1` }, clearEnv: true })
     expect(result.success).toBe(true)
     expect(names(result.stdout)).toEqual([`ONLY`])
     expect(result.stdout.trim()).toBe(`ONLY=1`)
+  })
+})
+
+/**
+ * A command that ignores SIGTERM and ends by itself after {@link OWN_END_S}: `exec` keeps the
+ * ignored signal and leaves no process behind once it is killed.
+ */
+const OWN_END_S = 30
+const DEAF = [ENV_BIN, `sh`, `-c`, `trap '' TERM; exec sleep ${OWN_END_S}`]
+
+Deno.test(`a usage ping that ignores SIGTERM is killed past its limit and reads as timed out`, async () => {
+  await inTempDir(async (home) => {
+    await Deno.mkdir(join(home, `.config/claude-neatsoft`), { recursive: true })
+    await Deno.writeTextFile(join(home, `.config/claude-neatsoft/token`), `fake-setup-token\n`)
+    const env = { get: (name: string) => ({ HOME: home, PATH: `/usr/bin:/bin` })[name] }
+    let signal: string | null | undefined
+    const run = usageRun(env, async (_argv, options) => {
+      const ended = await runCommand(DEAF, options)
+      signal = ended.signal
+      return ended
+    })
+    const read = await readAccountUsage(run, { account: `neatsoft`, command: null }, 1000)
+    expect(read).toEqual({ success: false, error: `claude-as neatsoft timed out after 1 s` })
+    // Killed: a child left to its own end has no signal.
+    expect(signal).toBe(`SIGKILL`)
+  })
+})
+
+Deno.test(`the engine's host exec gives a child only its env and ends it at its signal`, async () => {
+  await withApiKey(async () => {
+    // Nothing here opens the database.
+    const deps = hostEngineDeps(null as unknown as postgres.Sql, {
+      get: (name) => ({ HOME: `/nonexistent`, PATH: `/usr/bin:/bin` })[name],
+    })
+    expect(names((await deps.exec([ENV_BIN], { ONLY: `1` })).stdout)).toEqual([`ONLY`])
+    const ended = await deps.exec(DEAF, { PATH: `/usr/bin:/bin` }, AbortSignal.timeout(1000))
+    expect(ended.success).toBe(false)
+    expect(ended.signal).toBe(`SIGKILL`)
   })
 })
 

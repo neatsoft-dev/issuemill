@@ -30,7 +30,7 @@ export const PUSH_MS = 900_000
 /** How long one run of a repository's generator may take. */
 export const REGENERATE_MS = 600_000
 /** How long `timeout` waits after its SIGTERM before it kills the command's process group. */
-const KILL_AFTER_S = 5
+export const KILL_AFTER_S = 5
 /** The time past a step's deadline its call still waits for, before it answers without it. */
 const GRACE_MS = 10_000
 /** The most `deno install` runs one change spends on getting {@link LOCK} to settle. */
@@ -66,13 +66,18 @@ export function scratchEnv(env: EnvReader, argv: readonly string[]): Record<stri
 }
 
 /**
- * The host's {@link ScratchRun}: `runCommand` through `spawn`, which must start the child with
- * exactly the env it is handed and nothing inherited (`clearEnvSpawner` in
- * `infra/scripts/engine-run.ts`), with {@link scratchEnv} of `env` as that env.
+ * The host's {@link ScratchRun}: `runCommand` with {@link scratchEnv} of `env` as the child's whole
+ * env, nothing inherited. Only a test hands a `spawn`.
  */
-export function scrubbedRun(env: EnvReader, spawn: CommandSpawner): ScratchRun {
+export function scrubbedRun(env: EnvReader, spawn?: CommandSpawner): ScratchRun {
   return (argv, { signal, cwd }) =>
-    runCommand(argv, { signal, ...(cwd ? { cwd } : {}), env: scratchEnv(env, argv), spawn })
+    runCommand(argv, {
+      signal,
+      ...(cwd ? { cwd } : {}),
+      env: scratchEnv(env, argv),
+      clearEnv: true,
+      ...(spawn ? { spawn } : {}),
+    })
 }
 
 /** The files the work reads and writes, as `runtimeFileSystem` gives them. */
@@ -241,7 +246,7 @@ export async function settleLock(ports: ScratchPorts, steps: Steps, dir: string)
   let before = await ports.files.readText(join(dir, LOCK))
   let settled = false
   for (let round = 0; round < LOCK_ROUNDS && !settled; round++) {
-    await steps.step(`refreshing the lock`, [`deno`, `install`], INSTALL_MS, dir)
+    await boundedStep(steps, `refreshing the lock`, [`deno`, `install`], INSTALL_MS, dir)
     const after = await ports.files.readText(join(dir, LOCK))
     settled = after === before
     before = after
@@ -249,7 +254,7 @@ export async function settleLock(ports: ScratchPorts, steps: Steps, dir: string)
   if (!settled) {
     throw new StepStop(`the lock did not settle after ${LOCK_ROUNDS} runs of deno install`)
   }
-  await steps.step(`checking the lock`, [`deno`, `install`, `--frozen`], INSTALL_MS, dir)
+  await boundedStep(steps, `checking the lock`, [`deno`, `install`, `--frozen`], INSTALL_MS, dir)
 }
 
 /**

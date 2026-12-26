@@ -124,7 +124,7 @@ an upgrade runs.
    cannot be fetched, it stops here and nothing was changed.
 2. On the engine's host, holds what writes to the database outside Compose
    (`infra/scripts/engine-writers.ts`): it stops the engine's active timers, then the dispatcher and
-   the chat starter (the dispatcher may take 5 minutes to finish its pass), waits up to 15 minutes
+   the chat starter (the dispatcher may take 25 minutes to finish its work), waits up to 15 minutes
    for the timers' jobs to end (one may be a deploy, so none is stopped), then freezes each run with
    `systemctl --user freeze`. A run that is just starting or ending is waited for, up to 15 minutes
    more. If any of this fails, or takes too long, the hold is undone and the run ends with "Nothing
