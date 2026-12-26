@@ -35,6 +35,12 @@ export interface SlackInstalls {
    * @throws CryptoError when the stored token does not open.
    */
   openToken(userId: number, id: string): Promise<string | null>
+  /**
+   * Whether the workspace's row holds this very bot token.
+   *
+   * @throws CryptoError when the stored token does not open.
+   */
+  holdsToken(teamId: string, token: string): Promise<boolean>
   /** Deletes the person's install `id`. */
   remove(userId: number, id: string): Promise<boolean>
   /** Deletes the workspace's install: the app was uninstalled. */
@@ -74,6 +80,13 @@ export function createSlackInstalls(
         FROM slack_installs WHERE id = ${id} AND user_id = ${userId}
       `
       return row ? await cipher.decrypt(row.sealed, contextOf(row.team)) : null
+    },
+
+    holdsToken: async (teamId, token) => {
+      const [row] = await sql<{ sealed: string }[]>`
+        SELECT bot_token_encrypted AS sealed FROM slack_installs WHERE team_id = ${teamId}
+      `
+      return row ? await cipher.decrypt(row.sealed, contextOf(teamId)) === token : false
     },
 
     remove: async (userId, id) =>

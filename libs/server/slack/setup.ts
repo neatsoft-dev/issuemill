@@ -30,12 +30,14 @@ export interface SlackSetup {
 }
 
 /**
- * The setup, or `null` when all four variables are unset or blank.
+ * The setup, or `null` when all four variables are unset or blank. `webAppUrl` is the web app's
+ * address, which Slack sends the browser back to.
  *
- * @throws Error naming the variable when some are set but this one is not, or when
- *   `SLACK_TOKEN_KEY` is not 64 hex characters: an app that cannot run stops the process at start.
+ * @throws Error naming the variable when some are set but this one is not, when
+ *   `SLACK_TOKEN_KEY` is not 64 hex characters, or when `webAppUrl` is not https: an app that
+ *   cannot run stops the process at start.
  */
-export function readSlackSetup(env: EnvReader): SlackSetup | null {
+export function readSlackSetup(env: EnvReader, webAppUrl: string): SlackSetup | null {
   const [clientId, clientSecret, signingSecret, tokenKey] = NAMES.map((name) =>
     env.get(name)?.trim() ?? ``
   )
@@ -45,6 +47,11 @@ export function readSlackSetup(env: EnvReader): SlackSetup | null {
   if (missing) throw new Error(`${missing} must be set with the other SLACK_* variables`)
   if (!isHexKey(tokenKey)) {
     throw new Error(`SLACK_TOKEN_KEY must be 64 hex characters (openssl rand -hex 32)`)
+  }
+  if (!webAppUrl.startsWith(`https://`)) {
+    throw new Error(
+      `Slack needs an https web app address, and ENV=dev makes it http: set ENV=prod, or leave the SLACK_* variables empty`,
+    )
   }
   return { clientId, clientSecret, signingSecret, cipher: CryptoService.fromHexKey(tokenKey) }
 }

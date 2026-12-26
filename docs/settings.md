@@ -256,7 +256,8 @@ routes answer 404. Register `https://<DOMAIN>/api/auth/google/callback`, or `/gi
 
 ## Slack
 
-All four empty turn the Slack app off; some set but not all stop the API at start.
+All four empty turn the Slack app off; some set but not all stop the API at start. So does setting
+them with `ENV=dev`, because the web app's address is then `http` and the install needs `https`.
 
 | Variable               | What it does                                                                   | Guide             |
 | ---------------------- | ------------------------------------------------------------------------------ | ----------------- |

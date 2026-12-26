@@ -319,6 +319,26 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
       ORDER BY created_at, id`,
   },
   {
+    // The bot token is left out, sealed as it is: it is a secret.
+    name: `slack_installs`,
+    columns: [
+      `id`,
+      `teamId`,
+      `teamName`,
+      `appId`,
+      `botUserId`,
+      `scopes`,
+      `channelId`,
+      `createdAt`,
+      `updatedAt`,
+    ],
+    rows: (sql, userId) =>
+      sql`SELECT id, team_id, team_name, app_id, bot_user_id, scopes, channel_id, created_at,
+        updated_at
+      FROM slack_installs WHERE user_id = ${userId}
+      ORDER BY created_at, id`,
+  },
+  {
     name: `data_exports`,
     columns: [`id`, `requestedAt`, `readyAt`, `expiresAt`],
     rows: (sql, userId) =>

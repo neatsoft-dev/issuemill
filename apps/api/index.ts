@@ -656,7 +656,7 @@ app.route(
 app.route("/webhooks/telegram", createTelegramWebhookRoute(telegram?.webhook ?? null))
 // The Slack app (docs/slack.md): off without its four SLACK_* variables, and then nothing here
 // calls Slack. A setting that cannot work stops the API now, not at the first install.
-const slackSetup = readSlackSetup(processEnv)
+const slackSetup = readSlackSetup(processEnv, config.webAppUrl)
 const slackNote = slackOffNote(slackSetup)
 if (slackNote) log(slackNote)
 const slack = slackSetup

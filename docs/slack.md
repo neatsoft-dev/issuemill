@@ -14,13 +14,20 @@ install on the server, the stored install and its removal. Connecting from the d
 - `GET /api/slack/oauth`: Slack sends the browser back here. The API takes the `state` out of
   Valkey in one step, so a second callback with it is refused, checks it belongs to the same
   person, trades the code for the bot token and stores the install. The browser always lands on
-  `/profile?slack=installed`, `cancelled` or `failed`.
+  `/profile?slack=installed`, `cancelled` or `failed`. When the API cannot store a token,
+  because the save failed or the install is on a whole Enterprise organization and names no
+  workspace, it asks Slack once to revoke it, and the browser lands on `failed`. If Slack does not
+  revoke it, the API logs that and does not try again, so the token stays valid until someone
+  removes the app in Slack. When the save of a reinstall fails, the older row stays. If that row
+  holds the same token, nothing is revoked and the older install keeps working. If the row cannot
+  be read, the API asks Slack to revoke the token.
 - `DELETE /api/slack/:id`: the person disconnects. The API asks Slack to revoke the token
   (`auth.revoke`), then deletes the install whatever Slack answered.
 - `POST /api/webhooks/slack`: Slack's events. Every call must carry a valid Slack signature
-  (checked over the body, at most 1 MiB, with a timestamp at most 5 minutes off). `app_uninstalled`
-  deletes the workspace's install; `tokens_revoked` deletes it when its bot is among the revoked.
-  Other events are answered and dropped.
+  (checked over the body, at most 1 MiB, with a timestamp at most 5 minutes off). A larger body
+  answers 413, and one that sends nothing for ten seconds answers 408. `app_uninstalled` deletes the
+  workspace's install; `tokens_revoked` deletes it when its bot is among the revoked. Other events
+  are answered and dropped.
 
 The app asks for two scopes: `chat:write` to post and `channels:read` to list channels.
 
@@ -33,7 +40,8 @@ the same workspace replaces the row.
 
 The token is encrypted with AES-GCM under `SLACK_TOKEN_KEY`, with `slack_installs:<team id>` as
 context, so a ciphertext copied onto another row does not open. No answer and no log line carries
-the token. Deleting the person deletes their installs.
+the token. Deleting the person deletes their installs. A person's
+[data export](data-export.md) lists the installs they made, without the token.
 
 ## Create the Slack app once
 
@@ -58,5 +66,6 @@ the token. Deleting the person deletes their installs.
 
 All four empty turn the app off: the routes answer 404 (401 without a session) and the API logs
 one line at start. Some set but not all, or a key that is not 64 hex characters, stops the API
-at start with the variable's name. Changing `SLACK_TOKEN_KEY` makes every stored token
-unreadable: each workspace then installs again.
+at start with the variable's name. So does the app being on with `ENV=dev`: the web app's address
+is then `http`, and the install needs an `https` one to send the browser back to. Changing
+`SLACK_TOKEN_KEY` makes every stored token unreadable: each workspace then installs again.

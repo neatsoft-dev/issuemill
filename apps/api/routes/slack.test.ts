@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { encodeHex } from "@std/encoding/hex"
 import { Hono, type MiddlewareHandler } from "hono"
 import { CryptoError, CryptoErrorCode, CryptoService } from "@spy4x/server/crypto"
@@ -46,6 +47,8 @@ const EXCHANGED = {
   team: { id: `T1`, name: `Acme` },
 }
 
+const REVOKED = { ok: true, revoked: true }
+
 /** A KV with `set` and an atomic `take`, as the Redis one. */
 function fakeKv() {
   const values = new Map<string, string>()
@@ -69,6 +72,7 @@ function fakeInstalls(open: () => Promise<string> = () => Promise.resolve(TOKEN)
     save: (install) => (saved.push(install), Promise.resolve()),
     openToken: (userId, id) =>
       present && userId === 7 && id === INSTALL_ID ? open() : Promise.resolve(null),
+    holdsToken: () => Promise.resolve(false),
     remove: (userId, id) => {
       removed.push([`remove`, userId, id])
       const gone = present && userId === 7 && id === INSTALL_ID
@@ -86,12 +90,16 @@ interface Options {
   auth?: APIContext["Variables"]["auth"]
   answers?: Record<string, unknown>
   open?: () => Promise<string>
+  save?: SlackInstalls["save"]
+  holdsToken?: SlackInstalls["holdsToken"]
 }
 
 function setUp({ on = true, auth = buildAuthData({ user: { id: 7 } }), ...rest }: Options = {}) {
   const slack = fakeSlack(rest.answers ?? { "oauth.v2.access": EXCHANGED })
   const kv = fakeKv()
   const store = fakeInstalls(rest.open)
+  if (rest.save) store.installs.save = rest.save
+  if (rest.holdsToken) store.installs.holdsToken = rest.holdsToken
   const logged: string[] = []
   const app: SlackApp = {
     setup: {
@@ -181,6 +189,7 @@ describe(`the Slack install callback`, () => {
       scopes: `chat:write,channels:read`,
       token: TOKEN,
     }])
+    expect(slack.calls.map((call) => call.method)).toEqual([`oauth.v2.access`])
     expect(new URLSearchParams(slack.calls[0].body).get(`redirect_uri`))
       .toBe(`${WEB_APP_URL}/api/slack/oauth`)
   })
@@ -276,6 +285,91 @@ describe(`the Slack install callback`, () => {
     expect(response.headers.get(`location`)).toBe(profile(`failed`))
     expect(saved).toEqual([])
     expect(logged.join(`\n`)).not.toContain(TOKEN)
+  })
+
+  it(`revokes the token of an install on a whole Enterprise organization, which is never stored`, async () => {
+    const { api, slack, logged } = setUp({
+      answers: { "oauth.v2.access": { ...EXCHANGED, team: null }, "auth.revoke": REVOKED },
+    })
+    const state = await start(api)
+
+    await get(api, `/slack/oauth?code=c1&state=${state}`)
+
+    expect(slack.calls.map((call) => call.method)).toEqual([`oauth.v2.access`, `auth.revoke`])
+    expect(slack.calls[1].headers.get(`authorization`)).toBe(`Bearer ${TOKEN}`)
+    expect(logged).toHaveLength(1)
+  })
+
+  it(`revokes the token and answers "failed" when the install cannot be saved, logging only a code`, async () => {
+    for (
+      const [error, logs] of [
+        [Object.assign(new Error(`row holds ${TOKEN}`), { code: `23503` }), `23503`],
+        [new TypeError(`row holds ${TOKEN}`), `TypeError`],
+      ] as const
+    ) {
+      const { api, slack, logged } = setUp({
+        answers: { "oauth.v2.access": EXCHANGED, "auth.revoke": REVOKED },
+        save: () => Promise.reject(error),
+      })
+      const state = await start(api)
+
+      const response = await get(api, `/slack/oauth?code=c1&state=${state}`)
+
+      expect(response.status).toBe(302)
+      expect(response.headers.get(`location`)).toBe(profile(`failed`))
+      expect(slack.calls.map((call) => call.method)).toEqual([`oauth.v2.access`, `auth.revoke`])
+      expect(slack.calls[1].headers.get(`authorization`)).toBe(`Bearer ${TOKEN}`)
+      expect(logged).toEqual([`error: a Slack install was not saved: ${logs}`])
+    }
+  })
+
+  it(`keeps the token of a failed reinstall when the workspace's row holds that same token`, async () => {
+    const asked: string[][] = []
+    const { api, slack } = setUp({
+      answers: { "oauth.v2.access": EXCHANGED, "auth.revoke": REVOKED },
+      save: () => Promise.reject(new Error(`down`)),
+      holdsToken: (...args) => (asked.push(args), Promise.resolve(true)),
+    })
+    const state = await start(api)
+
+    const response = await get(api, `/slack/oauth?code=c1&state=${state}`)
+
+    expect(response.headers.get(`location`)).toBe(profile(`failed`))
+    expect(asked).toEqual([[`T1`, TOKEN]])
+    expect(slack.calls.map((call) => call.method)).toEqual([`oauth.v2.access`])
+  })
+
+  it(`revokes the token of a failed save when the workspace's row cannot be read`, async () => {
+    const { api, slack } = setUp({
+      answers: { "oauth.v2.access": EXCHANGED, "auth.revoke": REVOKED },
+      save: () => Promise.reject(new Error(`down`)),
+      holdsToken: () => Promise.reject(new Error(`down`)),
+    })
+    const state = await start(api)
+
+    const response = await get(api, `/slack/oauth?code=c1&state=${state}`)
+
+    expect(response.headers.get(`location`)).toBe(profile(`failed`))
+    expect(slack.calls.map((call) => call.method)).toEqual([`oauth.v2.access`, `auth.revoke`])
+  })
+
+  it(`answers "failed" and logs both failures when neither the save nor the revoke works`, async () => {
+    for (const answer of [{ ok: false, error: `invalid_auth` }, new TypeError(`down ${TOKEN}`)]) {
+      const { api, logged } = setUp({
+        answers: { "oauth.v2.access": EXCHANGED, "auth.revoke": answer },
+        save: () => Promise.reject(new Error(`row holds ${TOKEN}`)),
+      })
+      const state = await start(api)
+
+      const response = await get(api, `/slack/oauth?code=c1&state=${state}`)
+
+      expect(response.headers.get(`location`)).toBe(profile(`failed`))
+      expect(logged).toEqual([
+        `error: a Slack install was not saved: Error`,
+        expect.stringContaining(`error: Slack did not revoke a token: `),
+      ])
+      expect(logged.join(`\n`)).not.toContain(TOKEN)
+    }
   })
 
   it(`sends a person whose session is gone or lacks its second factor to the profile, not JSON`, async () => {
@@ -393,6 +487,51 @@ describe(`Slack's events`, () => {
     const body = `x`.repeat(1024 * 1024 + 1)
     expect((await post(api, body, {})).status).toBe(413)
     expect(removed).toEqual([])
+  })
+
+  const postStream = (api: Hono<APIContext>, body: ReadableStream<Uint8Array>) =>
+    api.request(`${API_URL}/webhooks/slack`, { method: `POST`, body })
+
+  it(`answers 408 once a body has sent nothing for ten seconds, and lets it go`, async () => {
+    using time = new FakeTime()
+    const { api, removed } = setUp()
+    let cancelled = false
+    let status: number | undefined
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new TextEncoder().encode(`{`)),
+      cancel: () => {
+        cancelled = true
+      },
+    })
+    const answer = Promise.resolve(postStream(api, body)).then((response) => {
+      status = response.status
+      return response
+    })
+
+    await time.tickAsync(9_999)
+    expect(status).toBeUndefined()
+    await time.tickAsync(1)
+
+    const response = await answer
+    expect(response.status).toBe(408)
+    expect(await response.json()).toMatchObject({ error: { code: `bad_request` } })
+    expect(cancelled).toBe(true)
+    expect(removed).toEqual([])
+  })
+
+  it(`leaves a body that breaks for another reason to the app's error handler`, async () => {
+    const { api } = setUp()
+    const broken = new Error(`connection lost`)
+    const errors: unknown[] = []
+    api.onError((error, c) => (errors.push(error), c.body(null, 500)))
+
+    const response = await postStream(
+      api,
+      new ReadableStream({ start: (controller) => controller.error(broken) }),
+    )
+
+    expect(response.status).toBe(500)
+    expect(errors).toEqual([broken])
   })
 
   it(`refuses a missing, wrong or stale signature and deletes nothing`, async () => {

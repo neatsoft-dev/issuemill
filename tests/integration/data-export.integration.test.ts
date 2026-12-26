@@ -45,6 +45,7 @@ const SECRETS = {
   pushKey: `push-p256dh-secret`,
   pushEndpoint: `https://push.example.com/send/endpoint-secret`,
   subscriberKey: `subscriber-unsubscribe-key`,
+  slackToken: `sealed-slack-bot-token`,
 }
 
 /** A fake store that keeps what it was given. */
@@ -108,6 +109,20 @@ async function signInRows(sql: postgres.Sql, userId: number, groupId: string) {
     INSERT INTO subscribers (list_id, email, key, subscribed_at)
     VALUES ('news', ${email}, ${SECRETS.subscriberKey}, now())
   `
+  await slackInstall(sql, userId, `T-mine`)
+}
+
+/** An install of the Slack app on workspace `teamId`, its sealed token from {@link SECRETS}. */
+async function slackInstall(sql: postgres.Sql, userId: number, teamId: string) {
+  const id = uuidV7()
+  await sql`
+    INSERT INTO slack_installs (id, user_id, team_id, team_name, app_id, bot_user_id, scopes,
+      channel_id, bot_token_encrypted, created_at, updated_at)
+    VALUES (${id}, ${userId}, ${teamId}, ${`Workspace ${teamId}`}, 'A1', 'B1',
+      'chat:write,channels:read', 'C1', ${SECRETS.slackToken}, '2026-10-20T08:00:00Z',
+      '2026-10-21T08:00:00Z')
+  `
+  return id
 }
 
 /** The ZIP's files as text, a byte-order mark kept. */
@@ -263,8 +278,16 @@ Deno.test("data export: holds no secret, token, hash or key, nor another person'
       .toEqual([])
     // Each section still held the person's row, so the check above read real data.
     const data = JSON.parse(files[`data.json`]).sections
-    for (const name of [`sign_in_methods`, `sessions`, `push_devices`, `newsletters`]) {
-      expect({ name, rows: data[name].length }).toEqual({ name, rows: 1 })
+    for (
+      const name of [
+        `sign_in_methods`,
+        `sessions`,
+        `push_devices`,
+        `newsletters`,
+        `slack_installs`,
+      ]
+    ) {
+      expect({ name, rows: data[name]?.length }).toEqual({ name, rows: 1 })
     }
     // The personal token, then the approval of an OAuth client.
     expect(data.api_tokens.map((row: { oauthClientId: string | null }) => row.oauthClientId))
@@ -291,6 +314,34 @@ Deno.test("data export: lists the person's linked Telegram account and when it w
     expect(data.sign_in_methods.map((row: { method: string }) => row.method)).toEqual([`password`])
     expect(files[`telegram.csv`].split(`\r\n`)[0]).toBe(`﻿telegramUserId,linkedAt`)
     expect(Object.values(files).join(`\n`)).not.toContain(`900000002`)
+  })
+})
+
+Deno.test("data export: lists the Slack installs the person made, never the token or another person's install", async () => {
+  await withSchema(async (sql) => {
+    const { editor, owner, stranger } = await team(sql)
+    const mine = await slackInstall(sql, editor, `T-mine`)
+    await slackInstall(sql, owner, `T-owner`)
+
+    const files = unzip(await buildDataExport(sql, editor, new Date()))
+
+    expect(JSON.parse(files[`data.json`]).sections.slack_installs).toEqual([{
+      id: mine,
+      teamId: `T-mine`,
+      teamName: `Workspace T-mine`,
+      appId: `A1`,
+      botUserId: `B1`,
+      scopes: `chat:write,channels:read`,
+      channelId: `C1`,
+      createdAt: `2026-10-20T08:00:00.000Z`,
+      updatedAt: `2026-10-21T08:00:00.000Z`,
+    }])
+    const text = Object.values(files).join(`\n`)
+    expect(text).not.toContain(`T-owner`)
+    expect(text).not.toContain(SECRETS.slackToken)
+    // A person who installed it nowhere still gets the section, empty.
+    const none = unzip(await buildDataExport(sql, stranger, new Date()))
+    expect(JSON.parse(none[`data.json`]).sections.slack_installs).toEqual([])
   })
 })
 

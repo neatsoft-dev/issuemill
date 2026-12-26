@@ -62,6 +62,9 @@ Deno.test(`slack installs: a reinstall of the same workspace replaces its row an
 
     await installs.save(install(first))
     const [before] = await rows(sql)
+    expect(await installs.holdsToken(`T1`, `xoxb-first`)).toBe(true)
+    expect(await installs.holdsToken(`T1`, `xoxb-new`)).toBe(false)
+    expect(await installs.holdsToken(`T2`, `xoxb-first`)).toBe(false)
     await installs.save(install(second, { token: `xoxb-new`, botUserId: `B2` }))
     const after = await rows(sql)
 

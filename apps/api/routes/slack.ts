@@ -6,7 +6,11 @@ import {
   slackInstallUrl,
   verifySlackRequest,
 } from "@spy4x/integrations/slack"
-import { PayloadTooLargeError, readBoundedBody } from "@spy4x/net/bounded-body"
+import {
+  BodyReadTimeoutError,
+  PayloadTooLargeError,
+  readBoundedBody,
+} from "@spy4x/net/bounded-body"
 import { randomBase64Url } from "@spy4x/platform/tokens"
 import { isUuid } from "@spy4x/platform/universal/uuid"
 import { CryptoError } from "@spy4x/server/crypto"
@@ -63,6 +67,8 @@ const stateKey = (state: string) => `slack:install:${state}`
  * - `GET /install` keeps a single-use `state` for the person and sends the browser to Slack.
  * - `GET /oauth` is where Slack sends the browser back. It takes the `state` out of the KV, so a
  *   second callback with it finds none, trades the code for the bot token and stores the install.
+ *   For a token it cannot store (the save failed, or an Enterprise organization install names no
+ *   workspace) it asks Slack once to revoke it, unless the workspace's row holds that same token.
  *   Every outcome is a redirect to `/profile?slack=<installed|cancelled|failed>`, never JSON.
  * - `DELETE /:id` disconnects: revokes the token with Slack, then deletes the install whatever
  *   Slack answered. `{ disconnected }`; 404 for an install that is not the person's.
@@ -119,17 +125,28 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
       // An install on a whole Enterprise organization names no workspace to post in.
       if (!team) {
         slack.log(`error: a Slack install named no workspace (an Enterprise organization install)`)
+        await revoke(slack, access_token)
         return toProfile(c, `failed`)
       }
-      await slack.installs.save({
-        userId,
-        teamId: team.id,
-        teamName: team.name ?? null,
-        appId: app_id,
-        botUserId: bot_user_id,
-        scopes: scope,
-        token: access_token,
-      })
+      try {
+        await slack.installs.save({
+          userId,
+          teamId: team.id,
+          teamName: team.name ?? null,
+          appId: app_id,
+          botUserId: bot_user_id,
+          scopes: scope,
+          token: access_token,
+        })
+      } catch (error) {
+        // Never the message: a database error's can quote the row.
+        const { code, name } = error as { code?: unknown; name?: unknown }
+        slack.log(`error: a Slack install was not saved: ${code ?? name}`)
+        // A reinstall can bring the token the workspace's row already holds, which still works.
+        const held = await slack.installs.holdsToken(team.id, access_token).catch(() => false)
+        if (!held) await revoke(slack, access_token)
+        return toProfile(c, `failed`)
+      }
       return toProfile(c, `installed`)
     })
     .delete(
@@ -170,7 +187,8 @@ async function revoke(slack: SlackApp, token: string): Promise<void> {
 
 /**
  * Slack's Events API, mounted at `/api/webhooks/slack`. It takes no session: Slack's signature is
- * the only proof, checked over the raw body (read under 1 MiB) before it is parsed.
+ * the only proof, checked over the raw body before it is parsed. A body over 1 MiB answers 413, and
+ * one that sends nothing for ten seconds answers 408.
  * `url_verification` answers the challenge; `app_uninstalled` deletes the workspace's install, and
  * `tokens_revoked` deletes it when its bot is among the revoked. Both are safe to receive again.
  * Any other event answers 200 and changes nothing. 404 while the app is off.
@@ -182,6 +200,9 @@ export function createSlackWebhookRoute(slack: SlackApp | null): Hono<APIContext
     try {
       raw = await readBoundedBody(c.req.raw, { maxBytes: EVENT_MAX_BYTES })
     } catch (error) {
+      if (error instanceof BodyReadTimeoutError) {
+        return errorResponse(c, `bad_request`, { message: `The event stalled`, status: 408 })
+      }
       if (!(error instanceof PayloadTooLargeError)) throw error
       return errorResponse(c, `bad_request`, { message: `The event is too large`, status: 413 })
     }
