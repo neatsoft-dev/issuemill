@@ -4,6 +4,8 @@ import { expect } from "@std/expect"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
 import { causeKey, sqlStandstillStore } from "@server/engine-queue/+lib.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { addEvent } from "@server/engine-runs/store.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { engineGroup, onAccount } from "./engine-groups.ts"
 
@@ -119,6 +121,12 @@ Deno.test(`the slot runs read lead runs of both run tables, running or started s
     // The old engine's: one running, one finished too long ago.
     await oldRun(`blog`, 3, `running`, ago(10 * HOUR))
     await oldRun(`blog`, 3, `done`, ago(10 * HOUR))
+    // A start that failed leaves a failed row with no End event: no run. One that ran and then
+    // failed has its End event.
+    await ownRun(`acme/shop#5`, 3, RunStatus.Failed, ago(HOUR))
+    await ownRun(`acme/shop#6`, 3, RunStatus.Failed, ago(HOUR))
+    const [ran] = await sql<{ id: string }[]>`SELECT id FROM runs WHERE issue = 'acme/shop#6'`
+    await addEvent(sql, ran.id, RunEventKind.End, `failed`, ago(HOUR))
     const runs = await store.slotRuns(ago(2 * HOUR))
     const seen = runs.map((r) => [r.project, r.issue, r.running]).sort((a, b) =>
       String(a[1]).localeCompare(String(b[1]))
@@ -126,6 +134,7 @@ Deno.test(`the slot runs read lead runs of both run tables, running or started s
     expect(seen).toEqual([
       [`shop`, `acme/shop#1`, false],
       [`shop`, `acme/shop#2`, true],
+      [`shop`, `acme/shop#6`, false],
       [`blog`, null, true],
     ])
   })

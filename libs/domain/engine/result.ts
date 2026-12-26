@@ -52,7 +52,7 @@ export function parseDecision(value: unknown): Decision | null {
 const Status = type(`'done' | 'parked' | 'blocked' | 'waiting' | 'failed'`)
 const Text = type(`string`)
 const NullableText = type(`string | null`)
-const Merge = type({ pr: `string`, head: `string`, "after?": `string` })
+const Merge = type({ pr: `string`, head: `string`, "after?": `string`, "release?": `string` })
 const Watch = type({ pipeline: `string`, "after?": `string` })
 /** A relation a planning run proposed; its `reason` is read by each reader as it likes. */
 const Relation = type({ from: filled, to: filled, kind: filled, "reason?": `unknown` })

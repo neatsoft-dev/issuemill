@@ -20,8 +20,6 @@ export const EMPTY_PARK_HOLD_MAX_MS = 24 * 3600_000
 export const EMPTY_PARK_RUNS = 6
 /** The idle hold `agent-run stop --project` sets: it never ends on its own. */
 export const HOLD_UNTIL_UNPAUSED = `9999-12-31T23:59:59.999Z`
-/** Words in a park's summary or handoff that name a tag or a release: a step that moves on its own. */
-export const RELEASE_WORDS = /\b(tag(ged|s)?|releases?|released|v\d+\.\d+\.\d+)\b/i
 
 /** A `merge` entry the old `parseMerges` keeps: a pull request of the owner's and a full commit. */
 const Merge = type({
@@ -57,8 +55,8 @@ const prsOf = (result: unknown): unknown[] => {
 }
 
 /**
- * Whether a run parked with nothing to show: no PR, no valid merge or pipeline watch for the tick
- * to wait on, and no tag or release named in its summary or handoff. A PR counts only when the
+ * Whether a run parked with nothing to show: no PR, and no valid merge or pipeline watch for the
+ * tick to wait on; what its summary or handoff says does not count. A PR counts only when the
  * issue's `previous` ended run did not list it: a PR named again with no merge or watch stored is
  * no new work (a run that keeps pushing to one open PR normally stores a merge or watch). A `null`
  * result reads as `{}`, as the old `JSON.parse(result ?? '{}')`, and fields are read from any
@@ -72,8 +70,7 @@ export function emptyPark(
   const result = (run.result ?? {}) as Record<string, unknown>
   const seen = prsOf(previous?.result)
   const prs = prsOf(result).filter((pr) => !seen.includes(pr))
-  return !prs.length && !anyValid(result.merge, Merge) && !anyValid(result.watch, Watch) &&
-    !RELEASE_WORDS.test(`${result.summary ?? ``}\n${result.handoff ?? ``}`)
+  return !prs.length && !anyValid(result.merge, Merge) && !anyValid(result.watch, Watch)
 }
 
 /**

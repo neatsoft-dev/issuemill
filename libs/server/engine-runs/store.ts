@@ -92,7 +92,7 @@ export async function runningRuns(sql: postgres.Sql): Promise<Run[]> {
 
 /** Records one event of run `id`; `detail` is cut to {@link DETAIL_MAX}. */
 export async function addEvent(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   id: string,
   kind: RunEventKind,
   detail: string,

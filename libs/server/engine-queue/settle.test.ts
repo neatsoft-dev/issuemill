@@ -14,6 +14,7 @@ import {
   RUN_MERGES_MAX,
   RUN_WATCHES_MAX,
   settlement,
+  watchesWithoutAfter,
 } from "./settle.ts"
 
 const ISSUE = `acme/seed#7`
@@ -399,6 +400,27 @@ Deno.test(`the longest list of watches keeps the first entries, each step cut to
   const kept = parseWatches(watches)
   expect(kept.length).toBe(RUN_WATCHES_MAX)
   expect(kept[0].after?.length).toBe(TEXT_MAX)
+})
+
+Deno.test(`each watch without steps is named, and one with steps is not`, () => {
+  expect(watchesWithoutAfter([
+    { pipeline: `${PIPELINE}0` },
+    { pipeline: `${PIPELINE}1`, after: `  ` },
+    { pipeline: `${PIPELINE}2`, after: null },
+    WATCH,
+    { after: null, pipeline: { toString: 1 } },
+    null,
+  ])).toEqual([`${PIPELINE}0`, `${PIPELINE}1`, `${PIPELINE}2`, `(no pipeline)`, `(no pipeline)`])
+  expect(watchesWithoutAfter({ pipeline: PIPELINE })).toEqual([])
+  expect(watchesWithoutAfter(undefined)).toEqual([])
+})
+
+Deno.test(`the longest list of watches without steps is named up to the limit, each name cut`, () => {
+  const named = watchesWithoutAfter(
+    Array.from({ length: 1_000 }, () => ({ pipeline: `a`.repeat(10_000) })),
+  )
+  expect(named.length).toBe(RUN_WATCHES_MAX)
+  expect(named[0].length).toBe(240)
 })
 
 const TREES = [`/w/fix/a`, `/w/fix/b`]

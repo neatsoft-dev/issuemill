@@ -517,8 +517,8 @@ Any other database error still fails the whole pass, which starts nothing.
      `its project is held until <ISO time>`, or `until unpaused`); else its last ended runs (up to
      6, any name or mode, newest first; for a live project's issue the own `runs` only) parked
      with nothing done: no PR it did not list before (a PR the
-     issue's previous ended run listed too counts as nothing), no valid merge or pipeline
-     watch in the answer, and no tag or release named in its summary or handoff. `n` such parks in
+     issue's previous ended run listed too counts as nothing), and no valid merge or pipeline
+     watch in the answer. `n` such parks in
      a row hold it 1 hour, doubled for each further one, at most 24 hours, after the newest ended
      (reason `parked with nothing done, held until <ISO time>`). The times are UTC, where the old
      journal shows the host's local time;
@@ -2403,6 +2403,8 @@ one.
   ended only for that (`no queued item`, or `<n> queued item(s) skipped, none started`; a pause,
   the ceiling or a load hold sends nothing). One push of kind ask names the three most frequent
   reasons with their counts. It is sent once; a pass that starts a run of a live project clears it.
+  A pass whose every decided start of a live project failed neither sends nor clears it: the
+  [standstill push](#standstill-pushes) covers starts that keep failing.
   An item skipped because its project is held (`its project is held …`) does not count as held:
   the idle hold sent its own push, and a `stop --project` hold is the owner's.
 - **CI backlog stuck:** the CI backlog (`ci-pending`) has held the pass for an hour and its count
@@ -2468,8 +2470,14 @@ of 0 has none), and no lead or planning run of its projects runs, in either run 
 `engine_standstills`, from the first pass that saw it until a pass that does not, or one that sees
 a lead run of the group started since; a group has one open stretch at most.
 
-The stretch's cause is the pass's stop (a pause, the ceiling, a load hold such as CPU pressure),
-else the reason the tick gave most often for the group's queued items. Causes are compared with
+A start the pass decided counts only when it happened. The starter answers each one that did not: a
+refused guard or brief, a lost claim or a row that is gone, no room, or a start that failed or
+threw. When every start decided for a group failed so, the group stands still. A failed start
+leaves a `runs` row of status failed with no `End` event, which is no run.
+
+The stretch's cause is, when every decided start of the group failed, the reason of the first one,
+all such reasons counting as one cause; else the pass's stop (a pause, the ceiling, a load hold
+such as CPU pressure), else the reason the tick gave most often for the group's queued items. Causes are compared with
 their numbers left out, so "2 of 3 lead runs" and "3 of 3 lead runs" are one; a new cause is a new
 row of `engine_standstill_causes`, so the stretch keeps each cause in order with when it began.
 
@@ -2614,8 +2622,11 @@ reason at 65,536 characters, `waits_on` at 20 different references of at most 24
 `merge` and `watch` at 20 entries each. A `watch` entry is kept only when its address is
 a pipeline on the engine's own Woodpecker server (`<ENGINE_WOODPECKER_URL>/repos/<id>/pipeline/<n>`; none without the setting),
 the only host its token is sent to, and its `after` holds something; the address is rebuilt from its
-id and number, and each entry starts its 3-hour clock (`pendingSince`) at the settle. Every other end
-clears the watches. One handoff costs at most 20 `gh` calls per tick for its pending checks.
+id and number, and each entry starts its 3-hour clock (`pendingSince`) at the settle. The settle of a
+park also records, in its transaction, a note on the run for each `watch` entry whose `after` is
+missing or blank (`error: watch on <pipeline> has no after…`, at most 20), since that pipeline is
+not watched; the run's page shows it. Every other end clears the watches. One handoff costs at most
+20 `gh` calls per tick for its pending checks.
 
 `deno task engine:tick` records the same decisions and never starts a run or merges a PR.
 
@@ -2691,9 +2702,10 @@ is one, and the marker `<!-- owner-note <answer id> -->`. The labels are `p2-hig
 note is filed without labels.
 
 Each note takes one short transaction that locks its row while it is live and not yet commented.
-It first searches the repository for an issue of the owner's whose body holds the marker; only the
-answer's id goes into that search, never the owner's text. A found issue means a pass crashed
-after its create: it is taken and nothing is filed. Otherwise the title and body go through the
+It first looks for an issue of the owner's whose body holds the marker: in the repository's newest
+100 issues, open or closed, because GitHub's search lags behind an issue just created, then by a
+search. Only the answer's id goes into that search, never the owner's text. A found issue means a
+pass crashed after its create: it is taken and nothing is filed. Otherwise the title and body go through the
 secret scan, then `gh issue create`. Then `ask_answers.commented_at` is set, so Undo refuses it, as
 it does a posted answer: the issue is public.
 

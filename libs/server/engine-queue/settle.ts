@@ -12,8 +12,8 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import { readRunResult, RunMode } from "@domain/engine"
 import { isOwnRef } from "@server/engine-settings/install.ts"
-import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
-import { saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
+import { type Run, RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { addEvent, saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import type { Pusher } from "@server/engine-pushes/+lib.ts"
 import { handoffWith } from "./answered.ts"
@@ -84,6 +84,20 @@ export function parseWatches(raw: unknown): PipelineWatch[] {
     const watch = RunWatch(entry)
     if (watch instanceof type.errors) return []
     return [{ pipeline: pipelineAddress(watch.pipeline)!, after: watch.after.slice(0, TEXT_MAX) }]
+  }).slice(0, RUN_WATCHES_MAX)
+}
+
+/**
+ * The pipeline of each `watch` entry of a run's answer with no `after`, at most
+ * {@link RUN_WATCHES_MAX}, each cut at {@link PR_MAX}: {@link parseWatches} drops such an entry, so
+ * no pipeline would wake its item for it.
+ */
+export function watchesWithoutAfter(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((entry) => {
+    const { pipeline, after } = (entry ?? {}) as Record<string, unknown>
+    if (typeof after === `string` && after.trim()) return []
+    return [typeof pipeline === `string` ? pipeline.slice(0, PR_MAX) : `(no pipeline)`]
   }).slice(0, RUN_WATCHES_MAX)
 }
 
@@ -389,6 +403,9 @@ export interface SettleDeps {
  * A parked run's watches are stored with the settle time as their `pendingSince`, and any other end
  * clears them, as the old `setWatches`.
  *
+ * A park's `watch` entry with no `after` is not stored; the call that settles the item records each
+ * one, in the same transaction, as a note on the run, which the run's page shows.
+ *
  * A run that ends `waiting` or `blocked` may then hold its item's project after an idle streak
  * (`holdOnIdleStreak`), only from the call that settled the item.
  *
@@ -465,16 +482,25 @@ export async function settleRun(
   const watches = row.watches?.map((watch) => ({ ...watch, pendingSince })) ?? null
   if (row.status === QueueStatus.Waiting) await linkWaits(deps, run.id, item.issue, row.waitsOn)
   const keepsRun = row.status !== QueueStatus.Done
-  const settled = await sql`
-    UPDATE queue_items SET status = ${row.status}, reason = ${row.reason},
-      handoff = ${row.handoff}, attempts = ${row.attempts},
-      rank = COALESCE(${row.rank}::int4, rank), waits_on = ${row.waitsOn}::text[],
-      merges = ${row.merges === null ? null : sql.json(row.merges as never)},
-      watches = ${watches === null ? null : sql.json(watches as never)},
-      last_run_status = ${run.status},
-      run_id = CASE WHEN ${keepsRun}::boolean THEN run_id END,
-      lease_until = NULL, updated_at = ${deps.now()}
-    WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
+  const settled = await sql.begin(async (tx) => {
+    const update = await tx`
+      UPDATE queue_items SET status = ${row.status}, reason = ${row.reason},
+        handoff = ${row.handoff}, attempts = ${row.attempts},
+        rank = COALESCE(${row.rank}::int4, rank), waits_on = ${row.waitsOn}::text[],
+        merges = ${row.merges === null ? null : sql.json(row.merges as never)},
+        watches = ${watches === null ? null : sql.json(watches as never)},
+        last_run_status = ${run.status},
+        run_id = CASE WHEN ${keepsRun}::boolean THEN run_id END,
+        lease_until = NULL, updated_at = ${deps.now()}
+      WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
+    if (update.count === 1 && run.status === RunStatus.Parked) {
+      for (const pipeline of watchesWithoutAfter(run.result?.watch)) {
+        const detail = `error: watch on ${pipeline} has no \`after\`, so it is not watched`
+        await addEvent(tx, run.id, RunEventKind.Note, detail, deps.now())
+      }
+    }
+    return update
+  })
   const idle = run.status === RunStatus.Waiting || run.status === RunStatus.Blocked
   if (settled.count === 1 && idle) {
     await holdOnIdleStreak(sql, deps.push, run, projectOf(item.issue), deps.now())

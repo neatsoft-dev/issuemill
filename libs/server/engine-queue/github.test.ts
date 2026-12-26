@@ -1187,18 +1187,10 @@ Deno.test(`an issue with a marker is found only when the owner opened it, by its
     { number: 5, body: `x\n${marker}\n`, author: { login: `acme` } },
   ])
   expect(await github.issueWithMarker(`acme/shop`, marker)).toBe(`acme/shop#5`)
-  expect(fake.calls[1]).toEqual([
-    `gh`,
-    `issue`,
-    `list`,
-    `-R`,
-    `acme/shop`,
-    `--state`,
-    `all`,
-    `--search`,
-    `"${id}" in:body`,
-    `--json`,
-    `number,body,author`,
+  const list = [`gh`, `issue`, `list`, `-R`, `acme/shop`, `--state`, `all`]
+  expect(fake.calls.slice(1)).toEqual([
+    [...list, `--limit`, `100`, `--json`, `number,body,author`],
+    [...list, `--search`, `"${id}" in:body`, `--json`, `number,body,author`],
   ])
   fake.stepHits.set(`acme/shop`, [{ number: 3, body: marker, author: { login: `stranger` } }])
   expect(await github.issueWithMarker(`acme/shop`, marker)).toBeNull()
@@ -1209,6 +1201,37 @@ Deno.test(`an issue with a marker is found only when the owner opened it, by its
   await expect(github.issueWithMarker(`acme/shop`, marker)).rejects.toThrow(
     `gh issue list failed`,
   )
+})
+
+Deno.test(`a marked issue the newest issues show is found without a search`, async () => {
+  const { fake, github } = setup()
+  const marker = `<!-- owner-note 019a0000-0000-7000-8000-000000000001 -->`
+  fake.recent.set(`acme/shop`, [
+    { number: 3, body: marker, author: { login: `stranger` } },
+    { number: 4, body: null, author: null },
+    { number: 5, body: `x\n${marker}\n`, author: { login: `acme` } },
+  ])
+  expect(await github.issueWithMarker(`acme/shop`, marker)).toBe(`acme/shop#5`)
+  expect(fake.calls.filter((argv) => argv.includes(`--search`))).toEqual([])
+})
+
+Deno.test(`a marker only an outsider's newest issue holds is not found`, async () => {
+  const { fake, github } = setup()
+  const marker = `<!-- owner-note 019a0000-0000-7000-8000-000000000001 -->`
+  fake.recent.set(`acme/shop`, [{ number: 3, body: marker, author: { login: `stranger` } }])
+  fake.stepHits.set(`acme/shop`, [])
+  expect(await github.issueWithMarker(`acme/shop`, marker)).toBeNull()
+})
+
+Deno.test(`a failed list of the newest issues throws before any search`, async () => {
+  const { fake, github } = setup()
+  const marker = `<!-- owner-note 019a0000-0000-7000-8000-000000000001 -->`
+  fake.refused.add(`list acme/shop`)
+  fake.stepHits.set(`acme/shop`, [])
+  await expect(github.issueWithMarker(`acme/shop`, marker)).rejects.toThrow(
+    `gh issue list failed`,
+  )
+  expect(fake.calls.filter((argv) => argv.includes(`--search`))).toEqual([])
 })
 
 Deno.test(`a refused create, or one that prints no address, throws`, async () => {

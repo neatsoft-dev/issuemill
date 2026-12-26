@@ -337,24 +337,24 @@ export const continueInput = (
  * Claims `parkedId` for a new run and starts that run from the parked row, and logs how that
  * went. A row that no longer passes {@link parkedRefusal} keeps its claim, so it is never tried
  * again. A start that answers a failure gives the claim back; one that throws keeps it, because
- * its unit may be running.
+ * its unit may be running. Answers why the run did not start, or `null` when it did.
  */
 async function continueOne(
   deps: StarterDeps,
   parkedId: string,
   brief: string,
   facts: PassFacts,
-): Promise<void> {
+): Promise<string | null> {
   const label = `continue ${parkedId}`
   try {
     const id = uuidV7()
     const parked = await deps.readParked(parkedId)
-    if (!parked) return deps.log(`starter: ${label} skipped: it is no longer parked`)
+    if (!parked) return unstarted(deps.log, label, `skipped`, `it is no longer parked`)
     if (!await deps.claimParked(parkedId, id, deps.now())) {
-      return deps.log(`starter: ${label} skipped: another run continued or ended it`)
+      return unstarted(deps.log, label, `skipped`, `another run continued or ended it`)
     }
     const refused = parkedRefusal(parked)
-    if (refused) return deps.log(`starter: ${label} refused for good: ${refused}`)
+    if (refused) return unstarted(deps.log, label, `refused for good`, refused)
     const input = {
       ...continueInput(parked, brief, facts),
       id,
@@ -362,11 +362,15 @@ async function continueOne(
       finishing: true,
     }
     const { body } = await deps.start(input)
-    if (body.success) return deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
-    deps.log(`starter: ${label} failed: ${oneLine(body.error)}`)
+    if (body.success) {
+      deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
+      return null
+    }
+    const why = unstarted(deps.log, label, `failed`, oneLine(body.error))
     await deps.giveBackParked(id)
+    return why
   } catch (error) {
-    deps.log(`starter: ${label} failed: ${messageOf(error)}`)
+    return unstarted(deps.log, label, `failed`, messageOf(error))
   }
 }
 
@@ -456,25 +460,29 @@ export const planInput = (
 /**
  * Claims `plan`'s planning input, reads the open issues of its repository and of its candidates',
  * starts its planning run, and logs how that went. The claim is kept after a failed read or start,
- * as the old engine keeps its stamp: a broken unit is not retried on every pass.
+ * as the old engine keeps its stamp: a broken unit is not retried on every pass. Answers why the
+ * run did not start, or `null` when it did.
  */
-async function planOne(deps: StarterDeps, plan: PlanStart, brief: string): Promise<void> {
+async function planOne(deps: StarterDeps, plan: PlanStart, brief: string): Promise<string | null> {
   const label = `plan ${oneLine(plan.repo)}`
   try {
     const refused = planRefusal(plan)
-    if (refused) return deps.log(`starter: ${label} refused: ${refused}`)
+    if (refused) return unstarted(deps.log, label, `refused`, refused)
     const refs = plan.candidates.map((candidate) => candidate.issue).sort()
     if (!await deps.claimPlan(plan.repo, refs, deps.now())) {
-      return deps.log(`starter: ${label} skipped: another start claimed it`)
+      return unstarted(deps.log, label, `skipped`, `another start claimed it`)
     }
     const relations = await deps.readRelations(refs)
     const repos = new Set([plan.repo, ...refs.map((ref) => ISSUE_REF.exec(ref)![1])])
     const threads = await Promise.all([...repos].map((repo) => deps.readThreads(repo)))
     const { body } = await deps.start(planInput(plan, brief, relations, threads.flat()))
-    if (body.success) return deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
-    deps.log(`starter: ${label} failed: ${oneLine(body.error)}`)
+    if (body.success) {
+      deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
+      return null
+    }
+    return unstarted(deps.log, label, `failed`, oneLine(body.error))
   } catch (error) {
-    deps.log(`starter: ${label} failed: ${messageOf(error)}`)
+    return unstarted(deps.log, label, `failed`, messageOf(error))
   }
 }
 
@@ -509,13 +517,24 @@ export async function guard(
   }
 }
 
+/** Logs why the start `label` did not happen, and answers that reason. */
+function unstarted(
+  log: StarterDeps[`log`],
+  label: string,
+  how: `failed` | `skipped` | `refused` | `refused for good`,
+  why: string,
+): string {
+  log(`starter: ${label} ${how}: ${why}`)
+  return why
+}
+
 /**
  * Claims `issue` and starts its lead run under the claimed id, recording the decision's `cause`,
  * and logs how that went. A start that answers a failure gives the item back. A start that throws
  * keeps the claim, because its unit may be running: the lease decides (`expireClaims`,
  * `store.ts`). A `finishing` run (the tick's decision says so: a handoff to continue or a merge to
  * finish) is marked, so the load hold counts it while it runs; a continuation of a parked run
- * always is.
+ * always is. Answers why the run did not start, or `null` when it did.
  */
 async function startOne(
   deps: StarterDeps,
@@ -523,21 +542,21 @@ async function startOne(
   start: StartWhy,
   brief: string,
   facts: PassFacts,
-): Promise<void> {
+): Promise<string | null> {
   const { finishing, redFix, cause } = decision
   const issue = decision.issue!
   try {
     const id = uuidV7()
     const item = await deps.readItem(issue)
     if (!item) {
-      if (!deps.standby) deps.log(`starter: ${issue} skipped: its queue row is gone`)
-      return
+      const why = `its queue row is gone`
+      return deps.standby ? why : unstarted(deps.log, issue, `skipped`, why)
     }
     const now = deps.now()
     const leaseUntil = new Date(now.getTime() + LEAD_LEASE_MS)
     if (!await deps.claim(issue, id, leaseUntil, now)) {
-      if (!deps.standby) deps.log(`starter: ${issue} skipped: it is no longer queued`)
-      return
+      const why = `it is no longer queued`
+      return deps.standby ? why : unstarted(deps.log, issue, `skipped`, why)
     }
     const input = {
       ...leadInput(item, brief, start, facts),
@@ -547,11 +566,15 @@ async function startOne(
       ...(cause ? { cause } : {}),
     }
     const { body } = await deps.start(input)
-    if (body.success) return deps.log(`starter: ${issue} started: ${JSON.stringify(body.output)}`)
-    deps.log(`starter: ${issue} failed: ${oneLine(body.error)}`)
+    if (body.success) {
+      deps.log(`starter: ${issue} started: ${JSON.stringify(body.output)}`)
+      return null
+    }
+    const why = unstarted(deps.log, issue, `failed`, oneLine(body.error))
     await deps.giveBack(id)
+    return why
   } catch (error) {
-    deps.log(`starter: ${issue} failed: ${messageOf(error)}`)
+    return unstarted(deps.log, issue, `failed`, messageOf(error))
   }
 }
 
@@ -596,14 +619,26 @@ export async function startUnqueued(
  * and anything but a stopped state refuses every start of the pass. A brief that cannot be read
  * refuses the starts that need it. The load and the open lessons are read once, for every lead
  * brief of the pass ({@link passFacts}). A failed start is logged and the next decision still goes
- * on.
+ * on. Answers each decision whose run did not start, with a one-line reason; a decision absent from
+ * the map started, or has no run to start (a shadow project's `would` kinds).
  */
 export async function startDecided(
   decisions: readonly Decision[],
   deps: StarterDeps,
   withRoom: (decision: Decision, start: () => Promise<void>) => Promise<void> = (_, start) =>
     start(),
-): Promise<void> {
+): Promise<ReadonlyMap<Decision, string>> {
+  const failed = new Map<Decision, string>()
+  const attempt = async (decision: Decision, start: () => Promise<string | null>) => {
+    let why: string | null = `no room`
+    await withRoom(decision, async () => {
+      why = await start()
+    })
+    if (why !== null) failed.set(decision, why)
+  }
+  const refuse = (starts: readonly { decision: Decision }[], why: string) => {
+    for (const { decision } of starts) failed.set(decision, why)
+  }
   const leads = decisions.flatMap((decision) => {
     if (decision.kind === DecisionKind.Start && decision.issue) {
       const start = {
@@ -611,49 +646,55 @@ export async function startDecided(
         stale: decision.stale === true,
         mergeRun: decision.mergeRun === true,
       }
-      return [
-        (brief: string, facts: PassFacts) =>
-          withRoom(
-            decision,
-            () => startOne(deps, decision, start, brief, facts),
-          ),
-      ]
+      return [{
+        decision,
+        run: (brief: string, facts: PassFacts) =>
+          attempt(decision, () => startOne(deps, decision, start, brief, facts)),
+      }]
     }
     if (decision.kind === DecisionKind.Continue && decision.parked) {
-      return [
-        (brief: string, facts: PassFacts) =>
-          withRoom(decision, () => continueOne(deps, decision.parked!, brief, facts)),
-      ]
+      return [{
+        decision,
+        run: (brief: string, facts: PassFacts) =>
+          attempt(decision, () => continueOne(deps, decision.parked!, brief, facts)),
+      }]
     }
     return []
   })
   const plans = decisions.flatMap((decision) =>
     decision.kind === DecisionKind.Plan && decision.plan
-      ? [(brief: string) => withRoom(decision, () => planOne(deps, decision.plan!, brief))]
+      ? [{
+        decision,
+        run: (brief: string) => attempt(decision, () => planOne(deps, decision.plan!, brief)),
+      }]
       : []
   )
   const count = leads.length + plans.length
-  if (count === 0) return
+  if (count === 0) return failed
   const refused = await guard(deps)
   if (refused) {
     if (!deps.standby) deps.log(`starter: refused ${count} start(s): ${refused}`)
-    return
+    refuse([...leads, ...plans], refused)
+    return failed
   }
   if (leads.length) {
     const brief = await briefOf(() => deps.leadBrief(), `lead`)
     if (brief instanceof Error) {
       deps.log(`starter: refused ${leads.length} start(s): ${brief.message}`)
+      refuse(leads, brief.message)
     } else {
       const facts = await passFacts(deps)
-      for (const lead of leads) await lead(brief, facts)
+      for (const lead of leads) await lead.run(brief, facts)
     }
   }
   if (plans.length) {
     const brief = await briefOf(() => deps.planBrief(), `plan`)
     if (brief instanceof Error) {
       deps.log(`starter: refused ${plans.length} start(s): ${brief.message}`)
+      refuse(plans, brief.message)
     } else {
-      for (const plan of plans) await plan(brief)
+      for (const plan of plans) await plan.run(brief)
     }
   }
+  return failed
 }

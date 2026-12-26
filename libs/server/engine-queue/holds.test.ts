@@ -132,12 +132,16 @@ Deno.test(`without a Woodpecker a park watching a pipeline is empty`, () => {
   }
 })
 
-Deno.test(`a park naming a tag or release in its summary or handoff is not empty`, () => {
-  expect(emptyPark(park({ result: { summary: `Tagged v1.2.3, CI publishes it.` } }))).toBe(false)
-  expect(emptyPark(park({ result: { handoff: `Next: check the release went out.` } }))).toBe(
-    false,
-  )
-  expect(emptyPark(park({ result: { summary: `Retagging nothing; stage set.` } }))).toBe(true)
+Deno.test(`a park that only names a tag or release is empty and held like any other`, () => {
+  const results = [
+    { summary: `Tagged v1.2.3, CI publishes it.` },
+    { handoff: `Next: check the release went out.` },
+  ]
+  for (const result of results) {
+    const run = park({ result })
+    expect(emptyPark(run)).toBe(true)
+    expect(emptyParkHold([run], NOW)).toEqual(after(60))
+  }
 })
 
 Deno.test(`a null or non-object result of a park is an empty park, as the old JSON.parse reads it`, () => {

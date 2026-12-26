@@ -729,12 +729,24 @@ export async function startingPass(
   deps.replaceStandby?.(
     tick.standby.map((item) => () => {
       const standby = { ...starter, standby: true as const }
-      return startDecided([item], standby, startRoom(deps.sql, standby))
+      return startDecided([item], standby, startRoom(deps.sql, standby)).then(() => {})
     }),
   )
-  await startDecided(tick.decisions, starts, withRoom)
-  return () =>
-    afterPass(tick, { deps, starter, starts, log, ci, push, mergeMain, checkouts, bumps, signal })
+  const failed = await startDecided(tick.decisions, starts, withRoom)
+  const after = {
+    deps,
+    starter,
+    starts,
+    failed,
+    log,
+    ci,
+    push,
+    mergeMain,
+    checkouts,
+    bumps,
+    signal,
+  }
+  return () => afterPass(tick, after)
 }
 
 /** Whether `signal` aborted, logging the phase a pass then skips. */
@@ -751,6 +763,8 @@ interface AfterDeps {
   starter: StarterDeps
   /** The starter with the tick's load signals, for the leads the merges start. */
   starts: StarterDeps
+  /** The tick's decided starts that did not happen, as `startDecided` answered. */
+  failed: ReadonlyMap<Decision, string>
   log: (text: string) => void
   ci: CiPipelines
   push: Pusher
@@ -782,7 +796,7 @@ interface AfterDeps {
  */
 async function afterPass(
   tick: Awaited<ReturnType<typeof runTick>>,
-  { deps, starter, starts, log, ci, push, mergeMain, checkouts, bumps, signal }: AfterDeps,
+  { deps, starter, starts, failed, log, ci, push, mergeMain, checkouts, bumps, signal }: AfterDeps,
 ): Promise<void> {
   const { decisions, toMerge, unread, room, focus, hold } = tick
   const stopped = stopping(signal, log)
@@ -828,10 +842,10 @@ async function afterPass(
     for (const line of bumped) log(`dispatcher: ${line}`)
   }
   if (stopped(`the trouble pushes`)) return
-  await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), hold)
+  await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), hold, failed)
   if (stopped(`the milestone pushes`)) return
   await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
-  await standstill(decisions, room, hostStandstillDeps(deps.sql, push, deps.now, log))
+  await standstill(decisions, room, hostStandstillDeps(deps.sql, push, deps.now, log), failed)
 }
 
 /** What a merge pass needs of {@link AfterDeps}. */

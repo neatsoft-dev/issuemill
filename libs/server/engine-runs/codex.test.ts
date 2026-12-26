@@ -1,4 +1,5 @@
 import "@server/engine-settings/testing.ts"
+import { parseMerges } from "@server/engine-queue/settle.ts"
 import { expect } from "@std/expect"
 import { Provider, RunMode } from "@domain/engine"
 import type { AccountFilesPort } from "./account-token.ts"
@@ -472,6 +473,30 @@ Deno.test(`a null Codex writes for an optional field is dropped before the answe
     relations: [{ from: `a`, to: `b`, kind: `blocked_by` }],
     subtype: `success`,
   })
+})
+
+Deno.test(`a Codex park can ask for a release with its merge`, () => {
+  const merges = objects(CODEX_ANSWER_SCHEMA).filter(([path]) => path.startsWith(`$.merge`))
+  expect(merges.map(([, node]) => (node.properties as Record<string, unknown>).release))
+    .toEqual([{ anyOf: [{ type: `string` }, { type: `null` }] }])
+
+  const head = `a`.repeat(40)
+  const merge = [{ pr: `acme/seed#1`, head, after: null, release: `minor` }, {
+    pr: `acme/seed#2`,
+    head,
+    after: null,
+    release: null,
+  }]
+  const answer = { ...ANSWER, status: `parked`, merge }
+  const facts = readCodexEvents([message(JSON.stringify(answer))], CODEX_RUN)
+  expect(parseMerges(facts.outcome?.result.merge)).toEqual([
+    { pr: `acme/seed#1`, head, release: `minor` },
+    { pr: `acme/seed#2`, head },
+  ])
+  expect(facts.outcome?.result.merge).toEqual([
+    { pr: `acme/seed#1`, head, release: `minor` },
+    { pr: `acme/seed#2`, head },
+  ])
 })
 
 Deno.test(`each Claude tier runs as its Codex model, and a gpt- model as itself`, () => {

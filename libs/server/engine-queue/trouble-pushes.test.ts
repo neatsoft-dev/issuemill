@@ -577,3 +577,24 @@ Deno.test(`handoff-9: two stale hand-offs push independently; throwing fails ope
   expect(failing.pushes).toHaveLength(2)
   expect(failing.log.at(-1)).toBe(`trouble-push: the stale hand-off push failed: db away`)
 })
+
+Deno.test(`dry: a pass whose every start failed keeps the mark and sends nothing`, async () => {
+  for (const marked of [true, false]) {
+    const { deps, marks, pushes } = fake()
+    if (marked) marks.set(DRY_KEY, NOW.toISOString())
+    const start = decision(DecisionKind.Start, `start`)
+    await troublePushes([start, ...allHeld()], deps, undefined, new Map([[start, `no unit`]]))
+    expect(marks.has(DRY_KEY)).toBe(marked)
+    expect(pushes).toEqual([])
+  }
+})
+
+Deno.test(`dry: a pass with one started and one failed start clears the mark`, async () => {
+  const { deps, marks, pushes } = fake()
+  marks.set(DRY_KEY, NOW.toISOString())
+  const failed = decision(DecisionKind.Start, `start`)
+  const good = decision(DecisionKind.Continue, `continue`)
+  await troublePushes([failed, good], deps, undefined, new Map([[failed, `no unit`]]))
+  expect(marks.has(DRY_KEY)).toBe(false)
+  expect(pushes).toEqual([])
+})

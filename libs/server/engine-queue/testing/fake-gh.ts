@@ -204,6 +204,11 @@ export interface FakeGh {
    */
   stepHits: Map<string, unknown[]>
   /**
+   * What `gh issue list --limit` without `--search` answers by repository, with the same fields; a
+   * repository not here lists nothing, and `list <repo>` in `refused` makes it fail.
+   */
+  recent: Map<string, unknown[]>
+  /**
    * The writes GitHub refuses, as `title`, `edit`, `merge`, `comment`, `label`, `link`, `close` or `reopen`, then a
    * space and `owner/repo#n`; a GitHub Actions re-run as `rerun owner/repo#<run id>`. A close that goes through sets the issue's view to `CLOSED`. A refused merge
    * prints what `gh` prints for a PR GitHub will not merge.
@@ -365,6 +370,7 @@ export function fakeGh(): FakeGh {
     mainFiles: new Map(),
     compares: new Map(),
     stepHits: new Map(),
+    recent: new Map(),
     refused: new Set(),
     mergeErrors: new Map(),
     checks: new Map(),
@@ -720,6 +726,12 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const repo = args[3]
     const hits = fake.stepHits.get(repo)
     return hits && !fake.failing.has(repo) ? json(hits) : failed(`could not search ${repo}`)
+  }
+  if (args[0] === `issue` && args[1] === `list` && args.at(-1) === `number,body,author`) {
+    const repo = args[3]
+    return fake.refused.has(`list ${repo}`)
+      ? failed(`could not list ${repo}`)
+      : json(fake.recent.get(repo) ?? [])
   }
   if (args[0] === `issue` && args[1] === `close`) {
     const ref = `${args[4]}#${args[2]}`

@@ -1192,3 +1192,101 @@ Deno.test(`a start outside the queue that throws may have left a run going`, asy
   const thrown = await unqueued(() => Promise.resolve(`b`), () => Promise.reject(new Error(`lost`)))
   expect(thrown).toEqual({ line: `lead run failed: lost`, notStarted: false })
 })
+
+/** What `startDecided` answers as not started, by issue (a plan by its repository). */
+async function unstarted(
+  decisions: readonly Decision[],
+  over: Partial<StarterDeps> = {},
+  withRoom?: Parameters<typeof startDecided>[2],
+): Promise<[string, string][]> {
+  const failed = await startDecided(decisions, fake(over).deps, withRoom)
+  return [...failed].map(([d, why]) => [d.issue ?? d.plan!.repo, why])
+}
+
+const noUnit: Outcome = { code: 1, body: { success: false, error: `no\nunit` } }
+
+Deno.test(`a started, continued or planned run is not reported as unstarted`, async () => {
+  expect(await unstarted([decision(OTHER), continuing, planning()])).toEqual([])
+})
+
+Deno.test(`a shadow project's would-start is not reported as unstarted`, async () => {
+  expect(await unstarted([decision(ISSUE, DecisionKind.WouldStart)])).toEqual([])
+})
+
+Deno.test(`a refused guard reports every start of the pass as unstarted`, async () => {
+  const why = `the deploy marker could not be read: gone`
+  expect(
+    await unstarted([decision(ISSUE), continuing, planning()], {
+      deployRefusal: () => Promise.reject(new Error(`gone`)),
+    }),
+  ).toEqual([[ISSUE, why], [ISSUE, why], [`acme/shop`, why]])
+})
+
+Deno.test(`an unreadable lead brief reports the leads as unstarted and plans go on`, async () => {
+  expect(
+    await unstarted([decision(ISSUE), continuing, planning()], {
+      leadBrief: () => Promise.reject(new Error(`no file`)),
+    }),
+  ).toEqual([[ISSUE, `no file`], [ISSUE, `no file`]])
+})
+
+Deno.test(`an unreadable plan brief reports the plans as unstarted`, async () => {
+  expect(
+    await unstarted([decision(ISSUE), planning()], { planBrief: () => Promise.resolve(` `) }),
+  ).toEqual([[`acme/shop`, `the plan brief is empty`]])
+})
+
+Deno.test(`a start that answers a failure is reported with its error, on one line`, async () => {
+  expect(
+    await unstarted([decision(ISSUE), continuing, planning()], {
+      start: () => Promise.resolve(noUnit),
+    }),
+  ).toEqual([[ISSUE, `no unit`], [ISSUE, `no unit`], [`acme/shop`, `no unit`]])
+})
+
+Deno.test(`a start that throws is reported with its message`, async () => {
+  expect(
+    await unstarted([decision(ISSUE), continuing, planning()], {
+      start: () => Promise.reject(new Error(`lost`)),
+    }),
+  ).toEqual([[ISSUE, `lost`], [ISSUE, `lost`], [`acme/shop`, `lost`]])
+})
+
+Deno.test(`a start that never reaches the lifecycle is reported as unstarted`, async () => {
+  const cases: [Decision, Partial<StarterDeps>, string][] = [
+    [decision(ISSUE), { readItem: () => Promise.resolve(null) }, `its queue row is gone`],
+    [decision(ISSUE), { claim: () => Promise.resolve(false) }, `it is no longer queued`],
+    [
+      decision(ISSUE),
+      { readItem: () => Promise.resolve(null), standby: true },
+      `its queue row is gone`,
+    ],
+    [continuing, { readParked: () => Promise.resolve(null) }, `it is no longer parked`],
+    [
+      continuing,
+      { claimParked: () => Promise.resolve(false) },
+      `another run continued or ended it`,
+    ],
+    [
+      continuing,
+      { readParked: () => Promise.resolve({ ...PARKED, model: `gpt` }) },
+      `its model gpt is not allowed`,
+    ],
+    [planning(), { claimPlan: () => Promise.resolve(false) }, `another start claimed it`],
+    [
+      planning({ ...PLAN, repo: `shop` }),
+      {},
+      `its repository shop is no owner/name`,
+    ],
+  ]
+  for (const [one, over, why] of cases) {
+    expect((await unstarted([one], over)).map(([, reason]) => reason)).toEqual([why])
+  }
+})
+
+Deno.test(`a start withRoom never runs is reported as having no room`, async () => {
+  expect(await unstarted([decision(ISSUE), planning()], {}, () => Promise.resolve())).toEqual([
+    [ISSUE, `no room`],
+    [`acme/shop`, `no room`],
+  ])
+})

@@ -1382,9 +1382,11 @@ export interface GitHub {
   commentIssue(ref: string, body: string): Promise<void>
   /**
    * An issue of `repo`, open or closed, that the owner (the owner (`ENGINE_OWNER`)) opened and whose body holds
-   * `marker`, as `owner/repo#n`, or `null`; an outsider's issue never counts. Only the UUID in
-   * `marker` goes into GitHub's search, which is only a filter. Searches under the repository's
-   * current name and answers under `repo`. Throws when `marker` holds no UUID and when `gh` fails.
+   * `marker`, as `owner/repo#n`, or `null`; an outsider's issue never counts. It reads the newest
+   * 100 issues first, since GitHub's search index lags behind a create, and searches when none of
+   * them holds it. Only the UUID in `marker` goes into the search, which is only a filter. Reads
+   * under the repository's current name and answers under `repo`. Throws when `marker` holds no
+   * UUID and when `gh` fails.
    */
   issueWithMarker(repo: string, marker: string): Promise<string | null>
   /**
@@ -2493,24 +2495,14 @@ export function ghCli(exec: Exec): GitHub {
       const [checked] = parts(`${repo}#1`)
       const id = UUID.exec(marker)?.[0]
       if (!id) throw new Error(`the marker holds no UUID`)
-      const found = await gh(
-        [
-          `issue`,
-          `list`,
-          `-R`,
-          await currentName(checked),
-          `--state`,
-          `all`,
-          `--search`,
-          `"${id}" in:body`,
-          `--json`,
-          STEP_HIT_FIELDS,
-        ],
-        StepHit.array(),
-      )
-      const hit = found.find((issue) =>
-        issue.author?.login === install().owner && issue.body?.includes(marker)
-      )
+      const list = [`issue`, `list`, `-R`, await currentName(checked), `--state`, `all`]
+      const marked = async (which: string[]) =>
+        (await gh([...list, ...which, `--json`, STEP_HIT_FIELDS], StepHit.array())).find((issue) =>
+          issue.author?.login === install().owner && issue.body?.includes(marker)
+        )
+      // The search index lags behind a create, so the newest issues are listed first.
+      const hit = await marked([`--limit`, `100`]) ??
+        await marked([`--search`, `"${id}" in:body`])
       return hit ? `${checked}#${hit.number}` : null
     },
     async pullsOnBranch(repo, branch) {

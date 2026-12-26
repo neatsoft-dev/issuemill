@@ -27,6 +27,7 @@ import {
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
+import { readNewRun } from "@server/engine-run/read-run.ts"
 import { start } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { getRun } from "@server/engine-runs/store.ts"
@@ -299,6 +300,72 @@ Deno.test(`two idle ends hold nothing`, async () => {
     await idleEnd(sql, push, 2)
     expect(await holds(sql)).toEqual([])
     expect(sent).toEqual([])
+  })
+})
+
+/** The details of the events the page of run `id` shows. */
+const shownEvents = async (sql: postgres.Sql, id: string) =>
+  (await readNewRun(sql, id, NOW, null))!.events.map((event) => event.detail).sort()
+
+Deno.test(`a park's watch without steps shows one error on the run's page, once`, async () => {
+  await withSchema(async (sql) => {
+    const { push } = pushes()
+    const pipeline = `https://ci.example.com/repos/7/pipeline/4`
+    const id = await idleEnd(sql, push, 1, {
+      status: RunStatus.Parked,
+      result: {
+        summary: `Parked.`,
+        watch: [{ pipeline: `${pipeline}1` }, { pipeline: `${pipeline}2`, after: ` ` }, {
+          pipeline: `${pipeline}3`,
+          after: `deploy`,
+        }],
+      },
+    })
+    await settle(sql, push, id)
+
+    expect(await shownEvents(sql, id)).toEqual([
+      `error: watch on ${pipeline}1 has no \`after\`, so it is not watched`,
+      `error: watch on ${pipeline}2 has no \`after\`, so it is not watched`,
+    ])
+    const [item] = await sql`SELECT watches FROM queue_items WHERE issue = ${REF}`
+    expect(item.watches.map((watch: { pipeline: string }) => watch.pipeline)).toEqual([
+      `${pipeline}3`,
+    ])
+  })
+})
+
+Deno.test(`a watch error that is not saved leaves the item claimed, and a retry saves it once`, async () => {
+  await withSchema(async (sql) => {
+    const { push } = pushes()
+    const watch = [{ pipeline: `x` }, { pipeline: `y` }]
+    const id = await idleEnd(sql, push, 1, { result: { summary: `Waits.` } })
+    await sql`UPDATE runs SET status = ${RunStatus.Parked},
+      result = ${sql.json({ summary: `Parked.`, watch })} WHERE id = ${id}`
+    await sql`UPDATE queue_items SET status = 4, run_id = ${id}, lease_until = ${NOW}
+      WHERE issue = ${REF}`
+    await sql`ALTER TABLE run_events ADD CONSTRAINT no_y CHECK (detail NOT LIKE '%watch on y%')`
+    await expect(settle(sql, push, id)).rejects.toThrow(`no_y`)
+    expect(await shownEvents(sql, id)).toEqual([])
+    const [item] = await sql`SELECT status FROM queue_items WHERE issue = ${REF}`
+    expect(item.status).toBe(4)
+
+    await sql`ALTER TABLE run_events DROP CONSTRAINT no_y`
+    await settle(sql, push, id)
+    await settle(sql, push, id)
+    expect(await shownEvents(sql, id)).toEqual([
+      `error: watch on x has no \`after\`, so it is not watched`,
+      `error: watch on y has no \`after\`, so it is not watched`,
+    ])
+  })
+})
+
+Deno.test(`a run that did not park leaves no error for a watch without steps`, async () => {
+  await withSchema(async (sql) => {
+    const { push } = pushes()
+    const id = await idleEnd(sql, push, 1, {
+      result: { summary: `Waits.`, watch: [{ pipeline: `x` }] },
+    })
+    expect(await shownEvents(sql, id)).toEqual([])
   })
 })
 

@@ -425,3 +425,54 @@ Deno.test(`standstill-20: of two groups only the one that stands still opens and
   expect(stretches.find((s) => s.groupId === NEAT.id)!.endedAt).toBe(null)
   expect(pushes.map((p) => p.title)).toEqual([`NeatSoft: nothing started for 4 h`])
 })
+
+/** {@link heldPass} with one decided start per ref, of `kind`. */
+const startPass = (refs: string[], kind = DecisionKind.Start, stop: string | null = null) => {
+  const starts: Decision[] = refs.map((ref) => ({ ...skipped(ref, `next in the queue`), kind }))
+  const { room } = heldPass()
+  return { starts, decisions: [...starts, skipped(`acme/shop#3`, X)], room: { ...room, stop } }
+}
+
+const failing = (starts: Decision[], why: string) => new Map(starts.map((d) => [d, why]))
+
+Deno.test(`failed starts: every start failing opens a stretch whose cause is the failure`, async () => {
+  const { deps, stretches } = fake()
+  const { starts, decisions, room } = startPass([`acme/shop#1`], DecisionKind.Start, `a stop`)
+  await standstill(decisions, room, deps, failing(starts, `no unit`))
+  expect(stretches.map((s) => s.causes.map((c) => c.text))).toEqual([[`no unit`]])
+})
+
+Deno.test(`failed starts: every start failing for hours pushes the failure as the cause`, async () => {
+  const { deps, pushes, stretches } = fake({ open: [openStretch(OLD, [X, false])] })
+  const { starts, decisions, room } = startPass([`acme/shop#1`, `acme/shop#2`])
+  await standstill(decisions, room, deps, failing(starts, `no unit`))
+  expect(stretches[0].endedAt).toBe(null)
+  expect(pushes.map((p) => p.body.split(`\n`)[1].split(`: `)[1])).toEqual([`no unit`])
+})
+
+Deno.test(`failed starts: errors differing in a run id are one cause and one push`, async () => {
+  const { deps, pushes, stretches } = fake({ open: [openStretch(OLD, [X, false])] })
+  for (const id of [`0190f0a0-aaaa-7000-8000-00000000000a`, `0190f0a0-bbbb-7abc-9def-0b`]) {
+    const { starts, decisions, room } = startPass([`acme/shop#1`])
+    await standstill(decisions, room, deps, failing(starts, `unit run-${id} failed`))
+  }
+  expect(pushes.length).toBe(1)
+  expect(stretches[0].causes.length).toBe(2)
+})
+
+Deno.test(`failed starts: a started run ends the stretch, alone or next to a failed one`, async () => {
+  for (const failed of [0, 1]) {
+    const { deps, pushes, stretches } = fake({ open: [openStretch(OLD, [X, false])] })
+    const { starts, decisions, room } = startPass([`acme/shop#1`, `acme/shop#2`])
+    await standstill(decisions, room, deps, failing(starts.slice(0, failed), `no unit`))
+    expect(stretches[0].endedAt).toEqual(NOW)
+    expect(pushes).toEqual([])
+  }
+})
+
+Deno.test(`failed starts: a shadow would-start still ends the stretch`, async () => {
+  const { deps, stretches } = fake({ open: [openStretch(OLD, [X, false])] })
+  const { decisions, room } = startPass([`acme/shop#1`], DecisionKind.WouldStart)
+  await standstill(decisions, room, deps, new Map())
+  expect(stretches[0].endedAt).toEqual(NOW)
+})

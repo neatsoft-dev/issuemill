@@ -59,6 +59,7 @@ import {
   settleEndedRuns,
   settleRun,
   sqlMarks,
+  sqlStandstillStore,
   startDecided,
   type StarterDeps,
   startingPass as passUntilStarts,
@@ -464,6 +465,27 @@ async function liveShop(sql: postgres.Sql) {
   await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
     VALUES ('shop', FALSE, TRUE, ${NOW})`
 }
+
+Deno.test(`a pass whose every start fails sends the standstill notice`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const hours = new Date(NOW.getTime() - 4 * 60 * 60_000)
+    await sqlStandstillStore(sql, () => NOW).start(await engineGroup(sql), hours, {
+      key: `old`,
+      text: `old`,
+    })
+    const { deps } = starter(sql, () => Promise.reject(new Error(`no unit for you`)))
+    const pushes: Push[] = []
+    await startingPass(tickDeps(sql, NOW), deps, () => {}, undefined, (push) => {
+      pushes.push(push)
+      return Promise.resolve({ sent: true, detail: `sent` })
+    })
+    const stretches = await sql`SELECT ended_at FROM engine_standstills`
+    expect(stretches.map((row) => row.ended_at)).toEqual([null])
+    expect(pushes.map((push) => push.body.includes(`: no unit for you`))).toEqual([true])
+  })
+})
 
 /** A tick on `sql` at `at`, reading the one open issue of {@link shopGh}. */
 const tickDeps = (sql: postgres.Sql, at: Date) => ({

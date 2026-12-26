@@ -111,14 +111,17 @@ const heldEnd = (reason: string) =>
  * continues, and `top`, the {@link TOP_REASONS} most frequent hold reasons with their counts, when
  * live items are held, none starts and the pass ended for that alone (no pause, ceiling or load
  * hold ended it); else `top` is `null`. Items of an idle-held project ({@link PROJECT_HELD}) do not
- * count as held: that hold sent its own push.
+ * count as held: that hold sent its own push. When every live start decided is in `failed`, it
+ * answers neither: the standstill push covers starts that keep failing.
  */
 export function dryReasons(
   decisions: readonly Decision[],
   live: ReadonlySet<string>,
+  failed: ReadonlyMap<Decision, string> = new Map(),
 ): { started: boolean; top: [string, number][] | null } {
   const ours = decisions.filter((d) => d.project !== null && live.has(d.project))
-  if (ours.some((d) => STARTS.has(d.kind))) return { started: true, top: null }
+  const decided = ours.filter((d) => STARTS.has(d.kind))
+  if (decided.length) return { started: decided.some((d) => !failed.has(d)), top: null }
   const otherStop = decisions.some((d) => d.kind === DecisionKind.Stopped && !heldEnd(d.reason))
   // An idle hold sent its own push, and a `stop --project` hold is the owner's: neither is news.
   const held = ours.filter((d) =>
@@ -157,8 +160,9 @@ async function pushDry(
   deps: TroubleDeps,
   decisions: readonly Decision[],
   live: ReadonlySet<string>,
+  failed: ReadonlyMap<Decision, string>,
 ) {
-  const { started, top } = dryReasons(decisions, live)
+  const { started, top } = dryReasons(decisions, live, failed)
   if (started) return await deps.marks.clear(DRY_KEY)
   if (!top || await deps.marks.get(DRY_KEY) || await deps.leadActive(live)) return
   const outcome = await deps.push({
@@ -283,12 +287,14 @@ async function pushStaleHandoffs(deps: TroubleDeps, live: ReadonlySet<string>): 
  * read no load hold (paused, ceiling, failed or skipped tick), which leaves the "CI backlog
  * stuck" episode as it is. With no live project nothing is sent and the episode's mark is
  * cleared, so an old episode never decides the next one. Each push fails open: its error is one
- * line and the others still run.
+ * line and the others still run. A start decided in `failed` (what `startDecided` answered)
+ * counts as none.
  */
 export async function troublePushes(
   decisions: readonly Decision[],
   deps: TroubleDeps,
   hold?: LoadHold | null,
+  unstarted: ReadonlyMap<Decision, string> = new Map(),
 ): Promise<void> {
   const failed = (what: string) => (error: unknown) =>
     deps.log(`${LOG} ${what} failed: ${error instanceof Error ? error.message : error}`)
@@ -302,7 +308,7 @@ export async function troublePushes(
     return await deps.marks.clear(CI_STUCK_KEY).catch(failed(`clearing the CI backlog mark`))
   }
   await pushGhFailures(deps, ghFailures(decisions, live)).catch(failed(`the gh push`))
-  await pushDry(deps, decisions, live).catch(failed(`the nothing-to-start push`))
+  await pushDry(deps, decisions, live, unstarted).catch(failed(`the nothing-to-start push`))
   if (hold !== undefined) await pushCiStuck(deps, hold).catch(failed(`the CI backlog push`))
   await pushStaleHandoffs(deps, live).catch(failed(`the stale hand-off push`))
 }
