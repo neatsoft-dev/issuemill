@@ -78,7 +78,8 @@ A run that needs both makes two passes: the dev server first, then the built SPA
 ## What CI runs
 
 A merge needs the pull-request check, so that check runs a smoke set, unless the pull request
-changes only Markdown outside the product. The whole suite runs nightly on `main`. Every step below
+changes only files the browser steps skip (Markdown outside the product, engine server files and
+tests: [the list](woodpecker-ci-setup.md)). The whole suite runs nightly on `main`. Every step below
 is in `.woodpecker/ci-browser.yml`, a workflow that runs beside `ci.yml` and reports
 `ci/woodpecker/pr/ci-browser`. Every step of the pipeline is in
 [the CI guide](woodpecker-ci-setup.md).

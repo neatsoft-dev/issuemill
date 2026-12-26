@@ -28,8 +28,8 @@
 # because the browser build inside the image is tied to its Playwright version
 # (docs/woodpecker-ci-setup.md, "The CI image").
 #
-# YAML anchors do not cross files, so `markdown_only` and the shared services are copies of
-# ci.yml's: ci.yml is the source.
+# YAML anchors do not cross files, so the Markdown entries of `smoke_skip` and the shared services
+# are copies of ci.yml's: ci.yml is the source.
 
 when:
   - event: pull_request
@@ -52,41 +52,55 @@ labels:
   lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}"
 
 variables:
-  # Markdown that only `check` (in ci.yml), Lighthouse and the browser tests read. A pull request
-  # that changes only these skips `e2e-smoke`. A copy of ci.yml's list.
-  - &markdown_only
+  # A pull request that changes only these files skips `e2e-smoke`. It starts with a copy of
+  # ci.yml's `markdown_only`. The engine files and tests after it are safe to skip: no browser code
+  # or browser spec imports them, and `runtimes` in ci.yml starts the API and the worker with the
+  # engine code. If browser code or a browser spec starts to import one, remove it here.
+  - &smoke_skip
     - "*.md"
     - "**/README.md"
     - docs/**/*.md
     - i18n/*.md
     - .github/**
     - .claude/**
+    - libs/server/engine-queue/**
+    - libs/server/engine-runs/**
+    - infra/scripts/engine-*
+    - tests/integration/**
+    - "**/*.test.ts"
+    - "**/*.test.tsx"
   # The same without the guides in docs/*.md, for `browser`: the website renders them and
   # e2e/mpa/docs.mpa.ts tests them (a phone-width table, headings, links, code blocks).
-  - &internal_markdown
+  - &browser_skip
     - "*.md"
     - "**/README.md"
     - docs/*/**/*.md
     - i18n/*.md
     - .github/**
     - .claude/**
+    - libs/server/engine-queue/**
+    - libs/server/engine-runs/**
+    - infra/scripts/engine-*
+    - tests/integration/**
+    - "**/*.test.ts"
+    - "**/*.test.tsx"
   # Every `pull_request` condition here and in the steps has a `pull_request_metadata` twin with
   # the same `path` (see the top). Woodpecker applies `path` to both events, and GitHub lists the
   # pull request's changed files on both; were none listed, the step would run, which is safe.
   - &browser_when
     - event: pull_request
       path:
-        exclude: *internal_markdown
+        exclude: *browser_skip
     - event: pull_request_metadata
       path:
-        exclude: *internal_markdown
+        exclude: *browser_skip
     - event: cron
     - event: tag
 
 steps:
   ready:
-    # Runs on every event of this workflow, whatever changed: a pull request that changes only
-    # Markdown skips every other step here, and a workflow left with no step posts no status, so
+    # Runs on every event of this workflow, whatever changed: a pull request can skip every
+    # other step here, and a workflow left with no step posts no status, so
     # the `ci/woodpecker/pr/ci-browser` status the merge rule requires would never arrive. The
     # image is the tag `check` in ci.yml pulls, pinned by the digest release.yml uses, so the host
     # has it and the step takes seconds.
@@ -211,8 +225,8 @@ steps:
       # The commands share one shell, so the variable reaches the next one.
       - case "$${CI_PIPELINE_EVENT}" in pull_request | pull_request_metadata) export LIGHTHOUSE_PAGES=quick ;; esac
       - deno task lighthouse
-    # `ready` always runs. Woodpecker drops optional dependencies when a Markdown change
-    # skips either test step or the nightly run skips smoke.
+    # `ready` always runs. Woodpecker drops optional dependencies when the changed files
+    # skip either test step or the nightly run skips smoke.
     depends_on:
       - ready
       - name: browser
@@ -227,17 +241,17 @@ steps:
     # the Postgres and Valkey services below instead of starting containers, in a database of its
     # own (`template_e2e_app`); it waits for both itself. It starts the API, the worker, the Vite
     # dev server and a proxy that serves them at http://app.localhost:<port>. A tag runs the set
-    # too, because release.yml waits for this workflow. A pull request that changes only the Markdown
-    # in `markdown_only` at the top skips it: the smoke set opens no guide. The nightly run skips
-    # it, because its `e2e-full` runs every spec of the set.
+    # too, because release.yml waits for this workflow. A pull request that changes only the files
+    # in `smoke_skip` at the top skips it. The nightly run skips it, because its `e2e-full` runs
+    # every spec of the set.
     image: antonshubin/template-ci:1@sha256:6d174ea92c9434daf036f0d9b25cffa7b60c0b56c8563e9f6e8bae200215000d
     when:
       - event: pull_request
         path:
-          exclude: *markdown_only
+          exclude: *smoke_skip
       - event: pull_request_metadata
         path:
-          exclude: *markdown_only
+          exclude: *smoke_skip
       - event: tag
     environment:
       DB_HOST: postgres

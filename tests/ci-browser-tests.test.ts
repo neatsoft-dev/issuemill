@@ -4,9 +4,11 @@
  * `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`, `e2e-full`). A merge is
  * allowed on their pull-request checks alone, so ci-browser must run the smoke set (`SMOKE_SPECS`
  * of `infra/scripts/e2e-local-plan.ts`), and the set must keep the sign-in and the notes specs: without either, a pull request that breaks that
- * screen shows green again. The one exception is a pull request that changes only Markdown
- * outside the product (`markdown_only` and `internal_markdown` in the workflow): it skips the
- * steps that start the stack, and runs `browser` only when it changes a published guide;
+ * screen shows green again. There are two exceptions. A pull request that changes only Markdown
+ * outside the product (`markdown_only` in ci.yml) skips the steps that start the stack. One that
+ * changes only such Markdown, engine server files, engine scripts, integration tests or unit tests
+ * skips `browser` and `e2e-smoke` (`browser_skip` and `smoke_skip` in ci-browser.yml), while
+ * ci.yml's steps still run for the code. `browser` runs for a published guide. In both cases
  * ci-browser still runs its `ready` step, so the status the merge rule waits for arrives. A push
  * to `main` runs only `check`, `secrets` and the deployed images, and creates no ci-browser workflow. The
  * whole suite runs in the nightly cron run on `main`, where a red run is seen but blocks nobody
@@ -588,6 +590,74 @@ Deno.test("a pull request that changes only a published guide runs the browser t
   expect(ran.filter((name) => STACK.includes(name))).toEqual([`browser`])
 })
 
+/** What ci-browser.yml's two browser steps skip on top of ci.yml's `markdown_only`. */
+const ENGINE_SKIP = [
+  `libs/server/engine-queue/**`,
+  `libs/server/engine-runs/**`,
+  `infra/scripts/engine-*`,
+  `tests/integration/**`,
+  `**/*.test.ts`,
+  `**/*.test.tsx`,
+]
+/** One file per pattern of `ENGINE_SKIP`, and Markdown inside an engine folder. */
+const ENGINE_FILES = [
+  `libs/server/engine-queue/queue.ts`,
+  `libs/server/engine-runs/harness.ts`,
+  `infra/scripts/engine-dispatch.ts`,
+  `tests/integration/engine-calls.ts`,
+  `apps/api/routes/blog.test.ts`,
+  `libs/ui/notes.test.tsx`,
+  `libs/server/engine-queue/lead-brief.md`,
+]
+
+/** Which of the two browser steps run for `event` when `changed` files changed. */
+const browserSteps = async (event: string, changed: string[]) =>
+  (await ranInCi(event, changed)).filter((name) => [`browser`, `e2e-smoke`].includes(name)).sort()
+
+Deno.test("a pull request or title edit that changes only engine files and tests skips both browser steps and still runs ci.yml's stack (#2407)", async () => {
+  const cases = [
+    ...ENGINE_FILES.map((file) => [file]),
+    ENGINE_FILES,
+    [`libs/server/engine-runs/harness.ts`, `README.md`],
+  ]
+  const watched = [`browser`, `e2e-smoke`, `integration`, `ready`, `runtimes`]
+  for (const event of [`pull_request`, `pull_request_metadata`]) {
+    for (const changed of cases) {
+      const ran = (await ranInCi(event, changed)).filter((name) => watched.includes(name)).sort()
+      expect({ event, changed, ran }).toEqual({
+        event,
+        changed,
+        ran: [`integration`, `ready`, `runtimes`],
+      })
+    }
+  }
+})
+
+Deno.test("an engine change runs the browser steps with any unlisted file, a published guide, the nightly run or a tag (#2407)", async () => {
+  const engine = `libs/server/engine-runs/harness.ts`
+  const unlisted = [
+    `apps/spa/src/app.tsx`,
+    `apps/api/index.ts`,
+    `libs/server/engine-overview/runs.ts`,
+    `infra/scripts/e2e-local.sh`,
+    `tests/runtimes/smoke.sh`,
+    `e2e/notes.e2e.ts`,
+    BROWSER,
+  ]
+  const both = [`browser`, `e2e-smoke`]
+  for (const event of [`pull_request`, `pull_request_metadata`]) {
+    for (const file of unlisted) {
+      for (const changed of [[file], [engine, file]]) {
+        const ran = await browserSteps(event, changed)
+        expect({ event, changed, ran }).toEqual({ event, changed, ran: both })
+      }
+    }
+    expect(await browserSteps(event, [engine, `docs/capacity.md`])).toEqual([`browser`])
+  }
+  expect(await browserSteps(`cron`, [engine])).toEqual([`browser`])
+  expect(await browserSteps(`tag`, [engine])).toEqual(both)
+})
+
 const WIP = `.woodpecker/wip.yml`
 
 Deno.test("a title edit that drops [WIP] runs the same steps as a pull request in both workflows, whatever it changes", async () => {
@@ -602,6 +672,7 @@ Deno.test("a title edit that drops [WIP] runs the same steps as a pull request i
     [`README.md`],
     [`apps/api/dockerfile.node`],
     [`tests/x.test.ts`],
+    [`libs/server/engine-runs/harness.ts`],
   ]
   for (const path of [CI, BROWSER]) {
     const ci = await workflow(path)
@@ -767,7 +838,7 @@ Deno.test("ci.yml and wip.yml clone the whole history and the target branch with
   expect(await clone(WIP)).toEqual(ci)
 })
 
-Deno.test("ci-browser.yml's Markdown list and shared services match ci.yml's", async () => {
+Deno.test("ci-browser.yml's smoke_skip is ci.yml's Markdown list plus the engine files, and its services match ci.yml's", async () => {
   // YAML anchors do not cross files; a Markdown list that drifted would skip e2e-smoke on a
   // change ci.yml tests, and a Postgres that drifted would test another version.
   const services = async (path: string) =>
@@ -775,9 +846,9 @@ Deno.test("ci-browser.yml's Markdown list and shared services match ci.yml's", a
   const { "valkey-smoke": smoke, ...shared } = await services(BROWSER)
   expect(shared).toEqual(await services(CI))
   expect(smoke).toBeDefined()
-  const markdown = async (path: string) =>
-    (parse(await read(path)) as { variables?: unknown[] }).variables?.[0]
-  expect(await markdown(BROWSER)).toEqual(await markdown(CI))
+  const firstList = async (path: string) =>
+    (parse(await read(path)) as { variables: string[][] }).variables[0]
+  expect(await firstList(BROWSER)).toEqual([...await firstList(CI), ...ENGINE_SKIP])
 })
 
 Deno.test("a release waits for both CI workflows, and a deploy on a push for ci alone", async () => {

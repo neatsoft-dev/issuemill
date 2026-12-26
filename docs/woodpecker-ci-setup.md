@@ -53,8 +53,8 @@ image-spa-prod, image-admin-prod
 ```
 
 `browser` and `e2e-smoke` start together. A pull request that changes no file of the website
-skips `lighthouse`. `ready` only echoes a line: a pull request that changes only Markdown
-skips every other step of `ci-browser.yml`, and a workflow with no step left posts no status, so
+skips `lighthouse`. `ready` only echoes a line: a pull request can skip every other step of
+`ci-browser.yml`, and a workflow with no step left posts no status, so
 the `ci/woodpecker/pr/ci-browser` status the merge rule waits for would never arrive.
 
 A pull request that changes only Markdown outside the product (the root `*.md` files, any
@@ -63,8 +63,15 @@ A pull request that changes only Markdown outside the product (the root `*.md` f
 `e2e-smoke`, which cannot fail over such a change and took about 20 minutes. `check` still runs,
 and so does `lighthouse` when its own list names a changed file; the images only when one of
 their own files changed (below). `browser` runs
-only when a guide in `docs/*.md` changed (`internal_markdown`), because the website renders the
+only when a guide in `docs/*.md` changed, because the website renders the
 guides and `e2e/mpa/docs.mpa.ts` tests them. `ci-browser.yml` still runs `ready`.
+
+`browser` and `e2e-smoke` also skip a pull request whose changed files are all in that Markdown
+list or among these: `libs/server/engine-queue/**`, `libs/server/engine-runs/**`,
+`infra/scripts/engine-*`, `tests/integration/**`, `**/*.test.ts` and `**/*.test.tsx`
+(`smoke_skip` and `browser_skip` in `ci-browser.yml`; `browser_skip` leaves the guides in
+`docs/*.md` out). No browser code or browser spec imports these files. `ci.yml` still runs its
+steps for them.
 
 The `runtimes` step also starts and then skips its smoke when a pull request changes only `.ts`,
 `.tsx` or `.css` files under `apps/spa/src` or `apps/admin/src` (`onlyClientSources` in
@@ -155,7 +162,7 @@ the host with it.
   `deno.lock` or `.woodpecker/ci.yml` trigger all eight. Source-only changes wait for the push
   to `main` or the nightly run to save CPU on the shared host.
 - `e2e-smoke` runs the product's smoke set on every pull request (except one that changes only
-  Markdown, above) and tag:
+  the files it skips, above) and tag:
   `deno task e2e:local --smoke --max-failures=3`, the script a developer runs, against the Postgres
   and Valkey services (`E2E_SERVICES=environment`). The set is `SMOKE_SPECS` in
   `infra/scripts/e2e-local-plan.ts`: `auth-profile-ws-push.e2e.ts`, `sign-in-next.e2e.ts`,
