@@ -14,9 +14,10 @@ app ([Connect an app](#connect-an-app)).
 
 ## Quick start with a token
 
-1. In the app, open **Profile → API tokens and apps** and press **New token**. Any group and either access
-   will do: the tools answer what your account's groups see, never only the token's group ([Who
-   gets in](#who-gets-in)). Copy the token; it is shown once.
+1. In the app, open **Profile → API tokens and apps** and press **New token**. Pick
+   the group to read: the tools answer only that one ([Who gets in](#who-gets-in)), and an
+   [approved app](#connect-an-app) reads all your groups. Either access will do. Copy the token; it
+   is shown once.
 2. Start a session and list the tools:
 
 ```sh
@@ -86,7 +87,8 @@ or expired token; 403, an account below operator ([Who gets in](#who-gets-in)).
 An app that speaks OAuth connects without a token. It opens a page of Issuemill where you check
 which app asks, type your password (and your one-time code, if you use one) and choose **Approve
 access**. The app can then call the five tools below for 90 days. It reads every group you are in,
-groups you join later included, and changes nothing. What it reads goes to the company behind it.
+groups you join later included, and changes nothing. While you are an administrator it also reads the
+projects that belong to no group, and the page says so. What it reads goes to the company behind it.
 
 End it at any time: revoke its row in **Profile → API tokens and apps**. A password change ends it too. When
 your role drops below operator the app is refused at once, and works again if the role comes back.
@@ -197,16 +199,19 @@ A revoked, expired or below-operator token is audited as the token API's refusal
 is stateless: no session id, and every answer is JSON, never a stream.
 
 The tools answer only what the token's owner sees now, by their live role and group memberships
-([Groups](engine-projects.md#groups)), whatever group the token was made in, and the same for an approved app: the projects of their
-groups, and those of no group (a deleted group's included) for an administrator, as Projects shows
-them. `list_runs` and `get_run` take a run's group as the Runs page does, its project's, else, for
-a project of no group, its account's, so an operator also gets a new run of a project of no group
-on one of their group's accounts. `queue`, `needs_me` and `spend` take the project's group, as Now
-and Spend do, so they leave that run's project out; `queue`'s counts and total and `spend`'s
+([Groups](engine-projects.md#groups)). A personal token answers only the projects of the group it was
+made for, an administrator's too, and [stops working](token-api.md#when-a-token-stops-working) when
+its owner leaves that group or the group is deleted. An approved app answers the projects of all its person's groups, and those of no group (a
+deleted group's included) for an administrator, as Projects shows them. `list_runs` and `get_run`
+take a run's group as the Runs page does, its project's, else, for a project of no group, its
+account's, so whoever reads a group also gets a new run of a project of no group on that group's
+accounts. `queue`, `needs_me` and `spend` take the project's group, as Now and Spend do, so only an
+administrator's approved app gets that run's project there; `queue`'s counts and total and `spend`'s
 totals count only the projects shown. Another group's run answers `get_run` with `{ "run": null }`,
 as a missing id does, and a `project` naming another group's project answers an empty result,
 never an error. `get_run` answers the same for a run the owner may not open on its page, such as
-another person's private chat's ([Who may open a run](engine-run-page.md#who-may-open-a-run));
+another person's private chat's ([Who may open a run](engine-run-page.md#who-may-open-a-run)), and to
+a personal token for any chat's run, because a chat can tell of its starter's other groups.
 `list_runs` still lists it.
 
 The rows `list_runs`, `get_run`, `queue` and `needs_me` show can still mention an issue of a project

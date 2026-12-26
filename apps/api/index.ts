@@ -61,7 +61,7 @@ import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
-import { engineReader } from "@server/engine-mirror/tools.ts"
+import { tokenReader } from "@server/engine-mirror/tools.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { mountNotesRoutes } from "./features/notes/switch.ts"
 import { createDataExportRoute } from "./routes/data-export.ts"
@@ -444,9 +444,8 @@ app.route(
     auditRefusal: (c, tokenId, reason) => apiTokens.auditRefusal(c, tokenId, reason),
     limitByIp: tokenRateLimits.failuresByIp,
     limitByToken: tokenRateLimits.byToken,
-    // The tools read what the token owner's groups see, never the token's group alone.
-    reader: async (userId, role) =>
-      engineReader(sql, await readGroupScope(sql, userId, role), userId),
+    // A personal token reads its own group, an approved app all its person's.
+    reader: (token, role) => tokenReader(sql, token, role),
   }),
 )
 // A person's copy of their data: asked for here, built by the worker, kept in the file store.

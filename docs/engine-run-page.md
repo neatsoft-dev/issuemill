@@ -41,8 +41,9 @@ run hold text the group may not read, so they open for fewer of them
 - **The digest's summary run** (`digest-summary`) opens for those who may read the digest
   ([Who may read them](digest-pages.md#who-may-read-them)).
 
-The same rule decides the previous and next run, the MCP server's `get_run`, which run a chat may
-ask about, and which runs a chat about recent runs is told of. The Runs list, the counts and Spend
+The same rule decides the previous and next run, the MCP server's `get_run` (a personal token opens
+no chat's run there), which run a chat may ask about, and which runs a chat about recent runs is
+told of. The Runs list, the counts and Spend
 go by the group alone, so they still show these runs and their cost.
 
 ## What it shows

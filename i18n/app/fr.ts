@@ -2163,6 +2163,8 @@ export default {
   "ApprovalPage.canIssues": "Les titres des issues, y compris ceux des dépôts privés",
   "ApprovalPage.canSpend": "Les dépenses par jour et par projet",
   "ApprovalPage.laterGroups": "Les groupes que vous rejoindrez plus tard sont aussi inclus.",
+  "ApprovalPage.unassigned":
+    "Comme vous avez le rôle d’administrateur, elle lit aussi les projets qui n’appartiennent à aucun groupe.",
   "ApprovalPage.cannot":
     "Elle ne peut rien modifier : ni lancer une exécution, ni répondre à une question, ni modifier une issue. Elle ne reçoit jamais votre mot de passe.",
   "ApprovalPage.data":

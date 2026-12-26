@@ -103,7 +103,9 @@ function buildApp(limit = 100) {
     resourceMetadataUrl: RESOURCE_METADATA,
     limitByIp: limits.failuresByIp,
     limitByToken: limits.byToken,
-    reader: (userId, role) => (readers.push(`${userId} ${role}`), Promise.resolve(fake.reader)),
+    reader: ({ userId, groupId }, role) => (
+      readers.push(`${userId} ${groupId} ${role}`), Promise.resolve(fake.reader)
+    ),
   })
   // A signed-in session, as a browser with a cookie would have: the route must not use it.
   const app = new Hono<APIContext>().basePath("/api")
@@ -263,7 +265,7 @@ describe("MCP route", () => {
         .toContain("limit 1 to 200 (default 50)")
     })
 
-    it("reads for the token's owner by their live role, read on each request", async () => {
+    it("reads for the token's owner and group by the owner's live role, read on each request", async () => {
       const { app, readers } = buildApp()
       await toolJson(app, "get_run", { id: RUN_ID })
       ROLES.set(1, UserRole.ADMIN)
@@ -272,7 +274,8 @@ describe("MCP route", () => {
       } finally {
         ROLES.set(1, UserRole.OPERATOR)
       }
-      expect(readers).toEqual([`1 ${UserRole.OPERATOR}`, `1 ${UserRole.ADMIN}`])
+      const group = "019a0000-0000-7000-8000-0000000000aa"
+      expect(readers).toEqual([`1 ${group} ${UserRole.OPERATOR}`, `1 ${group} ${UserRole.ADMIN}`])
     })
 
     it("passes list_runs filters to the reader with the default limit", async () => {

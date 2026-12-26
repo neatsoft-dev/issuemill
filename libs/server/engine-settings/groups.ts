@@ -117,6 +117,23 @@ export async function readGroupScope(
 }
 
 /**
+ * What `token`, a personal API token or an app its owner approved, reads for that owner of live
+ * role `role`. An approval names no group (`null`) and reads all {@link readGroupScope} answers. A
+ * token made for a group reads that group alone, never the projects of no group, and nothing once
+ * the group is not its owner's or is deleted.
+ */
+export async function readTokenScope(
+  sql: postgres.Sql,
+  token: { userId: number; groupId: string | null },
+  role: UserRole | null,
+): Promise<GroupScope> {
+  const { groupId } = token
+  const scope = await readGroupScope(sql, token.userId, role)
+  if (groupId === null) return scope
+  return { groups: new Set(scope.groups.has(groupId) ? [groupId] : []), unassigned: false }
+}
+
+/**
  * Whether `scope` sees every live group, those that own no project too, and the projects of no
  * group: what a host-wide text, like a stored digest, needs before it may be read.
  */

@@ -221,6 +221,27 @@ Deno.test("a person below operator can neither open the form nor approve", async
   })
 })
 
+Deno.test("the page tells an administrator, one made so after signing in too, that the app also reads projects of no group", async () => {
+  await withSchema(async (sql) => {
+    const app = await buildApp(sql)
+    const ada = await person(sql, "ada@example.com")
+    const path = await query()
+    const fields = await formOf(app, path, ada)
+    const setRole = (role: UserRole) =>
+      sql`UPDATE users SET role = ${role} WHERE id = ${ada.userId}`
+    const opened = async () => await shown(await open(app, path, ada.cookie))
+    expect(await opened()).toContain("approval-reads")
+    expect(await opened()).not.toContain("approval-unassigned")
+    // The role changes after the sign-in, so the session is older than it.
+    await setRole(UserRole.ADMIN)
+    expect(await opened()).toContain("approval-unassigned")
+    const refused = await post(app, path, { ...fields, [APPROVAL_FIELDS.password]: "wrong" }, ada)
+    expect(await shown(refused)).toContain("approval-unassigned")
+    await setRole(UserRole.OPERATOR)
+    expect(await opened()).not.toContain("approval-unassigned")
+  })
+})
+
 Deno.test("an app cannot ask for more than to read", async () => {
   await withSchema(async (sql) => {
     const app = await buildApp(sql)

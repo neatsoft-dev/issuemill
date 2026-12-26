@@ -2,12 +2,11 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
-import { callTool, engineReader, type NeedsMe } from "@server/engine-mirror/tools.ts"
+import { callTool, type NeedsMe, tokenReader } from "@server/engine-mirror/tools.ts"
 import { RunEventKind } from "@server/engine-runs/run.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
-import { readGroupScope } from "@server/engine-settings/groups.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   accountInGroup,
@@ -20,10 +19,11 @@ import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Groups and the MCP server (https://github.com/spy4x/issuemill/issues/1137): every tool answers
- * only what the token's owner sees now (docs/mcp.md, "Who gets in"), the runs by the Runs page's
- * rule and the rest by the project's group. The reader is built as `apps/api/index.ts` builds it,
- * from `readGroupScope`. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in
- * docs/handoff.md); it fails when they are missing rather than skipping.
+ * only what the token's owner sees now (docs/mcp.md, "Who gets in"), and for a token made for a
+ * group only that group; the runs by the Runs page's rule and the rest by the project's group. The
+ * reader is the one `apps/api/index.ts` builds, `tokenReader`. Needs `DB_HOST`,
+ * `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing
+ * rather than skipping.
  */
 
 const NOW = new Date(`2026-11-13T10:00:00.000Z`)
@@ -58,6 +58,11 @@ interface World {
   admin: number
   /** An administrator in no group. */
   lonerAdmin: number
+  /** An operator below administrator, a member of G1, of G2 and of the deleted group. */
+  both: number
+  g1: string
+  g2: string
+  deleted: string
 }
 
 const fixture = migratedSchema({ max: 4, appMax: 4 })
@@ -66,7 +71,8 @@ const fixture = migratedSchema({ max: 4, appMax: 4 })
 async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
   await fixture.withSchema(async (sql, app) => {
     await onAccount(sql, `shop`, `own`)
-    await accountInGroup(sql, `client`, await otherGroup(sql))
+    const g2 = await otherGroup(sql)
+    await accountInGroup(sql, `client`, g2)
     await onAccount(sql, `site`, `client`)
     const [{ id: deleted }] = await sql<{ id: string }[]>`
       WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id),
@@ -103,14 +109,16 @@ async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
       await sql`INSERT INTO waiting_checks (repo, checked_at, error)
         VALUES (${`acme/${project}`}, '2026-11-13T09:00:00Z', 'HTTP 502')`
     }
-    const group = await engineGroup(sql)
+    const g1 = await engineGroup(sql)
     const operator = await person(sql, UserRole.OPERATOR)
     const admin = await person(sql, UserRole.ADMIN)
-    await joinEngineGroup(sql, operator, group)
-    await joinEngineGroup(sql, admin, group)
+    await joinEngineGroup(sql, operator, g1)
+    await joinEngineGroup(sql, admin, g1)
     const loner = await person(sql, UserRole.OPERATOR)
     const lonerAdmin = await person(sql, UserRole.ADMIN)
-    await body({ sql, app, operator, loner, admin, lonerAdmin })
+    const both = await person(sql, UserRole.OPERATOR)
+    for (const group of [g1, g2, deleted]) await joinEngineGroup(sql, both, group)
+    await body({ sql, app, operator, loner, admin, lonerAdmin, both, g1, g2, deleted })
   })
 }
 
@@ -131,15 +139,19 @@ interface Answers {
   spend: { projects: { project: string }[]; totalMicros: number; today: { micros: number } }
 }
 
-/** Calls tool `name` as person `userId` of `role`, with the reader `index.ts` builds for them. */
+/**
+ * Calls tool `name` as person `userId` of `role`, with the reader `index.ts` builds for their token
+ * of group `groupId`, or for an app they approved when it is `null`.
+ */
 async function asPerson<T extends keyof Answers>(
   app: postgres.Sql,
   userId: number,
-  role: UserRole,
+  role: UserRole | null,
   name: T,
   args: Record<string, unknown> = {},
+  groupId: string | null = null,
 ): Promise<Answers[T]> {
-  const reader = engineReader(app, await readGroupScope(app, userId, role), userId, () => NOW)
+  const reader = await tokenReader(app, { userId, groupId }, role, () => NOW)
   return await callTool(reader, name, args) as Answers[T]
 }
 
@@ -156,13 +168,19 @@ interface Seen {
   todayMicros: number
 }
 
-/** What every listing tool shows person `userId` of `role`. */
-async function seen(app: postgres.Sql, userId: number, role: UserRole): Promise<Seen> {
-  const queue = await asPerson(app, userId, role, `queue`)
-  const needsMe = await asPerson(app, userId, role, `needs_me`)
-  const spend = await asPerson(app, userId, role, `spend`)
+/** What every listing tool shows person `userId` of `role`, by a `groupId` as {@link asPerson}'s. */
+async function seen(
+  app: postgres.Sql,
+  userId: number,
+  role: UserRole | null,
+  groupId: string | null = null,
+): Promise<Seen> {
+  const as = <T extends keyof Answers>(name: T) => asPerson(app, userId, role, name, {}, groupId)
+  const queue = await as(`queue`)
+  const needsMe = await as(`needs_me`)
+  const spend = await as(`spend`)
   return {
-    runs: (await asPerson(app, userId, role, `list_runs`)).runs.map((run) => run.id),
+    runs: (await as(`list_runs`)).runs.map((run) => run.id),
     queue: queue.open.map((item) => item.issue),
     counts: queue.counts,
     total: queue.total,
@@ -260,6 +278,21 @@ Deno.test(`get_run answers a private chat's run, a retry's first attempt too, to
   })
 })
 
+Deno.test(`a group token opens no chat's run, its owner's own too, since a chat may tell of their other groups, while an approved app does (#2268)`, async () => {
+  await withWorld(async ({ app, both, g1 }) => {
+    const [chat, answer] = [uuidV7(), uuidV7()]
+    await app`INSERT INTO chats (id, user_id, created_at, context)
+      VALUES (${chat}, ${both}, ${NOW}, 2)`
+    await app`INSERT INTO chat_turns (id, chat_id, text, asked_at)
+      VALUES (${answer}, ${chat}, 'Why?', ${NOW})`
+    await insertRun(app, { ...RUN, id: answer, name: `chat`, account: `own`, startedAt: NOW })
+    const get = async (groupId: string | null) =>
+      (await asPerson(app, both, UserRole.OPERATOR, `get_run`, { id: answer }, groupId)).run?.id
+    expect(await get(null)).toBe(answer)
+    expect(await get(g1)).toBeUndefined()
+  })
+})
+
 Deno.test(`naming another group's project answers an empty result, never an error`, async () => {
   await withWorld(async ({ app, operator }) => {
     const args = { project: `site` }
@@ -284,6 +317,62 @@ Deno.test(`queue fills its limit with seen items though unseen items rank first`
     const queue = await asPerson(app, operator, UserRole.OPERATOR, `queue`, { limit: 1 })
     expect({ open: queue.open.map((item) => item.issue), total: queue.total })
       .toEqual({ open: [`acme/shop#1`], total: 2 })
+  })
+})
+
+Deno.test(`an app approved by an operator in two groups sees both`, async () => {
+  await withWorld(async ({ app, both }) => {
+    expect(await seen(app, both, UserRole.OPERATOR)).toEqual(only([`shop`, `site`], true))
+  })
+})
+
+Deno.test(`a token made for one group sees only that group in every tool, though its owner is in two`, async () => {
+  await withWorld(async ({ app, both, g1, g2 }) => {
+    expect(await seen(app, both, UserRole.OPERATOR, g1)).toEqual(only([`shop`], true))
+    expect(await seen(app, both, UserRole.OPERATOR, g2)).toEqual(only([`site`], false))
+  })
+})
+
+Deno.test(`a group token gets another group's run as a missing id and another group's project as an empty result`, async () => {
+  await withWorld(async ({ app, both, g1 }) => {
+    const as = <T extends keyof Answers>(name: T, args: Record<string, unknown>) =>
+      asPerson(app, both, UserRole.OPERATOR, name, args, g1)
+    expect((await as(`get_run`, { id: runId(`site`) })).run).toBe(null)
+    expect((await as(`get_run`, { id: runId(`shop`) })).run?.id).toBe(runId(`shop`))
+    expect((await as(`list_runs`, { project: `site` })).runs).toEqual([])
+    expect(await as(`queue`, { project: `site` })).toEqual({ counts: {}, open: [], total: 0 })
+    expect(await as(`needs_me`, { project: `site` }))
+      .toEqual({ rows: [], checkedAt: null, failures: [] })
+  })
+})
+
+Deno.test(`an administrator's group token sees no project of no group in any tool`, async () => {
+  await withWorld(async ({ app, admin, g1 }) => {
+    expect(await seen(app, admin, UserRole.ADMIN, g1)).toEqual(only([`shop`], true))
+    const get = async (id: string) =>
+      (await asPerson(app, admin, UserRole.ADMIN, `get_run`, { id }, g1)).run?.id ?? null
+    expect(await get(runId(`notes`))).toBe(null)
+    expect(await get(runId(`gone`))).toBe(null)
+    expect(await get(NOTES_OWN)).toBe(NOTES_OWN)
+  })
+})
+
+Deno.test(`a token of a group its owner is not in sees nothing, an administrator's too`, async () => {
+  await withWorld(async ({ app, admin, operator, g2 }) => {
+    expect(await seen(app, operator, UserRole.OPERATOR, g2)).toEqual(only([], false))
+    expect(await seen(app, admin, UserRole.ADMIN, g2)).toEqual(only([], false))
+  })
+})
+
+Deno.test(`a token of a deleted group sees nothing, though its owner is still a member`, async () => {
+  await withWorld(async ({ app, both, deleted }) => {
+    expect(await seen(app, both, UserRole.OPERATOR, deleted)).toEqual(only([], false))
+  })
+})
+
+Deno.test(`a group token whose owner's account is gone sees nothing`, async () => {
+  await withWorld(async ({ app, both, g1 }) => {
+    expect(await seen(app, both, null, g1)).toEqual(only([], false))
   })
 })
 
@@ -436,6 +525,16 @@ Deno.test(`needs_me hides another group's issues in every field of a row`, async
       })
       if (!all) namesNoSite(answer)
     }
+  })
+})
+
+Deno.test(`a group token reads another group's issue as hidden, though its owner is in both`, async () => {
+  await withWorld(async ({ sql, app, both, g1 }) => {
+    await sql`UPDATE engine_runs SET name = ${LEAK} WHERE id = ${runId(`shop`)}`
+    const run = async (groupId: string | null) =>
+      (await asPerson(app, both, UserRole.OPERATOR, `get_run`, { id: runId(`shop`) }, groupId)).run
+    expect(await run(g1)).toMatchObject({ name: CUT })
+    expect(await run(null)).toMatchObject({ name: LEAK })
   })
 })
 

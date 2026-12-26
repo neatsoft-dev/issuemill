@@ -60,9 +60,10 @@ The answer is the first page of notes:
 - **Up to 25 tokens.** Revoke one to create another.
 - **Your password.** Creating a token asks for it, so an account with no password cannot create
   one.
-- **Only the API.** A token works only under `/api/v1`, and the rest of the app ignores it. It can
-  never change your password, e-mail address, sessions or other tokens. A signed-in browser session
-  is ignored under `/api/v1`.
+- **Only the API.** A token works under `/api/v1` and, when your account is an operator's or above, on
+  the read-only [MCP server](mcp.md) at `/api/mcp`, there too for its group only. The rest of the
+  app ignores it. It can never change your password, e-mail address, sessions or other tokens. A
+  signed-in browser session is ignored at both addresses.
 
 ## When a token stops working
 

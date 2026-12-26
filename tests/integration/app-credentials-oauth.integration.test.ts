@@ -10,6 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth"
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { ApiTokenAccess } from "@domain/api-tokens"
 import { AuthAuditEventType, UserRole } from "@domain/identity"
 import { insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
@@ -22,11 +23,13 @@ import {
   call,
   createClient,
   formOf,
+  inRequest,
   mcp,
   mcpStatus,
   METADATA_CLIENT,
   METADATA_REDIRECT,
   open,
+  PASSWORD,
   person,
   post,
   redeem,
@@ -110,7 +113,7 @@ Deno.test("an MCP client with a typed Client ID and secret connects, and a delet
   })
 })
 
-Deno.test("an app an operator approved reads all their groups through each tool, and nobody else's", async () => {
+Deno.test("an app an operator approved reads all their groups through each tool, their group token only its own, and neither anybody else's", async () => {
   await withSchema(async (sql) => {
     const app = await buildApp(sql)
     const ada = await person(sql, "ada@example.com")
@@ -149,8 +152,8 @@ Deno.test("an app an operator approved reads all their groups through each tool,
     const { access_token } = await redeemed.json()
 
     const answers: Record<string, string> = {}
-    const tool = async (name: string, args: Record<string, unknown> = {}) => {
-      const { result } = await (await mcp(app, access_token, "tools/call", {
+    const tool = async (name: string, args: Record<string, unknown> = {}, token = access_token) => {
+      const { result } = await (await mcp(app, token, "tools/call", {
         name,
         arguments: args,
       })).json()
@@ -168,6 +171,22 @@ Deno.test("an app an operator approved reads all their groups through each tool,
       expect([name, text.includes("secret")]).toEqual([name, false])
     }
     expect(await tool("get_run", { id: runs.secret })).not.toContain(runs.secret)
+
+    const { secret } = await inRequest(sql, (_signIn, c) =>
+      app.tokens.create(c, ada.userId, {
+        name: "script",
+        groupId: ada.groupId,
+        access: ApiTokenAccess.READ,
+        expiresInDays: 30,
+        password: PASSWORD,
+      }))
+    for (const name of Object.keys(answers)) {
+      const text = await tool(name, {}, secret)
+      expect([name, ...["home", "work", "secret"].filter((project) => text.includes(project))])
+        .toEqual([name, "home"])
+    }
+    expect(await tool("get_run", { id: runs.home }, secret)).toContain(runs.home)
+    expect(await tool("get_run", { id: runs.work }, secret)).not.toContain(runs.work)
   })
 })
 

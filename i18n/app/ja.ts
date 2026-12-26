@@ -1889,6 +1889,8 @@ export default {
   "ApprovalPage.canIssues": "Issue のタイトル（非公開リポジトリを含む）",
   "ApprovalPage.canSpend": "日別・プロジェクト別の支出",
   "ApprovalPage.laterGroups": "今後参加するグループも含まれます。",
+  "ApprovalPage.unassigned":
+    "あなたは管理者なので、どのグループにも属していないプロジェクトも読み取りの対象になります。",
   "ApprovalPage.cannot":
     "何も変更できません。実行の開始、質問への回答、Issue の編集はできません。パスワードがアプリに渡ることはありません。",
   "ApprovalPage.data":

@@ -1941,6 +1941,8 @@ export default {
   "ApprovalPage.canIssues": "Issue titles, private repositories included",
   "ApprovalPage.canSpend": "Spend by day and by project",
   "ApprovalPage.laterGroups": "Groups you join later are included too.",
+  "ApprovalPage.unassigned":
+    "You're an administrator, so it also reads projects that belong to no group.",
   "ApprovalPage.cannot":
     "It can't change anything: it can't start a run, answer a question or edit an issue. It never gets your password.",
   "ApprovalPage.data":

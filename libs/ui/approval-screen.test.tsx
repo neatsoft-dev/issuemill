@@ -30,6 +30,7 @@ const PROPS: ApprovalScreenProps = {
   loopback: false,
   accessEnds: "Mar 1",
   needsCode: true,
+  readsUnassigned: false,
 }
 
 /** What the page shows as it is: the brand, the names people and the app chose, an address. */
@@ -83,6 +84,14 @@ describe("the approval page", () => {
       "Spend by day and by project",
     ])
     expect(screen().textContent).toContain("Groups you join later are included too.")
+  })
+
+  it("says that the app also reads projects of no group, only when it does", () => {
+    const said = (props: Partial<ApprovalScreenProps>) =>
+      screen(props).querySelector("[data-e2e=approval-unassigned]")?.textContent
+    expect(said({})).toBe(undefined)
+    expect(said({ readsUnassigned: true }))
+      .toBe("You're an administrator, so it also reads projects that belong to no group.")
   })
 
   it("dates the earlier approval it replaces, only when there is one", () => {
@@ -151,6 +160,7 @@ describe("the approval page", () => {
         key="replaces"
         {...PROPS}
         replaces="Jan 1"
+        readsUnassigned
         error="codeInvalid"
       />,
       <ApprovalScreen key="own" {...PROPS} credentialsCreated="Jan 2" />,

@@ -8,8 +8,7 @@ import type { AppCredentialsCreateResponse } from "@domain/api-tokens"
 import { AuthAuditEventType, UserRole } from "@domain/identity"
 import { createNoteListCursor } from "@server/notes/note-list-cursor.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
-import { engineReader } from "@server/engine-mirror/tools.ts"
-import { readGroupScope } from "@server/engine-settings/groups.ts"
+import { tokenReader } from "@server/engine-mirror/tools.ts"
 import "@server/engine-settings/testing.ts"
 import { APPROVAL_FIELDS } from "@ui/approval-screen.tsx"
 import { generousLimits } from "../../apps/api/_testing/auth-routes.ts"
@@ -164,8 +163,7 @@ export async function buildApp(
       auditRefusal,
       limitByIp: passThrough,
       limitByToken: passThrough,
-      reader: async (userId, role) =>
-        engineReader(sql, await readGroupScope(sql, userId, role), userId),
+      reader: (token, role) => tokenReader(sql, token, role),
     }),
   )
   const unreached = () => Promise.reject(new Error("no token reaches a note in this test"))
@@ -182,7 +180,7 @@ export async function buildApp(
       auditRefusal,
     }),
   )
-  return { app, db, signIn, logged, reported, fetched }
+  return { app, db, signIn, tokens, logged, reported, fetched }
 }
 
 export interface Person {

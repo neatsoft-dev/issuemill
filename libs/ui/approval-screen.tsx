@@ -64,6 +64,8 @@ export interface ApprovalScreenProps {
   replaces?: string
   /** Whether the account has a second factor, asked for next to the password. */
   needsCode: boolean
+  /** Whether the app would also read the projects of no group, as it does for an administrator. */
+  readsUnassigned: boolean
   /** What was wrong with a refused submit. The password and the code are never given back. */
   error?: ApprovalError
 }
@@ -159,6 +161,11 @@ export function ApprovalScreen(props: ApprovalScreenProps): JSX.Element {
                 {READS.map((key) => <li key={key}>{t.t(key)}</li>)}
               </ul>
               <p class="text-muted">{t.t(`ApprovalPage.laterGroups`)}</p>
+              {props.readsUnassigned && (
+                <p class="text-muted" data-e2e="approval-unassigned">
+                  {t.t(`ApprovalPage.unassigned`)}
+                </p>
+              )}
             </div>
             <p class="text-muted">{t.t(`ApprovalPage.cannot`)}</p>
             <p class="text-muted">{t.t(`ApprovalPage.data`, { app })}</p>

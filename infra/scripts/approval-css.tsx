@@ -41,6 +41,7 @@ const FORM: ApprovalScreenProps = {
   loopback: false,
   accessEnds: `1 January 2026`,
   needsCode: true,
+  readsUnassigned: true,
 }
 
 /** Every state of the page: a class that no state here shows gets no style. */

@@ -7,6 +7,7 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
+import type { UserRole } from "@domain/identity"
 import {
   Day,
   dayRange,
@@ -29,7 +30,12 @@ import {
   type RunSpend,
 } from "./read.ts"
 import { engineTimeZone } from "@server/engine-settings/install.ts"
-import { type GroupScope, readProjectGroups, readRunScope } from "@server/engine-settings/groups.ts"
+import {
+  type GroupScope,
+  readProjectGroups,
+  readRunScope,
+  readTokenScope,
+} from "@server/engine-settings/groups.ts"
 import { readRunTextScope } from "@server/engine-runs/run-text.ts"
 import {
   cutQueueItem,
@@ -90,7 +96,7 @@ export function needsMe(waiting: EngineWaiting): NeedsMe {
   }
 }
 
-/** What the tools read; {@link engineReader} over Postgres, a fake in tests. */
+/** What the tools read; {@link tokenReader} over Postgres, a fake in tests. */
 export interface EngineReader {
   listRuns(filter: RunFilter): Promise<RunRow[]>
   getRun(id: string): Promise<RunDetail | null>
@@ -111,11 +117,11 @@ export interface EngineReader {
  * project ({@link issueScope}), as Now and a run's page cut it. One run's text is read by the run
  * page's rule, for person `viewerId` ({@link readRunTextScope}).
  */
-export function engineReader(
+function engineReader(
   sql: postgres.Sql,
   scope: GroupScope,
-  viewerId: number,
-  now: () => Date = () => new Date(),
+  viewerId: number | undefined,
+  now: () => Date,
 ): EngineReader {
   const sees = async () => projectScope(scope, await readProjectGroups(sql)).sees
   /** The projects `scope` sees, and what it sees of the issues from a row of project `own`. */
@@ -156,6 +162,21 @@ export function engineReader(
     today: () => localDayOf(sql, now()),
     spend: async (since, until) => readRunSpend(sql, since, until, await sees()),
   }
+}
+
+/**
+ * What the tools read for `token`, whose owner has live role `role`: its {@link readTokenScope}. A
+ * token made for a group opens no chat's run, because a chat about recent runs is told of all its
+ * starter's groups. An approved app (`groupId` `null`) opens the chats its owner may open.
+ */
+export async function tokenReader(
+  sql: postgres.Sql,
+  token: { userId: number; groupId: string | null },
+  role: UserRole | null,
+  now: () => Date = () => new Date(),
+): Promise<EngineReader> {
+  const viewerId = token.groupId === null ? token.userId : undefined
+  return engineReader(sql, await readTokenScope(sql, token, role), viewerId, now)
 }
 
 /** Arguments a tool refused, or a tool that does not exist: the caller's mistake, never a crash. */

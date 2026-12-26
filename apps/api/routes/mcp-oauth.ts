@@ -18,7 +18,7 @@ import {
   apiTokenExpiresAt,
   MCP_READ_SCOPE,
 } from "@domain/api-tokens"
-import { canOpenAdmin, type User, UserMFAStatus } from "@domain/identity"
+import { canOpenAdmin, canSteerEngine, type User, UserMFAStatus } from "@domain/identity"
 import { apiTokenRows } from "@server/api-tokens/api-tokens.ts"
 import { appCredentialsRows, type FoundAppCredentials } from "@server/api-tokens/app-credentials.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
@@ -83,6 +83,8 @@ interface Approver {
   replaces: Date | null
   /** The person's own credentials the app connects with, unless it publishes a client address. */
   credentials?: FoundAppCredentials
+  /** Whether the app would also read the projects of no group, as `readGroupScope` decides. */
+  readsUnassigned: boolean
 }
 
 /** Why a person cannot approve an app, and the app's name if they may read it. */
@@ -94,8 +96,9 @@ interface DeadEnd {
 /**
  * The authorization server an MCP client connects through, for the app's own host. The library
  * speaks OAuth; here is who may approve (an operator, as at the MCP endpoint), what they see and
- * what an approval is: one `api_tokens` row that only reads, in all of the person's groups, made
- * under the rules of a personal token (docs/mcp.md).
+ * what an approval is: one `api_tokens` row that only reads, in all of the person's groups and, for
+ * an administrator, the projects of no group, made under the rules of a personal token
+ * (docs/mcp.md).
  *
  * `GET /authorize` never approves anything, since a signed-in person can be sent there by any
  * link: it only shows the page. `POST` approves after the password and an owed second factor.
@@ -134,19 +137,20 @@ export function createMcpOAuth(
     if (found && found.userId !== user.id) return NOT_YOURS
     const app = found?.name ?? clientHost
     // The role now, not the session's: the MCP endpoint refuses the same person on every request.
-    if (!canOpenAdmin(await liveUserRole(sql, user.id))) return { kind: `operator`, app }
+    const role = await liveUserRole(sql, user.id)
+    if (!canOpenAdmin(role)) return { kind: `operator`, app }
     if (!await signIn.hasPassword(user.id)) return { kind: `noPassword`, app }
     const replaces = loopbackRedirect ? null : await approvals.replaceableSince(user.id, clientId)
     if (!replaces && (await tokens.list(user.id)).length >= API_TOKENS_MAX) {
       return { kind: `limit`, app }
     }
-    return { credentials: found, replaces }
+    return { credentials: found, replaces, readsUnassigned: canSteerEngine(role) }
   }
 
   async function formPage(
     c: Context<APIContext>,
     details: ConsentDetails,
-    { replaces, credentials }: Approver,
+    { replaces, credentials, readsUnassigned }: Approver,
     error?: ApprovalError,
   ): Promise<string> {
     const auth = c.get(`auth`)!
@@ -167,6 +171,7 @@ export function createMcpOAuth(
       accessEnds: day(apiTokenExpiresAt(new Date(clock.now()), APP_APPROVAL_DAYS)!),
       replaces: replaces ? day(replaces) : undefined,
       needsCode: hasSecondFactor(user),
+      readsUnassigned,
       error,
     }, reader)
   }

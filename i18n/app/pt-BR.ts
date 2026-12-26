@@ -2088,6 +2088,8 @@ export default {
   "ApprovalPage.canIssues": "Os títulos das issues, inclusive de repositórios privados",
   "ApprovalPage.canSpend": "Os gastos por dia e por projeto",
   "ApprovalPage.laterGroups": "Os grupos em que você entrar depois também estão incluídos.",
+  "ApprovalPage.unassigned":
+    "Como você tem permissão de administrador, ele também lê os projetos que não pertencem a nenhum grupo.",
   "ApprovalPage.cannot":
     "Ele não pode mudar nada: não pode iniciar uma execução, responder a uma pergunta nem editar uma issue. Ele nunca recebe sua senha.",
   "ApprovalPage.data":

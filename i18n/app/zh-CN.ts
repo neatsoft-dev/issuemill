@@ -1720,6 +1720,7 @@ export default {
   "ApprovalPage.canIssues": "议题标题，包括私有仓库的",
   "ApprovalPage.canSpend": "按天和按项目的支出",
   "ApprovalPage.laterGroups": "你以后加入的群组也包括在内。",
+  "ApprovalPage.unassigned": "你是管理员，因此它还会读取不属于任何群组的项目。",
   "ApprovalPage.cannot":
     "它不能更改任何内容：不能启动运行、回答问题或编辑议题。它绝不会获得你的密码。",
   "ApprovalPage.data":

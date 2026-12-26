@@ -2057,6 +2057,8 @@ export default {
   "ApprovalPage.canIssues": "Issue-Titel, auch aus privaten Repositorys",
   "ApprovalPage.canSpend": "Ausgaben nach Tag und Projekt",
   "ApprovalPage.laterGroups": "Gruppen, denen du später beitrittst, gehören auch dazu.",
+  "ApprovalPage.unassigned":
+    "Weil du Administratorrechte hast, liest sie auch Projekte, die zu keiner Gruppe gehören.",
   "ApprovalPage.cannot":
     "Sie kann nichts ändern: keinen Lauf starten, keine Frage beantworten und kein Issue bearbeiten. Dein Passwort bekommt sie nie.",
   "ApprovalPage.data":
