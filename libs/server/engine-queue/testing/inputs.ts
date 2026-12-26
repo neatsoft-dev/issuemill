@@ -63,14 +63,19 @@ export const signals = (
 
 /**
  * Condition reads with nothing published and every pipeline and pipelines hold unreadable, unless
- * `over` says so.
+ * `over` says so. Without a `jsrMet` in `over`, a wait is met by its own version alone, when
+ * `jsrPublished` shows it.
  */
-export const conditions = (over: Partial<ConditionReads> = {}): ConditionReads => ({
-  jsrPublished: () => Promise.resolve(false),
-  pipelineStatus: () => Promise.resolve(null),
-  pipelinesMet: () => Promise.resolve(null),
-  ...over,
-})
+export const conditions = (over: Partial<ConditionReads> = {}): ConditionReads => {
+  const published = over.jsrPublished ?? (() => Promise.resolve(false))
+  return {
+    jsrPublished: published,
+    jsrMet: async (ref) => await published(ref) ? ref : null,
+    pipelineStatus: () => Promise.resolve(null),
+    pipelinesMet: () => Promise.resolve(null),
+    ...over,
+  }
+}
 
 /** A running lead run of acme/shop on no issue, in the workspace folder. */
 export const running = (over: Partial<RunningRun> = {}): RunningRun => ({

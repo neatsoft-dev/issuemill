@@ -55,7 +55,7 @@ async function decide(setup: Setup) {
     fake.prStates.set(pr, { state })
   }
   const found = await finishedBlockers(rows, states, newestPrs, ghCli(fake.exec))
-  const lines = await requeueWaiting(rows, states, [], new Set(), NOW, found.finished)
+  const lines = await requeueWaiting(rows, states, [], new Map(), NOW, found.finished)
   return {
     found,
     lines,

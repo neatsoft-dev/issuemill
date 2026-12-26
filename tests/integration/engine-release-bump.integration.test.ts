@@ -60,13 +60,14 @@ async function release(
   stage: string,
   minutes = 0,
   issue = `acme/ringmaster-next#9`,
+  level: `patch` | `minor` | `major` = `minor`,
 ): Promise<string> {
   const id = uuidV7()
   const at = new Date(NOW.getTime() + minutes * 60_000)
   sources += 1
   await sql`INSERT INTO queue_releases
       (id, source, repo, issue, level, recipe, stage, created_at, updated_at)
-    VALUES (${id}, ${`${repo}#${sources}`}, ${repo}, ${issue}, 'minor', ${
+    VALUES (${id}, ${`${repo}#${sources}`}, ${repo}, ${issue}, ${level}, ${
     sql.json(RECIPE)
   }, ${stage},
       ${at}, ${at})`
@@ -376,6 +377,64 @@ Deno.test(`one pass opens exactly one bump PR with the next version and moves th
     expect(await bumps()).toEqual([])
     expect(gh.createdPulls.length).toBe(1)
     expect(await row(sql, waiting)).toMatchObject({ stage: `queued`, version: null })
+  })
+})
+
+/** Passes once over `sql` and answers the lines, row `id` and the bump PRs opened. */
+async function onePass(sql: postgres.Sql, id: string) {
+  const gh = fakeGh()
+  const lines = await bumper(sql, gh).bumps()
+  return {
+    lines,
+    version: (await row(sql, id)).version,
+    pulls: gh.createdPulls.map((pull) => [pull.head, pull.title]),
+  }
+}
+
+/** What {@link onePass} answers for a major bump. */
+const MAJOR_BUMP = {
+  lines: [`release of ${UI} 2.0.0: opened ${UI}#1`],
+  version: `2.0.0`,
+  pulls: [[`release/v2.0.0`, `chore: release 2.0.0`]],
+}
+
+Deno.test(`a waiting patch followed by a waiting major publishes a major version`, async () => {
+  await withSchema(async (sql) => {
+    const patch = await release(sql, UI, `queued`, 0, undefined, `patch`)
+    const major = await release(sql, UI, `queued`, 1, undefined, `major`)
+    expect(await onePass(sql, patch)).toEqual(MAJOR_BUMP)
+    expect(await row(sql, major)).toMatchObject({ stage: `queued`, version: null })
+  })
+})
+
+Deno.test(`a waiting major of another repository does not raise the version`, async () => {
+  await withSchema(async (sql) => {
+    await release(sql, LIBS, `queued`, 1, undefined, `major`)
+    await release(sql, UI, `queued`, 0, undefined, `patch`)
+    const open = await queuedToOpen(sql)
+    expect(open.map(({ repo, others }) => [repo, others])).toEqual([[UI, []], [LIBS, []]])
+  })
+})
+
+Deno.test(`a queued major of a project in shadow mode counts for the version`, async () => {
+  await withSchema(async (sql) => {
+    await release(sql, UI, `queued`, -1, `acme/seed#1`, `major`)
+    const patch = await release(sql, UI, `queued`, 0, undefined, `patch`)
+    expect(await onePass(sql, patch)).toEqual(MAJOR_BUMP)
+  })
+})
+
+Deno.test(`a held major counts for the version of another project's release of its repository`, async () => {
+  await withSchema(async (sql) => {
+    await secondProject(sql)
+    const held = await release(sql, UI, `queued`, 0, undefined, `major`)
+    await release(sql, UI, `queued`, 1, OTHER_ISSUE, `patch`)
+    await stop(sql, `ringmaster-next`)
+    expect(await bumper(sql, fakeGh()).bumps()).toEqual([
+      HELD,
+      `release of ${UI} 2.0.0: opened ${UI}#1`,
+    ])
+    expect(await row(sql, held)).toMatchObject({ stage: `queued`, version: null })
   })
 })
 

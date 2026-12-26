@@ -145,6 +145,64 @@ Deno.test(`a JSR answer of exactly the size limit is read`, async () => {
   expect(await hostOf(() => new Response(padded)).reads.jsrPublished(REF)).toBe(true)
 })
 
+/** The ref of version `version` of {@link REF}'s package. */
+const at = (version: string) => `jsr:@spy4x/platform@${version}`
+
+/** What {@link REF} (or `ref`) is met by, on a JSR whose meta lists `versions`. */
+const metBy = (versions: Record<string, { yanked?: boolean }>, ref = REF) =>
+  hostOf(() => json({ versions })).reads.jsrMet(ref)
+
+Deno.test(`a wait is met by the awaited JSR version itself, even with newer ones`, async () => {
+  const { calls, reads } = hostOf(() => json({ versions: { "1.2.3": {}, "1.2.4": {} } }))
+  expect(await reads.jsrMet(REF)).toBe(REF)
+  expect(calls.map((call) => call.url)).toEqual([META])
+})
+
+Deno.test(`a wait on a JSR version that is missing or yanked is met by a newer one`, async () => {
+  expect(await metBy({ "1.2.4": {} })).toBe(at(`1.2.4`))
+  expect(await metBy({ "1.2.3": { yanked: true }, "1.3.0": {} })).toBe(at(`1.3.0`))
+})
+
+Deno.test(`a wait is met by the lowest newer JSR version, compared number by number`, async () => {
+  const versions = { "2.0.0": {}, "1.10.0": {}, "1.9.0": {}, "1.9.1": {}, "10.0.0": {} }
+  expect(await metBy(versions)).toBe(at(`1.9.0`))
+})
+
+Deno.test(`a wait is not met by a pre-release, a yanked or a lower JSR version`, async () => {
+  expect(await metBy({ "1.2.4-rc.1": {} })).toBeNull()
+  expect(await metBy({ "1.2.4": { yanked: true } })).toBeNull()
+  expect(await metBy({ "1.2.2": {}, "0.9.9": {}, "1.1.30": {} })).toBeNull()
+})
+
+Deno.test(`a wait on a pre-release is met by its stable version, not by a lower one`, async () => {
+  const awaited = at(`1.3.0-rc.1`)
+  expect(await metBy({ "1.2.9": {}, "1.3.0": {} }, awaited)).toBe(at(`1.3.0`))
+  expect(await metBy({ "1.2.9": {} }, awaited)).toBeNull()
+})
+
+Deno.test(`a JSR version key that is no x.y.z meets no wait`, async () => {
+  const versions = {
+    "v2.0.0": {},
+    "2.0": {},
+    "2.0.0.1": {},
+    " 2.0.0": {},
+    "2.0.0\njsr:@evil/x@1.0.0": {},
+    "2.0.0+build": {},
+    "1234567890.0.0": {},
+  }
+  expect(await metBy(versions)).toBeNull()
+})
+
+Deno.test(`a malformed ref or a failed JSR read meets no wait`, async () => {
+  const malformed = hostOf(() => json({ versions: { "1.2.3": {} } }))
+  expect(await malformed.reads.jsrMet(at(`^1.2.3`))).toBeNull()
+  expect(malformed.calls).toEqual([])
+  const refused = hostOf(() => Promise.reject(new TypeError(`refused`)))
+  expect(await refused.reads.jsrMet(REF)).toBeNull()
+  const missing = hostOf(() => json({ versions: { "1.2.3": {} } }, 404))
+  expect(await missing.reads.jsrMet(REF)).toBeNull()
+})
+
 Deno.test(`a pipeline's status is read with the token, from Woodpecker only`, async () => {
   const { calls, reads } = hostOf(() => json({ status: `success` }))
   expect(await reads.pipelineStatus(`${PIPELINE}/`)).toBe(`success`)
@@ -650,7 +708,7 @@ const wake = (over: Partial<Wake> = {}): Wake => ({
   ...over,
 })
 const wakesOf = (...woken: Wake[]): Wakes => ({
-  published: new Set(),
+  published: new Map(),
   woken: new Map(woken.map((each) => [each.issue, each])),
   unsettled: new Set(),
   lines: [],

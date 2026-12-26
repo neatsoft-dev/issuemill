@@ -261,8 +261,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **The decision file in a worktree of the memory repository.** The main checkout can hold the
   owner's uncommitted changes, and a file left there is in no commit and blocks its fast-forward.
 - **A waiting issue** leaves the queue until it changes on GitHub, an issue in its `waits_on`
-  closes or a JSR version in it is published, and does not count as a failure. When that version
-  lands, the tick bumps the pin on the issue's open PR branch before the next run starts.
+  closes or a JSR version in it (or a newer one) is published, and does not count as a failure.
+  When that version lands, the tick bumps the pin on the issue's open PR branch before the next run starts.
 - **`release` in a merge entry.** The tick records that release with its `after` and cuts it from
   the recipe without a run; when the recipe is missing or invalid, or another entry has an `after`
   of its own, the short run after the merge cuts it, then does `after`. Each run after a merge costs

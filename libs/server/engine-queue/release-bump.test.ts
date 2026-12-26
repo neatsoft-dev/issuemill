@@ -87,6 +87,7 @@ const release = (over: Partial<QueuedRelease> = {}): QueuedRelease => ({
   head: null,
   attempts: 0,
   since: null,
+  others: [],
   ...over,
 })
 
@@ -173,6 +174,19 @@ async function rig() {
     bare,
     main,
     open: (over: Partial<QueuedRelease> = {}) => openBump(ports, release(over)),
+    /**
+     * Another queued row of {@link REPO} at `level`, merged by pull request `n` at its own commit,
+     * which the tag of `1.4.2` answers `compare` for.
+     */
+    waiting(level: Level, n: number, compare = `ahead`): QueuedRelease[`others`][number] {
+      const source = `${REPO}#${n}`
+      const commit = String(n).repeat(40)
+      gh.bumpViews.set(source, { ...SOURCE_VIEW, mergeCommit: { oid: commit } })
+      gh.compares.set(`${REPO}:v1.4.2...${commit}`, compare)
+      return { source, level, repo: REPO, recipe: release().recipe }
+    },
+    /** The pull requests whose view `gh` was asked for. */
+    viewed: () => gh.calls.filter((call) => call[2] === `view`).map((call) => call[3]),
     /** The tip of `branch` on origin, or `null` when it does not exist. */
     tip: (branch: string) =>
       git(bare, `rev-parse`, `--verify`, `-q`, `refs/heads/${branch}`).catch(() => null),
@@ -1144,4 +1158,112 @@ Deno.test(`a bump PR opened while the bump ran is followed, and the engine opens
     }
     expect(await r.open()).toEqual(follows(7))
     expect(r.gh.createdPulls).toEqual([])
+  }))
+
+/** Runs `check` on a {@link rig} of its own. */
+async function onRig(check: (r: Awaited<ReturnType<typeof rig>>) => Promise<void>) {
+  const r = await rig()
+  try {
+    await check(r)
+  } finally {
+    await r.cleanup()
+  }
+}
+
+Deno.test(`a waiting major raises the oldest patch release to a major version`, () =>
+  onRig(async (r) => {
+    expect(await r.open({ others: [r.waiting(`major`, 6)] })).toEqual([
+      `release of ${REPO} 2.0.0: opened ${REPO}#1`,
+    ])
+    expect(r.state.saved.version).toBe(`2.0.0`)
+  }))
+
+Deno.test(`the highest waiting level decides the version`, async () => {
+  await onRig(async (r) => {
+    await r.open({ others: [r.waiting(`minor`, 6), r.waiting(`major`, 7)] })
+    expect(r.state.saved.version).toBe(`2.0.0`)
+  })
+  await onRig(async (r) => {
+    await r.open({ others: [r.waiting(`patch`, 6), r.waiting(`minor`, 7)] })
+    expect(r.state.saved.version).toBe(`1.5.0`)
+  })
+})
+
+Deno.test(`a waiting row of the same or a lower level costs no GitHub read`, () =>
+  onRig(async (r) => {
+    const others = [r.waiting(`patch`, 6), r.waiting(`major`, 7)]
+    await r.open({ level: `major`, others })
+    expect(r.state.saved.version).toBe(`2.0.0`)
+    expect(r.viewed()).toEqual([`5`])
+  }))
+
+Deno.test(`a higher waiting row already in the latest version does not raise the level`, async () => {
+  await onRig(async (r) => {
+    await r.open({ others: [r.waiting(`major`, 6, `behind`)] })
+    expect(r.state.saved.version).toBe(`1.4.3`)
+  })
+  await onRig(async (r) => {
+    await r.open({ others: [r.waiting(`minor`, 6), r.waiting(`major`, 7, `identical`)] })
+    expect(r.state.saved.version).toBe(`1.5.0`)
+  })
+})
+
+Deno.test(`a higher waiting row GitHub cannot read waits, saves no version and runs no git`, () =>
+  onRig(async (r) => {
+    const others = [r.waiting(`major`, 6)]
+    const unread = async (failing: string, why: string) => {
+      r.gh.failing.add(failing)
+      r.state.saved = {}
+      expect(await r.open({ others })).toEqual([`release of ${REPO} waits: ${why}`])
+      expect(r.state.saved).toEqual({ clock: `` })
+      r.gh.failing.delete(failing)
+    }
+    await unread(`${REPO}#6`, `could not read the merge commit of ${REPO}#6`)
+    await unread(
+      `${REPO}:v1.4.2...${`6`.repeat(40)}`,
+      `could not compare v1.4.2 with the merge commit of ${REPO}#6`,
+    )
+    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+  }))
+
+Deno.test(`a saved version below a waiting level is computed and saved again before the bump`, () =>
+  onRig(async (r) => {
+    expect(await r.open({ version: `1.4.3`, others: [r.waiting(`major`, 6)] })).toEqual([
+      `release of ${REPO} 2.0.0: opened ${REPO}#1`,
+    ])
+    expect(r.state.saved.version).toBe(`2.0.0`)
+    expect(await r.tip(`release/v2.0.0`)).toMatch(/^[0-9a-f]{40}$/)
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+  }))
+
+Deno.test(`a saved version no waiting level exceeds, or already pushed, is kept without asking JSR`, async () => {
+  const cases: [string, string | null, Level][] = [
+    [`1.4.3`, null, `patch`],
+    [`1.5.0`, null, `minor`],
+    [`2.0.0`, null, `major`],
+    [`1.4.3`, SHA, `major`],
+  ]
+  for (const [version, head, level] of cases) {
+    await onRig(async (r) => {
+      await r.open({ version, head, others: [r.waiting(level, 6)] })
+      expect(r.state.saved.version).toBeUndefined()
+      expect(r.state.log.filter((line) => line.startsWith(`fetch`))).toEqual([])
+      expect(r.viewed()).toEqual([])
+    })
+  }
+})
+
+Deno.test(`a saved version that a recompute gives again is not saved again, so its wait keeps its clock`, () =>
+  onRig(async (r) => {
+    await r.open({ version: `1.4.3`, others: [r.waiting(`major`, 6, `behind`)] })
+    expect(r.state.saved.version).toBeUndefined()
+    expect(await r.tip(`release/v1.4.3`)).toMatch(/^[0-9a-f]{40}$/)
+  }))
+
+Deno.test(`a malformed saved version fails at once even with a higher level waiting`, () =>
+  onRig(async (r) => {
+    expect(await r.open({ version: `v2`, others: [r.waiting(`major`, 6)] })).toEqual([
+      `release of ${REPO} failed at queued: the saved version is no x.y.z`,
+    ])
+    expect(r.state.log.filter((line) => line.startsWith(`fetch`))).toEqual([])
   }))

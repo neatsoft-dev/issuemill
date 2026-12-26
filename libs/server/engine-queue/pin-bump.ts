@@ -401,13 +401,13 @@ function manifestsIn(listing: string): string[] {
 }
 
 /**
- * This host's pin bump, through `ports`. Only exact pins below the awaited version move, so a range
- * stays as written, and a package the branch pins above that version anywhere is left out, so no
- * pin is ever lowered. {@link refuseEscapes} first stops a bump whose `deno install` could write
- * outside the worktree. The lock is refreshed with `deno install` until it settles, at most
- * {@link LOCK_ROUNDS} times, then `deno install --frozen` must pass, as the apps' images install.
- * Nothing is committed while an older pin of a moved package survives. The push is never forced
- * and keeps the repository's hooks. A stop at any step answers that step and what is left.
+ * This host's pin bump, through `ports`. Only exact pins below the version that met the wait move,
+ * so a range stays as written, and a package the branch pins above that version anywhere is left
+ * out, so no pin is ever lowered. {@link refuseEscapes} first stops a bump whose `deno install`
+ * could write outside the worktree. The lock is refreshed with `deno install` until it settles, at
+ * most {@link LOCK_ROUNDS} times, then `deno install --frozen` must pass, as the apps' images
+ * install. Nothing is committed while an older pin of a moved package survives. The push is never
+ * forced and keeps the repository's hooks. A stop at any step answers that step and what is left.
  */
 export function pinBumper(ports: PinBumpPorts): PinBump {
   return async (issue, refs) => {

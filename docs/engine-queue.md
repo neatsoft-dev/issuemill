@@ -384,7 +384,7 @@ Any other database error still fails the whole pass, which starts nothing.
    waiting item whose issue
    changed on
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
-   refs is published, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
+   refs is met, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
    queued again. An item held on its manual children (reason `its open children are all manual:
    …`, step 7) is queued again instead once any one child that call found is closed or no longer
    `manual`; a child it did not find counts as unchanged. A blocker GitHub cannot find counts as open. An open pull request last updated over 7
@@ -501,8 +501,8 @@ Any other database error still fails the whole pass, which starts nothing.
      `waiting`, which the reason names (`the old queue holds it done`), so it takes no slot. The
      old tick starts only `queued` items, but first queues a `waiting` one again when its issue
      changed after the row's `updated_at`, an issue in its `waits_on` is closed, a JSR version in it
-     is published, a pipelines hold in it is met or a start date in it arrived, as step 5 does for
-     the new queue; such an item is
+     or a newer one is published, a pipelines hold in it is met or a start date in it arrived, as
+     step 5 does for the new queue; such an item is
      not skipped
      ([spy4x/ringmaster-prototype#394](https://github.com/spy4x/ringmaster-prototype/issues/394));
    - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus
@@ -722,6 +722,11 @@ stops earlier reads none of them. Each distinct JSR ref, pipelines hold
 and pipeline URL is read once, and a read that fails counts as not published, not met or
 unreadable. A start date needs no read.
 
+A wait on a JSR version is met by that version when it is published and not yanked, else by the
+lowest newer stable version that is, since a release given up ships in a later one. Where this
+section says a ref is published, it means met so. The reason names the newer version, and the
+release check and the pin bump below use it.
+
 A pipelines hold is a `waits_on` entry `pipelines <owner/repo> <event> <count> after <number>`,
 which the claim check writes from an issue's `Needs pipelines:` line (step 7). It is met when
 Woodpecker lists `<count>` pipelines of that event with status `success`, numbered above
@@ -763,9 +768,9 @@ branch from that data; `main`, `master`, or a name with a character outside a sh
 one `git` would read as an option or a range, stops the bump before any git command, and the name
 never enters the reason, not even in `git`'s own error output. In a detached worktree of the main checkout
 `/srv/code/<repo>`, in a fresh folder under `~/.local/state/issuemill/pins` that it always
-removes, it moves every exact pin of the awaited package below that version in each tracked
-`deno.json` and `deno.jsonc`: `jsr:` imports, subpath pins and `npm:@jsr/` copies alike. A range
-stays as written, a package pinned above the awaited version anywhere is left out, and no pin is
+removes, it moves every exact pin of the awaited package below the version that met the wait in
+each tracked `deno.json` and `deno.jsonc`: `jsr:` imports, subpath pins and `npm:@jsr/` copies alike. A range
+stays as written, a package pinned above that version anywhere is left out, and no pin is
 ever lowered.
 Before it writes anything it stops where `deno install` could leave the worktree, by the check a
 [conflicting PR](#a-conflicting-pr) gets against the pull request's base branch, and here even the
@@ -2032,6 +2037,14 @@ creation fails) is a retry, and a malformed saved version fails at once, as "How
 below says. A queued row's wait clock (`since`) starts at its first wait; the `version` and `head`
 saves clear it, so each part gets its own 2 hours.
 
+The level added is the row's own, or the highest level of another `queued` row of the repository
+whose fix `latest` does not contain (asked as in the tag row above): the bump is cut from `main`,
+so that fix ships too, even when a project stop holds its row. A row already in `latest` raises
+nothing, and one GitHub cannot read is a wait. A saved version with no `head` is computed again when another queued row's level is higher
+than the one it stands for, and saved only when it changed, so an unchanged one keeps the wait
+clock; with a `head` it stays. A breaking change merged after the bump commit still ships in that
+release.
+
 ### How a release stops
 
 Every step of a release (the bump above, the merge and tag, the build and publish below) ends a
@@ -2187,7 +2200,8 @@ with that reason.
 A merge run counts like the one after `its PRs merged; steps after the merge are left`: no project
 limit holds it, and neither its closed issue nor a new plan drops it.
 
-An item waiting on the version (`jsr:@scope/name@x.y.z` in `waits_on`) wakes on the pass after
+An item waiting on the version (`jsr:@scope/name@x.y.z` in `waits_on`), or on an older one that
+was never published, wakes on the pass after
 `done`, not before: until then its own `queue_releases` row holds the package back ([condition
 wakes](#condition-wakes)).
 

@@ -1,7 +1,8 @@
 /**
  * The first step of a recorded release (docs/engine-queue.md, "The release's bump PR"), ported
  * from the old engine's `openBump` (`src/release.ts`): a `queued` row of `queue_releases` takes its
- * version from JSR's latest of the recipe's first package plus its level, the recipe's `bump` runs
+ * version from JSR's latest of the recipe's first package plus its level, or the higher level of
+ * another queued row of the repository whose fix that latest lacks; the recipe's `bump` runs
  * in the scratch worktree of `scratch-tree.ts` at `origin/main`, its change is committed as
  * `chore: release <version>`, pushed to `release/v<version>` and opened as a pull request; the row
  * then moves to `bump-pr`. When an open pull request of the owner's on another branch already
@@ -89,6 +90,14 @@ const JsrLatest = type({ latest: VERSION })
 /** How big a release is. */
 export type Level = `patch` | `minor` | `major`
 
+/** The levels, lowest first. */
+const LEVELS: readonly Level[] = [`patch`, `minor`, `major`]
+/** How far up {@link LEVELS} `level` is. */
+const rank = (level: Level) => LEVELS.indexOf(level)
+/** The level the version `version` (`x.y.z`) stands for: `x.0.0` major, `x.y.0` minor. */
+const levelOf = (version: string): Level =>
+  version.endsWith(`.0.0`) ? `major` : version.endsWith(`.0`) ? `minor` : `patch`
+
 /** A `queued` release, as {@link queuedToOpen} reads it. */
 export interface QueuedRelease extends StoppableRelease {
   issue: string
@@ -98,6 +107,11 @@ export interface QueuedRelease extends StoppableRelease {
   recipe: Recipe
   version: string | null
   head: string | null
+  /**
+   * The other `queued` rows of the repository, whatever their issue's project: `main` holds their
+   * fixes too, so the bump ships them, a held one's included.
+   */
+  others: Pick<QueuedRelease, `source` | `level` | `repo` | `recipe`>[]
 }
 
 /**
@@ -170,15 +184,16 @@ export async function jsrLatest(fetch: BumpPorts[`fetch`], name: string): Promis
  * repository with no release {@link IN_FLIGHT} or `failed`: a failed one holds its repository
  * until `resolveFailed` (`release-stop.ts`) resolves it. A row with a saved version goes before an
  * older one without: it may have a pushed branch. A row with none that `passOver` answers true for
- * is left out, so the repository's next one may open.
+ * is left out, so the repository's next one may open. Each row carries the repository's other
+ * `queued` rows ({@link QueuedRelease.others}), live or not, held or not.
  */
 export async function queuedToOpen(
   sql: postgres.Sql,
-  passOver?: (row: QueuedRelease) => Promise<boolean>,
+  passOver?: (row: Omit<QueuedRelease, `others`>) => Promise<boolean>,
 ): Promise<QueuedRelease[]> {
   const live = await liveProjects(sql)
   const holding = [...IN_FLIGHT, `failed`]
-  const rows = await sql<QueuedRelease[]>`
+  const rows = await sql<Omit<QueuedRelease, `others`>[]>`
     SELECT id, repo, issue, source, level, recipe, version, head, attempts, since FROM queue_releases r
      WHERE stage = 'queued' AND NOT EXISTS (
        SELECT 1 FROM queue_releases o WHERE o.repo = r.repo AND o.stage IN ${sql(holding)})
@@ -187,7 +202,9 @@ export async function queuedToOpen(
   for (const row of rows) {
     if (!live.has(projectOf(row.issue)) || open.has(row.repo)) continue
     if (row.version === null && await passOver?.(row)) continue
-    open.set(row.repo, row)
+    const others = rows.filter((other) => other.repo === row.repo && other.id !== row.id)
+      .map(({ source, level, repo, recipe }) => ({ source, level, repo, recipe }))
+    open.set(row.repo, { ...row, others })
   }
   return [...open.values()]
 }
@@ -509,7 +526,7 @@ async function pushedHead(
  */
 async function shippedIn(
   github: BumpPorts[`github`],
-  r: QueuedRelease,
+  r: QueuedRelease[`others`][number],
   latest: string,
 ): Promise<boolean | string> {
   let commit
@@ -530,12 +547,14 @@ async function shippedIn(
 /**
  * Moves the `queued` release `r` to `bump-pr`, from wherever an earlier pass left it, or to `done`
  * when the latest published version already holds its fix ({@link shippedIn}), and answers what
- * happened, in lines. An open bump PR of the same version on another branch is followed: the row
- * moves to `bump-pr` with it, and no second one opens. Never throws: a JSR, merge commit, compare
- * or pull request list it cannot
- * read is a wait, which fails the row past `PENDING_MS`; a branch the tick did not push or a malformed saved version
- * fails it at once, and a stop at any other step is retried, up to `MAX_ATTEMPTS` times
- * (`release-stop.ts`).
+ * happened, in lines. The version is JSR's latest raised by `r`'s level, or by the highest level of
+ * {@link QueuedRelease.others} above it whose fix latest does not hold yet. A saved version with no
+ * head is computed again when a waiting row's level is above the one it stands for, since the retry
+ * bumps `main` afresh, and saved only when it changed. An open bump PR of the same version on
+ * another branch is followed: the row moves to `bump-pr` with it, and no second one opens. Never
+ * throws: a JSR, merge commit, compare or pull request list it cannot read is a wait, which fails
+ * the row past `PENDING_MS`; a branch the tick did not push or a malformed saved version fails it
+ * at once, and a stop at any other step is retried, up to `MAX_ATTEMPTS` times (`release-stop.ts`).
  */
 export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<string[]> {
   const { saves, github } = ports
@@ -552,6 +571,11 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
   try {
     checkRepo(r.repo)
     let version = r.version
+    // A retry with no pushed head cuts from `main` again, which now holds every waiting fix.
+    if (version !== null && r.head === null && VERSION.test(version)) {
+      const stands = rank(levelOf(version))
+      if (r.others.some((other) => rank(other.level) > stands)) version = null
+    }
     if (version === null) {
       const name = r.recipe.jsr[0]
       const latest = await jsrLatest(ports.fetch, name)
@@ -569,9 +593,25 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
           `release of ${r.repo}: ${r.source} already shipped in ${latest}, settled done without a bump`,
         ]
       }
-      version = nextVersion(latest, r.level)
-      if (!await saves.version(r.id, version)) return moved
-      row = { ...row, since: null }
+      let level = r.level
+      const higher = r.others.filter((other) => rank(other.level) > rank(r.level))
+        .sort((a, b) => rank(b.level) - rank(a.level))
+      for (const other of higher) {
+        const inLatest = await shippedIn(github, other, latest)
+        if (typeof inLatest === `string`) {
+          return await wait(inLatest, `release of ${r.repo} waits: ${inLatest}`)
+        }
+        if (!inLatest) {
+          level = other.level
+          break
+        }
+      }
+      version = nextVersion(latest, level)
+      // Saving clears the wait's clock, so a version computed again and unchanged is not saved.
+      if (version !== r.version) {
+        if (!await saves.version(r.id, version)) return moved
+        row = { ...row, since: null }
+      }
     }
     if (!VERSION.test(version)) throw new FinalStop(`the saved version is no x.y.z`)
     const branch = releaseBranch(version)
@@ -647,7 +687,7 @@ export function releaseBumper(
   const held = releaseHold(sql, now)
   return async () => {
     const lines: string[] = []
-    const passOver = async (row: QueuedRelease) => {
+    const passOver = async (row: Omit<QueuedRelease, `others`>) => {
       const why = await held(row, `queued`)
       if (why !== null) lines.push(`release of ${row.repo} held: ${why}`)
       return why !== null

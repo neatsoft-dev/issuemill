@@ -27,6 +27,7 @@ import {
 import {
   ISSUE_REF,
   JSR_REF,
+  jsrReason,
   NOT_BEFORE_REF,
   PIPELINES_REF,
   projectOf,
@@ -162,7 +163,7 @@ export const UNNAMED_WAIT_MS = 24 * 60 * 60 * 1000
  * ({@link updatedTimes}) is later than the row's own last write, or it names nothing it waits on
  * and that write is {@link UNNAMED_WAIT_MS} old at `now`, or, in the order of its `waitsOn`,
  * its start date has arrived at `now` while every JSR version it waits on is in `published`, or a
- * JSR version it waits on is in `published`; else, when it
+ * JSR version it waits on is in `published` (with the version that met it); else, when it
  * waits on issues, what `issues` says of them ({@link anyIssueClosed} for the old engine's queue,
  * {@link allIssuesClosed} for this one, which gets the row's last write so a stale blocker
  * releases the row only once). GitHub is never asked about a start date, a JSR version or
@@ -172,7 +173,7 @@ export async function requeueReason(
   issues: IssuesReason,
   row: Pick<QueueItem, `issue` | `updatedAt` | `waitsOn`>,
   updated: ReadonlyMap<string, number>,
-  published: ReadonlySet<string>,
+  published: ReadonlyMap<string, string>,
   now: Date,
 ): Promise<string | null> {
   const at = updated.get(row.issue)
@@ -192,7 +193,8 @@ export async function requeueReason(
     if (NOT_BEFORE_REF.test(ref)) {
       if (!versionsOut && startDateArrived(ref, now)) return startDateReason(ref)
     } else if (JSR_REF.test(ref)) {
-      if (published.has(ref)) return `${ref} is published`
+      const found = published.get(ref)
+      if (found) return jsrReason(ref, found)
     }
   }
   const refs = issueRefs(row.waitsOn)
@@ -312,7 +314,7 @@ export async function requeueWaiting(
   rows: Rows,
   states: BlockerStates | null,
   lists: readonly RepoIssues[],
-  published: ReadonlySet<string>,
+  published: ReadonlyMap<string, string>,
   now: Date,
   finished: Finished = new Map(),
 ): Promise<string[]> {

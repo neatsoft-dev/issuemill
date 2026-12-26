@@ -1000,7 +1000,7 @@ async function onePass(
 }
 
 /** No wake: a pass the ceiling stopped reads no condition. */
-const NO_WAKES: Wakes = { published: new Set(), woken: new Map(), unsettled: new Set(), lines: [] }
+const NO_WAKES: Wakes = { published: new Map(), woken: new Map(), unsettled: new Set(), lines: [] }
 
 /**
  * The standby items of a pass the ceiling stopped before its walk: {@link pass} in standby-only

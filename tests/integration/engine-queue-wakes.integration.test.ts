@@ -6,6 +6,7 @@ import {
   type ConditionReads,
   DecisionKind,
   HOLD_UNTIL_UNPAUSED,
+  hostConditions,
   leadBriefText,
   type LoadSignals,
   MAX_WATCH_MS,
@@ -76,9 +77,10 @@ const OWNER_STOP = `is blocked in Woodpecker, which only the owner can move on`
 function counting(reads: ConditionReads = conditions()) {
   const calls: string[] = []
   const counted: ConditionReads = {
-    jsrPublished: (ref) => {
+    jsrPublished: reads.jsrPublished,
+    jsrMet: (ref) => {
       calls.push(ref)
-      return reads.jsrPublished(ref)
+      return reads.jsrMet(ref)
     },
     pipelineStatus: (url) => {
       calls.push(url)
@@ -488,6 +490,56 @@ Deno.test(`a release the tick cuts that joined an unfinished one of the version 
   })
 })
 
+/** This host's condition reads, on a JSR whose `@spy4x/platform` lists `versions`. */
+const onJsr = (...versions: string[]) =>
+  hostConditions({
+    readText: () => Promise.resolve(null),
+    fetch: () =>
+      Promise.resolve(
+        new Response(JSON.stringify({
+          versions: Object.fromEntries(versions.map((version) => [version, {}])),
+        })),
+      ),
+    accountsFile: undefined,
+  })
+
+/** A version above {@link JSR}'s, and the reason of a wake it meets {@link JSR} with. */
+const NEWER = `jsr:@spy4x/platform@1.2.4`
+const MET_BY_NEWER = `woken: ${NEWER} is published, newer than the awaited ${JSR}`
+
+Deno.test(`a waiting item on a JSR version that was never published wakes on the newer one, named in the reason`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, waitingOnJsr, onJsr(`1.2.4`))
+    expect(rows[0]).toEqual([DecisionKind.WouldStart, `${SHOP}#1`, MET_BY_NEWER])
+  })
+})
+
+Deno.test(`a newer version whose own release is unfinished keeps the item waiting until it is done`, async () => {
+  await withSchema(async (sql) => {
+    await cutRelease(sql, `publish`, `1.2.4`)
+    const { result, rows } = await wakeTick(sql, waitingOnJsr, onJsr(`1.2.4`))
+    expect(rows).toEqual(stillWaiting)
+    expect(result?.lines).toContain(
+      `${SHOP}#1 keeps waiting: the release of ${NEWER} is unfinished`,
+    )
+    await sql`UPDATE queue_releases SET stage = 'done'`
+    await sql`DELETE FROM tick_decisions`
+    await tick(deps(sql, github(P1(1), P1(2)), signals(), onJsr(`1.2.4`)))
+    expect((await queueRows(sql))[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${SHOP}#1`,
+      MET_BY_NEWER,
+    ])
+  })
+})
+
+Deno.test(`a waiting item whose only newer JSR version is a pre-release keeps waiting`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, waitingOnJsr, onJsr(`1.2.4-rc.1`))
+    expect(rows).toEqual(stillWaiting)
+  })
+})
+
 Deno.test(`a JSR wake missing from the shadow queue is made with the old row's rank`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
@@ -633,6 +685,7 @@ Deno.test(`a condition read that throws counts as not met and fails nothing`, as
     const over = { status: `waiting`, waitsOn: [JSR, PIPELINES_HOLD], watches: watch() }
     const { rows } = await wakeTick(sql, over, {
       jsrPublished: () => Promise.reject(new Error(`down`)),
+      jsrMet: () => Promise.reject(new Error(`down`)),
       pipelineStatus: () => Promise.reject(new Error(`down`)),
       pipelinesMet: () => Promise.reject(new Error(`down`)),
     })

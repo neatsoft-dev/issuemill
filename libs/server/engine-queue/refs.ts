@@ -83,6 +83,12 @@ export function startDateArrived(ref: string, now: Date): boolean {
 export const startDateReason = (ref: string): string =>
   `its start date ${NOT_BEFORE_REF.exec(ref)?.[1]} arrived`
 
+/** Why an item wakes on the awaited JSR version `awaited`, met by the published `found`. */
+export const jsrReason = (awaited: string, found: string): string =>
+  found === awaited
+    ? `${awaited} is published`
+    : `${found} is published, newer than the awaited ${awaited}`
+
 /** The {@link NOT_BEFORE_REF} entry that holds an item until `date` (`YYYY-MM-DD`). */
 export const notBeforeEntry = (date: string): string => `not before ${date}`
 

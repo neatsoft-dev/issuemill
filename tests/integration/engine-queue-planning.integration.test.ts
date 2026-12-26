@@ -41,7 +41,7 @@ import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { signals } from "@server/engine-queue/testing/inputs.ts"
+import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import {
   decisions,
@@ -1151,6 +1151,25 @@ Deno.test(`a live project's JSR wake bumps its pins before the requeue, and its 
     ])
     expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
       [`${SHOP}#1`, QueueStatus.Queued, `${JSR} is published. The tick bumped it.`],
+    ])
+  })
+})
+
+Deno.test(`a JSR wake of two waits one newer version meets bumps that version once`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    const [older, newer] = [`1.2.2`, `1.2.4`].map((v) => `jsr:@spy4x/platform@${v}`)
+    await ownWaiting(sql, `${SHOP}#1`, [JSR, older])
+    const asked: [string, readonly string[]][] = []
+    const pins = (issue: string, refs: readonly string[]) => {
+      asked.push([issue, refs])
+      return Promise.resolve(`The tick bumped it.`)
+    }
+    const reads = conditions({ jsrMet: () => Promise.resolve(newer) })
+    await tick({ ...deps(sql, gh(`OPEN`, P1(1)), signals(), reads), pins })
+    expect(asked).toEqual([[`${SHOP}#1`, [newer]]])
+    expect((await items(sql)).map((row) => row.reason)).toEqual([
+      `${newer} is published, newer than the awaited ${JSR}. The tick bumped it.`,
     ])
   })
 })

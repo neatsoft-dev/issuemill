@@ -143,7 +143,7 @@ Deno.test(`a tick writes no carry or landing before its last read of GitHub and 
       result = await tick({
         ...deps(logged, fake, signals(), {
           ...passed,
-          jsrPublished: read(true),
+          jsrMet: read(`jsr:@spy4x/platform@1.2.3`),
           pipelineStatus: read(`success`),
         }),
         github: ghCli((...args) => {

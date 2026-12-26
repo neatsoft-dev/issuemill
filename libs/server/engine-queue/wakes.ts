@@ -1,6 +1,7 @@
 /**
  * The conditions the old tick wakes a parked item on that need no GitHub read
- * (docs/engine-queue.md, "The queue"): a JSR version it waits for is published, its start date
+ * (docs/engine-queue.md, "The queue"): a JSR version it waits for, or a newer one, is published,
+ * its start date
  * arrived or Woodpecker lists the green pipelines its pipelines hold asks for (`requeueMet` in
  * `src/agent-queue.ts`), or the Woodpecker pipelines it watches settled (`watchPipelines` in
  * `src/merge-ready.ts`). The tick reads them from the mirror's `engine_queue` and
@@ -24,6 +25,7 @@ import { CI_TIMEOUT_MS, ciTokenOf, type SignalHost } from "./load-hold.ts"
 import { finishesMerge, type MergeRuns, QueueStatus } from "./queue.ts"
 import {
   JSR_REF,
+  jsrReason,
   PIPELINES_REF,
   pipelinesReason,
   projectOf,
@@ -109,6 +111,11 @@ export type PipelineWatch = typeof Watches.infer[number]
 export interface ConditionReads {
   /** Whether the JSR version `ref` is published and not yanked. */
   jsrPublished(ref: string): Promise<boolean>
+  /**
+   * The ref that meets a wait on the JSR version `ref`: `ref` itself, else the lowest newer stable
+   * version of its package that is published and not yanked; `null` when there is none.
+   */
+  jsrMet(ref: string): Promise<string | null>
   /** The Woodpecker status of the pipeline at `url`, `null` when it cannot be read. */
   pipelineStatus(url: string): Promise<string | null>
   /**
@@ -122,7 +129,7 @@ export interface ConditionReads {
 export enum WakeKind {
   /** The pipelines it watches settled. */
   Watch = 1,
-  /** A JSR version it waits for is published. */
+  /** A JSR version it waits for, or a newer one, is published. */
   Jsr = 2,
   /** The start date it waits for arrived. */
   StartDate = 3,
@@ -146,7 +153,10 @@ export interface Wake {
    * such a wake: {@link landWatches} moves the wake onto that row.
    */
   steps?: string[]
-  /** On a {@link WakeKind.Jsr} wake: the published JSR versions it waited for, to bump. */
+  /**
+   * On a {@link WakeKind.Jsr} wake: the published JSR versions to bump to, those that met its
+   * waits, each once.
+   */
   bump?: string[]
   /** On a {@link WakeKind.Jsr} wake: the JSR versions it still waits for, unpublished or held. */
   left?: string[]
@@ -156,8 +166,8 @@ export interface Wake {
 
 /** What {@link readWakes} found. */
 export interface Wakes {
-  /** The JSR versions that count as published now. */
-  published: ReadonlySet<string>
+  /** The awaited JSR versions that count as published now, each with the version that met it. */
+  published: ReadonlyMap<string, string>
   /** The woken items, by issue. */
   woken: ReadonlyMap<string, Wake>
   /** The old queued or waiting items with a watch that has not settled. */
@@ -166,27 +176,69 @@ export interface Wakes {
 }
 
 /**
- * Whether the JSR version `ref` is published and not yanked, from the package's `meta.json`. A
- * malformed ref, a fetch error, a timeout, an answer other than 200, one over
- * {@link ANSWER_MAX_BYTES} or one of another shape counts as not published.
+ * The versions the `meta.json` of `ref`'s package lists, with `ref`'s own scope, name and version.
+ * `null` for a malformed ref, which asks nothing, a fetch error, a timeout, an answer other than
+ * 200, one over {@link ANSWER_MAX_BYTES} or one of another shape.
  */
-async function jsrPublished(host: Pick<SignalHost, `fetch`>, ref: string): Promise<boolean> {
+async function jsrVersions(host: Pick<SignalHost, `fetch`>, ref: string) {
   const match = JSR_REF.exec(ref)
-  if (!match) return false
+  if (!match) return null
+  const [, scope, name, version] = match
   try {
-    const response = await host.fetch(`https://jsr.io/@${match[1]}/${match[2]}/meta.json`, {
+    const response = await host.fetch(`https://jsr.io/@${scope}/${name}/meta.json`, {
       signal: AbortSignal.timeout(JSR_TIMEOUT_MS),
     })
     if (response.status !== 200) {
       await response.body?.cancel()
-      return false
+      return null
     }
     const meta = JsrMeta(await readBoundedJson(response, { maxBytes: ANSWER_MAX_BYTES }))
-    if (meta instanceof type.errors || !Object.hasOwn(meta.versions, match[3])) return false
-    return meta.versions[match[3]].yanked !== true
+    return meta instanceof type.errors ? null : { scope, name, version, versions: meta.versions }
   } catch {
-    return false
+    return null
   }
+}
+
+/** Whether `versions` lists `version` and it is not yanked. */
+const isOut = (versions: typeof JsrMeta.infer[`versions`], version: string) =>
+  Object.hasOwn(versions, version) && versions[version].yanked !== true
+
+/**
+ * Whether the JSR version `ref` itself is published and not yanked; a read that fails
+ * ({@link jsrVersions}) counts as not published. A release is only out at its own version, so no
+ * newer one counts here.
+ */
+async function jsrPublished(host: Pick<SignalHost, `fetch`>, ref: string): Promise<boolean> {
+  const read = await jsrVersions(host, ref)
+  return read !== null && isOut(read.versions, read.version)
+}
+
+/** Orders two versions by their three numbers, a pre-release tag aside. */
+function byNumbers(a: string, b: string): number {
+  const [x, y] = [a, b].map((version) => version.split(`-`)[0].split(`.`).map(Number))
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+}
+
+/**
+ * The ref that meets a wait on the JSR version `ref`: `ref` itself when published and not yanked,
+ * else the lowest stable version of the same package above it that is, so the pins move the least.
+ * A stable version is above its own pre-releases. A key of JSR's answer counts only as a ref
+ * {@link JSR_REF} matches. `null` when none does or the read fails ({@link jsrVersions}).
+ */
+async function jsrMet(host: Pick<SignalHost, `fetch`>, ref: string): Promise<string | null> {
+  const read = await jsrVersions(host, ref)
+  if (!read) return null
+  const { scope, name, version, versions } = read
+  if (isOut(versions, version)) return ref
+  const preRelease = version.includes(`-`)
+  let lowest: string | null = null
+  for (const key of Object.keys(versions)) {
+    if (key.includes(`-`) || !JSR_REF.test(`jsr:@${scope}/${name}@${key}`)) continue
+    const order = byNumbers(key, version)
+    if (order < 0 || (order === 0 && !preRelease) || !isOut(versions, key)) continue
+    if (lowest === null || byNumbers(key, lowest) < 0) lowest = key
+  }
+  return lowest === null ? null : `jsr:@${scope}/${name}@${lowest}`
 }
 
 /**
@@ -391,6 +443,7 @@ export type ConditionHost = Pick<SignalHost, `readText` | `fetch` | `accountsFil
 /** This machine's condition reads, through `host`. */
 export const hostConditions = (host: ConditionHost): ConditionReads => ({
   jsrPublished: (ref) => jsrPublished(host, ref),
+  jsrMet: (ref) => jsrMet(host, ref),
   pipelineStatus: (url) => pipelineStatus(host, url),
   pipelinesMet: (entry) => pipelinesMet(host, entry),
 })
@@ -492,10 +545,11 @@ interface WakeRow {
  * comes from the new queue's waiting rows instead (`carry-over.ts`), and its watches from the new
  * queue's queued rows. A settled watch wakes its row before anything else does, as the old tick
  * settles watches first; then the first entry of `waits_on` that holds names the wake: a
- * published version, a pipelines hold Woodpecker finds met (not met or unreadable keeps it
- * waiting), or a start date arrived at `now`, which needs no read, once every JSR version the row
- * waits on counts as published. A published version whose release is unfinished wakes nothing by
- * itself, and holds back a start date like an unpublished one. A `watches` value of another shape
+ * published version (or a newer one, {@link ConditionReads.jsrMet}), a pipelines hold Woodpecker
+ * finds met (not met or unreadable keeps it waiting), or a start date arrived at `now`, which needs
+ * no read, once every JSR version the row waits on counts as published. A version found whose own
+ * release is unfinished wakes nothing by itself, and holds back a start date like an unpublished
+ * one. A `watches` value of another shape
  * wakes nothing and adds a line. The watches a run stored on a queued row of the new queue are read
  * too, in place of the mirrored row's; their wake carries the watches' `after` steps. A row that
  * still holds merges keeps its watch unsettled and unread: the tick merges first. This differs from
@@ -586,16 +640,17 @@ export async function readWakes(
   const urls = new Set([...watchesOf.values()].flat().map((watch) => watch.pipeline))
   const statuses = await readAll(urls, (url) => conditions.pipelineStatus(url), null)
   const refs = new Set(rows.flatMap(refsOf))
-  const found = await readAll(refs, (ref) => conditions.jsrPublished(ref), false)
+  const found = await readAll(refs, (ref) => conditions.jsrMet(ref), null)
   const holds = new Set(
     rows.flatMap((row) => waitsOf(row).filter((ref) => PIPELINES_REF.test(ref))),
   )
   const greens = await readAll(holds, (entry) => conditions.pipelinesMet(entry), null)
   const greenMet = (ref: string) => greens.get(ref) === true
-  const published = new Set<string>()
-  const deferred = new Set<string>()
+  const published = new Map<string, string>()
+  const deferred = new Map<string, string>()
   for (const ref of refs) {
-    if (found.get(ref)) (await releaseUnfinished(sql, ref) ? deferred : published).add(ref)
+    const by = found.get(ref)
+    if (by) (await releaseUnfinished(sql, by) ? deferred : published).set(ref, by)
   }
   const woken = new Map<string, Wake>()
   for (const row of rows) {
@@ -618,22 +673,22 @@ export async function readWakes(
     )
     if (met) {
       const [kind, why] = published.has(met)
-        ? [WakeKind.Jsr, `${met} is published`]
+        ? [WakeKind.Jsr, jsrReason(met, published.get(met)!)]
         : greenMet(met)
         ? [WakeKind.Pipelines, pipelinesReason(met)]
         : [WakeKind.StartDate, startDateReason(met)]
       const jsr = kind === WakeKind.Jsr
         ? {
-          bump: refsOf(row).filter((ref) => published.has(ref)),
+          bump: [...new Set(refsOf(row).flatMap((ref) => published.get(ref) ?? []))],
           left: refsOf(row).filter((ref) => !published.has(ref)),
         }
         : {}
       woken.set(issue, { issue, title, source, rank, kind, after: false, why, ...jsr })
       continue
     }
-    const held = refsOf(row).filter((each) => deferred.has(each))
-    if (held.length > 0) {
-      lines.push(`${issue} keeps waiting: the release of ${held.join(`, `)} is unfinished`)
+    const held = new Set(refsOf(row).flatMap((each) => deferred.get(each) ?? []))
+    if (held.size > 0) {
+      lines.push(`${issue} keeps waiting: the release of ${[...held].join(`, `)} is unfinished`)
     }
   }
   return { published, woken, unsettled, lines }
