@@ -249,6 +249,13 @@ Deno.test(`a fact printing 10,000 characters keeps its last line in the written 
   expect(w.written[0]).toContain(`… cut to the last`)
 })
 
+Deno.test(`a regex holding a $ sequence is written byte for byte`, async () => {
+  const line = `\`/\\\\/\${name.replace(/[.*+?^\${}()|[\\]\\\\/]/g, \`\\\\$&\`)}$/\``
+  const w = world({ facts_out: { [`grep -c x a.ts`]: ran(`${line}\n`) } })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.written[0]).toContain(`\`\`\`text\n${line}\n\`\`\``)
+})
+
 Deno.test(`a private key cut through its middle is still masked`, () => {
   const body = Array.from({ length: MAX_LINES * 2 }, () => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASC`)
   const key = [`-----BEGIN PRIVATE KEY-----`, ...body, `-----END PRIVATE KEY-----`]
