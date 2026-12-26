@@ -84,13 +84,14 @@ import { announceEngineChange, ENGINE_CHANGE_CHANNEL } from "@server/engine-mirr
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
+import { githubText } from "@server/engine-runs/github-text.ts"
 import { type Harness, rulesThenBrief } from "@server/engine-runs/harness.ts"
 import { codexRunFiles } from "@server/engine-runs/codex.ts"
 import { DENIED_COMMAND_MAX } from "@server/engine-lessons/lessons.ts"
 import { codexAgent } from "@server/engine-runs/agent.ts"
 import type { StreamState } from "@server/engine-runs/stream.ts"
 import { agyStdin, agyTranscriptFile } from "@server/engine-runs/agy.ts"
-import { BRIEF_MAX_BYTES } from "@server/engine-runs/flags.ts"
+import { BRIEF_MAX_BYTES, PROMPT_MAX_BYTES } from "@server/engine-runs/flags.ts"
 import { accountHost } from "@server/engine-runs/testing/account-host.ts"
 import {
   ANSWER,
@@ -143,6 +144,9 @@ const INPUT: StartInput = {
   allow: [],
   brief: `Reply with status done and summary 'hello'`,
 }
+
+/** What a run with tools is given for `brief`. */
+const given = (brief: string) => brief + githubText()
 
 // Match the supervisor: a pool query inside a transaction would wait for its only connection.
 const { withSchema, withFreshSchema } = migratedSchema({
@@ -316,7 +320,7 @@ Deno.test(`start, supervise and finish record the status, cost, turns and result
     expect(spec.main).toEqual([`/usr/bin/deno`, `run`, `engine-run.ts`, `supervise`, id])
     expect(spec.stopPost).toEqual([`/usr/bin/deno`, `run`, `engine-run.ts`, `finish`, id])
     expect(spec.env.DB_PASS).toBeUndefined()
-    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(INPUT.brief)
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(INPUT.brief))
     expect(w.files.modes.get(runFiles(RUNS_DIR, id).dir)).toBe(0o700)
 
     expect((await supervise(w.deps, id)).code).toBe(0)
@@ -354,7 +358,7 @@ Deno.test(`a run started with a start note records that note as its start event,
       kind: RunEventKind.Start,
       detail: `direction review of a (product)`,
     })
-    expect(w.files.text(runFiles(RUNS_DIR, noted).prompt)).toBe(brief)
+    expect(w.files.text(runFiles(RUNS_DIR, noted).prompt)).toBe(given(brief))
   })
 })
 
@@ -397,6 +401,27 @@ Deno.test(`a read run started without noTools has no --no-tools and claude gets 
     const id = await started(w)
     expect(w.runner.started[0].main.slice(-2)).toEqual([`supervise`, id])
     expect(await unitClaudeArgs(w)).not.toContain(`--tools`)
+  })
+})
+
+Deno.test(`every run with tools reads only the owner's text on GitHub and names only the owner's repositories`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    setInstall({ ...TEST_INSTALL, owner: `octo` })
+    try {
+      const promptOf = async (over: Partial<StartInput>) =>
+        w.files.text(runFiles(RUNS_DIR, await started(w, { ...INPUT, ...over })).prompt)
+      for (const mode of [RunMode.Lead, RunMode.Read, RunMode.Write]) {
+        const prompt = await promptOf({ mode })
+        expect(prompt).toContain(`select(.author.login=="octo")`)
+        expect(prompt).toContain(`write to a repository of \`octo\``)
+        expect(prompt).toContain(`never name\nanother owner's repository, product or person`)
+      }
+      expect(await promptOf({ noTools: true })).toBe(INPUT.brief)
+      expect(await promptOf({ mode: RunMode.Plan })).toBe(INPUT.brief)
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
   })
 })
 
@@ -715,7 +740,7 @@ Deno.test(`the supervisor hands the installation's harness to claude in flags an
     const argv = w.execs.at(-1)!
     expect(argv[argv.indexOf(`--append-system-prompt-file`) + 1]).toBe(HARNESS.rulesFile)
     expect(JSON.parse(argv[argv.indexOf(`--agents`) + 1])).toEqual(HARNESS.agents)
-    expect(stdinOf(w, argv)).toBe(INPUT.brief)
+    expect(stdinOf(w, argv)).toBe(given(INPUT.brief))
   })
 })
 
@@ -727,7 +752,7 @@ Deno.test(`a claude run on the machine's own harness gets no harness flags and t
     const argv = w.execs.at(-1)!
     expect(argv).not.toContain(`--agents`)
     expect(argv).not.toContain(`--append-system-prompt-file`)
-    expect(stdinOf(w, argv)).toBe(INPUT.brief)
+    expect(stdinOf(w, argv)).toBe(given(INPUT.brief))
   })
 })
 
@@ -3665,11 +3690,11 @@ for (const [name, makeWorld, input, onStdin] of RULES_IN_PROMPT) {
       const id = await started(w, { ...input, mode: RunMode.Lead })
       await supervise(w.deps, id)
       const argv = w.execs.at(-1)!
-      expect(stdinOf(w, argv)).toBe(onStdin(rulesThenBrief(HARNESS.rules, input.brief)))
+      expect(stdinOf(w, argv)).toBe(onStdin(rulesThenBrief(HARNESS.rules, given(input.brief))))
       expect(argv).not.toContain(`--agents`)
       expect(argv).not.toContain(`--append-system-prompt-file`)
       expect(argv).not.toContain(HARNESS.rulesFile)
-      expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(input.brief)
+      expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(input.brief))
     })
   })
 }
@@ -3679,7 +3704,7 @@ Deno.test(`a Codex write run on the machine's own harness reads its brief alone`
     const w = await codexWorld(sql)
     const id = await started(w, CODEX_INPUT)
     await supervise(w.deps, id)
-    expect(stdinOf(w, w.execs.at(-1)!)).toBe(CODEX_INPUT.brief)
+    expect(stdinOf(w, w.execs.at(-1)!)).toBe(given(CODEX_INPUT.brief))
   })
 })
 
@@ -3691,8 +3716,8 @@ Deno.test(`a Codex run supervised twice reads the harness rules once and keeps i
     await supervise(w.deps, id)
     await supervise(w.deps, id)
     expect(w.execs).toHaveLength(2)
-    expect(stdinOf(w, w.execs[1])).toBe(rulesThenBrief(HARNESS.rules, CODEX_INPUT.brief))
-    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(CODEX_INPUT.brief)
+    expect(stdinOf(w, w.execs[1])).toBe(rulesThenBrief(HARNESS.rules, given(CODEX_INPUT.brief)))
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(CODEX_INPUT.brief))
   })
 })
 
@@ -3701,8 +3726,8 @@ Deno.test(`an Antigravity write run on the machine's own harness reads its brief
     const w = await agyWorld(sql)
     const id = await started(w, AGY_INPUT)
     await supervise(w.deps, id)
-    expect(stdinOf(w, w.execs.at(-1)!)).toBe(agyStdin(AGY_INPUT.brief))
-    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(AGY_INPUT.brief)
+    expect(stdinOf(w, w.execs.at(-1)!)).toBe(agyStdin(given(AGY_INPUT.brief)))
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(AGY_INPUT.brief))
   })
 })
 
@@ -3714,8 +3739,10 @@ Deno.test(`an Antigravity run supervised twice reads its wrapped brief once and 
     await supervise(w.deps, id)
     await supervise(w.deps, id)
     expect(w.execs).toHaveLength(2)
-    expect(stdinOf(w, w.execs[1])).toBe(agyStdin(rulesThenBrief(HARNESS.rules, AGY_INPUT.brief)))
-    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(AGY_INPUT.brief)
+    expect(stdinOf(w, w.execs[1])).toBe(
+      agyStdin(rulesThenBrief(HARNESS.rules, given(AGY_INPUT.brief))),
+    )
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(AGY_INPUT.brief))
   })
 })
 
@@ -3723,14 +3750,26 @@ Deno.test(`a Codex run whose brief is over the brief bound fails before codex st
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
     w.deps.harness = () => Promise.resolve(HARNESS)
-    const id = await started(w, { ...CODEX_INPUT, brief: `x`.repeat(BRIEF_MAX_BYTES + 1) })
+    const id = await started(w, { ...CODEX_INPUT, brief: `x`.repeat(PROMPT_MAX_BYTES + 1) })
     const outcome = await supervise(w.deps, id)
     expect(outcome.code).toBe(1)
     expect(w.execs).toEqual([])
     expect((await runEvents(sql, id)).at(-1)).toMatchObject({
       kind: RunEventKind.Error,
-      detail: `the prompt could not be written: the brief is over ${BRIEF_MAX_BYTES} bytes`,
+      detail: `the prompt could not be written: the brief is over ${PROMPT_MAX_BYTES} bytes`,
     })
+  })
+})
+
+Deno.test(`a Codex run starts on the longest brief, with the sections start adds`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    w.deps.harness = () => Promise.resolve(HARNESS)
+    const brief = `x`.repeat(BRIEF_MAX_BYTES)
+    const id = await started(w, { ...CODEX_INPUT, brief })
+    await supervise(w.deps, id)
+    expect(w.execs).toHaveLength(1)
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(brief))
   })
 })
 
@@ -4598,10 +4637,10 @@ Deno.test(`a lead's brief names each spent account of its group once, with its r
 
 Deno.test(`a brief is unchanged by a pause or hold that does not count, none, or a run that is no lead`, async () => {
   const later = new Date(T0.getTime() + 3_600_000)
-  expect(await briefWith(LEAD, [])).toBe(LEAD.brief)
-  expect(await briefWith(LEAD, [[`codex-a`, T0]])).toBe(LEAD.brief)
-  expect(await briefWith(LEAD, [[`codex-b`, null]])).toBe(LEAD.brief)
-  expect(await briefWith(INPUT, [[`codex-a`, null]])).toBe(INPUT.brief)
+  expect(await briefWith(LEAD, [])).toBe(given(LEAD.brief))
+  expect(await briefWith(LEAD, [[`codex-a`, T0]])).toBe(given(LEAD.brief))
+  expect(await briefWith(LEAD, [[`codex-b`, null]])).toBe(given(LEAD.brief))
+  expect(await briefWith(INPUT, [[`codex-a`, null]])).toBe(given(INPUT.brief))
   expect(
     await briefWith(LEAD, [], [
       [`codex-a`, T0],
@@ -4610,8 +4649,8 @@ Deno.test(`a brief is unchanged by a pause or hold that does not count, none, or
       [`agy-a`, later, 900_000],
       [`spare`, later, null, true],
     ]),
-  ).toBe(LEAD.brief)
-  expect(await briefWith(INPUT, [], [[`codex-a`, later]])).toBe(INPUT.brief)
+  ).toBe(given(LEAD.brief))
+  expect(await briefWith(INPUT, [], [[`codex-a`, later]])).toBe(given(INPUT.brief))
 })
 
 Deno.test(`group pool passes over paused accounts and returns to the primary when its pause ends or is lifted`, async () => {

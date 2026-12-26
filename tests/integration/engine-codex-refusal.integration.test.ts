@@ -10,6 +10,7 @@ import {
   rememberCallRefusal,
   rememberLeadRefusals,
 } from "@server/engine-runs/codex-refusal.ts"
+import { githubText } from "@server/engine-runs/github-text.ts"
 import { type EngineDeps, start, type StartInput } from "@server/engine-runs/lifecycle.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
 import { accountHost } from "@server/engine-runs/testing/account-host.ts"
@@ -318,7 +319,7 @@ Deno.test(`a hold the database refuses to write refuses no call and stops no lea
     const { brief } = await started(sql, refused(own(`one`)), {}, {
       log: (line) => warnings.push(line),
     })
-    expect(brief).toBe(INPUT.brief)
+    expect(brief).toBe(INPUT.brief + githubText())
     expect(warnings).toContain(`codex: cannot remember a usage limit: no holds today`)
     expect(warnings.filter((line) => line.includes(`no holds today`)).length).toBe(2)
   })
@@ -392,7 +393,7 @@ Deno.test(`a lead starts although its session folders cannot be read`, async () 
       accountFiles: denied,
       log: (line) => logged.push(line),
     })
-    expect(brief).toBe(INPUT.brief)
+    expect(brief).toBe(INPUT.brief + githubText())
     expect(logged).toContain(`codex: cannot remember a usage limit: denied`)
   })
 })

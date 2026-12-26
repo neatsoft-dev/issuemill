@@ -71,9 +71,9 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    tokens, never by impression.
 3. Check each flow fix merged in the last 7 days in both repositories, the new engine's
    {{owner}}/issuemill and the old engine's {{owner}}/ringmaster-prototype (PRs that close a retro issue:
-   `gh pr list -R {{owner}}/issuemill --state merged --search "retro"` and
-   `gh pr list -R {{owner}}/ringmaster-prototype --state merged --search "retro"`), and the open
-   measurement issues in both (`gh issue list -R {{owner}}/issuemill --state open --search "retro"`
+   `gh pr list -R {{owner}}/issuemill --state merged --search "retro" --author {{owner}}` and
+   `gh pr list -R {{owner}}/ringmaster-prototype --state merged --search "retro" --author {{owner}}`), and the open
+   measurement issues in both (`gh issue list -R {{owner}}/issuemill --state open --search "retro" --author {{owner}}`
    and the same with `-R {{owner}}/ringmaster-prototype`), against the numbers before and after it:
    merged issues per $100 spent, reverts, red `main` periods, reviewer rounds per PR. The old
    repository is archived, so it is read only: an issue there whose target was met, or that still

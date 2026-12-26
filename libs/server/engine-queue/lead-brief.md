@@ -53,11 +53,11 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 Settle these in the brief:
 
 - **Neighbours.** Name each open PR that changes a file this issue will change
-  (`gh pr list --repo <owner>/<repo> --json number,headRefName,files`), so the implementer keeps
+  (`gh pr list -R <owner>/<repo> --author {{owner}} --json number,headRefName,files`), so the implementer keeps
   its edits there small and merges `origin/main` once that PR lands. A PR whose comments carry a
   `gate-passed` marker lands first. A new migration takes a number neither `main` nor an open PR
-  uses. Search open and merged PRs by the issue number and the failing test's or symptom's name
-  (`gh pr list --repo <owner>/<repo> --state all --search "<name>"`). A PR other than your own claim
+  uses. Search PRs by issue number and failing test's or symptom's name
+  (`gh pr list -R <owner>/<repo> --author {{owner}} --state all --search "<name>"`). A PR other than your claim
   already fixes the issue → start no implementer: end `waiting` with it in `waits_on`, or, when it
   merged, close the issue with a comment linking it; end `done`.
 - **Facts checked.** Run the done-when once, read-only, against the real thing (reproduce the bug

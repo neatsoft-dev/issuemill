@@ -18,6 +18,9 @@ const REPEATED = new Set([`allow`])
 /** The longest brief: 1 MiB. */
 export const BRIEF_MAX_BYTES = 1024 * 1024
 
+/** The longest stored prompt: a brief of {@link BRIEF_MAX_BYTES} and the sections `start` adds. */
+export const PROMPT_MAX_BYTES = BRIEF_MAX_BYTES + 64 * 1024
+
 /** The words after the command, and its `--flag value` pairs. */
 export interface Parsed {
   rest: string[]

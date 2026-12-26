@@ -35,8 +35,9 @@ import {
 } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
 import { failedText, removeLeftovers } from "./leftovers.ts"
+import { githubText } from "./github-text.ts"
 import { type Harness, rulesThenBrief, runProject } from "./harness.ts"
-import { BRIEF_MAX_BYTES } from "./flags.ts"
+import { PROMPT_MAX_BYTES } from "./flags.ts"
 import { callMicros } from "./cost.ts"
 import { ingest } from "./ingest.ts"
 import type { StreamState } from "./stream.ts"
@@ -424,9 +425,11 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     const asking = { home: deps.env.get(`HOME`), own: account, runId: run.id, now: deps.now() }
     await rememberLeadRefusals(deps.sql, deps.accountFiles, asking, deps.log)
   }
-  const brief = input.mode === RunMode.Lead
-    ? input.brief + await unusableAccounts(deps.sql, account, deps.now())
-    : input.brief
+  let brief = input.brief
+  if (input.mode === RunMode.Lead) {
+    brief += await unusableAccounts(deps.sql, account, deps.now())
+  }
+  if (!input.noTools && input.mode !== RunMode.Plan) brief += githubText()
   try {
     if (!await insertRun(deps.sql, run, input)) return fail(`a lead already runs on ${run.issue}`)
   } catch (error) {
@@ -538,7 +541,7 @@ const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "
  * a harness. Any other agent reads the harness's rules in front of the brief
  * ({@link rulesThenBrief}), in the form its `stdin` gives, from a file of their own written anew
  * each time, so `prompt.md` stays the brief and a second supervisor never adds the rules or the
- * wrapping twice. Throws when the brief is missing or over {@link BRIEF_MAX_BYTES}.
+ * wrapping twice. Throws when the brief is missing or over {@link PROMPT_MAX_BYTES}.
  */
 async function agentPrompt(
   files: RunFilesPort,
@@ -552,9 +555,11 @@ async function agentPrompt(
     ? harness.rules
     : null
   if (rules === null && !agent.stdin) return paths.prompt
-  const brief = await files.readFrom(paths.prompt, 0, BRIEF_MAX_BYTES + 1)
+  const brief = await files.readFrom(paths.prompt, 0, PROMPT_MAX_BYTES + 1)
   if (brief === null) throw new Error(`the brief is missing`)
-  if (brief.length > BRIEF_MAX_BYTES) throw new Error(`the brief is over ${BRIEF_MAX_BYTES} bytes`)
+  if (brief.length > PROMPT_MAX_BYTES) {
+    throw new Error(`the brief is over ${PROMPT_MAX_BYTES} bytes`)
+  }
   const decoded = new TextDecoder().decode(brief)
   const text = rules === null ? decoded : rulesThenBrief(rules, decoded)
   await files.writePrivate(paths.rulesPrompt, agent.stdin ? agent.stdin(text) : text)

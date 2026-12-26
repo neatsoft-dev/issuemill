@@ -12,7 +12,10 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
 ## What it does
 
 1. `start` adds a row to `runs` (status `running`), writes the brief to the run's folder, and
-   starts the unit `issuemill-run-<id>.service` with `systemd-run --user`.
+   starts the unit `issuemill-run-<id>.service` with `systemd-run --user`. The brief of every run
+   with tools ends with the section `GitHub text`
+   ([`github-text.ts`](../libs/server/engine-runs/github-text.ts)): the run reads only the owner's
+   comments and names only the owner's repositories.
 2. The unit's main process is `engine:run supervise <id>`. It runs `claude-as <name> -p` for a subscription in an empty
    environment plus the variables in "Variables" (below), with the brief on its input and its
    stream of events appended to `events.jsonl`. Each minute it reads the new events into Postgres:
