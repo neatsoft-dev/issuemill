@@ -901,7 +901,9 @@ Each tick replaces the dispatcher's standby list, even when the new list is empt
 during a pass. When a lead's rest ends with a free slot, the dispatcher tries the standby items in
 order before starting a pass. If a pass is still running, it queues one follow-up pass.
 
-Each standby item passes the start guard and must still be queued. Tick, standby and merge starts
+Each standby item passes the start guard and must still be queued, with no stored merge or watch on
+its row: a run that parked with one leaves it for the next pass, which lands the merge and its
+release or settles the watch before anything starts the item again. Tick, standby and merge starts
 share one lock from the fresh check of the pause, ceiling, project limits and running runs through
 the launch. The conditional queue claim still lets only one starter take the item.
 

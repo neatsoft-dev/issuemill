@@ -5665,6 +5665,62 @@ for (const limit of [`ceiling`, `project`]) {
   })
 }
 
+Deno.test(`a standby item whose run parked with a merge waits for the next pass to land it`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    await queueRow(sql, QueueStatus.Queued)
+    await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (1, 1)`
+    await run(sql, uuidV7(), RunMode.Lead)
+    const started: string[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input.issue!)
+      return Promise.resolve()
+    })
+    let standby: (() => Promise<void>)[] = []
+    await passUntilStarts(
+      { ...tickDeps(sql, NOW), replaceStandby: (items) => standby = items },
+      deps,
+      () => {},
+    )
+    expect(standby.length).toBe(1)
+    // The item's own run takes it, parks with a merge to land and frees its slot.
+    const id = uuidV7()
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Claimed}, run_id = ${id},
+      lease_until = ${FUTURE} WHERE issue = ${ISSUE}`
+    await settleOf(sql, id, RunStatus.Parked, {
+      summary: `Parked`,
+      handoff: `Land the pull request.`,
+      merge: [RELEASE_ENTRY],
+    })
+    await sql`DELETE FROM engine_runs`
+    const lines: string[] = []
+    deps.log = (line) => lines.push(line)
+    await standby[0]()
+    expect(started).toEqual([])
+    expect(lines).toEqual([])
+
+    const gh = shopGh()
+    gh.prStates.set(RELEASE_ENTRY.pr, { state: `MERGED` })
+    gh.mainFiles.set(
+      `acme/libs:.ringmaster/release.json`,
+      JSON.stringify({
+        bump: [`deno`, `task`, `bump`, `{version}`],
+        checks: [[`deno`, `task`, `check`]],
+        tag: `v{version}`,
+        jsr: [`@acme/libs`],
+      }),
+    )
+    await passWith(sql, sql, ghCli(gh.exec))
+    const releases = await sql`SELECT source, repo, issue, level FROM queue_releases`
+    expect(releases.map((row) => ({ ...row }))).toEqual([
+      { source: RELEASE_ENTRY.pr, repo: `acme/libs`, issue: ISSUE, level: `minor` },
+    ])
+    const kinds = await sql`SELECT kind FROM tick_decisions WHERE issue = ${ISSUE}`
+    expect(kinds.map((row) => row.kind)).not.toContain(DecisionKind.Start)
+  })
+})
+
 // A standby start re-checks the idle hold and the load hold the tick applied to its own starts.
 
 const OVER = { pressure: 50, ci: 5, pressureOther: 25, ciOther: 2, finishCap: 0 }
@@ -5768,6 +5824,17 @@ Deno.test(`a tick start is not re-checked against the load hold in startRoom`, a
     expect(await launched(sql, { signals: signalsAt(99, 99) })).toBe(true)
   })
 })
+
+for (const column of [`merges`, `watches`]) {
+  Deno.test(`a standby start is refused while its row has stored ${column}, and a tick start goes on`, async () => {
+    await withSchema(async (sql) => {
+      await queuedShop(sql)
+      await sql`UPDATE queue_items SET ${sql(column)} = ${sql.json([RELEASE_ENTRY])}`
+      expect(await launched(sql, STANDBY)).toBe(false)
+      expect(await launched(sql, {})).toBe(true)
+    })
+  })
+}
 
 /** A hold of `personal` until `until`: a quota hold, or a refused sign-in's with `signIn`. */
 const holdPersonal = (sql: postgres.Sql, signIn: boolean, until = FUTURE) =>

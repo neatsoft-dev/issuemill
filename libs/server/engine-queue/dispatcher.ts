@@ -583,7 +583,8 @@ export const LAUNCH_DEADLINE_MS = 5 * 60_000
  * (`StarterDeps.standby`) also refuses while its project's account is held, paused or without a
  * sign-in (only a quota hold or a pause can move to another account of its pool), its group is at
  * its daily limit, or its idle hold or a load hold is in force, and when any of them cannot be
- * read: the tick applied them to its own starts moments before.
+ * read: the tick applied them to its own starts moments before. It refuses too while the issue's row
+ * has stored merges or watches, which the next pass lands or settles first.
  */
 export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
   return <T>(
@@ -603,6 +604,10 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         const item = items.find((row) => row.issue === issue)
         const queued = candidate.kind === DecisionKind.Start
         if (queued && item?.status !== QueueStatus.Queued) return false
+        if (
+          starter.standby && (await tx`SELECT 1 FROM queue_items
+            WHERE issue = ${issue} AND (merges IS NOT NULL OR watches IS NOT NULL)`).length
+        ) return false
         const ceiling = (await readOwnCeiling(tx)) ?? null
         const limits = new Map((await readOwnLimits(tx)).map((row) => [row.project, row.max_leads]))
         const running = (await readRunningRows(tx)).map(runningRunOf)
