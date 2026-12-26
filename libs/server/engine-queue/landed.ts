@@ -8,7 +8,8 @@
  * has no passed gate, after {@link GRACE_MS} and with no run holding it. When every step left after
  * the merge is a release whose repository has a valid recipe ({@link RECIPE_PATH}), no lead is
  * needed: one `queue_releases` row per release is recorded and the item stays queued for the tick to
- * cut it; once every one of them is `done`, {@link landReleases} settles the item. Only a live
+ * cut it, listing them with its own steps in `queue_items.releases`; once every one of them is
+ * `done`, {@link landReleases} settles the item. Only a live
  * project's rows change; a read that fails changes nothing, so the next pass tries
  * again. A pass lands in memory and writes in its save step ({@link saveLandings}).
  *
@@ -39,10 +40,17 @@ export const ISSUE_STILL_OPEN = `its PRs merged, but the issue is still open`
 /** The reason of an item one of whose releases in code stopped (`release-stop.ts`). */
 export const RELEASE_STOPPED = `its release stopped; a lead finishes it`
 
-const CLOSED_UNMERGED = /^its PR \S+(, \S+)* was closed unmerged$/
+/** What the reason of a closed PR ends with while its merges left steps. */
+const STEPS_LEFT = `; steps of its merges are left`
 
-/** The reason of an item one of whose PRs, `refs`, was closed unmerged. */
-const closedUnmerged = (refs: readonly string[]) => `its PR ${refs.join(`, `)} was closed unmerged`
+const CLOSED_UNMERGED = new RegExp(`^its PR \\S+(, \\S+)* was closed unmerged(${STEPS_LEFT})?$`)
+
+/**
+ * The reason of an item one of whose PRs, `refs`, was closed unmerged; `steps`: an entry of its
+ * merges leaves a step after it.
+ */
+const closedUnmerged = (refs: readonly string[], steps: boolean) =>
+  `its PR ${refs.join(`, `)} was closed unmerged${steps ? STEPS_LEFT : ``}`
 
 const CANNOT_MERGE = /^its PR \S+(, \S+)* cannot merge on green$/
 
@@ -84,11 +92,15 @@ export const finishesAfterMerge = (item: QueueItem): boolean =>
   AFTER_REASONS.includes(landedReason(item) ?? ``)
 
 /**
- * Whether `item` was queued because its PRs cannot merge on green. A merged one may have closed its
- * issue while steps are left, so neither that nor its plan drops it. Project limits still hold it.
+ * Whether `item` was queued because its PRs cannot merge on green, or because one was closed
+ * unmerged while its merges leave steps. A merged PR may have closed its issue with steps left, so
+ * neither that nor its plan drops it, and its blockers do not hold it. Project limits still do.
  */
-export const finishesStuckMerge = (item: QueueItem): boolean =>
-  CANNOT_MERGE.test(landedReason(item) ?? ``)
+export const finishesStuckMerge = (item: QueueItem): boolean => {
+  const reason = landedReason(item) ?? ``
+  return CANNOT_MERGE.test(reason) ||
+    (CLOSED_UNMERGED.test(reason) && reason.endsWith(STEPS_LEFT))
+}
 
 /** The issues of the queued items that {@link finishesAfterMerge}. */
 export const afterMerge = (rows: Rows): string[] =>
@@ -96,15 +108,22 @@ export const afterMerge = (rows: Rows): string[] =>
 
 /**
  * The issues of `live` projects with a release in `queue_releases` whose stage is not `done`,
- * `failed` or `resolved`: the tick cuts it, so the walk skips them as releasing and the plan keeps
- * them, like the old engine's `RELEASING`.
+ * `failed` or `resolved`, and those of the queued items waiting on such a release recorded for
+ * another issue (`queue_items.releases`): the tick cuts it, so the walk skips them as releasing and
+ * the plan keeps them, like the old engine's `RELEASING`.
  */
 export async function unfinishedReleases(
   sql: postgres.Sql | postgres.TransactionSql,
   live: ReadonlySet<string>,
 ): Promise<string[]> {
   const rows = await sql<{ issue: string }[]>`
-    SELECT DISTINCT issue FROM queue_releases WHERE stage NOT IN ('done', 'failed', 'resolved')
+    SELECT issue FROM queue_releases WHERE stage NOT IN ('done', 'failed', 'resolved')
+     UNION
+    SELECT i.issue FROM queue_items i
+     CROSS JOIN LATERAL jsonb_to_recordset(i.releases) AS own(source TEXT)
+      JOIN queue_releases r ON r.source = own.source
+     WHERE i.status = ${QueueStatus.Queued} AND i.reason = ${RELEASE_RECORDED}
+       AND r.stage NOT IN ('done', 'failed', 'resolved')
      ORDER BY issue`
   return rows.map((row) => row.issue).filter((issue) => live.has(projectOf(issue)))
 }
@@ -178,16 +197,21 @@ async function writeLanding(tx: postgres.TransactionSql, write: LandingWrite, no
   const { status, reason, handoff, rank } = write.values
   const version = write.version ?? now
   switch (write.kind) {
-    case LandingKind.Merge:
+    case LandingKind.Merge: {
+      // The releases this item waits on, each with its own step, whoever recorded the row.
+      const own = write.releases.length === 0
+        ? null
+        : tx.json(write.releases.map(({ source, after }) => ({ source, after })))
       return await tx`
-        UPDATE queue_items SET merges = NULL, status = ${status}, reason = ${reason},
-          handoff = ${handoff}, rank = ${rank}, updated_at = ${now}
+        UPDATE queue_items SET merges = NULL, releases = ${own}, status = ${status},
+          reason = ${reason}, handoff = ${handoff}, rank = ${rank}, updated_at = ${now}
         WHERE id = ${id} AND updated_at IN (${version}, ${now})
           AND status = ${QueueStatus.Queued} AND merges IS NOT NULL`
+    }
     case LandingKind.Release:
       return await tx`
         UPDATE queue_items SET status = ${status}, reason = ${reason}, handoff = ${handoff},
-          rank = ${rank}, updated_at = ${now}
+          releases = NULL, rank = ${rank}, updated_at = ${now}
         WHERE id = ${id} AND updated_at IN (${version}, ${now})
           AND status = ${QueueStatus.Queued} AND reason = ${RELEASE_RECORDED}`
     case LandingKind.Watch:
@@ -201,7 +225,8 @@ async function writeLanding(tx: postgres.TransactionSql, write: LandingWrite, no
 
 /**
  * The pass's save of its landings, in order, as of `now`. Each written row's lines are answered,
- * and a merge landing then records its releases, at most one per merged PR (`source`). A row
+ * and a merge landing then records its releases, at most one per merged PR (`source`): a second
+ * item's step stays on its own row only, and `queue_releases.after` keeps the first's as history. A row
  * another writer changed or deleted since the pass read it keeps that change, as does one whose
  * issue is in `kept`, which the save step already left: no release is recorded, its item in memory
  * is put back as it was before, and its later landings are refused too. Answers the refused items.
@@ -383,6 +408,13 @@ function stuckWhy(
     `${MARKER} once it passes, park with \`merge\` again`
 }
 
+/** A line for each of `entries` that leaves a step after its merge, naming its PR. */
+const stepLines = (entries: readonly RunMerge[]): string[] =>
+  entries.flatMap(({ pr, after, release }) => {
+    const step = [after, release && `cut a ${release} release of ${repoOf(pr)}`].filter(Boolean)
+    return step.length ? [`- ${pr}: ${step.join(`; `)}`] : []
+  })
+
 /**
  * The handoff section of merges cleared because no open PR can merge. The entries' steps come
  * before the PRs, so a cut at {@link TEXT_MAX} loses no step first.
@@ -392,10 +424,7 @@ function stuckSection(
   merged: readonly string[],
   stuck: readonly string[],
 ): string {
-  const steps = entries.flatMap(({ pr, after, release }) => {
-    const step = [after, release && `cut a ${release} release of ${repoOf(pr)}`].filter(Boolean)
-    return step.length ? [`- ${pr}: ${step.join(`; `)}`] : []
-  })
+  const steps = stepLines(entries)
   const intro = `Steps of the merge entries, not done yet. Do each after its PR merges, or keep ` +
     `it in that PR's entry when you park with \`merge\` again:`
   return [
@@ -449,8 +478,14 @@ async function landing(
   const merged = refs(`merged`)
   const closed = refs(`closed`)
   if (closed.length > 0) {
+    // Before the PRs, so a cut at TEXT_MAX loses no step first.
+    const steps = stepLines(entries)
+    const intro = `Steps of the merge entries, not done yet. Do each once its PR has merged, a ` +
+      `closed PR's only if its changes landed through another PR; keep an open PR's step in its ` +
+      `entry when you park with \`merge\` again:`
     const section = [
       `## A PR closed unmerged`,
+      ...steps.length ? [intro, steps.join(`\n`)] : [],
       `The tick saw the PRs this item asked to merge:`,
       [
         `- Closed unmerged: ${list(closed)}`,
@@ -460,7 +495,7 @@ async function landing(
     ].join(`\n\n`)
     return {
       status: QueueStatus.Queued,
-      reason: closedUnmerged(closed),
+      reason: closedUnmerged(closed, steps.length > 0),
       handoff: section,
       releases: [],
     }
@@ -536,11 +571,11 @@ const lead = (
  * A queued result clears the merges, takes rank 0 and adds its section to the handoff; `done`
  * clears the merges only. Gate views are read for the open PRs in the owner's repositories of each
  * item that may be stuck ({@link unmergeable}). Answers one line per item whose read failed, the
- * writes for {@link saveLandings}, and the issues of the releases they record that `sql`'s
- * `queue_releases` does not hold yet (`releasing`), each release once.
+ * writes for {@link saveLandings}, and the issue of each item whose landing records releases
+ * (`releasing`), whether or not `queue_releases` holds them already: the item's own list is not
+ * written yet, so {@link landReleases} settles it in a later pass.
  */
 export async function landMerges(
-  sql: postgres.Sql | postgres.TransactionSql,
   rows: Rows,
   github: GitHub,
   inputs: Pick<Inputs, `running` | `stops`>,
@@ -605,18 +640,8 @@ export async function landMerges(
     const values = { status: landed.status, reason, handoff, rank }
     writes.push(landOnItem(LandingKind.Merge, item, values, added, landed.releases))
   }
-  const sources = writes.flatMap((write) => write.releases.map((release) => release.source))
-  const stored = sources.length === 0 ? [] : await sql<{ source: string }[]>`
-    SELECT source FROM queue_releases WHERE source = ANY(${sources}::text[])`
-  const owned = new Set(stored.map((row) => row.source))
-  const releasing: string[] = []
-  for (const { item, releases } of writes) {
-    for (const { source } of releases) {
-      if (owned.has(source)) continue
-      owned.add(source)
-      releasing.push(item.issue)
-    }
-  }
+  const releasing = writes.filter((write) => write.releases.length > 0)
+    .map((write) => write.item.issue)
   return { lines, writes, releasing }
 }
 
@@ -721,13 +746,14 @@ export async function releasedLanding(
 
 /**
  * Settles each queued row of a live project (`live`) that waits on its recorded releases
- * ({@link RELEASE_RECORDED}) once every one of its `queue_releases` rows is `done`, as the old
+ * ({@link RELEASE_RECORDED}) once every `queue_releases` row its `queue_items.releases` names is
+ * `done`, each with the item's own step, not the row's, as the old
  * engine's `announce` did ({@link releasedLanding}): a release with `after` steps queues it for a
  * lead with them ({@link AFTER_MERGE}, rank 0, a `## Release done` section); with none, a closed
  * issue ends it `done` and an open one queues it for a lead ({@link ISSUE_STILL_OPEN}). Once every
  * release has ended and one is `failed` or `resolved`, it goes to a lead ({@link stoppedLanding}).
- * Any release still unfinished leaves the item as it is, as does a release this pass records and
- * `queue_releases` does not hold yet (`pending`, its issue). It changes `rows` alone, so the same
+ * Any release still unfinished leaves the item as it is, as do releases this pass records for it
+ * (`pending`, its issue). It changes `rows` alone, so the same
  * pass decides on it, and answers the writes for {@link saveLandings} and a line per failed read of
  * an issue's or a failed release's PR state, which leaves the item for the next pass.
  */
@@ -746,8 +772,10 @@ export async function landReleases(
       item.reason !== RELEASE_RECORDED || pending.has(item.issue)
     ) continue
     const releases = await sql<CutRelease[]>`
-      SELECT repo, version, pr, tag, stage, after, error FROM queue_releases
-       WHERE issue = ${item.issue} ORDER BY created_at, id`
+      SELECT r.repo, r.version, r.pr, r.tag, r.stage, own.after, r.error FROM queue_items i
+       CROSS JOIN LATERAL jsonb_to_recordset(i.releases) AS own(source TEXT, after TEXT)
+        JOIN queue_releases r ON r.source = own.source
+       WHERE i.id = ${item.id} ORDER BY r.created_at, r.id`
     if (releases.length === 0 || releases.some((r) => !ENDED.includes(r.stage))) continue
     let landed: Omit<Landing, `releases`>
     try {

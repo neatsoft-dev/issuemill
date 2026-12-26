@@ -2568,6 +2568,10 @@ CREATE TABLE queue_items (
     -- When the block began, which "Needs you" dates the row by (spy4x/issuemill#2272): NULL while
     -- the item is not blocked. Only the trigger below writes it.
     blocked_at TIMESTAMPTZ(3),
+    -- The releases this item waits on: a JSON list of `{ source, after }`, `source` naming a
+    -- queue_releases row by its merged PR and `after` this item's step after it. Read only while
+    -- `reason` says the tick cuts its release; NULL once that landing is written.
+    releases JSONB,
     CONSTRAINT queue_items_issue_check CHECK (issue ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'),
     CONSTRAINT queue_items_status_check CHECK (status BETWEEN 1 AND 6),
     CONSTRAINT queue_items_claim_check CHECK (status <> 4 OR (run_id IS NOT NULL AND lease_until IS NOT NULL)),

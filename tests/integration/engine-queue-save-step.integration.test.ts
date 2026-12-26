@@ -86,7 +86,8 @@ const releaseRow = (sql: postgres.Sql, n: number, source = ENTRY.pr, stage = `do
 /** Adds issue `n`'s row that waits for its recorded release, with that release done. */
 async function released(sql: postgres.Sql, n: number) {
   await settledRow(sql, ref(n), {})
-  await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED} WHERE issue = ${ref(n)}`
+  await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED},
+    releases = ${sql.json([{ source: `${REPO}#6`, after: null }])} WHERE issue = ${ref(n)}`
   await releaseRow(sql, n, `${REPO}#6`)
 }
 
@@ -265,26 +266,27 @@ Deno.test(`an item whose merged PR's release is unfinished in the table stays re
   })
 })
 
-Deno.test(`an item whose merged PR's release is done already settles in the same pass`, async () => {
+Deno.test(`an item whose merged PR's release is done already is held one pass, then settles`, async () => {
   await withSchema(async (sql) => {
     const fake = await shop(sql, 1)
     await settledRow(sql, ref(1), { merges: [ENTRY] })
     await releaseRow(sql, 1)
     close(fake, 1)
     const result = await tick(deps(sql, fake))
-    expect(decided(result, 1)).toEqual([])
+    expect(decided(result, 1)).toEqual([[DecisionKind.Skipped, ref(1), RELEASING]])
+    await tick(deps(sql, fake))
     expect(await statusOf(sql, 1)).toEqual([QueueStatus.Done, `its release ${REPO} 1.5.0 is out`])
   })
 })
 
-Deno.test(`of two items merging one PR only the first is releasing, as only it records a release`, async () => {
+Deno.test(`of two items merging one PR both are releasing, on one release row`, async () => {
   await withSchema(async (sql) => {
     const fake = await shop(sql, 2)
     await settledRow(sql, ref(1), { merges: [ENTRY] })
     await settledRow(sql, ref(2), { merges: [ENTRY] })
     const result = await tick(deps(sql, fake))
     expect(decided(result, 1)).toEqual([[DecisionKind.Skipped, ref(1), RELEASING]])
-    expect(decided(result, 2).map(([kind]) => kind)).toEqual([DecisionKind.Start])
+    expect(decided(result, 2)).toEqual([[DecisionKind.Skipped, ref(2), RELEASING]])
     expect(await sql`SELECT issue FROM queue_releases`).toEqual([{ issue: ref(1) }])
   })
 })
@@ -346,7 +348,9 @@ for (const [name, kind] of [[`merge`, 1], [`release`, 2], [`watch`, 3]] as const
     await withSchema(async (sql) => {
       await liveShop(sql)
       await settledRow(sql, ref(1), { merges: [PLAIN], watches: watch() })
-      await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}`
+      const releases = [{ source: `${REPO}#6`, after: `deploy` }]
+      await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED},
+        releases = ${sql.json(releases)}`
       const refused = await sql.begin(async (tx) => {
         const [item] = await readItems(tx, NOW)
         const write = landOnItem(kind satisfies LandingKind, item, {
@@ -360,6 +364,8 @@ for (const [name, kind] of [[`merge`, 1], [`release`, 2], [`watch`, 3]] as const
       })
       expect(refused).toEqual([ref(1)])
       expect(await statusOf(sql, 1)).toEqual([QueueStatus.Queued, RELEASE_RECORDED])
+      const [row] = await sql`SELECT releases FROM queue_items`
+      expect(row.releases).toEqual(releases)
     })
   })
 }

@@ -323,8 +323,8 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * unfinished item ({@link keptOutsidePlan}) that is not `ours` checks its own claim, as it may live
  * outside the focus. The recovery sweep asks it too, before it queues an unfinished item
  * (`unfinished.ts`). A `direct` item
- * finishes a merge or a PR that cannot merge on green, so neither its start date, its "Needs
- * pipelines" lines, its blockers, the PRs its text names nor its
+ * finishes a merge, a PR that cannot merge on green or one closed unmerged with steps left, so
+ * neither its start date, its "Needs pipelines" lines, its blockers, the PRs its text names nor its
  * "Needs first" hold it, as in the old tick. A `Not before:` date in its body that has not arrived
  * makes it wait first ({@link startDateHold}). Its "Needs pipelines" lines are read before the
  * blockers, as in the old
@@ -802,7 +802,7 @@ async function onePass(
       // for this pass, never started without its landing.
       const unfinished = await unfinishedReleases(deps.sql, live)
       const at = { now, canon, unread }
-      const landedMerges = await landMerges(deps.sql, rows, deps.github, inputs, live, at)
+      const landedMerges = await landMerges(rows, deps.github, inputs, live, at)
       const recording = new Set(landedMerges.releasing)
       const landedReleases = await landReleases(deps.sql, rows, deps.github, live, recording)
       landings.push(...landedMerges.writes, ...landedReleases.writes)

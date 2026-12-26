@@ -357,11 +357,11 @@ function missedByFullList(lists: readonly RepoIssues[], ref: string): boolean {
  * parked run named, so {@link queueBlockers} still walks it. A queued item the plan
  * no longer holds is dropped as `no longer a candidate` and loses its handoff, unless it is an
  * unblock or unfinished item, has `merge_after`, holds merges a parked run stored, was queued
- * because they cannot merge on green ({@link finishesStuckMerge}), is in
- * `releasing` (a release the tick cuts) or in `watching` (a pipeline watch not cleared yet, which
- * a drop would lose with its follow-up steps); `merge_stopped` alone does not keep it, as in the
- * old `replan`. An item a full list of `lists` (the open issues just read) does not hold
- * ({@link missedByFullList}) is not dropped either.
+ * because they cannot merge on green or one was closed unmerged with steps left
+ * ({@link finishesStuckMerge}), is in `releasing` (a release the tick cuts) or in `watching` (a
+ * pipeline watch not cleared yet, which a drop would lose with its follow-up steps);
+ * `merge_stopped` alone does not keep it, as in the old `replan`. An item a full list of `lists`
+ * (the open issues just read) does not hold ({@link missedByFullList}) is not dropped either.
  */
 export function replan(
   rows: Rows,
@@ -418,8 +418,9 @@ export function replan(
  * `waitsOn` holds those issues under their registered names (`canon`), sorted, and its reason says
  * so. Incomplete batch answers are retried individually, {@link READ_POOL} at a time.
  * An item whose list `gh` cannot read
- * stays queued; a waiting one is not read, nor is one that finishes a merge ({@link MergeRuns})
- * or a PR that cannot merge on green ({@link finishesStuckMerge}): both finish built work.
+ * stays queued; a waiting one is not read, nor is one that finishes a merge ({@link MergeRuns}),
+ * a PR that cannot merge on green or one closed unmerged with steps left
+ * ({@link finishesStuckMerge}): all finish built work.
  * "Needs first" text stays with the tick's own check.
  * Returns one line per item put in `waiting`, in plan order.
  */

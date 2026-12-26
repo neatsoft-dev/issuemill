@@ -8,6 +8,7 @@ import {
   AFTER_MERGE,
   afterMerge,
   type CutRelease,
+  finishesStuckMerge,
   ISSUE_STILL_OPEN,
   landedReason,
   LandingKind,
@@ -40,8 +41,6 @@ function fakeTx(count = 1) {
   const updates: unknown[][] = []
   const inserts: unknown[][] = []
   const tx = (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown> => {
-    // The read of the releases already recorded: none.
-    if (strings[0].includes(`SELECT source`)) return Promise.resolve([])
     ;(strings[0].includes(`INSERT INTO queue_releases`) ? inserts : updates).push(values)
     return Promise.resolve({ count })
   }
@@ -54,13 +53,12 @@ function fakeTx(count = 1) {
 async function mergeAndSave(
   tx: postgres.TransactionSql,
   rows: Rows,
-  github: Parameters<typeof landMerges>[2],
-  inputs: Partial<Parameters<typeof landMerges>[3]>,
+  github: Parameters<typeof landMerges>[1],
+  inputs: Partial<Parameters<typeof landMerges>[2]>,
   live: ReadonlySet<string>,
   at: { canon?: Canon; unread?: boolean } = {},
 ) {
   const merged = await landMerges(
-    tx,
     rows,
     github,
     { running: [], stops: new Map(), ...inputs },
@@ -216,7 +214,7 @@ Deno.test(`stored merges that are no list of PRs keep the item merging with one 
 Deno.test(`a PR closed unmerged queues the item first with that reason and every PR's state`, async () => {
   const pr3 = `acme/ringmaster-next#295`
   const merges = [
-    { pr: PR_1, head: HEAD, after: `deploy` },
+    { pr: PR_1, head: HEAD },
     { pr: PR_2, head: HEAD },
     { pr: pr3, head: HEAD },
   ]
@@ -240,6 +238,58 @@ Deno.test(`a PR closed unmerged queues the item first with that reason and every
   expect(landedReason(row)).toBe(reason)
   // The issue is not read: the lead starts on the closed PR whatever its state.
   expect(fake.calls.some((argv) => argv[2]?.includes(`/issues/`))).toBe(false)
+})
+
+const STEPS_INTRO = `Steps of the merge entries, not done yet. Do each once its PR has merged, ` +
+  `a closed PR's only if its changes landed through another PR; keep an open PR's step in its ` +
+  `entry when you park with \`merge\` again:`
+
+Deno.test(`a PR closed unmerged keeps every merged entry's steps, before the list of PRs`, async () => {
+  const pr3 = `spy4x/ts-libs#7`
+  const merges: RunMerge[] = [
+    { pr: PR_1, head: HEAD, after: `deploy` },
+    { pr: PR_2, head: HEAD },
+    { pr: pr3, head: HEAD, release: `minor` },
+  ]
+  const { row } = await land({
+    merges,
+    states: { [PR_1]: `MERGED`, [PR_2]: `CLOSED`, [pr3]: `MERGED` },
+  })
+  const reason = `its PR ${PR_2} was closed unmerged; steps of its merges are left`
+  expect(row).toMatchObject({ status: QueueStatus.Queued, merges: null, rank: 0, reason })
+  expect(row.handoff).toBe(
+    [
+      `## Handoff`,
+      `The earlier run's notes.`,
+      `## A PR closed unmerged`,
+      STEPS_INTRO,
+      `- ${PR_1}: deploy\n- ${pr3}: cut a minor release of spy4x/ts-libs`,
+      `The tick saw the PRs this item asked to merge:`,
+      `- Closed unmerged: ${PR_2}\n- Merged: ${PR_1}, ${pr3}\n- Still open: none`,
+    ].join(`\n\n`),
+  )
+})
+
+Deno.test(`a closed PR's own step is listed, and a still open PR's`, async () => {
+  const { row } = await land({
+    merges: [
+      { pr: PR_1, head: HEAD, after: `tell the app` },
+      { pr: PR_2, head: HEAD, after: `announce` },
+    ],
+    states: { [PR_1]: `CLOSED`, [PR_2]: `OPEN` },
+  })
+  expect(row.handoff).toContain(`${STEPS_INTRO}\n\n- ${PR_1}: tell the app\n- ${PR_2}: announce`)
+  expect(row.reason).toBe(`its PR ${PR_1} was closed unmerged; steps of its merges are left`)
+})
+
+Deno.test(`only a closed-unmerged reason with steps left is exempt from the drops`, () => {
+  const plain = `its PR ${PR_1}, ${PR_2} was closed unmerged`
+  const withSteps = `${plain}; steps of its merges are left`
+  for (const reason of [plain, withSteps]) {
+    expect(landedReason(item(ISSUE, { reason }))).toBe(reason)
+  }
+  expect(finishesStuckMerge(item(ISSUE, { reason: withSteps }))).toBe(true)
+  expect(finishesStuckMerge(item(ISSUE, { reason: plain }))).toBe(false)
 })
 
 Deno.test(`every closed PR is named in the reason`, async () => {
@@ -802,7 +852,7 @@ Deno.test(`a refused landing puts the item back and refuses its later landing, a
   }
 })
 
-Deno.test(`of two items merging one PR with a release, only the first is answered releasing`, async () => {
+Deno.test(`of two items merging one PR with a release, both are answered releasing`, async () => {
   const fake = fakeGh()
   const merges = [{ pr: TS_LIBS_PR, head: HEAD, release: `minor` as const }]
   const other = `acme/ringmaster-next#262`
@@ -815,8 +865,8 @@ Deno.test(`of two items merging one PR with a release, only the first is answere
   fake.mainFiles.set(recipeKey(TS_LIBS), JSON.stringify(RECIPE))
   const inputs = { running: [], stops: new Map() }
   const at = { now: NOW, canon: asIs, unread: false }
-  const landed = await landMerges(fakeTx().tx, rows, ghCli(fake.exec), inputs, LIVE, at)
-  expect(landed.releasing).toEqual([ISSUE])
+  const landed = await landMerges(rows, ghCli(fake.exec), inputs, LIVE, at)
+  expect(landed.releasing).toEqual([ISSUE, other])
 })
 
 Deno.test(`an item whose release this pass records is not settled on its older ones`, async () => {

@@ -181,6 +181,17 @@ Deno.test(`a plan that no longer lists an item keeps it when its PRs cannot merg
   expect(rows.items.get(`acme/seed#2`)?.status).toBe(QueueStatus.Dropped)
 })
 
+Deno.test(`a plan that no longer lists an item keeps it when a closed PR left steps`, () => {
+  const reason = `its PR acme/seed#8 was closed unmerged; steps of its merges are left`
+  const rows = rowsOf(item(`acme/seed#1`, { reason, handoff: `H` }))
+  replan(rows, plan(), NO_MERGES)
+  expect(rows.items.get(`acme/seed#1`)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason,
+    handoff: `H`,
+  })
+})
+
 Deno.test(`a queued item with a pipeline watch stays, with its handoff, when the plan no longer holds it`, () => {
   const rows = rowsOf(
     item(`acme/seed#1`, { handoff: `H` }),
@@ -963,6 +974,20 @@ Deno.test(`a planned item with an open blocker waits on it at replan; an unreada
   expect([...rows.changed]).toEqual([`acme/shop#1`])
   const read = fake.calls.filter((call) => call.some((arg) => arg.includes(`blocked_by`)))
   expect(read.length).toBe(3)
+})
+
+Deno.test(`an open blocker holds a closed-unmerged item only when no steps are left`, async () => {
+  const fake = fakeGh()
+  const refs = [`acme/shop#1`, `acme/shop#2`]
+  for (const ref of refs) fake.blockedBy.set(ref, [blocker(`acme/seed`, 4)])
+  const reason = `its PR acme/shop#8 was closed unmerged`
+  const rows = rowsOf(
+    item(refs[0], { reason: `${reason}; steps of its merges are left` }),
+    item(refs[1], { reason }),
+  )
+  await waitOnBlockers(rows, ghCli(fake.exec), plan(...refs), NO_MERGES)
+  expect(rows.items.get(refs[0])?.status).toBe(QueueStatus.Queued)
+  expect(rows.items.get(refs[1])?.status).toBe(QueueStatus.Waiting)
 })
 
 Deno.test(`a focus item replan puts in waiting gets its blocker in another repository queued first`, async () => {

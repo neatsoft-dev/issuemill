@@ -1751,6 +1751,34 @@ Deno.test(`a live item whose PR closed unmerged is started with that reason`, as
   })
 })
 
+for (const after of [`check the deploy`, undefined]) {
+  const does = after ? `starts a lead for` : `drops`
+  const steps = after ? `with` : `without`
+  Deno.test(`a pass ${does} a closed unplanned item whose PR closed unmerged ${steps} steps`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql, 1)
+      await ownUsage(sql)
+      await settledRow(sql, `${SHOP}#1`, {
+        merges: [{ pr: `${SHOP}#11`, head: `a`.repeat(40), after }],
+      })
+      const fake = github(P1(2))
+      fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
+      fake.prStates.set(`${SHOP}#11`, { state: `CLOSED` })
+      const result = await tick(deps(sql, fake))
+      const [row] = await sql`SELECT status, reason, handoff FROM queue_items
+        WHERE issue = ${SHOP + `#1`}`
+      if (!after) {
+        expect([row.status, row.reason]).toEqual([QueueStatus.Dropped, `no longer a candidate`])
+        return
+      }
+      const reason = `its PR ${SHOP}#11 was closed unmerged; steps of its merges are left`
+      expect(rowsOf(result?.decisions)).toContainEqual([DecisionKind.Start, `${SHOP}#1`, reason])
+      expect([row.status, row.reason]).toEqual([QueueStatus.Queued, reason])
+      expect(row.handoff).toContain(`- ${SHOP}#11: ${after}`)
+    })
+  })
+}
+
 const RELEASE_REPO = `spy4x/ts-libs`
 const RELEASE_ENTRY = { pr: `${RELEASE_REPO}#7`, head: `a`.repeat(40), release: `minor` }
 const VALID_RECIPE = JSON.stringify({
@@ -1961,6 +1989,9 @@ Deno.test(`a live merged release with no recipe goes to a lead with the reason`,
   })
 })
 
+/** The `releases` of an item waiting on {@link RELEASE_ENTRY}'s release, `after` its own step. */
+const ownStep = (after: string | null = null) => [{ source: RELEASE_ENTRY.pr, after }]
+
 /** A `queue_releases` row of shop's issue 1 at `stage`. */
 const ownRelease = (sql: postgres.Sql, stage: string) =>
   sql`INSERT INTO queue_releases (id, source, repo, issue, level, recipe, stage, created_at,
@@ -1975,7 +2006,8 @@ Deno.test(`a live item with an unfinished own release and a closed issue stays q
     // A running lead fills shop's limit of 1.
     await run(sql, { issue: `${SHOP}#5` })
     await settledRow(sql, `${SHOP}#1`, {})
-    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}`
+    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED},
+      releases = ${sql.json(ownStep())}`
     await ownRelease(sql, `bump-pr`)
     // Issue 1 closed with its merge, so no plan holds it.
     const fake = github(P1(2), P1(5))
@@ -2017,8 +2049,10 @@ Deno.test(`a live item whose release is done with an after step starts a lead wi
     await liveShop(sql, 1)
     await ownUsage(sql)
     await settledRow(sql, `${SHOP}#1`, {})
-    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}, rank = 5`
-    await doneRelease(sql, `bump the pins of shop`)
+    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}, rank = 5,
+      releases = ${sql.json(ownStep(`bump the pins of shop`))}`
+    // The item's own step is read, not the release row's, which holds the first item's.
+    await doneRelease(sql, `the first item's step`)
     const fake = github(P1(1))
     fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
     fake.mainCommits.set(SHOP, GREEN_MAIN)
@@ -2027,9 +2061,10 @@ Deno.test(`a live item whose release is done with an after step starts a lead wi
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
       [DecisionKind.Start, `${SHOP}#1`, AFTER_MERGE],
     ])
-    const [row] = await sql`SELECT status, reason, rank, handoff FROM queue_items
+    const [row] = await sql`SELECT status, reason, rank, handoff, releases FROM queue_items
       WHERE issue = ${SHOP + `#1`}`
     expect([row.status, row.reason, row.rank]).toEqual([QueueStatus.Queued, AFTER_MERGE, 0])
+    expect(row.releases).toBeNull()
     expect(row.handoff).toContain(
       `## Release done\n\n- The tick released ${RELEASE_REPO} 1.5.0 in code ` +
         `(https://github.com/${RELEASE_REPO}/pull/40, tag v1.5.0); now: bump the pins of shop`,
@@ -2042,8 +2077,10 @@ Deno.test(`a renamed row whose release is done lands in the same pass, under the
     await liveShop(sql, 1)
     await ownUsage(sql)
     await settledRow(sql, `acme/store#1`, {})
-    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}, rank = 5`
-    await doneRelease(sql, `bump the pins of shop`)
+    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}, rank = 5,
+      releases = ${sql.json(ownStep(`bump the pins of shop`))}`
+    // The item's own step is read, not the release row's, which holds the first item's.
+    await doneRelease(sql, `the first item's step`)
     const fake = github(P1(1))
     fake.renames.set(SHOP, `acme/store`)
     fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
@@ -2061,7 +2098,8 @@ Deno.test(`a live item whose release failed and whose issue closed starts a lead
     await liveShop(sql, 1)
     await ownUsage(sql)
     await settledRow(sql, `${SHOP}#1`, {})
-    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}, rank = 5`
+    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}, rank = 5,
+      releases = ${sql.json(ownStep())}`
     await doneRelease(sql, null)
     const error = `the tag-build step stopped: the tag build ended failure`
     await sql`UPDATE queue_releases SET stage = 'failed', error = ${error}`
@@ -2090,7 +2128,8 @@ Deno.test(`a live item whose release is done with nothing after it and a closed 
     await liveShop(sql, 1)
     await ownUsage(sql)
     await settledRow(sql, `${SHOP}#1`, {})
-    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}`
+    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED},
+      releases = ${sql.json(ownStep())}`
     await doneRelease(sql, null)
     const fake = github(P1(2))
     fake.restIssues.set(`${SHOP}#1`, { number: 1, state: `closed`, repository_url: `x` })
@@ -2104,6 +2143,125 @@ Deno.test(`a live item whose release is done with nothing after it and a closed 
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
       [DecisionKind.Start, `${SHOP}#2`, `next in the queue: p1`],
     ])
+  })
+})
+
+/** A release of ts-libs#`n` at `stage`, recorded for shop's issue 1. */
+const releaseAt = (sql: postgres.Sql, n: number, stage: string, after: string | null = null) =>
+  sql`INSERT INTO queue_releases (id, source, repo, issue, level, recipe, version, stage, pr, tag,
+      after, created_at, updated_at)
+    VALUES (${uuidV7()}, ${`${RELEASE_REPO}#${n}`}, ${RELEASE_REPO}, ${SHOP + `#1`}, 'minor',
+      ${sql.json(JSON.parse(VALID_RECIPE))}, '1.5.0', ${stage}, ${`${RELEASE_REPO}#${n + 30}`},
+      'v1.5.0', ${after}, ${NOW}, ${NOW})`
+
+for (
+  const [first, second, status, reason] of [
+    [`done`, `done`, QueueStatus.Done, `its release ${RELEASE_REPO} 1.5.0 is out`],
+    [`failed`, `done`, QueueStatus.Done, `its release ${RELEASE_REPO} 1.5.0 is out`],
+    [`done`, `failed`, QueueStatus.Queued, RELEASE_STOPPED],
+  ] as const
+) {
+  Deno.test(`a second release ${second} settles without the ${first} first one`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql, 1)
+      await ownUsage(sql)
+      await settledRow(sql, `${SHOP}#1`, {})
+      await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED},
+        releases = ${sql.json(ownStep())}`
+      // Settled by an earlier landing, with a step that must not be ordered again.
+      await releaseAt(sql, 6, first, `the old step`)
+      await releaseAt(sql, 7, second)
+      const fake = github(P1(2))
+      fake.restIssues.set(`${SHOP}#1`, { number: 1, state: `closed`, repository_url: `x` })
+      fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
+      fake.prStates.set(`${RELEASE_REPO}#37`, { state: `CLOSED` })
+      await tick(deps(sql, fake))
+      const [row] = await sql`SELECT status, reason, handoff FROM queue_items
+        WHERE issue = ${SHOP + `#1`}`
+      expect([row.status, row.reason]).toEqual([status, reason])
+      expect(row.handoff ?? ``).not.toContain(`${RELEASE_REPO}/pull/36`)
+    })
+  })
+}
+
+/** Shop live with both issues' rows storing {@link RELEASE_ENTRY}, each with its own step. */
+async function sharedRelease(sql: postgres.Sql, numbers = [1, 2]) {
+  await liveShop(sql, 10)
+  await ownUsage(sql)
+  for (const n of numbers) {
+    await settledRow(sql, `${SHOP}#${n}`, {
+      merges: [{ ...RELEASE_ENTRY, after: `step ${n}` }],
+    })
+  }
+  const fake = github(P1(1))
+  fake.prStates.set(RELEASE_ENTRY.pr, { state: `MERGED` })
+  fake.mainFiles.set(`${RELEASE_REPO}:.ringmaster/release.json`, VALID_RECIPE)
+  for (const n of [1, 2]) {
+    fake.restIssues.set(`${SHOP}#${n}`, { number: n, state: `closed`, repository_url: `x` })
+  }
+  fake.views.set(`${SHOP}#2`, { ...fake.view(P1(2), SHOP), state: `CLOSED` })
+  fake.mainCommits.set(SHOP, GREEN_MAIN)
+  return fake
+}
+
+const itemRows = (sql: postgres.Sql) =>
+  sql`SELECT issue, status, reason, releases, handoff FROM queue_items ORDER BY issue`
+const secondRow = async (sql: postgres.Sql) =>
+  (await itemRows(sql)).find((row) => row.issue === `${SHOP}#2`)!
+
+Deno.test(`two items on one release PR share its row, and a failure sends each on with its own step`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await sharedRelease(sql)
+    const result = await tick(deps(sql, fake))
+    expect((await releaseRows(sql)).length).toBe(1)
+    expect([...await itemRows(sql)].map((row) => [row.reason, row.releases])).toEqual([
+      [RELEASE_RECORDED, ownStep(`step 1`)],
+      [RELEASE_RECORDED, ownStep(`step 2`)],
+    ])
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, RELEASING],
+      [DecisionKind.Skipped, `${SHOP}#2`, RELEASING],
+      [DecisionKind.Stopped, null, `2 queued item(s) skipped, none started`],
+    ])
+    await sql`UPDATE queue_releases SET stage = 'failed', error = 'the queued step stopped: x'`
+    await tick(deps(sql, fake))
+    const rows = await itemRows(sql)
+    expect(rows.map((row) => row.reason)).toEqual([RELEASE_STOPPED, RELEASE_STOPPED])
+    expect(rows[0].handoff).toContain(`after it: step 1.`)
+    expect(rows[1].handoff).toContain(`after it: step 2.`)
+  })
+})
+
+Deno.test(`an item joining an unfinished shared release waits for it, outside the plan too`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await sharedRelease(sql, [2])
+    await releaseAt(sql, 7, `bump-pr`)
+    for (let pass = 0; pass < 2; pass++) {
+      const result = await tick(deps(sql, fake))
+      expect(rowsOf(result?.decisions)).toContainEqual(
+        [DecisionKind.Skipped, `${SHOP}#2`, RELEASING],
+      )
+      expect((await secondRow(sql)).status).toBe(QueueStatus.Queued)
+    }
+    await sql`UPDATE queue_releases SET stage = 'done'`
+    await tick(deps(sql, fake))
+    const row = await secondRow(sql)
+    expect(row.reason).toBe(AFTER_MERGE)
+    expect(row.handoff).toContain(`now: step 2`)
+  })
+})
+
+Deno.test(`an item joining a done shared release is held one pass, then settles with its step`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await sharedRelease(sql, [2])
+    await releaseAt(sql, 7, `done`, `step 1`)
+    await tick(deps(sql, fake))
+    expect((await secondRow(sql)).reason).toBe(RELEASE_RECORDED)
+    await tick(deps(sql, fake))
+    const row = await secondRow(sql)
+    expect(row.reason).toBe(AFTER_MERGE)
+    expect(row.handoff).toContain(`now: step 2`)
+    expect(row.handoff).not.toContain(`step 1`)
   })
 })
 

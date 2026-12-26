@@ -95,7 +95,7 @@ From then on the pass reads nothing of a live project's old queue (`withoutLiveO
 hold, claim, `merges`, watch, `merge_after`, `merge_stopped`, release or `unblock:` chain of its
 issues, and no mirrored red main of its repositories, whose red main is the dispatcher's
 ([live-red-main.ts](../libs/server/engine-queue/live-red-main.ts)). Step 7 never skips its items as
-merging, watching or `the old queue holds it …` (only as releasing, for its own `queue_releases`:
+merging, watching or `the old queue holds it …` (only as releasing, for releases it waits on:
 [merges that landed](#merges-that-landed)); the plan's settled issues and `milestoneFirst`
 read the new queue only; and its condition wakes read only the new queue's `waits_on` and watches.
 The old rows' handoffs stay: they are text an old lead left for the next run, not a hold, and the
@@ -1919,7 +1919,7 @@ recipe), and the issue's state only for the last two rows. The first row that ap
 | What the tick reads                                                         | The item                                                       |
 | --------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | A PR, a recipe or the issue cannot be read                                  | Stays merging, one `landed:` line; the next pass reads again   |
-| A PR was closed unmerged                                                    | Queued first: `its PR <refs> was closed unmerged`              |
+| A PR was closed unmerged                                                    | Queued first: `its PR <refs> was closed unmerged`, plus `; steps of its merges are left` when an entry has `after` or `release` |
 | A PR is still open, and every open one cannot merge on green (below)        | Queued first: `its PR <refs> cannot merge on green`            |
 | A PR is still open, any other case                                          | Stays merging                                                  |
 | All merged, an entry has `after` without `release`, or a `release` whose recipe is missing or invalid | Queued first: `its PRs merged; steps after the merge are left` |
@@ -1941,26 +1941,33 @@ the stop holds: the lead ends `blocked`. In a project that is not live the lead 
 itself, after reviewing a head with no passed gate, or one newer than the gate the handoff names,
 and commenting the marker.
 
-An item queued because its PRs cannot merge on green starts even when its issue is closed, as a
-merged PR may have closed it with steps left, and a new plan does not drop it. Its blockers, its
-start date and the PRs its issue names, its own among them, do not hold it. Project limits still do.
+An item queued because its PRs cannot merge on green, or because one was closed unmerged while an
+entry has `after` or `release`, starts even when its issue is closed, as a merged PR may have closed
+it with steps left, and a new plan does not drop it. Its blockers, its start date and the PRs its
+issue names, its own among them, do not hold it. Project limits still do. A closed-unmerged item
+with no steps is not kept that way: a closed issue or a new plan drops it.
 
 A recipe is valid when it is JSON of at most 65,536 characters that the old engine's schema
 accepts (`recipe.ts`: `bump`, `checks`, `tag` and `jsr`, unknown keys refused). A recorded release
 is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entry's `level`, its
 `after` and the recipe as read; `source` is the merged PR and unique, so recording it twice keeps
-one row. While a live project's release is not `done`, `failed` or `resolved`, step 7 skips its
-item as `the tick finishes its release` and a new plan does not drop it, its issue closed or not.
+one row. The item also lists the releases it waits on, each with its own `after`, in
+`queue_items.releases`: an item naming a PR another item recorded waits on that row, and its step
+is read from its own list, never from the row. While such a release of a live project's item is not
+`done`, `failed` or `resolved`, step 7 skips the item as `the tick finishes its release` and a new
+plan does not drop it, its issue closed or not.
 The dispatcher then opens the release's bump PR ("The release's bump PR" below; a release whose
 fix the latest published version already holds settles `done` there with none), merges it and
 pushes its tag ("The release's merge and tag"), then follows the tag's build and JSR to `done`
-and comments on the issue ("The release's build and publish"). Once every release of the item has
-ended (`done`, `failed` or `resolved`), the tick settles the item or hands it to a lead, as that
+and comments on the issue ("The release's build and publish"). Once every release the item waits on
+has ended (`done`, `failed` or `resolved`), the tick settles the item or hands it to a lead, as that
 section's last table says.
 
 Each result clears the stored merges, and a queued one takes rank 0 and adds a section to the
-handoff (a recorded release adds none): which PRs closed, merged or stay open (for PRs that cannot
-merge on green, why each one cannot and what to do); `## After the
+handoff (a recorded release adds none): which PRs closed, merged or stay open, after every entry's
+`after` and `release` for a closed one (do each once its PR has merged, a closed PR's only if its
+changes landed through another PR, and keep an open PR's step in its entry when parking with `merge`
+again); for PRs that cannot merge on green, the entries' steps, why each PR cannot and what to do; `## After the
 merge`, with each PR's `after` and, for its `release`, `cut a <level> release of <repo> by its
 recipe .ringmaster/release.json` or `... by hand (the tick cannot: <why>)`; or the PRs that merged
 while the issue stays open. The start carries the reason, which the row keeps until a run settles it. A run after the
@@ -2159,10 +2166,12 @@ making and the failure: `releases of <repo> are held: <n> queued behind its fail
 
 The tick then settles the item the releases were cut for (`landReleases` in `landed.ts`), right
 after the merges land and before the merge runs are counted, for live projects only: an item queued
-with `its PRs merged; the tick cuts its release` whose every `queue_releases` row has ended
-(`done`, `failed` or `resolved`). An item with a release the pass records is not settled by it,
-whatever its older releases say, and takes no lead slot. The update, written in the pass's save
-step, holds only while the item is still queued with that reason.
+with `its PRs merged; the tick cuts its release` whose every release listed in
+`queue_items.releases` has ended (`done`, `failed` or `resolved`), each with the item's own `after`
+from that list. A release an earlier landing settled is not in it. An item whose releases the pass
+records is not settled in that pass, even when their rows already ended, and takes no lead slot. The
+update clears the list and is written in the pass's save step, only while the item is still queued
+with that reason.
 
 | The item's releases                                   | The item                                                                                 |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -3239,7 +3248,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 
 | Table             | What it holds                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------- |
-| `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, `skip_reason` (why the last pass skipped it), blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `last_run_status` |
+| `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, `skip_reason` (why the last pass skipped it), blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `releases` (the releases it waits on, each with its own step), `last_run_status` |
 | `tick_decisions`  | One row per decision (kind 1–16) but a live project's `skipped` one, all rows of a tick sharing `tick_id`; kept for 30 days ([what a pass writes](#what-a-pass-writes)) |
 | `tick_passes`     | One row per pass: start, duration, decisions counted by kind, stop or hold reason, `ci_pending` (the CI backlog the pass read) and `ci_pending_by_repo` (its split by repository), both `NULL` when it read none; kept for 30 days |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
@@ -3253,7 +3262,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue` and `since`, when the streak began: set on insert and again on a new pipeline, which the [daily report](engine-report.md#what-the-report-says) reads), deleted when main is green |
 | `red_main_streaks` | One row per red streak, kept after it ends (`repo`, its first red `pipeline`, fix `issue`, `started_at`, and `ended_at`, empty while main is still red); at most one open streak per repository |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
-| `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after`; the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](#the-releases-build-and-publish)) |
+| `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after` (the first item's step, kept as history: the tick reads `queue_items.releases`); the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](#the-releases-build-and-publish)) |
 | `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
 | `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `ci_stuck`, `stale_handoff:<issue>`, `no_tick`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
 
