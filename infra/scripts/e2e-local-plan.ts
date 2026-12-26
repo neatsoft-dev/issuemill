@@ -44,10 +44,12 @@ export const OFFLINE_SPECS = [
 export const SMOKE_SPECS = [
   `auth-profile-ws-push.e2e.ts`, // sign-up over the API, sign-in, the profile, sign-out
   `sign-in-next.e2e.ts`, // sign-in from a link, with and without a one-time code
-  `notes.e2e.ts`, // a note created, edited and deleted; what a viewer may do
   `profile-two-tabs.e2e.ts`, // the profile saved in one tab shows in another
   `groups-pages.e2e.ts`, // a group created, renamed, deleted and restored
   `url-filters.e2e.ts`, // the address filters of the pinned library follow back and forward
+  `engine-run-answer.e2e.ts`, // a run's question answered from the run's page
+  `engine-run-stop.e2e.ts`, // a run asked to wrap up, then stopped
+  `project.e2e.ts`, // a project's lead limit changed, all its runs stopped
 ]
 
 /** The argument that stands for the specs of {@link SMOKE_SPECS}. */

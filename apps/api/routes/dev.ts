@@ -100,7 +100,8 @@ export interface DevRouteDeps {
  * the change, so Now shows a run leave "Running" live (the website's loops,
  * `apps/mpa/screenshots/loops.ts`); it answers 404 for a run that is not running.
  * `POST /engine-new-run` with `{ name }` adds a run of the new engine
- * (the `runs` table) that is still going, so a run's page offers Stop; it answers `{ id }`.
+ * (the `runs` table) that is still going, so a run's page offers Stop; it runs in `project`'s
+ * folder of the code root, `seed` by default; it answers `{ id }`.
  * `POST /engine-new-run/end` with `{ id }` ends that run as done and announces the change, so an
  * open page learns it ended, and a send or a stop is refused with `RUN_ENDED`; it answers 404 for
  * a run that is not running. With `stopped: true` it ends the run as stopped by hand, as the
@@ -303,8 +304,8 @@ export function createDevRoute(deps: DevRouteDeps) {
           INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
             max_turns, allow, started_at, status)
           VALUES (${id}, ${validation.data.name}, ${RunMode.Write}, 'opus', 'medium',
-            ${`${install().codeRoot}/seed`}, 3600, 5000000, 50, ARRAY[]::text[], NOW(),
-            ${RunStatus.Running})`
+            ${`${install().codeRoot}/${validation.data.project ?? `seed`}`}, 3600, 5000000, 50,
+            ARRAY[]::text[], NOW(), ${RunStatus.Running})`
       })
       return c.json({ id })
     })
@@ -751,7 +752,7 @@ const engineRunSchema = type({
   )
 
 /** The body of `POST /engine-new-run`. */
-const engineNewRunSchema = type({ name: "0 < string <= 100" })
+const engineNewRunSchema = type({ name: "0 < string <= 100", "project?": ProjectName })
 
 /** The body of `POST /engine-new-run/end`. */
 const engineNewRunEndSchema = type({ id: "string.uuid", "stopped?": "boolean" })

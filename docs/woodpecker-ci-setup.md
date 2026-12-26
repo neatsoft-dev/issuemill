@@ -166,8 +166,10 @@ the host with it.
   `deno task e2e:local --smoke --max-failures=3`, the script a developer runs, against the Postgres
   and Valkey services (`E2E_SERVICES=environment`). The set is `SMOKE_SPECS` in
   `infra/scripts/e2e-local-plan.ts`: `auth-profile-ws-push.e2e.ts`, `sign-in-next.e2e.ts`,
-  `notes.e2e.ts`, `profile-two-tabs.e2e.ts`, `groups-pages.e2e.ts` and `url-filters.e2e.ts`. A pull
-  request that breaks sign-in, the profile, notes or the groups pages in a browser fails here.
+  `profile-two-tabs.e2e.ts`, `groups-pages.e2e.ts`, `url-filters.e2e.ts`,
+  `engine-run-answer.e2e.ts`, `engine-run-stop.e2e.ts` and `project.e2e.ts`. A pull request that
+  breaks sign-in, the profile, the groups pages, or answering, stopping or limiting agent runs in a
+  browser fails here.
 - `e2e-full` runs every `e2e/*.e2e.ts` in the nightly run only: `deno task e2e:local
   --max-failures=10`, with the built SPA in the container's own nginx for the specs that start the
   app with no network (`E2E_BUILT=nginx`). It is not part of the pull-request check, so it blocks no

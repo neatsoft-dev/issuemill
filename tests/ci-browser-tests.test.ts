@@ -3,12 +3,13 @@
  * `.woodpecker/ci.yml` (`check`, `secrets`, the stack's steps and the images) and
  * `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`, `e2e-full`). A merge is
  * allowed on their pull-request checks alone, so ci-browser must run the smoke set (`SMOKE_SPECS`
- * of `infra/scripts/e2e-local-plan.ts`), and the set must keep the sign-in and the notes specs: without either, a pull request that breaks that
- * screen shows green again. There are two exceptions. A pull request that changes only Markdown
- * outside the product (`markdown_only` in ci.yml) skips the steps that start the stack. One that
- * changes only such Markdown, engine server files, engine scripts, integration tests or unit tests
- * skips `browser` and `e2e-smoke` (`browser_skip` and `smoke_skip` in ci-browser.yml), while
- * ci.yml's steps still run for the code. `browser` runs for a published guide. In both cases
+ * of `infra/scripts/e2e-local-plan.ts`). The set must cover sign-in, answering a question,
+ * stopping a run and changing a project limit. There are two exceptions. A pull request that
+ * changes only Markdown outside the product (`markdown_only` in ci.yml) skips the steps that
+ * start the stack. One that changes only such Markdown, engine server files, engine scripts,
+ * integration tests or unit tests skips `browser` and `e2e-smoke` (`browser_skip` and
+ * `smoke_skip` in ci-browser.yml), while ci.yml's steps still run for the code.
+ * `browser` runs for a published guide. In both cases
  * ci-browser still runs its `ready` step, so the status the merge rule waits for arrives. A push
  * to `main` runs only `check`, `secrets` and the deployed images, and creates no ci-browser workflow. The
  * whole suite runs in the nightly cron run on `main`, where a red run is seen but blocks nobody
@@ -445,10 +446,13 @@ Deno.test("the join names a single base stage and replaces only the deployed Doc
   }
 })
 
-Deno.test("the smoke set holds the sign-in and the notes specs", () => {
+Deno.test("the smoke set holds the sign-in and the owner-action specs", () => {
   expect(SMOKE_SPECS).toContain("auth-profile-ws-push.e2e.ts")
   expect(SMOKE_SPECS).toContain("sign-in-next.e2e.ts")
-  expect(SMOKE_SPECS).toContain("notes.e2e.ts")
+  // What the owner does to a running agent: answer it, stop it, and change its project.
+  expect(SMOKE_SPECS).toContain("engine-run-answer.e2e.ts")
+  expect(SMOKE_SPECS).toContain("engine-run-stop.e2e.ts")
+  expect(SMOKE_SPECS).toContain("project.e2e.ts")
 })
 
 Deno.test("every spec of the smoke set is a file in e2e/", async () => {

@@ -9,8 +9,10 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
  * Stopping a run from its page (spy4x/ringmaster#347): Stop run sits in More actions, and `s` opens
  * the Stop dialog, which passes
  * axe-core at 390 px and keeps the run going on Escape; Wrap up and stop calls the API and the page
- * shows the countdown at once; Stop now from the countdown ends it, and a reload still shows it
- * stopped. The run is one of the new engine, the only kind the page can stop.
+ * shows the countdown at once; Stop now from the countdown records the stop, and after a reload More
+ * actions offers no Stop run. The test stack has no engine, so the run keeps running until a
+ * development route ends it as the engine would, and the open page then reads Stopped without a
+ * reload. The run is one of the new engine, the only kind the page can stop.
  */
 
 const appBase = "http://app.localhost"
@@ -49,6 +51,16 @@ async function addNewRun(request: APIRequestContext): Promise<string> {
   })
   expect(added.ok(), await added.text()).toBe(true)
   return (await added.json() as { id: string }).id
+}
+
+/** Opens More actions, finds the chat link and no Stop run there, and closes it again. */
+async function expectNoStopRun(page: Page): Promise<void> {
+  const chat = page.locator("[data-e2e=engine-run-chat]")
+  await page.getByRole("button", { name: "More actions" }).click()
+  await expect(chat).toBeVisible()
+  await expect(page.locator("[data-e2e=engine-run-stop]")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(chat).toBeHidden()
 }
 
 test.describe("stopping a run from its page", () => {
@@ -96,7 +108,7 @@ test.describe("stopping a run from its page", () => {
       const countdown = page.locator("[data-e2e=engine-run-wrapping-up]")
       await expect(countdown).toContainText(/Asked to wrap up at .+\. It stops by itself by .+\./)
       await expect(dialog).toBeHidden()
-      await expect(stopRun).toBeHidden()
+      await expectNoStopRun(page)
       const left = countdown.locator("time")
       const first = await left.textContent()
       expect(first).toMatch(/^(09:5\d|10:00)$/)
@@ -106,15 +118,24 @@ test.describe("stopping a run from its page", () => {
         .toBeLessThanOrEqual(0)
       await page.screenshot({ path: shot("countdown-390") })
 
-      // Stop now from the countdown ends the run at once.
+      // Stop now from the countdown asks the engine to end the run at once.
       await page.locator("[data-e2e=engine-run-stop-now]").click()
       await expect(toast).toContainText("Stopped. Anything it hadn't pushed isn't on GitHub.")
       await expect(countdown).toBeHidden()
 
       // The stop is the API's, not only the page's: a fresh read shows neither Stop nor countdown.
-      await gotoApp(page, `/runs/${id}`, page.locator("[data-e2e=engine-run-status]"))
+      const status = page.locator("[data-e2e=engine-run-status]")
+      await gotoApp(page, `/runs/${id}`, status)
       await expect(countdown).toBeHidden()
-      await expect(stopRun).toBeHidden()
+      await expectNoStopRun(page)
+
+      // The engine carries the stop out: the open page hears of it and reads Stopped.
+      await expect(status).toContainText("Running")
+      const ended = await request.post(`${appBase}/api/test/engine-new-run/end`, {
+        data: { id, stopped: true },
+      })
+      expect(ended.ok(), await ended.text()).toBe(true)
+      await expect(status).toContainText("Stopped")
     } finally {
       await cleanup(request, email)
     }

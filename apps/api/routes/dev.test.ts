@@ -460,6 +460,24 @@ Deno.test("the new engine's run route adds a run that is still going", async () 
   expect(insert.values.slice(1)).toEqual(["e2e run", 2, "/home/u/sync/code/seed", 1])
 })
 
+Deno.test("the new engine's run route puts the run in the given project's folder", async () => {
+  const { status, queries } = await postEngineRun(
+    { name: "e2e run", project: "e2e-app" },
+    `/engine-new-run`,
+  )
+  expect(status).toBe(200)
+  expect(queries[0].values[3]).toBe("/home/u/sync/code/e2e-app")
+})
+
+Deno.test("the new engine's run route refuses a bad project name", async () => {
+  const { status, queries } = await postEngineRun(
+    { name: "e2e run", project: "../x" },
+    `/engine-new-run`,
+  )
+  expect(status).toBe(400)
+  expect(queries).toEqual([])
+})
+
 Deno.test("the new engine's run end route refuses outside development", async () => {
   const response = await devRoute(true, false).request("/engine-new-run/end", {
     method: "POST",

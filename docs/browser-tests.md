@@ -103,10 +103,12 @@ The smoke set is `SMOKE_SPECS` in
 | ------------------------------- | --------------------------------------------------------------- |
 | `e2e/auth-profile-ws-push.e2e.ts` | Sign-in through the form, a profile edit and sign-out         |
 | `e2e/sign-in-next.e2e.ts`       | Sign-in from a link to a page, with and without a one-time code |
-| `e2e/notes.e2e.ts`              | A note created, edited and deleted, and what a viewer may do    |
 | `e2e/profile-two-tabs.e2e.ts`   | A name saved in one tab shows in another                        |
 | `e2e/groups-pages.e2e.ts`       | A group created, renamed, deleted and restored                  |
 | `e2e/url-filters.e2e.ts`        | Filters in the address follow the browser's back and forward    |
+| `e2e/engine-run-answer.e2e.ts`  | A run's question answered from the run's page                   |
+| `e2e/engine-run-stop.e2e.ts`    | A run asked to wrap up, then stopped                            |
+| `e2e/project.e2e.ts`            | A project's lead limit changed, and all its runs stopped        |
 
 Every other screen is tested only in the nightly run on `main`, so a red `e2e-full` there means a
 merge since the last green night broke one. It blocks no pull request.

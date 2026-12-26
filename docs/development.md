@@ -217,10 +217,12 @@ Each app also has tasks of its own, in its `deno.json`. Run one from the root wi
 
 - `auth-profile-ws-push.e2e.ts`
 - `sign-in-next.e2e.ts`
-- `notes.e2e.ts`
 - `profile-two-tabs.e2e.ts`
 - `groups-pages.e2e.ts`
 - `url-filters.e2e.ts`
+- `engine-run-answer.e2e.ts`
+- `engine-run-stop.e2e.ts`
+- `project.e2e.ts`
 
 ## One spec on a busy machine
 
