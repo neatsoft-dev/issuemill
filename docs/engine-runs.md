@@ -658,7 +658,21 @@ fix. `GET /api/engine/chat-images/:id` answers the bytes and `DELETE` the same p
 image no question has attached; only the person who uploaded it can do either. Anyone else, an
 unknown id and an id that is no UUID get the same 404 `CHAT_IMAGE_NOT_FOUND`. An image no question
 attached within 60 minutes is deleted, by the worker's hourly sweep and by the person's next
-successful upload; a deleted person's images go with them.
+successful upload.
+
+When the worker deletes an account for good, it also deletes every question that person asked, with
+its image, in any chat, and then each of those chats that has no question left. The `runs` row of
+each attempt to answer them stays with its cost, times and status, while its answer, last words and
+events are cleared (`libs/server/engine-runs/chat-erase.ts`). So are the copies of those words:
+in stored [daily digests](engine-report.md#what-is-stored) (and a digest's summary where its model
+could read them), in the run's asks and `denied` lessons, and in what the transcript import stored
+of its session. Two copies stay: a slow step's text in a digest stored before digests left chat
+runs' steps out, and what another run wrote after reading those words, such as the run that
+summarised such a digest or a retro. Other people's questions and answers
+stay, and so does all of the run a chat is about. An attempt that a second retry replaced over a
+year ago keeps its text, since only the retry's audit row names it and those rows are kept a year.
+The run's folder and its saved session on the engine's machine, which hold the question, the image
+and the answer, are not deleted yet (spy4x/issuemill#2399).
 
 `engine.chat.send` takes an optional `imageId`, the id the upload answered, and attaches that image
 to the new turn (`chat_images.turn_id`) in the same transaction that writes the turn. The image

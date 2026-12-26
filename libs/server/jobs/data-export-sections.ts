@@ -319,6 +319,35 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
       ORDER BY created_at, id`,
   },
   {
+    // The questions only: the AI's answers are the engine's runs. `run_id` is the run asked about.
+    name: `chat_questions`,
+    columns: [`id`, `chatId`, `text`, `askedAt`, `runId`],
+    rows: (sql, userId) =>
+      sql`SELECT chat_turns.id, chat_turns.chat_id, chat_turns.text, chat_turns.asked_at,
+        chats.run_id
+      FROM chat_turns JOIN chats ON chats.id = chat_turns.chat_id
+      WHERE chat_turns.user_id = ${userId}
+      ORDER BY chat_turns.asked_at, chat_turns.id`,
+  },
+  {
+    // The answers the person gave on Now's "Needs you" rows, undone ones included.
+    name: `needs_you_answers`,
+    columns: [
+      `id`,
+      `issue`,
+      `askId`,
+      `kind`,
+      `optionLabel`,
+      `note`,
+      `answeredAt`,
+      `undoneAt`,
+    ],
+    rows: (sql, userId) =>
+      sql`SELECT id, issue, ask_id, kind, option_label, note, answered_at, undone_at
+      FROM ask_answers WHERE answered_by = ${userId}
+      ORDER BY answered_at, id`,
+  },
+  {
     // The bot token is left out, sealed as it is: it is a secret.
     name: `slack_installs`,
     columns: [

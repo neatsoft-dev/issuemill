@@ -65,6 +65,9 @@ It holds only what is about the person or made by them, never another person's d
 - their newsletter subscriptions, without the unsubscribe key;
 - the imports they started in groups they still belong to: the file's name and size and what
   the import saved, never the file or its rows;
+- the questions they asked in chats, with the run asked about, without the AI's answers or the
+  images they attached;
+- their answers to "Needs you" rows, undone ones included: the option picked and their note;
 - the Slack workspaces they installed the app in, without the bot token;
 - their blog posts and their earlier exports.
 

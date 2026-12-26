@@ -631,11 +631,15 @@ async function insertOwnRun(
     cost?: number | null
     /** 0 when left out. */
     estimate?: number
+    /** `lead` when left out. */
+    name?: string
   },
 ) {
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
       max_turns, issue, started_at, ended_at, status, cost_micros, estimate_micros, result, cause)
-    VALUES (${run.id}, 'lead', ${run.mode ?? 3}, 'opus', 'medium', '/home/u/sync/code', 600,
+    VALUES (${run.id}, ${run.name ?? `lead`}, ${
+    run.mode ?? 3
+  }, 'opus', 'medium', '/home/u/sync/code', 600,
       1000000, 10, ${run.issue ?? null}, ${run.start}, ${run.end}, ${run.status},
       ${run.cost === undefined ? 2500000 : run.cost}, ${run.estimate ?? 0},
       ${run.result === undefined ? null : sql.json(run.result as postgres.JSONValue)},
@@ -650,6 +654,57 @@ const ownRun = (over: Partial<Parameters<typeof insertOwnRun>[1]> = {}) => ({
   start: at(`12T00:00`),
   end: at(`12T00:10`),
   ...over,
+})
+
+Deno.test(`a chat run is listed with its cost and status, never a word it or its tools wrote`, async () => {
+  await withSchema(async (sql) => {
+    const run = async (name: string, who: string) => {
+      const id = uuidV7()
+      await insertOwnRun(sql, {
+        id,
+        name,
+        status: RunStatus.Done,
+        start: at(`12T00:00`),
+        end: at(`12T00:10`),
+        result: { summary: `${who} answer`, good_news: `${who} news`, injection: `${who} quote` },
+      })
+      await sql`UPDATE runs SET activity = ${`${who} activity`} WHERE id = ${id}`
+      await sql`INSERT INTO asks (id, project, run_id, source, kind, question, context, created_at)
+        VALUES (${uuidV7()}, 'seed', ${id}, ${`run:${id}`}, 'injection', ${`${who} quote`}, '',
+          ${at(`12T00:10`)})`
+      await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+        VALUES (${uuidV7()}, ${id}, ${at(`12T00:05`)}, ${RunEventKind.Note}, ${`${who} note`})`
+      await sql`INSERT INTO lessons (id, run_id, at, kind, detail)
+        VALUES (${uuidV7()}, ${id}, ${at(`12T00:05`)}, 'denied', ${`Bash: ${who} command`})`
+      await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project)
+        VALUES (${`${id}:sub`}, ${id}, true, 'p')`
+      await sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, duration_ms)
+        VALUES (${uuidV7()}, ${`${id}:sub`}, 'Grep', ${
+        JSON.stringify({ pattern: `${who} step` })
+      }, ${at(`12T00:05`)}, 9000)`
+      return id
+    }
+    const lead = await run(`lead`, `working`)
+    const chat = await run(`chat`, `chatty`)
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.runs.find((r) => r.id === chat)).toMatchObject({
+      name: `chat`,
+      status: `done`,
+      costMicros: 2500000,
+      activity: null,
+      answer: null,
+    })
+    expect([...facts.notes]).toEqual([[lead, [`working note`]]])
+    expect(facts.needsYou.map((ask) => ask.title)).toEqual([`working quote`])
+    expect(facts.runs.find((r) => r.id === lead)).toMatchObject({ activity: `working activity` })
+    // The summary's model reads a lesson's detail; a slow step's text is stored in the digest itself.
+    expect(facts.lessons).toMatchObject([{ open: 1, detail: `Bash: working command`, runId: lead }])
+    expect(facts.slow.map((step) => step.summary)).toEqual([`working step`])
+    const text = digestText({ ...facts, obstacles: null })
+    expect(text).toContain(`- chat (done) $2.50`)
+    expect(text).not.toContain(`chatty`)
+    expect(text).toContain(`run ${lead} wrote "working answer"`)
+  })
 })
 
 Deno.test(`a new-engine follow-up counts with its cost and waits from the issue's previous lead run`, async () => {

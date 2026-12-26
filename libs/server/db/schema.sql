@@ -3515,6 +3515,7 @@ CREATE TABLE chat_images (
 );
 
 CREATE INDEX chat_images_unattached ON chat_images (user_id, created_at) WHERE turn_id IS NULL;
+CREATE INDEX chat_images_by_turn ON chat_images (turn_id) WHERE turn_id IS NOT NULL;
 
 -- The messages visitors send through the website's contact page (docs/contact.md); deleted after
 -- 12 months.

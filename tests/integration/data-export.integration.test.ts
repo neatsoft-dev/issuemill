@@ -259,6 +259,95 @@ Deno.test("data export: lists the imports the person started, never the file or 
   })
 })
 
+Deno.test("data export: lists the questions the person asked in chats, never an answer or another person's question", async () => {
+  await withSchema(async (sql) => {
+    const { editor, owner } = await team(sql)
+    const [about, chat, first, second, theirs] = Array.from({ length: 5 }, () => uuidV7())
+    await sql`
+      INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
+        started_at, result)
+      VALUES (${about}, 'chat', 1, 'opus', 'medium', '/work', 900, 2000000, 40, now(),
+        ${sql.json({ summary: `the-answer-text` })})
+    `
+    await sql`
+      INSERT INTO chats (id, run_id, user_id, created_at, context)
+      VALUES (${chat}, ${about}, ${editor}, now(), 3)
+    `
+    await sql`
+      INSERT INTO chat_turns (id, chat_id, text, user_id, asked_at, run_id) VALUES
+        (${second}, ${chat}, 'And then?', ${editor}, '2026-12-02T10:00:00Z', NULL),
+        (${first}, ${chat}, 'Why did it fail?', ${editor}, '2026-12-01T10:00:00Z', ${about}),
+        (${theirs}, ${chat}, 'the-owners-question', ${owner}, '2026-12-01T11:00:00Z', NULL)
+    `
+
+    const files = unzip(await buildDataExport(sql, editor, new Date()))
+
+    expect(JSON.parse(files[`data.json`]).sections.chat_questions).toEqual([
+      {
+        id: first,
+        chatId: chat,
+        text: `Why did it fail?`,
+        askedAt: `2026-12-01T10:00:00.000Z`,
+        runId: about,
+      },
+      {
+        id: second,
+        chatId: chat,
+        text: `And then?`,
+        askedAt: `2026-12-02T10:00:00.000Z`,
+        runId: about,
+      },
+    ])
+    const text = Object.values(files).join(`\n`)
+    expect(text).not.toContain(`the-owners-question`)
+    expect(text).not.toContain(`the-answer-text`)
+  })
+})
+
+Deno.test("data export: lists the person's Needs you answers with their notes, never another person's", async () => {
+  await withSchema(async (sql) => {
+    const { editor, owner } = await team(sql)
+    const [mine, blocked, theirs, ask] = Array.from({ length: 4 }, () => uuidV7())
+    await sql`
+      INSERT INTO ask_answers (id, ask_id, issue, blocked_since, kind, option_index, option_label,
+        note, answered_by, answered_at, undone_at)
+      VALUES
+        (${mine}, ${ask}, NULL, NULL, 'answer', 0, 'Ship it', 'after lunch', ${editor},
+          '2026-12-01T10:00:00Z', '2026-12-01T10:05:00Z'),
+        (${blocked}, NULL, 'acme/shop#7', now(), 'done', NULL, NULL, NULL, ${editor},
+          '2026-12-02T10:00:00Z', NULL),
+        (${theirs}, ${ask}, NULL, NULL, 'answer', 1, 'Wait', 'the-owners-note', ${owner},
+          '2026-12-01T11:00:00Z', NULL)
+    `
+
+    const files = unzip(await buildDataExport(sql, editor, new Date()))
+
+    expect(JSON.parse(files[`data.json`]).sections.needs_you_answers).toEqual([
+      {
+        id: mine,
+        issue: null,
+        askId: ask,
+        kind: `answer`,
+        optionLabel: `Ship it`,
+        note: `after lunch`,
+        answeredAt: `2026-12-01T10:00:00.000Z`,
+        undoneAt: `2026-12-01T10:05:00.000Z`,
+      },
+      {
+        id: blocked,
+        issue: `acme/shop#7`,
+        askId: null,
+        kind: `done`,
+        optionLabel: null,
+        note: null,
+        answeredAt: `2026-12-02T10:00:00.000Z`,
+        undoneAt: null,
+      },
+    ])
+    expect(Object.values(files).join(`\n`)).not.toContain(`the-owners-note`)
+  })
+})
+
 Deno.test("data export: holds no secret, token, hash or key, nor another person's address", async () => {
   await withSchema(async (sql) => {
     const { groupId, editor } = await team(sql)

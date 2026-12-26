@@ -179,9 +179,13 @@ export async function readDigest(
          WHERE ${inWindow()} AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.id = r.id)
         UNION ALL
         SELECT o.id::text, o.name, o.issue, (${STATUS_ARRAY}::text[])[o.status],
-               o.mode = ${RunMode.Lead}, o.activity,
+               o.mode = ${RunMode.Lead},
+               -- A chat run answers a person's question: a digest is kept for good, so it never
+               -- holds that run's words ('chat' is every chat run's name).
+               CASE WHEN o.name <> 'chat' THEN o.activity END,
                -- A run with no cost yet costs its estimate, as today's spend counts it.
-               COALESCE(o.cost_micros, o.estimate_micros)::float8, o.result, o.started_at
+               COALESCE(o.cost_micros, o.estimate_micros)::float8,
+               CASE WHEN o.name <> 'chat' THEN o.result END, o.started_at
           FROM runs o
          WHERE ${ownInWindow()}
          ) u ORDER BY started_at, id COLLATE "C"`,
@@ -259,6 +263,7 @@ export async function readDigest(
       await tx`
         SELECT run_id::text, detail FROM run_events WHERE kind = ${RunEventKind.Note}
            AND at >= ${since} AND at < ${now}
+           AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.id = run_id AND o.name = 'chat')
          ORDER BY at, id`,
     )
     // The projects live in the window: live now, or with a start, continue or plan the tick records
@@ -355,13 +360,17 @@ export async function readDigest(
       `lessons`,
       LessonRows,
       await tx`
+        WITH open_lessons AS (
+          SELECT id, run_id, at, kind, minutes, tokens, detail FROM lessons WHERE status = 'open'
+            AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.id = run_id AND o.name = 'chat')
+        )
         SELECT g.kind, g.open, g.minutes, g.tokens, n.detail, n.run_id::text FROM (
           SELECT kind, COUNT(*)::int4 AS open, COALESCE(SUM(minutes), 0)::float8 AS minutes,
             COALESCE(SUM(tokens), 0)::float8 AS tokens
-            FROM lessons WHERE status = 'open' GROUP BY kind
+            FROM open_lessons GROUP BY kind
            ORDER BY 3 DESC, 2 DESC, kind COLLATE "C" LIMIT ${LESSON_KINDS}) g
-        CROSS JOIN LATERAL (SELECT detail, run_id FROM lessons
-          WHERE status = 'open' AND kind = g.kind ORDER BY at DESC, id DESC LIMIT 1) n
+        CROSS JOIN LATERAL (SELECT detail, run_id FROM open_lessons
+          WHERE kind = g.kind ORDER BY at DESC, id DESC LIMIT 1) n
          ORDER BY g.minutes DESC, g.open DESC, g.kind COLLATE "C"`,
     )
     const slow = checked(
@@ -370,6 +379,8 @@ export async function readDigest(
       await tx`
         SELECT tool, summary, sec::float8 AS sec FROM v_slow_steps
          WHERE at >= ${since} AND at < ${now}
+           AND session_id NOT IN (SELECT s.id FROM engine_sessions s
+             INNER JOIN runs o ON o.id::text = s.transcript_session WHERE o.name = 'chat')
          ORDER BY sec DESC, at DESC, session_id COLLATE "C" LIMIT ${SLOW_STEPS}`,
     )
     // The holds of both engines. A tick's hold counts only with a project live in the window, as
@@ -397,6 +408,13 @@ export async function readDigest(
     )
     const db = tx as unknown as postgres.Sql
     const { rows: asked } = await readWaiting(db)
+    // An unanswered request can quote a chat run even after it leaves this report's window.
+    const unanswered = asked.filter((row) => row.answer === null)
+    const runIds = unanswered.flatMap((row) => row.runId ? [row.runId] : [])
+    const chats = new Set(
+      (await db<{ id: string }[]>`
+        SELECT id FROM runs WHERE name = 'chat' AND id = ANY(${runIds}::uuid[])`).map((r) => r.id),
+    )
     const byRun = new Map<string, string[]>()
     for (const note of [...notes, ...ownNotes]) {
       byRun.set(note.run_id, [...byRun.get(note.run_id) ?? [], note.detail])
@@ -430,7 +448,7 @@ export async function readDigest(
         waitsOn: markClosed(waitsOnOf(row.waits_on), closed),
         prs: answerOf(row.result)?.prs ?? [],
       })),
-      needsYou: asked.filter((row) => row.answer === null)
+      needsYou: unanswered.filter((row) => row.runId === null || !chats.has(row.runId))
         .map(({ kind, issue, title, reason }) => ({ kind, issue, title, reason })),
       lessons: lessons.map((row): LessonKind => ({
         kind: row.kind,

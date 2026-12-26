@@ -11,10 +11,12 @@
  *   leave the provider charging a card nobody can reach. The person hands the group over, removes
  *   the members or cancels the plan first. The same check runs again under row locks inside the
  *   request, and once more before the delete for good.
- * - **The delete for good.** First hands each group of theirs that sits in the bin and has another
- *   admin to that admin ({@link handOverBinnedGroups}), so its members keep it. Then removes the
- *   person's other owned groups (their notes, members, billing and invitations go with them), their
- *   outbox rows, then the auth user. Everything else that pointed
+ * - **The delete for good.** First removes the person's outbox rows, their chat questions with the
+ *   answers to them ({@link eraseChatQuestions}) and the notes on their "Needs you" answers. Then
+ *   hands each group of theirs that sits in the bin and has another admin to that admin
+ *   ({@link handOverBinnedGroups}), so its members keep it. Then removes the person's other owned
+ *   groups (their notes, members, billing and invitations go with them), then the auth user.
+ *   Everything else that pointed
  *   at the person either goes with the auth user (keys, sessions, profile, settings, push devices,
  *   audit rows) or is emptied (authors of notes, who added a member, who acted in a group's audit
  *   log), so content in shared groups stays, by "Deleted user".
@@ -43,6 +45,7 @@ import { recordAccessChange } from "../groups/group-change-log.ts"
 import { notifyOwnershipReceived } from "../groups/group-notifications.ts"
 import { OWNERSHIP_TRANSFERRED_EVENT } from "../groups/postgres-group-repository.ts"
 import { handOverBilling } from "../billing/handover.ts"
+import { eraseChatQuestions } from "../engine-runs/chat-erase.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 
 /** One waiting request, as {@link recordAccountDeletion} wrote it. */
@@ -241,6 +244,9 @@ export async function hardDeleteAccount(
     // Their group-change rows in other groups name them as actor; the rows of their own groups
     // go with those groups.
     await tx`DELETE FROM outbox_events WHERE actor_user_id = ${userId}`
+    await eraseChatQuestions(tx, userId)
+    // The engine reads the answer itself, so its row, option and dates stay.
+    await tx`UPDATE ask_answers SET note = NULL WHERE answered_by = ${userId}`
     await handOverBinnedGroups(tx, userId)
     await tx`DELETE FROM groups WHERE owner_user_id = ${userId}`
     await tx`DELETE FROM auth_users WHERE id = ${userId}`

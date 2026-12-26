@@ -22,7 +22,8 @@ from this instance as well:
   settled it: the last lead run on its issue that ended by the item's last change, else the last
   one that ended before the report's end. A later read-only or failed run does not hide them.
 - **What waits on the owner** is what "Needs you" on Now lists without an answer
-  ([engine-asks.md](engine-asks.md)), as of when the report is made, however old. Only the
+  ([engine-asks.md](engine-asks.md)), except requests from chat runs. The report includes requests
+  still open when it is made, however old. Only the
   [summary](#the-summary) and the stored `facts` (`needsYou`) have it.
 - **The new engine's queue** (`queue_items`) joins the mirrored queue's blocked and waiting issues
   for its projects live in the window only: a project in shadow mode starts nothing, so its items
@@ -70,6 +71,11 @@ Each `--store` run stores one `digests` row; a run without `--store` stores noth
 when the report was made (`at`, the window's end), the window's start (`since`), the whole printed
 report (`text`) and the facts it was made from (`facts`, the `Digest` object as JSON), and its summary (`summary`, `NULL`
 when there is none: [The summary](#the-summary)).
+
+A chat run is listed with its cost and status, never its answer, last words or notes, and its
+requests, refused commands and slow steps are left out. Rows stored before that rule can hold them; deleting
+an account for good removes most of them ([engine-runs.md](engine-runs.md#chat-questions) says what
+stays).
 
 The SPA reads the rows back on `/digests`, for the operator who sees every group: [Daily digest pages](digest-pages.md).
 
