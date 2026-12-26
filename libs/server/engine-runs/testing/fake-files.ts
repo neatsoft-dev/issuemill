@@ -62,5 +62,10 @@ export function fakeFiles(): FakeFiles {
       files.delete(path)
       return Promise.resolve()
     },
+    list: (dir) =>
+      Promise.resolve(
+        [...files.keys()].filter((path) => path.startsWith(`${dir}/`))
+          .map((path) => path.slice(dir.length + 1)).filter((name) => !name.includes(`/`)),
+      ),
   }
 }

@@ -3,7 +3,7 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { fromFileUrl, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
-import { agyOnPath, clearEnvSpawner, hostAccountFiles } from "./engine-run.ts"
+import { agyOnPath, clearEnvSpawner, hostAccountFiles, hostFiles } from "./engine-run.ts"
 import { usageRun } from "./engine-dispatch.ts"
 
 /** The `env` binary every Debian image, CI's `denoland/deno` included, has at this path. */
@@ -57,6 +57,14 @@ Deno.test(`a missing accounts folder lists as empty, a real one lists its names`
     await Deno.mkdir(join(dir, `personal`))
     await Deno.writeTextFile(join(dir, `neatsoft`), ``)
     expect((await hostAccountFiles.list(dir)).sort()).toEqual([`neatsoft`, `personal`])
+  })
+})
+
+Deno.test(`the run files port lists a real folder's names and a missing one as empty`, async () => {
+  await inTempDir(async (dir) => {
+    expect(await hostFiles.list(join(dir, `missing`))).toEqual([])
+    await Deno.writeTextFile(join(dir, `p.json`), `{}`)
+    expect(await hostFiles.list(dir)).toEqual([`p.json`])
   })
 })
 

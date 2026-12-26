@@ -2533,7 +2533,7 @@ running.
 
 A run can end while its item stays claimed, because `finish` failed or was killed before the item
 moved. Each dispatcher pass, also while paused, settles such a run from its stored answer before the
-tick (`settle-ended.ts`), once it ended 13 minutes (`STOP_TIMEOUT_SEC`) ago; until then its claim
+tick (`settle-ended.ts`), once it ended 870 seconds (`STOP_TIMEOUT_SEC`) ago; until then its claim
 does not expire. A failed try is an `Error` event `the ended run's item was not settled: …` on the
 run. The claim still expires when its lease passes, and after 20 failed tries the run is not tried
 again. A failed start and an expired lease both keep the item's `run_id`, so a lead's
@@ -2574,7 +2574,7 @@ and a run settled late never reads a run that started after it.
 Every end that leaves the issue open (all of them but a `done` run on a closed issue) has its
 unpushed work rescued (`rescue.ts`, ported from the old engine), so the next run does not build it
 again. Settling first extends the claim's lease to at least the unit's stop limit
-(`TimeoutStopSec`, 780 seconds) ahead, so no tick hands the item to another run while the pushes
+(`TimeoutStopSec`, 870 seconds) ahead, so no tick hands the item to another run while the pushes
 run. A worktree counts when it is linked to `/srv/code/<repo name>`, is on a branch other than
 `main` or `master`, and the run's working folder or its own tool calls (never a tool result or a
 message) name it. The calls are read by the run's provider, a path under a `worktrees` folder counts

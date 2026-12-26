@@ -33,6 +33,7 @@ import {
   readSpentAccounts,
 } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
+import { failedText, removeLeftovers } from "./leftovers.ts"
 import { type Harness, rulesThenBrief, runProject } from "./harness.ts"
 import { BRIEF_MAX_BYTES } from "./flags.ts"
 import { callMicros } from "./cost.ts"
@@ -999,7 +1000,11 @@ export async function finish(
   const paths = runFiles(deps.runsDir, id)
   const before = await getRun(deps.sql, id)
   if (!before) return fail(`no run ${id}`)
-  await removeContainers(deps, id)
+  // Only the call that closes the run: later, somebody else may have started the same project.
+  if (await removeContainers(deps, id) && before.status === RunStatus.Running) {
+    const failed = await removeLeftovers(deps, id)
+    if (failed) await addEvent(deps.sql, id, RunEventKind.Error, failed, deps.now())
+  }
   if (before.status === RunStatus.Running) {
     const reader = readerOf(agentOf(before), before)
     await ingest(deps.sql, deps.files, id, paths.events, deps.now, true, reader)
@@ -1171,24 +1176,19 @@ export async function finish(
 
 /**
  * Removes every container labelled `agent-run=<id>` (`infra/bin/docker` labels what a run starts),
- * stopped ones too. Idempotent. A docker that is missing or fails records one error event, and
- * `finish` goes on.
+ * stopped ones too, with their anonymous volumes. Idempotent. A docker that is missing or fails
+ * records one error event, and `finish` goes on. Answers whether it succeeded.
  */
-export async function removeContainers(deps: EngineDeps, id: string): Promise<void> {
-  const failed = (result: RunCommandResult) =>
-    addEvent(
-      deps.sql,
-      id,
-      RunEventKind.Error,
-      `removing containers failed: ${
-        (result.stderr || result.error || `exit ${result.code}`).trim().split(`\n`)[0]
-      }`.slice(0, 300),
-      deps.now(),
-    )
+export async function removeContainers(deps: EngineDeps, id: string): Promise<boolean> {
   const listed = await deps.docker([`ps`, `-aq`, `--filter`, `label=agent-run=${id}`])
   const ids = listed.success ? listed.stdout.split(/\s+/).filter(Boolean) : []
-  const removed = ids.length ? await deps.docker([`rm`, `-f`, ...ids]) : listed
-  if (!removed.success) await failed(removed)
+  const removed = ids.length ? await deps.docker([`rm`, `-f`, `-v`, ...ids]) : listed
+  if (!removed.success) {
+    const reason = removed.stderr || removed.error || `exit ${removed.code}`
+    const text = failedText(`containers`, reason)
+    await addEvent(deps.sql, id, RunEventKind.Error, text, deps.now())
+  }
+  return removed.success
 }
 
 /** Stops run `id`'s unit at once and records why; the run's `finish` closes it. */

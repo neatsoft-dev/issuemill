@@ -152,8 +152,11 @@ export const DEADLINE_WRAP_MIN_DEADLINE_SEC = 2 * DEADLINE_WRAP_SEC
  */
 export const RESCUE_PUSH_MS = 10 * 60_000
 
-/** How long each of the two docker calls that remove a run's containers in `finish` may take. */
+/** How long each docker call of `finish`'s cleanup of what a run started may take. */
 export const DOCKER_TIMEOUT_MS = 30_000
+
+/** How long `finish` may go on starting docker calls that remove networks and volumes. */
+export const LEFTOVERS_MS = 60_000
 
 /** How often the supervisor reads new events into the database. */
 export const INGEST_POLL_MS = 60_000

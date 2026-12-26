@@ -130,6 +130,7 @@ export const hostFiles: RunFilesPort & {
   async remove(path) {
     await rm(path, { force: true })
   },
+  list: (dir) => hostAccountFiles.list(dir),
   async readText(path, max) {
     const bytes = await this.readFrom(path, 0, max + 1)
     if (bytes === null) throw new Error(`no file ${path}`)

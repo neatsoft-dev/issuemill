@@ -867,7 +867,7 @@ Deno.test(`finish removes every container the run labelled, whatever the run's s
       expect((await finish(w.deps, id)).body.success).toBe(true)
       expect(w.docker.calls, result).toEqual([
         [`ps`, `-aq`, `--filter`, `label=agent-run=${id}`],
-        [`rm`, `-f`, `c1`, `c2`],
+        [`rm`, `-f`, `-v`, `c1`, `c2`],
       ])
       expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.End])
     }
@@ -902,6 +902,62 @@ Deno.test(`a docker that is missing or fails in finish records one error and the
       ])
       expect((await getRun(sql, id))!.endedAt).not.toBeNull()
     }
+  })
+})
+
+/** A run whose shim labelled Compose project `p`, which had nothing before; docker lists one of each. */
+async function composeRun(sql: Parameters<typeof world>[0], failing?: string) {
+  const w = world(sql)
+  w.docker.answer = (args) =>
+    args.slice(0, 2).join(` `) === failing ? FAILED_DOCKER : {
+      success: true,
+      code: 0,
+      stdout: args[1] === `ls` ? `p_${args[0]}\n` : ``,
+      stderr: ``,
+    }
+  const id = await started(w)
+  await w.files.writePrivate(
+    `${runFiles(RUNS_DIR, id).dir}/compose/p.json`,
+    JSON.stringify({ "x-kept": { volumes: [], networks: [] } }),
+  )
+  w.env.set(`SERVICE_RESULT`, `success`)
+  return { w, id }
+}
+
+Deno.test(`finish removes the networks and volumes of the run's Compose project, only once`, async () => {
+  await withSchema(async (sql) => {
+    const { w, id } = await composeRun(sql)
+    await finish(w.deps, id)
+    expect(w.docker.calls).toContainEqual([`network`, `rm`, `p_network`])
+    expect(w.docker.calls).toContainEqual([`volume`, `rm`, `p_volume`])
+    // By now somebody else may have started the project: a second finish leaves it.
+    w.docker.calls.length = 0
+    await finish(w.deps, id)
+    expect(w.docker.calls).toEqual([[`ps`, `-aq`, `--filter`, `label=agent-run=${id}`]])
+    expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.End])
+  })
+})
+
+Deno.test(`a network that cannot be removed in finish records one error and the run still closes`, async () => {
+  await withSchema(async (sql) => {
+    const { w, id } = await composeRun(sql, `network rm`)
+    expect((await finish(w.deps, id)).body.success).toBe(true)
+    expect(w.docker.calls).toContainEqual([`volume`, `rm`, `p_volume`])
+    const errors = (await runEvents(sql, id)).filter((e) => e.kind === RunEventKind.Error)
+    expect(errors.map((e) => e.detail)).toEqual([
+      `removing networks and volumes failed: spawn docker ENOENT`,
+    ])
+    expect((await getRun(sql, id))!.endedAt).not.toBeNull()
+  })
+})
+
+Deno.test(`containers that cannot be removed in finish leave networks and volumes untried`, async () => {
+  await withSchema(async (sql) => {
+    const { w, id } = await composeRun(sql, `ps -aq`)
+    await finish(w.deps, id)
+    expect(w.docker.calls.length).toBe(1)
+    const errors = (await runEvents(sql, id)).filter((e) => e.kind === RunEventKind.Error)
+    expect(errors.length).toBe(1)
   })
 })
 

@@ -52,9 +52,10 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    prints `stopping`) ends `stopped`, not `failed`, so its issue starts again after the boot, and
    loses an attempt only when a worktree the run before it left unpushed is unpushed again
    ([claims](engine-queue.md#claims)). A second `finish` changes and sends nothing. The unit's
-   `TimeoutStopSec` is 780 seconds: the rescue of a run's unpushed work may push for 10 minutes
+   `TimeoutStopSec` is 870 seconds: the rescue of a run's unpushed work may push for 10 minutes
    ([claims](engine-queue.md#claims)), and a `gh` read that hangs for its full 60 seconds must not
-   get `finish` killed, nor may the removal of the run's containers (two docker calls of up to 30 seconds each); the same limit is how long systemd waits for the main process after a stop
+   get `finish` killed, nor may the docker cleanup (two calls of up to 30 seconds each for the run's containers, then up
+   to 60 seconds, plus one last call of 30, for its networks and volumes); the same limit is how long systemd waits for the main process after a stop
    signal.
 
 The run id is a UUID version 7 and is also `claude`'s `--session-id`. Money is in micros (one
@@ -360,8 +361,13 @@ Every run, the unit and `claude` alike, gets:
   labels what may start containers with `agent-run=<id>`: `run`, `create` and `container
   run|create` get `--label`, and `compose … up|create|run` gets an override file in
   `<ENGINE_RUNS_DIR>/<id>/compose/`. It leaves alone a Compose project inside a main git checkout
-  or one with a container that lacks this run's label, so a live project is never labelled. Deno
-  starts only for those commands, reading anything but writing only the run's folder and running
+  or one with a container that lacks this run's label, so a live project is never labelled. The
+  override also records, as `x-kept`, the volumes and networks that carried the project's Compose
+  label before the run's first such command: somebody else's, which the cleanup at the end keeps.
+  Volumes and networks get no label of their own, because Compose would then ask to recreate a
+  volume, losing its data. Without a full record (a failed list, `-H`, `--context` or another
+  global docker option, `DOCKER_HOST`, `DOCKER_CONTEXT` or `DOCKER_CONFIG`, an override that cannot be read) there
+  is no `x-kept`, and nothing of the project's is removed. Deno starts only for those commands, reading anything but writing only the run's folder and running
   only the real docker (`libs/server/engine-runs/docker-label.ts`); any failure keeps the original
   arguments.
 - **The gh shim beside it.** `infra/bin/gh` execs the real `gh` with its arguments unchanged. When
@@ -385,11 +391,20 @@ Every run, the unit and `claude` alike, gets:
   ends with the accounts of its group that are paused or held at their usage limit, each once, its
   own only for a pause.
 - **Container removal at the end.** `finish`, however the run ended, removes every container
-  labelled with its id (`docker ps -aq --filter label=agent-run=<id>`, then `docker rm -f`). A
-  docker that is missing or fails records one error event, `removing containers failed: …`, and
-  `finish` goes on. A container without the label outlives the run: one started by any other
-  docker command, by a command whose global options the shim cannot parse, by a Compose project
-  the shim left alone, or by a tool that calls the Docker API without the shim.
+  labelled with its id (`docker ps -aq --filter label=agent-run=<id>`, then `docker rm -f -v`,
+  which takes their anonymous volumes too). A docker that is missing or fails records one error
+  event, `removing containers failed: …`, and `finish` goes on. A container without the label
+  outlives the run: one started by any other docker command, by a command whose global options the
+  shim cannot parse, by a Compose project the shim left alone, or by a tool that calls the Docker
+  API without the shim.
+- **Network and volume removal after it.** Only the `finish` that closes the run, and only after
+  the containers went. For each project with an override holding `x-kept` and no container left
+  (`docker ps -aq --filter label=com.docker.compose.project=<name>`), it removes the networks and
+  volumes with that label that `x-kept` does not name (`docker network rm`, `docker volume rm`,
+  never forced). A failure goes on to the rest, and the first one records one error event,
+  `removing networks and volumes failed: …`; no docker call starts after 60 seconds
+  (`libs/server/engine-runs/leftovers.ts`). What `docker network create` or `docker volume create`
+  made by hand stays, and so do images.
 
 `deno task engine:agent-run` is what a lead's brief calls `agent-run`. A lead works in another
 repository's checkout, so the brief spells out the whole command, with the live checkout's paths.
