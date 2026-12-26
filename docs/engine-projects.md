@@ -56,7 +56,9 @@ The answers, in order:
 | 200                                      |                        | Added.                                             |
 
 The page says an invalid name at once, as it is typed, and a name that is a project already once
-typing pauses. It says a missing checkout only on submit.
+typing pauses. It says a missing checkout only on submit. When the add's answer doesn't arrive, the
+page asks the check: it says the name is a project now, or that it may have been added. A person who
+has left the page is not moved, and reads a failed add in a toast.
 
 ## What it writes
 

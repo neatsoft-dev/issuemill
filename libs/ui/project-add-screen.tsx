@@ -5,11 +5,12 @@ import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Field } from "@spy4x/preact-ui/field"
 import { Input } from "@spy4x/preact-ui/input"
 import { Stack } from "@spy4x/preact-ui/layout"
+import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
-import { type Navigate, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
+import { type Navigate, projectPath, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
 import type { Provider } from "@domain/engine"
 import { AccountLabel } from "./account-label.tsx"
 import { ReadFailure } from "./engine-parts.tsx"
@@ -187,7 +188,22 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                   </div>
                 </div>
               )}
-            <ErrorState focusOnAppear message={formError} dataE2E="project-add-error" />
+            <ErrorState
+              focusOnAppear
+              message={formError}
+              dataE2E="project-add-error"
+              class="wrap-anywhere"
+            />
+            {(error?.kind === `added` || error?.kind === `unknown`) && (
+              <Link
+                href={error.kind === `added` ? projectPath(error.name) : RINGMASTER_PATHS.projects}
+                navigate={navigate}
+                class="pc-link inline-flex min-h-11 items-center self-center text-center font-medium wrap-anywhere sm:min-h-9"
+                data-e2e="project-add-error-link"
+              >
+                {error.kind === `added` ? `Open ${error.name}` : TEXT.openProjects}
+              </Link>
+            )}
             {
               // On a phone the primary button is on top at full width, Cancel under it; from `sm`
               // up they are a row at the right, the primary button last.
