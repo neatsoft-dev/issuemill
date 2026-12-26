@@ -25,7 +25,7 @@ import { ApiTokenError } from "@domain/api-tokens"
 import type { ChatQuestion } from "@server/engine-runs/chat-request.ts"
 import { buildAuthData } from "../../_testing/fake-auth.ts"
 import { apiError } from "../../_testing/api-error.ts"
-import { fakeEngineDependencies } from "../../_testing/fake-engine-dependencies.ts"
+import { fakeEngineDependencies, noKeptPages } from "../../_testing/fake-engine-dependencies.ts"
 import {
   API_URL,
   crossSiteHeaders,
@@ -590,7 +590,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const logged: unknown[][] = []
   const route = createCallRoute({
-    operations: engineOperationsOnBuses({ commandBus: bus }),
+    operations: engineOperationsOnBuses({ commandBus: bus, keptPages: noKeptPages }),
     mapError: toRequestError,
     log: (...data) => logged.push(data),
     expectedOrigin: WEB_APP_URL,

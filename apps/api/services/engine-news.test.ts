@@ -2,7 +2,10 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { FakeTime } from "@std/testing/time"
 import type postgres from "postgres"
+import { SecondFactorStatus } from "@spy4x/server/sign-in"
+import { UserMFAStatus } from "@domain/identity"
 import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
+import { engineOperationsOnBuses } from "../features/engine/operations.ts"
 import { listenForEngineNews } from "./engine-news.ts"
 
 /** Drive the Postgres callbacks and read both pages on each socket hint. */
@@ -166,6 +169,97 @@ describe(`engine news`, () => {
     gate.resolve()
     expect(await old).toEqual([1, 1])
     expect(await h.pages[0]).toEqual([2, 2])
+  })
+
+  for (const notice of [`change`, `reconnect`] as const) {
+    it(`gives a page read between a ${notice} and its hint the new data`, async () => {
+      using time = new FakeTime()
+      const h = fixture(time)
+      await h.start()
+      await h.overview.get(`all`)
+      await h.projects.get(`one`)
+      h.state.version++
+      h[notice]()
+      expect(await Promise.all([h.overview.get(`all`), h.projects.get(`one`)])).toEqual([2, 2])
+      expect(h.events).not.toContain(`hint 7`)
+    })
+  }
+
+  it(`gives a page read after a change heard during a flush the new data`, async () => {
+    using time = new FakeTime()
+    const h = fixture(time)
+    await h.start()
+    h.state.readers = new Promise(() => {})
+    h.change()
+    await h.advance(1000)
+    await h.overview.get(`all`)
+    await h.projects.get(`one`)
+    h.state.version++
+    h.change()
+    expect(await Promise.all([h.overview.get(`all`), h.projects.get(`one`)])).toEqual([2, 2])
+  })
+
+  it(`keeps the pages when a flush with a waiting change ends after stop`, async () => {
+    using time = new FakeTime()
+    const h = fixture(time)
+    const stop = await h.start()
+    const gate = Promise.withResolvers<void>()
+    h.state.readers = gate.promise
+    h.change()
+    await h.advance(1000)
+    h.change()
+    await stop()
+    const read = () => Promise.all([h.overview.get(`all`), h.projects.get(`one`)])
+    await read()
+    h.state.version++
+    gate.resolve()
+    await h.advance(0)
+    expect(await read()).toEqual([1, 1])
+  })
+
+  /** A kept version 1 of both pages, then one `engine.pause.set` over a bus that runs `command`. */
+  async function setPause(time: FakeTime, command: (h: ReturnType<typeof fixture>) => unknown) {
+    const h = fixture(time)
+    const read = () => Promise.all([h.overview.get(`all`), h.projects.get(`one`)])
+    await read()
+    const bus = { execute: async () => await command(h) as never }
+    const operations = engineOperationsOnBuses({
+      commandBus: bus,
+      keptPages: { overview: h.overview, projects: h.projects },
+    })
+    const done = operations[`engine.pause.set`].handle({
+      actor: {
+        userId: 7,
+        userMfa: UserMFAStatus.NOT_CONFIGURED,
+        sessionSecondFactor: SecondFactorStatus.NotRequired,
+      },
+      requestId: `req`,
+      signal: new AbortController().signal,
+      idempotencyKey: `key`,
+      payload: {},
+    })
+    return { done, read }
+  }
+
+  it(`gives a page read right after a successful engine command the new data`, async () => {
+    using time = new FakeTime()
+    const { done, read } = await setPause(time, (h) => {
+      h.state.version++
+      return `saved`
+    })
+    expect(await done).toBe(`saved`)
+    expect(await read()).toEqual([2, 2])
+  })
+
+  it(`keeps the pages and passes the error of a refused engine command through`, async () => {
+    using time = new FakeTime()
+    const refusal = new Error(`refused`)
+    const { done, read } = await setPause(time, (h) => {
+      h.state.version++
+      throw refusal
+    })
+    await expect(done).rejects.toBe(refusal)
+    expect(await read()).toEqual([1, 1])
   })
 
   it(`serializes a final batch for writes during a flush`, async () => {

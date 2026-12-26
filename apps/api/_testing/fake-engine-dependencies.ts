@@ -5,6 +5,13 @@
  * @module
  */
 import type { EngineHandlerDependencies } from "../features/engine/handlers.ts"
+import type { KeptPages } from "../services/engine-news.ts"
+
+/** Kept pages for a test that reads none. */
+export const noKeptPages: KeptPages = {
+  overview: { invalidate: () => {} },
+  projects: { invalidate: () => {} },
+}
 
 /** A port the test did not give: it fails the call, naming the port. */
 const missing = (name: string) => () => Promise.reject(new Error(`no ${name} in this test`))

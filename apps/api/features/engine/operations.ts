@@ -45,6 +45,7 @@ import {
   EngineRunStopCommand,
   type EngineRunStopResult,
 } from "../../cqrs/commands.ts"
+import { discardingPages, type KeptPages } from "../../services/engine-news.ts"
 import type { OperationBuses } from "../operation-buses.ts"
 
 /** What the engine operations need from the app: the command bus, one port per command. */
@@ -73,10 +74,14 @@ export interface EngineOperationDependencies {
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
 }
 
-/** {@link createEngineOperations} with each request dispatched on the command bus. */
+/**
+ * {@link createEngineOperations} with each request dispatched on the command bus. A command that
+ * succeeds discards `keptPages` before its answer.
+ */
 export function engineOperationsOnBuses(
-  { commandBus }: Pick<OperationBuses, "commandBus">,
+  buses: Pick<OperationBuses, "commandBus"> & { keptPages: KeptPages },
 ): Operations<Actor> {
+  const commandBus = discardingPages(buses.commandBus, buses.keptPages)
   return createEngineOperations({
     addProject: (command) => commandBus.execute(command),
     answer: (command) => commandBus.execute(command),

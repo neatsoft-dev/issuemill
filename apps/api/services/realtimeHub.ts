@@ -17,6 +17,7 @@ import { kv } from "./cache.ts"
 import { commandBus } from "./commandBus.ts"
 import { config } from "./config.ts"
 import { db } from "./db.ts"
+import { keptPages } from "./engine-pages.ts"
 import { groupListCursor } from "./group-list-cursor.ts"
 import { log } from "./log.ts"
 import { noteListCursor } from "./note-list-cursor.ts"
@@ -42,7 +43,7 @@ export const operations: Operations<Actor> = operationRateLimits.limit({
   ...groupOperationsOnBuses({ ...buses, cursor: groupListCursor }),
   ...profileOperationsOnBuses(buses),
   ...onboardingOperationsOnBuses(buses),
-  ...engineOperationsOnBuses(buses),
+  ...engineOperationsOnBuses({ commandBus, keptPages }),
   ...preferencesOperationsOnBuses(buses),
   ...pushOperationsOnBuses({
     ...buses,

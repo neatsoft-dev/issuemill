@@ -81,6 +81,7 @@ import {
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
 } from "../../apps/api/features/engine/handlers.ts"
+import { noKeptPages } from "../../apps/api/_testing/fake-engine-dependencies.ts"
 import { engineOperationsOnBuses } from "../../apps/api/features/engine/operations.ts"
 import { createCallRoute } from "../../apps/api/routes/call.ts"
 import { toRequestError } from "../../apps/api/services/realtime.ts"
@@ -171,7 +172,7 @@ export function engineCalls(
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const route = createCallRoute({
-    operations: engineOperationsOnBuses({ commandBus: bus }),
+    operations: engineOperationsOnBuses({ commandBus: bus, keptPages: noKeptPages }),
     mapError: toRequestError,
     log: () => {},
     expectedOrigin: WEB_APP_URL,

@@ -3,7 +3,7 @@ import {
   listenForGroupAccessLoss,
   listenForGroupChanges,
 } from "@server/groups/group-change-notify.ts"
-import type { KeptPages } from "./engine-news.ts"
+import { discardKeptPages, type KeptPages } from "./engine-news.ts"
 import type { Realtime } from "./realtime.ts"
 
 /** The part of {@link Realtime} the group listeners call. */
@@ -22,11 +22,10 @@ export async function listenForGroupNews(
   sql: postgres.Sql,
   realtime: GroupNewsTarget,
   log: (...data: unknown[]) => void,
-  { overview, projects }: KeptPages,
+  pages: KeptPages,
 ): Promise<() => Promise<void>> {
   const stopChanges = await listenForGroupChanges(sql, ({ groupId, sequence }) => {
-    overview.invalidate()
-    projects.invalidate()
+    discardKeptPages(pages)
     realtime.notifyGroupChange(groupId, sequence).catch((error) =>
       log(`error: cannot push the change of group ${groupId}`, error)
     )

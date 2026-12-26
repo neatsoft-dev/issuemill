@@ -31,19 +31,12 @@ import {
   createDictationLimit,
   createProviderPorts,
 } from "./features/engine/dictation.ts"
-import {
-  readEngineOverview,
-  readEngineProject,
-  scopedPage,
-  viewerOverview,
-} from "@server/engine-overview/read-overview.ts"
+import { scopedPage, viewerOverview } from "@server/engine-overview/read-overview.ts"
 import {
   readGroupScope,
   readProjectGroups,
   readSelectedScope,
 } from "@server/engine-settings/groups.ts"
-import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
-import { createOverviewCache } from "@server/engine-overview/overview-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readDigestListFor, readDigestPageFor } from "@server/engine-report/history.ts"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
@@ -114,6 +107,7 @@ import { listenForInboxNews } from "./services/inbox-news.ts"
 import { listenForPictureStates } from "@server/auth/picture-state.ts"
 import { listenForGroupNews } from "./services/group-news.ts"
 import { engineReaders, listenForEngineNews } from "./services/engine-news.ts"
+import { keptPages, overviews, projectOverviews } from "./services/engine-pages.ts"
 import { groupListCursor } from "./services/group-list-cursor.ts"
 import { noteListCursor } from "./services/note-list-cursor.ts"
 import { activityCursor } from "./services/activity-cursor.ts"
@@ -322,22 +316,6 @@ app.route(
     passwordLimit: rateLimits.strictByUser,
     credentials: createAppCredentials({ db, checkedWrite: passwordCheckedWrite(passwordChecks) }),
   }),
-)
-// Now and the project pages take seconds to read, so their last answers wait in memory
-// (docs/engine-overview.md, "Live updates").
-const overviewCacheOptions = {
-  maxAgeMs: 15_000,
-  maxServedAgeMs: 5 * 60_000,
-  maxEntries: 200,
-  onError: (error: unknown) => log(`error: cannot refresh the engine overview`, error),
-}
-const overviews = createOverviewCache(
-  (scope, groups) => readEngineOverview(sql, new Date(), scope, groups),
-  overviewCacheOptions,
-)
-const projectOverviews = createFreshCache(
-  (name) => readEngineProject(sql, new Date(), name),
-  overviewCacheOptions,
 )
 const dictate = config.dictation
   ? createDictation({
@@ -815,11 +793,10 @@ if (config.isDev) {
   )
 }
 
-const keptPages = { overview: overviews, projects: projectOverviews }
 // Group changes and access losses announced by Postgres become hints on the open sockets; a change
 // discards the kept pages first.
 await listenForGroupNews(listenSql, realtime, log, keptPages)
-// A batch of engine changes discards the kept pages and becomes a hint.
+// An engine change discards the kept pages at once; a batch of them becomes a hint.
 await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log, keptPages)
 // A change to a person's inbox becomes a hint on their sockets; the page reads the count.
 await listenForInboxNews(listenSql, realtime)

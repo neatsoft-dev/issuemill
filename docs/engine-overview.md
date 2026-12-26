@@ -275,11 +275,13 @@ project's page never sends `group`.
    release writes ([engine-queue.md](engine-queue.md#what-a-pass-writes)), a standstill's new cause,
    push and end ([engine-queue.md](engine-queue.md#standstill-pushes)) and a waiting read that
    changed rows ([engine-waiting.md](engine-waiting.md#the-tick-step)) send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
-2. The first notice or Postgres subscription starts a one-second window. Later notices join it
-   without extending it. The API discards the kept overviews and project pages, then sends one hint
-   with the group id `engine` to every operator's sockets; it reads no page until one is asked
-   for. Changes during that work start another window once it finishes. A failed operator lookup
-   retries after a second, even without a new write.
+2. The API discards the kept overviews and project pages as soon as it hears a notice or a
+   Postgres subscription, and after each engine command of its own that succeeds, before answering
+   it. The first notice or subscription also starts a one-second window. Later notices join it
+   without extending it. The API then discards the pages again and sends one hint with the group id
+   `engine` to every operator's sockets; it reads no page until one is asked for. Changes during
+   that work start another window once it finishes. A failed operator lookup retries after a
+   second, even without a new write.
 3. The SPA reads the open page again, `/api/engine/overview` or `/api/engine/projects/:name`, only
    while one of the two is open; Runs reads `/api/engine/runs` and a run's page its run again the
    same way.

@@ -4,6 +4,7 @@ import { RealtimeRequestError } from "@spy4x/realtime"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { UserMFAStatus } from "@domain/identity"
 import { NOTES_ON } from "@server/notes/setup.ts"
+import { noKeptPages } from "../_testing/fake-engine-dependencies.ts"
 import { engineOperationsOnBuses } from "./engine/operations.ts"
 import { groupOperationsOnBuses } from "./groups/operations.ts"
 import { createNotesOperations } from "./notes/switch.ts"
@@ -154,7 +155,7 @@ function build(beforeRegister: (userId: number) => Promise<void> = () => Promise
     ...profileOperationsOnBuses(buses),
     ...onboardingOperationsOnBuses(buses),
     ...preferencesOperationsOnBuses(buses),
-    ...engineOperationsOnBuses(buses),
+    ...engineOperationsOnBuses({ ...buses, keptPages: noKeptPages }),
     ...pushOperationsOnBuses({ ...buses, beforeRegister }),
     ...createNotesOperations(NOTES_ON, {
       ...buses,
