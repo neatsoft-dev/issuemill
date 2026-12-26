@@ -8,6 +8,7 @@ import { PostgresGroupRepository } from "@server/groups/postgres-group-repositor
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 /**
  * What the group integration tests share: a database of their own built from schema.sql, users, a
@@ -27,7 +28,6 @@ export async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Pr
   const connection = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...connection, max: 1, onnotice: () => {} })
   const database = `lifecycle_test_${uuidV7().replaceAll("-", "")}`
-  await admin`CREATE DATABASE ${admin(database)}`
   const sql = postgres({
     ...connection,
     database,
@@ -36,11 +36,11 @@ export async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Pr
     onnotice: () => {},
   })
   try {
-    await sql.unsafe(await Deno.readTextFile("libs/server/db/schema.sql"))
+    await createTestDatabase(admin, database, "schema.sql")
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
-    await admin`DROP DATABASE IF EXISTS ${admin(database)} WITH (FORCE)`
+    await dropTestDatabase(admin, database)
     await admin.end({ timeout: 5 })
   }
 }

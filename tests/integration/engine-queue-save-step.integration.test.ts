@@ -130,6 +130,7 @@ Deno.test(`a tick writes no carry or landing before its last read of GitHub and 
     const log: string[] = []
     const logged = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       connection: { options: `-c search_path=${schema}` },
       onnotice: () => {},
       debug: (_, query) => log.push(query.replace(/\s+/g, ` `).trim()),

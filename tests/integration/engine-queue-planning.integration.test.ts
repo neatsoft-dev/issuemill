@@ -2494,6 +2494,7 @@ Deno.test(`a tick writes no repository id, alias row, blocker state or plan befo
     const log: string[] = []
     const logged = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       connection: { options: `-c search_path=${schema}` },
       onnotice: () => {},
       debug: (_, query) => log.push(query.replace(/\s+/g, ` `).trim()),

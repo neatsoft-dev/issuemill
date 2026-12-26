@@ -44,7 +44,7 @@ const fixture = migratedSchema({ max: 4, appMax: 4 })
 async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
   await fixture.withSchema(async (sql, app, schema) => {
     const settings = buildPostgresOptions(requireDbConnection())
-    const listener = postgres({ ...settings, max: 1, onnotice: () => {} })
+    const listener = postgres({ ...settings, database: schema, max: 1, onnotice: () => {} })
     try {
       const seen: { changed: number; schema: string }[] = []
       await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {

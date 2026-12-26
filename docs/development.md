@@ -161,6 +161,11 @@ Postgres and a Valkey; [handoff.md](handoff.md#running-it) starts throwaway ones
 any other flag takes its value with `=`, since an argument that does not start with `-` counts as
 a file.
 
+A new integration test takes its database from `tests/integration/test-database.ts`:
+`createTestDatabase` copies a ready one that already has every migration, which takes a fraction of
+the time of running them. `migratedSchema` (`migrated-schema.ts`) wraps it for a file whose cases
+share one database and empty it between them. Only a test of a migration itself runs migrations.
+
 `deno task hooks:install` sets `core.hooksPath`, which git keeps in the config every worktree
 shares, so run it once. The hook picks one of three checks from the files the push changes against
 `origin/main`.

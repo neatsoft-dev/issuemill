@@ -108,6 +108,7 @@ Deno.test(`a question about a run writes a new chat, its first turn, one audit r
     await insertRun(sql, RUN)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })
@@ -869,6 +870,7 @@ Deno.test(`a retry of the last turn, whose run ended with any status but done, c
       const chat = await answeredChat(sql, app, admin, status)
       const listener = postgres({
         ...buildPostgresOptions(requireDbConnection()),
+        database: schema,
         max: 1,
         onnotice: () => {},
       })

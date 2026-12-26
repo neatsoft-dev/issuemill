@@ -391,7 +391,11 @@ Deno.test(`a paused tick queues the answered item anyway`, async () => {
 Deno.test(`applying an answer tells open dashboards to read again`, async () => {
   await withSchema(async (sql, _app, schema) => {
     const notices: string[] = []
-    const listener = postgres({ ...buildPostgresOptions(requireDbConnection()), max: 1 })
+    const listener = postgres({
+      ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
+      max: 1,
+    })
     try {
       await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => void notices.push(payload))
       await scene(sql)

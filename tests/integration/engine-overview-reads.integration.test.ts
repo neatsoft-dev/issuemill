@@ -98,6 +98,7 @@ async function recorded(
     const statements: string[] = []
     const app = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       connection: { options: `-c search_path=${schema}` },
       onnotice: () => {},
       transform: postgres.camel,

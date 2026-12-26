@@ -38,6 +38,7 @@ import { type Digest, digestText, type RunAnswer } from "@server/engine-report/d
 import { storeDigest } from "@server/engine-report/store.ts"
 import { FULL } from "@server/engine-report/testing/facts.ts"
 import { expectVersion7Ids } from "./ids.ts"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 /**
  * Deleting one's own account (#144) against a real Postgres: the request, the refusal while a group
@@ -49,7 +50,6 @@ import { expectVersion7Ids } from "./ids.ts"
  * they are missing rather than skipping.
  */
 
-const MIGRATIONS_DIR = "libs/server/db/migrations"
 // Test-only secrets, long enough for the package's 32-character minimum.
 const PEPPER = "integration-test-only-pepper-0123456789"
 const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
@@ -77,19 +77,16 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     max: 10,
     transform: postgres.camel,
     // Named after the schema, so `waitUntilBlockedBy` sees this file's connections only.
-    connection: { options: `-c search_path=${schema}`, application_name: schema },
+    database: schema,
+    connection: { application_name: schema },
     onnotice: () => {},
   })
   try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
+    await createTestDatabase(admin, schema)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await dropTestDatabase(admin, schema)
     await admin.end({ timeout: 5 })
   }
 }

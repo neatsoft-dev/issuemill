@@ -26,6 +26,7 @@ import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
 import { accountInGroup, ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
 import { HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { createMarked, withDatabasesStill } from "./test-database.ts"
 
 /**
  * The engine's lessons and its retro (docs/engine-lessons.md) on a real Postgres with every
@@ -627,13 +628,20 @@ Deno.test(`today's spend of a run with no project at its account's group limit s
   })
 })
 
+/**
+ * {@link withSchema} for a test of the retro's role: setting it up changes every database of the
+ * server, so it fails while another test file creates or drops one.
+ */
+const withRole: typeof withSchema = (body) =>
+  withSchema((...args) => withDatabasesStill(() => body(...args)))
+
 /** A per-run name for a table or database this file creates outside its schema. */
-const probeName = () => `retro_probe_${uuidV7().replaceAll(`-`, ``)}`
+const probeName = () => `retro_probe_test_${uuidV7().replaceAll(`-`, ``)}`
 
 /** A database of this run's own, which grants PUBLIC CONNECT as every new one does; dropped after. */
 async function withDatabase(sql: postgres.Sql, body: (name: string) => Promise<void>) {
   const name = probeName()
-  await sql`CREATE DATABASE ${sql(name)}`
+  await createMarked(sql, name)
   try {
     await body(name)
   } finally {
@@ -642,7 +650,7 @@ async function withDatabase(sql: postgres.Sql, body: (name: string) => Promise<v
 }
 
 Deno.test(`the retro's role counts a day's restarted heads by their first end, without refused restarts or other acts`, async () => {
-  await withSchema(async (sql, _app, schema) => {
+  await withRole(async (sql, _app, schema) => {
     let at = T0
     const heads = redHeads(sql, () => at)
     const act = (head: string, act: RedAct) => heads.claim(`acme/shop#1`, head, act, `acme/shop#2`)
@@ -701,8 +709,8 @@ Deno.test(`the retro's role counts a day's restarted heads by their first end, w
 })
 
 Deno.test(`the retro's role reads only listed tables and views, not ci_red_heads or user_totp even after a grant, and cannot write, even with read-only turned off`, async () => {
-  await withSchema(async (sql) => {
-    // Each test's tables live in a schema of its own, so `public`, which the role reads, may lack
+  await withRole(async (sql) => {
+    // The tests' tables live in a schema of their own, so `public`, which the role reads, may lack
     // these; only those this test creates are dropped.
     const missing = async (names: string[]) =>
       (await sql<{ name: string }[]>`
@@ -757,12 +765,13 @@ Deno.test(`the retro's role reads only listed tables and views, not ci_red_heads
 })
 
 Deno.test(`a retro login gets a 2-minute statement timeout and a 2 GB temporary-file limit, and a query past either fails`, async () => {
-  await withSchema(async (sql) => {
+  await withRole(async (sql, _app, schema) => {
     await ensureRetroRole(sql)
     // The setup leaves the role no password; this one lets the test log in over TCP until finally.
     await sql`ALTER ROLE ${sql(RETRO_ROLE)} PASSWORD 'retro-test'`
     const retro = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       user: RETRO_ROLE,
       pass: `retro-test`,
       max: 1,
@@ -796,7 +805,7 @@ Deno.test(`a retro login gets a 2-minute statement timeout and a 2 GB temporary-
 })
 
 Deno.test(`the retro's role, set up twice, keeps no wider attribute, saved setting or membership and may connect to no other database`, async () => {
-  await withSchema(async (sql) => {
+  await withRole(async (sql) => {
     await withDatabase(sql, async (other) => {
       const names = (await sql`SELECT datname FROM pg_database WHERE datallowconn`)
         .map((row) => row.datname as string)
@@ -852,7 +861,7 @@ Deno.test(`the retro's role, set up twice, keeps no wider attribute, saved setti
 })
 
 Deno.test(`setting up the retro's role fails while another database grants the role CONNECT itself`, async () => {
-  await withSchema(async (sql) => {
+  await withRole(async (sql) => {
     await withDatabase(sql, async (other) => {
       await ensureRetroRole(sql)
       await sql`GRANT CONNECT ON DATABASE ${sql(other)} TO ${sql(RETRO_ROLE)}`
@@ -864,7 +873,7 @@ Deno.test(`setting up the retro's role fails while another database grants the r
 })
 
 Deno.test(`setting up the retro's role succeeds while another start creates the same role`, async () => {
-  await withSchema(async (sql) => {
+  await withRole(async (sql) => {
     const [found] = await sql`SELECT 1 FROM pg_roles WHERE rolname = ${RETRO_ROLE}`
     if (found) await sql`DROP OWNED BY ${sql(RETRO_ROLE)}`
     await sql`DROP ROLE IF EXISTS ${sql(RETRO_ROLE)}`

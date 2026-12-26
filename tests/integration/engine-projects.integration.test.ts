@@ -165,6 +165,7 @@ Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, 
     await recordCheckouts(sql, [`shop`, `seed`], NOW)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })

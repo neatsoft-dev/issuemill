@@ -182,7 +182,7 @@ Deno.test(`a settings migration rejected for a bad focus date writes nothing and
 async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
   await fixture.withSchema(async (sql, app, schema) => {
     const settings = buildPostgresOptions(requireDbConnection())
-    const listener = postgres({ ...settings, max: 1, onnotice: () => {} })
+    const listener = postgres({ ...settings, database: schema, max: 1, onnotice: () => {} })
     try {
       await sql`INSERT INTO projects_added (name, repo) VALUES ('dotfiles', 'acme/dotfiles')`
       const seen: { changed: number; schema: string }[] = []

@@ -22,6 +22,7 @@ import {
   DevtoCrosspostError,
 } from "@server/blog/blog-crosspost-job.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 /**
  * Sharing channels against a real Postgres: the migration that turns Dev.to cross-posts into
@@ -33,9 +34,32 @@ import { applyMigrations, migrationNames } from "./migrations.ts"
 const SHARING_MIGRATION = `2026_12_15_0002_blog_sharing_channels.sql`
 const AUTO_POST_MIGRATION = `2026_12_16_0002_blog_auto_post.sql`
 
-async function withSchema(
+/** Runs `body` against a copy of the migrated database, and drops the copy after. */
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const database = `sharing_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 5,
+    transform: postgres.camel,
+    database,
+    onnotice: () => {},
+  })
+  try {
+    await createTestDatabase(admin, database)
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await dropTestDatabase(admin, database)
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** Runs `body` against a fresh schema with only `migrations` applied, and drops the schema after. */
+async function withMigrations(
   body: (sql: postgres.Sql) => Promise<void>,
-  migrations: readonly string[] = migrationNames(),
+  migrations: readonly string[],
 ): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
@@ -138,7 +162,7 @@ Deno.test(`sharing: the migration turns Dev.to cross-posts into one channel and 
   const names = migrationNames()
   const at = names.indexOf(SHARING_MIGRATION)
   expect(at).toBeGreaterThan(0)
-  await withSchema(async (sql) => {
+  await withMigrations(async (sql) => {
     for (const [slug, url] of [[`crossed`, `https://dev.to/a/1`], [`plain`, null]] as const) {
       await sql`
         INSERT INTO blog_posts (
@@ -172,7 +196,7 @@ Deno.test(`sharing: the auto-post migration turns on only Dev.to channels, and a
   const names = migrationNames()
   const at = names.indexOf(AUTO_POST_MIGRATION)
   expect(at).toBeGreaterThan(0)
-  await withSchema(async (sql) => {
+  await withMigrations(async (sql) => {
     for (const kind of [`devto`, `telegram`]) {
       await sql`
         INSERT INTO blog_channels (id, name, kind, address, utm_source, languages)

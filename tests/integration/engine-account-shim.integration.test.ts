@@ -11,7 +11,7 @@ import { insertRun } from "@server/engine-runs/store.ts"
 import { refusedSession, rollout } from "@server/engine-runs/testing/codex-session.ts"
 // The shim runs it in a child process; imported so that a change it reaches runs this file.
 import "../../infra/scripts/engine-account-call.ts"
-import { applyMigrations } from "./migrations.ts"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 /**
  * A run's `claude-as` as production runs it: the real `infra/bin/claude-as`, the real `deno` and
@@ -95,10 +95,9 @@ async function withRun(
   }
 
   try {
-    await admin`CREATE DATABASE ${admin(database)}`
+    await createTestDatabase(admin, database)
     const sql = postgres({ ...connection, database, max: 2, onnotice: () => {} })
     try {
-      await applyMigrations(sql)
       const [{ id: userId }] = await sql<{ id: number }[]>`
         WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
         INSERT INTO users (id, first_name, last_name, role)
@@ -137,7 +136,7 @@ async function withRun(
     }
     await body(claudeAs)
   } finally {
-    await admin`DROP DATABASE IF EXISTS ${admin(database)} WITH (FORCE)`
+    await dropTestDatabase(admin, database)
     await admin.end({ timeout: 5 })
   }
 }

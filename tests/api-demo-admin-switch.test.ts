@@ -1,7 +1,7 @@
 /**
  * With the demo off, the API's entry point retires the public demo's administrator, whose password
  * is published (docs/demo.md, "Turning it off"). `retirePublicDemoAdmin` has its own test
- * (`tests/integration/demo-seed.integration.test.ts`); `index.ts` runs against the real
+ * (`tests/integration/demo-admins.integration.test.ts`); `index.ts` runs against the real
  * environment and database at import, so this reads its source.
  */
 

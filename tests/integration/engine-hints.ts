@@ -17,6 +17,7 @@ export async function hintsDuring(
 ): Promise<number[]> {
   const listener = postgres({
     ...buildPostgresOptions(requireDbConnection()),
+    database: schema,
     max: 1,
     onnotice: () => {},
   })

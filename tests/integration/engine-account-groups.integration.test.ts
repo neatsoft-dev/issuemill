@@ -737,12 +737,15 @@ async function until(condition: () => Promise<boolean>, what: string): Promise<v
 }
 
 Deno.test(`a project's account set writes its audit row and notice, and one whose row vanishes before the write answers not_found and writes nothing`, async () => {
-  const listener = postgres({ ...buildPostgresOptions(requireDbConnection()), max: 1 })
-  try {
-    await withSchema(async (sql, app) => {
+  await withSchema(async (sql, app, schema) => {
+    const listener = postgres({
+      ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
+      max: 1,
+    })
+    try {
       const { admin } = await twoGroups(sql)
       await accountInGroup(sql, `loose`)
-      const [{ schema }] = await sql<{ schema: string }[]>`SELECT current_schema() AS schema`
       const seen: number[] = []
       // Only this schema's hints: integration files running in parallel announce on the same channel.
       await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
@@ -785,8 +788,7 @@ Deno.test(`a project's account set writes its audit row and notice, and one whos
       const pid = await held
       const setting = setProjectAccount(app, `shop`, `neatsoft`, `loose`, actor, null)
       try {
-        // Only the set's UPDATE counts: files run in parallel against one database, and another
-        // file's `CREATE INDEX CONCURRENTLY` waits for every open transaction, the holder's too.
+        // Only the set's UPDATE counts, not another session the holder's open transaction blocks.
         await until(
           async () =>
             (await sql`
@@ -804,8 +806,8 @@ Deno.test(`a project's account set writes its audit row and notice, and one whos
       expect(await setting).toEqual({ outcome: `not_found` })
       expect(await audit()).toHaveLength(1)
       expect(await notices()).toEqual([])
-    })
-  } finally {
-    await listener.end({ timeout: 5 })
-  }
+    } finally {
+      await listener.end({ timeout: 5 })
+    }
+  })
 })

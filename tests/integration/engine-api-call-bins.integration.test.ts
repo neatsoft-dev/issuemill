@@ -36,6 +36,7 @@ async function withConnections(
     const connect = () => {
       const client = postgres({
         ...buildPostgresOptions(requireDbConnection()),
+        database: schema,
         max: 1,
         connection: { options: `-c search_path=${schema}` },
         onnotice: () => {},

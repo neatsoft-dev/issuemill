@@ -215,6 +215,7 @@ async function nowRows(app: postgres.Sql) {
 async function listenToChanges(schema: string) {
   const listener = postgres({
     ...buildPostgresOptions(requireDbConnection()),
+    database: schema,
     max: 1,
     onnotice: () => {},
   })

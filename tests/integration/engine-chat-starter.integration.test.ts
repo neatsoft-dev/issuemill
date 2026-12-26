@@ -178,6 +178,7 @@ Deno.test(`a first turn about a run starts a read run on its data, links it and 
     const { deps, started } = ports(sql)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })
@@ -217,6 +218,7 @@ Deno.test(`a run's end announces one change, so the answer shows live, and a sec
     await insertRun(sql, { ...RUN, startedAt: NOW })
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })

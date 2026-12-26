@@ -115,6 +115,7 @@ Deno.test(`an administrator sets a lead limit with its audit row, and every page
     await runningSeedRun(sql)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })

@@ -77,6 +77,7 @@ Deno.test(`a message to a running run writes one event with its text, one audit 
     await insertRun(sql, RUN)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })

@@ -128,6 +128,7 @@ Deno.test(`a graceful stop is recorded once with its audit row, and the run's pa
     await insertRun(sql, RUN)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })

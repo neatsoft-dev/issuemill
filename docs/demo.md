@@ -247,7 +247,8 @@ updates the demo in the same PR:
 - **Profile pictures** (#228) need no change either: the seed gives nobody a picture, so every
   avatar shows initials, and the wipe queues every picture a visitor uploaded for the clean-up,
   with the original and every processed width in `images` and `image_variants` (#464).
-- **The tests**: `tests/integration/demo-seed.integration.test.ts` checks that the wipe leaves
-  every table but the kept ones empty, that the seed's counts match the fake data, what a new
-  account's sample groups hold, and what the admin's dashboard and billing read from
-  the seed. Run it.
+- **The tests** share `tests/integration/demo.ts` and run side by side:
+  `demo-reset.integration.test.ts` checks that the wipe leaves every table but the kept ones empty,
+  `demo-seed` that the seed's counts match the fake data and what a new account's sample groups
+  hold, `demo-history` what the admin's dashboard and billing read from the seed, and `demo-admins`
+  the two administrators. Run all four.

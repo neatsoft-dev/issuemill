@@ -3893,6 +3893,7 @@ async function withHints(sql: postgres.Sql, body: (hints: Hints) => Promise<void
   const [{ schema }] = await sql`SELECT current_schema() AS schema`
   const listener = postgres({
     ...buildPostgresOptions(requireDbConnection()),
+    database: schema,
     max: 1,
     onnotice: () => {},
   })
