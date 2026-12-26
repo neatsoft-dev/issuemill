@@ -1,6 +1,6 @@
 import type { APIRequestContext, BrowserContext, Page } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
-import { signIn } from "./fixtures/app.ts"
+import { gotoApp } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
@@ -38,16 +38,30 @@ async function signUp(request: APIRequestContext, email: string) {
   expect(signedOut.ok(), await signedOut.text()).toBe(true)
 }
 
-/** Signs `email` in on the admin host and opens the people. */
+/**
+ * Signs `email` in over the API on one more device. The person's own screens are not what this
+ * spec checks, and loading the app on two devices took most of the test's minute.
+ */
+async function signInDevice(device: APIRequestContext, email: string) {
+  const response = await device.post(`${appBase}/api/auth/password/check`, {
+    headers,
+    data: { login: email, password },
+  })
+  expect(response.ok(), await response.text()).toBe(true)
+}
+
+/**
+ * Signs `email` in on the admin host and opens the people. `gotoApp` makes a load again that a
+ * container starting on the machine cut off, and a plain `goto` leaves blank.
+ */
 async function openAdmin(admin: BrowserContext, email: string): Promise<Page> {
   const ops = await admin.newPage()
-  await ops.goto(`${adminBase}/sign-in`)
+  await gotoApp(ops, `${adminBase}/sign-in`, ops.locator("[data-e2e=auth-form-login]"))
   await ops.locator("[data-e2e=auth-form-login]").fill(email)
   await ops.locator("[data-e2e=auth-form-password]").fill(password)
   await ops.locator("[data-e2e=auth-form-submit]").click()
   await expect(ops).toHaveURL(`${adminBase}/`)
-  await ops.goto(`${adminBase}/users`)
-  await expect(ops.locator("[data-e2e=admin-users-title]")).toBeVisible()
+  await gotoApp(ops, `${adminBase}/users`, ops.locator("[data-e2e=admin-users-title]"))
   return ops
 }
 
@@ -59,11 +73,12 @@ async function search(ops: Page, query: string): Promise<void> {
 }
 
 test.describe("the people actions of the admin app", () => {
-  test("an administrator exports, ends one session, changes a role and sends a reset email", async ({ browser, page, request }) => {
+  test("an administrator exports, ends one session, changes a role and sends a reset email", async ({ browser, playwright, request }) => {
     const adminEmail = address("admin")
     const targetEmail = address("ada")
     let admin: BrowserContext | null = null
-    let laptop: BrowserContext | null = null
+    const phone = await playwright.request.newContext()
+    const laptop = await playwright.request.newContext()
     try {
       await signUp(request, adminEmail)
       await signUp(request, targetEmail)
@@ -73,9 +88,8 @@ test.describe("the people actions of the admin app", () => {
       expect(promoted.ok(), await promoted.text()).toBe(true)
 
       // The person is signed in on two devices.
-      await signIn(page, targetEmail, password)
-      laptop = await browser.newContext()
-      await signIn(await laptop.newPage(), targetEmail, password)
+      await signInDevice(phone, targetEmail)
+      await signInDevice(laptop, targetEmail)
 
       admin = await browser.newContext({ baseURL: adminBase, acceptDownloads: true })
       const ops = await openAdmin(admin, adminEmail)
@@ -151,7 +165,8 @@ test.describe("the people actions of the admin app", () => {
       await expect(trail).toContainText("Password-reset email sent by an operator")
       await expect(trail).toContainText("Sessions ended")
     } finally {
-      await laptop?.close()
+      await phone.dispose()
+      await laptop.dispose()
       await admin?.close()
       await cleanup(request, targetEmail)
       await cleanup(request, adminEmail)

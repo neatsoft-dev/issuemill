@@ -771,7 +771,9 @@ test.describe("the Limits page", () => {
       const resetChip = page.locator("[data-e2e=limits-pause-end-reset]")
       await expect(resetChip).toBeVisible()
       await page.locator("[data-e2e=limits-pause-reason]").fill("  e2e: manual work  ")
-      await resetChip.check()
+      // A choice chip hides its radio, so the chip's label takes the click.
+      await dialog.locator("label", { has: resetChip }).click()
+      await expect(resetChip).toBeChecked()
       await page.locator("[data-e2e=limits-dialog-confirm]").click()
       await expect(dialog).toBeHidden()
       await expect(page.locator("[data-e2e=limits-account-pause-toast]")).toContainText(
