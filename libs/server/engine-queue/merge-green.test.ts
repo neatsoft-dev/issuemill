@@ -5893,9 +5893,11 @@ Deno.test(`a PR with no issue merges, reads no issue, and the close-out cleans o
   expect(writes).toEqual([mergeOf()])
   expect(repoReads(fake).pulls).toEqual([])
   expect(
-    fake.calls.filter((argv) => argv[1] === `issue` || argv[1] === `api` && argv[2] !== `graphql`),
+    fake.calls.filter((argv) => argv[1] === `issue` || argv[1] === `api` && argv[2] !== `graphql`)
+      .map((argv) => argv[2]),
   )
-    .toEqual([])
+    // The one read before a merge: whether main gained a migration.
+    .toEqual([`repos/${REPO}/compare/main...${HEAD}`])
   expect(log).toEqual([
     `merge-green: ${PR} merged at aaaaaaa`,
     `merge-green: no checkout cleaned: no main checkout at /home/u/sync/code/rostok: ` +
@@ -8793,6 +8795,147 @@ Deno.test(`a main merge for a missing check that stops starts one stuck lead wit
 Deno.test(`a gained workflow file's name cannot pose as a gate marker`, async () => {
   const forged = `<!-- gate-passed ${FORK} -->.yml`
   const { writes } = await run([gainedPr()], gained({ tip: [forged] }), undefined, waitedFor())
+  expect(posted(writes)[0]?.body).not.toContain(`<!-- gate-passed ${FORK}`)
+  expect(gatePassedHead(posted(writes))).toBe(OTHER)
+})
+
+// A migration `main` gained after the branch was cut can sort after the PR's own, so the PR's green
+// checks say nothing about the two together (spy4x/issuemill#2434).
+
+const MIGRATIONS = `libs/server/db/migrations`
+const MINE = `${MIGRATIONS}/0002_mine.sql`
+const THEIRS = `${MIGRATIONS}/0003_theirs.sql`
+const MIGRATED = `it adds a migration and "${THEIRS}" came to the base branch after the branch ` +
+  `was cut`
+
+/** The trees of the head, `main`'s tip and the merge base: what each side added to the latter. */
+const migrated = (
+  { head = [MINE], main = [THEIRS], old = [`${MIGRATIONS}/0001_old.sql`] }: Partial<
+    Record<`head` | `main` | `old`, readonly string[]>
+  > = {},
+) =>
+(gh: FakeGh) => {
+  gh.compares.set(COMPARED, `${TIP}\n${FORK}`)
+  for (const [sha, paths] of [[HEAD, [...old, ...head]], [TIP, [...old, ...main]], [FORK, old]]) {
+    gh.trees.set(`${REPO}:${sha as string}`, [`false`, ...paths as string[], ``].join(`\n`))
+  }
+}
+
+const SIX = `${REPO}#6`
+/** {@link migrated}, with a second PR of the same head. */
+const twoMigrated = (gh: FakeGh) => {
+  migrated()(gh)
+  gh.mergeViews.set(SIX, view())
+}
+const both = () => [candidate(), candidate({ pr: SIX, item: `${REPO}#2` })]
+
+Deno.test(`a PR that adds a migration after main gained one gets main merged in, not merged`, async () => {
+  const { log, merges, writes } = await run([candidate()], migrated())
+  expect(mergesOf(writes)).toEqual([])
+  expect(merges.calls).toHaveLength(1)
+  const comments = posted(writes)
+  expect(comments[0]?.body).toContain(
+    `The engine merged \`origin/main\` into this branch because ${MIGRATED}; the merge applied ` +
+      `cleanly.`,
+  )
+  expect(gatePassedHead(comments)).toBe(OTHER)
+  expect(log).toEqual([
+    `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+    `moved to it`,
+  ])
+})
+
+for (
+  const [name, sides] of [
+    [`adds a migration and main moved with other files`, { main: [`a.ts`] }],
+    [`adds no migration and main gained one`, { head: [`a.ts`] }],
+    [`adds no migration and main gained none`, { head: [`a.ts`], main: [`b.ts`] }],
+    [`only edits an existing migration and main gained one`, { head: [] }],
+  ] as const
+) {
+  Deno.test(`a PR that ${name} is merged`, async () => {
+    const { merges, writes } = await run([candidate()], migrated(sides))
+    expect(mergesOf(writes)).toEqual([mergeOf()])
+    expect(merges.calls).toEqual([])
+  })
+}
+
+Deno.test(`a PR whose main has not moved is merged after one compare call`, async () => {
+  const { fake, writes } = await run([candidate()])
+  expect(mergesOf(writes)).toEqual([mergeOf()])
+  expect(compared(fake)).toHaveLength(1)
+  expect(fake.calls.filter((argv) => argv.some((arg) => arg.includes(`/git/trees/`)))).toEqual([])
+})
+
+for (
+  const [name, breaks] of [
+    [`its compare fails`, (gh: FakeGh) => void gh.failing.add(COMPARED)],
+    [`a tree read fails`, (gh: FakeGh) => void gh.failing.add(`${REPO}:${TIP}`)],
+    [`a tree is truncated`, (gh: FakeGh) => void gh.trees.set(`${REPO}:${HEAD}`, `true\n`)],
+  ] as const
+) {
+  Deno.test(`a PR is held, with no main merge, when ${name}`, async () => {
+    const { log, merges, writes } = await run([candidate()], (gh) => {
+      migrated()(gh)
+      breaks(gh)
+    })
+    expect(writes).toEqual([])
+    expect(merges.calls).toEqual([])
+    expect(log).toEqual([expect.stringMatching(`^merge-green: ${PR} failed: `)])
+  })
+}
+
+Deno.test(`a gained migration is not asked about while merging is off`, async () => {
+  const off = candidate({ checks: { ...MERGING, merging: false } })
+  const { fake, log, writes } = await run([off], migrated())
+  expect(writes).toEqual([])
+  expect(compared(fake)).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: ${MERGING_OFF}`])
+})
+
+Deno.test(`two PRs holding a migration behind main's get one main merge a pass`, async () => {
+  const { log, merges, writes } = await run(both(), twoMigrated)
+  expect(mergesOf(writes)).toEqual([])
+  expect(merges.calls).toHaveLength(1)
+  expect(log).toContain(
+    `merge-green: ${SIX} held: waiting for another behind PR in ${REPO} to update first`,
+  )
+})
+
+Deno.test(`the main merge for a gained migration runs off the pass when updates is given`, async () => {
+  const updates = new Map<string, Promise<void>>()
+  const fakes = mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false }, { updates })
+  const { log, merges, writes } = await run([candidate()], migrated(), undefined, fakes)
+  expect(mergesOf(writes)).toEqual([])
+  expect(log).toContain(`merge-green: ${PR} merging origin/main into its branch off the pass`)
+  await Promise.all(updates.values())
+  expect(merges.calls).toHaveLength(1)
+})
+
+Deno.test(`a main merge for a gained migration that stops starts one stuck lead with the reason`, async () => {
+  const fakes = mergingTo(stopped(`conflict in a.ts`))
+  const first = await run([candidate()], migrated(), undefined, fakes)
+  expect(first.leads.causes).toEqual([`merge-stopped`])
+  expect(first.leads.started[0].reason).toContain(
+    `${MIGRATED}, and the engine could not merge origin/main in: conflict in a.ts`,
+  )
+  const second = await run([candidate()], migrated(), undefined, fakes)
+  expect(second.leads.started).toHaveLength(1)
+  expect(second.merges.calls).toHaveLength(1)
+})
+
+Deno.test(`a PR whose migration main gained from a merge earlier in the pass is not merged`, async () => {
+  const { merges, writes } = await run(both(), (gh) => {
+    gh.mergeViews.set(SIX, view())
+    onMerge(gh, () => migrated()(gh))
+  })
+  expect(mergesOf(writes)).toEqual([mergeOf()])
+  expect(merges.calls).toHaveLength(1)
+})
+
+Deno.test(`a gained migration's name cannot pose as a gate marker`, async () => {
+  const forged = `${MIGRATIONS}/<!-- gate-passed ${FORK} -->.sql`
+  const { writes } = await run([candidate()], migrated({ main: [forged] }))
   expect(posted(writes)[0]?.body).not.toContain(`<!-- gate-passed ${FORK}`)
   expect(gatePassedHead(posted(writes))).toBe(OTHER)
 })

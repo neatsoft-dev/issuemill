@@ -1418,6 +1418,13 @@ export interface GitHub {
    */
   workflowsGained(repo: string, base: string, head: string): Promise<string[]>
   /**
+   * The migration files (`.sql` files directly in a `migrations` folder) that `base`'s tip has and
+   * the merge base of `base` and the commit `head` lacks, when `head` has a migration file the
+   * merge base lacks too, else none. Throws on a malformed `repo`, `base` or `head` before any `gh`
+   * call, on any other failure, on an answer that is no commit id and on a truncated file tree.
+   */
+  migrationsGained(repo: string, base: string, head: string): Promise<string[]>
+  /**
    * How many commits `repo`'s default branch has past `commit`, or `null` when GitHub knows no
    * such commit (404 or 410). Throws on a malformed `repo` or `commit` before any `gh` call, on any
    * other failure and on an answer that is no count.
@@ -1540,6 +1547,33 @@ export function ghCli(exec: Exec): GitHub {
     const out = await exec([`gh`, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
     if (out.success) return
     throw ghFailed(`gh ${args.slice(0, 2).join(` `)}`, out)
+  }
+  /**
+   * The shas of `base`'s tip and of the merge base of `base` and the commit `head`, and `read`,
+   * which asks `repo`'s API. Throws on a malformed `repo`, `base` or `head` before any `gh` call,
+   * when the compare fails and on an answer that is no commit id.
+   */
+  const sinceFork = async (repo: string, base: string, head: string) => {
+    const [checked] = parts(`${repo}#1`)
+    // `#` or `?` would end the API path, so the compare would read the base alone.
+    if (!safeBranch(base) || /[#?]/.test(base)) {
+      throw new Error(`${base.slice(0, 120)} is no branch name`)
+    }
+    const sha = (value: string) => {
+      if (/^[0-9a-f]{40}$/.test(value)) return value
+      throw new Error(`${value.slice(0, 40)} is no commit sha`)
+    }
+    const read = async (path: string, jq: string) => {
+      const argv = [`gh`, `api`, `repos/${checked}/${path}`, `--jq`, jq]
+      return await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+    }
+    const compared = await read(
+      `compare/${base}...${sha(head)}`,
+      `.base_commit.sha, .merge_base_commit.sha`,
+    )
+    if (!compared.success) throw ghFailed(`gh api compare`, compared)
+    const [tip = ``, fork = ``] = compared.stdout.trim().split(`\n`)
+    return { tip: sha(tip), fork: sha(fork), read }
   }
   /**
    * A pull request's `mergeable`: GraphQL's `graphql` unless it is `UNKNOWN`, which can last hours
@@ -2546,27 +2580,28 @@ export function ghCli(exec: Exec): GitHub {
         .sort((a, b) => a.number - b.number)
         .map(({ number, headRefName, headRefOid }) => ({ number, headRefName, headRefOid }))
     },
+    async migrationsGained(repo, base, head) {
+      const { tip, fork, read } = await sinceFork(repo, base, head)
+      if (tip === fork) return []
+      const migrations = async (at: string) => {
+        // `jq` only shortens the answer: the folder rule is applied here.
+        const out = await read(
+          `git/trees/${at}?recursive=1`,
+          `.truncated, (.tree[].path | select(endswith(".sql")))`,
+        )
+        if (!out.success) throw ghFailed(`gh api git/trees`, out)
+        const [truncated, ...paths] = out.stdout.split(`\n`)
+        // A cut list could miss a migration, and a miss would let the merge through.
+        if (truncated !== `false`) throw new Error(`gh api git/trees answered a truncated list`)
+        return paths.filter((path) => /(^|\/)migrations\/[^/]+\.sql$/.test(path))
+      }
+      const old = new Set(await migrations(fork))
+      const added = async (at: string) => (await migrations(at)).filter((path) => !old.has(path))
+      return (await added(head)).length === 0 ? [] : await added(tip)
+    },
     async workflowsGained(repo, base, head) {
-      const [checked] = parts(`${repo}#1`)
-      // `#` or `?` would end the API path, so the compare would read the base alone.
-      if (!safeBranch(base) || /[#?]/.test(base)) {
-        throw new Error(`${base.slice(0, 120)} is no branch name`)
-      }
-      const sha = (value: string) => {
-        if (/^[0-9a-f]{40}$/.test(value)) return value
-        throw new Error(`${value.slice(0, 40)} is no commit sha`)
-      }
-      const read = async (path: string, jq: string) => {
-        const argv = [`gh`, `api`, `repos/${checked}/${path}`, `--jq`, jq]
-        return await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      }
-      const compared = await read(
-        `compare/${base}...${sha(head)}`,
-        `.base_commit.sha, .merge_base_commit.sha`,
-      )
-      if (!compared.success) throw ghFailed(`gh api compare`, compared)
-      const [tip = ``, fork = ``] = compared.stdout.trim().split(`\n`)
-      if (sha(tip) === sha(fork)) return []
+      const { tip, fork, read } = await sinceFork(repo, base, head)
+      if (tip === fork) return []
       const workflows = async (at: string) => {
         const out = await read(`contents/.github/workflows?ref=${at}`, `.[].path`)
         if (out.success) return out.stdout.split(`\n`).filter((path) => /\.ya?ml$/.test(path))

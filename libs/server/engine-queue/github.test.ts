@@ -2594,6 +2594,74 @@ Deno.test(`workflowsGained refuses a malformed repository, base, head or answere
   expect(bad.fake.calls).toHaveLength(1)
 })
 
+const DB = `libs/server/db/migrations`
+const OLD = `${DB}/1_old.sql`
+
+/** The file trees of the head, `main`'s tip and the merge base, and the compare between them. */
+function migrations(head: string[], tip: string[], fork = [OLD], base = TIP) {
+  const { fake, github } = setup()
+  fake.compares.set(`acme/shop:main...${LEFT}`, `${base}\n${FORK}`)
+  for (const [sha, paths] of [[LEFT, head], [TIP, tip], [FORK, fork]] as const) {
+    fake.trees.set(`acme/shop:${sha}`, [`false`, ...paths, ``].join(`\n`))
+  }
+  return { fake, gained: () => github.migrationsGained(`acme/shop`, `main`, LEFT) }
+}
+
+Deno.test(`migrationsGained names the migrations the base gained, in a folder nested anywhere`, async () => {
+  const added = [`${DB}/2_b.sql`, `seed-site/${DB}/3_c.sql`, `migrations/4_d.sql`]
+  const other = [`${DB}/readme.md`, `${DB}/old/5_e.sql`, `db/xmigrations/6_f.sql`, `7_g.sql`]
+  const { gained } = migrations([OLD, `${DB}/8_h.sql`], [OLD, ...added, ...other])
+  expect(await gained()).toEqual(added)
+})
+
+Deno.test(`migrationsGained answers none, without reading the base, when the head adds none`, async () => {
+  for (const file of [`a.ts`, `${DB}/notes.md`, `${DB}/old/3_c.sql`]) {
+    const { fake, gained } = migrations([OLD, file], [OLD, `${DB}/2_b.sql`])
+    expect(await gained()).toEqual([])
+    expect(fake.calls).toHaveLength(3)
+  }
+})
+
+Deno.test(`migrationsGained answers none when the base gained none`, async () => {
+  const { gained } = migrations([OLD, `${DB}/2_b.sql`], [OLD, `a.ts`])
+  expect(await gained()).toEqual([])
+})
+
+Deno.test(`migrationsGained makes one call when the base has not moved past the merge base`, async () => {
+  const { fake, gained } = migrations([`${DB}/2_b.sql`], [], [], FORK)
+  expect(await gained()).toEqual([])
+  expect(fake.calls).toHaveLength(1)
+})
+
+Deno.test(`migrationsGained throws on a failed compare or tree read and on a truncated tree`, async () => {
+  const adding = () => migrations([OLD, `${DB}/2_b.sql`], [OLD, `${DB}/3_c.sql`])
+  const compare = adding()
+  compare.fake.failing.add(`acme/shop:main...${LEFT}`)
+  await expect(compare.gained()).rejects.toThrow(`502`)
+  for (const sha of [FORK, LEFT, TIP]) {
+    const read = adding()
+    read.fake.failing.add(`acme/shop:${sha}`)
+    await expect(read.gained()).rejects.toThrow(`502`)
+    const cut = adding()
+    const listed = cut.fake.trees.get(`acme/shop:${sha}`)!
+    cut.fake.trees.set(`acme/shop:${sha}`, listed.replace(`false`, `true`))
+    await expect(cut.gained()).rejects.toThrow(`truncated`)
+  }
+})
+
+Deno.test(`migrationsGained refuses a malformed repository, base, head or answered sha`, async () => {
+  const { fake, github } = setup()
+  await expect(github.migrationsGained(`acme/..`, `main`, LEFT)).rejects.toThrow(`no owner/repo#n`)
+  for (const base of [`a b`, `main#x`, `main?x`]) {
+    await expect(github.migrationsGained(`acme/shop`, base, LEFT)).rejects.toThrow(`branch name`)
+  }
+  await expect(github.migrationsGained(`acme/shop`, `main`, `abc`)).rejects.toThrow(`commit sha`)
+  expect(fake.calls).toEqual([])
+  const bad = migrations([], [], [], `main`)
+  await expect(bad.gained()).rejects.toThrow(`commit sha`)
+  expect(bad.fake.calls).toHaveLength(1)
+})
+
 // What the journal says of a failed `gh` call (docs/engine-queue.md, "When a pass runs").
 const PRIVATE = `private-value-2279`
 const GH_FAILURES: [string, string, string][] = [

@@ -66,6 +66,7 @@ export const GITHUB_READS = [
   `openPullsTitled`,
   `tagContains`,
   `workflowsGained`,
+  `migrationsGained`,
   `commitsBehind`,
   `allOpenIssueTexts`,
   `ownIssueThreads`,

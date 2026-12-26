@@ -1249,6 +1249,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | Another open PR by `ENGINE_OWNER` closes one of its issues; never a PR that fixes its repository's red main | Held, naming that PR |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
 | `mergeStateStatus` is `BEHIND`                                                 | Main merged in after merges if the repository still has its turn |
+| It adds a migration and main gained another since it left main                 | Main merged in after merges if the repository still has its turn |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
 A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commit status
@@ -1291,6 +1292,11 @@ fix-first rule on a red main then handles. When a repository requires branches t
 (`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), or a head can
 [never report a required check](#required-checks), merge on green merges
 `origin/<base>` into the PR's branch after its repository's merges and moves its gate marker instead.
+It does the same for a PR that adds a migration while the base branch gained another since the
+branch left it: the PR's checks never applied the two together, and a migration that sorts before
+one already applied breaks main. Only `.sql` files directly in a `migrations` folder count. The rule
+goes by the branch point, so two migrations already in the right order also cost one more CI run.
+When the base branch or the file trees cannot be read, or GitHub cuts a tree short, the PR is held.
 Each pass attempts at most one base merge per repository, including conflicts, failures in
 untouched files and `audit` reds. Even a failed attempt uses that repository's turn. The update
 (the merge, the push and what follows) runs off the pass, so the pass does not wait for the network: it logs

@@ -195,9 +195,16 @@ export interface FakeGh {
    * What `gh api repos/<repo>/compare/<base>...<head>` prints with `--jq .status` or `.ahead_by`,
    * by `owner/repo:base...head`, such as `behind`, `3` or the base and merge base shas on two
    * lines; a missing one fails with a 404, one whose
-   * key is in `failing` with a 502.
+   * key is in `failing` with a 502. An unset compare of the two shas answers that the base has not
+   * moved past the merge base.
    */
   compares: Map<string, string>
+  /**
+   * What `gh api repos/<repo>/git/trees/<sha>?recursive=1` prints with `--jq` (the `truncated`
+   * flag, then paths, one a line), by `owner/repo:sha`; a missing one fails with a 404, one whose
+   * key or repository is in `failing` with a 502.
+   */
+  trees: Map<string, string>
   /**
    * What `gh issue list --search` finds by repository, as `STEP_HIT_FIELDS` asks for it; a
    * repository not here makes the search fail.
@@ -369,6 +376,7 @@ export function fakeGh(): FakeGh {
     branchHeads: new Map(),
     mainFiles: new Map(),
     compares: new Map(),
+    trees: new Map(),
     stepHits: new Map(),
     recent: new Map(),
     refused: new Set(),
@@ -984,8 +992,17 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (compare && args[2] === `--jq` && answers.includes(args[3])) {
     const key = `${compare[1]}:${compare[2]}`
     if (fake.failing.has(key)) return failed(`HTTP 502: Bad Gateway`)
+    const unmoved = args[3].startsWith(`.base_commit`) ? `${`0`.repeat(40)}\n`.repeat(2) : null
     const status = fake.compares.get(key)
-    return status === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(`${status}\n`)
+    if (status !== undefined) return done(`${status}\n`)
+    return unmoved === null ? failed(`gh: Not Found (HTTP 404)`) : done(unmoved)
+  }
+  const tree = /^repos\/([^/]+\/[^/]+)\/git\/trees\/([0-9a-f]{40})\?recursive=1$/.exec(path)
+  if (tree && args[2] === `--jq`) {
+    const key = `${tree[1]}:${tree[2]}`
+    if (fake.failing.has(tree[1]) || fake.failing.has(key)) return failed(`HTTP 502: Bad Gateway`)
+    const listed = fake.trees.get(key)
+    return listed === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(listed)
   }
   const rest = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(path)
   if (rest) {

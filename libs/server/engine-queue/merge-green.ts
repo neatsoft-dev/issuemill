@@ -9,7 +9,8 @@
  * branch merged in, or a lead run (`merge-main.ts`); one that is only behind main merges as it is
  * unless GitHub calls its `mergeStateStatus` `BEHIND`, which merges its base branch in after its
  * repository's merges. A head that can never report a required check, because the base branch
- * gained its workflow file after the branch left it, gets the base branch merged in too. Each
+ * gained its workflow file after the branch left it, gets the base branch merged in too, as does
+ * one that adds a migration while the base branch gained another since the branch left it. Each
  * repository gets one base merge attempt per pass across all reasons, off the pass when the
  * dispatcher gives `updates`, and none while its update runs. Only active projects
  * enter the sweep. Outcomes are log lines, and one PR's failure never stops the next.
@@ -1481,7 +1482,8 @@ function offPass(
 /**
  * What to do about `pr`, read fresh as `view`, which is behind its base branch
  * (`mergeStateStatus === "BEHIND"`, or `gh pr merge` failed as out of date), or, for `reason`, can
- * never report a required check without it ({@link gainedCheck}): merge its base branch into its
+ * never report a required check without it ({@link gainedCheck}) or adds a migration while the
+ * base branch gained another ({@link GitHub.migrationsGained}): merge its base branch into its
  * branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head, and records the
  * base branch's tip ({@link RedAct.BaseTried}). A stuck head is merged again only once that run
  * ended or never began, and the tip moved.
@@ -1882,7 +1884,8 @@ export async function startRepair(
 
 /**
  * Settles a PR whose {@link verdict} is {@link MergeAct.Behind} (or whose merge failed as out of
- * date, or whose base branch is merged in for `reason`, {@link gainedCheck}), checking the
+ * date, or whose base branch is merged in for `reason`, {@link gainedCheck} or a gained
+ * migration), checking the
  * repository's pass slot (`behindUpdated`) first so remaining behind PRs in
  * the same repository hold without extra GitHub reads.
  */
@@ -2107,7 +2110,9 @@ async function startCleanup(pr: MergeCandidate, checks: Rollup, deps: MergeSweep
  * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
  * ({@link issuesHold}), then by its project's switch ({@link MERGING_OFF}), and merged at its head
  * even when that lacks main's newest commits unless GitHub calls its `mergeStateStatus` `BEHIND`.
- * A head that can never report a required check ({@link gainedCheck}) is treated as `BEHIND`.
+ * A head that can never report a required check ({@link gainedCheck}) is treated as `BEHIND`, and
+ * so is one that adds a migration while the base branch gained another
+ * ({@link GitHub.migrationsGained}), asked right before the merge.
  * A live head its checks hold past {@link MAX_PENDING_MS}, counted from the first sweep that saw them
  * hold it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times ({@link mergeRefused}),
  * goes to {@link settleStuck}; any other failed merge only holds it. A failure throws
@@ -2239,6 +2244,16 @@ async function settlePull(
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
   const push = await pushHold(pr, view, main, deps)
   if (push.why !== null) return [`${pr.pr} held: ${push.why}`]
+  // The head's checks ran without the migrations the base gained since, so the two were never
+  // applied together. A failed read throws, which holds the PR.
+  const migrations = await deps.github.migrationsGained(repo, view.baseRefName, pr.head)
+  if (migrations.length > 0) {
+    if (defer.includes(Defer.Behind)) return Defer.Behind
+    // `namesOf` quotes them: a name must not read as a gate marker.
+    const because = `it adds a migration and ${namesOf(migrations)} came to the base branch ` +
+      `after the branch was cut`
+    return await settleBehindPull(pr, view, deps, behindUpdated, because)
+  }
   let error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
   // The answer can be lost after GitHub merged: a fault that is no refusal is checked once.
   if (error !== null && !BEHIND_ERROR.test(error) && !mergeRefused(error)) {
