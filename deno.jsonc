@@ -643,24 +643,24 @@
     // #endregion Aliases
 
     // #region Dependencies
-    // spy4x/ts-libs 1.157.0, built on postgres.js 4.2.0 (spy4x/issuemill#1121).
+    // spy4x/ts-libs 1.160.0, built on postgres.js 4.2.0 (spy4x/issuemill#1121).
     // hono, postgres and arktype below must stay on the exact versions these packages were
     // published with, or two copies load and their types stop matching.
-    "@spy4x/validation": "jsr:@spy4x/validation@1.157.0",
-    "@spy4x/platform": "jsr:@spy4x/platform@1.157.0",
-    "@spy4x/server": "jsr:@spy4x/server@1.157.0",
-    "@spy4x/realtime": "jsr:@spy4x/realtime@1.157.0",
+    "@spy4x/validation": "jsr:@spy4x/validation@1.160.0",
+    "@spy4x/platform": "jsr:@spy4x/platform@1.160.0",
+    "@spy4x/server": "jsr:@spy4x/server@1.160.0",
+    "@spy4x/realtime": "jsr:@spy4x/realtime@1.160.0",
     // The codec an old page still runs, which apps/spa/src/realtime/index.test.ts checks against.
     // Named here, not inline, so `deno install` keeps it in deno.lock.
     "@spy4x/realtime-1.91": "jsr:@spy4x/realtime@1.91.0",
-    "@spy4x/integrations": "jsr:@spy4x/integrations@1.157.0",
-    "@spy4x/email": "jsr:@spy4x/email@1.157.0",
-    "@spy4x/net": "jsr:@spy4x/net@1.157.0",
-    "@spy4x/billing": "jsr:@spy4x/billing@1.157.0",
-    "@spy4x/time": "jsr:@spy4x/time@1.157.0",
+    "@spy4x/integrations": "jsr:@spy4x/integrations@1.160.0",
+    "@spy4x/email": "jsr:@spy4x/email@1.160.0",
+    "@spy4x/net": "jsr:@spy4x/net@1.160.0",
+    "@spy4x/billing": "jsr:@spy4x/billing@1.160.0",
+    "@spy4x/time": "jsr:@spy4x/time@1.160.0",
     // No app code imports search; preact-ui takes it as `^1.126.0`. Unpinned, it resolves to the
     // newest release, whose own `^` ranges pull a second, newer copy of every package above.
-    "@spy4x/search": "jsr:@spy4x/search@1.157.0",
+    "@spy4x/search": "jsr:@spy4x/search@1.160.0",
 
     // apps/api
     "hono": "jsr:@hono/hono@4.13.8",
@@ -711,7 +711,7 @@
     "@jsr/spy4x__preact-system": "npm:@jsr/spy4x__preact-system@19.4.0",
     // The npm name of `@spy4x/platform` above, for the same reason: every e2e spec takes `uuidV7`
     // from it. It moves with the `@spy4x/*` packages.
-    "@jsr/spy4x__platform": "npm:@jsr/spy4x__platform@1.157.0",
+    "@jsr/spy4x__platform": "npm:@jsr/spy4x__platform@1.160.0",
 
     // shared/types — 2.2.3 matches spy4x/ts-libs and spy4x/preact-components
     // (spy4x/preact-components#121)
