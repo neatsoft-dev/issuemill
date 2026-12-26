@@ -1058,6 +1058,28 @@ Deno.test(`an owner hold at the final status read keeps the batch until the owne
   expect(f.events.slice(-2)).toEqual([`merge`, `cleanup`])
 })
 
+Deno.test(`a project switched off during the final status read keeps its batch until it is on again`, async () => {
+  const f = fixture()
+  await f.pass()
+  await f.pass()
+  let on = true
+  let reads = 0
+  f.batches.enabled = async () => on
+  f.batches.git.status = async () => {
+    if (++reads === 2) on = false
+    return `green`
+  }
+  await f.pass()
+  expect(reads).toBe(2)
+  expect(f.events).not.toContain(`merge`)
+  expect(f.events).not.toContain(`cleanup`)
+  expect(await f.batches.pending()).toEqual([repo])
+  on = true
+  f.batches.git.status = async () => `green`
+  await f.pass()
+  expect(f.events.slice(-2)).toEqual([`merge`, `cleanup`])
+})
+
 Deno.test(`a failed review releases singles without recreating the same batch next sweep`, async () => {
   const f = fixture()
   f.batches.review = async () => `failed`

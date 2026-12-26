@@ -1,5 +1,7 @@
 /// <reference lib="deno.ns" />
 import "../../libs/server/engine-settings/testing.ts"
+import { answer } from "./engine-review.ts"
+import { hostFiles } from "./engine-run.ts"
 import { expect } from "@std/expect"
 import { fromFileUrl, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
@@ -178,6 +180,36 @@ Deno.test(`a usage ping of an account with neither a command nor a sign-in rejec
       signal: AbortSignal.timeout(10_000),
     })
     await expect(ping).rejects.toThrow(`no sign-in: neither token nor api-key`)
+  })
+})
+
+Deno.test(`the review's dry run gives its child only the variables it is given`, async () => {
+  await withApiKey(async () => {
+    const { code, text } = await answer([ENV_BIN], `/`, 10_000, { ONLY: `1` })
+    expect(code).toBe(0)
+    expect(names(text)).toEqual([`ONLY`])
+  })
+})
+
+Deno.test(`a run's folder and files are readable by their owner only, even over wider ones`, async () => {
+  await inTempDir(async (dir) => {
+    const folder = join(dir, `run`)
+    const plain = join(folder, `plain`)
+    const atomic = join(folder, `atomic`)
+    const modes = async () => {
+      await hostFiles.makePrivateDir(folder)
+      await hostFiles.writePrivate(plain, `text`)
+      await hostFiles.writePrivateAtomic(atomic, `text`)
+      return await Promise.all(
+        [folder, plain, atomic].map(async (path) => (await Deno.stat(path)).mode! & 0o777),
+      )
+    }
+    expect(await modes()).toEqual([0o700, 0o600, 0o600])
+    // A write that stopped before its rename leaves the `.tmp`.
+    await Deno.writeTextFile(`${atomic}.tmp`, `left`)
+    await Deno.chmod(folder, 0o755)
+    for (const path of [plain, atomic, `${atomic}.tmp`]) await Deno.chmod(path, 0o644)
+    expect(await modes()).toEqual([0o700, 0o600, 0o600])
   })
 })
 

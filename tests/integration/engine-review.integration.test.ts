@@ -9,13 +9,17 @@ import {
   reviewReads,
   SIGNALS_BRIEF,
 } from "@server/engine-review/review.ts"
-import { DIRECTION_NAME, directionReads } from "@server/engine-review/direction.ts"
+import {
+  DIRECTION_NAME,
+  directionReads,
+  main as directionCli,
+} from "@server/engine-review/direction.ts"
 import { readProjectReview, readProjectReviews } from "@server/engine-review/settings.ts"
 import { start } from "@server/engine-runs/lifecycle.ts"
 import { runFiles, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
-import { onAccount } from "./engine-groups.ts"
+import { ENGINE_GROUP, onAccount } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -103,6 +107,63 @@ function review(
     home: HOME,
   })
 }
+
+/** The direction command on `sql` at {@link T0}, over one faked direction file, of `seed`. */
+function direction(sql: postgres.Sql) {
+  const git: Record<string, string> = {
+    "ls-tree": `directions/seed.md\n`,
+    show: `repos: ${TEST_INSTALL.owner}/seed\n`,
+  }
+  return directionCli([], {
+    oldEngineState: () => Promise.resolve(`inactive\n`),
+    deployRefusal: () => Promise.resolve(null),
+    ...directionReads(sql, () => T0),
+    git: ([, , verb]) => Promise.resolve({ code: 0, text: git[verb] ?? `` }),
+    readText: () => Promise.resolve(BRIEF),
+    push: () => Promise.resolve({ sent: true, detail: `sent` }),
+    exists: () => Promise.resolve(true),
+    start: (input) => start(engine(sql, T0), input),
+    ask: () => Promise.reject(new Error(`the job asked claude`)),
+    now: () => T0,
+  })
+}
+
+/** What the review and the direction command answer at {@link T0}, and the names of all runs. */
+async function bothJobs(sql: postgres.Sql) {
+  const texts = [(await review(sql, T0)).text, (await direction(sql)).text]
+  const runs = await sql<{ name: string }[]>`SELECT name FROM runs ORDER BY name`
+  return { texts, runs: runs.map((run) => run.name) }
+}
+
+Deno.test(`the own pause stops the project review and the direction run, which start without it`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
+    await sql`INSERT INTO project_reviews (project, updated_by) VALUES (${`seed`}, 1)`
+    await sql`INSERT INTO engine_pause (reason) VALUES ('paused by hand')`
+    expect(await bothJobs(sql)).toEqual({
+      texts: [`review: paused: paused by hand`, `direction: paused: paused by hand`],
+      runs: [],
+    })
+    await sql`DELETE FROM engine_pause`
+    expect((await bothJobs(sql)).runs).toEqual([DIRECTION_NAME, `review`])
+  })
+})
+
+Deno.test(`a group at its daily limit stops the project review and the direction run, which start below it`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
+    await sql`INSERT INTO project_reviews (project, updated_by) VALUES (${`seed`}, 1)`
+    await sql`UPDATE group_daily_limits SET usd = 5`
+    await run(sql, { name: `sample`, status: RunStatus.Done, cost: 5_000_000 })
+    const held = `group ${ENGINE_GROUP} spent $5.00 today, its $5 daily limit`
+    expect(await bothJobs(sql)).toEqual({
+      texts: [`review seed: ${held}`, `direction seed (seed): ${held}`],
+      runs: [`sample`],
+    })
+    await sql`UPDATE group_daily_limits SET usd = 1000`
+    expect((await bothJobs(sql)).runs).toEqual([DIRECTION_NAME, `review`, `sample`])
+  })
+})
 
 Deno.test(`the review switch's table keeps one row per project whose review is on`, async () => {
   await withSchema(async (sql) => {

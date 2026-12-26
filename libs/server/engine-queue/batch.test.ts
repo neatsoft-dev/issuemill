@@ -525,6 +525,7 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
     gh.mergeViews.set(`${repo}#12`, view(last))
     open.push({ number: 11, headRefOid: first }, { number: 12, headRefOid: last })
     let enabled = false
+    let accepts = false
     const writes: string[][] = []
     const pushes: string[] = []
     const scratch: ScratchPorts = {
@@ -549,7 +550,8 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
       if (argv.includes(`.allow_merge_commit`)) return ok(String(enabled))
       if (argv.includes(`PUT`)) {
         writes.push(argv)
-        return ok(`false`)
+        if (accepts) gh.mergeViews.set(`${repo}#1`, { ...original, state: `MERGED` })
+        return ok(String(accepts))
       }
       if (argv.includes(`number,headRefOid`)) return ok(JSON.stringify(open))
       const result = await gh.exec(argv, opts)
@@ -598,6 +600,7 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
     enabled = true
     await git(`--git-dir`, remote, `update-ref`, `refs/heads/main`, unrelated)
     expect(await api.valid(batch, required)).toBe(false)
+    await expect(api.publish(batch)).rejects.toThrow(`Batch base moved`)
     await git(`--git-dir`, remote, `update-ref`, `refs/heads/main`, base)
     open.push({ number: 99, headRefOid: await git(`rev-parse`, `${batch.head}^1`) })
     expect(await api.valid(batch, required)).toBe(false)
@@ -673,6 +676,10 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
     await expect(api.publish(batch)).rejects.toThrow()
     expect(writes).toHaveLength(2)
     expect(await status({})).toBe(`green`)
+    await git(`--git-dir`, remote, `update-ref`, `refs/heads/main`, unrelated)
+    await expect(api.merge(batch, pr, required)).rejects.toThrow(`Batch base moved`)
+    expect(writes).toHaveLength(2)
+    await git(`--git-dir`, remote, `update-ref`, `refs/heads/main`, base)
     await expect(api.merge(batch, pr, required)).rejects.toThrow(`not confirmed`)
     expect(writes.at(-1)).toEqual([
       `gh`,
@@ -723,6 +730,15 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
       expect(await git(`ls-remote`, `origin`, ref2)).toBe(``)
     }
     expect(writes).toHaveLength(3)
+    // GitHub's yes to the merge is not enough: main must contain the batch.
+    accepts = true
+    gh.compares.set(`${repo}:main...${batch.head}`, `ahead`)
+    await status({})
+    await expect(api.merge(batch, pr, required)).rejects.toBeInstanceOf(MergeUnconfirmed)
+    gh.compares.set(`${repo}:main...${batch.head}`, `behind`)
+    await status({})
+    await api.merge(batch, pr, required)
+    expect(writes).toHaveLength(5)
     expect(await git(`worktree`, `list`, `--porcelain`)).not.toContain(`detached`)
   }))
 

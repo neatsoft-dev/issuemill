@@ -138,7 +138,7 @@ export async function askSignedIn(
  * Runs `argv` in `cwd` with only `env` set ({@link reviewEnv} by default), and answers its code
  * and output.
  */
-async function answer(
+export async function answer(
   argv: string[],
   cwd: string,
   timeoutMs: number,

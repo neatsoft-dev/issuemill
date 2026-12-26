@@ -195,6 +195,22 @@ Deno.test(`a run on another group's account counts against its project's group, 
   })
 })
 
+Deno.test(`a run started before the engine's midnight does not count toward today's limit`, async () => {
+  await withSchema(async (sql, app) => {
+    const { mine } = await twoGroups(sql)
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${mine}`
+    await runToday(sql, `acme/shop#1`, 5)
+    const held = `group ${ENGINE_GROUP} spent $5.00 today, its $5 daily limit`
+    expect((await readGroupHolds(app, NOW)).get(`shop`)).toBe(held)
+    expect(await readAccountGroupHold(app, `neatsoft`, NOW)).toBe(held)
+
+    // 23:59 the day before in the tests' zone, UTC+7: only 17 hours before NOW.
+    await sql`UPDATE runs SET started_at = '2026-11-27T16:59:00Z'`
+    expect((await readGroupHolds(app, NOW)).has(`shop`)).toBe(false)
+    expect(await readAccountGroupHold(app, `neatsoft`, NOW)).toBeNull()
+  })
+})
+
 Deno.test(`a project moved to another group mid-day takes its earlier spend with it`, async () => {
   await withSchema(async (sql, app) => {
     const { mine, other } = await twoGroups(sql)
