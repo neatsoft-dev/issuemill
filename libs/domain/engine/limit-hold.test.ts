@@ -1,6 +1,16 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { type LimitClues, limitHoldUntil, nextWeeklyReset, WEEK_MS } from "./limit-hold.ts"
+import {
+  holdRefilled,
+  type LimitClues,
+  limitHoldUntil,
+  type LimitSnapshot,
+  type LimitWindow,
+  nextWeeklyReset,
+  type PlanLimits,
+  WEEK_MS,
+  WEEKLY_MINUTES,
+} from "./limit-hold.ts"
 
 const RESET = new Date(`2026-11-20T09:00:00.000Z`)
 /** `days` whole days into the window that ends at `RESET`. */
@@ -63,4 +73,82 @@ describe(`An account's next weekly reset`, () => {
     expect(nextWeeklyReset(RESET, later)).toEqual(new Date(RESET.getTime() + 3 * WEEK_MS))
     expect(nextWeeklyReset(null, into(2))).toBeNull()
   })
+})
+
+describe(`Whether a plan's limits, read again, show its held allowance refilled`, () => {
+  const now = into(2)
+  const until = RESET
+  const at = (minutes: number) => new Date(until.getTime() + minutes * 60_000)
+  const later = at(6 * 24 * 60)
+  const hourAhead = new Date(now.getTime() + 3_600_000)
+  const weekly = (percent: number, resetsAt: Date | null = later): LimitWindow => ({
+    percent,
+    durationMins: WEEKLY_MINUTES,
+    resetsAt,
+  })
+  const session = (percent: number, resetsAt: Date | null = hourAhead): LimitWindow => ({
+    percent,
+    durationMins: 300,
+    resetsAt,
+  })
+  const snapshot = (...windows: LimitWindow[]): LimitSnapshot => ({
+    windows,
+    limitReached: false,
+    spendControlReached: false,
+  })
+  const limits = (main: LimitSnapshot, extra: Partial<PlanLimits> = {}): PlanLimits => ({
+    ordinaryUsageAllowed: true,
+    main,
+    others: [],
+    ...extra,
+  })
+  const fresh = snapshot(weekly(0))
+
+  const cases: [string, PlanLimits, boolean][] = [
+    [`1: an empty weekly window that resets later`, limits(fresh), true],
+    [`2: and a part-used session window`, limits(snapshot(weekly(0), session(40))), true],
+    [`3: a weekly reset equal to the hold's end`, limits(snapshot(weekly(3, until))), false],
+    [`3: a weekly reset 3 s after the hold's end`, limits(snapshot(weekly(3, at(0.05)))), false],
+    [`3: a weekly reset 2 min after the hold's end`, limits(snapshot(weekly(3, at(2)))), false],
+    [`3: a weekly reset 2 min before the hold's end`, limits(snapshot(weekly(3, at(-2)))), false],
+    [`4: a weekly reset before the hold's end`, limits(snapshot(weekly(0, at(-60)))), false],
+    [`5: a full weekly window`, limits(snapshot(weekly(100))), false],
+    [`6: a full session window`, limits(snapshot(weekly(0), session(100))), false],
+    [
+      `7: a session window that resets at the hold's end`,
+      limits(snapshot(weekly(0), session(10, at(1)))),
+      false,
+    ],
+    [`8: a window with no reset`, limits(snapshot(weekly(0), session(0, null))), false],
+    [`8: a window whose reset passed`, limits(snapshot(weekly(0), session(0, now))), false],
+    [`9: no window at all`, limits(snapshot()), false],
+    [`9: only a session window`, limits(snapshot(session(0, later))), false],
+    [`10: a limit reached`, limits({ ...fresh, limitReached: true }), false],
+    [
+      `10: a limit reached in another snapshot`,
+      limits(fresh, { others: [{ ...snapshot(), limitReached: true }] }),
+      false,
+    ],
+    [`11: spend control reached`, limits({ ...fresh, spendControlReached: true }), false],
+    [
+      `11: spend control reached in another snapshot`,
+      limits(fresh, { others: [{ ...snapshot(), spendControlReached: true }] }),
+      false,
+    ],
+    [`12: ordinary use refused`, limits(fresh, { ordinaryUsageAllowed: false }), false],
+    [`13: ordinary use not said`, limits(fresh, { ordinaryUsageAllowed: null }), false],
+    [`14: another limit full`, limits(fresh, { others: [snapshot(weekly(100))] }), false],
+    [`15: another limit with no window`, limits(fresh, { others: [snapshot()] }), true],
+    [
+      `16: a full window of unknown length`,
+      limits(snapshot(weekly(0), { percent: 100, durationMins: null, resetsAt: later })),
+      false,
+    ],
+    [`17: a weekly window at 99%`, limits(snapshot(weekly(99))), true],
+  ]
+  for (const [name, read, lifted] of cases) {
+    it(`${lifted ? `lifts` : `keeps`} the hold, row ${name}`, () => {
+      expect(holdRefilled(read, until, now)).toBe(lifted)
+    })
+  }
 })

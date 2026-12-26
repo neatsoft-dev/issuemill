@@ -6,7 +6,8 @@
  * SIGTERM, then ends the pass before its next phase and closes the pool. It is the only engine
  * command that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it
  * may run `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's
- * unit, the named Claude launcher for usage (`usage-reader.ts`), `git` and `deno`, which bump an app's
+ * unit, the named Claude launcher for usage (`usage-reader.ts`), `codex app-server` under `timeout`
+ * for the limits of a held Codex account (`codex-hold-recheck.ts`), `git` and `deno`, which bump an app's
  * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
  * (`merge-main.ts`), both in `~/.local/state/issuemill/pins`, where a recorded release's
  * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and its
@@ -54,6 +55,8 @@ import {
   type GitHub,
   giveBackItem,
   giveBackParked,
+  holdRecheck,
+  holdStore,
   hostLibraryUpgradeDeps,
   hostSeedSyncDeps,
   hostTickOutage,
@@ -70,6 +73,7 @@ import {
   readParked,
   readRelations,
   readSignals,
+  recheckedPoll,
   releaseBumper,
   releasePublisher,
   releaseResolver,
@@ -89,7 +93,8 @@ import {
 } from "../../libs/server/engine-queue/+lib.ts"
 import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
 import { claudeCommand } from "../../libs/domain/engine/account.ts"
-import { claudeAgent, offeredAccounts } from "../../libs/server/engine-runs/agent.ts"
+import { claudeAgent, codexAgent, offeredAccounts } from "../../libs/server/engine-runs/agent.ts"
+import { type AppServer, readRateLimits } from "../../libs/server/engine-runs/codex-rate-limits.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { pushDueAsks } from "../../libs/server/engine-asks/+lib.ts"
@@ -137,6 +142,53 @@ export const usageRun =
       cwd: `/`,
       clearEnv: true,
     })
+  }
+
+/** How long `codex app-server` may live, should the read of its limits not end it first. */
+const APP_SERVER_LIMIT_S = 20
+
+/** Starts a program with piped stdin and stdout and its stderr dropped. */
+export type SpawnPiped = (
+  command: string,
+  options: { args: string[]; env: Record<string, string>; clearEnv: true; cwd: string },
+) => Deno.ChildProcess
+
+const spawnPiped: SpawnPiped = (command, options) =>
+  new Deno.Command(command, { ...options, stdin: `piped`, stdout: `piped`, stderr: `null` }).spawn()
+
+/**
+ * `codex app-server` on `account`'s sign-in, for the read of its plan limits
+ * (`codex-rate-limits.ts`), with only the engine's kept variables of `env` and `CODEX_HOME`. Started
+ * through `timeout`, which leads a process group of its own and ends all of it: `codex` is a
+ * launcher with a child of its own.
+ */
+export const codexAppServer =
+  (env: EnvReader, spawn = spawnPiped) => async (account: string): Promise<AppServer> => {
+    const home = env.get(`HOME`)
+    if (!home) throw new DiagnosticError(`no sign-in: HOME is not set`)
+    const { signIn } = await codexAgent.readSignIn(hostAccountFiles, home, account)
+    if (signIn === null) throw new DiagnosticError(`no sign-in`)
+    const child = spawn(`timeout`, {
+      args: [`--kill-after=5`, `${APP_SERVER_LIMIT_S}`, `codex`, `app-server`],
+      env: { ...keptEnv(env), ...codexAgent.signInEnv(signIn) },
+      clearEnv: true,
+      cwd: `/`,
+    })
+    const stdin = child.stdin.getWriter()
+    return {
+      write: (line) => stdin.write(new TextEncoder().encode(`${line}\n`)),
+      output: child.stdout,
+      close: async () => {
+        // Fails when the child is gone already, which is what is wanted.
+        await stdin.close().catch(() => {})
+        try {
+          child.kill(`SIGTERM`)
+        } catch {
+          // It ended by itself.
+        }
+        await child.status
+      },
+    }
   }
 
 /** How long the read of the old engine's state may take. */
@@ -328,6 +380,12 @@ export async function main(signal: AbortSignal): Promise<number> {
       store: usageStore(sql),
       now: () => new Date(),
     })
+    const recheckHolds = holdRecheck({
+      read: (account) => readRateLimits(() => codexAppServer(processEnv)(account)),
+      store: holdStore(sql),
+      now: () => new Date(),
+      log: console.error,
+    })
     const exec = (argv: string[], { signal }: { signal: AbortSignal }) =>
       runCommand(argv, { signal })
     const runs = runsDir(processEnv)
@@ -365,7 +423,11 @@ export async function main(signal: AbortSignal): Promise<number> {
             signal,
           }),
       },
-      refreshUsage: usagePoll({ record: recordAccounts, refresh, log: console.error }),
+      refreshUsage: recheckedPoll(
+        usagePoll({ record: recordAccounts, refresh, log: console.error }),
+        recheckHolds,
+        console.error,
+      ),
       pushes,
       outage,
       read: () => readSignals(sql),

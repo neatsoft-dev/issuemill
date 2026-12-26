@@ -6,7 +6,9 @@ import { fromFileUrl, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import type postgres from "postgres"
 import { agyOnPath, hostAccountFiles, hostEngineDeps, hostFiles } from "./engine-run.ts"
-import { usageRun } from "./engine-dispatch.ts"
+import { codexAppServer, type SpawnPiped, usageRun } from "./engine-dispatch.ts"
+import { readRateLimits } from "../../libs/server/engine-runs/codex-rate-limits.ts"
+import { delay } from "@std/async/delay"
 import { readAccountUsage } from "../../libs/server/engine-queue/usage-reader.ts"
 
 /** The `env` binary every Debian image, CI's `denoland/deno` included, has at this path. */
@@ -232,5 +234,78 @@ Deno.test(`agy discovery skips non-executable files on PATH`, async () => {
     expect(await agyOnPath(`/missing:${dir}`)).toBe(allowed.success)
     await Deno.chmod(path, 0o700)
     expect(await agyOnPath(`/missing:${dir}`)).toBe(true)
+  })
+})
+
+/**
+ * A stand-in for `codex`: it notes its environment and its processes, answers the two requests and
+ * then, unlike the real one, stays. Each process ends by itself after {@link OWN_END_S}.
+ */
+const FAKE_CODEX = `#!/bin/sh
+[ "$1" = app-server ] || exit 1
+tr '\\0' '\\n' < /proc/$$/environ > "$CODEX_HOME/env"
+sleep ${OWN_END_S} &
+echo "$$ $!" > "$CODEX_HOME/pids"
+read -r initialize
+echo '{"id":1,"result":{}}'
+read -r initialized
+read -r request
+echo '{"id":2,"result":{"rateLimits":{"secondary":{"usedPercent":1,"windowDurationMins":10080}}}}'
+wait
+`
+
+/** Whether process `pid` still exists. */
+const running = async (pid: string) =>
+  (await runCommand([`/usr/bin/test`, `-d`, `/proc/${pid}`])).success
+
+/** Starts what the engine would, through `env`, which this test may run, after checking it. */
+const throughEnv: SpawnPiped = (command, options) => {
+  expect([command, ...options.args]).toEqual([
+    `timeout`,
+    `--kill-after=5`,
+    `20`,
+    `codex`,
+    `app-server`,
+  ])
+  expect(options.cwd).toBe(`/`)
+  return new Deno.Command(ENV_BIN, {
+    ...options,
+    args: [command, ...options.args],
+    stdin: `piped`,
+    stdout: `piped`,
+    stderr: `null`,
+  }).spawn()
+}
+
+Deno.test(`the limits read runs codex app-server with its CODEX_HOME and no API key, and ends it all`, async () => {
+  await inTempDir(async (home) => {
+    const signIn = join(home, `.config/codex-personal`)
+    await Deno.mkdir(signIn, { recursive: true })
+    await Deno.writeTextFile(join(signIn, `auth.json`), `{}`)
+    await Deno.writeTextFile(join(home, `codex`), FAKE_CODEX, { mode: 0o700 })
+    // No real `codex` is on this PATH.
+    const PATH = `${home}:/usr/bin:/bin`
+    const env = { get: (name: string) => ({ HOME: home, PATH, OPENAI_API_KEY: `sk-fake` })[name] }
+    await withApiKey(async () => {
+      const read = await readRateLimits(() => codexAppServer(env, throughEnv)(`personal`))
+      expect(read.success && read.output.reading.weekly?.percent).toBe(1)
+    })
+    const set = await Deno.readTextFile(join(signIn, `env`))
+    expect(names(set).sort()).toEqual([`CODEX_HOME`, `HOME`, `PATH`])
+    expect(set).toContain(`CODEX_HOME=${signIn}\n`)
+    const pids = (await Deno.readTextFile(join(signIn, `pids`))).trim().split(` `)
+    expect(pids).toHaveLength(2)
+    // The launcher's own child is reaped by another process, so it may take a moment.
+    for (const pid of pids) {
+      for (let tries = 0; tries < 100 && await running(pid); tries++) await delay(20)
+      expect(await running(pid)).toBe(false)
+    }
+  })
+})
+
+Deno.test(`the limits read of an account without a sign-in starts nothing`, async () => {
+  await inTempDir(async (home) => {
+    const env = { get: (name: string) => ({ HOME: home, PATH: `/usr/bin:/bin` })[name] }
+    await expect(codexAppServer(env)(`personal`)).rejects.toThrow(`no sign-in`)
   })
 })

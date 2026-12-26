@@ -993,12 +993,31 @@ session's own percent. Otherwise, with the weekly window at 100%, no reading or 
 ahead, it lasts until the next weekly reset (the reading's `engine_usage.weekly_resets_at`, else
 the one the run's earlier events named), else one hour. It never lasts longer than a week
 (`libs/domain/engine/limit-hold.ts`). The hold is one row per account in
-`engine_account_holds`, replaced by the next refusal, which never shortens a hold still running.
+`engine_account_holds`, replaced by the next refusal, which never shortens a hold still running (only
+a refilled Codex allowance lifts one early, below).
 The item the run claimed goes back to `queued` with no attempt counted, and the run counts toward
 no failure hold. Two failed lead runs in a row hold their account in the same table, with its
 `failures_wait_ms` set ([engine-pause.md](engine-pause.md#a-failing-account-is-held)); a refusal
 that ends later turns such a hold into its own. The Limits page shows the hold, which of the two it
 is and its end under the account.
+
+A Codex hold can also be lifted early, since OpenAI may give the weekly allowance back before the
+reset the hold waits for (spy4x/ringmaster#2461). On its poll, after the usage pings, the
+dispatcher reads the plan limits of one held Codex account through the `account/rateLimits/read`
+request of `codex app-server`, which starts no thread and no turn and so costs no allowance. It
+reads only a usage-limit hold that ends more than an hour after it was set, of an account the owner
+has not paused: never a failure or a sign-in hold. Each account is read at most once in 10 minutes,
+and one account a poll. The hold is lifted only when the answer says ordinary use is allowed (a
+missing answer keeps the hold), its main limit has a weekly window that resets more than 2 minutes
+after the hold's end, and nothing in it says otherwise: no window full, without a future reset or
+ending with the hold, and no limit or spend control reached (`holdRefilled` in
+`libs/domain/engine/limit-hold.ts`). A hold that waits for the five-hour window also ends when the
+answer allows use and no longer lists that window. The hold is removed
+only if it is still the one read before the request, and the reading is then stored as the account's
+usage. It logs `dispatcher: <account>: Codex refilled its allowance; its hold until <time> is
+lifted`. A failed read keeps the hold and logs `dispatcher: Codex hold not rechecked: <account>:
+<reason>`. `codex` is started through `timeout`, which ends it after 20 seconds, or 25 when it
+ignores the first signal.
 
 A refusal of the sign-in (HTTP 401 or 403, spy4x/issuemill#1717) holds its account the same way,
 with `engine_account_holds.sign_in` set and an end of one hour from the refusal, whatever the

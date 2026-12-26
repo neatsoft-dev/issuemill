@@ -258,6 +258,7 @@ export {
   usageRefresher,
   usageStore,
 } from "./usage-reader.ts"
+export { holdRecheck, holdStore, recheckedPoll } from "./codex-hold-recheck.ts"
 export {
   type ConditionHost,
   type ConditionReads,

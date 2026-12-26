@@ -7,7 +7,7 @@
  * @module
  */
 import { type } from "arktype"
-import { AccountName, RunMode } from "@domain/engine"
+import { AccountName, RunMode, WEEKLY_MINUTES } from "@domain/engine"
 import type { AccountFilesPort } from "./account-token.ts"
 import { RESULT_JSON_SCHEMA, type RunOutcome, toOutcome } from "./answer.ts"
 import { hookSettings } from "./claude-args.ts"
@@ -722,9 +722,14 @@ const TokenCount = type({
   },
 })
 
+/** One window of a reading: its percent may pass 100 and is capped there; `seconds` is Unix time. */
+export const usageWindow = (percent: number, seconds?: number | null): UsageWindow => ({
+  percent: Math.min(100, Math.round(percent)),
+  resetsAt: seconds ? new Date(seconds * 1000) : null,
+})
+
 /** The windows Codex's plans have, by length in minutes: five hours and one week. */
-const SESSION_MINUTES = 300
-const WEEKLY_MINUTES = 10080
+export const SESSION_MINUTES = 300
 
 /**
  * The reading the newest `token_count` with limits in session-file `lines` holds, or `null`. A
@@ -741,10 +746,7 @@ export function readTokenCount(lines: readonly string[]): UsageReading | null {
     const next: UsageReading = { session: null, weekly: null }
     for (const window of [primary, secondary]) {
       if (!window) continue
-      const value: UsageWindow = {
-        percent: Math.min(100, Math.round(window.used_percent)),
-        resetsAt: window.resets_at ? new Date(window.resets_at * 1000) : null,
-      }
+      const value = usageWindow(window.used_percent, window.resets_at)
       if (window.window_minutes === SESSION_MINUTES) next.session = value
       if (window.window_minutes === WEEKLY_MINUTES) next.weekly = value
     }

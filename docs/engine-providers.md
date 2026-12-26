@@ -170,7 +170,9 @@ newest day folders for that file, reads its last 256 KiB and stores the newest `
 windows as the account's usage: the 300-minute window as the session, the 10,080-minute one as the
 week, each capped at 100 percent. A run refused at the plan's limit (a failure in the words "usage
 limit" or "hit your … limit") ends `limited` and holds its account until the reset that reading
-shows.
+shows. While such a hold lasts, the dispatcher reads the plan limits again through
+`codex app-server`'s `account/rateLimits/read` and lifts the hold when they show a refill
+([engine queue](engine-queue.md#a-refusal-at-the-usage-limit)).
 
 ### Unconfirmed
 
@@ -186,6 +188,9 @@ shows.
 - Whether `cached_input_tokens` is part of `input_tokens` and reasoning part of `output_tokens`, as
   in OpenAI's API usage; and how `cache_write_input_tokens` is billed (the estimate ignores it).
 - The exact words of the usage-limit error.
+- What `account/rateLimits/read` of `codex app-server` answers on a live account: its shape is taken
+  from Codex's source (rust-v0.179.0) and is unchecked, since runs may not call Codex. If it leaves
+  out `ordinaryUsageAllowed`, no hold is lifted early.
 - Whether `token_count`'s `primary` and `secondary` keep their order; the engine places each by its
   `window_minutes`.
 
