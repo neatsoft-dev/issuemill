@@ -418,11 +418,15 @@ Deno.test("needs_me answers Now's waiting rows, oldest first, without the old en
       rows: [ACTION_ROW, DECISION_ROW, BLOCKED_ROW, QUESTION_ROW],
       checkedAt: "2026-11-12T09:30:00.000Z",
       failures: [{ repo: "acme/shop", at: "2026-11-12T09:00:00.000Z", error: "HTTP 502" }],
+      signIns: [],
+      heldGroups: [],
     })
     expect(await tool(secret, "needs_me", { project: "seed" })).toEqual({
       rows: [ACTION_ROW, BLOCKED_ROW, QUESTION_ROW],
       checkedAt: "2026-11-12T09:30:00.000Z",
       failures: [],
+      signIns: [],
+      heldGroups: [],
     })
   })
 })

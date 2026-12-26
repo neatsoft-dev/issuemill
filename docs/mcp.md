@@ -153,7 +153,7 @@ How approvals and credentials are kept: [Approved apps](token-api.md#approved-ap
 | `list_runs` | `project`, `status`, `since`, `until` (ISO times), `limit` 1–100 | Runs newest first, 20 by default, each with its cost as `costMicros`, millionths of a dollar; `since` and `until` bound the start, `until` excluded     |
 | `get_run`   | `id`                                                             | One run, its timeline events and its result: `summary`, `needsOwner`, `decision` and `prs`  |
 | `queue`     | `project`, `limit` 1–200                                         | Counts by status, the open `total` and the first 50 open items by default, blocked first by rank |
-| `needs_me`  | `project`                                                        | Open asks and the blocked items no open ask of their run covers, oldest first, without the ones answered on Now ([engine-asks.md](engine-asks.md#answers-to-needs-you)) |
+| `needs_me`  | `project`                                                        | Open asks and the blocked items no open ask of their run covers, oldest first, without the ones answered on Now ([engine-asks.md](engine-asks.md#answers-to-needs-you)); also expired sign-ins as `signIns` and groups held by their daily limit as `heldGroups` |
 | `spend`     | `since`, `until` (`YYYY-MM-DD`, at most 366 days)                | Cost by day and by project, and today's total, as `micros`, `totalMicros` and `today.micros`, millionths of a dollar |
 
 Every argument is optional but `get_run`'s `id`. A day is local midnight to local midnight in
@@ -180,6 +180,15 @@ and `source`, why the planner queued it: `p1`, `p1-tooling`, `tooling`, `milesto
 ([engine-queue.md](engine-queue.md)).
 In `needs_me`, only a decision carries options; any other ask, a GitHub question included, has
 none and asks for text, as on Now.
+
+`needs_me` also answers the two holds Now counts, which stop new runs. `signIns` lists each account
+held because its sign-in expired, when a run without an issue found it, with that run's `id` and
+`name` (`get_run` reads it). You see one only when you see both the account and the run. The hold
+ends after an hour and the next run tries again, so it returns until someone signs in; a later
+successful run on the account also removes it. `heldGroups` lists each of your groups held by its
+daily limit, until the next day or a higher limit, with `limitUsd` in whole dollars and
+`todayMicros`, today's spend. A limit of 0 is not listed, as on Now. With `project`, both keep only
+the account and group that project runs on, so a project of no group gets two empty lists.
 
 ## Who gets in
 

@@ -14,10 +14,13 @@ import {
   type DecisionChoice,
   type EngineQueue,
   type EngineWaiting,
+  type GroupLimit,
   projectOf,
+  type SignInHold,
   type WaitingFailure,
 } from "@domain/engine"
 import { readQueue } from "@server/engine-overview/queue.ts"
+import { readSignIns } from "@server/engine-overview/sign-ins.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import {
   getRun,
@@ -32,6 +35,8 @@ import {
 import { engineTimeZone } from "@server/engine-settings/install.ts"
 import {
   type GroupScope,
+  inScope,
+  readHeldGroups,
   readProjectGroups,
   readRunScope,
   readTokenScope,
@@ -61,21 +66,32 @@ export interface NeedsMeRow {
   ask: { id: string; options: DecisionChoice[]; context: string } | null
 }
 
-/** What `needs_me` answers: the rows not answered on Now, and how fresh the GitHub part is. */
+/**
+ * What `needs_me` answers: the rows not answered on Now, how fresh the GitHub part is, and the
+ * live sign-in holds and held groups, which stop new runs.
+ */
 export interface NeedsMe {
   rows: NeedsMeRow[]
   /** The newest GitHub check of the projects shown; `null` when none was made. */
   checkedAt: string | null
   failures: WaitingFailure[]
+  /** Live sign-in holds of runs without an issue, as Now lists them; `id` is the run's. */
+  signIns: SignInHold[]
+  /** Groups held by their daily limit, as Now lists them. */
+  heldGroups: GroupLimit[]
 }
 
 /**
  * Now's "Needs you" rows (`readWaiting`) as `needs_me` answers them: a row with a live answer is
  * left out, since it waits no longer (Undo lists it again), and an ask's id, options and context
- * move under `ask`.
+ * move under `ask`. `stops` passes through.
  */
-export function needsMe(waiting: EngineWaiting): NeedsMe {
+export function needsMe(
+  waiting: EngineWaiting,
+  stops: Pick<NeedsMe, "signIns" | "heldGroups">,
+): NeedsMe {
   return {
+    ...stops,
     rows: waiting.rows.flatMap((row) =>
       row.answer !== null ? [] : [{
         project: row.project,
@@ -114,8 +130,9 @@ export interface EngineReader {
  * of the projects of those groups, as Now and the Spend page read them (`projectScope`). The queue
  * and the waiting rows are Now's reads, so the tools and Now answer by one rule. In the runs, the
  * queue and the waiting rows, an issue of a project `scope` does not see is cut by each one's own
- * project ({@link issueScope}), as Now and a run's page cut it. One run's text is read by the run
- * page's rule, for person `viewerId` ({@link readRunTextScope}).
+ * project ({@link issueScope}), as Now and a run's page cut it. `needs_me`'s sign-ins and held
+ * groups are those Now lists for `scope`, read at `now`.
+ * One run's text follows the run page's rule for person `viewerId` ({@link readRunTextScope}).
  */
 function engineReader(
   sql: postgres.Sql,
@@ -131,6 +148,20 @@ function engineReader(
     return {
       sees: projectScope(scope, groups).sees,
       from: (own: string) => issueScope(scope, groups, names, own),
+    }
+  }
+  /** The sign-ins and held groups `scope` sees; with `project`, only its account's and group's. */
+  const stops = async (project: string | null) => {
+    const at = now()
+    const groups = await readProjectGroups(sql)
+    const signIns = await readSignIns(sql, at, scope, groups)
+    const heldGroups = (await readHeldGroups(sql, at)).filter((group) => inScope(scope, group.id))
+    if (project === null) return { signIns, heldGroups }
+    // A project's account is in its group, so the filters above already hide an unseen one.
+    const own = groups.get(project)
+    return {
+      signIns: signIns.filter((signIn) => signIn.account === own?.account),
+      heldGroups: heldGroups.filter((group) => group.id === own?.group.id),
     }
   }
   return {
@@ -154,10 +185,10 @@ function engineReader(
     waiting: async (project) => {
       const { sees, from } = await viewer()
       const waiting = await readWaiting(sql, project, sees)
-      return needsMe({
-        ...waiting,
-        rows: waiting.rows.map((row) => cutRow(row, from(row.project))),
-      })
+      return needsMe(
+        { ...waiting, rows: waiting.rows.map((row) => cutRow(row, from(row.project))) },
+        await stops(project),
+      )
     },
     today: () => localDayOf(sql, now()),
     spend: async (since, until) => readRunSpend(sql, since, until, await sees()),
@@ -233,7 +264,10 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     `unblock:<issue> or unfinished). Optional project and limit 1 to 200 (default ${QUEUE_DEFAULT}). ` +
     `The total counts all matching open items before the limit.`,
   needs_me: `What waits on the owner, oldest first: open asks, and blocked queue items no ` +
-    `open ask of their run covers, without the ones answered on Now. Optional project.`,
+    `open ask of their run covers, without the ones answered on Now. Also what holds new ` +
+    `runs now: accounts whose sign-in expired, found by a run without an issue (signIns; retried ` +
+    `after an hour, refused again until someone signs in), and groups at their daily limit ` +
+    `(heldGroups; until the next day or a higher limit). Optional project.`,
   spend:
     `What runs cost, by local day (in the engine's zone) and by project, from since to until ` +
     `(YYYY-MM-DD, both included, default today, at most ${SPEND_DAYS_MAX} days), and today's ` +

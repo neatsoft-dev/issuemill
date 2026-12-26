@@ -64,7 +64,8 @@ function fakeReader() {
       calls.push(`queue ${project} ${limit}`), Promise.resolve({ counts: {}, open: [] })
     ),
     waiting: (project) => (
-      calls.push(`waiting ${project}`), Promise.resolve({ rows: [], checkedAt: null, failures: [] })
+      calls.push(`waiting ${project}`),
+        Promise.resolve({ rows: [], checkedAt: null, failures: [], signIns: [], heldGroups: [] })
     ),
     today: () => (calls.push(`today`), Promise.resolve(`2026-11-12`)),
     spend: (since, until) => {
@@ -325,6 +326,8 @@ describe("MCP route", () => {
         rows: [],
         checkedAt: null,
         failures: [],
+        signIns: [],
+        heldGroups: [],
       })
       expect(calls).toEqual([`getRun ${RUN_ID}`, `queue null 50`, `waiting seed`])
     })

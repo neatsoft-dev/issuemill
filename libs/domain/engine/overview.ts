@@ -6,6 +6,13 @@ import type { Priorities } from "./priorities.ts"
 import type { Provider } from "./provider.ts"
 import type { RunMode } from "./run-mode.ts"
 
+/** An account whose sign-in expired: the run that raised its hold, by the run's id and name. */
+export interface SignInHold {
+  id: string
+  account: string
+  name: string
+}
+
 /**
  * What Now shows, as `GET /api/engine/overview` answers it, or one project's page, as
  * `GET /api/engine/projects/:name` does. Times are ISO strings. The admin app reads more
@@ -32,7 +39,7 @@ export interface EngineOverview {
   /** The engine's state; `null` on a project's page. */
   banner: OverviewBanner | null
   /** One live sign-in hold per visible account, linked to the job that raised it. */
-  signIns?: { id: string; account: string; name: string }[]
+  signIns?: SignInHold[]
   /**
    * The groups that stand still now, oldest first; absent on a project's page, in the admin app's
    * overview and from an older server.

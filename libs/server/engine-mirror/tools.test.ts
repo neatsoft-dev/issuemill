@@ -45,7 +45,10 @@ const BLOCKED: BlockedRecord = {
 
 /** Now's rows for the asks and blocked items, through `waitingRows`, as `needs_me` answers them. */
 const answer = (asks: AskRecord[], blocked: BlockedRecord[] = [], answers: AnswerRecord[] = []) =>
-  needsMe({ rows: waitingRows(asks, blocked, [], answers), checkedAt: null, failures: [] }).rows
+  needsMe(
+    { rows: waitingRows(asks, blocked, [], answers), checkedAt: null, failures: [] },
+    { signIns: [], heldGroups: [] },
+  ).rows
 
 describe(`needsMe`, () => {
   it(`puts a decision's id, options and context under ask, with an empty reason`, () => {
@@ -119,9 +122,14 @@ describe(`needsMe`, () => {
     ])
   })
 
-  it(`keeps the GitHub check's time and failures`, () => {
+  it(`keeps the GitHub check's time and failures, the sign-ins and the held groups`, () => {
     const failures = [{ repo: `spy4x/seed`, at: at(1).toISOString(), error: `HTTP 502` }]
-    expect(needsMe({ rows: [], checkedAt: at(2).toISOString(), failures })).toEqual({
+    const stops = {
+      signIns: [{ id: RUN, account: `own`, name: `Weekly kit` }],
+      heldGroups: [{ id: RUN, name: `Shop`, limitUsd: 5, todayMicros: 5_000_000 }],
+    }
+    expect(needsMe({ rows: [], checkedAt: at(2).toISOString(), failures }, stops)).toEqual({
+      ...stops,
       rows: [],
       checkedAt: at(2).toISOString(),
       failures,
@@ -138,7 +146,8 @@ function fakeReader() {
     queue: (project, limit) => (
       reads.push({ project, limit }), Promise.resolve({ counts: {}, open: [] })
     ),
-    waiting: () => Promise.resolve({ rows: [], checkedAt: null, failures: [] }),
+    waiting: () =>
+      Promise.resolve({ rows: [], checkedAt: null, failures: [], signIns: [], heldGroups: [] }),
     today: () => Promise.resolve(`2026-11-12`),
     spend: (
       since,

@@ -3,7 +3,8 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { callTool, type NeedsMe, tokenReader } from "@server/engine-mirror/tools.ts"
-import { RunEventKind } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { readEngineOverview, viewerOverview } from "@server/engine-overview/read-overview.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
@@ -301,7 +302,13 @@ Deno.test(`naming another group's project answers an empty result, never an erro
     expect((await as(`list_runs`)).runs).toEqual([])
     expect(await as(`queue`)).toEqual({ counts: {}, open: [], total: 0 })
     const needsMe = await as(`needs_me`)
-    expect(needsMe).toEqual({ rows: [], checkedAt: null, failures: [] })
+    expect(needsMe).toEqual({
+      rows: [],
+      checkedAt: null,
+      failures: [],
+      signIns: [],
+      heldGroups: [],
+    })
   })
 })
 
@@ -342,7 +349,7 @@ Deno.test(`a group token gets another group's run as a missing id and another gr
     expect((await as(`list_runs`, { project: `site` })).runs).toEqual([])
     expect(await as(`queue`, { project: `site` })).toEqual({ counts: {}, open: [], total: 0 })
     expect(await as(`needs_me`, { project: `site` }))
-      .toEqual({ rows: [], checkedAt: null, failures: [] })
+      .toEqual({ rows: [], checkedAt: null, failures: [], signIns: [], heldGroups: [] })
   })
 })
 
@@ -522,6 +529,8 @@ Deno.test(`needs_me hides another group's issues in every field of a row`, async
         ],
         checkedAt: `2026-11-13T09:00:00.000Z`,
         failures: [{ repo: `acme/shop`, at: `2026-11-13T09:00:00.000Z`, error: `HTTP 502` }],
+        signIns: [],
+        heldGroups: [],
       })
       if (!all) namesNoSite(answer)
     }
@@ -673,5 +682,111 @@ Deno.test(`get_run hides another group's issues in a new-engine run of a project
       })
       if (!all) namesNoSite(answer)
     }
+  })
+})
+
+/** The runs whose expired sign-in holds `own` (G1) and `client` (G2). */
+const OWN_HOLD = `01a1ce00-0000-7000-8000-00000000000a`
+const CLIENT_HOLD = `01a1ce00-0000-7000-8000-00000000000b`
+
+/**
+ * {@link withWorld} with a live sign-in hold on `own` and `client`, a daily limit of $1 that both
+ * groups have reached, and `admin` in both groups.
+ */
+async function withStops(body: (world: World) => Promise<void>): Promise<void> {
+  await withWorld(async (world) => {
+    const { sql, admin } = world
+    const until = new Date(NOW.getTime() + 3_600_000)
+    for (const [id, account] of [[OWN_HOLD, `own`], [CLIENT_HOLD, `client`]]) {
+      await insertRun(sql, { ...RUN, id, account, name: `Kit of ${account}` })
+      await sql`UPDATE runs SET status = ${RunStatus.Limited}, ended_at = ${NOW} WHERE id = ${id}`
+      await sql`INSERT INTO engine_account_holds (account, until, run_id, sign_in)
+        VALUES (${account}, ${until}, ${id}, true)`
+    }
+    await sql`UPDATE group_daily_limits SET usd = 1`
+    await joinEngineGroup(sql, admin, await otherGroup(sql))
+    await body(world)
+  })
+}
+
+const OWN_SIGN_IN = { id: OWN_HOLD, account: `own`, name: `Kit of own` }
+const CLIENT_SIGN_IN = { id: CLIENT_HOLD, account: `client`, name: `Kit of client` }
+
+/** The sign-ins and held groups `needs_me` answers person `userId` of `role`. */
+async function stops(
+  app: postgres.Sql,
+  userId: number,
+  role: UserRole,
+  args: Record<string, unknown> = {},
+) {
+  const { signIns, heldGroups } = await asPerson(app, userId, role, `needs_me`, args)
+  return { signIns, heldGroups }
+}
+
+/** Both groups as held groups, G2 first by name. */
+async function held(sql: postgres.Sql) {
+  return {
+    client: { id: await otherGroup(sql), name: `Client`, limitUsd: 1, todayMicros: 2_000_000 },
+    engine: { id: await engineGroup(sql), name: `Engine tests`, limitUsd: 1, todayMicros: 1e6 },
+  }
+}
+
+Deno.test(`needs_me names the expired sign-ins and held groups of the groups its viewer sees, as Now does (#2248)`, async () => {
+  await withStops(async ({ sql, app, operator, loner, admin, lonerAdmin }) => {
+    const { client, engine } = await held(sql)
+    const none = { signIns: [], heldGroups: [] }
+    for (
+      const [id, role, expected] of [
+        [operator, UserRole.OPERATOR, { signIns: [OWN_SIGN_IN], heldGroups: [engine] }],
+        [admin, UserRole.ADMIN, {
+          signIns: [CLIENT_SIGN_IN, OWN_SIGN_IN],
+          heldGroups: [client, engine],
+        }],
+        [loner, UserRole.OPERATOR, none],
+        [lonerAdmin, UserRole.ADMIN, none],
+      ] as const
+    ) {
+      expect(await stops(app, id, role)).toEqual(expected)
+      const now = await viewerOverview(
+        app,
+        (rows, groups) => readEngineOverview(app, NOW, rows, groups),
+        { id, role },
+        NOW,
+      )
+      expect({ signIns: now?.signIns ?? [], heldGroups: now?.banner?.held }).toEqual(expected)
+    }
+  })
+})
+
+Deno.test(`needs_me with a project names only the account and group that project runs on (#2248)`, async () => {
+  await withStops(async ({ sql, app, operator, admin }) => {
+    const { client, engine } = await held(sql)
+    const of = (project: string) => stops(app, admin, UserRole.ADMIN, { project })
+    expect(await of(`shop`)).toEqual({ signIns: [OWN_SIGN_IN], heldGroups: [engine] })
+    expect(await of(`site`)).toEqual({ signIns: [CLIENT_SIGN_IN], heldGroups: [client] })
+    const none = { signIns: [], heldGroups: [] }
+    expect(await of(`notes`)).toEqual(none)
+    expect(await of(`nothing`)).toEqual(none)
+    expect(await stops(app, operator, UserRole.OPERATOR, { project: `site` })).toEqual(none)
+  })
+})
+
+Deno.test(`needs_me hides a visible account's sign-in when its run is another group's (#2248)`, async () => {
+  await withStops(async ({ sql, app, operator }) => {
+    const signIns = async () => (await stops(app, operator, UserRole.OPERATOR)).signIns
+    expect(await signIns()).toEqual([OWN_SIGN_IN])
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/site' WHERE id = ${OWN_HOLD}`
+    expect(await signIns()).toEqual([])
+  })
+})
+
+Deno.test(`needs_me leaves out an ended sign-in hold, a hold that asks no sign-in and a group below its limit (#2248)`, async () => {
+  await withStops(async ({ sql, app, admin }) => {
+    const { engine } = await held(sql)
+    await sql`UPDATE engine_account_holds SET until = ${NOW} WHERE account = 'own'`
+    await sql`UPDATE engine_account_holds SET sign_in = false WHERE account = 'client'`
+    await sql`UPDATE group_daily_limits SET usd = 1000
+      WHERE group_id = ${await otherGroup(sql)}`
+    expect(await stops(app, admin, UserRole.ADMIN)).toEqual({ signIns: [], heldGroups: [engine] })
   })
 })
