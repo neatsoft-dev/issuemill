@@ -167,6 +167,8 @@ export function createEngineChatStore(
   /** The draft's image, which stays while the person moves between chat pages, like its text. */
   const image = signal<ChatImageDraft | null>(null)
   const imageError = signal<Message | null>(null)
+  /** The question typed so far: one draft, kept while the person moves between chat pages. */
+  const draft = signal(``)
   /**
    * The upload in flight; `done` answers why it failed, `aborted` when it was cancelled or
    * replaced, or `null` once the image is stored.
@@ -463,6 +465,7 @@ export function createEngineChatStore(
     upload = null
     image.value = null
     imageError.value = null
+    draft.value = ``
     reads++
     target = null
     chat.value = null
@@ -490,6 +493,7 @@ export function createEngineChatStore(
     asked,
     image,
     imageError,
+    draft,
     attach,
     removeImage,
     isOpen,

@@ -1,7 +1,7 @@
 /**
- * A question recorded after the person moved to another chat page (spy4x/issuemill#2224), on the
- * chat pages in a happy-dom page. The command is swapped on the app's store; its reads are refused
- * by a stubbed `fetch`.
+ * The chat pages in a happy-dom page: a question recorded after the person moved to another chat
+ * page (spy4x/issuemill#2224), and the typed draft (spy4x/issuemill#2264). The command is swapped
+ * on the app's store; its reads are refused by a stubbed `fetch`.
  */
 import "@preact/signals"
 import { expect } from "@std/expect"
@@ -11,8 +11,10 @@ import { render } from "preact"
 import { act } from "preact/test-utils"
 import { Router } from "wouter-preact"
 import { memoryLocation } from "wouter-preact/memory-location"
+import type { EngineChat } from "@domain/engine"
 import { UserMFAStatus, UserRole } from "@domain/identity"
 import { type ChatSent, engineChatStore } from "../state/engine-chat.ts"
+import { engineReads } from "../state/engine-reads.ts"
 import { sessionState } from "../state/session.ts"
 import { ChatView, NewChatView } from "./ChatView.tsx"
 
@@ -136,6 +138,71 @@ function heldSend() {
 }
 
 const SENT = { chatId: A, turnId: TURN }
+
+/** Chat `A` with one answered question, so its page draws the follow-up form. */
+const answered = (): EngineChat => ({
+  now: `2026-11-29T10:05:00.000Z`,
+  id: A,
+  createdAt: `2026-11-29T10:00:00.000Z`,
+  context: `none`,
+  about: null,
+  turns: [{
+    id: TURN,
+    text: `Why so slow?`,
+    askedAt: `2026-11-29T10:00:00.000Z`,
+    image: null,
+    answer: {
+      runId: `01a1cd00-0000-7000-8000-0000000000a1`,
+      status: `done`,
+      startedAt: `2026-11-29T10:00:00.000Z`,
+      endedAt: `2026-11-29T10:02:00.000Z`,
+      costMicros: null,
+      text: `CI.`,
+      error: null,
+      tools: [],
+      unavailable: false,
+    },
+  }],
+})
+
+/** Shows chat `A`'s page holding `chat`, as its read would. */
+async function showChat(chat: EngineChat = answered()): Promise<void> {
+  await show(A)
+  await act(() => void (engineChatStore.chat.value = chat))
+}
+
+describe(`the question draft`, () => {
+  it(`is gone after sign-out and a new sign-in on the same tab`, async () => {
+    await show(null)
+    await type(`What did I spend?`)
+    await act(() => render(null, root))
+    engineReads.reset()
+    await show(null)
+    expect(field().value).toBe(``)
+  })
+
+  it(`moves with the person between a new chat's form and an open chat's`, async () => {
+    await show(null)
+    await type(`Half a question`)
+    await showChat()
+    expect(field().value).toBe(`Half a question`)
+    await type(`Half a question, and more`)
+    await show(null)
+    expect(field().value).toBe(`Half a question, and more`)
+  })
+
+  it(`does not draw the turns again while a follow-up is typed`, async () => {
+    const chat = answered()
+    let reads = 0
+    Object.defineProperty(chat.turns[0], `text`, { get: () => (reads++, `Why so slow?`) })
+    await showChat(chat)
+    const drawn = reads
+    expect(drawn).toBeGreaterThan(0)
+    await type(`And then?`)
+    expect(reads).toBe(drawn)
+    expect(field().value).toBe(`And then?`)
+  })
+})
 
 describe(`a question recorded after the person moved on`, () => {
   it(`opens the new chat while its new chat page is still open, and clears the draft`, async () => {

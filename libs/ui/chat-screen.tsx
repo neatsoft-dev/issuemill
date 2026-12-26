@@ -59,8 +59,11 @@ export interface ChatImageDraft {
 export interface ChatAskProps {
   /** Whether this person may ask: an administrator. Left false, the form is not drawn. */
   canAsk: boolean
-  /** The question typed so far. */
-  draft: string
+  /**
+   * The question typed so far. The app passes a signal, and only the form reads `.value`, so a key
+   * draws the form alone, not the turns.
+   */
+  draft: { readonly value: string }
   onDraft: (text: string) => void
   /** Asks the trimmed `text`; never called with an empty one. */
   onAsk: (text: string) => void
@@ -643,29 +646,7 @@ function Answer(
           </p>
         )
         : <p class="text-muted">{t.t(`Chat.noAnswer`)}</p>}
-      {answer.tools.length > 0
-        ? (
-          <details class="group/tools text-sm" data-e2e="chat-tools">
-            {/* The chevron stands in for the marker a flex summary loses, and turns when it opens. */}
-            <summary
-              class={`flex w-fit cursor-pointer items-center gap-1 ${TOUCH_HEIGHT} rounded-xs text-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus`}
-            >
-              {t.t(`Chat.tools`, { count: answer.tools.length })}
-              <IconChevronDown
-                aria-hidden="true"
-                class="size-4 shrink-0 transition-transform group-open/tools:rotate-180"
-              />
-            </summary>
-            <ol class="mt-2 flex flex-col gap-1 border-s border-subtle ps-3">
-              {answer.tools.map((tool, index) => (
-                <li key={`${tool.at}-${index}`} class="text-muted">
-                  <AgentText as="span" text={tool.detail} />
-                </li>
-              ))}
-            </ol>
-          </details>
-        )
-        : null}
+      {answer.tools.length > 0 ? <ToolCalls tools={answer.tools} /> : null}
       <p class="flex flex-wrap items-center gap-x-2 text-sm text-muted" data-e2e="chat-answer-meta">
         {answer.costMicros === null
           ? null
@@ -691,6 +672,41 @@ function Answer(
         </Link>
       </p>
     </>
+  )
+}
+
+/** An answer's tool calls, folded. The list is drawn only once it has been opened. */
+function ToolCalls({ tools }: { tools: ChatAnswer[`tools`] }): JSX.Element {
+  const t = useAppText()
+  const [opened, setOpened] = useState(false)
+  return (
+    <details
+      class="group/tools text-sm"
+      data-e2e="chat-tools"
+      onToggle={() => setOpened(true)}
+    >
+      {/* The chevron stands in for the marker a flex summary loses, and turns when it opens. */}
+      <summary
+        class={`flex w-fit cursor-pointer items-center gap-1 ${TOUCH_HEIGHT} rounded-xs text-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus`}
+      >
+        {t.t(`Chat.tools`, { count: tools.length })}
+        <IconChevronDown
+          aria-hidden="true"
+          class="size-4 shrink-0 transition-transform group-open/tools:rotate-180"
+        />
+      </summary>
+      {opened
+        ? (
+          <ol class="mt-2 flex flex-col gap-1 border-s border-subtle ps-3">
+            {tools.map((tool, index) => (
+              <li key={`${tool.at}-${index}`} class="text-muted">
+                <AgentText as="span" text={tool.detail} />
+              </li>
+            ))}
+          </ol>
+        )
+        : null}
+    </details>
   )
 }
 
@@ -793,7 +809,7 @@ function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): 
         submitting={t.t(`Chat.asking`)}
         empty={t.t(`Chat.empty`)}
         max={CHAT_TEXT_MAX}
-        draft={props.draft}
+        draft={props.draft.value}
         onDraft={props.onDraft}
         onSend={(question) => {
           setCancelled(false)

@@ -1,4 +1,3 @@
-import { signal } from "@preact/signals"
 import { useEffect } from "preact/hooks"
 import { Redirect, useLocation, useSearch } from "wouter-preact"
 import type { ChatContextName } from "@domain/engine"
@@ -8,9 +7,6 @@ import { CHAT_PATH, chatPath, newChatPath, runPath, SCREEN_PATHS } from "@ui/pro
 import { chatImagePath, engineChatStore } from "../state/engine-chat.ts"
 import { engineRunStore } from "../state/engine-run.ts"
 import { sessionState } from "../state/session.ts"
-
-/** The question typed so far: one draft, kept while the person moves between chat pages. */
-const draft = signal(``)
 
 /** A run's id from `?run=`: any UUID, as the API takes it; anything else is no run, so the context falls back to None. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -23,6 +19,7 @@ async function ask(text: string, navigate: (to: string) => void, isNew: boolean)
   const from = engineChatStore.openKey()
   const sent = await engineChatStore.send(text)
   if (!sent) return
+  const { draft } = engineChatStore
   if (draft.peek().trim() === text) draft.value = ``
   if (isNew && engineChatStore.openKey() === from) navigate(chatPath(sent.chatId))
 }
@@ -67,8 +64,8 @@ export function NewChatView() {
       onRetry={() => void engineChatStore.refresh()}
       chatHref={chatPath}
       canAsk={canSteerEngine(role)}
-      draft={draft.value}
-      onDraft={(text) => draft.value = text}
+      draft={engineChatStore.draft}
+      onDraft={(text) => engineChatStore.draft.value = text}
       onAsk={(text) => void ask(text, navigate, true)}
       pending={engineChatStore.sending.value}
       sendError={engineChatStore.sendError.value}
@@ -110,8 +107,8 @@ export function ChatView({ id }: { id: string }) {
       retrying={engineChatStore.retrying.value}
       retryError={engineChatStore.retryError.value}
       canAsk={canSteerEngine(role)}
-      draft={draft.value}
-      onDraft={(text) => draft.value = text}
+      draft={engineChatStore.draft}
+      onDraft={(text) => engineChatStore.draft.value = text}
       onAsk={(text) => void ask(text, navigate, false)}
       pending={engineChatStore.sending.value}
       sendError={engineChatStore.sendError.value}

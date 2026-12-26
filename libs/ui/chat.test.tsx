@@ -3,6 +3,7 @@
  * one focuses the field with its error, a refusal takes focus, the answer just asked takes focus,
  * and each answer shows its cost, its run and its tool calls collapsed.
  */
+import { useSignal } from "@preact/signals"
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { Window } from "happy-dom"
@@ -109,14 +110,14 @@ function Harness(
     asked: string[]
   },
 ) {
-  const [draft, setDraft] = useState(``)
+  const draft = useSignal(``)
   const [image, setImage] = useState<ChatAskProps[`image`]>(null)
   return (
     <FormatContext.Provider value={formats}>
       {children({
         canAsk: true,
         draft,
-        onDraft: setDraft,
+        onDraft: (text) => draft.value = text,
         onAsk: (text) => asked.push(text),
         pending: false,
         sendError: null,
@@ -337,6 +338,28 @@ describe(`one chat`, () => {
     expect(tools.querySelector(`summary`)?.textContent).toBe(`1 tool call`)
   })
 
+  it(`draws the tool calls only once their list is opened, and keeps them drawn`, async () => {
+    await mount(oneChat())
+    const tools = one(`chat-tools`) as unknown as HTMLDetailsElement
+    expect(document.body.textContent).not.toContain(`Read runs table`)
+    await act(() => tools.querySelector(`summary`)!.click())
+    expect(tools.open).toBe(true)
+    expect(tools.textContent).toContain(`Read runs table`)
+    // A refreshed chat draws the screen again: the list stays open, with its calls.
+    await mount(oneChat({ chat: chat([answer({ text: `Read again.` })]) }))
+    expect(one(`chat-answer-text`)?.textContent).toBe(`Read again.`)
+    expect(one(`chat-tools`)).toBe(tools)
+    expect(tools.open).toBe(true)
+    expect(tools.textContent).toContain(`Read runs table`)
+  })
+
+  it(`draws no tool list for an answer without tools, then one when a tool arrives`, async () => {
+    await mount(oneChat({ chat: chat([answer({ tools: [] })]) }))
+    expect(one(`chat-tools`)).toBeNull()
+    await mount(oneChat())
+    expect(one(`chat-tools`)).not.toBeNull()
+  })
+
   it(`writes how long an answer took in the interface language`, async () => {
     await mount(oneChat())
     expect(one(`chat-answer-duration`)?.textContent).toBe(`2 min`)
@@ -436,7 +459,7 @@ describe(`retry a turn`, () => {
         },
       })({
         canAsk: true,
-        draft: ``,
+        draft: { value: `` },
         onDraft: () => {},
         onAsk: () => {},
         pending: false,
@@ -474,7 +497,7 @@ describe(`retry a turn`, () => {
         onRetryTurn: () => setAgain(true),
       })({
         canAsk: true,
-        draft: ``,
+        draft: { value: `` },
         onDraft: () => {},
         onAsk: () => {},
         pending: false,

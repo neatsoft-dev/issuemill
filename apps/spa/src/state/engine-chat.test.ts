@@ -634,6 +634,13 @@ describe(`engine chat store`, () => {
     expect(data.image.value).toEqual({ id: IMG2, uploading: false })
   })
 
+  it(`drops the typed question at sign-out`, () => {
+    const { data } = store()
+    data.draft.value = `Why?`
+    data.reset()
+    expect(data.draft.value).toBe(``)
+  })
+
   it(`stays sending for a new session's question when an old one ends`, async () => {
     const { data, sends } = store()
     data.open({ chat: A })
