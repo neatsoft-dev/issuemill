@@ -116,8 +116,8 @@ the host with it.
   also needs the squash commit's entry. A real secret is revoked first: removing it from the
   history does not help once it is public.
 - `integration` runs `deno task test:integration --parallel --no-check`, four test files at a
-  time, without type-checking them again after `check`, against a throw-away `postgres:19.0-alpine`
-  service (user `tester`, password `ci-throwaway`, database `template_test`, reachable as host
+  time by default, without type-checking them again after `check`, against a throw-away
+  `postgres:19.0-alpine` service (user `tester`, password `ci-throwaway`, database `template_test`, reachable as host
   `postgres`) and a `valkey/valkey:8.1` service (password `ci-throwaway`, host `valkey`). It waits
   over TCP for both servers, see docs/handoff.md trap 3. The Postgres service runs with `fsync`,
   `synchronous_commit` and `full_page_writes` off: its data is thrown away with the run. It keeps
@@ -125,6 +125,14 @@ the host with it.
   container 64 MB there; to raise it, set
   `WOODPECKER_BACKEND_DOCKER_LIMIT_SHM_SIZE=2147483648` (2 GiB, in bytes) on the agent. It applies
   to every step and service, and used memory counts against `WOODPECKER_BACKEND_DOCKER_LIMIT_MEM`.
+  Both workflows set `max_locks_per_transaction=512` to leave room for concurrent schema changes.
+  To run 16 files at once on a dedicated Docker agent, write `16` to
+  `/etc/issuemill-integration-workers` on the Docker host and add
+  `/etc/issuemill-integration-workers:/etc/issuemill-integration-workers:ro` to the agent's
+  `WOODPECKER_BACKEND_DOCKER_VOLUMES`. Restart that agent. Every container on it can read the file,
+  so mount only this nonsecret file. The repository stays untrusted. Use one decimal number from
+  1 through 16 with an optional final newline. Missing, unreadable or invalid files (including
+  signs, leading zeros, spaces and extra lines) leave the limit at four. Leave shared agents unset.
 - `backup-restore` runs `infra/backup/restore.test.sh` in the CI tools image (`pg_dump`,
   `pg_restore`, `restic`) against the same Postgres service: it backs a database up with restic, restores it into an empty one and compares
   them (docs/backups.md). On PRs it runs for changes to `infra/backup/`, the database schema or

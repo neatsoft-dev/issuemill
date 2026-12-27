@@ -1,6 +1,5 @@
 /**
- * Guards where CI's Postgres keeps its data: in `/dev/shm` when it is large enough, else on the
- * agent's disk.
+ * Exercises CI's integration command and Postgres startup with fake tools.
  */
 
 import { expect } from "@std/expect"
@@ -18,7 +17,43 @@ function tempDir(): Promise<string> {
   return Deno.makeTempDir({ dir: fromFileUrl(new URL(`.`, import.meta.url)), prefix: `.scratch-` })
 }
 
-Deno.test(`CI's Postgres keeps its data in /dev/shm only when 1 GiB is free there`, async () => {
+Deno.test(`CI integration runs 1 to 16 files per agent and defaults to four`, async () => {
+  const { steps } = parse(await read(`.woodpecker/ci.yml`)) as {
+    steps: { integration: { commands: string[] } }
+  }
+  const dir = await tempDir()
+  const file = `${dir}/workers`
+  const command = steps.integration.commands.at(-1)!.replaceAll(`$$`, `$`)
+    .replaceAll(`/etc/issuemill-integration-workers`, file)
+  try {
+    await Deno.writeTextFile(`${dir}/deno`, `#!/bin/sh\necho "$DENO_JOBS $*"\n`, { mode: 0o755 })
+    const rows: [string | null, number, boolean?][] = [[null, 4], [`16`, 4, true]]
+    for (let count = 1; count <= 16; count++) {
+      rows.push([String(count), count], [`${count}\n`, count])
+    }
+    const invalid = [``, `0`, `17`, `-1`, `+1`, `01`, ` 2`, `2 `, `2\r\n`, `2\n3`, `16\n\n`]
+    invalid.push(`2\x00`, `bad`, `$(echo 9)`, `16; exit 1`, `16\n${`9`.repeat(4096)}`)
+    for (const value of invalid) rows.push([value, 4])
+    for (const [value, expected, unreadable] of rows) {
+      if (value !== null) await Deno.writeTextFile(file, value)
+      // Root can still read a mode-000 file in CI. Simulate the failed read instead.
+      const script = unreadable ? `head() { return 1; }\n${command}` : command
+      const { success, stdout } = await new Deno.Command(`bash`, {
+        args: [`-c`, `exec sh -ec "$1"`, `bash`, script],
+        clearEnv: true,
+        env: { PATH: `${dir}:/usr/bin:/bin`, DENO_JOBS: `32` },
+      }).output()
+      expect(success).toBe(true)
+      expect(new TextDecoder().decode(stdout), JSON.stringify(value)).toBe(
+        `${expected} task test:integration --parallel --no-check\n`,
+      )
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
+Deno.test(`CI Postgres budgets 512 locks per transaction and uses /dev/shm with 1 GiB free`, async () => {
   const dir = await tempDir()
   try {
     const fakes = {
@@ -66,6 +101,7 @@ Deno.test(`CI's Postgres keeps its data in /dev/shm only when 1 GiB is free ther
         expect(args[0]).toBe(`postgres`)
         // Postgres' own 1 GB default could fill the memory.
         expect(args).toContain(`max_wal_size=256MB`)
+        expect(args).toContain(`max_locks_per_transaction=512`)
       }
     }
   } finally {

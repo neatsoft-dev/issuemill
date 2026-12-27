@@ -191,12 +191,22 @@ steps:
             }
           }
           '
-      # The test files run four at a time. Each works in a schema, database or key prefix of its
-      # own, so they never meet; one after another they took 15 to 18 minutes. `--no-check`: the
+      # Each file works in a schema, database or key prefix of its own. `--no-check`: the
       # `check` step this one depends on already type-checked `tests` (about 45 seconds here).
       # Woodpecker's log stamps each command's line with its start time, so install, the wait
       # for services and the tests each show their own time.
-      - DENO_JOBS=4 deno task test:integration --parallel --no-check
+      # The longest setting is "16" plus a newline. Keep a fourth byte to reject longer files.
+      # Preserve NULs and extra line breaks as invalid characters through shell substitution.
+      - |
+          file=/etc/issuemill-integration-workers
+          workers=4
+          if [ -f "$$file" ] && [ -r "$$file" ]; then
+            value=$(head -c 4 "$$file" | tr '\000' x | paste -sd, -) || value=
+            case "$$value" in
+              [1-9]|1[0-6]) workers=$$value ;;
+            esac
+          fi
+          DENO_JOBS=$$workers deno task test:integration --parallel --no-check
     depends_on: [check]
 
   backup-restore:
@@ -453,7 +463,7 @@ services:
       - |
           if [ "$(stat -f -c %a /dev/shm)" -ge 262144 ]; then export PGDATA=/dev/shm/postgres; fi
           exec docker-entrypoint.sh postgres -c fsync=off -c synchronous_commit=off \
-            -c full_page_writes=off -c max_wal_size=256MB
+            -c full_page_writes=off -c max_wal_size=256MB -c max_locks_per_transaction=512
   valkey:
     image: valkey/valkey:8.1@sha256:d7fbb828d41b0d6859be1f33d53f65b5f7c3f07a4052e6b83b3b3664d2f147cd
     entrypoint: [valkey-server, --requirepass, ci-throwaway, --save, "", --appendonly, "no"]
