@@ -19,6 +19,7 @@ import {
   SIGNALS_BRIEF,
 } from "./review.ts"
 import { fetchHookCommand } from "@server/engine-runs/claude-args.ts"
+import { reviewDeployTests } from "./deploy.testing.ts"
 
 const HOME = `/home/owner`
 const NOW = new Date(`2026-12-02T00:00:00.000Z`)
@@ -297,6 +298,11 @@ Deno.test(`a dry run of a product with a site host gets the fetch rule, the hook
     },
   })
   expect(brief).toContain(`own address is \`https://example.com\``)
+})
+
+reviewDeployTests(`daily`, () => {
+  const { deps: d, calls } = deps({ reviews: [`ledger`] })
+  return { deps: d, run: () => main([], d), starts: calls.starts, work: calls.signals }
 })
 
 Deno.test(`the old engine, a deploy or the engine's pause stops every review, with exit 0`, async () => {

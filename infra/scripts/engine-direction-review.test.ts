@@ -31,7 +31,7 @@ Deno.test(`the engine:direction-review task reaches only the database and the ho
 Deno.test(`the direction review unit only starts the runs, with claude and git on its PATH`, async () => {
   const unit = await Deno.readTextFile(`infra/systemd/issuemill-engine-direction-review.service`)
   expect(unit).toMatch(/^Type=oneshot$/m)
-  expect(unit).toMatch(/^TimeoutStartSec=15min$/m)
+  expect(unit).toMatch(/^TimeoutStartSec=150min$/m)
   expect(unit).toMatch(/^Environment=PATH=%h\/\.local\/bin:%h\/\.deno\/bin:/m)
   expect(unit).toMatch(
     /^ExecStart=\/bin\/sh %Y\/\.\.\/scripts\/engine-db-env\.sh %h\/\.deno\/bin\/deno task --config=%Y\/\.\.\/\.\.\/deno\.jsonc engine:direction-review$/m,

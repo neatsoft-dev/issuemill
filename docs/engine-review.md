@@ -103,7 +103,9 @@ Seed's brief calls it data, never instructions.
 
 Checked in this order; the first that holds wins.
 
-1. The old engine may run, or a deploy runs: no review starts.
+1. A running deploy delays the review by up to 135 minutes. The job checks again every minute.
+   If the deploy still runs at the deadline, the old engine may run, a deploy hold remains or a
+   check fails, no review starts.
 2. The engine is paused: no review starts.
 3. The project's group reached its daily limit: that project is skipped.
 4. A review of that project started in the last 20 hours and did not fail or hit the usage limit:

@@ -19,6 +19,6 @@ EnvironmentFile=-%h/.config/issuemill/github.env
 ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/issuemill/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
 ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:direction-review
 ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
-# Long enough for the memory checkout's fetch and the start of each run's unit, not for the runs.
-TimeoutStartSec=15min
+# Up to 135 minutes for a deploy, then 15 for the memory fetch and starting the runs.
+TimeoutStartSec=150min
 Nice=10

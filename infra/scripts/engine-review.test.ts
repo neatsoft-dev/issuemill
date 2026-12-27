@@ -32,7 +32,7 @@ Deno.test(`the engine:review task reaches only the database and the hosts engine
 
 Deno.test(`the review unit only starts the runs, with claude and deno on its PATH`, async () => {
   const unit = await Deno.readTextFile(`infra/systemd/issuemill-engine-review.service`)
-  expect(unit).toMatch(/^TimeoutStartSec=30min$/m)
+  expect(unit).toMatch(/^TimeoutStartSec=165min$/m)
   expect(unit).toMatch(/^Environment=PATH=%h\/\.local\/bin:%h\/\.deno\/bin:/m)
   expect(unit).toMatch(
     /^ExecStart=\/bin\/sh %Y\/\.\.\/scripts\/engine-db-env\.sh %h\/\.deno\/bin\/deno task --config=%Y\/\.\.\/\.\.\/deno\.jsonc engine:review$/m,

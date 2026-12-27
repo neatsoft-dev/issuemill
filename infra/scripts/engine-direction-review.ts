@@ -65,8 +65,14 @@ export async function main(args: string[]): Promise<number> {
         oldEngineState((argv) =>
           runCommand(argv, { signal: AbortSignal.timeout(GUARD_TIMEOUT_MS) })
         ),
-      deployRefusal: () =>
-        deployRefusalAt(runtimeFileSystem, deployMarkerPath(home), Date.now(), console.error),
+      deployRefusal: (onRunning) =>
+        deployRefusalAt(
+          runtimeFileSystem,
+          deployMarkerPath(home),
+          Date.now(),
+          console.error,
+          onRunning,
+        ),
       ...directionReads(sql, now, ghCli((argv, { signal }) => runCommand(argv, { signal }))),
       git: async (argv) => {
         const result = await runCommand([`git`, ...argv], {

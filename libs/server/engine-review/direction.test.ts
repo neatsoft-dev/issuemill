@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { reviewDeployTests } from "./deploy.testing.ts"
 import { RunMode } from "@domain/engine"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { claudeArgs, filingHookCommand, READ_RUN_REFUSED } from "@server/engine-runs/claude-args.ts"
@@ -120,6 +121,13 @@ const notice = (...lines: string[]): Push => ({
   kind: PushKind.Notice,
   title: `Direction review could not start`,
   body: lines.join(`\n`),
+})
+
+reviewDeployTests(`weekly`, () => {
+  const { deps: d, calls } = deps({
+    tree: { "directions/widgets.md": TREE[`directions/widgets.md`] },
+  })
+  return { deps: d, run: () => main([], d), starts: calls.starts, work: calls.git }
 })
 
 Deno.test(`never reviews a README, at the top or under clients/, nor a file in another folder`, async () => {

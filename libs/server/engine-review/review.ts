@@ -18,7 +18,8 @@
 import type postgres from "postgres"
 import { RunMode } from "@domain/engine"
 import { type } from "arktype"
-import { guard, readOwnPause } from "@server/engine-queue/+lib.ts"
+import { delay } from "@std/async"
+import { DEPLOY_MARKER_MAX_MS, guard, readOwnPause } from "@server/engine-queue/+lib.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { checkoutOf, ownerRepo } from "@server/engine-settings/install.ts"
@@ -131,8 +132,8 @@ export interface CommandAnswer {
 export interface ReviewDeps {
   /** What `systemctl --user is-active` printed for the old engine; throws if it never ran. */
   oldEngineState(): Promise<string>
-  /** Why a running deploy refuses starts, or null. */
-  deployRefusal(): Promise<string | null>
+  /** Why a deploy refuses starts, or null. Only the scheduled reviews signal a running deploy. */
+  deployRefusal(onRunning: () => void): Promise<string | null>
   /** Why the new engine is paused (`engine_pause`), or null. */
   ownPause(): Promise<string | null>
   /** Why the group of the account a run in `cwd` signs in as reached its daily limit, or null. */
@@ -244,11 +245,22 @@ export async function costSince(
   return Number(row?.micros ?? 0)
 }
 
-/** Why no review starts today at all, or null: the old engine may run, a deploy runs, or a pause. */
+/** Wait up to one update for a running deploy. Recheck every stop before starting work. */
 export async function engineStop(
   deps: Pick<ReviewDeps, `oldEngineState` | `deployRefusal` | `ownPause`>,
 ): Promise<string | null> {
-  return await guard(deps) ?? retroStop(await deps.ownPause())
+  const deadline = Date.now() + DEPLOY_MARKER_MAX_MS
+  while (true) {
+    let running = false
+    const stop = await guard({
+      oldEngineState: () => deps.oldEngineState(),
+      deployRefusal: () => deps.deployRefusal(() => running = true),
+    })
+    if (!running) return stop ?? retroStop(await deps.ownPause())
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) return stop
+    await delay(Math.min(60_000, remaining))
+  }
 }
 
 /**

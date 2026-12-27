@@ -190,8 +190,14 @@ export async function main(args: string[]): Promise<number> {
         oldEngineState((argv) =>
           runCommand(argv, { signal: AbortSignal.timeout(GUARD_TIMEOUT_MS) })
         ),
-      deployRefusal: () =>
-        deployRefusalAt(runtimeFileSystem, deployMarkerPath(home), Date.now(), console.error),
+      deployRefusal: (onRunning) =>
+        deployRefusalAt(
+          runtimeFileSystem,
+          deployMarkerPath(home),
+          Date.now(),
+          console.error,
+          onRunning,
+        ),
       ...reviewReads(sql, now),
       reviews: () => readProjectReviews(sql),
       readText: (path) => runtimeFileSystem.readText(path),

@@ -66,7 +66,7 @@ export function deployRefusal(read: MarkerRead, now: number): string | null {
 
 /**
  * Why the deploy's files refuse starts at `now`: {@link deployRefusal} of the marker at `path`, else
- * the hold beside it. Logs an invalid marker.
+ * the hold beside it. Logs an invalid marker. Only a fresh marker signals a running deploy.
  *
  * @throws {Error} When either file cannot be read.
  */
@@ -75,11 +75,15 @@ export async function deployRefusalAt(
   path: string,
   now: number,
   log: (line: string) => void,
+  onRunning?: () => void,
 ): Promise<string | null> {
   const read = await readDeployMarker(fs, path)
   if (read.kind === `invalid`) log(`deploy marker ${path} ignored: ${read.reason}`)
   const running = deployRefusal(read, now)
-  if (running) return running
+  if (running) {
+    onRunning?.()
+    return running
+  }
   const held = await fs.readText(`${path.slice(0, path.lastIndexOf(`/`))}/${HOLD_NAME}`)
   if (held === null) return null
   return `the engine is held until a deploy succeeds: ${held.trim() || `no reason was written`}`

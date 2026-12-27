@@ -127,7 +127,9 @@ run is only an instruction too.
 
 Checked in this order; the first that holds wins.
 
-1. The old engine may run, or a deploy runs: no run starts, exit 0.
+1. A running deploy delays the review by up to 135 minutes. The job checks again every minute.
+   If the deploy still runs at the deadline, the old engine may run, a deploy hold remains or a
+   check fails, no run starts and the job exits 0.
 2. The engine is paused: no run starts, exit 0.
 3. The project's group reached its daily limit: that file is skipped.
 4. A direction review in the same checkout started in the last 6 days and did not fail or hit the

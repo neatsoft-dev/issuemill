@@ -18,7 +18,6 @@ Type=oneshot
 Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:review
 ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
-# Long enough for each product's signals task (5 minutes at most each) and the start of each run's
-# unit, not for the runs.
-TimeoutStartSec=30min
+# Up to 135 minutes for a deploy, then 30 for signals and starting the runs.
+TimeoutStartSec=165min
 Nice=10
