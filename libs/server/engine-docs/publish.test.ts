@@ -70,6 +70,9 @@ async function rig() {
   const own = `git@github.com:acme/shop.git`
   const origin = { fetch: own, push: own, readable: true, pushInTree: null as string | null }
   const run: ScratchRun = (argv, options) => {
+    if (argv.includes(`grep`) && !readable) {
+      return Promise.resolve({ success: false, code: 2, stdout: ``, stderr: `read failed` })
+    }
     if (argv.includes(`deno`)) {
       return Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` })
     }
@@ -82,6 +85,7 @@ async function rig() {
     if (argv[0] !== `git`) return runCommand(argv, options)
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
   }
+  let readable = true
   let clean = true
   const docs = docsGit(
     { run, files: runtimeScratchFiles, home },
@@ -94,6 +98,7 @@ async function rig() {
     docs,
     origin,
     refuseScan: () => void (clean = false),
+    refuseGrep: () => void (readable = false),
     /** Copies for run `id`, edits the copy, and publishes. */
     async night(id: string, edits: Files, open: OpenDocs | null = null) {
       const copy = await docs.copy(id, REPO, open, `material`)
@@ -365,6 +370,32 @@ Deno.test(`nothing is pushed when only the worktree's own git settings name anot
       return Promise.resolve()
     }
     await expect(docs.publish(`n1`, REPO, copy.tree, null, lastWord)).rejects.toThrow(/origin/)
+    expect(await branches()).toEqual([`main`])
+  })
+})
+
+Deno.test(`an instruction read failure stops the push`, async () => {
+  await withRig(async ({ night, refuseGrep, branches }) => {
+    refuseGrep()
+    await expect(night(`n1`, { "docs/guide.md": GUIDE })).rejects.toThrow(/instructions/)
+    expect(await branches()).toEqual([`main`])
+  })
+})
+
+Deno.test(`instructions protect document names with percent-encoded dots and paths`, async () => {
+  await withRig(async ({ night, onMain, branches }) => {
+    await onMain({
+      "AGENTS.md": `Read docs/guide%2Emd, docs%2Fother%2emd and docs/page.%6D%64.`,
+      "docs/page.md": `Old`,
+      "docs/other.md": `Old`,
+    })
+    const done = await night(`n1`, {
+      "docs/guide.md": GUIDE,
+      "docs/other.md": `New`,
+      "docs/page.md": `New`,
+    })
+    expect(done.files).toEqual([])
+    expect(done.leftOut).toHaveLength(3)
     expect(await branches()).toEqual([`main`])
   })
 })

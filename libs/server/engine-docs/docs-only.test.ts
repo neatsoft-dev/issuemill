@@ -102,6 +102,35 @@ describe(`docsOnlyFault`, () => {
     expect(md(`A`, `[A](b.md#c) [B](/d?e=f:g) [C](#h:i)`)).toBeNull()
   })
 
+  it(`refuses prose changes around HTML anchors with unusual addresses`, () => {
+    for (
+      const tag of [
+        `<a href="custom:page">`,
+        `<A title="href='ok'" HREF = '  Custom:page'>`,
+        `<a href=custom:page title="ok">`,
+        `<a href="custom&#58;page">`,
+      ]
+    ) {
+      const page = `See ${tag}old</a>`
+      expect(md(page, page.replace(`old`, `new`))).toContain(`HTML`)
+    }
+  })
+
+  it(`allows prose changes around ordinary HTML anchors`, () => {
+    for (
+      const href of [
+        `a.md`,
+        `#part`,
+        `http://a.example`,
+        ` https://a.example`,
+        `mailto:a@b.example`,
+      ]
+    ) {
+      const page = `See <a data-href="odd:x" title="a href='odd:x'" href="${href}">old</a>`
+      expect(md(page, page.replace(`old`, `new`))).toBeNull()
+    }
+  })
+
   it(`takes changed, added and removed comments in code`, () => {
     expect(ts(`// old\nconst a = 1\n`, `/** new\n * lines */\nconst a = 1 // more\n`)).toBeNull()
     expect(ts(`/* gone */ const a = 1\n`, `const a = 1\n`)).toBeNull()

@@ -55,7 +55,7 @@ export const isInstruction = (path: string): boolean =>
   (INSTRUCTION_NAMES.test(nameOf(path)) || INSTRUCTION_FOLDERS.test(path))
 
 /** A document's name as the instructions for agents write it, also escaped or percent-encoded. */
-export const DOCUMENT_NAME = `[A-Za-z0-9_./%\\-]+\\.md`
+export const DOCUMENT_NAME = `[A-Za-z0-9_./%\\-]+([.]|%2[eE])(m|%6[dD])(d|%64)`
 
 /** The paths a document that the file `from` calls `name` may have in the repository. */
 export function namedDocuments(from: string, name: string): string[] {
@@ -133,8 +133,18 @@ function fixedParts(text: string): { code: string; html: string; raw: boolean } 
   let raw = false
   marked.walkTokens(marked.lexer(text), (token) => {
     if (token.type === `code`) code.push(token.raw)
-    if (token.type === `html`) html.push(token.raw)
-    if (token.type === `html` && RAW_HTML.test(token.raw)) raw = true
+    if (token.type === `html`) {
+      html.push(token.raw)
+      if (RAW_HTML.test(token.raw)) raw = true
+      // Marked leaves HTML anchors intact. Skip quoted values before looking for a real href.
+      for (const [tag] of token.raw.matchAll(/<a(?=\s)(?:[^<>"']|"[^"]*"|'[^']*')*>/gi)) {
+        const attrs = /"[^"]*"|'[^']*'|\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
+        for (const [, double, single, bare] of tag.matchAll(attrs)) {
+          const href = double ?? single ?? bare
+          if (href && ODD_ADDRESS.test(href.trimStart())) raw = true
+        }
+      }
+    }
     if (`href` in token && ODD_ADDRESS.test(token.href)) raw = true
   })
   return { code: JSON.stringify(code), html: JSON.stringify(html), raw }

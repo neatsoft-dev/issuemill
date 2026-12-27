@@ -224,9 +224,9 @@ and the documentation where it does not.
   const settleWriting = async (run: DocsRun, repo: string, answer: RunAnswer) => {
     if (!run.tree) throw new Error(`the run has no copy`)
     const open = await openPull(repo)
-    const stillOpen = async (head?: string) => {
+    const stillOpen = async (head: string | undefined) => {
       const now = await openPull(repo)
-      if (now?.number !== open?.number || (head && now?.head !== head)) {
+      if (now?.number !== open?.number || now?.head !== head) {
         throw new Error(`the pull request merged or moved while corrections went to it`)
       }
     }
@@ -234,9 +234,7 @@ and the documentation where it does not.
       if (open) await holdMerge(`${repo}#${open.number}`, open.head)
       await stillOpen(open?.head)
     })
-    // The merge step may have read the old marker before it was withdrawn. It merges only the head
-    // it judged, so a pull request still open now has the corrections.
-    if (open && done.head !== null) await stillOpen()
+    if (open && done.head !== null) await stillOpen(done.head)
     let pull = open?.number ?? null
     if (done.head !== null && pull === null) {
       const ref = await github.createPull(repo, `main`, done.branch, WIP_TITLE, PULL_BODY)

@@ -477,12 +477,12 @@ Deno.test(`a passed pull request cannot merge while new corrections go to it`, a
 })
 
 Deno.test(`corrections to a pull request that merged or moved meanwhile are checked again`, async () => {
-  for (const change of [null, `d`.repeat(40)]) {
+  for (const change of [null, { head: `d`.repeat(40) }, { number: 9 }]) {
     const made = await correctingPassed()
     const { dropWip } = made.deps.github
     made.deps.github.dropWip = async (ref, title) => {
       await dropWip(ref, title)
-      if (change) made.state.open!.head = change
+      if (change) Object.assign(made.state.open!, change)
       else made.state.open = null
     }
     const { faults } = await made.finish(answer())
@@ -490,16 +490,28 @@ Deno.test(`corrections to a pull request that merged or moved meanwhile are chec
       `docs shop: the pull request merged or moved while corrections went to it`,
     ])
     expect(made.said(`publish`)).toEqual([])
+    expect(await made.deps.store.coveredUntil(`shop`)).toEqual(MIDNIGHT)
     expect(made.rows.filter(({ kind }) => kind === DocsKind.Check).at(-1)!.mergedUntil)
       .toEqual(new Date(MIDNIGHT.getTime() + 24 * 3_600_000))
   }
-  const made = await correctingPassed()
-  made.state.atPush = () => void (made.state.open = null)
-  const { faults } = await made.finish(answer())
-  expect(faults).toEqual([
-    `docs shop: the pull request merged or moved while corrections went to it`,
-  ])
-  expect(await made.deps.store.coveredUntil(`shop`)).toEqual(MIDNIGHT)
+})
+
+Deno.test(`corrections count only while the same pull request holds the pushed commit`, async () => {
+  for (const change of [null, { number: 9 }, { head: HEAD }]) {
+    const made = await correctingPassed()
+    const { publish } = made.deps.git
+    made.deps.git.publish = async (...args) => {
+      const done = await publish(...args)
+      if (change) Object.assign(made.state.open!, change)
+      else made.state.open = null
+      return done
+    }
+    const { faults } = await made.finish(answer())
+    expect(faults).toEqual([
+      `docs shop: the pull request merged or moved while corrections went to it`,
+    ])
+    expect(await made.deps.store.coveredUntil(`shop`)).toEqual(MIDNIGHT)
+  }
 })
 
 Deno.test(`a passed pull request whose corrections were not pushed may merge again`, async () => {

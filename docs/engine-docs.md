@@ -121,7 +121,8 @@ it data, and these limits hold when a run follows it all the same:
   push, and stops when that is another repository or cannot be read.
 - The review's verdict counts only when it names the full commit it was given. Before the job adds
   to an open pull request, it puts `[WIP]` back on the title and withdraws the review in a comment,
-  then checks that the pull request is still open at the same commit. One that merged meanwhile
-  makes the run fail, and the next one checks the same pull requests again. When the corrections
+  then checks that the pull request is still open at the same commit. After pushing, the job checks
+  that the same pull request is open at the commit it pushed. If either check fails, the next run
+  checks the same pull requests again. When the corrections
   were not pushed after all, the job takes back only its own withdrawal: a review that failed since
   then stays failed.
