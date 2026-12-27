@@ -37,7 +37,8 @@ async function contactLimit(value?: string): Promise<string> {
     stdout: `piped`,
     stderr: `piped`,
   }).output()
-  expect(new TextDecoder().decode(output.stderr)).toBe(``)
+  // Not an empty stderr: Deno also writes there while it waits for a file lock on a busy machine.
+  expect(output.success, new TextDecoder().decode(output.stderr)).toBe(true)
   return new TextDecoder().decode(output.stdout).trim()
 }
 
