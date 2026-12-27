@@ -314,6 +314,29 @@ Deno.test(`a regex holding a $ sequence is written byte for byte`, async () => {
   expect(w.written[0]).toContain(`\`\`\`text\n${line}\n\`\`\``)
 })
 
+for (
+  const [name, line] of [
+    [`glob regex`, `85:const GLOB = /[*?[]/`],
+    [`password field regex`, String.raw`/\b(?:email|url|current-password|new-password)\b/`],
+    [`JSON URL without a trailing slash`, `6:    "url": "https://app.example.com",`],
+  ]
+) {
+  Deno.test(`#1355 writes the ${name} byte for byte`, async () => {
+    const w = world({ facts_out: { [`grep -c x a.ts`]: ran(`${line}\n`) } })
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    expect(w.written[0]).toContain(`\`\`\`text\n${line}\n\`\`\``)
+  })
+}
+
+Deno.test(`#1355 masks the query in a reset URL in the written block`, async () => {
+  const w = world({
+    facts_out: { [`grep -c x a.ts`]: ran(`https://example.com/reset?token=abc\n`) },
+  })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.written[0]).toContain(`\`\`\`text\nhttps://example.com/reset?<REDACTED>\n\`\`\``)
+  expect(w.written[0]).not.toContain(`abc`)
+})
+
 Deno.test(`a private key cut through its middle is still masked`, () => {
   const body = Array.from({ length: MAX_LINES * 2 }, () => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASC`)
   const key = [`-----BEGIN PRIVATE KEY-----`, ...body, `-----END PRIVATE KEY-----`]
