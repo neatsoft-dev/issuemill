@@ -3251,8 +3251,8 @@ does an unblock item. A project ranks, highest first:
 1. **Longest wait**: it has weight above 0, no lead or planning run running, and none started in
    the last `waitHours` hours (or never); the oldest last start first. A wait of 0 turns it off.
 2. **Weight above 0**, by fewest run hours per weight. Projects whose run hours per weight fall in
-   the same band of 0.5 (`SHARE_BAND`) go first by their account's weekly pace: the percent per hour
-   the account must use to spend its unused weekly quota before the reset, when it is behind an even
+   the same band of 0.5 (`SHARE_BAND`) go first by the weekly pace of the account that would run a write.
+   This is the percent per hour it must use to spend its remaining quota before the reset when behind an even
    pace through the week, else 0 (`weeklyPace`, `libs/domain/engine/pace.ts`). The exact share comes
    next.
 3. **Weight 0**, by the order: its items come after every other project's, so one starts only when
@@ -3263,8 +3263,9 @@ with weight 1, after every listed one. Run hours are each lead or planning run's
 hours, a running run counting up to now, read in the tick's start reads from both engines' runs
 (`engine_runs` and `runs`, a run in both counting once); the last start and the runs running
 come from the same rows (`libs/server/engine-queue/standings.ts`). The pace comes from the
-project's account's `engine_usage` row in the same snapshot; a project with no account, an
-account with no row, or a weekly reset that has passed or is more than a week ahead reads 0.
+assigned account's `engine_usage` row in the same snapshot. In a group pool, a quota hold or pause
+switches the comparison to the first eligible account until the primary returns. The pace is 0
+if no account is eligible, its row is missing or its reset has passed or is more than a week ahead.
 
 ## Tables
 

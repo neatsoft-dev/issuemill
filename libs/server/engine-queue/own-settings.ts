@@ -6,7 +6,15 @@
  * @module
  */
 import type postgres from "postgres"
-import { accountOf, DEFAULT_ACCOUNT, type LoadLimits, noAccount } from "@domain/engine"
+import {
+  accountOf,
+  DEFAULT_ACCOUNT,
+  type LoadLimits,
+  noAccount,
+  type OfferedAccount,
+  RunMode,
+  runPlacement,
+} from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { readRunPools } from "@server/engine-settings/group-pools.ts"
@@ -187,17 +195,21 @@ export async function readOwnRuns(
 /**
  * Each project's account (`accounts`) and, by account, why nothing on it starts at `now`
  * (`accountHolds`): `accountStop`'s reason, unless its group pool offers another account.
+ * Only the pace comparison uses the account a write would run on.
  */
 export async function readOwnAccountHolds(
   tx: postgres.Sql | postgres.TransactionSql,
   now: Date,
-): Promise<{ accounts: Map<string, string>; accountHolds: Map<string, string> }> {
+): Promise<{
+  accounts: Map<string, string>
+  accountHolds: Map<string, string>
+  paceAccounts: Map<string, string>
+}> {
   const accountRows = await tx<{ project: string; account: string }[]>`
     SELECT project, account FROM project_accounts`
-  const offered = new Set(
-    (await tx<{ account: string }[]>`SELECT account FROM engine_accounts`).map((row) =>
-      row.account
-    ),
+  const offered = new Map(
+    (await tx<OfferedAccount[]>`SELECT account, provider FROM engine_accounts`)
+      .map((row) => [row.account, row.provider]),
   )
   const accounts = new Map(accountRows.map((row) => [row.project, row.account]))
   const held = await readAccountHolds(tx)
@@ -217,7 +229,16 @@ export async function readOwnAccountHolds(
     if (hold !== null) accountHolds.set(account, hold)
     else if (pool) accountHolds.set(account, `no eligible account in its group pool`)
   }
-  return { accounts, accountHolds }
+  const paceAccounts = new Map(accounts)
+  for (const [project, account] of accounts) {
+    const pool = pools.get(account)
+    if (!pool) continue
+    const provider = offered.get(account)
+    const target = provider && runPlacement(RunMode.Write, account, provider, pool)
+    if (target) paceAccounts.set(project, target.account)
+    else paceAccounts.delete(project)
+  }
+  return { accounts, accountHolds, paceAccounts }
 }
 
 /**
@@ -235,7 +256,7 @@ export async function ownInputs(
   now: Date,
   live: ReadonlySet<string>,
 ): Promise<Inputs> {
-  const { accounts, accountHolds } = await readOwnAccountHolds(tx, now)
+  const { accounts, accountHolds, paceAccounts } = await readOwnAccountHolds(tx, now)
   const ceiling = await readOwnCeiling(tx)
   const loadLimits = await readOwnLoadLimits(tx)
   const limits = await readOwnLimits(tx)
@@ -286,7 +307,7 @@ export async function ownInputs(
       accountHolds,
       groupHolds: await readGroupHolds(tx, now),
       focus,
-      ranking: await readRanking(tx, priorities, now, accounts),
+      ranking: await readRanking(tx, priorities, now, paceAccounts),
     },
     live,
     await readOwnRuns(tx, live),

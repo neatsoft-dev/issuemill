@@ -18,6 +18,7 @@ import {
   type StarterDeps,
   tick,
 } from "@server/engine-queue/+lib.ts"
+import { rankProjects } from "@server/engine-queue/rank.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -27,7 +28,7 @@ import { RunStatus } from "@server/engine-runs/run.ts"
 import { getRun } from "@server/engine-runs/store.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { migratedSchema } from "./migrated-schema.ts"
-import { accountInGroup, engineGroup, onAccount } from "./engine-groups.ts"
+import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 
 /**
  * The holds and counts a pass with a live project reads from the new engine's own runs, never from
@@ -540,6 +541,60 @@ Deno.test(`a done run settled late ignores a done lead run that started after it
 Deno.test(`a done run settled late reads the end before it, not a failed run that started after it`, async () => {
   expect(await doneAfter([{ status: Done }, { status: Failed, startedAt: minutesAgo(5) }]))
     .toEqual(DONE_TWICE)
+})
+
+// spy4x/issuemill#2493
+Deno.test(`group pool ranks equal shares by the eligible write account until the hold expires`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    const group = await engineGroup(sql)
+    const other = await otherGroup(sql)
+    await accountInGroup(sql, `reserve`)
+    await accountInGroup(sql, `client`, other)
+    await sql`INSERT INTO projects_added (name, repo, added_at, position)
+      VALUES ('peer', 'acme/peer', ${NOW}, 1)`
+    await onAccount(sql, `peer`, `client`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve'), ('client')`
+    const reset = minutesAgo(-600)
+    await sql`UPDATE engine_usage SET weekly_resets_at = ${reset}`
+    await sql`INSERT INTO engine_usage (account, session, weekly, read_at, weekly_resets_at)
+      VALUES ('reserve', 10, 70, ${NOW}, ${reset}), ('client', 10, 40, ${NOW}, ${reset})`
+    const order = async () => {
+      const inputs = await liveInputs(sql)
+      expect(inputs.accounts.get(`shop`)).toBe(`personal`)
+      return rankProjects(inputs.ranking!.standings, { waitHours: 0 }, NOW.getTime())
+        .map(({ standing }) => [standing.name, standing.pace])
+    }
+    const primary = [[`shop`, 9], [`peer`, 6]]
+    const fallback = [[`peer`, 6], [`shop`, 3]]
+    expect(await order()).toEqual(primary)
+    setInstall({
+      ...TEST_INSTALL,
+      groupPools: [
+        { group, accounts: [`client`, `reserve`, `personal`], claude: `reserve` },
+        { group: other, accounts: [`client`], claude: `client` },
+      ],
+    })
+    try {
+      expect(await order()).toEqual(primary)
+      await sql`INSERT INTO engine_account_holds (account, until, run_id)
+        VALUES ('personal', ${minutesAgo(-1)}, ${uuidV7()})`
+      expect(await order()).toEqual(fallback)
+      await sql`UPDATE engine_account_holds SET until = ${NOW}`
+      expect(await order()).toEqual(primary)
+      await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+        VALUES ('personal', 'saving quota', 1)`
+      expect(await order()).toEqual(fallback)
+      await sql`DELETE FROM engine_usage WHERE account = 'reserve'`
+      expect(await order()).toEqual([[`peer`, 6], [`shop`, 0]])
+      await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+        VALUES ('reserve', 'saving quota', 1)`
+      expect(await order()).toEqual([[`peer`, 6], [`shop`, 0]])
+      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Skipped)
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
 })
 
 Deno.test(`group pool releases a quota hold only while an eligible alternative exists`, async () => {
