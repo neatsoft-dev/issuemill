@@ -29,7 +29,8 @@ Deno.test(`CI's Postgres keeps its data in /dev/shm only when 1 GiB is free ther
       await Deno.writeTextFile(`${dir}/${name}`, `#!/usr/bin/env bash\n${body}\n`)
       await Deno.chmod(`${dir}/${name}`, 0o755)
     }
-    for (const file of [`.woodpecker/ci.yml`, `.woodpecker/ci-browser.yml`]) {
+    const files = [`ci.yml`, `ci-browser.yml`, `e2e-nightly.yml`]
+    for (const file of files.map((name) => `.woodpecker/${name}`)) {
       const { services } = parse(await read(file)) as {
         services: Record<string, { entrypoint: string[] }>
       }

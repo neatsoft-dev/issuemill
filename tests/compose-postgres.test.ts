@@ -1,6 +1,6 @@
 /**
  * Holds the Postgres version and its data directory. Development and production
- * (`infra/compose/compose.shared.yml`), CI (`.woodpecker/ci.yml` and `.woodpecker/ci-browser.yml`),
+ * (`infra/compose/compose.shared.yml`), CI (`.woodpecker/ci.yml`, `.woodpecker/ci-browser.yml` and `.woodpecker/e2e-nightly.yml`),
  * the CI tools image (`infra/ci/tools.dockerfile`), the systemd proof
  * (`tests/engine-systemd/proof.sh`) and the local browser run (`infra/scripts/e2e-local.sh`) must
  * name the same minor version of the current major ({@link CURRENT_MAJOR}), or a test passes on
@@ -28,6 +28,7 @@ const IMAGE_PLACES = [
   "infra/ci/tools.dockerfile",
   ".woodpecker/ci.yml",
   ".woodpecker/ci-browser.yml",
+  ".woodpecker/e2e-nightly.yml",
   "infra/scripts/e2e-local.sh",
   "tests/engine-systemd/proof.sh",
   "docs/woodpecker-ci-setup.md",

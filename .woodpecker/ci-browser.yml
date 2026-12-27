@@ -1,11 +1,11 @@
-# The browser steps of continuous integration: `browser`, `lighthouse`, `e2e-smoke` and the
-# nightly `e2e-full`, split out of ci.yml so they run at the same time as its steps, each workflow
-# in its own checkout with its own services (https://github.com/spy4x/ringmaster-prototype/issues/311).
+# The browser steps of continuous integration: `browser`, `lighthouse` and `e2e-smoke`, split out
+# of ci.yml so they run at the same time as its steps, each workflow in its own checkout with its
+# own services (https://github.com/spy4x/ringmaster-prototype/issues/311).
 # Runs on every pull request, every tag (release.yml waits for it) and the nightly cron run on
 # `main` (docs/woodpecker-ci-setup.md, "The nightly run"). A push to `main` runs no browser step,
 # so it does not create this workflow, and a deploy on a push (deploy.yml.example) waits for
-# ci.yml alone. The nightly run takes the slow steps, `e2e-full` and the full Lighthouse run; a
-# pull request and a tag skip `e2e-full`.
+# ci.yml alone. The nightly run also takes the full Lighthouse run here; the whole browser suite is
+# e2e-nightly.yml, which waits for this workflow.
 #
 # The PR filters match ci.yml. The first [WIP] push runs wip.yml. A restart of
 # that push runs both full workflows, as does a restart of a ready request.
@@ -15,10 +15,10 @@
 # checkout are therefore commands of one step (`browser`), not a chain of steps. `ready`, `browser` and
 # `e2e-smoke` start together. Lighthouse measures alone in the next stage.
 #
-# The four browser steps run in Seed's CI image, `antonshubin/template-ci`, built from Seed's
+# The three browser steps run in Seed's CI image, `antonshubin/template-ci`, built from Seed's
 # infra/ci/playwright.dockerfile and published by Seed's ci-image.yml: Playwright with Deno, unzip,
-# nginx and Lighthouse CI already in it, so a step downloads none of them. This repository builds
-# no browser image of its own. Image 1 holds Playwright 1.57.0, the version `deno task e2e` runs
+# nginx, vips and Lighthouse CI already in it, so a step downloads none of them. This repository builds
+# no browser image of its own. Image 3 holds Playwright 1.57.0, the version `deno task e2e` runs
 # (deno.jsonc), and Deno 2.9.7, the version ci.yml uses; both must stay equal to this repository's,
 # because the browser build inside the image is tied to its Playwright version
 # (docs/woodpecker-ci-setup.md, "The CI image").
@@ -115,7 +115,7 @@ steps:
     # Run in sequence. The nginx test builds the SPA itself. Both run
     # scripts keep the API's vapid.json in the repository root while they run; and each starts a
     # worker on the one Valkey service, where a worker would take another stack's jobs.
-    image: antonshubin/template-ci:1@sha256:6d174ea92c9434daf036f0d9b25cffa7b60c0b56c8563e9f6e8bae200215000d
+    image: antonshubin/template-ci:3@sha256:c4d20a24d925f57ef3c28a407722321310e63ce98c64a116014375ab66016250
     when: *browser_when
     environment:
       DB_HOST: postgres
@@ -179,7 +179,7 @@ steps:
     # the manifests, the lockfile and this file. The nightly run and a tag always run it. Woodpecker
     # applies `path` to pull requests (with their title edits) and pushes only, and runs the step
     # when the forge lists no changed file.
-    image: antonshubin/template-ci:1@sha256:6d174ea92c9434daf036f0d9b25cffa7b60c0b56c8563e9f6e8bae200215000d
+    image: antonshubin/template-ci:3@sha256:c4d20a24d925f57ef3c28a407722321310e63ce98c64a116014375ab66016250
     when:
       - event: pull_request
         path: &lighthouse_paths
@@ -233,9 +233,9 @@ steps:
     # own (`template_e2e_app`); it waits for both itself. It starts the API, the worker, the Vite
     # dev server and a proxy that serves them at http://app.localhost:<port>. A tag runs the set
     # too, because release.yml waits for this workflow. A pull request that changes only the files
-    # in `smoke_skip` at the top skips it. The nightly run skips it, because its `e2e-full` runs
+    # in `smoke_skip` at the top skips it. The nightly run skips it, because e2e-nightly.yml runs
     # every spec of the set.
-    image: antonshubin/template-ci:1@sha256:6d174ea92c9434daf036f0d9b25cffa7b60c0b56c8563e9f6e8bae200215000d
+    image: antonshubin/template-ci:3@sha256:c4d20a24d925f57ef3c28a407722321310e63ce98c64a116014375ab66016250
     when:
       - event: pull_request
         path:
@@ -265,47 +265,6 @@ steps:
     # The smoke API reads ./vapid.json in its own scratch directory. Its worker uses
     # valkey-smoke so neither worker can take the other stack's jobs.
     depends_on: []
-
-  e2e-full:
-    # Every browser test of the product (`e2e/*.e2e.ts`): only the nightly run on `main` runs it,
-    # so it never stands between a pull request and its merge, nor between a tag and its images,
-    # and no push cancels it. A red run here is the sign that a merge broke a screen the smoke set
-    # does not open.
-    # The specs that start the app with no network need the built SPA behind nginx; a step has no
-    # container tool, so `E2E_BUILT=nginx` installs the build into this container's own nginx, as
-    # e2e/spa/run.sh does.
-    image: antonshubin/template-ci:1@sha256:6d174ea92c9434daf036f0d9b25cffa7b60c0b56c8563e9f6e8bae200215000d
-    when:
-      - event: cron
-    environment:
-      DB_HOST: postgres
-      DB_PORT: "5432"
-      DB_USER: tester
-      DB_PASS: ci-throwaway
-      DB_NAME: template_test
-      KV_HOSTNAME: valkey
-      KV_PORT: "6379"
-      KV_PASSWORD: ci-throwaway
-      E2E_SERVICES: environment
-      E2E_BUILT: nginx
-      # The deadline of one Playwright pass, in seconds. The whole suite runs on one Playwright
-      # worker: 180 tests took 27.5 minutes in pipeline 2204, but on a loaded night 184 tests
-      # reached only the 142nd in 35 minutes (pipeline 2783, #926), so 2100 s ran out. This step
-      # starts about 17 minutes in, takes about 4 minutes besides this pass (setup and the offline
-      # pass after it), so a run to this 55-minute deadline ends at about minute 76. The
-      # repository's Woodpecker timeout, set on the CI server rather than in this file, is 90
-      # minutes; keep this deadline at least 10 minutes inside it (#751).
-      E2E_LOCAL_TIMEOUT: "3300"
-    commands:
-      - deno --version
-      - echo "127.0.0.1 app.localhost" >> /etc/hosts
-      # Stops after ten failed tests in a pass, for the same reason as in e2e-smoke.
-      - deno task e2e:local --max-failures=10
-    # The nightly suite shares Valkey with browser and starts after Lighthouse measures.
-    depends_on:
-      - browser
-      - name: lighthouse
-        optional: true
 
 services:
   # Copies of ci.yml's services; the reasons for the Postgres settings are there.

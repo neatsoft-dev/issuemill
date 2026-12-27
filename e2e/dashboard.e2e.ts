@@ -221,10 +221,20 @@ test.describe("the operator's Now", () => {
   test("a project's page passes axe-core at 390 and 1440 px, and a new run arrives live", async ({ page, request }) => {
     test.setTimeout(90_000)
     const email = `e2e-project-${uuidV7().slice(-8)}@example.com`
+    const tag = uuidV7().slice(-8)
     try {
       await signUpAdmin(request, email)
-      // A run of `seed`, so the project has a page.
-      await addSeedRun(request)
+      // A full Recent list, four runs going and one issue waiting: a page taller than 2400 px at
+      // 390 px with the dock shown, as the runs other tests leave behind make it.
+      for (let i = 0; i < 10; i++) await addSeedRun(request)
+      for (let i = 0; i < 4; i++) {
+        await addSeedRun(request, {
+          activity: `e2e`,
+          issue: nextIssue(),
+          title: `Going ${tag} ${i}`,
+        })
+      }
+      await addSeedRun(request, { issue: nextIssue(), title: `Waiting ${tag}`, blocked: true })
       await signIn(page, email, password)
       await expect(page).toHaveURL(`/`)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
@@ -234,20 +244,25 @@ test.describe("the operator's Now", () => {
       await gotoApp(page, `/projects/seed`, kpis)
       await expect(title).toHaveText("seed")
 
+      const runs = page.locator("[data-e2e=project-recent-row]")
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 2400 })
         await gotoApp(page, `/projects/seed`, kpis)
+        await expect(runs).toHaveCount(10)
+        await expect(page.locator("[data-e2e=dock]")).toBeVisible()
+        // The dock and the phone's tab bar float over the bottom of the viewport, and axe-core's
+        // target-size fails a row that lies half under one. Runs other tests leave going make the
+        // page as tall as they like, so the viewport takes the page's whole height.
+        const height = await page.evaluate(() => document.documentElement.scrollHeight)
+        await page.setViewportSize({ width, height })
         expect(await violationsInMain(page), `the seed page at ${width} px`).toEqual([])
         expect(await overflow(page), `the seed page scrolls sideways at ${width} px`)
           .toBeLessThanOrEqual(0)
       }
 
       await page.evaluate(() => Object.assign(window, { stayedOpen: true }))
-      const runs = page.locator("[data-e2e=project-recent-row]")
-      await expect(runs.first()).toBeVisible()
-      const rowsBefore = await runs.count()
-      await addSeedRun(request)
-      await expect(runs).toHaveCount(Math.min(rowsBefore + 1, 10))
+      await addSeedRun(request, { issue: nextIssue(), title: `Arrived ${tag}` })
+      await expect(runs.filter({ hasText: `Arrived ${tag}` })).toBeVisible()
       expect(await page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen)).toBe(true)
 
       await gotoApp(page, `/projects/no-such-project`, title)

@@ -1,7 +1,7 @@
 /**
- * Holds which browser tests CI runs. CI is two workflows that run at the same time:
- * `.woodpecker/ci.yml` (`check`, `secrets`, the stack's steps and the images) and
- * `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`, `e2e-full`). A merge is
+ * Holds which browser tests CI runs. On a pull request CI is two workflows that run at the same
+ * time: `.woodpecker/ci.yml` (`check`, `secrets`, the stack's steps and the images) and
+ * `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`). A merge is
  * allowed on their pull-request checks alone, so ci-browser must run the smoke set (`SMOKE_SPECS`
  * of `infra/scripts/e2e-local-plan.ts`). The set must cover sign-in, answering a question,
  * stopping a run and changing a project limit. There are two exceptions. A pull request that
@@ -12,8 +12,9 @@
  * `browser` runs for a published guide. In both cases
  * ci-browser still runs its `ready` step, so the status the merge rule waits for arrives. A push
  * to `main` runs only `check`, `secrets` and the deployed images, and creates no ci-browser workflow. The
- * whole suite runs in the nightly cron run on `main`, where a red run is seen but blocks nobody
- * and no push cancels it.
+ * whole suite runs in the nightly cron run on `main`, where a red run is seen but blocks no pull
+ * request by its checks and no push cancels it: `.woodpecker/e2e-nightly.yml` (`e2e-full`), in
+ * shards, after ci-browser has ended.
  * `docs/browser-tests.md` and `docs/woodpecker-ci-setup.md` name the specs of the set. Lighthouse
  * measures in a stage of its own, with no other step of its workflow beside it. A pull request runs
  * it only when it changes a file the website is built from; the nightly run and a tag always
@@ -42,9 +43,12 @@ const threeAttempts = (command: string) => {
 
 const CI = ".woodpecker/ci.yml"
 const BROWSER = ".woodpecker/ci-browser.yml"
+const NIGHTLY = ".woodpecker/e2e-nightly.yml"
 // Both stop after a few failed tests: with sign-in broken every test fails slowly, and a red
 // check must not take the step's whole limit.
 const SUITE = "deno task e2e:local --max-failures=10"
+// The nightly run's form: Woodpecker writes each matrix value into `${SHARD}`.
+const SHARDED_SUITE = `${SUITE} --shard=\${SHARD}`
 const SMOKE = `deno task e2e:local ${SMOKE_FLAG} --max-failures=3`
 
 /** A `path` condition: the list form holds include patterns only. */
@@ -59,6 +63,7 @@ interface Condition {
   branch?: string | string[]
   path?: PathCondition
   evaluate?: string
+  status?: string | string[]
 }
 
 /** A `depends_on` entry: a step's name, or an object that may mark the dependency optional. */
@@ -182,14 +187,15 @@ type Workflow = Step & { steps?: Record<string, Step> }
 
 const workflow = async (path = CI) => parse(await read(path)) as Workflow
 const browserWorkflow = () => workflow(BROWSER)
+const nightlyWorkflow = () => workflow(NIGHTLY)
 
 /**
- * The steps both CI workflows run for `event` on `main` when `changed` files changed, as one list.
+ * The steps the CI workflows run for `event` on `main` when `changed` files changed, as one list.
  * A workflow whose own `when` does not hold for the event is not created and runs nothing.
  */
 async function ranInCi(event: string, changed: string[] = []): Promise<string[]> {
   const ran: string[] = []
-  for (const ci of [await workflow(), await browserWorkflow()]) {
+  for (const ci of [await workflow(), await browserWorkflow(), await nightlyWorkflow()]) {
     if (runsFor(ci, event, `main`, changed)) ran.push(...stages(ci, event, `main`, changed).flat())
   }
   return ran
@@ -472,16 +478,57 @@ Deno.test("a pull request runs the smoke set in a step that fails the pipeline",
 })
 
 Deno.test("only the nightly run runs the whole suite, and it skips the smoke set", async () => {
+  const nightly = await nightlyWorkflow()
+  expect(blockingSteps(nightly, SHARDED_SUITE, "cron", "main")).toEqual(["e2e-full"])
+  // A push to main would be cancelled by the next merge before the suite ends, and a tag's images
+  // must not wait for the whole suite.
+  expect(list(nightly.when).map(({ event }) => event)).toEqual(["cron"])
   const ci = await browserWorkflow()
-  expect(blockingSteps(ci, SUITE, "cron", "main")).toEqual(["e2e-full"])
+  expect(Object.keys(ci.steps ?? {})).not.toContain("e2e-full")
+  for (const event of [`push`, `pull_request`, `tag`, `cron`]) {
+    expect({ event, steps: blockingSteps(ci, SUITE, event, "main") }).toEqual({ event, steps: [] })
+  }
   expect(blockingSteps(ci, SMOKE, "cron", "main")).toEqual([])
-  // A push to main would be cancelled by the next merge before the suite ends.
-  expect(blockingSteps(ci, SUITE, "push", "main")).toEqual([])
-  expect(blockingSteps(ci, SUITE, "pull_request", "main")).toEqual([])
-  // A release waits for ci-browser: the whole suite must not stand between a tag and its images,
-  // and the smoke set must.
-  expect(blockingSteps(ci, SUITE, "tag", "main")).toEqual([])
+  // A release waits for ci-browser, so the smoke set stands between a tag and its images.
   expect(blockingSteps(ci, SMOKE, "tag", "main")).toEqual(["e2e-smoke"])
+})
+
+Deno.test("the nightly shards together run every test of the suite exactly once", async () => {
+  const { matrix } = parse(await read(NIGHTLY)) as { matrix: Record<string, string[]> }
+  // A second axis would run each shard more than once.
+  expect(Object.keys(matrix)).toEqual([`SHARD`])
+  const total = matrix.SHARD.length
+  expect(total).toBeGreaterThan(1)
+  expect([...matrix.SHARD].sort()).toEqual(
+    Array.from({ length: total }, (_, i) => `${i + 1}/${total}`),
+  )
+  // The step that names no shard would run the whole suite in every workflow of the matrix.
+  expect(runs((await nightlyWorkflow()).steps![`e2e-full`], SHARDED_SUITE)).toBe(true)
+})
+
+Deno.test("the nightly suite starts after ci-browser has ended, also when it is red", async () => {
+  // Lighthouse in ci-browser measures with no suite beside it, and a red step there must not
+  // cost the night its whole-suite result.
+  const nightly = await nightlyWorkflow()
+  expect(list(nightly.depends_on)).toEqual([`ci-browser`])
+  expect(list(nightly.when).map(({ status }) => [...list(status)].sort())).toEqual([
+    [`failure`, `success`],
+  ])
+})
+
+Deno.test("e2e-nightly.yml runs the suite in ci-browser's image, services and agent lane", async () => {
+  interface File {
+    labels: unknown
+    services: Record<string, unknown>
+    steps: Record<string, { image: string }>
+  }
+  const file = async (path: string) => parse(await read(path)) as File
+  const nightly = await file(NIGHTLY)
+  const browser = await file(BROWSER)
+  expect(nightly.steps[`e2e-full`].image).toBe(browser.steps[`e2e-smoke`].image)
+  const { postgres, valkey } = browser.services
+  expect(nightly.services).toEqual({ postgres, valkey })
+  expect(nightly.labels).toEqual(browser.labels)
 })
 
 Deno.test("a push to main runs only check, secrets and the four deployed images, whatever it changes", async () => {
@@ -505,6 +552,7 @@ Deno.test("ci-browser runs on a pull request, its title edit, a tag and the nigh
 Deno.test("the nightly run on main runs every check and test step and the Node and Bun images without the smoke set", async () => {
   expect(runsFor(await workflow(), `cron`, `main`)).toBe(true)
   expect(runsFor(await browserWorkflow(), `cron`, `main`)).toBe(true)
+  expect(runsFor(await nightlyWorkflow(), `cron`, `main`)).toBe(true)
   expect((await ranInCi(`cron`)).sort()).toEqual([
     `alert-rules`,
     `backup-restore`,
