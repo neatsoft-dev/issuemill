@@ -400,7 +400,7 @@ Deno.test(`shellQuote makes every argument one literal word through sh eval`, as
 async function shim(
   args: string[],
   env: Record<string, string>,
-  options: { fakeDeno?: boolean; copies?: number } = {},
+  options: { fakeDeno?: boolean; copies?: number; fail?: `head` | `grep`; binary?: boolean } = {},
 ) {
   const dir = await Deno.makeTempDir()
   try {
@@ -409,6 +409,15 @@ async function shim(
     const work = join(dir, `work`)
     for (const d of [fakeBin, link, work]) await Deno.mkdir(d)
     await Deno.symlink(SHIM, join(link, `docker`))
+    if (options.fail) {
+      // Fail only once so a shim that execs itself reaches the recording docker on retry.
+      const fail = options.fail === `head` ? `echo partial; exit 1` : `cat >/dev/null; exit 2`
+      await Deno.writeTextFile(
+        join(fakeBin, options.fail),
+        `#!/bin/sh\nmv "$0" "$0.used"\n${fail}\n`,
+        { mode: 0o755 },
+      )
+    }
     const copies = []
     for (let i = 0; i < (options.copies ?? 0); i++) {
       const copy = join(dir, `checkout${i}`, `infra`, `bin`)
@@ -431,6 +440,10 @@ async function shim(
     })
     const deno = [...(options.fakeDeno ? [denoBin] : []), dirname(Deno.execPath())]
     const PATH = [dirname(SHIM), ...copies, link, fakeBin, ...deno, `/usr/bin`, `/bin`]
+    if (options.binary) {
+      await Deno.symlink(`/usr/bin/true`, join(work, `docker`))
+      PATH.unshift(work)
+    }
     const output = await new Deno.Command(SHIM, {
       args,
       cwd: work,
@@ -441,6 +454,7 @@ async function shim(
     const got = await Deno.readTextFile(record).catch(() => null)
     return {
       code: output.code,
+      stderr: new TextDecoder().decode(output.stderr),
       got: got?.split(`\0`).slice(0, -1),
       denoRan: await Deno.stat(denoRan).then(() => true, () => false),
       left: [...Deno.readDirSync(work)].map((e) => e.name),
@@ -491,6 +505,21 @@ Deno.test(`the shim never starts deno for a run id or runs folder that would wid
       false,
     ])
   }
+})
+
+// https://github.com/spy4x/issuemill/issues/2618
+for (const fail of [`head`, `grep`] as const) {
+  Deno.test(`the shim stops lookup without forwarding when ${fail} fails`, async () => {
+    const result = await shim([`ps`], { AGENT_RUN_ID: `` }, { fail })
+    expect(result.got).toBeUndefined()
+    expect(result.code).not.toBe(0)
+    expect(result.stderr).toContain(SHIM)
+  })
+}
+
+Deno.test(`the shim forwards to the first executable even when it is binary`, async () => {
+  const result = await shim([`ps`], { AGENT_RUN_ID: `` }, { binary: true })
+  expect(result.code).toBe(0)
 })
 
 Deno.test(`the shim skips another checkout's copy of itself on PATH`, async () => {
