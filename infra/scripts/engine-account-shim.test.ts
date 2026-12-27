@@ -18,7 +18,8 @@ interface Options {
   /** The status the check ends with. */
   check?: number
   /** `copy` is a second checkout's shims, `link` a folder of symlinks to the first's. */
-  path?: (`ours` | `copy` | `link` | `real`)[]
+  path?: (`ours` | `copy` | `link` | `real` | `nonexec`)[]
+  failOnce?: `head` | `grep`
 }
 
 /**
@@ -52,11 +53,14 @@ async function shim(options: Options = {}) {
       copy: join(dir, `copy`, `infra`, `bin`),
       link,
       real,
+      nonexec: fake,
     }
+    await Deno.writeTextFile(join(fake, name), ``, { mode: 0o644 })
     await Deno.symlink(join(bins.ours, name), join(link, name))
     await Deno.writeTextFile(
       join(real, name),
       `#!/bin/sh
+# ${`.`.repeat(100)}agent-run-account-shim
 echo run >> ${seen}/runs
 printf '%s\\0' "$@" > ${seen}/args
 cat > ${seen}/stdin
@@ -78,9 +82,16 @@ exit ${check}
       { mode: 0o755 },
     )
     for (const tool of [`readlink`, `dirname`, `head`, `grep`]) {
+      // Fail just once so even a shim that execs itself returns an observable result.
+      const failure = options.failOnce === tool
+        ? `if [ ! -f ${seen}/failed ]; then
+  : > ${seen}/failed
+  ${tool === `grep` ? `cat >/dev/null; exit 2` : `exit 1`}
+fi\n`
+        : ``
       await Deno.writeTextFile(
         join(fake, tool),
-        `#!/bin/sh\nPATH=/usr/bin:/bin\nexec ${tool} "$@"\n`,
+        `#!/bin/sh\nPATH=/usr/bin:/bin\n${failure}exec ${tool} "$@"\n`,
         { mode: 0o755 },
       )
     }
@@ -127,6 +138,21 @@ exit ${check}
 }
 
 const HOSTILE = [`exec`, `a  b`, `it's "q"`, ``, `two\nlines`, `$(touch x)`, `*`]
+
+for (const failOnce of [`head`, `grep`] as const) {
+  Deno.test(`a ${failOnce} error stops lookup before the account check or exec`, async () => {
+    for (const name of NAMES) {
+      const result = await shim({ name, failOnce, env: { AGENT_RUN_ID: ID } })
+      expect(result).toMatchObject({ code: 127, check: null, runs: 0, stdout: `` })
+      expect(result.stderr).toContain(`${name}: cannot inspect `)
+    }
+  })
+}
+
+Deno.test(`lookup skips non-executable files and ignores markers past byte 100`, async () => {
+  const result = await shim({ path: [`ours`, `nonexec`, `real`] })
+  expect(result).toMatchObject({ code: 3, runs: 1 })
+})
 
 Deno.test(`outside a run the shim execs the real program and starts no check`, async () => {
   for (const name of NAMES) {

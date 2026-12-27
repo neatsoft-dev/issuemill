@@ -14,7 +14,16 @@ set -- "$(
   IFS=:
   for dir in $PATH; do
     [ -f "$dir/$name" ] && [ -x "$dir/$name" ] || continue
-    head -c 100 "$dir/$name" | grep -q agent-run-account-shim && continue
+    # Keep binary bytes in the pipe. Report a head failure separately from grep's status.
+    case $(
+      exec 3>&1
+      { head -c 100 "$dir/$name" || echo error >&3; } | grep -q agent-run-account-shim
+      echo "$?"
+    ) in
+      0) continue ;;
+      1) ;;
+      *) echo "$name: cannot inspect $dir/$name" >&2; exit 1 ;;
+    esac
     printf '%s\n' "$dir/$name"
     exit 0
   done
