@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer"
+import { expectFitsInLanguages, expectNotCovered } from "@jsr/spy4x__preact-playwright"
 import type { Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
@@ -28,6 +29,132 @@ async function violationsInMain(page: Page): Promise<string[]> {
 }
 
 test.describe("the chat", () => {
+  test("dictates without sending and keeps the draft after denial or a spent budget", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const email = `e2e-chat-mic-${uuidV7().slice(-8)}@example.com`
+    try {
+      await signUpAdmin(request, email)
+      await signIn(page, email, password)
+      await page.setViewportSize({ width: 390, height: 1200 })
+      await page.addInitScript(() => {
+        let denied = true
+        Object.defineProperty(navigator, "mediaDevices", {
+          value: {
+            getUserMedia() {
+              if (denied) {
+                denied = false
+                return Promise.reject(new DOMException("", "NotAllowedError"))
+              }
+              document.body.dataset.mic = "on"
+              return Promise.resolve({
+                getTracks: () => [{ stop: () => document.body.dataset.mic = "off" }],
+              })
+            },
+          },
+        })
+        class Recorder extends EventTarget {
+          static isTypeSupported(type: string) {
+            return type === "audio/webm;codecs=opus"
+          }
+          start() {}
+          stop() {
+            const data = new Blob(["clip"], { type: "audio/webm;codecs=opus" })
+            this.dispatchEvent(new BlobEvent("dataavailable", { data }))
+            this.dispatchEvent(new Event("stop"))
+          }
+        }
+        Object.assign(globalThis, { MediaRecorder: Recorder })
+      })
+      let uploads = 0
+      await page.route("**/api/engine/chat-dictation", async (route) => {
+        expect(route.request().method()).toBe("POST")
+        expect(route.request().postDataBuffer()?.toString()).toBe("clip")
+        uploads++
+        await route.fulfill(
+          uploads === 1
+            ? {
+              status: 429,
+              json: {
+                error: { code: "rate_limited", reason: "CHAT_DICTATION_BUDGET", message: "Budget" },
+              },
+            }
+            : { json: { text: "Hello.", raw: "hello" } },
+        )
+      })
+      const input = page.locator("[data-e2e=chat-input]")
+      const mic = page.locator("[data-e2e=chat-mic]")
+      const stop = page.locator("[data-e2e=chat-stop]")
+      const cancel = page.locator("[data-e2e=chat-cancel-recording]")
+      const error = page.locator("[data-e2e=chat-dictation-error]")
+      await gotoApp(page, "/chat", input)
+      await input.fill("Keep me")
+      await expect(mic).toHaveAccessibleName("Dictate question")
+      await mic.press("Enter")
+      await expect(error).toContainText("Allow microphone access")
+      await expect(mic).toBeFocused()
+      await expect(input).toHaveValue("Keep me")
+      await mic.press("Space")
+      await expect(cancel).toBeFocused()
+      await expect(page.locator("[data-e2e=chat-dictation-status]")).toHaveText("Recording")
+      await expect(page.locator("[data-e2e=chat-ask]")).toBeDisabled()
+      await input.press("Control+Enter")
+      await cancel.press("Enter")
+      await expect(mic).toBeFocused()
+      await expect(page.locator("body")).toHaveAttribute("data-mic", "off")
+      expect(uploads).toBe(0)
+      await mic.click()
+      await stop.click()
+      await expect(error).toContainText("this hour")
+      await expect(mic).toBeFocused()
+      await expect(input).toHaveValue("Keep me")
+      await page.screenshot({ path: "e2e/results/shots/chat-budget.png" })
+      await mic.click()
+      await stop.press("Enter")
+      await expect(input).toHaveValue("Keep me Hello.")
+      await expect(input).toBeFocused()
+      await page.getByRole("button", { name: "Restore original transcript" }).click()
+      await expect(input).toHaveValue("Keep me hello")
+      expect(uploads).toBe(2)
+
+      await expectFitsInLanguages(page, {
+        languages: ["en", "ar", "de", "es", "fr", "ja", "pt-BR", "ru", "zh-CN"],
+        open: async (language) => {
+          if (language !== "en") {
+            const change = page.locator("[data-e2e=preferences-language-change]")
+            await gotoApp(page, "/profile/region", change)
+            await change.click()
+            const dialog = page.locator("[data-e2e=language-dialog]")
+            await dialog.locator(`[role=option] [lang="${language}"]`).last().click()
+            await expect(page.locator("html")).toHaveAttribute("lang", language)
+            await dialog.locator("[data-e2e=language-dialog-done]").click()
+            await gotoApp(page, "/chat", input)
+            await expect(page.locator("html")).toHaveAttribute("lang", language)
+            await mic.click()
+            await expect(error).toBeVisible()
+          }
+          await input.fill("Long question ".repeat(280))
+          await mic.click()
+          await expect(stop).toBeVisible()
+          await expectNotCovered(cancel)
+          await expectNotCovered(stop)
+          if (language === "en" || language === "ar") {
+            for (const width of [360, 390]) {
+              await page.setViewportSize({ width, height: 1200 })
+              expect(await violationsInMain(page)).toEqual([])
+              await page.screenshot({ path: `e2e/results/shots/chat-mic-${language}-${width}.png` })
+            }
+          }
+        },
+        target: () => stop,
+      })
+    } finally {
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
   test("asks about a run from its page and shows the answer with its cost, run and tool calls", async ({ page, request }) => {
     test.setTimeout(90_000)
     const tag = uuidV7().slice(-8)

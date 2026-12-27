@@ -49,6 +49,7 @@ import { useAppText } from "./shell/i18n.ts"
 import { type Message, messageText } from "./shell/message.ts"
 import type { Navigate } from "./shell/progressive.tsx"
 import { TextComposer } from "./text-composer.tsx"
+import { type DictationProps, useChatDictation } from "./chat-dictation.tsx"
 
 /** The question's image: the stored one's id, if any, and whether another is on its way. */
 export interface ChatImageDraft {
@@ -57,7 +58,7 @@ export interface ChatImageDraft {
 }
 
 /** The ask form's state and callbacks, the same on both screens. */
-export interface ChatAskProps {
+export interface ChatAskProps extends DictationProps {
   /** Whether this person may ask: an administrator. Left false, the form is not drawn. */
   canAsk: boolean
   /**
@@ -102,8 +103,8 @@ export interface ChatHistoryProps {
 export interface NewChatScreenProps extends ChatAskProps, ChatHistoryProps {
   /** What the answer may read, as the page's address chose it. */
   context: ChatContextName
-  /** Whether "This run" is offered: the page's address names a run. */
-  offerRun: boolean
+  /** The run named in the address, even while another context is selected. */
+  run: string | null
   /**
    * The run the new chat asks about: its page's address and, once read, its title; `null` unless
    * the context is `run`. The history narrows to that run's chats then.
@@ -155,8 +156,13 @@ export function NewChatScreen(props: NewChatScreenProps): JSX.Element {
       {props.canAsk
         ? (
           <>
-            <ContextChoice {...props} />
-            <AskForm {...props} label={t.t(`Chat.question`)} autofocus />
+            <ContextChoice {...props} offerRun={props.run !== null} />
+            <AskForm
+              {...props}
+              dictationTarget={`${props.run}:${props.context}`}
+              label={t.t(`Chat.question`)}
+              autofocus
+            />
           </>
         )
         : <p class="text-sm text-muted" data-e2e="chat-read-only">{t.t(`Chat.readOnly`)}</p>}
@@ -756,9 +762,12 @@ function ImageRow(
  * field with its error; Ctrl+Enter (⌘+Enter on a Mac) asks from inside the field. The API's
  * refusal shows under the form and takes focus.
  */
-function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): JSX.Element {
+function AskForm(
+  props: ChatAskProps & { label: string; autofocus?: boolean; dictationTarget?: string },
+): JSX.Element {
   const t = useAppText()
   const { image } = props
+  const dictation = useChatDictation(props)
   const [removed, setRemoved] = useState(false)
   const [cancelled, setCancelled] = useState(false)
   // A question waits for this upload, so the disabled form cannot offer its own Remove.
@@ -811,7 +820,9 @@ function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): 
         empty={t.t(`Chat.empty`)}
         max={CHAT_TEXT_MAX}
         draft={props.draft.value}
-        onDraft={props.onDraft}
+        fieldRef={dictation.field}
+        sendDisabled={dictation.busy}
+        onDraft={dictation.edit}
         onSend={(question) => {
           setCancelled(false)
           props.onAsk(question)
@@ -838,15 +849,18 @@ function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): 
           )
           : null}
         footerStart={
-          <FileInput
-            id={ATTACH_ID}
-            appearance="button"
-            accept={CHAT_IMAGE_TYPES.join(`,`)}
-            label={t.t(image ? `Chat.replaceImage` : `Chat.attachImage`)}
-            aria-describedby={error ? ERROR_ID : undefined}
-            onFiles={([file]) => attach(file)}
-            onReject={([refused]) => attach(refused.file)}
-          />
+          <>
+            <FileInput
+              id={ATTACH_ID}
+              appearance="button"
+              accept={CHAT_IMAGE_TYPES.join(`,`)}
+              label={t.t(image ? `Chat.replaceImage` : `Chat.attachImage`)}
+              aria-describedby={error ? ERROR_ID : undefined}
+              onFiles={([file]) => attach(file)}
+              onReject={([refused]) => attach(refused.file)}
+            />
+            {dictation.controls}
+          </>
         }
         dataE2E={{
           form: `chat-form`,

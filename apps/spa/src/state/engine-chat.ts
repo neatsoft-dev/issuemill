@@ -12,6 +12,7 @@ import {
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_TYPES,
   type ChatContextName,
+  type ChatDictation,
   type EngineChat,
   type EngineChatList,
 } from "@domain/engine"
@@ -38,6 +39,26 @@ export const chatImagePath = (id: string): string => `${CHAT_IMAGES_PATH}/${enco
 
 /** How long an upload may take: the server converts the picture, which can take a minute. */
 const UPLOAD_TIMEOUT_MS = 120_000
+
+/** Send the clip once. A network failure must never replay a metered request. */
+export async function transcribeChat(
+  clip: Blob,
+  signal: AbortSignal,
+): Promise<ChatDictation | `budget` | `failed`> {
+  try {
+    const result = await apiFetch<ChatDictation>(`/api/engine/chat-dictation`, {
+      method: `POST`,
+      body: clip,
+      headers: { "content-type": clip.type },
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+      signal,
+    })
+    if (!result.ok) return result.error.reason === `CHAT_DICTATION_BUDGET` ? `budget` : `failed`
+    return result.data.text.trim() ? result.data : `failed`
+  } catch {
+    return `failed`
+  }
+}
 
 /** One chat's read: the chat, no such chat, or why it could not be read. */
 export type EngineChatRead =

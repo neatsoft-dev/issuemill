@@ -1,4 +1,5 @@
 import { expect } from "@std/expect"
+import { stub } from "@std/testing/mock"
 import { describe, it } from "@std/testing/bdd"
 import type { EngineChat, EngineChatList } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
@@ -8,7 +9,29 @@ import {
   type EngineChatRead,
   engineChatsPath,
   type EngineChatsRead,
+  transcribeChat,
 } from "./engine-chat.ts"
+
+it(`posts one raw clip and distinguishes an exhausted budget from other failures`, async () => {
+  const clip = new Blob([`hello`], { type: `audio/webm;codecs=opus` })
+  const cancel = new AbortController()
+  const answer = { text: `Hello.`, raw: `hello` }
+  const responses = [
+    Response.json(answer),
+    Response.json({ error: { reason: `CHAT_DICTATION_BUDGET` } }, { status: 429 }),
+    Response.json({ error: { reason: `CHAT_DICTATION_FAILED` } }, { status: 502 }),
+  ]
+  using post = stub(globalThis, `fetch`, () => Promise.resolve(responses.shift()!))
+  expect(await transcribeChat(clip, cancel.signal)).toEqual(answer)
+  expect(post.calls).toHaveLength(1)
+  const [url, init] = post.calls[0].args
+  expect(url).toBe(`/api/engine/chat-dictation`)
+  expect(init?.method).toBe(`POST`)
+  expect(init?.body).toBe(clip)
+  expect(new Headers(init?.headers).get(`content-type`)).toBe(clip.type)
+  expect(await transcribeChat(clip, cancel.signal)).toBe(`budget`)
+  expect(await transcribeChat(clip, cancel.signal)).toBe(`failed`)
+})
 
 /** Lets a settled read reach the store. */
 const tick = () => new Promise((settle) => setTimeout(settle, 0))

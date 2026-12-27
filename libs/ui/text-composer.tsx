@@ -53,6 +53,8 @@ export interface TextComposerProps {
   onSend: (text: string) => void
   /** The text on its way: the form is disabled and refuses a second submit. */
   pending: boolean
+  /** Keeps editing available while a draft is being dictated. */
+  sendDisabled?: boolean
   /** Why the last send failed, shown under the form, or `null`. */
   error: string | null
   /** What a person can do about the error, such as Copy, drawn right under it while it shows. */
@@ -84,6 +86,7 @@ export function TextComposer(props: TextComposerProps): JSX.Element {
   }, [props.pending, props.error])
   const length = props.draft.trim().length
   const send = (data: FormData) => {
+    if (props.sendDisabled) return
     const text = String(data.get(`text`) ?? ``).trim()
     setEmpty(text === ``)
     if (text === ``) {
@@ -104,6 +107,7 @@ export function TextComposer(props: TextComposerProps): JSX.Element {
       <p class="hidden text-xs leading-6 text-muted pointer-fine:block">{props.keys}</p>
       <Button
         type="submit"
+        disabled={props.sendDisabled}
         class={`w-full sm:w-auto ${TOUCH_HEIGHT}`}
         data-e2e={props.dataE2E.submit}
       >
@@ -136,7 +140,7 @@ export function TextComposer(props: TextComposerProps): JSX.Element {
             onKeyDown={(event) => {
               if (event.key === `Enter` && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault()
-                event.currentTarget.form?.requestSubmit()
+                if (!props.sendDisabled) event.currentTarget.form?.requestSubmit()
               }
             }}
           />

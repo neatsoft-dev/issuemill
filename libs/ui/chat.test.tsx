@@ -103,6 +103,11 @@ const chat = (answers: (ChatAnswer | null)[]): EngineChat => ({
   })),
 })
 
+const noMic: Pick<ChatAskProps, `record` | `transcribe`> = {
+  record: () => Promise.resolve({ ok: false, error: `unsupported` }),
+  transcribe: () => Promise.resolve(`failed`),
+}
+
 /** A screen with its draft held as the view holds it, and every question it asked. */
 function Harness(
   { children, asked }: {
@@ -116,6 +121,7 @@ function Harness(
     <FormatContext.Provider value={formats}>
       {children({
         canAsk: true,
+        ...noMic,
         draft,
         onDraft: (text) => draft.value = text,
         onAsk: (text) => asked.push(text),
@@ -150,7 +156,7 @@ const newChat = (over: Partial<NewChatScreenProps> = {}) => (ask: ChatAskProps) 
   <NewChatScreen
     about={null}
     context="none"
-    offerRun={false}
+    run={null}
     chats={[]}
     error={null}
     onRetry={() => {}}
@@ -211,6 +217,217 @@ async function submit() {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
+
+describe(`dictating a question`, () => {
+  const mic = () => one(`chat-mic`)!
+  const click = async (name: string) => {
+    await act(() => one(name)!.click())
+    await act(() => Promise.resolve())
+  }
+  const clip = new Blob([`hello`])
+  function recording() {
+    const audio = Promise.withResolvers<{ ok: true; value: Blob }>()
+    let stops = 0
+    let uploads = 0
+    let options: { maxMs: number; signal?: AbortSignal }
+    const record: ChatAskProps[`record`] = (start) => {
+      options = start
+      return Promise.resolve({
+        ok: true,
+        value: {
+          stop: () => {
+            stops++
+            audio.resolve({ ok: true, value: clip })
+          },
+          done: audio.promise,
+        },
+      })
+    }
+    const result = Promise.withResolvers<Awaited<ReturnType<ChatAskProps[`transcribe`]>>>()
+    const transcribe: ChatAskProps[`transcribe`] = () => {
+      uploads++
+      return result.promise
+    }
+    return {
+      record,
+      transcribe,
+      result,
+      options: () => options,
+      finish: () => audio.resolve({ ok: true, value: clip }),
+      counts: () => [stops, uploads],
+    }
+  }
+
+  it(`returns focus to the microphone when permission is denied`, async () => {
+    const grant = Promise.withResolvers<Awaited<ReturnType<ChatAskProps[`record`]>>>()
+    await mount(newChat({ record: () => grant.promise }))
+    await click(`chat-mic`)
+    expect(document.activeElement === one(`chat-cancel-recording`)).toBe(true)
+    await act(async () => grant.resolve({ ok: false, error: `denied` }))
+    expect(one(`chat-dictation-error`)).not.toBeNull()
+    expect(document.activeElement === mic()).toBe(true)
+  })
+
+  it(`returns focus to the microphone after Stop exhausts the budget`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    await click(`chat-mic`)
+    one(`chat-stop`)!.focus()
+    await click(`chat-stop`)
+    await act(async () => take.result.resolve(`budget`))
+    expect(one(`chat-dictation-error`)).not.toBeNull()
+    expect(document.activeElement === mic()).toBe(true)
+  })
+
+  it(`aborts recording without uploading when the context changes`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    await click(`chat-mic`)
+    await mount(newChat({ ...take, context: `recent` }))
+    expect(take.options().signal?.aborted).toBe(true)
+    await act(async () => take.finish())
+    expect(take.counts()).toEqual([0, 0])
+    expect(mic().hasAttribute(`disabled`)).toBe(false)
+  })
+
+  it(`aborts a pending transcript when the run changes`, async () => {
+    const take = recording()
+    const screen = (run: string) =>
+      newChat({ ...take, context: `run`, run, about: { href: `/runs/${run}`, title: null } })
+    await mount(screen(RUN))
+    await type(`Keep this`)
+    await click(`chat-mic`)
+    await click(`chat-stop`)
+    await mount(screen(TURN))
+    expect(take.options().signal?.aborted).toBe(true)
+    await act(async () => take.result.resolve({ text: `Late`, raw: `late` }))
+    expect(input().value).toBe(`Keep this`)
+  })
+
+  it(`cancels pending permission without touching typed work or its image`, async () => {
+    const grant = Promise.withResolvers<Awaited<ReturnType<ChatAskProps[`record`]>>>()
+    let permission: AbortSignal | undefined
+    const asked = await mount(newChat({
+      image: { id: IMAGE, uploading: false },
+      record: ({ signal }) => {
+        permission = signal
+        return grant.promise
+      },
+    }))
+    await click(`chat-mic`)
+    expect(one(`chat-stop`)).toBeNull()
+    await type(`Edited while waiting`)
+    await submit()
+    await click(`chat-cancel-recording`)
+    expect(permission?.aborted).toBe(true)
+    await act(async () => grant.resolve({ ok: false, error: `cancelled` }))
+    expect(one(`chat-dictation-error`)).toBeNull()
+    expect(input().value).toBe(`Edited while waiting`)
+    expect(one(`chat-image-row`)).not.toBeNull()
+    expect(asked).toEqual([])
+  })
+
+  it(`announces recording without the clock and cancels without an upload`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    expect(mic()?.getAttribute(`aria-label`)).toBe(`Dictate question`)
+    await type(`Typed`)
+    await click(`chat-mic`)
+    expect(take.options().maxMs).toBe(120000)
+    expect(one(`chat-dictation-status`)?.getAttribute(`role`)).toBe(`status`)
+    expect(one(`chat-dictation-status`)?.textContent).toBe(`Recording`)
+    expect(one(`chat-timer`)?.textContent).toBe(`00:00`)
+    await click(`chat-cancel-recording`)
+    expect(take.options().signal?.aborted).toBe(true)
+    take.finish()
+    await act(() => Promise.resolve())
+    expect(take.counts()).toEqual([0, 0])
+    expect(input().value).toBe(`Typed`)
+    expect(document.activeElement === mic()).toBe(true)
+  })
+
+  it(`stops once, blocks submission and restores only the dictated part of a follow-up`, async () => {
+    const take = recording()
+    const asked = await mount(oneChat(take))
+    await type(`First`)
+    await click(`chat-mic`)
+    expect(one(`chat-ask`)?.hasAttribute(`disabled`)).toBe(true)
+    await submit()
+    await act(() => {
+      const stop = one(`chat-stop`)!
+      stop.click()
+      stop.click()
+    })
+    await act(() => Promise.resolve())
+    expect(take.counts()).toEqual([1, 1])
+    expect(one(`chat-dictation-status`)?.textContent).toBe(`Transcribing…`)
+    await type(`First edit`)
+    await submit()
+    await act(() => take.result.resolve({ text: `Hello.`, raw: `hello` }))
+    await act(() => Promise.resolve())
+    expect(input().value).toBe(`First edit Hello.`)
+    expect(document.activeElement === input()).toBe(true)
+    expect(asked).toEqual([])
+    await type(`Before First edit Hello.`)
+    await type(`Before First edit Hello. After`)
+    await click(`chat-restore`)
+    expect(input().value).toBe(`Before First edit hello After`)
+    expect(one(`chat-restore`)).toBeNull()
+    await submit()
+    expect(asked).toEqual([`Before First edit hello After`])
+  })
+
+  it(`uploads once at the time limit and keeps typed edits on failure`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    await click(`chat-mic`)
+    input().focus()
+    await type(`Keep this`)
+    await act(take.finish)
+    await act(() => take.result.resolve(`failed`))
+    await act(() => Promise.resolve())
+    expect(take.counts()).toEqual([0, 1])
+    expect(document.activeElement === input()).toBe(true)
+    expect(input().value).toBe(`Keep this`)
+    expect(one(`chat-dictation-error`)?.textContent).toContain(`transcribe`)
+  })
+
+  it(`refuses an insertion beyond the question limit without truncating the draft`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    const full = `a`.repeat(4000)
+    await type(full)
+    await click(`chat-mic`)
+    await click(`chat-stop`)
+    await act(async () => take.result.resolve({ text: `Hello`, raw: `Hello` }))
+    expect(input().value).toBe(full)
+    expect(one(`chat-dictation-error`)?.textContent).toContain(`Shorten`)
+    expect(one(`chat-restore`)).toBeNull()
+  })
+
+  it(`retires Restore when the person rewrites the transcript`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    await click(`chat-mic`)
+    await click(`chat-stop`)
+    await act(async () => take.result.resolve({ text: `Hello.`, raw: `hello` }))
+    expect(one(`chat-restore`)).not.toBeNull()
+    await type(`Hello?`)
+    expect(one(`chat-restore`)).toBeNull()
+  })
+
+  it(`ignores a late transcription after leaving the chat`, async () => {
+    const take = recording()
+    let draft = `Already typed`
+    await mount(newChat({ ...take, draft: { value: draft }, onDraft: (text) => draft = text }))
+    await click(`chat-mic`)
+    await click(`chat-stop`)
+    await act(() => render(null, root!))
+    expect(take.options().signal?.aborted).toBe(true)
+    await act(() => take.result.resolve({ text: `Late`, raw: `late` }))
+    expect(draft).toBe(`Already typed`)
+  })
+})
 
 describe(`new chat`, () => {
   it(`asks the typed question, trimmed, through its callback`, async () => {
@@ -523,6 +740,7 @@ describe(`retry a turn`, () => {
         },
       })({
         canAsk: true,
+        ...noMic,
         draft: { value: `` },
         onDraft: () => {},
         onAsk: () => {},
@@ -561,6 +779,7 @@ describe(`retry a turn`, () => {
         onRetryTurn: () => setAgain(true),
       })({
         canAsk: true,
+        ...noMic,
         draft: { value: `` },
         onDraft: () => {},
         onAsk: () => {},
@@ -632,7 +851,7 @@ describe(`context choice`, () => {
   })
 
   it(`chooses This run on a page that names a run, and asks for Recent runs through its callback`, async () => {
-    await mount(newChat({ context: `run`, offerRun: true }))
+    await mount(newChat({ context: `run`, run: RUN }))
     expect(segments()).toEqual([`None`, `Recent runs`, `This run (chosen)`])
     await pick(`Recent runs`)
     expect(picked).toEqual([`recent`])

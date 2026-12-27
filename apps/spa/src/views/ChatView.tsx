@@ -4,7 +4,8 @@ import type { ChatContextName } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine } from "@domain/identity"
 import { ChatScreen, NewChatScreen } from "@ui/chat-screen.tsx"
 import { CHAT_PATH, chatPath, newChatPath, runPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
-import { chatImagePath, engineChatStore } from "../state/engine-chat.ts"
+import { recordMicrophone } from "@spy4x/platform/browser"
+import { chatImagePath, engineChatStore, transcribeChat } from "../state/engine-chat.ts"
 import { engineRunStore } from "../state/engine-run.ts"
 import { sessionState } from "../state/session.ts"
 
@@ -53,8 +54,10 @@ export function NewChatView() {
   const read = engineRunStore.run.value
   return (
     <NewChatScreen
+      record={recordMicrophone}
+      transcribe={transcribeChat}
       context={context}
-      offerRun={run !== null}
+      run={run}
       onContext={(next) => navigate(newChatPath(next, run))}
       about={run === null || context !== `run`
         ? null
@@ -91,6 +94,9 @@ export function ChatView({ id }: { id: string }) {
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <ChatScreen
+      key={id}
+      record={recordMicrophone}
+      transcribe={transcribeChat}
       chat={engineChatStore.chat.value}
       error={engineChatStore.error.value}
       missing={engineChatStore.missing.value}

@@ -106,7 +106,7 @@ async function show(chat: string | null): Promise<void> {
   }
   await act(() =>
     render(
-      <Router hook={tracked}>
+      <Router hook={tracked} searchHook={hook.searchHook}>
         {chat ? <ChatView key={chat} id={chat} /> : <NewChatView />}
       </Router>,
       root,
@@ -172,6 +172,34 @@ async function showChat(chat: EngineChat = answered()): Promise<void> {
 }
 
 describe(`the question draft`, () => {
+  it(`keeps focus on the newly selected context after ArrowRight`, async () => {
+    await show(null)
+    const [first, next] = root.querySelectorAll<HTMLElement>(`[data-e2e=chat-context] [role=radio]`)
+    first.focus()
+    await act(() => {
+      first.dispatchEvent(
+        new window.KeyboardEvent(`keydown`, {
+          key: `ArrowRight`,
+          bubbles: true,
+        }) as unknown as Event,
+      )
+    })
+    await settle()
+    expect(document.activeElement === next).toBe(true)
+    expect(next.getAttribute(`aria-checked`)).toBe(`true`)
+  })
+
+  it(`keeps the question when this browser has no microphone`, async () => {
+    await show(null)
+    await type(`Already typed`)
+    const mic = root.querySelector<HTMLButtonElement>(`[data-e2e=chat-mic]`)
+    expect(mic).not.toBeNull()
+    await act(() => mic!.click())
+    await settle()
+    expect(root.querySelector(`[role=alert]`)?.textContent).toContain(`microphone`)
+    expect(field().value).toBe(`Already typed`)
+  })
+
   it(`is gone after sign-out and a new sign-in on the same tab`, async () => {
     await show(null)
     await type(`What did I spend?`)
