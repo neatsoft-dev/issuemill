@@ -544,6 +544,7 @@ export async function writeNewsletter(
       ...data.unsubscribed.filter((s) => s.ago < issue.sentAgo),
     ].map((s) => crypto.sentMark(s.email, issue.issue)))
     const recipients = audience.slice(issue.failed)
+    const deferred = audience.slice(0, issue.failed)
     await sql`
       WITH seeded AS (
         INSERT INTO subscriber_sends (
@@ -553,6 +554,10 @@ export async function writeNewsletter(
           '{}', ${recipients.length}, ${issue.failed}, ${at(issue.sentAgo - 4)}
         )
         ON CONFLICT DO NOTHING RETURNING list_id, issue
+      ),
+      failures AS (
+        INSERT INTO subscriber_send_failures (list_id, issue, mark, kind)
+        SELECT list_id, issue, unnest(${deferred}::text[]), 'temporary' FROM seeded
       )
       INSERT INTO subscriber_send_recipients (list_id, issue, mark)
       SELECT list_id, issue, unnest(${recipients}::text[]) FROM seeded

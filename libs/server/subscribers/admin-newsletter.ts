@@ -225,7 +225,24 @@ export async function listAdminNewsletterSends(
           SELECT unnest(s.recipients)
         ) delivered
         HAVING count(*) > 0 OR s.recipients IS NOT NULL
-      )) AS sent, failed
+      )) AS sent,
+      -- The library's count leaves out the addresses refused for good; the operator counts them too.
+      -- The cap keeps an address a cut-short retry refused for good from counting twice. LEAST
+      -- ignores NULL, so a first attempt that has not ended needs the CASE to stay NULL.
+      CASE WHEN failed IS NOT NULL THEN LEAST(
+        failed + (
+          SELECT count(*)::int FROM subscriber_send_failures f
+          WHERE f.list_id = s.list_id AND f.issue = s.issue AND f.kind = 'permanent'
+        ),
+        cardinality(audience) - (
+          SELECT count(*)::int FROM (
+            SELECT mark FROM subscriber_send_recipients r
+            WHERE r.list_id = s.list_id AND r.issue = s.issue
+            UNION
+            SELECT unnest(s.recipients)
+          ) delivered
+        )
+      ) END AS failed
     FROM subscriber_sends s
     WHERE list_id = ${list}
     ORDER BY started_at DESC, issue

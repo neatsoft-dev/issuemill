@@ -171,9 +171,9 @@ updates the demo in the same PR:
   the seed writes none, because Seed ships no plan a person pays for.
 - **Search counts** (`search_counts`, [Search insights](search-insights.md)) are wiped like the
   rest and seeded with sample queries over the last days (`apps/worker/demo/search-counts.ts`).
-- **The old blog and newsletter tables are wiped.** Issuemill has no blog and no newsletter.
-  Their tables (`blog_*`, `subscriber*`, `subscription_requests`) stay in the schema from Seed's
-  migrations, and the wipe empties them like any other table.
+- **Blog posts and newsletter history survive the wipe.** They are the website's own. The seed
+  replaces only its fake subscribers and issues, and deleting an issue also deletes its delivery
+  marks (`subscriber_send_recipients`) and its refusals (`subscriber_send_failures`).
 - **The contact links survive the wipe** for the same reason: `contact_links` holds the
   website's real contact channels, and the demo seeds none. `deno task db:seed` in development
   adds three sample links (`libs/server/contact-links/sample-links.ts`).

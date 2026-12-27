@@ -38,6 +38,7 @@ export const KEPT_TABLES: readonly string[] = [
   `subscriber_unsubscribes`,
   `subscriber_sends`,
   `subscriber_send_recipients`,
+  `subscriber_send_failures`,
   `file_deletions`,
   `engine_time_zone`,
 ]

@@ -228,9 +228,10 @@ const SEND_RUN_MS = SEND_LEASE_MS - 20_000
  * language, to the subscribers of that language only, except addresses on domains reserved
  * for examples (`isExampleAddress`), through `sendIssue`, which records
  * each recipient in the Postgres send log. A rerun mails only the audience members the log
- * does not list as reached. A run stops at {@link SEND_RUN_MS} and queues the next run at once,
- * which is not a failed attempt, unless it sent no mail by then (a slow relay): that run throws, so
- * the worker backs off. Throws when any mail failed or another run holds the send lock
+ * does not list as reached or refused for good. A run stops at {@link SEND_RUN_MS} and queues the
+ * next run at once, which is not a failed attempt, unless it sent no mail by then (a slow relay):
+ * that run throws, so the worker backs off. A permanent refusal is counted as `refused` and never
+ * retried. Throws when any other mail failed or another run holds the send lock
  * (which frees after one lease if its holder died), so the job is retried; the issue row stays for
  * that rerun.
  */
@@ -274,7 +275,9 @@ export function subscriberSendIssueJob(deps: SubscriberMailDeps): JobHandler {
     }, createPostgresSendLog(sql, { listId: issue.listId, lockTtlMs: SEND_LEASE_MS }))
     if (result.status === `partial`) {
       deps.log(
-        `Issue ${issue.issueId}: deadline reached, ${result.sent} sent, ${result.failed} failed, ${result.skipped} skipped, ${result.remaining} remaining`,
+        `Issue ${issue.issueId}: deadline reached, ${result.sent} sent, ${result.failed} failed, ${
+          result.refused ?? 0
+        } refused, ${result.skipped} skipped, ${result.remaining} remaining`,
       )
       if (result.sent === 0) {
         throw new Error(
@@ -292,7 +295,9 @@ export function subscriberSendIssueJob(deps: SubscriberMailDeps): JobHandler {
     }
     if (result.status === `sent`) {
       deps.log(
-        `Issue ${issue.issueId}: ${result.sent} sent, ${result.failed} failed, ${result.skipped} skipped`,
+        `Issue ${issue.issueId}: ${result.sent} sent, ${result.failed} failed, ${
+          result.refused ?? 0
+        } refused, ${result.skipped} skipped`,
       )
       if (result.failed > 0) {
         throw new Error(`issue ${issue.issueId}: ${result.failed} mail(s) not sent`)
