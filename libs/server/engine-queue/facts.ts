@@ -148,29 +148,29 @@ export function splitCommand(command: string): string[] {
  * The facts of a facts file: one `name: command` per line, the name before the first colon followed
  * by a space or tab, so a name may hold a colon (`hooks:install task`). Blank lines and lines
  * starting with `#` are skipped. A command starting with `!` and whitespace expects nothing
- * ({@link Fact.expectsNothing}): `command` keeps the `!`, `argv` does not. Throws naming the line of
- * the first bad one.
+ * ({@link Fact.expectsNothing}): `command` keeps the `!`, `argv` does not. Throws one error listing
+ * every malformed line in file order.
  */
 export function parseFacts(text: string): Fact[] {
   const facts: Fact[] = []
+  const errors: string[] = []
   for (const [index, raw] of text.split(`\n`).entries()) {
     const line = raw.trim()
     if (!line || line.startsWith(`#`)) continue
     const colon = line.search(/:\s/)
     const name = line.slice(0, colon).trim()
     const command = line.slice(colon + 2).trim()
-    if (colon < 0 || !name || !command) {
-      throw new Error(`line ${index + 1}: expected "name: command"`)
-    }
-    if (command === `!`) throw new Error(`line ${index + 1}: no command after "!"`)
-    const expectsNothing = /^!\s/.test(command)
     try {
+      if (colon < 0 || !name || !command) throw new Error(`expected "name: command"`)
+      if (command === `!`) throw new Error(`no command after "!"`)
+      const expectsNothing = /^!\s/.test(command)
       const argv = splitCommand(expectsNothing ? command.slice(1) : command)
       facts.push({ name, command, argv, expectsNothing })
     } catch (error) {
-      throw new Error(`line ${index + 1}: ${(error as Error).message}`)
+      errors.push(`line ${index + 1}: ${(error as Error).message}`)
     }
   }
+  if (errors.length) throw new Error(errors.join(`\n`))
   if (!facts.length) throw new Error(`the facts file holds no facts`)
   return facts
 }

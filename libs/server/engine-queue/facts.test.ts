@@ -133,6 +133,47 @@ Deno.test(`a facts file is one name and command per line, skipping blanks and co
   expect(() => parseFacts(`a: x\nb: grep 'open`)).toThrow(`line 2: unclosed ' quote`)
 })
 
+Deno.test(`every malformed facts line is reported in order before any command runs`, async () => {
+  const w = world({
+    facts: `ok: git status\n# skip\n\nbad\nwrong: !\nquote: grep 'x\nglob: ls *\npipe: a | b`,
+  })
+  expect(await main([`7`, FILE], w.deps)).toEqual({
+    code: 1,
+    text: `facts not written: line 4: expected "name: command"
+line 5: no command after "!"
+line 6: unclosed ' quote
+line 7: unquoted *: no shell expands it; write bash -c '…' for a glob
+line 8: unquoted |: no shell runs it; write bash -c '…' for a pipe`,
+  })
+  expect(w.calls).toEqual([])
+})
+
+Deno.test(`missing names and commands keep their diagnostics when no line is valid`, async () => {
+  const w = world({ facts: `: git status\nmissing:  ` })
+  expect(await main([`7`, FILE], w.deps)).toEqual({
+    code: 1,
+    text: `facts not written: line 1: expected "name: command"\nline 2: expected "name: command"`,
+  })
+  expect(w.calls).toEqual([])
+})
+
+Deno.test(`an unreadable facts file is refused before any command runs`, async () => {
+  const w = world()
+  w.deps.readText = () => Promise.reject(new Error(`permission denied`))
+  expect(await main([`7`, FILE], w.deps)).toEqual({
+    code: 1,
+    text: `facts not written: permission denied`,
+  })
+  expect(w.calls).toEqual([])
+})
+
+Deno.test(`duplicate fact names keep their commands in file order`, () => {
+  expect(parseFacts(`a:  first\na:\t! second`).map((fact) => fact.command)).toEqual([
+    `first`,
+    `! second`,
+  ])
+})
+
 Deno.test(`a name may hold a colon: the command starts after the first colon and space`, () => {
   expect(parseFacts(`no hooks:install task: grep -c hooks:install deno.jsonc`)).toEqual([{
     name: `no hooks:install task`,
