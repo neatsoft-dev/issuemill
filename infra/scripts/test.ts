@@ -1,6 +1,6 @@
 /**
  * `deno task test`: the unit tests, in groups that each run `deno test --parallel` with only the
- * permissions their files need, two groups at a time. A serial group runs alone at the end.
+ * permissions their files need, two groups at a time by default. A serial group runs alone at the end.
  *
  * - No arguments: a passing run prints one summary line. A failing group prints its failures,
  *   with the output of the failed tests, and the command that runs it again.
@@ -847,12 +847,18 @@ export function unfinishedTests(output: string): string[] {
   ).map(([name]) => name)
 }
 
-/** The environment a test run adds: fewer jobs in CI. `env` stands in for the process's in tests. */
+function inCI(env = (name: string) => Deno.env.get(name)): boolean {
+  const ci = env(`CI`)
+  return ci === `true` || ci === `woodpecker`
+}
+
+/** The worker limit for a CI unit group. Local runs inherit Deno's settings. */
 export function runEnv(
   env = (name: string) => Deno.env.get(name),
 ): Record<string, string> | undefined {
-  // Two groups share memory with the type checker in CI.
-  return env(`CI`) === `true` ? { DENO_JOBS: `4` } : undefined
+  if (!inCI(env)) return
+  const workers = env(`TEST_WORKERS`) ?? ``
+  return { DENO_JOBS: /^(?:[1-9]|1[0-2])$/.test(workers) ? workers : `4` }
 }
 
 /** The flags `CHECK_WORKSPACE_TYPES=true` adds. `env` stands in for the process's in tests. */
@@ -941,24 +947,30 @@ export async function runGroup(
   }
 }
 
-/**
- * Groups run at once. Each already runs its files in parallel (`--parallel`); two at a time
- * hides the small groups' start-up behind the large one without starving it.
- */
-const JOBS = 2
+/** Concurrent groups, independent of the number of parallel workers inside each. */
+export function groupJobs(env = (name: string) => Deno.env.get(name)): number {
+  const groups = inCI(env) ? env(`TEST_GROUPS`) : undefined
+  return groups && /^[1-6]$/.test(groups) ? Number(groups) : 2
+}
 
-/** Runs `tasks` with at most `limit` at a time and returns their results in order. */
-async function pool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]> {
+/** Run the parallel groups up to the host limit, then each serial group alone. */
+export async function runGroups<T>(
+  run: (group: TestGroup) => Promise<T>,
+  env = (name: string) => Deno.env.get(name),
+) {
+  const parallel = GROUPS.filter((group) => !group.serial)
+  const serial = GROUPS.filter((group) => group.serial)
   const results: T[] = []
   let next = 0
   const worker = async () => {
-    while (next < tasks.length) {
+    while (next < parallel.length) {
       const index = next++
-      results[index] = await tasks[index]()
+      results[index] = await run(parallel[index])
     }
   }
-  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker))
-  return results
+  await Promise.all(Array.from({ length: Math.min(groupJobs(env), parallel.length) }, worker))
+  for (const group of serial) results.push(await run(group))
+  return { results, order: [...parallel, ...serial] }
 }
 
 /**
@@ -1062,7 +1074,12 @@ export async function runPaths(
  * Runs every group, a few at a time, and prints failures and one summary line, or everything. The
  * `related` flags limit the groups that `selectable` allows.
  */
-async function runAll(extra: string[], verbose: boolean, related: string[]): Promise<number> {
+async function runAll(
+  extra: string[],
+  verbose: boolean,
+  related: string[],
+  preview = false,
+): Promise<number> {
   const files = await testFiles()
   const missing = ungrouped(files)
   if (missing.length) {
@@ -1071,13 +1088,13 @@ async function runAll(extra: string[], verbose: boolean, related: string[]): Pro
     return 2
   }
   const started = performance.now()
-  const args = (group: TestGroup) => testArgs(group, group.paths, extra, related)
-  const run = (group: TestGroup) => () => runGroup(args(group), `capture`, groupSeconds(group))
-  const parallel = GROUPS.filter((group) => !group.serial)
-  const serial = GROUPS.filter((group) => group.serial)
-  const results = await pool(parallel.map(run), JOBS)
-  for (const group of serial) results.push(await run(group)())
-  const order = [...parallel, ...serial]
+  const args = (group: TestGroup) =>
+    preview
+      ? testArgs(group, group.paths, [...extra, ...related])
+      : testArgs(group, group.paths, extra, related)
+  const { results, order } = await runGroups((group) =>
+    runGroup(args(group), `capture`, groupSeconds(group))
+  )
   let failed = 0
   results.forEach(({ success, output, timeoutOutput }, index) => {
     if (verbose) console.log(output)
@@ -1088,7 +1105,18 @@ async function runAll(extra: string[], verbose: boolean, related: string[]): Pro
   })
   const output = results.map((result) => result.output).join(`\n`)
   if (related.length) {
-    console.log(filesLine(`test`, filesRun(output), files.filter((file) => groupOf(file)).length))
+    const count = filesRun(output)
+    console.log(
+      filesLine(
+        preview ? `test:affected` : `test`,
+        count,
+        files.filter((file) => groupOf(file)).length,
+      ),
+    )
+    if (preview && !failed && !count) {
+      console.error(`No unit tests matched. Run deno task test to cover runtime dependencies.`)
+      return 1
+    }
   }
   const totals = totalsOf(output)
   const seconds = Math.round((performance.now() - started) / 1000)
@@ -1103,7 +1131,33 @@ async function runAll(extra: string[], verbose: boolean, related: string[]): Pro
   return failed ? 1 : 0
 }
 
+/** Local feedback only. Unlike CI, trace even the groups that also read files or run programs. */
+async function preview(paths: string[]): Promise<number> {
+  if (inCI() || Deno.env.get(`CI_PIPELINE_EVENT`) || !paths.length) {
+    console.error(`Use deno task test:affected <changed file> ... locally only.`)
+    return 2
+  }
+  const files = new Set((await git([`ls-files`, `-z`, `-co`, `--exclude-standard`])).split(`\0`))
+  for (const deleted of (await git([`ls-files`, `-z`, `-d`])).split(`\0`)) files.delete(deleted)
+  const changed = paths.map((path) => path.replace(/^\.\//, ``))
+  const unsafe = changed.find((path) =>
+    !files.has(path) || !/^(apps|libs)\/[\w./-]+\.tsx?$/.test(path) ||
+    /[./-]config\.tsx?$/.test(path) || path === `apps/api/services/cache.ts` ||
+    runsAll(path) || !groupOf(path)
+  )
+  if (unsafe !== undefined) {
+    console.warn(`Cannot trace ${unsafe}. Running every unit test.`)
+    return await runAll([], false, [])
+  }
+  console.warn(
+    `Preview only. Static imports can miss runtime dependencies. Run deno task check before review.`,
+  )
+  const flags = changed.map((path) => `--related=${path}`)
+  return await runAll([`--no-check`], false, flags, true)
+}
+
 if (import.meta.main) {
+  if (Deno.args[0] === `--affected`) Deno.exit(await preview(Deno.args.slice(1)))
   const verbose = Deno.args.includes(`--verbose`) || Deno.env.get(`CI`) === `true`
   const { flags: given, paths } = splitArgs(Deno.args)
   const extra = given.filter((arg) => arg !== `--verbose`)

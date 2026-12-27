@@ -36,6 +36,7 @@ deno task fix                         # lint and fmt fixes
 deno task dev                         # the development stack in compose
 deno task e2e:local e2e/notes.e2e.ts  # one browser spec, on a stack of its own
 deno task e2e:local e2e/mpa/site.mpa.ts # one website spec, on a stack of its own
+deno task test:affected libs/server/engine-queue/rank.ts # local preview by changed source file
 deno task test libs/ui/notes.test.tsx # one test file, with its group's grants
 deno task test infra/scripts/test.test.ts --filter "filter" # its top-level tests named so; an it() inside a describe() never matches, so use it.only
 deno task test:integration tests/integration/db.integration.test.ts  # one, needs Postgres

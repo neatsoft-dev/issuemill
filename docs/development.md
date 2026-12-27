@@ -58,6 +58,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `only:check`                 | Fails on a focused test (`.only`) in a tracked test file, naming its file and line              |
 | `clock:check`                | Fails on a new upper bound on a duration measured from the clock in a test (below the table)    |
 | `guards`                     | The fast repo-wide guards: `only:check`, `clock:check`, `tests/*.test.ts`, and the translation, page, guide and lead-brief checks; run after merging `main`, before review |
+| `test:affected`              | Local preview of unit tests that import the changed files (below the table)                      |
 | `test`                       | Unit tests, in parallel; one file or folder too (below the table)                               |
 | `test:integration`           | Integration tests against your Postgres and Valkey; one file too (below the table)              |
 | `test:engine-systemd`        | Host only: proves engine runs on the real systemd user manager ([guide](engine-runs.md))        |
@@ -147,15 +148,27 @@ forgotten one would silently cut the file to that test. `deno task check` enforc
 `const elapsed = performance.now() - t0`: on a busy host it fails with no defect in the code, so
 count the work (calls, rows, bytes) instead. `infra/scripts/clock-check.allow` holds each file's
 older bounds; lower its count when you remove one, and never raise it. A filter
-that selects no test fails the task, so a miss never looks like a pass. `--verbose`, or `CI=true`
-as in CI, prints the whole output of every run. The test groups and their permissions are in
+that selects no test fails the task, so a miss never looks like a pass. `--verbose` or `CI=true`
+prints the whole output of every run. The test groups and their permissions are in
 `infra/scripts/test.ts`. A full run fails at once, naming the file, when a test file is in no
 group, so a new test never skips silently. On a Woodpecker pull request, `deno task test` and
 `deno task test:integration` run only the test files a change can affect
 ([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without Woodpecker's variables,
 runs them all.
 
-Both tasks give each test group 45 minutes, including when you name files, except that
+For quick local feedback, run `deno task test:affected libs/server/engine-queue/rank.ts`.
+Name one or more changed files relative to the repository root. Deno follows direct and indirect
+imports in every permission group without type-checking. A preview with no matching tests fails.
+Missing files, configuration, fixtures and paths outside supported app and library sources trigger
+a full unit run. The preview can miss tests that read a file or start a process at runtime.
+Keep the usual `deno task guards` and `deno task check` before review.
+
+With `CI=woodpecker` or `CI=true`, `TEST_GROUPS` sets how many unit groups run at once (1 to 6).
+`TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default independently
+to two groups and four workers. Locally, two groups run at once with Deno's usual worker count.
+Serial tests always run alone at the end.
+
+The unit and integration tasks give each test group 45 minutes, including when you name files, except that
 `deno task test` gives a group whose flags only allow reading files 2 minutes. GNU `timeout`
 stops the entire group with SIGKILL at the deadline, and its clock runs on while the processes are
 paused (frozen), so a pause counts: when a timed-out group took over a minute longer than its limit,

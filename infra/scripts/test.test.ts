@@ -8,6 +8,7 @@ import {
   filesRun,
   FILTER_MISSED,
   filterMissed,
+  groupJobs,
   groupOf,
   GROUPS,
   groupSeconds,
@@ -15,6 +16,7 @@ import {
   relatedFlags,
   runAllReason,
   runEnv,
+  runGroups,
   runPaths,
   runsAll,
   selectable,
@@ -163,10 +165,125 @@ async function related(
   return { ...result, calls }
 }
 
-Deno.test("limits deno to 4 jobs only when CI is true", () => {
+Deno.test("defaults to four workers in CI and leaves local workers alone", () => {
   expect(runEnv((name) => ({ CI: `true` })[name])).toEqual({ DENO_JOBS: `4` })
+  expect(runEnv((name) => ({ CI: `woodpecker` })[name])).toEqual({ DENO_JOBS: `4` })
   expect(runEnv(() => undefined)).toBeUndefined()
   expect(runEnv((name) => ({ CI: `false` })[name])).toBeUndefined()
+})
+
+Deno.test("CI tunes parallel groups and workers independently within the host limits", () => {
+  const limits = (groups: string, workers: string, ci = `true`) => {
+    const env = (key: string) => ({ CI: ci, TEST_GROUPS: groups, TEST_WORKERS: workers })[key]
+    return [groupJobs(env), runEnv(env)?.DENO_JOBS]
+  }
+  expect(limits(`6`, `12`)).toEqual([6, `12`])
+  expect(limits(`6`, `12`, `woodpecker`)).toEqual([6, `12`])
+  expect(limits(``, ``, `woodpecker`)).toEqual([2, `4`])
+  expect(limits(`1`, `1`)).toEqual([1, `1`])
+  expect(limits(`6`, `13`)).toEqual([6, `4`])
+  expect(limits(`7`, `9`)).toEqual([2, `9`])
+  for (const invalid of [``, `0`, `-1`, `1.5`, `2x`, `1e0`, ` 3`]) {
+    expect(limits(invalid, invalid)).toEqual([2, `4`])
+  }
+  expect(limits(`6`, `12`, `false`)).toEqual([2, undefined])
+})
+
+Deno.test("Woodpecker runs six groups together and serial groups alone at the end", async () => {
+  const env = (name: string) => ({ CI: `woodpecker`, TEST_GROUPS: `6` })[name]
+  let active = 0
+  let peak = 0
+  let completed = 0
+  const parallel = GROUPS.filter((group) => !group.serial).length
+  await runGroups(async (group) => {
+    if (group.serial) {
+      expect(active).toBe(0)
+      expect(completed).toBeGreaterThanOrEqual(parallel)
+    }
+    peak = Math.max(peak, ++active)
+    await Promise.resolve()
+    active--
+    completed++
+  }, env)
+  expect(peak).toBe(6)
+  expect(completed).toBe(GROUPS.length)
+})
+
+Deno.test("local preview follows imports across permission groups and falls back for unsafe inputs", async () => {
+  const dir = await Deno.makeTempDir()
+  try {
+    const runner = await Deno.readTextFile(new URL(`./test.ts`, import.meta.url))
+    await Deno.writeTextFile(
+      `${dir}/test.ts`,
+      runner.replace(
+        `if (import.meta.main)`,
+        `GROUPS.splice(0, GROUPS.length,
+        { flags: ["--allow-read=libs"], paths: ["libs"] },
+        { flags: [], paths: ["apps/api"], serial: true })
+      if (import.meta.main)`,
+      ),
+    )
+    await Deno.copyFile(new URL(`./ci-files.ts`, import.meta.url), `${dir}/ci-files.ts`)
+    await Deno.mkdir(`${dir}/libs`)
+    await Deno.mkdir(`${dir}/apps/api`, { recursive: true })
+    const write = (path: string, body: string) => Deno.writeTextFile(`${dir}/${path}`, body)
+    await write(`libs/source.ts`, `export const answer: string = 42`)
+    await write(`libs/reexport.ts`, `export * from "./source.ts"`)
+    await write(
+      `libs/read.test.ts`,
+      `import "./reexport.ts"
+      Deno.test("read", () => { Deno.readTextFileSync("libs/source.ts") })`,
+    )
+    await write(
+      `apps/api/direct.test.ts`,
+      `import "../../libs/source.ts"
+      Deno.test("direct", () => {})`,
+    )
+    await write(`libs/other.test.ts`, `Deno.test("other", () => { throw Error("full run") })`)
+    await write(`libs/config.ts`, ``)
+    await write(`libs/deleted.ts`, ``)
+    for (const args of [[`init`, `-q`], [`add`, `.`]]) {
+      expect((await new Deno.Command(`git`, { cwd: dir, args }).output()).success).toBe(true)
+    }
+    await Deno.remove(`${dir}/libs/deleted.ts`)
+    const run = async (paths: string[], ci = `false`) => {
+      const result = await new Deno.Command(`deno`, {
+        cwd: dir,
+        env: { CI: ci, CI_PIPELINE_EVENT: ``, CHECK_WORKSPACE_TYPES: `` },
+        args: [`run`, `-E`, `--allow-run=git,timeout`, `test.ts`, `--affected`, ...paths],
+      }).output()
+      const output = new TextDecoder().decode(result.stdout) +
+        new TextDecoder().decode(result.stderr)
+      return { code: result.code, output }
+    }
+    const preview = await run([`./libs/source.ts`])
+    expect(preview.output).toContain(`2 passed`)
+    expect(preview.code).toBe(0)
+    expect(preview.output).toContain(`2 of 3 test files ran`)
+    expect(preview.output).toContain(`Preview only`)
+    await write(`libs/source.ts`, `export const answer = 42`)
+    await write(`libs/unused.ts`, ``)
+    const empty = await run([`libs/unused.ts`])
+    expect(empty.output).toContain(`No unit tests matched`)
+    expect(empty.code).toBe(1)
+    for (
+      const path of [
+        `libs/config.ts`,
+        `libs/deleted.ts`,
+        `missing.ts`,
+        `deno.jsonc`,
+        `libs/data.sql`,
+      ]
+    ) {
+      const full = await run([`libs/source.ts`, path])
+      expect(full.output).toContain(`full run`)
+      expect(full.code).toBe(1)
+    }
+    expect((await run([`libs/source.ts`], `true`)).code).toBe(2)
+    expect((await run([`libs/source.ts`], `woodpecker`)).code).toBe(2)
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
 })
 
 Deno.test("skips type-checking only when CHECK_WORKSPACE_TYPES is true", () => {
