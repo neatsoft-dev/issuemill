@@ -1,0 +1,189 @@
+import "@server/engine-settings/testing.ts"
+import { expect } from "@std/expect"
+import { FakeTime } from "@std/testing/time"
+import { deliver, type DeliverDeps } from "./deliver.ts"
+import { HELD_BACK, PushKind } from "./push.ts"
+import { ACCOUNTS, envOf, fakeNtfy } from "./testing/fake-ntfy.ts"
+
+const PUSH = { kind: PushKind.Ask, title: `Review`, body: `Ship?` }
+const LIVE = { ENGINE_NTFY_TOPIC: `real-topic`, ENGINE_PUSHES_LIVE: `true` }
+const TAKEN = {
+  url: `https://ntfy.example.com/real-topic`,
+  title: `Review`,
+  body: `Ship?`,
+  priority: `3`,
+}
+const SENT = { sent: true, title: `Review`, live: true, heldBack: false }
+const FIRST = { token: `first`, channel: `C1` }
+
+/** Route both clients to local fakes and keep the outgoing Slack requests for inspection. */
+function setup() {
+  const ntfy = fakeNtfy()
+  const requests: Request[] = []
+  const failures: string[] = []
+  const destinations = [FIRST]
+  const deps: DeliverDeps = {
+    env: envOf(LIVE),
+    readAccounts: () => Promise.resolve(ACCOUNTS),
+    scan: () => Promise.resolve(true),
+    sleep: () => Promise.resolve(),
+    fetch: (input, init) => {
+      const request = new Request(input, init)
+      if (request.url !== `https://slack.com/api/chat.postMessage`) return ntfy.fetch(input, init)
+      requests.push(request)
+      return Promise.resolve(Response.json({ ok: true, channel: `C1`, ts: `1.0` }))
+    },
+    slack: {
+      destinations: () => Promise.resolve([...destinations]),
+      recordFailure: (reason) => {
+        failures.push(reason)
+        return Promise.resolve()
+      },
+    },
+  }
+  return { deps, ntfy, requests, failures, destinations }
+}
+
+Deno.test(`each live push kind reaches ntfy and Slack as scanned plain text`, async () => {
+  const { deps, requests, ntfy, failures } = setup()
+  const body = `<!here> & <@U1> https://example.org`
+  for (
+    const kind of [PushKind.Ask, PushKind.Urgent, PushKind.Good, PushKind.Digest, PushKind.Notice]
+  ) {
+    expect(await deliver(deps, { ...PUSH, kind, body })).toEqual(SENT)
+    expect(ntfy.taken.shift()).toEqual({
+      ...TAKEN,
+      body,
+      priority: kind === PushKind.Urgent ? `5` : `3`,
+    })
+    expect(requests).toHaveLength(1)
+    const request = requests.shift()!
+    expect(request.headers.get(`authorization`)).toBe(`Bearer first`)
+    expect(await request.json()).toEqual({
+      channel: `C1`,
+      text: `Review\n&lt;!here&gt; &amp; &lt;@U1&gt; https://example.org`,
+      mrkdwn: false,
+      parse: `none`,
+      unfurl_links: false,
+      unfurl_media: false,
+    })
+  }
+  expect(failures).toEqual([])
+})
+
+Deno.test(`a missing, empty or disconnected Slack destination leaves only ntfy`, async () => {
+  const { deps, requests, ntfy, destinations } = setup()
+  const { slack: _slack, ...alone } = deps
+  expect(await deliver(alone, PUSH)).toEqual(SENT)
+  destinations.pop()
+  expect(await deliver(deps, PUSH)).toEqual(SENT)
+  expect(requests).toHaveLength(0)
+  destinations.push(FIRST)
+  await deliver(deps, PUSH)
+  expect(requests).toHaveLength(1)
+  destinations.pop()
+  expect(await deliver(deps, PUSH)).toEqual(SENT)
+  expect(requests).toHaveLength(1)
+  expect(ntfy.taken).toEqual([TAKEN, TAKEN, TAKEN, TAKEN])
+})
+
+Deno.test(`invalid targets, nonlive topics and test pushes never read Slack credentials`, async () => {
+  const { deps, ntfy } = setup()
+  let reads = 0
+  deps.slack!.destinations = () => {
+    reads++
+    return Promise.resolve([FIRST])
+  }
+  await deliver(deps, { ...PUSH, kind: PushKind.Test })
+  deps.env = envOf({ ENGINE_NTFY_TOPIC: `engine-test` })
+  await deliver(deps, PUSH)
+  deps.env = envOf({})
+  expect((await deliver(deps, PUSH)).sent).toBe(false)
+  expect(ntfy.taken).toHaveLength(2)
+  expect(reads).toBe(0)
+})
+
+Deno.test(`a finding or scan error holds back the same text on both transports`, async () => {
+  const { deps, ntfy, requests } = setup()
+  for (
+    const scan of [() => Promise.resolve(false), () => Promise.reject(new Error(`offline`)), () => {
+      throw new Error(`broken`)
+    }]
+  ) {
+    deps.scan = scan
+    await deliver(deps, PUSH)
+    expect(ntfy.taken.shift()).toMatchObject(HELD_BACK)
+    expect(requests).toHaveLength(1)
+    expect((await requests.shift()!.json()).text).toBe(
+      `${HELD_BACK.title}\n${HELD_BACK.body}`.replaceAll(`<`, `&lt;`).replaceAll(`>`, `&gt;`),
+    )
+  }
+})
+
+Deno.test(`Slack still receives pushes when ntfy refuses or loses the connection`, async () => {
+  const { deps, ntfy, requests } = setup()
+  ntfy.status = 403
+  expect(await deliver(deps, PUSH)).toEqual({
+    sent: false,
+    reason: `the push failed: http_error 403`,
+  })
+  ntfy.fetch = () => Promise.reject(new Error(`offline`))
+  expect(await deliver(deps, PUSH)).toEqual({
+    sent: false,
+    reason: `the push failed: network_error`,
+  })
+  expect(requests).toHaveLength(2)
+})
+
+Deno.test(`Slack errors stay private and do not stop other workspaces or ntfy`, async () => {
+  const { deps, destinations, requests, failures, ntfy } = setup()
+  destinations.push({ token: `second`, channel: `C2` }, { token: `third`, channel: `C3` })
+  const send = deps.fetch
+  deps.fetch = (input, init) => {
+    const auth = new Request(input, init).headers.get(`authorization`)
+    if (auth === `Bearer first`) {
+      return Promise.resolve(Response.json({ ok: false, error: `private` }))
+    }
+    if (auth === `Bearer second`) return Promise.reject(new Error(`private`))
+    return send(input, init)
+  }
+  expect(await deliver(deps, PUSH)).toEqual(SENT)
+  expect(failures).toEqual([`Slack push failed`, `Slack push failed`])
+  expect(requests).toHaveLength(1)
+  expect((await requests[0].json()).channel).toBe(`C3`)
+  deps.slack!.destinations = () => Promise.reject(new Error(`private`))
+  expect(await deliver(deps, PUSH)).toEqual(SENT)
+  expect(failures[2]).toBe(`Slack lookup failed`)
+  deps.slack!.recordFailure = () => Promise.reject(new Error(`private`))
+  expect(await deliver(deps, PUSH)).toEqual(SENT)
+  expect(ntfy.taken).toEqual([TAKEN, TAKEN, TAKEN])
+})
+
+Deno.test(`a stalled Slack lookup cannot stall delivery or post after timeout`, async () => {
+  using time = new FakeTime()
+  const { deps, failures, requests } = setup()
+  const lookup = Promise.withResolvers<typeof FIRST[]>()
+  deps.slack!.destinations = () => lookup.promise
+  const delivery = deliver(deps, PUSH)
+  await time.tickAsync(20_000)
+  lookup.resolve([FIRST])
+  expect(await delivery).toEqual(SENT)
+  expect(failures).toEqual([`Slack lookup failed`])
+  expect(requests).toHaveLength(0)
+})
+
+Deno.test(`a rate limit records one failure without retrying or waiting for Slack`, async () => {
+  const { deps, failures } = setup()
+  const send = deps.fetch
+  let attempts = 0
+  deps.fetch = (input, init) => {
+    if (new Request(input, init).headers.get(`authorization`) !== `Bearer first`) {
+      return send(input, init)
+    }
+    attempts++
+    return Promise.resolve(new Response(null, { status: 429, headers: { "Retry-After": `0` } }))
+  }
+  expect(await deliver(deps, PUSH)).toEqual(SENT)
+  expect(attempts).toBe(1)
+  expect(failures).toEqual([`Slack push failed`])
+})

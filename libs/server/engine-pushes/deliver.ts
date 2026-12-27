@@ -1,6 +1,5 @@
 /**
- * One push through `NtfyClient` (`@spy4x/integrations`), after the guard and the secret
- * scan. Never throws: every way it can fail is in the outcome. Records nothing; `send.ts` does.
+ * One guarded, scanned push. Only ntfy determines the outcome recorded by `send.ts`.
  *
  * @module
  */
@@ -15,6 +14,7 @@ import { cutBytes } from "./fit.ts"
 import { HELD_BACK, NTFY_MAX_BYTES, type Push, PushKind } from "./push.ts"
 import type { SecretScan } from "./scan.ts"
 import { pushTarget } from "./settings.ts"
+import { postSlack, type SlackPushes } from "./slack.ts"
 
 /** How long one push may take, retries included. */
 export const SEND_BUDGET_MS = 20_000
@@ -26,6 +26,7 @@ export interface DeliverDeps {
   readAccounts(): Promise<string>
   scan: SecretScan
   fetch: typeof fetch
+  slack?: SlackPushes
   /** Waits between retries; the client's real sleep when absent. */
   sleep?: (ms: number) => Promise<void>
 }
@@ -44,8 +45,17 @@ export async function deliver(deps: DeliverDeps, push: Push): Promise<Delivery> 
   const accounts = await deps.readAccounts().catch(() => null)
   const target = pushTarget(deps.env, accounts)
   if (!target.ok) return { sent: false, reason: target.reason }
-  const clean = await deps.scan(`${push.title}\n${push.body}`).catch(() => false)
-  const text = clean ? { title: push.title, body: push.body } : HELD_BACK
+  const { title, body } = push
+  let clean = false
+  try {
+    clean = await deps.scan(`${title}\n${body}`)
+  } catch {
+    // Even a scanner that throws before returning a promise must fail closed.
+  }
+  const text = clean ? { title, body } : HELD_BACK
+  const slack = target.target.live && push.kind !== PushKind.Test && deps.slack
+    ? postSlack(deps.slack, deps.fetch, `${text.title}\n${text.body}`)
+    : undefined
   let result: NtfyResult
   try {
     const client = new NtfyClient(
@@ -65,6 +75,8 @@ export async function deliver(deps: DeliverDeps, push: Push): Promise<Delivery> 
     })
   } catch (error) {
     return { sent: false, reason: `the push failed: ${(error as Error).message}` }
+  } finally {
+    await slack
   }
   if (!result.ok) {
     const status = result.status ? ` ${result.status}` : ``

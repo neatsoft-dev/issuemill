@@ -72,6 +72,12 @@ too.
 
 A push never fails the command that sends it: what went wrong is in its outcome.
 
+When supplied with Slack destinations, the sender looks them up anew for each live push except
+test pushes. It sends the same scanned title and body as plain text alongside ntfy. Either can
+fail independently. Only ntfy counts toward daily limits, so retrying a notice after ntfy fails
+can repeat a Slack message. The host still sends only to ntfy until
+[#2527](https://github.com/spy4x/issuemill/issues/2527) connects the [Slack installs](slack.md).
+
 ## Run pushes
 
 When `finish` closes a run (only that call: a second `finish` sends nothing), the run's answer asks
