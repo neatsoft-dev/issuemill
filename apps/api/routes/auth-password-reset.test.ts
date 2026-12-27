@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { HONEYPOT_FIELD_NAME } from "@spy4x/platform/universal/honeypot"
 import { PasswordResetOutcome } from "../services/password-reset.ts"
 import { sameOriginWithoutCookieHeaders } from "../_testing/mutation-requests.ts"
 import {
@@ -19,6 +20,7 @@ import {
   anonymousRoutes,
   brokenStore,
   buildApp,
+  EMPTY_HONEYPOT,
   generousLimits,
   memoryStore,
   resetBody,
@@ -30,7 +32,7 @@ describe("auth routes reset a password by e-mailed code (#752)", () => {
   const verify = anonymousRoutes.find((route) => route.path === "/auth/password/reset/verify")!
   const resend = anonymousRoutes.find((route) => route.path === "/auth/password/reset/resend")!
   const reset = anonymousRoutes.find((route) => route.path === "/auth/password/reset")!
-  const json = (body: unknown) => ({ ...forgot, body })
+  const json = (body: object) => ({ ...forgot, body: { ...EMPTY_HONEYPOT, ...body } })
   /** The headers of an anonymous request from `ip`, as Traefik's `X-Real-IP` names it. */
   const from = (ip: string) => ({ ...sameOriginWithoutCookieHeaders, "x-real-ip": ip })
   /** Asks for a reset code for alice@example.com from `ip`. */
@@ -60,6 +62,24 @@ describe("auth routes reset a password by e-mailed code (#752)", () => {
 
     expect(bodies[0]).toEqual({ status: 200, body: PASSWORD_RESET_REQUESTED })
     expect(bodies[1]).toEqual(bodies[0])
+  })
+
+  it("refuses a request without the honeypot field or with it filled with 400, mailing no code", async () => {
+    const { app, calls } = buildApp(null)
+
+    const missing = await send(
+      app,
+      { ...forgot, body: { email: "alice@example.com" } },
+      sameOriginWithoutCookieHeaders,
+    )
+    const filled = await send(
+      app,
+      json({ email: "alice@example.com", [HONEYPOT_FIELD_NAME]: "alice" }),
+      sameOriginWithoutCookieHeaders,
+    )
+
+    expect([missing.status, filled.status]).toEqual([400, 400])
+    expect(calls).toEqual([])
   })
 
   it("refuses a value that is not an e-mail address with 400 and queues nothing", async () => {

@@ -66,8 +66,18 @@ export const API_TOKEN_PATHS = {
  * kind of record, so a product's own kind takes the same pages.
  */
 export const IMPORT_PATHS = {
-  /** The file picker for one kind, with the person's recent imports under it. */
-  new: (kind: string) => `/imports/new?kind=${encodeURIComponent(kind)}`,
+  /**
+   * The file picker for one kind, with the person's recent imports under it. `options` fill the
+   * kind's upload form (`withLinkedOptions` in `import-kinds.ts`); an option named `kind` is left
+   * out, since that key names the kind.
+   */
+  new: (kind: string, options: Record<string, string> = {}) => {
+    const search = new URLSearchParams({ kind })
+    for (const [key, value] of Object.entries(options)) {
+      if (key !== `kind`) search.set(key, value)
+    }
+    return `/imports/new?${search}`
+  },
   /** One import as it stands: reading, matching the columns, saved or undone. */
   import: (importId: string) => `/imports/${encodeURIComponent(importId)}`,
 } as const
@@ -126,17 +136,9 @@ export const PROFILE_SECTIONS = [
 /** One section of the profile, the last part of its address. */
 export type ProfileSectionId = typeof PROFILE_SECTIONS[number]
 
-/**
- * The profile's sections the app shows: with the notes example off (`notes` false), no API tokens,
- * since the personal-token API serves the notes only and is not mounted then.
- */
-export function profileSections(notes = true): readonly ProfileSectionId[] {
-  return notes ? PROFILE_SECTIONS : PROFILE_SECTIONS.filter((id) => id !== `api-tokens`)
-}
-
-/** Whether `value` names a section of the profile the app shows, with the notes on or off. */
-export function isProfileSection(value: string, notes = true): value is ProfileSectionId {
-  return (profileSections(notes) as readonly string[]).includes(value)
+/** Whether `value` names a section of the profile. */
+export function isProfileSection(value: string): value is ProfileSectionId {
+  return (PROFILE_SECTIONS as readonly string[]).includes(value)
 }
 
 /** Where each section of the profile lives: `/profile/<section>`. */
@@ -181,6 +183,20 @@ export function readNext(
 /** Whether `path` (a checked `next`) is an invitation's page, `/invite/<token>`. */
 export function isInvitationPath(path: string | null): boolean {
   return path?.startsWith(`/invite/`) ?? false
+}
+
+/**
+ * The invitation token in `next` (a checked `next`, `/invite/<token>`), which every sign-up sends
+ * as `invitation` so the account joins the group; `null` when `next` is no invitation's page.
+ */
+export function invitationTokenOf(next: string | null): string | null {
+  if (!isInvitationPath(next)) return null
+  const segment = next!.slice(`/invite/`.length).split(/[/?#]/)[0]
+  try {
+    return decodeURIComponent(segment) || null
+  } catch (_malformed) {
+    return null
+  }
 }
 
 /**
@@ -284,6 +300,16 @@ export const PROJECT_NEW_PATH = "/projects/new"
 export const projectPath = (name: string): string =>
   `${RINGMASTER_PATHS.projects}/${encodeURIComponent(name)}`
 
+/**
+ * Where a finished sign-up goes: as {@link afterSignIn}, except on an invite-only server after an
+ * invitation link. There the new account already joined the invitation's group, which the server
+ * selected, and the invitation's page would only say it is used up: the app's home opens instead.
+ * An open server ignores the invitation at sign-up, so its page is where the person accepts it.
+ */
+export function afterSignUp(next: string | null, inviteOnly: boolean): string {
+  return inviteOnly && isInvitationPath(next) ? SCREEN_PATHS.home : afterSignIn(next)
+}
+
 /** Where the group overview lives: `/overview` opens the selected group's. */
 export const OVERVIEW_PATHS = {
   root: "/overview",
@@ -343,8 +369,8 @@ export function ScreenForm(
       labels={QUIET}
       onSubmit={onSubmit && ((data) => onSubmit(data))}
       // EnhancedForm spaces its fields from its status line, which stays empty here: space-y-0
-      // replaces its space-y-4 (EnhancedForm merges `class` through tailwind-merge), so the empty
-      // line takes no room.
+      // replaces its space-y-4 (EnhancedForm merges `class` through cn), so the empty line takes
+      // no room.
       class={className ? `space-y-0 ${className}` : "space-y-0"}
     >
       {children}

@@ -3,9 +3,9 @@ import { useEffect, useMemo, useRef } from "preact/hooks"
 import { useSignal } from "@preact/signals"
 import { matchRoute, useLocation, useRouter, useSearch } from "wouter-preact"
 import { canMutateNotes } from "@domain/groups"
-import { canOpenAdmin, pictureUrl, shownPictureId } from "@domain/identity"
+import { canOpenAdmin } from "@domain/identity"
+import { ImportStatus } from "@domain/imports"
 import {
-  homePath,
   NOTE_PATHS,
   profilePath,
   PROJECT_NEW_PATH,
@@ -14,11 +14,12 @@ import {
 } from "@ui/progressive.tsx"
 import { AppFrame, type ConnectionStatus, PublicFrame as PublicFrameScreen } from "@ui/frame.tsx"
 import { EmailBanner, showsEmailBanner } from "@ui/email-screen.tsx"
-import { AppPalette, type PaletteChoice } from "@ui/app-palette.tsx"
+import { AppPalette, type PaletteChoice, paletteOptions } from "@ui/app-palette.tsx"
 import { NewNoteDialog } from "@ui/new-note-dialog.tsx"
 import { emailStore } from "../state/email.ts"
 import { signOut } from "../state/auth.ts"
 import { groupsStore } from "../state/groups.ts"
+import { importsStore } from "../state/imports.ts"
 import { needsYouCount, waitingKey } from "@domain/engine"
 import { needsYouStore } from "../state/engine-overview.ts"
 import { engineProjectsStore } from "../state/engine-projects.ts"
@@ -46,10 +47,12 @@ import {
 import { spaRoutePaths } from "./spa-paths.ts"
 import { hasFinePointer, singleKeys, useShortcuts } from "@platform/shortcuts.ts"
 import type { SessionUser } from "../state/session.ts"
-import { notesOn, reviewConflicts, type UnsentWait, watchUnsentChanges } from "../modules.ts"
+import { notesOn, type UnsentWait, watchUnsentChanges } from "../modules.ts"
 import { signOutRedirect } from "./sign-in-gate.ts"
 import { languageChoice } from "./language-choice.ts"
+import { shellUser } from "./shell-user.ts"
 import { UnsentSignOut } from "./UnsentSignOut.tsx"
+import { reviewChanges } from "./review-changes.ts"
 import { createSignOutCheck } from "./sign-out-check.ts"
 import { GUEST_PATHS, GuestBanner, GuestSignOutDialog } from "@ui/guest-screens.tsx"
 import {
@@ -75,13 +78,13 @@ import { useAppText } from "@ui/i18n.ts"
 import { guardNavigate } from "@platform/leave.ts"
 
 /**
- * The open note, tag or group page's palette actions. With the notes off (`notes`), no note or tag
- * page offers any.
+ * The open note, tag or group page's palette actions. With the notes off (`notes`), no note page
+ * offers any.
  */
 function actionPages(notes: boolean): ActionPages {
   return {
     noteEditor: notes ? noteEditorPageActions.value : null,
-    tagEditor: notes ? tagEditorPageActions.value : null,
+    tagEditor: tagEditorPageActions.value,
     groupEditor: groupEditorPageActions.value,
   }
 }
@@ -191,13 +194,7 @@ function useSignOut(guest: boolean): { onSignOut: () => void; dialog: ComponentC
           onCancel={close}
           onReview={(groupId) => {
             close()
-            // The notes page of that group shows the conflicts with their choices; focus lands on
-            // them. With the notes off there is no such page: the app's first page opens.
-            if (groupId) {
-              reviewConflicts(groupId)
-              void selectionStore.select(groupId)
-            }
-            navigate(homePath(notesOn()))
+            reviewChanges(groupId, navigate)
           }}
         />
       )
@@ -272,6 +269,12 @@ export function AppShell(
   const { parser } = useRouter()
   const notes = notesOn()
   const routed = spaRoutePaths(notes).some((path) => matchRoute(parser, path, location)[0])
+  // An import's "Check the rows" is a data table, so its page takes the wide column
+  // (docs/design/ui-layout.md, rule 6). The store holds the open import, its check and its review.
+  const review = location !== `/imports/new` &&
+    matchRoute(parser, `/imports/:importId`, location)[0] &&
+    importsStore.current.value?.status === ImportStatus.READY &&
+    importsStore.check.value?.reviews != null
   const t = useAppText()
   const guest = isGuestSession(user)
   const operator = canOpenAdmin(user.role)
@@ -287,7 +290,7 @@ export function AppShell(
     navigate: leaveTo,
     openShortcuts: () => shortcutsOpen.value = true,
     overviewPage: overviewPageActions.value,
-    benchmarkPage: benchmarkPageActions.value,
+    benchmarkPage: benchmarkPageActions.value !== null,
     // A refused projects read hides Add project on the page, so `c` offers it neither.
     projectsPage: location === RINGMASTER_PATHS.projects
       ? {
@@ -304,6 +307,20 @@ export function AppShell(
     runPage: Boolean(runPageActions.value),
   })
   useShortcuts(rows, singleKeys.on.value)
+  // The shortcuts dialog lists the palette's commands too, from the same props.
+  const palette = {
+    pageCommands: pageCommands(t, {
+      overview: Boolean(overviewPageActions.value),
+      benchmark: Boolean(benchmarkPageActions.value),
+      ...actionPages(notes),
+      now: nowPageActions.value?.rows,
+      runs: runsPageActions.value,
+      project: projectPageActions.value,
+      run: runPageActions.value,
+    }, rows),
+    connectApp: operator,
+    singleKeys: singleKeys.on.value,
+  }
   const choose = (choice: PaletteChoice) => {
     if (choice.kind === "page") return leaveTo(choice.href)
     if (choice.kind === "shortcuts") return shortcutsOpen.value = true
@@ -318,24 +335,12 @@ export function AppShell(
     })
   return (
     <AppFrame
-      palette={
-        <AppPalette
-          pageCommands={pageCommands(t, {
-            overview: Boolean(overviewPageActions.value),
-            benchmark: Boolean(benchmarkPageActions.value),
-            ...actionPages(notes),
-            now: nowPageActions.value?.rows,
-            runs: runsPageActions.value,
-            project: projectPageActions.value,
-            run: runPageActions.value,
-          }, rows)}
-          connectApp={operator}
-          onSelect={choose}
-          singleKeys={singleKeys.on.value}
-        />
-      }
+      palette={<AppPalette {...palette} onSelect={choose} />}
       shortcuts={{
         rows,
+        commands: shortcutsOpen.value
+          ? paletteOptions(t, palette).map(({ kbd, ...option }) => ({ ...option, shortcut: kbd }))
+          : undefined,
         open: shortcutsOpen.value,
         onOpen: () => shortcutsOpen.value = true,
         onClose: () => shortcutsOpen.value = false,
@@ -351,13 +356,7 @@ export function AppShell(
         selectedId: selectionStore.groupId.value,
         onSelect: switchGroup,
       }}
-      user={{
-        // With no name and no address the menu would read "User"; a guest is named for what it is.
-        firstName: guest && !user.firstName && !user.lastName ? "Guest" : user.firstName,
-        lastName: user.lastName,
-        email: emailStore.status.value?.email,
-        avatarUrl: pictureUrl(shownPictureId(user)),
-      }}
+      user={shellUser(user, guest, emailStore.status.value?.email)}
       // The profile's Account section offers the code itself; the banner would only repeat it
       // there, and `/profile` shows that section from `md` up. With nothing to show it is left
       // out, because the frame keeps a margin under any banner it gets.
@@ -379,7 +378,7 @@ export function AppShell(
       connection={wsStatus}
       needsYou={operator ? needsYouCount(needsYouStore.overview.value) : 0}
       currentPath={routed ? location : undefined}
-      wide={location === RINGMASTER_PATHS.runs || location === RINGMASTER_PATHS.projects}
+      wide={review || location === RINGMASTER_PATHS.runs || location === RINGMASTER_PATHS.projects}
       navigate={navigate}
       onSignOut={onSignOut}
       language={languageChoice()}

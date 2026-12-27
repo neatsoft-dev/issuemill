@@ -1,5 +1,9 @@
 /**
- * Holds every Dockerfile of the repository to two rules.
+ * Holds every Dockerfile of the repository to its rules.
+ *
+ * Every Deno image starts from the base image: an `ARG BASE_IMAGE` and a `FROM ${BASE_IMAGE}`. The
+ * Node and Bun images and the few that start from another public image are listed by name, so a
+ * new Dockerfile either uses the base image or joins a list on purpose.
  *
  * Every `FROM` names the registry its image comes from (`docker.io/denoland/deno:…`). A short name
  * such as `denoland/deno` is looked up in whatever registries the builder is set up to search, so
@@ -24,6 +28,7 @@
  * These tests read the Dockerfiles and pin those lines; they do not run them.
  */
 
+import { namesRegistry } from "./image-registry.ts"
 import { expect } from "@std/expect"
 import { fromFileUrl } from "@std/path"
 
@@ -88,9 +93,9 @@ export function imagesWithoutRegistry(dockerfile: string): string[] {
     const from = /^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/i.exec(line)
     if (!from) continue
     const image = expand(from[1], defaults)
-    const host = image.includes("/") ? image.split("/")[0] : ""
-    const named = /[.:]/.test(host) && !host.includes("$") || host === "localhost"
-    if (!named && image !== "scratch" && !stages.has(image.toLowerCase())) short.push(from[1])
+    if (!namesRegistry(image) && image !== "scratch" && !stages.has(image.toLowerCase())) {
+      short.push(from[1])
+    }
     if (from[2]) stages.add(from[2].toLowerCase())
   }
   return short
@@ -303,6 +308,11 @@ Deno.test("the Node and Bun images pin every image they start from by digest", a
   }
 })
 
+Deno.test("the CI image of the browser steps pins the Playwright image it starts from by digest", async () => {
+  const path = `infra/ci/playwright.dockerfile`
+  expect({ path, loose: imagesWithoutDigest(await read(path)) }).toEqual({ path, loose: [] })
+})
+
 Deno.test("the Node image runs the API on Node, and the Bun image on Bun", async () => {
   for (const runtime of ["node", "bun"]) {
     const final = instructions(await read(`apps/api/dockerfile.${runtime}`)).filter((line) =>
@@ -310,6 +320,18 @@ Deno.test("the Node image runs the API on Node, and the Bun image on Bun", async
     )
     expect(final).toEqual([`CMD ["${runtime}", "dist/server/api.js"]`])
   }
+})
+
+// A shell left waiting on `deno task` does not pass SIGTERM on, so `docker stop` would kill the API
+// after its grace period instead of letting it drain. `exec` holds on any shell.
+Deno.test("the Deno API image hands SIGTERM to the API: its shell execs every deno task", async () => {
+  const [cmd] = instructions(await read(`apps/api/dockerfile`)).filter((line) =>
+    /^CMD\s/i.test(line)
+  )
+  const [shell, flag, script] = JSON.parse(cmd.replace(/^CMD\s+/i, ``)) as string[]
+  expect([shell, flag]).toEqual([`sh`, `-c`])
+  const runs = [...script.matchAll(/(\S+)\s+deno\s+task\s/g)].map((match) => match[1])
+  expect(runs).toEqual([`exec`, `exec`])
 })
 
 Deno.test("the website's Node image runs it on Node, and its Bun image on Bun", async () => {

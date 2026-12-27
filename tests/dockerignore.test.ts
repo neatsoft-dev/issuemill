@@ -80,6 +80,20 @@ Deno.test("keeps the server's env files and key files out of every build context
   }
 })
 
+Deno.test("keeps a Web Push key file out of every build context, in any folder", async () => {
+  const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
+  for (
+    const path of [
+      "vapid.json",
+      "apps/api/vapid.json",
+      "libs/server/push/vapid.json",
+      "infra/scripts/vapid.json.tmp",
+    ]
+  ) {
+    expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: true })
+  }
+})
+
 Deno.test("lets in each screen demo's videos and posters the video route serves, and keeps raw takes, music and recipes out", async () => {
   const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
   for (

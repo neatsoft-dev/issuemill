@@ -15,6 +15,7 @@ import {
 } from "./progressive.tsx"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { useAppText } from "./i18n.ts"
+import { useHoneypot } from "./honeypot.tsx"
 import { NoAccountYet, TryItNow, type TryLegalLinks, WordDivider } from "./guest-screens.tsx"
 
 /** The public demo's one line on sign-in and sign-up (docs/demo.md), by its key in `app`. */
@@ -103,7 +104,8 @@ export interface AuthScreenProps {
   busy: boolean
   error: string | null
   onSignIn?: (credentials: AuthCredentials) => void
-  onSignUp?: (credentials: AuthCredentials) => void
+  /** Called with the honeypot field's value too, which the sign-up carries (`./honeypot.tsx`). */
+  onSignUp?: (credentials: AuthCredentials, honeypot: string) => void
   onOneTimeCode?: (code: string) => void
   navigate?: Navigate
   /**
@@ -146,15 +148,17 @@ export interface AuthScreenProps {
    */
   guest?: boolean
   /**
-   * Anyone may make an account. `false`, on an invitation-only instance: sign-in has no "New here?"
-   * link, except for a visitor holding an invitation, who signs up to accept it. Left out: `true`.
-   */
-  signUp?: boolean
-  /**
    * An app's approval (`next`) sent a signed-in person back, so the form asks them to sign in
    * again. Default: false.
    */
   signInAgain?: boolean
+  /**
+   * Only invited people may sign up on this server (`SIGN_UP=invite`). Without an invitation in
+   * `next`, sign-in drops "Create an account" for a line saying so, and sign-up draws that line
+   * with the way back to sign-in instead of a form that could only fail. With one, both screens
+   * stay as they are. "Try it now" never shows. Left out: sign-up is open.
+   */
+  inviteOnly?: boolean
   /**
    * The browser offers passkeys in the login field's autofill: the field gets the `webauthn`
    * token, and the app runs the request that waits for a pick.
@@ -162,11 +166,11 @@ export interface AuthScreenProps {
   passkeyAutofill?: boolean
   /**
    * Sends a sign-in code: "Email me a sign-in code" on sign-in, "Email me a sign-up
-   * code" on sign-up, in the other ways in. Called with what the login field holds, as typed: the
-   * app sends the code when it is an address and opens the code page otherwise. Left out: no such
-   * button.
+   * code" on sign-up, in the other ways in. Called with what the login field holds, as typed, and
+   * the honeypot field's value: the app sends the code when it is an address and opens the code
+   * page otherwise. Left out: no such button.
    */
-  onEmailLink?: (login: string) => void
+  onEmailLink?: (login: string, honeypot: string) => void
   /** The code is being sent: its button says so. */
   linkBusy?: boolean
   /** The login field's starting value, such as an address another page handed back. */
@@ -344,8 +348,8 @@ export function AuthScreen(
     passkeyBusy = false,
     passkeyAutofill = false,
     guest: guestOn = false,
-    signUp = true,
     signInAgain = false,
+    inviteOnly = false,
     onEmailLink,
     linkBusy = false,
     defaultLogin,
@@ -354,12 +358,16 @@ export function AuthScreen(
   const t = useAppText()
   const invited = screen !== "one-time-code" && isInvitationPath(next)
   const connecting = isApprovalPath(next)
+  // The API refuses a guest whenever sign-up needs an invitation, and an app's approval asks for a
+  // password, which a guest has not got.
+  const guest = guestOn && !inviteOnly && !connecting
+  // Sign-up that would only be refused: the screens hide it and say why.
+  const closed = inviteOnly && !invited
   const copy = invited ? { ...COPY[screen], ...INVITED_COPY[screen as AuthMode] } : COPY[screen]
   const connectLine = signInAgain ? `AuthScreen.connectAgain` : `AuthScreen.connectSignIn`
   // What the login field holds, as typed: the link button sends it.
   const login = useRef(defaultLogin ?? "")
-  // An app's approval asks for a password, which a guest has not got.
-  const guest = guestOn && !connecting
+  const honeypot = useHoneypot()
   // An invitation is answered with an account, so no guest entry competes with the form.
   const tryFirst = guest && screen === "sign-up" && !invited
 
@@ -397,10 +405,30 @@ export function AuthScreen(
     />
   )
   const after = screen === "sign-in"
-    ? (signUp || invited ? linkTo(SCREEN_PATHS.signUp, `AuthScreen.newHere`) : undefined)
+    ? (closed
+      ? <span data-e2e="invite-only">{t.t(`AuthScreen.inviteOnly`)}</span>
+      : linkTo(SCREEN_PATHS.signUp, `AuthScreen.newHere`))
     : screen === "sign-up"
     ? linkTo(SCREEN_PATHS.signIn, `AuthScreen.haveAccount`)
     : linkTo(SCREEN_PATHS.signIn, `AuthScreen.lostDevice`)
+
+  if (screen === "sign-up" && closed) {
+    // No form and no provider: an account made here, or at a provider, would only be refused.
+    return (
+      <div class="flex w-full flex-col gap-6">
+        {demo && <Notice live={false} data-e2e="demo-notice">{t.t(DEMO_NOTE)}</Notice>}
+        <AuthCard
+          title={t.t(`AuthScreen.inviteOnlyTitle`)}
+          description={<span data-e2e="invite-only">{t.t(`AuthScreen.inviteOnly`)}</span>}
+          e2e="invite-only-sign-up"
+        >
+          <Button href={withNext(SCREEN_PATHS.signIn, next)} navigate={navigate} class="w-full">
+            {t.t(`AuthScreen.signIn`)}
+          </Button>
+        </AuthCard>
+      </div>
+    )
+  }
 
   // A passkey signs in to an account that exists: sign-up offers none.
   const passkeyButton = screen === "sign-in" && onPasskey !== undefined
@@ -413,7 +441,7 @@ export function AuthScreen(
         busy={linkBusy}
         busyLabel={t.t(`AuthScreen.sending`)}
         disabled={busy}
-        onClick={() => onEmailLink(login.current.trim())}
+        onClick={() => onEmailLink(login.current.trim(), honeypot.value())}
         data-e2e={screen === "sign-in" ? "link-sign-in" : "link-sign-up"}
       >
         {t.t(screen === "sign-in" ? `AuthScreen.emailSignInCode` : `AuthScreen.emailSignUpCode`)}
@@ -459,7 +487,7 @@ export function AuthScreen(
         defaultLogin={defaultLogin}
         onLoginInput={(value) => (login.current = value)}
         onSignIn={onSignIn}
-        onSignUp={onSignUp}
+        onSignUp={onSignUp && ((credentials) => onSignUp(credentials, honeypot.value()))}
         onOneTimeCode={onOneTimeCode}
         footer={screen === "sign-in"
           ? (
@@ -471,6 +499,11 @@ export function AuthScreen(
           )
           : undefined}
       />
+      {
+        // Beside the form, not in its footer: the footer's box would add a gap under the submit.
+        // Sign-up and "Email me a code" send its value; a sign-in by password ignores it.
+        screen !== "one-time-code" && honeypot.field
+      }
       {screen !== "one-time-code" && (providers.length > 0 || passkeyButton || linkButton) && (
         <ul
           class="flex flex-col gap-3 border-t border-subtle pt-6"

@@ -52,7 +52,7 @@ start. Sign-in and sign-up links stay on the production app.
 | Sample groups | `fake-data.ts` (`fakeWorkspace`), `seed.ts` (`seedWorkspace`), started by the starter-data job (`libs/server/jobs/starter-data.ts`) | Every new account gets three themed groups, with the population's people as members, tags, notes, invitations and a few attached images and PDFs (`sample-files.ts`, put in the file store by the worker), and opens the one it owns. |
 | Get-started checklist | `apps/spa/src/views/OnboardingView.tsx` | The Notes page's "Get started" checklist starts with "Invite someone to your group" already done, because every sample group already has members. |
 | Sign-in and sign-up pages | `libs/ui/auth-screen.tsx` (`DEMO_NOTE`, `DEMO_GUEST_NOTE`), `apps/spa/src/state/demo.ts` | One line above the form: the demo is public, wiped every night, and every new account, guest or not, starts with sample data. A guest's banner gives the wipe's time in the visitor's own time zone. The SPA reads `demo` from its `/config.json` (`SPA_DEMO` in `apps/spa/public-env.allow`, which compose sets from `DEMO_MODE`). |
-| Wipe | `apps/worker/demo/wipe.ts` | Empties every table except `KEPT_TABLES` (the migration history, the backup status, the blog's posts and where they were shared, the contact links, the newsletter's subscribers, unsubscribes and send log, the queue of file deletions and the engine's time zone) in one transaction. It first queues every attached file's object and every profile picture, which the worker's nightly clean-up then deletes from the file store. Ids are not restarted, so nothing cached under an old id describes a new row. |
+| Wipe | `apps/worker/demo/wipe.ts` | Empties every table except `KEPT_TABLES` (the migration history, the backup status, the blog's posts, their videos and where they were shared, the contact links, the newsletter's subscribers, unsubscribes and send log, the queue of file deletions and the engine's time zone) in one transaction. It first queues every attached file's object and every profile picture, which the worker's nightly clean-up then deletes from the file store. Ids are not restarted, so nothing cached under an old id describes a new row. |
 | Nightly reset | `apps/worker/demo/reset.ts`, `run.ts`, started in `apps/worker/+main.ts` | Checks every minute. When the date in `America/Los_Angeles` changes, it wipes, seeds the population and schedules the nightly cleanup again. After a deploy it seeds at once only when the day's population is missing, the public administrator (`demo-admin@example.com`) is missing or no longer an administrator, an operator account other than the public and the private administrator exists, or `DEMO_ADMIN_PASSWORD` is set and the private administrator is missing. A visitor cannot make it fail by taking a seeded address between the wipe and the seed: every way to claim an address (a password sign-up, a sign-in code, an address change, Google or GitHub) waits for a code mailed there, or for the provider to vouch for it, and `example.com` takes no mail. A failed reset is tried again a minute later; a worker that restarts in between keeps the half-seeded demo until the next midnight. |
 
 **A product without notes.** With `NOTES=false` ([Start a product](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md#settings)),
@@ -61,12 +61,12 @@ own notes, no welcome note for the fake people, no notes import and no sample fi
 members, invitations, billing and newsletter stay, and the nightly wipe runs as before. The tables
 stay too.
 
-**Why a job, not sign-up itself.** Every sign-up (password, Google, GitHub, a guest) already queues the
-starter-data job in its own transaction, and the worker runs it within a second. While the demo is
-on, that job writes the sample groups before the welcome note. A slow or failing write never
-delays or fails a sign-up, and a failed job is retried. An account that is in any group besides
-its first one has its sample groups already and gets nothing more, so a retry or a second sign-in
-adds nothing. The population's fake people get none.
+**Why a job, not sign-up itself.** Every sign-up (password, Google, GitHub, a guest) already
+queues the starter-data job in its own transaction, and the worker runs it within a second. While
+the demo is on, that job writes the sample groups before the welcome note. A slow or failing
+write never delays or fails a sign-up, and a failed job is retried. An account that is in any
+group besides its first one has its sample groups already and gets nothing more, so a retry or
+a second sign-in adds nothing. The population's fake people get none.
 
 **Visitors try the admin panel too.** Every reset creates a public administrator,
 `demo-admin@example.com` with the password `try-the-admin-panel` (`PUBLIC_DEMO_ADMIN` in
@@ -86,12 +86,14 @@ The account is shared, so the API keeps visitors from taking it over or reaching
   (`apps/api/middlewares/admin-host.ts`) answers 401 and `DEMO_ADMIN_ELSEWHERE` to its session on
   every other host. Nobody can change its password, address or second factor, or delete it.
 - A wrong password never locks it, so one visitor cannot lock the others out. The sign-in's
-  limit per network address still holds.
+  limit per network address still holds: its sign-in never sets or honours a device cookie
+  ([several-projects.md](several-projects.md#the-proxy-network)).
 - `apps/api/routes/admin/demo-guard.ts` refuses it the actions that outlive the nightly wipe or
   reach real people or services, with 403 and `DEMO_REFUSED`: the blog (posts, sharing channels
   and shares) and contact links (the website's own content, which the wipe keeps), the catalog
   (its published items and tracking links show on the website), billing's refund, free time and
-  cancel (a production server's provider is Stripe or off, never the fake one), the newsletter's
+  cancel (a production server's provider is Stripe or off, never the fake one) and its gifts of a
+  plan, with the rest of the billing area, the newsletter's
   remove and resend, background jobs, any write to the engine (the area only reads it today), role changes and password-reset mail. Blocking people,
   ending sessions, removing devices and tokens, and the groups' actions work on the demo's fake
   data.
@@ -113,15 +115,15 @@ reset tolerates: any other makes the worker wipe and seed again within a minute,
 private one missing while the setting is on. The reset seeds no operator history or backup, so
 the admin panel shows the demo as it is.
 
-The admin panel's Stats page says "Stats are off" and names `UMAMI_API_URL` and `UMAMI_API_TOKEN`: the demo's
-server sets only the website's tracker (`MPA_UMAMI_ORIGIN`, `MPA_UMAMI_WEBSITE_ID`), and the demo
-has no fake Umami to read ([analytics.md](analytics.md#stats-in-the-admin-app)). For the same
-reason, an item's "Share links" card says "Turn on stats to see visits per link." Stats adds no
-table, so the wipe and the seed are unchanged.
+The admin panel's Stats page says "Stats are off" and names `UMAMI_API_URL` and `UMAMI_API_TOKEN`:
+the demo's server sets only the website's tracker (`MPA_UMAMI_ORIGIN`, `MPA_UMAMI_WEBSITE_ID`),
+and the demo has no fake Umami to read ([analytics.md](analytics.md#stats-in-the-admin-app)). For
+the same reason, an item's "Share links" card says "Turn on stats to see visits per link." Stats
+adds no table, so the wipe and the seed are unchanged.
 
 In development, `deno task db:seed` adds `admin@example.com`, an administrator, so the admin app
 can be tried locally, with what an operator did over the weeks (blocks, a reset mail, a refund,
-time given, exports) and a finished backup, so the System page shows a healthy server. The
+time given, Pro given free to a group whose plan ended, exports) and a finished backup, so the System page shows a healthy server. The
 development billing provider answers a customer's last payment from the seeded subscription
 (`libs/server/billing/fake-payments.ts`): nothing for a trial, every seat's price at the start of
 the period, and refunded once the operator's refund is on record. The public demo gets
@@ -248,6 +250,9 @@ updates the demo in the same PR:
 - **Profile pictures** (#228) need no change either: the seed gives nobody a picture, so every
   avatar shows initials, and the wipe queues every picture a visitor uploaded for the clean-up,
   with the original and every processed width in `images` and `image_variants` (#464).
+- **The weekly digest** (#210, [weekly-digest.md](weekly-digest.md)) needs no change: the wipe
+  empties `weekly_digests` with every account, and the seed turns nobody's digest on, so the demo
+  mails no fake address.
 - **The tests** share `tests/integration/demo.ts` and run side by side:
   `demo-reset.integration.test.ts` checks that the wipe leaves every table but the kept ones empty,
   `demo-seed` that the seed's counts match the fake data and what a new account's sample groups

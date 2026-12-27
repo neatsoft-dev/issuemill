@@ -3,8 +3,10 @@ import { describe, it } from "@std/testing/bdd"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { UserMFAStatus } from "@domain/identity"
+import { attachmentKinds } from "@server/attachments/registry.ts"
 import { NOTES_ON } from "@server/notes/setup.ts"
 import { noKeptPages } from "../_testing/fake-engine-dependencies.ts"
+import { createAttachmentOperations } from "./attachments/attachments.ts"
 import { engineOperationsOnBuses } from "./engine/operations.ts"
 import { groupOperationsOnBuses } from "./groups/operations.ts"
 import { createNotesOperations } from "./notes/switch.ts"
@@ -13,6 +15,7 @@ import { preferencesOperationsOnBuses } from "./preferences/operations.ts"
 import { profileOperationsOnBuses } from "./profile/operations.ts"
 import { pictureOperationsOnBuses } from "./profile/picture.ts"
 import { pushOperationsOnBuses } from "./push/operations.ts"
+import { tagOperationsOnBuses } from "./tags/operations.ts"
 
 /** A bus that records every message and its class. A detached `execute` would throw. */
 class RecordingBus {
@@ -157,6 +160,15 @@ function build(beforeRegister: (userId: number) => Promise<void> = () => Promise
     ...preferencesOperationsOnBuses(buses),
     ...engineOperationsOnBuses({ ...buses, keptPages: noKeptPages }),
     ...pushOperationsOnBuses({ ...buses, beforeRegister }),
+    ...tagOperationsOnBuses(buses),
+    ...createAttachmentOperations(attachmentKinds(NOTES_ON), {
+      sign: (command) => buses.commandBus.execute(command),
+      confirm: (command) => buses.commandBus.execute(command),
+      cancel: (command) => buses.commandBus.execute(command),
+      remove: (command) => buses.commandBus.execute(command),
+      list: (query) => buses.queryBus.execute(query),
+      download: (query) => buses.queryBus.execute(query),
+    }),
     ...createNotesOperations(NOTES_ON, {
       ...buses,
       cursor,

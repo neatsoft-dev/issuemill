@@ -202,15 +202,16 @@ if [ "$needed" = full ]; then
 else
   # The changed TypeScript files that still exist, and the test files to run: each changed test
   # file, and the one next to each changed source file, deleted or not. Tests under
-  # tests/integration and tests/files need services, and `deno task test` refuses them: these are
-  # ELSEWHERE in infra/scripts/test.ts, and tests/pre-push-hook.test.ts fails when the lists differ.
+  # tests/integration and tests/files need services, the video:cut one needs ffmpeg, and
+  # `deno task test` refuses them: these are ELSEWHERE in infra/scripts/test.ts, and
+  # tests/pre-push-hook.test.ts fails when the lists differ.
   ts=
   tests=
   while IFS= read -r file; do
     case $file in *.ts | *.tsx) ;; *) continue ;; esac
     [ -f "$file" ] && ts="$ts$file$nl"
     case $file in
-      tests/integration/* | tests/files/*) ;;
+      tests/integration/* | tests/files/* | infra/scripts/video-cut-flow.test.ts*) ;;
       *.test.ts | *.test.tsx) [ -f "$file" ] && tests="$tests$file$nl" ;;
       *)
         for path in "${file%.*}.test.ts" "${file%.*}.test.tsx"; do

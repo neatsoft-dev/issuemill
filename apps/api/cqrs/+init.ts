@@ -19,7 +19,7 @@ import {
   AttachmentListQuery,
   AttachmentRemoveCommand,
   AttachmentSignCommand,
-} from "@domain/notes"
+} from "@domain/attachments"
 import {
   createAttachmentCancelHandler,
   createAttachmentConfirmHandler,
@@ -27,7 +27,7 @@ import {
   createAttachmentListHandler,
   createAttachmentRemoveHandler,
   createAttachmentSignHandler,
-} from "../features/notes/attachments.ts"
+} from "../features/attachments/attachments.ts"
 import { attachmentDependencies } from "./attachment-dependencies.ts"
 import { queryBus } from "@api/services/queryBus.ts"
 import { eventBus, subscribe } from "@api/services/eventBus.ts"
@@ -66,12 +66,14 @@ import {
   PushRegisterCommand,
   PushRemoveCommand,
   UserProfileUpdateCommand,
+  WeeklyDigestSaveCommand,
 } from "@api/cqrs/commands.ts"
 import {
   OnboardingGetQuery,
   PreferencesGetQuery,
   PushListQuery,
   UserProfileGetQuery,
+  WeeklyDigestGetQuery,
 } from "@api/cqrs/queries.ts"
 import {
   GroupActivityQuery,
@@ -130,6 +132,10 @@ import {
   createPreferencesSaveHandler,
 } from "../features/preferences/handlers.ts"
 import {
+  createWeeklyDigestGetHandler,
+  createWeeklyDigestSaveHandler,
+} from "../features/weekly-digest/handlers.ts"
+import {
   createGroupChangesHandler,
   createGroupCreateHandler,
   createGroupDeletedListHandler,
@@ -169,6 +175,7 @@ import {
   createImportCreateHandler,
   createImportGetHandler,
   createImportListHandler,
+  createImportOptionsHandler,
   createImportUndoHandler,
 } from "../features/imports/handlers.ts"
 import { importDependencies } from "./import-dependencies.ts"
@@ -265,6 +272,7 @@ import {
   ImportCreateCommand,
   ImportGetQuery,
   ImportListQuery,
+  ImportOptionsCommand,
   ImportUndoCommand,
 } from "@domain/imports"
 import {
@@ -393,6 +401,10 @@ commandBus.register(
   PreferencesDeviceCommand,
   createPreferencesDeviceHandler({ preferences: db.preferences }),
 )
+commandBus.register(
+  WeeklyDigestSaveCommand,
+  createWeeklyDigestSaveHandler({ weeklyDigest: db.weeklyDigest }),
+)
 commandBus.register(GroupCreateCommand, createGroupCreateHandler(db.group))
 commandBus.register(
   GroupSelectCommand,
@@ -431,6 +443,7 @@ commandBus.register(PictureCancelCommand, createPictureCancelHandler(pictureDepe
 commandBus.register(PictureRemoveCommand, createPictureRemoveHandler(pictureDependencies))
 commandBus.register(ImportCreateCommand, createImportCreateHandler(importDependencies))
 commandBus.register(ImportCommitCommand, createImportCommitHandler(importDependencies))
+commandBus.register(ImportOptionsCommand, createImportOptionsHandler(importDependencies))
 commandBus.register(ImportUndoCommand, createImportUndoHandler(importDependencies))
 queryBus.register(ImportGetQuery, createImportGetHandler(importDependencies))
 queryBus.register(ImportListQuery, createImportListHandler(importDependencies))
@@ -441,6 +454,10 @@ queryBus.register(UserProfileGetQuery, userProfileGetHandler)
 queryBus.register(PushListQuery, createPushListHandler({ webPush: getWebPush }))
 queryBus.register(OnboardingGetQuery, createOnboardingGetHandler({ onboarding: db.onboarding }))
 queryBus.register(PreferencesGetQuery, createPreferencesGetHandler({ preferences: db.preferences }))
+queryBus.register(
+  WeeklyDigestGetQuery,
+  createWeeklyDigestGetHandler({ weeklyDigest: db.weeklyDigest }),
+)
 queryBus.register(GroupListQuery, createGroupListHandler(db.group))
 queryBus.register(GroupGetQuery, createGroupGetHandler(db.group))
 queryBus.register(GroupImportCheckQuery, createGroupImportCheckHandler(groupFileDependencies))
@@ -465,30 +482,21 @@ commandBus.register(
   createNotificationMarkAllReadHandler(db.notification),
 )
 
-// The notes example: off with NOTES=false, and then the buses refuse every note, tag, attachment
-// and note-widget command and query as one with no handler.
+// Tags stay on with NOTES=false: a product tags its own records without the notes.
+commandBus.register(TagCreateCommand, createTagCreateHandler(tagDependencies))
+commandBus.register(TagUpdateCommand, createTagUpdateHandler(tagDependencies))
+commandBus.register(TagDeleteCommand, createTagDeleteHandler(tagDependencies))
+queryBus.register(TagListQuery, createTagListHandler(tagDependencies))
+queryBus.register(TagGetQuery, createTagGetHandler(tagDependencies))
+
+// The notes example: off with NOTES=false, and then the buses refuse every note and note-widget
+// command and query as one with no handler.
 if (config.notes.on) {
   commandBus.register(NoteCreateCommand, createNoteCreateHandler(noteDependencies))
   commandBus.register(NoteUpdateCommand, createNoteUpdateHandler(noteDependencies))
   commandBus.register(NoteDeleteCommand, createNoteDeleteHandler(noteDependencies))
   commandBus.register(NoteRestoreCommand, createNoteRestoreHandler(noteDependencies))
   commandBus.register(NoteMoveCommand, createNoteMoveHandler(noteDependencies))
-  commandBus.register(TagCreateCommand, createTagCreateHandler(tagDependencies))
-  commandBus.register(AttachmentSignCommand, createAttachmentSignHandler(attachmentDependencies))
-  commandBus.register(
-    AttachmentConfirmCommand,
-    createAttachmentConfirmHandler(attachmentDependencies),
-  )
-  commandBus.register(
-    AttachmentRemoveCommand,
-    createAttachmentRemoveHandler(attachmentDependencies),
-  )
-  commandBus.register(
-    AttachmentCancelCommand,
-    createAttachmentCancelHandler(attachmentDependencies),
-  )
-  commandBus.register(TagUpdateCommand, createTagUpdateHandler(tagDependencies))
-  commandBus.register(TagDeleteCommand, createTagDeleteHandler(tagDependencies))
   queryBus.register(NoteListQuery, createNoteListHandler(noteDependencies))
   queryBus.register(NoteGetQuery, createNoteGetHandler(noteDependencies))
   queryBus.register(NoteLocateQuery, createNoteLocateHandler(noteDependencies))
@@ -504,13 +512,29 @@ if (config.notes.on) {
   queryBus.register(NoteTotalWidgetQuery, createNoteTotalWidgetHandler(noteWidgetDependencies))
   queryBus.register(NoteAddedWidgetQuery, createNoteAddedWidgetHandler(noteWidgetDependencies))
   queryBus.register(NoteSeriesWidgetQuery, createNoteSeriesWidgetHandler(noteWidgetDependencies))
-  queryBus.register(TagListQuery, createTagListHandler(tagDependencies))
+}
+
+// Attachments, on every kind the product serves (`attachmentKinds`): the notes' kind only while
+// the notes are on. With no kind, the buses refuse every attachment command and query.
+if (attachmentDependencies.kinds.length > 0) {
+  commandBus.register(AttachmentSignCommand, createAttachmentSignHandler(attachmentDependencies))
+  commandBus.register(
+    AttachmentConfirmCommand,
+    createAttachmentConfirmHandler(attachmentDependencies),
+  )
+  commandBus.register(
+    AttachmentRemoveCommand,
+    createAttachmentRemoveHandler(attachmentDependencies),
+  )
+  commandBus.register(
+    AttachmentCancelCommand,
+    createAttachmentCancelHandler(attachmentDependencies),
+  )
   queryBus.register(AttachmentListQuery, createAttachmentListHandler(attachmentDependencies))
   queryBus.register(
     AttachmentDownloadQuery,
     createAttachmentDownloadHandler(attachmentDependencies),
   )
-  queryBus.register(TagGetQuery, createTagGetHandler(tagDependencies))
 }
 
 console.log("✅ CQRS handlers initialized")

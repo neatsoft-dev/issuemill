@@ -16,7 +16,7 @@ import { REALTIME_ERROR_CODES, type RealtimeErrorCode } from "@spy4x/realtime"
 import { fieldErrorsSchema } from "@spy4x/validation"
 import type { ApiTokenErrorCode } from "@domain/api-tokens"
 import type { BillingErrorCode, PlanErrorCode } from "@domain/billing"
-import type { BlogErrorCode, BlogSharingErrorCode } from "@domain/blog"
+import type { BlogErrorCode, BlogSharingErrorCode, BlogVideoErrorCode } from "@domain/blog"
 import type { CatalogErrorCode } from "@domain/catalog"
 import type { ContactLinkErrorCode } from "@domain/contact-links"
 import type { GroupErrorCode, InvitationErrorCode } from "@domain/groups"
@@ -29,7 +29,8 @@ import type {
   SLACK_REFUSED,
 } from "@domain/identity"
 import type { ImportErrorCode } from "@domain/imports"
-import type { AttachmentErrorCode, NoteErrorCode } from "@domain/notes"
+import type { NoteErrorCode } from "@domain/notes"
+import type { AttachmentErrorCode } from "@domain/attachments"
 import type { NotificationErrorCode } from "@domain/notifications"
 import type { SubscriberTokenRefusal } from "@domain/subscribers"
 import type { TagErrorCode } from "@domain/tags"
@@ -108,6 +109,7 @@ export type ErrorReason =
   | BillingErrorCode
   | BlogErrorCode
   | BlogSharingErrorCode
+  | BlogVideoErrorCode
   | CatalogErrorCode
   | ContactLinkErrorCode
   | GroupErrorCode

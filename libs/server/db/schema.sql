@@ -835,7 +835,7 @@ CREATE TABLE auth_audits (
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
     deleted_at TIMESTAMPTZ,
     CONSTRAINT auth_audits_event_type_check
-        CHECK (event_type = ANY (ARRAY[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 51, 52, 53, 54]))
+        CHECK (event_type = ANY (ARRAY[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 51, 52, 53, 54]))
 );
 
 CREATE INDEX idx_auth_audits_user_created_at ON auth_audits (user_id, created_at DESC);
@@ -1012,6 +1012,38 @@ CREATE TABLE sign_in_code_requests (
 
 CREATE INDEX idx_sign_in_code_requests_email ON sign_in_code_requests (email);
 
+-- #806: a post body's reading minutes, for `blog_posts.reading_minutes`. See migration
+-- t_2026_12_27_015702_blog_reading_minutes_cjk.sql.
+CREATE FUNCTION blog_reading_minutes(body TEXT) RETURNS INT4
+LANGUAGE sql IMMUTABLE PARALLEL SAFE
+RETURN (
+    WITH cjk(pattern) AS (VALUES (
+        '[·̣̅⺀-⺙⺛-⻳⼀-⿕⿰-⿿、-〃'
+        '々-】〓-〟〡-〭〰-〵〷-〿ぁ-ゖ'
+        '゙-ヿ㆐-㆟㇀-㇥㇯-ㇿ㈠-㉇㊀-㊰'
+        '㋀-㋋㋐-㍰㍻-㍿㏠-㏾㐀-䶿一-鿿'
+        '꜀-꜇豈-舘並-龎﹅-﹆｡-ﾟ'
+        '\U00016fe2-\U00016fe3\U00016ff0-\U00016ff1\U0001aff0-\U0001aff3\U0001aff5-\U0001affb'
+        '\U0001affd-\U0001affe\U0001b000-\U0001b122\U0001b132\U0001b150-\U0001b152\U0001b155'
+        '\U0001b164-\U0001b167\U0001d360-\U0001d371\U0001f200\U0001f250-\U0001f251'
+        '\U00020000-\U0002a6df\U0002a700-\U0002b739\U0002b740-\U0002b81d\U0002b820-\U0002cea1'
+        '\U0002ceb0-\U0002ebe0\U0002ebf0-\U0002ee5d\U0002f800-\U0002fa1d\U00030000-\U0003134a\U00031350-\U000323af]'
+    ))
+    SELECT GREATEST(1, round((
+        regexp_count(
+            regexp_replace(body, pattern, ' ', 'g'),
+            '[^\t\n\v\f\r    -     　﻿]+'
+        )
+        + regexp_count(body, pattern) * 230.0 / CASE
+            WHEN body ~ ('[ぁ-ゖゝ-ゟァ-ヺヽ-ヿㇰ-ㇿ'
+                '㋐-㋾㌀-㍗ｦ-ｯｱ-ﾝ\U0001aff0-\U0001aff3'
+                '\U0001aff5-\U0001affb\U0001affd-\U0001affe\U0001b000-\U0001b122\U0001b132'
+                '\U0001b150-\U0001b152\U0001b155\U0001b164-\U0001b167\U0001f200]')
+            THEN 650 ELSE 450 END
+    ) / 230.0))::int4
+    FROM cjk
+);
+
 -- #395: the blog's posts. See migration 2026_11_30_0001_blog_posts.sql.
 CREATE TABLE blog_posts (
     id UUID PRIMARY KEY,
@@ -1040,11 +1072,8 @@ CREATE TABLE blog_posts (
     language TEXT NOT NULL,
     translation_of UUID REFERENCES blog_posts(id) ON DELETE SET NULL,
     -- #416: the reading minutes of `body_md`. See 2026_12_12_0001_blog_reading_minutes.sql.
-    reading_minutes INT4 GENERATED ALWAYS AS (
-        GREATEST(1, round(regexp_count(
-            body_md, '[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+'
-        ) / 230.0))::int4
-    ) STORED,
+    -- #806: Chinese and Japanese counted by characters. See t_2026_12_27_015702_blog_reading_minutes_cjk.sql.
+    reading_minutes INT4 GENERATED ALWAYS AS (blog_reading_minutes(body_md)) STORED,
     -- #730: the page the author's name links to. See 2026_12_13_0001_blog_author_url.sql.
     author_url VARCHAR(2000),
     -- #733: intro, related feature, a cover file, the Dev.to cross-post. See
@@ -1219,13 +1248,14 @@ CREATE TABLE note_attachments (
 CREATE INDEX idx_note_attachments_note ON note_attachments (note_id, created_at, id);
 CREATE INDEX idx_note_attachments_created_by ON note_attachments (created_by_user_id);
 
--- An upload that was signed, by any feature: a note attachment's names its note, a profile
--- picture's has none. The browser PUTs to `staging_key`; the confirm settles this row
--- first (`settled_at`), so one upload is confirmed at most once, and only by `user_id`. The id is
--- the file's id once confirmed. The worker deletes rows older than a day.
+-- An upload that was signed, by any feature: an attachment's names its record by kind and id
+-- (`note`), a profile picture's has neither. No foreign key, since the kinds' records live in
+-- tables of their own: the confirm checks the record is still live under the group's lock. The
+-- browser PUTs to `staging_key`; the confirm settles this row first (`settled_at`), so one upload
+-- is confirmed at most once, only by `user_id` and only through its own kind. The id is the
+-- file's id once confirmed. The worker deletes rows older than a day.
 CREATE TABLE file_uploads (
     id UUID PRIMARY KEY,
-    note_id UUID REFERENCES notes(id) ON DELETE CASCADE,
     user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     staging_key VARCHAR(200) NOT NULL,
     name VARCHAR(255) NOT NULL,
@@ -1235,11 +1265,14 @@ CREATE TABLE file_uploads (
     -- When the upload was confirmed or cancelled; NULL while it waits. A settled row stays until
     -- the clean-up, so the hourly upload budget still counts it.
     settled_at TIMESTAMPTZ(3),
+    record_kind VARCHAR(40),
+    record_id UUID,
     CONSTRAINT file_uploads_staging_key_unique UNIQUE (staging_key),
-    CONSTRAINT file_uploads_size_check CHECK (size_bytes >= 1)
+    CONSTRAINT file_uploads_size_check CHECK (size_bytes >= 1),
+    CONSTRAINT file_uploads_record_check CHECK ((record_kind IS NULL) = (record_id IS NULL))
 );
 
-CREATE INDEX idx_file_uploads_note ON file_uploads (note_id);
+CREATE INDEX idx_file_uploads_record ON file_uploads (record_kind, record_id);
 CREATE INDEX idx_file_uploads_user ON file_uploads (user_id);
 CREATE INDEX idx_file_uploads_created ON file_uploads (created_at);
 
@@ -1250,7 +1283,8 @@ CREATE TABLE file_deletions (
     queued_at TIMESTAMPTZ(3) DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
-CREATE FUNCTION queue_note_attachment_deletion() RETURNS trigger
+-- Every kind's attachment table queues its deleted rows' objects through this one function.
+CREATE FUNCTION queue_attachment_deletion() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO file_deletions (object_key) VALUES (OLD.object_key) ON CONFLICT DO NOTHING;
@@ -1260,7 +1294,7 @@ $$;
 
 CREATE TRIGGER note_attachments_queue_deletion
     AFTER DELETE ON note_attachments
-    FOR EACH ROW EXECUTE FUNCTION queue_note_attachment_deletion();
+    FOR EACH ROW EXECUTE FUNCTION queue_attachment_deletion();
 
 -- #464: an uploaded photo, keyed by its original's object, and the AVIF and WebP widths the
 -- worker made of it. `refused` is the processor's reason when it made none. A deleted row queues
@@ -1621,9 +1655,13 @@ CREATE TABLE imports (
     options JSONB,
     choices JSONB,
     skipped_count INT4,
-    CONSTRAINT imports_status_check CHECK (status BETWEEN 1 AND 6),
+    keep JSONB,
+    input_reason VARCHAR(64),
+    input_payload JSONB,
+    CONSTRAINT imports_status_check CHECK (status BETWEEN 1 AND 7),
     CONSTRAINT imports_file_size_check CHECK (file_size >= 0),
-    CONSTRAINT imports_failure_check CHECK ((failure IS NULL) = (failed_at IS NULL))
+    CONSTRAINT imports_failure_check CHECK ((failure IS NULL) = (failed_at IS NULL)),
+    CONSTRAINT imports_input_check CHECK ((input_reason IS NOT NULL) = (status = 7))
 );
 
 -- A person's imports in a group, newest first; the cleanup's scan by age.
@@ -3661,3 +3699,164 @@ CREATE TABLE red_main_streaks (
 
 -- At most one open streak per repository.
 CREATE UNIQUE INDEX red_main_streaks_one_open ON red_main_streaks (repo) WHERE ended_at IS NULL;
+
+-- #1130: a blog post's video and Short, their uploads in progress, and the upload tokens. See
+-- migration t_2026_12_27_015701_post_videos.sql.
+CREATE TABLE post_videos (
+    id UUID PRIMARY KEY,
+    post_id UUID NOT NULL REFERENCES blog_posts(id) ON DELETE CASCADE,
+    kind INT2 NOT NULL,
+    file_key VARCHAR(200) NOT NULL,
+    content_type VARCHAR(20) NOT NULL,
+    size INT8 NOT NULL,
+    status INT2 DEFAULT 1 NOT NULL,
+    title VARCHAR(100),
+    description VARCHAR(5000),
+    chapters JSONB,
+    captions_key VARCHAR(200),
+    thumbnail_key VARCHAR(200),
+    approved_at TIMESTAMPTZ,
+    approved_by_id INT4,
+    approved_by_name VARCHAR(101),
+    cut_version INT4 DEFAULT 1 NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT post_videos_post_kind_key UNIQUE (post_id, kind),
+    CONSTRAINT post_videos_kind_check CHECK (kind IN (1, 2)),
+    CONSTRAINT post_videos_status_check CHECK (status IN (1, 2, 3)),
+    CONSTRAINT post_videos_content_type_check CHECK (content_type IN ('video/mp4', 'video/webm')),
+    CONSTRAINT post_videos_size_check CHECK (size > 0),
+    CONSTRAINT post_videos_cut_version_check CHECK (cut_version >= 1),
+    -- A draft has no approval; an approved or published cut has one.
+    CONSTRAINT post_videos_approval_check CHECK ((status = 1) = (approved_at IS NULL))
+);
+
+-- A deleted row's objects, and an object a new cut replaced, are queued for the worker's clean-up
+-- in the same transaction (`file_deletions`), so no stored video outlives its row.
+CREATE FUNCTION queue_post_video_deletion() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        INSERT INTO file_deletions (object_key)
+        SELECT key FROM unnest(ARRAY[OLD.file_key, OLD.captions_key, OLD.thumbnail_key]) AS key
+        WHERE key IS NOT NULL
+        ON CONFLICT DO NOTHING;
+        RETURN OLD;
+    END IF;
+    INSERT INTO file_deletions (object_key)
+    SELECT old_key FROM unnest(
+        ARRAY[OLD.file_key, OLD.captions_key, OLD.thumbnail_key],
+        ARRAY[NEW.file_key, NEW.captions_key, NEW.thumbnail_key]
+    ) AS keys (old_key, new_key)
+    WHERE old_key IS NOT NULL AND old_key IS DISTINCT FROM new_key
+    ON CONFLICT DO NOTHING;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER post_videos_queue_deletion
+    AFTER DELETE OR UPDATE OF file_key, captions_key, thumbnail_key ON post_videos
+    FOR EACH ROW EXECUTE FUNCTION queue_post_video_deletion();
+
+-- The multipart upload in progress for a post's video or Short, at most one per post and kind: a
+-- new start replaces it and aborts the old one in the store. Its own table, so `post_videos` holds
+-- only finished cuts. The server made `object_key`; `size`, `content_type` and `part_size` are
+-- what the start declared and chose, and the finished object is checked against them. `token_id`
+-- names the upload token that started it, without a foreign key, so the demo's wipe, which
+-- empties `blog_upload_tokens`, keeps this table with the posts (KEPT_TABLES).
+CREATE TABLE post_video_uploads (
+    post_id UUID NOT NULL REFERENCES blog_posts(id) ON DELETE CASCADE,
+    kind INT2 NOT NULL,
+    upload_id VARCHAR(1024) NOT NULL,
+    object_key VARCHAR(200) NOT NULL,
+    content_type VARCHAR(20) NOT NULL,
+    size INT8 NOT NULL,
+    part_size INT4 NOT NULL,
+    token_id UUID NOT NULL,
+    started_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    PRIMARY KEY (post_id, kind),
+    CONSTRAINT post_video_uploads_kind_check CHECK (kind IN (1, 2)),
+    CONSTRAINT post_video_uploads_content_type_check
+        CHECK (content_type IN ('video/mp4', 'video/webm')),
+    CONSTRAINT post_video_uploads_size_check CHECK (size > 0),
+    CONSTRAINT post_video_uploads_part_size_check CHECK (part_size >= 5242880)
+);
+
+-- Upload tokens: an operator lets a script upload a post's video and Short, and nothing else.
+-- Like `api_tokens`, only a keyed SHA-256 of the token is kept (`token_hash`); the token itself is
+-- shown once. Every token expires. A revoked token keeps its row, so a later request with it is
+-- still tied to its maker and audited. The row goes with the operator who made it.
+CREATE TABLE blog_upload_tokens (
+    id UUID PRIMARY KEY,
+    name VARCHAR(60) NOT NULL,
+    token_hash CHAR(64) NOT NULL,
+    created_by INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    last_used_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ,
+    CONSTRAINT blog_upload_tokens_token_hash_key UNIQUE (token_hash),
+    CONSTRAINT blog_upload_tokens_name_check CHECK (length(btrim(name)) BETWEEN 1 AND 60),
+    CONSTRAINT blog_upload_tokens_token_hash_check CHECK (token_hash ~ '^[0-9a-f]{64}$')
+);
+
+-- The cascade from a deleted operator, and a password change revoking that operator's tokens.
+CREATE INDEX idx_blog_upload_tokens_created_by ON blog_upload_tokens (created_by, created_at DESC);
+
+-- #210: the opt-in weekly digest e-mail. See migration t_2026_12_27_015703_weekly_digests.sql.
+CREATE TABLE weekly_digests (
+    user_id INT4 PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    id UUID NOT NULL UNIQUE,
+    weekday INT2 NOT NULL,
+    hour INT2 NOT NULL,
+    time_zone VARCHAR(64) NOT NULL,
+    next_at TIMESTAMPTZ(3) NOT NULL,
+    window_from TIMESTAMPTZ(3) NOT NULL,
+    last_sent_at TIMESTAMPTZ(3),
+    created_at TIMESTAMPTZ(3) DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at TIMESTAMPTZ(3) DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT weekly_digests_weekday_check CHECK (weekday BETWEEN 1 AND 7),
+    CONSTRAINT weekly_digests_hour_check CHECK (hour BETWEEN 0 AND 23)
+);
+
+CREATE INDEX idx_weekly_digests_next_at ON weekly_digests (next_at);
+
+CREATE FUNCTION weekly_digest_next_at(after TIMESTAMPTZ, weekday INT2, hour INT2, zone TEXT)
+RETURNS TIMESTAMPTZ
+LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN slot AT TIME ZONE zone > after THEN slot AT TIME ZONE zone
+        ELSE (slot + INTERVAL '7 days') AT TIME ZONE zone END
+    FROM (
+        SELECT date_trunc('day', after AT TIME ZONE zone) + make_interval(
+            days => (weekday - extract(isodow FROM after AT TIME ZONE zone)::int + 7) % 7,
+            hours => hour
+        ) AS slot
+    ) AS local
+$$;
+
+-- A gift of a paid plan: an operator gives a group the plan free, with no provider and no card. It
+-- gives its plan while `ended_at` is unset and `ends_at`, if any, has not come: the plan check
+-- compares the end date with the clock. The daily `billing.gift-endings` job mails the owner
+-- within seven days of the end (`end_warned_at`) and, once the end date passes, sets `ended_at` to
+-- it with one audit row. The operator columns have no foreign key, so the row outlives the
+-- operator. See migrations t_2026_12_27_015705_billing_gifts.sql and
+-- t_2026_12_27_015707_billing_gift_endings.sql.
+CREATE TABLE billing_gifts (
+    id UUID PRIMARY KEY,
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    plan_id VARCHAR(64) NOT NULL,
+    reason TEXT NOT NULL,
+    given_by INT4 NOT NULL,
+    given_at TIMESTAMPTZ NOT NULL,
+    ends_at TIMESTAMPTZ,
+    ended_at TIMESTAMPTZ,
+    ended_by INT4,
+    end_note TEXT,
+    end_warned_at TIMESTAMPTZ,
+    CONSTRAINT billing_gifts_reason_check CHECK (length(btrim(reason)) BETWEEN 1 AND 200),
+    CONSTRAINT billing_gifts_end_note_check CHECK (end_note IS NULL OR length(end_note) <= 200),
+    CONSTRAINT billing_gifts_ends_at_check CHECK (ends_at IS NULL OR ends_at > given_at)
+);
+
+-- At most one gift per group that is not ended.
+CREATE UNIQUE INDEX idx_billing_gifts_open ON billing_gifts (group_id) WHERE ended_at IS NULL;

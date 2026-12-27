@@ -15,11 +15,16 @@ import { memoryLocation } from "wouter-preact/memory-location"
 import { act } from "preact/test-utils"
 import {
   type OnboardingStatus,
+  PictureState,
   type SignInMethodsResponse,
   UserMFAStatus,
   UserRole,
 } from "@domain/identity"
+import { createTranslator } from "@spy4x/platform/universal/i18n"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
+import appDe from "@i18n/app/de.ts"
 import { emailStore } from "../state/email.ts"
+import { profileStore } from "../state/profile.ts"
 import { onboardingStore } from "../state/onboarding.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
@@ -660,7 +665,110 @@ describe("ProfileView", () => {
     expect(history.at(-1)).toBe("/profile")
   })
 
-  it("hides the API tokens section, its link and its read with the notes off, and keeps them on", async () => {
+  describe("a name with a line break or a tab", () => {
+    /** Opens the name dialog in `view`, types the names, saves, and returns what was sent. */
+    async function saveName(view: VNode, firstName: string, lastName: string) {
+      const sent: string[][] = []
+      const realSave = profileStore.saveProfile
+      profileStore.saveProfile = (first, last) => {
+        sent.push([first, last])
+        return Promise.resolve({ ok: true })
+      }
+      try {
+        await open("/profile/account", view)
+        await settle()
+        await act(() => root!.querySelector<HTMLElement>("[data-e2e=profile-edit]")!.click())
+        await typeInto("profile-first-name", firstName)
+        await typeInto("profile-last-name", lastName)
+        await submitAt("profile-first-name")
+        await settle()
+      } finally {
+        profileStore.saveProfile = realSave
+      }
+      return sent
+    }
+
+    /** The message tied to the field with this hook through `aria-describedby`. */
+    const messageOf = (hook: string) => {
+      const input = root!.querySelector<HTMLInputElement>(`[data-e2e=${hook}]`)!
+      const ids = (input.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean)
+      return ids.map((id) => window.document.getElementById(id)?.textContent ?? "").join(" ")
+    }
+
+    it("shows the translated refusal under the first name, focuses it and sends nothing", async () => {
+      const sent = await saveName(<ProfileView section="account" />, "Ada King", "Lovelace")
+
+      expect(sent).toEqual([])
+      expect(messageOf("profile-first-name")).toContain(
+        "Use 1 to 50 characters on one line, with no hidden characters.",
+      )
+      expect(messageOf("profile-last-name")).not.toContain("hidden characters")
+      expect(window.document.activeElement?.getAttribute("data-e2e")).toBe("profile-first-name")
+    })
+
+    it("shows the refusal in the person's language, never arktype's English", async () => {
+      const german = createTranslator({ language: `de`, catalogs: [{ source: appDe }] })
+      const sent = await saveName(
+        <I18nContext.Provider value={german}>
+          <ProfileView section="account" />
+        </I18nContext.Provider>,
+        "Ada",
+        "Love\tlace",
+      )
+
+      expect(sent).toEqual([])
+      expect(messageOf("profile-last-name")).toContain(
+        "1 bis 50 Zeichen in einer Zeile, ohne unsichtbare Zeichen.",
+      )
+      expect(messageOf("profile-last-name")).not.toContain("must be")
+    })
+  })
+
+  describe("push key", () => {
+    const UNAVAILABLE = "Can't add this device right now. Try again later."
+    /** The push section once the page's reads settled, with `key` answering the key's read. */
+    async function pushSection(key: () => Promise<Response>) {
+      const refuse = globalThis.fetch
+      globalThis.fetch = (input, init) =>
+        String(input).endsWith("/api/push/public-key") ? key() : refuse(input, init)
+      try {
+        await open("/profile/notifications", <ProfileView section="notifications" />)
+        await settle()
+        return () => root!.querySelector("[data-e2e=push-devices]")!.textContent
+      } finally {
+        globalThis.fetch = refuse
+      }
+    }
+    const press = () =>
+      act(() => root!.querySelector<HTMLElement>("[data-e2e=push-register]")!.click())
+
+    it("lets Add this device ask the browser when the key was read", async () => {
+      const text = await pushSection(() => Promise.resolve(Response.json({ publicKey: "AQAB" })))
+      expect(text()).not.toContain(UNAVAILABLE)
+
+      // Past the key, the browser is asked; this DOM has no service worker, so that step fails.
+      await press()
+      await settle()
+      expect(text()).toContain("Could not add this device.")
+    })
+
+    it("says no device can be added when the server refuses the key, and still says it once Add this device is pressed", async () => {
+      const text = await pushSection(() =>
+        Promise.resolve(Response.json({ error: { message: "No" } }, { status: 503 }))
+      )
+      expect(text()).toContain(UNAVAILABLE)
+
+      await press()
+      expect(text()).toContain(UNAVAILABLE)
+    })
+
+    it("says no device can be added when the server cannot be reached for the key", async () => {
+      const text = await pushSection(() => Promise.reject(new TypeError("Failed to fetch")))
+      expect(text()).toContain(UNAVAILABLE)
+    })
+  })
+
+  it("shows the API tokens section, its link and its read with the notes on or off", async () => {
     const reads: string[] = []
     const refuse = globalThis.fetch
     globalThis.fetch = (input, init) => {
@@ -689,7 +797,7 @@ describe("ProfileView", () => {
       const off = await visit()
 
       expect(on).toEqual({ at: "/profile/api-tokens", link: true, section: true, read: true })
-      expect(off).toEqual({ at: "/profile", link: false, section: false, read: false })
+      expect(off).toEqual(on)
     } finally {
       globalThis.fetch = refuse
       configureModules({})
@@ -871,6 +979,39 @@ describe("ProfileView", () => {
       expect(history.at(-1)).toBe("/profile?slack=nonsense")
     } finally {
       globalThis.fetch = refuse
+    }
+  })
+
+  it("says in the picture row that a preparing picture is prepared and a refused one could not be used, and says neither for a ready one or none", async () => {
+    const signedIn = sessionState.value
+    const shown = async (pictureState: PictureState | null) => {
+      sessionState.value = {
+        ...signedIn,
+        user: { ...signedIn.user!, pictureId: pictureState ? `p1` : null, pictureState },
+      }
+      await open("/profile/account", ROUTED)
+      await settle()
+      const status = root!.querySelector(`[data-e2e=profile-picture-status]`)!
+      const seen = { text: status.textContent, hidden: status.classList.contains("sr-only") }
+      await act(() => render(null, root!))
+      root!.remove()
+      root = null
+      return seen
+    }
+
+    try {
+      expect(await shown(PictureState.Preparing)).toEqual({
+        text: "Preparing your picture…",
+        hidden: false,
+      })
+      expect(await shown(PictureState.Refused)).toEqual({
+        text: "We could not use that picture. Choose another one.",
+        hidden: false,
+      })
+      expect(await shown(PictureState.Ready)).toEqual({ text: "", hidden: true })
+      expect(await shown(null)).toEqual({ text: "", hidden: true })
+    } finally {
+      sessionState.value = signedIn
     }
   })
 

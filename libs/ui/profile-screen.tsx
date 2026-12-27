@@ -36,9 +36,9 @@ import { TelegramLink, type TelegramLinkProps } from "./profile-telegram.tsx"
 import { SecuritySection } from "./profile-security.tsx"
 import {
   type Navigate,
+  PROFILE_SECTIONS,
   profilePath,
   type ProfileSectionId,
-  profileSections,
   SCREEN_PATHS,
 } from "./progressive.tsx"
 import { type ProviderProof, providerProofOf } from "./provider-proof.tsx"
@@ -56,6 +56,8 @@ export const PROFILE_FAILURES = {
   totpFinish: `ProfileScreen.totpFinishFailed`,
   totpDisable: `ProfileScreen.totpDisableFailed`,
   push: `ProfileScreen.pushFailed`,
+  /** The server's push key could not be read, so no device can be added yet. */
+  pushUnavailable: `ProfileScreen.pushUnavailable`,
   pushRemove: `ProfileScreen.pushRemoveFailed`,
 } as const
 
@@ -194,11 +196,6 @@ export interface ProfileScreenProps {
   devices?: SignedInDevicesProps
   /** The API tokens section's list. Without it the section is empty. */
   apiTokens?: ApiTokensProps
-  /**
-   * Whether the notes example is on; left out, it is. Off, the list has no API tokens section,
-   * since the personal-token API serves the notes only.
-   */
-  notes?: boolean
   /** The region and appearance settings. Without them those sections are empty. */
   preferences?: PreferencesProps
   /**
@@ -303,7 +300,7 @@ export function ProfileScreen(props: ProfileScreenProps): JSX.Element {
     ? props.providerProof
     : providerProofOf(methods?.methods, props.providerProofFresh ?? false, methods?.emailLink)
   const twoFactorOn = user.mfa === UserMFAStatus.CONFIGURED
-  const sections: SettingsSection[] = profileSections(props.notes).map((id) => ({
+  const sections: SettingsSection[] = PROFILE_SECTIONS.map((id) => ({
     id,
     label: t.t(PROFILE_SECTION_TEXT[id].label),
     description: t.t(PROFILE_SECTION_TEXT[id].description),

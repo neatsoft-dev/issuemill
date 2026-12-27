@@ -26,6 +26,9 @@ const REFUSED: readonly string[] = [
   `/blog/channels/${ID}/archive`,
   `/blog/channels/${ID}/restore`,
   `/blog/channels/${ID}/delete`,
+  // Blog upload tokens: a token would let a script put a video on the real website.
+  `/blog/upload-tokens`,
+  `/blog/upload-tokens/${ID}`,
   // The contact links (the real website's footer).
   `/contact-links`,
   `/contact-links/order`,
@@ -54,6 +57,9 @@ const REFUSED: readonly string[] = [
   `/billing/${ID}/time`,
   `/billing/${ID}/cancel`,
   `/billing/${ID}/undo-cancel`,
+  // A gift calls no provider, but the billing area stays closed on the demo as one piece.
+  `/billing/${ID}/gift`,
+  `/billing/${ID}/end-gift`,
   // The newsletter's actions on real subscribers.
   `/newsletter/subscribers/remove`,
   `/newsletter/subscribers/resend`,

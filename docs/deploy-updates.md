@@ -44,8 +44,11 @@ The deploy stops when one of the first two is empty.
 ## What a deploy does
 
 - It refuses an env file that does not set `ENV=prod`. It also refuses one where a secret is empty
-  or equals the public value of `infra/envs/.env.example`, and names each. Keep the example file:
-  the check reads it.
+  or equals the public value of `infra/envs/.env.example`, or is a service's built-in password
+  (`GRAFANA_PASS=admin`), and names each. Keep the example file: the check reads it.
+- It refuses `MPA_DOMAIN` without the `mpa` profile in `COMPOSE_PROFILES`, since the links the app
+  mails would lead nowhere, and the profile without `MPA_DOMAIN`, since the website would not
+  start.
 - It waits while another deploy of the same app from this machine runs, up to 10 minutes, and then
   stops with a message that names the lock file. Two machines do not see each other's lock.
 - It copies your checkout to a staging folder on the server, `<PATH_ON_SERVER>.next`, and the env
@@ -69,6 +72,9 @@ The deploy stops when one of the first two is empty.
   started, and the error names what is not up.
 - Before it reports success, it waits up to 3 minutes until every product service is running and,
   where it has a healthcheck, healthy. Otherwise the deploy fails and names them.
+- Once the app is up, it removes the images older builds left untagged (`image prune --force`,
+  with the engine `CONTAINER_PROVIDER` names), so they do not fill the disk. Images of services
+  whose profile is off stay. A failed prune prints a warning and the deploy still succeeds.
 
 When a monitoring container cannot start, the product already runs the new version. The deploy
 still fails, and its last lines name the services that are not up, leaving out those still starting.

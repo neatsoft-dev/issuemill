@@ -52,6 +52,7 @@ const berlin: Preferences = {
   locale: `de-DE`,
   timeZone: `Europe/Berlin`,
   hourCycle: `h23`,
+  firstDay: 7,
   overview: [],
 }
 

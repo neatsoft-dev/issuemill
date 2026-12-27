@@ -28,6 +28,8 @@ interface AlertRules {
  * The `-->` lines the API's base middleware writes for a 200, a 404 and a 500, in that order.
  * The API logs in colour in production, so colour is forced on while the app logs, even when the
  * tests run with NO_COLOR set (spy4x/ringmaster-next#119): hono reads `Deno.noColor` to decide.
+ The
+ * API logs in colour in production, so colour is forced on here whatever the runner's `NO_COLOR`.
  */
 async function requestLogLines(): Promise<string[]> {
   const noColor = Object.getOwnPropertyDescriptor(Deno, `noColor`)

@@ -381,7 +381,7 @@ Deno.test("no service but the socket proxy mounts the Docker socket", async () =
 Deno.test("the socket proxy runs in both modes, from a pinned image", async () => {
   const proxy = (await services())[`socket-proxy`]
   expect(proxy.profiles).toBeUndefined()
-  expect(proxy.image).toMatch(/^wollomatic\/socket-proxy:\d+\.\d+\.\d+$/)
+  expect(proxy.image).toMatch(/^docker\.io\/wollomatic\/socket-proxy:\d+\.\d+\.\d+$/)
 })
 
 /** The proxy's allow-list flags as `[method, pattern]`; Compose writes a dollar sign as `$$`. */

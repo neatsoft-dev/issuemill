@@ -153,7 +153,7 @@ export function paletteOptions(
     ...pageCommands.map((command): PaletteOption => ({
       id: `command-${command.id}`,
       label: command.label,
-      aliases: command.aliases,
+      aliases: [...command.englishWords ?? [], ...command.aliases ?? []],
       kbd: command.kbd && (singleKeys || !isSingleKey(command.kbd)) ? command.kbd : undefined,
       group: t.t(`Shortcuts.page`),
       choice: { kind: `command`, id: command.id },

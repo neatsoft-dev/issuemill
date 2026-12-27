@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks"
+import { useEffect, useRef, useState } from "preact/hooks"
 import { useLocation } from "wouter-preact"
 import { useQuery } from "../state/query.ts"
 import {
@@ -10,7 +10,9 @@ import { SIGN_UP_OFFLINE } from "@ui/sign-up-code-screen.tsx"
 import { GUEST_PATHS } from "@ui/guest-screens.tsx"
 import {
   afterSignIn,
+  afterSignUp,
   homePath,
+  invitationTokenOf,
   isApprovalPath,
   readNext,
   SCREEN_PATHS,
@@ -37,6 +39,7 @@ import { lastSignIn } from "../state/last-sign-in.ts"
 import { useApprovalReturn } from "../state/approval-return.ts"
 import { sessionState } from "../state/session.ts"
 import { isGuestSession } from "../state/guest.ts"
+import { signUpMode } from "../state/demo.ts"
 import { emailStore } from "../state/email.ts"
 import { notesOn } from "../modules.ts"
 import { useAppText } from "@ui/i18n.ts"
@@ -137,12 +140,16 @@ export function SignInCodeView() {
     setCodeError(null)
   }
 
-  const submit = async () => {
+  // The address form's honeypot value: a request made again for a dead code sends it too.
+  const honeypot = useRef("")
+
+  const submit = async (trap: string) => {
+    honeypot.current = trap
     setFieldError(null)
     setError(null)
     setPending(true)
     const address = fixedEmail ?? email.trim()
-    const answer = await requestSignInCode(address, next)
+    const answer = await requestSignInCode(address, next, honeypot.current)
     // The step names the address as the server keeps it, trimmed and in lower case.
     const kept = answer.ok ? await readWaitingSignInCode() : null
     setPending(false)
@@ -155,7 +162,9 @@ export function SignInCodeView() {
     if (!sent) return
     setResending(true)
     // A dead code's request may be gone: a new request for the same address starts again.
-    const answer = dead ? await requestSignInCode(sent.email, next) : await resendSignInCode()
+    const answer = dead
+      ? await requestSignInCode(sent.email, next, honeypot.current)
+      : await resendSignInCode()
     setResending(false)
     if (answer.ok) return markSent(sent.email)
     if ("dead" in answer && answer.dead) return setDead(true)
@@ -165,7 +174,7 @@ export function SignInCodeView() {
   const check = async (code: string) => {
     setCodeError(null)
     setChecking(true)
-    const result = await verifySignInCode(code)
+    const result = await verifySignInCode(code, invitationTokenOf(next))
     if (result.ok) {
       const { answer } = result
       forgetSentCode()
@@ -179,6 +188,8 @@ export function SignInCodeView() {
         ? withNext(SCREEN_PATHS.oneTimeCode, to)
         : guest && answer.created
         ? to ?? GUEST_PATHS.keep
+        : answer.created
+        ? afterSignUp(answer.next, signUpMode.value === `invite`)
         : afterSignIn(to)
       return
     }
@@ -197,7 +208,7 @@ export function SignInCodeView() {
       fieldError={fieldError}
       error={error}
       pending={pending}
-      onSubmit={() => void submit()}
+      onSubmit={(trap) => void submit(trap)}
       guest={guest}
       codeError={codeError}
       checking={checking}

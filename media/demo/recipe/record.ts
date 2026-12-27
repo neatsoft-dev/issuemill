@@ -112,6 +112,7 @@ async function stageStory(staging: Staging): Promise<Stage> {
   await post(`engine-run/notes`, {
     id: story,
     notes: [`Took the issue: shop is first on the priority list and today's focus.`],
+    threads: 2,
   })
   const digest = async () => {
     await post(`engine-digests/clear`, {})

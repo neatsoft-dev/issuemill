@@ -7,7 +7,10 @@ then live.
 
 Each group has one subscription, paid by the group's owner. A group without a paid subscription is
 on the Free plan. Stripe owns the money and the subscription. The app keeps only what Stripe's
-webhooks report and never decides a plan on its own.
+webhooks report and never decides a plan on its own. For a subscription event, the webhook reads
+the subscription again from Stripe and stores that answer, not the event's copy: events arrive out
+of order and some never arrive, so only the read is current. A failed read answers 500, and Stripe
+sends the event again.
 
 **You need:**
 
@@ -38,6 +41,7 @@ them to the API and the worker.
 | `STRIPE_PRICE_PRO_YEARLY`     | Pro's yearly price id; only when Pro has a `yearlyAmount`.     | none                         |
 | `BILLING_GRACE_DAYS`          | Days a group keeps its plan after a failed payment. 0 to 90.   | `7`                          |
 | `BILLING_TRIAL_REQUIRES_CARD` | `true` or `false`: whether a trial's checkout asks for a card. | `true`                       |
+| `BILLING_PROMOTION_CODES` | `true` or `false`: whether checkout takes a [promotion code](#promotion-codes). | `false` |
 
 What each provider does:
 
@@ -52,8 +56,8 @@ The API refuses to start on a bad value, and names what is wrong:
 - With `stripe`, the API needs all three Stripe keys.
 - The worker needs `STRIPE_SECRET_KEY` and `STRIPE_PRICE_PRO`, to change seat counts. It verifies no
   webhook, so it never receives `STRIPE_WEBHOOK_SECRET`.
-- `BILLING_GRACE_DAYS` must be a whole number from 0 to 90, and `BILLING_TRIAL_REQUIRES_CARD` must
-  be `true` or `false`. Unset or empty means the default.
+- `BILLING_GRACE_DAYS` must be a whole number from 0 to 90, and `BILLING_TRIAL_REQUIRES_CARD` and
+  `BILLING_PROMOTION_CODES` must be `true` or `false`. Unset or empty means the default.
 
 `tests/compose-api-env.test.ts` checks that Compose passes every billing variable to both services,
 the webhook secret to the API only.
@@ -116,16 +120,34 @@ period.
    cannot change once the price has been used.
 
 The period an owner picks only chooses which price the checkout opens. The plan and its period are
-read from the price Stripe reports in the webhook, so a subscription is billed and stored for what
+read from the price Stripe reports for the subscription, so a subscription is billed and stored for what
 Stripe charges. A checkout for a period the plan does not sell is refused with 400
 `PERIOD_NOT_OFFERED`.
 
 A webhook for a price no plan maps to, such as a price added in Stripe but not to the settings,
-changes no group's subscription. The API logs `billing event bills a price no plan maps to` with the
-event and price ids, and keeps no record of the event. Add the price to the settings, then resend
-the event from Stripe's dashboard: it applies like any other. The development provider
+never gives a group a paid plan. A canceled, incomplete or paused subscription on it applies like
+any other, puts the group on Free and is not logged. A trialing, active or past-due one applies its
+status like any other, so a failed payment starts the grace period and a payment that succeeds
+ends it, but it changes no plan. The subscription a group holds keeps its plan. Any other one gets
+none and never replaces a live subscription. A group that holds none, or only a canceled one,
+stores it with no plan, shown as Free, so its owner cannot pay twice through a second checkout. For
+these three statuses the API logs `billing event bills a price no plan maps to` with
+the event and price ids, and keeps no record of the event. Add the price to the settings, then
+resend the event from Stripe's dashboard: it applies like any other. The development provider
 always knows a yearly Pro price (`price_fake_pro_yearly`, or `STRIPE_PRICE_PRO_YEARLY`), so a signed
 event for it is read as yearly there.
+
+## Promotion codes
+
+A launch offer, such as a founding price, is a Stripe promotion code:
+
+1. Set `BILLING_PROMOTION_CODES=true`. Stripe's checkout page then shows a field for a code.
+2. In Stripe's dashboard, open Products → Coupons and create a coupon: a percentage or an amount
+   off, once, for some months or forever.
+3. Add a promotion code to it, the text a customer types, with the limits you want: first-time
+   customers only, a maximum number of redemptions, an expiry date.
+
+Codes live only in Stripe: the app stores none and has no screen for them.
 
 ## Go live
 
@@ -152,6 +174,8 @@ With `ENV=dev` and no `BILLING_PROVIDER`, the API runs a provider that calls no 
 - Webhooks are verified exactly as Stripe's are, with the public secret
   `whsec_template_development_only`. The Pro price is `price_fake_pro`, unless `STRIPE_PRICE_PRO`
   is set.
+- A subscription read answers the subscription of the newest webhook seen for it, as Stripe would,
+  and an active Pro one for a subscription no webhook named.
 
 **Never expose such a server to the internet.** Anyone can sign a webhook with that public secret.
 Production refuses the development provider, so the secret cannot sign a real event.

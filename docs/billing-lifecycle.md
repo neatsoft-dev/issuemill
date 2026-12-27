@@ -25,6 +25,8 @@ Later changes, such as a renewal, a failed payment or a cancellation, arrive the
 The webhook keeps these rules:
 
 - A repeated event id changes nothing, so Stripe's retries are safe.
+- A subscription event stores the subscription as Stripe reads it now, not the event's copy, so a
+  late or lost event leaves no stale state. A failed read gets 500, so Stripe retries.
 - An older event never rolls the plan back. Events are ordered by Stripe's `created` second, then by
   kind: created, updated, deleted.
 - A new subscription replaces the held one when it pays (trialing or active), or when the held one
@@ -72,6 +74,10 @@ first past-due event. After that it gets the Free plan's limits. Nothing is dele
 - Later past-due events keep the start. Stripe's `unpaid` counts as past due too, so giving up on
   retries does not restart the clock.
 - A payment that makes the subscription active again brings the plan back at once.
+- The same holds when the subscription now bills a price that is not in the settings, such as an
+  old price an operator replaced: the past-due event starts the grace period, the group keeps the
+  plan it had until the grace ends, and a payment that makes the subscription active again keeps
+  that plan.
 - **Only a subscription that has paid gets the grace period.** A trial whose first charge fails goes
   straight to past due, so the group is on Free from the trial's end. The grace keeps a paying
   customer whose card expired; it does not lengthen a free trial.
@@ -116,9 +122,6 @@ nothing is sent.
 - The end of a grace period, a trial or a cancelled period sends no event. Every check reads the
   plan with the current time, so the cut-off holds. An open page shows the old plan until it reads
   the billing again.
-- Two events of the same kind in the same second that arrive out of order leave the older one
-  stored. The next event, or a change in the portal, corrects it. The fix waits on
-  [spy4x/ts-libs#380](https://github.com/spy4x/ts-libs/issues/380).
 - The trial is claimed when the owner opens Stripe's checkout. An owner who opens one group's
   checkout, closes it, and checks out another group gets no trial there. The first group keeps it,
   even when it is deleted later.

@@ -9,12 +9,12 @@ import {
   passwordFailureSubject,
   prunePasswordFailures,
 } from "../../apps/api/services/password-failures.ts"
+import { createMutationGuards } from "../../apps/api/middlewares/mutation-guards.ts"
+import { createAuthRoute } from "../../apps/api/routes/auth.ts"
 import {
   createPasswordFingerprint,
   createSignInDevice,
 } from "../../apps/api/services/sign-in-device.ts"
-import { createMutationGuards } from "../../apps/api/middlewares/mutation-guards.ts"
-import { createAuthRoute } from "../../apps/api/routes/auth.ts"
 import type { AuthRateLimits } from "../../apps/api/middlewares/auth-rate-limits.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
 import { migratedSchema } from "./migrated-schema.ts"
@@ -60,6 +60,7 @@ const openAuthLimits: AuthRateLimits = {
   resetByAddress: notCalled,
   emailCodeByAddress: notCalled,
   signUpCode: notCalled,
+  signUpResend: notCalled,
   signInCode: notCalled,
   emailChangeByUser: notCalled,
   emailChangeByAddress: notCalled,

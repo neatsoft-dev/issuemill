@@ -15,8 +15,8 @@ import {
   demoMode,
   devBuild,
   guestMode,
-  signInEntries,
-  signUpOpen,
+  guestsOffered,
+  signUpMode,
   siteOrigin,
   siteOriginOf,
 } from "./state/demo.ts"
@@ -39,9 +39,8 @@ const config = await loadRuntimeConfig()
 configureModules(config)
 demoMode.value = config.demo === true
 devBuild.value = import.meta.env.DEV === true
-const entries = signInEntries(config)
-guestMode.value = entries.guestMode
-signUpOpen.value = entries.signUpOpen
+signUpMode.value = config.signUp ?? `open`
+guestMode.value = guestsOffered(config)
 siteOrigin.value = siteOriginOf(config.site, config.env)
 
 // Without a DSN this does nothing and the page makes no request to any tracker. The release is the

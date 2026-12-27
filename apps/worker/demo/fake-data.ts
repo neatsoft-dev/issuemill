@@ -126,6 +126,8 @@ export interface FakeSubscription {
 export type FakeOperatorAction =
   | { kind: `blocked` | `password-reset` | `sessions-ended`; user: number; ago: number }
   | { kind: `refund` | `time-given`; subscription: number; ago: number; note: string }
+  /** Pro given free to the group of a subscription that ended, until `endsIn` minutes from now. */
+  | { kind: `plan-given`; subscription: number; ago: number; endsIn: number; note: string }
   | { kind: `users-exported` | `subscribers-exported`; ago: number }
 
 export interface FakeDemoData {
@@ -721,6 +723,17 @@ function fakeOperator(
   })
   actions.push({ kind: `users-exported`, ago: int(3, 9) * DAY + int(0, DAY) })
   actions.push({ kind: `subscribers-exported`, ago: int(10, 25) * DAY + int(0, DAY) })
+  // No random draw here, so the data drawn after it stays the same for a seed.
+  const lapsed = subscriptions.findIndex((s) => s.status === BillingStatus.Canceled)
+  if (lapsed >= 0) {
+    actions.push({
+      kind: `plan-given`,
+      subscription: lapsed,
+      ago: Math.min(-subscriptions[lapsed].periodEndIn - HOUR, 2 * DAY),
+      endsIn: 60 * DAY,
+      note: `A partner school: Pro free for the spring term.`,
+    })
+  }
   return { joinedAgo: 210 * DAY, signIns, actions }
 }
 
@@ -770,7 +783,7 @@ export function fakeDemoData(seed: number, now: Date): FakeDemoData {
       true,
     ),
   })
-  // The first group's owner brought a few notes in from a CSV file, as one saved import.
+  // A writer of the first group brought a few notes in from a CSV file, as one saved import.
   groups[0] = withImportedNotes(groups[0])
   // The newest small group came from an export file: its owner moved it over from elsewhere.
   small[small.length - 1].imported = true
@@ -780,23 +793,26 @@ export function fakeDemoData(seed: number, now: Date): FakeDemoData {
   return { users, groups: [...groups, ...small], subscriptions, ...newsletter, operator }
 }
 
-/** How many of a group's owner's notes {@link withImportedNotes} marks. */
+/** How many of one writer's notes {@link withImportedNotes} marks. */
 export const IMPORTED_NOTES = 3
 
 /**
- * Marks up to {@link IMPORTED_NOTES} of the owner's notes as brought in from one CSV file, all
- * written the moment the oldest of them was; an edit since stays after it. When the owner wrote
- * none, which the weekday shifts the random draws into, the group's first notes become the owner's.
+ * Marks up to {@link IMPORTED_NOTES} of one writer's notes as brought in from one CSV file, all
+ * written the moment the oldest of them was; an edit since stays after it. The writer is the
+ * owner when the owner wrote any note, else the first note's author: on some days the random
+ * draw gives the owner none, and the demo must still show an import.
  */
 function withImportedNotes(group: FakeGroup): FakeGroup {
+  const byOwner = group.notes.some((note) => note.author === group.owner)
+  const writer = byOwner ? group.owner : group.notes[0]?.author
   const all = group.notes.map((note, index) => ({ note, index }))
-  const owned = all.filter(({ note }) => note.author === group.owner)
-  const picked = (owned.length > 0 ? owned : all).slice(0, IMPORTED_NOTES)
+  const owned = all.filter(({ note }) => note.author === writer)
+  const picked = owned.slice(0, IMPORTED_NOTES)
   if (picked.length === 0) return group
   const createdAgo = Math.max(...picked.map(({ note }) => note.createdAgo))
   const indexes = new Set(picked.map(({ index }) => index))
   const notes = group.notes.map((note, index) =>
-    indexes.has(index) ? { ...note, author: group.owner, createdAgo, fromFile: true } : note
+    indexes.has(index) ? { ...note, createdAgo, fromFile: true } : note
   )
   return { ...group, notes }
 }

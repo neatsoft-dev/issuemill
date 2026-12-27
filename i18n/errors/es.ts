@@ -139,6 +139,8 @@ export default {
   "Reason.FILE_MISSING": "No llegó ningún archivo. Elige uno y vuelve a intentarlo.",
   "Reason.FILE_TOO_LARGE": "Este archivo es demasiado grande.",
   "Reason.FILE_TYPE": "Aquí no se admite este tipo de archivo.",
+  "Reason.GIFTED_PLAN":
+    "El plan de este grupo es un regalo, así que no hay nada que pagar hasta que termine.",
   "Reason.GROUP_NOT_FOUND": "Este grupo no existe o ya no formas parte de él.",
   "Reason.GROUP_SUBSCRIBED": "Cancela la suscripción del grupo antes de eliminarlo.",
   "Reason.GUEST_NEEDS_SIGN_IN_METHOD": "Primero añade un método de inicio de sesión.",
@@ -174,7 +176,7 @@ export default {
   "Reason.NAME_MISMATCH": "Ese no es el nombre del grupo. Escríbelo tal como aparece.",
   "Reason.NAME_TAKEN": "Otro canal ya usa este nombre.",
   "Reason.NEWSLETTER_OFF": "El boletín está desactivado, así que no se puede enviar por correo.",
-  "Reason.NOTE_FULL": "Esta nota ya tiene el máximo de archivos. Quita uno primero.",
+  "Reason.RECORD_FULL": "Este elemento ya tiene el máximo de archivos. Quita uno primero.",
   "Reason.NOTE_NOT_FOUND": "Esta nota ya no existe.",
   "Reason.NOTHING_TO_MOVE": "No hay nada que mover.",
   "Reason.NOTIFICATION_NOT_FOUND": "Esta notificación ya no existe.",
@@ -185,6 +187,7 @@ export default {
   "Reason.NO_SUBSCRIPTION": "Este grupo no tiene suscripción.",
   "Reason.ORDER_STALE":
     "La lista cambió después de cargar esta página. Recarga y vuelve a intentarlo.",
+  "Reason.PARTS_MISSING": "Faltan algunas partes de esta subida. Envíalas y vuelve a intentarlo.",
   "Reason.PASSWORD_INVALID": "La contraseña no es correcta. Vuelve a intentarlo.",
   "Reason.PASSWORD_LOCKED":
     "Demasiadas contraseñas incorrectas. Espera un rato y vuelve a intentarlo.",
@@ -290,6 +293,7 @@ export default {
   "Reason.TAG_LIMIT_REACHED": "Este grupo no admite más etiquetas. Elimina una primero.",
   "Reason.TAG_NAME_TAKEN": "Ya existe una etiqueta con este nombre.",
   "Reason.TAG_NOT_FOUND": "Esta etiqueta ya no existe.",
+  "Reason.TOKEN_ALREADY_REVOKED": "Este token ya estaba revocado.",
   "Reason.TOKEN_INVALID": "Falta el token, o se revocó o caducó.",
   "Reason.TOKEN_NOT_FOUND": "Este token ya no existe.",
   "Reason.CREDENTIALS_NOT_FOUND": "Estas credenciales ya no existen.",
@@ -310,6 +314,10 @@ export default {
   "Reason.UTM_SOURCE_TAKEN": "Otro canal ya usa esta etiqueta de origen.",
   "Reason.USER_NOT_ACTIVE": "Esta cuenta no está activa.",
   "Reason.VERSION_CONFLICT": "Otra persona cambió esto. Recarga para ver sus cambios.",
+  "Reason.VIDEO_NOT_DRAFT":
+    "Este video ya está aprobado o publicado. Sube una nueva versión para cambiar su texto.",
+  "Reason.VIDEO_NOT_FOUND":
+    "Esta publicación aún no tiene un video de este tipo. Sube uno primero.",
   "Reason.expired": "Este enlace caducó.",
   "Reason.invalid": "Este enlace no es válido.",
   "Reason.limited": "Demasiados intentos. Espera un rato y vuelve a intentarlo.",

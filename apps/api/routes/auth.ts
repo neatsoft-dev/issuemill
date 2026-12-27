@@ -49,9 +49,9 @@ export interface AuthRouteDependencies {
    */
   passwordFailures: Lockout
   /**
-   * The device cookie a password sign-in sets, and whose budget and lock replace the per-address
-   * budget and the per-name lock for its login (`services/sign-in-device.ts`). The device's lock
-   * counts in `passwordFailures`.
+   * The device cookie a password sign-in sets. With it, the login's device budget and the device's
+   * lock replace the per-address budget and the per-name lock (`services/sign-in-device.ts`). The
+   * device's lock counts in `passwordFailures`.
    */
   signInDevice: SignInDevice
   /** Persistent count of wrong e-mail codes per user, with a growing lock. */
@@ -165,7 +165,10 @@ export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
       }
       const deviceId = credentials ? await signInDevice.recognise(c, credentials.login) : null
       if (credentials && deviceId !== null) {
-        const decision = await rateLimits.deviceSignIn(deviceId)
+        // One budget for all the login's devices: a new cookie per right password buys no more.
+        const decision = await rateLimits.deviceSignIn(
+          await passwordFailureSubject(credentials.login),
+        )
         if (!decision.allowed) return tooMany(c, decision.retryAfterMs, DEVICE_BUDGET_SPENT)
         // The device's own lock, on the lock per name's policy: a stolen cookie gets no more
         // guesses than a name does. Counted before the password is looked at, as for the name.

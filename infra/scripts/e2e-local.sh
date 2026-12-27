@@ -77,7 +77,7 @@
 #     default, `container`, builds and runs the image.
 #
 # Needs: Deno, a container tool, `curl`, `openssl`, and the Chromium of the pinned Playwright
-# (`deno run -A npm:playwright@1.57.0 install chromium`). `E2E_CHROMIUM` names another Chromium
+# (`deno task e2e:browser`). `E2E_CHROMIUM` names another Chromium
 # binary to use instead. `E2E_LOCAL_TIMEOUT` is the deadline of one Playwright pass in seconds
 # (1500 by default).
 #
@@ -668,6 +668,16 @@ for i in "${!PASS_SERVER[@]}"; do
   fi
   [ "$STATUS" != 0 ] || STATUS=$PASS_STATUS
 done
+# The API's log is deleted with the scratch folder, so a failed run prints the errors behind its
+# 500s here: each starts with its request id, the one in the failed answer, and its stack follows.
+# `sed` reads all its input, so a long log cannot end the script on a broken pipe.
+if [ "$STATUS" != 0 ] && grep -qE '^[^ ]+ error: ' "$SCRATCH/api.log"; then
+  log "the API's errors:"
+  grep -A 12 -E '^[^ ]+ error: ' "$SCRATCH/api.log" | sed -n 1,200p
+fi
+# E2E_API_LOG=<path> keeps a copy of the API's log there, for a caller that reads it later (the
+# agent benchmark's trace task, bench/tasks.ts).
+[ -z "${E2E_API_LOG:-}" ] || cp "$SCRATCH/api.log" "$E2E_API_LOG"
 for line in "${SUMMARY[@]}"; do log "$line"; done
 if [ "$PASSES" -gt 1 ] && [ "$EMPTY" = "$PASSES" ]; then
   log "no test found in any pass"

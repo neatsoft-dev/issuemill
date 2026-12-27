@@ -5,6 +5,7 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render, type VNode } from "preact"
 import { act } from "preact/test-utils"
@@ -14,6 +15,7 @@ import { seedAutomaticLocale } from "@platform/i18n.ts"
 import {
   ADMIN_GROUP_NO_FILTER,
   type AdminGroupDetail,
+  type AdminGroupExport,
   type AdminGroupFiles,
   type AdminGroupMember,
   type AdminGroupRow,
@@ -29,6 +31,7 @@ import {
   transferCandidates,
 } from "./admin-groups-detail.tsx"
 import { AdminUserScreen, type AdminUserScreenProps } from "./admin-user-screen.tsx"
+import { ADMIN_SEARCH_DELAY } from "./admin-frame.tsx"
 
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { ADMIN_ENGLISH, ADMIN_PSEUDO, englishLeft, ZONE_LABEL } from "./i18n-testing.ts"
@@ -121,6 +124,40 @@ async function submit(selector: string): Promise<void> {
   })
 }
 
+/** The filter bar's search field. */
+const SEARCH = `[data-e2e=filter-search]`
+
+/** Sets the field `selector` to `value`, as typing does. */
+async function type(selector: string, value: string): Promise<void> {
+  const field = find<HTMLInputElement>(selector)
+  field.value = value
+  await act(() => {
+    field.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+  })
+}
+
+/** Presses Enter in the field `selector`. */
+async function enter(selector: string): Promise<void> {
+  await act(() => {
+    find(selector).dispatchEvent(
+      new window.KeyboardEvent(`keydown`, { key: `Enter`, bubbles: true }) as unknown as Event,
+    )
+  })
+}
+
+/** Opens the filter bar's menu `id` and chooses the item whose text is `label`. */
+async function choose(id: string, label: string): Promise<void> {
+  await click(`[data-e2e=filter-${id}]`)
+  const item = [...document.querySelectorAll<HTMLElement>(`[role=menuitemradio]`)]
+    .find((candidate) => candidate.textContent?.trim() === label)
+  if (!item) throw new Error(`the ${id} menu has no ${label}`)
+  await act(() => {
+    item.dispatchEvent(
+      new window.MouseEvent(`click`, { bubbles: true, cancelable: true }) as unknown as Event,
+    )
+  })
+}
+
 function focused(): string | null | undefined {
   const element = document.activeElement
   return element?.getAttribute(`data-e2e`) ?? element?.tagName
@@ -150,14 +187,16 @@ function listProps(calls: unknown[][], props: Partial<AdminGroupsListScreenProps
     list: { groups: [family], total: 30, page: 1, pageSize: 25 },
     pending: false,
     error: null,
-    onSearch: (filter) => void calls.push([`search`, filter]),
+    onSearch: (filter, replace) =>
+      void calls.push(replace ? [`search`, filter, replace] : [`search`, filter]),
     onPage: (page) => void calls.push([`page`, page]),
     ...props,
   } satisfies AdminGroupsListScreenProps
 }
 
 describe(`the admin group list`, () => {
-  it(`sends the typed words back on page 1, keeping the status and the sort`, async () => {
+  it(`sends the typed words once the typing pauses, on page 1, keeping the status and sort`, async () => {
+    using time = new FakeTime()
     const calls: unknown[][] = []
     const filter = {
       ...ADMIN_GROUP_NO_FILTER,
@@ -167,9 +206,14 @@ describe(`the admin group list`, () => {
     }
     await mount(<AdminGroupsListScreen {...listProps(calls, { filter })} />)
 
-    find<HTMLInputElement>(`[data-e2e=admin-groups-search]`).value = `  ada  `
-    await submit(`[data-e2e=admin-groups-submit]`)
-    expect(calls).toEqual([[`search`, { ...filter, query: `ada`, page: 1 }]])
+    await type(SEARCH, `  a`)
+    await type(SEARCH, `  ada  `)
+    await act(() => time.tick(ADMIN_SEARCH_DELAY - 1))
+    expect(calls).toEqual([])
+    await act(() => time.tick(1))
+
+    // Typing replaces the address instead of adding a history entry per pause.
+    expect(calls).toEqual([[`search`, { ...filter, query: `ada`, page: 1 }, true]])
   })
 
   it(`groups the member and note counts in the operator's region format`, async () => {
@@ -228,20 +272,28 @@ describe(`the admin group list`, () => {
     for (const place of [5, 7]) expect(tableClass()).not.toContain(hidden(place))
   })
 
-  it(`filters by a pressed status chip at once and drops it when pressed again`, async () => {
+  it(`filters by a chosen status at once and drops it with its chip's remove button`, async () => {
     const calls: unknown[][] = []
     await mount(<AdminGroupsListScreen {...listProps(calls)} />)
-    await press(`[data-e2e=admin-groups-status]`, `In trash`)
+    await choose(`status`, `In trash`)
     await mount(
       <AdminGroupsListScreen
         {...listProps(calls, { filter: { ...ADMIN_GROUP_NO_FILTER, status: `deleted` } })}
       />,
     )
-    await press(`[data-e2e=admin-groups-status]`, `In trash`)
+    await click(`[aria-label='Remove the In trash filter']`)
     expect(calls).toEqual([
       [`search`, { ...ADMIN_GROUP_NO_FILTER, status: `deleted`, page: 1 }],
       [`search`, { ...ADMIN_GROUP_NO_FILTER, status: `any`, page: 1 }],
     ])
+  })
+
+  it(`starts the status menu with Any status, which drops the filter as its chip's remove does`, async () => {
+    const calls: unknown[][] = []
+    const filter = { ...ADMIN_GROUP_NO_FILTER, status: `deleted` as const, page: 2 }
+    await mount(<AdminGroupsListScreen {...listProps(calls, { filter })} />)
+    await choose(`status`, `Any status`)
+    expect(calls).toEqual([[`search`, { ...filter, status: `any`, page: 1 }]])
   })
 
   it(`sorts by a pressed column alone while the list is in its default order`, async () => {
@@ -309,10 +361,10 @@ describe(`the admin group list`, () => {
     expect(cells.some((cell) => cell.querySelector(`.truncate`) !== null)).toBe(false)
   })
 
-  it(`moves focus to the count after a page change, not on the first page`, async () => {
+  it(`moves focus to the list after a page change, not on the first page`, async () => {
     const calls: unknown[][] = []
     await mount(<AdminGroupsListScreen {...listProps(calls)} />)
-    expect(focused()).not.toBe(`admin-groups-count`)
+    expect(focused()).not.toBe(`admin-groups-list`)
     await press(`nav`, `2`)
     expect(calls).toEqual([[`page`, 2]])
     await mount(
@@ -320,23 +372,23 @@ describe(`the admin group list`, () => {
         {...listProps(calls, { list: { groups: [family], total: 30, page: 2, pageSize: 25 } })}
       />,
     )
-    expect(focused()).toBe(`admin-groups-count`)
+    expect(focused()).toBe(`admin-groups-list`)
   })
 
   it(`keeps focus in the search field when a search from page 2 brings back page 1`, async () => {
     const calls: unknown[][] = []
     const onPage2 = { list: { groups: [family], total: 30, page: 2, pageSize: 25 } }
     await mount(<AdminGroupsListScreen {...listProps(calls, onPage2)} />)
-    find<HTMLInputElement>(`[data-e2e=admin-groups-search]`).value = `ada`
-    find(`[data-e2e=admin-groups-search]`).focus()
-    await submit(`[data-e2e=admin-groups-submit]`)
+    find(SEARCH).focus()
+    await type(SEARCH, `ada`)
+    await enter(SEARCH)
     await mount(
       <AdminGroupsListScreen
         {...listProps(calls, { filter: { ...ADMIN_GROUP_NO_FILTER, query: `ada` } })}
       />,
     )
     expect(calls[0]?.[0]).toBe(`search`)
-    expect(focused()).toBe(`admin-groups-search`)
+    expect(focused()).toBe(`filter-search`)
   })
 
   it(`shows the address's search in the field when history goes back to it`, async () => {
@@ -345,24 +397,37 @@ describe(`the admin group list`, () => {
         {...listProps([], { filter: { ...ADMIN_GROUP_NO_FILTER, query: `ada` } })}
       />,
     )
-    // A half-typed query makes the field dirty, so its default value no longer shows.
-    find<HTMLInputElement>(`[data-e2e=admin-groups-search]`).value = `half-typed`
+    using _time = new FakeTime()
+    await type(SEARCH, `half-typed`)
     await mount(
       <AdminGroupsListScreen
         {...listProps([], { filter: { ...ADMIN_GROUP_NO_FILTER, query: `family` } })}
       />,
     )
-    expect(find<HTMLInputElement>(`[data-e2e=admin-groups-search]`).value).toBe(`family`)
+    expect(find<HTMLInputElement>(SEARCH).value).toBe(`family`)
   })
 
   it(`keeps the search field usable while a search is pending, so focus stays in it`, async () => {
     await mount(<AdminGroupsListScreen {...listProps([], { pending: true })} />)
-    const field = find<HTMLInputElement>(`[data-e2e=admin-groups-search]`)
+    const field = find<HTMLInputElement>(SEARCH)
     expect(field.closest(`fieldset`)?.disabled ?? false).toBe(false)
     expect(field.matches(`:disabled`)).toBe(false)
   })
 
-  it(`shows a loading state, the API's message when it fails, and an empty one`, async () => {
+  it(`gives the list the house focus ring, and shows the count in the filter bar`, async () => {
+    await mount(<AdminGroupsListScreen {...listProps([])} />)
+    expect(find(`[data-e2e=admin-groups-list]`).className.split(` `)).toEqual(
+      expect.arrayContaining([
+        `focus-visible:outline-hidden`,
+        `focus-visible:ring-2`,
+        `focus-visible:ring-focus`,
+      ]),
+    )
+    expect(find(`[data-e2e=admin-groups-filters] [data-e2e=admin-groups-count]`).textContent)
+      .toBe(`30 groups`)
+  })
+
+  it(`shows a loading state, the API's message when it fails, and an empty one under an h2`, async () => {
     await mount(<AdminGroupsListScreen {...listProps([], { list: null })} />)
     expect(has(`[role=status][aria-label='Loading groups']`)).toBe(true)
 
@@ -375,7 +440,8 @@ describe(`the admin group list`, () => {
         {...listProps([], { list: { groups: [], total: 0, page: 1, pageSize: 25 } })}
       />,
     )
-    expect(document.body.textContent).toContain(`No group matches`)
+    // The page's h1 is the only heading above it, so the empty state is an h2.
+    expect(find(`h2`).textContent).toBe(`No group matches`)
   })
 })
 
@@ -449,6 +515,8 @@ const detail: AdminGroupDetail = {
     details: { role: GroupRole.EDITOR },
     byOperator: true,
   }],
+  exports: [],
+  exportsMore: false,
   imported: null,
 }
 
@@ -467,8 +535,9 @@ const files: AdminGroupFiles = {
       size: 1_500_000,
       uploader: { id: 43, name: `Grace Hopper`, email: `grace@example.com` },
       createdAt: `2026-10-12T10:00:00.000Z`,
-      noteTitle: LONG_TITLE,
-      noteDeleted: false,
+      kind: `note`,
+      recordTitle: LONG_TITLE,
+      recordDeleted: false,
     },
     {
       id: IMAGE_ID,
@@ -477,8 +546,9 @@ const files: AdminGroupFiles = {
       size: 1_000_000,
       uploader: null,
       createdAt: `2026-10-11T10:00:00.000Z`,
-      noteTitle: ``,
-      noteDeleted: true,
+      kind: `note`,
+      recordTitle: ``,
+      recordDeleted: true,
     },
   ],
   total: 2,
@@ -533,7 +603,7 @@ describe(`one group in the admin app`, () => {
     }
   })
 
-  it(`leaves the notes, tags and files counts out with the notes off`, async () => {
+  it(`leaves the notes and files counts out with the notes off, and keeps the tags count`, async () => {
     await mount(<AdminGroupScreen {...groupProps([], { notes: false })} />)
     const counts = find(`[data-e2e=admin-group-counts]`)
     // Each element on its own: the list's whole text runs a count into the next label.
@@ -541,9 +611,11 @@ describe(`one group in the admin app`, () => {
       element.children.length === 0
     )
       .map((element) => element.textContent ?? ``)
-    expect(texts.filter((text) => /\b(notes?|tags?|files?|in trash)\b/i.test(text))).toEqual([])
+    expect(texts.filter((text) => /\b(notes?|files?|in trash)\b/i.test(text))).toEqual([])
     const terms = [...counts.querySelectorAll(`dt`)].map((term) => term.textContent?.trim())
-    expect(terms).toEqual(expect.arrayContaining([`Members`, `Open invitations`]))
+    expect(terms).toEqual(expect.arrayContaining([`Members`, `Open invitations`, `Tags`]))
+    const tags = [...counts.querySelectorAll(`dt`)].find((term) => term.textContent === `Tags`)
+    expect(tags?.nextElementSibling?.textContent).toBe(`4`)
   })
 
   it(`shows the group's time zone as a fact after Created`, async () => {
@@ -872,6 +944,65 @@ describe(`one group in the admin app`, () => {
     const notice = `This file is gone. Someone may have removed it already.`
     await mount(<AdminGroupScreen {...groupProps([], { tab: `files`, fileNotice: notice })} />)
     expect(find(`[data-e2e=admin-group-file-notice]`).textContent).toContain(notice)
+  })
+
+  describe(`the Activity tab's exports`, () => {
+    const entry = (id: number, format: AdminGroupExport[`format`]): AdminGroupExport => ({
+      id: String(id),
+      at: `2026-10-14T10:00:00.000Z`,
+      actor: { userId: 42, name: `Ada Lovelace` },
+      format,
+    })
+    const open = (exports: AdminGroupExport[], exportsMore = false) =>
+      mount(
+        <AdminGroupScreen
+          {...groupProps([], { tab: `activity`, detail: { ...detail, exports, exportsMore } })}
+        />,
+      )
+    const rows = () => [...document.querySelectorAll(`[data-e2e=admin-group-export-row]`)]
+    const more = `[data-e2e=admin-group-exports-more]`
+
+    it(`says so when the group was never exported, above the recent activity`, async () => {
+      await open([])
+      expect(find(`[data-e2e=admin-group-exports]`).textContent).toContain(`No exports yet.`)
+      expect(rows()).toHaveLength(0)
+      expect([...document.querySelectorAll(`[role=tabpanel] h2`)].map((h) => h.textContent))
+        .toEqual([`Exports`, `Recent activity`])
+      expect(find(`[data-e2e=admin-group-activity]`).textContent).toContain(`Bob Builder`)
+    })
+
+    it(`lists ten exports without saying older ones exist`, async () => {
+      await open(Array.from({ length: 10 }, (_, id) => entry(id, `json`)))
+      expect(rows()).toHaveLength(10)
+      expect(document.querySelector(more)).toBe(null)
+    })
+
+    it(`says only the newest are shown when the group has more`, async () => {
+      await open(Array.from({ length: 10 }, (_, id) => entry(id, `json`)), true)
+      expect(rows()).toHaveLength(10)
+      expect(find(more).textContent).toBe(`Showing the newest 10 exports.`)
+    })
+
+    it(`names each format, and marks a missing one as not recorded`, async () => {
+      await open([entry(1, `json`), entry(2, `csv`), entry(3, null)])
+      const formats = rows().map((row) => row.querySelector(`span`)!)
+      expect(formats.map((format) => format.textContent)).toEqual([
+        `JSON`,
+        `Spreadsheets`,
+        `Format not recorded`,
+      ])
+      expect(formats.map((format) => format.className)).toEqual([
+        `font-medium`,
+        `font-medium`,
+        `text-muted`,
+      ])
+      expect(rows()[0].querySelector(`bdi`)!.textContent).toBe(`Ada Lovelace`)
+    })
+
+    it(`names an export whose account is gone as a deleted user`, async () => {
+      await open([{ ...entry(1, `csv`), actor: { userId: null, name: `` } }])
+      expect(rows()[0].textContent).toContain(`Deleted user`)
+    })
   })
 
   it(`colours what removes access as a warning and what adds it as good news`, () => {

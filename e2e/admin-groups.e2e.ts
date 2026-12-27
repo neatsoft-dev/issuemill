@@ -106,6 +106,11 @@ test.describe(`the admin app's groups`, () => {
         },
       })
       expect(invited.status(), await invited.text()).toBe(201)
+      const exported = await request.get(
+        `${appBase}/api/groups/${groupId}/export?format=csv&language=en`,
+        { headers },
+      )
+      expect(exported.status(), await exported.text()).toBe(200)
       await signOut(request)
       await signUp(request, memberEmail)
       await signOut(request)
@@ -128,13 +133,12 @@ test.describe(`the admin app's groups`, () => {
       await ops.locator(`[data-e2e=auth-form-submit]`).click()
       await expect(ops.locator(`[data-e2e=admin-dashboard-title]`)).toBeVisible()
 
-      // The sidebar opens the groups; the search finds the group by its name.
+      // The sidebar opens the groups; the search finds the group by its name as it is typed.
       await ops.getByRole(`navigation`, { name: `Admin sections` })
         .getByRole(`link`, { name: `Groups` }).click()
       await expect(ops).toHaveURL(`${adminBase}/groups`)
       await expect(ops.locator(`[data-e2e=admin-groups-title]`)).toBeVisible()
-      await ops.locator(`[data-e2e=admin-groups-search]`).fill(groupName)
-      await ops.locator(`[data-e2e=admin-groups-submit]`).click()
+      await ops.locator(`[data-e2e=admin-groups-filters] [data-e2e=filter-search]`).fill(groupName)
       await expect(ops.locator(`[data-e2e=admin-groups-count]`)).toHaveText(`1 group`)
       const row = ops.locator(`[data-e2e=admin-groups-list] tbody tr`)
       await expect(row).toHaveCount(1)
@@ -202,6 +206,10 @@ test.describe(`the admin app's groups`, () => {
 
       // The activity names both, as done from the admin area.
       await ops.getByRole(`tab`, { name: `Activity` }).click()
+      const exportRow = ops.locator(`[data-e2e=admin-group-export-row]`)
+      await expect(exportRow).toHaveCount(1)
+      await expect(exportRow).toContainText(`Spreadsheets`)
+      await expect(exportRow).toContainText(ownerEmail)
       const activity = ops.locator(`[data-e2e=admin-group-activity]`)
       await expect(activity.locator(`[data-e2e=admin-group-event-group\\.member_removed]`))
         .toContainText(`By an operator`)

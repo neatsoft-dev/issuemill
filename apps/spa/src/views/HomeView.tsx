@@ -18,6 +18,7 @@ import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 import { isGuestSession } from "../state/guest.ts"
 import { notesOn } from "../modules.ts"
+import { sellingOn } from "../ios-app.ts"
 
 /** What {@link landingPath} decides from. */
 export interface Landing {
@@ -39,6 +40,8 @@ export interface Landing {
   plans?: readonly Plan[]
   /** Whether the notes example is on (`SPA_NOTES`); left out, it is. Off, home is the overview. */
   notes?: boolean
+  /** Whether the app may sell; left out, it may. Off (the iOS app), the Billing tab never opens. */
+  selling?: boolean
 }
 
 /**
@@ -49,7 +52,8 @@ export interface Landing {
  * the overview when the product turns the notes off.
  *
  * A person in any group they do not own came for that group, so they never meet the plan, even
- * though sign-up gave them an empty first group of their own. A guest cannot pay. A billing that
+ * though sign-up gave them an empty first group of their own. A guest cannot pay, and the iOS app
+ * sells nothing (`selling: false`). A billing that
  * could not be read opens the first page rather than leave the person on a spinner. An operator stays:
  * their home is Now, which `/` draws as soon as the role says so (`app.tsx`), so until the role is
  * known nobody is sent on.
@@ -59,7 +63,7 @@ export function landingPath(landing: Landing): string | null {
   const home = homePath(landing.notes)
   if (!landing.signedIn) return SCREEN_PATHS.signIn
   if (landing.role === undefined || canOpenAdmin(landing.role)) return null
-  if (!freePlanAllowsNothing(plans) || landing.guest) return home
+  if (!freePlanAllowsNothing(plans) || landing.guest || landing.selling === false) return home
   if (landing.groups === null) return null
   if (landing.groups.some((group) => group.role !== GroupRole.OWNER)) return home
   if (landing.groups.length === 0) return home
@@ -82,7 +86,8 @@ export function HomeView() {
   const user = sessionState.value.user
   const signedIn = user !== null
   const groupId = selectionStore.groupId.value
-  const asks = signedIn && freePlanAllowsNothing() && !isGuestSession()
+  const selling = sellingOn()
+  const asks = signedIn && freePlanAllowsNothing() && !isGuestSession() && selling
   useEffect(() => {
     if (asks && groupId !== null) void billingStore.load(groupId)
   }, [asks, groupId])
@@ -95,6 +100,7 @@ export function HomeView() {
     groups: groupsStore.loading.value ? null : groupsStore.groups.value,
     selectedGroupId: groupId,
     notes: notesOn(),
+    selling,
     billing: current?.groupId === groupId
       ? current.billing
       : failure?.groupId === groupId

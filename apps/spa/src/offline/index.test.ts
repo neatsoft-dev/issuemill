@@ -446,6 +446,7 @@ describe("what the device keeps", () => {
       "theme": "dark",
       "language": "de",
       "install-prompt-dismissed": "1",
+      "seed:palette-recent": `["go-notes"]`,
       "last-sign-in": `{"method":"password","email":"a***@example.com"}`,
     })
     const sent = `{"email":"ann@example.com","sentAt":1}`
@@ -453,6 +454,7 @@ describe("what the device keeps", () => {
       "draft": "Private text",
       "sign-in-code:sent": sent,
       "sign-up-code:sent": sent,
+      "sign-up:invitation-next": "/invite/abc",
     })
     const restore = installWebStorage(local, session)
     try {
@@ -470,8 +472,13 @@ describe("what the device keeps", () => {
       "offline:signed-out",
       "theme",
     ])
-    // The codes this tab asked for stay, so "Check your inbox" keeps its wait after a reload.
-    expect([...session.entries]).toEqual([["sign-in-code:sent", sent], ["sign-up-code:sent", sent]])
+    // The codes this tab asked for stay, so "Check your inbox" keeps its wait after a reload, and
+    // so does the invitation a provider's sign-up comes back for.
+    expect([...session.entries]).toEqual([
+      ["sign-in-code:sent", sent],
+      ["sign-up-code:sent", sent],
+      ["sign-up:invitation-next", "/invite/abc"],
+    ])
   })
 
   it("saves no answer that arrives after the sign-out", async () => {

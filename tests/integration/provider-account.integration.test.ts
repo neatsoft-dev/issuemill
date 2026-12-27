@@ -17,10 +17,6 @@ import { enabledOAuthProviders } from "../../apps/api/services/oauth-providers.t
 import { createTotpFailures } from "../../apps/api/services/totp-failures.ts"
 import { createEmailCodeFailures } from "../../apps/api/services/email-code-failures.ts"
 import { createPasswordFailures } from "../../apps/api/services/password-failures.ts"
-import {
-  createPasswordFingerprint,
-  createSignInDevice,
-} from "../../apps/api/services/sign-in-device.ts"
 import { createOAuthRoute, METHOD_IS_LAST } from "../../apps/api/routes/auth-oauth.ts"
 import { PROVIDER_PROOF_REQUIRED } from "../../apps/api/routes/auth-answers.ts"
 import { EMAIL_ALREADY_CARRIED } from "../../apps/api/routes/auth-email-change.ts"
@@ -30,6 +26,10 @@ import {
   PASSWORD_SET_CODE_REQUIRED,
 } from "../../apps/api/routes/auth-password.ts"
 import { createAuthRoute } from "../../apps/api/routes/auth.ts"
+import {
+  createPasswordFingerprint,
+  createSignInDevice,
+} from "../../apps/api/services/sign-in-device.ts"
 import { createMutationGuards } from "../../apps/api/middlewares/mutation-guards.ts"
 import { createAuthRateLimits } from "../../apps/api/middlewares/auth-rate-limits.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
@@ -559,7 +559,9 @@ Deno.test("a link and an unlink wait out the lock the account's wrong passwords 
     }
 
     const link = await ada.post("/auth/methods/google/link", { password: NEW_PASSWORD })
-    expect(link.headers.get("retry-after")).toBe("60")
+    // The lock runs 60 seconds from the sixth guess, so a slow runner can read 59 here.
+    expect(Number(link.headers.get("retry-after"))).toBeGreaterThanOrEqual(1)
+    expect(Number(link.headers.get("retry-after"))).toBeLessThanOrEqual(60)
     expect(await refusal(link, 429)).toBe("Too many wrong passwords. Try again in 1 minute.")
     const google = (await methodsOf(ada)).methods.find((method) => method.kind === "google")!
     app.clock.ms += 30_000

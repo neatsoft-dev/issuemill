@@ -210,11 +210,12 @@ Deno.test("data export: lists the files the person attached, never another perso
     `
 
     const files = unzip(await buildDataExport(sql, editor, new Date()))
-    const rows = JSON.parse(files[`data.json`]).sections.note_attachments
+    const rows = JSON.parse(files[`data.json`]).sections.attachments
 
     expect(rows).toEqual([expect.objectContaining({
       id: mine,
-      noteId: shared,
+      kind: `note`,
+      recordId: shared,
       groupId,
       name: `scan.pdf`,
       contentType: `application/pdf`,
@@ -223,8 +224,9 @@ Deno.test("data export: lists the files the person attached, never another perso
     const text = Object.values(files).join(`\n`)
     expect(text).not.toContain(`owner.png`)
     expect(text).not.toContain(`attachments/${mine}`)
-    expect(files[`note_attachments.csv`].split(`\r\n`)[0]).toBe(
-      `\uFEFFid,noteId,groupId,name,contentType,sizeBytes,createdAt`,
+    expect(text).not.toContain(`Owner's note`)
+    expect(files[`attachments.csv`].split(`\r\n`)[0]).toBe(
+      `\uFEFFid,kind,recordId,groupId,name,contentType,sizeBytes,createdAt`,
     )
   })
 })
@@ -434,6 +436,32 @@ Deno.test("data export: lists the Slack installs the person made, never the toke
   })
 })
 
+Deno.test("data export: holds the person's weekly digest setting, and no one else's", async () => {
+  await withSchema(async (sql) => {
+    const { editor, owner } = await team(sql)
+    await sql`
+      INSERT INTO weekly_digests (user_id, id, weekday, hour, time_zone, next_at, window_from,
+        created_at, updated_at)
+      VALUES
+        (${editor}, ${uuidV7()}, 1, 9, 'Europe/Berlin', '2027-03-22T08:00:00Z',
+          '2027-03-17T10:00:00Z', '2027-03-17T10:00:00Z', '2027-03-17T10:00:00Z'),
+        (${owner}, ${uuidV7()}, 5, 18, 'Asia/Tokyo', '2027-03-19T09:00:00Z', now(), now(), now())
+    `
+
+    const data = JSON.parse(unzip(await buildDataExport(sql, editor, new Date()))[`data.json`])
+
+    expect(data.sections.weekly_digest).toEqual([{
+      weekday: 1,
+      hour: 9,
+      timeZone: `Europe/Berlin`,
+      nextAt: `2027-03-22T08:00:00.000Z`,
+      lastSentAt: null,
+      createdAt: `2027-03-17T10:00:00.000Z`,
+      updatedAt: `2027-03-17T10:00:00.000Z`,
+    }])
+  })
+})
+
 Deno.test("data export: keeps an operator's action on the person but not the operator's address or browser", async () => {
   await withSchema(async (sql) => {
     const { editor } = await team(sql)
@@ -605,14 +633,14 @@ async function notesOf(sql: postgres.Sql, groupId: string, userId: number) {
   `
 }
 
-Deno.test("data export: with the notes off, the build job writes no note, tag or attachment", async () => {
+Deno.test("data export: with the notes off, the build job writes the person's tags and no note or attachment", async () => {
   await withSchema(async (sql) => {
     const { groupId, editor } = await team(sql)
     await notesOf(sql, groupId, editor)
 
     const files = await exportThroughProcessor(sql, editor, NOTES_OFF)
 
-    const left = [`notes`, `note_attachments`, `tags`]
+    const left = [`notes`, `attachments`]
     const kept = DATA_EXPORT_SECTIONS.filter((section) => !left.includes(section.name))
     expect(Object.keys(files).sort()).toEqual(
       [`README.txt`, `data.json`, ...kept.map((section) => `${section.name}.csv`)].sort(),
@@ -620,8 +648,10 @@ Deno.test("data export: with the notes off, the build job writes no note, tag or
     expect(Object.keys(JSON.parse(files[`data.json`]).sections)).toEqual(
       kept.map((section) => section.name),
     )
+    expect(files[`tags.csv`]).toContain(`My own tag`)
+    expect(files[`README.txt`]).toContain(`Tags are the ones you created`)
     const text = Object.values(files).join(`\n`)
-    for (const word of [`My own note`, `My own tag`, `my-scan.pdf`, `Notes and tags`]) {
+    for (const word of [`My own note`, `my-scan.pdf`, `Notes and tags`]) {
       expect(text, word).not.toContain(word)
     }
   })

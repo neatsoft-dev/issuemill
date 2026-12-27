@@ -212,7 +212,7 @@ export function ApiTokens(props: ApiTokensProps): JSX.Element {
         data-e2e="api-tokens-saved-copy"
       />
       {tokens === null
-        // A read that failed is over: the message above says why.
+        // A failed first read has nothing to list: the error above says why, not "Loading".
         ? error === null && <p class="text-sm text-muted">{t.t(`ApiTokens.loading`)}</p>
         : tokens.length === 0
         ? (
@@ -329,8 +329,8 @@ function TokenDetails(
           text={t.t(
             token.access === ApiTokenAccess.WRITE ? `ApiTokens.readWrite` : `ApiTokens.readOnly`,
           )}
-          color={token.access === ApiTokenAccess.WRITE ? "orange" : "gray"}
-          type="outline"
+          tone={token.access === ApiTokenAccess.WRITE ? "warning" : "neutral"}
+          variant="outline"
         />
       </span>
       {token.app?.host && token.app.host !== token.name && (

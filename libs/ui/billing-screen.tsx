@@ -89,10 +89,22 @@ export enum BillingState {
   /** Cancelled, and paid until the end of its period. */
   ENDING = "ending",
   PAST_DUE = "past-due",
+  /** An operator gave the group its plan: nothing to buy while the gift lasts. */
+  GIFT = "gift",
 }
 
-/** The state {@link GroupBillingPanel} draws for `billing`. */
+/**
+ * The state {@link GroupBillingPanel} draws for `billing`. A gift wins over any subscription, so no
+ * checkout or renewal is offered for a plan the group already has.
+ */
 export function billingState(billing: GroupBilling): BillingState {
+  if (!billing.enabled) return BillingState.OFF
+  if (billing.gift) return BillingState.GIFT
+  return subscriptionState(billing)
+}
+
+/** The state the subscription alone puts the tab in, gift or not: it decides the portal rows. */
+function subscriptionState(billing: GroupBilling): BillingState {
   if (!billing.enabled) return BillingState.OFF
   if (billing.status === BillingStatus.PastDue) return BillingState.PAST_DUE
   if (!billing.subscribed || billing.planId === FREE_PLAN_ID) return BillingState.FREE
@@ -236,9 +248,15 @@ function PlanSummary(props: GroupBillingPanelProps & { billing: GroupBilling }):
   const name = billing.planId === paid.id ? pro : planName(t, billing.planId, props.plans)
   const money = (amount: number) => formatMoney(amount, paid.currency, format.locale)
   const seats = billing.seatPrice
-  const total = seats && formatMoney(seats.amount * seats.seats, seats.currency, format.locale)
   /** The subscription bills yearly: its sentences say "a year". */
   const billedYearly = billing.period === BillingPeriod.Yearly
+  /** A flat plan bills its own price whatever the member count, so it has no seat price. */
+  const flatAmount = !paid.perSeat && billing.planId === paid.id
+    ? priceOf(paid, billedYearly ? BillingPeriod.Yearly : BillingPeriod.Monthly)
+    : null
+  const total = seats
+    ? formatMoney(seats.amount * seats.seats, seats.currency, format.locale)
+    : flatAmount !== null && money(flatAmount)
   const periodEnd = billing.currentPeriodEnd && day(format, billing.currentPeriodEnd)
   /** The group's name inside a sentence: the person's data, isolated and never translated. */
   const group = (key: string, values: Record<string, string | number>) => (
@@ -267,6 +285,15 @@ function PlanSummary(props: GroupBillingPanelProps & { billing: GroupBilling }):
   let fine: ComponentChildren = null
   if (state === BillingState.OFF) {
     body = <p data-e2e="billing-off">{t.t(`GroupBillingPanel.off`)}</p>
+  } else if (state === BillingState.GIFT) {
+    const endsAt = billing.gift?.endsAt
+    body = (
+      <p data-e2e="billing-gift">
+        {endsAt
+          ? t.t(`GroupBillingPanel.gift`, { date: day(format, endsAt) })
+          : t.t(`GroupBillingPanel.giftNoEnd`)}
+      </p>
+    )
   } else if (!owner) {
     body = (
       <p data-e2e="billing-owner-only">
@@ -421,15 +448,24 @@ function PlanSummary(props: GroupBillingPanelProps & { billing: GroupBilling }):
       </p>
     )
   } else if (state === BillingState.PRO) {
-    body = seats && (
-      <p data-e2e="billing-seats">
-        {t.t(billedYearly ? `GroupBillingPanel.seatsYear` : `GroupBillingPanel.seats`, {
-          total: total ?? ``,
-          count: seats.seats,
-          price: money(seats.amount),
-        })}
-      </p>
-    )
+    body = seats
+      ? (
+        <p data-e2e="billing-seats">
+          {t.t(billedYearly ? `GroupBillingPanel.seatsYear` : `GroupBillingPanel.seats`, {
+            total: total || ``,
+            count: seats.seats,
+            price: money(seats.amount),
+          })}
+        </p>
+      )
+      : total && (
+        <p data-e2e="billing-seats">
+          {t.t(billedYearly ? `GroupBillingPanel.priceFlatYear` : `GroupBillingPanel.priceFlat`, {
+            plan: name,
+            price: total,
+          })}
+        </p>
+      )
   } else if (state === BillingState.ENDING) {
     body = (
       <p data-e2e="billing-ending">
@@ -506,7 +542,8 @@ function PlanSummary(props: GroupBillingPanelProps & { billing: GroupBilling }):
 function PortalRows(props: GroupBillingPanelProps & { billing: GroupBilling }): JSX.Element | null {
   const { billing, pending = false, onPortal } = props
   if (!billing.subscribed && !billing.hasCustomer) return null
-  const state = billingState(billing)
+  // A gift leaves the subscription as it is: its owner may still cancel what they pay for.
+  const state = subscriptionState(billing)
   const t = useAppText()
   const format = useFormat()
   const paid = props.plan ?? DEFAULT_PLAN
@@ -643,6 +680,24 @@ export function SeatPriceConfirm(
           {t.t(`SeatPriceConfirm.accept`)}
         </Checkbox>
       </Field>
+    </div>
+  )
+}
+
+/**
+ * In place of `SeatPriceConfirm` where the screens may not sell (the iOS app): a neutral notice,
+ * with no price and no link, that a group billed per member takes no invitation here. Focus moves to
+ * it when the server refused a create for the price, so the refusal lands on no field.
+ */
+export function SeatPriceNotInApp({ refused = false }: { refused?: boolean }): JSX.Element {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (refused) box.current?.focus()
+  }, [refused])
+  const t = useAppText()
+  return (
+    <div ref={box} tabIndex={-1} data-e2e="invitation-seat-not-in-app">
+      <Notice tone="info">{t.t(`SeatPriceConfirm.notInApp`)}</Notice>
     </div>
   )
 }

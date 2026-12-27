@@ -9,6 +9,7 @@ import {
   requireComponentCss,
 } from "@spy4x/preact-theme/vite"
 import { website } from "@spy4x/preact-server/vite"
+import { npmFileIds } from "./npm-file-ids.ts"
 
 /**
  * Selectors, escaped as in the built CSS, that the client build must contain: two only
@@ -51,6 +52,8 @@ export default defineConfig({
     },
     // One id per Deno module, so a context loads once (spy4x/preact-components#785); before `deno()`.
     denoModuleIds(),
+    // One id per npm file while a library checkout is linked (npm-file-ids.ts).
+    npmFileIds(),
     npmSpecifiers({ readTextFile: Deno.readTextFile }),
     deno(),
     website({

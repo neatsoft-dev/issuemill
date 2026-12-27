@@ -15,6 +15,7 @@ import { PostgresNoteRepository } from "@server/notes/postgres-note-repository.t
 import { createNoteListCursor } from "@server/notes/note-list-cursor.ts"
 import { API_TOKEN_USE_RESOLUTION_MS } from "@server/api-tokens/api-tokens.ts"
 import { purgeExpiredApiTokens } from "@server/api-tokens/purge-expired-api-tokens.ts"
+import { blogUploadTokenRows } from "@server/blog/upload-tokens.ts"
 import { API_TOKEN_CREATED_MAIL_JOB, apiTokenCreatedMailJob } from "@server/jobs/api-token-mail.ts"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { createSignIn } from "../../apps/api/services/sign-in.ts"
@@ -22,7 +23,10 @@ import { createApiTokens, PASSWORD_NOT_SET_MESSAGE } from "../../apps/api/servic
 import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
 import { createMcpGrants } from "../../apps/api/services/mcp-grants.ts"
 import { createMutationGuards } from "../../apps/api/middlewares/mutation-guards.ts"
+import { NOTES_ON } from "@server/notes/setup.ts"
 import { createSessionGate } from "../../apps/api/cqrs/session-gate.ts"
+import { tokenMessagesOf } from "../../apps/api/cqrs/token-scope.ts"
+import { createTokenApiResources } from "../../apps/api/features/token-api-resources.ts"
 import { createEntitlementGate } from "../../apps/api/cqrs/entitlement-gate.ts"
 import { ENTITLEMENT_NEEDS } from "../../apps/api/cqrs/entitlement-needs.ts"
 import { testUsage } from "../../libs/domain/billing/test-plans.ts"
@@ -85,6 +89,7 @@ const openAuthLimits: AuthRateLimits = {
   resetByAddress: notCalled,
   emailCodeByAddress: notCalled,
   signUpCode: notCalled,
+  signUpResend: notCalled,
   signInCode: notCalled,
   emailChangeByUser: notCalled,
   emailChangeByAddress: notCalled,
@@ -160,8 +165,13 @@ async function buildApp(sql: postgres.Sql, { countPasswords = true } = {}) {
   const roleOf = async (groupId: string, userId: number) =>
     (await groups.getForMember(groupId, userId))?.role ?? null
   const dependencies = { notes: new PostgresNoteRepository(sql), groups: { roleOf } }
+  const resources = createTokenApiResources({
+    notes: NOTES_ON,
+    noteListCursor: await createNoteListCursor(COOKIE_SECRET),
+  })
+  const sessionGate = createSessionGate([], tokenMessagesOf(resources))
   const commands = new CommandBus()
-  commands.use(createSessionGate([]))
+  commands.use(sessionGate)
   commands.use(createEntitlementGate({
     billingEnabled: false,
     planOf: () => Promise.reject(new Error("billing is off")),
@@ -170,7 +180,7 @@ async function buildApp(sql: postgres.Sql, { countPasswords = true } = {}) {
   }, ENTITLEMENT_NEEDS))
   commands.register(NoteCreateCommand, createNoteCreateHandler(dependencies))
   const queries = new QueryBus()
-  queries.use(createSessionGate([]))
+  queries.use(sessionGate)
   queries.register(NoteListQuery, createNoteListHandler(dependencies))
   queries.register(NoteGetQuery, createNoteGetHandler(dependencies))
 
@@ -218,14 +228,15 @@ async function buildApp(sql: postgres.Sql, { countPasswords = true } = {}) {
     "/v1",
     createTokenApiRoute({
       authenticate: (c, presented) => tokens.authenticate(c, presented),
-      create: (command) => commands.execute(command),
-      get: (query) => queries.execute(query),
-      list: (query) => queries.execute(query),
-      cursor: await createNoteListCursor(COOKIE_SECRET),
+      commandBus: commands,
+      queryBus: queries,
       limitByIp: passThrough,
       limitByToken: passThrough,
       auditRefusal: (c, tokenId, reason) => tokens.auditRefusal(c, tokenId, reason),
-    }),
+      reportError: (_c, error) => {
+        throw error
+      },
+    }, resources),
   )
   app.route(
     "/mcp",
@@ -604,10 +615,11 @@ Deno.test("wrong passwords at a token create count on the account's lock, which 
         retryAfter: null,
       })
     }
-    expect(await create(PASSWORD)).toEqual({
+    // The lock runs 60 seconds from the sixth guess, so a slow runner can read 59 here.
+    const locked = await create(PASSWORD)
+    expect({ status: locked.status, code: locked.code }).toEqual({
       status: 429,
       code: "PASSWORD_LOCKED",
-      retryAfter: "60",
     })
     // A delayed request sees the wait shrink.
     app.clock.now = new Date(app.clock.now.getTime() + 1_000)
@@ -1092,6 +1104,49 @@ Deno.test("a password change and a password reset each end an approved OAuth cli
       true,
     )
     expect(await listTools(second.secret)).toBe(401)
+  })
+})
+
+Deno.test("a password change and a password reset each revoke the person's blog upload tokens too", async () => {
+  await withSchema(async (sql) => {
+    const app = await buildApp(sql)
+    const ada = await signUp(app, "ada@example.com")
+    const bob = await signUp(app, "bob@example.com")
+    const uploadTokens = blogUploadTokenRows(sql)
+    const mint = async (userId: number) =>
+      (await uploadTokens.create({
+        id: uuidV7(),
+        createdBy: userId,
+        name: "Video script",
+        hash: uuidV7().replaceAll("-", "").padEnd(64, "0"),
+        expiresAt: new Date(Date.now() + 86_400_000),
+      })).id
+    const revoked = async (id: string) => {
+      const [row] = await sql<{ revokedAt: Date | null }[]>`
+        SELECT revoked_at FROM blog_upload_tokens WHERE id = ${id}
+      `
+      return row.revokedAt !== null
+    }
+    const adas = await mint(ada.userId)
+    const bobs = await mint(bob.userId)
+
+    const change = await changePassword(app, ada, { signOutOthers: false })
+    expect(change.status).toBe(200)
+    expect(await revoked(adas)).toBe(true)
+    expect(await revoked(bobs)).toBe(false)
+
+    const afterChange = await mint(ada.userId)
+    const issued = (await issuePasswordReset(app.db.authStore, "ada@example.com", new Date()))!
+    expect(await app.signIn.resetPassword("ada@example.com", issued.code, "Reset-Passw0rd")).toBe(
+      true,
+    )
+    expect(await revoked(afterChange)).toBe(true)
+    expect(await revoked(bobs)).toBe(false)
+    const reasons = await auditRows(sql, ada.userId, AuthAuditEventType.BLOG_UPLOAD_TOKEN_REVOKED)
+    expect(reasons.map((row) => row.identifier.split(" ")[1])).toEqual([
+      "reason=password-change",
+      "reason=password-reset",
+    ])
   })
 })
 

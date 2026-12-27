@@ -3,11 +3,12 @@ import { useLocation } from "wouter-preact"
 import { canMutateNotes } from "@domain/groups"
 import { TagsScreen } from "@ui/tags-screen.tsx"
 import { groupsStore } from "../state/groups.ts"
+import { reviewChanges } from "./review-changes.ts"
 import { notesStore } from "../state/notes.ts"
 import { selectionStore } from "../state/selection.ts"
 import { tagsStore } from "../state/tags.ts"
 import { toasts } from "../state/toasts.ts"
-import { OfflineStatus } from "../modules.ts"
+import { notesOn, OfflineStatus } from "../modules.ts"
 import { deleteAndAnnounce } from "./tag-delete.ts"
 import { useAppText } from "@ui/i18n.ts"
 
@@ -27,12 +28,15 @@ export function TagsView() {
     ? groupsStore.groups.value.find((group) => group.id === groupId)
     : undefined
   const canWrite = membership ? canMutateNotes(membership.role) : false
+  const notes = notesOn()
   return (
     <TagsScreen
       intro={groupId && (
         <OfflineStatus
           groupId={groupId}
+          groups={groupsStore.groups.value}
           onResolved={() => void store.refresh().catch(() => {})}
+          onReview={(id) => reviewChanges(id, navigate)}
         />
       )}
       group={membership ? { id: membership.id, name: membership.name, canWrite } : null}
@@ -40,9 +44,11 @@ export function TagsView() {
       loading={store.loading.value || groupsStore.loading.value || groupId === null}
       listError={store.listError.value}
       onDelete={canWrite
-        ? (id) => void deleteAndAnnounce(t, store, id, notesStore, toasts)
+        ? (id) => void deleteAndAnnounce(t, store, id, notes ? notesStore : null, toasts)
         : undefined}
+      deleting={store.deleting.value}
       navigate={navigate}
+      notes={notes}
     />
   )
 }

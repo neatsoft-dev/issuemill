@@ -131,6 +131,11 @@ export interface BenchmarkScreenProps {
   testArea?: ComponentChildren
   onRun?: () => void
   onStop?: () => void
+  /**
+   * Whether the single-key shortcuts are on, on this device. Only then does `r` press Run (or Run
+   * again) and `c` press Copy, each button showing its key. Left out, they are off.
+   */
+  singleKeys?: boolean
   /** Copies text to the clipboard; `false` when the browser refused. */
   copy?: (text: string) => boolean | Promise<boolean>
   /** Shares the results line; left out where the browser cannot share. */
@@ -359,6 +364,9 @@ export function BenchmarkScreen(props: BenchmarkScreenProps): JSX.Element {
         : `${group.name} · ${t.t(`GroupImport.notes`, { count: group.notes })}`,
     }))
 
+  /** `key` while the single keys are on: the button binds it and shows it. */
+  const pageKey = (key: string) => props.singleKeys ? key : undefined
+
   /** Copies the line; where the browser refuses, selects it so the person can copy it by hand. */
   const copyResults = async (text: string) => {
     const copied = await (props.copy?.(text) ?? false)
@@ -376,13 +384,14 @@ export function BenchmarkScreen(props: BenchmarkScreenProps): JSX.Element {
   const copyAction = json !== null && (
     <CopyButton
       textToCopy={json}
-      title={t.t(`Benchmark.copy`)}
+      text={t.t(`Benchmark.copy`)}
       variant="primary"
       copyLabel={t.t(`Benchmark.copy`)}
       copiedLabel={t.t(`Benchmark.resultsCopied`)}
       failedLabel={t.t(`Benchmark.copyFailed`)}
       copy={copyResults}
       class={TOUCH}
+      hotkey={pageKey(`c`)}
       data-e2e="benchmark-copy"
     />
   )
@@ -430,7 +439,7 @@ export function BenchmarkScreen(props: BenchmarkScreenProps): JSX.Element {
             <div class="mt-3 flex flex-col gap-2 sm:flex-row">
               <CopyButton
                 textToCopy={stoppedRun.json}
-                title={t.t(`Benchmark.copyThatRun`)}
+                text={t.t(`Benchmark.copyThatRun`)}
                 copyLabel={t.t(`Benchmark.copyThatRun`)}
                 copiedLabel={t.t(`Benchmark.resultsCopied`)}
                 failedLabel={t.t(`Benchmark.copyFailed`)}
@@ -462,7 +471,7 @@ export function BenchmarkScreen(props: BenchmarkScreenProps): JSX.Element {
               <div>
                 <CopyButton
                   textToCopy={props.generatorCommand}
-                  title={t.t(`Benchmark.copyCommand`)}
+                  text={t.t(`Benchmark.copyCommand`)}
                   copyLabel={t.t(`Benchmark.copyCommand`)}
                   copiedLabel={t.t(`Benchmark.commandCopied`)}
                   failedLabel={t.t(`Benchmark.copyFailed`)}
@@ -535,6 +544,7 @@ export function BenchmarkScreen(props: BenchmarkScreenProps): JSX.Element {
                 variant="secondary"
                 class={TOUCH}
                 onClick={run}
+                hotkey={pageKey(`r`)}
                 data-e2e="benchmark-run-again"
               >
                 {t.t(`Benchmark.runAgain`)}
@@ -576,7 +586,13 @@ export function BenchmarkScreen(props: BenchmarkScreenProps): JSX.Element {
               </Field>
               {offlineNotice}
               <div>
-                <Button ref={runButton} type="submit" class={TOUCH} data-e2e="benchmark-run">
+                <Button
+                  ref={runButton}
+                  type="submit"
+                  class={TOUCH}
+                  hotkey={pageKey(`r`)}
+                  data-e2e="benchmark-run"
+                >
                   {t.t(`Benchmark.run`)}
                 </Button>
               </div>

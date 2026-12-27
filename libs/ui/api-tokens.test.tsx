@@ -479,10 +479,10 @@ describe("ApiTokens", () => {
     )
     const section = find("[data-e2e=api-tokens]").textContent
     expect(section).toContain("Can't reach the server.")
-    expect(section).not.toContain("Loading your tokens and apps")
+    expect(section).not.toContain("Loading your tokens")
 
     await mount(<ApiTokens {...tokensProps([], { tokens: null })} />)
-    expect(find("[data-e2e=api-tokens]").textContent).toContain("Loading your tokens and apps")
+    expect(find("[data-e2e=api-tokens]").textContent).toContain("Loading your tokens")
   })
 
   it("says when the list is a copy saved on this device, with the time it was saved", async () => {

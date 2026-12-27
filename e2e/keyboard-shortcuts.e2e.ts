@@ -182,7 +182,7 @@ test.describe("keyboard shortcuts", () => {
 
       for (const width of [390, 1440]) {
         // On the wide screen every row of Now fits, so the dialog scrolls only while it is pinned.
-        await page.setViewportSize({ width, height: width === 1440 ? 1200 : 900 })
+        await page.setViewportSize({ width, height: width === 1440 ? 1600 : 900 })
         await press(page, "?")
         const toggle = list.getByRole("switch", { name: "Single-key shortcuts" })
         await expect(toggle).toBeVisible()
@@ -226,11 +226,14 @@ test.describe("keyboard shortcuts", () => {
         await expect(toggle).toHaveAttribute("aria-checked", "true")
         const onFromOff = await toggle.boundingBox()
         expect(onFromOff?.y, `width ${width}, opened off`).toBe(offStart?.y)
-        // No row is drawn over the footer.
+        // No row is drawn over the footer: the list ends above it and scrolls what does not fit.
         const gap = await list.evaluate((dialog) => {
+          const footer = dialog.querySelector("footer")!
+          const list = footer.previousElementSibling!
           const rows = dialog.querySelectorAll("dl > div")
-          const last = rows[rows.length - 1].getBoundingClientRect()
-          return dialog.querySelector("footer")!.getBoundingClientRect().top - last.bottom
+          const clips = getComputedStyle(list).overflowY !== "visible"
+          const last = (clips ? list : rows[rows.length - 1]).getBoundingClientRect()
+          return footer.getBoundingClientRect().top - last.bottom
         })
         expect(gap, `width ${width}, opened off`).toBeGreaterThanOrEqual(0)
         // Once the pointer moves off the switch, the dialog drops the pinned height; on the wide
@@ -261,6 +264,28 @@ test.describe("keyboard shortcuts", () => {
       expect(page.url()).toBe(url)
       await press(page, "Control+k")
       await expect(palette).toBeVisible()
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
+  test("the shortcuts dialog lists the palette's commands with the words that find them, on a phone too", async ({ page, request }) => {
+    const email = address("commands")
+    try {
+      await signUpOperator(request, email)
+      await signIn(page, email, password)
+      await page.setViewportSize({ width: 390, height: 900 })
+      await press(page, "?")
+      const list = page.getByRole("dialog", { name: "Keyboard shortcuts" })
+      await expect(list.getByRole("heading", { name: "Palette commands" })).toBeVisible()
+      // Sign out has no keys: its row names it, then the words that find it.
+      const signOut = list.locator("dt", { hasText: "log out, logout" })
+      await expect(signOut).toHaveText("Sign out.log out, logout")
+      // Nothing scrolls sideways: the long lines of words wrap.
+      const sideways = await list.evaluate((dialog) =>
+        [dialog, ...dialog.querySelectorAll("dl")].some((box) => box.scrollWidth > box.clientWidth)
+      )
+      expect(sideways).toBe(false)
     } finally {
       await cleanup(request, email)
     }

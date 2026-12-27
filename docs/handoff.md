@@ -86,7 +86,7 @@ See [AGENTS.md](../AGENTS.md) for the UI boundaries.
   are built (`apps/api/services/commandBus.ts` and `queryBus.ts`), and refuses a
   message whose session still owes a second factor. It denies by default: a
   message without an actor is refused unless it is listed as anonymous in
-  `session-gate.ts`. A new transport gets the check by dispatching
+  `apps/api/services/session-gate.ts`, the gate the buses use. A new transport gets the check by dispatching
   through the buses; it must not add its own. An `Actor` is a snapshot of the
   session: a long-lived transport such as the WebSocket must re-validate the
   session instead of trusting an actor it built at upgrade.
@@ -245,29 +245,13 @@ Integration tests need a throwaway Postgres and Valkey (Valkey requires a passwo
 production). Their data stays in memory (up to 2 GB for Postgres), never on the disk:
 
 ```bash
-NAME="template-test-$$"
-PASS=$(openssl rand -hex 24)
-trap 'docker stop "$NAME" "$NAME-kv" >/dev/null' EXIT
-docker run -d --rm --name "$NAME" --pids-limit=500 --memory=3g \
-  --tmpfs /var/lib/postgresql:size=2g \
-  -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$PASS" -e POSTGRES_DB=template_test \
-  -p 127.0.0.1::5432 postgres:19.0-alpine \
-  -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_wal_size=256MB
-docker run -d --rm --name "$NAME-kv" --pids-limit=500 --memory=1g \
-  -e REDISCLI_AUTH="$PASS" -p 127.0.0.1::6379 --tmpfs /data:size=256m \
-  valkey/valkey:8.1 valkey-server --requirepass "$PASS" --save ""
-PORT=$(docker port "$NAME" 5432/tcp | cut -d: -f2)
-KV_PORT=$(docker port "$NAME-kv" 6379/tcp | head -1 | cut -d: -f2)
-
-# Wait over TCP, not the unix socket - see trap 3 above.
-timeout 90 docker exec "$NAME" sh -c \
-  'until pg_isready -h 127.0.0.1 -U tester -d template_test -q; do sleep 0.5; done'
-timeout 30 docker exec "$NAME-kv" sh -c 'until valkey-cli ping | grep -q PONG; do sleep 0.5; done'
-
-DB_HOST=127.0.0.1 DB_PORT="$PORT" DB_USER=tester DB_PASS="$PASS" DB_NAME=template_test \
-  KV_HOSTNAME=127.0.0.1 KV_PORT="$KV_PORT" KV_PASSWORD="$PASS" \
-  deno task test:integration
+deno task test:integration:throwaway                                          # every file
+deno task test:integration:throwaway tests/integration/notes.integration.test.ts  # one file
 ```
+
+It needs Docker, or Podman with `CONTAINER_PROVIDER=podman` (`tests/integration/run-throwaway.sh`).
+Against a Postgres and Valkey of your own, set `DB_*` and `KV_*`, then run
+`deno task test:integration`.
 
 Compose applies migrations itself: the one-shot `migrate` service runs `deno task db:migrate` on
 every `up`, and the new API and worker start only after it exits with 0. A failed migration fails
@@ -288,7 +272,7 @@ To run the API for real outside compose you also need Valkey (`valkey-server --r
 <KV_PASSWORD>`; the API refuses to start without `KV_PASSWORD` and sends it with `AUTH`),
 migrations applied (`deno task db:migrate`), and `infra/configs/vapid.json` present
 (`deno task vapid-key:create`) copied to `./vapid.json`, since the API reads it
-from the working directory while compose bind-mounts it. Compose fails the start when the file is
+from the working directory while compose bind-mounts it, or named by `VAPID_KEYS_PATH`. Compose fails the start when the file is
 missing; `deno task deploy` generates it on the server.
 
 Live updates between tabs need the worker too: without it a group created in one tab shows in

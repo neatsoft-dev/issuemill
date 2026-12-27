@@ -138,6 +138,8 @@ export default {
     "Es ist keine Datei angekommen. Wähle eine aus und versuche es noch einmal.",
   "Reason.FILE_TOO_LARGE": "Diese Datei ist zu groß.",
   "Reason.FILE_TYPE": "Dieser Dateityp ist hier nicht erlaubt.",
+  "Reason.GIFTED_PLAN":
+    "Der Tarif dieser Gruppe ist ein Geschenk, also gibt es bis zu seinem Ende nichts zu bezahlen.",
   "Reason.GROUP_NOT_FOUND": "Diese Gruppe gibt es nicht, oder du bist nicht mehr dabei.",
   "Reason.GROUP_SUBSCRIBED": "Kündige das Abo der Gruppe, bevor du sie löschst.",
   "Reason.GUEST_NEEDS_SIGN_IN_METHOD": "Füge zuerst eine Anmeldemethode hinzu.",
@@ -177,7 +179,7 @@ export default {
   "Reason.NAME_TAKEN": "Diesen Namen hat schon ein anderer Kanal.",
   "Reason.NEWSLETTER_OFF":
     "Der Newsletter ist ausgeschaltet, deshalb geht das nicht per E-Mail raus.",
-  "Reason.NOTE_FULL": "An diese Notiz passen keine weiteren Dateien. Entferne zuerst eine.",
+  "Reason.RECORD_FULL": "An dieses Element passen keine weiteren Dateien. Entferne zuerst eine.",
   "Reason.NOTE_NOT_FOUND": "Diese Notiz gibt es nicht mehr.",
   "Reason.NOTHING_TO_MOVE": "Es gibt nichts zu verschieben.",
   "Reason.NOTIFICATION_NOT_FOUND": "Diese Benachrichtigung gibt es nicht mehr.",
@@ -189,6 +191,8 @@ export default {
   "Reason.NO_SUBSCRIPTION": "Diese Gruppe hat kein Abo.",
   "Reason.ORDER_STALE":
     "Die Liste hat sich seit dem Laden der Seite geändert. Lade sie neu und versuche es noch einmal.",
+  "Reason.PARTS_MISSING":
+    "Einige Teile dieses Uploads fehlen. Sende sie und versuche es noch einmal.",
   "Reason.PASSWORD_INVALID": "Falsches Passwort. Versuche es noch einmal.",
   "Reason.PASSWORD_LOCKED":
     "Zu oft ein falsches Passwort. Warte eine Weile und versuche es dann noch einmal.",
@@ -305,6 +309,7 @@ export default {
   "Reason.TAG_LIMIT_REACHED": "Diese Gruppe kann keine weiteren Tags haben. Lösche zuerst einen.",
   "Reason.TAG_NAME_TAKEN": "Einen Tag mit diesem Namen gibt es schon.",
   "Reason.TAG_NOT_FOUND": "Diesen Tag gibt es nicht mehr.",
+  "Reason.TOKEN_ALREADY_REVOKED": "Dieses Token wurde bereits widerrufen.",
   "Reason.TOKEN_INVALID": "Dieses Token fehlt, wurde widerrufen oder ist abgelaufen.",
   "Reason.TOKEN_NOT_FOUND": "Dieses Token gibt es nicht mehr.",
   "Reason.CREDENTIALS_NOT_FOUND": "Diese Zugangsdaten gibt es nicht mehr.",
@@ -328,6 +333,9 @@ export default {
   "Reason.USER_NOT_ACTIVE": "Dieses Konto ist nicht aktiv.",
   "Reason.VERSION_CONFLICT":
     "Jemand anderes hat das geändert. Lade die Seite neu, um die Änderungen zu sehen.",
+  "Reason.VIDEO_NOT_DRAFT":
+    "Dieses Video ist freigegeben oder veröffentlicht. Lade eine neue Fassung hoch, um den Text zu ändern.",
+  "Reason.VIDEO_NOT_FOUND": "Dieser Beitrag hat noch kein Video dieser Art. Lade zuerst eins hoch.",
   "Reason.expired": "Dieser Link ist abgelaufen.",
   "Reason.invalid": "Dieser Link ist ungültig.",
   "Reason.limited": "Zu viele Versuche. Warte eine Weile und versuche es dann noch einmal.",

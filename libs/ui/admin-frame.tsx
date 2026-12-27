@@ -18,11 +18,14 @@ import {
   shortcutsMenuItems,
   useSearchEntries,
 } from "./frame.tsx"
-import { ShortcutsList } from "./shortcuts.tsx"
+import { entryKeys, ShortcutsList } from "./shortcuts.tsx"
 import { type Navigate, ScreenForm } from "./progressive.tsx"
 import { useAdminText, useAppText } from "./i18n.ts"
 import { Rich } from "@spy4x/preact-ui/i18n"
-import { PRODUCT_NAME } from "./brand.ts"
+import { pageTitle, PRODUCT_NAME } from "./brand.ts"
+
+/** Milliseconds a list the server searches waits after the last keystroke before it asks. */
+export const ADMIN_SEARCH_DELAY = 300
 
 /**
  * The pages of the admin app (`apps/admin`) that its screens link to. It runs on a host of
@@ -132,9 +135,17 @@ export function AdminShell(
   // `/` focuses a list's own search field here, so only Ctrl K (⌘K) opens the palette.
   const entries = useSearchEntries(false, useAppText().t("Frame.search"))
   const hasSearch = search !== undefined
+  // Each module's `g` keys while they work, on its rail cell: "Users (G U)".
+  const keys = entryKeys(shortcuts?.rows ?? [], shortcuts?.singleKeys ?? true)
   return (
     <AppShell
-      items={navItems.map(({ name, href, Icon }) => ({ key: href, label: name, href, Icon }))}
+      items={navItems.map(({ name, href, Icon }) => ({
+        key: href,
+        label: name,
+        href,
+        Icon,
+        keyshortcuts: keys.get(href),
+      }))}
       currentPath={currentPath}
       navigate={navigate}
       // The same places and wrappers as the product's frame, so the cell sits where it does there.
@@ -179,7 +190,7 @@ export function adminPageTitle(
 ): string {
   const href = adminNavPath(navItems, path)
   const page = navItems.find((item) => item.href === href)?.name
-  return [page, tag, PRODUCT_NAME].filter(Boolean).join(" · ")
+  return pageTitle(page, tag)
 }
 
 /**
@@ -240,7 +251,7 @@ export function ComingSoonPanel(
         title={title}
         headingLevel={2}
         description={description}
-        action={<Badge text={t.t("AdminFrame.comingSoonBadge")} color="gray" />}
+        action={<Badge text={t.t("AdminFrame.comingSoonBadge")} tone="neutral" />}
       />
     </Card>
   )

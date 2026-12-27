@@ -6,6 +6,8 @@ import { DEFAULT_SUBSCRIBER_LIST } from "@domain/subscribers"
 import { BrandMark } from "@spy4x/preact-ui/brand-mark"
 import { Button } from "@spy4x/preact-ui/button"
 import { FormatContext } from "@spy4x/preact-ui/format"
+import { honeypotField } from "@spy4x/preact-ui/honeypot"
+import { HONEYPOT_FIELD_NAME } from "@spy4x/platform/universal/honeypot"
 import { Input } from "@spy4x/preact-ui/input"
 import { LanguagePicker } from "@spy4x/preact-ui/language-picker"
 import { OnThisPage, type OnThisPageLink } from "@spy4x/preact-ui/on-this-page"
@@ -544,6 +546,7 @@ export function NewsletterForm({ id, submit }: { id: string; submit?: string }):
         class="flex flex-col gap-2 @lg:flex-row"
         data-analytics-submit="newsletter-subscribe"
       >
+        {honeypotField(HONEYPOT_FIELD_NAME, t.t(`NewsletterForm.honeypot`))}
         <input type="hidden" name="list" value={DEFAULT_SUBSCRIBER_LIST} />
         <input type="hidden" name="language" value={language} />
         <label for={`${id}-email`} class="sr-only">{t.t(`NewsletterForm.email`)}</label>

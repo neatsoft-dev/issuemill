@@ -109,7 +109,8 @@ function mayWriteCode(volume: Volume): boolean {
   if (readOnly === true || !isHostPath) return false
   const path = /^[/~]|\$/.test(source) ? source : relative(ROOT, resolve(COMPOSE_DIR, source))
   // The API's key file is not code, and cadvisor needs /var/run.
-  return !path.startsWith(`.volumes/`) && path !== `infra/configs/vapid.json` && path !== `/var/run`
+  return path !== `.volumes` && !path.startsWith(`.volumes/`) &&
+    path !== `infra/configs/vapid.json` && path !== `/var/run`
 }
 
 Deno.test(`a mount that can write the code is told apart from data and read-only mounts`, () => {
@@ -121,6 +122,7 @@ Deno.test(`a mount that can write the code is told apart from data and read-only
     [`/:/rootfs:ro`, false],
     [`/:/rootfs`, true],
     [`../../.volumes/kv:/data:Z`, false],
+    [`../../.volumes:/volumes`, false],
     [`../../.volumes-x:/d`, true],
     [`/var/run:/var/run:rw`, false],
     [`/home/me/apps/issuemill/apps:/app/apps`, true],

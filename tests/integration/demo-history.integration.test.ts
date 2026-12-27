@@ -12,7 +12,15 @@ import {
 import { seedDemo, seedWorkspace } from "../../apps/worker/demo/seed.ts"
 import { isDemoSeeded, resetDemo } from "../../apps/worker/demo/run.ts"
 import { SessionStatus } from "@spy4x/server/sign-in"
-import { BILLING_AUDIT_EVENTS, BillingStatus, findPlan, PRO_PLAN_ID } from "@domain/billing"
+import {
+  BILLING_AUDIT_EVENTS,
+  BillingStatus,
+  findPlan,
+  groupPlanId,
+  PRO_PLAN_ID,
+} from "@domain/billing"
+import { readBillingGift } from "@server/billing/billing-gifts.ts"
+import { PostgresBillingRepository } from "@server/billing/postgres-billing-repository.ts"
 import { AuthAuditEventType } from "@domain/identity"
 import { DEFAULT_SUBSCRIBER_LIST } from "@domain/subscribers"
 import { readAdminStats } from "@server/auth/admin-stats.ts"
@@ -235,6 +243,22 @@ Deno.test("the development seed adds the operator's refund, blocks and a recent 
     expect(blocks).toHaveLength(2)
     const backup = await readLastBackup(sql)
     expect(NOW.getTime() - backup!.getTime()).toBeLessThan(24 * 60 * 60_000)
+  })
+})
+
+Deno.test("the development seed gives a group whose plan ended Pro free, on its record and its plan", async () => {
+  await withDevelopment(async (sql) => {
+    const [gift] = await sql<{ groupId: string; givenBy: number }[]>`
+      SELECT group_id, given_by FROM billing_gifts
+    `
+    const gifted = await readBillingGift(sql, gift.groupId, NOW)
+    expect(gifted).toMatchObject({ planId: PRO_PLAN_ID, givenBy: "Emma Walsh" })
+    const billing = new PostgresBillingRepository(sql)
+    expect((await billing.get(gift.groupId))?.status).toBe(BillingStatus.Canceled)
+    expect(await groupPlanId(billing, gift.groupId, NOW, 0)).toBe(PRO_PLAN_ID)
+    const record = await readAdminBillingRecord(sql, gift.groupId)
+    expect(record!.history.find((entry) => entry.event === BILLING_AUDIT_EVENTS.planGiven))
+      .toMatchObject({ operator: "Emma Walsh", note: gifted!.reason })
   })
 })
 

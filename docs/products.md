@@ -53,7 +53,9 @@ product's first pull request:
    README.
 3. Delete `AGENTS.seed.md`, which holds the rules of Seed's own repository, and the lines in
    `AGENTS.md` and `CLAUDE.md` that name it. List `AGENTS.seed.md` in `.seed/skip`. Then add what
-   is specific to the product to `AGENTS.md`. A sync never touches `AGENTS.md`.
+   is specific to the product to `AGENTS.md`. A sync never touches `AGENTS.md`. Delete
+   `.woodpecker/demo-deploy.yml` too, the deploy of Seed's own demo, and list it in
+   `.seed/skip`.
 4. Remove or replace what belongs to Seed's own website and its author:
    [the checklist](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md).
 
@@ -103,6 +105,10 @@ Some files are slots that Seed ships empty for the product to replace, such as t
 kinds of group activity, `libs/domain/groups/product-activity.ts`
 ([Connect a feature to the app](aggregate-extras.md#add-a-kind-to-the-activity-log)). Replace the
 file and list it in `.seed/skip` too.
+
+A product's own personal-token API routes go into one list, `apps/api/features/token-api-resources.ts`
+([Adding routes for a product](token-api.md#adding-routes-for-a-product)). Add a line there and keep
+Seed's; do not skip the file.
 
 ## Give back to Seed
 

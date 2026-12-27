@@ -11,6 +11,7 @@ import {
   NAME_MISSING,
   PASSWORD_MISSING,
 } from "./api-tokens.ts"
+import { memoryReads } from "./memory-reads.ts"
 
 const english = (message: Parameters<typeof messageText>[1]) => messageText(ENGLISH, message)
 
@@ -369,5 +370,47 @@ describe("API tokens store", () => {
 
     void tokens.revoke(token.id)
     expect(failures(tokens)).toEqual([])
+  })
+})
+
+describe("API tokens list", () => {
+  /** The list read by `list`, on `device`; creating and revoking are never called here. */
+  const listing = (list: ApiTokensDependencies["list"], device = memoryReads()) =>
+    createApiTokensStore({
+      list,
+      create: () => new Promise(() => {}),
+      revoke: () => new Promise(() => {}),
+    }, device)
+  const answered = () => Promise.resolve({ ok: true as const, data: { tokens: [token] } })
+  const offline = () => Promise.reject(new TypeError("Failed to fetch"))
+
+  it("shows the server's tokens with no error", async () => {
+    const tokens = listing(answered)
+    await tokens.load()
+    expect(tokens.tokens.value).toEqual([token])
+    expect(tokens.errors.value.list).toBeNull()
+  })
+
+  it("shows the server's refusal above the list", async () => {
+    const tokens = listing(() => Promise.resolve({ ok: false, error: "No", status: 403 }))
+    await tokens.load()
+    expect(tokens.errors.value.list).toBe("No")
+  })
+
+  it("says the server cannot be reached, and resolves, when it is offline with nothing saved", async () => {
+    const tokens = listing(offline)
+    await tokens.load()
+    expect(english(tokens.errors.value.list)).toBe("Can't reach the server. Try again.")
+    expect(tokens.tokens.value).toBeNull()
+  })
+
+  it("shows the saved list offline, with its time and no error", async () => {
+    const device = memoryReads(() => 42)
+    await listing(answered, device).load()
+    const tokens = listing(offline, device)
+    await tokens.load()
+    expect(tokens.tokens.value).toEqual([token])
+    expect(tokens.savedAt.value).toBe(42)
+    expect(tokens.errors.value.list).toBeNull()
   })
 })

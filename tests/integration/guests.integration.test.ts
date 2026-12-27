@@ -7,6 +7,7 @@ import { createPasswordHasher, SESSION_COOKIE_NAME } from "@spy4x/server/sign-in
 import type { EmailSender } from "@spy4x/email/sender"
 import type { EmailMessage } from "@spy4x/email/message"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { HONEYPOT_FIELD_NAME } from "@spy4x/platform/universal/honeypot"
 import {
   AuthAuditEventType,
   GUEST_REFUSAL_CODE,
@@ -70,6 +71,7 @@ const openLimits: AuthRateLimits = {
   resetByAddress: allowed,
   emailCodeByAddress: allowed,
   signUpCode: allowed,
+  signUpResend: allowed,
   signInCode: allowed,
   emailChangeByUser: allowed,
   emailChangeByAddress: allowed,
@@ -257,6 +259,7 @@ async function keepByEmail(fixture: Fixture, browser: Browser, email: string): P
   const requested = await browser.call("POST", "/auth/password/sign-up", {
     email,
     password: PASSWORD,
+    [HONEYPOT_FIELD_NAME]: "",
   })
   expect(requested.status).toBe(200)
   return await browser.call("POST", "/auth/password/sign-up/verify", {

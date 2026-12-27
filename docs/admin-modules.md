@@ -31,11 +31,13 @@ them to it: `apps/admin/src/modules/registry.test.ts` and `apps/api/routes/admin
 | `jobs`          | `/jobs`, `/jobs/:id`                                        | `/jobs*`               |
 | `imports`       | `/imports`                                                  | `GET /imports`         |
 | `system`        | `/system`                                                   | `/system*`             |
-| `api-tokens`    | `/api-tokens`                                               | `/api-tokens*`         |
+| `api-tokens`    | `/api-tokens`, `/api-tokens/upload` and `/upload/new`       | `/api-tokens*`, `/blog/upload-tokens*` |
 | `engine`        | `/engine`, `/engine/runs/:id`                               | `GET /engine/*`        |
 
 The `api-tokens` module also adds three tabs to a person's page: API tokens, Devices and
-Notifications. It answers them under `/api/admin/users/:id/`.
+Notifications. It answers them under `/api/admin/users/:id/`. Its blog upload tokens page
+(`/api-tokens/upload`, from the API tokens page's "More actions") lists, creates and revokes the
+tokens of [blog.md](blog.md#the-upload-token), whose API is `/api/admin/blog/upload-tokens`.
 
 **Optional modules.** An optional module is on only when the product turns it on. Its API module
 has `enabled(context)`, and its admin module has `optional: true`. When it is off, its routes are
@@ -55,7 +57,8 @@ not mounted and `GET /api/admin/modules` leaves it out. The catalog is the one o
 `nav` holds the rail entry's name, first page and icon. A module with a key in `ADMIN_GO_KEYS`
 (`apps/admin/src/shortcuts.ts`) gets a `g` sequence and a Go to command in the Ctrl K palette;
 the other words that find the command, in English and Russian, are its entry in `GO_TO_ALIASES`
-(`libs/ui/admin-palette-commands.ts`).
+(`libs/ui/admin-palette-commands.ts`). The "Keyboard shortcuts" dialog lists every palette command
+with those words under "Palette commands", so an operator can see them.
 
 A page's own actions get a command under the palette's "This page": the view hands them over with
 `usePageCommands` (`apps/admin/src/page-commands.ts`), built with `adminPageCommand`, and they
@@ -112,11 +115,13 @@ One exception helps the operator remove abusive content. A group's Files tab sho
 and the title of its note. The operator can open or download the file through the admin API, since
 the admin host's `img-src 'self'` cannot load the file store.
 With the notes off (`NOTES=false`), the group's file and overview widget routes are not mounted
-and answer 404, since every file sits on a note and every widget counts notes. `GET
+and answer 404, since every widget counts notes and the files tab is tied to the notes' module,
+whatever other attachment kind a product serves. `GET
 /api/admin/modules` lists the id `notes` only while they are on, so the admin app then asks for
-neither: the group page shows the member overview's empty card, no Files tab and no note, tag or
-file counts, and an address with `?tab=files` opens Members. The dashboard, the group list and the
-audit log's event filter leave the notes out too. Until that list is read, the group page draws the note widgets as
+neither: the group page shows the member overview's empty card, no Files tab and no note or file
+counts (the tag count stays), and an address with `?tab=files` opens Members. The dashboard, the
+group list and the audit log's event filter leave the notes out too; the filter keeps the tag
+events. Until that list is read, the group page draws the note widgets as
 loading and asks for nothing of the notes, and every page draws as with the notes on.
 
 | Route under `/api/admin/groups/:id/files/:fileId` | Audit row |

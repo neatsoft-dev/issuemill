@@ -1,7 +1,8 @@
 /**
  * The SPA with the notes example off (`SPA_NOTES=false`, docs/settings.md): every piece that
- * could lead a person to the notes, tags or API tokens is checked here, so one coming back fails
+ * could lead a person to the notes is checked here, so one coming back fails
  * this file.
+ * The tags and the API tokens stay, so each piece that leads to them is checked to stay too.
  * The screens' own tests check what each draws with `notes={false}` (`libs/ui`).
  */
 import { expect } from "@std/expect"
@@ -43,8 +44,10 @@ import {
 } from "@domain/billing"
 import { OverviewView } from "./views/OverviewView.tsx"
 
-/** An address of the notes example: the notes, the tags, or a group's old notes links. */
-const NOTES_ADDRESS = /^\/(notes|tags)(\/|$)|^\/groups\/[^/]+\/notes/
+/** An address of the notes example: the notes, or a group's old notes links. */
+const NOTES_ADDRESS = /^\/notes(\/|$)|^\/groups\/[^/]+\/notes/
+/** An address of the tags, which stay with the notes off. */
+const TAGS_ADDRESS = /^\/tags(\/|$)/
 
 afterEach(() => {
   configureModules({})
@@ -67,7 +70,7 @@ describe("the notes switch", () => {
     expect([await read(`{"notes":"false"}`), await read(`{"notes":"0"}`)]).toEqual([false, false])
   })
 
-  it("gives the notes and tags stores no device copy or queue while it is off", async () => {
+  it("gives the notes store no device copy or queue while it is off, and the tags store keeps its own", async () => {
     let asked = 0
     let online = 0
     const current = () => {
@@ -96,27 +99,33 @@ describe("the notes switch", () => {
 
     await read()
 
-    expect([askedOn, asked, online]).toEqual([2, 2, 4])
+    // Off, only the tags ask for the layer; both fall back to the server, as no layer is open.
+    expect([askedOn, asked, online]).toEqual([2, 3, 4])
   })
 })
 
 describe("the SPA with the notes off", () => {
-  it("routes no notes, tags or group notes address, and every address with the notes on", () => {
+  it("routes no notes or group notes address but every tags address, and every address with the notes on", () => {
+    const tags = SPA_ROUTE_PATHS.filter((path) => TAGS_ADDRESS.test(path))
+
     expect(spaRoutePaths(true)).toEqual(SPA_ROUTE_PATHS)
-    expect(SPA_ROUTE_PATHS.filter((path) => NOTES_ADDRESS.test(path)).length).toBe(8)
+    expect(SPA_ROUTE_PATHS.filter((path) => NOTES_ADDRESS.test(path)).length).toBe(5)
     expect(spaRoutePaths(false).filter((path) => NOTES_ADDRESS.test(path))).toEqual([])
+    expect(tags).toEqual([`/tags`, `/tags/new`, `/tags/:tagId`])
+    expect(spaRoutePaths(false).filter((path) => TAGS_ADDRESS.test(path))).toEqual(tags)
     expect(spaRoutePaths(false)).toContain(`/overview`)
   })
 
-  it("offers no API token page or profile section, as with the notes on", () => {
+  it("offers the API token page and profile section, as with the notes on", () => {
     const offers = (notes: boolean) => ({
       route: spaRoutePaths(notes).includes(`/tokens/new`),
       signIn: isMembersOnlyPath(`/tokens/new`, notes),
-      section: isProfileSection(`api-tokens`, notes),
+      section: isProfileSection(`api-tokens`),
     })
 
+    // The token API stays on with the notes off: a product serves its own routes there.
     expect(offers(true)).toEqual({ route: true, signIn: true, section: true })
-    expect(offers(false)).toEqual({ route: false, signIn: false, section: false })
+    expect(offers(false)).toEqual(offers(true))
   })
 
   it("lands every signed-in person below operator on the overview, never the notes", () => {
@@ -279,6 +288,7 @@ describe("the billing screen with the notes off", () => {
       hasCustomer: false,
       seatPrice: null,
       period: null,
+      gift: null,
     }
     const pro: GroupBilling = {
       ...free,

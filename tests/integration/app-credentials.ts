@@ -7,6 +7,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { AppCredentialsCreateResponse } from "@domain/api-tokens"
 import { AuthAuditEventType, UserRole } from "@domain/identity"
 import { createNoteListCursor } from "@server/notes/note-list-cursor.ts"
+import { NOTES_ON } from "@server/notes/setup.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { tokenReader } from "@server/engine-overview/tools.ts"
 import "@server/engine-settings/testing.ts"
@@ -19,6 +20,7 @@ import { GUEST_LIMITED_PATHS, refuseGuests } from "../../apps/api/middlewares/gu
 import { createAppCredentialsRoute } from "../../apps/api/routes/app-credentials.ts"
 import { createMcpOAuth } from "../../apps/api/routes/mcp-oauth.ts"
 import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
+import { createTokenApiResources } from "../../apps/api/features/token-api-resources.ts"
 import { createTokenApiRoute } from "../../apps/api/routes/token-api.ts"
 import { createApiTokens, passwordCheckedWrite } from "../../apps/api/services/api-tokens.ts"
 import { createAppCredentials } from "../../apps/api/services/app-credentials.ts"
@@ -166,19 +168,26 @@ export async function buildApp(
       reader: (token, role) => tokenReader(sql, token, role),
     }),
   )
-  const unreached = () => Promise.reject(new Error("no token reaches a note in this test"))
+  const unreached = {
+    execute: () => Promise.reject(new Error("no token reaches a note in this test")),
+  }
   app.route(
     "/v1",
-    createTokenApiRoute({
-      authenticate: (c, presented) => tokens.authenticate(c, presented),
-      create: unreached,
-      get: unreached,
-      list: unreached,
-      cursor: await createNoteListCursor(COOKIE_SECRET),
-      limitByIp: passThrough,
-      limitByToken: passThrough,
-      auditRefusal,
-    }),
+    createTokenApiRoute(
+      {
+        authenticate: (c, presented) => tokens.authenticate(c, presented),
+        commandBus: unreached,
+        queryBus: unreached,
+        limitByIp: passThrough,
+        limitByToken: passThrough,
+        auditRefusal,
+        reportError: (_c, error) => void reported.push(error),
+      },
+      createTokenApiResources({
+        notes: NOTES_ON,
+        noteListCursor: await createNoteListCursor(COOKIE_SECRET),
+      }),
+    ),
   )
   return { app, db, signIn, tokens, logged, reported, fetched }
 }

@@ -65,6 +65,10 @@ Confirmed bytes cannot be replaced. No browser ever had a URL for the final key,
 old upload URL lands on the staging key again. A file never runs as a page of the app because of
 how it is served: the forced type, `nosniff`, the sandbox policy and the attachment download.
 
+A file too large for one `PUT`, such as a blog video, goes up in parts instead: `startMultipart`,
+`signPart` for each part, `listParts` to resume, `completeMultipart`, then `checkStored` on the
+joined file. The blog's video upload is the example ([blog.md](blog.md#videos)).
+
 ## Store a file the server makes
 
 A file the server makes itself, such as a data export ([data-export.md](data-export.md)), needs no
@@ -118,13 +122,17 @@ sign-in code.
   `file_deletions`, which the worker empties.
 
 The worker needs `vips-tools`, `vips-heif` and `libheif-aom`, which `Dockerfile.base` installs.
-Compose gives it `--allow-run=vips,vipsheader`, and read and write access to `/tmp/images` only.
+On Deno, compose lets it run only `vips` and `vipsheader`, write only to `/tmp/images`, and read only
+`/tmp/images` and `libs/server/blog/seed-posts`. On Node or Bun it has no such limits
+([apps.md](apps.md#runtime)).
 
-The catalog's photos are processed this way too ([catalog.md](catalog.md)). Note attachments are
-not: they are kept and downloaded as uploaded.
+The catalog's photos are processed this way too ([catalog.md](catalog.md)). Attachments are not:
+they are kept and downloaded as uploaded.
 
 ## Next
 
-- [Note attachments and profile pictures](attachments-and-pictures.md): two features built this
-  way.
+- [Attachments and profile pictures](attachments-and-pictures.md): two features built this way.
+  To keep files on a record of your own, register an attachment kind
+  ([Add attachments to a record kind](attachments-and-pictures.md#add-attachments-to-a-record-kind))
+  instead of writing the flow again.
 - [Background jobs](jobs.md): how the photo jobs run and retry.

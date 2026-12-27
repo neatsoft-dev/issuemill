@@ -7,7 +7,8 @@ export default {
   "AppShell.deleteNote": "Diese Notiz löschen",
   "AppShell.deleteTag": "Diesen Tag löschen",
   "AppShell.duplicateNote": "Diese Notiz duplizieren",
-  "AppShell.exportGroup": "Diese Gruppe exportieren",
+  "AppShell.exportGroup": "Diese Gruppe als JSON exportieren",
+  "AppShell.exportGroupSpreadsheets": "Diese Gruppe als Tabellen exportieren",
   "AppShell.leaveGroup": "Diese Gruppe verlassen",
   "AppShell.moveNote": "Diese Notiz in eine andere Gruppe verschieben",
   "AppShell.transferGroup": "Inhaberschaft dieser Gruppe übertragen",
@@ -201,7 +202,10 @@ export default {
   "GroupEditor.onlyGroup": "Das ist deine einzige Gruppe",
   "GroupEditor.switch": "Zu dieser Gruppe wechseln",
   "GroupEditor.transfer": "Inhaberschaft übertragen",
-  "GroupEditor.export": "Gruppe exportieren …",
+  "GroupEditor.export": "Als JSON exportieren",
+  "GroupEditor.exportHint": "Nur diese Datei kannst du wieder importieren",
+  "GroupEditor.exportSpreadsheets": "Als Tabellen exportieren",
+  "GroupEditor.exportSpreadsheetsHint": "ZIP-Datei für Tabellen-Apps oder die Buchhaltung",
   "GroupEditor.exporting": "Wird vorbereitet …",
   "GroupEditor.offline": "Du bist offline",
   "GroupEditor.moveAll": "Alle Daten verschieben …",
@@ -355,6 +359,7 @@ export default {
   "Import.file": "Datei",
   "Import.fileHint":
     "Eine {types}-Datei, bis {size} MB und {rows} Zeilen. Die erste Zeile darf die Spalten benennen.",
+  "Import.optionsFirst": "Fülle zuerst die Felder oben aus.",
   "Import.browse": "Datei auswählen",
   "Import.tooLarge": "{name} ist größer als {size} MB.",
   "Import.wrongType": "{name} ist keine {types}-Datei.",
@@ -364,12 +369,18 @@ export default {
   "Import.statusReading": "Wird gelesen",
   "Import.statusReady": "Spalten zuordnen",
   "Import.statusFailed": "Fehlgeschlagen",
+  "Import.statusNeedsInput": "Wartet auf dich",
   "Import.statusCommitting": "Wird importiert",
   "Import.statusCommitted": "Importiert",
   "Import.statusUndone": "Rückgängig gemacht",
   "Import.reading": "{file} wird gelesen…",
   "Import.readFailed": "Diese Datei konnte nicht gelesen werden",
   "Import.chooseAnother": "Andere Datei auswählen",
+  "Import.needsInput": "Diese Datei braucht noch etwas von dir",
+  "Import.needsInputCode":
+    "Die Datei kann erst gelesen werden, wenn du antwortest. Grund: {reason}",
+  "Import.readAgain": "Erneut lesen",
+  "Import.readingAgain": "Wird erneut gelesen…",
   "Import.match": "Spalten zuordnen",
   "Import.checked": {
     "one": "{valid} von {count} Zeile kann importiert werden.",
@@ -383,6 +394,31 @@ export default {
     "other": "und {count} weitere",
   },
   "Import.noValid": "Jede Zeile hat ein Problem. Korrigiere die Datei oder ändere die Spalten.",
+  "Import.allSkipped": "Jede Zeile wird übersprungen, es würde also nichts importiert.",
+  "Import.review": "Zeilen prüfen",
+  "Import.reviewTable": "Die Zeilen der Datei",
+  "Import.toImport": {
+    "one": "{count} zum Importieren",
+    "other": "{count} zum Importieren",
+  },
+  "Import.skipped": {
+    "one": "{count} übersprungen",
+    "other": "{count} übersprungen",
+  },
+  "Import.filter": "Welche Zeilen",
+  "Import.filterAll": "Alle",
+  "Import.filterToImport": "Zum Importieren",
+  "Import.filterSkipped": "Übersprungen",
+  "Import.reviewNone": "Hier sind keine Zeilen.",
+  "Import.status": "Status",
+  "Import.willImport": "Wird importiert",
+  "Import.keep": "Trotzdem importieren",
+  "Import.keepLine": "Trotzdem importieren, Zeile {line}",
+  "Import.choiceLine": "{field}, Zeile {line}",
+  "Import.showMore": {
+    "one": "{count} weitere anzeigen",
+    "other": "{count} weitere anzeigen",
+  },
   "Import.committing": "Wird importiert…",
   "Import.leave": "Du kannst die Seite verlassen. Der Import läuft weiter.",
   "Import.leftOut": {
@@ -684,6 +720,8 @@ export default {
   "GroupBillingPanel.endingNoDate":
     "{plan} endet mit diesem Zeitraum. Danach wechselt die Gruppe in den kostenlosen Tarif.",
   "GroupBillingPanel.renew": "{plan} verlängern",
+  "GroupBillingPanel.gift": "Dieser Tarif ist ein Geschenk bis zum {date}.",
+  "GroupBillingPanel.giftNoEnd": "Dieser Tarif ist ein Geschenk ohne Enddatum.",
   "GroupBillingPanel.planHeading": "Tarif <plan>{plan}</plan>",
   "GroupBillingPanel.confirming":
     "Stripe bestätigt gerade deinen Tarif. Diese Seite aktualisiert sich von selbst.",
@@ -1350,6 +1388,12 @@ export default {
   },
   "OfflineStatus.mine": "Deine Version",
   "OfflineStatus.noteGone": "Die Notiz ist nicht mehr in dieser Gruppe.",
+  "OfflineStatus.otherGroup": {
+    "one": "1 Änderung in {group} wartet auf deine Entscheidung.",
+    "other": "{count} Änderungen in {group} warten auf deine Entscheidung.",
+  },
+  "OfflineStatus.review": "Änderungen prüfen",
+  "OfflineStatus.reviewIn": "Änderungen in {group} prüfen",
   "OfflineStatus.sync": "Synchronisieren",
   "OfflineStatus.tag": "Tag {name}",
   "OfflineStatus.tagGone": "Der Tag ist nicht mehr in dieser Gruppe.",
@@ -1388,6 +1432,8 @@ export default {
   "Preferences.clockFromFormat": "Wie im Format ({clock})",
   "Preferences.clock12": "12 Stunden",
   "Preferences.clock24": "24 Stunden",
+  "Preferences.firstDay": "Erster Wochentag",
+  "Preferences.firstDayFromFormat": "Wie im Format ({day})",
   "Preferences.deviceZone": "Dieses Gerät nutzt die Zeit von {city} ({offset}).",
   "Preferences.useZone": "Zeit von {city} verwenden",
   "Preferences.keepZone": "Zeit von {city} beibehalten",
@@ -1409,6 +1455,8 @@ export default {
   "SeatPriceConfirm.hintYear":
     "Jedes neue Mitglied kostet {price} mehr im Jahr – mit einem weiteren Mitglied steigt der Preis der Gruppe also von {now} auf {next}. Die Differenz für den Rest dieses Zeitraums steht auf der nächsten Rechnung.",
   "SeatPriceConfirm.accept": "Ich akzeptiere den höheren Preis für jede Person, die beitritt",
+  "SeatPriceConfirm.notInApp":
+    "Neue Mitglieder erhöhen die Abrechnung dieser Gruppe, deshalb kannst du sie in dieser App nicht einladen.",
   "ProfileAccount.name": "Name",
   "ProfileAccount.notSet": "Nicht festgelegt",
   "ProfileAccount.editName": "Bearbeiten<hidden>: Name</hidden>",
@@ -1497,6 +1545,8 @@ export default {
     "Dieses Gerät konnte nicht hinzugefügt werden. Erlaube Benachrichtigungen für diese Website in deinem Browser und versuche es dann noch einmal.",
   "ProfileScreen.pushRemoveFailed":
     "Dieses Gerät konnte nicht entfernt werden. Prüfe deine Verbindung und versuche es noch einmal.",
+  "ProfileScreen.pushUnavailable":
+    "Dieses Gerät kann gerade nicht hinzugefügt werden. Versuche es später noch einmal.",
   "ProfileScreen.account": "Konto",
   "ProfileScreen.accountText":
     "Dein Bild, dein Name, deine E-Mail-Adresse und eine Kopie deiner Daten.",
@@ -1659,6 +1709,7 @@ export default {
     "other": "Warte auf Telegram … Der Code funktioniert einmal und {count} Minuten lang.",
   },
   "ProfileView.codeMissing": "Gib den Code aus deiner Authenticator-App ein",
+  "ProfileView.nameInvalid": "1 bis {max} Zeichen in einer Zeile, ohne unsichtbare Zeichen.",
   "ProfileView.telegramLinked": "Telegram verknüpft",
   "ProfileView.telegramLinkedBody": "Deine Benachrichtigungen kommen jetzt bei Telegram an.",
   "ProfileView.switched": "Bei deinem Konto angemeldet",
@@ -1724,7 +1775,8 @@ export default {
   "SignInCodeScreen.confirmDescription":
     "Wir schicken einen Code an <email>{email}</email>. Gib ihn im nächsten Schritt ein, um zu bestätigen, dass du es bist.",
   "CodeStep.sent": "Wir haben einen Code an <email>{email}</email> geschickt.",
-  "CodeStep.invalid": "Der Code hat 8 Zeichen. Schau nach, ob eins fehlt.",
+  "CodeStep.invalid":
+    "Ein Code hat 8 Zeichen: Buchstaben, Ziffern, - oder _. Prüfe ihn und versuche es noch einmal.",
   "SignInCodeScreen.guest":
     "Du nutzt die App als Gast. Wenn du dich anmeldest, speichern wir alles, was du hier erstellt hast, unter dieser E-Mail-Adresse. Gibt es dafür schon ein Konto, fragen wir dich vorher.",
   "CodeStep.deadTitle": "Dieser Code funktioniert nicht mehr",
@@ -1833,7 +1885,7 @@ export default {
   "SignedInDevices.lastActive": "Zuletzt aktiv <when></when>",
   "SignedInDevices.ip": "<label>IP-Adresse</label> <ip>{ip}</ip>",
   "Search.search": "Suche",
-  "Search.placeholder": "Suchen oder Befehl ausführen",
+  "Search.placeholder": "Suchen oder Befehl",
   "Search.close": "Suche schließen",
   "Search.loading": "Wird gesucht …",
   "Search.error":
@@ -1863,6 +1915,9 @@ export default {
   "Search.newTag": "Neuer Tag",
   "Search.importNotes": "Notizen importieren",
   "Search.newGroup": "Neue Gruppe",
+  "Search.withText": "{label}: „{text}“",
+  "Search.commands": "Befehle",
+  "Search.themeRow": "Design → {theme}",
   "Search.openOverview": "Übersicht öffnen",
   "Search.openNotifications": "Benachrichtigungen öffnen",
   "Search.openProfile": "Profil öffnen",
@@ -1875,6 +1930,7 @@ export default {
   "Shortcuts.goTo": "Gehe zu",
   "Shortcuts.newNote": "Unter „Neue Notiz“",
   "Shortcuts.page": "Diese Seite",
+  "Shortcuts.commands": "Befehle der Befehlspalette",
   "Shortcuts.show": "Tastenkürzel anzeigen",
   "Shortcuts.close": "Dialog oder Menü schließen",
   "Shortcuts.switchLabel": "Kürzel mit einer Taste",
@@ -1931,6 +1987,7 @@ export default {
   "TagParts.deleteNone": "Keine Notiz hat diesen Tag.",
   "TagParts.deleteUnknown":
     "Er wird von allen Notizen entfernt, die ihn haben. Die Notizen bleiben.",
+  "TagParts.deletePlain": "Er wird überall entfernt, wo er verwendet wird.",
   "TagParts.deleteCount": {
     "one": "Er wird von {count} Notiz entfernt. Die Notiz bleibt.",
     "other": "Er wird von {count} Notizen entfernt. Die Notizen bleiben.",
@@ -1944,6 +2001,7 @@ export default {
   "Tags.loading": "Tags werden geladen …",
   "Tags.empty": "Noch keine Tags",
   "Tags.emptyHint": "Versieh Notizen mit Tags, damit du sie später leicht wiederfindest.",
+  "Tags.emptyHintPlain": "Leg Tags an, damit du später alles leicht wiederfindest.",
   "Tags.edit": "{name} bearbeiten",
   "Tags.showNotes": {
     "one": "Die Notiz mit dem Tag {name} anzeigen",
@@ -1952,6 +2010,7 @@ export default {
   "Tags.actions": "Aktionen für {name}",
   "Tags.editTag": "Tag bearbeiten",
   "Tags.deleteTag": "Tag löschen",
+  "Tags.deleting": "Wird gelöscht …",
   "Tags.deleteTitle": "Tag „{name}“ löschen?",
   "Tags.cancel": "Abbrechen",
   "TagToasts.deletedTitle": "Tag gelöscht",
@@ -2274,6 +2333,10 @@ export default {
   "AuthScreen.invitedSignIn": "Melde dich an, um die Einladung zu sehen und beizutreten.",
   "AuthScreen.invitedSignUp":
     "Erstelle ein Konto, um die Einladung zu sehen und beizutreten. Du hast schon eins? Dann melde dich an.",
+  "AuthScreen.inviteOnlyTitle": "Du brauchst eine Einladung",
+  "AuthScreen.inviteOnly":
+    "Auf diesem Server kannst du dich nur mit einer Einladung registrieren. Bitte ein Mitglied, dir einen Einladungslink zu schicken.",
+  "AuthScreen.signIn": "Anmelden",
   "AuthScreen.loginOrUsername": "E-Mail-Adresse oder Benutzername",
   "AuthScreen.email": "E-Mail-Adresse",
   "AuthScreen.signInTitle": "Willkommen zurück",
@@ -2322,6 +2385,7 @@ export default {
   "AuthScreen.waitingDevice": "Warte auf dein Gerät …",
   "AuthScreen.passkey": "Mit Passkey anmelden",
   "AuthScreen.continueWith": "Weiter mit {provider}",
+  "Honeypot.label": "Lass dieses Feld leer",
   "ConfirmSignUpScreen.failed": "Dein Konto konnte nicht erstellt werden",
   "ConfirmSignUpScreen.title": "Ein neues Konto erstellen?",
   "ConfirmSignUpScreen.goneTitle": "Nichts zu bestätigen",
@@ -2466,7 +2530,6 @@ export default {
   "GroupSpreadsheets.notSpreadsheets": "Nicht als Tabelle verfügbar (in der JSON-Datei enthalten):",
   "Search.stateChanged": "{label}: {state}",
   "Search.commandsHint": "> für Befehle",
-  "Search.withText": "{label}: „{text}“",
   "Search.hasChildren": "Enthält weitere Optionen",
   "Search.back": "Zurück",
   "Search.recent": "Zuletzt",

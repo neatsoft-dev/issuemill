@@ -30,7 +30,6 @@ const IMAGE_PLACES = [
   ".woodpecker/ci-browser.yml",
   "infra/scripts/e2e-local.sh",
   "tests/engine-systemd/proof.sh",
-  "docs/handoff.md",
   "docs/woodpecker-ci-setup.md",
 ]
 

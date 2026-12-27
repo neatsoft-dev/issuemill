@@ -1,7 +1,7 @@
 import { type } from "arktype"
 import { parseSort, serializeSort, type SortRule } from "@spy4x/platform/universal/sort"
 import { UserRole } from "@domain/identity"
-import type { GroupColor, GroupRole } from "./+lib.ts"
+import type { GroupColor, GroupExportFormat, GroupRole } from "./+lib.ts"
 
 // ---------------------------------------------------------------------------------------------
 // The operator area's groups module: `/api/admin/groups/...`. Counts and account facts
@@ -114,6 +114,18 @@ export interface AdminGroupActivityEvent {
   byOperator: boolean
 }
 
+/** How many of a group's exports its page lists. */
+export const ADMIN_GROUP_EXPORTS_LIMIT = 10
+
+/** One time a group's file was downloaded. */
+export interface AdminGroupExport {
+  id: string
+  at: string
+  actor: AdminActivityPerson
+  /** The file's format; `null` when the log holds no format this version knows. */
+  format: GroupExportFormat | null
+}
+
 /** The group's subscription as stored, or `null` when it never had one. */
 export interface AdminGroupBilling {
   planId: string | null
@@ -141,9 +153,10 @@ export const ADMIN_GROUP_FILES_PAGE_SIZE = 25
 export const ADMIN_GROUP_FILE_SEARCH_MAX_LENGTH = 100
 
 /**
- * One file on a note of the group, as the operator sees it: its name, type, size, uploader, date
- * and its note's title. The name and the title are the exception to "counts only": an operator
- * needs them to find an abusive file among many.
+ * One file on a record of the group (a note, or a record of any other attachment kind), as the
+ * operator sees it: its name, type, size, uploader, date and its record's title. The name and the
+ * title are the exception to "counts only": an operator needs them to find an abusive file among
+ * many.
  */
 export interface AdminGroupFile {
   id: string
@@ -153,10 +166,12 @@ export interface AdminGroupFile {
   /** `null` once the account is gone. */
   uploader: AdminGroupPerson | null
   createdAt: string
-  /** The title of the note the file sits in, at most 100 characters; empty for an untitled note. */
-  noteTitle: string
-  /** The file's note is in the trash; the file goes when the note is purged. */
-  noteDeleted: boolean
+  /** The attachment kind of the record the file sits on: `note`. */
+  kind: string
+  /** The title of the record the file sits on, at most 100 characters; empty for an untitled one. */
+  recordTitle: string
+  /** The file's record is in the trash; the file goes when the record is purged. */
+  recordDeleted: boolean
 }
 
 /** The search and page of the Files tab, as the page's address and the API's query carry them. */
@@ -235,6 +250,10 @@ export interface AdminGroupDetail {
   invitations: AdminGroupInvitation[]
   /** The newest {@link ADMIN_GROUP_ACTIVITY_LIMIT} entries of the activity log, newest first. */
   activity: AdminGroupActivityEvent[]
+  /** The newest {@link ADMIN_GROUP_EXPORTS_LIMIT} downloads of the group's file, newest first. */
+  exports: AdminGroupExport[]
+  /** The group has older exports than {@link exports} lists. */
+  exportsMore: boolean
   /**
    * When the group was made from an export file, and by whom (`null` once that account is gone);
    * `null` for a group created empty.

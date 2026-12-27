@@ -21,6 +21,8 @@ ENV VITE_RELEASE=${APP_COMMIT}
 # so nginx's user could read neither its configuration nor the page. Everything the next stages
 # take is made readable last, whatever the checkout's modes.
 RUN deno task spa:build \
+  && chmod -R a+rX apps/spa/dist apps/spa/nginx.conf apps/spa/security-headers.conf \
+    apps/spa/public-env.allow \
   && cp -R apps/spa/dist apps/spa/sourcemaps \
   && find apps/spa/dist -name '*.map' -delete \
   && chmod -R a+rX apps/spa

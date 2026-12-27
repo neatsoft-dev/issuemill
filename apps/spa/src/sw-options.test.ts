@@ -129,7 +129,7 @@ Deno.test(`the worker leaves the OAuth paths to the network, and still answers t
 })
 
 const DEV_MODULES = [
-  `/@id/__x00__deno::TSX::https://jsr.io/@spy4x/preact-ui/14.8.0/combobox.tsx`,
+  `/@id/__x00__deno::TSX::https://jsr.io/@spy4x/preact-ui/16.0.0/combobox.tsx`,
   `/@fs/home/me/seed/libs/domain/notes/+lib.ts`,
   `/@vite/client`,
   `/src/main.tsx`,

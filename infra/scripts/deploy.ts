@@ -20,8 +20,9 @@
  * the server would then match no commit. `--allow-dirty` sends them anyway. It stops when the env
  * file does not set `ENV=prod`. It also stops when a
  * password or secret in the env file equals one that `infra/envs/.env.example` prints, or when one
- * that the example file sets is empty or left out. The message names each such variable and never
- * prints a value.
+ * that the example file sets is empty or left out, or when it is a service's built-in password
+ * (`GRAFANA_PASS=admin`). The message names each such variable and never prints a value. It stops
+ * when `MPA_DOMAIN` is set without the `mpa` profile in `COMPOSE_PROFILES`, or the other way round.
  *
  * One deploy of an app runs at a time from this machine: a second one waits up to 10 minutes for a
  * lock (deploy-lock.ts).
@@ -50,9 +51,11 @@
  * After a migration that passed, a failure in step 5, 6 or 7 leaves the old API and worker stopped:
  * the old code never runs on the new schema. The next deploy starts the new ones.
  *
- * An eighth step never stops it: `infra/scripts/deploy-units.sh` links the engine's new unit files,
- * reloads its user units there, restarts a running dispatcher and chat starter, starts either one
- * again when it had failed, and prints a warning for each part that fails.
+ * Two more steps never stop it. The deploy removes dangling images (`image prune --force`, with the
+ * engine `CONTAINER_PROVIDER` names), so old builds do not fill the server's disk; a failed prune
+ * only warns. Last, `infra/scripts/deploy-units.sh` links the engine's new unit files, reloads its
+ * user units there, restarts a running dispatcher and chat starter, starts either one again when it
+ * had failed, and prints a warning for each part that fails.
  *
  * The engine on the server starts nothing while a deploy runs, nor after one that left code and
  * database apart (deploy-hold.sh; docs/homelab-engine-jobs.md, "The engine update"). "Holding the
@@ -69,6 +72,7 @@ import { deployLockPath, type DeployTarget, withDeployLock } from "./deploy-lock
 import { createEnvReader, readEnvVar } from "@spy4x/server/config"
 import { shellQuote } from "@spy4x/platform/universal/shell"
 import { describeEnvFileError, readEnvFile } from "./env-file.ts"
+import { containerProvider } from "./proxy-network.ts"
 
 /** The env file used when no argument names one. */
 export const DEFAULT_ENV_FILE = "infra/envs/.env.prod"
@@ -106,11 +110,22 @@ export function isSecretName(name: string): boolean {
   return SECRET_NAME.test(name.replace(NOT_A_SECRET, ""))
 }
 
+/**
+ * Passwords a service ships with, by the variable that sets them: anyone can look them up, so none
+ * may reach a server. Compose passes `GRAFANA_PASS` to Grafana as `GF_SECURITY_ADMIN_PASSWORD`.
+ */
+const BUILT_IN_PASSWORDS: Readonly<Record<string, readonly string[]>> = {
+  GRAFANA_PASS: [`admin`],
+}
+
 /** One secret a deploy must not go ahead with, and why. */
 export interface UnsafeSecret {
   name: string
-  /** `example`: its value is one the example file prints. `empty`: it has no value. */
-  reason: "example" | "empty"
+  /**
+   * `example`: its value is one the example file prints. `built-in`: its value is the password its
+   * service ships with. `empty`: it has no value.
+   */
+  reason: "example" | "built-in" | "empty"
 }
 
 /**
@@ -134,6 +149,7 @@ export function unsafeSecretsIn(
     if (DEVELOPMENT_ONLY.includes(name)) continue
     const value = values[name] ?? ""
     if (published.has(value)) unsafe.push({ name, reason: "example" })
+    else if (BUILT_IN_PASSWORDS[name]?.includes(value)) unsafe.push({ name, reason: "built-in" })
     else if (value === "" && required.includes(name)) unsafe.push({ name, reason: "empty" })
   }
   return unsafe
@@ -156,6 +172,8 @@ export function refuseExampleSecrets(
   const problems = [
     named("example") &&
     `holds a value from ${EXAMPLE_ENV_FILE}, which is public, in ${named("example")}`,
+    named("built-in") &&
+    `holds its service's built-in password, which anyone can look up, in ${named("built-in")}`,
     named("empty") && `has no value for ${named("empty")}`,
   ].filter(Boolean)
   throw new Error(
@@ -179,13 +197,41 @@ export function refuseNonProductionEnv(values: Record<string, string>, envFilePa
 }
 
 /**
- * Reads the env file at `envFilePath`, refuses it when it is not for production or a secret is
- * unsafe, and plans the deploy.
+ * Stops a deploy whose `MPA_DOMAIN` and `mpa` profile disagree. With the domain set and the profile
+ * off, the API and the worker mail links to a website that is not running; with the profile on and
+ * no domain, the website refuses to start. `COMPOSE_PROFILES` is read as Compose reads it: names
+ * split on commas, spaces around them ignored.
+ *
+ * @throws {Error} Naming the env file and both variables.
+ */
+export function refuseMpaMismatch(values: Record<string, string>, envFilePath: string): void {
+  const profiles = (values.COMPOSE_PROFILES ?? ``).split(`,`).map((profile) => profile.trim())
+  const mpaOn = profiles.includes(`mpa`)
+  const domainSet = (values.MPA_DOMAIN ?? ``) !== ``
+  if (domainSet && !mpaOn) {
+    throw new Error(
+      `${envFilePath} sets MPA_DOMAIN, but COMPOSE_PROFILES has no mpa, so the links the app ` +
+        `mails to the website would lead nowhere. ` +
+        `Add mpa to COMPOSE_PROFILES, or empty MPA_DOMAIN.`,
+    )
+  }
+  if (mpaOn && !domainSet) {
+    throw new Error(
+      `${envFilePath} has mpa in COMPOSE_PROFILES but no MPA_DOMAIN, and the website refuses to ` +
+        `start without it. Set MPA_DOMAIN, or take mpa out of COMPOSE_PROFILES.`,
+    )
+  }
+}
+
+/**
+ * Reads the env file at `envFilePath`, refuses it when it is not for production, a secret is
+ * unsafe or `MPA_DOMAIN` and the `mpa` profile disagree, and plans the deploy.
  * Every deploy goes through here, so no step is planned for a refused file.
  *
  * @param read Reads one env file; replaced in tests.
  * @param commit The commit being deployed, when known.
- * @throws {Error} When the example file is missing, a secret is unsafe or a variable is missing.
+ * @throws {Error} When the example file is missing, a secret is unsafe, `MPA_DOMAIN` and the `mpa`
+ *   profile disagree or a variable is missing.
  */
 export async function planFromEnvFile(
   envFilePath: string,
@@ -205,6 +251,7 @@ export async function planFromEnvFile(
   }
   refuseNonProductionEnv(values, envFilePath)
   refuseExampleSecrets(values, example, envFilePath)
+  refuseMpaMismatch(values, envFilePath)
   return planDeploy(values, envFilePath, commit)
 }
 
@@ -315,6 +362,8 @@ export interface DeployStep {
   args: string[]
   /** Runs after the last step that ran, however the deploy ends once this step began. */
   end?: DeployStep
+  /** A failure only warns and the deploy goes on: the step tidies up and the app already runs. */
+  optional?: boolean
 }
 
 /**
@@ -368,6 +417,7 @@ export async function readHeadCommit(cwd?: string): Promise<string | undefined> 
  * @param commit The commit being deployed ({@link readHeadCommit}), for the deploy marker and the SPA's
  *   release (`APP_COMMIT`, only a full commit id); empty when it is unknown.
  * @throws {Error} From {@link readDeployTarget}.
+ * @throws {Error} When `CONTAINER_PROVIDER` names neither Docker nor Podman.
  */
 export function planDeploy(
   values: Record<string, string>,
@@ -489,6 +539,14 @@ export function planDeploy(
       args: ["-tt", server, vapidCommand],
     },
     { label: "Starting the app", command: "ssh", args: ["-tt", server, startCommand] },
+    // Each build leaves the previous images untagged; without this the server's disk fills over
+    // months. Dangling ones only, never `--all`: an off profile's images stay for its next start.
+    {
+      label: "Removing unused images",
+      command: "ssh",
+      args: [server, `${containerProvider(values)} image prune --force`],
+      optional: true,
+    },
     // The engine's user units are linked from the live folder (docs/homelab-engine-jobs.md), so the
     // switch above can rewrite them or add new ones: see the script for what it does.
     { label: "Reloading the engine units", command: "ssh", args: ["-tt", server, unitsCommand] },
@@ -520,22 +578,31 @@ async function run(
   }
 }
 
-/** Checks the working tree and the env file the command line names, and plans the steps. */
-async function prepareDeploy({ envFilePath, allowDirty }: DeployArgs): Promise<DeployStep[]> {
-  await refuseUncommittedChanges(allowDirty)
-  const commit = await readHeadCommit()
+/**
+ * Checks the working tree and the env file the command line names, and plans the steps.
+ *
+ * @param read Reads one env file; replaced in tests.
+ * @param cwd The checkout to read; the current directory by default. A test passes its own.
+ */
+export async function prepareDeploy(
+  { envFilePath, allowDirty }: DeployArgs,
+  read: (path: string) => Promise<Record<string, string>> = readEnvFile,
+  cwd?: string,
+): Promise<DeployStep[]> {
+  await refuseUncommittedChanges(allowDirty, cwd)
+  const commit = await readHeadCommit(cwd)
   if (!commit) log(`No commit found, so the SPA reports no release and no source map is uploaded.`)
   try {
-    return await planFromEnvFile(envFilePath, readEnvFile, commit)
+    return await planFromEnvFile(envFilePath, read, commit)
   } catch (err) {
     throw new Error(describeEnvFileError(err, envFilePath), { cause: err })
   }
 }
 
 /** Runs the last step a deploy owes its server. A failure only warns. */
-async function release(step: DeployStep): Promise<void> {
+async function release(step: DeployStep, runStep: typeof run): Promise<void> {
   try {
-    const code = await run(step)
+    const code = await runStep(step)
     if (code !== 0) error(`Warning: ${step.label} failed (${step.command} exited with ${code})`)
   } catch (err) {
     error(`Warning: ${step.label} failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -545,9 +612,14 @@ async function release(step: DeployStep): Promise<void> {
 /**
  * Runs the steps in order. Resolves with the exit code of the first that fails, or 0. Once a step
  * with an `end` began, SIGHUP, SIGTERM and SIGINT stop the running step, no further one starts and
- * the `end` still runs.
+ * the `end` still runs. An optional step that fails only warns.
+ *
+ * @param runStep Runs one step and resolves with its exit code; replaced in tests.
  */
-async function runSteps(steps: readonly DeployStep[]): Promise<number> {
+export async function runSteps(
+  steps: readonly DeployStep[],
+  runStep: typeof run = run,
+): Promise<number> {
   const signals = ["SIGHUP", "SIGTERM", "SIGINT"] as const
   let running: Deno.ChildProcess | undefined
   let interrupted = false
@@ -569,15 +641,21 @@ async function runSteps(steps: readonly DeployStep[]): Promise<number> {
         for (const signal of signals) Deno.addSignalListener(signal, stop)
       }
       log(`${step.label}...`)
-      code = await run(step, (child) => running = child)
-      if (code !== 0) {
+      code = await runStep(step, (child) => running = child)
+      if (code !== 0 && step.optional && !interrupted) {
+        log(
+          `Warning: ${step.label} failed (${step.command} exited with ${code}). The app runs; ` +
+            `the deploy goes on.`,
+        )
+        code = 0
+      } else if (code !== 0) {
         error(`${step.label} failed (${step.command} exited with ${code})`)
         break
       }
     }
   } finally {
     if (end) {
-      await release(end)
+      await release(end, runStep)
       for (const signal of signals) Deno.removeSignalListener(signal, stop)
     }
   }

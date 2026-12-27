@@ -11,7 +11,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
 | **Set up and run**           |                                                                                                 |
 | `init`                       | Once after cloning: the env file with generated secrets, and the web push keys                  |
-| `dev`                        | Starts Traefik unless one runs, then the whole development stack                                |
+| `dev`                        | Starts Traefik unless one runs, then builds and starts the whole development stack              |
 | `compose`                    | Runs Compose for the project. Refuses a start when a host port it needs is taken               |
 | `proxy:network`              | Creates the shared `proxy` network when it is missing                                           |
 | `proxy:start`                | Starts Traefik on its own. It calls Docker, even under Podman                                   |
@@ -62,11 +62,13 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `test:integration`           | Integration tests against your Postgres and Valkey; one file too (below the table)              |
 | `test:engine-systemd`        | Host only: proves engine runs on the real systemd user manager ([guide](engine-runs.md))        |
 | `test:runtimes` | Tests the API, worker and website on Deno, Node and Bun against a running Postgres and Valkey |
+| `test:integration:throwaway` | The same, against a Postgres and Valkey of their own, removed when it ends                      |
 | `test:backup`                | Backs a database up and restores it, in containers of its own                                   |
 | `test:files`                 | The file store against a Garage container of its own                                            |
 | `e2e`                        | Browser tests against the stack `dev` started ([guide](browser-tests.md))                       |
 | `e2e:local`                  | The same browser tests against a stack of their own; `e2e/limits.e2e.ts` runs that spec only, `e2e/mpa/site.mpa.ts` a website spec ([busy machine](#one-spec-on-a-busy-machine)) |
 | `screens`                    | Screenshots of one route in two languages, two themes and three widths, signed in as nobody, a user, an operator or an administrator with `--as`, or a page that needs data first with `--setup <name>` ([guide](browser-tests.md#look-at-a-screen)) |
+| `e2e:browser`                | Installs the Chromium of the pinned Playwright; stops a stalled download after ten minutes      |
 | `e2e:report`                 | Opens the report of the last browser test run                                                   |
 | `load`, `load:group`         | Load tests against the local stack ([capacity](capacity.md))                                    |
 | `hooks:install`              | Turns on `.githooks/pre-push` in every worktree: it refuses a push that fails its check         |
@@ -85,6 +87,8 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `website:numbers`            | Rewrites `apps/mpa/numbers.json`, the website's counts of runs, merged PRs and their cost, read only ([guide](website-numbers.md)) |
 | `website:numbers-issue`      | Opens this week's issue to refresh those numbers, or updates the open one ([guide](website-numbers.md#the-weekly-issue)) |
 | `lighthouse`                 | Measures the built website against its Lighthouse budget                                        |
+| `android:build`              | Builds the Android app's debug APK ([guide](android.md))                                       |
+| `ios:build`                  | Builds the iOS app for the simulator, on macOS with Xcode ([guide](ios.md))                     |
 | **Operate**                  |                                                                                                 |
 | `deploy`                     | Copies the production files to the server and starts them ([deploy](deploy.md))                 |
 | `deploy:migrate`             | A step of `deploy`, on the server: applies migrations before the new files go live             |
@@ -92,6 +96,8 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `operator:create`            | Creates an administrator without mail ([access](operator-access.md#the-first-operator))         |
 | `blog:cover` | Generates a post's SVG cover and link preview card from a slug and scene |
 | `blog:social` | Prints a Seed post's LinkedIn, Telegram and X copy by slug |
+| `signals`                    | Writes the day's scrubbed signals to `.signals/<date>/` ([guide](self-improving.md))            |
+| `signals:notify`             | Sends one notice, `--title` and `--body`, through `SIGNALS_NOTIFY` ([guide](self-improving.md#tell-the-owner)) |
 | `linkedin:sign-in` | Signs in to LinkedIn and prints the env lines the worker posts with ([blog](blog.md#linkedin)) |
 | `subscribers:send`           | Queues an issue for a mailing list, in the worker container ([below](#mailing-list-issues))     |
 | `env:encrypt`, `env:decrypt` | Encrypts or decrypts the env files ([below](#env-files))                                        |
@@ -109,8 +115,17 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `demo-video:security`        | Records the `/security` video into `media/security`                                             |
 | `demo-video:digest`          | Records the `/how-it-works/digest` video into `media/digest`                                    |
 | `demo-video:queue`           | Records the `/how-it-works/queue` video into `media/queue`                                      |
+| `video:cut`                  | Cuts a talking-head recording into a long cut, one Short and drafts ([guide](video.md))         |
+| `video:send`                 | Sends a cut's video, Short and texts to a blog post as a draft ([guide](video.md))               |
+| `video:test`                 | Runs `video:cut` end to end on a generated clip; needs ffmpeg ([guide](video.md))               |
 | `deps:check`, `deps:update`  | Lists outdated dependencies, or updates them one by one                                         |
+| `agent-bench`                | Runs a standard task with a fresh agent and records its cost ([bench](../bench/README.md))       |
 | `update:ubuntu`              | Upgrades the packages of an Ubuntu server, with `sudo`                                          |
+
+`init` generates these secrets (`SECRETS` in `infra/scripts/init.ts`): `KV_PASSWORD`,
+`S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `GARAGE_RPC_SECRET`, `GRAFANA_PASS`,
+`AUTH_COOKIE_SECRET`, `AUTH_PEPPER`, `SEED_PASSWORD`, `GLITCHTIP_DB_PASS`, `GLITCHTIP_SECRET_KEY`
+and `GLITCHTIP_ADMIN_PASSWORD`.
 
 `check`, `e2e`, `e2e:local`, `screens` and `lighthouse` run through `infra/scripts/heavy.sh`. On
 a machine with the owner's dotfiles tools, it waits for a slot of their `heavy.sh`, so parallel
@@ -212,6 +227,27 @@ Each app also has tasks of its own, in its `deno.json`. Run one from the root wi
 `deno task --cwd apps/<app> <task>`. The website's `og` task draws its Open Graph cards, and its
 `screenshots` task takes the panel's screenshots for the home page
 ([how](../apps/mpa/screenshots/README.md)).
+
+## Trying a library change before its release
+
+A change to `spy4x/preact-components` can run in Seed before it is published, from a checkout of
+that repository linked into Seed's workspace:
+
+1. In Seed's root `deno.jsonc`, add `"links": ["/path/to/preact-components"]`. Link the checkout's
+   root, not its package folders: with a package folder, the Vite plugin's resolver
+   (`@deno/loader` 0.5.0) looks for the package's files one folder too high and the build fails
+   with `Could not load … client.ts`.
+2. Set every `@spy4x/preact-*` version in Seed to the checkout's version (the `version` in its
+   `ui/deno.json`): the `jsr:` imports in `deno.jsonc` and the lint plugin in `apps/mpa/deno.json`
+   and `libs/ui/deno.json`. Deno ignores a link whose version does not match.
+3. Run the task you are trying, such as `deno task mpa:build` and `deno task mpa:start`. The
+   build then reads the checkout's files.
+4. Undo all three edits before you commit, and restore `deno.lock` with
+   `git checkout -- deno.lock`.
+
+The website's `npmFileIds` plugin (`apps/mpa/npm-file-ids.ts`) keeps one copy of preact and the
+signals on the server while a checkout is linked. Without it the server bundle holds two copies of
+`@preact/signals`, and pages fail with `Cycle detected`.
 
 ## The smoke set
 

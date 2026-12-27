@@ -1,8 +1,8 @@
-import { ATTACHMENT_UPLOAD_BUDGET } from "@domain/notes"
+import { ATTACHMENT_UPLOAD_BUDGET } from "@domain/attachments"
 import { CONTACT_MESSAGES_PER_IP } from "../middlewares/contact-rate-limit.ts"
 import { OPERATION_BUDGET, type OperationBudget } from "../middlewares/operation-rate-limits.ts"
 import { processEnv } from "@spy4x/platform/server/process"
-import { isSpaOn, readApiEnv } from "./config-env.ts"
+import { isSpaOn, readApiEnv, vapidKeysPath } from "./config-env.ts"
 import { isDemoMode } from "@server/auth/demo-accounts.ts"
 import type { SignUpMode } from "./sign-up-gate.ts"
 import { readNotesSetup } from "@server/notes/setup.ts"
@@ -28,7 +28,7 @@ export class Config {
   authCookieSecret = env.AUTH_COOKIE_SECRET
   authPepper = env.AUTH_PEPPER
   devEmail = env.DEV_EMAIL
-  vapidKeysPath = "./vapid.json"
+  vapidKeysPath = vapidKeysPath(env)
   errorReportDsn = env.ERROR_REPORT_DSN
   /** The client id and secret of each sign-in provider; one without both is off. */
   oauth = {
@@ -48,7 +48,7 @@ export class Config {
   spa = isSpaOn(env)
   /** The notes example: on unless `NOTES=false` (`readNotesSetup`); off, nothing serves notes. */
   notes = readNotesSetup(processEnv)
-  /** What one person may upload to note attachments per hour (docs/files.md, "Upload budget"). */
+  /** What one person may upload to attachments and pictures per hour (docs/files.md, "Upload budget"). */
   attachmentUploadBudget = {
     files: wholeNumber(
       "ATTACHMENT_UPLOAD_FILES_PER_HOUR",

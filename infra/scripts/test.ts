@@ -54,6 +54,7 @@ export const GROUPS: TestGroup[] = [
       `apps/admin/src`,
       `apps/worker`,
       `apps/healthcheck.test.ts`,
+      `bench`,
       `libs`,
       `e2e/fixtures`,
     ],
@@ -252,11 +253,12 @@ export const GROUPS: TestGroup[] = [
       `tests/compose-runtime.test.ts`,
       `tests/compose-deno-dir.test.ts`,
       `tests/compose-profiles.test.ts`,
+      `tests/compose-images.test.ts`,
     ],
   },
   {
     flags: [
-      `--allow-read=infra/compose,infra/postgres,infra/ci/tools.dockerfile,infra/envs/.env.example,infra/scripts/e2e-local.sh,tests/engine-systemd/proof.sh,.woodpecker/ci.yml,.woodpecker/ci-browser.yml,docs/handoff.md,docs/woodpecker-ci-setup.md`,
+      `--allow-read=infra/compose,infra/postgres,infra/ci/tools.dockerfile,infra/envs/.env.example,infra/scripts/e2e-local.sh,tests/engine-systemd/proof.sh,.woodpecker/ci.yml,.woodpecker/ci-browser.yml,.woodpecker/ci-browser.yml,docs/handoff.md,docs/woodpecker-ci-setup.md`,
     ],
     paths: [`tests/compose-postgres.test.ts`],
   },
@@ -276,6 +278,12 @@ export const GROUPS: TestGroup[] = [
   },
   // Starts the browser tests' proxy between two servers of its own.
   {
+    flags: [
+      `--allow-read=apps/android/capacitor.config.json,apps/ios/capacitor.config.json,apps/ios/ios/App/App/Info.plist`,
+    ],
+    paths: [`tests/ios-app.test.ts`],
+  },
+  {
     flags: [`--allow-net=127.0.0.1`, `--allow-read`, `--allow-run=deno`],
     paths: [`tests/e2e-proxy.test.ts`],
   },
@@ -292,15 +300,22 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=docs`],
     paths: [`tests/docs-map.test.ts`],
   },
+  {
+    flags: [`--allow-read=infra/agents`],
+    paths: [`tests/self-improve-brief.test.ts`],
+  },
   // infra/scripts' tests, with the reads its host scripts need and the docs their tasks name.
   {
     flags: [
-      `--allow-read=infra/envs,infra/compose/compose.shared.yml,deno.jsonc,tests,libs/server/engine-queue/lead-brief.md,libs/server/engine-lessons/retro-brief.md,infra/systemd,docs`,
+      `--allow-read=infra/envs,infra/compose/compose.shared.yml,deno.jsonc,tests,libs/server/engine-queue/lead-brief.md,libs/server/engine-lessons/retro-brief.md,infra/systemd,docs,infra/scripts/init.ts`,
       `--allow-write=tests`,
       `--allow-run=git`,
+      // vapid-keys-create.test.ts sets umask 022 so a file mode the code forgot shows up.
+      `--allow-sys=umask`,
     ],
     paths: [`infra/scripts`],
     ignore: [
+      `infra/scripts/video-cut-flow.test.ts`,
       `infra/scripts/engine-mirror.test.ts`,
       `infra/scripts/engine-import.test.ts`,
       `infra/scripts/engine-unit-failed.test.ts`,
@@ -454,7 +469,7 @@ export const GROUPS: TestGroup[] = [
   },
   {
     flags: [
-      `--allow-read=.woodpecker,e2e,docs/browser-tests.md,docs/woodpecker-ci-setup.md,Dockerfile.base,apps/api/dockerfile,apps/admin/dockerfile.prod,apps/spa/dockerfile.prod,apps/mpa/dockerfile.prod`,
+      `--allow-read=.woodpecker,e2e,docs/browser-tests.md,docs/woodpecker-ci-setup.md,Dockerfile.base,apps/api/dockerfile,apps/admin/dockerfile.prod,apps/spa/dockerfile.prod,apps/mpa/dockerfile.prod,deno.jsonc`,
     ],
     paths: [`tests/ci-browser-tests.test.ts`],
   },
@@ -478,8 +493,11 @@ export const GROUPS: TestGroup[] = [
   },
   // Reads every file git tracks, for the product's old name.
   { flags: [`--allow-read=.`, `--allow-run=git`], paths: [`tests/no-old-name.test.ts`] },
+  // Reads every TypeScript file git tracks, which `git ls-files` lists.
   { flags: [`--allow-read=apps,libs,e2e`], paths: [`tests/no-issue-numbers-in-comments.test.ts`] },
   // Reads the list of files git tracks, for a Playwright configuration nobody listed.
+  { flags: [`--allow-read=e2e`], paths: [`tests/e2e-run-scripts.test.ts`] },
+  { flags: [`--allow-read=e2e`], paths: [`tests/e2e-spec-location.test.ts`] },
   {
     flags: [`--allow-read=.`, `--allow-env`, `--allow-sys`, `--allow-run=git`],
     paths: [`tests/playwright-retries.test.ts`],
@@ -544,8 +562,15 @@ export function groupOf(path: string): TestGroup | undefined {
   )
 }
 
-/** Test files that tasks of their own run: `test:integration` and `test:files`. */
-export const ELSEWHERE = [`tests/integration`, `tests/files`]
+/**
+ * Test files that tasks of their own run: `test:integration`, `test:files`, and `video:test`, which
+ * needs ffmpeg (CI step `video`).
+ */
+export const ELSEWHERE = [
+  `tests/integration`,
+  `tests/files`,
+  `infra/scripts/video-cut-flow.test.ts`,
+]
 
 /** The files among `files` that no group tests and no other task runs. */
 export function ungrouped(files: string[]): string[] {
@@ -772,6 +797,14 @@ export function failuresOf(output: string): string {
 }
 
 /**
+ * The locale every test run gets, whatever the machine's, so a test that formats through the
+ * default locale sees the same result everywhere. CI's image sets no locale: `Intl` formats as
+ * `en-US` there already, and this only turns its `navigator.language` from `en-US-u-va-posix`
+ * into `en-US`. The image lacks this locale, so a shell a test starts may warn about it on stderr.
+ */
+export const LOCALE_ENV = { LANG: `en_US.UTF-8`, LC_ALL: `en_US.UTF-8` }
+
+/**
  * The names of the tests `deno test` output reports as running for long and never as finished.
  * Deno's warning names no file, so a name stays listed until it has as many results as warnings of
  * one age, the last of them after its last warning. A result in milliseconds is a quick namesake's.
@@ -861,7 +894,7 @@ export async function runGroup(
   const started = performance.now()
   const child = new Deno.Command(`timeout`, {
     args: [`-s`, `KILL`, String(seconds), `deno`, ...args],
-    env: integration ? { ENV: `test` } : capture ? runEnv() : undefined,
+    env: { ...LOCALE_ENV, ...(integration ? { ENV: `test` } : capture ? runEnv() : {}) },
     stdin: `inherit`,
     stdout: mode === `integration` ? `inherit` : `piped`,
     stderr: capture ? `piped` : `inherit`,
@@ -928,8 +961,32 @@ async function pool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]>
   return results
 }
 
-/** The `deno test` flags that take their value as the next argument (`--filter held`). */
-const VALUE_FLAGS = [`--filter`, `--reporter`, `--junit-path`, `--seed`]
+/**
+ * `deno test` flags whose value may come as the next argument (`--filter held`). Flags whose value
+ * Deno takes only joined (`--ignore=…`, `--coverage=…`) are left out: Deno reads the next argument
+ * after them as a path.
+ */
+const VALUE_FLAGS = new Set([
+  `--filter`,
+  `--reporter`,
+  `--junit-path`,
+  `--seed`,
+  `--config`,
+  `-c`,
+  `--import-map`,
+  `--lock`,
+  `--location`,
+  `--cert`,
+  `--ext`,
+  `--shard`,
+  `--retry`,
+  `--repeats`,
+  `--related`,
+  `--coverage-threshold`,
+  `--preload`,
+  `--require`,
+  `--conditions`,
+])
 
 /**
  * Splits a task's arguments into the flags for `deno test` and the paths to run. An argument that
@@ -942,7 +999,7 @@ export function splitArgs(args: string[]): { flags: string[]; paths: string[] } 
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]
     if (!arg.startsWith(`-`)) paths.push(arg)
-    else if (VALUE_FLAGS.includes(arg) && index + 1 < args.length) {
+    else if (VALUE_FLAGS.has(arg) && index + 1 < args.length) {
       flags.push(arg, args[++index])
     } else flags.push(arg)
   }

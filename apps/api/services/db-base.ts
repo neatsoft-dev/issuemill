@@ -1,5 +1,5 @@
 import type postgres from "postgres"
-import type { AttachmentUploadBudget } from "@domain/notes"
+import type { AttachmentUploadBudget } from "@domain/attachments"
 import type { GroupChangesReader } from "@domain/groups"
 import {
   anyPicture,
@@ -44,7 +44,9 @@ import { tagPortable } from "@server/tags/tag-portable.ts"
 import { noteMovable } from "@server/notes/note-movable.ts"
 import { tagMovable } from "@server/tags/tag-movable.ts"
 import { PostgresTagRepository } from "@server/tags/postgres-tag-repository.ts"
-import { PostgresAttachmentRepository } from "@server/notes/postgres-attachment-repository.ts"
+import { PostgresAttachmentRepository } from "@server/attachments/postgres-attachment-repository.ts"
+import type { AttachmentKind } from "@server/attachments/kind.ts"
+import { attachmentKinds } from "@server/attachments/registry.ts"
 import { PostgresNoteRepository } from "@server/notes/postgres-note-repository.ts"
 import { PostgresNoteOverview } from "@server/notes/note-overview.ts"
 import { PostgresBillingRepository } from "@server/billing/postgres-billing-repository.ts"
@@ -106,7 +108,11 @@ import {
 } from "@server/auth/passkeys.ts"
 import { markOnboarding, readOnboarding } from "@server/auth/onboarding.ts"
 import { preferencesStore, recordFirstDevice } from "@server/auth/preferences.ts"
+import { readWeeklyDigest, saveWeeklyDigest } from "@server/notifications/weekly-digest.ts"
+import type { WeeklyDigestSetting, WeeklyDigestState } from "@domain/notifications"
 import { type ApiTokenRows, apiTokenRows } from "@server/api-tokens/api-tokens.ts"
+import { type BlogUploadTokenRows, blogUploadTokenRows } from "@server/blog/upload-tokens.ts"
+import { type PostVideoRows, postVideoRows } from "@server/blog/post-videos.ts"
 import {
   enqueuePasswordResetCodeMail,
   enqueuePasswordResetMail,
@@ -205,10 +211,10 @@ function switched<T>(notes: NotesSetup, aggregates: readonly T[], notesOwn: read
 
 /**
  * The aggregates a group's export file holds and an import writes: with the notes off
- * (`NOTES=false`), not notes or tags. An import skips the parts of the ones left out.
+ * (`NOTES=false`), not notes; tags stay. An import skips the parts of the ones left out.
  */
 export function portableAggregatesOf(notes: NotesSetup): readonly PortableAggregate[] {
-  return switched(notes, PORTABLE_AGGREGATES, [tagPortable, notePortable])
+  return switched(notes, PORTABLE_AGGREGATES, [notePortable])
 }
 
 /**
@@ -217,14 +223,14 @@ export function portableAggregatesOf(notes: NotesSetup): readonly PortableAggreg
  */
 export const CHANGES_AGGREGATES: readonly ChangesAggregate[] = [tagChanges, noteChanges]
 
-/** The aggregates the changes pull reads: with the notes off (`NOTES=false`), not notes or tags. */
+/** The aggregates the changes pull reads: with the notes off (`NOTES=false`), tags but no notes. */
 export function changesAggregatesOf(notes: NotesSetup): readonly ChangesAggregate[] {
-  return switched(notes, CHANGES_AGGREGATES, [tagChanges, noteChanges])
+  return switched(notes, CHANGES_AGGREGATES, [noteChanges])
 }
 
-/** The aggregates a group's data move moves: with the notes off, not notes or tags. */
+/** The aggregates a group's data move moves: with the notes off, not notes; tags stay. */
 export function movableAggregatesOf(notes: NotesSetup): readonly MovableAggregate[] {
-  return switched(notes, MOVABLE_AGGREGATES, [tagMovable, noteMovable])
+  return switched(notes, MOVABLE_AGGREGATES, [noteMovable])
 }
 
 /** A cache that stores nothing: every read goes to the database. */
@@ -366,8 +372,14 @@ export class AppDbBase extends DbServiceBase {
     return new PostgresTagRepository(this.sql)
   }
 
-  get attachment(): PostgresAttachmentRepository {
-    return new PostgresAttachmentRepository(this.sql)
+  /**
+   * The attachments of the kind named `name`, one of `kinds` (`attachmentKinds`), whose files the
+   * group's caps count together. Built per access, like `note`. Throws for a kind not in `kinds`.
+   */
+  attachments(kinds: readonly AttachmentKind[], name: string): PostgresAttachmentRepository {
+    const kind = kinds.find((candidate) => candidate.name === name)
+    if (!kind) throw new Error(`No attachment kind ${name}`)
+    return new PostgresAttachmentRepository(this.sql, kind, kinds)
   }
 
   /** Each group's subscription and customer. Built per access, like `group`. */
@@ -416,6 +428,19 @@ export class AppDbBase extends DbServiceBase {
   /** App credentials (`@server/api-tokens/app-credentials.ts`). Built per access, like `apiTokens`. */
   get appCredentials(): AppCredentialsRows {
     return appCredentialsRows(this.sql)
+  }
+
+  /**
+   * Blog upload tokens (`@server/blog/upload-tokens.ts`). Built per access, like `apiTokens`, so a
+   * password change revokes them in its own transaction.
+   */
+  get blogUploadTokens(): BlogUploadTokenRows {
+    return blogUploadTokenRows(this.sql)
+  }
+
+  /** A blog post's video and Short and their uploads (`@server/blog/post-videos.ts`). */
+  get postVideos(): PostVideoRows {
+    return postVideoRows(this.sql)
   }
 
   /**
@@ -631,6 +656,16 @@ export class AppDbBase extends DbServiceBase {
     }
   }
 
+  /** A person's weekly digest setting (`@server/notifications/weekly-digest.ts`). Built per access. */
+  get weeklyDigest() {
+    const sql = this.sql
+    return {
+      read: (userId: number): Promise<WeeklyDigestState> => readWeeklyDigest(sql, userId),
+      save: (userId: number, setting: WeeklyDigestSetting): Promise<WeeklyDigestState> =>
+        saveWeeklyDigest(sql, userId, setting),
+    }
+  }
+
   /**
    * Profile pictures (`@server/auth/profile-pictures.ts`) and their signed uploads in the
    * ledger every feature shares (`@server/files/upload-ledger.ts`). Built per access, like `group`,
@@ -644,6 +679,10 @@ export class AppDbBase extends DbServiceBase {
       reserve: (upload: LedgerUpload, budget: AttachmentUploadBudget) =>
         reserveUpload(sql, upload, budget),
       claim: (id: string, userId: number) => settleUpload(sql, id, userId, `picture`),
+      /** Forgets a queued deletion once its object is gone. */
+      forgetDeletion: async (objectKey: string): Promise<void> => {
+        await sql`DELETE FROM file_deletions WHERE object_key = ${objectKey}`
+      },
       release: async (id: string, userId: number): Promise<void> => {
         await settleUpload(sql, id, userId, `picture`)
       },
@@ -709,7 +748,7 @@ export class AppDbBase extends DbServiceBase {
 
   /** The operator area's group reads and actions (`@server/groups/admin-groups.ts`). */
   get adminGroups(): ReturnType<typeof adminGroupRows> {
-    return adminGroupRows(this.sql)
+    return adminGroupRows(this.sql, attachmentKinds(this.notes))
   }
 
   /**

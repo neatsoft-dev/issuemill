@@ -30,7 +30,7 @@ const KV_PASSWORD = "integration-test-only-valkey-password"
 const PEPPER = "integration-test-only-pepper-0123456789"
 const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
 
-/** A database schema of its own, a fake Valkey behind the API's real `RedisKvStore`, and an app. */
+/** A database of its own, a fake Valkey behind the API's real `RedisKvStore`, and an app. */
 async function withValkeyApp(
   body: (fixture: {
     sql: postgres.Sql

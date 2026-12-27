@@ -111,6 +111,12 @@ export interface OverviewScreenProps {
    * named by the `app` catalog key of its name.
    */
   layout: readonly (LayoutEntry & { titleKey: string })[]
+  /**
+   * The person's stored layout has not been read yet, so `widgets` follow the default order. It
+   * changes nothing a person sees: the page's `data-layout` reads `loading` until then, else
+   * `ready`, so a browser test can wait for the real page after a reload.
+   */
+  layoutLoading?: boolean
   customising: boolean
   onCustomise: () => void
   onCloseCustomise: () => void
@@ -132,6 +138,12 @@ export interface OverviewScreenProps {
   choosePlanHref?: string | null
   /** `data-e2e` of the range picker's button, so the page's `d` key can open it. */
   rangeDataE2E?: string
+  /**
+   * Whether the page's single keys (`d` for the range, `c` for Customise) work: the app passes its
+   * single-keys setting and binds them. Only then does the range's button show `d` and the menu's
+   * Customise `c`. Left out, no key is shown.
+   */
+  singleKeys?: boolean
   navigate?: Navigate
   /**
    * Drawn right under the page header, above everything else: the app's first steps, when the
@@ -218,13 +230,35 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
       page.current.querySelector<HTMLElement>("[data-e2e=overview-all-hidden-customise]")
     next?.focus()
   }, [props.widgets.length])
+  // When the Customise dialog closes (Done, the ✕ or Escape), the dialog puts focus back where it
+  // was when it opened. Two cases need help: the "All widgets are hidden" card's button opened it
+  // (focus goes back to that button while it is still there), and that button is gone by the time
+  // the dialog closes, which leaves focus on the body (it goes to More actions instead). Opened
+  // any other way (More actions, the palette, a hotkey), the dialog's own restore stands.
+  const opener = useRef<HTMLElement | null>(null)
+  const wasCustomising = useRef(props.customising)
+  useEffect(() => {
+    const closed = wasCustomising.current && !props.customising
+    wasCustomising.current = props.customising
+    if (!closed || !page.current) return
+    const from = opener.current
+    opener.current = null
+    if (from?.isConnected) return from.focus()
+    const { activeElement, body } = page.current.ownerDocument
+    if (activeElement && activeElement !== body) return
+    page.current.querySelector<HTMLElement>("[data-e2e=overview-menu]")?.focus()
+  }, [props.customising])
   const t = useAppText()
   const hide = (id: string) => {
     hidden.current = props.widgets.findIndex((widget) => widget.id === id)
     props.onHide(id)
   }
   return (
-    <div ref={page}>
+    <div
+      ref={page}
+      data-e2e="overview"
+      data-layout={group && !props.layoutLoading ? `ready` : `loading`}
+    >
       <Stack gap="xl">
         <PageHeader
           title={t.t(`OverviewScreen.title`)}
@@ -234,7 +268,11 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
           menuDataE2E="overview-menu"
           menu={group && !noWidgets && (
             <>
-              <DropdownItem onClick={props.onCustomise} dataE2E="overview-customise">
+              <DropdownItem
+                onClick={props.onCustomise}
+                keyshortcuts={props.singleKeys ? [`c`] : undefined}
+                dataE2E="overview-customise"
+              >
                 {t.t(`OverviewScreen.customise`)}
               </DropdownItem>
               <DropdownItem onClick={props.onResetLayout} dataE2E="overview-reset">
@@ -295,6 +333,7 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
                 now={props.now}
                 onRangeChange={props.onRangeChange}
                 dataE2E={props.rangeDataE2E}
+                singleKeys={props.singleKeys}
               />
               {props.emptyGroup && (
                 <Card data-e2e="overview-empty-group">
@@ -331,7 +370,10 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
                         <Button
                           variant="outline"
                           class="min-h-11 sm:min-h-9"
-                          onClick={props.onCustomise}
+                          onClick={(event: MouseEvent) => {
+                            opener.current = event.currentTarget as HTMLElement
+                            props.onCustomise()
+                          }}
                           data-e2e="overview-all-hidden-customise"
                         >
                           {t.t(`OverviewScreen.customise`)}
@@ -407,6 +449,8 @@ export interface OverviewRangeRowProps {
   onRangeChange: (choice: DateRangeChoice) => void
   /** `data-e2e` of the picker's button. Defaults to `"overview-range"`. */
   dataE2E?: string
+  /** Whether the app binds `d` to open the picker; only then does its button show `d`. */
+  singleKeys?: boolean
 }
 
 /**
@@ -433,6 +477,7 @@ export function OverviewRangeRow(props: OverviewRangeRowProps): JSX.Element {
         }))}
         timeZone={props.timeZone}
         now={props.now}
+        keyshortcuts={props.singleKeys ? [`d`] : undefined}
         onChange={(range, chosen) => props.onRangeChange({ range, preset: chosen })}
         formatRange={() =>
           preset && preset.preset !== "custom"

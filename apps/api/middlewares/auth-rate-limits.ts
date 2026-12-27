@@ -81,14 +81,16 @@ export const SIGN_UP_CODE_MAILS_PER_CLIENT = 3
 /**
  * Sign-up code mails all clients together may have sent to one address per
  * {@link SIGN_UP_CODE_WINDOW_MS}, so many networks together still cannot flood an inbox. Higher
- * than {@link SIGN_UP_CODE_MAILS_PER_CLIENT}, so a stranger needs several networks to reach it.
+ * than {@link SIGN_UP_CODE_MAILS_PER_CLIENT}, so a stranger needs several networks to reach it. A
+ * new code for a waiting sign-up may still go past it, from
+ * {@link SIGN_UP_RESEND_RESERVE_PER_REQUEST}.
  */
 export const SIGN_UP_CODE_MAILS_PER_ADDRESS = 10
 
 /** The window of both sign-up code budgets: one hour. */
 export const SIGN_UP_CODE_WINDOW_MS = 60 * 60_000
 
-/** The store prefix of both sign-up code budgets. */
+/** The store prefix of both sign-up code budgets and of each request's resend reserve. */
 export const SIGN_UP_CODE_STORE = `ratelimit-sign-up-code`
 
 /**
@@ -101,6 +103,23 @@ export async function signUpCodeBudgetKeys(
 ): Promise<{ address: string; client: string }> {
   const hash = await sha256Hex(email)
   return { address: `auth-sign-up-code:${hash}`, client: `auth-sign-up-code:${hash}:${client}` }
+}
+
+/**
+ * New codes one waiting sign-up request may still be sent per {@link SIGN_UP_CODE_WINDOW_MS} once
+ * its address's {@link SIGN_UP_CODE_MAILS_PER_ADDRESS} is spent, so strangers on many networks
+ * cannot leave the owner who signed up first without a new code. Only the browser holding the
+ * request's signed cookie asks for one, so no stranger can spend another request's reserve. A new
+ * sign-up never spends it.
+ */
+export const SIGN_UP_RESEND_RESERVE_PER_REQUEST = 1
+
+/**
+ * The key of one sign-up request's {@link SIGN_UP_RESEND_RESERVE_PER_REQUEST}, in
+ * {@link SIGN_UP_CODE_STORE}: a hash of the request's id.
+ */
+export async function signUpResendReserveKey(requestId: string): Promise<string> {
+  return `auth-sign-up-resend:${await sha256Hex(requestId)}`
 }
 
 /**
@@ -172,10 +191,19 @@ export const EMAIL_CHANGE_MAILS_PER_ADDRESS = 3
 export const EMAIL_CHANGE_ADDRESS_WINDOW_MS = 60 * 60_000
 
 /**
- * Password sign-ins one device may try per {@link DEVICE_SIGN_IN_WINDOW_MS}: a browser whose device
- * cookie (`services/sign-in-device.ts`) names the login it signs in to and that login's current
- * password. It spends this budget instead of the strict one per address, so strangers cannot run it
- * out; its wrong passwords count on a lock of the device's own.
+ * How many times `settings.limit` one operator's thumbnail budget holds. A page of a group's files
+ * asks for up to 25 tiles at once, so paging through images would run the normal budget out and
+ * refuse every other admin action for the rest of the window.
+ */
+export const THUMBNAIL_LIMIT_FACTOR = 10
+
+/**
+ * Password sign-ins one login's devices may try together per {@link DEVICE_SIGN_IN_WINDOW_MS}: a
+ * browser whose device cookie (`services/sign-in-device.ts`) names the login it signs in to and that
+ * login's current password. It spends this budget instead of the strict one per address, so
+ * strangers cannot run it out; its wrong passwords count on a lock of the device's own. The budget
+ * is the login's, not the device's: each right password mints a new cookie, so a budget per device
+ * would let an account mint cookies for itself and check passwords without bound.
  */
 export const DEVICE_SIGN_IN_ATTEMPTS = 10
 
@@ -185,20 +213,13 @@ export const DEVICE_SIGN_IN_WINDOW_MS = 15 * 60_000
 /** The store prefix of {@link DEVICE_SIGN_IN_ATTEMPTS}. */
 export const DEVICE_SIGN_IN_STORE = `ratelimit-device`
 
-/**
- * How many times `settings.limit` one operator's thumbnail budget holds. A page of a group's files
- * asks for up to 25 tiles at once, so paging through images would run the normal budget out and
- * refuse every other admin action for the rest of the window.
- */
-export const THUMBNAIL_LIMIT_FACTOR = 10
-
 /** The rate limits the auth routes mount. Each one answers 429 with `Retry-After` when spent. */
 export interface AuthRateLimits {
   /**
    * Strict limit per client IP, for sign-in, sign-up, asking for a reset code and using one, where
    * no user is known yet. A password sign-in runs it from its handler, and only when the request
-   * has no device cookie for its login (`deviceSignIn`). A sign-in with Google or GitHub spends one attempt when the provider
-   * sends the browser back, and a second one when the person then confirms a new account;
+   * has no device cookie for its login (`deviceSignIn`). A sign-in with Google or GitHub spends one
+   * attempt when the provider sends the browser back, and a second one when the person then confirms a new account;
    * leaving for the provider spends the normal limit.
    */
   strictByIp: MiddlewareHandler<APIContext>
@@ -220,12 +241,13 @@ export interface AuthRateLimits {
    */
   guestStart(c: Context<APIContext>): Promise<RateLimitDecision>
   /**
-   * Spends one of the device's {@link DEVICE_SIGN_IN_ATTEMPTS} password sign-ins and says whether
-   * it was allowed. `password/check` calls it instead of `strictByIp` once the request's device
-   * cookie names its login. Refuses the same way as `emailCodeByAddress` when the store fails: this
-   * budget stands between a stolen cookie and the password.
+   * Spends one of the login's {@link DEVICE_SIGN_IN_ATTEMPTS} password sign-ins from its devices
+   * and says whether it was allowed; `loginKey` is the login's `passwordFailureSubject`, which every
+   * device of the login shares. `password/check` calls it instead of `strictByIp` once the request's
+   * device cookie names its login. Refuses the same way as `emailCodeByAddress` when the store
+   * fails: this budget stands between a stolen cookie and the password.
    */
-  deviceSignIn(deviceId: string): Promise<RateLimitDecision>
+  deviceSignIn(loginKey: string): Promise<RateLimitDecision>
   /** Normal limit per signed-in user, else per client IP, for every other auth route. */
   normal: MiddlewareHandler<APIContext>
   /**
@@ -261,6 +283,14 @@ export interface AuthRateLimits {
    * `emailCodeByAddress` when the store fails.
    */
   signUpCode(c: Context<APIContext>, email: string): Promise<RateLimitDecision>
+  /**
+   * Spends what a new code for the waiting sign-up `requestId` costs, and says whether it is
+   * allowed. First the client's share, as `signUpCode` does: refused there, nothing else is
+   * spent. Then the address's total; refused there, one of the request's own
+   * {@link SIGN_UP_RESEND_RESERVE_PER_REQUEST}. Refused by both, it waits for whichever frees
+   * first. Refuses the same way as `emailCodeByAddress` when the store fails.
+   */
+  signUpResend(c: Context<APIContext>, email: string, requestId: string): Promise<RateLimitDecision>
   /**
    * Spends one of the client's {@link SIGN_IN_CODE_MAILS_PER_CLIENT} sign-in codes to the address,
    * then one of the address's {@link SIGN_IN_CODE_MAILS_PER_ADDRESS}, as `signUpCode` does, and
@@ -326,8 +356,8 @@ export interface AuthRateLimitSettings {
  *
  * Shared budgets, on purpose: sign-in, sign-up and both halves of a password reset from one IP
  * spend one strict budget, since each guesses or probes an account. The one exception is a
- * password sign-in from a browser whose device cookie names the login: it spends that device's
- * budget (`deviceSignIn`) instead, and that device's lock in place of the lock per name, so a
+ * password sign-in from a browser whose device cookie names the login: it spends that login's
+ * device budget (`deviceSignIn`) instead, and that device's lock in place of the lock per name, so a
  * stranger who shares the owner's address, or knows the owner's name, cannot keep the owner out.
  * Asking for a reset code also
  * spends the client's share of the address's reset mails and the address's reset total
@@ -343,7 +373,15 @@ export interface AuthRateLimitSettings {
  * together still cannot flood it. A sign-up and a new code for one prove nothing yet, so they spend
  * neither of those: they spend the client's share of the address's sign-up mails and the
  * address's sign-up total (`signUpCode`), so a stranger who signs an address up runs out of their
- * own share, not of its owner's. Every other auth route spends one normal budget per user, else
+ * own share, not of its owner's. A new code for a waiting sign-up spends the same two, and once
+ * the total is spent, the request's own reserve (`signUpResend`), so strangers on four networks
+ * cannot keep the owner who signed up first from a new code. A stranger's own sign-ups each have a
+ * reserve too, so the hourly cap on sign-up mails to one address is no longer the total, 10: it
+ * is the total plus one new code per sign-up request alive in that hour. A request alive in it was
+ * made in it, spending the total, or made in the hour before and kept alive into it, so in the
+ * worst case 30 mails reach one address in 60 minutes: the total, 10 reserves of requests from the
+ * hour before and 10 of requests made in it. Each network sends at most three, so 30 takes ten
+ * networks. Every other auth route spends one normal budget per user, else
  * per IP. Each route mounts its limiter after its cross-site check, so a
  * refused cross-site request spends nobody's budget.
  *
@@ -362,9 +400,8 @@ export interface AuthRateLimitSettings {
  * its own address. The trusted proxies are `PROXY_HOSTS`: Traefik and this project's website in
  * the compose stack. Two setups still break this. Behind Cloudflare's proxy, Traefik sets
  * `X-Real-IP` to a Cloudflare address, so users share budgets per Cloudflare edge instead of per
- * client. Behind Pangolin and its newt tunnel, as on the host, no hop carries the client's
- * address, so every visitor shares one budget; the device cookie keeps the owner's own browser out
- * of it (spy4x/ringmaster#77).
+ * client. Behind a tunnel or proxy that passes no client address on, every visitor shares one
+ * budget; the device cookie keeps the owner's own browser out of it (spy4x/seed#1071).
  */
 export function createAuthRateLimits(settings: AuthRateLimitSettings): AuthRateLimits {
   const { windowMs, clock, store } = settings
@@ -397,7 +434,8 @@ export function createAuthRateLimits(settings: AuthRateLimitSettings): AuthRateL
     clock,
   })
   // Both sign-up budgets share one store: a client's share and the whole address's, so a stranger
-  // cannot run the owner's share out, and many strangers together cannot flood the inbox.
+  // cannot run the owner's share out, and many strangers together cannot flood the inbox. Each
+  // waiting request's reserve lives there too, under a key of its own.
   const signUpStore = store(SIGN_UP_CODE_STORE)
   const signUpByClient = createStoreLimiter(signUpStore, {
     windowMs: SIGN_UP_CODE_WINDOW_MS,
@@ -407,6 +445,11 @@ export function createAuthRateLimits(settings: AuthRateLimitSettings): AuthRateL
   const signUpByAddress = createStoreLimiter(signUpStore, {
     windowMs: SIGN_UP_CODE_WINDOW_MS,
     limit: SIGN_UP_CODE_MAILS_PER_ADDRESS,
+    clock,
+  })
+  const signUpReserve = createStoreLimiter(signUpStore, {
+    windowMs: SIGN_UP_CODE_WINDOW_MS,
+    limit: SIGN_UP_RESEND_RESERVE_PER_REQUEST,
     clock,
   })
   // The same two budgets for sign-in codes, in a store of their own.
@@ -433,13 +476,12 @@ export function createAuthRateLimits(settings: AuthRateLimitSettings): AuthRateL
     limit: EMAIL_CHANGE_MAILS_PER_ADDRESS,
     clock,
   })
-  // Keyed by the device id of a verified cookie: only a browser that proved the password has one.
+  // Keyed by the login of a verified device cookie: only a browser that proved the password has one.
   const device = createStoreLimiter(store(DEVICE_SIGN_IN_STORE), {
     windowMs: DEVICE_SIGN_IN_WINDOW_MS,
     limit: DEVICE_SIGN_IN_ATTEMPTS,
     clock,
   })
-  // An hour long, so a script cannot fill the database with empty accounts.
   const guest = createStoreLimiter(store("ratelimit-guest"), {
     windowMs: 60 * 60_000,
     limit: GUEST_STARTS_PER_HOUR,
@@ -502,13 +544,22 @@ export function createAuthRateLimits(settings: AuthRateLimitSettings): AuthRateL
       if (!own.allowed) return own
       return await signUpByAddress.check(keys.address)
     },
+    signUpResend: async (c, email, requestId) => {
+      const keys = await signUpCodeBudgetKeys(email, signUpClient(c))
+      const own = await signUpByClient.check(keys.client)
+      if (!own.allowed) return own
+      const total = await signUpByAddress.check(keys.address)
+      if (total.allowed) return total
+      const reserve = await signUpReserve.check(await signUpResendReserveKey(requestId))
+      return reserve.allowed || reserve.retryAfterMs < total.retryAfterMs ? reserve : total
+    },
     signInCode: async (c, email) => {
       const keys = await signInCodeBudgetKeys(email, signUpClient(c))
       const own = await codeByClient.check(keys.client)
       if (!own.allowed) return own
       return await codeByAddress.check(keys.address)
     },
-    deviceSignIn: async (deviceId) => await device.check(`auth-device:${deviceId}`),
+    deviceSignIn: async (loginKey) => await device.check(`auth-device:${loginKey}`),
     guestStart: async (c) => await guest.check(`auth-guest:${signUpClient(c)}`),
     emailChangeByUser: async (userId) => await emailChange.check(`auth-email-change:${userId}`),
     emailChangeByAddress: async (email) =>

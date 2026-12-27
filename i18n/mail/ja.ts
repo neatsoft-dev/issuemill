@@ -131,6 +131,11 @@ export default {
   "BillingNoticeMail.planWhat":
     "「{group}」の{plan}プランは解約され、<strong>{date}</strong>に終了します。その後、グループは無料プランに切り替わります。",
   "BillingNoticeMail.planNext": "気が変わりましたか？それまでにグループのページで更新できます。",
+  "GiftEndingMail.subject": "ギフトの{plan}プランは{date}に終了します",
+  "GiftEndingMail.what":
+    "「{group}」の{plan}プランは無料のギフトとして提供されており、<strong>{date}</strong>に終了します。",
+  "GiftEndingMail.next":
+    "その後、グループは元のプランに戻ります。グループのページで購読しない限り、無料プランになります。",
   "SubscriberConfirmMail.subject": "{host}の購読を確認してください",
   "SubscriberConfirmMail.asked":
     "このメールアドレスで、{host}からのお知らせの購読が申し込まれました。",
@@ -144,4 +149,24 @@ export default {
   "SubscriberWelcomeMail.unsubscribe": "購読解除",
   "SubscriberIssue.reason": "このメールは、{host}で購読を申し込まれた方にお送りしています。",
   "SubscriberIssue.readPost": "記事を読む",
+  "WeeklyDigestMail.subject": "今週のグループの動き",
+  "WeeklyDigestMail.intro":
+    "前回のまとめ以降に、{host}のあなたのグループでほかのメンバーが行ったことです。",
+  "WeeklyDigestMail.group": "<strong>{group}</strong>：{changes}",
+  "WeeklyDigestMail.created": {
+    "other": "新しいメモ{count}件",
+  },
+  "WeeklyDigestMail.edited": {
+    "other": "編集されたメモ{count}件",
+  },
+  "WeeklyDigestMail.joined": {
+    "other": "新しいメンバー{count}人",
+  },
+  "WeeklyDigestMail.more": {
+    "other": "ほかに{count}件のグループにも動きがありました。",
+  },
+  "WeeklyDigestMail.allGroups": "すべてのグループを見る",
+  "WeeklyDigestMail.why":
+    "このメールは、週次まとめをオンにした方にお送りしています。ワンクリックでオフにできます：",
+  "WeeklyDigestMail.unsubscribe": "週次まとめをオフにする",
 } satisfies Catalog

@@ -61,6 +61,7 @@ const REASONS: Record<ErrorReason, true> = {
   FILE_TOO_LARGE: true,
   FILE_TYPE: true,
   FILES_OFF: true,
+  GIFTED_PLAN: true,
   GROUP_NOT_FOUND: true,
   GROUP_SUBSCRIBED: true,
   GUEST_NEEDS_SIGN_IN_METHOD: true,
@@ -118,7 +119,6 @@ const REASONS: Record<ErrorReason, true> = {
   PRIORITIES_INVALID: true,
   NO_SUBSCRIPTION: true,
   NOT_DRAFT_OR_SCHEDULED: true,
-  NOTE_FULL: true,
   NOTE_NOT_FOUND: true,
   NOTHING_TO_MOVE: true,
   NOTIFICATION_NOT_FOUND: true,
@@ -127,6 +127,7 @@ const REASONS: Record<ErrorReason, true> = {
   "not-recognised": true,
   NOT_SCHEDULED: true,
   ORDER_STALE: true,
+  PARTS_MISSING: true,
   PASSWORD_INVALID: true,
   PASSWORD_LOCKED: true,
   PERIOD_NOT_OFFERED: true,
@@ -144,6 +145,7 @@ const REASONS: Record<ErrorReason, true> = {
   PROJECT_NO_CHECKOUT: true,
   PROVIDER_ERROR: true,
   provider_refused: true,
+  RECORD_FULL: true,
   REQUEST_ORIGIN_INVALID: true,
   result_unknown: true,
   REVISION_NOT_FOUND: true,
@@ -166,6 +168,7 @@ const REASONS: Record<ErrorReason, true> = {
   TAG_LIMIT_REACHED: true,
   TAG_NAME_TAKEN: true,
   TAG_NOT_FOUND: true,
+  TOKEN_ALREADY_REVOKED: true,
   TOKEN_INVALID: true,
   TOKEN_NOT_FOUND: true,
   TOKEN_SCOPE: true,
@@ -184,6 +187,8 @@ const REASONS: Record<ErrorReason, true> = {
   UTM_SOURCE_TAKEN: true,
   validation: true,
   VERSION_CONFLICT: true,
+  VIDEO_NOT_DRAFT: true,
+  VIDEO_NOT_FOUND: true,
 }
 
 describe(`errors`, () => {

@@ -133,7 +133,9 @@ Let's Encrypt checks each host over port 80, so the records must resolve before 
    ```
 
 Mail, billing and the rest are optional. The deploy refuses a file that does not set `ENV=prod`,
-or that keeps a secret from the example or leaves one empty, and names each.
+or that keeps a secret from the example, sets Grafana's built-in password (`GRAFANA_PASS=admin`) or
+leaves a secret empty, and names each. It also refuses `MPA_DOMAIN` without the `mpa` profile in
+`COMPOSE_PROFILES`, and the profile without `MPA_DOMAIN`.
 
 The file stays on your machine. Every deploy copies it to `infra/envs/.env` on the server and
 replaces what is there, so edit it here, never on the server. It holds the only copy of the secrets
@@ -154,19 +156,21 @@ Without one, the API answers 403 with the reason `SIGN_UP_CLOSED`, and no accoun
 who already have an account sign in as before. Guest accounts are off, as with `GUEST_MODE=false`.
 The operator command and the demo seed still make accounts.
 
-Compose passes the same value to the SPA as `SPA_SIGN_UP`, so you set it once. The sign-in page then
-shows neither "New here? Create an account" nor "Try it without an account". A visitor who follows
-an invitation link keeps the link to sign-up.
-
 Signing up uses the invitation up, as accepting it does: the new person joins its group, and a
 one-use invitation admits one account only. An invitation that is used up, revoked or expired, or
 whose group is full, makes no account and answers `SIGN_UP_CLOSED`.
 
-Until [#913](https://github.com/spy4x/seed/issues/913) ships, the sign-up screens send no
-invitation. So for now `invite` closes sign-up to everyone; only the operator command line makes
-accounts.
+Compose passes the same value to the SPA as `SPA_SIGN_UP`, so you set it once. With `invite` the
+sign-in page drops "Create an account" and says sign-up is by invitation, and the sign-up page
+shows that line and the way to sign in instead of a form. A signed-out person who opens an
+invitation link lands on the sign-up page with the invitation in `next`: there the form and the
+provider buttons stay, and every way of signing up sends the invitation's token. The new account
+then opens the app with the invitation's group selected.
 
 Any value other than `open` or `invite` stops the API at start-up with a message naming `SIGN_UP`.
+
+To confirm which mode a running server has, open the admin app's System page: its "API build"
+card shows "Sign-up" as "Open to anyone" or "By invitation only".
 
 ## The first deploy
 

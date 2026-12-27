@@ -20,10 +20,12 @@ A plan with a `yearlyAmount` is sold a year at a time too
 
 A group is on a paid plan while its subscription is trialing or active. It also keeps the plan for
 a grace period after a failed payment ([failed payments](billing-lifecycle.md#failed-payments)).
-A canceled, incomplete or paused subscription puts the group back on Free. An event for a price
-not in the catalog changes nothing: the group keeps the plan it had, even when the event cancels
-the subscription ([unknown prices](billing.md#sell-a-yearly-price)). So before you replace a plan's
-Stripe price, keep the old price in the settings until no subscription bills it.
+A canceled, incomplete or paused subscription puts the group back on Free, whatever price it bills.
+A subscription on a price not in the catalog never gets a paid plan
+([unknown prices](billing.md#sell-a-yearly-price)). A group that already has the plan keeps it, and
+its failed and recovered payments count as on any other price. When you replace a plan's Stripe
+price, keep the old one in the settings while subscriptions still bill it, so their events apply in
+full.
 
 ## Add a plan
 
@@ -105,11 +107,11 @@ says what it needs, and the plan answers.
 | `memberRoles`    | no      | yes    | A member is promoted (`GroupMemberRoleCommand`)              |
 | `maxNotes`       | 10      | no cap | A note is created, or notes move into the group              |
 | `maxMembers`     | 3       | 50     | An invitation is created or accepted                         |
-| `maxAttachments` | 100     | no cap | A note attachment is signed or confirmed: files of all notes |
+| `maxAttachments` | 100     | no cap | An attachment is signed or confirmed: files of every kind     |
 | `storageBytes`   | 200 MiB | 10 GiB | The same: the bytes of those files                           |
 
-A limit of `null` means no cap. Each plan also has `attachments` rules for one file and one note
-(`maxFileBytes` 2 MiB, `maxPerNote` 10 on both plans). They are not sold by a plan, so they hold
+A limit of `null` means no cap. Each plan also has `attachments` rules for one file and one record
+(`maxFileBytes` 2 MiB, `maxPerRecord` 10 on both plans). They are not sold by a plan, so they hold
 with billing off too ([Limits](attachments-and-pictures.md#limits)).
 
 **Only a promotion is a paid feature.** Any plan may give a member a lower role or remove them. A

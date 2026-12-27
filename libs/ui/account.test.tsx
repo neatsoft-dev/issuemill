@@ -34,11 +34,13 @@ import {
   GROUP_PATHS,
   isHiddenPath,
   NOTE_PATHS,
+  PROFILE_SECTIONS,
   profilePath,
   RINGMASTER_PATHS,
   SCREEN_PATHS,
 } from "./progressive.tsx"
 import { TwoFactorProof } from "./two-factor.ts"
+import { SellingContext } from "./selling.ts"
 
 const window = new Window({ url: "http://app.localhost/" })
 const own = {
@@ -880,17 +882,11 @@ describe("ProfileScreen", () => {
     expect(find("[data-e2e=settings-heading]").textContent).toBe("Sign-in and security")
   })
 
-  it("lists no API tokens section with the notes off, and every other section", async () => {
-    const hrefs = () =>
-      [...document.querySelectorAll<HTMLAnchorElement>("[data-e2e=settings-nav] a")]
-        .map((link) => link.getAttribute("href"))
-    await mount(<ProfileScreen {...profileDefaults} section={null} notes />)
-    const on = hrefs()
-
-    await rerender(<ProfileScreen {...profileDefaults} section={null} notes={false} />)
-
-    expect(on).toContain("/profile/api-tokens")
-    expect(hrefs()).toEqual(on.filter((href) => href !== "/profile/api-tokens"))
+  it("lists every section, API tokens included", async () => {
+    await mount(<ProfileScreen {...profileDefaults} section={null} />)
+    const hrefs = [...document.querySelectorAll<HTMLAnchorElement>("[data-e2e=settings-nav] a")]
+      .map((link) => link.getAttribute("href"))
+    expect(hrefs).toEqual(PROFILE_SECTIONS.map((section) => profilePath(section)))
   })
 
   it("shows only the open section, and on the list's own address Account, headed, where a phone hides it", async () => {
@@ -1594,6 +1590,30 @@ describe("deleting the account from the profile", () => {
 
     expect(await click("[data-e2e=account-delete-blocker-g-1]")).toBe(true)
     expect(navigate.calls).toEqual([[GROUP_PATHS.members("g-1")]])
+  })
+
+  it("names a group its plan holds without a link where the screens may not sell, and keeps what it needs", async () => {
+    const blockers = [
+      { groupId: "g-1", name: "Family", reason: AccountDeletionBlockReason.Members, endsAt: null },
+      {
+        groupId: "g-2",
+        name: "Shop",
+        reason: AccountDeletionBlockReason.Subscription,
+        endsAt: null,
+      },
+    ]
+    await mount(
+      <SellingContext.Provider value={false}>{withDeletion({ blockers })}</SellingContext.Provider>,
+    )
+    await openDeletion()
+
+    const items = [...document.querySelectorAll("[data-e2e=account-delete-blockers] li")]
+    expect(items.map((item) => item.querySelector("a")?.getAttribute("href") ?? null)).toEqual([
+      GROUP_PATHS.members("g-1"),
+      null,
+    ])
+    expect(items[1].textContent).toBe("ShopIt still has a paid plan. Cancel the plan first.")
+    expect(document.querySelector(`a[href="${GROUP_PATHS.billing("g-2")}"]`)).toBeNull()
   })
 
   it("asks for the password alone while two-factor is off, and for the code as well once it is on", async () => {

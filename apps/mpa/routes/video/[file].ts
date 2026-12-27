@@ -1,7 +1,4 @@
 import { HttpError } from "@spy4x/preact-server"
-import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { serveFile } from "@spy4x/server/static"
-import { fromFileUrl } from "@std/path"
 import {
   DEMO_VIDEO,
   DIGEST_VIDEO,
@@ -14,42 +11,37 @@ import {
 } from "../../demo-video.ts"
 import { FEATURE_LOOPS } from "../../feature-loops.ts"
 import { define } from "../../utils.ts"
-
-/**
- * The first of `paths` that exists, seen from where this module runs: the source
- * (`routes/video/`), or the build, which bundles it into `dist/server/assets/`.
- */
-async function folder(paths: readonly string[], name: string): Promise<URL> {
-  for (const path of paths) {
-    const url = new URL(path, import.meta.url)
-    if (await runtimeFileSystem.exists(fromFileUrl(url))) return url
-  }
-  throw new Error(`${name} is missing`)
-}
+import { videoFiles, type VideoFolder } from "../../video-files.ts"
 
 /**
  * A folder of screen demos at the repository root (`demo-video.ts`): `media/demo/` holds the home
  * page's video and its poster, `media/how-it-works/` the `/how-it-works` page's, and
  * `media/<slug>/` each topic page's (`/how-it-works/<slug>`), and `media/security/` the
  * `/security` page's. Their one copy stays there (`.dockerignore` lets in only the files listed in
- * {@link VIDEO_FILES}).
+ * {@link VIDEO_FILES}). Paths are seen from where this module runs: the source (`routes/video/`), or
+ * the build, which bundles it into `dist/server/assets/`.
  */
-const media = (name: string) =>
-  folder([`../../../../media/${name}/`, `../../../../../media/${name}/`], `media/${name}/`)
-const DEMO = await media(`demo`)
-const HOW_IT_WORKS = await media(`how-it-works`)
-const REVIEWER = await media(`reviewer`)
-const NEEDS_YOU = await media(`needs-you`)
-const LIMITS = await media(`limits`)
-const SECURITY = await media(`security`)
-const DIGEST = await media(`digest`)
-const QUEUE = await media(`queue`)
+const media = (name: string): VideoFolder => ({
+  name: `media/${name}/`,
+  paths: [`../../../../media/${name}/`, `../../../../../media/${name}/`],
+})
+const DEMO = media(`demo`)
+const HOW_IT_WORKS = media(`how-it-works`)
+const REVIEWER = media(`reviewer`)
+const NEEDS_YOU = media(`needs-you`)
+const LIMITS = media(`limits`)
+const SECURITY = media(`security`)
+const DIGEST = media(`digest`)
+const QUEUE = media(`queue`)
 
 /** `media/video/` in this app: the feature loops and their posters (`feature-loops.ts`). */
-const LOOPS = await folder([`../../media/video/`, `../../../media/video/`], `media/video/`)
+const LOOPS: VideoFolder = {
+  name: `apps/mpa/media/video/`,
+  paths: [`../../media/video/`, `../../../media/video/`],
+}
 
 /** Every file this route serves, by name, and its folder. */
-const ENTRIES: (readonly [string, URL])[] = [
+const ENTRIES: (readonly [string, VideoFolder])[] = [
   ...([
     [DEMO_VIDEO, DEMO],
     [HOW_IT_WORKS_VIDEO, HOW_IT_WORKS],
@@ -72,13 +64,9 @@ const duplicate = ENTRIES.map(([name]) => name).find((name, i, names) => names.i
 if (duplicate) throw new Error(`two videos serve /video/${duplicate}`)
 
 /** The files this route serves, by name, and their folder; any other name is a 404. */
-export const VIDEO_FILES: Readonly<Record<string, URL>> = Object.fromEntries(ENTRIES)
+export const VIDEO_FILES: Readonly<Record<string, VideoFolder>> = Object.fromEntries(ENTRIES)
 
-/**
- * A week in caches, then a check against the file's ETag, so a re-recorded video reaches visitors
- * within days without a new name.
- */
-const CACHE_CONTROL = `public, max-age=604800, must-revalidate`
+const serve = videoFiles(VIDEO_FILES, import.meta.url)
 
 /**
  * The website's videos and their posters. The server's static files (`@spy4x/preact-server`) ignore `Range`, and
@@ -87,11 +75,7 @@ const CACHE_CONTROL = `public, max-age=604800, must-revalidate`
  */
 export const handler = define.handlers({
   async GET(ctx) {
-    const name = ctx.params.file
-    const dir = Object.hasOwn(VIDEO_FILES, name) ? VIDEO_FILES[name] : undefined
-    if (!dir) throw new HttpError(404)
-    const path = fromFileUrl(new URL(name, dir))
-    const response = await serveFile(ctx.req, path, { cacheControl: CACHE_CONTROL })
+    const response = await serve(ctx.req, ctx.params.file)
     if (!response) throw new HttpError(404)
     return response
   },

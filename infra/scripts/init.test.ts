@@ -17,6 +17,7 @@ import {
   seedCommit,
   withEngine,
   writeSafely,
+  writeSecrets,
 } from "./init.ts"
 
 const example = await Deno.readTextFile(`infra/envs/.env.example`)
@@ -155,6 +156,18 @@ Deno.test("a safe write keeps the mode of the file it replaces", () =>
     expect(await modeOf(`${dir}/.env`)).toBe(0o600)
   }))
 
+Deno.test("a new secrets file is readable by its owner only", () =>
+  inScratch(async (dir) => {
+    await writeSecrets(`${dir}/.env`, `A=1`)
+    expect(await modeOf(`${dir}/.env`)).toBe(0o600)
+  }))
+
+Deno.test("init writes the env file and the push keys as secrets files", async () => {
+  const source = await Deno.readTextFile(`infra/scripts/init.ts`)
+  expect(source).toContain(`writeSecrets(ENV_PATH,`)
+  expect(source).toContain(`writeSecrets(VAPID_PATH,`)
+})
+
 Deno.test("a temporary file left by a crash does not bring its mode along", () =>
   inScratch(async (dir) => {
     await Deno.writeTextFile(`${dir}/vapid.json.tmp`, `half`, { mode: 0o644 })
@@ -212,8 +225,10 @@ Deno.test("a running engine passes the check", async () => {
 Deno.test("a fresh clone with only Podman running takes Podman", async () => {
   const podmanOnly = fakeRun({ [`podman info`]: { code: 0 } }).run
   expect(await chooseEngine(undefined, podmanOnly)).toEqual({ engine: `podman` })
-  const sample = `PROJECT=x\nCONTAINER_PROVIDER=docker # or "podman"\n`
+  const sample = `PROJECT=x\nCONTAINER_PROVIDER=docker # or "podman"\nDEV_USER=1000:1000\n`
   expect(withEngine(sample, `podman`)).toContain(`CONTAINER_PROVIDER=podman # or "podman"`)
+  // Rootless Podman's root is the host's user, so its dev containers run as root.
+  expect(withEngine(sample, `podman`)).toContain(`\nDEV_USER=0:0\n`)
   expect(withEngine(sample, `docker`)).toBe(sample)
 })
 

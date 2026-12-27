@@ -17,8 +17,10 @@ default, never a value to keep for a secret.
 | `PROJECT`              | Names the containers, the network, the base image and the Traefik routes. Lowercase letters, digits, dashes. | `app`              | [Several projects](several-projects.md)        |
 | `ENV`                  | `dev` or `prod`. A deploy refuses anything but `prod`.                                                       | `dev`              | [Deploy](deploy.md)                            |
 | `CONTAINER_PROVIDER`   | The container engine: `docker` or `podman`. Empty means Docker; anything else is refused.                    | `docker`           | [Deploy an update](deploy-updates.md)          |
+| `DEV_USER`             | The user the development containers run as, so what they write into the checkout is yours. Empty: `1000:1000`; `0:0` under rootless Podman. | `1000:1000` | [Local stack](local-stack.md#use-podman) |
 | `DOMAIN`               | The product's host: the SPA, the API and the bundled file store.                                             | `app.localhost`    | [Deploy](deploy.md#dns)                        |
 | `DEV_EMAIL`            | The contact address sent with web push messages. The API refuses to start without it.                        | `dev@example.com`  |                                                |
+| `VAPID_KEYS_PATH` | Where the API reads its web push keys. Empty: `./vapid.json`, where compose mounts `infra/configs/vapid.json`; `deno task e2e:local` points it at a file of its own. | empty | |
 | `DENO_LOG`             | How much the API and the worker log: `info`, or `debug`, which logs every request.                           | `info`             | [Load tests](load-tests.md)                    |
 | `COMPOSE_BAKE`         | Docker Compose's own setting: build the images with Bake.                                                    | `true`             |                                                |
 | `COMPOSE_PROFILES`     | The optional parts Compose starts, comma-separated. The profiles are below.                                  | `files`            |                                                |
@@ -144,7 +146,8 @@ shown are Compose's defaults.
 | `CADVISOR_CPU_LIMIT`, `CADVISOR_MEM_LIMIT`                   | `1`, `512m`   |
 
 `GRAFANA_PASS` is Grafana's `admin` password, read on its first start only
-([Admin consoles](operator-access.md#admin-consoles)).
+([Admin consoles](operator-access.md#admin-consoles)). A deploy refuses `admin` as its value too,
+since that is Grafana's built-in password.
 
 ## The app
 
@@ -164,7 +167,7 @@ shown are Compose's defaults.
 | `GUEST_MODE`                             | "Try it now" without signing up. On unless `false`.                                               | empty            | [Guests](guests.md)                       |
 | `SIGN_UP`                                | `open`: anyone may make an account. `invite`: only invited people; also turns guests off.          | empty            | [Deploy](deploy.md#who-may-sign-up)       |
 | `SPA`                                    | The signed-in app. On unless `false`, which also closes sign-up.                                  | empty            | [The three apps](apps.md#without-the-spa) |
-| `NOTES`                                  | Notes, tags, attachments. On unless `false`, which turns their API, move, exports and welcome note off. | empty            |  |
+| `NOTES`                                  | Notes and attachments. On unless `false`, which turns their API, move, exports and welcome note off; tags stay on. | empty            |  |
 | `ATTACHMENT_UPLOAD_FILES_PER_HOUR`       | Files one person may upload per hour. Empty: 50.                                                  | empty            | [Files](files.md)                         |
 | `ATTACHMENT_UPLOAD_BYTES_PER_HOUR`       | Bytes one person may upload per hour. Empty: 52428800 (50 MiB).                                   | empty            | [Files](files.md)                         |
 | `OPERATION_COMMANDS_PER_MINUTE`          | Writes one signed-in person may make per minute. Empty: 120.                                      | empty            | [Architecture](architecture.md)           |
@@ -220,6 +223,7 @@ mail uses the settings above.
 | `STRIPE_PRICE_PRO_YEARLY`     | The Pro plan's yearly price id. Required when Pro has a yearly price, refused when it has none.               | empty   | [Billing](billing.md) |
 | `BILLING_GRACE_DAYS`          | Days a group whose payment failed keeps its plan, 0 to 90. Empty: 7.                                           | empty   | [Billing](billing.md) |
 | `BILLING_TRIAL_REQUIRES_CARD` | Whether a trial asks for a card. Empty: `true`. With `false`, a trial that ends without one goes back to Free. | empty   | [Billing](billing.md) |
+| `BILLING_PROMOTION_CODES` | Whether checkout takes a promotion code made in Stripe. Empty: `false`. | empty | [Billing](billing.md#promotion-codes) |
 
 Use Stripe's test-mode keys outside production.
 
@@ -236,6 +240,27 @@ Use Stripe's test-mode keys outside production.
 
 Tracking links are on with the catalog once `MPA_DOMAIN` is set. Without the Umami values they go
 straight to the item, still tagged with `utm_source`.
+
+## Self-improving review
+
+`deno task signals` also reads the three Umami values above and the `DB_*` values.
+
+| Variable               | What it does                                                                         | Example        | Guide                                    |
+| ---------------------- | ------------------------------------------------------------------------------------ | -------------- | ---------------------------------------- |
+| `SIGNALS_GOAL_EVENT`   | The Umami event that counts as the goal. Empty: no goal.                             | `signup-click` | [Self-improving](self-improving.md)      |
+| `SIGNALS_MAIN_TABLE`   | The table whose new rows are counted; it needs `created_at`. Empty: none.            | `notes`        | [Self-improving](self-improving.md)      |
+| `SIGNALS_DATABASE_URL` | A read-only Postgres URL for the review. A secret. Empty: the `DB_*` values.         | empty          | [Self-improving](self-improving.md)      |
+| `SIGNALS_NOTIFY`       | Where `signals:notify` sends: `ntfy`, through the `ALERT_NTFY_*` values. Empty: off. | `ntfy`         | [Self-improving](self-improving.md#tell-the-owner) |
+
+## Mail subscriptions
+
+| Variable                       | What it does                                                                                                                  | Example | Guide                           |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ------- | ------------------------------- |
+| `SUBSCRIBERS_SECRET`           | Signs every confirm and unsubscribe link. At least 32 printable characters, not the cookie secret: `openssl rand -base64 48`. | empty   | [Architecture](architecture.md) |
+| `SUBSCRIBERS_PREVIOUS_SECRETS` | After a rotation, the earlier secrets, comma-separated. They only check old links.                                            | empty   | [Architecture](architecture.md) |
+
+Unset in production, the secret turns subscriptions off. With `ENV=dev`, unset signs with a public
+development value.
 
 ## Sign-in providers
 

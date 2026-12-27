@@ -138,6 +138,11 @@ export default {
     "El plan {plan} de «{group}» se canceló y termina el <strong>{date}</strong>. Después, el grupo pasará al plan gratuito.",
   "BillingNoticeMail.planNext":
     "¿Cambiaste de opinión? Renuévalo en la página del grupo antes de esa fecha.",
+  "GiftEndingMail.subject": "Tu plan {plan} de regalo termina el {date}",
+  "GiftEndingMail.what":
+    "El plan {plan} de «{group}» es un regalo, sin coste, y termina el <strong>{date}</strong>.",
+  "GiftEndingMail.next":
+    "Después, el grupo vuelve a su propio plan: el gratuito, salvo que te suscribas en la página del grupo.",
   "SubscriberConfirmMail.subject": "Confirma tu suscripción a {host}",
   "SubscriberConfirmMail.asked":
     "Alguien suscribió este correo electrónico a las novedades de {host}.",
@@ -150,4 +155,32 @@ export default {
   "SubscriberWelcomeMail.unsubscribe": "Darme de baja",
   "SubscriberIssue.reason": "Recibes este correo porque te suscribiste en {host}.",
   "SubscriberIssue.readPost": "Leer la entrada",
+  "WeeklyDigestMail.subject": "Tu semana en tus grupos",
+  "WeeklyDigestMail.intro":
+    "Esto es lo que han hecho otros en tus grupos de {host} desde tu último resumen.",
+  "WeeklyDigestMail.group": "<strong>{group}</strong>: {changes}.",
+  "WeeklyDigestMail.created": {
+    "one": "{count} nota nueva",
+    "many": "{count} notas nuevas",
+    "other": "{count} notas nuevas",
+  },
+  "WeeklyDigestMail.edited": {
+    "one": "{count} nota editada",
+    "many": "{count} notas editadas",
+    "other": "{count} notas editadas",
+  },
+  "WeeklyDigestMail.joined": {
+    "one": "{count} persona se ha unido",
+    "many": "{count} personas se han unido",
+    "other": "{count} personas se han unido",
+  },
+  "WeeklyDigestMail.more": {
+    "one": "Y hubo cambios en {count} grupo más.",
+    "many": "Y hubo cambios en {count} grupos más.",
+    "other": "Y hubo cambios en {count} grupos más.",
+  },
+  "WeeklyDigestMail.allGroups": "Ver todos tus grupos",
+  "WeeklyDigestMail.why":
+    "Recibes este correo porque activaste el resumen semanal. Puedes desactivarlo con un clic:",
+  "WeeklyDigestMail.unsubscribe": "Desactivar el resumen semanal",
 } satisfies Catalog

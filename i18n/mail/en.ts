@@ -125,6 +125,11 @@ export default {
   "BillingNoticeMail.planWhat":
     'The {plan} plan of "{group}" was cancelled and ends on <strong>{date}</strong>. Then the group moves to the free plan.',
   "BillingNoticeMail.planNext": "Changed your mind? Renew it on the group's page before then.",
+  "GiftEndingMail.subject": "Your free {plan} plan ends on {date}",
+  "GiftEndingMail.what":
+    'The {plan} plan of "{group}" is a gift, free of charge, and it ends on <strong>{date}</strong>.',
+  "GiftEndingMail.next":
+    "Then the group goes back to its own plan: the free plan, unless you subscribe on the group's page.",
   "SubscriberConfirmMail.subject": "Confirm your subscription to {host}",
   "SubscriberConfirmMail.asked": "Someone signed this email up for news from {host}.",
   "SubscriberConfirmMail.within": "Confirm within three days to start getting it.",
@@ -137,4 +142,28 @@ export default {
   "SubscriberWelcomeMail.unsubscribe": "Unsubscribe",
   "SubscriberIssue.reason": "You're getting this email because you subscribed at {host}.",
   "SubscriberIssue.readPost": "Read the post",
+  "WeeklyDigestMail.subject": "Your week in your groups",
+  "WeeklyDigestMail.intro":
+    "Here's what others did in your groups at {host} since your last digest.",
+  "WeeklyDigestMail.group": "<strong>{group}</strong>: {changes}.",
+  "WeeklyDigestMail.created": {
+    "one": "{count} new note",
+    "other": "{count} new notes",
+  },
+  "WeeklyDigestMail.edited": {
+    "one": "{count} note edited",
+    "other": "{count} notes edited",
+  },
+  "WeeklyDigestMail.joined": {
+    "one": "{count} person joined",
+    "other": "{count} people joined",
+  },
+  "WeeklyDigestMail.more": {
+    "one": "And {count} more group changed.",
+    "other": "And {count} more groups changed.",
+  },
+  "WeeklyDigestMail.allGroups": "See all your groups",
+  "WeeklyDigestMail.why":
+    "You're getting this email because you turned on the weekly digest. You can turn it off with one click:",
+  "WeeklyDigestMail.unsubscribe": "Turn off the weekly digest",
 } satisfies Catalog

@@ -29,6 +29,7 @@ import {
   ADMIN_GROUP_TRANSFER_ROLE,
   type AdminGroupActivityEvent,
   type AdminGroupDetail,
+  type AdminGroupExport,
   type AdminGroupFile,
   type AdminGroupFileFilter,
   adminGroupFilePath,
@@ -47,14 +48,14 @@ import {
   groupRoleLabel,
   planLabel,
 } from "./admin-groups-list.tsx"
-import { roleColor, roleLabel } from "./admin-users-screen.tsx"
+import { roleLabel, roleTone } from "./admin-users-screen.tsx"
 import { ActivitySentence } from "./group-activity-panel.tsx"
 import { GroupMark } from "./group-appearance.tsx"
 import { type Navigate, ScreenForm } from "./progressive.tsx"
 import { useFormat, When } from "@spy4x/preact-ui/format"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { useAdminText } from "./i18n.ts"
+import { useAdminText, useAppText } from "./i18n.ts"
 import { SCROLLING_TABS } from "./tab-row.ts"
 import { isolate, Isolated } from "@spy4x/preact-ui/bdi"
 import { zoneLabel } from "@spy4x/time/tz"
@@ -121,13 +122,13 @@ const BILLING_STATUS: Record<number, string> = {
 /** Each invitation state's word (a catalog key) and colour. */
 const INVITATION_STATES: Record<
   AdminInvitationState,
-  { key: string; color: "green" | "gray" | "orange" | "red" }
+  { key: string; color: "success" | "neutral" | "warning" | "danger" }
 > = {
-  pending: { key: `AdminGroup.pending`, color: `green` },
-  used: { key: `AdminGroup.used`, color: `gray` },
-  expired: { key: `AdminGroup.expired`, color: `gray` },
-  declined: { key: `AdminGroup.declined`, color: `orange` },
-  revoked: { key: `AdminGroup.revoked`, color: `red` },
+  pending: { key: `AdminGroup.pending`, color: `success` },
+  used: { key: `AdminGroup.used`, color: `neutral` },
+  expired: { key: `AdminGroup.expired`, color: `neutral` },
+  declined: { key: `AdminGroup.declined`, color: `warning` },
+  revoked: { key: `AdminGroup.revoked`, color: `danger` },
 }
 
 /** A user value inside a sentence: isolated for right-to-left text and never machine-translated. */
@@ -206,9 +207,9 @@ export interface AdminGroupScreenProps {
   /** The read-only "Overview widgets" section (`AdminGroupOverview`), under the header card. */
   overview?: ComponentChildren
   /**
-   * Whether the notes are on (`NOTES`). Off, the Files tab and the notes, tags and files counts are
-   * left out, since every file sits on a note, and `tab: "files"` shows the Members tab. Left out:
-   * on.
+   * Whether the notes are on (`NOTES`). Off, the Files tab and the notes and files counts are left
+   * out, since every file sits on a note, and `tab: "files"` shows the Members tab; the tags count
+   * stays. Left out: on.
    */
   notes?: boolean
   /**
@@ -284,7 +285,12 @@ export function AdminGroupScreen(props: AdminGroupScreenProps): JSX.Element {
     {
       id: `activity`,
       label: t.t(`AdminGroup.activity`),
-      content: <Activity events={detail.activity} />,
+      content: (
+        <Stack>
+          <Exports exports={detail.exports} more={detail.exportsMore} />
+          <Activity events={detail.activity} />
+        </Stack>
+      ),
     },
   ]
   const active = tabs.some((tab) => tab.id === props.tab) ? props.tab : `members`
@@ -310,21 +316,21 @@ export function AdminGroupScreen(props: AdminGroupScreenProps): JSX.Element {
         <div class="flex flex-wrap items-center gap-2">
           <span data-e2e="admin-group-status">
             {deleted
-              ? <Badge text={t.t(`AdminGroup.inTrash`)} color="red" />
-              : <Badge text={t.t(`AdminGroup.active`)} color="green" />}
+              ? <Badge text={t.t(`AdminGroup.inTrash`)} tone="danger" />
+              : <Badge text={t.t(`AdminGroup.active`)} tone="success" />}
           </span>
           <Badge
             text={t.t(`AdminGroup.planBadge`, { plan: planLabel(t, group.planId) })}
-            color={group.planId === `free` ? `gray` : `purple`}
-            type="outline"
+            tone={group.planId === `free` ? `neutral` : `primary`}
+            variant="outline"
           />
           {detail.billing && (
             <Badge
               text={t.t(`AdminGroup.subscription`, {
                 status: t.t(BILLING_STATUS[detail.billing.status] ?? `AdminGroup.statusUnknown`),
               })}
-              color={detail.billing.status === BillingStatus.PastDue ? `orange` : `gray`}
-              type="outline"
+              tone={detail.billing.status === BillingStatus.PastDue ? `warning` : `neutral`}
+              variant="outline"
             />
           )}
         </div>
@@ -340,9 +346,7 @@ export function AdminGroupScreen(props: AdminGroupScreenProps): JSX.Element {
               </span>
             </Fact>
           )}
-          {props.notes !== false && (
-            <Fact label={t.t(`AdminGroup.tags`)}>{format.number(counts.tags)}</Fact>
-          )}
+          <Fact label={t.t(`AdminGroup.tags`)}>{format.number(counts.tags)}</Fact>
           <Fact label={t.t(`AdminGroup.openInvitations`)}>
             {format.number(counts.pendingInvitations)}
           </Fact>
@@ -558,15 +562,15 @@ function Members(
             <Cluster gap="sm">
               <Badge
                 text={groupRoleLabel(t, member.role)}
-                color={member.role === GroupRole.OWNER ? `purple` : `gray`}
-                type="outline"
+                tone={member.role === GroupRole.OWNER ? `primary` : `neutral`}
+                variant="outline"
               />
               {member.userRole > 1 && (
-                <Badge text={roleLabel(t, member.userRole)} color={roleColor(member.userRole)} />
+                <Badge text={roleLabel(t, member.userRole)} tone={roleTone(member.userRole)} />
               )}
-              {member.blocked && <Badge text={t.t(`AdminGroup.blocked`)} color="red" />}
+              {member.blocked && <Badge text={t.t(`AdminGroup.blocked`)} tone="danger" />}
               {member.id === operator.id && (
-                <Badge text={t.t(`AdminGroup.you`)} color="gray" type="outline" />
+                <Badge text={t.t(`AdminGroup.you`)} tone="neutral" variant="outline" />
               )}
             </Cluster>
             <span class="text-xs text-muted">
@@ -639,9 +643,9 @@ function Invitations(
               </span>
             </div>
             <Cluster gap="sm">
-              <Badge text={groupRoleLabel(t, invitation.role)} color="gray" type="outline" />
+              <Badge text={groupRoleLabel(t, invitation.role)} tone="neutral" variant="outline" />
               <span data-e2e="admin-group-invitation-state">
-                <Badge text={t.t(state.key)} color={state.color} />
+                <Badge text={t.t(state.key)} tone={state.color} />
               </span>
             </Cluster>
             {invitation.state === `pending` && (
@@ -710,10 +714,10 @@ export function fileDetail(t: Translator<string>, file: AdminGroupFile, date: st
   const uploader = file.uploader
     ? adminGroupPersonName(t, file.uploader)
     : t.t(`AdminGroup.deletedAccount`)
-  const title = clipped(file.noteTitle.trim())
+  const title = clipped(file.recordTitle.trim())
   const key = title
-    ? file.noteDeleted ? `AdminGroup.fileInNoteTrash` : `AdminGroup.fileInNote`
-    : file.noteDeleted
+    ? file.recordDeleted ? `AdminGroup.fileInNoteTrash` : `AdminGroup.fileInNote`
+    : file.recordDeleted
     ? `AdminGroup.fileInUntitledTrash`
     : `AdminGroup.fileInUntitled`
   return t.t(key, { uploader, date, title })
@@ -923,24 +927,75 @@ function Files(
   )
 }
 
+/** The words for an export's format; a format the log does not name says so. */
+function exportFormatLabel(t: Translator<string>, format: AdminGroupExport["format"]): string {
+  if (format === `json`) return t.t(`AdminGroup.exportFormatJson`)
+  if (format === `csv`) return t.t(`AdminGroup.exportFormatCsv`)
+  return t.t(`AdminGroup.exportFormatUnknown`)
+}
+
+/** Who downloaded the group's file, in which format and when, newest first. */
+function Exports(
+  { exports, more }: { exports: readonly AdminGroupExport[]; more: boolean },
+): JSX.Element {
+  const t = useAdminText()
+  const app = useAppText()
+  return (
+    <section class="flex flex-col gap-3" aria-labelledby="admin-group-exports-title">
+      <h2 id="admin-group-exports-title" class="text-base font-semibold">
+        {t.t(`AdminGroup.exports`)}
+      </h2>
+      <Rows empty={t.t(`AdminGroup.noExports`)} dataE2E="admin-group-exports">
+        {exports.map((entry) => (
+          <li key={entry.id} class={ROW} data-e2e="admin-group-export-row">
+            <div class="flex min-w-0 flex-col">
+              <span class={entry.format ? `font-medium` : `text-muted`}>
+                {exportFormatLabel(t, entry.format)}
+              </span>
+              <span class="text-sm text-muted wrap-anywhere">
+                {entry.actor.userId === null ? app.t(`GroupActivity.deletedUser`) : (
+                  <Isolated
+                    message={(name) => name}
+                    value={entry.actor.name || app.t(`GroupActivity.someone`)}
+                  />
+                )} · <When at={entry.at} />
+              </span>
+            </div>
+          </li>
+        ))}
+      </Rows>
+      {more && (
+        <p class="text-sm text-muted" data-e2e="admin-group-exports-more">
+          {t.t(`AdminGroup.exportsNewest`, { count: exports.length })}
+        </p>
+      )}
+    </section>
+  )
+}
+
 /** The newest entries of the group's activity log, newest first, on a timeline. */
 function Activity({ events }: { events: readonly AdminGroupActivityEvent[] }): JSX.Element {
   const t = useAdminText()
   return (
-    <Timeline
-      label={t.t(`AdminGroup.activity`)}
-      empty={t.t(`AdminGroup.nothingRecorded`)}
-      dataE2E="admin-group-activity"
-      items={events.map((event) => ({
-        id: event.id,
-        title: <ActivitySentence event={event} />,
-        at: event.at,
-        when: <When at={event.at} />,
-        description: event.byOperator ? t.t(`AdminGroup.byOperator`) : undefined,
-        tone: activityTone(event.kind),
-        dataE2E: `admin-group-event-${event.kind}`,
-      }))}
-    />
+    <section class="flex flex-col gap-3" aria-labelledby="admin-group-activity-title">
+      <h2 id="admin-group-activity-title" class="text-base font-semibold">
+        {t.t(`AdminGroup.recentActivity`)}
+      </h2>
+      <Timeline
+        label={t.t(`AdminGroup.activity`)}
+        empty={t.t(`AdminGroup.nothingRecorded`)}
+        dataE2E="admin-group-activity"
+        items={events.map((event) => ({
+          id: event.id,
+          title: <ActivitySentence event={event} />,
+          at: event.at,
+          when: <When at={event.at} />,
+          description: event.byOperator ? t.t(`AdminGroup.byOperator`) : undefined,
+          tone: activityTone(event.kind),
+          dataE2E: `admin-group-event-${event.kind}`,
+        }))}
+      />
+    </section>
   )
 }
 

@@ -2,9 +2,8 @@
 # file. In the external mode the same file can be given to the vmalert of the other server: every
 # series this project sends carries a `project` label. In the shared-host mode, copy it once per
 # host into the monitoring stack's `alerts/` folder (docs/stack.md, "Shared stack on the same
-# host"): every rule fires per project, for each Seed project on the host that sends its series, and
-# never on a series without `project`. The two disk rules have no data there: the host's own rules
-# watch its disks.
+# host"): every rule fires per project, for each Seed project on the host, and never on a series
+# without `project`, such as the host's own disks, which the host's own rules watch.
 groups:
   - name: api
     rules:

@@ -125,6 +125,7 @@ export default {
   "Reason.FILE_MISSING": "ファイルが届きませんでした。ファイルを選んで、もう一度お試しください。",
   "Reason.FILE_TOO_LARGE": "ファイルが大きすぎます。",
   "Reason.FILE_TYPE": "この種類のファイルはここに追加できません。",
+  "Reason.GIFTED_PLAN": "このグループのプランはギフトなので、ギフトが終わるまで支払いは不要です。",
   "Reason.GROUP_NOT_FOUND": "このグループは存在しないか、すでにメンバーではありません。",
   "Reason.GROUP_SUBSCRIBED": "グループを削除する前に、サブスクリプションを解約してください。",
   "Reason.GUEST_NEEDS_SIGN_IN_METHOD": "先にログイン方法を追加してください。",
@@ -161,7 +162,7 @@ export default {
   "Reason.NAME_MISMATCH": "グループ名が一致しません。表示されているとおりに入力してください。",
   "Reason.NAME_TAKEN": "この名前はほかのチャンネルで使われています。",
   "Reason.NEWSLETTER_OFF": "ニュースレターがオフのため、メールで送信できません。",
-  "Reason.NOTE_FULL": "このメモに添付できるファイルは上限に達しています。先に1つ外してください。",
+  "Reason.RECORD_FULL": "この項目に添付できるファイルは上限に達しています。先に1つ外してください。",
   "Reason.NOTE_NOT_FOUND": "このメモはもう存在しません。",
   "Reason.NOTHING_TO_MOVE": "移動するものはありません。",
   "Reason.NOTIFICATION_NOT_FOUND": "この通知はもう存在しません。",
@@ -173,6 +174,7 @@ export default {
   "Reason.NO_SUBSCRIPTION": "このグループにはサブスクリプションがありません。",
   "Reason.ORDER_STALE":
     "ページを読み込んだ後にリストが変更されました。再読み込みしてから、もう一度お試しください。",
+  "Reason.PARTS_MISSING": "このアップロードの一部が足りません。送ってからもう一度お試しください。",
   "Reason.PASSWORD_INVALID": "パスワードが違います。もう一度お試しください。",
   "Reason.PASSWORD_LOCKED":
     "パスワードを何度も間違えました。しばらく待ってから、もう一度お試しください。",
@@ -285,6 +287,7 @@ export default {
     "このグループにはこれ以上タグを追加できません。先に1つ削除してください。",
   "Reason.TAG_NAME_TAKEN": "この名前のタグはすでにあります。",
   "Reason.TAG_NOT_FOUND": "このタグはもう存在しません。",
+  "Reason.TOKEN_ALREADY_REVOKED": "このトークンはすでに無効にされています。",
   "Reason.TOKEN_INVALID": "このトークンは存在しないか、取り消されたか、期限切れです。",
   "Reason.TOKEN_NOT_FOUND": "このトークンはもう存在しません。",
   "Reason.CREDENTIALS_NOT_FOUND": "この認証情報はもう存在しません。",
@@ -308,6 +311,10 @@ export default {
   "Reason.USER_NOT_ACTIVE": "このアカウントは有効ではありません。",
   "Reason.VERSION_CONFLICT":
     "ほかの人がこの内容を変更しました。再読み込みすると変更内容を確認できます。",
+  "Reason.VIDEO_NOT_DRAFT":
+    "この動画は承認済みか公開済みです。テキストを変えるには新しい版をアップロードしてください。",
+  "Reason.VIDEO_NOT_FOUND":
+    "この投稿にはまだこの種類の動画がありません。先にアップロードしてください。",
   "Reason.expired": "このリンクは期限切れです。",
   "Reason.invalid": "このリンクは無効です。",
   "Reason.limited": "試行回数が多すぎます。しばらく待ってから、もう一度お試しください。",

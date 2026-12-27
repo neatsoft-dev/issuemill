@@ -4,6 +4,7 @@ import { GroupRole } from "@domain/groups"
 import {
   IMPORT_CHECK_ROWS_MAX,
   IMPORT_FILE_MAX_BYTES,
+  IMPORT_INPUT_PAYLOAD_MAX_BYTES,
   IMPORT_ROW_ERRORS_MAX,
   ImportError,
 } from "@domain/imports"
@@ -11,13 +12,17 @@ import { err, ok } from "@spy4x/platform/universal/result"
 import type postgres from "postgres"
 import {
   assertChoices,
+  assertKeep,
   assertMapping,
   cellOf,
+  checkInputRequest,
   checkRows,
   columnCount,
   type ImportKind,
   importKind,
   kindOf,
+  needsInput,
+  readRows,
   reviewValues,
   valuesToSave,
 } from "./import-kind.ts"
@@ -159,6 +164,18 @@ describe("the person's choices", () => {
   })
 })
 
+describe("the rows the person keeps", () => {
+  it("pass for rows 1 to the file's last", () => {
+    expect(codeOf(() => assertKeep([1, 3], 3))).toBeNull()
+    expect(codeOf(() => assertKeep([], 0))).toBeNull()
+  })
+
+  it("refuse a row past the file and a row below 1", () => {
+    expect(codeOf(() => assertKeep([1, 4], 3))).toBe(`INVALID_REQUEST`)
+    expect(codeOf(() => assertKeep([0], 3))).toBe(`INVALID_REQUEST`)
+  })
+})
+
 describe("a review", () => {
   const tx = {} as postgres.TransactionSql
   const context = { importId: `i`, groupId: `g`, actorId: 1, role: GroupRole.EDITOR, options: null }
@@ -206,11 +223,67 @@ describe("a review", () => {
     })
   })
 
+  it("saves a kept row whose skip is overridable, with its suggestions and choices, and leaves an unkept one out", () => {
+    const saved = valuesToSave(
+      [10, 20],
+      [1, 2],
+      [
+        { skip: `Matches a transfer`, suggestions: { category: `food` }, overridable: true },
+        { skip: `Matches a transfer`, suggestions: { category: `rent` }, overridable: true },
+      ],
+      { "1": { note: `mine` } },
+      [1],
+    )
+    expect(saved).toEqual({
+      values: [10],
+      choices: [{ category: `food`, note: `mine` }],
+      skipped: 1,
+    })
+  })
+
+  it("leaves a kept row out when its skip is not overridable", () => {
+    const final = { skip: `Saved before`, suggestions: {} }
+    expect(valuesToSave([10, 20], [1, 2], [final, { ...final, overridable: false }], {}, [1, 2]))
+      .toEqual({ values: [], choices: [], skipped: 2 })
+  })
+
+  it("ignores keep of a row the review did not skip and of a row number no value has", () => {
+    expect(
+      valuesToSave([10], [2], [{ skip: null, suggestions: {}, overridable: true }], {}, [1, 2, 9]),
+    ).toEqual({ values: [10], choices: [{}], skipped: 0 })
+  })
+
   it("keeps every value without a review, with only the person's choices", () => {
     expect(valuesToSave([10, 20], [1, 2], null, { "2": { category: `c` } })).toEqual({
       values: [10, 20],
       choices: [{}, { category: `c` }],
       skipped: 0,
+    })
+  })
+})
+
+describe("a read that asks the person", () => {
+  it("takes a short code and a payload up to the cap, and throws a kind's fault past either", () => {
+    const kind = amounts()
+    expect(checkInputRequest(kind, needsInput(`pick-account`, { n: 1 }).needsInput))
+      .toEqual({ reason: `pick-account`, payload: { n: 1 } })
+    expect(checkInputRequest(kind, needsInput(`a`).needsInput).payload).toBeNull()
+    for (const reason of [``, `Pick`, `1st`, `pick account`, `a${`b`.repeat(64)}`]) {
+      expect(() => checkInputRequest(kind, { reason, payload: null })).toThrow(`not a code`)
+    }
+    // `"…"` adds two bytes to the string's length.
+    const fits = `x`.repeat(IMPORT_INPUT_PAYLOAD_MAX_BYTES - 2)
+    expect(() => checkInputRequest(kind, { reason: `a`, payload: fits })).not.toThrow()
+    expect(() => checkInputRequest(kind, { reason: `a`, payload: `${fits}x` }))
+      .toThrow(`over the limit`)
+  })
+
+  it("refuses a check or a save in words when the read asks instead of answering rows", async () => {
+    const kind = amounts({ read: () => needsInput(`pick-account`) })
+    const context = { tx: null, importId: `i`, groupId: `g`, actorId: 1, options: null }
+    expect(await readRows(kind, new Uint8Array(), context as never)).toEqual({
+      ok: false,
+      error: `The file needs an answer from you before it can be imported.`,
     })
   })
 })

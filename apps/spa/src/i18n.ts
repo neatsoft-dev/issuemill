@@ -14,7 +14,7 @@ import errors from "@i18n/errors/en.ts"
 import { LANGUAGES } from "@domain/identity"
 import { type CatalogList, createLanguages, keptLanguage } from "@platform/i18n.ts"
 import type { MessageValues } from "@spy4x/platform/universal/i18n"
-import { type ErrorAnswer, errorText, fieldText, type Message } from "@ui/message.ts"
+import { type ErrorAnswer, errorText, fieldText, type Message, say } from "@ui/message.ts"
 import { isProxyAnswer, isUnreachable, ReadRefused } from "@spy4x/realtime/read-cache"
 
 /** The English catalogs, in the order every language module lists its own. */
@@ -71,4 +71,9 @@ export function apiErrorText(error: ErrorAnswer): string {
 export function failureMessage(cause: unknown, fallback: Message): Message {
   if (isUnreachable(cause) || isProxyAnswer(cause)) return `GroupInvitations.unreachable`
   return cause instanceof ReadRefused ? String(cause.failure) || fallback : fallback
+}
+
+/** {@link failureMessage} in the person's language: what a failed REST call shows. */
+export function failureText(cause: unknown, fallback: Message): string {
+  return say(languages.translator.peek(), failureMessage(cause, fallback))
 }

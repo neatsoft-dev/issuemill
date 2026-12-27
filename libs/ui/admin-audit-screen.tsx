@@ -173,16 +173,15 @@ function entryTone(entry: AdminAuditEntry): TimelineTone {
   return entry.byOperator ? "warning" : "neutral"
 }
 
-/** Whether an event kind is about notes, tags or their files, which exist only with the notes on. */
+/** Whether an event kind is about notes or their files, which exist only with the notes on. */
 function notesKind(kind: string): boolean {
-  return kind.startsWith(`note.`) || kind.startsWith(`tag.`) ||
-    ADMIN_FILE_AUDIT_KINDS.includes(kind)
+  return kind.startsWith(`note.`) || ADMIN_FILE_AUDIT_KINDS.includes(kind)
 }
 
 /**
  * Every event the filter offers: the account events, then group activity (Seed's kinds, then the
- * product's), then operator actions. With the notes off (`notes: false`) the note, tag and file
- * events are left out.
+ * product's), then operator actions. With the notes off (`notes: false`) the note and file events
+ * are left out; the tag events stay.
  */
 export function eventOptions(
   t: Translator<string>,
@@ -244,7 +243,7 @@ export interface AdminAuditScreenProps {
   onFilter: (filter: AdminAuditFilter) => void
   onView: (view: AdminAuditView) => void
   onMore: () => void
-  /** Whether the notes are on (`NOTES`). Off, the event filter offers no note, tag or file event. Left out: on. */
+  /** Whether the notes are on (`NOTES`). Off, the event filter offers no note or file event. Left out: on. */
   notes?: boolean
   navigate?: Navigate
 }
@@ -295,7 +294,7 @@ export function AdminAuditScreen(props: AdminAuditScreenProps): JSX.Element {
         <div data-e2e="admin-audit-view">
           <ToggleChips
             mode="single"
-            label={t.t(`AdminAudit.view`)}
+            ariaLabel={t.t(`AdminAudit.view`)}
             options={VIEW_CHIPS.map((chip) => ({ value: chip.value, label: t.t(chip.key) }))}
             value={view}
             onChange={(next) => next && props.onView(next as AdminAuditView)}
@@ -659,7 +658,7 @@ function AuditTable(
           </span>
           {entry.byOperator && (
             <span>
-              <Badge text={t.t(`AdminAudit.operatorBadge`)} color="blue" type="outline" />
+              <Badge text={t.t(`AdminAudit.operatorBadge`)} tone="info" variant="outline" />
             </span>
           )}
           <PhonePeople entry={entry} />
@@ -763,7 +762,11 @@ function AuditTimeline(
                         />
                       </span>
                       {entry.byOperator && (
-                        <Badge text={t.t(`AdminAudit.operatorBadge`)} color="blue" type="outline" />
+                        <Badge
+                          text={t.t(`AdminAudit.operatorBadge`)}
+                          tone="info"
+                          variant="outline"
+                        />
                       )}
                     </>
                   )}
