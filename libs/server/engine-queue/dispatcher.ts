@@ -32,7 +32,6 @@ import {
   leadRoom,
   type MergeCandidate,
   mergeCandidates,
-  type MergeDeps,
   mergeGreen,
   NO_ROOM,
   type RoomState,
@@ -47,6 +46,7 @@ import {
   runningRunOf,
 } from "./mirror.ts"
 import type { ReleaseBumps } from "./release-bump.ts"
+import { recordPulls, storePullSteps } from "./pull-steps.ts"
 import { projectOf } from "./refs.ts"
 import {
   ownInputs,
@@ -871,7 +871,7 @@ async function mergePass(
     log(`dispatcher: diagnoses not read: ${error instanceof Error ? error.message : error}`)
     return null
   })
-  const ports: MergeDeps = {
+  const recorded = recordPulls(toMerge, {
     github: deps.github,
     oldEngineState: () => starter.oldEngineState(),
     deployRefusal: async () => {
@@ -902,7 +902,8 @@ async function mergePass(
     signal,
     log,
     only,
-  }
+  })
+  const { ports } = recorded
   if (deps.batch && checkouts && batched) {
     using session = await deps.batch.reserve()
     const lock = session.sql
@@ -935,6 +936,8 @@ async function mergePass(
       log(`dispatcher: diagnoses not saved: ${error instanceof Error ? error.message : error}`)
     )
   }
+  // Not awaited: the rows only feed a comparison.
+  void storePullSteps(deps.sql, recorded.rows(), deps.now, log)
   return deploying
 }
 

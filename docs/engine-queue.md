@@ -1877,6 +1877,44 @@ JSON-quoted, cut, and have every `<!--` broken up, since they come from the buil
 token from the accounts file goes only into the `Authorization` header to the installation's
 Woodpecker (`ENGINE_WOODPECKER_URL`).
 
+### One decision per pull request
+
+Only [merge on green](#merge-on-green) acts. For every gate-passed PR it logs, `pull-steps.ts`
+records what the pass knew, what it did and what the pure function `nextStep` suggests. It makes no
+extra GitHub or CI requests. Compare a week of passes and explain each difference to the owner
+before changing what decides a merge (spy4x/issuemill#2586).
+
+A branch update holds only its own PR. The record covers the attempt, including one abandoned
+because main moved. Work that finishes after the pass stays in the dispatcher journal. In the merge
+trial, a PR can merge despite a missing build if the last finished push was green. Recovery of a
+lost push belongs to main, so it never counts as a restart of the PR's checks.
+
+The `pull_steps` table groups consecutive identical observations by PR. Each row spans `at` to
+`last_at` and counts `passes`. A save expires rows unseen for 21 days. The dispatcher continues
+without waiting for the save. It skips overlapping saves and gives up after five seconds including
+the wait for a connection. A lock wait over one millisecond drops the save. The recorder logs only
+the error category. A restart can lose the last observations.
+
+Only `facts`, `did_step`, `did_wait`, `next_step` and `next_wait` belong in replay fixtures. Keep
+PR references and heads local. The journal holds the original log line, which can contain private
+text. A missing `did_step` means `stepOfLine` did not recognize that line.
+
+Compare actual and proposed steps and wait reasons by kind of read. Start with fresh reads (3).
+Shared snapshots (2) lack the base and labels. A pass may also wait without a read (1). An unknown
+fact is null. A step that acts needs a known gate, base and owner hold status.
+
+```sql
+SELECT facts ->> 'read' AS source, did_step, did_wait, next_step, next_wait,
+  count(*) AS observations, max(last_at) AS latest
+FROM pull_steps
+WHERE last_at >= now() - interval '7 days'
+  AND (did_step, did_wait) IS DISTINCT FROM (next_step, next_wait)
+GROUP BY 1, 2, 3, 4, 5 ORDER BY source DESC, observations DESC;
+```
+
+The numbers are the enums `Read`, `Step` and `WaitFor` in `next-step.ts`. Each observation can
+represent several passes, including passes before the start of the window.
+
 ### Unfinished pull requests
 
 A run that dies leaves its branch and its pull request, and its issue may have left the queue. So
@@ -3326,6 +3364,7 @@ if no account is eligible, its row is missing or its reset has passed or is more
 | `tick_passes`     | One row per pass: start, duration, decisions counted by kind, stop or hold reason, `ci_pending` (the CI backlog the pass read) and `ci_pending_by_repo` (its split by repository), both `NULL` when it read none; kept for 30 days |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
 | `red_diagnoses`   | One row per PR whose red head awaits diagnosis: `pr`, `key` (the head and its failed check addresses) and `at`, replaced after each merge pass |
+| `pull_steps`      | One row per run of equal merge passes over a gate-passed PR: its facts, what merge on green did and what `nextStep` answers, kept for 21 days after its last pass ([One decision per pull request](#one-decision-per-pull-request)) |
 | `tick_plan_inputs` | One row per focus repository: the candidates of the last planning run the starter claimed, when, and the order its answer gave |
 | `queue_projects`  | Per project, `shadow`, `holds_carried_at` and `repo_id`, its repository's GitHub id ([Renamed repositories](#renamed-repositories)); a project without a row is in shadow mode |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
@@ -3441,7 +3480,7 @@ pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, `close
 holds a run after a merge while `main` is not green, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
 `live-red-main.ts` reads main of each live project, `seed-sync.ts` files an app's Seed sync,
-`library-upgrade.ts` its library upgrades, and `trouble-pushes.ts` sends the trouble pushes, `tick-outage.ts` the one when no tick commits, and `standstill.ts` the standstill pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and
+`library-upgrade.ts` its library upgrades, and `trouble-pushes.ts` sends the trouble pushes, `tick-outage.ts` the one when no tick commits, and `standstill.ts` the standstill pushes. `next-step.ts` answers the one next step of a PR, and `pull-steps.ts` records it beside what merge on green did. A release in code moves through `release-bump.ts`, `release-tag.ts` and
 `release-publish.ts`; `release-stop.ts` holds how each of them retries, waits and fails, and
 resolves a failed release, and `landed.ts` settles the item or hands it to a lead. The tick takes no runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may
 run `gh`, `/usr/bin/cat` and `gitleaks` and nothing else (`--allow-run=gh,/usr/bin/cat,gitleaks`),

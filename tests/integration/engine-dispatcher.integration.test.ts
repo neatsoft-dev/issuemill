@@ -1,3 +1,4 @@
+import { withDeadline } from "@spy4x/server/healthcheck"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -323,6 +324,33 @@ Deno.test(`a pass in shadow mode records would_start, runs only gh and starts no
     expect(fake.calls.filter((argv) => argv[0] !== `gh`)).toEqual([])
     expect(log.length).toBe(1)
     expect(log[0]).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
+  })
+})
+
+Deno.test(`a merge step finishes before its blocked save reports a lock failure`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const events: string[] = []
+    const failure = Promise.withResolvers<void>()
+    await sql.begin(async (tx) => {
+      await tx`LOCK TABLE pull_steps`
+      await mergeStep(`acme/shop`, {
+        deps: { ...tickDeps(sql, NOW), github: ghCli(gatePassedGh().exec) },
+        starter: starter(sql, () => Promise.resolve()).deps,
+        log(line) {
+          if (!line.includes(`pull steps not saved`)) return
+          events.push(line)
+          failure.resolve()
+        },
+        ci: fakeCi(),
+        mergeMain: () => Promise.reject(new Error(`no merge of main`)),
+        checkouts: null,
+        signal: new AbortController().signal,
+      })
+      events.push(`finished`)
+      await withDeadline(failure.promise, 10000, () => {})
+      expect(events).toEqual([`finished`, `dispatcher: pull steps not saved: database error`])
+    })
   })
 })
 
