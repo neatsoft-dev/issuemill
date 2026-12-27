@@ -51,10 +51,10 @@ export interface SlackInstalls {
   holdsToken(teamId: string, token: string): Promise<boolean>
   /** Deletes the person's install `id`. */
   remove(userId: number, id: string): Promise<boolean>
-  /** Deletes the workspace's install: the app was uninstalled. */
-  removeByTeam(teamId: string): Promise<boolean>
-  /** Deletes the workspace's install when its bot user is among `botUserIds`: its token was revoked. */
-  removeByBot(teamId: string, botUserIds: readonly string[]): Promise<boolean>
+  /** Deletes the workspace's install unless it is newer than the uninstall event. */
+  removeByTeam(teamId: string, eventTime?: number): Promise<boolean>
+  /** Deletes an install with a revoked bot unless it is newer than the revocation event. */
+  removeByBot(teamId: string, botUserIds: readonly string[], eventTime?: number): Promise<boolean>
 }
 
 const contextOf = (teamId: string) => `slack_installs:${teamId}`
@@ -63,6 +63,10 @@ const contextOf = (teamId: string) => `slack_installs:${teamId}`
 export function createSlackInstalls(
   { sql, cipher }: { sql: postgres.Sql; cipher: SecretCipher },
 ): SlackInstalls {
+  // Slack reports whole seconds. Only saving an install advances updated_at.
+  const installedBy = (eventTime?: number) =>
+    eventTime === undefined ? sql`` : sql`AND floor(extract(epoch FROM updated_at)) <= ${eventTime}`
+
   return {
     save: async (install) => {
       const sealed = await cipher.encrypt(install.token, contextOf(install.teamId))
@@ -100,7 +104,7 @@ export function createSlackInstalls(
 
     setChannel: async (userId, id, channelId) =>
       (await sql`
-        UPDATE slack_installs SET channel_id = ${channelId}, updated_at = CURRENT_TIMESTAMP
+        UPDATE slack_installs SET channel_id = ${channelId}
         WHERE id = ${id} AND user_id = ${userId}
       `).count > 0,
 
@@ -114,13 +118,16 @@ export function createSlackInstalls(
     remove: async (userId, id) =>
       (await sql`DELETE FROM slack_installs WHERE id = ${id} AND user_id = ${userId}`).count > 0,
 
-    removeByTeam: async (teamId) =>
-      (await sql`DELETE FROM slack_installs WHERE team_id = ${teamId}`).count > 0,
+    removeByTeam: async (teamId, eventTime) =>
+      (await sql`
+        DELETE FROM slack_installs WHERE team_id = ${teamId} ${installedBy(eventTime)}
+      `).count > 0,
 
-    removeByBot: async (teamId, botUserIds) =>
+    removeByBot: async (teamId, botUserIds, eventTime) =>
       (await sql`
         DELETE FROM slack_installs
         WHERE team_id = ${teamId} AND bot_user_id = ANY(${botUserIds as string[]})
+          ${installedBy(eventTime)}
       `).count > 0,
   }
 }

@@ -96,8 +96,8 @@ function fakeInstalls(open: () => Promise<string> = () => Promise.resolve(TOKEN)
       present = false
       return Promise.resolve(gone)
     },
-    removeByTeam: (teamId) => (removed.push([`team`, teamId]), Promise.resolve(true)),
-    removeByBot: (teamId, bots) => (removed.push([`bot`, teamId, bots]), Promise.resolve(true)),
+    removeByTeam: (...args) => (removed.push([`team`, ...args]), Promise.resolve(true)),
+    removeByBot: (...args) => (removed.push([`bot`, ...args]), Promise.resolve(true)),
   }
   return { installs, saved, removed, channels }
 }
@@ -756,8 +756,8 @@ async function signed(body: string, at = Math.floor(Date.now() / 1000), secret =
   }
 }
 
-const callback = (event: Record<string, unknown>) =>
-  JSON.stringify({ type: `event_callback`, team_id: `T1`, event_id: `Ev1`, event })
+const callback = (event: Record<string, unknown>, event_time?: number) =>
+  JSON.stringify({ type: `event_callback`, team_id: `T1`, event_id: `Ev1`, event, event_time })
 
 describe(`Slack's events`, () => {
   const post = async (api: Hono<APIContext>, body: string, headers?: Record<string, string>) =>
@@ -848,21 +848,21 @@ describe(`Slack's events`, () => {
     expect(await response.text()).toBe(`c-1`)
   })
 
-  it(`deletes the workspace's install when the app is uninstalled, every time Slack says so`, async () => {
+  it(`passes the uninstall time to the store, including on retries`, async () => {
     const { api, removed } = setUp()
-    const body = callback({ type: `app_uninstalled` })
+    const body = callback({ type: `app_uninstalled` }, 0)
 
     expect((await post(api, body)).status).toBe(200)
     expect((await post(api, body)).status).toBe(200)
-    expect(removed).toEqual([[`team`, `T1`], [`team`, `T1`]])
+    expect(removed).toEqual([[`team`, `T1`, 0], [`team`, `T1`, 0]])
   })
 
-  it(`deletes the install whose bot token was revoked, naming the revoked bots`, async () => {
+  it(`passes the revoked bots and revocation time to the store`, async () => {
     const { api, removed } = setUp()
-    const body = callback({ type: `tokens_revoked`, tokens: { oauth: [`U1`], bot: [`B1`] } })
+    const body = callback({ type: `tokens_revoked`, tokens: { oauth: [`U1`], bot: [`B1`] } }, 99)
 
     expect((await post(api, body)).status).toBe(200)
-    expect(removed).toEqual([[`bot`, `T1`, [`B1`]]])
+    expect(removed).toEqual([[`bot`, `T1`, [`B1`], 99]])
   })
 
   it(`keeps the install when only user tokens were revoked`, async () => {

@@ -341,7 +341,8 @@ async function revoke(slack: SlackApp, token: string): Promise<void> {
  * the only proof, checked over the raw body before it is parsed. A body over 1 MiB answers 413, and
  * one that sends nothing for ten seconds answers 408.
  * `url_verification` answers the challenge; `app_uninstalled` deletes the workspace's install, and
- * `tokens_revoked` deletes it when its bot is among the revoked. Both are safe to receive again.
+ * `tokens_revoked` deletes it when its bot is among the revoked. Both ignore events from an
+ * earlier second than the latest install.
  * Any other event answers 200 and changes nothing. 404 while the app is off.
  */
 export function createSlackWebhookRoute(slack: SlackApp | null): Hono<APIContext> {
@@ -373,9 +374,11 @@ export function createSlackWebhookRoute(slack: SlackApp | null): Hono<APIContext
     if (!parsed.ok) return errorResponse(c, `bad_request`, { message: `Not a Slack event` })
     const { event } = parsed
     if (event.type === `url_verification`) return c.text(event.challenge)
-    if (event.type === `app_uninstalled`) await slack.installs.removeByTeam(event.teamId)
+    if (event.type === `app_uninstalled`) {
+      await slack.installs.removeByTeam(event.teamId, event.eventTime)
+    }
     if (event.type === `tokens_revoked` && event.bot.length > 0) {
-      await slack.installs.removeByBot(event.teamId, event.bot)
+      await slack.installs.removeByBot(event.teamId, event.bot, event.eventTime)
     }
     return c.body(null, 200)
   })

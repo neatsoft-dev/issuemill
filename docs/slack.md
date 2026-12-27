@@ -42,8 +42,10 @@ has to [keep the account](guests.md#keep-the-account) first.
 - `POST /api/webhooks/slack`: Slack's events. Every call must carry a valid Slack signature
   (checked over the body, at most 1 MiB, with a timestamp at most 5 minutes off). A larger body
   answers 413, and one that sends nothing for ten seconds answers 408. `app_uninstalled` deletes the
-  workspace's install; `tokens_revoked` deletes it when its bot is among the revoked. Other events
-  are answered and dropped.
+  workspace's install. `tokens_revoked` deletes it when its bot is among the revoked. Both ignore
+  events whose `event_time` is earlier than the latest install, in whole seconds. Events in the
+  same second or without a timestamp still apply. Choosing a channel leaves the install time
+  (`updated_at`) unchanged. Other events are answered and dropped.
 
 The app asks for two scopes: `chat:write` to post and `channels:read` to list channels.
 

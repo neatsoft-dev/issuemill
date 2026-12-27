@@ -125,6 +125,46 @@ Deno.test(`slack installs: another person's install of the workspace starts with
   })
 })
 
+for (const event of [`app_uninstalled`, `tokens_revoked`]) {
+  Deno.test(`slack installs: a delayed ${event} cannot delete a reinstall`, async () => {
+    await withSchema(async (sql) => {
+      const installs = createSlackInstalls({ sql, cipher })
+      const owner = await insertUser(sql)
+      await installs.save(install(owner))
+      await sql`UPDATE slack_installs SET updated_at = to_timestamp(100.75)`
+      await installs.save(install(owner, { token: `xoxb-new` }))
+      const removed = event === `app_uninstalled`
+        ? await installs.removeByTeam(`T1`, 101)
+        : await installs.removeByBot(`T1`, [`B1`], 101)
+      expect(removed).toBe(false)
+      const [{ id }] = await rows(sql)
+      expect(await installs.openToken(owner, id)).toBe(`xoxb-new`)
+    })
+  })
+
+  Deno.test(`slack installs: ${event} uses the install second even after a channel edit`, async () => {
+    await withSchema(async (sql) => {
+      const installs = createSlackInstalls({ sql, cipher })
+      const owner = await insertUser(sql)
+      const remove = (time?: number) =>
+        event === `app_uninstalled`
+          ? installs.removeByTeam(`T1`, time)
+          : installs.removeByBot(`T1`, [`B9`, `B1`], time)
+
+      for (const time of [100, 101, undefined]) {
+        await installs.save(install(owner))
+        await sql`UPDATE slack_installs SET updated_at = to_timestamp(100.75)`
+        expect(await installs.setChannel(owner, (await rows(sql))[0].id, `C1`)).toBe(true)
+        expect(await remove(0)).toBe(false)
+        expect(await remove(99)).toBe(false)
+        expect(await remove(time)).toBe(true)
+        expect(await remove(time)).toBe(false)
+        expect(await rows(sql)).toEqual([])
+      }
+    })
+  })
+}
+
 Deno.test(`slack installs: each way out deletes only its own rows, and a person's go with them`, async () => {
   await withSchema(async (sql) => {
     const installs = createSlackInstalls({ sql, cipher })
@@ -143,6 +183,7 @@ Deno.test(`slack installs: each way out deletes only its own rows, and a person'
     expect(await teamOf()).toEqual([`T3`, `T4`])
 
     expect(await installs.removeByBot(`T3`, [`B9`, `U1`])).toBe(false)
+    expect(await installs.removeByBot(`T3`, [])).toBe(false)
     expect(await installs.removeByBot(`T4`, [`B1`])).toBe(true)
     expect(await teamOf()).toEqual([`T3`])
 
