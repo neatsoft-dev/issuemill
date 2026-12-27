@@ -58,8 +58,10 @@ every app language; durations stay English until #539):
    ([Standstill pushes](engine-queue.md#standstill-pushes)), longest first: "NeatSoft has started
    nothing for 4 h" and the newest cause as the engine wrote it, in English. When the machine's
    ceiling holds it, **Open Runs** shows the running runs of the groups you see. Each of the group's live
-   projects with a red main adds "main is red in spy4x/seed." and, once its fix issue is filed,
-   a link such as **Open the fix, seed#912**. The line goes when the stretch ends. It informs, so "Needs you" does not count
+   projects with failed checks adds "Checks failed on the default branch in spy4x/seed."
+   **View default branch commits** opens the history until a fix issue is filed. Then the link
+   reads **Open the fix, seed#912** and opens the issue. The line goes when the stretch ends.
+   It informs, so "Needs you" does not count
    it; a paused group keeps its line beside the pause banner
    (`readStandstills`, `libs/server/engine-overview/standstills.ts`).
 4. **Banners** over the lists, as warnings: the pause a pass obeys with its reason, which is the

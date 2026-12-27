@@ -1541,7 +1541,7 @@ Now.paused	5ab2bae8ef8506b7
 Now.pausedBody	a8ec35dfe88c6781
 Now.pushed	68d73ec065a02da7
 Now.reconnecting	18b78e72dc5fd422
-Now.redMain	135a6e828ce304dc
+Now.redMain	b1f2dd94af932ed9
 Now.refused	7a568597c07982f7
 Now.resumesAt	0ffb8c2b48556351
 Now.retry	d8b8392e2c542950
@@ -1556,7 +1556,7 @@ Now.title	fe18013d93d22f4f
 Now.titleAll	5353992ac096e9dc
 Now.titleGroup	f3edcb48d15efc7c
 Now.unread	79f0222b50556e38
-Now.viewCommits	35e13d14c0f36c5a
+Now.viewCommits	bd490a1ef8becc5c
 OAuthNotice.busy	820c5dc377d15466
 OAuthNotice.failed	9c781d18ff0575ab
 OAuthNotice.guestTaken	22753db01a16d07c

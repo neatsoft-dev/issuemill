@@ -685,7 +685,7 @@ function StandstillLine(
                 ? (
                   <a
                     class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
-                    href={fix || `https://github.com/${repo}/commits/main`}
+                    href={fix || `https://github.com/${repo}/commits`}
                     aria-label={fix ? undefined : `${commits}, ${isolate(repo)}`}
                   >
                     {fix

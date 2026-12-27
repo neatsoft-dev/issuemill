@@ -386,7 +386,7 @@ describe(`Now's alarms`, () => {
     expect(calls.navigated).toEqual([`/runs`])
   })
 
-  it(`links each red main to its fix or, without one, its commits (#2516)`, async () => {
+  it(`links failed checks to the fix or default branch commits (#2521)`, async () => {
     await mount({
       overview: overview({
         standstills: [
@@ -400,18 +400,18 @@ describe(`Now's alarms`, () => {
       }),
     })
     const line = standstillLine()
-    expect(line.textContent).toContain(`main is red in ⁨acme/shop⁩.`)
-    expect(line.textContent).toContain(`main is red in ⁨acme/site⁩.`)
+    expect(line.textContent).toContain(`Checks failed on the default branch in ⁨acme/shop⁩.`)
+    expect(line.textContent).toContain(`Checks failed on the default branch in ⁨acme/site⁩.`)
     expect([...line.querySelectorAll(`a`)].map((link) => link.getAttribute(`href`)))
       .toEqual([
         `https://github.com/acme/shop/issues/9`,
-        `https://github.com/acme/site/commits/main`,
+        `https://github.com/acme/site/commits`,
       ])
     const [link, commits] = line.querySelectorAll(`a`)
     expect(link.textContent).toBe(`Open the fix, ⁨shop#9⁩`)
     expect(link.className).toContain(`min-h-11`)
-    expect(commits.textContent).toBe(`View commits on main`)
-    expect(commits.getAttribute(`aria-label`)).toBe(`View commits on main, ⁨acme/site⁩`)
+    expect(commits.textContent).toBe(`View default branch commits`)
+    expect(commits.getAttribute(`aria-label`)).toBe(`View default branch commits, ⁨acme/site⁩`)
   })
 
   it(`keeps unsafe repository paths as text and ignores malformed fixes`, async () => {
@@ -433,8 +433,10 @@ describe(`Now's alarms`, () => {
     for (const repo of unsafe) expect(line.textContent).toContain(repo)
     const links = line.querySelectorAll(`a`)
     expect(links).toHaveLength(1)
-    expect(links[0].getAttribute(`href`)).toBe(`https://github.com/acme/web.v2/commits/main`)
-    expect(links[0].textContent).toContain(`عرض`)
+    expect(links[0].getAttribute(`href`)).toBe(`https://github.com/acme/web.v2/commits`)
+    expect(line.textContent).toContain(`فشلت فحوصات الفرع الافتراضي في ⁨acme/web.v2⁩.`)
+    expect(links[0].textContent).toBe(`عرض التزامات الفرع الافتراضي`)
+    expect(links[0].getAttribute(`aria-label`)).toBe(`عرض التزامات الفرع الافتراضي, ⁨acme/web.v2⁩`)
   })
 
   it(`words the length in the reader's language and keeps the English cause in its own direction`, async () => {
