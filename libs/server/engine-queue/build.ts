@@ -450,7 +450,8 @@ const neverQueued = (state: BlockerState) =>
  * Queues what waiting work in a focus repository (`focus`, `owner/repo`) waits on and nothing else
  * would start, so no issue waits on one the queue does not hold. Walks each waiting item's
  * `waitsOn`, each ref under its registered name (`canon`), and on through what those blockers wait
- * on. A blocker of a project not in `registered` is not walked or queued, since no run can start
+ * on. Held rows contribute their stored waits without being queued or changed.
+ * A blocker of a project not in `registered` is not walked or queued, since no run can start
  * for it: a queued unblock row it already has is dropped (`no longer a candidate`), so the pass
  * stops skipping it every tick. Each open `<owner>/` issue found that may be queued
  * ({@link queueable}, at `now`) becomes an item with source `unblock:<root>` and rank 0, so it goes
@@ -477,12 +478,13 @@ export async function queueBlockers(
   staleRefs: ReadonlySet<string> = new Set(),
   states: BlockerStates | null = null,
   unread: Set<string> = new Set(),
+  heldBack: ReadonlyMap<string, QueueItem> = new Map(),
 ): Promise<string[]> {
   const { items, changed } = rows
   const waits = (item: QueueItem) =>
     item.status === QueueStatus.Waiting ||
     (item.status === QueueStatus.Queued && item.waitsOn.length > 0)
-  const work = [...items.values()]
+  const work = [...items.values(), ...heldBack.values()]
     .filter((item) => waits(item) && !isUnblock(item.source) && focus.includes(repoOf(item.issue)))
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
     .map((item) => ({ root: item.issue, waitsOn: item.waitsOn }))
@@ -493,11 +495,12 @@ export async function queueBlockers(
       const { root, waitsOn } = work.shift()!
       for (const ref of waitsOn.map(canon)) {
         if (!ISSUE_REF.test(ref) || !isOwnRef(ref) || seen.has(ref)) continue
-        if (!registered.has(projectOf(ref))) continue
+        const held = heldBack.get(ref)
+        if (!held && !registered.has(projectOf(ref))) continue
         seen.add(ref)
-        const row = items.get(ref)
+        const row = held ?? items.get(ref)
         if (row && waits(row)) work.push({ root, waitsOn: row.waitsOn })
-        if (row?.status === QueueStatus.Waiting) continue
+        if (held || row?.status === QueueStatus.Waiting) continue
         const dropped = !row || row.status === QueueStatus.Dropped
         if (!dropped && repoOf(ref) === repoOf(root) && !staleRefs.has(ref)) continue
         if (row && BLOCKERS_LEFT.includes(row.status)) continue

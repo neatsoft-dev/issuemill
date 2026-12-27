@@ -134,7 +134,7 @@ async function pushGhFailures(deps: TroubleDeps, sites: Map<string, string[]>): 
       kind: PushKind.Urgent,
       title: `Engine: ${site}`,
       body: [
-        `${site}: ${issues.join(`, `)}.`,
+        issues.length ? `${site}: ${issues.join(`, `)}.` : `${site}.`,
         `The tick skipped each item this pass; it stays queued and is read again on a later ` +
         `pass. The next push about this read is tomorrow.`,
       ].join(`\n`),

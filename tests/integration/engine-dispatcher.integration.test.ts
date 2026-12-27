@@ -5699,6 +5699,28 @@ Deno.test(`release bumps that throw are logged by category`, async () => {
   })
 })
 
+Deno.test(`an unreadable live repository sends one trouble push per day, a shadow one sends none`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await project(sql, `acme/seed`, 1)
+    await project(sql, `acme/dotfiles`, 0)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const pushes: string[] = []
+    for (const day of [0, 0, 1]) {
+      const pass = tickDeps(sql, new Date(NOW.getTime() + day * 86_400_000))
+      pass.github.listIssues = (repo) =>
+        repo === `acme/shop` || repo === `acme/dotfiles`
+          ? Promise.reject(new Error(`repository unavailable`))
+          : Promise.resolve([])
+      await startingPass(pass, deps, () => {}, undefined, (push) => {
+        if (push.title.includes(`gh could not read`)) pushes.push(push.title)
+        return Promise.resolve({ sent: true, detail: `sent` })
+      })
+      expect(pushes).toEqual(Array(day + 1).fill(`Engine: gh could not read acme/shop`))
+    }
+  })
+})
+
 Deno.test(`the trouble pushes keep their marks in tick_push_marks`, async () => {
   await withSchema(async (sql) => {
     const marks = sqlMarks(sql)

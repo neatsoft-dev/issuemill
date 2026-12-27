@@ -717,6 +717,7 @@ async function onePass(
         canon,
         identified,
         registered,
+        decide,
       )
       read = built.focus
       lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
@@ -753,6 +754,7 @@ async function onePass(
         running: inputs.running,
         lines,
       }, decide)
+      for (const item of built.heldBack.values()) rows.items.set(item.issue, item)
       // A full ceiling ended the pass with its own row.
       const end = counts && passEnd(counts, held)
       if (end) stop(end)
@@ -890,7 +892,8 @@ async function onePass(
  * ({@link unfinishedReleases}) and those with a pipeline watch in `wakes`. Answers what it read,
  * the issues whose `in-progress` label may be passed over (`ours`), the stale claims, and what the
  * pass's save step writes: the blocker states (`links`, `null` when unread) and the plan's input
- * `hashes` (`null` when not planned again). It writes nothing itself.
+ * `hashes` (`null` when not planned again). The caller restores unread repositories' rows
+ * (`heldBack`) after the walk, before saving earlier changes such as landings.
  */
 async function buildQueue(
   sql: postgres.Sql,
@@ -903,6 +906,7 @@ async function buildQueue(
   canon: Canon,
   identified: ReadonlySet<string> | null,
   registered: ReadonlySet<string>,
+  decide: Decide,
 ) {
   const { published } = wakes
   const focus: FocusState[] = []
@@ -916,21 +920,48 @@ async function buildQueue(
       stale: await staleClaims(github, repo, issues, now, (line) => unread.push(line)),
     }
   })
-  for await (const [, result] of reads) {
-    if (result.status === `rejected`) throw result.reason
-    focus.push(result.value)
+  const failed = new Map<string, unknown>()
+  for await (const [repo, result] of reads) {
+    if (result.status === `rejected`) failed.set(repo, result.reason)
+    else focus.push(result.value)
   }
+  if (!focus.length) throw failed.get(inputs.focus[0])
   const tooling: RepoIssues[] = []
   for (const repo of install().toolingRepos.filter((repo) => repo !== inputs.focus[0])) {
     // A tooling repository that is also a later focus project is read once.
-    tooling.push(
-      focus.find((state) => state.repo === repo) ?? { repo, issues: await github.listIssues(repo) },
-    )
+    if (failed.has(repo)) continue
+    try {
+      tooling.push(
+        focus.find((state) => state.repo === repo) ??
+          { repo, issues: await github.listIssues(repo) },
+      )
+    } catch (error) {
+      failed.set(repo, error)
+    }
   }
-  const stale = new Set(focus.flatMap((state) => state.stale ?? []))
   // A lead's `in-progress` label outlives its run, so an item that names a run claims its issue.
   const held = [...rows.items.values()].filter((item) => item.runId !== null)
     .map((item) => item.issue)
+  // Set these rows aside through the walk. Neither a replan nor a wake may change them.
+  const heldBack = new Map<string, QueueItem>()
+  const readable = new Set(registered)
+  if (failed.size) {
+    // A readable project's blocker must not put an unread item back in the queue.
+    for (const repo of failed.keys()) {
+      const project = repo.split(`/`)[1]
+      const reason = `gh could not read ${repo}`
+      unread.push(reason)
+      decide({ kind: DecisionKind.Skipped, reason, project, issue: null })
+      readable.delete(project)
+    }
+    for (const item of rows.items.values()) {
+      if (item.status === QueueStatus.Claimed || !failed.has(repoOf(item.issue))) continue
+      heldBack.set(item.issue, item)
+      rows.items.delete(item.issue)
+    }
+    wakes.woken = new Map([...wakes.woken].filter(([ref]) => !failed.has(repoOf(ref))))
+  }
+  const stale = new Set(focus.flatMap((state) => state.stale ?? []))
   const ours = resumable([...inputs.claimed, ...held], [...stale], inputs.running)
   const related = await readRelatedTargets(sql, BLOCKER_STATES_MAX)
   const refreshed = await refreshBlockers(rows, github, related)
@@ -988,12 +1019,13 @@ async function buildQueue(
       rows,
       github,
       inputs.focus,
-      registered,
+      readable,
       now,
       canon,
       stale,
       states,
       missed,
+      heldBack,
     ),
   )
   if (states) {
@@ -1001,6 +1033,10 @@ async function buildQueue(
     const more = await readStates(unreadWaits(rows, states), github)
     states = new Map([...states, ...more.states ?? []])
     lines.push(...more.lines)
+    // An open blocker in an unread repository cannot enter this pass's queue.
+    if (failed.size) {
+      for (const ref of states.keys()) if (failed.has(repoOf(ref))) missed.add(ref)
+    }
   }
   const moving: Moving = {
     items: rows.items,
@@ -1042,6 +1078,7 @@ async function buildQueue(
     ours,
     stale,
     links,
+    heldBack,
     facts: released.facts,
     hashes: why ? hashes : null,
   }

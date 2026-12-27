@@ -15,15 +15,20 @@ import {
   deps,
   github,
   held,
+  JSR,
+  leftRow,
   liveShop,
   meta,
   NOW,
+  OKO,
   ownCeiling,
   ownUsage,
   P1,
+  project,
   published,
   ready,
   release,
+  SEED,
   settledRow,
   SHOP,
   withFreshSchema,
@@ -37,6 +42,107 @@ import {
 
 const minutesLater = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000)
 const REFUSED = `design not approved: the decision has no answer`
+
+// https://github.com/spy4x/issuemill/issues/2384
+for (
+  const [role, repo, leads] of [
+    [`focus`, `acme/seed`, 1],
+    [`tooling`, `acme/dotfiles`, 0],
+    [`focus and tooling`, `acme/ringmaster`, 1],
+  ] as const
+) {
+  Deno.test(`an unreadable ${role} repository keeps its queue while another starts`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await ownUsage(sql)
+      await project(sql, repo, leads, 1)
+      const name = repo.split(`/`)[1]
+      await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES (${name}, FALSE, ${NOW})`
+      await leftRow(sql, `${repo}#1`, { handoff: `Keep this.` })
+      await leftRow(sql, `${repo}#2`, { status: QueueStatus.Waiting })
+      await leftRow(sql, `${repo}#3`, { status: QueueStatus.Blocked })
+      await sql`UPDATE queue_items SET rank = 9, exclusive = TRUE WHERE issue = ${`${repo}#1`}`
+      await sql`UPDATE queue_items SET waits_on = ARRAY[${JSR}] WHERE issue = ${`${repo}#2`}`
+      const rows = () => sql`SELECT * FROM queue_items WHERE project = ${name} ORDER BY issue`
+      const before = await rows()
+      const fake = github(P1(4), P1(5))
+      fake.blockedBy.set(`${SHOP}#5`, [
+        { number: 1, state: `open`, repository_url: `https://api.github.com/repos/${repo}` },
+      ])
+      fake.views.set(`${repo}#1`, fake.view(P1(1), repo))
+      fake.issues.set(repo, [])
+      const pass = deps(sql, fake, signals(), published)
+      const list = pass.github.listIssues
+      let reads = 0
+      pass.github.listIssues = (each) => {
+        if (each !== repo) return list(each)
+        reads++
+        return Promise.reject(new Error(`repository unavailable`))
+      }
+      const result = await tick(pass)
+      expect(reads).toBe(1)
+      expect(result?.focus.map((state) => state.repo)).toEqual([SHOP])
+      expect(result?.lines.some((line) => line.startsWith(`planned `))).toBe(true)
+      const reason = `gh could not read ${repo}`
+      expect(result?.lines.filter((line) => line === reason)).toEqual([reason])
+      expect(result?.decisions.filter((d) => d.project === name)).toEqual([
+        { kind: DecisionKind.Skipped, project: name, issue: null, rank: null, waitsOn: [], reason },
+      ])
+      expect(result?.decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue))
+        .toEqual([`${SHOP}#4`])
+      expect(await rows()).toEqual(before)
+      pass.github.listIssues = list
+      const recovered = await tick(pass)
+      expect(recovered?.lines).not.toContain(reason)
+      expect((await rows()).find((row) => row.issue === `${repo}#3`)?.status)
+        .toBe(QueueStatus.Dropped)
+    })
+  })
+}
+
+for (const role of [`focus`, `intermediate`]) {
+  Deno.test(`a blocker keeps its handoff through an unreadable ${role} project and recovery`, async () => {
+    await withSchema(async (sql) => {
+      await project(sql, SHOP, 1)
+      await project(sql, OKO, 1, 1)
+      const repo = role === `focus` ? SEED : `acme/dotfiles`
+      await project(sql, repo, role === `focus` ? 1 : 0, 2)
+      const waiting = `${repo}#2`
+      const blocker = `${OKO}#9`
+      const root = role === `focus` ? waiting : `${SHOP}#1`
+      const source = `unblock:${root}`
+      await leftRow(sql, waiting, { status: QueueStatus.Waiting })
+      await sql`UPDATE queue_items SET waits_on = ARRAY[${blocker}] WHERE issue = ${waiting}`
+      await leftRow(sql, blocker, { handoff: `Keep this.` })
+      await leftRow(sql, `${OKO}#10`)
+      await sql`UPDATE queue_items SET source = ${source} WHERE project = 'oko'`
+      const fake = github(P1(1))
+      fake.issues.set(OKO, [])
+      fake.issues.set(repo, [P1(2)])
+      fake.views.set(waiting, fake.view(P1(2), repo))
+      fake.views.set(blocker, fake.view(P1(9), OKO))
+      if (root !== waiting) {
+        fake.blockedBy.set(root, [
+          { number: 2, state: `open`, repository_url: `https://api.github.com/repos/${repo}` },
+        ])
+      }
+      const pass = deps(sql, fake, signals(), published)
+      const list = pass.github.listIssues
+      pass.github.listIssues = (each) =>
+        each === repo ? Promise.reject(new Error(`repository unavailable`)) : list(each)
+      const row = () => sql`SELECT source, rank, handoff FROM queue_items WHERE issue = ${blocker}`
+      const expected = { source, rank: 0, handoff: `Keep this.` }
+      const failed = await tick(pass)
+      expect(failed?.lines).toContain(`gh could not read ${repo}`)
+      expect((await row())[0]).toEqual(expected)
+      expect(failed?.lines).toContain(`released ${OKO}#10: ${root} no longer waits on it`)
+      pass.github.listIssues = list
+      const recovered = await tick(pass)
+      expect(recovered?.lines.some((line) => line.startsWith(`planned `))).toBe(true)
+      expect((await row())[0]).toEqual(expected)
+    })
+  })
+}
 
 /** Shop live with a queued item, and one whose closed design issue the tick must reopen. */
 async function refusedDesign(sql: postgres.Sql): Promise<FakeGh> {

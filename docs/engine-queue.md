@@ -354,7 +354,15 @@ Any other database error still fails the whole pass, which starts nothing.
    The line reads `planned N item(s): no queued item in <owner>/<repo>, …`. Another project's queued
    item does not count, so one busy project never leaves another waiting (the old engine looked at
    the whole queue). Otherwise the queue keeps its order: an issue whose `needs-decision` label is
-   removed waits for the next plan. Before that,
+   removed waits for the next plan.
+
+   If a focus or tooling repository cannot be read, the pass logs `gh could not read <owner>/<repo>`
+   and counts one skip for its project. Only shadow projects save that decision. Unread items sit out
+   planning, wakes and starts, but the pass still follows their stored waits so readable blockers
+   keep their place and handoff. A repository also used for tooling is read only once.
+   If every focus read fails, the pass fails with the first error.
+
+   Before planning,
    a live project's items whose stored merges landed leave merging ([Merges that
    landed](#merges-that-landed)). Next, the pass reads the state (and an issue's labels) of every issue a waiting item waits on, then of the other
    issue of each open `related` link in `issue_links` (the one recorded longest ago first), in one
