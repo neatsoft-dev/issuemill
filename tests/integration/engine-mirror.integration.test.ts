@@ -7,7 +7,7 @@ import {
   ENGINE_CHANGE_CHANNEL,
   listenForEngineChanges,
 } from "@server/engine-events/change-notify.ts"
-import { IMPORTED_TABLES, TRANSCRIPT_TABLES } from "@server/engine-import/tables.ts"
+import { IMPORTED_TABLES, TRANSCRIPT_TABLES } from "@server/engine-import/+lib.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { compareTables, compareViews, ENGINE_VIEWS } from "@server/engine-mirror/compare.ts"
 import {

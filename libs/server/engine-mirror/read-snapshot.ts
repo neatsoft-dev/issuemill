@@ -5,9 +5,13 @@
  */
 import { type } from "arktype"
 import type { SqliteDriver } from "@spy4x/server/db/sqlite"
-import { columnValidator, mapValue } from "@server/engine-import/columns.ts"
-import { EngineRowError, type MappedRow } from "@server/engine-import/row.ts"
-import type { TableSpec } from "@server/engine-import/tables.ts"
+import {
+  columnValidator,
+  EngineRowError,
+  type MappedRow,
+  mapValue,
+  type TableSpec,
+} from "@server/engine-import/+lib.ts"
 
 /** One table's rows, read in the same snapshot as the others. */
 export interface TableRows {

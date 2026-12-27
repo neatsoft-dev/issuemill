@@ -4,10 +4,15 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { compareTables } from "@server/engine-mirror/compare.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
-import { PR_STATS_TABLE } from "@server/engine-import/tables.ts"
-import { importTranscripts } from "@server/engine-import/import.ts"
-import { MAIN_CI_WINDOW_MS, NO_CI_AFTER_MS, refreshMainCi } from "@server/engine-import/main-ci.ts"
-import { type Gh, refreshPrStats } from "@server/engine-import/pr-stats.ts"
+import {
+  type Gh,
+  importTranscripts,
+  MAIN_CI_WINDOW_MS,
+  NO_CI_AFTER_MS,
+  PR_STATS_TABLE,
+  refreshMainCi,
+  refreshPrStats,
+} from "@server/engine-import/+lib.ts"
 import { memoryFiles } from "@server/engine-import/testing/memory-files.ts"
 import { ROOT, SINCE } from "@server/engine-import/testing/fixture.ts"
 import {

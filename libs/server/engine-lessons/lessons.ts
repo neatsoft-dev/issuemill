@@ -9,7 +9,7 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
-import { readable } from "@server/engine-import/columns.ts"
+import { readable } from "@server/engine-import/+lib.ts"
 import { quoted } from "@server/engine-report/digest.ts"
 
 /** Lesson kinds a lead brief carries, most minutes first; the retro gets them all. */

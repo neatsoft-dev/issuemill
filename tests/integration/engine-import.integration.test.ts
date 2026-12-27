@@ -2,11 +2,15 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { compareTables } from "@server/engine-mirror/compare.ts"
-import { TRANSCRIPT_TABLES } from "@server/engine-import/tables.ts"
+import {
+  IMPORT_LOCK,
+  type ImportOptions,
+  importTranscripts,
+  TRANSCRIPT_TABLES,
+  type TranscriptFiles,
+} from "@server/engine-import/+lib.ts"
 import { listenForEngineChanges } from "@server/engine-events/change-notify.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
-import { IMPORT_LOCK, type ImportOptions, importTranscripts } from "@server/engine-import/import.ts"
-import type { TranscriptFiles } from "@server/engine-import/files.ts"
 import { type MemoryFiles, memoryFiles } from "@server/engine-import/testing/memory-files.ts"
 import {
   APPENDED,

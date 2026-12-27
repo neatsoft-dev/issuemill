@@ -1,5 +1,5 @@
 import type postgres from "postgres"
-import { ColumnKind, mapValue, sqliteText } from "@server/engine-import/columns.ts"
+import { ColumnKind, mapValue, sqliteText } from "@server/engine-import/+lib.ts"
 import type { Sample } from "@server/engine-overview/testing/sample.ts"
 
 /** The `jsonb` columns whose samples hold the JSON's text. */

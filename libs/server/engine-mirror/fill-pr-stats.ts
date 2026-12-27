@@ -6,8 +6,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { type MappedRow, recordShape } from "@server/engine-import/row.ts"
-import { PR_STATS_TABLE } from "@server/engine-import/tables.ts"
+import { type MappedRow, PR_STATS_TABLE, recordShape } from "@server/engine-import/+lib.ts"
 import type { WriteCounts } from "./write-table.ts"
 
 /** The columns the fill reads from the old file: the key and the three it may fill. */

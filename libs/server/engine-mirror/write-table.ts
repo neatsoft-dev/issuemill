@@ -8,9 +8,12 @@
  * @module
  */
 import type postgres from "postgres"
-import { ColumnKind } from "@server/engine-import/columns.ts"
-import { type MappedRow, recordShape } from "@server/engine-import/row.ts"
-import type { TableSpec } from "@server/engine-import/tables.ts"
+import {
+  ColumnKind,
+  type MappedRow,
+  recordShape,
+  type TableSpec,
+} from "@server/engine-import/+lib.ts"
 
 /** Rows per upsert statement. */
 export const CHUNK_ROWS = 2000

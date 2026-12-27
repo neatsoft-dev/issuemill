@@ -5,8 +5,13 @@
  *
  * @module
  */
-import { type Column, ColumnKind as K } from "@server/engine-import/columns.ts"
-import { IMPORTED_TABLES, table, type TableSpec } from "@server/engine-import/tables.ts"
+import {
+  type Column,
+  ColumnKind as K,
+  IMPORTED_TABLES,
+  table,
+  type TableSpec,
+} from "@server/engine-import/+lib.ts"
 
 /** The SQLite rowid, the key of a table that has none of its own. */
 const ROWID: Column = { name: `source_rowid`, source: `rowid`, kind: K.Int8 }
