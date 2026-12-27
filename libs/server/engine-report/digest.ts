@@ -435,8 +435,8 @@ function bottlenecks(d: Digest): string[] {
   if (last) {
     const through = d.loadHolds.reduce((sum, hold) => sum + hold.letThrough, 0)
     out.push(
-      `- load hold: ${d.loadHolds.length} tick(s) held new work and let ${through} finishing ` +
-        `run(s) through, ${lastHoldText(last)}`,
+      `- load hold: ${d.loadHolds.length} tick(s) held new work and let ${through} repair or ` +
+        `finishing run(s) through, ${lastHoldText(last)}`,
     )
   }
   for (const lesson of d.lessons) {

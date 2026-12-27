@@ -7,7 +7,6 @@ import {
   ciOtherLimitOf,
   ciTokenOf,
   finishCapOf,
-  finishCapped,
   headroomHold,
   heldBy,
   type HeldPass,
@@ -21,6 +20,7 @@ import {
   readOnce,
   type SignalHost,
 } from "./load-hold.ts"
+import { HELD_DAYS } from "./testing/held-passes.ts"
 
 const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
 const TOKEN = `sample-ci-token`
@@ -232,6 +232,20 @@ Deno.test(`a CI backlog above its limit holds, and one equal to it does not`, as
     limit: 4,
     why: `CI backlog 5 pending over 4`,
   })
+})
+
+Deno.test(`every pass the load held from 20 to 26 December still holds, for the same reason`, async () => {
+  let passes = 0
+  for (const { signal, limit, readings } of HELD_DAYS) {
+    const cpu = signal === `cpu-pressure`
+    const limits = { ...LIMITS, pressure: cpu ? limit : 60, ci: cpu ? 70 : limit }
+    for (const value of readings) {
+      const hold = await heldBy(limits, counted(cpu ? value : 0, cpu ? 0 : value).signals)
+      expect(hold).toMatchObject({ signal, value, limit })
+      passes++
+    }
+  }
+  expect(passes).toBe(447)
 })
 
 Deno.test(`an unreadable signal never holds`, async () => {
@@ -592,29 +606,13 @@ Deno.test(`the backlog is null without a Woodpecker, a token or a valid answer`,
 
 const held = (over: Partial<HeldPass> = {}): HeldPass => ({
   hold: { signal: `cpu-pressure`, value: 50, limit: 40, why: `host CPU pressure 50% over 40%` },
-  cap: 2,
-  finishing: 0,
   letThrough: [],
   ...over,
-})
-
-Deno.test(`finishing runs pass under the cap, counting those this pass would start`, () => {
-  expect(finishCapped(held({ finishing: 1 }))).toBe(null)
-  const why =
-    `held: host CPU pressure 50% over 40%; 2 finishing run(s) active, the cap while held is 2`
-  expect(finishCapped(held({ finishing: 2 }))).toBe(why)
-  expect(finishCapped(held({ finishing: 1, letThrough: [`acme/shop#1`] }))).toBe(why)
-})
-
-Deno.test(`a cap of 0 lets no finishing run through`, () => {
-  expect(finishCapped(held({ cap: 0 }))).toBe(
-    `held: host CPU pressure 50% over 40%; 0 finishing run(s) active, the cap while held is 0`,
-  )
 })
 
 Deno.test(`a held pass's last row counts what it let through only when it let some through`, () => {
   expect(heldStop(held())).toBe(`host CPU pressure 50% over 40%`)
   expect(heldStop(held({ letThrough: [`continue a`, `acme/shop#1`] }))).toBe(
-    `host CPU pressure 50% over 40%; new work held, 2 finishing run(s) let through`,
+    `host CPU pressure 50% over 40%; new work held, 2 repair or finishing run(s) let through`,
   )
 })

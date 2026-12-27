@@ -189,12 +189,6 @@ Deno.test(`a start decision without a cause starts one lead run with the lead's 
   }])
 })
 
-Deno.test(`the starter passes the red fix slot to the run`, async () => {
-  const { deps, inputs } = fake()
-  await startDecided([{ ...decision(ISSUE), redFix: true }], deps)
-  expect(inputs.map((input) => input.redFix)).toEqual([true])
-})
-
 Deno.test(`a start decision the tick marks finishing starts a run marked finishing`, async () => {
   const { deps, inputs } = fake()
   await startDecided([{ ...decision(ISSUE), finishing: true }], deps)

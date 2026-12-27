@@ -174,7 +174,6 @@ const NOT_OLD_QUEUE = [
   `groupHolds`,
   `endedRuns`,
   `loadLimits`,
-  `finishing`,
   `handoffs`,
   `ranking`,
 ] as const satisfies readonly (keyof Inputs)[]

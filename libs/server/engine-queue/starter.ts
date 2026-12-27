@@ -534,7 +534,7 @@ function unstarted(
  * and logs how that went. A start that answers a failure gives the item back. A start that throws
  * keeps the claim, because its unit may be running: the lease decides (`expireClaims`,
  * `store.ts`). A `finishing` run (the tick's decision says so: a handoff to continue or a merge to
- * finish) is marked, so the load hold counts it while it runs; a continuation of a parked run
+ * finish) is marked; a continuation of a parked run
  * always is. Answers why the run did not start, or `null` when it did.
  */
 async function startOne(
@@ -544,7 +544,7 @@ async function startOne(
   brief: string,
   facts: PassFacts,
 ): Promise<string | null> {
-  const { finishing, redFix, cause } = decision
+  const { finishing, cause } = decision
   const issue = decision.issue!
   try {
     const id = uuidV7()
@@ -563,7 +563,6 @@ async function startOne(
       ...leadInput(item, brief, start, facts),
       id,
       finishing: finishing === true,
-      ...(redFix ? { redFix } : {}),
       ...(cause ? { cause } : {}),
     }
     const { body } = await deps.start(input)

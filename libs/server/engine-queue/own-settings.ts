@@ -160,13 +160,11 @@ export interface OwnRuns {
   idleHolds: Map<string, string>
   /** The live projects' issues' last ended own runs, newest first. */
   endedRuns: Map<string, EndedRun[]>
-  /** The own running runs marked finishing (`runs.finishing`). */
-  finishing: number
 }
 
 /**
  * `inputs` with the `live` projects' idle holds and issues' ended runs taken from `own` only, never
- * from the mirror, and the own finishing runs added to the old engine's, which may still run.
+ * from the mirror.
  */
 export function withOwnRuns(inputs: Inputs, live: ReadonlySet<string>, own: OwnRuns): Inputs {
   const mirrored = <T>(map: Map<string, T>, key: (k: string) => string) =>
@@ -178,7 +176,6 @@ export function withOwnRuns(inputs: Inputs, live: ReadonlySet<string>, own: OwnR
       ...[...own.idleHolds].filter(([project]) => live.has(project)),
     ]),
     endedRuns: new Map([...mirrored(inputs.endedRuns, projectOf), ...own.endedRuns]),
-    finishing: inputs.finishing + own.finishing,
   }
 }
 
@@ -199,10 +196,7 @@ export async function readOwnRuns(
   for (const { issue, status, ...run } of ended) {
     endedRuns.set(issue, [...endedRuns.get(issue) ?? [], { ...run, status: STATUS_NAMES[status] }])
   }
-  const [{ finishing }] = await tx<{ finishing: number }[]>`
-    SELECT COUNT(*)::int AS finishing FROM runs
-     WHERE status = ${RunStatus.Running} AND finishing`
-  return { idleHolds: await readOwnIdleHolds(tx), endedRuns, finishing }
+  return { idleHolds: await readOwnIdleHolds(tx), endedRuns }
 }
 
 /**
@@ -250,7 +244,7 @@ export async function readOwnAccountHolds(
  * input supersedes the imported one and replaces the order once a planning run's answer gave
  * one (`apply-plan.ts`). The ranking (`standings.ts`) reads the same priorities.
  * The `live` projects' idle holds, empty-park
- * rests and the finishing count read the own runs too ({@link withOwnRuns}).
+ * rests read the own runs too ({@link withOwnRuns}).
  */
 export async function ownInputs(
   tx: postgres.Sql | postgres.TransactionSql,

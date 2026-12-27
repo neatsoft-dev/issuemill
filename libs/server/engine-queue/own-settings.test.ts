@@ -58,7 +58,7 @@ Deno.test(`a live project's issue reads only its own ended runs; another project
     ]),
   })
   const own = { idleHolds: new Map(), endedRuns: new Map([[`acme/shop#1`, [ended(`own`)]]]) }
-  const runs = withOwnRuns(mirrored, LIVE, { ...own, finishing: 0 }).endedRuns
+  const runs = withOwnRuns(mirrored, LIVE, own).endedRuns
   expect([...runs]).toEqual([
     [`spy4x/seed#1`, [ended(`old`)]],
     [`acme/shop#1`, [ended(`own`)]],
@@ -68,11 +68,6 @@ Deno.test(`a live project's issue reads only its own ended runs; another project
 Deno.test(`a live project's idle hold is its own; another project keeps the mirror's`, () => {
   const mirrored = inputs({ idleHolds: new Map([[`shop`, `old`], [`seed`, `old`]]) })
   const own = new Map([[`shop`, `own`], [`oko`, `own`]])
-  const holds = withOwnRuns(mirrored, LIVE, { idleHolds: own, endedRuns: new Map(), finishing: 0 })
+  const holds = withOwnRuns(mirrored, LIVE, { idleHolds: own, endedRuns: new Map() })
   expect([...holds.idleHolds]).toEqual([[`seed`, `old`], [`shop`, `own`]])
-})
-
-Deno.test(`the own finishing runs add to the old engine's`, () => {
-  const own = { idleHolds: new Map(), endedRuns: new Map(), finishing: 2 }
-  expect(withOwnRuns(inputs({ finishing: 1 }), LIVE, own).finishing).toBe(3)
 })

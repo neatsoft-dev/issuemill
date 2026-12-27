@@ -62,8 +62,6 @@ const PlanInputJson = type(`string.json.parse`).pipe((data) => PlanInput(data))
 
 /** A run of either engine that is still running. */
 export interface RunningRun {
-  /** The run took the CI backlog's emergency slot, even if its main is green now. */
-  redFix?: true
   /** `owner/repo#n`, or `null` for a run on no issue. */
   issue: string | null
   project: string
@@ -230,8 +228,6 @@ export interface Inputs {
   endedRuns: Map<string, EndedRun[]>
   /** The load hold's limits. */
   loadLimits: LoadLimits
-  /** The running runs the old engine marked as finishing (`engine_events` kind `finishing`). */
-  finishing: number
   /**
    * The queued and waiting issues with a non-empty handoff, with its text. A held pass lets a
    * queued one through as finishing, and a waiting one when the old `requeueWaiting` would queue it
@@ -371,7 +367,6 @@ export async function spentToday(
 
 /** A running run's row in either engine's table; the new engine's `runs` has no `project`. */
 export interface RunningRow {
-  redFix: boolean
   id: string
   project: string | null
   issue: string | null
@@ -382,15 +377,14 @@ export interface RunningRow {
 /** The running runs of both engines: the mirror's `engine_runs` and this instance's `runs`. */
 export function readRunningRows(sql: postgres.Sql | postgres.TransactionSql) {
   return sql<RunningRow[]>`
-    SELECT id, project, issue, cwd, mode, false AS "redFix" FROM engine_runs WHERE status = 'running'
+    SELECT id, project, issue, cwd, mode FROM engine_runs WHERE status = 'running'
     UNION ALL
-    SELECT id, NULL, issue, cwd, mode, red_fix FROM runs WHERE status = ${RunStatus.Running}`
+    SELECT id, NULL, issue, cwd, mode FROM runs WHERE status = ${RunStatus.Running}`
 }
 
 /** A running row as the tick counts it: its project by `runProject`, a lead by `SLOT_MODES`. */
 export function runningRunOf(run: RunningRow): RunningRun {
   return {
-    ...(run.redFix ? { redFix: true } : {}),
     issue: run.issue,
     project: runProject(run.project, run.issue, run.cwd),
     lead: SLOT_MODES.includes(run.mode),
@@ -511,10 +505,6 @@ export async function readInputs(
     SELECT issue, source, status IN ('queued', 'claimed')
         AND issue NOT IN (SELECT issue FROM engine_releases) AS unmerged
       FROM engine_queue WHERE source LIKE ${`${UNBLOCK}%`} ORDER BY issue`
-  const [{ finishing }] = await tx<{ finishing: number }[]>`
-    SELECT COUNT(DISTINCT e.run_id)::int AS finishing FROM engine_events e
-      JOIN engine_runs r ON r.id = e.run_id
-     WHERE e.kind = 'finishing' AND r.status = 'running'`
   // About 1,200 runs on the mirror in 2026-11 read in 3 ms, so every issue's are read.
   const ended = await tx<(EndedRun & { issue: string })[]>`
     SELECT issue, status, started_at AS "startedAt", ended_at AS "endedAt", result FROM (
@@ -555,7 +545,6 @@ export async function readInputs(
     groupHolds: new Map(),
     endedRuns,
     loadLimits: loadLimitsOf(meta),
-    finishing,
     handoffs: new Map(handoffs.map((row) => [row.issue, row.handoff])),
     mergeAfter: mergeRuns.filter((row) => row.after).map((row) => row.issue),
     mergeStopped: mergeRuns.filter((row) => row.stopped).map((row) => row.issue),

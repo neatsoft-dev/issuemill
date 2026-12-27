@@ -434,9 +434,6 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     if (!await insertRun(deps.sql, run, input)) return fail(`a lead already runs on ${run.issue}`)
   } catch (error) {
     if (error instanceof NoLeadRoom) return fail(`no longer room for a lead`)
-    if (error instanceof postgres.PostgresError && error.constraint_name === `runs_one_red_fix`) {
-      return fail(`a red main fix already runs`)
-    }
     throw error
   }
   const paths = runFiles(deps.runsDir, run.id)

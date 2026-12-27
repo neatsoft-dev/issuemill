@@ -41,7 +41,6 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   groupHolds: new Map(),
   endedRuns: new Map(),
   loadLimits: { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 },
-  finishing: 0,
   handoffs: new Map(),
   mergeAfter: [],
   mergeStopped: [],

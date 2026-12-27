@@ -88,7 +88,6 @@ import {
   unfinishedReleases,
 } from "./landed.ts"
 import {
-  finishCapped,
   headroomHold,
   heldBy,
   type HeldPass,
@@ -468,8 +467,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * the overall ceiling), each one `stopped` row that ends the pass; a ceiling stop with a live
  * project then walks the queue rows it read for standby items only ({@link TickResult.standby},
  * `stoppedStandby`), writing nothing. Then the load hold (`load-hold.ts`): a held pass plans
- * nothing, lets only finishing runs through up to its cap (and, held by the CI backlog, a red
- * main's fix issue, {@link PassState.redFixes}), skips every other item, ends with its own
+ * nothing, lets only finishing runs and a red main's fix issue ({@link PassState.redFixes})
+ * through, skips every other item, ends with its own
  * `stopped` row unless a ceiling or {@link NO_FOCUS} ended it first, and is recorded in
  * `tick_load_holds`. The focus's parked lead runs it would continue (`parked.ts`, `focus.ts`):
  * `would_continue` or `skipped`, and a full ceiling ends the pass, as does a ceiling those
@@ -748,9 +747,7 @@ async function onePass(
     const signals = readOnce(deps.signals)
     // A pass the pause or the ceiling stops reads no load: `undefined`, not `null` (not held).
     const hold = reason ? undefined : await heldBy(inputs.loadLimits, signals)
-    const held: HeldPass | null = hold
-      ? { hold, cap: inputs.loadLimits.finishCap, finishing: inputs.finishing, letThrough: [] }
-      : null
+    const held: HeldPass | null = hold ? { hold, letThrough: [] } : null
     let headroom: string | null = null
     let read: FocusState[] = []
     // One per pass, shared with merge on green's red lead runs, so each GitHub read happens once.
@@ -885,8 +882,7 @@ async function onePass(
     if (deps.signal?.aborted) {
       throw new DiagnosticError(`the dispatcher is stopping: the tick keeps no decision`)
     }
-    const stopped = reason ?? (hold ? `held: ${hold.why}` : null) ??
-      (inputs.focus.length === 0 ? NO_FOCUS : null)
+    const stopped = reason ?? (inputs.focus.length === 0 ? NO_FOCUS : null)
     const save = async (tx: postgres.TransactionSql) => {
       await saveAdoptions(tx, records.adopted, now)
       lines.push(...await saveRedStreaks(tx, records.reds, records.redsRead))
@@ -955,7 +951,7 @@ async function onePass(
         startedAt: now,
         endedAt: deps.now(),
         decisions,
-        stop: ended?.reason ?? stopped,
+        stop: ended?.reason ?? reason ?? (hold ? `held: ${hold.why}` : stopped),
         ciPending: backlog.pending,
         ciPendingByRepo: backlog.byRepo,
       })
@@ -976,9 +972,10 @@ async function onePass(
       own,
       rules,
     )
+    // Only repairs ask for this room, and the load holds only new work.
     const room: RoomState = {
       stop: stopped,
-      headroom,
+      headroom: null,
       focus,
       items: [...rows.items.values()],
       inputs,
@@ -1063,9 +1060,7 @@ async function stoppedStandby(
       stale: new Set(),
       updated: new Map(),
       now,
-      held: hold
-        ? { hold, cap: inputs.loadLimits.finishCap, finishing: inputs.finishing, letThrough: [] }
-        : null,
+      held: hold ? { hold, letThrough: [] } : null,
       conditions: at.conditions,
       wakes: NO_WAKES,
       focus,
@@ -1199,7 +1194,7 @@ interface PassState {
   signal?: AbortSignal
   /** The projects registered in either table ({@link registeredProjects}). */
   registered: ReadonlySet<string>
-  /** Queued fixes share one extra slot during a CI hold. Standby starts recheck all holds. */
+  /** The queued fix issues of red mains: repairs, which a held pass starts too. */
   redFixes: ReadonlySet<string>
   /** Brings a ref under its registered repository's name ({@link repoAliases}). */
   canon: Canon
@@ -1320,11 +1315,6 @@ async function pass(
   const releasing = new Set(inputs.releasing)
   const withMerges = new Set(inputs.pendingMerges.map(({ issue }) => issue))
   const loadHeld = state.held
-  const fixesRedMain = ({ issue }: { issue: string | null }) =>
-    issue !== null && state.redFixes.has(issue)
-  let redSlotFree = loadHeld?.hold.signal === `ci-pending` &&
-    !inputs.running.some((run) => run.redFix || fixesRedMain(run)) &&
-    !state.started.some(fixesRedMain)
   const standby: QueueItem[] = []
   const checks = new Map<string, boolean>()
   const mains = new Map<string, string | null>()
@@ -1352,10 +1342,9 @@ async function pass(
     // queued waiting ones again. A wake queues one by itself; otherwise a held pass asks only about
     // a row that could pass or merge.
     const held = inputs.held.get(item.issue)
-    const redFix = fixesRedMain(item)
-    const useRedSlot = redFix && redSlotFree
+    const redFix = state.redFixes.has(item.issue)
     const requeued = held?.status === `waiting` && (wake !== undefined ||
-      (!loadHeld || useRedSlot || handoff !== undefined || direct || waitingMerge) &&
+      (!loadHeld || redFix || handoff !== undefined || direct || waitingMerge) &&
         await requeueReason(
             anyIssueClosed(github),
             held,
@@ -1378,12 +1367,11 @@ async function pass(
       skipped++
       continue
     }
-    // A fix must wait for its own slot even when it has a handoff or a merge to finish.
-    const finishing = !redFix && (handoff !== undefined || direct) && (!held || requeued)
-    const heldBack = loadHeld && !useRedSlot &&
-      (finishing ? finishCapped(loadHeld) : `held: ${loadHeld.hold.why}`)
-    if (heldBack) {
-      decide({ kind: DecisionKind.Skipped, reason: heldBack, ...of(item) })
+    const finishing = (handoff !== undefined || direct) && (!held || requeued)
+    // The load holds new work only: a red main's fix is a repair.
+    const isNew = !finishing && !redFix
+    if (loadHeld && isNew) {
+      decide({ kind: DecisionKind.Skipped, reason: `held: ${loadHeld.hold.why}`, ...of(item) })
       skipped++
       continue
     }
@@ -1392,7 +1380,7 @@ async function pass(
       skipped++
       continue
     }
-    if (state.headroom && !finishing && !focused(item)) {
+    if (state.headroom && isNew && !focused(item)) {
       decide({
         kind: DecisionKind.Skipped,
         reason: `held for the focus: ${state.headroom}`,
@@ -1444,13 +1432,11 @@ async function pass(
     if (room || only) {
       // Exclusive items, shadow projects, a lead limit of 0 and any other reason than a missing
       // slot stay out.
-      const kept = !(loadHeld && redFix) && room !== null && live.has(item.project) &&
+      const kept = room !== null && live.has(item.project) &&
         !item.exclusive &&
         (inputs.limits.get(item.project) ?? 0) > 0 &&
         noSlotIn(room.why, item.project) !== null && standby.length < STANDBY_MAX &&
-        tries < STANDBY_TRIES && (failed.get(item.project) ?? 0) < STANDBY_PROJECT_TRIES &&
-        (!loadHeld ||
-          loadHeld.finishing + loadHeld.letThrough.length + standby.length < loadHeld.cap)
+        tries < STANDBY_TRIES && (failed.get(item.project) ?? 0) < STANDBY_PROJECT_TRIES
       if (kept) {
         tries++
         const start = await standbyStart(item, rows, github, inputs, live, state, standby, at)
@@ -1489,11 +1475,9 @@ async function pass(
       skipped++
       continue
     }
-    if (useRedSlot) decision.redFix = true
     decide(decision)
     state.started.push(item)
-    if (useRedSlot) redSlotFree = false
-    else if (finishing) loadHeld?.letThrough.push(item.issue)
+    loadHeld?.letThrough.push(item.issue)
     starts++
     if (!finishing) newStarts++
   }

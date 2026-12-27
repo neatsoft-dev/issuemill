@@ -13,7 +13,7 @@
 import type { GitHub, IssueState } from "./github.ts"
 import { RunMode } from "@domain/engine"
 import { projectHold } from "./holds.ts"
-import { finishCapped, type HeldPass } from "./load-hold.ts"
+import type { HeldPass } from "./load-hold.ts"
 import {
   type Inputs,
   MAX_CONTINUATIONS,
@@ -95,14 +95,13 @@ const stateOf = (github: GitHub, issue: string): Promise<IssueState | null> =>
  * Decides each parked run in order: a run whose chain holds {@link MAX_CONTINUATIONS} stays parked
  * (`skipped`, recorded on a live project); a stopped project's run stays parked (`skipped`); the
  * overall ceiling ends the pass (`stopped`, and `true`
- * is returned); in a `held` pass, a reached finishing cap is `skipped`; a full project is `skipped`
- * without a read of GitHub. A project in `live` (off
+ * is returned), whether or not the pass is `held`; a full project is `skipped` without a read of GitHub. A project in `live` (off
  * shadow mode) has its issue's state read next: a closed issue ends the run (`skipped`, recorded),
  * a 404 or 410 is a lasting refusal, and a failed read waits (`skipped`). Then a refusal (a slot
  * in `started` on its issue, such as an earlier continuation, refuses as a running run does) is
  * `skipped`, a refusal that lasts recorded on a live project; else `continue` on a live
  * project and `would_continue` on another, which takes a slot in `started` for the rest of the pass
- * and counts as finishing in a `held` pass. A continuation is never exclusive and never an unblock
+ * and is listed in a `held` pass as let through. A continuation is never exclusive and never an unblock
  * item. `record` gets each event to write.
  */
 export async function continueParked(
@@ -140,17 +139,11 @@ export async function continueParked(
       skip(stop)
       continue
     }
-    // Nothing changes between the checks, so the room is read once: the ceiling, then the
-    // finishing cap, then the project's slots, all before GitHub is read for the refusal.
+    // The ceiling, then the project's slots, both before GitHub is read for the refusal.
     const room = noLeadRoom(slot, items, inputs, started)
     if (room?.total) {
       decide({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })
       return true
-    }
-    const capped = held && finishCapped(held)
-    if (capped) {
-      skip(capped)
-      continue
     }
     // A full project could not take the run anyway, so GitHub is not asked about it.
     if (room) {

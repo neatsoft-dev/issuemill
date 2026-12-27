@@ -577,38 +577,6 @@ Deno.test(`a live item that continues a handoff starts despite a fresh owner cla
   })
 })
 
-/** Adds a running run of the old engine marked finishing. */
-async function oldFinishing(sql: postgres.Sql) {
-  const id = await oldPark(sql, `spy4x/seed#4`, `running`)
-  await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
-    VALUES (1, ${id}, ${NOW}, 'finishing', 'x')`
-}
-
-Deno.test(`a running own run marked finishing counts beside the old engine's`, async () => {
-  await withSchema(async (sql) => {
-    await live(sql)
-    await oldFinishing(sql)
-    await own(sql, `${SHOP}#7`, { status: RunStatus.Running, finishing: true })
-    expect((await liveInputs(sql)).finishing).toBe(2)
-  })
-})
-
-Deno.test(`an own run marked finishing that ended does not count`, async () => {
-  await withSchema(async (sql) => {
-    await live(sql)
-    await own(sql, `${SHOP}#7`, { status: RunStatus.Parked, finishing: true })
-    expect((await liveInputs(sql)).finishing).toBe(0)
-  })
-})
-
-Deno.test(`a running own run not marked finishing does not count`, async () => {
-  await withSchema(async (sql) => {
-    await live(sql)
-    await own(sql, `${SHOP}#7`, { status: RunStatus.Running })
-    expect((await liveInputs(sql)).finishing).toBe(0)
-  })
-})
-
 Deno.test(`a live item that continues a handoff is a finishing start; a first run is not`, async () => {
   await withSchema(async (sql) => {
     await live(sql, 2)

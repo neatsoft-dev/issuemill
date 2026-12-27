@@ -56,10 +56,8 @@ function toRun(row: postgres.Row): Run {
 export class NoLeadRoom extends Error {}
 
 export interface RunAdmission {
-  /** It finishes work, so the load hold counts it while it runs (`runs.finishing`). */
+  /** It finishes work already begun (`runs.finishing`). */
   finishing?: boolean
-  /** Occupies the emergency slot for a red main while the run is active. */
-  redFix?: boolean
   /** Trusted callers only. Read through tx alone while the launch lock is held. */
   hasRoom?: (tx: postgres.TransactionSql) => Promise<boolean>
 }
@@ -73,7 +71,7 @@ export interface RunAdmission {
 export async function insertRun(
   sql: postgres.Sql,
   run: Run,
-  { finishing = false, redFix = false, hasRoom }: RunAdmission = {},
+  { finishing = false, hasRoom }: RunAdmission = {},
 ): Promise<boolean> {
   return await sql.begin(hasRoom ? `isolation level read committed` : ``, async (tx) => {
     if (hasRoom) {
@@ -83,11 +81,11 @@ export async function insertRun(
     }
     const added = await tx`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
-      allow, issue, started_at, status, cause, account, finishing, red_fix, resume_id, provider)
+      allow, issue, started_at, status, cause, account, finishing, resume_id, provider)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${run.allow}::text[],
       ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null},
-      ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${redFix}, ${run.resumeId},
+      ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${run.resumeId},
       ${run.provider ?? Provider.Claude})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
     await announceEngineChange(tx, added.count)

@@ -876,7 +876,8 @@ async function afterPass(
   await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), hold, failed)
   if (stopped(`the milestone pushes`)) return
   await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
-  await standstill(decisions, room, hostStandstillDeps(deps.sql, push, deps.now, log), failed)
+  const cause = room && { ...room, stop: hold ? `held: ${hold.why}` : room.stop }
+  await standstill(decisions, cause, hostStandstillDeps(deps.sql, push, deps.now, log), failed)
 }
 
 /** What a merge pass needs of {@link AfterDeps}. */

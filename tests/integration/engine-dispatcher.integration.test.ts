@@ -3109,6 +3109,52 @@ async function untouchedPasses(sql: postgres.Sql, minutes: number[]) {
   return { lines, ci, lead: started.filter((input) => input.issue === GATE_PR) }
 }
 
+Deno.test(`a pass held by the CPU starts a red PR's lead run and no queued issue`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = gatePassedGh()
+    const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: `x` }
+    fake.mergeViews.set(GATE_PR, {
+      ...fake.mergeViews.get(GATE_PR) as object,
+      statusCheckRollup: [red],
+    })
+    const started: string[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input.issue as string)
+      return Promise.resolve()
+    })
+    const log: string[] = []
+    await signedIn(sql)
+    await freshUsage(sql, NOW)
+    const tick = { ...tickDeps(sql, NOW), github: ghCli(fake.exec), signals: signals(85, 0) }
+    await startingPass(tick, deps, (text) => log.push(text))
+    expect(started).toEqual([GATE_PR])
+    expect(log.filter((line) => line.startsWith(`merge-green:`))).toEqual([
+      `merge-green: ${GATE_PR} started a lead run: {"id":"run-1"}`,
+    ])
+    const [{ stop }] = await sql`SELECT stop FROM tick_passes`
+    expect(stop).toBe(`host CPU pressure 85% over 40%`)
+  })
+})
+
+Deno.test(`a pass that starts nothing under the CPU limit names the limit as its cause`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await signedIn(sql)
+    await freshUsage(sql, NOW)
+    const { deps } = starter(sql, () => Promise.reject(new Error(`nothing may start`)))
+    const log: string[] = []
+    await startingPass(
+      { ...tickDeps(sql, NOW), signals: signals(85, 0) },
+      deps,
+      (text) => log.push(text),
+    )
+    expect(log.filter((line) => /^standstill: [^:]+: opened: /.test(line))).toEqual([
+      expect.stringContaining(`held: host CPU pressure 85% over 40%`),
+    ])
+  })
+})
+
 Deno.test(`a gate-passed PR red only in a test file it does not change is restarted in one pass`, async () => {
   await withSchema(async (sql) => {
     const { lines, ci, lead } = await untouchedPasses(sql, [0])

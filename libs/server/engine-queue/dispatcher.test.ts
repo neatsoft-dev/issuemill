@@ -210,7 +210,6 @@ Deno.test(`a changed group daily limit starts a pass at once, and an unchanged o
 
 const run = (id: string, mode: RunMode, project: string | null, issue: string | null = null) => ({
   id,
-  redFix: false,
   project,
   issue,
   cwd: `/home/u/sync/code`,

@@ -29,7 +29,6 @@ import { issue } from "@server/engine-queue/testing/sample.ts"
 import {
   BETWEEN,
   BUSY,
-  capped,
   decisions,
   deps,
   focusAndSeed,
@@ -997,16 +996,12 @@ Deno.test(`a held pass lets a settled watch through as finishing and holds new w
     expect(rows).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#1`, `woken: ${WATCHED} passed`],
       [DecisionKind.Skipped, `${SHOP}#2`, `held: ${WHY}`],
-      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+      [
+        DecisionKind.Stopped,
+        null,
+        `${WHY}; new work held, 1 repair or finishing run(s) let through`,
+      ],
     ])
-  })
-})
-
-Deno.test(`a held pass at its finishing cap skips a settled watch`, async () => {
-  await withSchema(async (sql) => {
-    await meta(sql, `load_finish_cap`, `0`)
-    const { rows } = await wakeTick(sql, { watches: watch() }, pipeline(`success`), BUSY)
-    expect(rows[0]).toEqual([DecisionKind.Skipped, `${SHOP}#1`, capped(0, 0)])
   })
 })
 
@@ -1322,10 +1317,9 @@ Deno.test(`between the limits an unblock item whose root is in the focus starts`
   })
 })
 
-Deno.test(`between the limits a handoff item outside the focus starts, with no finishing cap`, async () => {
+Deno.test(`between the limits a handoff item outside the focus starts`, async () => {
   await withSchema(async (sql) => {
     await focusAndSeed(sql)
-    await meta(sql, `load_finish_cap`, `0`)
     await oldItem(sql, `${SEED}#2`, { handoff: `Next: open the PR.` })
     await tick(deps(sql, open(github(), SEED, P1(2), P1(3)), BETWEEN))
     expect(await held(sql)).toEqual([
@@ -1471,17 +1465,20 @@ Deno.test(`a held pass does not read the lower limits`, async () => {
   })
 })
 
-Deno.test(`at a cap of 1 the focus's handoff item wins over a parked run outside the focus`, async () => {
+Deno.test(`in a held pass the focus's handoff item goes before a parked run outside the focus`, async () => {
   await withSchema(async (sql) => {
     await focusAndSeed(sql)
-    await meta(sql, `load_finish_cap`, `1`)
     const id = await parked(sql, { cwd: SEED_CWD })
     await oldItem(sql, `${SHOP}#1`, { handoff: `Next: open the PR.` })
     await tick(deps(sql, open(github(P1(1)), SEED), BUSY))
     expect(await held(sql)).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#1`, START],
-      [DecisionKind.Skipped, null, `continue ${id}: ${capped(1, 1)}`],
-      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+      [DecisionKind.WouldContinue, null, `continue parked run ${id}`],
+      [
+        DecisionKind.Stopped,
+        null,
+        `${WHY}; new work held, 2 repair or finishing run(s) let through`,
+      ],
     ])
   })
 })

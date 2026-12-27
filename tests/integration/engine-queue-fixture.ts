@@ -310,8 +310,6 @@ export const livePassInputs = (sql: postgres.Sql) =>
 /** CPU pressure above the default limit of 40. */
 export const BUSY = signals(50, 0)
 export const WHY = `host CPU pressure 50% over 40%`
-export const capped = (active: number, cap: number) =>
-  `held: ${WHY}; ${active} finishing run(s) active, the cap while held is ${cap}`
 export const P1 = (n: number) => issue(n, [`p1-critical`])
 export const held = async (sql: postgres.Sql) =>
   (await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])

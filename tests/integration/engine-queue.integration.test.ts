@@ -37,7 +37,6 @@ import { hintsDuring } from "./engine-hints.ts"
 import {
   BETWEEN,
   BUSY,
-  capped,
   decisions,
   deps,
   event,
@@ -1656,7 +1655,11 @@ Deno.test(`a held pass lets an item with a stored handoff through as a finishing
     expect(await held(sql)).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#1`, `next in the queue: p1`],
       [DecisionKind.Skipped, `${SHOP}#2`, `held: ${WHY}`],
-      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+      [
+        DecisionKind.Stopped,
+        null,
+        `${WHY}; new work held, 1 repair or finishing run(s) let through`,
+      ],
     ])
   })
 })
@@ -2391,7 +2394,11 @@ Deno.test(`a held pass lets a handoff item through, holds a plain one and plans 
     expect(await held(sql)).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#1`, `next in the queue: p1`],
       [DecisionKind.Skipped, `${SHOP}#2`, `held: ${WHY}`],
-      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+      [
+        DecisionKind.Stopped,
+        null,
+        `${WHY}; new work held, 1 repair or finishing run(s) let through`,
+      ],
     ])
     // The queue is still built while held.
     expect((await items(sql)).map((row) => row.issue)).toEqual([`${SHOP}#1`, `${SHOP}#2`])
@@ -2422,71 +2429,29 @@ Deno.test(`a pass held by the CI backlog ends on its reason and lets nothing thr
   })
 })
 
-Deno.test(`the cap counts running finishing runs once each, and never an ended one`, async () => {
+Deno.test(`a held pass continues parked runs and starts handoff items, whatever finishing runs run`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, SHOP, 5)
-    await planned(sql)
-    const running = await finishingRun(sql, `/home/u/sync/code/worktrees/shop/feat/y`)
-    await event(sql, running, `finishing`)
-    await event(sql, await parked(sql, { status: `done` }), `finishing`)
-    const id = await parked(sql)
-    await oldItem(sql, `${SHOP}#1`, { handoff: `Next: open the PR.` })
-    const result = await tick(deps(sql, github(P1(1)), BUSY))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.WouldContinue, null, `continue parked run ${id}`],
-      [DecisionKind.Skipped, `${SHOP}#1`, capped(2, 2)],
-      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
-    ])
-    expect((await loadHolds(sql))[0].let_through).toEqual([`continue ${id}`])
-    expect(result?.decisions.length).toBe(3)
-  })
-})
-
-Deno.test(`a parked run at the cap is skipped and starts nothing`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 5)
+    await project(sql, SHOP, 6)
     await planned(sql)
     await finishingRun(sql, `/home/u/sync/code/worktrees/shop/feat/y`)
     await finishingRun(sql, `/home/u/sync/code/worktrees/shop/feat/z`)
     const id = await parked(sql)
-    await tick(deps(sql, github(), BUSY))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.Skipped, null, `continue ${id}: ${capped(2, 2)}`],
-      [DecisionKind.Stopped, null, WHY],
-    ])
-  })
-})
-
-Deno.test(`a cap of 0 lets no finishing run through`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 5)
-    await planned(sql)
-    await meta(sql, `load_finish_cap`, `0`)
-    const id = await parked(sql)
-    await oldItem(sql, `${SHOP}#1`, { handoff: `Next: open the PR.` })
-    await tick(deps(sql, github(P1(1)), BUSY))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.Skipped, null, `continue ${id}: ${capped(0, 0)}`],
-      [DecisionKind.Skipped, `${SHOP}#1`, capped(0, 0)],
-      [DecisionKind.Stopped, null, WHY],
-    ])
-    expect((await loadHolds(sql))[0].let_through).toBe(null)
-  })
-})
-
-Deno.test(`each item a held pass lets through counts against the cap for the next`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 5)
-    await planned(sql)
-    await meta(sql, `load_finish_cap`, `1`)
     await oldItem(sql, `${SHOP}#1`, { handoff: `Next: open the PR.` })
     await oldItem(sql, `${SHOP}#2`, { handoff: `Next: open the PR.` })
-    await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    const result = await tick(deps(sql, github(P1(1), P1(2)), BUSY))
     expect(await held(sql)).toEqual([
+      [DecisionKind.WouldContinue, null, `continue parked run ${id}`],
       [DecisionKind.WouldStart, `${SHOP}#1`, `next in the queue: p1`],
-      [DecisionKind.Skipped, `${SHOP}#2`, capped(1, 1)],
-      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+      [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1`],
+      [
+        DecisionKind.Stopped,
+        null,
+        `${WHY}; new work held, 3 repair or finishing run(s) let through`,
+      ],
     ])
+    expect((await loadHolds(sql))[0].let_through)
+      .toEqual([`continue ${id}`, `${SHOP}#1`, `${SHOP}#2`])
+    expect(result?.decisions.length).toBe(4)
   })
 })
 
@@ -2527,7 +2492,11 @@ Deno.test(`a held pass lets through a waiting handoff item whose blocker closed`
     await heldWaiting(sql, `CLOSED`)
     expect(await held(sql)).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#1`, `next in the queue: p1`],
-      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+      [
+        DecisionKind.Stopped,
+        null,
+        `${WHY}; new work held, 1 repair or finishing run(s) let through`,
+      ],
     ])
     expect((await loadHolds(sql))[0].let_through).toEqual([`${SHOP}#1`])
   })
@@ -2538,19 +2507,6 @@ Deno.test(`a held pass holds a waiting handoff item whose blocker is open`, asyn
     await heldWaiting(sql, `OPEN`)
     expect(await held(sql)).toEqual([
       [DecisionKind.Skipped, `${SHOP}#1`, `held: ${WHY}`],
-      [DecisionKind.Stopped, null, WHY],
-    ])
-    expect((await loadHolds(sql))[0].let_through).toBe(null)
-  })
-})
-
-Deno.test(`a waiting handoff item whose blocker closed is skipped at a full cap`, async () => {
-  await withSchema(async (sql) => {
-    await finishingRun(sql, `/home/u/sync/code/worktrees/shop/feat/y`)
-    await finishingRun(sql, `/home/u/sync/code/worktrees/shop/feat/z`)
-    await heldWaiting(sql, `CLOSED`)
-    expect(await held(sql)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, capped(2, 2)],
       [DecisionKind.Stopped, null, WHY],
     ])
     expect((await loadHolds(sql))[0].let_through).toBe(null)

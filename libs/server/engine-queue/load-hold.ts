@@ -1,9 +1,7 @@
 /**
- * The old engine's load hold (`loadStop` and `finishCapped` in `src/agent-run.ts`, its limits in
- * `src/limits.ts`): a pass is held while the host's processes wait for the CPU or CI has a backlog.
- * The old engine read only the user's processes.
- * Finishing runs may pass up to a cap. A CI backlog also leaves one separate slot across all
- * repositories for a red main's fix issue. An unreadable signal never holds, and
+ * The load hold: while the host's processes wait for the CPU or CI has a backlog, a pass starts no
+ * new work. Repairs (a red or conflicting pull request, a red main's fix issue) and runs that finish
+ * something go on, since they are what lets the queue empty. An unreadable signal never holds, and
  * an installation without a Woodpecker (`ENGINE_WOODPECKER_URL`) never reads the CI backlog.
  * The CI backlog leaves out the workflows of superseded pipelines: a pull request whose head moved
  * on or that closed, or a default branch that moved on (docs/engine-queue.md, "One pass"). The same
@@ -60,13 +58,10 @@ export interface LoadHold {
   why: string
 }
 
-/** One held pass: its hold, the cap and the finishing runs it counts. */
+/** One held pass: its hold, and what it starts all the same. */
 export interface HeldPass {
   hold: LoadHold
-  cap: number
-  /** The old engine's finishing runs running now. */
-  finishing: number
-  /** The finishing runs this pass would start: `continue <run id>` or the issue. */
+  /** The repairs and finishing runs this pass would start: `continue <run id>` or the issue. */
   letThrough: string[]
 }
 
@@ -439,20 +434,10 @@ export async function headroomHold(
   return (await overLimits(signals, limits.pressureOther, limits.ciOther))?.why ?? null
 }
 
-/**
- * Why a held pass lets no more finishing runs through, or `null` while it may. The runs this pass
- * would already start count, because the old engine marks each start at once.
- */
-export function finishCapped(held: HeldPass): string | null {
-  const active = held.finishing + held.letThrough.length
-  if (active < held.cap) return null
-  return `held: ${held.hold.why}; ${active} finishing run(s) active, the cap while held is ${held.cap}`
-}
-
 /** The `stopped` row that ends a held pass. */
 export function heldStop(held: HeldPass): string {
   const through = held.letThrough.length
   return through
-    ? `${held.hold.why}; new work held, ${through} finishing run(s) let through`
+    ? `${held.hold.why}; new work held, ${through} repair or finishing run(s) let through`
     : held.hold.why
 }

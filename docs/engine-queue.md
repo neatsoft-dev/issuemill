@@ -318,18 +318,18 @@ Any other database error still fails the whole pass, which starts nothing.
    `engine_load_limits` once a row is there ([Set the load limits](#set-the-load-limits)). Pressure
    is read first; Woodpecker is asked only when pressure did not hold. A signal that cannot be read
    never holds. A held pass starts no planning run and skips every queued item as `held: <why>`,
-   except finishing runs: parked continuations, and items with a handoff or a merge to finish
-   (`merge_after` or `merge_stopped`) in the old engine's queue that are `queued`, or `waiting` and
-   queued again by its `requeueWaiting` in the same pass. Those pass while fewer than `load_finish_cap` (default 2, 0 for none) are active, counting the old
-   engine's running runs marked `finishing`, with a live project also the own running runs marked
-   finishing (`runs.finishing`, set by the starter on a continuation and on a `start` with a
-   handoff or a merge to finish), and the ones this pass would start. During a CI backlog, all
-   repositories share one separate slot for queued fixes named in `tick_red_mains`. A running
-   fix or one selected earlier in the pass occupies it. The starter marks emergency starts in
-   `runs.red_fix`, so even if main turns green, the slot stays taken until that run ends.
-   Even with a handoff, the fix neither takes a finishing slot nor appears in the
-   finishing count or list (`runs.finishing` stays false). CPU pressure and all other start
-   checks still apply. The pass
+   except repairs and finishing runs, which start as in any other pass, with no cap of their own:
+   - parked continuations;
+   - items with a handoff or a merge to finish (`merge_after` or `merge_stopped`) that are `queued`,
+     or `waiting` and queued again by `requeueWaiting` in the same pass;
+   - the queued fix issue of a red main (`tick_red_mains`);
+   - merge on green's lead runs on a red, conflicting or stuck pull request, which start after the
+     tick (`leadRoom`, `merge-green.ts`).
+
+   They are what lets the queue empty, so holding them kept the machine busy for longer
+   ([spy4x/issuemill#2585](https://github.com/spy4x/issuemill/issues/2585)). Every other start check
+   still applies to them: the ceiling, the project's lead limit, account and group holds. Settings
+   still store `load_finish_cap`, the cap finishing runs once had; it has no effect. The pass
    ends with one `stopped` row that says why and how many it let through, unless a full ceiling or
    step 4 ends it first. Each held pass adds a row to `tick_load_holds`.
 
@@ -355,7 +355,7 @@ Any other database error still fails the whole pass, which starts nothing.
    `continue` instead ("Parked runs on a live project" below). A continuation is never exclusive
    and never an unblock item. A ceiling that the
    continuations filled ends the pass here. The parked runs outside the focus wait for the end of
-   step 7, so under the finishing cap the slots go to the focus's continuations, then to finishing
+   step 7, so when slots run short they go to the focus's continuations, then to finishing
    queue items, the focus's first, and last to continuations outside the focus.
 4. **No project with a lead limit above 0** continues the parked runs outside the focus, then is
    a `stopped` row, and the pass ends.
@@ -468,8 +468,8 @@ Any other database error still fails the whole pass, which starts nothing.
    limits. 0 turns a signal off, and an unset or invalid one reads as half its upper limit, rounded
    up (40 gives 20, 4 gives 2, 1 gives 1). The signals are compared the way the load hold compares
    them, and each is read at most once per pass. Over a lower limit, only focus repositories get a
-   planning run, and step 7 starts only focus items and items with a handoff or a merge to finish.
-   No finishing cap applies then, and no row goes to `tick_load_holds`.
+   planning run, and step 7 starts only focus items, repairs and items with a handoff or a merge to
+   finish. No row goes to `tick_load_holds` then.
 6. **Planning runs**: each focus repository with two candidates or more, whose last planning input
    is missing, 7 days old, or at least 12 hours old and lacking one of them, and with no planning
    run of its project running. Till then code ranks a new candidate, as the old tick does
@@ -517,8 +517,9 @@ Any other database error still fails the whole pass, which starts nothing.
      pass does not skip an item it finds so, but of the changes to its issue it counts only the
      owner's, by the rules of step 5
      ([spy4x/ringmaster-prototype#394](https://github.com/spy4x/ringmaster-prototype/issues/394));
-   - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus
-     and has no handoff or merge to finish (reason `held for the focus: <why>`);
+   - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus,
+     has no handoff or merge to finish and is not a red main's fix (reason
+     `held for the focus: <why>`);
    - `skipped`, checked next, on a pass with a live project: its project is stopped
      (`project_stops`, [engine-projects.md](engine-projects.md#stop-a-project); reason
      `its project is stopped: <reason>`; a deleted group's project reads the same way, the reason
@@ -540,7 +541,8 @@ Any other database error still fails the whole pass, which starts nothing.
    - `skipped`, checked next: the pass already started 2 new items (`START_CAP`), and this one has
      no handoff or merge to finish (reason `held: at most 2 new start(s) per pass`). This holds on
      every pass, whatever the CPU pressure or the CI backlog, because pressure is an average that
-     lags the starts, so a pass cannot see the load it adds itself. A red main's fix counts as new.
+     lags the starts, so a pass cannot see the load it adds itself. A red main's fix counts as new
+     when it has no handoff or merge to finish.
      Planning runs, continued parked runs, repair runs and [standby](#standby-items) starts do not
      count;
    - `skipped`: its body names more than 5 distinct `Needs pipelines:` lines (each costs up to 11
@@ -895,7 +897,7 @@ project that only a full ceiling or their project's lead limit held back, each a
 decision it would have got. A standby start happens between passes, only when a run ends and frees
 its slot, so it does not count towards a pass's cap of new starts. An item is checked for standby
 as if its slot were free: an exclusive item, a project in shadow mode or with a lead limit of 0, a
-pause, the load hold (a finishing item still passes up to the hold's cap), a closed or blocked
+pause, the load hold (repairs and finishing items still pass), a closed or blocked
 issue, another run on it, and every other reason the walk skips an item for still leave it out. The
 walk checks at most 4 items for standby (`STANDBY_TRIES`), so it adds at most that many items'
 GitHub reads to a pass.
@@ -925,8 +927,8 @@ applied to its own starts: it refuses, silently, while the project's account is 
 without a sign-in (only a quota hold or a pause can move to another account of its pool), while its group is at its daily limit or
 deleted, while the project's idle hold is in force or any load hold (CPU pressure, CI backlog)
 holds, and when the limits or a load signal cannot be read
-(`starter: room unreadable: <category>`). A tick's own start is not checked again: the tick let a finishing
-item through a hold up to its cap, and a standby item waits for the next tick instead. A launch
+(`starter: room unreadable: <category>`). A tick's own start is not checked again: the tick let a repair or
+finishing item through a hold, and a standby item waits for the next tick instead. A launch
 holds the lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
 `starter: the launch of <issue> ran past 5 minutes, so the next start goes on` is logged and the next
 start goes on; the slow launch is not cancelled. A continuation is never exclusive here, as in the
@@ -1876,8 +1878,9 @@ the sweep and each diagnosis across restarts. An unavailable slot leaves the job
 
 The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its
 brief, but only where a queue start could: the tick hands merge on green what its pass left of the
-room (`leadRoom`, `merge-green.ts`). A stop (paused, the ceiling), the load hold
-or no focus holds every one; the headroom hold holds one outside the focus; the project's stop
+room (`leadRoom`, `merge-green.ts`). A stop (paused, the ceiling) or
+no focus holds every one; the load hold and the lower limits hold none, since a repair is not new
+work; the project's stop
 ([engine-projects.md](engine-projects.md#stop-a-project)), its idle hold (`project_idle_holds`;
 the old `agent-run stop --project` holds only a project that is not live) and the item's empty-park
 hold hold it; the ceiling and the project
