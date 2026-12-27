@@ -13,7 +13,7 @@ import {
   CHAT_QUESTION_RETRIED_EVENT,
   type ChatContext,
 } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import type { GroupScope } from "@server/engine-settings/groups.ts"
 import { RunStatus } from "./run.ts"
 import { readRunTextScope, type RunTextOwner } from "./run-text.ts"

@@ -3,17 +3,19 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import type { DatabaseSync } from "node:sqlite"
 import { MIRROR_LOCK, mirrorEngine, type TableReport } from "@server/engine-mirror/mirror.ts"
-import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
 import {
-  IMPORTED_TABLES,
-  OLD_ENGINE_TABLES,
-  TRANSCRIPT_TABLES,
-} from "@server/engine-mirror/tables.ts"
+  ENGINE_CHANGE_CHANNEL,
+  listenForEngineChanges,
+} from "@server/engine-events/change-notify.ts"
+import { IMPORTED_TABLES, TRANSCRIPT_TABLES } from "@server/engine-import/tables.ts"
+import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { compareTables, compareViews, ENGINE_VIEWS } from "@server/engine-mirror/compare.ts"
 import {
   createOldEngine,
   insertRow,
   insertSample,
+} from "@server/engine-mirror/testing/old-engine.ts"
+import {
   LEAD_ONLY_DAY,
   OTHER_RUN_ID,
   OUTCOME_ROWS,
@@ -21,7 +23,9 @@ import {
   RUN_ID,
   SAMPLE_ROWS,
   VIEW_ROWS,
-} from "@server/engine-mirror/testing/old-engine.ts"
+} from "@server/engine-overview/testing/sample.ts"
+import { readEngineProject } from "@server/engine-overview/read-overview.ts"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -59,6 +63,15 @@ async function contents(
     )
   }
   return all
+}
+
+/** Waits until `check` holds, for at most `ms`; the notification arrives on its own connection. */
+async function until(check: () => boolean, ms = 30_000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out after ${ms} ms waiting for ${check}`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
 }
 
 const changed = (report: Record<string, TableReport>) =>
@@ -922,6 +935,75 @@ Deno.test("a pending main CI takes the old file's final state, never its pending
       [url(103), `pending`],
       [url(104), `pending`],
     ])
+    db.close()
+  })
+})
+
+Deno.test(`a pass that changes rows notifies once, and an unchanged pass stays silent`, async () => {
+  await withSchema(async (sql) => {
+    // The raw channel, not the validating listener, so a payload the listener would drop still counts.
+    // Only this test's schema: integration files running in parallel announce on the same channel.
+    const [{ schema }] = await sql<{ schema: string }[]>`SELECT current_schema() AS schema`
+    const heard: number[] = []
+    const listener = await sql.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
+      const hint = JSON.parse(payload)
+      if (hint.schema === schema) heard.push(hint.changed)
+    })
+    const db = createOldEngine()
+    try {
+      insertSample(db)
+      const first = await mirrorEngine(db, sql)
+      if (!first.success) throw new Error(first.error)
+      await until(() => heard.length === 1)
+      expect(heard[0]).toBeGreaterThan(0)
+
+      const unchanged = await mirrorEngine(db, sql)
+      if (!unchanged.success) throw new Error(unchanged.error)
+      // A notification is sent on commit; a later one proves the silent pass sent none before it.
+      insertRow(db, `meta`, { key: `max_leads`, value: `3` })
+      const next = await mirrorEngine(db, sql)
+      if (!next.success) throw new Error(next.error)
+      await until(() => heard.length >= 2)
+      expect(heard).toEqual([heard[0], 1])
+    } finally {
+      db.close()
+      await listener.unlisten()
+    }
+  })
+})
+
+Deno.test("a pass keeps what the owner set here: an answer, a lead limit and an added project", async () => {
+  await withSchema(async (sql, app) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+    const now = new Date()
+    // A decision's answer, one taken back, an action marked done and a blocked item's note.
+    await sql`INSERT INTO ask_answers
+        (id, ask_id, issue, blocked_since, kind, option_index, option_label, note, answered_by, undone_at)
+      VALUES
+        (${uuidV7()}, ${uuidV7()}, NULL, NULL, 'answer', 0, 'Ship today', NULL, 1, NULL),
+        (${uuidV7()}, ${uuidV7()}, NULL, NULL, 'answer', 1, 'Wait a week', NULL, 1, ${now}),
+        (${uuidV7()}, ${uuidV7()}, NULL, NULL, 'done', NULL, NULL, NULL, 1, NULL),
+        (${uuidV7()}, NULL, 'acme/seed#2', ${now}, 'answer', NULL, NULL, 'Try again', 1, NULL)`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
+      VALUES ('seed', 6, now())`
+    await sql`INSERT INTO projects_added (name, repo)
+      VALUES ('seed', 'acme/seed'), ('shop', 'acme/shop')
+      ON CONFLICT (name) DO NOTHING`
+    const own = async () => [
+      await sql`SELECT * FROM ask_answers ORDER BY id`,
+      await sql`SELECT * FROM project_lead_limits ORDER BY project`,
+      await sql`SELECT * FROM projects_added ORDER BY name`,
+    ]
+    const before = await own()
+    expect(before.map((rows) => rows.length)).toEqual([4, 1, 2])
+
+    insertRow(db, `meta`, { key: `max_leads`, value: `3` })
+    expect(changed(await pass(db, sql))).toHaveLength(1)
+    expect(await own()).toEqual(before)
+    // The page shows the limit set here, not the old file's.
+    expect((await readEngineProject(app, now, `seed`))?.leadLimit).toBe(6)
     db.close()
   })
 })

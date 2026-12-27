@@ -10,14 +10,7 @@ import { OutboxProcessor, PostgresOutboxRepository } from "@spy4x/server/outbox"
 import { GroupChangeNotifier } from "@server/groups/group-change-notify.ts"
 import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
 import { listenForGroupNews } from "../../apps/api/services/group-news.ts"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import {
-  createOldEngine,
-  insertSample,
-  SAMPLE_ROWS,
-  type SqliteRow,
-} from "@server/engine-mirror/testing/old-engine.ts"
+import { type Sample, SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
 import { localDays } from "@server/engine-overview/days.ts"
 import { createOverviewCache } from "@server/engine-overview/overview-cache.ts"
 import {
@@ -34,11 +27,7 @@ import {
 } from "@server/engine-settings/groups.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
-import {
-  FIXTURE_NOW,
-  insertProjectFixture,
-  spend,
-} from "@server/engine-overview/testing/fixture.ts"
+import { FIXTURE_NOW, PROJECT_FIXTURE, spend } from "@server/engine-overview/testing/fixture.ts"
 import {
   accountInGroup,
   ENGINE_GROUP,
@@ -48,6 +37,7 @@ import {
   OTHER_GROUP,
   otherGroup,
 } from "./engine-groups.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -71,7 +61,7 @@ const ZOND_SESSION = spend(
 )
 
 /** B's rows: a $7 run today, a session today, a queued item and an ask; and A's item on B's. */
-const GROUP_ROWS: Record<string, SqliteRow[]> = {
+const GROUP_ROWS: Sample = {
   runs: [{
     ...SAMPLE_ROWS.runs[0],
     id: `01a1b000-0000-7000-8000-0000000000f1`,
@@ -128,11 +118,7 @@ async function withGroups(
   body: (sql: postgres.Sql, app: postgres.Sql, groups: Groups) => Promise<void>,
 ): Promise<void> {
   await withSchema(async (sql, app) => {
-    const db = createOldEngine()
-    insertProjectFixture(db)
-    insertSample(db, GROUP_ROWS)
-    const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
-    if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+    await seedEngine(sql, ...PROJECT_FIXTURE, GROUP_ROWS)
     const a = await engineGroup(sql)
     const b = await otherGroup(sql)
     await accountInGroup(sql, `client`, b)

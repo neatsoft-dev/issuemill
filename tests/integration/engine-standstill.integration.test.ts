@@ -2,7 +2,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
+import { listenForEngineChanges } from "@server/engine-events/change-notify.ts"
 import { causeKey, sqlStandstillStore } from "@server/engine-queue/+lib.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { addEvent } from "@server/engine-runs/store.ts"

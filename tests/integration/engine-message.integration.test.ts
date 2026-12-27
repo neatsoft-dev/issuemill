@@ -7,9 +7,8 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
+import { RUN_ID, SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
 import { sendMessage } from "@server/engine-runs/message-request.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
@@ -22,6 +21,7 @@ import {
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
 import { joinEngineGroup, otherGroupRun } from "./engine-groups.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -187,10 +187,7 @@ Deno.test(`a message of exactly 2000 characters is recorded whole`, async () => 
 Deno.test(`a message to a run not in runs, the old instance's or a random id, answers 404 and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    const db = createOldEngine()
-    insertSample(db)
-    const pass = await mirrorEngine(db, sql)
-    if (!pass.success) throw new Error(`the pass failed: ${pass.error}`)
+    await seedEngine(sql, SAMPLE_ROWS)
     const before = await written(sql)
     expect(before.mirror).toMatchObject([{ id: RUN_ID, status: `running` }])
     for (const id of [RUN_ID, uuidV7()]) {

@@ -16,16 +16,12 @@ import { QueueStatus, USAGE_MAX_AGE_MS } from "@server/engine-queue/+lib.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import {
-  createOldEngine,
-  insertRow,
   RUN_ID,
+  type Sample,
   SAMPLE_ROWS,
-  type SqliteRow,
-} from "@server/engine-mirror/testing/old-engine.ts"
+  type SampleRow,
+} from "@server/engine-overview/testing/sample.ts"
 import { Hono, type MiddlewareHandler } from "hono"
 import type { AdminOverview } from "@domain/engine"
 import { UserRole } from "@domain/identity"
@@ -49,19 +45,20 @@ import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { addLesson, closeKind, expireLessons } from "@server/engine-lessons/lessons.ts"
 import {
+  ACROSS_FIXTURE,
   ACROSS_SINCE,
   FIXTURE_NOW,
-  insertAcrossFixture,
-  insertOverviewFixture,
-  insertProjectFixture,
+  OVERVIEW_FIXTURE,
+  PROJECT_FIXTURE,
   PROJECT_ROWS,
 } from "@server/engine-overview/testing/fixture.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * The dashboard's read model (docs/engine-overview.md) on a Postgres the mirror just filled from
- * the old engine's shape, and the notification a pass sends. The pinned numbers are what the old
+ * The dashboard's read model (docs/engine-overview.md) on a Postgres that
+ * holds the old engine's rows. The pinned numbers are what the old
  * engine's `readDashboard` answered for the same fixture at the same moment, in the engine's zone
  * (the parity table in the PR that added this file). Needs `DB_HOST`, `DB_USER`, `DB_PASS` and
  * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
@@ -73,14 +70,13 @@ import { applyMigrations } from "./migrations.ts"
  */
 const { withSchema } = migratedSchema({ max: 4, appMax: 2 })
 
-async function mirrored(sql: postgres.Sql, insert = insertOverviewFixture) {
-  const db = createOldEngine()
-  insert(db)
-  // The transcript tables too, which the transcript import fills on the server.
-  const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
-  if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+/** Stores `samples` and copies their projects into the registry, as its migration did. */
+async function seeded(
+  sql: postgres.Sql,
+  samples: readonly Sample[] = OVERVIEW_FIXTURE,
+): Promise<void> {
+  await seedEngine(sql, ...samples)
   await applyMigrations(sql, [`t_2026_12_21_152800_own_registry.sql`])
-  return db
 }
 
 /** Waits until `check` holds, for at most `ms`; the notification arrives on its own connection. */
@@ -94,7 +90,7 @@ async function until(check: () => boolean, ms = 30_000): Promise<void> {
 
 Deno.test(`the overview of a mirrored fixture, read through the API's camelCase client, gives the old dashboard's numbers`, async () => {
   await withSchema(async (sql, app) => {
-    await mirrored(sql)
+    await seeded(sql)
     const overview = await readAdminOverview(app, new Date(FIXTURE_NOW))
     expect(await readAdminOverview(sql, new Date(FIXTURE_NOW))).toEqual(overview)
     // Now's read is the same answer without what only the admin app shows, plus the standstills.
@@ -251,7 +247,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
 
 Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numbers for that project only`, async () => {
   await withSchema(async (sql, app) => {
-    await mirrored(sql, insertProjectFixture)
+    await seeded(sql, PROJECT_FIXTURE)
     const now = new Date(FIXTURE_NOW)
     const seed = await readEngineProject(app, now, `seed`)
     if (!seed) throw new Error(`seed has no page`)
@@ -418,7 +414,7 @@ for (const [live, minutes, shown, ended] of PAUSE_END_ROWS) {
 
 Deno.test(`an administrator who is no member of a group sees none of its projects on the overview, one who is sees them`, async () => {
   await withSchema(async (sql) => {
-    await mirrored(sql)
+    await seeded(sql)
     await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client')`
     await onAccount(sql, `ringmaster`, `neatsoft`)
     await accountInGroup(sql, `client`, await otherGroup(sql))
@@ -458,7 +454,7 @@ Deno.test(`an administrator who is no member of a group sees none of its project
 
 Deno.test(`the panel shares one overview read in flight and keeps one per scope, while the admin app reads its own, cut to the same viewer`, async () => {
   await withSchema(async (sql) => {
-    await mirrored(sql)
+    await seeded(sql)
     await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client')`
     await onAccount(sql, `ringmaster`, `neatsoft`)
     const client = await otherGroup(sql)
@@ -549,7 +545,7 @@ Deno.test(`an empty mirror reads as the first run, with nothing in any card`, as
 
 Deno.test(`the cards across projects count from exactly 7 × 24 hours back, as the old dashboard did`, async () => {
   await withSchema(async (sql, app) => {
-    await mirrored(sql, insertAcrossFixture)
+    await seeded(sql, ACROSS_FIXTURE)
     const overview = await readAdminOverview(app, new Date(FIXTURE_NOW))
     const across = overview.acrossProjects
     if (!across) throw new Error(`the overview has no cards across projects`)
@@ -603,8 +599,8 @@ Deno.test(`the 7-day card counts recorded lessons of both tables, open, closed o
     const now = new Date(FIXTURE_NOW)
     const since = new Date(ACROSS_SINCE)
     const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-    await mirrored(sql, (db) =>
-      insertRow(db, `lessons`, {
+    await seeded(sql, [{
+      lessons: [{
         ...SAMPLE_ROWS.lessons[0],
         run_id: null,
         at: yesterday.toISOString(),
@@ -614,7 +610,8 @@ Deno.test(`the 7-day card counts recorded lessons of both tables, open, closed o
         detail: `old engine`,
         status: `closed`,
         closed_reason: `fixed`,
-      }))
+      }],
+    }])
     const record = (kind: string, minutes: number | null, detail: string, at = yesterday) =>
       addLesson(sql, at, { kind, minutes, tokens: null, detail, runId: null })
     await record(`flaky-test`, 8, `new engine`)
@@ -661,22 +658,21 @@ Deno.test(`Now gets each running run's newest progress note, a row's first ask p
       kind,
       detail,
     })
-    await mirrored(sql, (db) => {
-      insertOverviewFixture(db)
-      insertRow(db, `events`, note(`2026-11-11T20:58:00.000Z`, `note`, `an older note`))
-      insertRow(
-        db,
-        `events`,
+    await seeded(sql, [...OVERVIEW_FIXTURE, {
+      events: [
+        note(`2026-11-11T20:58:00.000Z`, `note`, `an older note`),
         note(`2026-11-11T21:00:00.000Z`, `note`, `running\n tests ${`x`.repeat(300)}`),
-      )
-      insertRow(db, `events`, note(`2026-11-11T21:01:00.000Z`, `tool`, `Bash: a later tool call`))
+        note(`2026-11-11T21:01:00.000Z`, `tool`, `Bash: a later tool call`),
+      ],
       // The blocked row appeared at 19:00: a push before it, an urgent one and another run's miss.
-      insertRow(db, `pushes`, push(`2026-11-11T18:00:00.000Z`, `ask`, blockedRun))
-      insertRow(db, `pushes`, push(`2026-11-11T19:05:00.000Z`, `urgent`, blockedRun))
-      insertRow(db, `pushes`, push(`2026-11-11T19:10:00.000Z`, `ask`, RUN_ID))
-      insertRow(db, `pushes`, push(`2026-11-11T19:30:00.000Z`, `ask`, blockedRun))
-      insertRow(db, `pushes`, push(`2026-11-11T19:20:00.000Z`, `ask`, blockedRun))
-    })
+      pushes: [
+        push(`2026-11-11T18:00:00.000Z`, `ask`, blockedRun),
+        push(`2026-11-11T19:05:00.000Z`, `urgent`, blockedRun),
+        push(`2026-11-11T19:10:00.000Z`, `ask`, RUN_ID),
+        push(`2026-11-11T19:30:00.000Z`, `ask`, blockedRun),
+        push(`2026-11-11T19:20:00.000Z`, `ask`, blockedRun),
+      ],
+    }])
     // A limit of 0 is no limit above 0.
     await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
       VALUES ('ringmaster', 0, ${FIXTURE_NOW})`
@@ -700,39 +696,10 @@ Deno.test(`Now gets each running run's newest progress note, a row's first ask p
 
 Deno.test(`a mirror with runs but no imported session is not the first run`, async () => {
   await withSchema(async (sql) => {
-    await mirrored(sql, (db) => insertRow(db, `runs`, PROJECT_ROWS.runs[0]))
+    await seeded(sql, [{ runs: [PROJECT_ROWS.runs[0]] }])
     const now = new Date(FIXTURE_NOW)
     const overview = await readAdminOverview(sql, now)
     expect([overview.empty, overview.banner.lastImport]).toEqual([false, null])
-  })
-})
-
-Deno.test(`a pass that changes rows notifies once, and an unchanged pass stays silent`, async () => {
-  await withSchema(async (sql) => {
-    // The raw channel, not the validating listener, so a payload the listener would drop still counts.
-    // Only this test's schema: integration files running in parallel announce on the same channel.
-    const [{ schema }] = await sql<{ schema: string }[]>`SELECT current_schema() AS schema`
-    const heard: number[] = []
-    const listener = await sql.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
-      const hint = JSON.parse(payload)
-      if (hint.schema === schema) heard.push(hint.changed)
-    })
-    try {
-      const db = await mirrored(sql)
-      await until(() => heard.length === 1)
-      expect(heard[0]).toBeGreaterThan(0)
-
-      const unchanged = await mirrorEngine(db, sql)
-      if (!unchanged.success) throw new Error(unchanged.error)
-      // A notification is sent on commit; a later one proves the silent pass sent none before it.
-      insertRow(db, `meta`, { key: `max_leads`, value: `3` })
-      const next = await mirrorEngine(db, sql)
-      if (!next.success) throw new Error(next.error)
-      await until(() => heard.length >= 2)
-      expect(heard).toEqual([heard[0], 1])
-    } finally {
-      await listener.unlisten()
-    }
   })
 })
 
@@ -741,34 +708,32 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
     const queued = `01a1b000-0000-7000-8000-0000000000f1`
     const folder = `01a1b000-0000-7000-8000-0000000000f2`
     const job = `01a1b000-0000-7000-8000-0000000000f3`
-    await mirrored(sql, (db) => {
-      insertOverviewFixture(db)
-      // A queued run, a plain run in a shop worktree and a named job.
-      for (
-        const row of [
-          { id: queued, issue: `acme/seed#7`, started_at: `2026-11-11T21:00:00.000Z` },
-          {
-            id: folder,
-            name: `lead`,
-            issue: null,
-            cwd: `/home/u/sync/code/worktrees/shop/feat/x`,
-            started_at: `2026-11-11T21:00:00.000Z`,
-            mode: 1,
-            ended_at: `2026-11-11T21:10:00.000Z`,
-            status: `timeout`,
-            cost_micros: null,
-          },
-          {
-            id: job,
-            name: `Weekly kit`,
-            issue: null,
-            started_at: `2026-11-11T20:00:00.000Z`,
-            ended_at: `2026-11-11T20:10:00.000Z`,
-            status: `timeout`,
-          },
-        ] as SqliteRow[]
-      ) insertRow(db, `runs`, { ...SAMPLE_ROWS.runs[0], ...row })
-    })
+    // A queued run, a plain run in a shop worktree and a named job.
+    const added: SampleRow[] = [
+      { id: queued, issue: `acme/seed#7`, started_at: `2026-11-11T21:00:00.000Z` },
+      {
+        id: folder,
+        name: `lead`,
+        issue: null,
+        cwd: `/home/u/sync/code/worktrees/shop/feat/x`,
+        started_at: `2026-11-11T21:00:00.000Z`,
+        mode: 1,
+        ended_at: `2026-11-11T21:10:00.000Z`,
+        status: `timeout`,
+        cost_micros: null,
+      },
+      {
+        id: job,
+        name: `Weekly kit`,
+        issue: null,
+        started_at: `2026-11-11T20:00:00.000Z`,
+        ended_at: `2026-11-11T20:10:00.000Z`,
+        status: `timeout`,
+      },
+    ]
+    await seeded(sql, [...OVERVIEW_FIXTURE, {
+      runs: added.map((row) => ({ ...SAMPLE_ROWS.runs[0], ...row })),
+    }])
     const runs = await readRunList(app, null)
     const total = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM engine_runs`
 
@@ -826,7 +791,7 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
 
 Deno.test(`the Runs page and a project's runs card list the new engine's runs beside the old one's, at their cost or estimate`, async () => {
   await withSchema(async (sql, app) => {
-    await mirrored(sql)
+    await seeded(sql)
     // Both after every mirrored run: one done with no cost yet, one running at a cost.
     const estimated = `01a1b000-0000-7000-8000-0000000000e1`
     const costed = `01a1b000-0000-7000-8000-0000000000e2`
@@ -894,50 +859,46 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
   await withSchema(async (sql, app) => {
     const zondAsk = `0190f5c2-0000-7000-8000-0000000000e1`
     const zondAnswered = `0190f5c2-0000-7000-8000-0000000000e2`
-    await mirrored(sql, (db) => {
-      insertAcrossFixture(db)
-      // zond: one run going now, and one that ended; queue items of every open status.
-      insertRow(db, `runs`, {
+    // zond: one run going now, and one that ended; queue items of every open status.
+    const statuses: [number, string][] = [
+      [3, `queued`],
+      [4, `queued`],
+      [5, `claimed`],
+      [6, `waiting`],
+      [7, `parked`],
+    ]
+    await seeded(sql, [...ACROSS_FIXTURE, {
+      runs: [{
         ...SAMPLE_ROWS.runs[0],
         id: `01a1b000-0000-7000-8000-0000000000e1`,
         issue: `acme/zond#1`,
         started_at: `2026-11-11T21:30:00.000Z`,
-      })
-      insertRow(db, `runs`, {
+      }, {
         ...SAMPLE_ROWS.runs[0],
         id: `01a1b000-0000-7000-8000-0000000000e2`,
         issue: `acme/zond#2`,
         ended_at: `2026-11-11T21:40:00.000Z`,
         status: `done`,
-      })
-      for (
-        const [n, status] of [[3, `queued`], [4, `queued`], [5, `claimed`], [6, `waiting`], [
-          7,
-          `parked`,
-        ]]
-      ) {
-        insertRow(db, `queue`, {
-          ...SAMPLE_ROWS.queue[0],
-          issue: `acme/zond#${n}`,
-          status,
-          run_id: null,
-          waits_on: null,
-        })
-      }
+      }],
+      queue: statuses.map(([n, status]) => ({
+        ...SAMPLE_ROWS.queue[0],
+        issue: `acme/zond#${n}`,
+        status,
+        run_id: null,
+        waits_on: null,
+      })),
       // Two open asks of zond: one answered here, which no longer needs the owner.
-      for (const id of [zondAsk, zondAnswered]) {
-        insertRow(db, `asks`, {
-          ...SAMPLE_ROWS.asks[0],
-          id,
-          project: `zond`,
-          run_id: null,
-          source: `github`,
-          kind: `action`,
-          question: `Merge the PR ${id.slice(-2)}`,
-          options: `[]`,
-        })
-      }
-    })
+      asks: [zondAsk, zondAnswered].map((id) => ({
+        ...SAMPLE_ROWS.asks[0],
+        id,
+        project: `zond`,
+        run_id: null,
+        source: `github`,
+        kind: `action`,
+        question: `Merge the PR ${id.slice(-2)}`,
+        options: `[]`,
+      })),
+    }])
     await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
       VALUES ('zond', 2, ${FIXTURE_NOW})`
     await sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by)
@@ -1116,10 +1077,9 @@ Deno.test(`Limits tells an account held after two failed leads from one refused 
 
 Deno.test(`a project's page reads its 7-day spend from its sessions, as the Projects list does, not from its runs`, async () => {
   await withSchema(async (sql, app) => {
-    await mirrored(sql, (db) => {
-      insertAcrossFixture(db)
-      // zond: a $5 run this week, which the key figures count and the spend leaves out.
-      insertRow(db, `runs`, {
+    // zond: a $5 run this week, which the key figures count and the spend leaves out.
+    await seeded(sql, [...ACROSS_FIXTURE, {
+      runs: [{
         ...SAMPLE_ROWS.runs[0],
         id: `01a1b000-0000-7000-8000-0000000000e3`,
         issue: `acme/zond#1`,
@@ -1127,8 +1087,8 @@ Deno.test(`a project's page reads its 7-day spend from its sessions, as the Proj
         ended_at: `2026-11-11T21:40:00.000Z`,
         status: `done`,
         cost_micros: 5_000_000,
-      })
-    })
+      }],
+    }])
     const now = new Date(FIXTURE_NOW)
     const rows = (await readProjectList(app, now)).projects
     expect(rows.length).toBeGreaterThan(1)

@@ -1,7 +1,7 @@
 import type postgres from "postgres"
 import type { CommandBus } from "@spy4x/platform/cqrs"
 import { ADMIN_MIN_ROLE } from "@domain/identity"
-import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
+import { listenForEngineChanges } from "@server/engine-events/change-notify.ts"
 import type { FreshCache } from "@server/engine-overview/fresh-cache.ts"
 import type { Realtime } from "./realtime.ts"
 

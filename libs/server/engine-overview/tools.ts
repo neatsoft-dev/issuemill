@@ -19,9 +19,9 @@ import {
   type SignInHold,
   type WaitingFailure,
 } from "@domain/engine"
-import { readQueue } from "@server/engine-overview/queue.ts"
-import { readSignIns } from "@server/engine-overview/sign-ins.ts"
-import { readWaiting } from "@server/engine-overview/waiting.ts"
+import { readQueue } from "./queue.ts"
+import { readSignIns } from "./sign-ins.ts"
+import { readWaiting } from "./waiting.ts"
 import {
   getRun,
   listRuns,
@@ -42,13 +42,8 @@ import {
   readTokenScope,
 } from "@server/engine-settings/groups.ts"
 import { readRunTextScope } from "@server/engine-runs/run-text.ts"
-import {
-  cutQueueItem,
-  cutRow,
-  issueScope,
-  projectScope,
-} from "@server/engine-overview/project-scope.ts"
-import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { cutQueueItem, cutRow, issueScope, projectScope } from "./project-scope.ts"
+import { readProjectNames } from "./projects.ts"
 import { cutRunDetail, cutRunRow } from "./cut-run.ts"
 
 /** One row of `needs_me`: an open ask, or a blocked queue item without one. */

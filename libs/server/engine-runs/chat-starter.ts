@@ -21,7 +21,7 @@ import {
   RunMode,
 } from "@domain/engine"
 import { parseReport } from "@server/engine-run/report.ts"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { type Outcome, runView, type StartInput } from "./lifecycle.ts"
 import { type Run, RunEventKind, runFiles, RunStatus } from "./run.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"

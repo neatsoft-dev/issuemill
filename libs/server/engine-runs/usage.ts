@@ -5,7 +5,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 
 /** One window of a reading: percent used, and when it resets, `null` when the source says not. */
 export interface UsageWindow {

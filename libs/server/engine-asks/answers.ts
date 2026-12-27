@@ -20,7 +20,7 @@ import {
   type WaitingAnswer,
 } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { issueScope } from "@server/engine-overview/project-scope.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"

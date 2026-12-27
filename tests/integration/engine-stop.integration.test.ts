@@ -5,9 +5,8 @@ import { UserRole } from "@domain/identity"
 import { RUN_STOP_ASKED_EVENT } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
+import { RUN_ID, SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { stopCheck } from "@server/engine-runs/lifecycle.ts"
 import { GRACEFUL_STOP_SEC, RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
@@ -30,6 +29,7 @@ import {
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
 import { joinEngineGroup, movedProjectRun, otherGroupRun } from "./engine-groups.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -256,10 +256,7 @@ Deno.test(`a run that already ended answers 409 RUN_ENDED and writes nothing`, a
 Deno.test(`no stop reaches the old instance: a running run of the mirror answers 404 and nothing acts`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    const db = createOldEngine()
-    insertSample(db)
-    const pass = await mirrorEngine(db, sql)
-    if (!pass.success) throw new Error(`the pass failed: ${pass.error}`)
+    await seedEngine(sql, SAMPLE_ROWS)
     const before = await written(sql)
     expect(before.mirror).toMatchObject([{ id: RUN_ID, status: `running` }])
 

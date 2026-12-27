@@ -15,7 +15,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import type { GitHub } from "./github.ts"
 import { projectStopped } from "./holds.ts"
 import { compareVersions } from "./pin-bump.ts"

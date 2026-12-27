@@ -6,7 +6,7 @@
  */
 import type postgres from "postgres"
 import type { WaitingRow } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readWaiting, triageRequest } from "@server/engine-overview/waiting.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 import type { GitHub, PrState } from "./github.ts"

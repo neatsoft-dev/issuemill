@@ -1,12 +1,10 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import { createOldEngine, OTHER_RUN_ID, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import { OTHER_RUN_ID, RUN_ID } from "@server/engine-overview/testing/sample.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
-import { getRun as getMirroredRun } from "@server/engine-mirror/read.ts"
+import { getRun as getMirroredRun } from "@server/engine-overview/read.ts"
 import { HELD_BACK, PushKind } from "@server/engine-pushes/+lib.ts"
 import { main as agentRun } from "@server/engine-runs/agent-run.ts"
 import { askPush } from "@server/engine-runs/push-request.ts"
@@ -17,10 +15,11 @@ import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { MAX_TEXT } from "@server/engine-run/report.ts"
 import {
   DONE_RUN_ID,
-  insertRunPageFixture,
   ORPHAN_RUN_ID,
   PLAN_RUN_ID,
+  RUN_PAGE_FIXTURE,
 } from "@server/engine-run/testing/fixture.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -42,10 +41,7 @@ async function withMirror(
   body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
 ): Promise<void> {
   await fixture.withSchema(async (sql, app) => {
-    const db = createOldEngine()
-    insertRunPageFixture(db)
-    const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
-    if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+    await seedEngine(sql, ...RUN_PAGE_FIXTURE)
     await body(sql, app)
   })
 }

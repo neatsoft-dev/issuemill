@@ -5,24 +5,14 @@
  */
 import { type } from "arktype"
 import type { SqliteDriver } from "@spy4x/server/db/sqlite"
-import { columnValidator, type MappedValue, mapValue } from "./columns.ts"
-import type { TableSpec } from "./tables.ts"
-
-/** A row as Postgres takes it: column name to value. */
-export type MappedRow = Record<string, MappedValue>
+import { columnValidator, mapValue } from "@server/engine-import/columns.ts"
+import { EngineRowError, type MappedRow } from "@server/engine-import/row.ts"
+import type { TableSpec } from "@server/engine-import/tables.ts"
 
 /** One table's rows, read in the same snapshot as the others. */
 export interface TableRows {
   spec: TableSpec
   rows: MappedRow[]
-}
-
-/** A SQLite row that is not what its table promises. Names the table and the row's key. */
-export class EngineRowError extends Error {
-  constructor(table: string, key: string, problem: string) {
-    super(`${table} row ${key}: ${problem}`)
-    this.name = `EngineRowError`
-  }
 }
 
 /** The SQL that reads a table's columns, in rowid order so a run reads the same way each time. */

@@ -12,7 +12,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/+lib.ts"

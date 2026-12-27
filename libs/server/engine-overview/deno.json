@@ -1,6 +1,6 @@
 {
   "tasks": {
-    "check": "deno check days.ts json.ts kpis.ts daily.ts runs.ts queue.ts waiting.ts banner.ts projects.ts project-scope.ts since.ts spend.ts time-lost.ts slow-steps.ts outcomes.ts read-overview.ts check-project.ts run-list-cursor.ts testing/fixture.ts",
-    "test": "deno test days.test.ts json.test.ts daily.test.ts kpis.test.ts waiting.test.ts runs.test.ts project-scope.test.ts spend.test.ts time-lost.test.ts slow-steps.test.ts run-list-cursor.test.ts"
+    "check": "deno check days.ts json.ts kpis.ts daily.ts runs.ts queue.ts waiting.ts banner.ts projects.ts project-scope.ts since.ts spend.ts time-lost.ts slow-steps.ts outcomes.ts read-overview.ts check-project.ts run-list-cursor.ts read.ts cut-run.ts tools.ts testing/fixture.ts testing/sample.ts",
+    "test": "deno test days.test.ts json.test.ts daily.test.ts kpis.test.ts waiting.test.ts runs.test.ts project-scope.test.ts spend.test.ts time-lost.test.ts slow-steps.test.ts run-list-cursor.test.ts read.test.ts cut-run.test.ts tools.test.ts"
   }
 }

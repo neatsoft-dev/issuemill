@@ -8,8 +8,7 @@
  * @module
  */
 import type postgres from "postgres"
-import type { MappedRow } from "@server/engine-mirror/read-snapshot.ts"
-import { recordShape } from "@server/engine-mirror/write-table.ts"
+import { type MappedRow, recordShape } from "./row.ts"
 import { callCost, callTokens } from "@server/engine-runs/cost.ts"
 import type { Transcript } from "./list.ts"
 import type { AgentMeta } from "./meta.ts"

@@ -8,7 +8,7 @@
  */
 import type postgres from "postgres"
 import { RUN_STOP_ASKED_EVENT, type RunStop } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import {
   type GroupScope,
   inScope,

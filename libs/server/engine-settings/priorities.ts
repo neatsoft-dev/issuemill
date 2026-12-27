@@ -19,7 +19,7 @@ import {
   type PrioritiesChange,
   type ShareMode,
 } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readOwnProjects } from "@server/engine-queue/own-settings.ts"
 import type { ProjectActor } from "./add-project.ts"

@@ -9,9 +9,9 @@
 import type postgres from "postgres"
 import { isRepo } from "@domain/engine"
 import type { SqliteDriver } from "@spy4x/server/db/sqlite"
-import { ColumnKind } from "./columns.ts"
+import { ColumnKind } from "@server/engine-import/columns.ts"
 import { readSnapshot } from "./read-snapshot.ts"
-import { IMPORTED_TABLES, type TableSpec } from "./tables.ts"
+import { IMPORTED_TABLES, type TableSpec } from "@server/engine-import/tables.ts"
 
 /** Every view the dashboard reads, in the order the report lists them. */
 export const ENGINE_VIEWS: readonly string[] = [

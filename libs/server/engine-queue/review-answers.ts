@@ -10,7 +10,7 @@
  */
 import type postgres from "postgres"
 import { clipQuestion } from "@server/engine-asks/ask.ts"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { refOfUrl, reviewFailure } from "@server/engine-waiting/classify.ts"
 import {

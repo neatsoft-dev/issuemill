@@ -8,9 +8,9 @@
  * @module
  */
 import type postgres from "postgres"
-import { ColumnKind, RECORD_TYPES } from "./columns.ts"
-import type { MappedRow } from "./read-snapshot.ts"
-import type { TableSpec } from "./tables.ts"
+import { ColumnKind } from "@server/engine-import/columns.ts"
+import { type MappedRow, recordShape } from "@server/engine-import/row.ts"
+import type { TableSpec } from "@server/engine-import/tables.ts"
 
 /** Rows per upsert statement. */
 export const CHUNK_ROWS = 2000
@@ -23,15 +23,6 @@ export interface WriteCounts {
 }
 
 const quote = (name: string) => `"${name}"`
-
-/** `AS r("id" uuid, ...)`: how `jsonb_to_recordset` types the given columns. */
-export function recordShape(spec: TableSpec, names: readonly string[]): string {
-  const types = names.map((name) => {
-    const column = spec.columns.find((candidate) => candidate.name === name)!
-    return `${quote(name)} ${RECORD_TYPES[column.kind]}`
-  })
-  return `(${types.join(`, `)})`
-}
 
 /** Deletes every row whose key is not among `$1`, a JSON array of keys. */
 export function deleteSql(spec: TableSpec): string {

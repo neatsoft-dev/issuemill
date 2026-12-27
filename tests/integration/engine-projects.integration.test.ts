@@ -1,7 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import type { DatabaseSync } from "node:sqlite"
 import { UserRole } from "@domain/identity"
 import { ENGINE_ERROR_MESSAGES, PROJECT_ADDED_EVENT, Provider, RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
@@ -9,10 +8,8 @@ import { PLAN_ORDER_MAX } from "@server/engine-overview/plan-orders.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { recordCheckouts } from "@server/engine-mirror/checkouts.ts"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
+import { recordCheckouts } from "@server/engine-projects/checkouts.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
 import { addProject } from "@server/engine-settings/add-project.ts"
 import { saveOfferedAccounts } from "@server/engine-settings/account.ts"
@@ -30,6 +27,7 @@ import {
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { applyMigrations } from "./migrations.ts"
 import { accountInGroup, engineGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
@@ -130,33 +128,22 @@ async function written(sql: postgres.Sql) {
   }
 }
 
-/** Every row of every table of the old engine's file, to show it did not change. */
-function snapshot(db: DatabaseSync): Record<string, unknown[]> {
-  const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
-    .all() as { name: string }[]
-  return Object.fromEntries(
-    tables.map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}"`).all()]),
-  )
-}
-
-/** The old engine with `seed` registered, mirrored into `sql`. */
-async function mirroredSeed(sql: postgres.Sql): Promise<DatabaseSync> {
-  const db = createOldEngine()
-  insertRow(db, `projects`, {
-    name: `seed`,
-    repo: `spy4x/seed`,
-    added_at: `2026-11-07T22:17:41.362Z`,
-    position: 1,
+/** Registers `seed`, as the old engine left it. */
+async function seedProject(sql: postgres.Sql): Promise<void> {
+  await seedEngine(sql, {
+    projects: [{
+      name: `seed`,
+      repo: `spy4x/seed`,
+      added_at: `2026-11-07T22:17:41.362Z`,
+      position: 1,
+    }],
+    project_limits: [{
+      project: `seed`,
+      max_leads: 1,
+      updated_at: `2026-11-11T20:40:51.725Z`,
+    }],
   })
-  insertRow(db, `project_limits`, {
-    project: `seed`,
-    max_leads: 1,
-    updated_at: `2026-11-11T20:40:51.725Z`,
-  })
-  const result = await mirrorEngine(db, sql)
-  if (!result.success) throw new Error(`the pass failed: ${result.error}`)
   await applyMigrations(sql, [`t_2026_12_21_152800_own_registry.sql`])
-  return db
 }
 
 Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, with its audit row`, async () => {
@@ -223,7 +210,7 @@ Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, 
 Deno.test(`a name the old engine registered answers 409 and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredSeed(sql)
+    await seedProject(sql)
     await recordCheckouts(sql, [`seed`], NOW)
     const before = await written(sql)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
@@ -365,30 +352,19 @@ Deno.test(`below administrator, cross-site or signed out, an add is refused and 
   })
 })
 
-Deno.test(`an add leaves the old engine's file and its mirrored registry as they were`, async () => {
+Deno.test(`an add leaves the old engine's registry as it was`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    const db = await mirroredSeed(sql)
+    await seedProject(sql)
     await recordCheckouts(sql, [`seed`, `shop`], NOW)
-    const file = snapshot(db)
     const registry = await sql`SELECT * FROM engine_projects ORDER BY name`
     const limits = await sql`SELECT * FROM engine_project_limits ORDER BY project`
 
     const response = await api(app, { id: admin, role: UserRole.ADMIN }).add(body(`shop`))
     expect(response.status).toBe(200)
-    expect(snapshot(db)).toEqual(file)
     expect(await sql`SELECT * FROM engine_projects ORDER BY name`).toEqual(registry)
     expect(await sql`SELECT * FROM engine_project_limits ORDER BY project`).toEqual(limits)
-
-    // The next mirror pass keeps the added project: it writes only the engine_ tables.
-    const pass = await mirrorEngine(db, sql)
-    expect(pass.success).toBe(true)
-    expect(await sql`SELECT name FROM projects_added ORDER BY name`).toEqual([
-      { name: `seed` },
-      { name: `shop` },
-    ])
     expect(await readProjectNames(app)).toEqual([`seed`, `shop`])
-    db.close()
   })
 })
 

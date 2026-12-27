@@ -9,7 +9,7 @@
  */
 import type postgres from "postgres"
 import { LEAD_LIMIT_SET_EVENT, type LeadLimitChange } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readRunningByProject } from "@server/engine-overview/project-list.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"

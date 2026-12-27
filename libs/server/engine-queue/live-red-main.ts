@@ -18,7 +18,7 @@
  */
 import { type } from "arktype"
 import type postgres from "postgres"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { install } from "@server/engine-settings/install.ts"
 import {
   type CiFault,

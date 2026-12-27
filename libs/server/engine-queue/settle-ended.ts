@@ -4,7 +4,7 @@
  *
  * @module
  */
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { answerStatus } from "@server/engine-runs/final-status.ts"
 import type { EngineDeps } from "@server/engine-runs/lifecycle.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"

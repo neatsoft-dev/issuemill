@@ -1,11 +1,10 @@
-import type { DatabaseSync } from "node:sqlite"
+import { OVERVIEW_FIXTURE } from "@server/engine-overview/testing/fixture.ts"
 import {
-  insertSample,
   RUN_ID,
+  type Sample,
   SAMPLE_ROWS,
-  type SqliteRow,
-} from "../../engine-mirror/testing/old-engine.ts"
-import { insertOverviewFixture } from "../../engine-overview/testing/fixture.ts"
+  type SampleRow,
+} from "@server/engine-overview/testing/sample.ts"
 
 /** A finished run that picks up from {@link RUN_ID}, with a full report, lessons and relations. */
 export const DONE_RUN_ID = `01a1cd00-0000-7000-8000-000000000001`
@@ -13,12 +12,12 @@ export const DONE_RUN_ID = `01a1cd00-0000-7000-8000-000000000001`
 /** A planning run with no issue, whose report holds a queue order and proposed relations. */
 export const PLAN_RUN_ID = `01a1cd00-0000-7000-8000-000000000002`
 
-/** A run whose parent row the mirror does not hold. */
+/** A run whose parent row is not stored. */
 export const ORPHAN_RUN_ID = `01a1cd00-0000-7000-8000-000000000003`
 
 const run = SAMPLE_ROWS.runs[0]
 
-const event = (run_id: string, at: string, kind: string, detail: string): SqliteRow => ({
+const event = (run_id: string, at: string, kind: string, detail: string): SampleRow => ({
   run_id,
   at,
   kind,
@@ -26,7 +25,7 @@ const event = (run_id: string, at: string, kind: string, detail: string): Sqlite
 })
 
 /** Rows beyond the overview's, so every part of a run's page has something to show. */
-export const RUN_PAGE_ROWS: Record<string, SqliteRow[]> = {
+export const RUN_PAGE_ROWS: Sample = {
   runs: [
     {
       ...run,
@@ -130,8 +129,5 @@ export const RUN_PAGE_ROWS: Record<string, SqliteRow[]> = {
   ],
 }
 
-/** The old engine's database a run page's parity is pinned on: the overview's, and more. */
-export function insertRunPageFixture(db: DatabaseSync): void {
-  insertOverviewFixture(db)
-  insertSample(db, RUN_PAGE_ROWS)
-}
+/** The rows a run page's parity is pinned on: the overview's, and more. */
+export const RUN_PAGE_FIXTURE: readonly Sample[] = [...OVERVIEW_FIXTURE, RUN_PAGE_ROWS]

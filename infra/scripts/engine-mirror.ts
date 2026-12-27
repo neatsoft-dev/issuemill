@@ -24,7 +24,7 @@ import {
   type CheckoutFiles,
   recordCheckouts,
   scanCheckouts,
-} from "../../libs/server/engine-mirror/checkouts.ts"
+} from "../../libs/server/engine-projects/checkouts.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 
 /** The old engine's SQLite file. Required: there is no default, so no run guesses a file. */

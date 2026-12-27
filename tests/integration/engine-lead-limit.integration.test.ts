@@ -1,15 +1,12 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import type { DatabaseSync } from "node:sqlite"
 import { UserRole } from "@domain/identity"
 import { LEAD_LIMIT_SET_EVENT } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
@@ -19,6 +16,7 @@ import {
   sameOriginWithoutCookieHeaders,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -26,8 +24,7 @@ import { applyMigrations } from "./migrations.ts"
  * Setting a project's lead limit (docs/engine-projects.md, "Set the lead limit") through
  * `engine.project.lead-limit` on a real Postgres with every migration applied: what a set writes, what each refusal
  * leaves untouched, who may set, that two sets at once serialize, that the pages read the limit
- * set here, and that the old engine's file, its mirrored limits and the shadow tick's reading stay
- * as they were. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it
+ * set here, and that the old engine's limits and the shadow tick's reading stay as they were. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it
  * fails when they are missing rather than skipping.
  */
 
@@ -67,33 +64,22 @@ async function written(sql: postgres.Sql) {
   }
 }
 
-/** Every row of every table of the old engine's file, to show it did not change. */
-function snapshot(db: DatabaseSync): Record<string, unknown[]> {
-  const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
-    .all() as { name: string }[]
-  return Object.fromEntries(
-    tables.map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}"`).all()]),
-  )
-}
-
-/** The old engine with `seed` registered at lead limit 1, mirrored into `sql`. */
-async function mirroredSeed(sql: postgres.Sql): Promise<DatabaseSync> {
-  const db = createOldEngine()
-  insertRow(db, `projects`, {
-    name: `seed`,
-    repo: `spy4x/seed`,
-    added_at: `2026-11-07T22:17:41.362Z`,
-    position: 1,
+/** Registers `seed` at lead limit 1, as the old engine left it. */
+async function seedProject(sql: postgres.Sql): Promise<void> {
+  await seedEngine(sql, {
+    projects: [{
+      name: `seed`,
+      repo: `spy4x/seed`,
+      added_at: `2026-11-07T22:17:41.362Z`,
+      position: 1,
+    }],
+    project_limits: [{
+      project: `seed`,
+      max_leads: 1,
+      updated_at: `2026-11-11T20:40:51.725Z`,
+    }],
   })
-  insertRow(db, `project_limits`, {
-    project: `seed`,
-    max_leads: 1,
-    updated_at: `2026-11-11T20:40:51.725Z`,
-  })
-  const result = await mirrorEngine(db, sql)
-  if (!result.success) throw new Error(`the pass failed: ${result.error}`)
   await applyMigrations(sql, [`t_2026_12_21_152800_own_registry.sql`])
-  return db
 }
 
 /** A run of `seed` going now, as the mirror holds it. */
@@ -111,7 +97,7 @@ async function runningSeedRun(sql: postgres.Sql): Promise<void> {
 Deno.test(`an administrator sets a lead limit with its audit row, and every page reads it`, async () => {
   await withSchema(async (sql, app, schema) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredSeed(sql)
+    await seedProject(sql)
     await runningSeedRun(sql)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
@@ -174,7 +160,7 @@ Deno.test(`an administrator sets a lead limit with its audit row, and every page
 Deno.test(`a limit of 0 set here turns the project off on its page and the overview, over the mirrored 1`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredSeed(sql)
+    await seedProject(sql)
     expect((await readEngineOverview(app, NOW)).anyLeadLimit).toBe(true)
 
     expect((await api(app, { id: admin, role: UserRole.ADMIN })(`seed`, body(0, 1))).status)
@@ -192,7 +178,7 @@ Deno.test(`a limit of 0 set here turns the project off on its page and the overv
 Deno.test(`setting the limit it has already answers 200 and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredSeed(sql)
+    await seedProject(sql)
     const before = await written(sql)
 
     const response = await api(app, { id: admin, role: UserRole.ADMIN })(`seed`, body(1, 1))
@@ -210,7 +196,7 @@ Deno.test(`setting the limit it has already answers 200 and writes nothing`, asy
 Deno.test(`a retried set acts once: the same key replays its first change, a new key answers unchanged, and Undo with the numbers swapped restores the limit`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredSeed(sql)
+    await seedProject(sql)
     const put = api(app, { id: admin, role: UserRole.ADMIN })
 
     const first = await put(`seed`, body(4, 1), { key: `limit-retry` })
@@ -235,7 +221,7 @@ Deno.test(`a retried set acts once: the same key replays its first change, a new
 Deno.test(`a stale expected limit answers 409 LEAD_LIMIT_CHANGED with the limit now and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredSeed(sql)
+    await seedProject(sql)
     const before = await written(sql)
 
     const response = await api(app, { id: admin, role: UserRole.ADMIN })(`seed`, body(5, 2))
@@ -252,7 +238,7 @@ Deno.test(`a stale expected limit answers 409 LEAD_LIMIT_CHANGED with the limit 
 Deno.test(`a value that is no whole number from 0 to 10, or a project without a page, writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredSeed(sql)
+    await seedProject(sql)
     const before = await written(sql)
     const put = api(app, { id: admin, role: UserRole.ADMIN })
 
@@ -283,7 +269,7 @@ Deno.test(`below administrator, cross-site or signed out, a set is refused and w
     const viewer = await account(sql, UserRole.VIEWER)
     const operator = await account(sql, UserRole.OPERATOR)
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredSeed(sql)
+    await seedProject(sql)
     const before = await written(sql)
 
     expect((await api(app, { id: viewer, role: UserRole.VIEWER })(`seed`, body(3, 1))).status)
@@ -306,7 +292,7 @@ Deno.test(`below administrator, cross-site or signed out, a set is refused and w
 Deno.test(`four sets of one project at once from the same page: one is saved, the rest answer 409 with its value`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredSeed(sql)
+    await seedProject(sql)
     const actor = { userId: admin, requestId: null }
 
     const outcomes = await Promise.all(
@@ -323,26 +309,18 @@ Deno.test(`four sets of one project at once from the same page: one is saved, th
   })
 })
 
-Deno.test(`a set leaves the old engine's file, its mirrored limits and the shadow tick's reading as they were`, async () => {
+Deno.test(`a set leaves the old engine's limits and the shadow tick's reading as they were`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    const db = await mirroredSeed(sql)
-    const file = snapshot(db)
+    await seedProject(sql)
     const mirrored = await sql`SELECT * FROM engine_project_limits ORDER BY project`
     const changes = await sql`SELECT * FROM engine_limit_changes ORDER BY id`
     const signals = await readSignals(sql)
 
     const response = await api(app, { id: admin, role: UserRole.ADMIN })(`seed`, body(6, 1))
     expect(response.status).toBe(200)
-    expect(snapshot(db)).toEqual(file)
     expect(await sql`SELECT * FROM engine_project_limits ORDER BY project`).toEqual(mirrored)
     expect(await sql`SELECT * FROM engine_limit_changes ORDER BY id`).toEqual(changes)
     expect(await readSignals(sql)).toEqual(signals)
-
-    // The next mirror pass keeps the limit set here: it writes only the engine_ tables.
-    const pass = await mirrorEngine(db, sql)
-    expect(pass.success).toBe(true)
-    expect((await readEngineProject(app, NOW, `seed`))?.leadLimit).toBe(6)
-    db.close()
   })
 })

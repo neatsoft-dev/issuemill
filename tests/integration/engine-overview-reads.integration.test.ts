@@ -4,16 +4,13 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { UserRole } from "@domain/identity"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import { createOldEngine } from "@server/engine-mirror/testing/old-engine.ts"
 import {
   readAdminOverview,
   readEngineOverview,
   readEngineProject,
   viewerOverview,
 } from "@server/engine-overview/read-overview.ts"
-import { FIXTURE_NOW, insertProjectFixture } from "@server/engine-overview/testing/fixture.ts"
+import { FIXTURE_NOW, PROJECT_FIXTURE } from "@server/engine-overview/testing/fixture.ts"
 import { sqlStandstillStore, STANDSTILL_PUSH_MS } from "@server/engine-queue/+lib.ts"
 import type { GroupScope } from "@server/engine-settings/groups.ts"
 import {
@@ -23,6 +20,7 @@ import {
   onAccount,
   otherGroup,
 } from "./engine-groups.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -87,10 +85,7 @@ async function recorded(
   ) => Promise<void>,
 ): Promise<void> {
   await withSchema(async (sql, _app, schema) => {
-    const db = createOldEngine()
-    insertProjectFixture(db)
-    const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
-    if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+    await seedEngine(sql, ...PROJECT_FIXTURE)
     await onAccount(sql, `ringmaster`, `neatsoft`)
     // `seed` belongs to another group, so the engine group's viewers do not see every project.
     await accountInGroup(sql, `client`, await otherGroup(sql))

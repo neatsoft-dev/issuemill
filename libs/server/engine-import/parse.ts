@@ -8,7 +8,7 @@
  * @module
  */
 import { type Type, type } from "arktype"
-import { ColumnKind, columnValidator } from "@server/engine-mirror/columns.ts"
+import { ColumnKind, columnValidator } from "./columns.ts"
 import type { Usage } from "@server/engine-runs/cost.ts"
 
 /** Tool output is cut to this many UTF-8 bytes before it is stored. */

@@ -86,10 +86,10 @@ describe(`scanCheckouts`, () => {
     await withRoot(async (root) => {
       await checkout(root, `seed`, config(`https://github.com/acme/seed.git`))
       await checkout(root, `shop`, config(`git@github.com:acme/shop.git`))
-      await checkout(root, `antonshubin.com`, config(`git@github.com:acme/antonshubin.com.git`))
+      await checkout(root, `blog.example`, config(`git@github.com:acme/blog.example.git`))
       for (const files of [runtimeFileSystem, reversed]) {
         expect(await scanCheckouts(files, `${root}/`)).toEqual([
-          `antonshubin.com`,
+          `blog.example`,
           `seed`,
           `shop`,
         ])

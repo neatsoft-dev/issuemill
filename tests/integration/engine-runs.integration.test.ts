@@ -80,7 +80,7 @@ import {
   saveNote,
 } from "@server/engine-runs/store.ts"
 import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
-import { announceEngineChange, ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange, ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"

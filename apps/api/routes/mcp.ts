@@ -13,7 +13,12 @@ import { bearerTokenFromHeaders } from "@spy4x/server/http/bearer-auth"
 import { canOpenAdmin, type UserRole } from "@domain/identity"
 import type { LiveApiToken } from "@server/api-tokens/api-tokens.ts"
 import { PRODUCT_NAME } from "@ui/brand.ts"
-import { callTool, type EngineReader, ToolInputError, TOOLS } from "@server/engine-mirror/tools.ts"
+import {
+  callTool,
+  type EngineReader,
+  ToolInputError,
+  TOOLS,
+} from "@server/engine-overview/tools.ts"
 import { refuseWithoutToken, type TokenApiContext } from "./token-api.ts"
 import { errorResponse, UNEXPECTED_ERROR_MESSAGE } from "../services/error-response.ts"
 import { log } from "../services/log.ts"

@@ -8,7 +8,7 @@
  */
 import type postgres from "postgres"
 import { PROJECT_ADDED_EVENT, type ProjectCheck } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
 import { type GroupScope, inScope } from "./groups.ts"
 import { ownerRepo } from "./install.ts"

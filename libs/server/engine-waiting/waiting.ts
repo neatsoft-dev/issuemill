@@ -20,7 +20,7 @@ import {
   type WaitingPull,
 } from "@server/engine-queue/github.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { CI_APPROVAL, classify, refOfUrl, REVIEW_QUESTION, type WaitingItem } from "./classify.ts"

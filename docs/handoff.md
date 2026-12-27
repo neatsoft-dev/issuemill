@@ -22,6 +22,7 @@ the host, separately from the Compose worker.
 | `libs/server/engine-lessons`, `engine-review`, `engine-report` | Track lessons, review projects and prepare daily reports |
 | `libs/server/engine-import`, `engine-mirror` | Import transcripts, copy old engine data and compare results |
 | `libs/server/engine-overview`, `engine-run` | Read panel data and individual run details from Postgres |
+| `libs/server/engine-events`, `engine-projects` | Announce the engine's changes to the panel, record the checkouts on the host |
 | `libs/domain/engine` | Define the engine's shared commands, queries and data types |
 | `apps/api/features/engine`, `apps/api/routes/engine.ts` | Expose the engine to the panel |
 | `apps/spa/src/views`, `libs/ui` | Connect views such as `NowView.tsx` to the API and render screens |

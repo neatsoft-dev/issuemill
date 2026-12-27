@@ -8,7 +8,7 @@
  */
 import type postgres from "postgres"
 import { PAUSE_SET_EVENT, type PauseChange } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { liftIdleHolds, readActivePause } from "@server/engine-queue/+lib.ts"
 import type { AccountPause } from "./account-pause.ts"
 import type { ProjectActor } from "./add-project.ts"

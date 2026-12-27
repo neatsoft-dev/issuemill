@@ -12,7 +12,7 @@
 import type postgres from "postgres"
 import { isoDateInTz } from "@spy4x/time/tz"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { engineTimeZone } from "@server/engine-settings/install.ts"

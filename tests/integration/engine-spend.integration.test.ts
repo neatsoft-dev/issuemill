@@ -3,14 +3,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { type EngineSpend, rangeDays } from "@domain/engine"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import {
-  createOldEngine,
-  insertSample,
-  SAMPLE_ROWS,
-  type SqliteRow,
-} from "@server/engine-mirror/testing/old-engine.ts"
+import { type Sample, SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
 import { addLesson, closeKind, expireLessons } from "@server/engine-lessons/lessons.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readAdminOverview, readEngineOverview } from "@server/engine-overview/read-overview.ts"
@@ -18,8 +11,8 @@ import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { readGroupScope } from "@server/engine-settings/groups.ts"
 import { type CiWaits, type LessonRecord, timeLostRows } from "@server/engine-overview/time-lost.ts"
 import {
+  ACROSS_FIXTURE,
   FIXTURE_NOW,
-  insertAcrossFixture,
   spend as sessionSpend,
 } from "@server/engine-overview/testing/fixture.ts"
 import { createEngineRoute } from "../../apps/api/routes/engine.ts"
@@ -39,6 +32,7 @@ import {
   onAccount,
   otherGroup,
 } from "./engine-groups.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -59,14 +53,10 @@ const fixture = migratedSchema({ max: 4, appMax: 2 })
  */
 async function withSchema(
   body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-  extra: Record<string, SqliteRow[]> = {},
+  extra: Sample = {},
 ): Promise<void> {
   await fixture.withSchema(async (sql, app) => {
-    const db = createOldEngine()
-    insertAcrossFixture(db)
-    insertSample(db, extra)
-    const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
-    if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+    await seedEngine(sql, ...ACROSS_FIXTURE, extra)
     await body(sql, app)
   })
 }

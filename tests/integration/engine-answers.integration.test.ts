@@ -1,19 +1,13 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import type { DatabaseSync } from "node:sqlite"
 import { UserRole } from "@domain/identity"
 import { ASK_ANSWERED_EVENT, ASK_DONE_EVENT, ASK_UNDONE_EVENT } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import {
-  createOldEngine,
-  insertRow,
-  SAMPLE_ROWS,
-} from "@server/engine-mirror/testing/old-engine.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
+import { SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
 import { answerRow } from "@server/engine-asks/+lib.ts"
 import { readAnswers, readWaiting } from "@server/engine-overview/waiting.ts"
 import { applyDone, QueueStatus } from "@server/engine-queue/+lib.ts"
@@ -23,13 +17,14 @@ import {
   sameOriginWithoutCookieHeaders,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Answers to "Needs you" (docs/engine-asks.md) through the operations on a real Postgres with every
- * migration applied, over asks and queue items the mirror copied from an old engine's file: what
+ * migration applied, over the old engine's asks and queue items: what
  * an answer, a Mark done and an Undo store, what each refusal leaves untouched, two answers at
- * once, and that nothing reaches the old instance's tables or file. Needs `DB_HOST`, `DB_USER`,
+ * once, and that nothing changes the old engine's tables. Needs `DB_HOST`, `DB_USER`,
  * `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather
  * than skipping.
  */
@@ -87,88 +82,62 @@ const queued = (over: Record<string, string | number | null>) => ({
 })
 
 /**
- * An old engine with what Now's "Needs you" lists, mirrored into `sql`: a run's decision whose
+ * Stores what Now's "Needs you" lists: a run's decision whose
  * item is still blocked on it (which hides that item), an action, a blocked item of another run;
  * and what it does not list: a closed ask and a run's decision whose item moved on.
  */
-async function mirroredAsks(sql: postgres.Sql): Promise<DatabaseSync> {
-  const db = createOldEngine()
-  insertRow(
-    db,
-    `asks`,
-    ask({
-      id: DECISION,
-      project: `seed`,
-      issue: `spy4x/seed#1`,
-      run_id: DECISION_RUN,
-      source: DECISION_RUN,
-      kind: `decision`,
-      question: `Ship v2?`,
-      options: `[{"label":"Ship today","detail":""},{"label":"Wait a week","detail":""}]`,
-      context: ``,
-      created_at: `2026-11-12T08:00:00.000Z`,
-    }),
-  )
-  insertRow(
-    db,
-    `asks`,
-    ask({
-      id: ACTION,
-      kind: `action`,
-      question: `Rotate the key`,
-      created_at: `2026-11-12T08:30:00.000Z`,
-    }),
-  )
-  insertRow(
-    db,
-    `asks`,
-    ask({
-      id: CLOSED,
-      kind: `action`,
-      question: `Done long ago`,
-      created_at: `2026-11-11T08:00:00.000Z`,
-      closed_at: `2026-11-11T09:00:00.000Z`,
-    }),
-  )
-  insertRow(
-    db,
-    `asks`,
-    ask({
-      id: MOVED_ON,
-      issue: `spy4x/seed#3`,
-      run_id: MOVED_RUN,
-      source: MOVED_RUN,
-      kind: `decision`,
-      question: `Which way?`,
-      options: `[{"label":"Left","detail":""}]`,
-      context: ``,
-      created_at: `2026-11-12T07:00:00.000Z`,
-    }),
-  )
-  insertRow(
-    db,
-    `queue`,
-    queued({ issue: `spy4x/seed#1`, status: `blocked`, run_id: DECISION_RUN }),
-  )
-  insertRow(
-    db,
-    `queue`,
-    queued({ issue: `spy4x/seed#3`, status: `queued`, run_id: MOVED_RUN }),
-  )
-  insertRow(
-    db,
-    `queue`,
-    queued({
-      issue: BLOCKED_ISSUE,
-      title: `Fix sync`,
-      status: `blocked`,
-      run_id: BLOCKED_RUN,
-      updated_at: BLOCKED_SINCE,
-    }),
-  )
-  const result = await mirrorEngine(db, sql)
-  if (!result.success) throw new Error(`the pass failed: ${result.error}`)
-  return db
+async function seedAsks(sql: postgres.Sql): Promise<void> {
+  await seedEngine(sql, {
+    asks: [
+      ask({
+        id: DECISION,
+        project: `seed`,
+        issue: `spy4x/seed#1`,
+        run_id: DECISION_RUN,
+        source: DECISION_RUN,
+        kind: `decision`,
+        question: `Ship v2?`,
+        options: `[{"label":"Ship today","detail":""},{"label":"Wait a week","detail":""}]`,
+        context: ``,
+        created_at: `2026-11-12T08:00:00.000Z`,
+      }),
+      ask({
+        id: ACTION,
+        kind: `action`,
+        question: `Rotate the key`,
+        created_at: `2026-11-12T08:30:00.000Z`,
+      }),
+      ask({
+        id: CLOSED,
+        kind: `action`,
+        question: `Done long ago`,
+        created_at: `2026-11-11T08:00:00.000Z`,
+        closed_at: `2026-11-11T09:00:00.000Z`,
+      }),
+      ask({
+        id: MOVED_ON,
+        issue: `spy4x/seed#3`,
+        run_id: MOVED_RUN,
+        source: MOVED_RUN,
+        kind: `decision`,
+        question: `Which way?`,
+        options: `[{"label":"Left","detail":""}]`,
+        context: ``,
+        created_at: `2026-11-12T07:00:00.000Z`,
+      }),
+    ],
+    queue: [
+      queued({ issue: `spy4x/seed#1`, status: `blocked`, run_id: DECISION_RUN }),
+      queued({ issue: `spy4x/seed#3`, status: `queued`, run_id: MOVED_RUN }),
+      queued({
+        issue: BLOCKED_ISSUE,
+        title: `Fix sync`,
+        status: `blocked`,
+        run_id: BLOCKED_RUN,
+        updated_at: BLOCKED_SINCE,
+      }),
+    ],
+  })
 }
 
 /** Every row of every `engine_*` table of `schema`, each table's rows in one order. */
@@ -183,15 +152,6 @@ async function engineTables(sql: postgres.Sql, schema: string): Promise<Record<s
     out[name] = rows.map(({ row }) => row as string).sort()
   }
   return out
-}
-
-/** Every row of every table of the old engine's file. */
-function snapshot(db: DatabaseSync): Record<string, unknown[]> {
-  const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
-    .all() as { name: string }[]
-  return Object.fromEntries(
-    tables.map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}"`).all()]),
-  )
 }
 
 /** Everything an answer or an Undo may write, to compare before and after a refusal. */
@@ -243,7 +203,7 @@ async function listenToChanges(schema: string) {
 Deno.test(`an administrator answers a decision with an option and a note, stored with its audit row and a change notice`, async () => {
   await withSchema(async (sql, app, schema) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     const notices = await listenToChanges(schema)
     try {
       const client = api(app, { id: admin, role: UserRole.ADMIN })
@@ -305,7 +265,7 @@ Deno.test(`an administrator answers a decision with an option and a note, stored
 Deno.test(`Mark done of an action and of a blocked item, and Undo, which lets it wait again`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
 
     const action = await client.answer({ askId: ACTION })
@@ -368,7 +328,7 @@ Deno.test(`Mark done of an action and of a blocked item, and Undo, which lets it
 Deno.test(`Undo sends a change notice, so open dashboards read the row again`, async () => {
   await withSchema(async (sql, app, schema) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     const notices = await listenToChanges(schema)
     try {
       const client = api(app, { id: admin, role: UserRole.ADMIN })
@@ -388,7 +348,7 @@ Deno.test(`Undo sends a change notice, so open dashboards read the row again`, a
 Deno.test(`readAnswers of Now's rows reads only their live answers, never one of a closed ask or an earlier block`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     const stored = async (
       row: { askId: string } | { issue: string; since: string },
       undone = false,
@@ -431,7 +391,7 @@ Deno.test(`readAnswers of Now's rows reads only their live answers, never one of
 Deno.test(`a second Undo answers 409 and an unknown answer 404, each writing nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
     const { id } = await (await client.answer({ askId: ACTION })).json()
     expect((await client.undo(id)).status).toBe(200)
@@ -450,7 +410,7 @@ Deno.test(`a second Undo answers 409 and an unknown answer 404, each writing not
 Deno.test(`a row that does not wait now, or has an answer, answers 409; a bad choice 400; each writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
     expect((await client.answer({ askId: DECISION, option: 0 })).status).toBe(200)
     const before = await written(sql)
@@ -499,7 +459,7 @@ Deno.test(`a row that does not wait now, or has an answer, answers 409; a bad ch
 Deno.test(`a click on an option whose label changed since the page loaded is refused and stores nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
     const before = await written(sql)
 
@@ -519,7 +479,7 @@ Deno.test(`a click on an option whose label changed since the page loaded is ref
 Deno.test(`two answers to one row at once store one; the others answer answered_already`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     const actor = { userId: admin, requestId: null }
 
     const outcomes = await Promise.all([
@@ -540,7 +500,7 @@ Deno.test(`two answers to one row at once store one; the others answer answered_
 Deno.test(`a retried answer or Undo with the same key acts once and replays its first result`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     const call = engineCalls(app, admin, () => NOW)
     const body = { askId: DECISION, option: 0 }
 
@@ -563,7 +523,7 @@ Deno.test(`a retried answer or Undo with the same key acts once and replays its 
 Deno.test(`a person blocked since signing in is refused at once, as below administrator`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     await sql`UPDATE users SET blocked_at = NOW() WHERE id = ${admin}`
     const before = await written(sql)
 
@@ -579,7 +539,7 @@ Deno.test(`below administrator, cross-site or signed out, an answer or Undo is r
     const viewer = await account(sql, UserRole.VIEWER)
     const operator = await account(sql, UserRole.OPERATOR)
     const admin = await account(sql, UserRole.ADMIN)
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     const { id } = await (await api(app, { id: admin, role: UserRole.ADMIN })
       .answer({ askId: ACTION })).json()
     const before = await written(sql)
@@ -604,11 +564,10 @@ Deno.test(`below administrator, cross-site or signed out, an answer or Undo is r
   })
 })
 
-Deno.test(`no answer reaches the old instance: every engine_ table and the old file stay as they were, and a mirror pass keeps the answers`, async () => {
+Deno.test(`an answer, a Mark done and an Undo leave every engine_ table as it was`, async () => {
   await withSchema(async (sql, app, schema) => {
     const admin = await account(sql, UserRole.ADMIN)
-    const db = await mirroredAsks(sql)
-    const file = snapshot(db)
+    await seedAsks(sql)
     const tables = await engineTables(sql, schema)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
 
@@ -620,32 +579,24 @@ Deno.test(`no answer reaches the old instance: every engine_ table and the old f
     expect(await engineTables(sql, schema)).toEqual(tables)
     expect((await client.undo(done.id)).status).toBe(200)
     expect(await engineTables(sql, schema)).toEqual(tables)
-    expect(snapshot(db)).toEqual(file)
 
-    // The next pass rewrites the engine_ tables from the file and leaves ask_answers alone.
-    const answers = await sql`SELECT * FROM ask_answers ORDER BY id`
-    const pass = await mirrorEngine(db, sql)
-    expect(pass.success).toBe(true)
-    expect(await sql`SELECT * FROM ask_answers ORDER BY id`).toEqual(answers)
     expect(await nowRows(app)).toEqual([
       [`decision`, `Ship v2?`, `answer`],
       [`action`, `Rotate the key`, null],
       [`blocked`, `Fix sync`, `done`],
     ])
-    db.close()
   })
 })
 
 Deno.test(`a blocked item the old engine blocks again later waits unanswered, its old Mark done kept`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    const db = await mirroredAsks(sql)
+    await seedAsks(sql)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
     expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(200)
 
     const later = `2026-11-13T08:00:00.000Z`
-    db.prepare(`UPDATE queue SET updated_at = ? WHERE issue = ?`).run(later, BLOCKED_ISSUE)
-    expect((await mirrorEngine(db, sql)).success).toBe(true)
+    await sql`UPDATE engine_queue SET updated_at = ${later} WHERE issue = ${BLOCKED_ISSUE}`
     const { rows } = await readWaiting(app)
     expect(rows.find((row) => row.issue === BLOCKED_ISSUE)).toMatchObject({
       since: later,
@@ -655,7 +606,6 @@ Deno.test(`a blocked item the old engine blocks again later waits unanswered, it
       .toEqual([{ n: 1 }])
     expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(409)
     expect((await client.answer({ issue: BLOCKED_ISSUE, since: later })).status).toBe(200)
-    db.close()
   })
 })
 
@@ -695,7 +645,7 @@ const SOURCE_ROWS: [string, boolean | null, string[][]][] = [
 for (const [label, shadow, expected] of SOURCE_ROWS) {
   Deno.test(`for ${label}, Now lists the blocked items of ${shadow === false ? `queue_items only` : `engine_queue only`}`, async () => {
     await withSchema(async (sql, app) => {
-      await mirroredAsks(sql)
+      await seedAsks(sql)
       if (shadow !== null) await switchProject(sql, `shop`, shadow)
       await queueItem(sql, LIVE_ISSUE)
       expect(await blockedRows(app)).toEqual(expected)
@@ -722,7 +672,7 @@ Deno.test(`a live project's queue item that is not blocked is not listed`, async
 
 Deno.test(`Now of one project lists that project's blocked items from either queue`, async () => {
   await withSchema(async (sql, app) => {
-    await mirroredAsks(sql)
+    await seedAsks(sql)
     await switchProject(sql, `seed`, false)
     await queueItem(sql, `spy4x/seed#5`)
     await queueItem(sql, LIVE_ISSUE)

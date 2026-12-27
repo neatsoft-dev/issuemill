@@ -10,7 +10,7 @@
  */
 import type postgres from "postgres"
 import { type Decision, readRunResult, type RunMode } from "@domain/engine"
-import { allRuns } from "@server/engine-overview/runs.ts"
+import { allRuns } from "./runs.ts"
 import { leadingEvents, TIMELINE, timelineDetail } from "@server/engine-run/read-run.ts"
 import { MAX_TEXT } from "@server/engine-run/report.ts"
 import type { RunEventKind } from "@server/engine-runs/run.ts"

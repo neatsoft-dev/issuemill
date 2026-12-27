@@ -11,7 +11,7 @@
  */
 import type postgres from "postgres"
 import { waitsOnOwner } from "@server/engine-asks/ask.ts"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { CARRIED_PREFIX } from "./carry-over.ts"
 import { IN_PROGRESS } from "./close-out.ts"
 import type { GitHub } from "./github.ts"

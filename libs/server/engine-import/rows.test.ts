@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { EngineRowError } from "@server/engine-mirror/read-snapshot.ts"
+import { EngineRowError } from "./row.ts"
 import { mapColumns, tableSpec } from "./rows.ts"
 
 Deno.test("values are stored as the mirror stores them: times as dates, flags as booleans", () => {

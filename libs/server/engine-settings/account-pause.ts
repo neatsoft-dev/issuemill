@@ -12,7 +12,7 @@ import {
   type PauseChange,
   type Provider,
 } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import type { ProjectActor } from "./add-project.ts"
 import { ACCOUNT_ENTITY, type GroupScope, inScope } from "./groups.ts"
 

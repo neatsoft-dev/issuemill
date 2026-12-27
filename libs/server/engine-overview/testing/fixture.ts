@@ -1,12 +1,11 @@
-import type { DatabaseSync } from "node:sqlite"
 import {
-  insertSample,
   OTHER_RUN_ID,
   RUN_ID,
+  type Sample,
   SAMPLE_ROWS,
-  type SqliteRow,
+  type SampleRow,
   VIEW_ROWS,
-} from "../../engine-mirror/testing/old-engine.ts"
+} from "./sample.ts"
 
 /**
  * The moment the overview is read at: 05:00 on 12 November in the engine's zone, so every run of
@@ -16,8 +15,8 @@ export const FIXTURE_NOW = `2026-11-11T22:00:00.000Z`
 
 const run = SAMPLE_ROWS.runs[0]
 
-/** Rows beyond the mirror's samples, so every card of the overview has something to show. */
-export const OVERVIEW_ROWS: Record<string, SqliteRow[]> = {
+/** Rows beyond the samples, so every card of the overview has something to show. */
+export const OVERVIEW_ROWS: Sample = {
   runs: [
     {
       ...run,
@@ -62,12 +61,8 @@ export const OVERVIEW_ROWS: Record<string, SqliteRow[]> = {
   meta: [{ key: `paused`, value: `moving to a new server` }],
 }
 
-/** The old engine's database the overview's parity is pinned on. */
-export function insertOverviewFixture(db: DatabaseSync): void {
-  insertSample(db)
-  insertSample(db, VIEW_ROWS)
-  insertSample(db, OVERVIEW_ROWS)
-}
+/** The rows the overview's parity is pinned on. */
+export const OVERVIEW_FIXTURE: readonly Sample[] = [SAMPLE_ROWS, VIEW_ROWS, OVERVIEW_ROWS]
 
 const sessionRow = SAMPLE_ROWS.sessions[0]
 const apiCallRow = SAMPLE_ROWS.api_calls[0]
@@ -134,7 +129,7 @@ const SPEND = [
  * open ask of ringmaster, a registered project that has nothing else yet, and one with a dash in
  * its name that has only a session.
  */
-export const PROJECT_ROWS: Record<string, SqliteRow[]> = {
+export const PROJECT_ROWS: Sample = {
   runs: [{
     ...run,
     id: `01a1b000-0000-7000-8000-000000000004`,
@@ -174,10 +169,7 @@ export const PROJECT_ROWS: Record<string, SqliteRow[]> = {
 }
 
 /** The overview's fixture and {@link PROJECT_ROWS}, which project pages are pinned on. */
-export function insertProjectFixture(db: DatabaseSync): void {
-  insertOverviewFixture(db)
-  insertSample(db, PROJECT_ROWS)
-}
+export const PROJECT_FIXTURE: readonly Sample[] = [...OVERVIEW_FIXTURE, PROJECT_ROWS]
 
 /** The first moment the cards across projects count from {@link FIXTURE_NOW}: 7 × 24 hours back. */
 export const ACROSS_SINCE = `2026-11-04T22:00:00.000Z`
@@ -186,7 +178,7 @@ export const ACROSS_SINCE = `2026-11-04T22:00:00.000Z`
 const BEFORE = `2026-11-04T21:59:59.999Z`
 
 const lessonRow = SAMPLE_ROWS.lessons[0]
-const lesson = (id: string, kind: string, minutes: number | null, over = {}): SqliteRow => ({
+const lesson = (id: string, kind: string, minutes: number | null, over = {}): SampleRow => ({
   ...lessonRow,
   id: `01a1cc63-0000-7000-8000-0000000000${id}`,
   run_id: null,
@@ -211,7 +203,7 @@ const ACROSS_SPEND = [
  * of them CI wait, a closed one, and lessons the card leaves out (no minutes, too old); a session,
  * a step that is also a CI wait, a lesson and a run on each side of the 7-day cutoff.
  */
-export const ACROSS_ROWS: Record<string, SqliteRow[]> = {
+export const ACROSS_ROWS: Sample = {
   lessons: [
     lesson(`d1`, `CI wait`, 5, { detail: `Woodpecker queue`, tokens: 900 }),
     lesson(`d2`, `review_round`, 3, { detail: `Missed a test`, tokens: 100 }),
@@ -259,7 +251,4 @@ export const ACROSS_ROWS: Record<string, SqliteRow[]> = {
 }
 
 /** The project pages' fixture and {@link ACROSS_ROWS}. */
-export function insertAcrossFixture(db: DatabaseSync): void {
-  insertProjectFixture(db)
-  insertSample(db, ACROSS_ROWS)
-}
+export const ACROSS_FIXTURE: readonly Sample[] = [...PROJECT_FIXTURE, ACROSS_ROWS]

@@ -5,7 +5,7 @@
  *
  * @module
  */
-import type { IssueScope } from "@server/engine-overview/project-scope.ts"
+import type { IssueScope } from "./project-scope.ts"
 import type { RunDetail, RunRow } from "./read.ts"
 
 /** A run in a list, with each issue the viewer does not see replaced in its name and title. */

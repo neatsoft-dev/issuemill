@@ -8,7 +8,7 @@
  */
 import { type } from "arktype"
 import type postgres from "postgres"
-import type { MappedRow } from "@server/engine-mirror/read-snapshot.ts"
+import type { MappedRow } from "./row.ts"
 import { mapColumns, tableSpec } from "./rows.ts"
 
 /** Runs `gh` with `args` and no shell until `signal` aborts; injected so tests fake GitHub. */

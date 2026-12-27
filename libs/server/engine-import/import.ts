@@ -5,7 +5,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readChunks } from "./chunks.ts"
 import type { TranscriptFiles } from "./files.ts"
 import { listTranscripts } from "./list.ts"

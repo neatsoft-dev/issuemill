@@ -7,7 +7,7 @@
  */
 import type postgres from "postgres"
 import { PROJECT_STOP_SET_EVENT, type ProjectStopChange } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 

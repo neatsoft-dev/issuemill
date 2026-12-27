@@ -9,7 +9,7 @@
  */
 import type postgres from "postgres"
 import { CEILING_SET_EVENT, type CeilingChange } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readOwnCeiling } from "@server/engine-queue/own-settings.ts"
 import type { ProjectActor } from "./add-project.ts"
 

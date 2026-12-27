@@ -9,7 +9,7 @@
  */
 import type postgres from "postgres"
 import { LOAD_LIMITS_SET_EVENT, type LoadLimits, type LoadLimitsChange } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readOwnLoadLimits as readLoadLimits } from "@server/engine-queue/own-settings.ts"
 import type { ProjectActor } from "./add-project.ts"
 
