@@ -1,8 +1,8 @@
 /**
  * The first step of a recorded release (docs/engine-queue.md, "The release's bump PR"), ported
  * from the old engine's `openBump` (`src/release.ts`): a `queued` row of `queue_releases` takes its
- * version from JSR's latest of the recipe's first package plus its level, or the higher level of
- * another queued row of the repository whose fix that latest lacks; the recipe's `bump` runs
+ * version from the highest stable number used by the recipe's first package, even if yanked,
+ * plus its level or a higher queued level whose fix JSR's latest lacks. The recipe's `bump` runs
  * in the scratch worktree of `scratch-tree.ts` at `origin/main`, its change is committed as
  * `chore: release <version>`, pushed to `release/v<version>` and opened as a pull request; the row
  * then moves to `bump-pr`. When an open pull request of the owner's on another branch already
@@ -30,8 +30,8 @@
  * no pull request opens, and nothing fails (`releaseHold`).
  *
  * The recipe was checked by `recipe.ts` when the row was recorded: its `bump` is an argv array,
- * run as a child of `timeout`, never through a shell. The version comes only from JSR's `latest`
- * matching {@link JsrLatest}, so the branch name is always safe.
+ * run as a child of `timeout`, never through a shell. Only numbers matching {@link VERSION}
+ * enter the branch name.
  *
  * @module
  */
@@ -85,7 +85,8 @@ export function checkRepo(repo: string): void {
 }
 
 /** JSR's `meta.json` of a package, with its latest stable version. */
-const JsrLatest = type({ latest: VERSION })
+const JsrMeta = type({ latest: VERSION, "versions?": `unknown` })
+const VersionMap = type(`object`).narrow((value) => !Array.isArray(value))
 
 /** A `queued` release, as {@link queuedToOpen} reads it. */
 export interface QueuedRelease extends StoppableRelease {
@@ -147,11 +148,11 @@ export function nextVersion(latest: string, level: Level): string {
 }
 
 /**
- * The latest stable version of the JSR package `name` (`@scope/pkg`), or `null` when it cannot be
+ * The JSR metadata of package `name` (`@scope/pkg`), or `null` when it cannot be
  * read: a fetch error, a timeout, an answer other than 200, one over {@link ANSWER_MAX_BYTES}, no
  * JSON, or no `latest` of the form `x.y.z`.
  */
-export async function jsrLatest(fetch: BumpPorts[`fetch`], name: string): Promise<string | null> {
+async function jsrMeta(fetch: BumpPorts[`fetch`], name: string) {
   try {
     const response = await fetch(`https://jsr.io/${name}/meta.json`, {
       signal: AbortSignal.timeout(JSR_TIMEOUT_MS),
@@ -160,11 +161,16 @@ export async function jsrLatest(fetch: BumpPorts[`fetch`], name: string): Promis
       await response.body?.cancel()
       return null
     }
-    const meta = JsrLatest(await readBoundedJson(response, { maxBytes: ANSWER_MAX_BYTES }))
-    return meta instanceof type.errors ? null : meta.latest
+    const meta = JsrMeta(await readBoundedJson(response, { maxBytes: ANSWER_MAX_BYTES }))
+    return meta instanceof type.errors ? null : meta
   } catch {
     return null
   }
+}
+
+/** The latest installable release, regardless of any higher yanked numbers. */
+export async function jsrLatest(fetch: BumpPorts[`fetch`], name: string): Promise<string | null> {
+  return (await jsrMeta(fetch, name))?.latest ?? null
 }
 
 /**
@@ -300,16 +306,17 @@ export function parseFloors(diff: string): Floor[] {
 export function baseTagOf(listed: string, template: string, version: string): string | null {
   const [prefix, suffix] = template.split(`{version}`)
   const own = `refs/tags/${prefix}`
-  const order = (a: string, b: string) => {
-    const [x, y] = [a.split(`.`).map(Number), b.split(`.`).map(Number)]
-    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
-  }
   const best = listed.split(`\n`).map((line) => line.split(`\t`)[1] ?? ``)
     .filter((ref) => ref.startsWith(own) && ref.endsWith(suffix))
     .map((ref) => ref.slice(own.length, ref.length - suffix.length))
     .filter((found) => VERSION.test(found) && order(found, version) < 0)
     .sort(order).at(-1)
   return best ? template.replace(`{version}`, best) : null
+}
+
+function order(a: string, b: string) {
+  const [x, y] = [a.split(`.`).map(Number), b.split(`.`).map(Number)]
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
 }
 
 /** `text` with no backtick, so a name from a repository's file cannot break out of its code span. */
@@ -561,7 +568,7 @@ async function pushedHead(
 /**
  * Moves the `queued` release `r` to `bump-pr`, from wherever an earlier pass left it, or to `done`
  * when the latest published version already holds its fix ({@link shippedIn}), and answers what
- * happened, in lines. The version is JSR's latest raised by `r`'s level, or by the highest level of
+ * happened, in lines. The highest used number is raised by `r`'s level or the highest level of
  * {@link QueuedRelease.others} above it whose fix latest does not hold yet. A saved version with no
  * head is computed again when a waiting row's level is above the one it stands for, since the retry
  * bumps `main` afresh, and saved only when it changed. An open bump PR of the same version on
@@ -594,9 +601,14 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
     }
     if (version === null) {
       const name = r.recipe.jsr[0]
-      const latest = await jsrLatest(ports.fetch, name)
-      if (!latest) {
+      const meta = await jsrMeta(ports.fetch, name)
+      if (!meta) {
         const why = `JSR gives no latest version of ${name}`
+        return await wait(why, `release of ${r.repo} waits: ${why}`)
+      }
+      const { latest, versions = {} } = meta
+      if (!VersionMap.allows(versions)) {
+        const why = `JSR gives no readable version list for ${name}`
         return await wait(why, `release of ${r.repo} waits: ${why}`)
       }
       const shipped = await shippedIn(github, r, latest)
@@ -622,7 +634,11 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
           break
         }
       }
-      version = nextVersion(latest, level)
+      let highest = latest
+      for (const used of Object.keys(versions)) {
+        if (VERSION.test(used) && order(used, highest) > 0) highest = used
+      }
+      version = nextVersion(highest, level)
       // Saving clears the wait's clock, so a version computed again and unchanged is not saved.
       if (version !== r.version) {
         if (!await saves.version(r.id, version)) return moved

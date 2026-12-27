@@ -261,6 +261,8 @@ Deno.test(`JSR's latest is read from the package's meta.json, and an unreadable 
     }, `@spy4x/preact-ui`)
   expect(await read(answer(`{"latest":"16.7.0","versions":{}}`))).toBe(`16.7.0`)
   expect(urls).toEqual([`https://jsr.io/@spy4x/preact-ui/meta.json`])
+  const yanked = answer(`{"latest":"1.2.5","versions":{"1.2.6":{"yanked":true}}}`)
+  expect(await read(yanked)).toBe(`1.2.5`)
   expect(await read(answer(`Not Found`, 404))).toBeNull()
   expect(await read(answer(`<html>`))).toBeNull()
   expect(await read(answer(`{"versions":{}}`))).toBeNull()
@@ -268,6 +270,37 @@ Deno.test(`JSR's latest is read from the package's meta.json, and an unreadable 
   expect(await read(() => Promise.reject(new DOMException(`timed out`, `TimeoutError`))))
     .toBeNull()
 })
+
+const corrections = [
+  [{ "1.2.6": { yanked: true } }, `1.2.7`],
+  [{ "1.3.0": { yanked: true } }, `1.3.1`],
+  [{ "1.2.10": {}, "2.0.0-rc.1": {}, "9.x": {}, "1.2.9": {} }, `1.2.11`],
+  [{}, `1.2.6`],
+] as const
+for (const [versions, next] of corrections) {
+  Deno.test(`a corrective patch after 1.2.5 reserves used JSR numbers and opens ${next}`, () =>
+    onRig(async (r) => {
+      r.state.jsr = answer(JSON.stringify({ latest: `1.2.5`, versions }))
+      r.gh.compares.set(`${REPO}:v1.2.5...${FIX}`, `ahead`)
+      await r.open()
+      expect(r.state.saved.version).toBe(next)
+      expect(r.gh.createdPulls).toHaveLength(1)
+      expect(r.state.log.filter((line) => line.startsWith(`fetch `))).toHaveLength(1)
+    }))
+}
+
+Deno.test(`a malformed JSR versions map waits before saving a number or running git`, () =>
+  onRig(async (r) => {
+    for (const versions of [[], null, `bad`]) {
+      r.state.jsr = answer(JSON.stringify({ latest: `1.4.2`, versions }))
+      await r.open()
+      expect(r.state.log).toEqual([
+        `fetch https://jsr.io/@spy4x/preact-ui/meta.json`,
+        `save clock `,
+      ])
+      r.state.log = []
+    }
+  }))
 
 Deno.test(`a queued release pushes its bump, saves the head before the PR, opens it and moves to bump-pr`, async () => {
   const r = await rig()
@@ -357,6 +390,7 @@ Deno.test(`a saved version is used without asking JSR`, async () => {
 Deno.test(`a release whose fix the latest published version holds settles done with no bump, push or PR`, async () => {
   const r = await rig()
   try {
+    r.state.jsr = answer(`{"latest":"1.4.2","versions":{"1.4.3":{"yanked":true}}}`)
     r.gh.compares.set(COMPARE, `behind`)
     expect(await r.open()).toEqual([
       `release of ${REPO}: ${SOURCE} already shipped in 1.4.2, settled done without a bump`,
@@ -1298,8 +1332,9 @@ Deno.test(`a waiting row of the same or a lower level costs no GitHub read`, () 
 
 Deno.test(`a higher waiting row already in the latest version does not raise the level`, async () => {
   await onRig(async (r) => {
+    r.state.jsr = answer(`{"latest":"1.4.2","versions":{"1.4.3":{"yanked":true}}}`)
     await r.open({ others: [r.waiting(`major`, 6, `behind`)] })
-    expect(r.state.saved.version).toBe(`1.4.3`)
+    expect(r.state.saved.version).toBe(`1.4.4`)
   })
   await onRig(async (r) => {
     await r.open({ others: [r.waiting(`minor`, 6), r.waiting(`major`, 7, `identical`)] })
