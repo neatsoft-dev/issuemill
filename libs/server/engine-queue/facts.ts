@@ -25,6 +25,7 @@
 import { resolve } from "@std/path"
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { sha256Hex } from "@spy4x/platform/tokens"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { install } from "@server/engine-settings/install.ts"
@@ -59,6 +60,10 @@ export type FactExec = (
 
 /** What the command needs from the machine. */
 export interface FactsDeps {
+  retry(pr: number): {
+    take(): Promise<string | null>
+    write(text: string): Promise<void>
+  }
   exec: FactExec
   readText(path: string): Promise<string>
   /** Writes `text` to a new private file and answers its path. */
@@ -81,6 +86,7 @@ export interface Fact {
 
 /** A fact after its command ran. */
 export interface FactResult extends Fact {
+  timedOut: boolean
   /** `exit <n>`, `timed out after <s> s`, `killed by <signal>` or `did not start: <why>`. */
   status: string
   output: string
@@ -432,6 +438,7 @@ async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactRe
   const output = [out.stdout.trimEnd(), stderr && `stderr:\n${stderr}`].filter(Boolean).join(`\n`)
   return {
     ...fact,
+    timedOut: timeout.aborted,
     status,
     output: tailOutput(stripEscapes(output)),
     unproven: unproven(fact, out, timeout.aborted, status),
@@ -487,12 +494,31 @@ function parseArgs(args: string[]): { pr: number; file: string; worktree?: strin
   return { pr: Number(pr), file, worktree }
 }
 
+const Proofs = type({ key: `string`, section: `string` }).array()
+
+/** Bind a single-use snapshot to the checkout and PR, discarding damaged or unrelated data. */
+async function takeProofs(retry: ReturnType<FactsDeps[`retry`]>, scope: string) {
+  try {
+    const text = await retry.take()
+    if (text) {
+      const payload = text.slice(64)
+      if (await sha256Hex(scope + payload) === text.slice(0, 64)) {
+        const proofs = Proofs(JSON.parse(payload))
+        if (!(proofs instanceof type.errors)) return new Map(proofs.map((p) => [p.key, p.section]))
+      }
+    }
+  } catch {
+    // An unavailable cache only costs a fresh run.
+  }
+  return new Map<string, string>()
+}
+
 /**
  * Runs the facts of `<facts-file>` for PR `<pr>` and writes them into its body. Refuses, writing
  * nothing, when the file is tracked in the worktree, the PR's author is not the owner (`ENGINE_OWNER`), the
  * worktree's HEAD is not the PR's head or has uncommitted changes, the markers are broken, a
  * "What changed" or "Checks" bullet is unbacked or stale ({@link checkClaims}), the secret scan
- * flags a fact, a fact proves nothing (every fact has run first; each bad one is named with its
+ * flags a fact, a fact proves nothing (every fact is checked first; each bad one is named with its
  * status, never its output), or the PR changed while the facts ran.
  */
 export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcome> {
@@ -521,24 +547,50 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     if (pull.author.login !== install().owner) {
       return refuse(`${repo}#${pr} is by ${pull.author.login}, not ${install().owner}`)
     }
-    const head = await step(deps, [`git`, `-C`, tree, `rev-parse`, `HEAD`])
-    if (head !== pull.headRefOid) {
-      return refuse(`the worktree is at ${head}, the PR's head is ${pull.headRefOid}`)
+    const head = pull.headRefOid
+    const checkTree = async () => {
+      const current = await step(deps, [`git`, `-C`, tree, `rev-parse`, `HEAD`])
+      if (current !== head) {
+        throw new Error(`the worktree is at ${current}, the PR's head is ${head}`)
+      }
+      const dirty = await step(deps, [`git`, `-C`, tree, `status`, `--porcelain`, `-uno`])
+      if (dirty) throw new Error(`the worktree has uncommitted changes`)
     }
-    const dirty = await step(deps, [`git`, `-C`, tree, `status`, `--porcelain`, `-uno`])
-    if (dirty) return refuse(`the worktree has uncommitted changes`)
+    await checkTree()
     const bad = checkClaims(pull.body, new Set(facts.map((f) => f.name)), head)
     if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
 
-    const sections: string[] = []
+    const scope = JSON.stringify([repo, pr, tree, head, pull.author.login, pull.body])
+    const retry = deps.retry(pr)
+    const saved = await takeProofs(retry, scope)
+    const proofs: typeof Proofs.infer = []
     const flagged: string[] = []
     const empty: string[] = []
+    const occurrences = new Map<string, number>()
+    let timedOut = false
     for (const fact of facts) {
-      const result = await runFact(fact, tree, deps)
-      const section = renderFact(result)
+      const id = await sha256Hex(JSON.stringify([fact.name, fact.command]))
+      const index = occurrences.get(id) ?? 0
+      occurrences.set(id, index + 1)
+      const key = `${id}:${index}`
+      const cached = saved.get(key)
+      const result = cached === undefined ? await runFact(fact, tree, deps) : undefined
+      if (result?.timedOut) timedOut = true
+      const section = result ? renderFact(result) : cached!
       if (!await deps.scan(section)) flagged.push(fact.name)
-      if (result.unproven) empty.push(`${fact.name}: ${result.unproven}`)
-      sections.push(section)
+      else if (result?.unproven) empty.push(`${fact.name}: ${result.unproven}`)
+      else proofs.push({ key, section })
+    }
+    const now = await viewPull(deps, pr, repo)
+    if (
+      now.author.login !== pull.author.login || now.headRefOid !== head || now.body !== pull.body
+    ) {
+      return refuse(`${repo}#${pr} changed while the facts ran; run it again`)
+    }
+    await checkTree()
+    if (timedOut && proofs.length) {
+      const payload = JSON.stringify(proofs)
+      await retry.write(await sha256Hex(scope + payload) + payload).catch(() => {})
     }
     if (flagged.length) return refuse(`the secret scan flagged: ${flagged.join(`, `)}`)
     if (empty.length) {
@@ -548,10 +600,7 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
       )
     }
 
-    const now = await viewPull(deps, pr, repo)
-    if (now.headRefOid !== pull.headRefOid || now.body !== pull.body) {
-      return refuse(`${repo}#${pr} changed while the facts ran; run it again`)
-    }
+    const sections = proofs.map((p) => p.section)
     bodyFile = await deps.writeTemp(replaceBlock(pull.body, renderBlock(sections, head)))
     await step(deps, [`gh`, `pr`, `edit`, String(pr), `--repo`, repo, `--body-file`, bodyFile])
     return { code: 0, text: `facts written: ${facts.length} at ${head} to ${repo}#${pr}` }

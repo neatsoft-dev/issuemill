@@ -1,7 +1,52 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { delay } from "@std/async/delay"
-import { factExec } from "./engine-facts.ts"
+import { factExec, retryStore } from "./engine-facts.ts"
+
+Deno.test(`facts retries take one private snapshot once and never follow links`, async () => {
+  const home = await Deno.makeTempDir({ dir: `/tmp` })
+  try {
+    const store = retryStore(home, 7)
+    await store.write(`proof`)
+    const files = await Array.fromAsync(Deno.readDir(home))
+    expect(files).toHaveLength(1)
+    const path = `${home}/${files[0].name}`
+    expect((await Deno.stat(path)).mode! & 0o777).toBe(0o600)
+    const reads = await Promise.all([store.take(), retryStore(home, 7).take()])
+    expect(reads.sort()).toEqual([null, `proof`])
+    const target = `${home}/target`
+    await Deno.writeTextFile(target, `other`, { mode: 0o600 })
+    const link = () => new Deno.Command(`ln`, { args: [`-s`, target, path] }).output()
+    expect((await link()).success).toBe(true)
+    expect(await store.take()).toBeNull()
+    expect((await link()).success).toBe(true)
+    await store.write(`next`)
+    expect(await Deno.readTextFile(target)).toBe(`other`)
+    expect(await store.take()).toBe(`next`)
+    await store.write(`x`.repeat(256 * 1024 + 1))
+    expect(await store.take()).toBeNull()
+    await store.write(`too old`)
+    await Deno.utime(path, 0, 0)
+    expect(await store.take()).toBeNull()
+    await Deno.writeTextFile(path, `"public"`, { mode: 0o644 })
+    await Deno.chmod(path, 0o644)
+    expect(await store.take()).toBeNull()
+    await Deno.writeTextFile(path, `x`.repeat(256 * 1024), { mode: 0o600 })
+    expect((await store.take())?.length).toBe(256 * 1024)
+    await Deno.writeTextFile(path, `x`.repeat(256 * 1024 + 1), { mode: 0o600 })
+    expect(await store.take()).toBeNull()
+    await Deno.writeTextFile(target, `untrusted`)
+    const hardLink = await new Deno.Command(`ln`, { args: [target, path] }).output()
+    expect(hardLink.success).toBe(true)
+    expect(await store.take()).toBeNull()
+    expect(await Deno.readTextFile(target)).toBe(`untrusted`)
+    const disabled = retryStore(undefined, 7)
+    await disabled.write(`ignored`)
+    expect(await disabled.take()).toBeNull()
+  } finally {
+    await Deno.remove(home, { recursive: true })
+  }
+})
 
 /** How long a busy machine gets to start a script, or to reap a killed process. */
 const PATIENCE_MS = 30_000

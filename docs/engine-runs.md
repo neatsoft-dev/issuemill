@@ -495,7 +495,17 @@ first lines: bash -c 'grep -n BEGIN libs/server/engine-queue/facts.ts | head -3'
 no caller left: ! git grep -n oldName -- apps
 ```
 
-The command runs each fact in the worktree (`--worktree`, else the folder it was called from), one
+If a fact times out, the PR stays unchanged. Retry within an hour on the same clean
+worktree, repository, PR, head and body. A fact with the same name and exact command (including
+`!`) that proved its claim and passed the scan is scanned again and reused in file order.
+Only unfinished, flagged or changed facts run again. A failure or scan refusal without a timeout
+saves nothing. The CLI takes the saved results once and checks the
+PR author, head, body and worktree again before publishing or saving another retry. Missing,
+damaged or expired results mean a fresh run. The operator's home holds up to 16 private files
+(`.issuemill-facts-0` through `.issuemill-facts-15`, each up to 256 KiB). PR numbers sharing a
+slot can evict one another. Delete the file for the PR number modulo 16 to force a fresh run.
+
+The command runs each needed fact in the worktree (`--worktree`, else the folder it was called from), one
 at a time, each killed after 180 seconds with its whole process group (a pipe inside `bash -c`
 included). A fact command gets only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
 `XDG_RUNTIME_DIR` and `DENO_DIR`, each when the engine has it set, never the engine's own
@@ -527,9 +537,9 @@ prove nothing adds one line per problem):
 - **A fact proves nothing.** A command without `!` exited non-zero, or exited 0 and printed nothing
   (whitespace and terminal colours are nothing). A command with `!` exited 0 and printed something.
   Either kind timed out, was killed or did not start: it never finished, so `!` does not accept it.
-  Every fact runs first; the reason then names each bad one with its status, never its output. The
+  Every fact is checked first; the reason then names each bad one with its status, never its output. The
   secret scan's refusal comes before this one.
-- **The PR body has broken markers**, or the PR's head or body changed while the facts ran.
+- **The PR body has broken markers**, or the PR's author, head or body changed while the facts ran.
 - **A claim in the body is unbacked or stale.** The reason is `the body's claims need fixing:`
   and one line per problem; no fact has run yet (see below).
 

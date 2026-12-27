@@ -36,6 +36,9 @@ interface World {
 
 /** A fake machine: a PR by `author` at `head` with `body`, and the fact commands' answers. */
 function world(options: {
+  repo?: string
+  pr?: string
+  tree?: string
   facts?: string
   author?: string
   head?: string
@@ -56,6 +59,8 @@ function world(options: {
   const calls: World[`calls`] = []
   const written: string[] = []
   const files = new Map<string, string>()
+  const { repo = `acme/ringmaster`, pr = `7`, tree = TREE } = options
+  let saved: string | null = null
   let views = 0
   const pull = (body: string) =>
     ran(JSON.stringify({
@@ -64,6 +69,17 @@ function world(options: {
       body,
     }))
   const deps: FactsDeps = {
+    retry: () => ({
+      take: () => {
+        const text = saved
+        saved = null
+        return Promise.resolve(text)
+      },
+      write: (text: string) => {
+        saved = text
+        return Promise.resolve()
+      },
+    }),
     cwd: TREE,
     readText: (path) => {
       expect(path).toBe(FILE)
@@ -84,20 +100,20 @@ function world(options: {
     exec: (argv, { cwd, signal, clean }) => {
       calls.push({ argv, cwd, clean })
       const line = argv.join(` `)
-      if (line.startsWith(`git -C ${TREE} ls-files`)) {
+      if (line.startsWith(`git -C ${tree} ls-files`)) {
         return Promise.resolve(ran(``, options.tracked ? 0 : 1))
       }
-      if (line.startsWith(`gh repo view`)) return Promise.resolve(ran(`acme/ringmaster\n`))
-      if (line.startsWith(`gh pr view 7 --repo acme/ringmaster`)) {
+      if (line.startsWith(`gh repo view`)) return Promise.resolve(ran(`${repo}\n`))
+      if (line.startsWith(`gh pr view ${pr} --repo ${repo}`)) {
         views++
         const body = options.body ?? `<!-- agent -->\n\nIntro.\n`
         return Promise.resolve(pull(views > 1 ? options.bodyLater ?? body : body))
       }
-      if (line === `git -C ${TREE} rev-parse HEAD`) {
+      if (line === `git -C ${tree} rev-parse HEAD`) {
         return Promise.resolve(ran(`${options.worktreeHead ?? HEAD}\n`))
       }
-      if (line.startsWith(`git -C ${TREE} status`)) return Promise.resolve(ran(options.dirty ?? ``))
-      if (line.startsWith(`gh pr edit 7 --repo acme/ringmaster --body-file `)) {
+      if (line.startsWith(`git -C ${tree} status`)) return Promise.resolve(ran(options.dirty ?? ``))
+      if (line.startsWith(`gh pr edit ${pr} --repo ${repo} --body-file `)) {
         written.push(files.get(argv.at(-1)!)!)
         return Promise.resolve(ran(``))
       }
@@ -338,6 +354,115 @@ Deno.test(`one line longer than the limit is masked before it is cut`, () => {
 function afterAbort(result: RunCommandResult) {
   return (signal: AbortSignal) =>
     new Promise<RunCommandResult>((done) => signal.addEventListener(`abort`, () => done(result)))
+}
+
+const retryFacts = `fast: a\nslow: b\nmissing: ! c`
+
+/** Start a second invocation with only the first one's persistent storage. */
+async function retry(options: Parameters<typeof world>[0] = {}) {
+  const first = world({
+    facts: retryFacts,
+    facts_out: { a: ran(`original`), b: afterAbort(ran(`late`)), c: ran(``, 1) },
+  })
+  expect((await main([`7`, FILE], first.deps)).text).toContain(`slow: timed out`)
+  expect(first.written).toEqual([])
+  const next = world({ facts: retryFacts, facts_out: { c: ran(``, 1) }, ...options })
+  next.deps.retry = first.deps.retry
+  return next
+}
+
+Deno.test(`after a timeout only the unfinished fact runs again before one ordered write`, async () => {
+  const w = await retry()
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`b`]])
+  expect(w.written).toHaveLength(1)
+  expect(w.written[0]).toMatch(/\*\*fast\*\*.*original.*\*\*slow\*\*.*\*\*missing\*\*.*exit 1/s)
+  expect(await w.deps.retry(7).take()).toBeNull()
+})
+
+Deno.test(`retry reruns a renamed fact, a changed command and a removed !`, async () => {
+  for (const line of [`other: a`, `fast: d`, `missing: c`]) {
+    const w = await retry({ facts: line, facts_out: {} })
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    expect(w.calls.filter((c) => c.clean)).toHaveLength(1)
+  }
+})
+
+Deno.test(`retry runs fresh at a new clean head or with edited proof`, async () => {
+  const head = `d`.repeat(40)
+  for (const edit of [false, true]) {
+    const w = await retry(edit ? {} : { head, worktreeHead: head })
+    const saved = await w.deps.retry(7).take()
+    expect(saved).toContain(`original`)
+    expect(saved).not.toContain(`late`)
+    await w.deps.retry(7).write(edit ? saved!.replace(`original`, `edited`) : saved!)
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    expect(w.calls.filter((c) => c.clean)).toHaveLength(3)
+  }
+})
+
+Deno.test(`retry does not cross repositories, PRs, worktrees or body edits`, async () => {
+  for (
+    const options of [{ repo: `acme/other` }, { pr: `23` }, { tree: `/other` }, { body: `edited` }]
+  ) {
+    const w = await retry(options)
+    const args = [options.pr ?? `7`, FILE, `--worktree`, options.tree ?? TREE]
+    expect((await main(args, w.deps)).code).toBe(0)
+    expect(w.calls.filter((c) => c.clean)).toHaveLength(3)
+  }
+})
+
+Deno.test(`retry uses each duplicate once in the new file order`, async () => {
+  const w = await retry({ facts: `missing: ! c\nfast: a\nfast: a` })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`a`]])
+  expect(w.written[0]).toMatch(/\*\*missing\*\*.*\*\*fast\*\*.*original.*\*\*fast\*\*.*3/s)
+})
+
+Deno.test(`unavailable retry storage preserves a timeout refusal and a fresh run`, async () => {
+  const w = world({ facts: `pass: a\nslow: b`, facts_out: { b: afterAbort(ran(`late`)) } })
+  const unavailable = () => Promise.reject(new Error(`unavailable`))
+  w.deps.retry = () => ({ take: unavailable, write: unavailable })
+  expect((await main([`7`, FILE], w.deps)).text).toContain(`slow: timed out`)
+  expect(w.written).toEqual([])
+  const next = world()
+  next.deps.retry = w.deps.retry
+  expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+  expect(next.written).toHaveLength(1)
+})
+
+Deno.test(`a failure without a timeout leaves no retry`, async () => {
+  const w = world({ facts: `pass: a\nfail: b`, facts_out: { b: ran(``, 1) } })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(1)
+  expect(await w.deps.retry(7).take()).toBeNull()
+})
+
+Deno.test(`retry scans saved sections again and discards flagged proof`, async () => {
+  const w = await retry({ flagged: [`fast`], facts_out: { b: afterAbort(ran(`late`)) } })
+  expect((await main([`7`, FILE], w.deps)).text).toContain(`secret scan flagged: fast`)
+  expect(w.written).toEqual([])
+  expect(w.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`b`]])
+  const saved = await w.deps.retry(7).take()
+  expect(saved).toContain(`missing`)
+  expect(saved).not.toContain(`original`)
+  expect(saved).not.toContain(`late`)
+})
+
+for (const change of [`dirty`, `moved`, `author`]) {
+  Deno.test(`a late ${change} change stops publication`, async () => {
+    const options: Parameters<typeof world>[0] = { facts: `check: a` }
+    options.facts_out = {
+      a: () => {
+        if (change === `dirty`) options.dirty = ` M a.ts`
+        if (change === `moved`) options.worktreeHead = `b`.repeat(40)
+        if (change === `author`) options.author = `other`
+        return Promise.resolve(ran(`ok`))
+      },
+    }
+    const w = world(options)
+    expect((await main([`7`, FILE], w.deps)).code).toBe(1)
+    expect(w.written).toEqual([])
+  })
 }
 
 Deno.test(`it runs each fact in the worktree and writes its command, exit code and output`, async () => {

@@ -18,7 +18,7 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { gitleaksScan } from "../../libs/server/engine-pushes/+lib.ts"
 import { factsCli } from "../../libs/server/engine-queue/+lib.ts"
-import type { FactExec } from "../../libs/server/engine-queue/facts.ts"
+import type { FactExec, FactsDeps } from "../../libs/server/engine-queue/facts.ts"
 import { tmpParent } from "./engine-experiment.ts"
 
 /** The `engine:facts` task's permissions; its test holds the task to them. */
@@ -60,6 +60,50 @@ export const factExec: FactExec = (argv, { signal, cwd, clean }) =>
     ...(clean ? { clearEnv: true, env: factEnv(processEnv.get) } : {}),
   })
 
+/** One of sixteen retry slots in the operator's home. No worktree or shared temp path is trusted. */
+export function retryStore(home: string | undefined, pr: number): ReturnType<FactsDeps[`retry`]> {
+  const path = `${home}/.issuemill-facts-${pr % 16}`
+  const limit = 256 * 1024
+  return {
+    async take() {
+      if (!home?.startsWith(`/`)) return null
+      // Claim by rename before inspecting it. A second reader misses, and the destination
+      // file prevents moving a directory. Never open a link, device or shared file.
+      const dir = await fs.makeTempDir!(home)
+      const temp = `${dir}/retry`
+      try {
+        await fs.writeText(temp, ``, { mode: 0o600 })
+        await fs.rename(path, temp)
+        const check = await runCommand([
+          `bash`,
+          `-c`,
+          `[[ ! -L "$1" && -f "$1" && -O "$1" && $(stat -c %a:%h "$1") == 600:1 ]] && ` +
+          `find "$1" -maxdepth 0 -mmin -60 -size -${limit + 1}c -print`,
+          `facts`,
+          temp,
+        ], { signal: AbortSignal.timeout(5000) })
+        if (!check.success || !check.stdout) return null
+        return await fs.readText(temp)
+      } catch {
+        return null
+      } finally {
+        await fs.removeTree!(dir)
+      }
+    },
+    async write(text) {
+      if (!home?.startsWith(`/`) || new TextEncoder().encode(text).length > limit) return
+      const dir = await fs.makeTempDir!(home)
+      try {
+        const temp = `${dir}/retry`
+        await fs.writeText(temp, text, { mode: 0o600 })
+        await fs.rename(temp, path)
+      } finally {
+        await fs.removeTree!(dir)
+      }
+    },
+  }
+}
+
 /** Runs the facts and answers the exit code. */
 export async function main(args: string[]): Promise<number> {
   const cwd = processEnv.get(`INIT_CWD`) || processEnv.get(`PWD`)
@@ -70,6 +114,7 @@ export async function main(args: string[]): Promise<number> {
   const scanDir = await fs.makeTempDir!(tmpParent(processEnv))
   try {
     const outcome = await factsCli(args, {
+      retry: (pr) => retryStore(processEnv.get(`HOME`), pr),
       exec: factExec,
       async readText(path) {
         const text = await fs.readText(path)
