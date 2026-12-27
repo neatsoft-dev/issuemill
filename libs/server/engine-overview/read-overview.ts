@@ -14,7 +14,7 @@ import {
   projectOf,
 } from "@domain/engine"
 import type { UserRole } from "@domain/identity"
-import { readProjectReview } from "@server/engine-review/settings.ts"
+import { readProjectReview } from "@server/engine-review/+lib.ts"
 import { readOfferedAccounts } from "@server/engine-settings/account.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 import {

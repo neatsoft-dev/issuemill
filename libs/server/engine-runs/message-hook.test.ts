@@ -4,7 +4,7 @@ import { join } from "@std/path"
 import { AGY_HOOKS, agyHookScript } from "./agy.ts"
 import { fetchHookCommand, filingHookCommand, messageHookCommand } from "./claude-args.ts"
 import { messageFile, messageText } from "./message-request.ts"
-import { reviewBrief } from "@server/engine-review/review.ts"
+import { reviewBrief } from "@server/engine-review/+lib.ts"
 
 /** Runs `args` in `sh` with `stdin`; a hook that exits without reading it breaks the pipe. */
 async function sh(args: string[], stdin: string, env?: Record<string, string>) {

@@ -3,18 +3,17 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
 import {
-  main as reviewCli,
+  DIRECTION_NAME,
+  directionCli,
+  directionReads,
+  readProjectReview,
+  readProjectReviews,
   REVIEW_BUDGET_MICROS,
   reviewAllow,
+  reviewCli,
   reviewReads,
   SIGNALS_BRIEF,
-} from "@server/engine-review/review.ts"
-import {
-  DIRECTION_NAME,
-  directionReads,
-  main as directionCli,
-} from "@server/engine-review/direction.ts"
-import { readProjectReview, readProjectReviews } from "@server/engine-review/settings.ts"
+} from "@server/engine-review/+lib.ts"
 import { start } from "@server/engine-runs/lifecycle.ts"
 import { runFiles, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"

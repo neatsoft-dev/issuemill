@@ -21,15 +21,15 @@ import {
   oldEngineState,
 } from "../../libs/server/engine-queue/+lib.ts"
 import {
-  main as reviewCli,
+  readProjectReviews,
   REVIEW_DEADLINE_SEC,
+  reviewCli,
   reviewReads,
   SIGNALS_ENV,
   SIGNALS_TIMEOUT_MS,
   SITE_HOST_KEY,
-} from "../../libs/server/engine-review/review.ts"
+} from "../../libs/server/engine-review/+lib.ts"
 import { parseEnvValues } from "./env-file.ts"
-import { readProjectReviews } from "../../libs/server/engine-review/settings.ts"
 import { ghShimEnv, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps } from "./engine-run.ts"

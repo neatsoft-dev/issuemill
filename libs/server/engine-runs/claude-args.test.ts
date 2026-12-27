@@ -16,7 +16,7 @@ import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import { AGE_KEY, RunMode } from "@domain/engine"
 import { dirname } from "@std/path"
 import { RUN as SAMPLE } from "./testing/sample.ts"
-import { reviewAllow } from "@server/engine-review/review.ts"
+import { reviewAllow } from "@server/engine-review/+lib.ts"
 
 const RUN = { ...SAMPLE, account: `team-2` }
 

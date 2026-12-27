@@ -22,9 +22,9 @@ import {
 } from "../../libs/server/engine-queue/+lib.ts"
 import {
   DIRECTION_DEADLINE_SEC,
+  directionCli,
   directionReads,
-  main as directionCli,
-} from "../../libs/server/engine-review/direction.ts"
+} from "../../libs/server/engine-review/+lib.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps } from "./engine-run.ts"

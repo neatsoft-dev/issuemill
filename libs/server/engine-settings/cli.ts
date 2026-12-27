@@ -51,7 +51,7 @@ import { parseGroupName } from "@domain/groups"
 import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
-import { readProjectReview } from "@server/engine-review/settings.ts"
+import { readProjectReview } from "@server/engine-review/+lib.ts"
 import {
   type GitHub,
   ownUsage,

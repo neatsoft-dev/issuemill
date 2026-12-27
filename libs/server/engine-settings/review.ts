@@ -9,7 +9,7 @@ import type postgres from "postgres"
 import { PROJECT_REVIEW_SET_EVENT, type ProjectReviewChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
-import { readProjectReview } from "@server/engine-review/settings.ts"
+import { readProjectReview } from "@server/engine-review/+lib.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
