@@ -68,6 +68,44 @@ function answers(
 }
 
 describe(`answers to Now's rows`, () => {
+  it(`keeps the draft after a refusal or changed options and drops an empty edit`, async () => {
+    for (const code of [`ANSWER_EMPTY`, `ANSWER_OPTION_INVALID`]) {
+      const { state } = answers({ ok: false, code, message: `Try again` })
+      state.notes.set(ASK_ID, `  Keep this  `)
+      await state.answer(row(), { option: 0 })
+      expect(state.notes.get(ASK_ID)).toBe(`  Keep this  `)
+      state.notes.set(ASK_ID, ``)
+      expect(state.notes.get(ASK_ID)).toBeUndefined()
+    }
+  })
+
+  it(`clears only the saved or handled draft and leaves Undo blank`, async () => {
+    for (const code of [`ASK_NOT_WAITING`, `ASK_ANSWERED`, undefined]) {
+      const { state } = answers(code ? { ok: false, code, message: `Conflict` } : undefined)
+      state.notes.set(ASK_ID, `First`)
+      state.notes.set(ASK_B, `Second`)
+      await state.answer(row(), { note: `First` })
+      expect(state.notes.get(ASK_ID)).toBeUndefined()
+      expect(state.notes.get(ASK_B)).toBe(`Second`)
+      if (!code) {
+        await state.undo()
+        expect(state.notes.get(ASK_ID)).toBeUndefined()
+      }
+    }
+  })
+
+  it(`ignores late saves across a session reset`, async () => {
+    const { state, give, settle } = held()
+    state.notes.set(ASK_ID, `First`)
+    const pending = give(ASK_ID)
+    state.reset()
+    expect(state.notes.get(ASK_ID)).toBeUndefined()
+    state.notes.set(ASK_ID, `New session`)
+    settle[ASK_ID]!({ ok: true, data: SAVED })
+    await pending
+    expect(state.notes.get(ASK_ID)).toBe(`New session`)
+  })
+
   it(`posts an ask's id, option with the label it showed and note, and a blocked item's issue and since without an option`, async () => {
     const { state, calls } = answers()
     const options = [{ label: `A. Ship today`, detail: `` }, { label: `B. Wait`, detail: `` }]
@@ -130,7 +168,9 @@ describe(`answers to Now's rows`, () => {
       patch: () => {},
       refresh: () => {},
     })
+    state.notes.set(ASK_ID, `Try again`)
     await state.answer(row(), { option: 0 })
+    expect(state.notes.get(ASK_ID)).toBe(`Try again`)
     expect(state.answering.value.get(ASK_ID)?.error).toBe(
       `Couldn't save the answer. Check your connection, then try again.`,
     )
@@ -163,11 +203,13 @@ describe(`answers to Now's rows`, () => {
       patch: () => {},
       refresh: () => {},
     })
+    state.notes.set(ASK_ID, `Draft`)
     const first = state.answer(row(), { option: 0 })
     expect(state.answering.value.get(ASK_ID)).toEqual({ row: row(), pending: true, error: null })
     const second = state.answer(row(), { option: 0 })
     // Counted before any await, so a second post fails here and never leaves the test waiting.
     expect(posted.length).toBe(1)
+    expect(state.notes.get(ASK_ID)).toBe(`Draft`)
     settle({ ok: true, data: SAVED })
     expect(await second).toEqual({ kind: `failed` })
     await first
@@ -175,6 +217,15 @@ describe(`answers to Now's rows`, () => {
 })
 
 describe(`Undo of an answer`, () => {
+  it(`ignores an Undo that finishes after sign-out`, async () => {
+    const { state, calls } = answers()
+    await state.answer(row(), { option: 0 })
+    const pending = state.undo()
+    state.reset()
+    expect(await pending).toEqual({ kind: `none` })
+    expect(calls.patched).toEqual([[ASK_ID, SAVED]])
+  })
+
   it(`deletes the last saved answer and takes it off its row, once`, async () => {
     const { state, calls } = answers()
     await state.answer(row(), { option: 0 })
@@ -246,12 +297,17 @@ describe(`two answers at once`, () => {
 
   it(`keeps the offer of the answer given last when the earlier one settles after it`, async () => {
     const { state, settle, give } = held()
+    state.notes.set(ASK_ID, `First`)
+    state.notes.set(ASK_B, `Second`)
     const first = give(ASK_ID)
     const second = give(ASK_B)
     settle[ASK_B]?.({ ok: true, data: SAVED_B })
     await second
+    expect(state.notes.get(ASK_ID)).toBe(`First`)
+    expect(state.notes.get(ASK_B)).toBeUndefined()
     settle[ASK_ID]?.({ ok: true, data: SAVED })
     await first
+    expect(state.notes.get(ASK_ID)).toBeUndefined()
     expect(state.offer.value?.id).toBe(SAVED_B.id)
     expect([...state.answeredHere.value]).toEqual([ASK_B, ASK_ID])
   })

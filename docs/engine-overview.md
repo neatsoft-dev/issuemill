@@ -142,7 +142,9 @@ it. A saved answer offers Undo on the dock's line and moves focus to the next ro
 where it was, else the page's title. Collapsing it or leaving the page moves the offer to the Undo
 toast. A row answered elsewhere leaves with "Answered elsewhere." Offline the rows stay readable
 and answering is off. Now, the dock and a run's page share one answer and Undo controller
-(`apps/spa/src/views/answer-undo.ts`).
+(`apps/spa/src/views/answer-undo.ts`). The dock and run pages keep unfinished notes in memory by
+question until the answer is saved or the server says the question was handled elsewhere.
+Failed answers keep their notes. Reloading or signing out clears them.
 
 `j` and `k` move one highlight over the running and "Needs you" rows. Enter opens the row: an
 unanswered one in the decision dock, else its run's page, else its GitHub address, in a new tab as a

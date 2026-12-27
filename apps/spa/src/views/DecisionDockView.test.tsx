@@ -70,9 +70,8 @@ afterEach(async () => {
   root?.remove()
   root = null
   needsYouStore.overview.value = null
-  engineAnswers.offer.value = null
+  engineAnswers.reset()
   engineAnswers.undo = ownUndo
-  engineAnswers.answering.value = new Map()
   for (const toast of [...toasts.list.value]) toasts.remove(toast.id)
 })
 
@@ -88,7 +87,10 @@ async function mount(path: string): Promise<{ navigate: (path: string) => void }
     waiting: {
       rows: [
         row(RUN, `Ship v2?`, `01900000-0000-7000-8000-0000000000b1`),
-        row(OTHER_RUN, `Rename the API?`, `01900000-0000-7000-8000-0000000000b2`),
+        {
+          ...row(OTHER_RUN, `Rename the API?`, `01900000-0000-7000-8000-0000000000b2`),
+          kind: `question`,
+        },
       ],
     },
   } as unknown as EngineOverview
@@ -145,6 +147,42 @@ async function pressUndo(): Promise<void> {
 }
 
 describe(`DecisionDockView`, () => {
+  it(`keeps each note through Next, Previous, filters and collapse`, async () => {
+    await mount(`/projects`)
+    const click = (name: string) =>
+      act(() => {
+        const control = window.document.querySelector(`[data-e2e=decision-dock-${name}]`)!
+        if (!(control instanceof window.HTMLElement)) throw new Error(name)
+        control.click()
+      })
+    const note = () => window.document.querySelector(`textarea`)
+    const type = async (value: string) => {
+      await act(() =>
+        [...window.document.querySelectorAll(`button`)].find((button) =>
+          button.textContent.includes(`Add a note`)
+        )!.click()
+      )
+      await act(() => {
+        note()!.value = value
+        note()!.dispatchEvent(new window.Event(`input`, { bubbles: true }))
+      })
+    }
+    await type(`  First draft  `)
+    await click(`next`)
+    expect(note()).toBeNull()
+    await type(`Second draft`)
+    await click(`previous`)
+    expect(note()?.value).toBe(`  First draft  `)
+    await click(`next`)
+    expect(note()?.value).toBe(`Second draft`)
+    await click(`filter-decision`)
+    expect(note()?.value).toBe(`  First draft  `)
+    await act(() => dockSetting.set(false))
+    expect(note()).toBeNull()
+    await act(() => dockSetting.set(true))
+    expect(note()?.value).toBe(`  First draft  `)
+  })
+
   it(`leaves out the rows of the run whose page is open`, async () => {
     await mount(`/runs/${RUN}`)
     expect(dockText()).toContain(`Rename the API?`)

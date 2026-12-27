@@ -7,6 +7,7 @@ import { enginePushesStore } from "./engine-pushes.ts"
 import { engineSpendStore } from "./engine-spend.ts"
 import { digestsStore, digestStore } from "./engine-digests.ts"
 import { resetRunForms } from "./run-forms.ts"
+import { engineAnswers } from "./engine-answers.ts"
 
 /** Open engine pages and the rail badge share the mirror hint and sign-out cleanup. */
 const stores = [
@@ -77,5 +78,6 @@ export const engineReads = {
     for (const store of stores) store.reset()
     // Drafts and errors typed or seen by the person signing out leave with the session.
     resetRunForms()
+    engineAnswers.reset()
   },
 }

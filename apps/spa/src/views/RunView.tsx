@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals"
-import { useEffect, useMemo } from "preact/hooks"
+import { useEffect, useMemo, useRef } from "preact/hooks"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { Redirect, useLocation } from "wouter-preact"
 import { useFormat } from "@spy4x/preact-ui/format"
@@ -219,6 +219,14 @@ export function RunView({ id }: { id: string }) {
     }
   }, [id])
   const run = engineRunStore.run.value
+  const readAt = engineRunStore.readAt.value
+  // The previous visit's answer may already have been undone while this page was closed.
+  const previousRows = useRef(run?.needsYou)
+  useEffect(() => {
+    if (previousRows.current === run?.needsYou) return
+    previousRows.current = run?.needsYou
+    if (run?.id === id && readAt === null) engineAnswers.notes.clearAnswered(run.needsYou)
+  }, [run, id, readAt])
   const pr = run ? runPrHref(run) : null
   const issue = run ? runIssueHref(run) : null
   const live = run?.status === `running`
@@ -265,7 +273,7 @@ export function RunView({ id }: { id: string }) {
     <EngineRunScreen
       run={run}
       failure={engineRunStore.failure.value}
-      readAt={engineRunStore.readAt.value}
+      readAt={readAt}
       missing={engineRunStore.missing.value}
       online={online}
       onRetry={() => void engineRunStore.refresh()}
@@ -306,6 +314,7 @@ export function RunView({ id }: { id: string }) {
       now={wrapping ? Math.max(clock.value, Date.now()) : undefined}
       onAnswer={(row, input) => void answer(row, input, { toast: true })}
       answering={engineAnswers.answering.value}
+      notes={engineAnswers.notes}
       // Only an administrator may ask (the API refuses anyone else), so only one is offered it.
       askHref={steer ? chatAboutPath(id) : undefined}
     />

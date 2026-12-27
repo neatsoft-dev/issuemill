@@ -26,6 +26,7 @@ import { issueNumber, WAITING_KIND_ORDER, waitingBadge } from "./engine-overview
 import { useAppText } from "./shell/i18n.ts"
 import {
   AnswerBody,
+  type AnswerNotes,
   type AnswerStatus,
   AnswerStatusLine,
   MOVE_KEYS,
@@ -99,6 +100,7 @@ export interface DecisionDockProps {
   online: boolean
   /** Each answer being saved and each one that failed, by its row's {@link waitingKey}. */
   answering: ReadonlyMap<string, AnswerState>
+  notes?: AnswerNotes
   /** The shared answer line: the last answer's confirmation and Undo, or a note. */
   status: AnswerStatus | null
   /**
@@ -433,6 +435,7 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
             : null}
           {row !== null && (
             <AnswerBody
+              notes={props.notes}
               row={row}
               now={props.now}
               pending={pending || !props.online}

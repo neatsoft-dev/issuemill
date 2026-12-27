@@ -16,7 +16,9 @@ import appAr from "@i18n/app/ar.ts"
 import { createTranslator } from "@spy4x/platform/universal/i18n"
 import { ENGLISH, I18nContext } from "@spy4x/preact-ui/i18n"
 import { UserMFAStatus, UserRole } from "@domain/identity"
+import { engineAnswers } from "../state/engine-answers.ts"
 import { engineReads } from "../state/engine-reads.ts"
+import { engineRunStore } from "../state/engine-run.ts"
 import { MessageFailure, type MessageOutcome } from "../state/run-message.ts"
 import type { StopOutcome } from "../state/run-stop.ts"
 import { sessionState } from "../state/session.ts"
@@ -78,7 +80,24 @@ const running = (id: string): EngineRunPage => ({
   links: [],
   stop: null,
   stoppable: true,
-  needsYou: [],
+  needsYou: id === C
+    ? [{
+      project: `seed`,
+      kind: `question`,
+      title: `Which database?`,
+      url: null,
+      issue: null,
+      runId: C,
+      reason: ``,
+      options: [],
+      context: ``,
+      since: NOW,
+      ask: true,
+      pushedAt: null,
+      askId: `01a1cd00-0000-7000-8000-00000000000d`,
+      answer: null,
+    }]
+    : [],
   previousId: null,
   nextId: null,
   messages: [],
@@ -204,6 +223,39 @@ const toastTitles = () =>
   toasts.list.value.map((toast) => toast.title?.replace(/[\u2068\u2069]/g, ``))
 
 const FAILED: MessageOutcome = { kind: `failed`, failure: MessageFailure.Failed }
+
+it(`restores a run question's note on return until sign-out`, async () => {
+  await show(C)
+  await type(`Use Postgres`)
+  await show(null)
+  await show(C)
+  expect(field()?.value).toBe(`Use Postgres`)
+  await show(null)
+  engineReads.reset()
+  await show(C)
+  expect(field()?.value).toBe(``)
+})
+
+const saved = { id: A, kind: `answer` as const, at: NOW, note: `SQLite`, option: null }
+
+it(`leaves the run note blank after another tab answers and undoes`, async () => {
+  await show(C)
+  await type(`Use Postgres`)
+  const key = running(C).needsYou[0].askId!
+  await act(() => engineRunStore.applyAnswer(key, saved))
+  await act(() => engineRunStore.applyAnswer(key, null))
+  expect(field()?.value).toBe(``)
+})
+
+it(`keeps a new draft when the previous run snapshot predates Undo`, async () => {
+  await show(C)
+  const key = running(C).needsYou[0].askId!
+  await act(() => engineRunStore.applyAnswer(key, saved))
+  await show(null)
+  engineAnswers.notes.set(key, `After Undo`)
+  await show(C)
+  expect(field()?.value).toBe(`After Undo`)
+})
 
 describe(`a message answered after the person moved on`, () => {
   it(`leaves a failed message's error on its own run, nothing on the run shown`, async () => {

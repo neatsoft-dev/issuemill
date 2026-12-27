@@ -13,6 +13,7 @@ import { memoryLocation } from "wouter-preact/memory-location"
 import { type EngineOverview, needsYouCount, type WaitingRow } from "@domain/engine"
 import { type User, UserRole } from "@domain/identity"
 import { dockSetting } from "../state/decision-dock.ts"
+import { engineAnswers } from "../state/engine-answers.ts"
 import { engineOverviewStore, needsYouStore } from "../state/engine-overview.ts"
 import { engineReads } from "../state/engine-reads.ts"
 import { groupsStore } from "../state/groups.ts"
@@ -126,6 +127,7 @@ afterEach(async () => {
   for (const close of closers) close()
   closers = []
   asked = []
+  engineAnswers.reset()
   for (const store of [engineOverviewStore, needsYouStore]) store.reset()
   allMyGroups.value = false
   selectionStore.groupId.value = null
@@ -178,6 +180,32 @@ const railCount = () => needsYouCount(needsYouStore.overview.value)
 const allButton = () => document.querySelector<HTMLElement>(`[data-e2e=now-all-groups] button`)!
 
 describe(`Now following the selected group`, () => {
+  it(`keeps the draft across groups but leaves Undo blank after an answer elsewhere`, async () => {
+    await mount()
+    await answerAll()
+    engineAnswers.notes.set(IN_ALPHA.askId!, `Keep me`)
+    for (const group of [BETA, ALPHA]) {
+      await act(() => {
+        selectionStore.groupId.value = group
+      })
+      await answerAll()
+    }
+    const note = () => document.querySelector<HTMLTextAreaElement>(`textarea`)?.value
+    expect(note()).toBe(`Keep me`)
+
+    engineAnswers.notes.set(IN_BETA.askId!, `Hidden draft`)
+    const answer = { id: ALPHA, kind: `answer` as const, at: NOW, note: null, option: `Ship today` }
+    await act(() => {
+      needsYouStore.overview.value = overviewOf([{ ...IN_ALPHA, answer }, { ...IN_BETA, answer }])
+    })
+    await act(() => {
+      needsYouStore.overview.value = overviewOf([IN_ALPHA, IN_BETA])
+    })
+    expect(dock()).toContain(`Alpha question?`)
+    expect(note()).toBeUndefined()
+    expect(engineAnswers.notes.get(IN_BETA.askId!)).toBeUndefined()
+  })
+
   it(`shows one group's heading, rows, count and dock together, and none of them stale after a switch`, async () => {
     await mount()
     expect(asked.map((read) => read.group)).toEqual([ALPHA, ALPHA])

@@ -28,6 +28,12 @@ export interface NowAnswer {
   note?: string
 }
 
+/** The unfinished notes shared by the dock and run pages, by waitingKey. */
+export interface AnswerNotes {
+  get(key: string): string | undefined
+  set(key: string, text: string): void
+}
+
 /** The dock's line about the last answer: its confirmation with Undo, or an Undo's outcome. */
 export interface AnswerStatus {
   /** "Answer saved.", "Marked done.", "Undone. It needs you again." or why an Undo failed. */
@@ -45,6 +51,7 @@ export interface AnswerStatus {
 /** One row's answer form ({@link AnswerBody}): the dock's body, and a run page's "Needs you". */
 export interface AnswerBodyProps {
   row: WaitingRow
+  notes?: AnswerNotes
   /** The row's place among the unanswered rows, from 1; left out with `total`, none is shown. */
   position?: number
   /** How many rows wait unanswered. */
@@ -216,6 +223,7 @@ function AnswerCard(
 ): JSX.Element {
   const t = useAppText()
   const send = (note: string) => onAnswer(note === `` ? {} : { note })
+  const key = waitingKey(row)
   // A GitHub question offers the options its issue body names, as a decision does.
   const decision = (row.kind === `decision` || row.kind === `question`) && row.options.length > 0
   const options: DecisionCardOption[] = decision
@@ -239,6 +247,8 @@ function AnswerCard(
     : { onDone: send }
   return (
     <DecisionCard
+      defaultNote={rest.notes?.get(key)}
+      onNote={(text) => rest.notes?.set(key, text)}
       title={row.title}
       kind={waitingBadge(row.kind, t).text}
       position={position !== undefined && total !== undefined

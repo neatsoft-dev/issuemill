@@ -71,7 +71,7 @@ import {
 } from "./engine-run-text.ts"
 import { useAppText } from "./shell/i18n.ts"
 import type { Navigate } from "./shell/progressive.tsx"
-import { AnswerBody, type NowAnswer } from "./now-answer-panel.tsx"
+import { AnswerBody, type AnswerNotes, type NowAnswer } from "./now-answer-panel.tsx"
 import type { AnswerState } from "./now-screen.tsx"
 import { answeredLine, dayAwareTime } from "./now-text.ts"
 import { TextComposer } from "./text-composer.tsx"
@@ -131,6 +131,7 @@ export interface EngineRunScreenProps {
   onAnswer?: (row: WaitingRow, answer: NowAnswer) => void
   /** Each answer being saved and each one that failed, by its row's {@link waitingKey}. */
   answering?: ReadonlyMap<string, AnswerState>
+  notes?: AnswerNotes
   /**
    * The address of a new chat about this run: "Ask about this run", the last of the page's
    * actions. Left out, the page offers no chat, as for a person who may not ask.
@@ -586,6 +587,7 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
           <NeedsYou
             run={run}
             answering={props.answering}
+            notes={props.notes}
             singleKeys={singleKeys}
             navigate={navigate}
             onAnswer={onAnswer}
@@ -650,9 +652,10 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
  * the next waiting row's question, else to the section's heading.
  */
 function NeedsYou(
-  { run, answering, singleKeys, navigate, onAnswer }: {
+  { run, answering, notes, singleKeys, navigate, onAnswer }: {
     run: EngineRunPage
     answering?: ReadonlyMap<string, AnswerState>
+    notes?: AnswerNotes
     singleKeys: boolean
     navigate?: Navigate
     onAnswer: (row: WaitingRow, answer: NowAnswer) => void
@@ -717,6 +720,7 @@ function NeedsYou(
                 onFocusIn={() => last.current = key}
               >
                 <AnswerBody
+                  notes={notes}
                   row={row}
                   now={now}
                   pending={mine?.pending ?? false}

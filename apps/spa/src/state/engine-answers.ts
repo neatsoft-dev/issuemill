@@ -113,6 +113,22 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
   const offer = signal<UndoOffer | null>(null)
   const answeredHere = signal<ReadonlySet<string>>(new Set())
   const undoing = signal<ReadonlySet<string>>(new Set())
+  // The card owns the live text. Only a remount needs to read the draft.
+  const drafts = new Map<string, string>()
+  const notes = {
+    get: (key: string) => drafts.get(key),
+    set(key: string, text: string) {
+      if (text === ``) drafts.delete(key)
+      else drafts.set(key, text)
+    },
+    // A group switch or a limited read can hide an unanswered row. Only a live answer counts.
+    clearAnswered(rows: readonly WaitingRow[]) {
+      if (!drafts.size) return
+      for (const row of rows) {
+        if (row.answer) drafts.delete(waitingKey(row))
+      }
+    },
+  }
   /** The count of answers given, and the place among them of the one `offer` holds. */
   let given = 0
   let offered = 0
@@ -137,9 +153,13 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
     const key = waitingKey(row)
     if (answering.peek().get(key)?.pending) return { kind: `failed` }
     const order = ++given
-    track(key, { row, pending: true, error: null })
+    const pending = { row, pending: true, error: null }
+    track(key, pending)
     const result = await dependencies.post(answerRequest(row, input)).catch(() => null)
+    // A reply from before sign-out must not touch a new session's draft or answer.
+    if (answering.peek().get(key) !== pending) return { kind: `failed` }
     if (result?.ok) {
+      drafts.delete(key)
       batch(() => {
         track(key, null)
         mark(key, true)
@@ -151,6 +171,7 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
       return { kind: `saved`, answer: result.data }
     }
     if (result && !result.ok && HANDLED.has(result.code ?? ``)) {
+      drafts.delete(key)
       track(key, null)
       dependencies.refresh()
       return { kind: `handled` }
@@ -170,6 +191,7 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
     if (current === null || undoing.peek().has(current.id)) return { kind: `none` }
     undoing.value = new Set([...undoing.peek(), current.id])
     const result = await dependencies.remove(current.id).catch(() => null)
+    if (!undoing.peek().has(current.id)) return { kind: `none` }
     const retry = !result || (!result.ok && !FINAL.has(result.code ?? ``))
     batch(() => {
       undoing.value = new Set([...undoing.peek()].filter((id) => id !== current.id))
@@ -188,7 +210,15 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
     if (offer.peek()?.id === id) offer.value = null
   }
 
-  return { answering, offer, answeredHere, undoing, answer, undo, dismiss }
+  function reset() {
+    drafts.clear()
+    answering.value = new Map()
+    answeredHere.value = new Set()
+    undoing.value = new Set()
+    offer.value = null
+  }
+
+  return { answering, notes, offer, answeredHere, undoing, answer, undo, dismiss, reset }
 }
 
 /**

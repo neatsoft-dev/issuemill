@@ -50,6 +50,10 @@ export function DecisionDockView() {
   const t = useAppText()
   useEffect(() => network.watch(), [])
   const overview = needsYouStore.overview.value
+  const readAt = needsYouStore.readAt.value
+  useEffect(() => {
+    if (overview && readAt === null) answers.notes.clearAnswered(overview.waiting.rows)
+  }, [overview, readAt])
   // The dock gets every run's rows and the run to skip, so a row this page hides is not news.
   const rows = overview ? dockRows(overview.waiting.rows) : null
   const skipRun = onRun ? params.id : null
@@ -99,6 +103,7 @@ export function DecisionDockView() {
       now={Date.now()}
       online={network.online.value}
       answering={answers.answering.value}
+      notes={answers.notes}
       status={status}
       saving={saving}
       answeredHere={answers.answeredHere.value}
