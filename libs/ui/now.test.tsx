@@ -386,7 +386,7 @@ describe(`Now's alarms`, () => {
     expect(calls.navigated).toEqual([`/runs`])
   })
 
-  it(`names each red main, with a link to its fix when there is one`, async () => {
+  it(`links each red main to its fix or, without one, its commits (#2516)`, async () => {
     await mount({
       overview: overview({
         standstills: [
@@ -401,13 +401,40 @@ describe(`Now's alarms`, () => {
     })
     const line = standstillLine()
     expect(line.textContent).toContain(`main is red in ⁨acme/shop⁩.`)
-    expect(line.textContent).toMatch(/main is red in ⁨acme\/site⁩\.$/)
+    expect(line.textContent).toContain(`main is red in ⁨acme/site⁩.`)
     expect([...line.querySelectorAll(`a`)].map((link) => link.getAttribute(`href`)))
-      .toEqual([`https://github.com/acme/shop/issues/9`])
-    const link = line.querySelector(`a`)!
-    // Two red mains give two links, so each names its issue; alone on its line it is a 44 px target.
+      .toEqual([
+        `https://github.com/acme/shop/issues/9`,
+        `https://github.com/acme/site/commits/main`,
+      ])
+    const [link, commits] = line.querySelectorAll(`a`)
     expect(link.textContent).toBe(`Open the fix, ⁨shop#9⁩`)
     expect(link.className).toContain(`min-h-11`)
+    expect(commits.textContent).toBe(`View commits on main`)
+    expect(commits.getAttribute(`aria-label`)).toBe(`View commits on main, ⁨acme/site⁩`)
+  })
+
+  it(`keeps unsafe repository paths as text and ignores malformed fixes`, async () => {
+    const unsafe = [
+      `../site`,
+      `acme/.`,
+      `acme/..`,
+      `acme/%2e%2e`,
+      `acme/site/x`,
+      `acme/site?x`,
+      `https://example.com`,
+    ]
+    const redMains = [
+      ...unsafe.map((repo) => ({ repo, issue: null })),
+      { repo: `acme/web.v2`, issue: `acme/..#1` },
+    ]
+    await mount({ overview: overview({ standstills: [standstill({ redMains })] }) }, ARABIC)
+    const line = standstillLine()
+    for (const repo of unsafe) expect(line.textContent).toContain(repo)
+    const links = line.querySelectorAll(`a`)
+    expect(links).toHaveLength(1)
+    expect(links[0].getAttribute(`href`)).toBe(`https://github.com/acme/web.v2/commits/main`)
+    expect(links[0].textContent).toContain(`عرض`)
   })
 
   it(`words the length in the reader's language and keeps the English cause in its own direction`, async () => {

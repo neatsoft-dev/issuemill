@@ -670,14 +670,23 @@ function StandstillLine(
       <AlarmBody>
         <span class="whitespace-pre-wrap wrap-anywhere" dir="auto">{stretch.cause}</span>
         {stretch.redMains.map(({ repo, issue }) => {
-          const fix = issue && issueUrl(issue)
+          // A dot segment would change the destination even on a fixed GitHub origin.
+          const safe = /^[a-zA-Z0-9][\w-]*\/(?!\.{1,2}$)[\w.-]{1,100}$/.test(repo)
+          const fix = issue && issue.startsWith(`${repo}#`) && issueUrl(issue)
+          const commits = t.t(`Now.viewCommits`)
           return (
-            <span key={repo} class="flex flex-wrap items-center gap-x-2">
+            <span key={repo} class="flex flex-wrap items-center gap-x-2 wrap-anywhere">
               <span>{t.t(`Now.redMain`, { repo: isolate(repo) })}</span>
-              {fix
+              {safe
                 ? (
-                  <a class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`} href={fix}>
-                    {t.t(`Now.openFix`, { issue: isolate(issue.split(`/`).pop()!) })}
+                  <a
+                    class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+                    href={fix || `https://github.com/${repo}/commits/main`}
+                    aria-label={fix ? undefined : `${commits}, ${isolate(repo)}`}
+                  >
+                    {fix
+                      ? t.t(`Now.openFix`, { issue: isolate(issue.split(`/`).pop()!) })
+                      : commits}
                   </a>
                 )
                 : null}

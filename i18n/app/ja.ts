@@ -2854,6 +2854,7 @@ export default {
   "Now.standstill": "{group}は{length}、新しい実行を始めていません",
   "Now.redMain": "{repo}の main のチェックが失敗しています。",
   "Now.openFix": "修正を開く：{issue}",
+  "Now.viewCommits": "main のコミットを表示",
   "Now.openRuns": "実行を開く",
   "Now.paused": "リードは一時停止中です",
   "Now.pausedBody": "一時停止中は新しい実行を始めません。",

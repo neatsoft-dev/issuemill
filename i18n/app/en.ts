@@ -2903,6 +2903,7 @@ export default {
   "Now.standstill": "{group} has started nothing for {length}",
   "Now.redMain": "main is red in {repo}.",
   "Now.openFix": "Open the fix, {issue}",
+  "Now.viewCommits": "View commits on main",
   "Now.openRuns": "Open Runs",
   "Now.paused": "The lead is paused",
   "Now.pausedBody": "No new run starts while it is paused.",

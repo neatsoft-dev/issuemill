@@ -3296,6 +3296,7 @@ export default {
   "Now.standstill": "لم تبدأ {group} أي تشغيل منذ {length}",
   "Now.redMain": "فحوصات main فاشلة في {repo}.",
   "Now.openFix": "فتح الإصلاح، {issue}",
+  "Now.viewCommits": "عرض الالتزامات على main",
   "Now.openRuns": "فتح التشغيلات",
   "Now.paused": "القائد متوقف مؤقتًا",
   "Now.pausedBody": "لا يبدأ أي تشغيل جديد ما دام متوقفًا.",

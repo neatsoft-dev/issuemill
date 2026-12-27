@@ -3215,6 +3215,7 @@ export default {
   "Now.standstill": "{group} n’a rien lancé depuis {length}",
   "Now.redMain": "main est au rouge dans {repo}.",
   "Now.openFix": "Ouvrir le correctif, {issue}",
+  "Now.viewCommits": "Voir les commits sur main",
   "Now.openRuns": "Ouvrir Exécutions",
   "Now.paused": "Le lead est en pause",
   "Now.pausedBody": "Aucune nouvelle exécution ne démarre tant qu’il est en pause.",

@@ -3233,6 +3233,7 @@ export default {
   "Now.standstill": "{group}: новых запусков нет уже {length}",
   "Now.redMain": "В {repo} не проходят проверки main.",
   "Now.openFix": "Открыть исправление, {issue}",
+  "Now.viewCommits": "Посмотреть коммиты в main",
   "Now.openRuns": "Открыть запуски",
   "Now.paused": "Лид на паузе",
   "Now.pausedBody": "Пока он на паузе, новые запуски не начинаются.",

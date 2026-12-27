@@ -2614,6 +2614,7 @@ export default {
   "Now.standstill": "{group}已有 {length}没有开始新的运行",
   "Now.redMain": "{repo} 的 main 检查未通过。",
   "Now.openFix": "打开修复：{issue}",
+  "Now.viewCommits": "查看 main 上的提交",
   "Now.openRuns": "打开运行",
   "Now.paused": "lead 已暂停",
   "Now.pausedBody": "暂停期间不会开始新的运行。",
