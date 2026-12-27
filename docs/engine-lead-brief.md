@@ -202,9 +202,11 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   one forgives.
 - **No rule change in the issue's PR.** The gate rejects a rule change that rides in the PR it
   unblocks or lacks its decision file.
-- **Checking each claim and stale wording.** A false sentence or stale wording blocks a review as
-  surely as a bug; a race may not reproduce on the first mutation run. A timeout proves nothing
-  about a mutation, which is why it counts only on its target assertion, and one run under load.
+- **Checking each claim and stale wording.** A false or stale sentence never fails a review: the
+  reviewer lists its correct text, and the [nightly docs check](engine-docs.md) settles it when the
+  lead did not. Checking first saves that work. A race may not reproduce on the first mutation run. A
+  timeout proves nothing about a mutation, which is why it counts only on its target assertion, and
+  one run under load.
 - **`rm`, `cd ~/...`, heredocs and `.age`.** Claude Code refuses, even in bypass mode, a Bash
   command whose `rm` it cannot check, a heredoc, zsh-only syntax it cannot parse (a lead's
   test-list loop was refused on `${(s:,:)…}`), an inline `deno eval '…'` script whose quoting it

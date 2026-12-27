@@ -157,7 +157,7 @@ or `preact-components` type.
 - Brief every reviewer and design reviewer to judge the diff only, never waiting on or
   reporting CI. Give every reviewer of the whole PR the Facts checked block, to compare with the PR
   body's Facts block (a fact missing there or contradicting the brief or the diff, and a PR body
-  claim with no facts line, are false claims; a reading that changes by the minute and a command
+  claim with no facts line, are wording to fix; a reading that changes by the minute and a command
   that runs for minutes are not rerun), and the "Tests to run" list, never the whole suite. A
   re-review whose only change is a merge of `origin/main` runs only the tests covering the files the
   merge changed.
