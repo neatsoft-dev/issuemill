@@ -65,6 +65,17 @@ Deno.test(`a missing accounts folder lists as empty, a real one lists its names`
   })
 })
 
+Deno.test(`the run files port removes a folder with all it holds, and a missing one is no error`, async () => {
+  await inTempDir(async (dir) => {
+    await Deno.mkdir(join(dir, `notes`, `bodies`), { recursive: true })
+    await Deno.writeTextFile(join(dir, `notes`, `bodies`, `pr.md`), `In short`)
+    await Deno.writeTextFile(join(dir, `prompt.md`), `brief`)
+    await hostFiles.removeDir(join(dir, `notes`))
+    await hostFiles.removeDir(join(dir, `notes`))
+    expect(await hostFiles.list(dir)).toEqual([`prompt.md`])
+  })
+})
+
 Deno.test(`the run files port lists a real folder's names and a missing one as empty`, async () => {
   await inTempDir(async (dir) => {
     expect(await hostFiles.list(join(dir, `missing`))).toEqual([])

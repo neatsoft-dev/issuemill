@@ -36,6 +36,7 @@ export const FACT_ENV_NAMES = [
   `TMPDIR`,
   `XDG_RUNTIME_DIR`,
   `DENO_DIR`,
+  `AGENT_RUN_NOTES`,
 ] as const
 
 /** The {@link FACT_ENV_NAMES} that `get` finds set; an unset one is left out, not empty. */

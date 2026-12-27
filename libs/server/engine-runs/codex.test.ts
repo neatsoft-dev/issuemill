@@ -561,6 +561,7 @@ Deno.test(`a run's environment holds its CODEX_HOME and the gh shim, and no host
   // Only the kept set reaches codex: no other host variable, whatever its name.
   expect(Object.keys(env).sort()).toEqual([
     `AGENT_RUN_ID`,
+    `AGENT_RUN_NOTES`,
     `CODEX_HOME`,
     `DENO_JOBS`,
     `ENGINE_RUN_ID`,

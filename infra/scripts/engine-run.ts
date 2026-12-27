@@ -131,6 +131,9 @@ export const hostFiles: RunFilesPort & {
   async remove(path) {
     await rm(path, { force: true })
   },
+  async removeDir(path) {
+    await rm(path, { recursive: true, force: true })
+  },
   list: (dir) => hostAccountFiles.list(dir),
   async readText(path, max) {
     const bytes = await this.readFrom(path, 0, max + 1)

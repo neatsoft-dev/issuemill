@@ -185,7 +185,8 @@ The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR`, `ENGINE_ENV_FILE`, `DENO_
 `ENGINE_ACCOUNTS_FILE` on its command line;
 the database login stays in the env file, so it never shows in `systemctl status`. `claude` gets
 only `PATH`, `HOME`, `USER`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` (the kept
-variables), `DENO_JOBS`, CI's locale and the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`.
+variables), `DENO_JOBS`, CI's locale, the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`,
+and its notes folder, `AGENT_RUN_NOTES`.
 A read run's `claude` also gets `DB_HOST` and `DB_PORT` when they are set, so its engine tasks, such as
 `deno task engine:lesson`, reach the database. A write run never gets them: it runs the
 repository's integration tests, and the engine's address would aim them at its Postgres. A
@@ -478,10 +479,10 @@ an output (`libs/server/engine-queue/facts.ts`). The lead brief calls the script
 live checkout, as `engine-facts`.
 
 ```sh
-deno task engine:facts 603 ~/notes/facts-603.txt --worktree /srv/code/worktrees/issuemill/feat/x
+deno task engine:facts 603 $AGENT_RUN_NOTES/facts --worktree /srv/code/worktrees/issuemill/feat/x
 ```
 
-The facts file is the lead's own, outside every worktree: one `name: command` per line, the name
+The facts file is the lead's own, in its run's notes folder: one `name: command` per line, the name
 before the first colon followed by a space or tab, so a name may hold a colon
 (`hooks:install task`); blank lines and lines starting with `#` are skipped. A command starting with
 `! `, as in a shell, says that a non-zero exit or empty output is expected; the written block shows
@@ -508,7 +509,7 @@ slot can evict one another. Delete the file for the PR number modulo 16 to force
 The command runs each needed fact in the worktree (`--worktree`, else the folder it was called from), one
 at a time, each killed after 180 seconds with its whole process group (a pipe inside `bash -c`
 included). A fact command gets only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
-`XDG_RUNTIME_DIR` and `DENO_DIR`, each when the engine has it set, never the engine's own
+`XDG_RUNTIME_DIR`, `DENO_DIR` and `AGENT_RUN_NOTES`, each when the engine has it set, never the engine's own
 environment (its `.env` secrets). The command writes its name, command, status and output between `<!-- facts -->` and
 `<!-- /facts -->` in the PR body with `gh pr edit --body-file`. The status is `exit <n>`, `timed
 out after 180 s`, `killed by <signal>` or `did not start: <why>`. The output is stripped of terminal
@@ -889,8 +890,12 @@ Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.j
 `stderr.log` (all 600), `image.webp` (600) for a chat question with an image, `stop` once a graceful stop is pending or the handoff advice or the
 wrap-up request was written, `messages/` (700) once a message was written, holding one file (600)
 per message, `<message id>.msg` while it waits for the lead's next tool call and `<message id>.read`
-once shown, and `compose/` once
-the docker shim labelled a Compose project.
+once shown, `compose/` once
+the docker shim labelled a Compose project, and `notes/` (700) while the run lasts. The agent keeps
+its facts file, drafts and logs in `notes/`, whose path is in `AGENT_RUN_NOTES`, so they never pile
+up among the owner's repositories. `finish` deletes it with all it holds; a run that takes over a
+pull request rebuilds its facts file from the Facts block in the body, and redoes
+any check whose log is gone.
 
 In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and
 never the `engine_*` tables, which the [mirror](engine-mirror.md) and the

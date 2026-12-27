@@ -69,6 +69,7 @@ import {
   HANDOFF_MIN_DEADLINE_SEC,
   INGEST_POLL_MS,
   KEPT_ENV,
+  notesDir,
   type Run,
   RUN_LOCALE,
   RunEventKind,
@@ -444,6 +445,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     try {
       await deps.files.makePrivateDir(deps.runsDir)
       await deps.files.makePrivateDir(paths.dir)
+      await deps.files.makePrivateDir(paths.notes)
       if (isolated) await deps.files.makePrivateDir(cwd)
       await deps.files.writePrivate(paths.prompt, brief)
       if (input.image) await deps.files.writePrivate(paths.image, input.image)
@@ -710,7 +712,7 @@ export async function supervise(
 /**
  * A Codex batch reader gets just PATH, locale and its sign-in. Other agents get the kept
  * variables of the engine's own environment, a read run's
- * extras ({@link readRunEnv}), the locale, the run's id, the agent's sign-in and its own variables
+ * extras ({@link readRunEnv}), the locale, the run's id, its notes folder, the agent's sign-in and its own variables
  * for the run's `paths` (`Agent.runEnv`). Nothing else of
  * the engine's environment reaches the child, so neither an API key nor another account's sign-in
  * the host may hold (`OPENAI_API_KEY`, `CODEX_API_KEY`, `ANTHROPIC_API_KEY`) ever does: the only
@@ -736,6 +738,7 @@ export function childEnv(
     ...RUN_LOCALE,
     DENO_JOBS: denoJobs(env),
     ...runIdEnv(run.id),
+    AGENT_RUN_NOTES: notesDir(paths.dir),
     ...agent.signInEnv(signIn),
     ...agent.runEnv?.(paths),
   }
@@ -1207,6 +1210,9 @@ export async function finish(
     }
   }
   await deps.files.remove(paths.stopFlag).catch(() => {})
+  await deps.files.removeDir(paths.notes).catch((error) =>
+    deps.log(`finish: the notes of ${id} were not deleted: ${(error as Error).message}`)
+  )
   const closed = STATUS_NAMES[(await getRun(deps.sql, id))!.status]
   return ok({
     id,

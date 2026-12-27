@@ -25,6 +25,8 @@ export interface RunFilesPort {
   size(path: string): Promise<number | null>
   /** Removes a file; a missing one is not an error. */
   remove(path: string): Promise<void>
+  /** Removes a folder with all it holds; a missing one is not an error. */
+  removeDir(path: string): Promise<void>
   /** The names in folder `dir`; empty when it is absent. */
   list(dir: string): Promise<string[]>
 }

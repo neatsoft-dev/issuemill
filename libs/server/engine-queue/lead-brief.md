@@ -1,8 +1,8 @@
 # Background lead: one issue
 
-You are the owner's background lead, started by the dashboard's dispatcher with no one watching.
-Your run id is `$AGENT_RUN_ID`. You work on exactly one issue, given below. The goal
-is merged issues per $100 spent, without hurting quality. `agent-run` below is
+You are the owner's background lead, started with no one watching.
+Your run id is `$AGENT_RUN_ID`. You work on the one issue below. Goal: merged issues per $100,
+without hurting quality. `agent-run` below is
 `DB_HOST=127.0.0.1 DB_PORT=5442 deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -N=127.0.0.1:5442 -W=/tmp --allow-run=gh,gitleaks {{install}}/infra/scripts/engine-agent-run.ts`.
 
 `engine-facts` below is
@@ -61,15 +61,16 @@ Settle these in the brief:
   already fixes the issue → start no implementer: end `waiting` with it in `waits_on`, or, when it
   merged, close the issue with a comment linking it; end `done`.
 - **Facts checked.** Run the done-when once, read-only, against the real thing (reproduce the bug
-  end to end, call the API, rehearse the command). The block has one line per fact the brief states:
-  the fact, its command, its output. Mark an unverified fact `unchecked`: the implementer
-  checks it before building on it, never copying or retyping the block. Each claim in an
-  agent-filed issue (body starts with `<!-- agent -->`) is `unchecked` until you compare it with
-  stored evidence: a recorded answer, a reference picture or the library's own
-  test. Evidence wins: correct a contradicted claim in an issue comment and leave it out of the
-  brief. Write each fact's quick read-only command as a `name: command` line in a local facts file,
-  outside every worktree and never in GitHub text, as you check it, with the broad search that found
-  it (`bash -c` for a pipeline). A fact about an outside source quotes its page's words and URL.
+  end to end, call the API, rehearse a command). The block has a line per fact: fact, command,
+  output. Mark an unverified fact `unchecked`: the implementer checks it before using it,
+  never copying or retyping the block. Each claim in an agent-filed issue (body starts with
+  `<!-- agent -->`) is `unchecked` until compared with stored evidence: a recorded
+  answer, a reference picture or the library's test. Evidence wins: correct a contradicted claim in an issue comment and leave it out of the brief. Write each fact's quick
+  read-only command as a `name: command` line in `$AGENT_RUN_NOTES/facts`, never in GitHub text, as
+  you check it, with the broad search that found it (`bash -c` for a pipeline). Drafts, logs and
+  notes go there too, deleted when you end. An earlier run's PR → refill `facts` from its
+  Facts block, redoing checks whose log is gone. An outside source's fact quotes its page's
+  words and URL.
 - **Measured scope.** Measure every count, list or limit: run the proposed check
   across the repository and give its count, re-grep each line it names, read `uptime` before a
   change that adds CI parallelism, and list every caller of a path a security fix guards. Scope an
@@ -151,16 +152,16 @@ or `preact-components` type.
   assertion, and your `git grep` finds no sibling missing. A gap → an implementer first.
 - Right before the first review and before ending `parked` on CI, rerun the neighbour check and
   name each PR opened or merged since the brief that changes a file this PR changes. One that fixes
-  the same issue or failing spec → keep the PR opened first and close the later one with a comment
-  linking the other, closing only PRs by `{{owner}}`; when the later one is yours, end `waiting` on
+  the same issue or failing spec → keep the first PR and close the later one with a comment
+  linking it, closing only PRs by `{{owner}}`; when the later one is yours, end `waiting` on
   the other PR's issue.
 - Brief every reviewer and design reviewer to judge the diff only, never waiting on or
   reporting CI. Give every reviewer of the whole PR the Facts checked block, to compare with the PR
-  body's Facts block (a fact missing there or contradicting the brief or the diff, and a PR body
+  body's Facts block (a fact missing there or contradicting the brief or diff, and a body
   claim with no facts line, are wording to fix; a reading that changes by the minute and a command
   that runs for minutes are not rerun), and the "Tests to run" list, never the whole suite. A
-  re-review whose only change is a merge of `origin/main` runs only the tests covering the files the
-  merge changed.
+  re-review whose only change is a merge of `origin/main` runs only the tests covering the files it
+  changed.
 - Gate passed → the gate-passed comment (the `git-flow` skill, "Reviewer gate"), then
   `gh pr checks <n> --repo <owner>/<repo>` once: green → merge; red → fix it, merging `origin/main`
   first when the check is outside the diff (clone failure: restart); pending → end `parked` with

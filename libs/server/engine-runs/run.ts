@@ -210,6 +210,14 @@ export function runDir(runsDir: string, id: string): string {
   return `${runsDir}/${id}`
 }
 
+/**
+ * The folder in a run's folder `dir` for what its agent writes for itself (the facts file, drafts,
+ * logs). The agent reads the path from `AGENT_RUN_NOTES`, and `finish` deletes the folder.
+ */
+export function notesDir(dir: string): string {
+  return `${dir}/notes`
+}
+
 /** The files of one run, inside {@link runDir}. */
 export function runFiles(runsDir: string, id: string) {
   const dir = runDir(runsDir, id)
@@ -232,5 +240,6 @@ export function runFiles(runsDir: string, id: string) {
      * agent, then `<event id>.read`.
      */
     messages: `${dir}/messages`,
+    notes: notesDir(dir),
   }
 }

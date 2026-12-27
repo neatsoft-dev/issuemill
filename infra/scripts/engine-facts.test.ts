@@ -52,7 +52,7 @@ Deno.test(`an allowlisted name unset in the parent is absent, not an empty strin
   expect(factEnv((name) => (name === `PATH` ? `` : undefined))).toEqual({ PATH: `` })
 })
 
-Deno.test(`the allowlist names PATH, HOME, LANG, LC_ALL, USER, TMPDIR, XDG_RUNTIME_DIR and DENO_DIR`, () => {
+Deno.test(`the allowlist names PATH, HOME, LANG, LC_ALL, USER, TMPDIR, XDG_RUNTIME_DIR, DENO_DIR and AGENT_RUN_NOTES`, () => {
   expect([...FACT_ENV_NAMES]).toEqual([
     `HOME`,
     `PATH`,
@@ -62,5 +62,6 @@ Deno.test(`the allowlist names PATH, HOME, LANG, LC_ALL, USER, TMPDIR, XDG_RUNTI
     `TMPDIR`,
     `XDG_RUNTIME_DIR`,
     `DENO_DIR`,
+    `AGENT_RUN_NOTES`,
   ])
 })

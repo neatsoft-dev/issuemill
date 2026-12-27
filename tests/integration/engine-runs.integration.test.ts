@@ -499,6 +499,40 @@ Deno.test(`the unit and claude get the run id as both ENGINE_RUN_ID and AGENT_RU
   })
 })
 
+Deno.test(`a run writes its notes in one folder of its own, and finish deletes it with all it holds`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const other = `${RUNS_DIR}/another-run/notes/facts`
+    const notes = `${RUNS_DIR}/${id}/notes`
+    expect(w.files.modes.get(notes)).toBe(0o700)
+    await supervise(w.deps, id)
+    expect(w.childEnvs[0].AGENT_RUN_NOTES).toBe(notes)
+    w.files.append(`${notes}/facts`, `head: git log -1\n`)
+    w.files.append(`${notes}/bodies/pr.md`, `In short\n`)
+    w.files.append(other, `head: git log -1\n`)
+    await finish(w.deps, id)
+    expect([...w.files.files.keys()].filter((path) => path.startsWith(notes))).toEqual([])
+    expect(w.files.text(other)).toBeDefined()
+    expect(w.files.text(`${RUNS_DIR}/${id}/prompt.md`)).toBeDefined()
+  })
+})
+
+Deno.test(`notes that cannot be deleted are logged and the run still closes`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const logged: string[] = []
+    const deps = {
+      ...w.deps,
+      files: { ...w.files, removeDir: () => Promise.reject(new Error(`disk is read-only`)) },
+      log: (line: string) => logged.push(line),
+    }
+    expect((await finish(deps, id)).body.success).toBe(true)
+    expect(logged.join(`\n`)).toContain(`disk is read-only`)
+  })
+})
+
 /** `claude`'s environment for a run of `input`, the supervisor holding `db` as its env. */
 async function childEnvWithDb(
   sql: postgres.Sql,
@@ -3391,6 +3425,7 @@ Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX
     // Only the kept set reaches codex: no host variable, whatever its name.
     expect(Object.keys(w.childEnvs[0]).sort()).toEqual([
       `AGENT_RUN_ID`,
+      `AGENT_RUN_NOTES`,
       `CODEX_HOME`,
       `DENO_JOBS`,
       `ENGINE_RUN_ID`,
