@@ -1624,10 +1624,10 @@ pipeline itself instead of redelivering, and spends no lead run on it. Woodpecke
 that starts a pull request pipeline for a head, so merge on green edits the PR's body
 (`triggerPipeline`, `github.ts`): it keeps one hidden line, `<!-- ci-trigger <head> -->`, replacing
 an earlier head's, and removes the line when it already names this head, since GitHub sends its
-`edited` webhook only when the body changes. On that webhook Woodpecker runs a
-`pull_request_metadata` pipeline on the same head. It reports as `ci/woodpecker/pr/*`, the
-required checks, only on an installation whose status format maps `pull_request_metadata` to `pr`
-and whose workflows run on that event, as this one's do. Each head is triggered once: its
+`edited` webhook only when the body changes. On this repository the edit runs
+[`ready.yml`](woodpecker-ci-setup.md), a request for full checks. The dispatcher restarts
+the head's WIP push if no full checks exist, or the request itself if the push is missing.
+The request alone never counts as a full check. Each head is triggered once: its
 `ci_red_heads` row (act 10) is written before the edit, and an edit that fails gives the row back,
 so a later sweep tries again. A trigger gives the pending clock (act 7, below) back. A queued
 Woodpecker pipeline posts its pending statuses at once, so a head still missing its pipeline 15

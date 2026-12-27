@@ -417,7 +417,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
       mains: {
         repos: () => watchedRepos(sql, install().owner),
-        read: hostMainPipeline(async (repo) => {
+        read: hostMainPipeline(tick.github, async (repo) => {
           const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
           if (!rule?.merging || !rule.mergeAll) return
           const tip = await tick.github.defaultTip(repo)

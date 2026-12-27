@@ -7,13 +7,8 @@
 # ci.yml alone. The nightly run takes the slow steps, `e2e-full` and the full Lighthouse run; a
 # pull request and a tag skip `e2e-full`.
 #
-# A pull request whose title starts with `[WIP]` runs wip.yml instead, and neither this workflow
-# nor ci.yml. The filter below is ci.yml's (the top of ci.yml says how it works): a title edit that
-# drops `[WIP]` is a `pull_request_metadata` event, so every step that runs on `pull_request` has a
-# twin condition for it. The repository is private, so GitHub offers no branch protection on it:
-# the merge rule in AGENTS.md ("Merging") requires both `ci/woodpecker/pr/ci` and
-# `ci/woodpecker/pr/ci-browser` green on the head, so a commit pushed while the title starts with
-# `[WIP]` does not merge.
+# The PR filters match ci.yml. The first [WIP] push runs wip.yml. A restart of
+# that push runs both full workflows, as does a restart of a ready request.
 #
 # Woodpecker runs the steps in stages: a step starts only when every step of the stage before has
 # ended, not only the ones it depends on. Steps that must run one after another in the shared
@@ -33,16 +28,12 @@
 
 when:
   - event: pull_request
-    evaluate: 'not (CI_COMMIT_MESSAGE startsWith "[WIP]")'
-  # `CI_PIPELINE_EVENT_REASON` joins the reasons with commas; GitHub sends one per event.
+    evaluate: 'not (CI_COMMIT_MESSAGE startsWith "[WIP]" && CI_PIPELINE_PARENT in ["0"])'
+  # A manual retry of a ready request also runs both full workflows.
   - event: pull_request_metadata
     evaluate: >-
       CI_PIPELINE_EVENT_REASON contains "edited" && not (CI_COMMIT_MESSAGE startsWith "[WIP]") &&
-      not (CI_PREV_COMMIT_SHA == CI_COMMIT_SHA && CI_PREV_COMMIT_REF == CI_COMMIT_REF &&
-      CI_PREV_COMMIT_REFSPEC == CI_COMMIT_REFSPEC &&
-      CI_PREV_PIPELINE_EVENT in ["pull_request", "pull_request_metadata"] &&
-      CI_PREV_PIPELINE_STATUS in ["pending", "running", "success"] &&
-      not (CI_PREV_COMMIT_MESSAGE startsWith "[WIP]"))
+      not (CI_PIPELINE_PARENT in ["0"])
   - event: tag
   - event: cron
 

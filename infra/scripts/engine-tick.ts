@@ -14,10 +14,12 @@ import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/pro
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import {
+  checkRequests,
   type CiPipelines,
   type ConditionHost,
   type ConditionReads,
   ghCli,
+  type GitHub,
   hostCiPipelines,
   hostConditions,
   type LoadSignals,
@@ -85,9 +87,13 @@ export const hostTagPipeline = () => {
 }
 
 /** This host's read of the newest push pipeline on a repository's main, for the dispatcher. */
-export const hostMainPipeline = (trialTip: (repo: string) => Promise<string | undefined>) => {
+export const hostMainPipeline = (
+  github: GitHub,
+  trialTip: (repo: string) => Promise<string | undefined>,
+) => {
   const host = conditionHost()
-  return (repo: string) => mainPipeline(host, repo, trialTip)
+  const requests = checkRequests(host, github)
+  return (repo: string) => mainPipeline(host, repo, trialTip, requests)
 }
 
 /** This host's Woodpecker, for merge on green's red pipelines in the dispatcher. */

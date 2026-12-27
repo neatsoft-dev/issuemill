@@ -1899,3 +1899,20 @@ Deno.test(`a running woodpecker workflow is an active full run that cleanup neve
   expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual([])
   expect(calls.filter(({ init }) => init?.method === `POST`)).toEqual([])
 })
+
+Deno.test(`#2572 a ready request does not count as a running full check`, async () => {
+  const commit = `a`.repeat(40)
+  const request = {
+    number: 2,
+    commit,
+    ref: `refs/pull/5/merge`,
+    event: `pull_request_metadata`,
+    status: `running`,
+    workflows: [{ name: `ready`, state: `running` }],
+  }
+  const { ci } = host((url) => {
+    if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+    return Response.json(url.endsWith(`/2`) ? request : [request])
+  })
+  expect(await ci.activeFull(REPO, 5, commit)).toBe(false)
+})

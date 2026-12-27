@@ -1114,6 +1114,13 @@ Deno.test(`a head with only wip checks does not merge`, () => {
   held({ statusCheckRollup: [status(`ci/woodpecker/pr/wip`)] }, `only its wip check ran`)
 })
 
+Deno.test(`#2572 a request for checks cannot authorize a merge`, () => {
+  const request = status(`ci/woodpecker/pr/ready`)
+  for (const statuses of [[request], [status(`ci/woodpecker/pr/wip`), request]]) {
+    expect(checksHold(statuses, MERGING)).toBe(`only its wip check ran`)
+  }
+})
+
 const RED_WIP = { ...status(`ci/woodpecker/pr/wip`, `FAILURE`), targetUrl: pipelineUrl(40) }
 
 Deno.test(`#1454 a failed wip beside green full checks blocks the merge`, async () => {

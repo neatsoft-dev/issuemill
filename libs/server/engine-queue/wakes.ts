@@ -20,6 +20,7 @@ import { stringList } from "@server/engine-overview/json.ts"
 import { escape, install } from "@server/engine-settings/install.ts"
 import { handoffWith } from "./answered.ts"
 import { newItem, READ_POOL, type Rows } from "./build.ts"
+import type { GitHub } from "./github.ts"
 import { LandingKind, type LandingWrite, landOnItem } from "./landed.ts"
 import { CI_TIMEOUT_MS, ciTokenOf, type SignalHost } from "./load-hold.ts"
 import { finishesMerge, type MergeRuns, QueueStatus } from "./queue.ts"
@@ -86,7 +87,7 @@ const REPLACED = [`killed`, `skipped`]
 /** The most pages {@link pipelinesMet} reads for one entry: 500 pipelines. */
 export const PIPELINE_PAGES = 10
 /** The part of Woodpecker's repository lookup read. */
-export const PipelineRepo = type({ id: `number.integer` })
+export const PipelineRepo = type({ id: `number.integer`, "full_name?": `string` })
 /** The part of a page of Woodpecker's pipeline list read. */
 export const PipelinePage = type({
   "commit?": `string`,
@@ -514,11 +515,11 @@ async function releaseUnfinished(
  * Runs `read` over the distinct `keys`, {@link READ_POOL} at a time; a read that throws is
  * `fallback`.
  */
-async function readAll<T>(
-  keys: ReadonlySet<string>,
-  read: (key: string) => Promise<T>,
+async function readAll<K, T>(
+  keys: ReadonlySet<K>,
+  read: (key: K) => Promise<T>,
   fallback: T,
-): Promise<Map<string, T>> {
+): Promise<Map<K, T>> {
   const pairs = pooledMap(READ_POOL, keys, async (key) => {
     const value = await read(key).catch(() => fallback)
     return [key, value] as const
@@ -850,12 +851,16 @@ export async function mainPipeline(
   host: ConditionHost,
   repo: string,
   trialTip?: (repo: string) => Promise<string | undefined>,
+  requests?: ReturnType<typeof checkRequests>,
 ): Promise<MainPipeline | null> {
   try {
     const token = await tokenOf(host)
     if (!token) return null
     const found = await pipelineRepo(host, token, repo)
     if (found instanceof type.errors) return null
+    if (requests && found.full_name === `${install().owner}/issuemill`) {
+      await requests(repo, found.id, token).catch(() => {})
+    }
     const path = `repos/${found.id}/pipelines?event=push&branch=main&perPage=10`
     const list = PipelinePage(await woodpecker(host, token, path))
     if (list instanceof type.errors) return null
@@ -885,5 +890,88 @@ export async function mainPipeline(
     return newest?.status ? { number: newest.number, status: newest.status } : null
   } catch {
     return null
+  }
+}
+
+// Woodpecker lists a pipeline before it has loaded its configuration and saved the workflows.
+const Built = type({ status: `string`, workflows: `unknown[] > 0` })
+const Edit = type({
+  event: "'pull_request_metadata'",
+  ref: /^refs\/pull\/[1-9]\d*\/(head|merge)$/,
+  number: `number.integer > 0`,
+  commit: /^[a-f0-9]{40}$/,
+  refspec: `string`,
+  author: `string`,
+  status: "'success' | 'pending' | 'running'",
+  workflows: [{ name: "'ready'" }],
+})
+const Push = type({
+  event: "'pull_request'",
+  number: `number.integer > 0`,
+  ref: `string`,
+  commit: `string`,
+  refspec: `string`,
+  author: `string`,
+  workflows: [{ name: "'wip'" }],
+})
+
+/**
+ * An edit cannot tell us whether a full run exists. Inspect the latest push to that PR head.
+ * Prefer restarting the WIP push because another edit cannot cancel a push. When Woodpecker
+ * missed the push, restart the request instead. The dispatcher serializes polls and rechecks
+ * history on startup. A failed read or restart leaves that request for the next poll.
+ */
+export function checkRequests(
+  host: ConditionHost,
+  github: Pick<GitHub, `mergeView`>,
+) {
+  let seen = new Set<number>()
+  return async (repo: string, id: number, token: string) => {
+    const base = `repos/${id}/pipelines`
+    const get = (suffix: string) => woodpecker(host, token, base + suffix)
+    const edits = PipelinePage(await get(`?event=pull_request_metadata&branch=main&perPage=50`))
+    if (edits instanceof type.errors) return
+    const recent = new Set(
+      edits.filter((row) => row.event === `pull_request_metadata`).map((row) => row.number),
+    )
+    const done = await readAll(recent, async (number) => {
+      if (seen.has(number)) return true
+      const detail = await get(`/${number}`)
+      if (!Built.allows(detail) || detail.status === `created`) return false
+      const edit = Edit(detail)
+      if (
+        edit instanceof type.errors || edit.number !== number || edit.author !== install().owner
+      ) {
+        return true
+      }
+      const runs = PipelinePage(await get(`?ref=${encodeURIComponent(edit.ref)}&perPage=50`))
+      if (runs instanceof type.errors) return false
+      const match = runs.filter((run) => run.ref === edit.ref && run.commit === edit.commit)
+        .sort((a, b) => b.number - a.number)
+      if (match[0]?.number !== edit.number) return true
+      const source = match.find((run) => run.event === `pull_request`)
+      if (source) {
+        const prior = await get(`/${source.number}`)
+        if (!Built.allows(prior) || prior.status === `created`) return false
+        const push = Push(prior)
+        if (
+          push instanceof type.errors || push.author !== edit.author || push.ref !== edit.ref ||
+          push.commit !== edit.commit || push.number !== source.number ||
+          push.refspec !== edit.refspec
+        ) return true
+      }
+      const view = await github.mergeView(`${repo}#${edit.ref.split(`/`)[2]}`)
+      if (
+        view.author?.login !== install().owner || view.isCrossRepository ||
+        view.state !== `OPEN` || view.isDraft || view.title.startsWith(`[WIP]`) ||
+        view.headRefOid !== edit.commit ||
+        `${view.headRefName}:${view.baseRefName}` !== edit.refspec ||
+        view.statusCheckRollup?.some(({ context }) =>
+          context === `ci/woodpecker/pr/ci` || context === `ci/woodpecker/pr/ci-browser`
+        )
+      ) return true
+      return !!await woodpecker(host, token, `${base}/${source?.number ?? edit.number}`, `POST`)
+    }, false)
+    seen = new Set([...recent].filter((number) => done.get(number)))
   }
 }

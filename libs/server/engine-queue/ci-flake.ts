@@ -644,7 +644,7 @@ const PullPipeline = type({
 export interface CiPipelines {
   /**
    * A running full workflow wins over queued ones on this PR head. Fall back to pipeline
-   * status when neither is visible. Every workflow but `wip` counts as full here, whatever a
+   * status when neither is visible. Every workflow but `wip` and `ready` counts as full here, whatever a
    * repository calls it. Return false when none is active, null on a failed read.
    */
   activeFull(repo: string, pr: number, head: string): Promise<`running` | `pending` | false | null>
@@ -727,7 +727,7 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
         const flows = run.workflows ?? []
         // Cleanup cancels pipelines, so it takes only the workflow names it knows as full.
         const workflows = flows.filter(({ name }) =>
-          cleanup ? name === `ci` || name === `ci-browser` : name !== `wip`
+          cleanup ? name === `ci` || name === `ci-browser` : name !== `wip` && name !== `ready`
         )
         if (workflows.length) {
           if (active(run.status)) {

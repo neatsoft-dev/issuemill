@@ -23,20 +23,19 @@ A pull request whose title starts with `[WIP]` runs `.woodpecker/wip.yml` instea
 `secrets` only, reported as `ci/woodpecker/pr/wip`. It shares `ci.yml`'s setup and secrets scan
 and skips dependency installation and `deno task check` only when Git proves the PR head is a
 single empty commit directly on its merge base with the target. A missing base or failed comparison
-runs both commands. The secret scan always runs. Removing `[WIP]` from the title
-starts `ci.yml` and `ci-browser.yml` without a new push (Woodpecker's `pull_request_metadata`
-event with the reason `edited`), and every later push runs them too. A commit pushed while the
-title starts with `[WIP]` has neither `ci/woodpecker/pr/ci` nor `ci/woodpecker/pr/ci-browser`. The
-repository is private, so GitHub offers no branch protection on it (the API answers 403, "Upgrade
-to GitHub Pro"): only the merge rule in [AGENTS.md](../AGENTS.md#merging), which waits for both
-statuses to be green, keeps such a commit from merging. Agents follow it; GitHub does not enforce
-it. Putting `[WIP]` back without a push runs nothing and keeps the earlier statuses.
-For title and body edits, both workflows skip a duplicate when the
-previous pipeline on the target branch covers the same PR ref, refspec and commit and is pending,
-running or green with a ready title. An intervening pipeline can hide that match. A successful
-`pull_request` on that same head and target also lets the edit reuse `check` even after a WIP run
-if Git confirms the last commit changed the tree. This keeps an empty claim from replacing a check.
-Both required statuses still come from the full run.
+runs both commands. The secret scan always runs.
+
+Removing `[WIP]` sends the same `edited` event as fixing a typo. Both run `ready.yml`,
+which records the request without cloning the repository. The dispatcher's main watch looks
+up the latest push to that PR head. After checking the live PR, it restarts the WIP push
+to run `ci.yml` and `ci-browser.yml` unless full checks already exist. A later edit cannot
+cancel a push. A new push with a ready title runs both workflows directly.
+
+If Woodpecker missed the push, the dispatcher restarts the request itself. When the dispatcher
+is paused or offline, restart the WIP push in Woodpecker after dropping `[WIP]` to start both
+checks. Restart a failed or cancelled full run there to try again. The merge rule in
+[AGENTS.md](../AGENTS.md#merging) still requires both `ci/woodpecker/pr/ci` and
+`ci/woodpecker/pr/ci-browser` green on the head.
 
 ```
 ci.yml (Postgres and Valkey)                ci-browser.yml (Postgres and two Valkey services)

@@ -749,67 +749,39 @@ Deno.test(`the metadata interpreter rejects unknown variables and unsupported sy
   }
 })
 
-Deno.test(`only ready PRs and edits without a matching live or green full run start full CI`, async () => {
-  const ready = {
-    CI_PIPELINE_EVENT_REASON: `edited`,
+Deno.test(`#2572 edits request checks but never start another full run themselves`, async () => {
+  const initial = {
+    CI_PIPELINE_PARENT: `0`,
     CI_COMMIT_MESSAGE: `Ready`,
-    CI_COMMIT_SHA: `head`,
-    CI_COMMIT_REF: `pr`,
-    CI_COMMIT_REFSPEC: `target`,
-    CI_PREV_COMMIT_SHA: `head`,
-    CI_PREV_COMMIT_REF: `pr`,
-    CI_PREV_COMMIT_REFSPEC: `target`,
-    CI_PREV_COMMIT_MESSAGE: `Earlier`,
-    CI_PREV_PIPELINE_EVENT: `pull_request`,
-    CI_PREV_PIPELINE_STATUS: `success`,
+    CI_PIPELINE_EVENT_REASON: `edited`,
   }
+  const wip = { ...initial, CI_COMMIT_MESSAGE: `[WIP] Draft` }
+  const retry = { ...initial, CI_PIPELINE_PARENT: `21` }
+  const promote = { ...wip, CI_PIPELINE_PARENT: `21` }
   for (const path of [CI, BROWSER]) {
-    const filters = list((await workflow(path)).when).filter(({ event }) =>
-      `${event}`.startsWith(`pull_request`)
-    )
+    const filters = list((await workflow(path)).when)
+    const pull = filters.find(({ event }) => event === `pull_request`)?.evaluate
     const edit = filters.find(({ event }) => event === `pull_request_metadata`)?.evaluate
-    if (!edit) throw new Error(`${path} needs a pull_request_metadata filter`)
-    expect(filters).toEqual([
-      { event: `pull_request`, evaluate: `not (CI_COMMIT_MESSAGE startsWith "[WIP]")` },
-      { event: `pull_request_metadata`, evaluate: edit },
-    ])
-    const check = (changes: Partial<typeof ready>, run: boolean) => {
-      expect({ path, changes, run: evaluates(edit, { ...ready, ...changes }) }).toEqual({
-        path,
-        changes,
-        run,
-      })
-    }
-    check({ CI_PIPELINE_EVENT_REASON: `labeled,edited`, CI_PREV_PIPELINE_EVENT: `` }, true)
-    check({ CI_COMMIT_MESSAGE: `Remove [WIP]`, CI_PREV_PIPELINE_EVENT: `` }, true)
-    check({ CI_PREV_COMMIT_MESSAGE: `Remove [WIP]` }, false)
-    check({ CI_PIPELINE_EVENT_REASON: `labeled`, CI_PREV_PIPELINE_EVENT: `` }, false)
-    check({ CI_COMMIT_MESSAGE: `[WIP] Draft`, CI_PREV_PIPELINE_EVENT: `` }, false)
-    check({
-      CI_PREV_PIPELINE_EVENT: ``,
-      CI_PREV_PIPELINE_STATUS: ``,
-      CI_PREV_COMMIT_SHA: ``,
-      CI_PREV_COMMIT_REF: ``,
-      CI_PREV_COMMIT_REFSPEC: ``,
-      CI_PREV_COMMIT_MESSAGE: ``,
-    }, true)
-    for (const event of [`pull_request`, `pull_request_metadata`]) {
-      for (const status of [`pending`, `running`, `success`, `failure`, `canceled`]) {
-        check(
-          { CI_PREV_PIPELINE_EVENT: event, CI_PREV_PIPELINE_STATUS: status },
-          status === `failure` || status === `canceled`,
-        )
-      }
-    }
-    check({ CI_PREV_PIPELINE_EVENT: `push` }, true)
-    check({ CI_PREV_COMMIT_MESSAGE: `[WIP] Draft` }, true)
-    check({ CI_PREV_COMMIT_SHA: `other` }, true)
-    check({ CI_PREV_COMMIT_REF: `other` }, true)
-    check({ CI_PREV_COMMIT_REFSPEC: `other` }, true)
+    if (!pull || !edit) throw new Error(`${path} needs both PR filters`)
+    expect(evaluates(pull, initial)).toBe(true)
+    expect(evaluates(pull, wip)).toBe(false)
+    expect(evaluates(pull, promote)).toBe(true)
+    expect(evaluates(pull, retry)).toBe(true)
+    expect(evaluates(edit, initial)).toBe(false)
+    expect(evaluates(edit, retry)).toBe(true)
+    expect(evaluates(edit, promote)).toBe(false)
   }
-  expect((await workflow(WIP)).when).toEqual([
-    { event: `pull_request`, evaluate: `CI_COMMIT_MESSAGE startsWith "[WIP]"` },
-  ])
+  const light = list((await workflow(WIP)).when)
+  expect(light.map(({ event }) => event)).toEqual([`pull_request`])
+  expect(evaluates(light[0].evaluate!, wip)).toBe(true)
+  expect(evaluates(light[0].evaluate!, promote)).toBe(false)
+  const ready = list((await workflow(`.woodpecker/ready.yml`)).when)
+  expect(ready.map(({ event }) => event)).toEqual([`pull_request_metadata`])
+  const ask = (env: typeof initial) => evaluates(ready[0].evaluate!, env)
+  expect(ask(initial)).toBe(true)
+  expect(ask(wip)).toBe(false)
+  expect(ask(retry)).toBe(false)
+  expect(ask({ ...initial, CI_PIPELINE_EVENT_REASON: `labeled` })).toBe(false)
 })
 
 Deno.test(`wip.yml shares CI setup and secrets and checks directly after the claim guard`, async () => {

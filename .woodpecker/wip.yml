@@ -13,7 +13,7 @@
 
 when:
   - event: pull_request
-    evaluate: 'CI_COMMIT_MESSAGE startsWith "[WIP]"'
+    evaluate: 'CI_COMMIT_MESSAGE startsWith "[WIP]" && CI_PIPELINE_PARENT in ["0"]'
 
 # Route `now/<slug>` pull requests to the reserved `!lane=now/` CI lanes; other PRs match
 # general `lane=*` agents, and push/tag/cron events leave CI_COMMIT_SOURCE_BRANCH empty.

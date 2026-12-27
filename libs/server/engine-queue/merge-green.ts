@@ -337,7 +337,9 @@ const hold = (why: string): Verdict => ({ act: MergeAct.Hold, why })
 /** The checks on a pull request's head, as `statusCheckRollup` gives them. */
 export type Rollup = NonNullable<MergeView[`statusCheckRollup`]>
 
-const isWip = (check: Rollup[number]) => (check.name ?? check.context ?? ``).endsWith(WIP_CHECK)
+const isWip = (check: Rollup[number]) =>
+  check.context === `ci/woodpecker/pr/ready` ||
+  (check.name ?? check.context ?? ``).endsWith(WIP_CHECK)
 const isFull = ({ context }: Rollup[number]) =>
   context === `ci/woodpecker/pr/ci` || context === `ci/woodpecker/pr/ci-browser`
 
@@ -544,11 +546,11 @@ export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
     if (rule.required.length > 0) return NO_CHECKS
     return rule.withoutCi ? null : NO_CI
   }
+  if (rollup.every(isWip)) return ONLY_WIP
   const checks = rollup.map((check) => ({
     name: check.name ?? check.context ?? ``,
     green: GREEN.includes(checkState(check)),
   }))
-  if (checks.every(({ name }) => name.endsWith(WIP_CHECK))) return ONLY_WIP
   const notGreen = checks.filter(({ green }) => !green).length
   if (notGreen > 0) return `${notGreen} check(s) are not green`
   const missing = rule.required.filter((required) =>

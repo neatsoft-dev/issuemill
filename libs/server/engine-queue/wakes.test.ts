@@ -9,6 +9,7 @@ import {
   ANSWER_MAX_BYTES,
   applyWakes,
   bumpWakes,
+  checkRequests,
   type ConditionHost,
   hostConditions,
   JSR_TIMEOUT_MS,
@@ -976,4 +977,94 @@ Deno.test(`#2571 the trial cancels superseded main CI but never a deploy or the 
   expect(await start()).toEqual([])
   expect(await start(old)).toEqual([])
   expect(await start(tip)).toEqual([`${root}/51/cancel`, `${root}/49/cancel`])
+})
+
+Deno.test(`#2572 a ready edit starts full CI from the WIP push only once, even across unrelated runs`, async () => {
+  const ref = `refs/pull/17/merge`
+  const commit = `a`.repeat(40)
+  const root = MAIN_LIST.split(`?`)[0]
+  const base = { ref, commit, refspec: `now/change:main`, author: `acme`, status: `success` }
+  const push = { ...base, event: `pull_request`, number: 30, workflows: [{ name: `wip` }] }
+  const request = {
+    ...base,
+    event: `pull_request_metadata`,
+    number: 40,
+    workflows: [{ name: `ready` }],
+  }
+  const run = async (over = {}, changes = {}, missing = false, broken = false, creating = 0) => {
+    const source = { ...push, ...over }
+    const { calls, host } = hostOf((url) => {
+      if (url === LOOKUP) return json({ id: 15, full_name: `acme/issuemill` })
+      if (url === MAIN_LIST) return json([onMain(5)])
+      if (url.startsWith(`${root}?event=pull_request_metadata`)) {
+        return json(broken ? [{ ...request, number: 41 }, request] : [request])
+      }
+      if (url === `${root}/41`) return Promise.reject(new Error(`unreachable`))
+      if (url.startsWith(`${root}?ref=`)) {
+        return json([
+          request,
+          { ...push, number: 39, commit: `b`.repeat(40) },
+          ...missing ? [] : [source],
+        ])
+      }
+      if (creating && url === `${root}/${creating}`) {
+        creating = 0
+        return json({ status: `created` })
+      }
+      if (url === `${root}/40`) return json(request)
+      if (url === `${root}/30`) return json(source)
+      return json(null, 404)
+    })
+    const poll = checkRequests(host, {
+      mergeView(pr) {
+        expect(pr).toBe(`acme/seed#17`)
+        return Promise.resolve({
+          title: `Ready`,
+          author: { login: `acme` },
+          state: `OPEN`,
+          isDraft: false,
+          headRefOid: commit,
+          headRefName: `now/change`,
+          baseRefName: `main`,
+          isCrossRepository: false,
+          statusCheckRollup: [],
+          mergeable: `MERGEABLE`,
+          mergeStateStatus: `CLEAN`,
+          comments: [],
+          closingIssuesReferences: [],
+          ...changes,
+        })
+      },
+    })
+    for (let i = 0; i < 2; i++) {
+      expect(await mainPipeline(host, `acme/seed`, undefined, poll)).toEqual({
+        number: 5,
+        status: `success`,
+      })
+    }
+    return calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url)
+  }
+  expect(await run()).toEqual([`${root}/30`])
+  expect(await run({}, {}, true)).toEqual([`${root}/40`])
+  expect(await run({}, {}, false, true)).toEqual([`${root}/30`])
+  for (const number of [40, 30]) {
+    expect(await run({}, {}, false, false, number)).toEqual([`${root}/30`])
+  }
+  for (const status of [`success`, `pending`, `running`]) {
+    expect(await run({ workflows: [{ name: `ci` }, { name: `ci-browser` }], status })).toEqual([])
+  }
+  expect(await run({ author: `other` })).toEqual([])
+  expect(await run({ refspec: `now/change:other` })).toEqual([])
+  for (
+    const changes of [
+      { author: { login: `other` } },
+      { isDraft: true },
+      { isCrossRepository: true },
+      { headRefOid: `b`.repeat(40) },
+      { title: `[WIP] Again` },
+      { state: `CLOSED` },
+      { baseRefName: `next` },
+      { statusCheckRollup: [{ context: `ci/woodpecker/pr/ci` }] },
+    ]
+  ) expect(await run({}, changes)).toEqual([])
 })

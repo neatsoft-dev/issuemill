@@ -259,6 +259,7 @@ export {
 } from "./usage-reader.ts"
 export { holdRecheck, holdStore, recheckedPoll } from "./codex-hold-recheck.ts"
 export {
+  checkRequests,
   type ConditionHost,
   type ConditionReads,
   hostConditions,
