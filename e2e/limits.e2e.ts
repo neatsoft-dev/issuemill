@@ -123,6 +123,8 @@ test.describe("the Limits page", () => {
       const groupLimitButton = page.locator("[data-e2e^=limits-group-limit-] button")
       const steppers = page.getByRole("spinbutton")
       await expect(groupLimitButton).toHaveCount(1)
+      // The page's saved copy disables the pause and load buttons, and j skips a disabled button.
+      await expect(pauseButton).toBeEnabled()
       await press(page, "j")
       await expect(pauseButton).toBeFocused()
       await page.keyboard.press("j")
@@ -381,6 +383,8 @@ test.describe("the Limits page", () => {
       await expect(ceiling).toHaveText(String(to))
       expect((await engineNow(page, name)).ceiling).toBe(to)
       await page.locator("[data-e2e=limits-ceiling-undo]").click()
+      // The stepper shows the old value before the server has it. The toast comes after the save.
+      await expect(ceilingToast).toContainText(`Lead ceiling set to ${from || "Off"}.`)
       await expect(ceiling).toHaveText(from === 0 ? "Off" : String(from))
       await expect(ceiling).toBeFocused()
       expect((await engineNow(page, name)).ceiling).toBe(from)
@@ -689,6 +693,7 @@ test.describe("the Limits page", () => {
       await gotoApp(page, `/limits`, change)
 
       // j walks to it after the pause button and the ceiling; Enter opens the dialog on its field.
+      await expect(page.locator("[data-e2e=limits-pause]")).toBeEnabled()
       await press(page, "j")
       await page.keyboard.press("j")
       await page.keyboard.press("j")
