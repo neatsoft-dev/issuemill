@@ -7,10 +7,15 @@
  *
  * @module
  */
-import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
-import { runCommand } from "@spy4x/platform/server/run-command"
+import {
+  type EnvReader,
+  exitProcess,
+  processArgs,
+  processEnv,
+} from "@spy4x/platform/server/process"
+import type { CommandSpawner } from "@spy4x/platform/server/run-command"
 import { main as agentRunCli } from "../../libs/server/engine-runs/agent-run.ts"
-import { ghCli } from "../../libs/server/engine-queue/+lib.ts"
+import { ghCli, type GitHub, scrubbedRun } from "../../libs/server/engine-queue/+lib.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { tempScan } from "./engine-issue.ts"
 
@@ -23,6 +28,11 @@ export const PERMISSIONS = [
   `--allow-run=gh,gitleaks`,
 ] as const
 
+/** Give `link` GitHub authentication without the install's database credentials. */
+export function linkGitHub(env: EnvReader, spawn?: CommandSpawner): GitHub {
+  return ghCli(scrubbedRun(env, spawn))
+}
+
 /** Runs the command and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
   const sql = createHostSql(processEnv)
@@ -34,7 +44,7 @@ export async function main(args: string[]): Promise<number> {
     const outcome = await agentRunCli(args, {
       sql,
       env: processEnv,
-      github: ghCli((argv, { signal }) => runCommand(argv, { signal })),
+      github: linkGitHub(processEnv),
       now: () => new Date(),
       scan: tempScan(processEnv),
     })

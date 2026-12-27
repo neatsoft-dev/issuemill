@@ -2,7 +2,38 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
-import { PERMISSIONS } from "./engine-agent-run.ts"
+import { linkGitHub, PERMISSIONS } from "./engine-agent-run.ts"
+
+Deno.test(`agent-run link authenticates every gh call without inheriting database settings`, async () => {
+  const install: Record<string, string> = {
+    DB_HOST: `127.0.0.1`,
+    DB_PORT: `5442`,
+    DB_USER: `engine`,
+    DB_PASS: `db-pass`,
+    DB_NAME: `engine`,
+    GH_TOKEN: `gh-token`,
+  }
+  const replies = [`{"id":7,"state":"open"}`, `[]`, `{}`]
+  const github = linkGitHub({ get: (name) => install[name] }, (command, options) => ({
+    output() {
+      expect(command).toBe(`gh`)
+      expect(options.clearEnv).toBe(true)
+      expect(options.env).toEqual({
+        GH_TOKEN: `gh-token`,
+        LANG: `en_US.UTF-8`,
+        LC_ALL: `en_US.UTF-8`,
+      })
+      return Promise.resolve({
+        success: true,
+        code: 0,
+        stdout: new TextEncoder().encode(replies.shift()),
+        stderr: new Uint8Array(),
+      })
+    },
+  }))
+  await github.linkBlockedBy(`acme/shop#3`, `acme/seed#9`)
+  expect(replies).toHaveLength(0)
+})
 
 Deno.test(`the engine:agent-run task reaches only Postgres, writes only /tmp and runs only gh and gitleaks`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
