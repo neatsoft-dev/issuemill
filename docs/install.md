@@ -107,15 +107,17 @@ Adding a project and changing settings in the app need the second factor.
 
 ## 6. Sign in to Claude Code
 
-Install `claude-as` on the engine user's PATH alongside Claude Code. The launcher must read
-`~/.config/claude-<name>/token` for the requested name and stop if the token is missing.
-Use the project's account name. This example uses `personal`.
+From the repository root, install the launcher as the engine user. Replace `personal` with
+the project's account name.
 
 ```sh
-claude-as personal --setup
+install -Dm755 infra/bin/claude-as-launcher "$HOME/.local/bin/claude-as"
+"$HOME/.local/bin/claude-as" personal --setup
 ```
 
-Keep the token readable by you alone. Runs, usage pings and review dry runs use this named
+Follow Claude Code's sign-in instructions. At the launcher's prompt, paste the setup token
+and press Enter. The paste stays hidden. Only you can read the saved token in
+`~/.config/claude-<name>/token`. Runs, usage pings and review dry runs use this named
 launcher automatically. See [Accounts](engine-runs.md#accounts) for API keys.
 
 ## 7. Give it a GitHub token

@@ -285,3 +285,130 @@ Deno.test(`the shims are executable in the checkout`, async () => {
     expect(mode! & 0o100, name).toBe(0o100)
   }
 })
+
+/** Install as in step 6, with a private home and a fake Claude that checks both sign-in paths. */
+async function launcher() {
+  const home = await Deno.makeTempDir()
+  const folder = join(home, `.config/claude-a-1`)
+  const token = join(folder, `token`)
+  const bin = join(home, `.local/bin`)
+  try {
+    const install = await new Deno.Command(`/bin/sh`, {
+      cwd: ROOT,
+      clearEnv: true,
+      env: { HOME: home },
+      args: [`-c`, `install -Dm755 infra/bin/claude-as-launcher "$HOME/.local/bin/claude-as"`],
+    }).output()
+    expect(new TextDecoder().decode(install.stderr)).toBe(``)
+    expect(install.code).toBe(0)
+    await Deno.writeTextFile(
+      join(bin, `claude`),
+      `#!/bin/sh
+echo called >> "$HOME/calls"
+if env | grep -Eq '^(ANTHROPIC_|CLAUDE_CONFIG_DIR=|CLAUDE_CODE_USE_)'; then exit 61; fi
+if [ "$#" = 1 ] && [ "$1" = setup-token ]; then
+  test -z "$CLAUDE_CODE_OAUTH_TOKEN" || exit 62
+  exit "$SETUP_STATUS"
+fi
+test "$CLAUDE_CODE_OAUTH_TOKEN" = selected || exit 63
+printf '%s\\0' "$@"
+cat
+echo diagnostic >&2
+exit 17
+`,
+      { mode: 0o755 },
+    )
+  } catch (error) {
+    await Deno.remove(home, { recursive: true })
+    throw error
+  }
+  return {
+    home,
+    folder,
+    token,
+    async [Symbol.asyncDispose]() {
+      await Deno.remove(home, { recursive: true })
+    },
+    async run(args: string[], input = ``, status = 0) {
+      const child = new Deno.Command(`/bin/sh`, {
+        args: [`-c`, `exec "$HOME/.local/bin/claude-as" "$@"`, `sh`, ...args],
+        clearEnv: true,
+        env: {
+          HOME: home,
+          PATH: `${bin}:/usr/bin:/bin`,
+          SETUP_STATUS: String(status),
+          ANTHROPIC_API_KEY: `other`,
+          ANTHROPIC_AUTH_TOKEN: `other`,
+          ANTHROPIC_BASE_URL: `https://example.org`,
+          CLAUDE_CONFIG_DIR: `other`,
+          CLAUDE_CODE_OAUTH_TOKEN: `other`,
+          CLAUDE_CODE_USE_BEDROCK: `1`,
+        },
+        stdin: `piped`,
+        stdout: `piped`,
+        stderr: `piped`,
+        signal: AbortSignal.timeout(10_000),
+      }).spawn()
+      const writer = child.stdin.getWriter()
+      await writer.write(new TextEncoder().encode(input)).then(() => writer.close()).catch(() => {})
+      const { code, stdout, stderr } = await child.output()
+      return { code, out: new TextDecoder().decode(stdout), err: new TextDecoder().decode(stderr) }
+    },
+  }
+}
+
+Deno.test(`the installed launcher refuses invalid names and directs unsigned accounts to setup`, async () => {
+  await using app = await launcher()
+  for (const args of [[], [``], [`../a`], [`A`], [`-a`], [`a`.repeat(41)]]) {
+    expect((await app.run(args)).code).toBe(2)
+  }
+  await Deno.mkdir(app.folder, { recursive: true })
+  for (const value of [null, ` \t\n`, `a b`, `a\0b`, `sk-ant-api`, `x`.repeat(4097)]) {
+    if (value !== null) await Deno.writeTextFile(app.token, value)
+    const result = await app.run([`a-1`])
+    expect(result.code).not.toBe(0)
+    expect(result.err).toContain(`claude-as a-1 --setup`)
+  }
+  await expect(Deno.stat(join(app.home, `calls`))).rejects.toBeInstanceOf(Deno.errors.NotFound)
+})
+
+Deno.test(`the launcher uses the selected account and preserves arguments, streams and status`, async () => {
+  await using app = await launcher()
+  await Deno.mkdir(app.folder, { recursive: true })
+  await Deno.writeTextFile(app.token, `selected\n`)
+  const args = [`--setup`, `-p`, ``, `a b`, `*`]
+  const result = await app.run([`a-1`, ...args], `prompt\n`)
+  expect(result).toEqual({ code: 17, out: `${args.join(`\0`)}\0prompt\n`, err: `diagnostic\n` })
+})
+
+Deno.test(`setup privately replaces the token without printing it and keeps it on failure`, async () => {
+  await using app = await launcher()
+  const args = [`a-1`, `--setup`]
+  const result = await app.run(args, `selected\n`)
+  expect(result.code).toBe(0)
+  expect(result.out + result.err).not.toContain(`selected`)
+  expect(await Deno.readTextFile(join(app.home, `calls`))).toBe(`called\n`)
+  expect((await Deno.stat(app.token)).mode! & 0o777).toBe(0o600)
+  expect((await Deno.stat(app.folder)).mode! & 0o777).toBe(0o700)
+  for (const input of [`\n`, ` \t\n`, `unfinished`, `a`.repeat(4097) + `\n`]) {
+    expect((await app.run(args, input)).code).not.toBe(0)
+  }
+  expect((await app.run(args, `ignored\n`, 12)).code).toBe(12)
+  expect(await Deno.readTextFile(app.token)).toBe(`selected`)
+  const old = join(app.home, `old`)
+  await Deno.rename(app.token, old)
+  await Deno.symlink(old, app.token)
+  expect((await app.run([`a-1`])).code).not.toBe(17)
+  expect((await app.run(args, `x`.repeat(4096) + `\n`)).code).toBe(0)
+  expect(await Deno.readTextFile(old)).toBe(`selected`)
+  expect((await Deno.stat(app.token)).size).toBe(4096)
+  await Deno.remove(app.token)
+  await Deno.mkdir(app.token)
+  expect((await app.run(args, `selected\n`)).code).not.toBe(0)
+  await expect(Array.fromAsync(Deno.readDir(app.folder), (entry) => entry.name)).resolves.toEqual([
+    `token`,
+  ])
+  await Deno.rename(app.folder, join(app.home, `linked`))
+  await Deno.symlink(join(app.home, `linked`), app.folder)
+  expect((await app.run(args, `selected\n`)).err).toContain(`linked account`)
+})

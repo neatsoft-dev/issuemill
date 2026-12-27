@@ -1,0 +1,57 @@
+#!/bin/bash
+# Install as ~/.local/bin/claude-as behind the engine's account shim.
+set +x
+set -eu
+unset "${!ANTHROPIC_@}" "${!CLAUDE_@}"
+unset token
+token=
+name=${1-}
+if [[ ! $name =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]]; then
+  echo 'Usage: claude-as <account> [--setup | arguments...]' >&2
+  exit 2
+fi
+shift
+dir=${HOME:?}/.config/claude-$name
+file=$dir/token
+if [[ -L $dir ]]; then
+  echo "claude-as: refusing a linked account directory" >&2
+  exit 1
+fi
+
+# Match the engine's 4096-byte file limit, including any trailing newline on disk.
+setup=0
+if [[ $# == 1 && $1 == --setup ]]; then
+  setup=1
+  umask 077
+  claude setup-token
+  printf 'Paste the setup token and press Enter: ' >&2
+  LC_ALL=C
+  IFS= read -rsn 4097 token || exit 1
+  echo >&2
+  if (( ${#token} > 4096 )); then token=; fi
+elif [[ ! -f $file || -L $file ]] ||
+     LC_ALL=C IFS= read -rd '' -n 4097 token < "$file"; then
+  # Successful read means a NUL or the byte limit was reached before EOF.
+  token=
+fi
+
+# Trim surrounding whitespace without passing the token to another process.
+token=${token#"${token%%[![:space:]]*}"}
+token=${token%"${token##*[![:space:]]}"}
+if [[ ! $token || $token == *[[:space:]]* || $token == sk-ant-api* ]]; then
+  echo "claude-as: run claude-as $name --setup with a subscription token" >&2
+  exit 1
+fi
+
+if (( setup )); then
+  mkdir -p -- "$dir"
+  chmod 700 -- "$dir"
+  tmp=$(mktemp -- "$dir/.token.XXXXXXXX")
+  trap 'unlink -- "$tmp"' EXIT
+  printf '%s' "$token" > "$tmp"
+  mv -fT -- "$tmp" "$file"
+  trap - EXIT
+  exit 0
+fi
+export CLAUDE_CODE_OAUTH_TOKEN="$token"
+exec claude "$@"
