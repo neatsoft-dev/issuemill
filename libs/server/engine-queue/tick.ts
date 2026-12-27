@@ -1157,7 +1157,7 @@ async function pass(
   }
   const byRank = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
-  // Before the ranking, so unblock items still go first on top of this order.
+  // The ranking keeps unblock items first within each project.
   const milestonesFirst = milestoneFirst(
     byRank,
     rows.items.values(),
@@ -1165,11 +1165,12 @@ async function pass(
     (issue) => mergeRunOf(issue, state.wakes, inputs) !== undefined,
   )
   // The walk below asks for one item at a time, so the ranking learns which ones took a slot.
+  let lastFinishing: QueueItem | undefined
   const queued = scheduledItems(
     milestonesFirst,
     inputs.ranking,
     state.now,
-    (item) => state.started.includes(item),
+    (item) => item === lastFinishing ? `finishing` : state.started.includes(item),
   )
   const merging = new Set(inputs.merging)
   const waitingMerges = new Set(inputs.waitingMerges)
@@ -1295,7 +1296,8 @@ async function pass(
     state.started.push(item)
     loadHeld?.letThrough.push(item.issue)
     starts++
-    if (!finishing) newStarts++
+    if (finishing) lastFinishing = item
+    else newStarts++
   }
   return { starts, skipped }
 }

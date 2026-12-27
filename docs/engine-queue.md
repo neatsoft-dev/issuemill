@@ -463,7 +463,7 @@ Any other database error still fails the whole pass, which starts nothing.
    [the ranking](#the-ranking)), then gets one row. Inside a project, each
    `p1-tooling` or `tooling` item ranked before the project's last queued `milestone:` item is tried
    right after it (`milestone-first.ts`), so startable milestone items take the project's free lead
-   slots first and tooling items fill what is left. Unblock items still go first. A
+   slots first and tooling items fill what is left. Unblock items go first within a project. A
    tooling item keeps its rank's place when it has a handoff or a merge to finish (a watch that
    passed included), or when the project's queued, claimed, waiting or blocked milestone work needs
    it first through any chain of waits. An exclusive tooling item still holds its project while
@@ -3330,11 +3330,14 @@ weights and the wait; so do the socket and `POST /api/call/engine.priorities.set
 
 A pass with a live project orders its queued items across projects
 (`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster `src/priorities.ts`): items queued
-to unblock another one go first, by rank, then the others one at a time, each from the project
-ranked first among those with items left, in that project's rank order with tooling behind its
-milestone. Only a pick that takes a slot counts: the project then has one more run running and one
-more run hour, and every later pick sees it. A skipped, dropped or waiting item counts nothing, nor
-does an unblock item. A project ranks, highest first:
+to unblock another one go first by rank until one takes a new start. The next new start goes to
+the highest ranked other project that can use it. A project with weight 0 waits until no weighted
+project can use that start, even if that gives the same weighted project both starts.
+Within each project, unblock items precede ordinary work in rank order, with tooling behind its
+milestone. Without unblock items the ranking decides every pick. Each slot taken adds one running
+run and one run hour to that project's standing for the rest of the pass. Finishing work takes a
+slot without spending a new start. A skipped, dropped or waiting item counts nothing. A project
+ranks, highest first:
 
 1. **Longest wait**: it has weight above 0, no lead or planning run running, and none started in
    the last `waitHours` hours (or never); the oldest last start first. A wait of 0 turns it off.
@@ -3343,8 +3346,8 @@ does an unblock item. A project ranks, highest first:
    This is the percent per hour it must use to spend its remaining quota before the reset when behind an even
    pace through the week, else 0 (`weeklyPace`, `libs/domain/engine/pace.ts`). The exact share comes
    next.
-3. **Weight 0**, by the order: its items come after every other project's, so one starts only when
-   the walk skips every item before it.
+3. **Weight 0**, by the order: these projects come after weighted projects except for the first
+   unblock opportunity above.
 
 The order breaks every tie. A project with no priorities (one the Projects page does not list) competes
 with weight 1, after every listed one. Run hours are each lead or planning run's overlap with the last 24

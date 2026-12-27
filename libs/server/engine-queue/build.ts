@@ -454,8 +454,8 @@ const neverQueued = (state: BlockerState) =>
  * A blocker of a project not in `registered` is not walked or queued, since no run can start
  * for it: a queued unblock row it already has is dropped (`no longer a candidate`), so the pass
  * stops skipping it every tick. Each open `<owner>/` issue found that may be queued
- * ({@link queueable}, at `now`) becomes an item with source `unblock:<root>` and rank 0, so it goes
- * first and outside its project's lead limit. An existing queued or dropped row is turned into one,
+ * ({@link queueable}, at `now`) becomes an item with source `unblock:<root>` and rank 0, ahead of
+ * its project's ordinary work and outside its lead limit. A queued or dropped row becomes one,
  * a dropped one without its handoff; a waiting row is walked through, as is a queued row with a
  * `waitsOn`, which a parked run left. Left alone are an unblock row; a claimed, blocked or done
  * row; a row of the root item's own repository that is not dropped, unless `staleRefs` (this

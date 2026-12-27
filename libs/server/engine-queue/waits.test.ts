@@ -4,6 +4,7 @@ import { aliasMap, asIs, canonOf } from "./aliases.ts"
 import type { BlockerStates, Rows } from "./build.ts"
 import { ghCli, type GitHub } from "./github.ts"
 import { type QueueItem, QueueStatus } from "./queue.ts"
+import { scheduledItems } from "./rank.ts"
 import { repoOf } from "./refs.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { item } from "./testing/inputs.ts"
@@ -799,6 +800,34 @@ Deno.test(`the ref of a GitHub address is read from issues and pull requests onl
   expect(urlRef(`https://github.com/acme/shop/pull/3#issuecomment-1`)).toBe(THREE)
   expect(urlRef(`https://github.com/acme/shop/actions/3`)).toBe(null)
   expect(urlRef(`https://example.com/acme/shop/issues/3`)).toBe(null)
+})
+
+Deno.test(`a project turn skips work waiting on another project's blocker and starts independent work`, async () => {
+  const dependency = `acme/lib#4`
+  const fake = fakeGh()
+  fake.views.set(dependency, fake.view(issue(4), `acme/lib`))
+  const github = ghCli(fake.exec)
+  const items = [
+    item(dependency, { source: `unblock:${ONE}` }),
+    item(`acme/lib#5`, { source: `unblock:${THREE}` }),
+    item(ONE, { waitsOn: [dependency] }),
+    item(TWO),
+  ]
+  const live = new Set([`shop`, `lib`])
+  const facts = moving(items, { registered: live, live })
+  const started: string[] = []
+  const ranking = { policy: { waitHours: 0 }, standings: [] }
+  for (const row of scheduledItems(items, ranking, NOW, (row) => started.includes(row.issue))) {
+    const result = await holdsStart(github, row.issue, row.waitsOn, {
+      moving: facts,
+      blockers: { states: null, workers: new Map(), failed: new Map() },
+      workers: () => Promise.resolve(new Map()),
+    })
+    if (row.issue === ONE) expect(result).toEqual({ held: [dependency] })
+    if (`held` in result && !result.held.length) started.push(row.issue)
+    if (started.length === 2) break
+  }
+  expect(started).toEqual([dependency, TWO])
 })
 
 Deno.test(`a start waits for a blocker that moves or that the next pass queues, and for no other`, async () => {

@@ -207,7 +207,7 @@ export interface QueueItem {
   project: string
   title: string
   source: string
-  /** Lower goes first; 0 is an unblock item. */
+  /** Lower goes first within a project. Rank 0 marks an unblock item. */
   rank: number
   status: QueueStatus
   reason: string | null

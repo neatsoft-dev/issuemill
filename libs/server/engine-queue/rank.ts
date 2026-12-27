@@ -98,10 +98,10 @@ export function rankProjects(
 }
 
 /**
- * Yields `items` (in queue order): first the `unranked` ones as they stand, then the others across
- * projects, each from the project {@link rankProjects} puts first among those with items left. An
- * item keeps its place among its own project's items. When the caller asks for the item after a
- * ranked one, `took` says whether that one took a slot; only then its project counts one more run
+ * Try blockers in queue order until one takes a new start. Then give the highest ranked other
+ * project a turn, without moving spare work ahead of weighted work. Blockers precede ordinary
+ * work. When the caller asks for the next item, `took` says whether the last took a slot.
+ * Finishing work takes a slot but no new start. Each slot counts one more run
  * running and {@link START_HOURS} more run hours. `standings` stay as they are. A
  * project without a standing competes with weight {@link DEFAULT_WEIGHT}, after every known project
  * in the order, never started.
@@ -112,8 +112,8 @@ export function* scheduleItems<T>(
   standings: readonly Standing[],
   policy: Policy,
   now: number,
-  unranked: (item: T) => boolean,
-  took: (item: T) => boolean,
+  unblock: (item: T) => boolean,
+  took: (item: T) => boolean | `finishing`,
 ): Generator<T> {
   const known = new Map(standings.map((s) => [s.name, s]))
   const live = [...new Set(items.map(projectOf))].map((name, i) =>
@@ -129,30 +129,40 @@ export function* scheduleItems<T>(
       },
     )
   )
-  yield* items.filter(unranked)
-  const queues = Map.groupBy(items.filter((item) => !unranked(item)), projectOf)
+  const blockers = items.filter(unblock)
+  const queues = Map.groupBy([...blockers, ...items.filter((item) => !unblock(item))], projectOf)
+  let deferred: Standing | undefined
+  let index = 0
   const left = () => live.filter((s) => queues.get(s.name)?.length)
   for (let waiting = left(); waiting.length > 0; waiting = left()) {
-    const next = rankProjects(waiting, policy, now)[0].standing
+    const first = index < blockers.length ? projectOf(blockers[index++]) : undefined
+    const others = deferred
+      ? waiting.filter((s) => s !== deferred && (s.weight > 0 || deferred?.weight === 0))
+      : []
+    const next = first !== undefined
+      ? waiting.find((s) => s.name === first)!
+      : rankProjects(others.length ? others : waiting, policy, now)[0].standing
     const item = queues.get(next.name)!.shift()!
     yield item
-    if (!took(item)) continue
+    const slot = took(item)
+    if (!slot) continue
     next.running++
     next.runHours += START_HOURS
+    if (slot === `finishing`) continue
+    deferred = first !== undefined ? next : undefined
+    index = blockers.length
   }
 }
 
 /**
- * `items` (queued, by rank) in the order a pass tries them, as the old engine's `scheduledItems`:
- * items queued to unblock another one first, by rank, then the others by `ranking`
- * ({@link scheduleItems}, which `took` charges). Without a ranking (a pass with no live project)
- * they keep their rank order.
+ * A live pass shares starts using {@link scheduleItems}. Without a ranking (no live project)
+ * queued items keep their rank order.
  */
 export function* scheduledItems(
   items: readonly QueueItem[],
   ranking: Ranking | undefined,
   now: Date,
-  took: (item: QueueItem) => boolean,
+  took: (item: QueueItem) => boolean | `finishing`,
 ): Generator<QueueItem> {
   if (!ranking) return yield* items
   yield* scheduleItems(

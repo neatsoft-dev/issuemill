@@ -193,7 +193,7 @@ const walked = (
   ranking: Ranking | undefined,
 ) => [...scheduledItems(items, ranking, new Date(NOW), () => true)]
 
-Deno.test(`a pass's items go unblock items first in rank order, then the rest by the ranking`, () => {
+Deno.test(`after one unblock start the first ranked project gets a turn`, () => {
   const items = [
     item(`acme/shop#1`),
     item(`acme/shop#2`, { source: `unblock:spy4x/seed#9` }),
@@ -202,14 +202,98 @@ Deno.test(`a pass's items go unblock items first in rank order, then the rest by
   ]
   expect(refs(walked(items, RANKING))).toEqual([
     `acme/shop#2`,
-    `acme/shop#4`,
     `spy4x/seed#3`,
+    `acme/shop#4`,
     `acme/shop#1`,
   ])
 })
 
+const blocker = (ref: string) => item(ref, { source: `unblock:acme/app#9` })
+const ranking = {
+  policy: NO_WAIT,
+  standings: [
+    standing(`app`, 0),
+    standing(`lib`, 1, { runHours: 4 }),
+    standing(`tools`, 2, { runHours: 5 }),
+  ],
+}
+
+Deno.test(`#2659 after a blocker, spare work waits for every weighted project`, () => {
+  const first = blocker(`acme/app#1`)
+  const next = item(`acme/app#2`)
+  const spare = item(`acme/lib#1`)
+  const other = item(`acme/tools#1`)
+  const priorities = {
+    policy: NO_WAIT,
+    standings: [
+      standing(`app`, 0),
+      standing(`lib`, 1, { weight: 0 }),
+      standing(`tools`, 2, { runHours: 5 }),
+    ],
+  }
+  const items = [first, spare, next]
+  expect(walked(items, priorities)).toEqual([first, next, spare])
+  const skipped = scheduledItems(items, priorities, new Date(NOW), (row) => row !== next)
+  expect([...skipped]).toEqual([first, next, spare])
+  expect(walked([...items, other], priorities)).toEqual([first, other, next, spare])
+})
+
+Deno.test(`#2659 fresh dependencies leave a turn for urgent work every pass`, () => {
+  for (const n of [1, 3, 5]) {
+    const first = blocker(`acme/lib#${n}`)
+    const urgent = item(`acme/app#${n}`)
+    const items = [first, blocker(`acme/lib#${n + 1}`), blocker(`acme/tools#1`), urgent]
+    expect(refs(walked(items, ranking).slice(0, 2))).toEqual([first.issue, urgent.issue])
+  }
+})
+
+Deno.test(`when the first project also has blockers it shares starts and tries its blockers first`, () => {
+  const items = [
+    item(`acme/app#1`),
+    blocker(`acme/app#2`),
+    blocker(`acme/app#3`),
+    blocker(`acme/lib#1`),
+  ]
+  expect(refs(walked(items, ranking))).toEqual([
+    `acme/app#2`,
+    `acme/lib#1`,
+    `acme/app#3`,
+    `acme/app#1`,
+  ])
+})
+
+Deno.test(`a skipped blocker keeps the first opportunity and a skipped project leaves both starts free`, () => {
+  const a = blocker(`acme/lib#1`)
+  const b = blocker(`acme/lib#2`)
+  const c = item(`acme/app#1`)
+  const d = item(`acme/app#2`)
+  const items = [a, b, c, d]
+  const cases = [
+    { skip: [a], expected: [b, c] },
+    { skip: [c, d], expected: [a, b] },
+    { skip: [a, b], expected: [c, d] },
+  ]
+  for (const { skip, expected } of cases) {
+    const took = (row: QueueItem) => !skip.includes(row)
+    const order = [...scheduledItems(items, ranking, new Date(NOW), took)]
+    expect(refs(order.filter(took).slice(0, 2))).toEqual(refs(expected))
+  }
+})
+
+Deno.test(`finishing work leaves the other project's new turn open`, () => {
+  const finish = item(`acme/lib#1`)
+  const items = [blocker(`acme/app#1`), blocker(`acme/app#2`), finish, item(`acme/lib#2`)]
+  const order = scheduledItems(
+    items,
+    ranking,
+    new Date(NOW),
+    (row) => row === finish ? `finishing` : true,
+  )
+  expect(refs([...order])).toEqual([`acme/app#1`, `acme/lib#1`, `acme/lib#2`, `acme/app#2`])
+})
+
 Deno.test(`without a ranking a pass's items keep their rank order`, () => {
-  const items = [item(`acme/shop#1`), item(`spy4x/seed#3`), item(`acme/shop#4`)]
+  const items = [item(`acme/shop#1`), item(`acme/app#3`), blocker(`acme/shop#4`)]
   expect(refs(walked(items, undefined)))
-    .toEqual([`acme/shop#1`, `spy4x/seed#3`, `acme/shop#4`])
+    .toEqual([`acme/shop#1`, `acme/app#3`, `acme/shop#4`])
 })
