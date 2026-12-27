@@ -94,9 +94,9 @@ export function LimitsView() {
       accounts={projectsStore.accounts.value}
       groups={projectsStore.groups.value}
       groupLimits={projectsStore.groupLimits.value}
-      onGroupLimit={(group, next) => {
+      onGroupLimit={(group, next, opened) => {
         const row = projectsStore.groupLimits.value.find((item) => item.id === group)
-        return groupLimitSaver.change(group, row?.name ?? group, next, row?.limitUsd ?? 0)
+        return groupLimitSaver.change(group, row?.name ?? group, next, opened)
       }}
       onAssignAccount={(account, group) =>
         void page.assignAccount(

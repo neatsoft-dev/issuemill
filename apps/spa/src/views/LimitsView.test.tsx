@@ -11,8 +11,10 @@ import { act } from "preact/test-utils"
 import { Router } from "wouter-preact"
 import { memoryLocation } from "wouter-preact/memory-location"
 import { type User, UserRole } from "@domain/identity"
+import { groupLimitEdit } from "@ui/limits-screen.tsx"
 import { engineProjectsStore } from "../state/engine-projects.ts"
 import { enginePushesStore } from "../state/engine-pushes.ts"
+import { groupLimitHttp } from "../state/group-limit-actions.ts"
 import { limitsEngineHttp } from "../state/limits-actions.ts"
 import { sessionState } from "../state/session.ts"
 import { LimitsView } from "./LimitsView.tsx"
@@ -98,6 +100,44 @@ const click = (e2e: string) =>
   act(() => {
     ;(window.document.querySelector(`[data-e2e="${e2e}"]`) as unknown as HTMLElement).click()
   })
+
+it(`Undo restores the opening group limit even when a newer read arrived during editing`, async () => {
+  const group = `clients`
+  const row = { id: group, name: `Clients`, limitUsd: 300, todayMicros: 0 }
+  const sent: unknown[] = []
+  let undo: (() => void) | undefined
+  const { setGroupLimit, toasts } = groupLimitHttp
+  groupLimitHttp.setGroupLimit = (body) => {
+    sent.push(body)
+    return Promise.resolve({ group, limitUsd: body.value, previous: body.expected, todayMicros: 0 })
+  }
+  groupLimitHttp.toasts = {
+    ...toasts,
+    success: (toast) => {
+      undo = toast.action?.onAction
+      return ``
+    },
+  }
+  try {
+    await limitsAs(UserRole.ADMIN)
+    const selector = `[data-e2e="${groupLimitEdit(group)}"]`
+    await act(() => {
+      engineProjectsStore.groupLimits.value = [row]
+    })
+    await act(() => root!.querySelector<HTMLButtonElement>(`${selector} button`)!.click())
+    await act(() => groupLimitHttp.applied(group, 200))
+    const input = root!.querySelector<HTMLInputElement>(`${selector} input`)!
+    input.value = `150`
+    await act(() => input.blur())
+    await act(() => undo!())
+    expect(sent).toEqual([
+      { group, value: 150, expected: 300 },
+      { group, value: 300, expected: 150 },
+    ])
+  } finally {
+    Object.assign(groupLimitHttp, { setGroupLimit, toasts })
+  }
+})
 
 describe(`The Limits page's pause confirmed after it changed`, () => {
   const OPENED = `2026-11-30T18:30:00.000Z`

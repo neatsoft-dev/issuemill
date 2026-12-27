@@ -858,6 +858,19 @@ describe(`A group's daily limit field`, () => {
     expect(calls.saved).toEqual([])
   })
 
+  it(`sends nothing on blur for the opening limit even after a newer read`, async () => {
+    const calls = await mount()
+    for (const typed of [`$300`, `300.00`]) {
+      await mount({}, calls)
+      await type(typed)
+      await mount({ groupLimits: [{ ...PERSONAL, limitUsd: 200 }] }, calls)
+      await act(() => field()!.blur())
+      await settle()
+      expect(field()).toBeNull()
+      expect(calls.saved).toEqual([])
+    }
+  })
+
   for (const typed of [`abc`, `150.5`, `-1`, `1e3`, `2147483648`]) {
     it(`refuses "${typed}" without sending it and keeps the field open with how to fix it`, async () => {
       const calls = await mount()
@@ -928,6 +941,44 @@ describe(`A group's daily limit field`, () => {
     await settle()
     expect(field()?.value).toBe(`$200`)
     expect(text(GROUP_EDIT)).toContain(message)
+  })
+
+  it(`shows a newer read on refusal and ignores it once the field reopens`, async () => {
+    const calls = await mount()
+    await type(`150`)
+    await mount({
+      groupLimits: [{ ...PERSONAL, limitUsd: 200 }],
+      onGroupLimit: () => Promise.resolve(`Changed elsewhere`),
+    }, calls)
+    await press(`Enter`, field())
+    await settle()
+    expect(field()?.value).toBe(`$200`)
+    await press(`Escape`, field())
+    await mount({}, calls)
+    await type(`200`)
+    await press(`Enter`, field())
+    await settle()
+    expect(calls.saved).toEqual([200])
+  })
+
+  it(`uses the limit shown after a refusal for the next edit despite another read`, async () => {
+    const sent: number[][] = []
+    const onGroupLimit: LimitsScreenProps[`onGroupLimit`] = (_group, next, opened) => {
+      sent.push([next, opened])
+      return Promise.resolve(`Changed elsewhere`)
+    }
+    await mount({ onGroupLimit })
+    await type(`150`)
+    await press(`Enter`, field())
+    await settle()
+    await mount({ groupLimits: [{ ...PERSONAL, limitUsd: 200 }], onGroupLimit })
+    expect(field()?.value).toBe(`$200`)
+    await mount({ groupLimits: [{ ...PERSONAL, limitUsd: 100 }], onGroupLimit })
+    field()!.value = `75`
+    await press(`Enter`, field())
+    await settle()
+    expect(sent).toEqual([[150, 300], [75, 200]])
+    expect(field()?.value).toBe(`$100`)
   })
 
   it(`keeps the typed number after a refusal while the limit stays the same`, async () => {

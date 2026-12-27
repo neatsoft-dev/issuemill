@@ -220,7 +220,7 @@ export interface LimitsScreenProps {
    * Saves `next` as `group`'s daily limit over the one shown. Resolves with the words of a refusal,
    * which keep the field open, or `null` once it landed.
    */
-  onGroupLimit?: (group: string, next: number) => Promise<string | null>
+  onGroupLimit?: (group: string, next: number, opened: number) => Promise<string | null>
   /** Whether the engine's pushes are on, and its test push; absent, no Pushes group shows. */
   pushes?: LimitsPushes
 }
@@ -795,7 +795,7 @@ function GroupLimitList(
   { limits, online, onGroupLimit }: {
     limits: readonly GroupLimit[]
     online: boolean
-    onGroupLimit: (group: string, next: number) => Promise<string | null>
+    onGroupLimit: NonNullable<LimitsScreenProps[`onGroupLimit`]>
   },
 ): JSX.Element {
   return (
@@ -841,7 +841,7 @@ function GroupLimitList(
               <BudgetField
                 budgetUsd={group.limitUsd}
                 online={online}
-                onBudget={(next) => onGroupLimit(group.id, next)}
+                onBudget={(next, opened) => onGroupLimit(group.id, next, opened)}
                 dataE2E={groupLimitEdit(group.id)}
                 editLabel={T.groupLimitEdit(group.name)}
                 inputLabel={T.groupLimitInput(group.name)}
