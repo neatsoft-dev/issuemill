@@ -6,8 +6,8 @@
  *
  * @module
  */
-import { basename, join } from "@std/path"
-import { checkoutOf, install } from "@server/engine-settings/install.ts"
+import { basename, dirname, join } from "@std/path"
+import { checkoutOf, install, ownerRepo } from "@server/engine-settings/install.ts"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import {
   inScratchTree,
@@ -31,6 +31,9 @@ export const INPUT_DIR = `.docs-run`
 const FMT_MS = 120_000
 /** How long the read of a checkout's origin may take. */
 const ORIGIN_MS = 10_000
+/** A GitHub address `git` takes, as {@link hasOwnOrigin} knows them: its repository's name. */
+const GITHUB_URL =
+  /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)[\w.-]+\/([\w.-]+?)(?:\.git)?$/i
 const SHA = /^[0-9a-f]{40}$/
 
 /** The open documentation pull request's branch and the commit it stands at. */
@@ -77,8 +80,8 @@ export interface DocsGit {
     open: OpenDocs | null,
     beforePush?: () => Promise<void>,
   ): Promise<Published>
-  /** Removes the run's copy. */
-  drop(id: string, repo: string): Promise<void>
+  /** Removes the run's copy at `dir`; refuses a folder that is not one, or lies behind a link. */
+  drop(id: string, dir: string): Promise<void>
 }
 
 /** Where the copy of run `id` lives: under the repository's worktrees, so it counts as its run. */
@@ -106,6 +109,26 @@ export async function hasOwnOrigin(
     if (!urls.every((url) => own.includes(url.replace(/\.git$/, ``)))) return false
   }
   return true
+}
+
+/**
+ * The repository of the engine's owner that `project`'s checkout names as `origin`, or null when that is
+ * another owner's or no GitHub address. A project keeps its name when its repository is renamed, so
+ * the name alone does not tell. A checkout `git` cannot read answers the project's own name: its
+ * work then stops at the origin check, and the owner hears of it.
+ */
+export async function docsRepo(run: ScratchPorts[`run`], project: string): Promise<string | null> {
+  const named = ownerRepo(project)
+  const folder = checkoutOf(named)
+  const result = await run([`git`, `-C`, folder, `remote`, `get-url`, `origin`], {
+    signal: AbortSignal.timeout(ORIGIN_MS),
+  }).catch(() => null)
+  if (!result?.success) return named
+  const name = GITHUB_URL.exec(result.stdout.trim())?.[1]
+  if (!name) return null
+  // The origin check refuses another owner's address.
+  const repo = `${install().owner}/${name}`
+  return await hasOwnOrigin(run, repo, folder) === false ? null : repo
 }
 
 /** One entry of `git diff --raw -z`. */
@@ -346,6 +369,18 @@ export function docsGit(ports: ScratchPorts, scan: SecretScan): DocsGit {
         return { head, branch, files: changed, leftOut }
       }),
 
-    drop: (id, repo) => files.removeTree(copyDir(id, repo)),
+    drop: async (id, dir) => {
+      const own = [`worktrees`, basename(dirname(dirname(dir))), `docs-nightly`, id]
+      let at = install().codeRoot
+      if (dir !== join(at, ...own)) throw new Error(`${dir} is not the copy of run ${id}`)
+      for (const name of own) {
+        const entry = (await files.readDir(at)).find((found) => found.name === name)
+        if (!entry) return
+        at = join(at, name)
+        // A link is no directory here, and what it leads to is not the run's.
+        if (!entry.isDirectory) throw new Error(`${at} is not a folder of run ${id}`)
+      }
+      await files.removeTree(dir)
+    },
   }
 }

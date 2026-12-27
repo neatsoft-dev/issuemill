@@ -51,11 +51,13 @@ export interface DocsEnd {
   passed?: boolean
 }
 
-/** The run behind a docs run, once it ended. */
-export interface EndedRun {
+/** The engine's run behind a docs run. */
+export interface EngineRun {
   status: RunStatus
-  /** Its structured answer, unchecked. */
+  /** Its structured answer, unchecked; null until it ended. */
   result: unknown
+  /** The folder it ran in: its copy. */
+  cwd: string
 }
 
 const DETAIL_MAX = 2_000
@@ -76,8 +78,8 @@ export interface DocsStore {
   forget(id: string): Promise<void>
   /** Ends an unfinished run; a second call changes nothing. */
   end(id: string, end: DocsEnd, at: Date): Promise<void>
-  /** The run itself once it ended, `null` while it runs, `undefined` when it never started. */
-  endedRun(id: string): Promise<EndedRun | null | undefined>
+  /** The run itself, or `undefined` when it never started. */
+  engineRun(id: string): Promise<EngineRun | undefined>
   /** What the docs runs started at or after `since` cost, a running one at its budget, in micros. */
   costSince(since: Date): Promise<number>
 }
@@ -125,10 +127,9 @@ export function docsStore(sql: postgres.Sql): DocsStore {
           ended_at = ${at}
         WHERE id = ${id} AND state = ${DocsState.Running}`
     },
-    async endedRun(id) {
-      const [row] = await sql<EndedRun[]>`SELECT status, result FROM runs WHERE id = ${id}`
-      if (!row) return undefined
-      return row.status === RunStatus.Running ? null : row
+    async engineRun(id) {
+      const [row] = await sql<EngineRun[]>`SELECT status, result, cwd FROM runs WHERE id = ${id}`
+      return row
     },
     async costSince(since) {
       const [{ micros }] = await sql<{ micros: string | null }[]>`

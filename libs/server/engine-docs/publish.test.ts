@@ -4,7 +4,7 @@ import { expect } from "@std/expect"
 import { dirname, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeScratchFiles, type ScratchRun } from "@server/engine-queue/scratch-tree.ts"
-import { copyDir, docsGit, hasOwnOrigin, type OpenDocs } from "./publish.ts"
+import { copyDir, docsGit, docsRepo, hasOwnOrigin, type OpenDocs } from "./publish.ts"
 
 /**
  * The copy and the push of a docs run (`publish.ts`), on real git in a temporary home with a bare
@@ -121,8 +121,29 @@ Deno.test(`a run's copy is the plain files of main and the material, with no git
     const names = (await runtimeScratchFiles.readDir(copy.dir)).map(({ name }) => name).sort()
     expect(names).toEqual([`.docs-run`, `docs`, `src`])
     expect(await Deno.readTextFile(join(copy.dir, `.docs-run/material.md`))).toBe(`read this`)
-    await docs.drop(`n1`, REPO)
+    await docs.drop(`n1`, copy.dir)
     expect(await runtimeScratchFiles.readDir(copy.dir)).toEqual([])
+  })
+})
+
+Deno.test(`only a run's own copy is ever removed`, async () => {
+  await withRig(async ({ docs, home }) => {
+    const { dir } = await docs.copy(`n1`, REPO, null, `read this`)
+    const kept = async (id: string, path: string) => {
+      await expect(docs.drop(id, path)).rejects.toThrow(`of run ${id}`)
+      expect((await Deno.stat(path)).isDirectory).toBe(true)
+    }
+    await kept(`n2`, dir)
+    const outside = join(home, `docs-nightly`, `n1`)
+    await Deno.mkdir(outside, { recursive: true })
+    await kept(`n1`, outside)
+    await Deno.symlink(home, join(home, `code`, `worktrees`, `linked`))
+    await kept(`n1`, join(home, `code`, `worktrees`, `linked`, `docs-nightly`, `n1`))
+    await kept(`n1`, `${dir}/../n1`)
+    const worktrees = join(home, `code`, `worktrees`)
+    await Deno.rename(worktrees, join(home, `elsewhere`))
+    await Deno.symlink(join(home, `elsewhere`), worktrees)
+    await kept(`n1`, dir)
   })
 })
 
@@ -292,6 +313,32 @@ Deno.test(`a checkout counts as the repository's own only when its origin is tha
   }
   expect(await hasOwnOrigin(origin(`git@github.com:acme/shop.git`, false), REPO)).toBeNull()
   expect(await hasOwnOrigin(() => Promise.reject(new Error(`no git`)), REPO)).toBeNull()
+})
+
+Deno.test(`a project's repository is the one its checkout names, under its new name after a rename`, async () => {
+  const origin = (fetch: string, push = fetch): ScratchRun => (argv) =>
+    Promise.resolve({
+      success: true,
+      code: 0,
+      stdout: `${argv.includes(`--push`) ? push : fetch}\n`,
+      stderr: ``,
+    })
+  const shop = `git@github.com:acme/shop.git`
+  const cases: [ScratchRun, string | null][] = [
+    [origin(shop), `acme/shop`],
+    [origin(`https://github.com/Acme/new.shop`), `acme/new.shop`],
+    [origin(`ssh://git@github.com/acme/store.git`), `acme/store`],
+    [origin(`git@github.com:other/shop.git`), null],
+    [origin(`git@elsewhere.example:acme/shop.git`), null],
+    [origin(`https://github.com/acme/shop/extra`), null],
+    [origin(`/srv/acme/shop`), null],
+    [origin(shop, `git@github.com:other/shop.git`), null],
+    // Its work stops at the origin check, so the owner hears of it.
+    [() => Promise.reject(new Error(`no git`)), `acme/shop`],
+  ]
+  for (const [at, [run, repo]] of cases.entries()) {
+    expect([at, await docsRepo(run, `shop`)]).toEqual([at, repo])
+  }
 })
 
 Deno.test(`nothing is copied or pushed while the origin is another repository or cannot be read`, async () => {

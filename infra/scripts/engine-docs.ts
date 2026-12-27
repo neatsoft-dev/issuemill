@@ -24,11 +24,10 @@ import {
 } from "../../libs/server/engine-queue/+lib.ts"
 import { engineStop, reviewReads } from "../../libs/server/engine-review/review.ts"
 import { main as docsCli } from "../../libs/server/engine-docs/nightly.ts"
-import { docsGit, hasOwnOrigin } from "../../libs/server/engine-docs/publish.ts"
+import { docsGit, docsRepo } from "../../libs/server/engine-docs/publish.ts"
 import { pullReads } from "../../libs/server/engine-docs/pulls.ts"
 import { docsProjects, docsStore, onePass } from "../../libs/server/engine-docs/store.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
-import { ownerRepo } from "../../libs/server/engine-settings/install.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps, hostScan } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
@@ -87,14 +86,8 @@ export async function main(args: string[]): Promise<number> {
           ownPause: reads.ownPause,
         }),
       alone: (fn) => onePass(sql, fn),
-      projects: async () => {
-        const own: string[] = []
-        for (const project of await docsProjects(sql)) {
-          // One that cannot be read stays, so its own work fails and the owner hears of it.
-          if (await hasOwnOrigin(run, ownerRepo(project)) !== false) own.push(project)
-        }
-        return own
-      },
+      projects: () => docsProjects(sql),
+      repoOf: (project) => docsRepo(run, project),
       groupHold: reads.groupHold,
       store: docsStore(sql),
       pulls: pullReads((argv, { signal }) => runCommand(argv, { signal })),

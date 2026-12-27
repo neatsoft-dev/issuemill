@@ -9,11 +9,12 @@
  * @module
  */
 import { RunMode } from "@domain/engine"
+import { dirname } from "@std/path"
 import { type } from "arktype"
 import { gatePassedHead } from "@server/engine-queue/gate-sweep.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
-import { install, ownerRepo } from "@server/engine-settings/install.ts"
+import { install } from "@server/engine-settings/install.ts"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { type CommandAnswer, type ReviewDeps, tellOwner } from "@server/engine-review/review.ts"
 import { RunAnswer } from "@server/engine-runs/answer.ts"
@@ -96,6 +97,8 @@ export interface DocsDeps extends Pick<ReviewDeps, `groupHold` | `push`> {
   alone<T>(fn: () => Promise<T>): Promise<T | null>
   /** The live projects that are not stopped. */
   projects(): Promise<string[]>
+  /** The owner's repository of a project, or null when its checkout is another owner's. */
+  repoOf(project: string): Promise<string | null>
   store: DocsStore
   pulls: PullReads
   git: DocsGit
@@ -274,12 +277,31 @@ and the documentation where it does not.
     lines.push(`docs ${run.project}: ${detail}`)
   }
 
-  const settle = async (run: DocsRun) => {
-    const repo = ownerRepo(run.project)
-    const ended = await store.endedRun(run.id)
-    if (ended === null) return
+  /**
+   * The project's repository, or null when it is not the engine owner's. One with a configured
+   * folder is spelled as configured, because that folder is found by the exact name.
+   */
+  const ownRepo = async (project: string): Promise<string | null> => {
+    const repo = await deps.repoOf(project)
+    if (!repo?.startsWith(`${install().owner}/`)) return null
+    const configured = [...install().checkouts.values()]
+    return configured.find((own) => own.repo.toLowerCase() === repo.toLowerCase())?.repo ?? repo
+  }
+
+  /** Settles a run that ended; answers the folder of one that still works. */
+  const settle = async (run: DocsRun): Promise<string | null> => {
+    const ended = await store.engineRun(run.id)
+    if (ended?.status === RunStatus.Running) return ended.cwd
+    let copy = ended?.cwd
     try {
+      const repo = await ownRepo(run.project)
+      const dir = repo && copyDir(run.id, repo)
+      copy ??= dir ?? undefined
       if (!ended) throw new Error(`the run never started`)
+      // The copy's folder says which repository the run was started for.
+      if (!repo || dir !== ended.cwd) {
+        throw new Error(`its checkout no longer names the repository the run was started for`)
+      }
       if (ended.status !== RunStatus.Done) {
         throw new Error(`the run ended as ${RunStatus[ended.status].toLowerCase()}`)
       }
@@ -292,7 +314,12 @@ and the documentation where it does not.
       // Changes nothing when the work itself was done and only a comment failed.
       await store.end(run.id, { state: DocsState.Failed, detail: why }, deps.now())
     }
-    await deps.git.drop(run.id, repo)
+    try {
+      if (copy) await deps.git.drop(run.id, copy)
+    } catch (error) {
+      faults.push(`docs ${run.project}: its copy stays: ${errorText(error)}`)
+    }
+    return null
   }
 
   /** The next check: the oldest merged pull requests that fit one run, or null without work. */
@@ -442,7 +469,7 @@ and the documentation where it does not.
       if (!copied) await add(DocsState.Running, null)
       await store.end(id, { state: DocsState.Failed, detail: why }, deps.now())
     }
-    await deps.git.drop(id, repo)
+    await deps.git.drop(id, copyDir(id, repo))
     return false
   }
 
@@ -461,22 +488,40 @@ and the documentation where it does not.
     return since
   }
 
-  for (const run of await store.running()) await settle(run)
-
-  const owner = `${install().owner}/`
-  const projects = (await deps.projects()).filter((name) => ownerRepo(name).startsWith(owner))
+  // Two projects of one repository would open two pull requests in it. The folder of a run's copy
+  // names its repository even when its project's checkout has changed since; GitHub names ignore case.
+  const key = (copy: string) => dirname(copy).toLowerCase()
+  const taken = new Set<string>()
+  let alive = 0
+  for (const run of await store.running()) {
+    const copy = await settle(run)
+    if (copy === null) continue
+    alive++
+    taken.add(key(copy))
+  }
+  const repos = new Map<string, string>()
+  for (const project of await deps.projects()) {
+    try {
+      const repo = await ownRepo(project)
+      if (!repo || taken.has(key(copyDir(`next`, repo)))) continue
+      taken.add(key(copyDir(`next`, repo)))
+      repos.set(project, repo)
+    } catch (error) {
+      // No push, since every pass would send it; the daily report names a project left behind.
+      lines.push(`docs ${project}: ${errorText(error)}`)
+    }
+  }
   const covered = new Map<string, Date>()
-  for (const project of projects) covered.set(project, await coveredUntil(project))
-  let alive = (await store.running()).length
+  for (const project of repos.keys()) covered.set(project, await coveredUntil(project))
   for (
-    const project of projects.sort((a, b) => covered.get(a)!.getTime() - covered.get(b)!.getTime())
+    const [project, repo] of [...repos]
+      .sort(([a], [b]) => covered.get(a)!.getTime() - covered.get(b)!.getTime())
   ) {
     if (alive >= MAX_ALIVE) break
     if (await store.costSince(midnight) + DOCS_BUDGET_MICROS > DOCS_DAY_BUDGET_MICROS) {
       lines.push(`docs: today's docs runs reached their budget`)
       break
     }
-    const repo = ownerRepo(project)
     try {
       const hold = await deps.groupHold(copyDir(`next`, repo))
       if (hold) {

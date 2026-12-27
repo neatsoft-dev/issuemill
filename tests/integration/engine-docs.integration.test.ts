@@ -134,9 +134,10 @@ Deno.test(`the night's cost counts a running docs run at its budget and no other
     await engineRun(sql, before, RunStatus.Done, 900_000)
     await engineRun(sql, other, RunStatus.Done, 800_000)
     expect(await store.costSince(MIDNIGHT)).toBe(3_400_000)
-    expect((await store.endedRun(ended))?.status).toBe(RunStatus.Done)
-    expect(await store.endedRun(running)).toBeNull()
-    expect(await store.endedRun(uuidV7())).toBeUndefined()
+    const [{ cwd }] = await sql<{ cwd: string }[]>`SELECT cwd FROM runs WHERE id = ${ended}`
+    expect(await store.engineRun(ended)).toMatchObject({ status: RunStatus.Done, cwd })
+    expect((await store.engineRun(running))?.status).toBe(RunStatus.Running)
+    expect(await store.engineRun(uuidV7())).toBeUndefined()
   })
 })
 

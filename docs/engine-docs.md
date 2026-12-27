@@ -12,7 +12,12 @@ the pull request merges. This job is where those findings are settled.
 The timer `issuemill-engine-docs.timer` is the switch: with it on, the job covers every live project
 that is not stopped, and no project has a setting of its own. Install it once on the host, as
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-nightly-docs-check) says. A live project whose
-checkout's `origin` is not the engine owner's repository of that name on github.com is left out.
+checkout's `origin` is not a repository of the engine's owner on github.com is left out. That address
+also names the repository, because a project keeps its old name when its repository is renamed. The
+checkout's folder must then carry the new name too, or a link of that name must point to it. Two
+projects of one repository share its one run, and a run whose checkout names another repository by the
+time it ends fails without a word to GitHub. When `git` cannot read the address, the job goes by the
+project's own name; it then copies and pushes nothing until the address can be checked.
 
 To run one pass by hand, from the deployed checkout:
 

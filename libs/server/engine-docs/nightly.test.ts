@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import { PushKind } from "@server/engine-pushes/+lib.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
+import { install, setInstall } from "@server/engine-settings/install.ts"
 import "@server/engine-settings/testing.ts"
 import {
   docsPass,
@@ -16,9 +17,9 @@ import {
 } from "./nightly.ts"
 import type { DocsDeps } from "./nightly.ts"
 import { gatePassedHead } from "@server/engine-queue/gate-sweep.ts"
-import { DOCS_TITLE, type OpenDocs } from "./publish.ts"
+import { copyDir, DOCS_TITLE, type OpenDocs } from "./publish.ts"
 import { FINDINGS_MARKER, type MergedPull } from "./pulls.ts"
-import { DocsKind, type DocsRun, DocsState, type EndedRun } from "./store.ts"
+import { DocsKind, type DocsRun, DocsState, type EngineRun } from "./store.ts"
 
 /** 03:00 in the engine's zone, whose night began at 17:00 UTC. */
 const NOW = new Date(`2026-12-27T20:00:00Z`)
@@ -50,11 +51,12 @@ const merged = (number: number, at: string): MergedPull => ({
 /** The job on in-memory ports: a store, one repository's GitHub, and git that only answers. */
 function rig(over: Partial<DocsDeps> = {}) {
   const rows: (DocsRun & { ended?: boolean })[] = []
-  const ended = new Map<string, EndedRun | null>()
+  const ended = new Map<string, EngineRun>()
   const calls: string[] = []
   const starts: StartInput[] = []
   const state = {
     projects: [`shop`],
+    repos: new Map([`shop`, `a`, `b`, `c`].map((name) => [name, `acme/${name}`])),
     merged: [merged(1, `2026-12-27T10:00:00Z`)] as MergedPull[],
     lines: 3,
     open: null as (OpenDocs & { number: number; title?: string }) | null,
@@ -71,11 +73,16 @@ function rig(over: Partial<DocsDeps> = {}) {
     covered: DAY_BEFORE as Date | null,
     /** Called at the moment of the push, after the job's last word. */
     atPush: () => {},
+    dropError: ``,
   }
   let ids = 0
-  const copied = (id: string) => {
+  /** The repositories the git and GitHub work named, in order. */
+  const repos: string[] = []
+  const dropped: string[] = []
+  const copied = (id: string, repo: string) => {
+    repos.push(repo)
     if (state.copyError) throw new Error(state.copyError)
-    return Promise.resolve({ dir: `/copies/${id}`, tree: state.open?.head ?? `c`.repeat(40) })
+    return Promise.resolve({ dir: copyDir(id, repo), tree: state.open?.head ?? `c`.repeat(40) })
   }
   const deps: DocsDeps = {
     now: () => state.now,
@@ -83,6 +90,7 @@ function rig(over: Partial<DocsDeps> = {}) {
     stop: () => Promise.resolve(null),
     alone: (fn) => fn(),
     projects: () => Promise.resolve([...state.projects]),
+    repoOf: (project) => Promise.resolve(state.repos.get(project) ?? null),
     groupHold: () => Promise.resolve(null),
     store: {
       runsSince: (project, since) =>
@@ -109,11 +117,12 @@ function rig(over: Partial<DocsDeps> = {}) {
         if (row) Object.assign(row, end)
         return Promise.resolve()
       },
-      endedRun: (id) => Promise.resolve(ended.get(id)),
+      engineRun: (id) => Promise.resolve(ended.get(id)),
       costSince: () => Promise.resolve(state.cost),
     },
     pulls: {
-      mergedSince: (_repo, since) => {
+      mergedSince: (repo, since) => {
+        repos.push(repo)
         calls.push(`merged since ${since.toISOString()}`)
         return Promise.resolve(state.merged.filter((pull) => pull.mergedAt > since))
       },
@@ -127,12 +136,13 @@ function rig(over: Partial<DocsDeps> = {}) {
       comments: () => Promise.resolve([...state.comments]),
     },
     git: {
-      copy: (id, _repo, open, material) => {
+      copy: (id, repo, open, material) => {
         calls.push(`copy ${open?.branch ?? `main`}`, material)
-        return copied(id)
+        return copied(id, repo)
       },
-      copyForReview: (id) => (calls.push(`copy for review`), copied(id)),
-      publish: async (id, _repo, _tree, open, beforePush) => {
+      copyForReview: (id, repo) => (calls.push(`copy for review`), copied(id, repo)),
+      publish: async (id, repo, _tree, open, beforePush) => {
+        repos.push(repo)
         if (state.publishError) throw new Error(state.publishError)
         const branch = open?.branch ?? `docs/nightly-${id}`
         if (state.published.head !== null) {
@@ -143,23 +153,29 @@ function rig(over: Partial<DocsDeps> = {}) {
         calls.push(`publish ${branch}`)
         return { ...state.published, branch }
       },
-      drop: (id) => (calls.push(`drop ${id}`), Promise.resolve()),
+      drop: (id, dir) => {
+        calls.push(`drop ${id}`)
+        dropped.push(dir)
+        return state.dropError ? Promise.reject(new Error(state.dropError)) : Promise.resolve()
+      },
     },
     github: {
-      openPullsTitled: () =>
-        Promise.resolve(
-          state.open
-            ? [
-              { number: 8, title: DOCS_TITLE, headRefName: `fix/other`, headRefOid: NEXT },
-              {
-                number: state.open.number,
-                title: state.open.title ?? `[WIP] ${DOCS_TITLE}`,
-                headRefName: state.open.branch,
-                headRefOid: state.open.head,
-              },
-            ]
-            : [],
-        ),
+      openPullsTitled: (repo) => (
+        repos.push(repo),
+          Promise.resolve(
+            state.open
+              ? [
+                { number: 8, title: DOCS_TITLE, headRefName: `fix/other`, headRefOid: NEXT },
+                {
+                  number: state.open.number,
+                  title: state.open.title ?? `[WIP] ${DOCS_TITLE}`,
+                  headRefName: state.open.branch,
+                  headRefOid: state.open.head,
+                },
+              ]
+              : [],
+          )
+      ),
       createPull: (repo, base, head, title) => {
         calls.push(`create ${repo} ${base} ${head} ${title}`)
         return Promise.resolve(`${repo}#9`)
@@ -184,7 +200,7 @@ function rig(over: Partial<DocsDeps> = {}) {
     scan: (text) => Promise.resolve(!text.includes(`SECRET`)),
     start: (input) => {
       starts.push(input)
-      ended.set(input.id!, null)
+      ended.set(input.id!, { status: RunStatus.Running, result: null, cwd: input.cwd })
       return Promise.resolve({ code: 0, body: { success: true, output: {} } })
     },
     push: (push) => {
@@ -196,11 +212,12 @@ function rig(over: Partial<DocsDeps> = {}) {
   }
   /** Ends the newest started run with `result`, then runs a pass. */
   const finish = (result: unknown, status = RunStatus.Done) => {
-    ended.set(starts.at(-1)!.id!, { status, result })
+    const { id, cwd } = starts.at(-1)!
+    ended.set(id!, { status, result, cwd })
     return docsPass(deps)
   }
   const said = (start: string) => calls.filter((call) => call.startsWith(start))
-  return { deps, rows, ended, calls, starts, state, finish, said }
+  return { deps, rows, ended, calls, starts, state, repos, dropped, finish, said }
 }
 
 Deno.test(`a project with merged pull requests gets one run that may only edit its own copy`, async () => {
@@ -208,7 +225,7 @@ Deno.test(`a project with merged pull requests gets one run that may only edit i
   const { faults } = await docsPass(deps)
   expect(faults).toEqual([])
   expect(starts).toHaveLength(1)
-  expect(starts[0].cwd).toBe(`/copies/id-1`)
+  expect(starts[0].cwd).toBe(copyDir(`id-1`, `acme/shop`))
   expect(starts[0].mode).toBe(RunMode.Read)
   expect(starts[0].allow).toEqual([`Read(./**)`, `Grep(./**)`, `Glob(./**)`, `Edit(./**)`])
   expect(starts[0].brief).toContain(`fix acme/shop:`)
@@ -547,7 +564,7 @@ Deno.test(`a project's first night fixes where it starts, also when no run start
   made.state.now = new Date(NOW.getTime() + 5 * 24 * 3_600_000)
   made.calls.length = 0
   for (const id of made.starts.map(({ id }) => id!)) {
-    made.ended.set(id, { status: RunStatus.Timeout, result: null })
+    made.ended.set(id, { status: RunStatus.Timeout, result: null, cwd: copyDir(id, `acme/shop`) })
   }
   await docsPass(made.deps)
   expect(await made.deps.store.coveredUntil(`c`)).toEqual(DAY_BEFORE)
@@ -610,6 +627,93 @@ Deno.test(`only so many runs live at once, and the project behind the longest go
   expect(made.rows.slice(1).map(({ project }) => project)).toEqual([`b`, `c`])
 })
 
+Deno.test(`a renamed repository is worked on under its new name, once, and another owner's is left out`, async () => {
+  const made = rig()
+  made.state.projects = [`old`, `foreign`, `store`]
+  made.state.repos = new Map([[`old`, `acme/store`], [`store`, `acme/store`]])
+  await docsPass(made.deps)
+  expect(made.starts).toHaveLength(1)
+  await made.finish(answer())
+  expect([...new Set(made.repos)]).toEqual([`acme/store`])
+  expect(made.dropped).toEqual([copyDir(`id-1`, `acme/store`)])
+  expect(made.said(`create`)).toEqual([expect.stringMatching(/^create acme\/store main /)])
+})
+
+Deno.test(`a run whose project now names another repository touches neither and loses its copy`, async () => {
+  for (const now of [`acme/store`, `other/shop`, null]) {
+    const made = rig()
+    await docsPass(made.deps)
+    made.repos.length = 0
+    made.state.projects = []
+    if (now) made.state.repos.set(`shop`, now)
+    else made.state.repos.delete(`shop`)
+    const { faults } = await made.finish(answer())
+    expect(faults).toEqual([
+      `docs shop: its checkout no longer names the repository the run was started for`,
+    ])
+    expect([now, made.repos, made.said(`create`)]).toEqual([now, [], []])
+    expect(made.dropped).toEqual([copyDir(`id-1`, `acme/shop`)])
+  }
+})
+
+Deno.test(`two projects of one repository share its one live run, whatever the case of the name`, async () => {
+  const made = rig()
+  made.state.projects = [`shop`, `b`]
+  made.state.repos = new Map([[`shop`, `acme/shop`], [`b`, `acme/Shop`], [`a`, `acme/shop`]])
+  await docsPass(made.deps)
+  expect(made.starts).toHaveLength(1)
+  made.state.projects = [`a`, `shop`]
+  await docsPass(made.deps)
+  expect(made.starts).toHaveLength(1)
+})
+
+Deno.test(`a configured checkout folder is found whatever the case of the name`, async () => {
+  const before = install()
+  const folders = { repo: `acme/shop`, folder: `local` }
+  setInstall({ ...before, checkouts: new Map([[`shop`, folders]]) })
+  try {
+    const made = rig()
+    made.state.projects = [`shop`, `b`]
+    made.state.repos = new Map([[`shop`, `acme/Shop`], [`b`, `acme/shop`]])
+    await docsPass(made.deps)
+    expect(made.starts.map(({ cwd }) => cwd)).toEqual([copyDir(`id-1`, `acme/shop`)])
+  } finally {
+    setInstall(before)
+  }
+})
+
+Deno.test(`a live run keeps its repository when its project's checkout changes`, async () => {
+  const made = rig()
+  await docsPass(made.deps)
+  made.state.projects = [`a`, `shop`]
+  made.state.repos = new Map([[`a`, `acme/Shop`], [`shop`, `acme/store`]])
+  await docsPass(made.deps)
+  expect(made.starts).toHaveLength(1)
+})
+
+Deno.test(`a checkout with an impossible name fails its own run and no other project`, async () => {
+  const made = rig()
+  await docsPass(made.deps)
+  made.state.projects = [`shop`, `b`]
+  made.state.repos = new Map([[`shop`, `acme/.github`], [`b`, `acme/b`]])
+  const { faults, lines } = await made.finish(answer())
+  expect(faults).toEqual([`docs shop: No checkout for acme/.github`])
+  expect(lines).toContain(`docs shop: No checkout for acme/.github`)
+  expect(made.dropped).toEqual([copyDir(`id-1`, `acme/shop`)])
+  expect(made.starts.map(({ cwd }) => cwd).at(-1)).toContain(`/worktrees/b/`)
+})
+
+Deno.test(`a copy that cannot be removed is told and stops nothing`, async () => {
+  const made = rig()
+  made.state.projects = [`b`, `shop`]
+  made.state.repos.set(`b`, `acme/b`)
+  await docsPass(made.deps)
+  made.state.dropError = `not a copy`
+  const { faults } = await made.finish(answer())
+  expect(faults).toEqual([`docs shop: its copy stays: not a copy`])
+  expect(made.said(`create`)).toHaveLength(1)
+})
+
 Deno.test(`the day's budget stops new runs`, async () => {
   const made = rig()
   made.state.cost = 18_000_000
@@ -635,20 +739,11 @@ Deno.test(`a held account group starts nothing, and a start put off leaves no tr
 })
 
 Deno.test(`a repository of another owner is never touched`, async () => {
-  const { setInstall } = await import(`@server/engine-settings/install.ts`)
-  const { TEST_INSTALL } = await import(`@server/engine-settings/testing.ts`)
-  setInstall({
-    ...TEST_INSTALL,
-    checkouts: new Map([[`shop`, { repo: `other/shop`, folder: `shop` }]]),
-  })
-  try {
-    const made = rig()
-    await docsPass(made.deps)
-    expect(made.starts).toEqual([])
-    expect(made.calls).toEqual([])
-  } finally {
-    setInstall(TEST_INSTALL)
-  }
+  const made = rig()
+  made.state.repos.set(`shop`, `other/shop`)
+  await docsPass(made.deps)
+  expect(made.starts).toEqual([])
+  expect(made.calls).toEqual([])
 })
 
 Deno.test(`the job does nothing while the engine is stopped or another pass runs`, async () => {
