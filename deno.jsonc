@@ -569,12 +569,12 @@
       "description": "Lists known vulnerabilities in the locked npm packages; fails on any"
     },
     "ts:check": {
-      "command": "deno run --allow-read --allow-run=deno infra/scripts/type-check.ts",
-      "description": "Type check; prints only errors"
+      "command": "deno run --allow-read --allow-run=deno --allow-env=CI,CHECK_WORKSPACE_TYPES infra/scripts/type-check.ts",
+      "description": "Type check; prints only errors. In CI's check, the test task runs it instead"
     },
     "test": {
       "command": "deno run --allow-run=timeout,git --allow-env=CI,CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH,CI_PIPELINE_FILES,CHECK_WORKSPACE_TYPES,TEST_GROUPS,TEST_WORKERS infra/scripts/test.ts",
-      "description": "Unit tests in parallel; prints failures and one summary line. Paths run only those files. CI=woodpecker and CI=true honor TEST_GROUPS and TEST_WORKERS. CI=true or --verbose prints everything. CHECK_WORKSPACE_TYPES=true skips type-checking, which ts:check already did"
+      "description": "Unit tests in parallel; prints failures and one summary line. Paths run only those files. CI=woodpecker and CI=true honor TEST_GROUPS and TEST_WORKERS. CI=true or --verbose prints everything. CHECK_WORKSPACE_TYPES=true skips type-checking, which ts:check already did; in CI this task then runs the whole type check too"
     },
     "test:affected": {
       "command": "deno task test --affected",

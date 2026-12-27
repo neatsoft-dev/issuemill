@@ -1,4 +1,10 @@
 import { isSkipped } from "./skipped-paths.ts"
+import { runsTypeCheck } from "./test.ts"
+
+if (Deno.args[0] !== `--from-tests` && runsTypeCheck()) {
+  console.log(`ts:check: the test task runs the type check, to keep the check within CI's memory`)
+  Deno.exit(0)
+}
 
 const sourceRoots = [
   "apps",

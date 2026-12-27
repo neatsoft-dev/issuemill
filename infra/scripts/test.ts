@@ -23,6 +23,11 @@ export interface TestGroup {
   ignore?: string[]
   /** Runs without `--parallel`, alone, once every other group is done. */
   serial?: boolean
+  /**
+   * Takes more than half a GiB, so CI's `deno task check` starts it once the type check ends. The
+   * app group takes the most, but it runs the longest, so it starts at once.
+   */
+  heavy?: boolean
   /** Runs files one at a time while other groups can still run. */
   oneFileAtATime?: boolean
 }
@@ -102,7 +107,7 @@ export const GROUPS: TestGroup[] = [
     flags: [...APP_FLAGS, `--allow-write`, `--allow-run`],
     paths: [`bench`],
   },
-  { flags: APP_FLAGS, paths: LARGE_DOM_FILES, oneFileAtATime: true },
+  { flags: APP_FLAGS, paths: LARGE_DOM_FILES, oneFileAtATime: true, heavy: true },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
   // The cache's test starts the API's cache module in a child `deno` against a fake local Valkey,
   // and the config's test loads the config in one.
@@ -168,6 +173,7 @@ export const GROUPS: TestGroup[] = [
       `--allow-read=.`,
     ],
     paths: [`apps/mpa`],
+    heavy: true,
     ignore: [`apps/mpa/changelog-start.test.ts`],
   },
   {
@@ -186,6 +192,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/scratch-tree.test.ts`,
       `libs/server/engine-queue/scratch-leftovers.test.ts`,
     ],
+    heavy: true,
   },
   // The pin bump, the merge of main, a release's bump and its tag push with real git in a
   // temporary home.
@@ -198,6 +205,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/release-bump.test.ts`,
       `libs/server/engine-queue/release-tag.test.ts`,
     ],
+    heavy: true,
   },
   // The chat image's strip works in a temporary folder and, where it is installed, runs real vips.
   {
@@ -376,6 +384,7 @@ export const GROUPS: TestGroup[] = [
       `--allow-sys=umask`,
     ],
     paths: [`infra/scripts`],
+    heavy: true,
     ignore: [
       `infra/scripts/video-cut-flow.test.ts`,
       `infra/scripts/engine-mirror.test.ts`,
@@ -948,6 +957,11 @@ function inCI(env = (name: string) => Deno.env.get(name)): boolean {
   return ci === `true` || ci === `woodpecker`
 }
 
+/** In CI's `deno task check`, this runner starts the type check, so it knows when that ends. */
+export function runsTypeCheck(env = (name: string) => Deno.env.get(name)): boolean {
+  return inCI(env) && env(`CHECK_WORKSPACE_TYPES`) === `true`
+}
+
 /** The worker limit for a CI unit group. Local runs inherit Deno's settings. */
 export function runEnv(
   env = (name: string) => Deno.env.get(name),
@@ -959,7 +973,7 @@ export function runEnv(
 
 /** The flags `CHECK_WORKSPACE_TYPES=true` adds. `env` stands in for the process's in tests. */
 export function checkFlags(env = (name: string) => Deno.env.get(name)): string[] {
-  // During `deno task check`, ts:check already checks every test file.
+  // During `deno task check`, infra/scripts/type-check.ts already checks every test file.
   return env(`CHECK_WORKSPACE_TYPES`) === `true` ? [`--no-check`] : []
 }
 
@@ -1043,28 +1057,48 @@ export async function runGroup(
   }
 }
 
+/** The type check as this runner starts it; the argument tells it from a `ts:check` beside it. */
+const TYPE_CHECK = [
+  `run`,
+  `--allow-read`,
+  `--allow-run=deno`,
+  `infra/scripts/type-check.ts`,
+  `--from-tests`,
+]
+
 /** Concurrent groups, independent of the number of parallel workers inside each. */
 export function groupJobs(env = (name: string) => Deno.env.get(name)): number {
   const groups = inCI(env) ? env(`TEST_GROUPS`) : undefined
   return groups && /^[1-6]$/.test(groups) ? Number(groups) : 2
 }
 
-/** Run the parallel groups up to the host limit, then each serial group alone. */
+/**
+ * Run the parallel groups up to the host limit, then each serial group alone. `typeCheck` runs
+ * beside them; no heavy or serial group starts before it ends.
+ */
 export async function runGroups<T>(
   run: (group: TestGroup) => Promise<T>,
   env = (name: string) => Deno.env.get(name),
+  typeCheck?: () => Promise<void>,
 ) {
   const parallel = GROUPS.filter((group) => !group.serial)
   const serial = GROUPS.filter((group) => group.serial)
   const results: T[] = []
-  let next = 0
+  let checking = typeCheck?.().finally(() => checking = undefined)
+  const waiting = [...parallel]
   const worker = async () => {
-    while (next < parallel.length) {
-      const index = next++
-      results[index] = await run(parallel[index])
+    while (waiting.length) {
+      const next = checking ? waiting.findIndex((group) => !group.heavy) : 0
+      if (next < 0) {
+        await checking
+        continue
+      }
+      const [group] = waiting.splice(next, 1)
+      results[parallel.indexOf(group)] = await run(group)
     }
   }
   await Promise.all(Array.from({ length: Math.min(groupJobs(env), parallel.length) }, worker))
+  await checking
   for (const group of serial) results.push(await run(group))
   return { results, order: [...parallel, ...serial] }
 }
@@ -1197,8 +1231,16 @@ async function runAll(
     preview
       ? testArgs(group, group.paths, [...extra, ...related])
       : testArgs(group, group.paths, extra, related)
-  const { results, order } = await runGroups((group) =>
-    runGroup(args(group), `capture`, groupSeconds(group))
+  let typesFailed = false
+  const checkTypes = async () => {
+    const { success, output } = await runGroup(TYPE_CHECK, `capture`)
+    typesFailed = !success
+    if (typesFailed) console.log(output)
+  }
+  const { results, order } = await runGroups(
+    (group) => runGroup(args(group), `capture`, groupSeconds(group)),
+    undefined,
+    runsTypeCheck() ? checkTypes : undefined,
   )
   let failed = 0
   results.forEach(({ success, output, timeoutOutput }, index) => {
@@ -1227,13 +1269,17 @@ async function runAll(
   const seconds = Math.round((performance.now() - started) / 1000)
   const counts = `${totals.passed} passed (${totals.steps} steps) | ${totals.failed} failed` +
     (totals.ignored ? ` | ${totals.ignored} ignored` : ``)
+  const failures = [
+    ...typesFailed ? [`type check failed`] : [],
+    ...failed ? [`${failed} of ${GROUPS.length} groups failed`] : [],
+  ]
   console.log(
-    failed
-      ? `test: FAILED | ${counts} | ${failed} of ${GROUPS.length} groups failed | ${seconds}s`
+    failures.length
+      ? `test: FAILED | ${counts} | ${failures.join(` | `)} | ${seconds}s`
       : `test: ok | ${counts} | ${GROUPS.length} groups | ${seconds}s`,
   )
   if (failed) console.log(`One file with all its output: deno task test <file>`)
-  return failed ? 1 : 0
+  return failures.length ? 1 : 0
 }
 
 /** Local feedback only. Unlike CI, trace even the groups that also read files or run programs. */

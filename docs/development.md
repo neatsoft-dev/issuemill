@@ -180,7 +180,10 @@ Keep the usual `deno task guards` and `deno task check` before review.
 With `CI=woodpecker` or `CI=true`, `TEST_GROUPS` sets how many unit groups run at once (1 to 6).
 `TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default independently
 to two groups and four workers. Locally, two groups run at once with Deno's usual worker count.
-Serial tests always run alone at the end.
+Serial tests always run alone at the end. In CI's `deno task check`, `deno task test` also starts the
+type check, and `ts:check` only says so. The groups marked `heavy` wait until the type check ends,
+because together they can need more than the container's 8 GiB. A type check that fails there lets
+the tests finish and report first.
 
 The unit and integration tasks give each test group 45 minutes, including when you name files, except that
 `deno task test` gives a group whose flags only allow reading files 2 minutes. GNU `timeout`

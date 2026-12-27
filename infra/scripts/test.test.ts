@@ -22,6 +22,7 @@ import {
   selectable,
   splitArgs,
   testArgs,
+  type TestGroup,
   totalsOf,
   unfinishedTests,
   ungrouped,
@@ -207,6 +208,97 @@ Deno.test("Woodpecker runs six groups together and serial groups alone at the en
   }, env)
   expect(peak).toBe(6)
   expect(completed).toBe(GROUPS.length)
+})
+
+Deno.test("heavy and serial groups wait for CI's type check, and light ones run beside it", async () => {
+  for (const groups of [`1`, `2`, `6`]) {
+    const env = (name: string) => ({ CI: `woodpecker`, TEST_GROUPS: groups })[name]
+    const types = Promise.withResolvers<void>()
+    const beside: TestGroup[] = []
+    const later: TestGroup[] = []
+    let started = beside
+    const done = runGroups(
+      (group) => {
+        started.push(group)
+        return Promise.resolve(group)
+      },
+      env,
+      () => types.promise,
+    )
+    // Every group ends at once, so all that may start has started by the next timer turn.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    started = later
+    types.resolve()
+    const { results, order } = await done
+    expect(beside).toEqual(GROUPS.filter((group) => !group.heavy && !group.serial))
+    expect(later).toEqual([
+      ...GROUPS.filter((group) => group.heavy),
+      ...GROUPS.filter((group) => group.serial),
+    ])
+    expect(results).toEqual(order)
+  }
+})
+
+Deno.test("CI's check reports the tests beside a type check that fails or crashes", async () => {
+  const dir = await Deno.makeTempDir()
+  try {
+    const scripts = `${dir}/infra/scripts`
+    await Deno.mkdir(scripts, { recursive: true })
+    await Deno.mkdir(`${dir}/libs`)
+    for (const file of [`ci-files.ts`, `skipped-paths.ts`]) {
+      await Deno.copyFile(new URL(`./${file}`, import.meta.url), `${scripts}/${file}`)
+    }
+    const checker = await Deno.readTextFile(new URL(`./type-check.ts`, import.meta.url))
+    await Deno.writeTextFile(
+      `${scripts}/type-check.ts`,
+      checker.replace(/const sourceRoots = \[[^\]]*\]/, `const sourceRoots = ["libs"]`),
+    )
+    const runner = await Deno.readTextFile(new URL(`./test.ts`, import.meta.url))
+    await Deno.writeTextFile(
+      `${scripts}/test.ts`,
+      runner.replace(
+        `if (import.meta.main)`,
+        `GROUPS.splice(0, GROUPS.length, { flags: [], paths: ["libs"] })
+      if (import.meta.main)`,
+      ),
+    )
+    await Deno.writeTextFile(`${dir}/libs/a.test.ts`, `Deno.test("a", () => {})`)
+    await Deno.writeTextFile(`${dir}/libs/bad.ts`, `export const bad: string = 1`)
+    for (const args of [[`init`, `-q`], [`add`, `.`]]) {
+      expect((await new Deno.Command(`git`, { cwd: dir, args }).output()).success).toBe(true)
+    }
+    const run = async (script: string, ci: string) => {
+      const result = await new Deno.Command(`deno`, {
+        cwd: dir,
+        env: { CI: ci, CI_PIPELINE_EVENT: ``, CHECK_WORKSPACE_TYPES: `true`, NO_COLOR: `1` },
+        args: [`run`, `-RE`, `--allow-run=git,timeout,deno`, `infra/scripts/${script}`],
+      }).output()
+      const output = new TextDecoder().decode(result.stdout) +
+        new TextDecoder().decode(result.stderr)
+      return { code: result.code, output }
+    }
+    // In CI the test task runs the type check, so ts:check beside it does not run a second one.
+    expect((await run(`type-check.ts`, `woodpecker`)).code).toBe(0)
+    const ci = await run(`test.ts`, `woodpecker`)
+    expect(ci.output).toContain(`TS2322`)
+    expect(ci.output).toContain(`test: FAILED | 1 passed (0 steps) | 0 failed | type check failed`)
+    expect(ci.code).toBe(1)
+    // Elsewhere ts:check runs it, and the test task leaves it out.
+    const types = await run(`type-check.ts`, `false`)
+    expect(types.output).toContain(`TS2322`)
+    expect(types.code).toBe(1)
+    const tests = await run(`test.ts`, `false`)
+    expect(tests.output).toContain(`test: ok | 1 passed`)
+    expect(tests.code).toBe(0)
+
+    await Deno.writeTextFile(`${scripts}/type-check.ts`, `throw new Error("checker crashed")`)
+    const crash = await run(`test.ts`, `woodpecker`)
+    expect(crash.output).toContain(`checker crashed`)
+    expect(crash.output).toContain(`1 passed`)
+    expect(crash.code).toBe(1)
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
 })
 
 Deno.test("local preview follows imports across permission groups and falls back for unsafe inputs", async () => {
