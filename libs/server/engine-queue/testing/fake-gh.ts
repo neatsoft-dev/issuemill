@@ -11,6 +11,7 @@ import {
   type ClosingPull,
   CLOSURE_JQ,
   type CommitStatus,
+  DELIVERY_MAIN_JQ,
   DELIVERY_PULL_JQ,
   type Exec,
   GATE_PR_FIELDS,
@@ -59,7 +60,7 @@ export interface RestIssue {
   labels?: (string | { name?: string | null })[]
 }
 
-/** A webhook delivery as the fake keeps it, with the pull request its payload names. */
+/** A webhook delivery as the fake keeps it, with the pull request or push its payload names. */
 export interface FakeDelivery {
   /** Past 2^53, as GitHub's are: the list prints it as a bare number. */
   id: string
@@ -67,7 +68,10 @@ export interface FakeDelivery {
   action: string
   status_code: number
   number: number
+  /** The pull request's head, or the commit a push left on its branch. */
   sha: string
+  /** The branch of a `push`; the default branch is `main`. */
+  branch?: string
 }
 
 /** A repository's webhook; its URL decides whether it posts to Woodpecker. */
@@ -457,7 +461,9 @@ function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
   const hook = hooks.find((hook) => String(hook.id) === hookId)
   if (!hook) return failed(`HTTP 404: Not Found`)
   if (!deliveryId) {
-    const list = hook.deliveries.map(({ id, event, action, status_code }) => ({
+    const only = path.includes(`status=failure`)
+    const kept = hook.deliveries.filter((d) => !only || d.status_code < 200 || d.status_code > 299)
+    const list = kept.map(({ id, event, action, status_code }) => ({
       id,
       event,
       action,
@@ -473,7 +479,9 @@ function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
     fake.redelivered.push(deliveryId)
     return done(`{}`)
   }
-  if (args[2] !== `--jq` || args[3] !== DELIVERY_PULL_JQ) return failed(`unknown filter`)
+  if (args[2] !== `--jq`) return failed(`unknown filter`)
+  if (args[3] === DELIVERY_MAIN_JQ) return done(`${delivery.branch === `main`} ${delivery.sha}\n`)
+  if (args[3] !== DELIVERY_PULL_JQ) return failed(`unknown filter`)
   return done(`${delivery.number} ${delivery.sha}\n`)
 }
 
@@ -917,8 +925,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       const statusCheckRollup = { contexts: checkPage(found.contexts, after) }
       return json({ data: { repository: { object: { statusCheckRollup } } } })
     }
-    const nodes = commits.map(({ oid, state, contexts }, i) => ({
+    const nodes = commits.map(({ oid, committedAt, state, contexts }, i) => ({
       oid,
+      ...(committedAt ? { committedDate: committedAt } : {}),
       parents: {
         nodes: (fake.mainParents.get(oid) ?? commits.slice(i + 1, i + 2).map((c) => c.oid))
           .map((parent) => ({ oid: parent })),
@@ -1002,10 +1011,15 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   }
   const compare = /^repos\/([^/]+\/[^/]+)\/compare\/(.+)$/.exec(path)
   const answers = [`.status`, `.ahead_by`, `.base_commit.sha, .merge_base_commit.sha`]
+  // Neither side changed a file, unless a test answers this itself.
+  if (compare && args[2] === `--jq` && args[3] === `.files`) return json([])
   if (compare && args[2] === `--jq` && answers.includes(args[3])) {
     const key = `${compare[1]}:${compare[2]}`
     if (fake.failing.has(key)) return failed(`HTTP 502: Bad Gateway`)
-    const unmoved = args[3].startsWith(`.base_commit`) ? `${`0`.repeat(40)}\n`.repeat(2) : null
+    const tip = fake.branchHeads.get(compare[1]) ?? fake.mainCommits.get(compare[1])?.[0]?.oid
+    const unmoved = args[3].startsWith(`.base_commit`)
+      ? `${tip ?? `0`.repeat(40)}\n`.repeat(2)
+      : null
     const status = fake.compares.get(key)
     if (status !== undefined) return done(`${status}\n`)
     return unmoved === null ? failed(`gh: Not Found (HTTP 404)`) : done(unmoved)

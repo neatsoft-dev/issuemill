@@ -686,7 +686,6 @@ export async function startingPass(
       publications: Map<string, Promise<void>>
       deferred: Map<string, string>
     }
-    mainQueue?: Map<string, string>
     conflictHolds?: Map<string, ConflictHold>
     previousBases?: Map<string, string[]>
     updates?: Map<string, Promise<void>>
@@ -893,7 +892,6 @@ async function mergePass(
       ) ??
         { line: `lead run not started: no longer room`, notStarted: true },
     mergeMain,
-    mainQueue: deps.mainQueue,
     conflictHolds: deps.conflictHolds,
     diagnosed: diagnosed ?? new Map(),
     previousBases: deps.previousBases,
@@ -1038,6 +1036,7 @@ const NO_PUSH: Pusher = () => Promise.resolve({ sent: false, detail: `no pusher`
 const NO_CI: CiPipelines = {
   activeFull: () => Promise.resolve(null),
   cancelRedundantPipelines: () => Promise.resolve([]),
+  hasPush: () => Promise.resolve(null),
   pipeline: () => Promise.resolve(null),
   stepLog: () => Promise.resolve(null),
   restart: () => Promise.resolve(false),

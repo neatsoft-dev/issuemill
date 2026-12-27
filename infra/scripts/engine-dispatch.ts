@@ -420,7 +420,6 @@ export async function main(signal: AbortSignal): Promise<number> {
     const libraryUpgrades = hourlyLibraryUpgrades(
       hostLibraryUpgradeDeps(sql, tick.github, console.log, signal),
     )
-    const mainQueue = new Map<string, string>()
     const conflictHolds = new Map<string, ConflictHold>()
     const previousBases = new Map<string, string[]>()
     await dispatch({
@@ -435,7 +434,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         }),
         step: (repo) =>
           mergeStep(repo, {
-            deps: { ...tick, mainQueue, conflictHolds, previousBases, updates },
+            deps: { ...tick, conflictHolds, previousBases, updates },
             starter,
             log: console.log,
             ci: hostCiReads(),
@@ -458,7 +457,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         await libraryUpgrades()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
-          { ...tick, mainQueue, conflictHolds, previousBases, updates, outage },
+          { ...tick, conflictHolds, previousBases, updates, outage },
           starter,
           console.log,
           hostCiReads(),

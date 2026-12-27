@@ -46,9 +46,10 @@ import {
   STOPPED,
   UNFINISHED,
 } from "./merge-green.ts"
+import { type LostMainDeps, recoverLostMain } from "./lost-main.ts"
 import { readOwnPause, readOwnProjects } from "./own-settings.ts"
 import type { RedMain } from "./red-main.ts"
-import { liveProjects } from "./store.ts"
+import { liveProjects, redHeads } from "./store.ts"
 import { pipelineUrl } from "./wakes.ts"
 
 /** What starts every line this step logs. */
@@ -61,7 +62,7 @@ export const FIX_TITLE = `Red main:`
 export const FIX_LABELS = [`bug`, `p1-critical`]
 
 /** The context name prefix of a Woodpecker push pipeline's status. */
-const PUSH_CONTEXT = `ci/woodpecker/push/`
+export const PUSH_CONTEXT = `ci/woodpecker/push/`
 
 const Failed = type({ context: `string`, commit: `string`, url: `string | null` })
 
@@ -433,6 +434,7 @@ export interface LiveRedDeps {
   github: Pick<
     GitHub,
     | `mainCommits`
+    | `redeliverMain`
     | `issueState`
     | `openIssueByTitle`
     | `closedIssueTexts`
@@ -449,7 +451,9 @@ export interface LiveRedDeps {
   /** The repositories of the live projects, `owner/repo`. */
   repos(): Promise<string[]>
   /** The failed pipeline's reads; `null` reads no log, so every red main files. */
-  ci: Pick<CiPipelines, `pipeline` | `stepLog`> | null
+  ci: Pick<CiPipelines, `pipeline` | `stepLog` | `hasPush`> | null
+  /** Which commits had their lost push resent ({@link recoverLostMain}). */
+  redHeads: LostMainDeps[`redHeads`]
   /** Now, in epoch milliseconds. */
   now(): number
   log(line: string): void
@@ -474,6 +478,7 @@ export function hostLiveRedDeps(
   return {
     github,
     store: sqlRedStore(sql),
+    redHeads: redHeads(sql, () => new Date()),
     paused: () => readOwnPause(sql),
     repos: () => liveRepos(sql),
     ci,
@@ -695,6 +700,11 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
     (commits) => ({ commits }),
     (error) => ({ error: messageOf(error) }),
   )
+  if (`commits` in main) {
+    await recoverLostMain(repo, main.commits, { ...deps, log }).catch((error) =>
+      log(`the build of main of ${repo} not checked: ${messageOf(error)}`)
+    )
+  }
   const row = await deps.store.read(repo)
   const call = readMain(main, row?.failed)
   if (call.kind === `unknown`) return log(`main of ${repo} not checked: ${call.why}`)

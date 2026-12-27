@@ -662,6 +662,8 @@ export interface CiPipelines {
    * counted), or null when the queue is unreadable. An entry without a repo label is skipped.
    */
   pendingRepos?(): Promise<string[] | null>
+  /** Whether a push started a pipeline on `commit` of `repo`; `null` when that cannot be read. */
+  hasPush(repo: string, commit: string): Promise<boolean | null>
   /**
    * The pipeline with its repository's `timeout`, or `null` when it cannot be read. A repository
    * that cannot be read leaves `timeout` out.
@@ -687,12 +689,16 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
       return null
     }
   }
-  /** Collect cleanup candidates and the active full runs that can supersede a canceled check. */
-  const scan = async (repo: string, pr: number, head: string, cleanup = false) => {
+  /** The API path of `repo`'s pipelines; throws when Woodpecker does not answer with it. */
+  const pipelinesOf = async (repo: string) => {
     const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
     const found = PipelineRepo(await call(`repos/lookup/${path}`))
     if (found instanceof type.errors) throw new Error(`Woodpecker repository lookup failed`)
-    const base = `repos/${found.id}/pipelines`
+    return `repos/${found.id}/pipelines`
+  }
+  /** Collect cleanup candidates and the active full runs that can supersede a canceled check. */
+  const scan = async (repo: string, pr: number, head: string, cleanup = false) => {
+    const base = await pipelinesOf(repo)
     const prefix = `refs/pull/${pr}/`
     const matches = (row: { ref?: string; commit?: string; event?: string }) => {
       if (row.ref !== prefix + `head` && row.ref !== prefix + `merge`) return false
@@ -789,6 +795,19 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
         const labelled = Labelled(entry)
         return labelled instanceof type.errors ? [] : [labelled.labels.repo]
       })
+    },
+    async hasPush(repo, commit) {
+      try {
+        const rows = PipelinePage(await call(`${await pipelinesOf(repo)}?event=push&perPage=50`))
+        if (rows instanceof type.errors) return null
+        if (rows.some((row) => row.event === `push` && row.commit === commit)) return true
+        // A pipeline that does not say what it built may be this commit's.
+        return rows.some((row) => !row.event || (row.event === `push` && !row.commit))
+          ? null
+          : false
+      } catch {
+        return null
+      }
     },
     async pipeline({ id, number }) {
       const read = Pipeline(await call(`repos/${id}/pipelines/${number}`))

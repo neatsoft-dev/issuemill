@@ -6598,7 +6598,6 @@ Deno.test(`main passing merges its own repository's PR before the next sweep, an
     fake.mergeViews.set(OTHER_PR, fake.mergeViews.get(GATE_PR)!)
     fake.mainCommits.set(`acme/ringmaster`, fake.mainCommits.get(`acme/shop`)!)
     const { deps } = starter(sql, () => Promise.resolve())
-    const mainQueue = new Map([[OTHER_PR, GATE_HEAD]])
     const log: string[] = []
     const stepped: Promise<void>[] = []
     const watch = mainWatch({
@@ -6607,7 +6606,7 @@ Deno.test(`main passing merges its own repository's PR before the next sweep, an
         Promise.resolve({ number: 3, status: repo === `acme/shop` ? `success` : `running` }),
       step: (repo) =>
         void stepped.push(mergeStep(repo, {
-          deps: { ...tickDeps(sql, NOW), github: ghCli(fake.exec), mainQueue },
+          deps: { ...tickDeps(sql, NOW), github: ghCli(fake.exec) },
           starter: deps,
           log: (line) => log.push(line),
           ci: fakeCi(),
@@ -6624,7 +6623,6 @@ Deno.test(`main passing merges its own repository's PR before the next sweep, an
     await Promise.all(stepped)
     expect(log).toContain(`dispatcher: main's check passed in acme/shop, merge step for it`)
     expect(fake.calls.filter(isMerge).map((argv) => argv[3])).toEqual([`9`])
-    expect([...mainQueue.keys()]).toEqual([OTHER_PR])
     expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
   })
 })

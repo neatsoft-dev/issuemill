@@ -1122,11 +1122,8 @@ dispatcher ignores a wip error only when Woodpecker confirms a canceled wip run 
 without failed steps or a timeout, including one canceled before it started. The local batch
 command cannot verify cancellations and holds those heads.
 
-The dispatcher remembers the head of each PR waiting for a merge of main. A conflict or a
-previously diagnosed red head can wait without another individual read when another PR has
-the repository’s turn. A new head loses the reservation. Green heads marked `BEHIND` wait
-until after the ordinary merges. Once the repository uses its turn, the remaining behind
-PRs wait for the next pass without individual reads.
+A PR that needs main merged into its branch, because it conflicts or is `BEHIND`, waits until after
+the ordinary merges of the pass, and is read once more right before its update starts.
 
 An incomplete read, a changed head or
 a clock old enough for recovery sends the PR through the usual fresh read. Every merge still
@@ -1149,7 +1146,7 @@ merge unread. Every merge still has its own fresh read right before it.
 Each lane first settles every PR that its snapshot or a lead record decides, then handles the others
 one by one, while the next two PRs' reads are already in flight. The dispatcher normally stops
 reading new candidates after 30 seconds and starting individual actions after 40 seconds; past 40
-seconds it still logs the PRs a push hold or the used base merge covers, which cost no read. It
+seconds it still logs the PRs a push hold covers, which cost no read. It
 finishes each action and its close-out. The limits count up to ten seconds of snapshot preparation
 so a slow GitHub response still leaves time to act. The log includes the full elapsed time, a line
 with the batch reads and each lane's time, PR count and single PR reads, and how many PRs are left
@@ -1194,8 +1191,8 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | It has a linked issue and the open PR list or an owner PR's closing issues are incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
 | Another open PR by `ENGINE_OWNER` closes one of its issues; never a PR that fixes its repository's red main | Held, naming that PR |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
-| `mergeStateStatus` is `BEHIND`                                                 | Main merged in after merges if the repository still has its turn |
-| It adds a migration and main gained another since it left main                 | Main merged in after merges if the repository still has its turn |
+| `mergeStateStatus` is `BEHIND`                                                 | Main merged in after the pass's merges |
+| It adds a migration and main gained another since it left main                 | Main merged in after the pass's merges |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
 A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commit status
@@ -1232,10 +1229,11 @@ starts no new ones.
 Use `off` to restore one merge per green push. This leaves the required checks and
 stopped projects alone.
 
-The dispatcher compares the PR's paths with changes on main since its oldest full Woodpecker
-check was queued, including both names of a renamed file. A shared path other than Markdown
-or a comparison at GitHub's 300-file limit sends the PR through the existing base update and
-fresh checks. An unreadable check or a tip that moved during the comparison holds the PR.
+In every project, with `merge-all` on or off, the dispatcher compares the PR's paths with what main
+changed since the branch last took main, including both names of a renamed file. CI tests the branch
+alone, so those changes were never tested with it. A shared path other than Markdown or a comparison
+at GitHub's 300-file limit sends the PR through the existing base update and fresh checks. A failed
+comparison or a tip that moved during it holds the PR.
 The main watch cancels older pending or running push builds only after matching the newest push
 to GitHub's main tip. It leaves deployments, other workflows and unknown steps alone.
 
@@ -1248,9 +1246,9 @@ combined checks pass and main's newest finished result is green.
 PR checks continue independently.
 Other projects still use the newest finished result while newer checks run.
 
-A head that lacks main's newest commits but does not conflict merges as it
-is, without another CI run, when the repository allows it (`mergeStateStatus` is not `BEHIND`):
-the owner chose merge speed over the rare case of two green PRs that break main together, which the
+A head that lacks main's newest commits but neither conflicts nor shares a changed file with them
+merges as it is, without another CI run, when the repository allows it (`mergeStateStatus` is not
+`BEHIND`): the owner chose merge speed over the rare case of two green PRs that break main together, which the
 fix-first rule on a red main then handles. When a repository requires branches to be up to date
 (`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), or a head can
 [never report a required check](#required-checks), merge on green merges
@@ -1260,14 +1258,14 @@ branch left it: the PR's checks never applied the two together, and a migration 
 one already applied breaks main. Only `.sql` files directly in a `migrations` folder count. The rule
 goes by the branch point, so two migrations already in the right order also cost one more CI run.
 When the base branch or the file trees cannot be read, or GitHub cuts a tree short, the PR is held.
-Each pass attempts at most one base merge per repository, including conflicts, failures in
-untouched files and `audit` reds. Even a failed attempt uses that repository's turn. The update
-(the merge, the push and what follows) runs off the pass, so the pass does not wait for the network: it logs
-`merging origin/<base> into its branch off the pass`, and the update logs its own last line when it
-ends. A repository with an update in flight gets no other until it ends, and its PRs wait. Each
+The update (the merge, the push and what follows) runs off the pass, so the pass does not wait for
+the network: it logs `merging origin/<base> into its branch off the pass`, and the update logs its
+own last line when it ends. An update holds back only its own PR. The repository's other ready PRs
+merge meanwhile, and several PRs can update at once, as far as the limit on full CI runs allows: a
+running update counts as one. Right before its push an update fetches main again. When main gained
+commits since the update merged it, and they touch a file the PR changes, the update pushes nothing and the PR waits for the next pass, without a lead run. Each
 pass logs `merge-green: pass took <s> s over <n> PR(s)`, with `, <k> branch update(s) still running`
-when updates run on. A stop waits for the updates in flight. The dispatcher remembers
-waiting PRs in arrival order within each repository until it restarts. If merging main into such
+when updates run on. A stop waits for the updates in flight. If merging main into such
 a PR stops, the engine starts a stuck lead run once per head. It reads the fix issue from
 its own `tick_red_mains` row
 ([below](#a-red-main-of-a-live-project)). A PR counts as the fix when its own item is the fix issue,
@@ -1524,8 +1522,8 @@ A head cut before a GitHub Actions workflow file reached the base branch can nev
 Merge on green merges the base branch in, as for a `BEHIND` head, when all of these hold: the head
 has checks other than its wip check, one of them from Woodpecker where the project requires a
 Woodpecker check (the other heads recover [as below](#a-head-with-no-checks)); a required check has
-no run at all on the head; main is green, or the PR is the fix for the red main; no branch update of
-the repository is taken or running; the checks have held the head for 10 minutes, so a job that
+no run at all on the head; main is green, or the PR is the fix for the red main; no update of this
+PR's branch is running; the checks have held the head for 10 minutes, so a job that
 waits on others can appear; and `.github/workflows` on the base branch's tip has a file that the
 merge base of the two lacks (`workflowsGained`). An issue that holds the PR, or a project with
 merging off, still stops it. The comment on the PR names the check and the file. When the workflow
@@ -1570,6 +1568,39 @@ so a later sweep tries again. A trigger gives the pending clock (act 7, below) b
 Woodpecker pipeline posts its pending statuses at once, so a head still missing its pipeline 15
 minutes after its trigger (`TRIGGER_GRACE_MS`) had no pipeline started: the stuck lead run starts
 then, not 2 hours later.
+
+#### A main commit with no build
+
+A push to main can lose its webhook too, when Woodpecker is unreachable at that moment
+(spy4x/issuemill#2646). Then no pipeline tests that commit, and main has no result for it. The
+engine notices this when it reads main ([a red main of a live project](#a-red-main-of-a-live-project)):
+the newest commit of main is 15 minutes old by its commit date (`LOST_MAIN_AFTER_MS`,
+`lost-main.ts`) and has no `ci/woodpecker/push/` status, while an older commit read with it has one.
+It then asks Woodpecker for a push pipeline of that commit. A build that is only late or queued is
+there, so nothing is sent, and while Woodpecker does not answer, nothing is sent either.
+
+When Woodpecker has none, the engine asks GitHub to send the lost webhook again (`redeliverMain`,
+`github.ts`): the newest failed `push` delivery that names this commit on the default branch. The
+pipeline it starts is an ordinary push build, so every reader of main's checks counts its result.
+Each commit is sent once: its `ci_red_heads` row (act 6, under `<owner/repo>#main`) is written as
+soon as GitHub has answered and survives a restart. When GitHub refuses or cannot be read, no row is
+written and a later pass tries again. An engine stopped between the answer and the row asks
+Woodpecker again after its restart and finds the build the first push started.
+
+Resending needs no more than the `repo` scope the engine's login already has. Resend by hand, for a
+commit the engine does not cover, by listing the failed deliveries and sending one again:
+
+```sh
+gh api "repos/<owner>/<repo>/hooks/<hook>/deliveries?status=failure&per_page=100"
+gh api -X POST "repos/<owner>/<repo>/hooks/<hook>/deliveries/<delivery>/attempts"
+```
+
+Copy the delivery id from that raw answer. JavaScript and some `jq` versions round ids this long, and
+GitHub answers 404 for a rounded one.
+
+The engine does not cover: a commit whose webhook Woodpecker accepted without starting a pipeline,
+since there is no failed delivery to resend; an older commit once main has a newer one, whose build
+tests both; and a repository that is paused or not live.
 
 #### A head with only its wip check
 

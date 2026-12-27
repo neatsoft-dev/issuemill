@@ -234,7 +234,8 @@ export async function inScratchTree<T>(
     // Held while the work runs, so `clearScratchTrees` leaves a live process's folder.
     lock = await files.lock(join(temp, `lock`))
     if (!lock) throw new StepStop(`another process holds the scratch folder's lock`)
-    await steps.step(spec.fetchStep, inMain(`fetch`, `origin`, ...spec.fetch))
+    // `--refmap=`: git would also move `refs/remotes/origin/*`, whose lock two calls could race for.
+    await steps.step(spec.fetchStep, inMain(`fetch`, `--refmap=`, `origin`, ...spec.fetch))
     await steps.step(`adding the worktree`, inMain(`worktree`, `add`, `--detach`, dir, spec.at))
     added = true
     return await work({ dir, git: (...args) => [`git`, `-C`, dir, ...args] })

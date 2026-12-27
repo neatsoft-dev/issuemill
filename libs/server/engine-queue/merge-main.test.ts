@@ -303,6 +303,91 @@ Deno.test(`a pre-push hook that refuses leaves the branch as it was and names th
   }
 })
 
+Deno.test(`#2655 a repair that a merge of another pull request made stale is not pushed`, async () => {
+  const r = await rig()
+  try {
+    const head = await r.branch({
+      "deno.lock": `lock of the branch\n`,
+      "a.txt": `a on the branch\n`,
+    })
+    await r.onMain({ "deno.lock": `lock of main\n` })
+    let moved = false
+    r.state.install = async () => {
+      // Another pull request merges while this repair installs, and changes the same line.
+      if (!moved) await r.onMain({ "a.txt": `a from the other pull request\n` })
+      moved = true
+      return ok()
+    }
+    expect(await r.merge(head)).toEqual({ kind: MainMerged.Stale })
+    expect(r.pushes()).toBe(0)
+    expect(await r.remote()).toBe(head)
+    expect(await r.leftovers()).toEqual(CLEAN)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`#2655 a repair is not pushed when main moved in another line of a file it changes`, async () => {
+  const r = await rig()
+  try {
+    const lines = (first: string, last: string) => `${first}\n${`same\n`.repeat(20)}${last}\n`
+    await r.start({ "c.txt": lines(`first`, `last`) })
+    const head = await r.branch({
+      "deno.lock": `lock of the branch\n`,
+      "c.txt": lines(`first of the branch`, `last`),
+    })
+    await r.onMain({ "deno.lock": `lock of main\n` })
+    let moved = false
+    r.state.install = async () => {
+      if (!moved) await r.onMain({ "c.txt": lines(`first`, `last of the other pull request`) })
+      moved = true
+      return ok()
+    }
+    expect(await r.merge(head)).toEqual({ kind: MainMerged.Stale })
+    expect(await r.remote()).toBe(head)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`#2655 a repair is not pushed when main took its new file's name for a folder`, async () => {
+  const r = await rig()
+  try {
+    const head = await r.branch({ "deno.lock": `lock of the branch\n`, "new": `a file\n` })
+    await r.onMain({ "deno.lock": `lock of main\n` })
+    let moved = false
+    r.state.install = async () => {
+      if (!moved) await r.onMain({ "new/sub.txt": `from the other pull request\n` })
+      moved = true
+      return ok()
+    }
+    expect(await r.merge(head)).toEqual({ kind: MainMerged.Stale })
+    expect(r.pushes()).toBe(0)
+    expect(await r.remote()).toBe(head)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`#2655 a repair is still pushed when main moved in files it does not touch`, async () => {
+  const r = await rig()
+  try {
+    const head = await r.branch({ "deno.lock": `lock of the branch\n` })
+    await r.onMain({ "deno.lock": `lock of main\n` })
+    let moved = false
+    r.state.install = async () => {
+      if (!moved) await r.onMain({ "b.txt": `b from the other pull request\n` })
+      moved = true
+      return ok()
+    }
+    const merged = await r.merge(head)
+    if (merged.kind !== MainMerged.Pushed) throw new Error(JSON.stringify(merged))
+    expect(await r.remote()).toBe(merged.head)
+  } finally {
+    await r.cleanup()
+  }
+})
+
 Deno.test(`a branch that moved past the gate's head is never overwritten`, async () => {
   const r = await rig()
   try {

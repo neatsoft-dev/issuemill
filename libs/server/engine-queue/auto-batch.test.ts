@@ -1022,7 +1022,7 @@ Deno.test(`an owner hold beats expiry even without candidates and reconciles onc
   f.expire()
   f.batches.git.status = async () => `held`
   await f.pass()
-  f.ports.updates = new Map([[repo, Promise.resolve()]])
+  f.ports.updates = new Map([[`${repo}#1`, Promise.resolve()]])
   await f.pass()
   f.ports.updates.clear()
   expect(f.singles()).toEqual([])
@@ -2023,7 +2023,7 @@ Deno.test(`#2370 with no alone list and no cooldown the next batch is planned at
   expect(f.plans).toHaveLength(2)
 })
 
-Deno.test(`#2370 a chosen PR behind main takes the pass's base merge`, async () => {
+Deno.test(`#2370 a chosen PR behind main gets the pass's first base merge`, async () => {
   const f = cannotJudge(4)
   for (const { pr } of f.candidates) {
     f.gh.mergeViews.set(pr, {
@@ -2038,7 +2038,7 @@ Deno.test(`#2370 a chosen PR behind main takes the pass's base merge`, async () 
     return { kind: MainMerged.Pushed, head, lock: false }
   }
   await f.pass()
-  expect(updated).toEqual([`feat/${f.candidates[2].head}`])
+  expect(updated).toEqual([2, 0, 1].map((i) => `feat/${f.candidates[i].head}`))
 })
 
 /** Publish the batch, so the next pass reads its PR. */

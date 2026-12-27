@@ -602,10 +602,12 @@ const CONTEXT_FIELDS = `nodes {
 export const MAIN_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     defaultBranchRef { target { ... on Commit {
-      history(first: 20) { nodes { oid parents(first: 2) { nodes { oid } } statusCheckRollup {
-        state
-        contexts(first: 100) { ${CONTEXT_FIELDS} }
-      } } }
+      history(first: 20) { nodes { oid committedDate parents(first: 2) { nodes { oid } }
+        statusCheckRollup {
+          state
+          contexts(first: 100) { ${CONTEXT_FIELDS} }
+        }
+      } }
     } } }
   }
 }`
@@ -938,6 +940,7 @@ const MainHistory = type({
           history: {
             nodes: type({
               oid: `string`,
+              "committedDate?": `string`,
               parents: { nodes: type({ oid: `string` }).array() },
               statusCheckRollup: type({ state: `string`, "contexts?": Contexts }).or(`null`),
             }).array(),
@@ -998,6 +1001,8 @@ export interface StatusContext {
  */
 export interface MainCommit {
   oid: string
+  /** When it was committed, an ISO time: for a merge on GitHub, the merge. */
+  committedAt?: string
   state: string | null
   contexts: StatusContext[]
 }
@@ -1015,6 +1020,10 @@ export const woodpeckerHooksJq = (origin: string): string =>
 /** The `--jq` filter that prints the pull request a delivery's payload names: number and head. */
 export const DELIVERY_PULL_JQ = `.request.payload.pull_request | "\\(.number) \\(.head.sha)"`
 
+/** The same for a push: whether it went to the default branch, and the commit it left there. */
+export const DELIVERY_MAIN_JQ = `.request.payload | .repository.default_branch as $main | ` +
+  `"\\(if .ref and $main then .ref == "refs/heads/\\($main)" else null end) \\(.after)"`
+
 /** The `--jq` filter that prints a pull request's body, or nothing when it has none. */
 export const PULL_BODY_JQ = `.body // ""`
 
@@ -1024,28 +1033,29 @@ const CI_TRIGGER = /\n*<!-- ci-trigger [0-9a-f]{40} -->/g
 /** The `pull_request` actions that start a Woodpecker pipeline. */
 const PIPELINE_ACTIONS = [`opened`, `synchronize`, `reopened`]
 
-/** Failed deliveries whose payload one {@link GitHub.redeliverPull} reads, at most. */
+/** Failed deliveries whose payload one redelivery reads, at most. */
 export const MAX_DELIVERY_READS = 10
 
 /** A hook's deliveries, newest first; ids pass 2^53, so they are quoted before parsing. */
-const Deliveries = type({
+const Delivery = type({
   id: /^\d+$/,
   event: `string`,
   "action?": `string | null`,
   status_code: `number`,
-}).array()
+})
+const Deliveries = Delivery.array()
 
-/** What {@link GitHub.redeliverPull} did. */
+/** What {@link GitHub.redeliverPull} or {@link GitHub.redeliverMain} did. */
 export enum Redelivered {
   /** GitHub accepted the redelivery of the delivery `delivery`. */
   Sent = 1,
-  /** No failed delivery of a Woodpecker webhook names the pull request at its head. */
+  /** No failed delivery of a Woodpecker webhook names the pull request or push. */
   Nothing,
   /** GitHub refused the redelivery: nothing reached Woodpecker. */
   Refused,
 }
 
-/** The outcome of one {@link GitHub.redeliverPull}. */
+/** The outcome of one redelivery. */
 export type Redelivery =
   | { kind: Redelivered.Sent; delivery: string }
   | { kind: Redelivered.Nothing | Redelivered.Refused; why: string }
@@ -1484,8 +1494,11 @@ export interface GitHub {
     head: string,
     expectedTip?: string,
   ): Promise<string[]>
-  /** Whether the PR and main changed a common non-Markdown path since CI began (Unix seconds). */
-  overlaps(repo: string, tip: string, head: string, since: number): Promise<boolean>
+  /**
+   * Whether `head` and main's `tip` both changed a non-Markdown path since their merge base. CI
+   * tests the head alone, so what main gained since the branch last took it is untested with it.
+   */
+  overlaps(repo: string, tip: string, head: string): Promise<boolean>
   /**
    * How many commits `repo`'s default branch has past `commit`, or `null` when GitHub knows no
    * such commit (404 or 410). Throws on a malformed `repo` or `commit` before any `gh` call, on any
@@ -1520,6 +1533,11 @@ export interface GitHub {
    * error text, when a read fails.
    */
   redeliverPull(ref: string, head: string): Promise<Redelivery>
+  /**
+   * The same for the newest failed `push` delivery that left `head` on `repo`'s default branch, with
+   * the same limits. The payload read prints only whether the branch matches and the commit.
+   */
+  redeliverMain(repo: string, head: string): Promise<Redelivery>
   /**
    * Edits the body of the pull request `ref` so GitHub sends an `edited` webhook, on which
    * Woodpecker runs a pipeline at the PR's head. The body keeps one hidden line,
@@ -1603,6 +1621,69 @@ export function ghCli(exec: Exec): GitHub {
   const view = (ref: string, fields: string) => {
     const [repo, n] = parts(ref)
     return [`issue`, `view`, n, `-R`, repo, `--json`, fields]
+  }
+  /**
+   * Resends the newest failed delivery of a Woodpecker webhook of `repo` that `which.listed` keeps
+   * and whose payload `which.jq` prints as `which.wanted` ({@link GitHub.redeliverPull}).
+   */
+  const redeliver = async (
+    repo: string,
+    which: { listed(delivery: typeof Delivery.infer): boolean; jq: string; wanted: string },
+  ): Promise<Redelivery> => {
+    const nothing = {
+      kind: Redelivered.Nothing,
+      why: `no failed delivery of a Woodpecker webhook names it`,
+    } as const
+    // Without a Woodpecker no webhook can post to it: GitHub's hooks are not read.
+    const origin = install().woodpeckerUrl
+    if (!origin) return nothing
+    // Paths only: `gh`'s error text could quote a delivery, so none of it is kept.
+    const text = async (args: string[]) => {
+      const out = await exec([`gh`, `api`, ...args], {
+        signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+      })
+      if (!out.success) throw new Error(`gh api ${args[0]} failed`)
+      return out.stdout
+    }
+    const hooks = (await text([`repos/${repo}/hooks`, `--jq`, woodpeckerHooksJq(origin)]))
+      .split(`\n`).filter((id) => /^\d+$/.test(id))
+    let reads = MAX_DELIVERY_READS
+    for (const hook of hooks) {
+      const path = `repos/${repo}/hooks/${hook}/deliveries`
+      const raw = (await text([`${path}?per_page=100&status=failure`])).replace(
+        /"id":\s*(\d+)/g,
+        `"id":"$1"`,
+      )
+      let listed: unknown
+      try {
+        listed = JSON.parse(raw)
+      } catch {
+        throw new Error(`gh api ${path} printed no JSON`)
+      }
+      const deliveries = Deliveries(listed)
+      if (deliveries instanceof type.errors) throw new Error(`gh api ${path} answered no list`)
+      const failed = deliveries.filter((d) =>
+        which.listed(d) && (d.status_code < 200 || d.status_code > 299)
+      )
+      for (const { id } of failed) {
+        if (reads-- <= 0) {
+          const why = `none of the ${MAX_DELIVERY_READS} newest failed deliveries names it`
+          return { kind: Redelivered.Nothing, why }
+        }
+        // One that is not read, or only in part, may be the one asked for: a later pass looks again.
+        const names = (await text([`${path}/${id}`, `--jq`, which.jq])).trim()
+        if (names.split(` `).includes(`null`)) throw new Error(`gh api ${path} answered in part`)
+        if (names !== which.wanted) continue
+        const sent = await exec(
+          [`gh`, `api`, `--method`, `POST`, `${path}/${id}/attempts`],
+          { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+        )
+        return sent.success
+          ? { kind: Redelivered.Sent, delivery: id }
+          : { kind: Redelivered.Refused, why: `GitHub refused to redeliver ${id}` }
+      }
+    }
+    return nothing
   }
   /** Runs `gh args`, which prints nothing to check; throws when it fails. */
   const write = async (args: string[]): Promise<void> => {
@@ -2276,6 +2357,7 @@ export function ghCli(exec: Exec): GitHub {
         )
         commits.push({
           oid: commit.oid,
+          ...(commit.committedDate ? { committedAt: commit.committedDate } : {}),
           state: kept.length === nodes.length
             ? commit.statusCheckRollup?.state ?? null
             : combinedState(kept.map(checkState)),
@@ -2632,21 +2714,14 @@ export function ghCli(exec: Exec): GitHub {
           headRefOid,
         }))
     },
-    async overlaps(repo, tip, head, since) {
+    async overlaps(repo, tip, head) {
       const [checked] = parts(`${repo}#1`)
       const sha = /^[0-9a-f]{40}$/
       if (!sha.test(tip) || !sha.test(head)) throw new Error(`expected commit shas`)
-      // Include pushes in the same second as the check. Pin both comparisons to the tip we read.
-      const until = new Date((since - 1) * 1000).toISOString()
-      const base = `repos/${checked}`
-      const [before] = await gh(
-        [`api`, `${base}/commits?sha=${tip}&until=${until}&per_page=1`],
-        type({ sha }).array().atLeastLength(1),
-      )
-      if (before.sha === tip) return false
+      // GitHub lists what the second commit changed since the merge base of the two.
       const paths = async (from: string, to: string) => {
         const files = await gh(
-          [`api`, `${base}/compare/${from}...${to}`, `--jq`, `.files`],
+          [`api`, `repos/${checked}/compare/${from}...${to}`, `--jq`, `.files`],
           type({ filename: `string`, "previous_filename?": `string` }).array(),
         )
         // GitHub may truncate either side at 300. Refresh the branch to get a new baseline.
@@ -2655,7 +2730,8 @@ export function ghCli(exec: Exec): GitHub {
           file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]
         )
       }
-      const [landed, changed] = await Promise.all([paths(before.sha, tip), paths(tip, head)])
+      const [landed, changed] = await Promise.all([paths(head, tip), paths(tip, head)])
+      if (landed?.length === 0) return false
       if (!landed || !changed) return true
       const onMain = new Set(landed)
       return changed.some((path) => !path.endsWith(`.md`) && onMain.has(path))
@@ -2769,58 +2845,18 @@ export function ghCli(exec: Exec): GitHub {
       if (!number) throw new Error(`gh pr create printed no pull request address`)
       return `${checked}#${number}`
     },
-    async redeliverPull(ref, head) {
+    redeliverPull(ref, head) {
       const [repo, n] = parts(ref)
-      const nothing = {
-        kind: Redelivered.Nothing,
-        why: `no failed delivery of a Woodpecker webhook names it`,
-      } as const
-      // Without a Woodpecker no webhook can post to it: GitHub's hooks are not read.
-      const origin = install().woodpeckerUrl
-      if (!origin) return nothing
-      // Paths only: `gh`'s error text could quote a delivery, so none of it is kept.
-      const text = async (args: string[]) => {
-        const out = await exec([`gh`, `api`, ...args], {
-          signal: AbortSignal.timeout(GH_TIMEOUT_MS),
-        })
-        if (!out.success) throw new Error(`gh api ${args[0]} failed`)
-        return out.stdout
-      }
-      const hooks = (await text([`repos/${repo}/hooks`, `--jq`, woodpeckerHooksJq(origin)]))
-        .split(`\n`).filter((id) => /^\d+$/.test(id))
-      let reads = MAX_DELIVERY_READS
-      for (const hook of hooks) {
-        const path = `repos/${repo}/hooks/${hook}/deliveries`
-        const raw = (await text([`${path}?per_page=100`])).replace(/"id":\s*(\d+)/g, `"id":"$1"`)
-        let listed: unknown
-        try {
-          listed = JSON.parse(raw)
-        } catch {
-          throw new Error(`gh api ${path} printed no JSON`)
-        }
-        const deliveries = Deliveries(listed)
-        if (deliveries instanceof type.errors) throw new Error(`gh api ${path} answered no list`)
-        const failed = deliveries.filter((d) =>
-          d.event === `pull_request` && PIPELINE_ACTIONS.includes(d.action ?? ``) &&
-          (d.status_code < 200 || d.status_code > 299)
-        )
-        for (const { id } of failed) {
-          if (reads-- <= 0) {
-            const why = `none of the ${MAX_DELIVERY_READS} newest failed deliveries names it`
-            return { kind: Redelivered.Nothing, why }
-          }
-          const names = await text([`${path}/${id}`, `--jq`, DELIVERY_PULL_JQ]).catch(() => ``)
-          if (names.trim() !== `${n} ${head}`) continue
-          const sent = await exec(
-            [`gh`, `api`, `--method`, `POST`, `${path}/${id}/attempts`],
-            { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
-          )
-          return sent.success
-            ? { kind: Redelivered.Sent, delivery: id }
-            : { kind: Redelivered.Refused, why: `GitHub refused to redeliver ${id}` }
-        }
-      }
-      return nothing
+      return redeliver(repo, {
+        listed: (d) => d.event === `pull_request` && PIPELINE_ACTIONS.includes(d.action ?? ``),
+        jq: DELIVERY_PULL_JQ,
+        wanted: `${n} ${head}`,
+      })
+    },
+    redeliverMain(repo, head) {
+      const [checked] = parts(`${repo}#1`)
+      const listed = (d: typeof Delivery.infer) => d.event === `push`
+      return redeliver(checked, { listed, jq: DELIVERY_MAIN_JQ, wanted: `true ${head}` })
     },
     async triggerPipeline(ref, head) {
       const [repo, n] = parts(ref)

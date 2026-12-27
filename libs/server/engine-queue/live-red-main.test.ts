@@ -19,6 +19,7 @@ import {
 } from "./live-red-main.ts"
 import { canceled, deciding, MergeAct, type MergeCandidate, verdict } from "./merge-green.ts"
 import type { RedMain } from "./red-main.ts"
+import { fakeCi as emptyCi, fakeRedHeads } from "./testing/fake-ci.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
@@ -103,6 +104,7 @@ function setup(
   over: {
     paused?: string | null
     ci?: LiveRedDeps[`ci`]
+    now?: number
     github?: Partial<LiveRedDeps[`github`]>
     ended?: string[]
     failed?: FailedCheck[]
@@ -115,6 +117,7 @@ function setup(
   if (over.failed) store.failed.set(REPO, over.failed)
   const pushes: Push[] = []
   const log: string[] = []
+  const heads = fakeRedHeads()
   return {
     fake,
     store,
@@ -125,7 +128,8 @@ function setup(
         github: { ...ghCli(fake.exec), ...over.github },
         store,
         ci: over.ci ?? null,
-        now: () => NOW,
+        redHeads: heads,
+        now: () => over.now ?? NOW,
         // A dependency the step no longer has: a pass that still reached for it would record it.
         push(push: Push) {
           pushes.push(push)
@@ -795,6 +799,7 @@ function fakeCi(logs: (string[] | null)[], readable = true) {
       reads.push(`pipeline ${ref.id}/${ref.number}`)
       return Promise.resolve(readable ? pipeline : null)
     },
+    hasPush: () => Promise.resolve(null),
     stepLog(_, step) {
       reads.push(`log ${step}`)
       return Promise.resolve(logs[step - 1] ?? null)
@@ -1665,4 +1670,54 @@ Deno.test(`a known check failing again, or a row without checks, gets no comment
   const old = await passed([newPushRed(), cronRed()], [])
   expect(comments(known.fake)).toEqual([])
   expect(comments(old.fake)).toEqual([])
+})
+
+/** Main's newest commit got no build: GitHub's push to Woodpecker failed, as on 27 Dec 2026. */
+Deno.test(`#2646 a lost push of main is sent again once, and its build is main's result`, async () => {
+  const lost: MainCommit = {
+    oid: B,
+    state: null,
+    contexts: [],
+    committedAt: new Date(NOW - 15 * 60_000).toISOString(),
+  }
+  const s = setup([lost, greenCommit()], [], { ci: emptyCi() })
+  s.fake.hooks.set(REPO, [{
+    id: 9,
+    url: `https://ci.example.com/api/hook?access_token=x`,
+    deliveries: [
+      {
+        id: `12345678901234567891`,
+        event: `push`,
+        action: ``,
+        status_code: 502,
+        number: 0,
+        sha: B,
+      },
+    ].map((delivery) => ({ ...delivery, branch: `main` })),
+  }])
+  await s.pass()
+  await s.pass()
+  expect(s.fake.redelivered).toEqual([`12345678901234567891`])
+  expect(s.log).toEqual([
+    `red-main: main of ${REPO} has no build at 2222222: its lost push was sent again ` +
+    `(delivery 12345678901234567891)`,
+  ])
+  s.fake.mainCommits.set(REPO, [{ ...newPushRed(), committedAt: lost.committedAt }, greenCommit()])
+  await s.pass()
+  expect(s.fake.redelivered).toHaveLength(1)
+  expect(s.store.rows.get(REPO)?.pipeline).toBe(1203)
+})
+
+Deno.test(`#2646 a failed look for main's lost push still settles its red main`, async () => {
+  const lost = { oid: B, state: null, contexts: [], committedAt: `2020-01-01T00:00:00Z` }
+  const s = setup([lost, ...RED_MAIN], [], { ci: emptyCi() })
+  s.fake.hooks.set(REPO, [])
+  const exec = s.fake.exec
+  s.fake.exec = (argv, options) =>
+    argv.some((arg) => arg.includes(`/hooks`))
+      ? Promise.reject(new Error(`offline`))
+      : exec(argv, options)
+  await s.pass()
+  expect(s.log[0]).toBe(`red-main: the build of main of ${REPO} not checked: offline`)
+  expect(s.store.rows.has(REPO)).toBe(true)
 })

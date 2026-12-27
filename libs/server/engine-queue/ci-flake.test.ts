@@ -1923,3 +1923,30 @@ Deno.test(`#2572 a ready request does not count as a running full check`, async 
   })
   expect(await ci.activeFull(REPO, 5, commit)).toBe(false)
 })
+
+Deno.test(`#2646 a push build is found by its commit, and a failed read is not a missing build`, async () => {
+  const rows = [
+    { number: 7, event: `push`, commit: `a`, status: `running` },
+    { number: 6, event: `cron`, commit: `b`, status: `success` },
+  ]
+  const asked: string[] = []
+  const { ci } = host((url) => {
+    asked.push(new globalThis.URL(url).pathname + new globalThis.URL(url).search)
+    return Response.json(url.includes(`/lookup/`) ? { id: 3 } : rows)
+  })
+  expect(await ci.hasPush(REPO, `a`)).toBe(true)
+  expect(await ci.hasPush(REPO, `b`)).toBe(false)
+  expect(asked.slice(0, 2)).toEqual([
+    `/api/repos/lookup/spy4x/seed`,
+    `/api/repos/3/pipelines?event=push&perPage=50`,
+  ])
+  const down = host((url) =>
+    url.includes(`/lookup/`) ? Response.json({ id: 3 }) : new Response(``, { status: 502 })
+  )
+  expect(await down.ci.hasPush(REPO, `a`)).toBe(null)
+  expect(await host(() => new Response(``, { status: 502 })).ci.hasPush(REPO, `a`)).toBe(null)
+  // A push pipeline that names no commit may be the one asked for.
+  rows.push({ number: 5, event: `push`, status: `success` } as typeof rows[number])
+  expect(await ci.hasPush(REPO, `a`)).toBe(true)
+  expect(await ci.hasPush(REPO, `b`)).toBe(null)
+})

@@ -7,7 +7,8 @@
  * lock and `deno install` settles it; a file on the base branch's generated list (`generated.ts`)
  * takes the base's side and the list's commands write it again; a `deno.json(c)` whose conflict is
  * only exact pins takes the higher version of each. Anything else pushes nothing and answers why,
- * for a lead run.
+ * for a lead run. A merge that conflicts with what landed on the base meanwhile is not pushed
+ * either: it answers {@link MainMerged.Stale}, for a later try.
  *
  * The branch names, the file names git prints and the PR's fields come from GitHub and are
  * untrusted: both branch names pass `safeBranch` before any git command sees them, the head
@@ -71,6 +72,8 @@ export enum MainMerged {
   Stopped,
   /** The base already contains the PR changes, with a candidate landing commit. */
   Landed,
+  /** The base moved on meanwhile in a file the pull request changes: nothing was pushed. */
+  Stale,
 }
 
 /**
@@ -81,6 +84,7 @@ export type MainMerge =
   | { kind: MainMerged.Pushed; head: string; lock: boolean; settled?: string[] }
   | { kind: MainMerged.Nothing }
   | { kind: MainMerged.Landed; commit: string }
+  | { kind: MainMerged.Stale }
   | { kind: MainMerged.Stopped; why: string }
 
 /** Merges the base branch into a PR's branch and answers what happened. Never throws. */
@@ -478,6 +482,29 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
     }
     // A branch that already holds the base: pushing nothing would only hold the same head again.
     if (head === pull.head) return { kind: MainMerged.Nothing }
+    // Other pull requests merge while this runs. When one changed a file this one changes too, the
+    // merge is of no use: its CI run would test a stale file. So is one that would conflict again,
+    // as when one side has a file where the other has a folder. A failed look counts as stale too.
+    // Main can still move while the push hook runs. The check before the merge
+    // ({@link GitHub.overlaps}) then sends the pull request here again.
+    const stale = async () => {
+      const base = (await step(`reading the merged base`, git(`rev-parse`, baseRef))).trim()
+      await step(
+        `fetching the base again`,
+        git(`fetch`, `--refmap=`, `origin`, `+refs/heads/${pull.base}:${baseRef}`),
+      )
+      const since = async (ref: string) =>
+        entriesOf(
+          await step(
+            `listing the changed files`,
+            git(`diff`, `--name-only`, `--no-renames`, `-z`, base, ref),
+          ),
+        )
+      const landed = new Set(await since(baseRef))
+      await step(`merging the base again`, git(`merge-tree`, `--write-tree`, `HEAD`, baseRef))
+      return landed.size > 0 && (await since(`HEAD`)).some((path) => landed.has(path))
+    }
+    if (await stale().catch(() => true)) return { kind: MainMerged.Stale }
     await pushHead(ports, steps, tree, pull.branch, `pushing the merge`)
     return { kind: MainMerged.Pushed, head, lock, ...(settled ? { settled } : {}) }
   })

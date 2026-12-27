@@ -2703,14 +2703,12 @@ Deno.test(`#2259 pullBase throws on an incomplete or unexpected answer`, async (
   ) await expect(pullBaseOf(answer)).rejects.toThrow(`unexpected shape`)
 })
 
-Deno.test(`#2571 overlap compares the checked head with code landed since CI, including renames`, async () => {
+Deno.test(`#2655 overlap compares what the head and main each changed since the branch forked`, async () => {
   const changed = [{ filename: `old.ts` }, { filename: `notes.md` }]
   const github = ghCli((args) => {
     const path = args[2]
     const stdout = JSON.stringify(
-      path === `repos/acme/shop/commits?sha=${TIP}&until=1970-01-01T00:02:02.000Z&per_page=1`
-        ? [{ sha: FORK }]
-        : path === `repos/acme/shop/compare/${FORK}...${TIP}`
+      path === `repos/acme/shop/compare/${LEFT}...${TIP}`
         ? [{ filename: `new.ts`, previous_filename: `old.ts` }, { filename: `notes.md` }]
         : path === `repos/acme/shop/compare/${TIP}...${LEFT}`
         ? changed
@@ -2718,12 +2716,21 @@ Deno.test(`#2571 overlap compares the checked head with code landed since CI, in
     )
     return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
   })
-  const overlap = () => github.overlaps(`acme/shop`, TIP, LEFT, 123)
+  const overlap = () => github.overlaps(`acme/shop`, TIP, LEFT)
   expect(await overlap()).toBe(true)
   changed.shift()
   expect(await overlap()).toBe(false)
   changed.push(...Array(299).fill({ filename: `other.ts` }))
   expect(await overlap()).toBe(true)
+})
+
+Deno.test(`#2655 a pull request of 300 files overlaps nothing when main has nothing new`, async () => {
+  const many = Array(300).fill({ filename: `a.ts` })
+  const github = ghCli((args) => {
+    const stdout = JSON.stringify(args[2].endsWith(`...${LEFT}`) ? many : [])
+    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+  })
+  expect(await github.overlaps(`acme/shop`, TIP, LEFT)).toBe(false)
 })
 
 Deno.test(`#2571 hold a merge if the base moved during the file comparison`, async () => {
