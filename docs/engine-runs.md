@@ -344,7 +344,7 @@ the answer. The engine reads it before each `codex` call inside a run and when a
 (`libs/server/engine-runs/codex-refusal.ts`), so a refused call holds its account until the reset
 the answer names:
 
-- The folder names the account: `CODEX_HOME` at `~/.config/codex-<name>` is `<name>`. A bare
+- The check reads `CODEX_HOME` at `~/.config/codex-<name>` only for a member of the run's group. A bare
   `codex` uses `~/.codex`, which counts as the Codex account of the run's group only when the group
   has exactly one; with none or several, nothing is recorded. A lead's start reads the folder of
   each Codex account of its group, and `~/.codex` by the same rule.
@@ -398,8 +398,10 @@ Every run, the unit and `claude` alike, gets:
   with its arguments, stdin and environment unchanged. Inside a run they first ask the database, at
   each call, whether the owner [paused the account](engine-pause.md#pause-one-account) or a
   [usage limit holds it](#a-refusal-at-the-usage-limit), and if so print the reason, exit 1 and
-  start nothing; a pause's reason wins over a hold's. `claude-as <name>` is judged by that account,
-  and `codex` with `CODEX_HOME` at `~/.config/codex-<name>` by `<name>`. Any other `codex`, and every
+  start nothing. A pause's reason wins over a hold's. For `claude-as <name>` and `codex` with
+  `CODEX_HOME` at `~/.config/codex-<name>`, the check first refuses names outside the run's group
+  and lists the allowed accounts. Unassigned accounts share a group. These checks prevent mistakes
+  but cannot isolate files owned by the same system user. Any other `codex`, and every
   `agy`, is refused while any account of that agent in the group of the run's account is paused or
   held. A hold never refuses the run's own account, and a hold after failed leads or a refused
   sign-in refuses no call. A check that cannot read the run or the database refuses too

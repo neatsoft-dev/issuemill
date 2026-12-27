@@ -5,11 +5,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { limitHold, Provider, RunMode } from "@domain/engine"
 import { refusedAccountCall } from "@server/engine-runs/account-call.ts"
 import type { AccountFilesPort } from "@server/engine-runs/account-token.ts"
-import {
-  recordCodexRefusal,
-  rememberCallRefusal,
-  rememberLeadRefusals,
-} from "@server/engine-runs/codex-refusal.ts"
+import { recordCodexRefusal, rememberLeadRefusals } from "@server/engine-runs/codex-refusal.ts"
 import { githubText } from "@server/engine-runs/github-text.ts"
 import { type EngineDeps, start, type StartInput } from "@server/engine-runs/lifecycle.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
@@ -165,10 +161,9 @@ async function call(
 ) {
   const host = accountHost(files)
   const asked = { command, codexHome, home, runId: RUN_ID }
-  await rememberCallRefusal(sql, host.port, asked, NOW)
   return {
     reads: host.reads,
-    refusal: await refusedAccountCall(sql, asked, NOW),
+    refusal: await refusedAccountCall(sql, host.port, asked, NOW),
     holds: (await holds(sql)).map((hold) => hold.account),
   }
 }
@@ -183,6 +178,36 @@ Deno.test(`the call after a refused one is refused with the hold's words`, async
       expect(await holds(sql)).toEqual([{ account: `one`, until: RESET, runId: RUN_ID }])
     })
   }
+})
+
+Deno.test(`a foreign Codex folder is refused before any session read or hold`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, `abroad`, Provider.Codex, await otherGroup(sql))
+    await lead(sql)
+    const dir = own(`abroad`)
+    const result = await call(sql, refused(dir), `${dir}/`)
+    expect(result.reads).toEqual([])
+    expect(result.holds).toEqual([])
+    expect(result.refusal).toBe(
+      `codex: abroad is outside this run's group. Allowed accounts: personal`,
+    )
+  })
+})
+
+Deno.test(`an unreadable group refuses a named call before reading sessions`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, `one`)
+    await lead(sql)
+    await sql`ALTER TABLE account_groups RENAME TO groups_aside`
+    try {
+      const dir = own(`one`)
+      const result = await call(sql, refused(dir), dir)
+      expect(result.reads).toEqual([])
+      expect(result.refusal).toBe(`codex: cannot tell whether the account is paused`)
+    } finally {
+      await sql`ALTER TABLE groups_aside RENAME TO account_groups`
+    }
+  })
 })
 
 Deno.test(`a call naming its account's folder records for that account among several`, async () => {
@@ -245,14 +270,14 @@ Deno.test(`a call whose session folder cannot be read is allowed, with a warning
     await lead(sql)
     const warnings: string[] = []
     const asked = { command: `codex`, codexHome: own(`one`), home: HOME, runId: RUN_ID }
-    await rememberCallRefusal(
+    const refusal = await refusedAccountCall(
       sql,
       { ...denied, warn: (line) => warnings.push(line) },
       asked,
       NOW,
     )
     expect(warnings).toEqual([`codex: cannot remember a usage limit: denied`])
-    expect(await refusedAccountCall(sql, asked, NOW)).toBeNull()
+    expect(refusal).toBeNull()
   })
 })
 
@@ -309,13 +334,13 @@ Deno.test(`a hold the database refuses to write refuses no call and stops no lea
     const warnings: string[] = []
     const asked = { command: `codex`, codexHome: own(`one`), home: HOME, runId: RUN_ID }
     const host = accountHost(refused(own(`one`)))
-    await rememberCallRefusal(
+    const refusal = await refusedAccountCall(
       sql,
       { ...host.port, warn: (line) => warnings.push(line) },
       asked,
       NOW,
     )
-    expect(await refusedAccountCall(sql, asked, NOW)).toBeNull()
+    expect(refusal).toBeNull()
     const { brief } = await started(sql, refused(own(`one`)), {}, {
       log: (line) => warnings.push(line),
     })

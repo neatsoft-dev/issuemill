@@ -103,7 +103,7 @@ overwrites or ends it. A change writes an `audit_events` row of kind `account.pa
 `{ account, old, new, oldUntil, until }` in `details`, and an engine change notification
 (`setAccountPause` in `libs/server/engine-settings/account-pause.ts`).
 
-A run already going on another account cannot call a paused one either: its `codex`, `agy` and
+A run cannot call a paused account in its group either. Its `codex`, `agy` and
 `claude-as` refuse with the pause's reason
 ([engine-runs.md](engine-runs.md#inside-a-run)), and a lead's brief names the paused accounts of its
 group. Both do the same for an account held at its usage limit

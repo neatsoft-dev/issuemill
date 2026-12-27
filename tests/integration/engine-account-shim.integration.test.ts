@@ -124,7 +124,8 @@ async function withRun(
         account: `personal`,
         resumeId: null,
       })
-      await sql`INSERT INTO engine_accounts (account, provider) VALUES ('solo', ${Provider.Codex})`
+      await sql`INSERT INTO engine_accounts (account, provider)
+        VALUES ('solo', ${Provider.Codex}), ('work', ${Provider.Claude}), ('spent', ${Provider.Claude})`
       await sql`
         INSERT INTO engine_account_pauses (account, reason, until, updated_by)
         VALUES ('work', 'saving quota', NULL, ${userId})`

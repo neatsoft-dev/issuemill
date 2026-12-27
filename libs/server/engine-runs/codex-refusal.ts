@@ -10,12 +10,11 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { LIMIT_HOLD_MS, Provider } from "@domain/engine"
-import { type AccountCall, codexAccount } from "./account-call.ts"
+import type { AccountCall } from "./account-call.ts"
 import type { AccountFilesPort } from "./account-token.ts"
 import { codexHome, SESSION_TAIL_BYTES, sessionDays } from "./codex.ts"
 import { holdAccount } from "./limit-refusal.ts"
 import { parse } from "./lines.ts"
-import { getRun } from "./store.ts"
 
 /** How many of the newest session files are read for the last finished turn. */
 const MAX_FILES = 20
@@ -147,7 +146,7 @@ async function orWarn(warn: (line: string) => void, work: () => Promise<void>): 
 }
 
 /**
- * Before the check of one call inside a run: records the refusal in the sign-in folder the call
+ * After the group check: records the refusal in the sign-in folder the call
  * would use. Its `CODEX_HOME` names the account; a bare call uses `~/.codex`, which counts as the
  * run's group's Codex account only when the group has exactly one. Any other folder, and any other
  * command, reads nothing.
@@ -156,16 +155,16 @@ export async function rememberCallRefusal(
   sql: postgres.Sql,
   files: AccountFilesPort,
   call: AccountCall,
+  own: string,
+  account: string | null,
   now: Date,
 ): Promise<void> {
   const { command, codexHome: named, home, runId } = call
   if (command !== `codex` || !home) return
   const warn = (line: string) => files.warn?.(line)
   await orWarn(warn, async () => {
-    let account = codexAccount(call)
     if (!named) {
-      const own = (await getRun(sql, runId))?.account
-      const accounts = own ? await groupCodexAccounts(sql, own) : []
+      const accounts = await groupCodexAccounts(sql, own)
       account = accounts.length === 1 ? accounts[0] : null
     }
     if (account === null) return

@@ -9,7 +9,6 @@
  */
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { cannotTell, refusedAccountCall } from "../../libs/server/engine-runs/account-call.ts"
-import { rememberCallRefusal } from "../../libs/server/engine-runs/codex-refusal.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { hostAccountFiles } from "./engine-run.ts"
 
@@ -26,8 +25,7 @@ export async function main([command, argument]: string[]): Promise<number> {
         home: processEnv.get(`HOME`),
         runId: processEnv.get(`AGENT_RUN_ID`) ?? ``,
       }
-      await rememberCallRefusal(sql, hostAccountFiles, call, new Date())
-      refusal = await refusedAccountCall(sql, call, new Date())
+      refusal = await refusedAccountCall(sql, hostAccountFiles, call, new Date())
     } finally {
       await sql.end({ timeout: 5 })
     }

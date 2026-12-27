@@ -9,6 +9,7 @@ import { holdOnTwoFailures } from "@server/engine-runs/failure-pause.ts"
 import { holdAccount } from "@server/engine-runs/limit-refusal.ts"
 import { type Run, RunStatus } from "@server/engine-runs/run.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
+import { accountHost } from "@server/engine-runs/testing/account-host.ts"
 import {
   type AccountPause,
   readAccountPauses,
@@ -438,14 +439,12 @@ Deno.test(`a usage-limit hold that ended, at the call or before it, refuses noth
   })
 })
 
-Deno.test(`another group's held account is refused when named and leaves a bare codex or agy allowed`, async () => {
+Deno.test(`another group's held account leaves a bare codex or agy allowed`, async () => {
   await withGroups(async (sql, _pause, hold) => {
     await hold(`chatgpt-b`)
     await hold(`agy-b`)
     expect(await answer(sql, `codex`)).toBeNull()
     expect(await answer(sql, `agy`)).toBeNull()
-    expect(await answer(sql, `claude-as`, { argument: `chatgpt-b` }))
-      .toBe(spent(`claude-as`, `chatgpt-b`))
   })
 })
 
@@ -508,7 +507,13 @@ const answer = (
   sql: postgres.Sql,
   command: string,
   call: { argument?: string; codexHome?: string; runId?: string } = {},
-) => refusedAccountCall(sql, { command, home: HOME, runId: RUN_ID, ...call }, NOW)
+) =>
+  refusedAccountCall(
+    sql,
+    accountHost({}).port,
+    { command, home: HOME, runId: RUN_ID, ...call },
+    NOW,
+  )
 
 const paused = (command: string, account: string) =>
   `${command}: ${account} is paused: saving quota; it waits until it is resumed`
@@ -531,17 +536,31 @@ Deno.test(`a group's pauses are the ones in force of the accounts in the given a
   })
 })
 
-Deno.test(`codex with CODEX_HOME in an account's folder is judged by that account alone`, async () => {
+// https://github.com/spy4x/issuemill/issues/2289
+Deno.test(`a foreign or unknown name reveals only the run group's accounts`, async () => {
+  await withGroups(async (sql, pause, hold) => {
+    const allowed = `Allowed accounts: agy-a, chatgpt-a, chatgpt-spare, claude-a, ghost`
+    await pause(`chatgpt-b`)
+    await hold(`agy-b`)
+    for (const argument of [`unknown`, `chatgpt-b`, `agy-b`]) {
+      expect(await answer(sql, `claude-as`, { argument }))
+        .toBe(`claude-as: ${argument} is outside this run's group. ${allowed}`)
+      for (const slash of [``, `/`]) {
+        expect(await answer(sql, `codex`, folderOf(argument + slash)))
+          .toBe(`codex: ${argument} is outside this run's group. ${allowed}`)
+      }
+    }
+  })
+})
+
+Deno.test(`codex with CODEX_HOME in a group account's folder is judged by that account alone`, async () => {
   await withGroups(async (sql, pause) => {
     await pause(`chatgpt-a`)
-    await pause(`chatgpt-b`)
     const folder = `${HOME}/.config/codex-`
     for (const slash of [``, `/`]) {
       expect(await answer(sql, `codex`, { codexHome: `${folder}chatgpt-spare${slash}` })).toBeNull()
-      for (const account of [`chatgpt-a`, `chatgpt-b`]) {
-        expect(await answer(sql, `codex`, { codexHome: `${folder}${account}${slash}` }))
-          .toBe(paused(`codex`, account))
-      }
+      expect(await answer(sql, `codex`, { codexHome: `${folder}chatgpt-a${slash}` }))
+        .toBe(paused(`codex`, `chatgpt-a`))
     }
   })
 })
@@ -566,9 +585,9 @@ Deno.test(`agy is refused while any Antigravity account of the run's group is pa
 
 Deno.test(`claude-as is judged by the account it names, and passes a missing or invalid name on`, async () => {
   await withGroups(async (sql, pause) => {
-    await pause(`chatgpt-b`)
-    expect(await answer(sql, `claude-as`, { argument: `chatgpt-b` }))
-      .toBe(paused(`claude-as`, `chatgpt-b`))
+    await pause(`ghost`)
+    expect(await answer(sql, `claude-as`, { argument: `ghost` }))
+      .toBe(paused(`claude-as`, `ghost`))
     expect(await answer(sql, `claude-as`, { argument: `claude-a` })).toBeNull()
     for (const argument of [undefined, ``, `--help`, `A`]) {
       expect(await answer(sql, `claude-as`, { argument, runId: `not-a-run` })).toBeNull()
