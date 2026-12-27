@@ -15,6 +15,13 @@ import {
 } from "@server/engine-queue/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { hintsDuring } from "./engine-hints.ts"
+import {
+  accountInGroup,
+  ENGINE_GROUP,
+  engineGroup,
+  onAccount,
+  otherGroup,
+} from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -151,6 +158,24 @@ Deno.test(`a held release with no saved version is passed over for another proje
     const gh = fakeGh()
     expect(await bumper(sql, gh).bumps()).toEqual([HELD, `release of ${UI} 1.5.0: opened ${UI}#1`])
     expect(await row(sql, held)).toMatchObject({ stage: `queued`, version: null })
+  })
+})
+
+Deno.test(`a deleted group holds its repository's queued release until the project moves to a live group`, async () => {
+  await withSchema(async (sql) => {
+    await release(sql, UI, `queued`)
+    await onAccount(sql, `preact-components`, `personal`)
+    await sql`UPDATE groups SET deleted_at = ${NOW} WHERE id = ${await engineGroup(sql)}`
+    const gh = fakeGh()
+    const pass = bumper(sql, gh)
+    expect(await pass.bumps()).toEqual([
+      `release of ${UI} held: its project is stopped: group ${ENGINE_GROUP} was deleted`,
+    ])
+    expect([pass.calls, pass.fetches, gh.calls]).toEqual([[], [], []])
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    await onAccount(sql, `preact-components`, `client`)
+    await pass.bumps()
+    expect(creates(gh)).toBe(1)
   })
 })
 

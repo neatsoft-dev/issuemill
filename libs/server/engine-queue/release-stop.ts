@@ -16,6 +16,7 @@
  */
 import type postgres from "postgres"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
+import { readDeletedGroupStops } from "@server/engine-settings/groups.ts"
 import type { GitHub } from "./github.ts"
 import { projectStopped } from "./holds.ts"
 import { compareVersions } from "./pin-bump.ts"
@@ -127,8 +128,8 @@ export type ReleaseHold = (
 ) => Promise<string | null>
 
 /**
- * Holds a release while the project of its repository or of its issue is stopped
- * (`project_stops`), or while that cannot be read. A held release's wait clock is cleared, so its
+ * Holds a release while the project of its repository or issue is stopped manually or belongs to
+ * a deleted group, or if either read fails. A held release's wait clock is cleared, so its
  * limit starts anew after the stop is cleared, and `attempts` goes back to what the step read, so
  * checks a stop interrupted count none. A row that already is so is not written.
  */
@@ -139,14 +140,19 @@ export function releaseHold(sql: postgres.Sql, now: () => Date): ReleaseHold {
       const projects = [r.repo.split(`/`)[1], projectOf(r.issue)]
       const [stop] = await sql<{ reason: string }[]>`
         SELECT reason FROM project_stops WHERE project IN ${sql(projects)} ORDER BY project LIMIT 1`
-      if (!stop) return null
+      let why: string | undefined = stop?.reason
+      if (why === undefined) {
+        const deleted = await readDeletedGroupStops(sql)
+        why = deleted.get(projects[0]) ?? deleted.get(projects[1])
+        if (why === undefined) return null
+      }
       await changed(
         await sql`UPDATE queue_releases SET since = NULL, attempts = ${r.attempts},
             updated_at = ${now()}
           WHERE id = ${r.id} AND stage = ${stage}
             AND (since IS NOT NULL OR attempts <> ${r.attempts})`,
       )
-      return projectStopped(stop.reason)
+      return projectStopped(why)
     } catch (error) {
       return `its project's stop could not be read: ${reason(error).slice(0, TAIL_CHARS)}`
     }

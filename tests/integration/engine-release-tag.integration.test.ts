@@ -16,6 +16,7 @@ import {
 } from "@server/engine-queue/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { hintsDuring } from "./engine-hints.ts"
+import { ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -468,6 +469,32 @@ for (
   })
 }
 
+// https://github.com/spy4x/issuemill/issues/2403
+Deno.test(`a deleted group holds its issue's green bump PR until restored, even across repositories`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `bump-pr`)
+    await aged(sql, id)
+    await onAccount(sql, `ringmaster-next`, `personal`)
+    const group = await engineGroup(sql)
+    await sql`UPDATE groups SET deleted_at = ${NOW} WHERE id = ${group}`
+    const gh = fakeGh()
+    greenPr(gh)
+    const h = host(gh)
+    const pass = releaseTagger(sql, h.ports, () => NOW)
+    await stop(sql, `preact-components`)
+    expect(await pass()).toEqual([HELD])
+    await clear(sql)
+    expect(await pass()).toEqual([
+      `release of ${UI} 1.5.0 held: its project is stopped: group ${ENGINE_GROUP} was deleted`,
+    ])
+    expect([h.merges(), h.pushes()]).toEqual([0, 0])
+    expect(await row(sql, id)).toMatchObject({ stage: `bump-pr`, since: null, attempts: 0 })
+    await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${group}`
+    await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${group}`
+    expect(await pass()).toEqual([`release of ${UI} 1.5.0: merged ${PR} as ${SQUASH}`, TAGGED])
+  })
+})
+
 Deno.test(`a bump PR's stopped time does not count toward its wait limit`, async () => {
   await withSchema(async (sql) => {
     const id = await release(sql, `bump-pr`)
@@ -502,6 +529,27 @@ Deno.test(`a stopped project's checks release runs no check and pushes no tag un
     await clear(sql)
     expect(await pass()).toEqual([TAGGED])
     expect(await row(sql, id)).toMatchObject({ stage: `tag-build`, tag: `v1.5.0` })
+  })
+})
+
+Deno.test(`a group deleted during checks prevents the tag push without consuming an attempt`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `checks`, { mergeCommit: SQUASH, issue: `${UI}#9` })
+    await onAccount(sql, `preact-components`, `personal`)
+    const group = await engineGroup(sql)
+    const h = host(fakeGh())
+    const run = h.ports.scratch.run
+    h.ports.scratch.run = async (argv, options) => {
+      if (argv[0] === `timeout` && argv[3] === `deno`) {
+        await sql`UPDATE groups SET deleted_at = ${NOW} WHERE id = ${group}`
+      }
+      return await run(argv, options)
+    }
+    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
+      `release of ${UI} 1.5.0 held: its project is stopped: group ${ENGINE_GROUP} was deleted`,
+    ])
+    expect([h.checks(), h.pushes()]).toEqual([1, 0])
+    expect(await row(sql, id)).toMatchObject({ stage: `checks`, since: null, attempts: 0 })
   })
 })
 
@@ -573,11 +621,13 @@ Deno.test(`a stop that cannot be read holds every release, with no attempt and n
       `release of ${UI} 1.5.0 held: its project's stop could not be read: `,
     )
     // The schema outlives the test, so the table gets its name back.
-    await sql`ALTER TABLE project_stops RENAME TO project_stops_gone`
-    try {
-      expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([line, line])
-    } finally {
-      await sql`ALTER TABLE project_stops_gone RENAME TO project_stops`
+    for (const table of [`project_stops`, `project_accounts`]) {
+      await sql`ALTER TABLE ${sql(table)} RENAME TO missing`
+      try {
+        expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([line, line])
+      } finally {
+        await sql`ALTER TABLE missing RENAME TO ${sql(table)}`
+      }
     }
     expect([h.merges(), h.checks(), h.pushes()]).toEqual([0, 0, 0])
     expect(await row(sql, merging)).toMatchObject({ stage: `bump-pr`, attempts: 0, error: null })
