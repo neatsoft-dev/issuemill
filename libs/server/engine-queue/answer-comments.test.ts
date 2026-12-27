@@ -28,20 +28,19 @@ const decisionAnswer = (change: Partial<PendingAnswer> = {}): PendingAnswer => (
 })
 
 /** A store over a list: `commented` holds the marked ids, `open` the other open decisions. */
-function memoryStore(answers: PendingAnswer[], open: { issue: string; askId: string }[] = []) {
+function memoryStore(answers: PendingAnswer[], open: string[] = []) {
   const commented = new Set<string>()
   const gone = new Set<string>()
+  const lookup = { unanswered: (issue: string) => Promise.resolve(open.includes(issue)) }
   const store: CommentStore = {
     pending: () => Promise.resolve(answers.filter((answer) => !commented.has(answer.id))),
     async locked(id, post) {
       if (commented.has(id) || gone.has(id)) return false
-      if (await post()) commented.add(id)
+      if (await post(lookup.unanswered)) commented.add(id)
       return true
     },
-    otherOpenDecision: (ref, askId) =>
-      Promise.resolve(open.some((row) => row.issue === ref && row.askId !== askId)),
   }
-  return { store, commented, gone }
+  return { store, commented, gone, lookup }
 }
 
 /** A fake `gh` that shows {@link REF} by `author`, with `labels` and `comments`. */
@@ -93,8 +92,7 @@ Deno.test(`an option and a note on a GitHub question are both posted and take ne
 
 Deno.test(`an answer keeps needs-decision while another open decision names the issue`, async () => {
   const gh = gitHub()
-  const other = `019a0000-0000-7000-8000-0000000000a2`
-  const { store, commented } = memoryStore([decisionAnswer()], [{ issue: REF, askId: other }])
+  const { store, commented } = memoryStore([decisionAnswer()], [REF])
   expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
   expect(posted(gh)).toHaveLength(1)
   expect(commented.has(ID)).toBe(true)
@@ -248,22 +246,41 @@ Deno.test(`a comment GitHub refuses leaves the answer unmarked with a line, and 
   expect(commented.has(ID)).toBe(true)
 })
 
-Deno.test(`a label removal GitHub refuses keeps the comment and the mark, with a line`, async () => {
-  const gh = gitHub()
-  gh.refused.add(`label ${REF}`)
+Deno.test(`a decision without needs-decision skips removal`, async () => {
+  const gh = gitHub({ labels: [] })
   const { store, commented } = memoryStore([decisionAnswer()])
-  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([
-    expect.stringMatching(/^could not remove needs-decision from acme\/seed#7: /),
-  ])
-  expect(posted(gh)).toHaveLength(1)
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(removed(gh)).toBe(false)
   expect(commented.has(ID)).toBe(true)
 })
+
+for (const failure of [`lookup`, `removal`]) {
+  Deno.test(`a failed label ${failure} leaves the answer pending and retries without reposting`, async () => {
+    const gh = gitHub()
+    const { store, commented, lookup } = memoryStore([decisionAnswer()])
+    const { unanswered } = lookup
+    if (failure === `lookup`) lookup.unanswered = () => Promise.reject(new Error(`offline`))
+    else gh.refused.add(`label ${REF}`)
+    expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([
+      expect.stringMatching(/^could not remove needs-decision from acme\/seed#7: /),
+    ])
+    expect(commented.has(ID)).toBe(false)
+    expect(posted(gh)).toHaveLength(1)
+    // Supply the owner on the next read because fake gh records a null author.
+    gh.views.get(REF)!.comments[0].author = { login: `acme` }
+    lookup.unanswered = unanswered
+    gh.refused.clear()
+    expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+    expect(gh.views.get(REF)!.labels).toEqual([])
+    expect(posted(gh)).toHaveLength(1)
+    expect(commented.has(ID)).toBe(true)
+  })
+}
 
 Deno.test(`a store that cannot list answers is one line, never a throw`, async () => {
   const store: CommentStore = {
     pending: () => Promise.reject(new Error(`connection\nrefused`)),
     locked: () => Promise.resolve(false),
-    otherOpenDecision: () => Promise.resolve(false),
   }
   expect(await postAnswers(store, ghCli(fakeGh().exec), clean)).toEqual([
     `could not read the owner's answers: connection refused`,

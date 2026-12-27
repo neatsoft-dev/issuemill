@@ -267,6 +267,33 @@ Deno.test(`an answer to an outside ask is marked without a gh call`, async () =>
   })
 })
 
+Deno.test(`two live answers in one pass post both comments and clear needs-decision once`, async () => {
+  await withSchema(async (sql) => {
+    const ref = `${SHOP}#7`
+    const first = await addAnswer(sql, { askId: await addAsk(sql) })
+    const second = await addAnswer(sql, {
+      askId: await addAsk(sql, { table: `engine_asks`, kind: `question` }),
+    })
+    const fake = githubWith([ref])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(comments(fake)).toHaveLength(2)
+    expect(await commentedAt(sql, first)).toBeInstanceOf(Date)
+    expect(await commentedAt(sql, second)).toBeInstanceOf(Date)
+    expect(removals(fake)).toHaveLength(1)
+  })
+})
+
+Deno.test(`a decision whose answer was undone keeps needs-decision`, async () => {
+  await withSchema(async (sql) => {
+    await addAnswer(sql, { askId: await addAsk(sql) }, { undoneAt: NOW })
+    await addAnswer(sql, { askId: await addAsk(sql) })
+    const fake = githubWith([`${SHOP}#7`])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(comments(fake)).toHaveLength(1)
+    expect(removals(fake)).toEqual([])
+  })
+})
+
 Deno.test(`another open decision on the issue, in asks or engine_asks, keeps needs-decision`, async () => {
   await withSchema(async (sql) => {
     for (const table of [`asks`, `engine_asks`] as const) {
@@ -284,6 +311,7 @@ Deno.test(`another open decision on the issue, in asks or engine_asks, keeps nee
 Deno.test(`a closed decision, an open action and a GitHub question's mirror do not keep needs-decision`, async () => {
   await withSchema(async (sql) => {
     const ref = `${SHOP}#13`
+    await addAsk(sql, { issue: `${SHOP}#14` })
     await addAsk(sql, { issue: ref, closedAt: EARLIER })
     await addAsk(sql, { issue: ref, kind: `action` })
     await addAsk(sql, {

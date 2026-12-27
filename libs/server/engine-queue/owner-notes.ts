@@ -8,7 +8,7 @@
  */
 import type postgres from "postgres"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
-import { type CommentStore, sqlCommentStore, why } from "./answer-comments.ts"
+import { sqlCommentStore, why } from "./answer-comments.ts"
 import { composeAnswer, quote } from "./answered.ts"
 import type { GitHub } from "./github.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
@@ -32,7 +32,8 @@ export interface PendingNote {
 }
 
 /** What the pass needs from the database. */
-export interface NoteStore extends Pick<CommentStore, `locked`> {
+export interface NoteStore {
+  locked(id: string, file: () => Promise<boolean>): Promise<boolean>
   /** The live answers not filed yet whose ask has no issue and a note, oldest first. */
   pending(): Promise<PendingNote[]>
 }

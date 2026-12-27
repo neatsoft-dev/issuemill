@@ -1197,7 +1197,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | The newest commit of main with finished checks is red; `error` or `CANCELLED` alone under a newer commit, or failed checks that all passed on a newer one, are passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue or the PR closes it among several |
 | Main cannot be read (also when one of the commits read of it has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
-| One of its open issues is labelled `manual`, also for a PR that fixes its repository's red main. `needs-decision` on the issue does not hold yet: an answered issue can keep it ([#1965](https://github.com/spy4x/issuemill/issues/1965)) | Held, naming the issue |
+| One of its open issues is labelled `manual`, also for a PR that fixes its repository's red main. `needs-decision` on the issue does not hold the merge. | Held, naming the issue |
 | It has a linked issue and the open PR list or an owner PR's closing issues are incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
 | Another open PR by `ENGINE_OWNER` closes one of its issues; never a PR that fixes its repository's red main | Held, naming that PR |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
@@ -1420,8 +1420,7 @@ it. Individual merges and repair leads carry on meanwhile. With no change left o
 that must merge on its own, the next batch can start at once.
 
 `manual` on a source's open issue leaves that source out of the batch, and put there before the
-combined merge, it stops that merge. `needs-decision` on the issue does neither yet
-([#1965](https://github.com/spy4x/issuemill/issues/1965)).
+combined merge, it stops that merge. `needs-decision` on the issue does neither.
 
 The owner can put `manual` or `needs-decision` on the combined PR. While it is open, that holds
 both the batch and individual merges, even past expiry or when no source PR appears in a sweep.
@@ -1853,8 +1852,7 @@ gate and only waits to merge, and a merge never waits for blockers.
 No repair run of the merge sweep, the stuck lead run included, starts while an open issue its PR
 closes, or the open issue it was built for, is labelled `manual`, or while the labels of one cannot
 be read. It takes no claim either, so a later pass or sweep starts it once the label is gone.
-`needs-decision` on such an issue does not hold it by this rule
-([#1965](https://github.com/spy4x/issuemill/issues/1965)).
+`needs-decision` on such an issue does not hold it by this rule.
 
 The same sweep diagnoses recent failed jobs outside that repair path, including failed jobs
 without an issue when the checkout identifies a live project. It uses the project's checkout
@@ -2803,10 +2801,10 @@ Answer:
 
 Mark done says "The owner marked this done" and `Note:`; the question is left out for a blocked
 item, and the label and quote when there is no note. Each answer takes one short transaction that
-locks its row while it is live and not yet commented, reads the issue, posts, and sets
-`ask_answers.commented_at`; an Undo at that moment waits and then finds it posted. When the
-issue's comments already hold the owner's marker, a pass crashed after its post: it is marked and
-nothing is posted again. Unlike the old engine, the comment goes on the issue, never on a run's
+locks its row while it is live and not yet commented, reads the issue, posts, handles the label and
+sets `ask_answers.commented_at`. Undo waits for the transaction. When the issue's comments already
+hold the owner's marker, the pass skips the post and still handles the label.
+Unlike the old engine, the comment goes on the issue, never on a run's
 pull request.
 
 - An `outside` or `injection` ask's answer is marked without a comment, so a stranger's or an
@@ -2819,9 +2817,10 @@ pull request.
 - When GitHub fails, the line is `could not post the owner's answer on <issue>: <error>` (at most
   300 characters of error), the answer stays unmarked, and the next pass tries again.
 - After the post, an answer to a `decision` or `question` takes `needs-decision` off the issue,
-  unless another open decision or question names it in `asks` or `engine_asks` (a GitHub
-  question's own mirror, source `github:question:…`, does not count). A failed removal is the line
-  `could not remove needs-decision from <issue>: <error>` and is not tried again.
+  unless an open decision or question on that issue in `asks` or `engine_asks` still needs an
+  answer. An undone answer leaves the question open. A GitHub question's own mirror (source
+  `github:question:…`) does not count. A failed lookup or removal leaves the answer unmarked for
+  the next pass and logs `could not remove needs-decision from <issue>: <error>`.
 
 ### Notes filed as issues
 
