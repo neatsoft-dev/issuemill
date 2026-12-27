@@ -1550,8 +1550,9 @@ that starts a pull request pipeline for a head, so merge on green edits the PR's
 (`triggerPipeline`, `github.ts`): it keeps one hidden line, `<!-- ci-trigger <head> -->`, replacing
 an earlier head's, and removes the line when it already names this head, since GitHub sends its
 `edited` webhook only when the body changes. On this repository the edit runs
-[`ready.yml`](woodpecker-ci-setup.md), a request for full checks. The dispatcher restarts
-the head's WIP push if no full checks exist, or the request itself if the push is missing.
+[`ready.yml`](woodpecker-ci-setup.md), a request for full checks. The dispatcher waits for
+the head's WIP push to finish before restarting it if no full checks exist. If the push is
+missing, it restarts the request itself.
 The request alone never counts as a full check. Each head is triggered once: its
 `ci_red_heads` row (act 10) is written before the edit, and an edit that fails gives the row back,
 so a later sweep tries again. A trigger gives the pending clock (act 7, below) back. A queued

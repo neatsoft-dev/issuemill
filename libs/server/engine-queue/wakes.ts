@@ -952,7 +952,7 @@ export function checkRequests(
       const source = match.find((run) => run.event === `pull_request`)
       if (source) {
         const prior = await get(`/${source.number}`)
-        if (!Built.allows(prior) || prior.status === `created`) return false
+        if (!Built.allows(prior) || RUNNING.includes(prior.status)) return false
         const push = Push(prior)
         if (
           push instanceof type.errors || push.author !== edit.author || push.ref !== edit.ref ||

@@ -991,8 +991,15 @@ Deno.test(`#2572 a ready edit starts full CI from the WIP push only once, even a
     number: 40,
     workflows: [{ name: `ready` }],
   }
-  const run = async (over = {}, changes = {}, missing = false, broken = false, creating = 0) => {
+  const run = async (
+    over = {},
+    changes = {},
+    missing = false,
+    broken = false,
+    first?: { number: number; status: string },
+  ) => {
     const source = { ...push, ...over }
+    let pollIndex = 0
     const { calls, host } = hostOf((url) => {
       if (url === LOOKUP) return json({ id: 15, full_name: `acme/issuemill` })
       if (url === MAIN_LIST) return json([onMain(5)])
@@ -1007,9 +1014,9 @@ Deno.test(`#2572 a ready edit starts full CI from the WIP push only once, even a
           ...missing ? [] : [source],
         ])
       }
-      if (creating && url === `${root}/${creating}`) {
-        creating = 0
-        return json({ status: `created` })
+      if (first && pollIndex === 0 && url === `${root}/${first.number}`) {
+        if (first.status === `unreadable`) return json(null, 503)
+        return json({ ...(first.number === 30 ? source : request), status: first.status })
       }
       if (url === `${root}/40`) return json(request)
       if (url === `${root}/30`) return json(source)
@@ -1036,19 +1043,27 @@ Deno.test(`#2572 a ready edit starts full CI from the WIP push only once, even a
         })
       },
     })
-    for (let i = 0; i < 2; i++) {
+    let posts: string[] = []
+    for (; pollIndex < (first ? 3 : 2); pollIndex++) {
       expect(await mainPipeline(host, `acme/seed`, undefined, poll)).toEqual({
         number: 5,
         status: `success`,
       })
+      posts = calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url)
+      if (first && pollIndex === 0) expect(posts, first.status).toEqual([])
+      if (first && pollIndex === 1) expect(posts, first.status).toEqual([`${root}/30`])
     }
-    return calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url)
+    return posts
   }
   expect(await run()).toEqual([`${root}/30`])
   expect(await run({}, {}, true)).toEqual([`${root}/40`])
   expect(await run({}, {}, false, true)).toEqual([`${root}/30`])
-  for (const number of [40, 30]) {
-    expect(await run({}, {}, false, false, number)).toEqual([`${root}/30`])
+  expect(await run({}, {}, false, false, { number: 40, status: `created` })).toEqual([`${root}/30`])
+  for (const status of [`created`, `pending`, `running`, `unreadable`]) {
+    expect(await run({}, {}, false, false, { number: 30, status })).toEqual([`${root}/30`])
+  }
+  for (const status of [`failure`, `canceled`]) {
+    expect(await run({ status })).toEqual([`${root}/30`])
   }
   for (const status of [`success`, `pending`, `running`]) {
     expect(await run({ workflows: [{ name: `ci` }, { name: `ci-browser` }], status })).toEqual([])

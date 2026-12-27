@@ -30,12 +30,13 @@ runs both commands. The secret scan always runs.
 
 Removing `[WIP]` sends the same `edited` event as fixing a typo. Both run `ready.yml`,
 which records the request without cloning the repository. The dispatcher's main watch looks
-up the latest push to that PR head. After checking the live PR, it restarts the WIP push
+up the latest push to that PR head. If the push is queued or running, the dispatcher checks
+again on the next poll. After checking the live PR, it restarts the finished WIP push
 to run `ci.yml` and `ci-browser.yml` unless full checks already exist. A later edit cannot
 cancel a push. A new push with a ready title runs both workflows directly.
 
 If Woodpecker missed the push, the dispatcher restarts the request itself. When the dispatcher
-is paused or offline, restart the WIP push in Woodpecker after dropping `[WIP]` to start both
+is paused or offline, drop `[WIP]` and restart the finished WIP push in Woodpecker to start both
 checks. Restart a failed or cancelled full run there to try again. The merge rule in
 [AGENTS.md](../AGENTS.md#merging) still requires both `ci/woodpecker/pr/ci` and
 `ci/woodpecker/pr/ci-browser` green on the head.
