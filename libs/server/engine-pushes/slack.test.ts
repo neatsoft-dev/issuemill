@@ -1,7 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { FakeTime } from "@std/testing/time"
-import { deliver, type DeliverDeps } from "./deliver.ts"
+import { deliver, type DeliverDeps, type Delivery } from "./deliver.ts"
 import { HELD_BACK, PushKind } from "./push.ts"
 import { ACCOUNTS, envOf, fakeNtfy } from "./testing/fake-ntfy.ts"
 
@@ -69,6 +69,18 @@ Deno.test(`each live push kind reaches ntfy and Slack as scanned plain text`, as
     })
   }
   expect(failures).toEqual([])
+})
+
+Deno.test(`ntfy cuts the body at 4096 bytes and Slack cuts at 8000 before escaping`, async () => {
+  const { deps, requests, ntfy } = setup()
+  // Each é takes two bytes. The next one straddles each limit, counting Review\n only for Slack.
+  const first = `é`.repeat(2047)
+  const rest = `é`.repeat(1948)
+  const body = `&${first}${rest}<é`
+  expect(await deliver(deps, { ...PUSH, body })).toEqual(SENT)
+  expect(ntfy.taken).toEqual([{ ...TAKEN, body: `&${first}` }])
+  expect(requests).toHaveLength(1)
+  expect((await requests[0].json()).text).toBe(`Review\n&amp;${first}${rest}&lt;`)
 })
 
 Deno.test(`a missing, empty or disconnected Slack destination leaves only ntfy`, async () => {
@@ -170,6 +182,29 @@ Deno.test(`a stalled Slack lookup cannot stall delivery or post after timeout`, 
   expect(await delivery).toEqual(SENT)
   expect(failures).toEqual([`Slack lookup failed`])
   expect(requests).toHaveLength(0)
+})
+
+Deno.test(`delivery waits one second for a stalled Slack failure recorder`, async () => {
+  using time = new FakeTime()
+  const { deps, failures } = setup()
+  const send = deps.fetch
+  deps.fetch = (input, init) =>
+    new Request(input, init).headers.get(`authorization`) === `Bearer first`
+      ? Promise.reject(new Error(`private`))
+      : send(input, init)
+  deps.slack!.recordFailure = (reason) => {
+    failures.push(reason)
+    return Promise.withResolvers<void>().promise
+  }
+  const results: Delivery[] = []
+  void deliver(deps, PUSH).then((result) => results.push(result))
+  await time.tickAsync(999)
+  await time.runMicrotasks()
+  expect(failures).toEqual([`Slack push failed`])
+  expect(results).toEqual([])
+  await time.tickAsync(1)
+  await time.runMicrotasks()
+  expect(results).toEqual([SENT])
 })
 
 Deno.test(`a rate limit records one failure without retrying or waiting for Slack`, async () => {

@@ -73,9 +73,18 @@ too.
 A push never fails the command that sends it: what went wrong is in its outcome.
 
 When supplied with Slack destinations, the sender looks them up anew for each live push except
-test pushes. It sends the same scanned title and body as plain text alongside ntfy. Either can
-fail independently. Only ntfy counts toward daily limits, so retrying a notice after ntfy fails
-can repeat a Slack message. The host still sends only to ntfy until
+test pushes. Both sends use the scanned text and stop at whole UTF-8 characters. ntfy cuts only
+the body at 4096 bytes. Slack joins the title, a newline and the original scanned body, cuts that
+to 8000 bytes, then escapes `&`, `<` and `>` for plain text.
+
+Delivery waits for both sends. Slack allows 3 seconds for lookup, then runs up to four posts at
+once. Each slot allows 5 seconds for the request and another second to record a failure. As soon
+as a slot frees up, it can take the next destination. With nine destinations and every slot busy
+for all 6 seconds, the ninth starts after 12 seconds. A lookup that takes nearly 3 seconds brings
+the total Slack wait to nearly 21 seconds.
+
+Either send can fail independently. Only ntfy counts toward daily limits, so retrying a notice
+after ntfy fails can repeat a Slack message. The host still sends only to ntfy until
 [#2527](https://github.com/spy4x/issuemill/issues/2527) connects the [Slack installs](slack.md).
 
 ## Run pushes
