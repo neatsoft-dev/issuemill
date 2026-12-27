@@ -832,8 +832,10 @@ the release steps and the pushes still run. When the check before the release st
 steps wait for the next pass and the pushes still run.
 
 The dispatcher also merges as soon as main passes. Every 15 seconds, unless the engine is paused, it
-reads from the local Woodpecker the newest push pipeline on `main` of each live project that has
-merge on green on and no stop. On the second poll that sees the same newest pipeline passed (the
+reads the last ten Woodpecker pushes to `main` of each live project that has merge on green on and
+no stop. If the commits differ, it asks GitHub for the tip of `main` and watches only the newest
+pipeline for that commit. If it cannot verify a match, it waits for the next poll.
+On the second poll that sees the same newest pipeline passed (the
 wait gives Woodpecker time to post the status to GitHub), it runs a merge step for that repository
 alone: it reads that repository's gate-passed PRs and merges them by the rules below, with no tick,
 no release steps and no pushes, and starts no lead run (`dispatcher: main's check passed in <repo>,

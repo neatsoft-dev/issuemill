@@ -844,13 +844,13 @@ const MainBuild = type({
 })
 
 /**
- * The newest push pipeline on `repo`'s main among Woodpecker's last 10, or `null` when none is
- * listed, there is no token, or a read fails (see {@link woodpecker}) or has another shape.
+ * The newest push for main's tip among Woodpecker's last 10, or null on a missing or failed read.
+ * A rerun can have the highest number, so resolve mixed commits against GitHub.
  */
 export async function mainPipeline(
   host: ConditionHost,
   repo: string,
-  trialTip?: (repo: string) => Promise<string | undefined>,
+  readMain: (repo: string) => Promise<{ tip: string; cancel: boolean } | undefined>,
   requests?: ReturnType<typeof checkRequests>,
 ): Promise<MainPipeline | null> {
   try {
@@ -864,30 +864,35 @@ export async function mainPipeline(
     const path = `repos/${found.id}/pipelines?event=push&branch=main&perPage=10`
     const list = PipelinePage(await woodpecker(host, token, path))
     if (list instanceof type.errors) return null
-    const [newest, ...older] = list
+    const pushes = list
       .filter(({ event, ref }) => event === `push` && ref === `refs/heads/main`)
       .sort((a, b) => b.number - a.number)
+    const newest = pushes[0]
+    if (!newest) return null
+    const mixed = pushes.some((run) => run.commit !== newest.commit)
+    const main = mixed ? await readMain(repo) : undefined
+    if (mixed && !main?.tip) return null
+    const current = main ? pushes.find((run) => run.commit === main.tip) : newest
+    if (!current?.status) return null
     if (
-      trialTip && newest?.commit && [`pending`, `running`, `success`].includes(newest.status ?? ``)
+      main?.cancel && current === newest &&
+      [`pending`, `running`, `success`].includes(current.status)
     ) {
-      const stale = older.filter((run) =>
+      const stale = pushes.filter((run) =>
         run.number < newest.number && run.commit && run.commit !== newest.commit &&
         (run.status === `pending` || run.status === `running`)
       )
-      // A rerun of an old commit can have the highest number. Confirm the tip with GitHub.
-      if (stale.length && await trialTip(repo).catch(() => undefined) === newest.commit) {
-        for (const run of stale) {
-          const detail = `repos/${found.id}/pipelines/${run.number}`
-          const build = MainBuild(await woodpecker(host, token, detail).catch(() => null))
-          if (
-            build instanceof type.errors || build.number !== run.number ||
-            build.commit !== run.commit
-          ) continue
-          await woodpecker(host, token, `${detail}/cancel`, `POST`).catch(() => null)
-        }
+      for (const run of stale) {
+        const detail = `repos/${found.id}/pipelines/${run.number}`
+        const build = MainBuild(await woodpecker(host, token, detail).catch(() => null))
+        if (
+          build instanceof type.errors || build.number !== run.number ||
+          build.commit !== run.commit
+        ) continue
+        await woodpecker(host, token, `${detail}/cancel`, `POST`).catch(() => null)
       }
     }
-    return newest?.status ? { number: newest.number, status: newest.status } : null
+    return { number: current.number, status: current.status }
   } catch {
     return null
   }

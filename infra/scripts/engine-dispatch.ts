@@ -428,10 +428,10 @@ export async function main(signal: AbortSignal): Promise<number> {
       mains: {
         repos: () => watchedRepos(sql, install().owner),
         read: hostMainPipeline(tick.github, async (repo) => {
-          const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
-          if (!rule?.merging || !rule.mergeAll) return
           const tip = await tick.github.defaultTip(repo)
-          return tip.branch === `main` ? tip.oid : undefined
+          if (tip.branch !== `main`) return
+          const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
+          return { tip: tip.oid, cancel: !!(rule?.merging && rule.mergeAll) }
         }),
         step: (repo) =>
           mergeStep(repo, {

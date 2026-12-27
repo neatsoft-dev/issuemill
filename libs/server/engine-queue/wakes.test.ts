@@ -2,6 +2,7 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import type { Rows } from "./build.ts"
+import { judgeMain } from "./main-watch.ts"
 const ACCOUNTS = `/opt/ringmaster/infra/envs/.env.accounts`
 import { type QueueItem, QueueStatus } from "./queue.ts"
 import { item } from "./testing/inputs.ts"
@@ -926,14 +927,64 @@ const onMain = (number: number, over = {}) => ({
   ...over,
 })
 
-Deno.test(`main's pipeline is the highest numbered push to main`, async () => {
+const tip = `a`.repeat(40)
+const old = `b`.repeat(40)
+
+for (
+  const [current, rerun, cancel] of [
+    [`success`, `failure`, false],
+    [`success`, `running`, true],
+    [`failure`, `success`, true],
+  ] as const
+) {
+  Deno.test(`#2608 two polls judge main's ${current} despite an old rerun's ${rerun}`, async () => {
+    const { host, calls } = hostOf(mainOf([
+      onMain(53, { commit: tip }),
+      onMain(55, { commit: old, status: rerun }),
+      onMain(54, { commit: tip, status: current }),
+      onMain(52, { commit: old, status: `running` }),
+    ]))
+    const read = () => mainPipeline(host, `acme/seed`, () => Promise.resolve({ tip, cancel }))
+    const first = judgeMain({ seen: null, done: null, tries: 0 }, await read())
+    expect(first.step).toBe(false)
+    const second = judgeMain(first.memory, await read())
+    expect(second.step).toBe(current === `success`)
+    expect(second.memory.done).toBe(current === `success` ? 54 : null)
+    expect(calls.map((call) => call.url)).toEqual([LOOKUP, MAIN_LIST, LOOKUP, MAIN_LIST])
+  })
+}
+
+for (
+  const [reason, lookup] of [
+    [`unknown`, () => Promise.resolve(undefined)],
+    [`unreadable`, () => Promise.reject(new Error(`offline`))],
+    [`absent from the page`, () => Promise.resolve({ tip: `c`.repeat(40), cancel: true })],
+  ] as const
+) {
+  Deno.test(`mixed pushes give no result or cancellation when main is ${reason}`, async () => {
+    const { host, calls } = hostOf(mainOf([
+      onMain(55, { commit: old }),
+      onMain(54, { commit: tip, status: `running` }),
+    ]))
+    expect(await mainPipeline(host, `acme/seed`, lookup)).toBe(null)
+    expect(calls.map((call) => call.url)).toEqual([LOOKUP, MAIN_LIST])
+  })
+}
+
+Deno.test(`same commit uses the highest numbered push to main without a tip lookup`, async () => {
   const { calls, host } = hostOf(mainOf([
-    onMain(50),
-    onMain(52, { status: `running` }),
-    onMain(54, { event: `tag` }),
-    onMain(53, { ref: `refs/heads/other` }),
+    onMain(50, { commit: tip }),
+    onMain(52, { status: `running`, commit: tip }),
+    onMain(54, { event: `tag`, commit: old }),
+    onMain(53, { ref: `refs/heads/other`, commit: old }),
   ]))
-  expect(await mainPipeline(host, `acme/seed`)).toEqual({ number: 52, status: `running` })
+  let reads = 0
+  const result = await mainPipeline(host, `acme/seed`, () => {
+    reads++
+    return Promise.resolve({ tip, cancel: true })
+  })
+  expect(reads).toBe(0)
+  expect(result).toEqual({ number: 52, status: `running` })
   expect(calls.map((call) => call.url)).toEqual([LOOKUP, MAIN_LIST])
 })
 
@@ -941,18 +992,17 @@ Deno.test(`main's pipeline is null when none is listed or the read fails`, async
   const answers = [
     mainOf([]),
     mainOf({ number: 51 }),
-    mainOf([onMain(51, { status: undefined })]),
+    mainOf([onMain(51, { status: undefined, commit: tip })]),
     (url: string) => url === LOOKUP ? json({ id: 15 }, 404) : json([]),
     () => Promise.reject(new TypeError(`refused`)),
   ]
   for (const answer of answers) {
-    expect(await mainPipeline(hostOf(answer).host, `acme/seed`)).toBe(null)
+    expect(await mainPipeline(hostOf(answer).host, `acme/seed`, () => Promise.resolve(undefined)))
+      .toBe(null)
   }
 })
 
 Deno.test(`#2571 the trial cancels superseded main CI but never a deploy or the current tip`, async () => {
-  const tip = `a`.repeat(40)
-  const old = `b`.repeat(40)
   const root = MAIN_LIST.split(`?`)[0]
   const rows = [
     onMain(55, { status: `pending`, commit: tip }),
@@ -963,19 +1013,22 @@ Deno.test(`#2571 the trial cancels superseded main CI but never a deploy or the 
     onMain(50, { status: `running`, commit: old, event: `deployment` }),
     onMain(49, { status: `running`, commit: old }),
   ]
-  const start = (live?: string) => {
+  const start = (live?: string, cancel = true) => {
     const { host, calls } = hostOf((url) => {
       const row = rows.find(({ number }) => url === `${root}/${number}`)
       if (!row) return url.endsWith(`/cancel`) ? json(true) : mainOf(rows)(url)
       const ci = { name: `ci`, children: [{ name: row.number === 52 ? `deploy` : `check` }] }
       return json({ ...row, workflows: row.number === 53 ? [ci, { name: `deploy` }] : [ci] })
     })
-    return mainPipeline(host, `acme/seed`, () => Promise.resolve(live)).then(() =>
-      calls.filter((c) => c.init?.method === `POST`).map((c) => c.url)
-    )
+    return mainPipeline(
+      host,
+      `acme/seed`,
+      () => Promise.resolve(live ? { tip: live, cancel } : undefined),
+    ).then(() => calls.filter((c) => c.init?.method === `POST`).map((c) => c.url))
   }
   expect(await start()).toEqual([])
   expect(await start(old)).toEqual([])
+  expect(await start(tip, false)).toEqual([])
   expect(await start(tip)).toEqual([`${root}/51/cancel`, `${root}/49/cancel`])
 })
 
@@ -1045,7 +1098,8 @@ Deno.test(`#2572 a ready edit starts full CI from the WIP push only once, even a
     })
     let posts: string[] = []
     for (; pollIndex < (first ? 3 : 2); pollIndex++) {
-      expect(await mainPipeline(host, `acme/seed`, undefined, poll)).toEqual({
+      const result = await mainPipeline(host, `acme/seed`, () => Promise.resolve(undefined), poll)
+      expect(result).toEqual({
         number: 5,
         status: `success`,
       })
