@@ -77,9 +77,9 @@ export interface HoldRecheckDeps {
  * A function to call on every poll: reads the limits of at most one held account, the longest
  * waiting of those not tried for {@link HOLD_RECHECK_EVERY_MS}, and lifts its hold when they prove
  * a refill. One a poll, since several names can be one login, whose token refresh must not race.
- * Rejects with the account and the reason when the read fails, and the hold stays.
+ * Returns true only after lifting a hold. Rejects with the account and reason on a failed read.
  */
-export function holdRecheck(deps: HoldRecheckDeps): () => Promise<void> {
+export function holdRecheck(deps: HoldRecheckDeps): () => Promise<boolean> {
   const attempts = new Map<string, number>()
   return async () => {
     const now = deps.now().getTime()
@@ -91,18 +91,19 @@ export function holdRecheck(deps: HoldRecheckDeps): () => Promise<void> {
         return age < 0 || age >= HOLD_RECHECK_EVERY_MS
       })
       .sort((a, b) => last(a) - last(b))
-    if (!hold) return
+    if (!hold) return false
     attempts.set(hold.account, now)
     try {
       const read = await deps.read(hold.account)
       if (!read.success) throw new DiagnosticError(read.error)
       const readAt = deps.now()
-      if (!holdRefilled(read.output.limits, hold.until, readAt)) return
-      if (!await deps.store.lift(hold, read.output.reading, readAt)) return
+      if (!holdRefilled(read.output.limits, hold.until, readAt)) return false
+      if (!await deps.store.lift(hold, read.output.reading, readAt)) return false
       deps.log(
         `dispatcher: ${hold.account}: Codex refilled its allowance; its hold until ` +
           `${hold.until.toISOString()} is lifted`,
       )
+      return true
     } catch (error) {
       throw new DiagnosticError(`${hold.account}: ${failureCategory(error)}`)
     }
@@ -111,19 +112,19 @@ export function holdRecheck(deps: HoldRecheckDeps): () => Promise<void> {
 
 /**
  * `poll`, then `recheck` whether or not `poll` failed. A failed recheck is one line in the log;
- * `poll`'s own failure passes on.
+ * `poll`'s own failure passes on after reporting any lift to the dispatcher.
  */
 export function recheckedPoll(
   poll: () => Promise<void>,
-  recheck: () => Promise<void>,
+  recheck: () => Promise<boolean>,
   log: (line: string) => void,
-): () => Promise<void> {
-  return async () => {
+): (lifted: () => void) => Promise<void> {
+  return async (lifted) => {
     try {
       await poll()
     } finally {
       try {
-        await recheck()
+        if (await recheck()) lifted()
       } catch (error) {
         log(`dispatcher: Codex hold not rechecked: ${failureCategory(error)}`)
       }

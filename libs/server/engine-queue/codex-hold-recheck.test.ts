@@ -9,6 +9,7 @@ import {
   recheckedPoll,
 } from "./codex-hold-recheck.ts"
 import { DiagnosticError } from "./failure.ts"
+import { dispatch, POLL_MS } from "./dispatcher.ts"
 import { usagePoll } from "./usage-reader.ts"
 
 const NOW = new Date(`2026-11-20T09:00:00.000Z`)
@@ -59,8 +60,105 @@ function setup(accounts: string[], answer: () => Promise<RateLimitsRead>) {
     now: () => new Date(clock.at),
     log: (line) => logged.push(line),
   })
-  return { recheck, clock, reads, lifted, logged }
+  return { recheck, clock, reads, lifted, logged, store }
 }
+
+// https://github.com/spy4x/issuemill/issues/2483
+for (
+  const [scenario, expected] of [
+    [`a free slot`, [1, 2]],
+    [`a rested slot`, [1, 3]],
+    [`a failed signal read`, [1, 3]],
+    [`a failed usage poll`, [1, 2]],
+    [`a pause or full queue`, [1]],
+    [`an unchanged allowance`, [1]],
+    [`a lost hold update`, [1]],
+    [`a failed recheck`, [1]],
+  ] as const
+) {
+  Deno.test(`Codex refill ranking with ${scenario}`, async () => {
+    const controller = new AbortController()
+    const accounts: string[] = []
+    const run = setup(accounts, () => Promise.resolve(refilled))
+    if (scenario === `an unchanged allowance`) {
+      run.store.candidates = async () => accounts.map((name) => ({ ...held(name), until: LATER }))
+    }
+    if (scenario === `a lost hold update`) run.store.lift = () => Promise.resolve(false)
+    if (scenario === `a failed recheck`) run.store.lift = () => Promise.reject(new Error())
+    const rested = scenario === `a rested slot`
+    let poll = 1
+    const starts: number[] = []
+    await dispatch({
+      refreshUsage: recheckedPoll(
+        async () => {
+          if (poll === 2) {
+            accounts.push(`codex-a`)
+            if (scenario === `a failed usage poll`) throw new DiagnosticError(`usage failed`)
+          }
+        },
+        run.recheck,
+        (line) => run.logged.push(line),
+      ),
+      read: async () => {
+        if (poll === 2 && scenario === `a failed signal read`) throw new Error()
+        return {
+          leads: rested && poll === 1 ? [`lead`] : [],
+          free: poll === 1 || scenario !== `a pause or full queue`,
+          settings: `same`,
+        }
+      },
+      pass: async () => {
+        starts.push(poll)
+      },
+      now: () => poll * POLL_MS,
+      sleep: async () => {
+        if (++poll > 4) controller.abort()
+      },
+      log: (line) => run.logged.push(line),
+    }, controller.signal)
+    expect(starts).toEqual(expected)
+    expect(run.reads).toEqual([`codex-a`])
+    if (scenario === `a failed usage poll`) {
+      expect(run.logged).toContain(`dispatcher: usage not refreshed: usage failed`)
+    }
+  })
+}
+
+Deno.test(`refills during a pass queue one fresh pass`, async () => {
+  const controller = new AbortController()
+  const accounts: string[] = []
+  const run = setup(accounts, () => Promise.resolve(refilled))
+  const finish = Promise.withResolvers<void>()
+  const seen: string[] = []
+  let poll = 1
+  await dispatch({
+    refreshUsage: recheckedPoll(
+      async () => {
+        if (poll === 2 || poll === 3) accounts.push(`codex-${poll}`)
+      },
+      run.recheck,
+      (line) => seen.push(line),
+    ),
+    read: async () => ({ leads: [], free: true, settings: `same` }),
+    pass: async () => {
+      seen.push(`pass`)
+      if (poll === 1) {
+        await finish.promise
+        seen.push(`finished`)
+      }
+    },
+    now: () => poll * POLL_MS,
+    sleep: async () => {
+      if (poll++ < 3) return
+      finish.resolve()
+      // Let the queued pass start without another poll to request it.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      controller.abort()
+    },
+    log: (line) => seen.push(line),
+  }, controller.signal)
+  expect(seen).toEqual([`pass`, `finished`, `pass`])
+})
 
 describe(`The recheck of held Codex accounts`, () => {
   it(`lifts a refilled account's hold and says so`, async () => {
@@ -120,11 +218,11 @@ describe(`The recheck of held Codex accounts`, () => {
       }),
       () => {
         calls.push(`recheck`)
-        return Promise.resolve()
+        return Promise.resolve(false)
       },
       () => {},
     )
-    await expect(poll()).rejects.toThrow(`usage failed`)
+    await expect(poll(() => {})).rejects.toThrow(`usage failed`)
     expect(calls).toEqual([`recheck`])
   })
 
@@ -135,7 +233,7 @@ describe(`The recheck of held Codex accounts`, () => {
       () => Promise.reject(new DiagnosticError(`codex-a: no sign-in`)),
       (line) => logged.push(line),
     )
-    await poll()
+    await poll(() => {})
     expect(logged).toEqual([`dispatcher: Codex hold not rechecked: codex-a: no sign-in`])
   })
 })

@@ -951,7 +951,8 @@ ending with the hold, and no limit or spend control reached (`holdRefilled` in
 answer allows use and no longer lists that window. The hold is removed
 only if it is still the one read before the request, and the reading is then stored as the account's
 usage. It logs `dispatcher: <account>: Codex refilled its allowance; its hold until <time> is
-lifted`. A failed read keeps the hold and logs `dispatcher: Codex hold not rechecked: <account>:
+lifted`. With a free slot, the dispatcher requests a fresh pass after any lead rest.
+A failed read keeps the hold and logs `dispatcher: Codex hold not rechecked: <account>:
 <reason>`. `codex` is started through `timeout`, which ends it after 20 seconds, or 25 when it
 ignores the first signal.
 

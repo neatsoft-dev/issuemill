@@ -199,16 +199,22 @@ export async function readSignals(sql: postgres.Sql): Promise<Signals> {
  * Whether to start a pass now, given the last memo and this poll's signals, and the next memo.
  * With a free slot, a pass starts at once on the first poll and after any settings change,
  * {@link REST_MS} after a lead ends, and {@link IDLE_PASS_MS} after the last pass while a slot
- * stays free. Without a free slot, a pass starts {@link WAITING_EVERY_MS} after the last one, so
+ * stays free. A refill skips the idle wait but respects a lead's rest.
+ * Without a free slot, a pass starts {@link WAITING_EVERY_MS} after the last one, so
  * the tick still refreshes "Waiting on you".
  */
-export function decide(memo: Memo, signals: Signals, now: number): { pass: boolean; memo: Memo } {
+export function decide(
+  memo: Memo,
+  signals: Signals,
+  now: number,
+  refilled = false,
+): { pass: boolean; memo: Memo } {
   const ended = memo.seen?.leads.some((id) => !signals.leads.includes(id)) ?? false
   const restUntil = ended ? now + REST_MS : memo.restUntil
   const changed = memo.seen === null || memo.seen.settings !== signals.settings
   const rested = restUntil !== null && now >= restUntil
   // Not while resting: a slot that frees waits for its rest.
-  const idle = restUntil === null && now - memo.lastPass >= IDLE_PASS_MS
+  const idle = restUntil === null && (refilled || now - memo.lastPass >= IDLE_PASS_MS)
   // With no free slot, a pass still runs every 10 minutes: the tick reads what waits on the owner
   // first, then stops at the pause or the limit.
   const pass = signals.free ? changed || rested || idle : now - memo.lastPass >= WAITING_EVERY_MS
@@ -224,8 +230,8 @@ export function decide(memo: Memo, signals: Signals, now: number): { pass: boole
 
 /** What the loop needs from the machine. */
 export interface DispatcherDeps {
-  /** Brings the usage reading up to date, so the pass this poll may start can trust it. */
-  refreshUsage(): Promise<void>
+  /** Refreshes usage and reports a lifted hold even if the ordinary refresh failed. */
+  refreshUsage(lifted: () => void): Promise<void>
   /**
    * Records the push state, sends the test pushes asked for (docs/engine-pushes.md, "Push state
    * and test pushes") and the decision pushes still owed (docs/engine-asks.md, "The push"), on
@@ -487,11 +493,14 @@ async function polling(
   let memo = START
   let running: Promise<void> | null = null
   let pending = false
+  // Keep the request across failed reads until a pass starts.
+  let refilled = false
   const failed = (operation: string, error: unknown) =>
     deps.log(`dispatcher: ${operation} failed: ${failureCategory(error)}`)
   const passes = async () => {
     do {
       pending = false
+      refilled = false
       try {
         const after = await beatingPass(deps)
         if (after) chain.due(after)
@@ -510,7 +519,9 @@ async function polling(
       // watchdog.
       if (!running) await deps.beat?.().catch((error) => beatFailed(deps, error))
       try {
-        await deps.refreshUsage()
+        await deps.refreshUsage(() => {
+          refilled = true
+        })
       } catch (error) {
         deps.log(`dispatcher: usage not refreshed: ${failureCategory(error)}`)
       }
@@ -533,7 +544,7 @@ async function polling(
       if (readFailure !== undefined) deps.log(`dispatcher: signals readable again`)
       readFailure = undefined
       const now = deps.now()
-      const next = decide(memo, signals, now)
+      const next = decide(memo, signals, now, refilled)
       memo = next.memo
       if (next.pass && !signal.aborted) {
         if (running) pending = true
