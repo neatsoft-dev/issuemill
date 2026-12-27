@@ -1037,7 +1037,7 @@ Deno.test(`a [WIP] title is dropped and the PR does not merge this pass`, async 
   expect(log).toEqual([`merge-green: acme/rostok#5 dropped [WIP], the full pipeline runs next`])
 })
 
-Deno.test(`a [WIP] title is dropped before the checks are looked at`, () => {
+Deno.test(`a [WIP] title can be dropped without checks`, () => {
   expect(verdict(candidate(), view({ title: `[WIP] x`, statusCheckRollup: [] }), {
     error: `away`,
   })).toEqual({ act: MergeAct.DropWip, title: `x` })
@@ -1121,6 +1121,81 @@ Deno.test(`#2572 a request for checks cannot authorize a merge`, () => {
 })
 
 const RED_WIP = { ...status(`ci/woodpecker/pr/wip`, `FAILURE`), targetUrl: pipelineUrl(40) }
+
+const failedWip = {
+  commit: HEAD,
+  status: `failure`,
+  workflows: [{
+    name: `wip`,
+    state: `failure`,
+    children: [{ name: `check`, state: `failure`, id: 7 }],
+  }],
+}
+
+for (const transient of [false, true]) {
+  Deno.test(`#2490 a failed WIP keeps its title and gets one repair, transient: ${transient}`, async () => {
+    const first = await run([candidate()], (gh, { ci }) => {
+      const check = transient ? { ...RED_WIP, state: `ERROR` } : RED_WIP
+      gh.mergeViews.set(PR, view({ title: `[WIP] x`, statusCheckRollup: [check] }))
+      ci.pipelines.set(`3/40`, failedWip)
+      ci.logs.set(`3/40/7`, [transient ? `error: ECONNRESET` : `error: AssertionError: failed`])
+    })
+    expect(first.writes).toEqual([])
+    expect(first.ci.reads).toEqual([`3/40`])
+    expect(first.leads.started.length).toBe(transient ? 0 : 1)
+    const { fake: gh, ci, leads, heads } = first
+    const fakes = { gh, ci, leads, heads }
+    await run([candidate()], undefined, undefined, fakes)
+    await run([candidate()], undefined, undefined, fakes)
+    expect(first.ci.restarts).toEqual(transient ? [`3/40`] : [])
+    expect(first.leads.started.length).toBe(1)
+    expect(first.leads.started[0].reason).toContain(RED_WIP.targetUrl)
+    heads.ended = true
+    ci.pipelines.set(`3/40`, { ...failedWip, status: `success` })
+    const recovered = await run([candidate()], undefined, undefined, fakes)
+    expect(recovered.writes).toEqual([[`gh`, `pr`, `edit`, `5`, `--repo`, REPO, `--title`, `x`]])
+  })
+}
+
+const unconfirmed: [string, Pipeline | null, (typeof RED_WIP)?][] = [
+  [`another head`, { ...failedWip, commit: `old` }],
+  [`canceled`, { ...failedWip, status: `canceled` }],
+  [`killed step`, {
+    ...failedWip,
+    workflows: [{ name: `wip`, state: `failure`, children: [{ name: `check`, state: `killed` }] }],
+  }],
+  [`running replacement`, { ...failedWip, status: `running` }],
+  [`another workflow`, { ...pipelineOf([[`check`, `failure`]]), commit: HEAD }],
+  [`no steps`, { ...failedWip, workflows: [{ name: `wip`, state: `failure`, children: null }] }],
+  [`unreadable`, null],
+  [`rejected read`, null],
+  [`missing link`, failedWip, { ...RED_WIP, targetUrl: `` }],
+  [`pending`, failedWip, { ...RED_WIP, state: `PENDING` }],
+  [`green`, failedWip, { ...RED_WIP, state: `SUCCESS` }],
+]
+
+for (const [why, pipeline, check = RED_WIP] of unconfirmed) {
+  Deno.test(`#2490 WIP drops without a confirmed failure: ${why}`, async () => {
+    const { writes, leads, ci } = await run([candidate()], (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ title: `[WIP] x`, statusCheckRollup: [check] }))
+      if (pipeline) ci.pipelines.set(`3/40`, pipeline)
+      if (why === `rejected read`) ci.pipeline = () => Promise.reject(new Error(`offline`))
+    })
+    expect(writes).toEqual([[`gh`, `pr`, `edit`, `5`, `--repo`, REPO, `--title`, `x`]])
+    expect(leads.started).toEqual([])
+    expect(ci.restarts).toEqual([])
+  })
+}
+
+Deno.test(`#2490 a pending replacement supersedes an old WIP failure`, async () => {
+  const { writes, ci } = await run([candidate()], (gh, { ci }) => {
+    const next = { ...RED_WIP, state: `PENDING`, targetUrl: pipelineUrl(41) }
+    gh.mergeViews.set(PR, view({ title: `[WIP] x`, statusCheckRollup: [RED_WIP, next] }))
+    ci.pipelines.set(`3/40`, failedWip)
+  })
+  expect(writes[0]?.[2]).toBe(`edit`)
+  expect(ci.reads).toEqual([])
+})
 
 Deno.test(`#1454 a failed wip beside green full checks blocks the merge`, async () => {
   const rollup = [RED_WIP, status(CI), status(BROWSER)]

@@ -1171,7 +1171,8 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | Its base changed after the newest gate marker naming its head (an edit, or GitHub retargeting it) | One lead run per head reviews it again; it goes on once a newer marker names the head |
 | GitHub calls it `CONFLICTING`                                                  | Main merged in, below                        |
 | GitHub calls it anything else but `MERGEABLE`, also after a second read of an `UNKNOWN` one, made after the other PRs settle and one 5 s wait that all such PRs of its repository share | Held |
-| Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
+| Its title starts with `[WIP]` and Woodpecker confirms a failed `wip` step on this head | Keep the title and handle the red pipeline below, including the one restart for a transient fault |
+| Its title starts with `[WIP]` and has text after it | Drop `[WIP]` without waiting for a running, canceled or unreadable check. A later sweep checks the gate and full CI again |
 | Every check finished and one failed, with at least one check other than `*/wip` | A red pipeline, below |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
 | No checks, only `*/wip` checks, or any check not green | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below. With any check not green, a required check the head can never report [merges main in](#required-checks) |

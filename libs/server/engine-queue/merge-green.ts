@@ -2277,6 +2277,30 @@ async function settlePull(
     return [`${pr.pr} ${await settleMergeMain(pr, view, main, deps)}`]
   }
   if (decided.act === MergeAct.DropWip) {
+    const wip = rollup.filter((check) => check.context === `ci/woodpecker/pr/wip`)
+    // A replacement can already be running under the same context. Require an unambiguous red.
+    if (wip.length === 1 && RED.includes(wip[0].state ?? ``)) {
+      const url = wip[0].targetUrl ?? ``
+      const ref = pipelineRef(url)
+      const run = ref && await deps.ci.pipeline(ref).catch(() => null)
+      if (
+        ref && run?.commit === pr.head && RED.includes(run.status.toUpperCase()) &&
+        run.workflows?.some((flow) =>
+          flow.name === `wip` && RED.includes(flow.state.toUpperCase()) &&
+          redSteps({ ...run, workflows: [flow] }).some((step) => step.state !== `killed`)
+        )
+      ) {
+        // Diagnose the same evidence even if a restart replaces it during the main comparison.
+        const ci = {
+          ...deps.ci,
+          pipeline: (at: PipelineRef) =>
+            at.id === ref.id && at.number === ref.number
+              ? Promise.resolve(run)
+              : deps.ci.pipeline(at),
+        }
+        return [`${pr.pr} ${await settleRed(pr, view, main, [url], { ...deps, ci })}`]
+      }
+    }
     const held = await deps.pace(pr.pr, pr.checks.required)
     if (held) return [`${pr.pr} ${held}`]
     // The new title starts the full pipeline, so the merge waits for a later sweep to see it green.
