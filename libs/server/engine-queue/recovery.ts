@@ -99,6 +99,7 @@ export async function recover(
     ON CONFLICT (key) DO UPDATE SET at = excluded.at
     WHERE recovery_claims.at <= ${new Date(at.getTime() - EVERY_MS)} RETURNING key`
   if (!due.length) return
+  await starter.reconcileLaunches()
   try {
     await recheckActions({ sql, github, log: starter.log }, signal)
   } catch {
@@ -106,13 +107,6 @@ export async function recover(
   }
   let cut = false
   const refused = async () => cut ||= await guard(starter) !== null
-  /** The claim taken once per `key`, a row of `recovery_claims`. */
-  const onceClaim = (key: string): Claim => ({
-    take: async () =>
-      (await sql`INSERT INTO recovery_claims (key, at) VALUES (${key}, ${at})
-        ON CONFLICT DO NOTHING RETURNING key`).length > 0,
-    release: () => sql`DELETE FROM recovery_claims WHERE key = ${key}`,
-  })
   /**
    * Launches a run on `target`, taking `claim` only once the launch runs. `start` answers false only
    * when no run can be running, and that gives the claim back. A `start` that throws keeps the
@@ -120,15 +114,19 @@ export async function recover(
    */
   const claimAndStart = (
     target: Parameters<typeof launch>[0],
-    claim: Claim,
-    start: () => Promise<boolean>,
+    claim: Claim | string,
+    start: (id: string) => Promise<boolean | undefined>,
   ) =>
     launch(target, async () => {
       if (signal.aborted || await refused()) return
+      const id = uuidV7()
+      if (typeof claim === `string`) {
+        return starter.launchClaim({ key: claim }, id, at, () => start(id))
+      }
       if (!await claim.take()) return
-      const started = await start()
-      if (!started) await claim.release()
-      return started
+      const started = await start(id)
+      if (started === false) await claim.release()
+      return started ?? true
     })
   const live = await liveProjects(sql)
   try {
@@ -220,25 +218,30 @@ export async function recover(
         : failure
         ? `Repair the failed review and request a fresh review.`
         : `Repair the stalled checks.`
-      const claim = once ? onceClaim(key) : {
+      const claim = once ? key : {
         take: () => heads.claim(pr, head, RedAct.Lead, item),
         release: () => heads.release(pr, head, RedAct.Lead),
       }
       const started = await claimAndStart(
         { issue: item, project: projectOf(item) },
         claim,
-        async () => {
-          const result = await startUnqueued(starter, {
-            issue: item,
-            title: view.title,
-            source: `dispatcher recovery`,
-            reason: `${pr} at ${head}. ${task}${readLog(red ?? [])}`,
-            handoff: `${SAFETY}\nPrevious runs (newest first): ${
-              evidence || `none`
-            }. Inspect their run events.`,
-          }, cause)
+        async (id) => {
+          const result = await startUnqueued(
+            starter,
+            {
+              issue: item,
+              title: view.title,
+              source: `dispatcher recovery`,
+              reason: `${pr} at ${head}. ${task}${readLog(red ?? [])}`,
+              handoff: `${SAFETY}\nPrevious runs (newest first): ${
+                evidence || `none`
+              }. Inspect their run events.`,
+            },
+            cause,
+            id,
+          )
           starter.log(`recovery: ${pr} ${result.line}`)
-          return !result.notStarted
+          return result.uncertain ? undefined : !result.notStarted
         },
       )
       if (cut) return
@@ -314,10 +317,10 @@ export async function recover(
       }
       const cwd = checkoutOf(repo)
       if (codeProject(null, cwd) !== project) continue
-      const claim = onceClaim(`run:${job.id}`)
-      const started = await claimAndStart({ project, issue: job.issue }, claim, async () => {
+      const claim = `run:${job.id}`
+      const started = await claimAndStart({ project, issue: job.issue }, claim, async (id) => {
         const result = await starter.start({
-          id: uuidV7(),
+          id,
           name: `diagnose ${job.id}`,
           cwd,
           mode: RunMode.Lead,

@@ -1,9 +1,10 @@
 /**
  * `deno task engine:dispatch`: the new engine's dispatcher (docs/engine-queue.md, "When a pass
  * runs"). Polls the mirror and runs one tick per pass in this process, wired as `engine:tick` wires
- * it, on one Postgres pool, then starts the lead runs the tick decided (`starter.ts`) and merges
+ * it, then starts the lead runs the tick decided (`starter.ts`) and merges
  * the gate-passed PRs it found (`merge-green.ts`, through the same `gh` port). Runs until SIGINT or
- * SIGTERM, then ends the pass before its next phase and closes the pool. It is the only engine
+ * SIGTERM, then ends the pass before its next phase and closes the query, batch and launch lock
+ * pools. It is the only engine
  * command that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it
  * may run `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's
  * unit, the named Claude launcher for usage (`usage-reader.ts`), `codex app-server` under `timeout`
@@ -57,7 +58,6 @@ import {
   ghCli,
   type GitHub,
   giveBackItem,
-  giveBackParked,
   holdRecheck,
   holdStore,
   hostLibraryUpgradeDeps,
@@ -66,6 +66,7 @@ import {
   hourlyLibraryUpgrades,
   hourlySeedSyncs,
   jsrLatest,
+  launchClaims,
   LEAD_BRIEF_FILE,
   mergeMainer,
   mergeStep,
@@ -250,6 +251,7 @@ export async function readLeadBrief(): Promise<string> {
 
 /** This host's starter, on the run lifecycle `engine:run` uses. */
 function hostStarter(
+  locks: Parameters<typeof hostEngineDeps>[0],
   sql: Parameters<typeof hostEngineDeps>[0],
   home: string,
   github: Pick<GitHub, `ownIssueThreads`>,
@@ -266,7 +268,7 @@ function hostStarter(
     giveBack: (runId) => giveBackItem(sql, runId, new Date()),
     readParked: (id) => readParked(sql, id),
     claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
-    giveBackParked: (runId) => giveBackParked(sql, runId),
+    ...launchClaims(sql, locks),
     planBrief: async () =>
       new TextDecoder().decode(
         await hostFiles.readText(fromFileUrl(PLAN_BRIEF_FILE), BRIEF_MAX_BYTES),
@@ -302,6 +304,7 @@ export async function main(signal: AbortSignal): Promise<number> {
   await warnOwnerCasing(runCommand, (line) => console.error(`dispatcher: ${line}`))
   // The concurrent tick already needs the waiting lock and a free connection for queries.
   const batchSql = createHostSql(processEnv)!
+  const locks = createHostSql(processEnv)!
   const publications = new Map<string, Promise<void>>()
   const updates = new Map<string, Promise<void>>()
   try {
@@ -354,7 +357,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       ...await publisher(),
       ...await bumper(),
     ]
-    const starter = hostStarter(sql, home, tick.github)
+    const starter = hostStarter(locks, sql, home, tick.github)
     const push = hostPusher(sql, processEnv)
     const outage = hostTickOutage(sql, push, () => new Date(), console.error)
     const pushes = async () => {
@@ -466,7 +469,11 @@ export async function main(signal: AbortSignal): Promise<number> {
   } finally {
     // A branch update off the pass ends first: a push without its gate marker loses the gate.
     await Promise.allSettled([...updates.values(), ...publications.values()])
-    await Promise.all([sql.end({ timeout: 5 }), batchSql.end({ timeout: 5 })])
+    await Promise.all([
+      sql.end({ timeout: 5 }),
+      batchSql.end({ timeout: 5 }),
+      locks.end({ timeout: 5 }),
+    ])
   }
 }
 

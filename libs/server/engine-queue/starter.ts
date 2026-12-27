@@ -20,6 +20,7 @@ import { BRIEF_MAX_BYTES } from "@server/engine-runs/flags.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import type { IssueThread } from "./github.ts"
 import type { LoadSignals } from "./load-hold.ts"
+import type { launchClaims } from "./launches.ts"
 import type { ParkedStart, RecordedRelation } from "./mirror.ts"
 import { MODELS } from "./parked.ts"
 import { byteLength, candidateTexts, firstLines } from "./plan-texts.ts"
@@ -62,7 +63,7 @@ const LINE_MAX = 500
 export type BriefItem = Pick<QueueItem, `issue` | `title` | `source` | `reason` | `handoff`>
 
 /** What the starter needs from the machine. */
-export interface StarterDeps {
+export interface StarterDeps extends ReturnType<typeof launchClaims> {
   /** Standby items silently skip a refusal or a lost claim. Launch failures still reach the log. */
   standby?: true
   /** What `systemctl --user is-active` printed for {@link OLD_ENGINE_UNIT}; throws if it never ran. */
@@ -84,8 +85,6 @@ export interface StarterDeps {
   readParked(id: string): Promise<ParkedStart | null>
   /** Records that the run `runId` continues `parkedId`; false when another run did already. */
   claimParked(parkedId: string, runId: string, now: Date): Promise<boolean>
-  /** Lets the parked run the run `runId` claimed wait again. */
-  giveBackParked(runId: string): Promise<void>
   /** The text of {@link PLAN_BRIEF_FILE}. */
   planBrief(): Promise<string>
   /** Records `refs` as `repo`'s planning input; false when a start was claimed too recently. */
@@ -350,25 +349,25 @@ async function continueOne(
     const id = uuidV7()
     const parked = await deps.readParked(parkedId)
     if (!parked) return unstarted(deps.log, label, `skipped`, `it is no longer parked`)
-    if (!await deps.claimParked(parkedId, id, deps.now())) {
-      return unstarted(deps.log, label, `skipped`, `another run continued or ended it`)
-    }
     const refused = parkedRefusal(parked)
-    if (refused) return unstarted(deps.log, label, `refused for good`, refused)
-    const input = {
-      ...continueInput(parked, brief, facts),
-      id,
-      cause: `handoff` as const,
-      finishing: true,
+    const lost = () => unstarted(deps.log, label, `skipped`, `another run continued or ended it`)
+    if (refused) {
+      if (!await deps.claimParked(parkedId, id, deps.now())) return lost()
+      return unstarted(deps.log, label, `refused for good`, refused)
     }
-    const { body } = await deps.start(input)
-    if (body.success) {
-      deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
-      return null
-    }
-    const why = unstarted(deps.log, label, `failed`, oneLine(body.error))
-    await deps.giveBackParked(id)
-    return why
+    let why: string | null = null
+    const started = await deps.launchClaim({ parked: parkedId }, id, deps.now(), async () => {
+      const { body } = await deps.start({
+        ...continueInput(parked, brief, facts),
+        id,
+        cause: `handoff`,
+        finishing: true,
+      })
+      if (body.success) deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
+      else why = unstarted(deps.log, label, `failed`, oneLine(body.error))
+      return body.success
+    })
+    return started === null ? lost() : why
   } catch (error) {
     return unstarted(deps.log, label, `failed`, messageOf(error))
   }
@@ -590,7 +589,8 @@ export async function startUnqueued(
   deps: Pick<StarterDeps, `leadBrief` | `start` | `home` | `signals` | `openLessons` | `log`>,
   item: BriefItem,
   cause: FollowUpCause,
-): Promise<{ line: string; notStarted: boolean }> {
+  id = uuidV7(),
+): Promise<{ line: string; notStarted: boolean; uncertain?: true }> {
   let brief: string
   try {
     brief = await deps.leadBrief()
@@ -601,7 +601,7 @@ export async function startUnqueued(
   try {
     const { body } = await deps.start({
       ...leadInput(item, brief, NO_WHY, await passFacts(deps)),
-      id: uuidV7(),
+      id,
       cause,
     })
     if (body.success) {
@@ -609,7 +609,7 @@ export async function startUnqueued(
     }
     return { line: `lead run failed: ${oneLine(body.error)}`, notStarted: true }
   } catch (error) {
-    return { line: `lead run failed: ${messageOf(error)}`, notStarted: false }
+    return { line: `lead run failed: ${messageOf(error)}`, notStarted: false, uncertain: true }
   }
 }
 

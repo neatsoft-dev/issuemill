@@ -741,6 +741,7 @@ export async function startingPass(
   if (stopped(`the red mains`)) return null
   await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, log, ci, deps.signals))
   if (stopped(`the tick`)) return null
+  await starter.reconcileLaunches()
   const tick = await runTick({ ...deps, github: stoppingGitHub(deps.github, signal), signal })
   log(`dispatcher: ${tick.line}`)
   if (tick.committed) deps.outage?.good()

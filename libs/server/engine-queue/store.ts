@@ -192,18 +192,14 @@ export async function claimParked(
   parkedId: string,
   runId: string,
   now: Date,
+  pending = false,
 ): Promise<boolean> {
   const rows = await sql`
-    INSERT INTO tick_parked_events (id, parked_id, kind, detail, at)
-    VALUES (${uuidV7()}, ${parkedId}, ${ParkedEventKind.Continued}, ${runId}, ${now})
+    INSERT INTO tick_parked_events (id, parked_id, kind, detail, at, pending_run_id)
+    VALUES (${uuidV7()}, ${parkedId}, ${ParkedEventKind.Continued}, ${runId}, ${now},
+      ${pending ? runId : null})
     ON CONFLICT (parked_id) WHERE kind IN (1, 3) DO NOTHING RETURNING id`
   return rows.length === 1
-}
-
-/** Takes back the claim of the run `runId`, which failed to start: its parked run waits again. */
-export async function giveBackParked(sql: postgres.Sql, runId: string): Promise<void> {
-  await sql`
-    DELETE FROM tick_parked_events WHERE kind = ${ParkedEventKind.Continued} AND detail = ${runId}`
 }
 
 /**

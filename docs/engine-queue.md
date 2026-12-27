@@ -1876,6 +1876,15 @@ and account. It looks back seven days and excludes later attempts, jobs waiting 
 ordinary queue retries, batch readers and the diagnoses themselves. The `recovery_claims` table reserves
 the sweep and each diagnosis across restarts. An unavailable slot leaves the job for a later sweep.
 
+A one-time PR or job claim and a parked continuation carry the intended run's id in
+`pending_run_id` until the launcher reports success. A definite failure releases only that
+reservation. If the start throws or the dispatcher stops, the next dispatcher pass or recovery
+sweep checks the pending ids. A launcher holds a Postgres session lock on its id until it
+returns, even past the five-minute room deadline. The check skips locked ids. After taking the
+lock it reads `runs` again, confirms a matching run even if it ended, and releases a reservation
+only if its run is absent. Older claims, permanent refusals and the sweep itself have no pending
+id and stay untouched.
+
 The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its
 brief, but only where a queue start could: the tick hands merge on green what its pass left of the
 room (`leadRoom`, `merge-green.ts`). A stop (paused, the ceiling) or
@@ -3425,7 +3434,7 @@ row, never from issue text, and claims it with a kind-1 event; a unique index le
 claim it. It checks the model, the issue reference and that the folder lies in
 `<home>/srv/code`, then starts a fresh lead run there with the parked run's model and a brief
 that carries its handoff. A start that answers a failure deletes the claim, so the run waits; a
-refused row or a start that throws keeps it.
+refused row keeps it permanently. A throw leaves it pending for the dispatcher to check by run id.
 
 A continuation that parks again with a handoff is continued under the same rules: the tick and the
 starter read it from its `runs` row, which a kind-1 event names as a continuation. A chain holds at

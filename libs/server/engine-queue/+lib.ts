@@ -208,6 +208,7 @@ export {
   startDecided,
   type StarterDeps,
 } from "./starter.ts"
+export { launchClaims } from "./launches.ts"
 export { NO_FOCUS } from "./stops.ts"
 export {
   checkRules,
@@ -216,7 +217,6 @@ export {
   claimPlan,
   expireClaims,
   giveBackItem,
-  giveBackParked,
   insertDecisions,
   liveProjects,
   queueItem,

@@ -19,11 +19,11 @@ import {
   ghCli,
   type GitHub,
   giveBackItem,
-  giveBackParked,
   hostMilestoneDeps,
   hostTickOutage,
   hostTroubleDeps,
   insertDecisions,
+  launchClaims,
   LEAD_LEASE_MS,
   leadBriefText,
   LeadState,
@@ -276,7 +276,7 @@ function starter(sql: postgres.Sql, onStart: (input: StartInput) => Promise<void
     giveBack: (runId) => giveBackItem(sql, runId, NOW),
     readParked: (id) => readParked(sql, id),
     claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
-    giveBackParked: (runId) => giveBackParked(sql, runId),
+    ...launchClaims(sql, sql),
     planBrief: () => Promise.resolve(`The plan brief.`),
     claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
     readRelations: (refs) => readRelations(sql, refs),
@@ -4181,6 +4181,162 @@ async function conflictedHandoff(
   }
   return id
 }
+
+for (const family of [`parked`, `one-time`]) {
+  for (const status of [null, RunStatus.Running, RunStatus.Done]) {
+    const state = status === null ? `absent` : STATUS_NAMES[status]
+    Deno.test(`#2470 recovery of ${family} with exact run ${state}`, async () => {
+      await withSchema(async (sql, other) => {
+        const { launchClaim: launch, reconcileLaunches } = launchClaims(sql, sql)
+        const key = uuidV7()
+        const claim = family === `parked` ? { parked: key } : { key }
+        const id = uuidV7()
+        const retry = () => launch(claim, uuidV7(), NOW, () => Promise.resolve(true))
+        await runRow(sql, uuidV7(), RunStatus.Done)
+        await expect(launch(claim, id, PAST, async () => {
+          await launchClaims(other, other).reconcileLaunches()
+          expect(await retry()).toBe(null)
+          if (status !== null) await runRow(sql, id, status)
+          throw new Error(`interrupted`)
+        })).rejects.toThrow(`interrupted`)
+        expect(await retry()).toBe(null)
+        await Promise.all([launchClaims(other, other).reconcileLaunches(), reconcileLaunches()])
+        expect(await retry()).toBe(status === null ? true : null)
+        await reconcileLaunches()
+        expect(await retry()).toBe(null)
+      })
+    })
+  }
+
+  Deno.test(`#2470 recovery leaves a replacement ${family} claim on explicit failure`, async () => {
+    await withSchema(async (sql) => {
+      const key = uuidV7()
+      const claim = family === `parked` ? { parked: key } : { key }
+      const { launchClaim: launch } = launchClaims(sql, sql)
+      const id = uuidV7()
+      const retry = () => launch(claim, uuidV7(), NOW, () => Promise.resolve(true))
+      expect(
+        await launch(claim, id, NOW, async () => {
+          if (family === `parked`) {
+            await sql`DELETE FROM tick_parked_events WHERE parked_id = ${key}`
+          } else await sql`DELETE FROM recovery_claims WHERE key = ${key}`
+          expect(await retry()).toBe(true)
+          return false
+        }),
+      ).toBe(false)
+      expect(await retry()).toBe(null)
+    })
+  })
+}
+
+Deno.test(`#2470 recovery skips a local launch after its session loses the lock`, async () => {
+  await withSchema(async (sql, other) => {
+    const session = await other.reserve()
+    const claims = launchClaims(sql, { reserve: () => Promise.resolve(session) })
+    const target = { key: uuidV7() }
+    await claims.launchClaim(target, uuidV7(), NOW, async () => {
+      await session`SELECT pg_advisory_unlock_all()`
+      await claims.reconcileLaunches()
+      expect(await sql`SELECT key FROM recovery_claims`).toEqual([target])
+      return true
+    })
+  })
+})
+
+Deno.test(`#2470 recovery retries an interrupted continuation only once`, async () => {
+  await withSchema(async (sql) => {
+    const parked = uuidV7()
+    const starts: string[] = []
+    const { deps } = starter(sql, async (input) => {
+      starts.push(input.id!)
+      const [claim] =
+        await sql`SELECT pending_run_id FROM tick_parked_events WHERE parked_id = ${parked}`
+      if (claim.pending_run_id !== input.id) throw new Error(`wrong id`)
+      if (starts.length === 1) throw new Error(`interrupted`)
+    })
+    deps.readParked = () =>
+      Promise.resolve({
+        id: parked,
+        issue: ISSUE,
+        cwd: `/home/u/sync/code/shop`,
+        model: `opus`,
+        handoff: `next`,
+      })
+    const attempt = () =>
+      startDecided([{
+        kind: DecisionKind.Continue,
+        reason: `continue`,
+        project: `shop`,
+        issue: ISSUE,
+        rank: null,
+        waitsOn: [],
+        parked,
+      }], deps)
+    expect([...(await attempt()).values()]).toEqual([`interrupted`])
+    await deps.reconcileLaunches()
+    expect((await attempt()).size).toBe(0)
+    await deps.reconcileLaunches()
+    expect([...(await attempt()).values()]).toEqual([`another run continued or ended it`])
+    expect(new Set(starts).size).toBe(2)
+  })
+})
+
+Deno.test(`#2470 recovery preserves permanent refusals, legacy claims and sweep keys`, async () => {
+  await withSchema(async (sql) => {
+    const parked = uuidV7()
+    const { deps } = starter(sql, () => Promise.reject(new Error(`unexpected launch`)))
+    deps.readParked = () =>
+      Promise.resolve({
+        id: parked,
+        issue: ISSUE,
+        cwd: `/tmp`,
+        model: `opus`,
+        handoff: `next`,
+      })
+    const failed = await startDecided([{
+      kind: DecisionKind.Continue,
+      reason: `continue`,
+      project: `shop`,
+      issue: ISSUE,
+      rank: null,
+      waitsOn: [],
+      parked,
+    }], deps)
+    expect([...failed.values()][0]).toContain(`its folder`)
+    await sql`INSERT INTO recovery_claims (key, at) VALUES ('sweep', ${PAST}), ('legacy', ${PAST})`
+    await deps.reconcileLaunches()
+    expect(await claimParked(sql, parked, uuidV7(), NOW)).toBe(false)
+    expect(await sql`SELECT key FROM recovery_claims ORDER BY key`).toEqual([{ key: `legacy` }, {
+      key: `sweep`,
+    }])
+  })
+})
+
+Deno.test(`#2470 recovery retries a PR after interruption before its run exists`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql)
+    await sweepClaimPr(sql, NOW, CONFLICTING, undefined, {
+      start: () => Promise.reject(new Error(`interrupted`)),
+    })
+    expect(await sweepClaimPr(sql, LATER_SWEEP, CONFLICTING)).toHaveLength(1)
+    expect(await sweepClaimPr(sql, after(400), CONFLICTING)).toHaveLength(0)
+  })
+})
+
+Deno.test(`#2470 recovery retries a job after interruption before its run exists`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Timeout)
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop'`
+    await sweepClaimPr(sql, NOW, {}, undefined, {
+      start: () => Promise.reject(new Error(`interrupted`)),
+    })
+    const retry = await sweepClaimPr(sql, LATER_SWEEP, {})
+    expect(retry.map((input) => input.name)).toEqual([`diagnose ${id}`])
+    expect(await sweepClaimPr(sql, after(400), {})).toHaveLength(0)
+  })
+})
 
 Deno.test(`recovery starts one more run for a conflict its lead run left in place`, async () => {
   await withSchema(async (sql) => {

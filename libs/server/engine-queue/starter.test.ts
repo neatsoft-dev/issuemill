@@ -139,9 +139,12 @@ function fake(over: Partial<StarterDeps> = {}) {
       parkedClaims.push({ parkedId, runId })
       return Promise.resolve(true)
     },
-    giveBackParked: (runId) => {
-      parkedBack.push(runId)
-      return Promise.resolve()
+    reconcileLaunches: () => Promise.resolve(),
+    launchClaim: async (target, id, now, start) => {
+      if (!(`parked` in target) || !await deps.claimParked(target.parked, id, now)) return null
+      const started = await start()
+      if (started === false) parkedBack.push(id)
+      return started ?? true
     },
     planBrief: () =>
       Promise.resolve(`The plan brief.
@@ -1184,7 +1187,7 @@ Deno.test(`a refused start outside the queue says no run started`, async () => {
 
 Deno.test(`a start outside the queue that throws may have left a run going`, async () => {
   const thrown = await unqueued(() => Promise.resolve(`b`), () => Promise.reject(new Error(`lost`)))
-  expect(thrown).toEqual({ line: `lead run failed: lost`, notStarted: false })
+  expect(thrown).toEqual({ line: `lead run failed: lost`, notStarted: false, uncertain: true })
 })
 
 /** What `startDecided` answers as not started, by issue (a plan by its repository). */

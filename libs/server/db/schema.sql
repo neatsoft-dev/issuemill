@@ -3370,8 +3370,11 @@ CREATE TABLE engine_priority_policy (
 -- One dispatcher sweep per three hours and one diagnosis per failed run or PR head.
 CREATE TABLE recovery_claims (
     key TEXT PRIMARY KEY,
-    at TIMESTAMPTZ(3) NOT NULL
+    at TIMESTAMPTZ(3) NOT NULL,
+    pending_run_id UUID
 );
+
+CREATE INDEX recovery_pending ON recovery_claims (pending_run_id) WHERE pending_run_id IS NOT NULL;
 
 -- The tick's gate sweep (docs/engine-queue.md): when the last sweep started, one row at most, and
 -- each PR head it adopted.
@@ -3451,8 +3454,11 @@ CREATE TABLE tick_parked_events (
     kind INT2 NOT NULL,
     detail TEXT NOT NULL,
     at TIMESTAMPTZ(3) NOT NULL,
+    pending_run_id UUID,
     CONSTRAINT tick_parked_events_kind_check CHECK (kind BETWEEN 1 AND 4)
 );
+
+CREATE INDEX tick_parked_pending ON tick_parked_events (pending_run_id) WHERE pending_run_id IS NOT NULL;
 
 CREATE UNIQUE INDEX tick_parked_events_one_end ON tick_parked_events (parked_id)
     WHERE kind IN (1, 3);
