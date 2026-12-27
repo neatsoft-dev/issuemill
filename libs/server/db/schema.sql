@@ -3007,16 +3007,28 @@ CREATE UNIQUE INDEX issue_links_one_per_pair ON issue_links (lower(from_issue), 
 -- `v_goal_merged_issues`: an issue is held when an issue of either queue that is not dropped is
 -- blocked by it, and a step when a `step_of` link of `engine_issue_links` names it. Issue names
 -- are compared in any letter case.
+-- The engine prices Codex and Antigravity runs from token use. Ignore calls under those runs,
+-- so each run contributes once and only call-level providers contribute to start costs.
 CREATE OR REPLACE VIEW v_output AS
 WITH
 either_runs AS (SELECT id::TEXT AS id FROM engine_runs UNION SELECT id::TEXT FROM runs),
+run_costs AS (
+  SELECT id::TEXT AS id, engine_local_day(started_at) AS day,
+    COALESCE(cost_micros, estimate_micros) AS cost_micros
+  FROM runs WHERE provider IN (2, 3)),
 calls AS (
   SELECT engine_local_day(a.at) AS day,
     CASE WHEN r.id IS NULL THEN 'interactive' ELSE 'headless' END AS kind,
     a.session_id, a.at, a.message_id, a.cost_micros
   FROM engine_api_calls a
-  LEFT JOIN either_runs r ON r.id = split_part(a.session_id, ':', 1)),
-spend AS (SELECT day, kind, SUM(cost_micros)::FLOAT8 / 1e6 AS cost_usd FROM calls GROUP BY 1, 2),
+  LEFT JOIN either_runs r ON r.id = split_part(a.session_id, ':', 1)
+  WHERE NOT EXISTS (SELECT 1 FROM run_costs c WHERE c.id = r.id)),
+spend AS (
+  SELECT day, kind, SUM(cost_micros)::FLOAT8 / 1e6 AS cost_usd FROM (
+    SELECT day, kind, cost_micros FROM calls
+    UNION ALL
+    SELECT day, 'headless', cost_micros FROM run_costs) costs
+  GROUP BY 1, 2),
 starts AS (
   SELECT day, kind, SUM(cost_micros)::FLOAT8 / 1e6 AS start_cost_usd FROM (
     SELECT day, kind, cost_micros,
@@ -3078,6 +3090,9 @@ LEFT JOIN starts st ON st.day = k.day AND st.kind = k.kind
 LEFT JOIN parts p ON p.day = k.day AND p.kind = k.kind
 WHERE k.day IS NOT NULL
 ORDER BY k.day DESC, k.kind;
+
+COMMENT ON COLUMN v_output.start_cost_usd IS
+  'First call of each top-level session. Codex and Antigravity have no per-call cost and are excluded.';
 
 -- `merged_issues` comes from `v_goal_merged`. A new-engine run costs its `estimate_micros` until
 -- its `cost_micros` is known. `red_main` counts red periods per repository of `v_pr_stats`: a

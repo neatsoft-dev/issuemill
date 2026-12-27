@@ -164,6 +164,16 @@ spend and finished issues, with the same columns and types
   recorded `step_of` links (`engine_issue_links`), so a later step the new engine finishes counts
   as a dependency or a feature unless the old engine recorded its link.
 
+Migration `t_2026_12_27_145000_output_provider_cost.sql` adds Codex and Antigravity to
+`v_output`'s headless cost and cost per merged PR. Each run counts once on its local start day,
+at its recorded cost (including zero) or its estimate while the cost is unknown. Calls under
+those runs are ignored. Neither provider reports a first-call cost, so neither contributes to
+`start_cost_usd`, which counts the first call of each top-level session.
+
+Claude, mirrored and interactive sessions still count calls on the day of each call.
+`v_goal` counts whole runs on their start day and excludes interactive work. Its cost can differ
+from headless `v_output` when calls cross midnight, are missing or differ from a run's estimate.
+
 Three functions give SQLite's results:
 
 - `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.

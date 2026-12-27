@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { Provider } from "@domain/engine"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
@@ -34,6 +35,7 @@ async function ownRun(
     status?: number
     costMicros?: number | null
     estimateMicros?: number
+    provider?: Provider
     result?: postgres.JSONValue
     issue?: string
     startedAt?: Date
@@ -42,11 +44,12 @@ async function ownRun(
   const id = over.id ?? uuidV7()
   const status = over.status ?? 2
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
-      max_turns, started_at, ended_at, status, cost_micros, estimate_micros, result, issue)
+      max_turns, started_at, ended_at, status, cost_micros, estimate_micros, result, issue, provider)
     VALUES (${id}, 'lead', ${over.mode ?? 3}, 'opus', 'medium', '/home/me/sync/code', 600,
       1000000, 10, ${over.startedAt ?? NOON}, ${status === 1 ? null : NOON}, ${status},
       ${over.costMicros === undefined ? 1_000_000 : over.costMicros}, ${over.estimateMicros ?? 0},
-      ${over.result === undefined ? null : sql.json(over.result)}, ${over.issue ?? null})`
+      ${over.result === undefined ? null : sql.json(over.result)}, ${over.issue ?? null},
+      ${over.provider ?? Provider.Claude})`
   return id
 }
 
@@ -824,6 +827,48 @@ Deno.test(`a call of either engine's run or its subagent is headless, a run in b
     expect(rows.map((one) => ({ ...one }))).toEqual([
       { kind: `headless`, cost_usd: 15, start_cost_usd: 13 },
       { kind: `interactive`, cost_usd: 16, start_cost_usd: 16 },
+    ])
+  })
+})
+
+// https://github.com/spy4x/issuemill/issues/2557
+Deno.test(`v_output adds Codex runs to Claude calls once per day and per PR`, async () => {
+  await withSchema(async (sql) => {
+    const claude = await ownRun(sql, { costMicros: 3_000_000 })
+    await call(sql, claude, 1)
+    await call(sql, `${claude}:agent`, 2)
+    const codex = await ownRun(sql, {
+      provider: Provider.Codex,
+      costMicros: 4_000_000,
+      estimateMicros: 8_000_000,
+    })
+    await pr(sql, 1)
+    await opened(sql, claude, prUrl(1))
+    await pr(sql, 2)
+    await opened(sql, codex, prUrl(2))
+    const spend = () =>
+      sql`SELECT kind, cost_usd, cost_per_pr, start_cost_usd FROM v_output WHERE day = ${DAY}`
+    const expected = [{ kind: `headless`, cost_usd: 7, cost_per_pr: 3.5, start_cost_usd: 1 }]
+    expect((await spend()).map((row) => ({ ...row }))).toEqual(expected)
+    expect(await goal(sql)).toMatchObject({ cost_usd: 7 })
+    await call(sql, codex, 16)
+    await call(sql, `${codex}:agent`, 32)
+    expect((await spend()).map((row) => ({ ...row }))).toEqual(expected)
+  })
+})
+
+Deno.test(`v_output counts runs without calls on the local start day and estimates only missing costs`, async () => {
+  await withSchema(async (sql) => {
+    await ownRun(sql, {
+      provider: Provider.Antigravity,
+      startedAt: new Date(`2026-11-19T17:00:00Z`),
+      costMicros: null,
+      estimateMicros: 2_000_000,
+    })
+    await ownRun(sql, { provider: Provider.Codex, costMicros: 0, estimateMicros: 4_000_000 })
+    const rows = await sql`SELECT day, kind, cost_usd, cost_per_pr, start_cost_usd FROM v_output`
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      { day: DAY, kind: `headless`, cost_usd: 2, cost_per_pr: null, start_cost_usd: 0 },
     ])
   })
 })
