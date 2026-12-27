@@ -32,6 +32,15 @@ Deno.test(`deps:update updates packages and lifts the freeze, so it can write de
   ).toEqual(expect.arrayContaining([`outdated`, `-u`, `--frozen=false`]))
 })
 
+// The deploy checks the migrations in a terminal (`ssh -tt`), where Deno asks for a permission it
+// lacks and waits: a live update hung on `homedir`, which postgres.js reads to find ~/.pgpass.
+Deno.test(`db:migrate never waits for an answer`, () => {
+  expect(
+    tasks[`db:migrate`].command?.split(/\s+/),
+    `Give the db:migrate task in deno.jsonc --no-prompt.`,
+  ).toContain(`--no-prompt`)
+})
+
 const CHAIN =
   `In deno.jsonc, chain the steps of fix and fix-n-check with "&&" and use no "dependencies", which Deno runs in parallel.`
 

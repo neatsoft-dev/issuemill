@@ -233,7 +233,7 @@
 
     // #region Scripts
     "db:migrate": {
-      "command": "deno run -N=$DB_HOST:$DB_PORT -E -R=./libs/server/db/migrations ./infra/scripts/db-migrate.ts",
+      "command": "deno run --no-prompt -N=$DB_HOST:$DB_PORT -E -R=./libs/server/db/migrations ./infra/scripts/db-migrate.ts",
       "description": "Applies the SQL migrations in libs/server/db/migrations"
     },
     // -R is whole: the task shell has no default for an unset CLAUDE_PROJECTS_DIR. It only reads.
