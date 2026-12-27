@@ -32,13 +32,16 @@ import {
   BLOCKER_STATES_MAX,
   dropClosedWaiting,
   queueBlockers,
+  readStates,
   refreshBlockers,
   replan,
   requeueReason,
   requeueWaiting,
   type Rows,
   syncExclusive,
+  unreadWaits,
   updatedTimes,
+  waitingByRank,
   waitOnBlockers,
 } from "./build.ts"
 import {
@@ -61,11 +64,9 @@ import {
 } from "./carry-over.ts"
 import { closeOutHold } from "./close-out-main.ts"
 import { coveredHold } from "./covered.ts"
-import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
 import { followUpCause } from "./follow-up.ts"
 import { adoptGates, saveAdoptions, sweepGates } from "./gate-sweep.ts"
 import { type GitHub, readRepos } from "./github.ts"
-import { manualChildren } from "./manual-children.ts"
 import { type EndedRun, projectHold } from "./holds.ts"
 import {
   afterMerge,
@@ -108,7 +109,6 @@ import {
   settledIssues,
 } from "./plan.ts"
 import { planners } from "./planners.ts"
-import { cyclicPulls, requeueCycles } from "./pull-cycles.ts"
 import {
   anotherRunWorks,
   blockedReason,
@@ -125,8 +125,6 @@ import {
   QueueStatus,
   RELEASING,
   UNBLOCK,
-  waitCycle,
-  waitsInQueue,
   WATCHING,
 } from "./queue.ts"
 import {
@@ -137,14 +135,7 @@ import {
   shadowStep,
   type StreakStep,
 } from "./red-main.ts"
-import {
-  namedRefs,
-  neededPipelines,
-  pullHolds,
-  repoOf,
-  startDateHold,
-  textBlockers,
-} from "./refs.ts"
+import { neededPipelines, repoOf, startDateHold } from "./refs.ts"
 import { heldReleases, type ReleaseStep, releaseSteps } from "./releases.ts"
 import { scheduledItems } from "./rank.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
@@ -180,6 +171,19 @@ import {
 } from "./store.ts"
 import type { PinBump } from "./pin-bump.ts"
 import {
+  addStates,
+  blockersOf,
+  holdsStart,
+  judgeWaits,
+  type Moving,
+  readOwnerList,
+  readWorkers,
+  releaseWaiting,
+  repeatedWaits,
+  type WaitFacts,
+  waitsFor,
+} from "./waits.ts"
+import {
   applyWakes,
   bumpWakes,
   type ConditionReads,
@@ -199,12 +203,6 @@ const ROW_KINDS = [DecisionKind.Skipped, DecisionKind.Waiting, DecisionKind.Drop
 function remove<T>(list: T[], test: (each: T) => boolean): void {
   list.splice(0, list.length, ...list.filter((each) => !test(each)))
 }
-
-/** The most "Needs first" issues the tick checks on GitHub for one item, one `gh` call each. */
-export const NEEDS_MAX = 50
-
-/** Why an item is skipped when `gh` cannot read the pull requests its text names. */
-export const UNREAD_PULLS = `gh could not read the pull requests it names`
 
 /**
  * The most distinct "Needs pipelines" lines the tick reads for one item: each costs up to 11
@@ -289,19 +287,13 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * outside the focus. The recovery sweep asks it too, before it queues an unfinished item
  * (`unfinished.ts`). A `direct` item
  * finishes a merge, a PR that cannot merge on green or one closed unmerged with steps left, so
- * neither its start date, its "Needs pipelines" lines, its blockers, the PRs its text names nor its
- * "Needs first" hold it, as in the old tick. A `Not before:` date in its body that has not arrived
+ * neither its start date, its "Needs pipelines" lines, its blockers nor its "Needs first" hold it,
+ * as in the old tick. A `Not before:` date in its body that has not arrived
  * makes it wait first ({@link startDateHold}). Its "Needs pipelines" lines are read before the
- * blockers, as in the old
- * tick: more than {@link PIPELINES_MAX}, or one Woodpecker cannot read, skips it; the unmet ones
- * make it wait, named in the reason. Last, the refs its text names that are no open blocker
- * ({@link namedRefs}) are read in one call, none when there are none, and the owner's fresh open
- * pull requests among them that do not close it ({@link pullHolds}) make it wait too, with its
- * blockers; a failed read skips it. One of them whose closed issue waits on the item may not
- * ({@link cyclicPulls}, which reads `runs`, the runs working now); when only the files it may
- * share keep it, the reason says how to start the item ({@link blockedReason}). With nothing to
- * wait on, an umbrella whose open children are
- * all `manual` waits on them ({@link manualChildren}); a failed read of its children starts it.
+ * blockers, as in the old tick: more than {@link PIPELINES_MAX}, or one Woodpecker cannot read,
+ * skips it; the unmet ones make it wait, named in the reason. Last, what blocks it on GitHub and
+ * what its text says it needs first make it wait while `facts` says they hold it
+ * ({@link holdsStart}).
  */
 export async function checkBeforeStart(
   github: GitHub,
@@ -310,8 +302,7 @@ export async function checkBeforeStart(
   ours: boolean,
   now: Date,
   direct: boolean,
-  canon: Canon,
-  runs: readonly Pick<Slot, `issue`>[],
+  facts: WaitFacts,
 ): Promise<{ kind: DecisionKind; reason: string; waitsOn?: string[] } | { stale: boolean }> {
   const view = await github.viewIssue(item.issue).catch(() => null)
   if (!view) return { kind: DecisionKind.Skipped, reason: `gh could not read it` }
@@ -343,56 +334,16 @@ export async function checkBeforeStart(
   if (unmet.length > 0) {
     return { kind: DecisionKind.Waiting, reason: unmet.join(`, `), waitsOn: unmet }
   }
-  const blockers = await github.openBlockedBy(item.issue).catch(() => null)
-  if (!blockers) return { kind: DecisionKind.Skipped, reason: `gh could not read what blocks it` }
-  // A ref under the repository's new name is the item itself or one of its own repository.
-  const needs = [...new Set(textBlockers(view.body, view.comments, item.issue).map(canon))]
-    .filter((need) => need !== item.issue)
-  if (needs.length > NEEDS_MAX) {
-    return {
-      kind: DecisionKind.Skipped,
-      reason: `it names ${needs.length} issues it needs first, over ${NEEDS_MAX}`,
-    }
+  const named = await blockersOf(github, item.issue, view, facts.moving.canon)
+  if (`failed` in named) return { kind: DecisionKind.Skipped, reason: named.failed }
+  const found = await holdsStart(github, item.issue, named.refs, facts)
+  // An unread blocker may hold: skip the item rather than start it out of order.
+  if (`unread` in found) {
+    return { kind: DecisionKind.Skipped, reason: `gh could not read ${found.unread}` }
   }
-  const open: string[] = []
-  if (needs.length > 0) {
-    // The parent epic closes only after its children, so naming it never blocks.
-    const parent = await github.parent(item.issue)
-      .then((ref) => ref && canon(ref), () => undefined)
-    if (parent === undefined) {
-      return { kind: DecisionKind.Skipped, reason: `gh could not read its parent` }
-    }
-    for (const need of needs) {
-      if (need === parent) continue
-      const isOpen = await github.isOpenIssue(need).catch(() => null)
-      // An unread blocker may be open: skip the item rather than start it out of order.
-      if (isOpen === null) {
-        return { kind: DecisionKind.Skipped, reason: `gh could not read ${need}` }
-      }
-      if (isOpen) open.push(need)
-    }
+  if (found.held.length > 0) {
+    return { kind: DecisionKind.Waiting, reason: blockedReason(found.held), waitsOn: found.held }
   }
-  const known = new Set([...blockers.map(canon), ...open])
-  // Any other ref its text names may be a pull request it builds on; open issues are known already.
-  const named = [...new Set(namedRefs(view.body, view.comments, item.issue).map(canon))]
-    .filter((ref) => ref !== item.issue && !known.has(ref))
-  let unsure = new Set<string>()
-  if (named.length > 0) {
-    const pulls = await github.namedPulls(named).catch(() => null)
-    if (!pulls) return { kind: DecisionKind.Skipped, reason: UNREAD_PULLS }
-    const holds = pullHolds(pulls, item.issue, now, canon)
-    const cyclic = await cyclicPulls(github, item.issue, view, pulls, holds, canon, runs)
-    unsure = cyclic.unsure
-    for (const ref of holds) if (!cyclic.released.has(ref)) known.add(ref)
-  }
-  const waitsOn = [...known].sort()
-  if (waitsOn.length > 0) {
-    // The hint names a way to start the item, so it shows only when nothing else holds it.
-    const hint = waitsOn.every((ref) => unsure.has(ref)) ? [...unsure] : []
-    return { kind: DecisionKind.Waiting, reason: blockedReason(waitsOn, hint), waitsOn }
-  }
-  const umbrella = await manualChildren(github, item.issue, view.body, canon)
-  if (umbrella) return { kind: DecisionKind.Waiting, ...umbrella }
   return { stale }
 }
 
@@ -450,11 +401,11 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * checked next; no lead slot;
  * new after the pass reached its start cap, checked next; `gh` could not read its issue; its body
  * names more than {@link PIPELINES_MAX} "Needs pipelines" lines, or Woodpecker could not read one;
- * `gh` could not read its blockers, its parent or the pull requests it names; a pull request its
+ * `gh` could not read its blockers, their state or its parent; a pull request its
  * handoff names still has checks running; or
  * a run started or continued earlier in the pass on its issue), `dropped` (closed or no longer a
  * candidate), `waiting` (on its unmet "Needs pipelines" lines,
- * checked first, else with its blockers and the owner's fresh open pull requests it names; an item
+ * checked first, else on its blockers that something moves, {@link holdsStart}; an item
  * that finishes a merge never waits on either),
  * else `start` (its project is off shadow mode) or `would_start`. A watch that settled in this pass
  * counts as finishing a merge. Every start or would-be start takes a slot in its project and under
@@ -729,7 +680,7 @@ async function onePass(
       stop(NO_FOCUS)
     } else {
       // Renamed repositories first: every later step sees refs under their registered names.
-      const { canon, ids, unread } = await repoAliases(deps.sql, deps.github, lines)
+      const { canon, ids, identified } = await repoAliases(deps.sql, deps.github, lines)
       repoIds = ids
       const merged = await mergeAliases(deps.sql, rows, canon)
       moves = merged.moves
@@ -737,7 +688,7 @@ async function onePass(
       // Read before the landings read their releases: one that ends in between is held as releasing
       // for this pass, never started without its landing.
       const unfinished = await unfinishedReleases(deps.sql, live)
-      const at = { now, canon, unread }
+      const at = { now, canon, unread: identified !== null }
       const landedMerges = await landMerges(rows, deps.github, inputs, live, at)
       const recording = new Set(landedMerges.releasing)
       const landedReleases = await landReleases(deps.sql, rows, deps.github, live, recording)
@@ -764,6 +715,7 @@ async function onePass(
         now,
         releasing,
         canon,
+        identified,
         registered,
       )
       read = built.focus
@@ -791,6 +743,7 @@ async function onePass(
         started,
         ours: built.ours,
         stale: built.stale,
+        facts: built.facts,
         updated: updatedTimes([...built.focus, ...built.tooling]),
         now,
         held,
@@ -932,7 +885,8 @@ async function onePass(
  * the queue: queues waiting items again ({@link requeueWaiting}); plans it again only when
  * {@link replanReason} gives a reason, and then puts each planned item GitHub shows blocked in
  * `waiting` ({@link waitOnBlockers}), else keeps its order; then queues what waiting work waits
- * on and copies the `exclusive` label, every tick. The plan keeps the items of `releasing`
+ * on ({@link queueBlockers}), moves on what nothing holds ({@link releaseWaiting}) and copies the
+ * `exclusive` label, every tick. The plan keeps the items of `releasing`
  * ({@link unfinishedReleases}) and those with a pipeline watch in `wakes`. Answers what it read,
  * the issues whose `in-progress` label may be passed over (`ours`), the stale claims, and what the
  * pass's save step writes: the blocker states (`links`, `null` when unread) and the plan's input
@@ -947,6 +901,7 @@ async function buildQueue(
   now: Date,
   releasing: readonly string[],
   canon: Canon,
+  identified: ReadonlySet<string> | null,
   registered: ReadonlySet<string>,
 ) {
   const { published } = wakes
@@ -985,11 +940,10 @@ async function buildQueue(
       .map(({ issue, waitsOn }) => ({ issue, waitsOn: [...waitsOn] })),
     states: refreshed.states,
   }
-  const finished = await finishedBlockers(rows, refreshed.states, sqlNewestPrs(sql), github)
+  const repeats = await repeatedWaits(sql, [...rows.items.keys()], canon)
   const lines = [
     ...unread,
     ...refreshed.lines,
-    ...finished.lines,
     ...await dropClosedWaiting(rows, github, [...focus, ...tooling]),
     ...await requeueWaiting(
       rows,
@@ -997,17 +951,8 @@ async function buildQueue(
       [...focus, ...tooling],
       published,
       now,
-      finished.finished,
       github,
-    ),
-    ...await requeueCycles(
-      rows,
-      github,
-      refreshed.states,
-      finished.finished,
-      canon,
-      now,
-      inputs.running,
+      inputs.focus,
     ),
   ]
   const plans = projectPlans(
@@ -1024,21 +969,82 @@ async function buildQueue(
   if (why) {
     const plan = canonPlan(plans.flatMap((p) => p.plan), canon)
     // A watch read this pass, settled or not, still sits on its row until `landWatches` clears it.
-    const watched = [...wakes.woken.values()].filter((wake) => wake.kind === WakeKind.Watch)
+    const settled = [...wakes.woken.values()].filter((wake) => wake.kind === WakeKind.Watch)
     replan(
       rows,
       plan,
       inputs,
       releasing,
-      new Set([...wakes.unsettled, ...watched.map((w) => w.issue)]),
+      new Set([...wakes.unsettled, ...settled.map((w) => w.issue)]),
       [...focus, ...tooling],
     )
     lines.push(`planned ${plan.length} item(s): ${why}`)
     lines.push(...await waitOnBlockers(rows, github, plan, inputs, canon))
   }
-  lines.push(...await queueBlockers(rows, github, inputs.focus, registered, now, canon, stale))
+  let { states } = refreshed
+  const missed = new Set<string>()
+  lines.push(
+    ...await queueBlockers(
+      rows,
+      github,
+      inputs.focus,
+      registered,
+      now,
+      canon,
+      stale,
+      states,
+      missed,
+    ),
+  )
+  if (states) {
+    // What the plan just put in `waiting` may wait on refs nobody asked GitHub about yet.
+    const more = await readStates(unreadWaits(rows, states), github)
+    states = new Map([...states, ...more.states ?? []])
+    lines.push(...more.lines)
+  }
+  const moving: Moving = {
+    items: rows.items,
+    owner: await readOwnerList(sql, canon),
+    running: new Set(
+      inputs.running.flatMap((run) => run.issue ? canon(run.issue).toLowerCase() : []),
+    ),
+    registered,
+    live: await liveProjects(sql),
+    stopped: new Set(inputs.stops.keys()),
+    focus: inputs.focus,
+    stale: new Set([...stale].map((ref) => ref.toLowerCase())),
+    // `applyWakes` moves the woken rows after this.
+    watched: new Set([...inputs.watching, ...wakes.unsettled, ...wakes.woken.keys()]),
+    unread: missed,
+    identified,
+    now,
+    canon,
+  }
+  let facts: WaitFacts = {
+    moving,
+    blockers: { states: null, workers: new Map(), failed: new Map() },
+    workers: (read) => readWorkers(sql, read, canon),
+  }
+  if (states) {
+    // Not the other issues of `related` links, which hold nothing.
+    const named = new Set(
+      waitingByRank(rows).flatMap(({ waitsOn }) => waitsOn.map((ref) => ref.toLowerCase())),
+    )
+    facts = await addStates(github, facts, new Map([...states].filter(([ref]) => named.has(ref))))
+  }
+  const released = await releaseWaiting(github, rows, facts, repeats)
+  lines.push(...released.lines)
   syncExclusive(rows, [...focus, ...tooling])
-  return { lines, focus, tooling, ours, stale, links, hashes: why ? hashes : null }
+  return {
+    lines,
+    focus,
+    tooling,
+    ours,
+    stale,
+    links,
+    facts: released.facts,
+    hashes: why ? hashes : null,
+  }
 }
 
 /** What {@link pass} carries over: the slots taken so far, the claims and the time. */
@@ -1059,6 +1065,8 @@ interface PassState {
   now: Date
   /** The load hold on this pass, or `null`. */
   held: HeldPass | null
+  /** What the blockers of the waiting items, and of an item about to start, are judged by. */
+  facts: WaitFacts
   /** What JSR and Woodpecker say about the conditions items wait on. */
   conditions: ConditionReads
   /** What the conditions woke in this pass. */
@@ -1104,11 +1112,10 @@ async function pass(
   const watching = new Set([...inputs.watching, ...state.wakes.unsettled])
   // Before the walk, whose own moves to `waiting` get a `waiting` row instead. An open watch is
   // named, because the old tick clears it when it wakes the item, whatever else the item waits on.
+  const judge = judgeWaits(state.facts.moving, state.facts.blockers)
   const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
   for (const item of waiting) {
-    const reason = watching.has(item.issue)
-      ? WATCHING
-      : waitsInQueue(item.waitsOn, waitCycle(waiting, item.issue))
+    const reason = watching.has(item.issue) ? WATCHING : waitsFor(item, judge, state.now)
     decide({ kind: DecisionKind.Skipped, reason, ...of(item) })
   }
   const byRank = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
@@ -1327,8 +1334,7 @@ async function startCheck(
     ours,
     state.now,
     at.direct || finishesStuckMerge(item),
-    state.canon,
-    [...state.running, ...slots],
+    state.facts,
   )
   // One merged PR may have closed the issue while the steps of another are still left.
   const closed = `kind` in checked && checked.reason === `closed` && finishesStuckMerge(item)

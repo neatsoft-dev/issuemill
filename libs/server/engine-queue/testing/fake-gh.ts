@@ -97,8 +97,6 @@ export interface FakeGh {
   restIssues: Map<string, RestIssue>
   /** Parents by `owner/repo#n`; a missing one fails with a 404. */
   parents: Map<string, RestIssue>
-  /** Sub-issues by `owner/repo#n`; none when missing. */
-  subIssues: Map<string, RestIssue[]>
   /** Open pull requests by repository; none when missing. */
   pulls: Map<string, unknown[]>
   /**
@@ -251,12 +249,10 @@ export interface FakeGh {
    * `refused` makes it fail.
    */
   missingLabels: Set<string>
-  /**
-   * Pull request nodes by `owner/repo#n` as the named pulls query reads them, such as `{ state:
-   * "OPEN", author: { login: "acme" }, updatedAt, closingIssuesReferences: { nodes: [] } }`; a ref
-   * not here answers as an issue when `views` has it, else as one GitHub cannot find.
-   */
-  namedPulls: Map<string, unknown>
+  /** When a ref of `views` that is a pull request was last updated; an issue has no entry. */
+  pullUpdates: Map<string, string>
+  /** When a closed blocker closed, by ref, as the blocker states query answers it. */
+  closedAt: Map<string, string>
   /** Refs and repositories whose every command fails; `blocked_by <ref>` fails that list alone. */
   failing: Set<string>
   /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
@@ -368,7 +364,6 @@ export function fakeGh(): FakeGh {
     blockedBy: new Map(),
     restIssues: new Map(),
     parents: new Map(),
-    subIssues: new Map(),
     pulls: new Map(),
     labeled: new Map(),
     waitingIssues: new Map(),
@@ -400,7 +395,8 @@ export function fakeGh(): FakeGh {
     mergeErrors: new Map(),
     checks: new Map(),
     missingLabels: new Set(),
-    namedPulls: new Map(),
+    pullUpdates: new Map(),
+    closedAt: new Map(),
     failing: new Set(),
     raw: new Map(),
     closingPulls: new Map(),
@@ -486,9 +482,10 @@ const BLOCKER_ALIAS =
   /b(\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ issueOrPullRequest\(number: (\d+)\)/g
 
 /**
- * The blocker states query answered from `views`, with the `updatedAt` of a ref in `namedPulls`
- * (a pull request) and the labels of any other (an issue), as GitHub does, ignoring letter case: a ref with no view is a `null`
- * node and makes `gh` exit non-zero, with the others still printed. A ref in `failing` fails it all.
+ * The blocker states query answered from `views`, with the `updatedAt` of a ref in `pullUpdates`
+ * (a pull request) and the labels of any other (an issue), as GitHub does, ignoring letter case: a
+ * ref with no view is a `null` node and makes `gh` exit non-zero, with the others still printed. A
+ * ref in `failing` fails it all.
  */
 function blockerAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandResult {
   const data: Record<string, unknown> = {}
@@ -499,39 +496,20 @@ function blockerAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandRes
     // GitHub ignores letter case in a repository's name.
     const view = [...fake.views].find(([key]) => key.toLowerCase() === ref.toLowerCase())?.[1]
     if (!view) missing = true
-    const pull = fake.namedPulls.get(ref) as { updatedAt?: string } | undefined
+    const updatedAt = fake.pullUpdates.get(ref)
     // Only an issue answers its labels: the query asks them `... on Issue`.
-    const labels = pull ? undefined : { nodes: view?.labels.map(({ name }) => ({ name })) }
+    const labels = updatedAt ? undefined : { nodes: view?.labels.map(({ name }) => ({ name })) }
     data[`b${index}`] = {
       issueOrPullRequest: view
-        ? { state: view.state, title: view.title, updatedAt: pull?.updatedAt, labels }
+        ? {
+          state: view.state,
+          title: view.title,
+          closedAt: fake.closedAt.get(ref) ?? null,
+          updatedAt,
+          labels,
+        }
         : null,
     }
-  }
-  const stdout = JSON.stringify({ data })
-  return missing
-    ? { success: false, code: 1, stdout, stderr: `gh: Could not resolve` }
-    : done(stdout)
-}
-
-/** One alias of the named pulls query: its index, owner, name and number. */
-const PULL_ALIAS =
-  /p(\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ issueOrPullRequest\(number: (\d+)\)/g
-
-/**
- * The named pulls query answered from `namedPulls` and `views`, as {@link blockerAnswer} does: a
- * ref in neither is a `null` node and makes `gh` exit non-zero; one in `failing` fails it all.
- */
-function pullAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandResult {
-  const data: Record<string, unknown> = {}
-  let missing = false
-  for (const [, index, owner, name, n] of aliases) {
-    const ref = `${owner}/${name}#${n}`
-    if (fake.failing.has(ref)) return failed(`HTTP 502`)
-    const pull = fake.namedPulls.get(ref)
-    const node = pull ?? (fake.views.has(ref) ? {} : null)
-    if (!node) missing = true
-    data[`p${index}`] = { issueOrPullRequest: node }
   }
   const stdout = JSON.stringify({ data })
   return missing
@@ -815,9 +793,6 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   const blockers = args[0] === `api` && args[1] === `graphql` &&
     [...(args[3] ?? ``).matchAll(BLOCKER_ALIAS)]
   if (blockers && blockers.length > 0) return blockerAnswer(fake, blockers)
-  const pulls = args[0] === `api` && args[1] === `graphql` &&
-    [...(args[3] ?? ``).matchAll(PULL_ALIAS)]
-  if (pulls && pulls.length > 0) return pullAnswer(fake, pulls)
   if (args[0] === `api` && args[1] === `graphql`) {
     const page = [
       ...args[3].matchAll(
@@ -1081,7 +1056,6 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       const parent = fake.parents.get(ref)
       return parent ? json(parent) : failed(`HTTP 404: Not Found`)
     }
-    if (relation[3] === `sub_issues`) return json(fake.subIssues.get(ref) ?? [])
     return json(fake.blockedBy.get(ref) ?? [])
   }
   return failed(`fake gh does not know: ${args.join(` `)}`)

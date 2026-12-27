@@ -50,7 +50,6 @@ import {
   OKO,
   oldItem,
   open,
-  OPEN_PULL,
   ownCeiling,
   ownUsage,
   P1,
@@ -58,7 +57,6 @@ import {
   planned,
   project,
   queueRows,
-  readsNamedPulls,
   ready,
   release,
   rowsOf,
@@ -535,22 +533,6 @@ Deno.test(`an item that finishes a merge starts past open blockers and "Needs fi
     expect(asked.filter((path) => /issues\/[12]\//.test(path))).toEqual([])
     const row = (await items(sql)).find((item) => item.issue === `${SHOP}#3`)
     expect(row?.status).toBe(QueueStatus.Waiting)
-  })
-})
-
-Deno.test(`an item that finishes a merge starts past an open pull request it names`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await oldItem(sql, `${SHOP}#1`, { mergeAfter: true })
-    const fake = github(P1(1))
-    fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), body: `Base PR: #20` })
-    fake.namedPulls.set(`${SHOP}#20`, OPEN_PULL)
-    const result = await tick(deps(sql, fake))
-    expect(result!.decisions.map((d) => [d.kind, d.issue])).toContainEqual([
-      DecisionKind.WouldStart,
-      `${SHOP}#1`,
-    ])
-    expect(fake.calls.filter(readsNamedPulls)).toEqual([])
   })
 })
 

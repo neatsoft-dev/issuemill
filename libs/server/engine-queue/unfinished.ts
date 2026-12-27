@@ -20,6 +20,7 @@ import { DecisionKind, QueueStatus, UNFINISHED } from "./queue.ts"
 import { ISSUE_REF, projectOf } from "./refs.ts"
 import { oneLine } from "./starter.ts"
 import { checkBeforeStart, type TickDeps } from "./tick.ts"
+import { readWaitFacts } from "./waits.ts"
 
 /** How long a pull request has no new commit before its issue is queued again. */
 const IDLE_MS = 24 * 60 * 60_000
@@ -172,7 +173,7 @@ export async function queueUnfinished(
   const at = now()
   const hits = await github.ownOpenPulls(install().owner)
   const lines: string[] = []
-  const { canon } = await repoAliases(sql, github, lines)
+  const { canon, identified } = await repoAliases(sql, github, lines)
   for (const line of lines) log(`recovery: ${line}`)
   const refs = hits.map((hit) => `${hit.repository.nameWithOwner}#${hit.number}`).filter((ref) =>
     ISSUE_REF.test(ref) && isOwnRef(canon(ref)) && live.has(projectOf(canon(ref)))
@@ -230,8 +231,7 @@ export async function queueUnfinished(
         false,
         at,
         false,
-        canon,
-        runs,
+        await readWaitFacts(sql, canon, identified, at),
       )
       if (`kind` in refused) {
         if (refused.kind === DecisionKind.Skipped) throw new Error(refused.reason)

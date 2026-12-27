@@ -2533,6 +2533,9 @@ Deno.test(`a claim its run settles while a pass expires it stays as the run sett
   await withSchema(async (sql) => {
     await liveShop(sql)
     await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
+    // The question the run asked holds the row it settles.
+    await sql`INSERT INTO asks (id, project, issue, source, kind, question, created_at)
+      VALUES (${uuidV7()}, 'shop', ${ISSUE}, 'run', 'decision', 'A or B?', ${PAST})`
     const log = await landsFirst(sql, settleIssue, () => passWith(sql, sql))
     expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
     expect(log.at(-1)).not.toContain(`lease expired`)

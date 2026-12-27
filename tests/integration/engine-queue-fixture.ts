@@ -220,17 +220,9 @@ export async function items(sql: postgres.Sql) {
     ORDER BY issue`
 }
 
-/** The owner's open pull request `acme/shop#20`, updated a day before `NOW`, closing `#99`. */
-export const OPEN_PULL = {
-  state: `OPEN`,
-  author: { login: `acme` },
-  updatedAt: `2026-11-11T05:00:00Z`,
-  closingIssuesReferences: { nodes: [{ number: 99, repository: { nameWithOwner: SHOP } }] },
-}
-
-/** Whether `argv` is the start check's read of the pull requests an item names. */
-export const readsNamedPulls = (argv: string[]) =>
-  argv.some((arg) => arg.includes(`p0: repository(`))
+/** The skip reason of a row waiting since `NOW` on `held`, each with why it holds. */
+export const waitsOn = (...held: string[]) =>
+  `it has waited since 2026-11-12 for ${held.join(`, `)}`
 
 /** acme/shop with milestone `Now` (#1, and #3 at `p1-tooling`) and #2 at `p1-tooling`. */
 export function withMilestone(): FakeGh {

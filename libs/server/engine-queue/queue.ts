@@ -114,26 +114,6 @@ export const RELEASING = `the tick finishes its release`
 export const WATCHING = `the tick watches its pipeline until it settles`
 
 /**
- * How the skip of an item the queue holds as waiting begins, in a pass that never walks it; the
- * tick writes {@link waitsInQueue}, which names the wait. Rows written before
- * spy4x/issuemill#1214 hold the bare text.
- */
-const WAITS_IN_QUEUE = `it waits in the new queue`
-
-/**
- * Why a waiting item is skipped: {@link WAITS_IN_QUEUE} and what it waits on, as stored, or, when
- * it names nothing, that it waits until its issue changes or for 24 hours, as `requeueWaiting`
- * (`build.ts`) then queues it again. Only the owner's change counts (`owner-change.ts`). A `cycle`
- * ({@link waitCycle}) is named after the waits.
- */
-export function waitsInQueue(waitsOn: readonly string[], cycle?: readonly string[] | null): string {
-  const reason = waitsOn.length > 0
-    ? `${WAITS_IN_QUEUE} on ${waitsOn.join(`, `)}`
-    : `${WAITS_IN_QUEUE} until its issue changes or for 24 hours: it names nothing it waits on`
-  return cycle ? `${reason}; a wait cycle holds it: ${cycle.join(` → `)}` : reason
-}
-
-/**
  * The shortest wait cycle from `issue` back to itself, each item named as its row stores it, or
  * `null`. `waiting` holds the waiting rows only; an edge runs from a row to each `owner/repo#n` of
  * its `waitsOn` that is itself one of them, in any letter case (no JSR version, start date or
@@ -215,27 +195,8 @@ export const UNFINISHED = `unfinished`
 /** Whether the queue keeps an item with `source`, its rank and its source outside the plan. */
 export const keptOutsidePlan = (source: string) => isUnblock(source) || source === UNFINISHED
 
-/**
- * The reason a waiting item records: `blocked by a, b`. With `unsure`, the pull requests of `refs`
- * that wait on the item too and hold it only because they may change the same files
- * (`cyclicPulls`), it also says how to start the item.
- */
-export function blockedReason(refs: readonly string[], unsure: readonly string[] = []): string {
-  const plain = `blocked by ${refs.join(`, `)}`
-  if (unsure.length === 0) return plain
-  const them = unsure.join(`, `)
-  return `${plain}; ${them} also ${unsure.length > 1 ? `wait` : `waits`} on this issue, but may ` +
-    `change the same files: comment "Independent of ${them}" to start it`
-}
-
-/**
- * Whether `reason` is {@link blockedReason}'s own words for `refs`, with or without its hint; a
- * run's summary is not. The hint's refs are read between its quotes, so the match is linear.
- */
-export function isBlockedReason(reason: string | null, refs: readonly string[]): boolean {
-  const unsure = /comment "Independent of ([^"]*)" to start it$/.exec(reason ?? ``)?.[1]
-  return reason === blockedReason(refs, unsure?.split(`, `))
-}
+/** The reason a waiting item records: `blocked by a, b`. */
+export const blockedReason = (refs: readonly string[]) => `blocked by ${refs.join(`, `)}`
 
 /** One queue row. */
 export interface QueueItem {
@@ -251,6 +212,8 @@ export interface QueueItem {
   status: QueueStatus
   reason: string | null
   waitsOn: string[]
+  /** When it began to wait on `waitsOn`, as stored: not set on a row this pass made or moved. */
+  waitingSince?: Date | null
   exclusive: boolean
   /** When the row was last written; `null` for a row this tick made. */
   updatedAt: Date | null

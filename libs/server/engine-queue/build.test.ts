@@ -2,7 +2,6 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { aliasMap, asIs, canonOf } from "./aliases.ts"
 import {
-  allIssuesClosed,
   anyIssueClosed,
   BLOCKER_STATES_MAX,
   dropClosedWaiting,
@@ -13,12 +12,10 @@ import {
   requeueWaiting,
   type Rows,
   syncExclusive,
-  UNNAMED_WAIT_MS,
   waitOnBlockers,
 } from "./build.ts"
 import { ghCli, ISSUES_MAX } from "./github.ts"
-import { MANUAL_CHILDREN } from "./manual-children.ts"
-import { blockedReason, type QueueItem, QueueStatus } from "./queue.ts"
+import { type QueueItem, QueueStatus } from "./queue.ts"
 import { readOnlyGitHub } from "./read-only.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { item } from "./testing/inputs.ts"
@@ -243,51 +240,10 @@ Deno.test(`a waiting item on a published JSR version is queued, and GitHub is no
   const rows = rowsOf(waiting(1, [unmet, met]), waiting(2, [unmet]))
   const fake = fakeGh()
   const { states } = await refreshBlockers(rows, ghCli(fake.exec))
-  const lines = await requeueWaiting(rows, states, [], new Map([[met, met]]), NOW, new Map(), GH)
+  const lines = await requeueWaiting(rows, states, [], new Map([[met, met]]), NOW, GH)
   expect(lines).toEqual([`queued acme/seed#1 again: ${met} is published`])
   expect(rows.items.get(`acme/seed#2`)?.status).toBe(QueueStatus.Waiting)
   expect(fake.calls).toEqual([])
-})
-
-Deno.test(`an open pull request untouched for over 7 days no longer holds a waiting item`, () => {
-  const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString()
-  const states = new Map([
-    [`acme/seed#20`, { open: true, title: null, updatedAt: daysAgo(8) }],
-    [`acme/seed#21`, { open: true, title: null, updatedAt: daysAgo(1) }],
-    [`acme/seed#22`, { open: true, title: null }],
-  ])
-  const wake = allIssuesClosed(states, NOW)
-  expect(wake([`acme/seed#20`])).toBe(`acme/seed#20 untouched for over 7 days`)
-  expect(wake([`acme/seed#21`])).toBe(null)
-  expect(wake([`acme/seed#22`])).toBe(null)
-  expect(wake([`acme/seed#20`, `acme/seed#21`])).toBe(null)
-})
-
-Deno.test(`a stale open pull request releases a waiting row once, not after the row was written since`, async () => {
-  const day = 86_400_000
-  // The pull request was last updated 8 days ago, so it went stale 1 day ago.
-  const states = new Map([
-    [`acme/seed#20`, {
-      open: true,
-      title: null,
-      updatedAt: new Date(NOW.getTime() - 8 * day).toISOString(),
-    }],
-  ])
-  const reasonFor = (writtenAgo: number | null) =>
-    requeueReason(
-      allIssuesClosed(states, NOW),
-      item(`acme/seed#1`, {
-        status: QueueStatus.Waiting,
-        waitsOn: [`acme/seed#20`],
-        updatedAt: writtenAgo === null ? null : new Date(NOW.getTime() - writtenAgo),
-      }),
-      UNCHANGED,
-      new Map(),
-      NOW,
-    )
-  expect(await reasonFor(2 * day)).toBe(`acme/seed#20 untouched for over 7 days`)
-  expect(await reasonFor(day / 2)).toBe(null)
-  expect(await reasonFor(null)).toBe(`acme/seed#20 untouched for over 7 days`)
 })
 
 Deno.test(`a waiting item is queued on its start date, and GitHub is not asked about it`, async () => {
@@ -296,7 +252,7 @@ Deno.test(`a waiting item is queued on its start date, and GitHub is not asked a
   const rows = rowsOf(waiting(1, `2026-11-12`), waiting(2, `2026-11-13`))
   const fake = fakeGh()
   const { states } = await refreshBlockers(rows, ghCli(fake.exec))
-  const lines = await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)
+  const lines = await requeueWaiting(rows, states, [], new Map(), NOW, GH)
   expect(lines).toEqual([`queued acme/seed#1 again: its start date 2026-11-12 arrived`])
   expect(rows.items.get(`acme/seed#2`)?.status).toBe(QueueStatus.Waiting)
   expect(fake.calls).toEqual([])
@@ -311,35 +267,6 @@ const reasonOf = (waitsOn: string[], published: string[] = []) =>
     new Map(published.map((ref) => [ref, ref])),
     NOW,
   )
-/** {@link requeueReason} for a waiting row of `waitsOn` last written `ago` milliseconds before NOW. */
-const reasonAfter = (waitsOn: string[], ago: number | null) =>
-  requeueReason(
-    anyIssueClosed(ghCli(fakeGh().exec)),
-    item(`acme/seed#1`, {
-      status: QueueStatus.Waiting,
-      waitsOn,
-      updatedAt: ago === null ? null : new Date(NOW.getTime() - ago),
-    }),
-    UNCHANGED,
-    new Map(),
-    NOW,
-  )
-
-Deno.test(`a waiting item that names nothing is queued again after 24 hours, not a minute before`, async () => {
-  expect(UNNAMED_WAIT_MS).toBe(24 * 60 * 60 * 1000)
-  expect(await reasonAfter([], UNNAMED_WAIT_MS))
-    .toBe(`it named nothing it waits on for 24 hours`)
-  expect(await reasonAfter([], UNNAMED_WAIT_MS - 60_000)).toBe(null)
-})
-
-Deno.test(`a waiting item that names nothing and was never written stays waiting`, async () => {
-  expect(await reasonAfter([], null)).toBe(null)
-})
-
-Deno.test(`a waiting item that names an open blocker stays waiting past 24 hours`, async () => {
-  expect(await reasonAfter([`acme/oko#9`], 2 * UNNAMED_WAIT_MS)).toBe(null)
-})
-
 const ARRIVED = `not before 2026-11-12`
 const VERSION = `jsr:@spy4x/platform@1.2.3`
 
@@ -371,6 +298,17 @@ Deno.test(`a JSR version met by a newer one queues the item again, the newer one
     .toBe(`${newer} is published, newer than the awaited ${VERSION}`)
 })
 
+Deno.test(`closed issues queue no item again that still waits on an unpublished version`, async () => {
+  const closed = () => `every issue it waits on is closed`
+  const row = item(`acme/seed#1`, {
+    status: QueueStatus.Waiting,
+    waitsOn: [`acme/seed#2`, VERSION],
+  })
+  expect(await requeueReason(closed, row, UNCHANGED, new Map(), NOW)).toBe(null)
+  expect(await requeueReason(closed, row, UNCHANGED, new Map([[VERSION, VERSION]]), NOW))
+    .toBe(`${VERSION} is published`)
+})
+
 Deno.test(`a pipelines hold never asks GitHub, and alone queues nothing again`, async () => {
   const hold = `pipelines acme/seed pull_request_metadata 20 after 2231`
   const asked: string[] = []
@@ -396,7 +334,7 @@ Deno.test(`the first entry of waits_on that holds names why an item is queued ag
   const waiting = (number: number, waitsOn: string[]) =>
     item(`acme/seed#${number}`, { status: QueueStatus.Waiting, waitsOn })
   const rows = rowsOf(waiting(1, [date, met]), waiting(2, [met, date]))
-  const lines = await requeueWaiting(rows, new Map(), [], new Map([[met, met]]), NOW, new Map(), GH)
+  const lines = await requeueWaiting(rows, new Map(), [], new Map([[met, met]]), NOW, GH)
   expect(lines).toEqual([
     `queued acme/seed#1 again: its start date 2026-11-12 arrived`,
     `queued acme/seed#2 again: ${met} is published`,
@@ -508,6 +446,19 @@ Deno.test(`#1907 an unfinished item keeps its place and handoff after the item i
   expect(rows.items.get(`acme/seed#7`)).toMatchObject({ ...kept, status: QueueStatus.Queued })
 })
 
+Deno.test(`a blocker gh cannot read is reported as not read`, async () => {
+  const fake = fakeGh()
+  fake.failing.add(`acme/seed#7`)
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/seed#7`] }),
+  )
+  const unread = new Set<string>()
+  const gh = ghCli(fake.exec)
+  await queueBlockers(rows, gh, [`acme/shop`], REGISTERED, NOW, asIs, new Set(), null, unread)
+  expect([...unread]).toEqual([`acme/seed#7`])
+  expect(rows.items.has(`acme/seed#7`)).toBe(false)
+})
+
 Deno.test(`a blocker of a project that is not registered is not queued`, async () => {
   const fake = fakeGh()
   fake.views.set(`acme/gone#4`, fake.view(issue(4), `acme/gone`))
@@ -596,7 +547,7 @@ Deno.test(`a claimed unblock item no walk reaches is not released`, async () => 
   expect([...rows.changed]).toEqual([])
 })
 
-Deno.test(`a blocker in the root's own repository is left to its plan, an unreadable one to the next tick`, async () => {
+Deno.test(`a blocker nothing queued is queued in the root's own repository too, an unreadable one at the next tick`, async () => {
   const fake = fakeGh()
   fake.views.set(`acme/shop#3`, fake.view(issue(3), `acme/shop`))
   const rows = rowsOf(
@@ -605,8 +556,46 @@ Deno.test(`a blocker in the root's own repository is left to its plan, an unread
       waitsOn: [`acme/shop#3`, `acme/seed#4`],
     }),
   )
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)).toEqual([
+    `queued acme/shop#3 first: acme/shop#1 waits on it`,
+  ])
+  expect([...rows.items.keys()]).toEqual([`acme/shop#1`, `acme/shop#3`])
+})
+
+Deno.test(`a blocker its plan already queued in the root's own repository keeps its place`, async () => {
+  const fake = fakeGh()
+  const planned = item(`acme/shop#3`, { rank: 4, source: `p2` })
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/shop#3`] }),
+    planned,
+  )
   expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)).toEqual([])
-  expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
+  expect(planned).toMatchObject({ rank: 4, source: `p2` })
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`a blocker this pass read as closed, a pull request or the owner's is not queued, without a read`, async () => {
+  const fake = fakeGh()
+  const refs = [2, 3, 4, 5].map((n) => `acme/shop#${n}`)
+  const rows = rowsOf(item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: refs }))
+  const states = new Map([
+    [refs[0], { open: false, title: null }],
+    [refs[1], { open: true, title: null, updatedAt: NOW.toISOString() }],
+    [refs[2], { open: true, title: null, labels: [`manual`] }],
+    [refs[3], { open: true, title: null, labels: [`needs-decision`] }],
+  ])
+  const lines = await queueBlockers(
+    rows,
+    ghCli(fake.exec),
+    [`acme/shop`],
+    REGISTERED,
+    NOW,
+    asIs,
+    new Set(),
+    states,
+  )
+  expect(lines).toEqual([])
+  expect(fake.calls).toEqual([])
 })
 
 Deno.test(`an unblock item no waiting item reaches is released behind the queue`, async () => {
@@ -617,6 +606,25 @@ Deno.test(`an unblock item no waiting item reaches is released behind the queue`
   const lines = await queueBlockers(rows, ghCli(fakeGh().exec), [`acme/shop`], REGISTERED, NOW)
   expect(lines).toEqual([`released acme/oko#2: acme/shop#1 no longer waits on it`])
   expect(rows.items.get(`acme/oko#2`)).toMatchObject({ source: `backlog`, rank: 8 })
+})
+
+Deno.test(`what a released unblock item waits on is queued in the same pass`, async () => {
+  const rows = rowsOf(
+    item(`acme/shop#1`, {
+      source: `unblock:acme/shop#5`,
+      rank: 0,
+      status: QueueStatus.Waiting,
+      waitsOn: [`acme/seed#7`],
+    }),
+  )
+  const fake = fakeGh()
+  fake.views.set(`acme/seed#7`, fake.view(issue(7), `acme/seed`))
+  const lines = await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)
+  expect(lines).toEqual([
+    `released acme/shop#1: acme/shop#5 no longer waits on it`,
+    `queued acme/seed#7 first: acme/shop#1 waits on it`,
+  ])
+  expect(rows.items.get(`acme/seed#7`)).toMatchObject({ source: `unblock:acme/shop#1`, rank: 0 })
 })
 
 for (const status of [QueueStatus.Blocked, QueueStatus.Done]) {
@@ -726,7 +734,6 @@ Deno.test(`a waiting item is queued again when its issue changed or its last blo
     lists,
     new Map(),
     NOW,
-    new Map(),
     github,
   )
   expect(lines).toEqual([
@@ -782,7 +789,7 @@ Deno.test(`every waiting item's blockers are read each tick, at most the cap per
   expect(sizes).toEqual([BLOCKER_STATES_MAX, count - BLOCKER_STATES_MAX])
   expect(states?.size).toBe(count)
   expect(states?.get(`acme/oko#${count}`)?.open).toBe(false)
-  expect((await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).length).toBe(count)
+  expect((await requeueWaiting(rows, states, [], new Map(), NOW, GH)).length).toBe(count)
 })
 
 Deno.test(`a failed blocker chunk logs one line and leaves only its blockers unread`, async () => {
@@ -793,7 +800,7 @@ Deno.test(`a failed blocker chunk logs one line and leaves only its blockers unr
   expect(states?.size).toBe(BLOCKER_STATES_MAX)
   expect(states?.has(`acme/oko#${count}`)).toBe(false)
   // An unread blocker counts as open, so only the read items are queued again.
-  expect((await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).length).toBe(
+  expect((await requeueWaiting(rows, states, [], new Map(), NOW, GH)).length).toBe(
     BLOCKER_STATES_MAX,
   )
 })
@@ -831,51 +838,10 @@ Deno.test(`a failed blocker refresh logs one line and queues nothing again`, asy
   expect(refreshed.lines).toEqual([
     `could not refresh blocker states: gh api graphql failed: HTTP 502`,
   ])
-  expect(await requeueWaiting(rows, refreshed.states, [], new Map(), NOW, new Map(), GH)).toEqual(
+  expect(await requeueWaiting(rows, refreshed.states, [], new Map(), NOW, GH)).toEqual(
     [],
   )
   expect(rows.changed.size).toBe(0)
-})
-
-/** A row held on its manual children `waitsOn`, or a plain blocker wait when `held` is false. */
-const manualHeld = (n: number, waitsOn: string[], held = true) =>
-  item(`acme/seed#${n}`, {
-    status: QueueStatus.Waiting,
-    reason: held ? `${MANUAL_CHILDREN}${waitsOn.join(`, `)}` : blockedReason(waitsOn),
-    waitsOn,
-  })
-/** This tick's state of a child: open or closed, with its labels. */
-const childState = (open: boolean, labels: string[]) => ({ open, title: `t`, labels })
-
-Deno.test(`a row held on manual children is queued again once one child closes`, async () => {
-  const rows = rowsOf(manualHeld(1, [`acme/seed#60`, `acme/seed#61`]))
-  const states = new Map([
-    [`acme/seed#60`, childState(false, [`manual`])],
-    [`acme/seed#61`, childState(true, [`manual`])],
-  ])
-  expect(await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).toEqual([
-    `queued acme/seed#1 again: acme/seed#60 is closed`,
-  ])
-})
-
-Deno.test(`a row held on manual children is queued again once one child loses manual`, async () => {
-  const rows = rowsOf(manualHeld(1, [`acme/seed#60`]))
-  const states = new Map([[`acme/seed#60`, childState(true, [])]])
-  expect(await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).toEqual([
-    `queued acme/seed#1 again: acme/seed#60 is no longer manual`,
-  ])
-})
-
-Deno.test(`a row held on manual children stays while they are open and manual or unread`, async () => {
-  const rows = rowsOf(manualHeld(1, [`acme/seed#60`]), manualHeld(2, [`acme/seed#61`]))
-  const states = new Map([[`acme/seed#60`, childState(true, [`manual`])]])
-  expect(await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).toEqual([])
-})
-
-Deno.test(`a plain blocker wait is not woken by its open blocker lacking manual`, async () => {
-  const rows = rowsOf(manualHeld(1, [`acme/seed#60`], false))
-  const states = new Map([[`acme/seed#60`, childState(true, [])]])
-  expect(await requeueWaiting(rows, states, [], new Map(), NOW, new Map(), GH)).toEqual([])
 })
 
 Deno.test(`a blocker with a stale in-progress claim is queued first, a live claim is not`, async () => {
@@ -1039,11 +1005,11 @@ Deno.test(`a focus item replan puts in waiting gets its blocker in another repos
   })
 })
 
-Deno.test(`a renamed repository's issue waits on a same-repository blocker GitHub lists under the new name, and queues nothing`, async () => {
+Deno.test(`a renamed repository's issue waits on a same-repository blocker GitHub lists under the new name, and queues it under the registered one`, async () => {
   const fake = fakeGh()
   fake.renames.set(`acme/shop`, `acme/store`)
   fake.blockedBy.set(`acme/shop#1`, [blocker(`acme/store`, 3)])
-  fake.views.set(`acme/store#3`, fake.view(issue(3), `acme/store`))
+  fake.views.set(`acme/shop#3`, fake.view(issue(3), `acme/shop`))
   const rows = rowsOf()
   const github = ghCli(fake.exec)
   replan(rows, plan(`acme/shop#1`), NO_MERGES)
@@ -1052,8 +1018,10 @@ Deno.test(`a renamed repository's issue waits on a same-repository blocker GitHu
     status: QueueStatus.Waiting,
     waitsOn: [`acme/shop#3`],
   })
-  expect(await queueBlockers(rows, github, [`acme/shop`], REGISTERED, NOW)).toEqual([])
-  expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
+  expect(await queueBlockers(rows, github, [`acme/shop`], REGISTERED, NOW)).toEqual([
+    `queued acme/shop#3 first: acme/shop#1 waits on it`,
+  ])
+  expect([...rows.items.keys()]).toEqual([`acme/shop#1`, `acme/shop#3`])
 })
 
 /** An `issueState` that answers from `states` (a missing ref throws) and records each ref asked. */
@@ -1207,15 +1175,15 @@ Deno.test(`a list of open issues that may be cut drops no blocked item`, async (
 /** `acme/old` is registered; GitHub renamed it `acme/new`. */
 const RENAMED = canonOf(aliasMap([{ repo: `acme/old`, id: 7, name: `acme/new` }]))
 
-Deno.test(`a blocker under its repository's new name is same-repository to the unblock walk`, async () => {
+Deno.test(`a blocker under its repository's new name is queued under its registered name`, async () => {
   const fake = fakeGh()
-  fake.views.set(`acme/new#5`, fake.view(issue(5), `acme/new`))
+  fake.views.set(`acme/old#5`, fake.view(issue(5), `acme/old`))
   const rows = rowsOf(
     item(`acme/old#6`, { status: QueueStatus.Waiting, waitsOn: [`acme/new#5`] }),
   )
   expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/old`], REGISTERED, NOW, RENAMED))
-    .toEqual([])
-  expect([...rows.items.keys()]).toEqual([`acme/old#6`])
+    .toEqual([`queued acme/old#5 first: acme/old#6 waits on it`])
+  expect([...rows.items.keys()]).toEqual([`acme/old#6`, `acme/old#5`])
 })
 
 Deno.test(`a planned item waits on its blockers under their registered names`, async () => {
@@ -1269,11 +1237,14 @@ Deno.test(`a same-repository blocker with a stale claim and no row becomes an un
   })
 })
 
-Deno.test(`a same-repository blocker whose claim is not stale is left alone without a read`, async () => {
+Deno.test(`a same-repository blocker whose claim is fresh is not queued`, async () => {
   const { fake, rows, run } = sameRepoStaleClaim()
+  // Adding a label updates the issue.
+  const claimed = { ...issue(3, [`in-progress`]), updatedAt: `2026-11-12T04:00:00Z` }
+  fake.views.set(`acme/shop#3`, fake.view(claimed, `acme/shop`))
+  fake.labeled.set(`acme/shop#3`, [[`2026-11-12T04:00:00Z`]])
   expect(await run([])).toEqual([])
   expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
-  expect(fake.calls.length).toBe(0)
 })
 
 for (const status of [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Done]) {

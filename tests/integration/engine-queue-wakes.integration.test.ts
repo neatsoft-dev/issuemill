@@ -18,7 +18,6 @@ import {
   readInputs,
   START_CAP,
   tick,
-  waitsInQueue,
   WATCHING,
 } from "@server/engine-queue/+lib.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -57,6 +56,7 @@ import {
   signedIn,
   START,
   STARTS,
+  waitsOn,
   watch,
   WATCHED,
   WHY,
@@ -838,16 +838,15 @@ Deno.test(`a waiting item whose watch settled would start while its blocker is o
 })
 
 /**
- * The fake `gh` with issue 1 blocked through a blocked-by link by the open acme/seed#4, which
- * someone else wrote, so the tick does not queue it first.
+ * The fake `gh` with issue 1 blocked through a blocked-by link by the open acme/seed#4, which only
+ * the owner does, so the tick does not queue it first.
  */
 function blockedByLink(...others: ReturnType<typeof issue>[]): FakeGh {
   const fake = github(P1(1), ...others)
   fake.blockedBy.set(`${SHOP}#1`, [
     { number: 4, state: `open`, repository_url: `https://api.github.com/repos/acme/seed` },
   ])
-  const outside = { ...issue(4), author: { login: `someone-else` } }
-  fake.views.set(`acme/seed#4`, fake.view(outside, `acme/seed`))
+  fake.views.set(`acme/seed#4`, fake.view(issue(4, [`manual`]), `acme/seed`))
   return fake
 }
 
@@ -864,8 +863,8 @@ Deno.test(`a pass writes one row for each item already waiting, and none for one
     fake.views.set(`${SHOP}#11`, fake.view(issue(11), SHOP))
     await tick(deps(sql, fake))
     expect(await held(sql)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([`acme/seed#4`])],
-      [DecisionKind.Skipped, `${SHOP}#2`, waitsInQueue([`acme/seed#4`])],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsOn(`acme/seed#4 (on your list)`)],
+      [DecisionKind.Skipped, `${SHOP}#2`, waitsOn(`acme/seed#4 (on your list)`)],
       [DecisionKind.Waiting, `${SHOP}#3`, `blocked by ${SHOP}#11`],
       [DecisionKind.Stopped, null, `no queued item`],
     ])
@@ -878,7 +877,7 @@ Deno.test(`a pass with only waiting items still ends as a pass with no queued it
     await planned(sql)
     await tick(deps(sql, blockedByLink()))
     expect(await held(sql)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([`acme/seed#4`])],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsOn(`acme/seed#4 (on your list)`)],
       [DecisionKind.Stopped, null, `no queued item`],
     ])
   })

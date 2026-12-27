@@ -2,21 +2,15 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   COMMENTS_MAX,
-  declaredWaits,
   GATE_MARKER,
   GATE_PASSED,
   JSR_REF,
-  NAMED_REFS_MAX,
-  type NamedPull,
-  namedRefs,
   neededPipelines,
   needsFirst,
   NOT_BEFORE_REF,
   PIPELINES_REF,
   pipelinesEntry,
   projectOf,
-  PULL_HOLD_MS,
-  pullHolds,
   refsIn,
   startDateArrived,
   startDateHold,
@@ -505,81 +499,4 @@ Deno.test(`a later step names its first step in a "Step of" or "Step 2 of" line`
 Deno.test(`a "Step of" line inside fenced code, mid-sentence or naming itself counts for nothing`, () => {
   const body = "```\nStep of #5\n```\nThis is no Step of #6.\nStep of #3"
   expect(stepOf(body, OWN)).toEqual([])
-})
-
-Deno.test(`namedRefs reads #n, owner/repo#n and pull URLs in the body and the owner's comments`, () => {
-  const body = "See #7 and acme/seed#9.\n```\n#40\n```\nhttps://github.com/acme/store/pull/5 and #3"
-  const comments = [owner(`Base PR: #8, again #7`), { author: { login: `eve` }, body: `#66` }]
-  expect(namedRefs(body, comments, OWN)).toEqual([
-    `acme/shop#7`,
-    `acme/seed#9`,
-    `acme/store#5`,
-    `acme/shop#8`,
-  ])
-})
-
-Deno.test(`a 100,000 character line of almost-waits is read to the one real wait`, () => {
-  for (const almost of [`after #8 `, `after #8 and `, `after #8, `]) {
-    const line = `after #9 lands, ${almost.repeat(Math.ceil(100_000 / almost.length))}`
-    expect([almost, declaredWaits(line, [], `acme/shop#3`)]).toEqual([almost, [`acme/shop#9`]])
-  }
-})
-
-Deno.test(`namedRefs keeps only the first ${NAMED_REFS_MAX} refs in text order`, () => {
-  const body = Array.from({ length: NAMED_REFS_MAX + 5 }, (_, i) => `#${i + 100}`).join(` `)
-  const refs = namedRefs(body, [], OWN)
-  expect(refs.length).toBe(NAMED_REFS_MAX)
-  expect(refs[0]).toBe(`acme/shop#100`)
-  expect(refs.at(-1)).toBe(`acme/shop#${NAMED_REFS_MAX + 99}`)
-})
-
-const NOW_PULLS = new Date(`2026-12-10T00:00:00.000Z`)
-const DAY = 24 * 60 * 60 * 1000
-
-/** The owner's open pull request, updated a day before {@link NOW_PULLS}, closing another issue. */
-const fresh = (over: Partial<NamedPull> = {}): NamedPull => ({
-  state: `OPEN`,
-  author: `acme`,
-  updatedAt: new Date(NOW_PULLS.getTime() - DAY).toISOString(),
-  closes: [`acme/shop#99`],
-  files: [],
-  ...over,
-})
-
-const holds = (pull: NamedPull) =>
-  pullHolds(new Map([[`acme/shop#8`, pull]]), OWN, NOW_PULLS, (ref) => ref)
-
-Deno.test(`the owner's fresh open pull request that closes another issue holds the item`, () => {
-  expect(holds(fresh())).toEqual([`acme/shop#8`])
-})
-
-Deno.test(`a merged or closed pull request never holds the item`, () => {
-  expect(holds(fresh({ state: `MERGED` }))).toEqual([])
-  expect(holds(fresh({ state: `CLOSED` }))).toEqual([])
-})
-
-Deno.test(`an open pull request by another login never holds the item`, () => {
-  expect(holds(fresh({ author: `eve` }))).toEqual([])
-  expect(holds(fresh({ author: null }))).toEqual([])
-})
-
-Deno.test(`an open pull request untouched for over 7 days never holds the item`, () => {
-  const at = (ms: number) => new Date(NOW_PULLS.getTime() - ms).toISOString()
-  expect(holds(fresh({ updatedAt: at(8 * DAY) }))).toEqual([])
-  expect(holds(fresh({ updatedAt: at(PULL_HOLD_MS + 1) }))).toEqual([])
-  expect(holds(fresh({ updatedAt: at(PULL_HOLD_MS) }))).toEqual([`acme/shop#8`])
-})
-
-Deno.test(`an open pull request that closes the item's own issue is a claim and never holds it`, () => {
-  expect(holds(fresh({ closes: [`acme/shop#99`, `acme/shop#3`] }))).toEqual([])
-  // Under the repository's old name, mapped through the aliases.
-  const canon = (ref: string) => ref.replace(`acme/old#`, `acme/shop#`)
-  const pulls = new Map([[`acme/shop#8`, fresh({ closes: [`acme/old#3`] })]])
-  expect(pullHolds(pulls, OWN, NOW_PULLS, canon)).toEqual([])
-})
-
-Deno.test(`pull requests that hold the item come sorted; a ref with no pull request holds nothing`, () => {
-  const pulls = new Map([[`acme/shop#9`, fresh()], [`acme/seed#2`, fresh()]])
-  expect(pullHolds(pulls, OWN, NOW_PULLS, (ref) => ref)).toEqual([`acme/seed#2`, `acme/shop#9`])
-  expect(pullHolds(new Map(), OWN, NOW_PULLS, (ref) => ref)).toEqual([])
 })

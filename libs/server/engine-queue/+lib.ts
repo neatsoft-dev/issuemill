@@ -63,7 +63,6 @@ export {
 } from "./dispatcher.ts"
 export { main as factsCli, parseFacts } from "./facts.ts"
 export { DiagnosticError } from "./failure.ts"
-export { sqlNewestPrs } from "./finished-blockers.ts"
 export { gatePassedAt, isBatch, sweepGates } from "./gate-sweep.ts"
 export {
   Actor,
@@ -95,7 +94,6 @@ export { hostLibraryUpgradeDeps, hourlyLibraryUpgrades } from "./library-upgrade
 export { hostLiveRedDeps, liveRedMains, liveRepos, sqlRedStore } from "./live-red-main.ts"
 export { type LoadSignals, machineSignals, PRESSURE_FILE } from "./load-hold.ts"
 export { mainWatch, watchedRepos } from "./main-watch.ts"
-export { MANUAL_CHILDREN } from "./manual-children.ts"
 export {
   canceled,
   type ConflictHold,
@@ -135,7 +133,6 @@ export {
   RED_MAIN_KINDS,
   RELEASE_KINDS,
   RELEASING,
-  waitsInQueue,
   WATCHING,
 } from "./queue.ts"
 export { recover } from "./recovery.ts"
@@ -227,15 +224,7 @@ export {
   unrecordedRefusals,
   withTickLock,
 } from "./store.ts"
-export {
-  dryTick,
-  STALE_NOTE,
-  START_CAP,
-  tick,
-  type TickDeps,
-  type TickResult,
-  UNREAD_PULLS,
-} from "./tick.ts"
+export { dryTick, STALE_NOTE, START_CAP, tick, type TickDeps, type TickResult } from "./tick.ts"
 export { hostTickOutage } from "./tick-outage.ts"
 export { hostTroubleDeps, sqlMarks } from "./trouble-pushes.ts"
 export {

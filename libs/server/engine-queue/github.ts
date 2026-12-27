@@ -34,7 +34,7 @@
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install, isOwnRef } from "@server/engine-settings/install.ts"
-import { ISSUE_REF, type NamedPull, repoOf, underRepo } from "./refs.ts"
+import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 import { DiagnosticError, GhError } from "./failure.ts"
 // `stale.ts` imports from here too; neither side uses the other's values before a call.
@@ -142,18 +142,6 @@ const THREAD_FIELDS = `number,title,body,author,labels,milestone,comments`
 
 /** An issue as GitHub's REST API gives it, with the fields a relation needs. */
 const RestIssue = type({ number: `number.integer > 0`, state: `string`, repository_url: `string` })
-
-/** A sub-issue as GitHub's REST API lists it: a label is a name or an object with one. */
-const RestSubIssue = RestIssue.and({
-  labels: type(`string`).or({ "name?": `string | null` }).array(),
-})
-
-/** A sub-issue as {@link GitHub.subIssues} answers it. */
-export interface SubIssue {
-  ref: string
-  open: boolean
-  labels: string[]
-}
 
 /** An issue another one is linked to: GitHub's links name it by this numeric id. */
 const LinkedIssue = type({ id: `number.integer > 0` })
@@ -1108,6 +1096,8 @@ export interface BlockerState {
   updatedAt?: string
   /** An issue's label names, at most 20; a pull request has none. */
   labels?: string[]
+  /** When it closed; an open one has none. */
+  closedAt?: string
 }
 
 /** What one alias of {@link blockerQuery} answers: `null` for a repository GitHub cannot find. */
@@ -1118,6 +1108,7 @@ const BlockerNodes = type({
         "state?": `string`,
         "title?": `string`,
         "updatedAt?": `string`,
+        "closedAt?": `string | null`,
         "labels?": { nodes: type({ name: `string` }).array() },
       }).or(`null`),
     }).or(`null`),
@@ -1139,44 +1130,7 @@ function blockerQuery(pairs: readonly [repo: string, n: string][]): string {
     const [owner, name] = repo.split(`/`)
     return `b${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${
       n.replace(/^0+(?=\d)/, ``)
-    }) { ... on Issue { state title labels(first: 20) { nodes { name } } } ... on PullRequest { state title updatedAt } } }`
-  })
-  return `query { ${fields.join(` `)} }`
-}
-
-/** What one alias of {@link pullQuery} answers: an issue's node is empty. */
-const PullNodes = type({
-  data: {
-    "[string]": type({
-      issueOrPullRequest: type({
-        "state?": `string`,
-        "author?": type({ login: `string` }).or(`null`),
-        "updatedAt?": `string`,
-        "closingIssuesReferences?": {
-          nodes: type({ number: `number`, repository: { nameWithOwner: `string` } }).array(),
-        },
-        "files?": type({
-          nodes: type({ path: `string` }).array(),
-          pageInfo: { hasNextPage: `boolean` },
-        }).or(`null`),
-      }).or(`null`),
-    }).or(`null`),
-  },
-})
-
-/**
- * One GraphQL query for the pull request fields of every `[repo, n]` pair, the pair at index `i`
- * under the alias `p<i>`, inlined as safely as in {@link blockerQuery}.
- */
-function pullQuery(pairs: readonly [repo: string, n: string][]): string {
-  const pull = `state author { login } updatedAt ` +
-    `closingIssuesReferences(first: 25) { nodes { number repository { nameWithOwner } } } ` +
-    `files(first: 100) { nodes { path } pageInfo { hasNextPage } }`
-  const fields = pairs.map(([repo, n], index) => {
-    const [owner, name] = repo.split(`/`)
-    return `p${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${
-      n.replace(/^0+(?=\d)/, ``)
-    }) { ... on PullRequest { ${pull} } } }`
+    }) { ... on Issue { state title closedAt labels(first: 20) { nodes { name } } } ... on PullRequest { state title closedAt updatedAt } } }`
   })
   return `query { ${fields.join(` `)} }`
 }
@@ -1268,11 +1222,6 @@ export interface GitHub {
   /** `ref`'s parent issue, or `null` when it has none (404 or 410). Throws on any other failure. */
   parent(ref: string): Promise<string | null>
   /**
-   * `ref`'s sub-issues, open or closed, with their labels, at most 100, named as
-   * {@link openBlockedBy} names a blocker. Throws when GitHub could not say.
-   */
-  subIssues(ref: string): Promise<SubIssue[]>
-  /**
    * Whether `ref` is an open issue (not a pull request). Throws when GitHub could not say, so a
    * caller fails closed.
    */
@@ -1339,13 +1288,6 @@ export interface GitHub {
    * prints no answer at all, so a caller never takes a failure for "all closed".
    */
   blockerStates(refs: readonly string[]): Promise<Map<string, BlockerState>>
-  /**
-   * The pull requests among `refs` (state, author, last update, the issues it closes), in one
-   * GraphQL call, keyed by the ref as given; none and no call for an empty list. An issue, a ref
-   * that is no `owner/repo#n` and one GitHub cannot find are left out. Throws when `gh` prints no
-   * answer at all, so a caller never takes a failure for "no pull request".
-   */
-  namedPulls(refs: readonly string[]): Promise<Map<string, NamedPull>>
   /**
    * The merged pull requests that reference the issue `ref` (GitHub's cross-reference events, the
    * newest 100), as `owner/repo#n`, sorted and once each. Throws when `gh` fails or answers another
@@ -1872,25 +1814,6 @@ export function ghCli(exec: Exec): GitHub {
         },
       )
     },
-    async subIssues(ref) {
-      const [repo, n] = parts(ref)
-      const issues = await gh(
-        [`api`, `repos/${repo}/issues/${n}/sub_issues?per_page=100`],
-        RestSubIssue.array(),
-      )
-      const children = issues.flatMap((issue) => {
-        const child = refOf(issue)
-        if (!child) return []
-        const labels = issue.labels.flatMap((label) =>
-          typeof label === `string` ? label : label.name ?? []
-        )
-        return [{ ref: child, open: issue.state === `open`, labels }]
-      })
-      if (children.every((child) => repoOf(child.ref) === repo)) return children
-      // As in `openBlockedBy`: a renamed repository's issues come under its new name.
-      const listedAs = await currentName(repo)
-      return children.map((child) => ({ ...child, ref: underRepo(child.ref, repo, listedAs) }))
-    },
     async isOpenIssue(ref) {
       const found = await gh(view(ref, `state,url`), NeedView)
       // `gh issue view` answers for a pull request too; only its URL tells them apart.
@@ -2092,54 +2015,12 @@ export function ghCli(exec: Exec): GitHub {
         const node = answer.data[`b${index}`]?.issueOrPullRequest
         if (!node?.state) continue
         const state: BlockerState = { open: node.state === `OPEN`, title: node.title ?? null }
+        if (node.closedAt) state.closedAt = node.closedAt
         if (node.updatedAt) state.updatedAt = node.updatedAt
         if (node.labels) state.labels = node.labels.nodes.map(({ name }) => name)
         states.set(key, state)
       }
       return states
-    },
-    async namedPulls(refs) {
-      const asked = refs.flatMap((ref) => {
-        try {
-          const pair = parts(ref)
-          return Number(pair[1]) > GRAPHQL_INT_MAX ? [] : [{ ref, pair }]
-        } catch {
-          return []
-        }
-      })
-      const pulls = new Map<string, NamedPull>()
-      if (asked.length === 0) return pulls
-      const query = pullQuery(asked.map(({ pair }) => pair))
-      const argv = [`gh`, `api`, `graphql`, `-f`, `query=${query}`]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      // A ref GitHub cannot find makes `gh` exit non-zero, with the others still in `data`.
-      let answer: typeof PullNodes.infer | type.errors
-      try {
-        answer = PullNodes(JSON.parse(out.stdout))
-      } catch {
-        throw ghFailed(`gh api graphql`, out)
-      }
-      if (answer instanceof type.errors) {
-        throw new Error(
-          `gh api graphql answered an unexpected shape: ${answer.summary.slice(0, 300)}`,
-        )
-      }
-      for (const [index, { ref }] of asked.entries()) {
-        const node = answer.data[`p${index}`]?.issueOrPullRequest
-        if (!node?.state || !node.updatedAt) continue
-        pulls.set(ref, {
-          state: node.state,
-          author: node.author?.login ?? null,
-          updatedAt: node.updatedAt,
-          closes: (node.closingIssuesReferences?.nodes ?? []).map((closed) =>
-            `${closed.repository.nameWithOwner}#${closed.number}`
-          ),
-          files: node.files && !node.files.pageInfo.hasNextPage
-            ? node.files.nodes.map(({ path }) => path)
-            : null,
-        })
-      }
-      return pulls
     },
     async issueState(ref) {
       const [repo, n] = parts(ref)

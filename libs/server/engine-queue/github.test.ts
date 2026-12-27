@@ -113,32 +113,6 @@ const openBlocker = (repo: string, n: number) => ({
 /** The `gh` calls that read a repository's current name. */
 const nameReads = (fake: FakeGh) => fake.calls.filter((call) => call.includes(`.full_name`))
 
-Deno.test(`sub-issues come from one REST read with their state and labels`, async () => {
-  const { fake, github } = setup()
-  fake.subIssues.set(REF, [
-    { ...openBlocker(`acme/shop`, 4), labels: [{ name: `manual` }, `p1`, { name: null }] },
-    { ...openBlocker(`acme/seed`, 5), state: `closed`, labels: [] },
-  ])
-  expect(await github.subIssues(REF)).toEqual([
-    { ref: `acme/shop#4`, open: true, labels: [`manual`, `p1`] },
-    { ref: `acme/seed#5`, open: false, labels: [] },
-  ])
-  expect(fake.calls[0]).toEqual([`gh`, `api`, `repos/acme/shop/issues/3/sub_issues?per_page=100`])
-})
-
-Deno.test(`a sub-issue GitHub lists under the queried repository's new name is mapped back`, async () => {
-  const { fake, github } = setup()
-  fake.renames.set(`acme/shop`, `acme/store`)
-  fake.subIssues.set(REF, [{ ...openBlocker(`acme/store`, 4), labels: [] }])
-  expect((await github.subIssues(REF)).map((child) => child.ref)).toEqual([`acme/shop#4`])
-})
-
-Deno.test(`a failed sub-issue read throws`, async () => {
-  const { fake, github } = setup()
-  fake.failing.add(REF)
-  await expect(github.subIssues(REF)).rejects.toThrow(`HTTP 502`)
-})
-
 Deno.test(`blockers in the queried repository come as answered, without reading its name`, async () => {
   const { fake, github } = setup()
   fake.blockedBy.set(REF, [openBlocker(`acme/shop`, 4), openBlocker(`acme/shop`, 5)])
@@ -273,6 +247,7 @@ Deno.test(`blocker states come in one query, keyed lower-case, leaving out what 
   const { fake, github } = setup()
   fake.views.set(`acme/seed#1`, fake.view(issue(1)))
   fake.views.set(`acme/seed#2`, { ...fake.view(issue(2)), state: `CLOSED` })
+  fake.closedAt.set(`acme/seed#2`, `2026-11-11T04:00:00Z`)
   fake.views.set(`acme/seed#4`, { ...fake.view(issue(4)), state: `MERGED` })
   expect(await github.blockerStates([])).toEqual(new Map())
   expect(fake.calls).toEqual([])
@@ -286,7 +261,12 @@ Deno.test(`blocker states come in one query, keyed lower-case, leaving out what 
   expect(states).toEqual(
     new Map([
       [`acme/seed#1`, { open: true, title: `Issue 1`, labels: [] }],
-      [`acme/seed#2`, { open: false, title: `Issue 2`, labels: [] }],
+      [`acme/seed#2`, {
+        open: false,
+        title: `Issue 2`,
+        closedAt: `2026-11-11T04:00:00Z`,
+        labels: [],
+      }],
       [`acme/seed#4`, { open: false, title: `Issue 4`, labels: [] }],
     ]),
   )
@@ -298,7 +278,7 @@ Deno.test(`an issue's blocker state carries its labels`, async () => {
   fake.views.set(`acme/seed#1`, fake.view(issue(1, [`manual`, `p1`])))
   const states = await github.blockerStates([`acme/seed#1`])
   expect(fake.calls[0].join(` `)).toContain(
-    `... on Issue { state title labels(first: 20) { nodes { name } } }`,
+    `... on Issue { state title closedAt labels(first: 20) { nodes { name } } }`,
   )
   expect(states.get(`acme/seed#1`)?.labels).toEqual([`manual`, `p1`])
 })
@@ -307,9 +287,9 @@ Deno.test(`blocker states carry a pull request's last update and none for an iss
   const { fake, github } = setup()
   fake.views.set(`acme/seed#1`, fake.view(issue(1)))
   fake.views.set(`acme/seed#5`, fake.view(issue(5)))
-  fake.namedPulls.set(`acme/seed#5`, { state: `OPEN`, updatedAt: `2026-11-11T05:00:00Z` })
+  fake.pullUpdates.set(`acme/seed#5`, `2026-11-11T05:00:00Z`)
   const states = await github.blockerStates([`acme/seed#1`, `acme/seed#5`])
-  expect(fake.calls[0].join(` `)).toContain(`... on PullRequest { state title updatedAt }`)
+  expect(fake.calls[0].join(` `)).toContain(`... on PullRequest { state title closedAt updatedAt }`)
   expect(states).toEqual(
     new Map([
       [`acme/seed#1`, { open: true, title: `Issue 1`, labels: [] }],
@@ -1756,75 +1736,6 @@ Deno.test(`#1857 defaultBranch reads again after a failed read`, async () => {
   await expect(github.defaultBranch(`acme/shop`)).rejects.toThrow(`HTTP 502`)
   fake.failing.delete(`default-branch acme/shop`)
   expect(await github.defaultBranch(`acme/shop`)).toBe(`main`)
-})
-
-Deno.test(`named pulls come in one query; an issue or a ref GitHub cannot find is left out`, async () => {
-  const { fake, github } = setup()
-  expect(await github.namedPulls([])).toEqual(new Map())
-  expect(fake.calls).toEqual([])
-  fake.views.set(`acme/seed#1`, fake.view(issue(1)))
-  fake.namedPulls.set(`acme/seed#2`, {
-    state: `OPEN`,
-    author: { login: `acme` },
-    updatedAt: `2026-12-09T00:00:00Z`,
-    closingIssuesReferences: { nodes: [{ number: 5, repository: { nameWithOwner: `acme/shop` } }] },
-    files: { nodes: [{ path: `a/b.ts` }], pageInfo: { hasNextPage: false } },
-  })
-  fake.namedPulls.set(`acme/seed#4`, {
-    state: `MERGED`,
-    author: null,
-    updatedAt: `2026-12-01T00:00:00Z`,
-    closingIssuesReferences: { nodes: [] },
-  })
-  // More files than the first 100, and no list at all, both read as unknown.
-  fake.namedPulls.set(`acme/seed#5`, {
-    state: `OPEN`,
-    author: null,
-    updatedAt: `2026-12-01T00:00:00Z`,
-    files: { nodes: [{ path: `a/b.ts` }], pageInfo: { hasNextPage: true } },
-  })
-  const pulls = await github.namedPulls([
-    `acme/seed#1`,
-    `acme/seed#2`,
-    `acme/seed#3`,
-    `acme/seed#4`,
-    `acme/seed#5`,
-  ])
-  expect(pulls).toEqual(
-    new Map([
-      [`acme/seed#2`, {
-        state: `OPEN`,
-        author: `acme`,
-        updatedAt: `2026-12-09T00:00:00Z`,
-        closes: [`acme/shop#5`],
-        files: [`a/b.ts`],
-      }],
-      [`acme/seed#4`, {
-        state: `MERGED`,
-        author: null,
-        updatedAt: `2026-12-01T00:00:00Z`,
-        closes: [],
-        files: null,
-      }],
-      [`acme/seed#5`, {
-        state: `OPEN`,
-        author: null,
-        updatedAt: `2026-12-01T00:00:00Z`,
-        closes: [],
-        files: null,
-      }],
-    ]),
-  )
-  expect(fake.calls[0].join(` `)).toContain(
-    `files(first: 100) { nodes { path } pageInfo { hasNextPage } }`,
-  )
-  expect(fake.calls.length).toBe(1)
-})
-
-Deno.test(`named pulls throw when gh prints no answer`, async () => {
-  const { fake, github } = setup()
-  fake.failing.add(`acme/seed#2`)
-  await expect(github.namedPulls([`acme/seed#2`])).rejects.toThrow(`HTTP 502`)
 })
 
 Deno.test(`open issue texts request one past 100 to detect a cut without a search`, async () => {

@@ -30,7 +30,10 @@ import type { ReleaseStep } from "./releases.ts"
 import type { BriefItem } from "./starter.ts"
 
 /** Active rows and the last 30 days of terminal rows, lowest rank first. */
-export async function readItems(tx: postgres.TransactionSql, now: Date): Promise<QueueItem[]> {
+export async function readItems(
+  tx: postgres.Sql | postgres.TransactionSql,
+  now: Date,
+): Promise<QueueItem[]> {
   const rows = await tx`SELECT * FROM queue_items
     WHERE status NOT IN (${QueueStatus.Done}, ${QueueStatus.Dropped})
        OR updated_at >= ${new Date(now.getTime() - TICK_KEEP_MS)}
@@ -50,6 +53,7 @@ export function queueItem(row: postgres.Row): QueueItem {
     status: row.status as QueueStatus,
     reason: row.reason,
     waitsOn: row.waits_on,
+    waitingSince: row.waiting_since,
     exclusive: row.exclusive,
     updatedAt: row.updated_at,
     handoff: row.handoff,

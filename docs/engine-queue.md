@@ -384,23 +384,12 @@ Any other database error still fails the whole pass, which starts nothing.
    more GraphQL call for that issue (`owner-change.ts`), which reads the newest 100 comments and,
    apart from them, the newest 100 of the other events. The answer is reused for up to an hour
    while `updatedAt` stays the same. A failed read counts as no change, is a line of the pass's
-   output, and the next tick reads again. An item held on its manual children (reason `its open children are all manual:
-   …`, step 7) is queued again instead once any one child that call found is closed or no longer
-   `manual`; a child it did not find counts as unchanged. A blocker GitHub cannot find counts as open. An open pull request last updated over 7
-   days ago counts as closed once: only for a row last written before the pull request went
-   stale (its last update plus 7 days). A row written after that, such as by a run that looked at
-   the stale pull request and chose to wait again, keeps waiting until the owner changes its issue or
-   the blocker closes, is finished or is updated again. An open blocker counts as finished
-   when its own queue row is dropped and a PR the newest ended run on it (in `runs` or
-   `engine_runs`) named in `prs` merged (`finished-blockers.ts`): a library issue can stay open on
-   the waiting issue's own work. Only such blockers cost a `gh pr view`, and a failed read counts
-   as not merged. When the call fails, the pass logs one line, records nothing and queues no item
-   again for its blockers. Then a row whose reason is the queue's own `blocked by <refs>`, and
-   whose still open refs are all pull requests that would no longer hold it because of such a
-   loop, is queued again (`queued <issue> again: <refs> closes an issue that waits on it`); a
-   `p1-tooling` row whose pull requests no run works on is queued the same way
-   (`queued <issue> again: no run is working on <refs>`); a
-   wait a run declared stays. A new plan never moves a queued item with
+   output, and the next tick reads again. When the call that reads the blockers
+   fails, the pass logs one line, records nothing and queues no item again for its blockers.
+   Then every waiting row meets the one rule of
+   [What a waiting issue waits for](#what-a-waiting-issue-waits-for), which queues it again once
+   nothing it waits on moves. In the repositories the pass works on, that rule also queues the rows
+   whose blockers are all closed, since it first reads what else blocks them. A new plan never moves a queued item with
    a merge to finish to `waiting`, and does not drop one with `merge_after` or with merges a parked
    run stored that it no longer lists;
    `merge_stopped` alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no
@@ -440,9 +429,10 @@ Any other database error still fails the whole pass, which starts nothing.
    a waiting focus item waits on in another repository is queued first as an unblock item (source
    `unblock:<item>`, rank 0), outside its project's lead limit, unless its project is not
    registered (no run can start for it, so a queued unblock row it has is dropped as `no longer a
-   candidate`). A blocker in the item's own repository is left to the plan, except one whose
-   `in-progress` claim is stale: a row dropped while its claim was live comes back only at the next
-   replan, up to 7 days later, so it is queued as an unblock item too
+   candidate`). A blocker in the item's own repository is
+   queued as an unblock item too when it has no row, a dropped one or a stale `in-progress` claim:
+   a row dropped while its claim was live comes back by itself only at the next replan, up to 7
+   days later
    ([spy4x/issuemill#1651](https://github.com/spy4x/issuemill/issues/1651)). The `exclusive`
    label is copied onto the items; one a full list does not hold keeps what it had. An exclusive
    item that waits after a run holds its project, but not what it waits on, directly or through
@@ -455,17 +445,12 @@ Any other database error still fails the whole pass, which starts nothing.
    run of its project running. Till then code ranks a new candidate, as the old tick does
    ([spy4x/ringmaster-prototype#414](https://github.com/spy4x/ringmaster-prototype/issues/414)). No
    lead slot is `skipped`; else `would_plan`, or `plan` on a live project, which takes a slot.
-7. **Each item already `waiting`** in the shadow queue gets one `skipped` row before the walk below:
-   `it waits in the new queue on <its waits_on>`, or, when its `waits_on` is empty,
-   `it waits in the new queue until its issue changes or for 24 hours: it names nothing it waits
-   on`, since `requeueWaiting` then queues it again after the owner changes its issue or 24 hours after
-   its row's last write (reason `it named nothing it waits on for 24 hours`). An item on a wait
-   cycle, where following the issues each waiting item waits on leads back to it, adds the
-   shortest one: `; a wait cycle holds it: a → b → a`, so a lead or the owner breaks it. A lead
-   run that ends
-   `waiting` with no wait leaves the same in the row's `reason`, before the run's summary. It
-   takes no slot and counts in no total, so the pass ends as it would without the row. A live
-   project's is no row, but its `queue_items.skip_reason` ([what a pass writes](#what-a-pass-writes)).
+7. **Each item already `waiting`** gets one `skipped` row before the walk below, which says since
+   which day it waits, and for what: `it has waited since 2026-12-27 for acme/shop#9 (queued)`
+   ([What a waiting issue waits for](#what-a-waiting-issue-waits-for)). It takes no slot and counts
+   in no total, so the pass ends as it would without the row. A live project's is no row, but its
+   `queue_items.skip_reason` ([what a pass writes](#what-a-pass-writes)). A lead run that ends
+   `waiting` with no wait says so in the row's `reason`, before the run's summary.
    **Each queued item**, by rank (on a pass with a live project, in the order of
    [the ranking](#the-ranking)), then gets one row. Inside a project, each
    `p1-tooling` or `tooling` item ranked before the project's last queued `milestone:` item is tried
@@ -527,59 +512,12 @@ Any other database error still fails the whole pass, which starts nothing.
      refs, so the check reads the body again when the item comes back;
    - `waiting`: it is blocked by open issues (GitHub's "blocked by" and its "Needs first" and
      blocker lines), listed in `waits_on`. "Needs first:" counts only at a line's start or after a
-     full stop, `!` or `?`, so a sentence that quotes it names no blocker. It also waits on each
-     pull request its body or the owner's comments name anywhere (`#n`, `owner/repo#n` or a pull
-     request URL, outside fenced code; the first 20 refs are read in one GraphQL call, none when
-     no ref is named) that is open, by the owner, updated in the last 7 days and does not close
-     the item's issue (that one is a claim). Its reason is `blocked by <refs>`, and the pull
-     request merging or closing wakes it like a closed blocker; so does the pull request staying
-     open with no update for over 7 days (reason `<refs> untouched for over 7 days`), so an
-     abandoned one never holds the item for good. `gh` failing that read skips the
-     item (reason `gh could not read the pull requests it names`). Such a pull request does not
-     hold the item when an issue it closes is blocked by the item on GitHub, so that each would wait
-     on the other, and two more things are true: the item's texts declare no wait on it, and name
-     none of the files it changes, by path or file name, fenced code included. A test file (its
-     name has a `.test.` or `.spec.` part before the extension, or ends `_test`) does not count when
-     named only in an Evidence section: a `<details>` block at a line's start whose first content is
-     `<summary>Evidence</summary>`, up to the first `</details>`, or a `#` heading `Evidence` up to
-     the next heading of its level or higher, or the end. An unclosed block is none. The owner can
-     also call the two apart, with no text edited: a line `Independent of #n` (or `owner/repo#n` or
-     a pull request URL, several joined by commas or "and") with only full stops, `*`, `_` or spaces
-     after it, in the body or an owner's comment, outside fenced code, after at most a quote mark, a
-     list marker and bold, releases the item
-     whatever files it names, and also when the pull request's files are not all known. It never
-     overrides a declared wait. When only the files keep the items waiting on each other and nothing
-     else holds the item, its reason is `blocked by <refs>; <refs> also waits on this issue, but may
-     change the same files: comment "Independent of <refs>" to start it`. A declared wait is a
-     blocker line or "Needs first:" paragraph, or the pull request (`#n` or URL) after one of these
-     words on its line, outside fenced code: "blocked by", "blocked on", "wait on", "waits on",
-     "waiting on", "needs", "start after", "land after", "merge after", "base", "based on",
-     "stacked", "on top of", "build on", "builds on", "built on", "depends on", "branch from" or
-     "branched from" (each "after" word with or without a final "s"). "needs to", "blocked by it"
-     and "blocked by this" (unless "PR" or "pull request" follows) are none of these. When the words
-     end their line (only punctuation, or "PR" or "pull request", follows) or a colon ends it, every
-     ref in the next block, up to its blank line, counts too. So do the refs between "after",
-     "once" or "until" and "lands", "merges", "is merged", "has merged" or "has landed" on one line
-     ("after #8 lands"; a list may use the plural, as in "after PRs #7 and #8 merge"), when only
-     refs, commas, "and", "PR(s)" or "pull request(s)" stand between the two. A pull request with
-     over 100 changed
-     files (unless the owner calls the item independent of it), or a closed issue whose blockers
-     `gh` cannot read, holds as before (`pull-cycles.ts`). An item labelled `p1-tooling` is held by
-     fewer: a pull request its texts declare no wait on holds it only while a run works on that
-     pull request or on an issue it closes, and then by the rules above. An item with
-     a merge to finish skips this check, the two above and the next one: its gate passed with those
-     issues open;
-   - `waiting`, after the blockers and only when nothing above holds it: it is an umbrella whose
-     open children all carry `manual`, which only the owner works, so a lead would merge nothing
-     (`manual-children.ts`). Its children are its GitHub sub-issues (one REST read, up to 100)
-     and the issues its body's task list names: a `- [ ]` or `- [x]` line (or `*`) whose text
-     starts with `#n` or `owner/repo#n`, outside code; a ref mid-sentence names no child. The
-     task list refs the sub-issues did not answer, without the item and its parent, are read in
-     one GraphQL call with their labels, none when none is left; at most 100 children count, and
-     one GitHub cannot find is no child. At least one open child, all of them `manual`, makes it
-     wait: its reason is `its open children are all manual: <refs>`, with the refs in
-     `waits_on`. Any one of them closing or losing `manual` wakes it (see step 5). A failed read
-     of either source starts the item as before: the hold only saves a lead's start-up;
+     full stop, `!` or `?`, so a sentence that quotes it names no blocker. A pull request counts
+     only when such a line names it; one its texts merely mention holds nothing. Of these, only the
+     ones that hold it by [What a waiting issue waits for](#what-a-waiting-issue-waits-for) count,
+     and an issue the next pass would queue as an unblock item. Its reason is `blocked by <refs>`.
+     One GitHub does not answer for skips the item (reason `gh could not read <ref>`). An item with
+     a merge to finish skips this check and the two above: its gate passed with those issues open;
    - `skipped`, for a run after a merge: `main` of the issue's repository, or of a repository of
      the merged PRs in the handoff's last `## After the merge` section, is not green or cannot be
      read (["Merges that landed"](#merges-that-landed)), so it takes no slot. Each repository's
@@ -685,6 +623,66 @@ The same 30 days, measured from the pass start, apply to inactive queue history.
   and their ancestors. Those events suppress repeat starts and count refusals and continuations.
 - `issue_links` has no age cutoff. An open issue can still depend on an old link.
 
+### What a waiting issue waits for
+
+One rule says whether a blocker still holds an issue (`waits.ts`). A pass asks it of every waiting
+row, and of every queued item before it starts. A blocker holds while something moves it:
+
+| What the blocker is                                                             | Holds | Shown as                |
+| ------------------------------------------------------------------------------- | ----- | ----------------------- |
+| A start date, a JSR version or a pipelines hold                                  | Until [its wake](#condition-wakes) | `not met yet` |
+| Closed or merged                                                                | No    |                         |
+| On the owner's "Waiting on you" list, `blocked` in the queue, or labelled `manual` or `needs-decision` | Yes | `on your list` |
+| A run works on it, or it has a fresh `in-progress` claim in a registered project | Yes  | `running`               |
+| `queued` in a registered project                                                | Yes   | `queued`                |
+| `queued` in a project you stopped: resume it, and the issue goes on             | Yes   | `queued in a stopped project` |
+| `waiting` itself, on something that holds by this table                         | Yes   | `waiting`               |
+| An open pull request updated in the last 24 hours, or named in the result of a run on another issue that moves | Yes | `an open pull request` |
+| GitHub did not answer for it, or it is open in a repository GitHub could not identify | Yes | `GitHub did not answer` |
+| Anything else that is open                                                      | No    |                         |
+
+Issues that wait only on each other move nothing, so a circle never holds. A pass queues every
+row that nothing holds, then puts back those that the check before a start would hold now, the last
+in the queue first, and repeats both until nothing changes; of a circle one row is queued and the
+others wait for it. The pass saves the result in one transaction with its decisions, so nobody sees
+a row released and held again. A pipeline watch holds its issue until it settles. An open
+question to the owner about the issue itself holds it too, unless every blocker it names is closed.
+
+A waiting row that nothing holds is queued again, with one line in the pass's output:
+`queued <issue> again: nothing moves <refs>`, or `it names nothing it waits on`. When its last two
+runs both ended waiting on what it waits on now, another run would only say the same, so it is
+`blocked` instead and the owner is asked how to go on. Only rows of the repositories the pass works
+on are moved.
+
+Before a row leaves `waiting` either way, the pass reads what blocks it now, as the check before a
+start does (`blockersOf`): GitHub's "blocked by" links and the issues its text needs first, but for
+its parent. New ones join `waits_on`, and the rule is asked again. The row keeps waiting, with
+`it has waited since <day> for what blocks it (<why>)`, when a read failed or when the next pass
+queues a blocker just found. A new blocker GitHub cannot read is not stored, so the next pass reads
+the row again.
+
+A row that something it names holds costs no calls. Any other costs two or three each pass until it
+leaves or a stored blocker holds it, plus one per 100 new blockers and one or more for each new
+blocker that is open and that nothing moves.
+
+A blocker that closed before the first of those two runs began counts as one
+another run would name again. A wait on a JSR version has no such check: a published version always
+queues the row again, and closed issues beside it do not until then.
+
+A live issue does not wait for a blocker that is only `queued` or `waiting` in a shadow project,
+because nothing starts it there. A blocker keeps holding when the read that would have queued it
+failed. Repositories are compared under their registered name, whatever the letter case. When the
+lookup of a registered repository's current name fails, its issue may be named by a name nobody
+knows yet, so an open blocker holds unless its repository is registered with a known id.
+
+A pass reads the stale claims of the repositories it works on. It asks about the claim of a blocker
+in another registered repository on its own: one call per pass, and up to two more an hour. A
+claim it cannot read holds. The check of [unfinished pull requests](#unfinished-pull-requests)
+asks about every claim so, and reads no pipeline watches or stopped projects.
+
+`queue_items.waiting_since` holds when the wait began: a trigger sets it when a row starts to wait,
+or waits on something else, and clears it when the row leaves `waiting`.
+
 ### Condition wakes
 
 The old tick wakes a parked item on six conditions: an issue it waits on closed, its own issue
@@ -764,7 +762,7 @@ own deadline. The push runs under `timeout`, whose 15-minute deadline kills the 
 the pre-push hook and its children included, and the bump answers at that deadline even if something
 outlives it. Each `deno install` runs under `timeout` the same way, with a 10-minute deadline.
 
-A merge run skips the blockers, "Needs first" and named pull request reads, and is still dropped
+A merge run skips the blocker and "Needs first" reads, and is still dropped
 when its issue is closed or no candidate. The overall ceiling, an exclusive item and "runs alone"
 still hold it back.
 

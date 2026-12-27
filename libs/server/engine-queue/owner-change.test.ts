@@ -48,7 +48,6 @@ function setup(over: Partial<QueueItem> = {}, updatedAt = LATER) {
       [{ repo: `acme/seed`, issues: [{ ...issue(1), updatedAt: at }] }],
       new Map(published.map((ref) => [ref, ref])),
       now,
-      new Map(),
       github,
     )
   return { fake, pass }
@@ -134,12 +133,7 @@ Deno.test(`the owner's comment wakes a row whose JSR version is published`, asyn
   expect(await pass({ published: [JSR] })).toEqual([CHANGED])
 })
 
-Deno.test(`a stranger's comment leaves the 24-hour rule and closed blockers to wake the row`, async () => {
-  const unnamed = setup({ waitsOn: [] })
-  unnamed.fake.changes.set(REF, { comments: [comment(`mallory`)] })
-  expect(await unnamed.pass({ now: new Date(`2026-11-13T04:00:00Z`) })).toEqual([
-    `queued ${REF} again: it named nothing it waits on for 24 hours`,
-  ])
+Deno.test(`a stranger's comment leaves closed blockers to wake the row`, async () => {
   const blocked = setup()
   blocked.fake.changes.set(REF, { comments: [comment(`mallory`)] })
   const states = new Map([[BLOCKER, { open: false, title: null, updatedAt: AFTER }]])
@@ -157,15 +151,6 @@ Deno.test(`a failed read keeps the row waiting, says so, and the next pass reads
   ])
   fake.failing.delete(REF)
   expect(await pass()).toEqual([CHANGED])
-})
-
-Deno.test(`a failed read leaves the 24-hour rule to wake the row`, async () => {
-  const { fake, pass } = setup({ waitsOn: [] })
-  fake.failing.add(REF)
-  expect(await pass({ now: new Date(`2026-11-13T04:00:00Z`) })).toEqual([
-    `owner changes of ${REF} not read: gh api graphql failed: HTTP 502`,
-    `queued ${REF} again: it named nothing it waits on for 24 hours`,
-  ])
 })
 
 Deno.test(`an issue not updated since the last read is not read again for an hour`, async () => {

@@ -33,6 +33,20 @@ Deno.test(`repository identity reads overlap within the pool and keep project pr
   expect(peak).toBe(8)
 })
 
+Deno.test(`a failed lookup names the repositories whose id is known, and no failure names none`, async () => {
+  const rows = [
+    { project: `Shop`, repoId: `7`, own: true },
+    { project: `lib`, repoId: null, own: true },
+    { project: `seed`, repoId: null, own: true },
+  ]
+  const tx = (() => rows) as unknown as postgres.TransactionSql
+  const fake = fakeGh()
+  expect((await repoAliases(tx, ghCli(fake.exec), [])).identified).toBe(null)
+  fake.failing.add(`acme/seed`).add(`acme/Shop`)
+  expect((await repoAliases(tx, ghCli(fake.exec), [])).identified)
+    .toEqual(new Set([`acme/shop`, `acme/lib`]))
+})
+
 const OLD: Known = { repo: `acme/old`, id: 7, name: `acme/new` }
 const canon = (...known: Known[]) => canonOf(aliasMap(known))
 
@@ -47,6 +61,12 @@ Deno.test(`a shadow project that shares a live project's repository id maps to t
   // The live project comes first, as the read orders them.
   expect(canon(OLD, next)(`acme/old-next#5`)).toBe(`acme/old#5`)
   expect(canon(OLD, next)(`acme/new#5`)).toBe(`acme/old#5`)
+})
+
+Deno.test(`a ref in another letter case comes under the name its repository is registered with`, () => {
+  const resolve = canonOf(new Map(), [`acme/shop`])
+  expect(resolve(`Acme/SHOP#5`)).toBe(`acme/shop#5`)
+  expect(resolve(`acme/other#5`)).toBe(`acme/other#5`)
 })
 
 Deno.test(`a project whose repository could not be read is not aliased`, () => {

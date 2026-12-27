@@ -291,18 +291,17 @@ const OBJECT_MAX = 1000
 /**
  * `text` with each fenced code block (``` or ~~~, closed by a fence of the same mark at least as
  * long, or by the end) blanked to empty lines, so neither a blocker line nor a "Needs first:"
- * paragraph is read from code, and a paragraph never runs across a fence. `blank` answers what a
- * line of code becomes.
+ * paragraph is read from code, and a paragraph never runs across a fence.
  */
-function unfenced(text: string, blank: (line: string) => string = () => ``): string {
+function unfenced(text: string): string {
   let fence = ``
   return text.split(`\n`).map((line) => {
     const mark = /^[ \t>]*(`{3,}|~{3,})/.exec(line)?.[1]
     if (mark && (!fence || (mark[0] === fence[0] && mark.length >= fence.length))) {
       fence = fence ? `` : mark
-      return blank(line)
+      return ``
     }
-    return fence ? blank(line) : line
+    return fence ? `` : line
   }).join(`\n`)
 }
 
@@ -380,254 +379,20 @@ export function textBlockers(body: string, comments: readonly Comment[], own: st
 
 /**
  * The body and the owner's newest {@link COMMENTS_MAX} comments, each cut to {@link TEXT_MAX} and
- * passed through `read`, by default blanking its fenced code: the texts an issue says what it waits
- * on in.
+ * without its fenced code: the texts an issue says what it waits on in.
  */
-function ownerTexts(body: string, comments: readonly Comment[], read = unfenced): string[] {
+function ownerTexts(body: string, comments: readonly Comment[]): string[] {
   const owner = install().owner
   const owners = comments.filter((c) => c.author?.login === owner).slice(-COMMENTS_MAX)
-  return [body, ...owners.map((c) => c.body)].map((text) => read(text.slice(0, TEXT_MAX)))
+  return [body, ...owners.map((c) => c.body)].map((text) => unfenced(text.slice(0, TEXT_MAX)))
 }
 
-/** The most refs an issue's text names that the start check reads; the rest are not read. */
-export const NAMED_REFS_MAX = 20
-
-/** A pull request URL: group 1 the repository, group 2 the number. */
-const PULL_URL = /(?:https?:\/\/)?github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g
-
-/**
- * Every issue or pull request an issue's text names anywhere, as `owner/repo#n` (see
- * {@link refsIn}; pull request URLs too), in text order, once each and at most
- * {@link NAMED_REFS_MAX}: read in the same texts as {@link textBlockers}. `own` is left out.
- */
-export function namedRefs(body: string, comments: readonly Comment[], own: string): string[] {
-  const refs = ownerTexts(body, comments).flatMap((text) =>
-    refsIn(text.replace(PULL_URL, ` $1#$2`), own)
-  )
-  return [...new Set(refs)].filter((ref) => ref !== own).slice(0, NAMED_REFS_MAX)
-}
-
-/**
- * The words that declare a wait: a base ("based on", "stacked") or a blocker ("blocked by",
- * "needs", "merge after"). "needs to" and "blocked by it" or "by this" (no "PR" after it)
- * declare nothing.
- */
-const WAIT_WORDS = String.raw`(?<![a-z])(?:base|based on|stacked|on top of|builds? on|built on|` +
-  String.raw`depends on|branch(?:ed)? from|blocked (?:by|on)` +
-  String.raw`(?![\s*_]+(?:this(?! (?:pr|pull request)\b)|it)(?![a-z]))|` +
-  String.raw`wait(?:s|ing)? on|needs(?![ \t]+to(?![a-z]))|(?:start|land|merge)s? after)(?![a-z])`
-
-/** The first {@link WAIT_WORDS} of a line. */
-const WAIT_PHRASE = new RegExp(WAIT_WORDS, `i`)
-
-/** A line that ends with {@link WAIT_WORDS}: only marks, or "PR" or "pull request", follow them. */
-const WAIT_OPEN = new RegExp(
-  String.raw`${WAIT_WORDS}[^a-z0-9#]*(?:(?:prs?|pull requests?)(?![a-z])[^a-z0-9#]*)?$`,
-  `i`,
-)
-
-/** One ref of {@link AFTER_MERGED}'s list, after "PR(s)", "pull request(s)" or nothing. */
-const LISTED_REF = String.raw`(?:(?:prs?|pull requests?)[ \t]+)?${REF}`
-
-/**
- * "after #8 lands", "once #8 is merged", "until #7 and #8 merge": group 1 is the refs, joined by
- * commas or "and". The verb is in the present, so `Broke after #8 landed` is no wait. Each further
- * ref needs a comma or "and", so one list is split only one way: linear.
- */
-const AFTER_MERGED = new RegExp(
-  String.raw`(?<![a-z])(?:after|once|until)[ \t]+(${LISTED_REF}` +
-    String.raw`(?:(?:[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+)${LISTED_REF})*)` +
-    String.raw`[ \t]+(?:lands?|merges?|(?:is|are) merged|(?:has|have) (?:merged|landed))(?![a-z])`,
-  `gi`,
-)
-
-/**
- * The issues and pull requests an issue's text says it waits on or builds on, such as `Base PR: #8`
- * or `Blocked by PR #8`, in the texts {@link namedRefs} reads: each ref after the first
- * {@link WAIT_PHRASE} of its line; each ref of the next block, up to its blank line, when the words
- * end their line ({@link WAIT_OPEN}) or a colon ends it; each ref of an {@link AFTER_MERGED} list;
- * and a "Needs first:" paragraph's pull request URLs too. One pass over the lines, so linear.
- */
-export function declaredWaits(body: string, comments: readonly Comment[], own: string): string[] {
-  return ownerTexts(body, comments).flatMap((raw) => {
-    const text = raw.replace(PULL_URL, ` $1#$2`)
-    // `open`: the block after a phrase has not started yet; `block`: inside it.
-    let open = false
-    let block = false
-    const waits = text.split(`\n`).flatMap((line) => {
-      // `trim`, not `BLANK`: a body's lines may end with `\r`.
-      if (!line.trim()) {
-        block = false
-        return []
-      }
-      block ||= open
-      const phrase = WAIT_PHRASE.exec(line)
-      const rest = block ? line : phrase ? line.slice(phrase.index + phrase[0].length) : ``
-      open = WAIT_OPEN.test(line) || (!!phrase && /:[\s*_]*$/.test(line))
-      const after = [...line.matchAll(AFTER_MERGED)].flatMap(([, refs]) => refsIn(refs, own))
-      return [...refsIn(rest, own), ...after]
-    })
-    return [...needsFirst(text, own), ...waits]
-  })
-}
-
-/** A line that says which pull requests an item shares no work with; group 1 is the object. */
-const INDEPENDENT_LINE = new RegExp(
-  String.raw`^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:(?:\*\*|__)[ \t]*)?` +
-    String.raw`independent of(?![a-z])(.*)$`,
-  `gim`,
-)
-
-/**
- * The pull requests (or issues) the body or the owner's comments say the item is independent of, as
- * `owner/repo#n`, pull request URLs too: those an {@link INDEPENDENT_LINE} lists with only full
- * stops, `*`, `_` or spaces after them, so a question or a condition says nothing. Only what GitHub
- * shows counts ({@link visible}).
- */
-export function independentOf(body: string, comments: readonly Comment[], own: string): string[] {
-  return ownerTexts(body, comments, visible).flatMap((text) =>
-    [...text.replace(PULL_URL, ` $1#$2`).matchAll(INDEPENDENT_LINE)].flatMap(([, rest]) => {
-      const refs = OBJECT_REFS.exec(rest.slice(0, OBJECT_MAX))?.[0] ?? ``
-      return /[^\s.*_]/.test(rest.slice(refs.length)) ? [] : refsIn(refs, own)
-    })
-  )
-}
-
-/** A test file's path: a `.test.` or `.spec.` part, or `_test`, before its extension. */
-const TEST_FILE = /(?:\.(?:test|spec)|_test)\.[^./]+$/
-
-/**
- * An Evidence block's start, `<details>` whose first content is `<summary>Evidence</summary>`, at a
- * line's start so that a sentence quoting it starts none; or any `</details>`. Every `\s*` is
- * followed by a mandatory token, so the search is linear.
- */
-const EVIDENCE_TAG = new RegExp(
-  String.raw`^ {0,3}(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?<details(?:\s[^<>]*)?>\s*<summary>\s*` +
-    String.raw`(?:(?:\*\*|__|<b>)\s*)?evidence\s*(?:(?:\*\*|__|</b>)\s*)?</summary>|</details>`,
-  `gim`,
-)
-
-/** A heading's line, trimmed at its end: 1 and 2 are a `#` heading's marks and text, 3 an underline. */
-const HEADING = /^ {0,3}(?:(#{1,6})(?:[ \t](.*))?|(=+|-+))$/
-
-/** The text of an Evidence section's heading. */
-const EVIDENCE_HEADING = /^[ \t]*evidence[ \t]*(?::[ \t]*)?$/i
-
-/**
- * `raw` without its Evidence sections: each closed {@link EVIDENCE_TAG} block, and each heading
- * `Evidence` up to the next heading of its level or higher, or the end. A tag or heading in fenced
- * code or an HTML comment counts as none.
- */
-function outsideEvidence(raw: string): string {
-  // A lone carriage return ends a line in Markdown too.
-  const text = raw.replace(/\r(?!\n)/g, `\n`)
-  const spaces = (hidden: string) => hidden.replace(/[^\n]/g, ` `)
-  // As long as `text`, so a position in one is the same place in the other.
-  const shown = unfenced(text, spaces).replace(HTML_COMMENT, spaces)
-  const cuts: [number, number][] = []
-  let block: number | null = null
-  for (const match of shown.matchAll(EVIDENCE_TAG)) {
-    if (match[0].toLowerCase() !== `</details>`) block ??= match.index
-    else if (block !== null) {
-      cuts.push([block, match.index])
-      block = null
-    }
-  }
-  let section: { from: number; level: number } | null = null
-  // Where the paragraph above the line starts: an underline makes all of it a heading.
-  let paragraph: number | null = null
-  let next = 0
-  for (const line of shown.split(`\n`)) {
-    const start = next
-    next += line.length + 1
-    const [, marks, title = ``, underline] = HEADING.exec(line.trimEnd()) ?? []
-    const from: number | null = marks ? start : underline ? paragraph : null
-    if (from === null) {
-      paragraph = line.trim() && !underline ? paragraph ?? start : null
-      continue
-    }
-    paragraph = null
-    const level: number = marks?.length ?? (underline[0] === `=` ? 1 : 2)
-    if (section && level <= section.level) {
-      cuts.push([section.from, from])
-      section = null
-    }
-    if (marks && EVIDENCE_HEADING.test(title)) section ??= { from, level }
-  }
-  if (section) cuts.push([section.from, text.length])
-  let out = ``
-  let at = 0
-  for (const [from, to] of cuts.sort((a, b) => a[0] - b[0])) {
-    if (to <= at) continue
-    out += `${text.slice(at, Math.max(at, from))}\n`
-    at = to
-  }
-  return out + text.slice(at)
-}
-
-/**
- * Whether the body or the owner's comments, fenced code included (a pasted log names files), name
- * one of `paths`, by its full path or its file name as a whole token: `tick.ts:360` and
- * `a/tick.ts` name `libs/x/tick.ts`, `mytick.ts` and `tick.ts.snap` do not. A full path holds the
- * file name after a `/`, so the name is all it looks for. A test file ({@link TEST_FILE}) counts
- * only when named outside an Evidence section ({@link outsideEvidence}): a report cites the failing
- * test there, while a source file cited there is usually the one to change.
- */
-export function namesFile(
-  body: string,
-  comments: readonly Comment[],
-  paths: readonly string[],
-): boolean {
-  const named = (files: string[], read: (text: string) => string) => {
-    if (files.length === 0) return false
-    const names = files.map((path) => RegExp.escape(path.slice(path.lastIndexOf(`/`) + 1)))
-    const pattern = new RegExp(String.raw`(?<![\w$+@~-]|\w\.)(?:${names.join(`|`)})(?!\.?[\w-])`)
-    return ownerTexts(body, comments, read).some((text) => pattern.test(text))
-  }
-  return named(paths.filter((path) => !TEST_FILE.test(path)), (text) => text) ||
-    named(paths.filter((path) => TEST_FILE.test(path)), outsideEvidence)
-}
-
-/** A pull request an issue names, as `GitHub.namedPulls` reads it. */
-export interface NamedPull {
-  /** `OPEN`, `MERGED` or `CLOSED`. */
-  state: string
-  /** Its author's login; `null` for a deleted account. */
-  author: string | null
-  updatedAt: string
-  /** The issues it closes, as `owner/repo#n`. */
-  closes: string[]
-  /** The paths it changes; `null` when GitHub gave no list or there are more than 100. */
-  files: string[] | null
-}
-
-/** How long after its last update the owner's open pull request still holds an issue naming it. */
+/** How long after its last update the owner's open pull request still covers the issue it closes. */
 export const PULL_HOLD_MS = 7 * 24 * 60 * 60 * 1000
 
-/** Whether a pull request last updated at `updatedAt` still holds at `now` ({@link PULL_HOLD_MS}). */
+/** Whether a pull request last updated at `updatedAt` still counts at `now` ({@link PULL_HOLD_MS}). */
 export const pullFresh = (updatedAt: string, now: Date) =>
   now.getTime() - Date.parse(updatedAt) <= PULL_HOLD_MS
-
-/**
- * The pull requests of `pulls` that `own` waits on, sorted: each one open, by the installation's
- * owner, updated within {@link PULL_HOLD_MS} before `now`, and closing no issue that `canon` maps
- * to `own` (that one is a claim on `own`, not a base). A merged, closed, outsider's or stale pull
- * request never holds it. `cyclicPulls` (`pull-cycles.ts`) then releases the ones whose closed
- * issue waits on `own`.
- */
-export function pullHolds(
-  pulls: ReadonlyMap<string, NamedPull>,
-  own: string,
-  now: Date,
-  canon: (ref: string) => string,
-): string[] {
-  const owner = install().owner
-  return [...pulls].filter(([, pull]) =>
-    pull.state === `OPEN` && pull.author === owner &&
-    pullFresh(pull.updatedAt, now) &&
-    !pull.closes.some((ref) => canon(ref).toLowerCase() === own.toLowerCase())
-  ).map(([ref]) => ref).sort()
-}
 
 /** The marker a passed reviewer gate leaves in the owner's `<!-- agent -->` PR comment. */
 export const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/

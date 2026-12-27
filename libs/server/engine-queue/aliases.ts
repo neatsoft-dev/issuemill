@@ -49,8 +49,15 @@ export function aliasMap(known: readonly Known[]): Map<string, string> {
   return aliases
 }
 
-/** The {@link Canon} of `aliases`: {@link asIs} when there is none. */
-export function canonOf(aliases: ReadonlyMap<string, string>): Canon {
+/**
+ * The {@link Canon} of the aliases `named`, which also writes each of `repos` as it is registered whatever
+ * case a ref names it in: {@link asIs} when there is neither.
+ */
+export function canonOf(named: ReadonlyMap<string, string>, repos: readonly string[] = []): Canon {
+  const aliases = new Map([
+    ...repos.map((repo) => [repo.toLowerCase(), repo] as const),
+    ...named,
+  ])
   if (aliases.size === 0) return asIs
   return (ref) => {
     if (!ISSUE_REF.test(ref)) return ref
@@ -166,13 +173,14 @@ export interface RepoId {
  * per instance (`github` caches it), live projects first, then by name as the gate sweep orders
  * them. Answers in `ids` each id a `queue_projects` row still lacks; it writes nothing. A read that
  * fails adds a line to `lines` and leaves that project unaliased until a later pass reads it;
- * `unread` says one did, so a ref may be a registered project's under a name not aliased yet.
+ * `identified` then names the registered repositories, lower-case, whose id is known: a ref of any
+ * other may be a registered project's under a name not aliased yet. It is `null` when no read failed.
  */
 export async function repoAliases(
   tx: postgres.ISql,
   github: GitHub,
   lines: string[],
-): Promise<{ canon: Canon; ids: RepoId[]; unread: boolean }> {
+): Promise<{ canon: Canon; ids: RepoId[]; identified: ReadonlySet<string> | null }> {
   const known: Known[] = []
   const ids: RepoId[] = []
   let unread = false
@@ -190,7 +198,10 @@ export async function repoAliases(
       name: read?.name ?? null,
     })
   }
-  return { canon: canonOf(aliasMap(known)), ids, unread }
+  const identified = unread
+    ? new Set(known.filter(({ id }) => id !== null).map(({ repo }) => repo.toLowerCase()))
+    : null
+  return { canon: canonOf(aliasMap(known), known.map(({ repo }) => repo)), ids, identified }
 }
 
 /** Stores each id of {@link repoAliases}, on a row that still has none. */

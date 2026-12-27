@@ -2751,6 +2751,9 @@ CREATE TABLE queue_items (
     -- and its own step after the release. Read only while
     -- `reason` says the tick cuts its release; NULL once that landing is written.
     releases JSONB,
+    -- When the item began to wait on what `waits_on` holds (spy4x/issuemill#2584): NULL while it does
+    -- not wait. Only the trigger below writes it.
+    waiting_since TIMESTAMPTZ(3),
     CONSTRAINT queue_items_issue_check CHECK (issue ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'),
     CONSTRAINT queue_items_status_check CHECK (status BETWEEN 1 AND 6),
     CONSTRAINT queue_items_claim_check CHECK (status <> 4 OR (run_id IS NOT NULL AND lease_until IS NOT NULL)),
@@ -2781,6 +2784,26 @@ $$;
 CREATE TRIGGER queue_items_blocked_at
     BEFORE INSERT OR UPDATE ON queue_items
     FOR EACH ROW EXECUTE FUNCTION queue_items_blocked_at_keep();
+
+-- Sets waiting_since for every writer, whatever the statement passed for it. A new wait is an item
+-- that starts to wait, or a waiting one that waits on something else.
+CREATE FUNCTION queue_items_waiting_since_keep() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.status <> 2 THEN
+        NEW.waiting_since := NULL;
+    ELSIF TG_OP = 'INSERT' OR OLD.status <> 2 OR NEW.waits_on IS DISTINCT FROM OLD.waits_on THEN
+        NEW.waiting_since := NEW.updated_at;
+    ELSE
+        NEW.waiting_since := OLD.waiting_since;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER queue_items_waiting_since
+    BEFORE INSERT OR UPDATE ON queue_items
+    FOR EACH ROW EXECUTE FUNCTION queue_items_waiting_since_keep();
 
 -- One row per merged PR that asked for a release (spy4x/ringmaster-next#273). `source` is that PR
 -- (`owner/repo#n`), so recording it twice keeps one row. `issue` is the queue item, `recipe` the

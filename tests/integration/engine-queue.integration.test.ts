@@ -50,7 +50,6 @@ import {
   OKO,
   oldItem,
   open,
-  OPEN_PULL,
   ownCeiling,
   ownPause,
   ownUsage,
@@ -1828,7 +1827,7 @@ Deno.test(`a live item whose PR head has no passed gate is started again for a l
 })
 
 Deno.test(`neither its own PR nor a blocker holds an item whose PR cannot merge`, async () => {
-  for (const hold of [`named`, `blocked`]) {
+  for (const hold of [`needed`, `blocked`]) {
     await withSchema(async (sql) => {
       await liveShop(sql, 1)
       await ownUsage(sql)
@@ -1838,11 +1837,13 @@ Deno.test(`neither its own PR nor a blocker holds an item whose PR cannot merge`
       const fake = github(P1(1), issue(4))
       const view = {
         ...fake.view(P1(1), SHOP),
-        body: hold === `named` ? `Working on it in ${SHOP}#11` : ``,
+        body: hold === `needed` ? `Needs first: ${SHOP}#11` : ``,
       }
       fake.views.set(`${SHOP}#1`, view)
-      if (hold === `named`) fake.namedPulls.set(`${SHOP}#11`, OPEN_PULL)
-      else {
+      if (hold === `needed`) {
+        fake.views.set(`${SHOP}#11`, fake.view(issue(11), SHOP))
+        fake.pullUpdates.set(`${SHOP}#11`, NOW.toISOString())
+      } else {
         fake.blockedBy.set(`${SHOP}#1`, [{
           number: 4,
           state: `open`,

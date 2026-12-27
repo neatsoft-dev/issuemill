@@ -1,30 +1,5 @@
 import { expect } from "@std/expect"
-import { waitCycle, waitsInQueue } from "./queue.ts"
-
-Deno.test(`a waiting item that names nothing waits until its issue changes or for 24 hours`, () => {
-  expect(waitsInQueue([])).toBe(
-    `it waits in the new queue until its issue changes or for 24 hours: ` +
-      `it names nothing it waits on`,
-  )
-})
-
-Deno.test(`a waiting item names the one thing it waits on`, () => {
-  expect(waitsInQueue([`acme/seed#4`])).toBe(`it waits in the new queue on acme/seed#4`)
-})
-
-Deno.test(`a waiting item names every wait in stored order, JSR versions included`, () => {
-  expect(waitsInQueue([`jsr:@spy4x/ui@1.2.3`, `acme/seed#4`])).toBe(
-    `it waits in the new queue on jsr:@spy4x/ui@1.2.3, acme/seed#4`,
-  )
-})
-
-Deno.test(`a waiting item on a wait cycle names the cycle after its waits`, () => {
-  const reason = waitsInQueue([`acme/seed#2`], [`acme/seed#1`, `acme/seed#2`, `acme/seed#1`])
-  expect(reason).toBe(
-    `it waits in the new queue on acme/seed#2; a wait cycle holds it: ` +
-      `acme/seed#1 → acme/seed#2 → acme/seed#1`,
-  )
-})
+import { waitCycle } from "./queue.ts"
 
 const IM = `spy4x/issuemill`
 const wait = (n: number, ...on: string[]) => ({ issue: `${IM}#${n}`, waitsOn: on })
