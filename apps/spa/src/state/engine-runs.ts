@@ -102,9 +102,9 @@ export type RunsMore = `idle` | `loading` | `failed`
  * "Show more" during a read is kept (`more` stays `loading`) and the next page is read after the
  * newest read ends; a changed query or a new opening forgets it. A changed query while the page is
  * closed drops the runs of the last visit and reads nothing. A failed
- * read keeps the runs already shown, unless the server refused this person. The device keeps
- * up to one page per query from the start; it shows at once while the runs shown are another
- * query's or none, until the server's answer replaces it.
+ * read keeps the runs already shown, except on refusal or a switch to or from a different
+ * search. Without search text the device keeps up to RUN_PAGE_MAX runs per query. It shows that
+ * copy while waiting for the server if the list is empty or belongs to another query.
  */
 export function createEngineRunsStore(
   dependencies: EngineRunsDependencies = engineRunsHttp,
@@ -145,7 +145,8 @@ export function createEngineRunsStore(
     const sameFilters = () => JSON.stringify(answered.value) === JSON.stringify(asked.filters)
     try {
       let full: EngineRunList | undefined
-      const answer = await device.through(
+      const source = asked.filters.q ? noLocalReads : device
+      const answer = await source.through(
         READ_KEYS.engineRuns(JSON.stringify(asked)),
         async () => {
           const result = await dependencies.read({
@@ -201,7 +202,8 @@ export function createEngineRunsStore(
     } catch (cause) {
       if (!current()) return
       failure.value = failureOf(cause)
-      if (failure.value === `refused`) show(null)
+      const changedSearch = (asked.filters.q || answered.value.q) && !sameFilters()
+      if (failure.value === `refused` || changedSearch) show(null)
     } finally {
       if (read === reads) {
         reading = false
@@ -267,7 +269,7 @@ export function createEngineRunsStore(
         readAt.value = null
         failure.value = null
         more.value = `idle`
-        if (runs.value.length > RUN_PAGE_MAX) return
+        if (asked.filters.q || runs.value.length > RUN_PAGE_MAX) return
         // `LocalReads` writes a copy only through a read: this one answers with the list shown.
         const longer: EngineRunList = { ...rest, runs: runs.value }
         await device.through(READ_KEYS.engineRuns(JSON.stringify(asked)), async () => longer)

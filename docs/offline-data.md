@@ -39,6 +39,11 @@ the device keeps. [aggregates.md](aggregates.md#choosing-the-offline-level) has 
 
 The selected group can be switched offline only among groups already on the device.
 
+Runs with search text require a connection. Without search text, “Show more” can extend a saved
+list to 500 runs. These lists, individual runs, chat lists, chats, individual
+digests and Spend share a limit of 100 copies per user. Saving a new copy drops the oldest ones
+over that limit. Other lists, including groups, keep their copies separately.
+
 ## The modules and their switches
 
 Two parts of the SPA are optional modules

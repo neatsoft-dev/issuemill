@@ -13,6 +13,7 @@ import {
 import { createReadCache, type ReadCache } from "@spy4x/realtime/read-cache"
 import { createSyncRunner, type SyncRunner } from "@spy4x/realtime/sync-runner"
 import type { NoteItem } from "../state/notes.ts"
+import { countsTowardEngineLimit } from "../state/read-keys.ts"
 import type { ChangesCopy } from "@spy4x/realtime/changes"
 import { type ChangesRows, type DeviceCopy, deviceCopy, openChangesCopy } from "./device-copy.ts"
 import { databasePrefix, type NoteEntry, type NotePayload, type NotesCache } from "./notes-cache.ts"
@@ -203,7 +204,10 @@ function closedPostsDropped(channel: OutboxChannel): OutboxChannel {
 /** The browser's storage: IndexedDB databases named for the user. */
 export const browserStorage: OfflineStorage = {
   openReads(userId) {
-    const reads = createReadCache({ name: readsDatabase(userId) })
+    const reads = createReadCache({
+      name: readsDatabase(userId),
+      limit: { copies: 100, counts: countsTowardEngineLimit },
+    })
     return after(retireGroupsDatabase(userId, reads), reads)
   },
   openCopy(userId) {

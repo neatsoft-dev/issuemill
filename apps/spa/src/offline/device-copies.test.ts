@@ -1,12 +1,15 @@
 import { expect } from "@std/expect"
 import { afterEach, beforeEach, describe, it } from "@std/testing/bdd"
+import { stub } from "@std/testing/mock"
 import { IDBFactory } from "fake-indexeddb"
 import { createMemoryOutboxStore } from "@spy4x/realtime/outbox"
-import { createReadCache } from "@spy4x/realtime/read-cache"
+import { cachedRead, createReadCache } from "@spy4x/realtime/read-cache"
+import { READ_KEYS } from "../state/read-keys.ts"
 import type { NoteItem, NotesDependencies } from "../state/notes.ts"
 import type { TagItem, TagsDependencies } from "../state/tags.ts"
 import { deviceCopy, openChangesCopy } from "./device-copy.ts"
 import {
+  browserStorage,
   currentLayer,
   type OfflineStorage,
   readsDatabase,
@@ -160,6 +163,37 @@ function signIn(
 function settleNever(): Promise<never> {
   return Promise.reject(new TypeError("Failed to fetch"))
 }
+
+it(`keeps the last 100 engine copies together and leaves other lists readable offline`, async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, `indexedDB`)
+  Object.defineProperty(globalThis, `indexedDB`, { configurable: true, value: new IDBFactory() })
+  try {
+    let now = 0
+    using _clock = stub(Date, `now`, () => ++now)
+    const reads = browserStorage.openReads(7)
+    const keys = READ_KEYS
+    const other = [keys.groups, keys.profile, keys.engineProjects(null), keys.engineDigests]
+    const oldest = [keys.engineRun(`old`), keys.engineChat(`old`)]
+    const newest = [
+      keys.engineRuns(`filtered`),
+      keys.engineChats(null),
+      keys.engineDigest(`today`),
+      keys.engineSpend(`from`, `to`),
+      ...Array.from({ length: 95 }, (_, i) => keys.engineRun(String(i))),
+      keys.engineChat(`new`),
+    ]
+    for (const key of [...other, ...oldest, ...newest]) await reads.set(key, key)
+
+    const reopened = browserStorage.openReads(7)
+    for (const key of oldest) expect(await reopened.get(key)).toBeUndefined()
+    for (const key of [...other, ...newest]) {
+      expect((await cachedRead(reopened, key, settleNever)).value).toBe(key)
+    }
+  } finally {
+    if (original) Object.defineProperty(globalThis, `indexedDB`, original)
+    else Reflect.deleteProperty(globalThis, `indexedDB`)
+  }
+})
 
 describe("the notes and tags a device keeps in IndexedDB", () => {
   it("holds a group's notes and tags for the next start", async () => {

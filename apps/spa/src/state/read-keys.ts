@@ -26,7 +26,7 @@ export const READ_KEYS = {
     `engine-overview:${project ?? ""}${group === null ? "" : `:${group}`}`,
   /** Projects, Limits and Priorities for the selected group; All groups for every group (`null`). */
   engineProjects: (groupId: string | null) => `engine-projects:${groupId ?? ""}`,
-  /** The first page of Runs for one query: its filters and the reader's format, as JSON. */
+  /** Runs saved for one query without search text. The key includes the query as JSON. */
   engineRuns: (query: string) => `engine-runs:${query}`,
   engineDigests: "engine-digests",
   engineDigest: (id: string) => `engine-digest:${id}`,
@@ -43,3 +43,8 @@ export const READ_KEYS = {
   /** The chats asked in last: about run `runId`, or every chat (`null`). */
   engineChats: (runId: string | null) => `engine-chats:${runId ?? ""}`,
 } as const
+
+/** These pages share one limit on the number of copies saved per user. */
+export function countsTowardEngineLimit(key: string): boolean {
+  return /^engine-(runs?|chats?|digest|spend):/.test(key)
+}

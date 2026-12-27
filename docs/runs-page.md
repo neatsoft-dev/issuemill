@@ -42,10 +42,13 @@ The search and the filters live in the address (`q`, `status` as a comma-separat
 `project`, `kind`, `period`), so a reload or a shared link shows the same rows. An old link with
 `page=` still opens, at the first page.
 
-When the server cannot be reached (no network, or a proxy's 502 during a deploy), the page shows
-the device's copy with a notice and the copy's time, online too, and a running run's duration
-stops at that time. A refusal (401, 403) clears the rows and says the server refused; a failure
-with no copy says to check the connection. "Show more" saves the longer list as the copy.
+Without search text, "Show more" extends the [offline copy](offline-data.md) up to 500 runs.
+When the server cannot be reached, the page shows the saved list if available, with a notice
+and the copy's time. A running run's duration stops at that time.
+
+Searches never use or save a copy. If the server is unreachable, switching to or from a
+different search clears the previous results. Refreshing the same search keeps its rows.
+A failure with no copy says to check the connection. A refusal (401, 403) clears the rows.
 
 | Key           | What it does                                  |
 | ------------- | --------------------------------------------- |
