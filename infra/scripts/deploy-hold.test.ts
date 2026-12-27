@@ -1,5 +1,7 @@
 /// <reference lib="deno.ns" />
 /** Runs deploy-hold.sh under sh in a staging folder beside a live one, in a temporary home. */
+import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
+import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
 import { expect } from "@std/expect"
 import { fromFileUrl, join } from "@std/path"
 import {
@@ -124,11 +126,18 @@ Deno.test(`unchanged removes the hold when there was none, whatever an earlier d
   })
 })
 
-Deno.test(`switched removes the hold of a migrated database, and no other`, async () => {
-  await withServer(async ({ verb, state }) => {
+Deno.test(`switched clears only the migration hold and still refuses work until the deploy ends`, async () => {
+  await withServer(async ({ home, verb, state }) => {
+    const refusal = () =>
+      deployRefusalAt(runtimeFileSystem, deployMarkerPath(home), Date.now(), () => {})
+    await verb(`start`, COMMIT)
     await verb(`migrated`)
     await verb(`switched`)
     expect((await state()).held).toBeNull()
+    expect(await refusal()).toContain(`a deploy of aaaaaaa runs since`)
+    await verb(`started`)
+    await verb(`end`)
+    expect(await refusal()).toBeNull()
     for (const other of [`upgrade`, `no-database`, `migrating`]) {
       await verb(other)
       const before = (await state()).held

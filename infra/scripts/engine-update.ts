@@ -34,14 +34,12 @@ import {
   canceled,
   type ConditionHost,
   deployHoldPath,
-  deployMarkerPath,
   ghCli,
   type GitHub,
   keepPushPipelines,
   MAIN_GREEN,
   type MainCommit,
   RED,
-  removeDeployMarker,
   UNFINISHED,
 } from "../../libs/server/engine-queue/+lib.ts"
 import {
@@ -59,7 +57,7 @@ import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 /**
  * Fixed permissions for `engine:update`. The task also grants network access to the configured
  * Woodpecker host. The pass reads the accounts file for its Woodpecker token. It reads and
- * writes only its clone, state, deploy marker and hold at their `HOME` defaults ({@link updatePaths}),
+ * writes only its clone and state and reads the hold at their `HOME` defaults ({@link updatePaths}),
  * and reads the main checkout's age key, whose path `engine-read-paths.ts` appends from
  * `ENGINE_CODE_ROOT`. `timeout` bounds the deploy ({@link deploy}).
  */
@@ -367,11 +365,6 @@ export interface UpdateDeps {
   github: Pick<GitHub, `mainCommits`>
   readState(): Promise<UpdateState>
   writeState(state: UpdateState): Promise<void>
-  /**
-   * Removes the deploy marker (`deploy-marker.ts`), which the deploy writes and removes itself
-   * (deploy-hold.sh): this covers a deploy that was killed. A missing one is not an error.
-   */
-  removeMarker(): Promise<void>
   log(line: string): void
   /** The time now, in epoch milliseconds. */
   now(): number
@@ -714,15 +707,7 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
       return { success: true, output: `deployed nothing: ${action.why}` }
     }
     const short = action.commit.slice(0, 7)
-    let failed: DeployFailure | null
-    try {
-      failed = await deploy(deps, action.commit)
-    } finally {
-      // A marker left behind holds starts until it expires; it must not fail the pass.
-      await deps.removeMarker().catch((cause) =>
-        deps.log(JSON.stringify({ msg: `engine-update marker not removed`, error: message(cause) }))
-      )
-    }
+    const failed = await deploy(deps, action.commit)
     const next = afterDeploy(state, action.commit, failed === null, failed?.upgradeFailed ?? false)
     // Before the state is stored: an unsent push keeps the note for its retry.
     const held = failed && await heldNote(deps)
@@ -775,12 +760,11 @@ export interface UpdatePaths {
   installation: string
   key: string | null
   state: string
-  marker: string
   hold: string
 }
 
 /**
- * Where the update's own clone, the state file, the deploy marker and the hold (all under `HOME`)
+ * Where the update's own clone, the state file and the hold (all under `HOME`)
  * are, unless the environment names the first two. The clone is never the main checkout
  * (`ringmaster` in `ENGINE_CODE_ROOT`), which sessions work in: a stray file or branch there
  * stopped every deploy (#866). The main checkout is only where the age key comes from, `null`
@@ -804,7 +788,6 @@ export function updatePaths(env: EnvReader): UpdatePaths {
     installation: INSTALLATION,
     key: root ? `${root}/${CHECKOUT_DIR}/${AGE_KEY}` : null,
     state,
-    marker: deployMarkerPath(home),
     hold: deployHoldPath(home),
   }
 }
@@ -872,7 +855,6 @@ export function updateDeps(
     writeState: async (state) => {
       await atomicWriteJson(fs, paths.state, state, { pid: processId() ?? 0, sequence: 0 })
     },
-    removeMarker: () => removeDeployMarker(fs, paths.marker),
     log: (line) => console.log(line),
     now: Date.now,
   }

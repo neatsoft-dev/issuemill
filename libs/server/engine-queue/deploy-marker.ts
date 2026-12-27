@@ -1,7 +1,7 @@
 /**
  * The deploy's two files (docs/homelab-engine-jobs.md, "The engine update"), which every
  * `deno task deploy` writes on the server (infra/scripts/deploy-hold.sh). The marker is a small
- * JSON file written before the migration and removed however the deploy ends. The hold is one line
+ * JSON file written before the migration and removed by the deploy under its lock. The hold is one line
  * of text saying why a deploy left code and database apart. While the marker is fresh, or the hold
  * is there, the engine starts and merges nothing, because a run unit could load a half-written
  * `~/apps/issuemill` or miss tables. A marker older than {@link DEPLOY_MARKER_MAX_MS} is ignored,
@@ -83,9 +83,4 @@ export async function deployRefusalAt(
   const held = await fs.readText(`${path.slice(0, path.lastIndexOf(`/`))}/${HOLD_NAME}`)
   if (held === null) return null
   return `the engine is held until a deploy succeeds: ${held.trim() || `no reason was written`}`
-}
-
-/** Removes the marker at `path`; a missing one is not an error. */
-export function removeDeployMarker(fs: FileSystemPort, path: string): Promise<void> {
-  return fs.remove(path)
 }

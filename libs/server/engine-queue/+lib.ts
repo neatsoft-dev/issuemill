@@ -50,7 +50,6 @@ export {
   type DeployMarker,
   deployMarkerPath,
   deployRefusalAt,
-  removeDeployMarker,
 } from "./deploy-marker.ts"
 export { designGate, readDesignState, reopenRefused } from "./design-approval.ts"
 export {

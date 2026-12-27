@@ -608,22 +608,24 @@ starts during a deploy. Every deploy, the update's and one by hand, holds the en
 files in `~/.local/state/issuemill` say so:
 
 - `deploying`, the deploy marker (the commit and since when, `deploy-marker.ts`), written after the
-  images are built and removed however the deploy ends. One 135 minutes old is ignored.
+  images are built. Only the deploy holding the lock removes it when it ends. If killed before
+  cleanup, it leaves a marker that expires 135 minutes after it was written or is replaced by the
+  next deploy.
 - `deploy-held`, one line saying why. It is written before the migration and stays when the deploy
   ends with code and database apart: a migration that did not finish, a database that was migrated
   while the new files were not all copied, a Postgres upgrade still to run, or a database that was
   not running. A deploy whose migration applied nothing puts back what was there, and one that
   starts the new app removes it. It never expires.
 
-While either file is there, the dispatcher starts and merges nothing
+While the marker is fresh or a hold is present, the dispatcher starts and merges nothing
 ([engine-queue.md](engine-queue.md#when-a-pass-runs)), and no chat answer, retro or review starts.
 While `deploy-held` is there, the mirror, import and report units also skip their passes; the
 update still runs, since its next deploy is what lifts the hold. A failed deploy's push names the
 hold. Read it with `cat ~/.local/state/issuemill/deploy-held`, and deploy again. Delete the file by
 hand only once the code and the database match.
 
-The update unit's `ExecStopPost=` removes the marker too, after a pass killed at
-`TimeoutStartSec=135min` or by `systemctl stop`, and runs `deno task db:upgrade --release` if
+The update unit's `ExecStopPost=` leaves the marker alone because another deploy may already
+own it. It runs `deno task db:upgrade --release` if
 `.db-upgrade/held-writers.json` was left behind. A run that ends during a deploy can still fail its
 `finish`; the dispatcher then runs that `finish` itself ([engine-runs.md](engine-runs.md)), so the
 run keeps its answer.

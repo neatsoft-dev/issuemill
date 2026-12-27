@@ -179,15 +179,16 @@ const PUSH = `deno task --config=${INSTALL}/deno.jsonc engine:push`
 
 /** Where the fake host keeps the deploy's hold. */
 const HOLD = `/h/deploy-held`
+const MARKER = `/h/deploying`
+const MANUAL = JSON.stringify({ commit: NEW, since: T0 })
 
 /** A disk on which the clone exists already. */
 const cloned = (files: Record<string, string> = {}) =>
   memoryFileSystem({ [`${CLONE}/.git/HEAD`]: `ref: refs/heads/main\n`, ...files })
 
 /**
- * A host whose git, gh, deploy and push are fakes; `answers` overrides a command by its argv. Each
- * marker removal is recorded in `markers` with how many commands had run by then; each
- * command's own working folder, when it names one, in `cwds` by its argv.
+ * A host whose git, gh, deploy and push are fakes; `answers` overrides a command by its argv. `cwds`
+ * records each command's working folder by its argv.
  */
 function host(
   answers: Record<string, RunCommandResult> = {},
@@ -198,7 +199,6 @@ function host(
   const ran: string[] = []
   const cwds = new Map<string, string>()
   const written: UpdateState[] = []
-  const markers: { op: `remove`; after: number }[] = []
   const lines: string[] = []
   const clock = { now: T0 }
   const defaults: Record<string, RunCommandResult> = {
@@ -238,14 +238,10 @@ function host(
       current = next
       return Promise.resolve()
     },
-    removeMarker() {
-      markers.push({ op: `remove`, after: ran.length })
-      return Promise.resolve()
-    },
     log: (line) => lines.push(line),
     now: () => clock.now,
   }
-  return { deps, ran, cwds, written, clock, markers, lines, fs }
+  return { deps, ran, cwds, written, clock, lines, fs }
 }
 
 /** Record the requests and answer the lookup, repository read and optional patch in order. */
@@ -333,37 +329,32 @@ Deno.test(`a pass with main ahead and green deploys it and records the commit`, 
   expect(written).toEqual([{ deployed: NEW, tried: NEW, failures: 0, held: null }])
 })
 
-Deno.test(`the pass writes no deploy marker and removes the deploy's once it ends`, async () => {
-  const { deps, ran, markers } = host()
-  expect((await updatePass(deps)).success).toBe(true)
-  expect(markers).toEqual([{ op: `remove`, after: ran.length }])
-  expect(ran.at(-1)).toBe(DEPLOY)
-})
-
-Deno.test(`a deploy that fails or throws still removes the deploy marker`, async () => {
-  const failing = host({ [DEPLOY]: no(1, `ssh: refused`) })
-  expect((await updatePass(failing.deps)).success).toBe(false)
-  expect(failing.markers.map(({ op }) => op)).toEqual([`remove`])
-  const throwing = host()
-  const run = throwing.deps.run
-  throwing.deps.run = (argv, ms) =>
-    argv.join(` `) === DEPLOY ? Promise.reject(new Error(`spawn failed`)) : run(argv, ms)
-  expect(await updatePass(throwing.deps)).toEqual({ success: false, error: `spawn failed` })
-  expect(throwing.markers.map(({ op }) => op)).toEqual([`remove`])
-})
-
-Deno.test(`a deploy marker that cannot be removed is logged and fails nothing`, async () => {
-  const { deps, written, lines } = host()
-  deps.removeMarker = () => Promise.reject(new Error(`read-only`))
-  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
-  expect(written.at(-1)?.deployed).toBe(NEW)
-  expect(lines.filter((line) => line.includes(`marker`)).map((line) => JSON.parse(line))).toEqual(
-    [{ msg: `engine-update marker not removed`, error: `read-only` }],
-  )
-})
+// #2504: preparation runs outside the deploy lock. Another deploy may also take it after ours.
+for (const step of DEPLOY_STEPS) {
+  for (const outcome of [`fails`, `throws`, ...(step === DEPLOY ? [`succeeds`] : [])]) {
+    Deno.test(`a manual deploy keeps its marker when ${step} ${outcome}`, async () => {
+      const { deps, fs, ran } = host({ [step]: outcome === `fails` ? no(1, `failed`) : ok() })
+      const run = deps.run
+      deps.run = async (argv, ms, cwd) => {
+        const result = await run(argv, ms, cwd)
+        if (argv.join(` `) === step) {
+          await fs.writeText(MARKER, MANUAL)
+          if (outcome === `throws`) throw new Error(`spawn failed`)
+        }
+        return result
+      }
+      const result = await updatePass(deps)
+      expect(ran.includes(DEPLOY)).toBe(step === DEPLOY)
+      expect(result.success).toBe(outcome === `succeeds`)
+      if (outcome === `throws`) expect(result).toEqual({ success: false, error: `spawn failed` })
+      expect(await fs.readText(MARKER)).toBe(MANUAL)
+    })
+  }
+}
 
 Deno.test(`a pass with red checks or a dirty checkout deploys nothing, touches no deploy marker and says why`, async () => {
   const red = host({}, [{ oid: NEW, state: `FAILURE`, contexts: [] }])
+  await red.fs.writeText(MARKER, MANUAL)
   expect(await updatePass(red.deps)).toEqual({
     success: true,
     output: `deployed nothing: the checks of aaaaaaa are red`,
@@ -376,9 +367,9 @@ Deno.test(`a pass with red checks or a dirty checkout deploys nothing, touches n
   const diverged = host({ [`git merge-base --is-ancestor HEAD ${NEW}`]: no(1) })
   expect((await updatePass(diverged.deps)).success).toBe(true)
   const reasons = [SkipReason.Checks, SkipReason.Dirty, SkipReason.NoFastForward]
-  for (const [i, { ran, written, markers }] of [red, dirty, diverged].entries()) {
+  for (const [i, { ran, written, fs }] of [red, dirty, diverged].entries()) {
     expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
-    expect(markers).toEqual([])
+    expect(await fs.readText(MARKER)).toBe(fs === red.fs ? MANUAL : null)
     expect(written.map(({ held }) => held?.reason)).toEqual([reasons[i]])
   }
 })
@@ -1216,25 +1207,22 @@ Deno.test(`the checkout is the update's own clone under HOME, not the main check
     installation: ROOT,
     key: `/srv/code/issuemill/.age/key.txt`,
     state: `/h/.local/state/issuemill/engine-update.json`,
-    marker: `/h/.local/state/issuemill/deploying`,
     hold: `/h/.local/state/issuemill/deploy-held`,
   })
 })
 
-Deno.test(`ENGINE_UPDATE_CHECKOUT and ENGINE_UPDATE_STATE name their paths, and nothing moves the marker`, () => {
+Deno.test(`ENGINE_UPDATE_CHECKOUT and ENGINE_UPDATE_STATE name their paths, and the hold stays under HOME`, () => {
   expect(
     updatePaths(env({
       HOME: `/h`,
       ENGINE_UPDATE_CHECKOUT: `/c`,
       ENGINE_UPDATE_STATE: `/s.json`,
-      ENGINE_UPDATE_MARKER: `/m`,
     })),
   ).toEqual({
     checkout: `/c`,
     installation: ROOT,
     key: null,
     state: `/s.json`,
-    marker: `/h/.local/state/issuemill/deploying`,
     hold: `/h/.local/state/issuemill/deploy-held`,
   })
 })
@@ -1271,7 +1259,7 @@ Deno.test(`a pass with its clone in place clones nothing`, async () => {
 })
 
 Deno.test(`a clone that fails fails the pass, logs its output, records the error and deploys nothing`, async () => {
-  const { deps, ran, written, markers, lines } = host(
+  const { deps, ran, written, fs, lines } = host(
     { [CLONE_COMMAND]: no(128, `Permission denied (publickey).`) },
     undefined,
     undefined,
@@ -1283,7 +1271,7 @@ Deno.test(`a clone that fails fails the pass, logs its output, records the error
   })
   expect(ran).toEqual([CLONE_COMMAND])
   expect(lines).toContain(`stdout:\n\nstderr:\nPermission denied (publickey).`)
-  expect(markers).toEqual([])
+  expect(await fs.readText(MARKER)).toBeNull()
   expect(written.at(-1)?.held?.reason).toBe(SkipReason.Error)
 })
 
@@ -1313,7 +1301,7 @@ Deno.test(`an age key the clone has already is not written again and decrypts no
 
 Deno.test(`a copied age key that does not decrypt fails the pass, logs its output, before it gathers`, async () => {
   const fs = cloned({ [MAIN_KEY]: `AGE-SECRET-KEY-NEW\n` })
-  const { deps, ran, markers, lines } = host(
+  const { deps, ran, lines } = host(
     { "deno task env:decrypt": no(1, `no identity matched`) },
     undefined,
     undefined,
@@ -1325,7 +1313,7 @@ Deno.test(`a copied age key that does not decrypt fails the pass, logs its outpu
   })
   expect(ran).toEqual([`deno task env:decrypt`])
   expect(lines).toContain(`stdout:\n\nstderr:\nno identity matched`)
-  expect(markers).toEqual([])
+  expect(await fs.readText(MARKER)).toBeNull()
 })
 
 Deno.test(`a main checkout with no age key leaves the clone's key as it is and the pass goes on`, async () => {
@@ -1342,7 +1330,6 @@ Deno.test(`every command of a pass without a push runs in the update's own clone
     installation: INSTALL,
     key: MAIN_KEY,
     state: `/h/state.json`,
-    marker: `/h/deploying`,
     hold: HOLD,
   }
   const fs = memoryFileSystem({
@@ -1386,7 +1373,6 @@ Deno.test(`the host's push runs in the installation while the clone cannot be ma
     installation: INSTALL,
     key: null,
     state: `/h/s`,
-    marker: `/h/m`,
     hold: HOLD,
   }
   const held = { ...erredSince(`x`), since: Date.now() - HOLD_MS - MIN }
@@ -1461,17 +1447,16 @@ Deno.test(`a pass that ran ends the failing streak of the update's failed handle
   expect(values(unit, `ExecStartPost`)).toEqual([`-${HANDLER} ok %N`])
 })
 
-Deno.test(`the deploy marker expires when the update unit kills its pass`, async () => {
+Deno.test(`the deploy marker lifetime matches the update unit timeout`, async () => {
   const unit = await Deno.readTextFile(UNIT)
   const [timeout] = values(unit, `TimeoutStartSec`)
   expect(timeout).toMatch(/^\d+min$/)
   expect(Number.parseInt(timeout) * 60_000).toBe(DEPLOY_MARKER_MAX_MS)
 })
 
-Deno.test(`the update unit removes the deploy marker and releases held writers however its pass ends`, async () => {
+Deno.test(`the update unit releases held writers without removing another deploy's marker`, async () => {
   const unit = await Deno.readTextFile(UNIT)
   expect(values(unit, `ExecStopPost`)).toEqual([
-    `-/usr/bin/rm -f %h/.local/state/issuemill/deploying`,
     `-/bin/sh %Y/../scripts/engine-db-env.sh /bin/sh -c 'test -f %Y/../../.db-upgrade/held-writers.json && cd %Y/../.. && %h/.deno/bin/deno task --config=%Y/../../deno.jsonc db:upgrade --release'`,
   ])
 })
@@ -1504,7 +1489,6 @@ async function childOf(
     installation: INSTALL,
     key: null,
     state: `/h/s`,
-    marker: `/h/m`,
     hold: HOLD,
   }
   await start(updateDeps(paths, exec, memoryFileSystem({}), parentEnv)).catch(() => {})
@@ -1609,16 +1593,16 @@ const UPGRADE_CMD =
 
 Deno.test(`a deploy refused for unmoved older Postgres runs db:upgrade once in the installation and deploys again`, async () => {
   let deploys = 0
-  const { deps, ran, cwds, written, markers } = host()
+  const { deps, ran, cwds, written, fs } = host()
   const run = deps.run
-  deps.run = (argv, ms, cwd) => {
+  deps.run = async (argv, ms, cwd) => {
     const key = argv.join(` `)
     if (key === DEPLOY) {
       ran.push(key)
       deploys++
-      return Promise.resolve(
-        deploys === 1 ? no(POSTGRES_UPGRADE_NEEDED, `Refusing to start`) : ok(),
-      )
+      if (deploys === 1) return no(POSTGRES_UPGRADE_NEEDED, `Refusing to start`)
+      await fs.writeText(MARKER, MANUAL)
+      return ok()
     }
     return run(argv, ms, cwd)
   }
@@ -1626,7 +1610,7 @@ Deno.test(`a deploy refused for unmoved older Postgres runs db:upgrade once in t
   expect(ran.slice(-3)).toEqual([DEPLOY, UPGRADE_CMD, DEPLOY])
   expect(cwds.get(UPGRADE_CMD)).toBe(INSTALL)
   expect(written).toEqual([{ deployed: NEW, tried: NEW, failures: 0, held: null }])
-  expect(markers.map(({ op }) => op)).toEqual([`remove`])
+  expect(await fs.readText(MARKER)).toBe(MANUAL)
 })
 
 Deno.test(`a second deploy returning POSTGRES_UPGRADE_NEEDED does not run db:upgrade a second time`, async () => {

@@ -9,7 +9,6 @@ import {
   deployRefusalAt,
   type MarkerRead,
   readDeployMarker,
-  removeDeployMarker,
 } from "./deploy-marker.ts"
 
 const COMMIT = `a`.repeat(40)
@@ -104,8 +103,7 @@ Deno.test(`a marker on disk reads back as fresh, and a removed one as missing`, 
   const fs = memoryFs(new Map([[PATH, `{"commit":"${COMMIT}","since":${NOW}}\n`]]))
   expect(await readDeployMarker(fs, PATH)).toEqual(ok(NOW))
   expect(await deployRefusalAt(fs, PATH, NOW + MIN, () => {})).toContain(`aaaaaaa`)
-  await removeDeployMarker(fs, PATH)
-  await removeDeployMarker(fs, PATH)
+  await fs.remove(PATH)
   expect(await readDeployMarker(fs, PATH)).toEqual({ kind: `missing` })
 })
 
