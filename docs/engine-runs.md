@@ -508,9 +508,9 @@ slot can evict one another. Delete the file for the PR number modulo 16 to force
 
 The command runs each needed fact in the worktree (`--worktree`, else the folder it was called from), one
 at a time. Most commands get three minutes. `deno task guards` gets ten minutes and
-`deno task test:integration` gets 50 minutes. Heavy tasks such as `deno task check` can wait
-up to 30 minutes for a slot before their 50 minutes start. A timeout stops the whole process
-group, including a pipeline inside `bash -c`. For slow tasks the runner also stops nested
+`deno task test:integration` gets 50 minutes. `deno task guards` and heavy tasks such as
+`deno task check`, which get 50 minutes, can wait up to 30 minutes for a slot before their time
+starts. A timeout stops the whole process group, including a pipeline inside `bash -c`. For slow tasks the runner also stops nested
 process groups in the same Linux session. These tasks reserve exit codes 124–127 and
 129–192 for timeouts, launch failures and possible signals. Slot commands also reserve
 75 for an expired wait. None of these statuses can prove an expected failure marked with `!`.

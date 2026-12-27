@@ -134,10 +134,10 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 `AUTH_COOKIE_SECRET`, `AUTH_PEPPER`, `SEED_PASSWORD`, `GLITCHTIP_DB_PASS`, `GLITCHTIP_SECRET_KEY`
 and `GLITCHTIP_ADMIN_PASSWORD`.
 
-`check`, `e2e`, `e2e:local`, `screens` and `lighthouse` run through
-`infra/scripts/heavy.sh`. On a machine with the owner's dotfiles tools, it waits for a slot of
-their `heavy.sh`, so parallel sessions cannot overload the machine; `HEAVY_SH` names another
-limiter. Elsewhere, CI included, the command runs plainly. A call inside a slot, such as the
+`check`, `guards`, `e2e`, `e2e:local`, `screens`, `lighthouse` and `test:integration:throwaway`
+without paths run through `infra/scripts/heavy.sh`. On a machine with the owner's dotfiles tools,
+it waits for a slot of their `heavy.sh`, so parallel sessions cannot overload the machine;
+`HEAVY_SH` names another limiter. Elsewhere, CI included, the command runs plainly. A call inside a slot, such as the
 pre-push hook under `ship.sh`, runs at once, and a limiter that finds no slot in time exits 75.
 
 The video recorders, `video:admin` and `demo-video`, take a slot the same way.

@@ -33,7 +33,7 @@ five slots finished more, 337 an hour against 295, though the two ranges overlap
    ```
 
 Four workers is already the default: each run inherits `DENO_JOBS=4`. `heavy.sh --slots` in
-dotfiles prints the slot count, a third of the host's threads.
+dotfiles prints today's slot count, and `HEAVY_SLOTS=5` in the runs' environment sets five.
 
 This setting is recommended, not applied. No batch ran with the desktop unlocked, so try it for a
 day of normal use first.

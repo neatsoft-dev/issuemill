@@ -378,7 +378,7 @@ for (
   const [command, seconds, slot] of [
     [`git grep guards`, 180, false],
     [`deno task check:other`, 180, false],
-    [`deno task guards`, 600, false],
+    [`deno task guards`, 600, true],
     [`deno task test:integration file.ts`, 3000, false],
     [`bash infra/scripts/heavy.sh grep x`, 180, true],
     [`./infra/scripts/heavy.sh grep x`, 180, true],

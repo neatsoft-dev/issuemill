@@ -39,7 +39,7 @@ export const END = `<!-- /facts -->`
 /** Default for a quick fact. */
 export const FACT_TIMEOUT_MS = 180_000
 
-const SLOT_TASKS = new Set([`check`, `e2e`, `e2e:local`, `screens`, `lighthouse`])
+const SLOT_TASKS = new Set([`check`, `guards`, `e2e`, `e2e:local`, `screens`, `lighthouse`])
 // The host limiter waits 1800s. Allow its final poll and startup before the outer backstop.
 const SLOT_WAIT_MS = 1_805_000
 
@@ -443,15 +443,15 @@ async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactRe
   const heavy = task && SLOT_TASKS.has(task)
   // Integration groups have a 2700s ceiling of their own.
   const runMs = deps.factTimeoutMs ??
-    (heavy || task === `test:integration`
-      ? 3_000_000
-      : task === `guards`
+    (task === `guards`
       ? 600_000
+      : heavy || task === `test:integration`
+      ? 3_000_000
       : FACT_TIMEOUT_MS)
   const slot = prefix || heavy ? { seconds: runMs / 1000, prefix } : undefined
   const ms = runMs + (slot ? SLOT_WAIT_MS : 0)
   const timeout = AbortSignal.timeout(ms)
-  const slow = !!slot || task === `test:integration` || task === `guards`
+  const slow = !!slot || task === `test:integration`
   const out = await deps.exec(argv, { cwd, signal: timeout, clean: true, slot, slow })
   const timedOut = timeout.aborted || (!!slot && out.code === 75) ||
     (slow && [124, 137].includes(out.code))

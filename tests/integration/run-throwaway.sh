@@ -12,6 +12,11 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+# The whole suite waits for a slot of the machine-wide limiter before its containers start.
+if [ $# -eq 0 ] && [ -z "${SUITE_IN_SLOT:-}" ]; then
+  export SUITE_IN_SLOT=1
+  exec bash infra/scripts/heavy.sh bash tests/integration/run-throwaway.sh
+fi
 ENGINE=${CONTAINER_PROVIDER:-docker}
 PG_IMAGE=$(sed -n 's/^ *image: \(postgres:[^ ]*-alpine[^ ]*\)$/\1/p' .woodpecker/ci.yml | head -n 1)
 KV_IMAGE=$(sed -n 's/^ *image: \(valkey\/valkey:[^ ]*\)$/\1/p' .woodpecker/ci.yml | head -n 1)
