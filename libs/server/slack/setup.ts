@@ -1,7 +1,7 @@
 /**
  * The Slack app's settings (docs/slack.md), read from the environment once at start. Without any
- * of the four variables the app is off: its routes answer 404 (401 without a session) and nothing
- * calls Slack.
+ * of the four variables the app is off. Signed-in status still answers 200 with `enabled: false`
+ * and no installs. The other signed-in routes answer 404 and nothing calls Slack.
  *
  * @module
  */

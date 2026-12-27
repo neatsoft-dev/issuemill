@@ -27,14 +27,15 @@ const passThrough: MiddlewareHandler<APIContext> = async (_c, next) => await nex
 
 /** What Slack's Web API answers each method with (or `(body) => answer`), and every call it got. */
 function fakeSlack(answers: Record<string, unknown>) {
-  const calls: { method: string; headers: Headers; body: string }[] = []
+  const calls: { method: string; headers: Headers; body: string; signal: AbortSignal }[] = []
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init)
     const method = new URL(request.url).pathname.replace(`/api/`, ``)
     const body = await request.text()
-    calls.push({ method, headers: request.headers, body })
+    calls.push({ method, headers: request.headers, body, signal: request.signal })
     const known = answers[method]
     const answer = typeof known === `function` ? known(new URLSearchParams(body)) : known
+    request.signal.throwIfAborted()
     if (answer instanceof Error) throw answer
     if (answer instanceof Response) return answer
     return Response.json(answer ?? { ok: false, error: `unknown_method` })
@@ -346,8 +347,13 @@ describe(`a workspace's channels`, () => {
 
   it(`gives each request only the time that is left of the 20 seconds`, async () => {
     let now = 0
-    using timeout = stub(AbortSignal, `timeout`, () => new AbortController().signal)
-    const { api } = setUp({
+    const deadline = new AbortController()
+    using timeout = stub(
+      AbortSignal,
+      `timeout`,
+      (ms) => ms === 15_000 ? deadline.signal : new AbortController().signal,
+    )
+    const { api, slack } = setUp({
       answers: {
         "conversations.list": (body: URLSearchParams) => {
           now += 5_000
@@ -365,6 +371,8 @@ describe(`a workspace's channels`, () => {
     // The client sets its own limit for each request too.
     const limits = timeout.calls.map(({ args }) => args[0])
     expect(limits.filter((ms) => ms === 20_000 || ms === 15_000)).toEqual([20_000, 15_000])
+    deadline.abort()
+    expect(slack.calls[1].signal.aborted).toBe(true)
   })
 
   it(`is refused to a session without its second factor, and asks Slack nothing`, async () => {
@@ -702,6 +710,37 @@ describe(`disconnecting Slack`, () => {
     expect(removed).toEqual([[`remove`, 7, INSTALL_ID, `sealed`]])
   })
 
+  it(`finishes both parallel disconnects when one already removed the install`, async () => {
+    const { api, removed } = setUp({ answers: { "auth.revoke": REVOKED } })
+    const responses = await Promise.all([del(api, INSTALL_ID), del(api, INSTALL_ID)])
+    expect(removed).toHaveLength(2)
+    expect(responses.map((response) => response.status)).toEqual([200, 200])
+    expect((await del(api, INSTALL_ID)).status).toBe(404)
+  })
+
+  it(`aborts a stalled revoke after 20 seconds and still deletes the install`, async () => {
+    let now = 0
+    const deadline = new AbortController()
+    using _timeout = stub(
+      AbortSignal,
+      `timeout`,
+      (ms) => ms === 20_000 ? deadline.signal : new AbortController().signal,
+    )
+    const { api, slack, removed } = setUp({
+      answers: {
+        "auth.revoke": () => {
+          now += 20_000
+          deadline.abort(new DOMException(`Timed out`, `TimeoutError`))
+        },
+      },
+      clientOptions: { clock: () => now },
+    })
+    const response = await del(api, INSTALL_ID)
+    expect(slack.calls.map((call) => call.signal.aborted)).toEqual([true])
+    expect(response.status).toBe(200)
+    expect(removed).toEqual([[`remove`, 7, INSTALL_ID, `sealed`]])
+  })
+
   it(`does not report a disconnect when the install changed during revocation`, async () => {
     const { api, installs, logged } = setUp({ answers: { "auth.revoke": REVOKED } })
     installs.remove = () => Promise.resolve(false)
@@ -737,6 +776,10 @@ describe(`disconnecting Slack`, () => {
 
   it(`is not found for another person's install, an unknown id, or while the app is off`, async () => {
     const { api, slack, removed } = setUp()
+    const other = setUp({ auth: buildAuthData({ user: { id: 8 } }) })
+    expect((await del(other.api, INSTALL_ID)).status).toBe(404)
+    expect(other.slack.calls).toEqual([])
+    expect(other.removed).toEqual([])
     for (const id of [`0193f4c4-7a10-7000-8000-000000000002`, `not-a-uuid`]) {
       expect((await del(api, id)).status).toBe(404)
     }

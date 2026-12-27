@@ -70,8 +70,8 @@ const EVENT_MAX_BYTES = 1024 * 1024
 
 /** Pages of `conversations.list` one read takes, of 200 channels each: `SLACK_CHANNELS_MAX`. */
 const CHANNEL_PAGES = 10
-/** The longest one read of the channels takes, its pages, retries and waits together. */
-const CHANNELS_DEADLINE_MS = 20_000
+/** Leave ten seconds of the browser's 30 seconds for the database and the round trip. */
+const SLACK_DEADLINE_MS = 20_000
 /** Slack's codes for a token that never works again; the person adds the app once more. */
 const REFUSED_CODES = new Set([
   `invalid_auth`,
@@ -251,7 +251,9 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
           if (!(error instanceof CryptoError)) throw error
           slack.log(`error: a Slack install's token did not open, code ${error.code}`)
         }
-        if (!await slack.installs.remove(userId, id, stored.sealed)) {
+        // A parallel disconnect may already have removed it. Never retry against a replacement.
+        const removed = await slack.installs.remove(userId, id, stored.sealed)
+        if (!removed && await slack.installs.readToken(userId, id)) {
           return errorResponse(c, `conflict`, { message: `Slack connection changed` })
         }
         return c.json({ disconnected: true })
@@ -277,7 +279,7 @@ async function readChannels(
 ): Promise<{ ok: true; result: SlackChannelsResponse } | { ok: false; code: string }> {
   let client: SlackClient
   try {
-    client = new SlackClient({ token }, withDeadline(slack.clientOptions, CHANNELS_DEADLINE_MS))
+    client = new SlackClient({ token }, withDeadline(slack.clientOptions, SLACK_DEADLINE_MS))
   } catch {
     // Only the constructor throws, for a token that is not one.
     return { ok: false, code: `invalid_auth` }
@@ -331,7 +333,8 @@ function withDeadline(options: SlackClientOptions = {}, ms: number): SlackClient
 /** Asks Slack to revoke `token`; a failure is logged by its code and changes nothing else. */
 async function revoke(slack: SlackApp, token: string): Promise<void> {
   try {
-    const revoked = await new SlackClient({ token }, slack.clientOptions).authRevoke()
+    const client = new SlackClient({ token }, withDeadline(slack.clientOptions, SLACK_DEADLINE_MS))
+    const revoked = await client.authRevoke()
     if (!revoked.ok) slack.log(`error: Slack did not revoke a token: ${revoked.code}`)
   } catch {
     // Only the constructor throws, for a token that is not one.
