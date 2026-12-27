@@ -1290,8 +1290,10 @@ release another merge.
 
 For the seven-day trial ending 3 January 2027, `engine:settings set merge-all on --project <name>`
 lets each ready PR merge while newer pushes run, if the last finished main push passed. A red
-main still admits only its fix. Finding a ready PR or merging one renews the repository's 40-second
-action budget. The dispatcher finishes existing batch plans but starts no new ones.
+main still admits only its fix. The dispatcher works through the list it took at the start
+of the pass unless stopped. A slow inspection can exceed the usual 30-second read and 40-second
+action limits without leaving ready PRs waiting. The dispatcher finishes existing batch plans but
+starts no new ones.
 Use `off` to restore one merge per green push. This leaves the required checks and
 stopped projects alone.
 

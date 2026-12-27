@@ -9038,7 +9038,8 @@ function trial(pulls: MergeCandidate[], landed = 0, main = [pushed], inspectionM
     }
     onMerge(gh, (pr) => {
       now = new Date(now.getTime() + 25_000)
-      const tip = checked(`PENDING`, pr.slice(-1).repeat(40), [PUSH_CI, `PENDING`])
+      const oid = pr.split(`#`)[1].padStart(40, `0`)
+      const tip = checked(`PENDING`, oid, [PUSH_CI, `PENDING`])
       gh.mainCommits.set(REPO, [tip, ...gh.mainCommits.get(REPO)!])
       gh.compares.set(`${REPO}:main...${HEAD}`, `${tip.oid}\n${tip.oid}`)
     })
@@ -9088,4 +9089,22 @@ Deno.test(`#2571 refresh the branch when GitHub may have cut off main's changed 
 Deno.test(`#2571 a slow inspection still gives the first ready PR its merge turn`, async () => {
   const { writes } = await trial(numbered(5), 0, [pushed], 41_000)
   expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#2571 a 69-second inspection still gives all 39 ready PRs a turn`, async () => {
+  const ids = Array.from({ length: 39 }, (_, i) => i + 5)
+  const { writes } = await trial(numbered(...ids), 0, [pushed], 69_000)
+  expect(mergesOf(writes)).toEqual(ids.map((id) => mergeOf(String(id))))
+})
+
+Deno.test(`#2571 a slow inspection of a behind PR still reaches its update`, async () => {
+  const pr = candidate()
+  pr.checks = { ...pr.checks, mergeAll: true }
+  const { merges } = await run([pr], (gh, fakes) => {
+    const behind = { mergeStateStatus: `BEHIND` }
+    batch(gh, [snapshot(behind, `SUCCESS`)])
+    gh.mergeViews.set(PR, view(behind))
+    slowMainRead(gh, fakes, 69_000)
+  })
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
 })

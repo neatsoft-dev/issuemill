@@ -894,8 +894,7 @@ interface MergeSweep extends MergeDeps {
   failedReads: Set<string>
   /** The PRs left to a fresh read only because another PR holds main's turn. */
   mainWaiters: Set<string>
-  /** Last merge time per repository in this pass, used to renew the trial's action budget. */
-  merged: Map<string, number>
+  merged: Set<string>
   mainAttempted: Set<string>
   mainTurn(pr: string): boolean
   pace: ReturnType<typeof fullCiPace>
@@ -2334,7 +2333,7 @@ async function settlePull(
   }
   deps.commits.delete(repo)
   deps.pulls.delete(repo)
-  deps.merged.set(repo, deps.now().getTime())
+  deps.merged.add(repo)
   // The line starts with the registered name in every record; a renamed repository adds its new one.
   const now = pr.listedAs ? ` (now ${underRepo(pr.pr, pr.listedAs, repoOf(pr.pr))})` : ``
   const merged = `${pr.pr} merged at ${head}${now}`
@@ -2402,16 +2401,13 @@ const UNKNOWN_REREADS = 2
 /** How long after a pass began its batch may still start another read. */
 const UNKNOWN_REREAD_MS = 7_000
 
-/** No fresh read of an unpinned PR starts later than this into a pass. */
+/** Outside the trial, stop starting fresh reads of unpinned PRs this far into a pass. */
 const FRESH_READ_LIMIT_MS = 30_000
 
 /** How many fresh views a lane has read or in flight: the current PR's and the next two. */
 const VIEWS_AHEAD = 3
 
-/**
- * Action budget per pass, renewed on trial progress. Passes ran up to 8 to 17 s past a 30 s limit at
- * worst, so 40 s normally keeps a pass without renewals under a minute.
- */
+/** Outside the trial, leave room for the final action to finish within a minute. */
 const ACTION_LIMIT_MS = 40_000
 
 /** A fix of a red main sorts before every other PR. */
@@ -2502,7 +2498,7 @@ export async function mergeGreen(
         return early ?? readView(ref)
       },
     },
-    merged: new Map(),
+    merged: new Set(),
     snapshots: new Map(),
     failedReads: new Set(ports.unread),
     mainWaiters: new Set(),
@@ -2644,11 +2640,9 @@ export async function mergeGreen(
       left += remaining.size
     }
     const trial = open.some((pr) => pr.checks.mergeAll)
-    let readyAt: number | undefined
     const stopped = () => {
-      const last = trial ? deps.merged.get(repo) ?? readyAt : undefined
-      const spent = last === undefined ? elapsed() : deps.now().getTime() - last
-      if (!deps.signal?.aborted && spent < ACTION_LIMIT_MS) return false
+      // A slow inspection alone can exceed the budget. The trial drains this fixed list once.
+      if (!deps.signal?.aborted && (trial || elapsed() < ACTION_LIMIT_MS)) return false
       // A landed batch may have no source refs left to promote on the next pass.
       if (state && `plan` in state) deferred.set(repo, state.plan.head)
       yieldLane()
@@ -2668,11 +2662,8 @@ export async function mergeGreen(
       }
       answered.add(pr)
       if (deferred === Defer.Conflict) conflicts.push(pr)
-      else if (deferred === Defer.Merge) {
-        merging.push(pr)
-        // A slow inspection can otherwise use up the whole pass before its first merge.
-        if (trial) readyAt = deps.now().getTime()
-      } else if (deferred === Defer.Unknown) unknown.push(pr)
+      else if (deferred === Defer.Merge) merging.push(pr)
+      else if (deferred === Defer.Unknown) unknown.push(pr)
       else behind.push({ pr, outOfDate: deferred === Defer.OutOfDate })
     }
     const first = [Defer.Unknown, Defer.Merge, Defer.Behind]
@@ -2693,9 +2684,9 @@ export async function mergeGreen(
     for (const [i, pr] of fresh.entries()) {
       if (stopped()) return
       // Reserve the rest of the pass for work already identified, including an existing plan.
-      if (elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(pr.pr)) break
+      if (!trial && elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(pr.pr)) break
       for (const next of fresh.slice(i, i + VIEWS_AHEAD)) {
-        const late = elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(next.pr)
+        const late = !trial && elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(next.pr)
         // A PR waiting for main's turn mostly needs no read; its turn reads it if it does.
         if (views.has(next.pr) || deps.mainWaiters.has(next.pr) || (late && next !== pr)) continue
         const view = readView(next.pr)
