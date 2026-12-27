@@ -11,8 +11,7 @@ import { askPush } from "@server/engine-runs/push-request.ts"
 import { DEADLINE_STOP, RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { addEvent, insertRun, saveIssueLink } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
-import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { MAX_TEXT } from "@server/engine-run/report.ts"
+import { MAX_TEXT, readEngineRun } from "@server/engine-run/+lib.ts"
 import {
   DONE_RUN_ID,
   ORPHAN_RUN_ID,

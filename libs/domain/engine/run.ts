@@ -165,7 +165,7 @@ export const RUN_MESSAGE_SENT_EVENT = `run.message_sent`
 
 /**
  * The old engine's event kinds the timeline shows. `start` holds the prompt and `tool` every call.
- * A new-engine run adds its pushes (`push-request`, `push-sent`; `@server/engine-run/read-run.ts`).
+ * A new-engine run adds its pushes (`push-request`, `push-sent`; `@server/engine-run/+lib.ts`).
  */
 export const TIMELINE_KINDS = [
   `note`,

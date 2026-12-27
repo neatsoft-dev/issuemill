@@ -10,7 +10,7 @@ import { readQueue } from "@server/engine-overview/queue.ts"
 import { readAdminOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { readRecentRuns, readRunning } from "@server/engine-overview/runs.ts"
-import { readEngineRun } from "@server/engine-run/read-run.ts"
+import { readEngineRun } from "@server/engine-run/+lib.ts"
 import {
   anotherRunWorks,
   claimItem,
