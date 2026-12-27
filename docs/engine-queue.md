@@ -1322,7 +1322,10 @@ Each still needs its own current gate. The usual issue, duplicate, lead, main an
 apply. A conflicting source or one changing CI definitions stays out of the batch. Unrelated
 conflicts wait for the batch decision before starting a branch update.
 
-The planner adds changes smallest first, so the combined diff stays within the readers' limit of
+Automatic batches keep at most one PR per path, counting both sides of a rename. SQL migrations,
+dependency lockfiles and PRs with unreadable paths go through individual merges. The planner tries
+test-only changes first. Within each group it tries PRs sharing paths with the most other candidates
+first, then smaller diffs. The combined diff must stay within the readers' limit of
 100,000 UTF-16 code units. A change that would pass it stays individual. So does a PR that changes a
 component or stylesheet (`.tsx`, `.jsx`, `.vue`, `.css`, `.scss`) outside tests and docs: the design
 reader refuses nearly all of them, so it merges on its own and no reader is paid for it. After the batch merges,

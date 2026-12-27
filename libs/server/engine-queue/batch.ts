@@ -7,7 +7,7 @@
 import { RepositoryName } from "@domain/engine"
 import { checkoutOf, install, ownerRepo } from "@server/engine-settings/install.ts"
 import { type } from "arktype"
-import { type CiPipelines, pipelineRef } from "./ci-flake.ts"
+import { type CiPipelines, LOCKFILE, pipelineRef } from "./ci-flake.ts"
 import { gateOutdated, gatePassedHead, isBatch } from "./gate-sweep.ts"
 import {
   checkState,
@@ -192,9 +192,8 @@ export async function openHeads(repo: string, run: Exec) {
 /**
  * Read the selected PRs concurrently, then merge their pinned commits in the requested order.
  * A conflict leaves the last good tree as the next PR's starting point. No checkout or push.
- * A finite `maxPatch` holds a change to a component or stylesheet outside tests and docs, tries
- * test-only sources first, smallest first within each group, and holds changes that would make the
- * combined patch too large or otherwise unsupported for review.
+ * A finite `maxPatch` selects disjoint changes, test-only sources first, and holds changes
+ * that would make the combined patch too large or otherwise unsupported for review.
  */
 export async function prepareBatch(
   [project, names, ...numbers]: string[] | [string, string[], ...string[]],
@@ -257,8 +256,8 @@ export async function prepareBatch(
   }
   const dir = checkoutOf(repo)
   const tests = new Set<number>()
+  const files = new Map<number, Set<string>>()
   if (maxPatch !== Infinity) {
-    // Smallest first, so one large change cannot keep every small one out.
     const size = new Map<number, number>()
     for (const { pr, head } of ready) {
       const from = (await step(`finding the merge base of #${pr}`, git(`merge-base`, base, head)))
@@ -282,9 +281,19 @@ export async function prepareBatch(
       const changed = names.endsWith(`\0`) && !names.includes(`�`)
         ? names.slice(0, -1).split(`\0`)
         : null
+      if (!changed || changed.includes(``)) {
+        held.push({ pr, reason: `unknown changed paths` })
+        continue
+      }
+      if (
+        changed.some((path) => LOCKFILE.test(path) || /(^|\/)migrations\/[^/]+\.sql$/.test(path))
+      ) {
+        held.push({ pr, reason: `migration or lockfile` })
+        continue
+      }
       // The design reader refuses nearly every such change, so no reader is paid to see one.
       if (
-        changed?.some((path) =>
+        changed.some((path) =>
           /\.(?:[jt]sx|vue|s?css)$/.test(path) &&
           !/\.(?:test|spec)\.|(?:^|\/)(?:tests?|e2e|testing|fixtures|docs)\//.test(path)
         )
@@ -293,19 +302,35 @@ export async function prepareBatch(
         continue
       }
       size.set(pr, (await reviewPatch({ attempt }, dir, from, head)).length)
+      files.set(pr, new Set(changed))
       if (
-        changed?.every((path) => path.startsWith(`tests/`) || /\.test\.[jt]sx?$/.test(path))
+        changed.every((path) => path.startsWith(`tests/`) || /\.test\.[jt]sx?$/.test(path))
       ) tests.add(pr)
     }
-    // Only a sized PR goes on: the visible ones were left out above.
+    // Count each competing PR once, even when it touches several of the same files.
+    const overlaps = new Map<number, number>()
+    for (const [pr, paths] of files) {
+      let count = 0
+      for (const [other, names] of files) {
+        if (pr !== other && !paths.isDisjointFrom(names)) count++
+      }
+      overlaps.set(pr, count)
+    }
     ready = ready.filter(({ pr }) => size.has(pr)).sort((a, b) =>
-      Number(tests.has(b.pr)) - Number(tests.has(a.pr)) || size.get(a.pr)! - size.get(b.pr)!
+      Number(tests.has(b.pr)) - Number(tests.has(a.pr)) ||
+      overlaps.get(b.pr)! - overlaps.get(a.pr)! || size.get(a.pr)! - size.get(b.pr)!
     )
   }
   let tip = base
+  const used = new Set<string>()
   for (const [index, { pr, head }] of ready.entries()) {
     // Only a complete test batch leaves the other sources for their individual turn.
     if (index === tests.size && included.length >= 2) break
+    const paths = files.get(pr)
+    if (paths && !paths.isDisjointFrom(used)) {
+      held.push({ pr, reason: `overlapping paths` })
+      continue
+    }
     const commits = await step(`checking ancestry`, git(`rev-list`, `${tip}..${head}`))
     if (
       open.get(head) !== pr || !commits.trim() ||
@@ -360,6 +385,7 @@ export async function prepareBatch(
     )).trim()
     if (!OID.test(tip)) throw new Error(`invalid merge commit`)
     included.push({ pr, head })
+    for (const path of paths ?? []) used.add(path)
   }
   const branch = included.length >= minimum ? `batch/${tip}` : null
   if (branch) await step(`creating batch branch`, git(`branch`, `--no-track`, branch, tip))

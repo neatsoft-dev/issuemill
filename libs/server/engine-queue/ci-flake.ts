@@ -897,7 +897,7 @@ export type RedCall =
   | { kind: RedKind.Unread; reason: string }
 
 /** A dependency lockfile's path, by its whole name, in any folder. */
-const LOCKFILE =
+export const LOCKFILE =
   /(^|\/)(deno\.lock|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/
 
 const lead = (reason: string): RedCall => ({ kind: RedKind.Lead, reason })

@@ -251,6 +251,64 @@ Deno.test(`when only one test change fits, ordinary changes follow it smallest f
     expect(plan.held).toEqual(tooLarge(2))
   }))
 
+Deno.test(`#2559 clean edits of one file stay separate while a third file joins`, () =>
+  fixture(async ({ git, dir, sized, batch, commit }) => {
+    const third = view(await commit(`other`, `a`))
+    const middle = `line\n`.repeat(20)
+    await Deno.writeTextFile(`${dir}/shared`, `start\n${middle}end\n`)
+    await git(`add`, `shared`)
+    await git(`commit`, `-m`, `on main`)
+    const edits = []
+    for (const text of [`one\n${middle}end\n`, `start\n${middle}second edit\n`]) {
+      await Deno.writeTextFile(`${dir}/shared`, text)
+      await git(`add`, `shared`)
+      const tree = await git(`write-tree`)
+      edits.push(view(await git(`commit-tree`, tree, `-p`, `main`, `-m`, `edit`)))
+    }
+    await git(`restore`, `--staged`, `--worktree`, `shared`)
+    expect((await batch(...edits)).included.map(({ pr }) => pr)).toEqual([1, 2])
+    const plan = await sized(MAX_REVIEW_PATCH, ...edits, third)
+    expect(plan.included.map(({ pr }) => pr)).toEqual([1, 3])
+    expect(plan.held).toEqual([{ pr: 2, reason: `overlapping paths` }])
+    expect((await sized(MAX_REVIEW_PATCH, ...edits)).branch).toBeNull()
+  }))
+
+Deno.test(`#2559 a rename overlaps both the old and new path before smaller edits`, () =>
+  fixture(async ({ git, dir, sized, commit }) => {
+    const old = view(await commit(`old`, `a`, `change`))
+    const fresh = view(await commit(`fresh`, `b`, `change`))
+    const rename = await changed(git, dir, [`b`], `a`)
+    const plan = await sized(MAX_REVIEW_PATCH, old, fresh, rename)
+    expect(plan.included.map(({ pr }) => pr)).toEqual([3])
+    expect(plan.held).toEqual([1, 2].map((pr) => ({ pr, reason: `overlapping paths` })))
+    expect(plan.branch).toBeNull()
+  }))
+
+Deno.test(`#2559 rejected CI changes reserve neither path`, () =>
+  fixture(async ({ git, dir, sized, commit }) => {
+    const rejected = await changed(git, dir, [`.woodpecker.yml`, `a`, `b`])
+    const plan = await sized(MAX_REVIEW_PATCH, rejected, ...await changes(commit, [5, 10]))
+    expect(plan.included.map(({ pr }) => pr)).toEqual([2, 3])
+    expect(plan.held).toEqual([{ pr: 1, reason: `cannot rule out CI changes` }])
+  }))
+
+Deno.test(`#2559 migrations, lockfiles and unreadable names stay individual`, () =>
+  fixture(async ({ git, dir, sized, commit, batch }) => {
+    const sources = [
+      await changed(git, dir, [`db/migrations/add.sql`, `api.ts`]),
+      await changed(git, dir, [`migrations/rename.sql`]),
+      await changed(git, dir, [`app/package-lock.json`]),
+      await changed(git, dir, [`deno.lock`]),
+      await changed(git, dir, [`�.ts`]),
+      ...await changes(commit, [5, 10]),
+    ]
+    const plan = await sized(MAX_REVIEW_PATCH, ...sources)
+    expect(plan.included.map(({ pr }) => pr)).toEqual([6, 7])
+    expect(plan.held.map(({ pr }) => pr)).toEqual([1, 2, 3, 4, 5])
+    expect(plan.held[4].reason).toBe(`unknown changed paths`)
+    expect((await batch(...sources)).included.map(({ pr }) => pr)).toEqual([1, 2, 3, 4, 5, 6, 7])
+  }))
+
 Deno.test(`#1859 a binary change leaves both text changes in the automatic batch`, () =>
   fixture(async ({ git, commit, sized, batch, base }) => {
     const binary = view(await commit(`image`, `image.png`, `a\0b`))
@@ -515,6 +573,7 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
   fixture(async ({ git, commit, dir, base, open }) => {
     const first = await commit(`one`, `first`)
     const last = await commit(`two`, `last`)
+    const third = await commit(`three`, `another`)
     const unrelated = await commit(`other`, `third`)
     const remote = `${dir}.git`
     await git(`clone`, `--bare`, dir, remote)
@@ -596,9 +655,15 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
     expect(await plan()).toBeNull()
     expect(await git(`branch`, `--list`, `batch/*`)).toBe(``)
     gh.mergeViews.set(`${repo}#12`, view(last))
-    const batch = (await plan())!
+    gh.mergeViews.set(`${repo}#13`, view(third))
+    open.push({ number: 13, headRefOid: third })
+    const batch = (await api.plan(`shop`, required, [11, 12, 13]))!
     // Smallest change first: #12's shorter path makes the shorter patch.
-    expect(batch.included).toEqual([{ pr: 12, head: last }, { pr: 11, head: first }])
+    expect(batch.included).toEqual([
+      { pr: 12, head: last },
+      { pr: 11, head: first },
+      { pr: 13, head: third },
+    ])
     expect(await api.valid(batch, required)).toBe(true)
     expect(await api.valid(batch, [`missing`])).toBe(false)
     enabled = false
@@ -881,8 +946,6 @@ const PATHS: { paths: string[]; held: boolean; from?: string }[] = [
   { paths: [`e2e/x.tsx`], held: false },
   { paths: [`ui/testing/x.tsx`], held: false },
   { paths: [`docs/x.css`], held: false },
-  // Names Git's output cannot be trusted for are left to the readers, as before.
-  { paths: [`�.tsx`], held: false },
 ]
 
 for (const { paths, held, from } of PATHS) {
