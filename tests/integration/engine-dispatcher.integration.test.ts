@@ -3876,6 +3876,17 @@ Deno.test(`recovery holds a PR for every issue it closes or was built for`, asyn
       rows: (sql) => ran(sql, `acme/shop#2`, url(`acme/store`)),
     },
     {
+      name: `two live projects share the repository id of a PR built for a manual issue`,
+      starts: false,
+      issues: { "acme/market#2": manual },
+      rows: async (sql) => {
+        await sql`UPDATE queue_projects SET repo_id = 123 WHERE project = 'shop'`
+        await sql`INSERT INTO queue_projects (project, shadow, repo_id, updated_at)
+          VALUES ('market', FALSE, 123, ${NOW})`
+        await ran(sql, `acme/shop#2`, url(`acme/shop`))
+      },
+    },
+    {
       name: `closes none, built for a closed manual issue`,
       starts: true,
       issues: { "acme/shop#2": { ...manual, state: `CLOSED` } },
@@ -4551,6 +4562,67 @@ Deno.test(`recovery holds a stuck conflict while its item has an open blocker`, 
     expect(await headActs(sql)).toEqual([RedAct.Conflict])
   })
 })
+
+for (const claimed of [false, true]) {
+  for (
+    const [name, holds] of [
+      [`manual`, true],
+      [`needs-decision`, true],
+      [`another author`, true],
+      [`unreadable`, true],
+      [`closed`, false],
+      [`free`, false],
+      [`issue in a repository renamed to pull`, false],
+    ] as const
+  ) {
+    Deno.test(`#2448 recovery of a failed ${claimed ? `claimed` : `unclaimed`} job with ${name}`, async () => {
+      await withSchema(async (sql) => {
+        await liveShop(sql)
+        const id = uuidV7()
+        await runRow(sql, id, RunStatus.Failed)
+        await sql`UPDATE runs SET issue = ${GATE_PR} WHERE id = ${id}`
+        if (claimed) {
+          await queueRow(sql, QueueStatus.Blocked, id)
+          await sql`UPDATE queue_items SET issue = ${GATE_PR}, attempts = 2, reason = 'failed: no answer'`
+        }
+        const closingIssuesReferences = [2, 3].map((number) => ({
+          number,
+          repository: { name: `shop`, owner: { login: `acme` } },
+        }))
+        const setup = (fake: ReturnType<typeof gatePassedGh>) => {
+          if (name === `issue in a repository renamed to pull`) {
+            fake.views.set(GATE_PR, fake.view(issue(9), `acme/pull`))
+            fake.mergeViews.delete(GATE_PR)
+            return
+          }
+          fake.views.set(GATE_PR, {
+            ...fake.view(issue(9), `acme/shop`),
+            url: `https://github.com/acme/shop/pull/9`,
+          })
+          fake.views.set(`acme/shop#2`, fake.view(issue(2), `acme/shop`))
+          fake.views.set(`acme/shop#3`, {
+            ...fake.view(issue(3, [name === `closed` ? `manual` : name]), `acme/shop`),
+            author: { login: name === `another author` ? `someone` : `acme` },
+            state: name === `closed` ? `CLOSED` : `OPEN`,
+          })
+          if (name === `unreadable`) fake.failing.add(`acme/shop#3`)
+        }
+        const starts = await sweepClaimPr(sql, NOW, { closingIssuesReferences }, undefined, {}, {
+          setup,
+        })
+        expect(starts.map((run) => run.name)).toEqual(claimed || holds ? [] : [`diagnose ${id}`])
+        expect(await repairClaims(sql)).toEqual(claimed || holds ? [] : [`run:${id}`])
+        if (claimed) {
+          const [row] = await sql`SELECT status, attempts FROM queue_items WHERE issue = ${GATE_PR}`
+          expect(row).toEqual({
+            status: holds ? QueueStatus.Blocked : QueueStatus.Queued,
+            attempts: 2,
+          })
+        }
+      })
+    })
+  }
+}
 
 Deno.test(`recovery holds a blocked issue's failed job and still diagnoses a job with no issue`, async () => {
   await withSchema(async (sql) => {

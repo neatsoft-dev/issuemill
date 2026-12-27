@@ -349,6 +349,39 @@ for (
   })
 }
 
+for (
+  const [name, holds] of [
+    [`manual`, true],
+    [`needs-decision`, true],
+    [`another author`, true],
+    [`unreadable`, true],
+    [`closed`, false],
+    [`free`, false],
+  ] as const
+) {
+  Deno.test(`#2448 review answer ${holds ? `waits` : `queues the PR`} when its second issue is ${name}`, async () => {
+    await withSchema(async (sql) => {
+      await answered(sql)
+      const closingIssuesReferences = [3, 4].map((number) => ({
+        number,
+        repository: { name: `shop`, owner: { login: `acme` } },
+      }))
+      const fake = github({ view: { closingIssuesReferences } })
+      fake.views.set(`acme/shop#4`, {
+        ...fake.view(sampleIssue(4, [name === `closed` ? `manual` : name]), SHOP),
+        author: { login: name === `another author` ? `someone` : `acme` },
+        state: name === `closed` ? `CLOSED` : `OPEN`,
+      })
+      if (name === `unreadable`) fake.failing.add(`acme/shop#4`)
+      expect(await pass(sql, fake)).toEqual(
+        holds ? [expect.stringMatching(/^review answer waits: /)] : [`review answered: ${PR}`],
+      )
+      expect((await rowOf(sql, PR))?.status).toBe(holds ? undefined : QueueStatus.Queued)
+      expect(await askOf(sql)).toEqual(holds ? PENDING : APPLIED)
+    })
+  })
+}
+
 Deno.test(`an issue the owner holds, or a failed read, makes the answer wait`, async () => {
   await withSchema(async (sql) => {
     await answered(sql)

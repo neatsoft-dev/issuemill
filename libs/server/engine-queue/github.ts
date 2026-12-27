@@ -131,6 +131,7 @@ const Comment = type({ author: type({ login: `string` }).or(`null`), body: `stri
 
 /** One issue with its state, body and comments, as `gh issue view` gives it. */
 export const IssueView = Issue.and({
+  url: `string`,
   state: `string`,
   body: `string`,
   comments: Comment.array(),
@@ -1769,7 +1770,8 @@ export function ghCli(exec: Exec): GitHub {
       ),
     listMilestones: (repo) =>
       gh([`api`, `repos/${repo}/milestones?state=open&per_page=100`], Milestone.array()),
-    viewIssue: async (ref) => await gh(view(ref, `${ISSUE_FIELDS},state,body,comments`), IssueView),
+    viewIssue: async (ref) =>
+      await gh(view(ref, `${ISSUE_FIELDS},state,body,comments,url`), IssueView),
     async openBlockedBy(ref) {
       const [repo, n] = parts(ref)
       const issues = await gh(

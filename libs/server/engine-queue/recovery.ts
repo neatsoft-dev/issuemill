@@ -45,7 +45,7 @@ interface Claim {
  * Whether an issue besides `item` that `pr` closes, in any repository, or was built for keeps a run
  * off it: an open one {@link mayWorkOn} refuses. Throws when one cannot be read.
  */
-async function otherIssueHolds(
+export async function otherIssueHolds(
   sql: postgres.Sql,
   github: GitHub,
   canon: Canon,
@@ -61,7 +61,7 @@ async function otherIssueHolds(
     ...(view.closingIssuesReferences ?? []).map(({ repository: r, number }) =>
       named(`${r.owner.login}/${r.name}#${number}`)
     ),
-    ...built.filter(({ url }) => named(refOfUrl(url) ?? ``) === pr.toLowerCase())
+    ...built.filter(({ url }) => named(refOfUrl(url) ?? ``) === named(pr))
       .map(({ issue }) => named(issue)),
   ])
   refs.delete(named(pr))
@@ -299,6 +299,10 @@ export async function recover(
       if (job.issue) {
         const issue = await github.viewIssue(job.issue).catch(() => null)
         if (!issue || !mayWorkOn(issue)) continue
+        if (issue.url.endsWith(`/pull/${issue.number}`)) {
+          const view = await github.mergeView(job.issue)
+          if (await otherIssueHolds(sql, github, canon, job.issue, job.issue, view)) continue
+        }
         if (job.claimedBy) {
           // Leave the attempt count intact. Another failure cannot qualify for this transition.
           await sql`UPDATE queue_items SET status = ${QueueStatus.Queued}, updated_at = ${at},

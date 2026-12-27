@@ -13,6 +13,7 @@ import { clipQuestion } from "@server/engine-asks/ask.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { refOfUrl, reviewFailure } from "@server/engine-waiting/classify.ts"
+import { type Canon, repoAliases } from "./aliases.ts"
 import {
   composeAnswer,
   decisionSection,
@@ -28,6 +29,7 @@ import { isBatch, itemOf } from "./gate-sweep.ts"
 import type { ClaimActivity, GitHub, MergeView } from "./github.ts"
 import { hasOpenAsk, mayWorkOn } from "./owner-held.ts"
 import { QueueStatus } from "./queue.ts"
+import { otherIssueHolds } from "./recovery.ts"
 import { liveProjects } from "./store.ts"
 import { queueFirst } from "./unfinished.ts"
 
@@ -70,6 +72,7 @@ export async function readyReviewAnswers(
   const lines: string[] = []
   if (asked.length === 0) return { ready, lines }
   const live = await liveProjects(sql)
+  let canon: Canon | undefined
   for (const { answerId, project, url, question } of asked) {
     const pr = refOfUrl(url)
     if (!pr || !live.has(project)) continue
@@ -86,9 +89,11 @@ export async function readyReviewAnswers(
       }
       const item = itemOf(pr, view)
       const issue = item === pr ? view : await github.viewIssue(item)
+      canon ??= (await repoAliases(sql, github, [])).canon
       if (
         !mayWorkOn(view) || !mayWorkOn(issue) || view.isCrossRepository ||
-        isBatch(view.title, view.headRefName)
+        isBatch(view.title, view.headRefName) ||
+        await otherIssueHolds(sql, github, canon, pr, item, view)
       ) {
         lines.push(`review answer waits: ${pr}: it may not be worked on`)
         continue
