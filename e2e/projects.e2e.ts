@@ -9,8 +9,9 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
  * Projects (`/projects`, spy4x/ringmaster#237): a project added here is listed with its lead limit
  * Off; a row and Enter open its page; `c` opens Add project; the page passes axe-core and fits a
  * phone without scrolling sideways, each row's second line on one line even with every fact large.
- * A name too long for the phone ends in an ellipsis, in English and Arabic, and the table's own box
- * does not scroll sideways (spy4x/issuemill#2108).
+ * A name too long for its column ends in an ellipsis, on a phone and on a desktop, in English and
+ * Arabic, and the table's own box does not scroll sideways; a phone row's second line starts on the
+ * name's side (spy4x/issuemill#2108, spy4x/issuemill#2155).
  */
 
 const appBase = "http://app.localhost"
@@ -54,12 +55,20 @@ function nameFit(page: Page, name: string) {
     const first = range.getBoundingClientRect()
     range.selectNodeContents(text)
     const all = range.getBoundingClientRect()
+    const rtl = getComputedStyle(document.documentElement).direction === "rtl"
+    // The second line's load text, drawn on a phone only: its visible part, not its element's box.
+    const load = link.parentElement!.querySelector('[data-e2e="projects-row-meta"] > bdi')!
+    const loadBox = load.getBoundingClientRect()
+    const loadRange = document.createRange()
+    loadRange.selectNodeContents(load)
+    const words = loadRange.getBoundingClientRect()
     return {
+      loadOffStart: rtl
+        ? Math.abs(inner.right - Math.min(words.right, loadBox.right))
+        : Math.abs(Math.max(words.left, loadBox.left) - inner.left),
       startHidden: Math.max(inner.left - first.left, first.right - inner.right),
       // How far the name sits from the side its row starts on.
-      offStart: getComputedStyle(document.documentElement).direction === "rtl"
-        ? Math.abs(inner.right - all.right)
-        : Math.abs(all.left - inner.left),
+      offStart: rtl ? Math.abs(inner.right - all.right) : Math.abs(all.left - inner.left),
       cut: link.scrollWidth - link.clientWidth,
       textOverflow: getComputedStyle(link).textOverflow,
       outside: Math.max(outer.left - inner.left, inner.right - outer.right),
@@ -69,8 +78,9 @@ function nameFit(page: Page, name: string) {
 }
 
 /**
- * At both phone widths: the long name keeps its start and ends in an ellipsis on screen, the short
- * one is whole, on the side its row starts.
+ * At both phone widths and on a desktop: the long name keeps its start and ends in an ellipsis on
+ * screen, the short one is whole, on the side its row starts; on a phone each second line starts on
+ * that side too.
  */
 async function expectNamesFit(
   page: Page,
@@ -78,7 +88,7 @@ async function expectNamesFit(
   dir: string,
   names: { long: string; short: string },
 ): Promise<void> {
-  for (const width of [390, 360]) {
+  for (const width of [390, 360, 1440]) {
     const at = `${language} at ${width} px`
     await page.setViewportSize({ width, height: 900 })
     await gotoApp(page, `/projects`, page.locator(`a[href="/projects/${names.long}"]`))
@@ -92,12 +102,17 @@ async function expectNamesFit(
     const short = await nameFit(page, names.short)
     expect(short.cut, `${at}: the short name is cut`).toBeLessThanOrEqual(0)
     expect(short.offStart, `${at}: the short name left its row's side`).toBeLessThanOrEqual(1)
+    if (width === 1440) continue
+    for (const [row, { loadOffStart }] of Object.entries({ long: fit, short })) {
+      expect(loadOffStart, `${at}: the ${row} name's second line left its row's side`)
+        .toBeLessThanOrEqual(1)
+    }
   }
 }
 
 test.describe("Projects", () => {
-  test("ends a long name in an ellipsis on a phone, in English and Arabic, without the table scrolling", async ({ page, browser, request }) => {
-    test.setTimeout(90_000)
+  test("ends a long name in an ellipsis on a phone and a desktop, in English and Arabic, without the table scrolling", async ({ page, browser, request }) => {
+    test.setTimeout(120_000)
     const email = `e2e-projects-long-${uuidV7().slice(-8)}@example.com`
     const long = `probe-en-a-project-with-a-name-that-is-too-long-for-one-line-of-a-phone-screen-${
       uuidV7().slice(-8)

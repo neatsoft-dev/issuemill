@@ -62,9 +62,8 @@ export const PROJECTS_TEXT = {
 
 /**
  * On a phone only the Project column shows, its second line carrying the rest, so nothing scrolls
- * sideways; every row is positioned, so its name link's `::after` covers the whole row. The phone's
- * table has a fixed layout at full width: an auto layout grows to fit a long name, which then is
- * never cut.
+ * sideways. The phone's fixed layout gives that column the full table width.
+ * Every row is positioned so its name link's `::after` covers the whole row.
  */
 const TABLE =
   `[&_tbody_tr]:relative max-sm:[&_th:not(:first-child)]:hidden max-sm:[&_td:not(:first-child)]:hidden max-sm:[&_td]:px-4 max-sm:[&_th]:px-4 max-sm:[&_table]:w-full max-sm:[&_table]:table-fixed`
@@ -240,12 +239,13 @@ function ProjectsTable(
         const queued = shown(row.queued, format)
         const needsYou = shown(row.needsYou, format)
         return (
-          <div class="flex min-w-48 max-w-sm flex-col gap-1 max-sm:min-w-0 max-sm:max-w-none">
+          // A zero-minimum grid column: the nowrap name does not hold the table's column open.
+          <div class="grid min-w-48 max-w-sm grid-cols-1 gap-1 max-sm:min-w-0 max-sm:max-w-none">
             <Link
               href={projectHref(row.name)}
               navigate={navigate}
               // A name is Latin: read left to right, so the cut takes its end, not its start.
-              class={`${ROW_LINK_ONE_LINE} max-sm:[direction:ltr] max-sm:rtl:text-right`}
+              class={`${ROW_LINK_ONE_LINE} [direction:ltr] rtl:text-right`}
               data-e2e="projects-row-link"
             >
               <bdi>{row.name}</bdi>
@@ -255,7 +255,7 @@ function ProjectsTable(
               class="flex min-w-0 items-center gap-x-2 whitespace-nowrap text-muted sm:hidden"
               data-e2e="projects-row-meta"
             >
-              <bdi class="w-0 min-w-0 flex-1 truncate">{loadText(row, format)}</bdi>
+              <bdi class="w-0 min-w-0 flex-1 truncate rtl:text-right">{loadText(row, format)}</bdi>
               {account(row, `shrink-0`)}
               {queued ? <bdi class="shrink-0">{PROJECTS_TEXT.queuedCount(queued)}</bdi> : null}
               {needsYou

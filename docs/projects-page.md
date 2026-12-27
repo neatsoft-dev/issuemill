@@ -35,9 +35,10 @@ by name.
 | Spend · 7 days | What its sessions cost since exactly 7 × 24 hours ago, read as "Spend by project, 7 days" on Now reads it: by the session's folder, its worktrees and subfolders included. |
 
 A 0 in Queued, Needs you or Spend is left out rather than written, so the facts that matter stand
-out. On a phone each row is two lines: the name, then the rest on one line (the Running text
-shortens to fit; a left-out fact takes no room), and a name too long for its line ends in an
-ellipsis. Every name and number is isolated, so a right-to-left language keeps its order.
+out. A name too long for its column keeps its start and ends in an ellipsis, even in a
+right-to-left language. On a phone the other facts share a second line that starts on the same
+side as the name. The Running text shortens to fit and a left-out fact takes no room.
+Every name and number is isolated to keep its order.
 
 With no project at all the page says "No projects yet" and offers Add project. "Add project" is
 the page's one action; `c` opens it too. After the server refuses the page, neither the button nor
