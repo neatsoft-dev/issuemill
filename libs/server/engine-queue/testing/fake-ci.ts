@@ -14,6 +14,7 @@ import {
   LeadState,
   RedAct,
   type RedHeads,
+  type Restarts,
   type RoomState,
   type Tally,
 } from "../merge-green.ts"
@@ -101,6 +102,7 @@ export function fakeRedHeads(
 } {
   const rows = new Map<string, Tally>()
   const ends = new Map<string, boolean>()
+  const batches = new Map<string, Restarts | null>()
   const of = (pr: string, head: string, act: RedAct) => `${pr}@${head}:${act}`
   return {
     rows,
@@ -118,7 +120,7 @@ export function fakeRedHeads(
       rows.set(key, next)
       return Promise.resolve(next)
     },
-    claim(pr, head, act) {
+    claim(pr, head, act, _item, batch) {
       const key = of(pr, head, act)
       const retaken = of(pr, head, RedAct.Retaken)
       if (act === RedAct.Lead && this.ended && rows.has(key) && !rows.has(retaken)) {
@@ -132,6 +134,21 @@ export function fakeRedHeads(
       }
       if (rows.has(key)) return Promise.resolve(false)
       rows.set(key, { count: 1, since: now() })
+      if (act === RedAct.Restarted) batches.set(key, batch ?? null)
+      return Promise.resolve(true)
+    },
+    restarts(pr, head) {
+      return Promise.resolve(batches.get(of(pr, head, RedAct.Restarted)))
+    },
+    advance(pr, head, pipeline, state) {
+      const key = of(pr, head, RedAct.Restarted)
+      const batch = batches.get(key)
+      const before = state === `sending` ? `pending` : `sending`
+      if (batch?.[pipeline] !== before || ends.has(`${pr}@${head}`)) return Promise.resolve(false)
+      batches.set(key, { ...batch, [pipeline]: state })
+      if (state === `refused`) {
+        rows.set(of(pr, head, RedAct.Refused), { count: 1, since: now() })
+      }
       return Promise.resolve(true)
     },
     release(pr, head, act) {

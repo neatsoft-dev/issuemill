@@ -3213,6 +3213,21 @@ Deno.test(`a red gate-passed PR of a stopped project is held unread and starts n
   })
 })
 
+Deno.test(`#2472 only one dispatcher can send a reserved pipeline and a refusal survives`, async () => {
+  await withSchema(async (sql) => {
+    const heads = redHeads(sql, () => NOW)
+    const key = `3/41`
+    await heads.claim(GATE_PR, GATE_HEAD, RedAct.Restarted, GATE_PR, { [key]: `pending` })
+    const send = () => heads.advance(GATE_PR, GATE_HEAD, key, `sending`)
+    expect((await Promise.all([send(), send()])).sort()).toEqual([false, true])
+    expect(await heads.advance(GATE_PR, GATE_HEAD, key, `refused`)).toBe(true)
+    const next = redHeads(sql, () => NOW)
+    expect(await next.restarts(GATE_PR, GATE_HEAD)).toEqual({ [key]: `refused` })
+    expect(await next.has(GATE_PR, GATE_HEAD, RedAct.Refused)).toBe(true)
+    expect(await send()).toBe(false)
+  })
+})
+
 /**
  * shop on an account of the {@link engineGroup} with the green reviewed PR of {@link gatePassedGh}.
  * `pass` runs one pass `minutes` after NOW; `merges` counts the merge calls of all passes.

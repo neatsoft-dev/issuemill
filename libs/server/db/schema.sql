@@ -3699,6 +3699,8 @@ CREATE TABLE ci_red_heads (
     -- were green. Null while the engine has seen no end.
     ended_at TIMESTAMPTZ(3),
     green BOOLEAN,
+    -- CI restart progress by repository id/pipeline number or Actions run. Null is spent on act 1.
+    restarts JSONB,
     PRIMARY KEY (pr, head, act),
     CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 14)
 );

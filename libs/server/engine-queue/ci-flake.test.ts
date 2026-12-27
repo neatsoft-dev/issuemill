@@ -1264,6 +1264,13 @@ Deno.test(`a restart is one POST with the token in its Authorization header only
   ])
 })
 
+Deno.test(`#2472 a lost POST response leaves the restart outcome unknown`, async () => {
+  const { ci } = host(() => {
+    throw new Error(`lost reply`)
+  })
+  await expect(ci.restart(REF)).rejects.toThrow(`lost reply`)
+})
+
 Deno.test(`a restart Woodpecker answers with an error counts as refused`, async () => {
   const { ci } = host(() => new Response(`no`, { status: 403 }))
   expect(await ci.restart(REF)).toBe(false)

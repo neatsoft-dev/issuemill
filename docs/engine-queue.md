@@ -1757,6 +1757,14 @@ once), and whose head did not move, gives it back once, which its own row (act 4
 head gets two repair runs at most. A head still red after the second gets one diagnosis.
 A lead row older than 5 minutes with no run row since it (the dispatcher stopped before the run
 began) holds nothing: it is taken again, and that does not use the one retake.
+
+The restart row reserves distinct Woodpecker pipelines or GitHub Actions runs in `restarts`. After a
+dispatcher stop, only pending requests still eligible on that head can resume, subject to CI room.
+Each request changes from pending to sending before the POST, then to sent or refused. A missing
+reply leaves it in sending. The queue waits as for unfinished checks, with the same two-hour limit,
+without repeating that request or counting a second failure. Older rows have no request list and
+keep their one-attempt limit.
+
 The restart's row (act 1) also records the first end of the head's checks after it: `ended_at`, and
 `green` true or false. Both stay null when the engine saw no end: the head was canceled again or got
 a new push, or a red one was only held (the same steps failed on main, or the engine paused itself).

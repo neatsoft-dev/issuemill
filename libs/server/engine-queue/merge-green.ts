@@ -693,6 +693,14 @@ export interface Tally {
   since: Date
 }
 
+const restartKey = (ref: PipelineRef | string) =>
+  typeof ref === `string` ? `run ${ref}` : `${ref.id}/${ref.number}`
+
+/** Original CI requests by pipeline or run. A sending request may already have arrived. */
+export interface Restarts {
+  [pipeline: string]: `pending` | `sending` | `sent` | `refused`
+}
+
 /** The memory of what merge on green did about each red head. */
 export interface RedHeads {
   /**
@@ -701,7 +709,16 @@ export interface RedHeads {
    * does not hold the head, and a head does not start a lead run on every sweep. A record whose
    * run never began is taken again without using that one retake.
    */
-  claim(pr: string, head: string, act: RedAct, item: string): Promise<boolean>
+  claim(pr: string, head: string, act: RedAct, item: string, batch?: Restarts): Promise<boolean>
+  /** CI progress, null for a legacy claim, undefined for a fresh head. */
+  restarts(pr: string, head: string): Promise<Restarts | null | undefined>
+  /** Only pending pipelines may start sending. Only a sender may record the answer. */
+  advance(
+    pr: string,
+    head: string,
+    key: string,
+    state: `sending` | `sent` | `refused`,
+  ): Promise<boolean>
   /**
    * Where the lead run that the `act` record ({@link RedAct.Lead} by default) of `pr` at `head` on
    * `item` started stands, with no GitHub or CI read.
@@ -1038,8 +1055,8 @@ async function heldForMain(
  * failure or an unknown one starts a lead run on its item, one per head and one more after a
  * run that ended ({@link RedHeads}), when the room allows it ({@link LeadRoom}); a head still red
  * after the second one ended goes to the recovery sweep; else the head waits
- * for a later sweep, unrecorded. A head whose every red pipeline was canceled goes to
- * {@link settleCanceled}. A head not restarted before whose every failing test
+ * for a later sweep, unrecorded. Canceled pipelines get one restart, then wait as unfinished.
+ * A head not restarted before whose every failing test
  * is in a file the PR does not change, while main is green, gets the base branch merged in
  * ({@link mergeBase}) instead of a restart: the fix is likely on main, and CI runs again on the
  * merge. Two rules limit it: the PR's base must be the repository's default branch, the one whose
@@ -1078,12 +1095,14 @@ async function settleRed(
     await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
     return waiting
   }
+  const batch = await deps.redHeads.restarts(pr.pr, pr.head)
   const call = await judgeRed(
     deps.ci,
     repo,
     urls,
     () => deps.github.pullFiles(pr.pr),
     (path) => deps.github.mainFile(repo, path, pr.head),
+    batch ? pr.head : undefined,
   )
   const head = pr.head.slice(0, 7)
   if (call.kind === RedKind.Unread) {
@@ -1094,9 +1113,46 @@ async function settleRed(
   } else {
     await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
   }
-  if (call.kind === RedKind.Canceled) return await settleCanceled(pr, call.pipelines, deps)
+  if (call.kind === RedKind.Changed) {
+    return await holdChecks(pr, call.reason, `held: ${call.reason}`, deps)
+  }
+  if (batch && Object.values(batch).some((state) => state === `pending` || state === `sending`)) {
+    const refs = `pipelines` in call ? call.pipelines : `runs` in call ? call.runs : []
+    const remaining = refs.filter((ref) => batch[restartKey(ref)] === `pending`)
+    if (remaining.length) {
+      const held = await deps.pace(pr.pr, pr.checks.required)
+      if (held) return held
+      return await restartPipelines(
+        pr,
+        remaining,
+        deps,
+        `${remaining.length} remaining CI request(s)`,
+        batch,
+      )
+    }
+    const why = Object.values(batch).includes(`sending`)
+      ? `CI restart outcome is unknown at ${head}`
+      : `the reserved pipelines are no longer eligible at ${head}`
+    return await holdChecks(pr, why, `held: ${why}`, deps)
+  }
+  if (call.kind === RedKind.Canceled) {
+    if (batch === undefined) {
+      const held = await deps.pace(pr.pr, pr.checks.required)
+      if (held) return held
+      return await restartPipelines(
+        pr,
+        call.pipelines,
+        deps,
+        `${call.pipelines.length} canceled pipeline(s)`,
+      )
+    }
+    const why = await deps.redHeads.has(pr.pr, pr.head, RedAct.Refused)
+      ? `Woodpecker refused the restart of its canceled pipelines at ${head}`
+      : `its red pipelines were canceled again after one restart at ${head}`
+    return await holdChecks(pr, why, `held: ${why}`, deps)
+  }
   // Before any hold for room or CI. A head this sweep restarts has no record yet, so it stays open.
-  await deps.redHeads.recordEnd(pr.pr, pr.head, false)
+  if (batch !== undefined) await deps.redHeads.recordEnd(pr.pr, pr.head, false)
   const lead = async (reason: string): Promise<string> => {
     if (
       await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken) &&
@@ -1120,7 +1176,7 @@ async function settleRed(
   if (call.kind === RedKind.Unread || call.kind === RedKind.Lead) return await lead(call.reason)
   const at = `commits` in main ? deciding(main.commits) : null
   const green = `commits` in main && at !== null && main.commits[at].state === MAIN_GREEN
-  const restarted = await deps.redHeads.has(pr.pr, pr.head, RedAct.Restarted)
+  const restarted = batch !== undefined
   // An audit red may follow a restart, but not land under a lead run that may hold the branch.
   const fits = call.kind === RedKind.Audit
     ? green &&
@@ -1166,27 +1222,9 @@ async function settleRed(
     : `the failed jobs of ${call.runs.length} GitHub Actions run(s)`
   const ci = woodpecker ? `Woodpecker` : `GitHub Actions`
   const restart = async (stopped: string): Promise<string> => {
-    if (await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item)) {
-      // Recorded first: a restart the CI refuses is not tried again, and the next red goes to a
-      // lead run.
-      const refused = []
-      if (woodpecker) {
-        for (const ref of call.pipelines) {
-          if (!await deps.ci.restart(ref)) refused.push(`${ref.id}/${ref.number}`)
-        }
-      } else {
-        for (const run of call.runs) {
-          const ok = await deps.github.rerunFailed(repo, run).then(() => true, () => false)
-          if (!ok) refused.push(`run ${run}`)
-        }
-      }
-      if (refused.length === 0) {
-        // The restarted pipelines get the full wait of their own.
-        await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
-        return `restarted ${what} at ${head}${stopped}`
-      }
-      await deps.redHeads.claim(pr.pr, pr.head, RedAct.Refused, pr.item)
-      return `${ci} refused the restart of ${refused.join(`, `)}`
+    if (!restarted) {
+      const refs = woodpecker ? call.pipelines : call.runs
+      return (await restartPipelines(pr, refs, deps, what)) + stopped
     }
     return await lead(
       await deps.redHeads.has(pr.pr, pr.head, RedAct.Refused)
@@ -1569,37 +1607,41 @@ async function awaitFullRun(pr: MergeCandidate, deps: MergeSweep): Promise<strin
 }
 
 /**
- * What to do about `pr`, whose every red pipeline, `pipelines`, was canceled: wait for an active
- * full run to replace the cancellation errors. Otherwise restart the canceled pipelines once per
- * head ({@link RedAct.Restarted}, claimed first), as a passing fault is in {@link settleRed}. All
- * restarted gives the pending clock back, so the new pipelines get the full wait; a refused one
- * claims {@link RedAct.Refused} and is named. A head restarted before, canceled again, waits as one
- * whose checks did not finish ({@link holdChecks}), so it goes to a lead run only after
- * {@link MAX_PENDING_MS}.
+ * Reserve the original set together, then claim each POST before sending it. A lost reply leaves
+ * that pipeline in sending. Only another pending pipeline can be tried after an interruption.
  */
-async function settleCanceled(
+async function restartPipelines(
   pr: MergeCandidate,
-  pipelines: PipelineRef[],
+  pipelines: (PipelineRef | string)[],
   deps: MergeSweep,
+  what: string,
+  batch?: Restarts,
 ): Promise<string> {
   const head = pr.head.slice(0, 7)
-  const what = `${pipelines.length} canceled pipeline(s)`
-  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item)) {
-    const why = await deps.redHeads.has(pr.pr, pr.head, RedAct.Refused)
-      ? `Woodpecker refused the restart of its canceled pipelines at ${head}`
-      : `its red pipelines were canceled again after one restart at ${head}`
-    return await holdChecks(pr, why, `held: ${why}`, deps)
+  const refs = new Map(pipelines.map((ref) => [restartKey(ref), ref]))
+  const busy = `held: another sweep is restarting pipelines at ${head}`
+  if (!batch) {
+    batch = Object.fromEntries([...refs.keys()].map((key) => [key, `pending` as const]))
+    if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item, batch)) return busy
   }
-  const refused = []
-  for (const ref of pipelines) {
-    if (!await deps.ci.restart(ref)) refused.push(`${ref.id}/${ref.number}`)
+  for (const [key, ref] of refs) {
+    if (!await deps.redHeads.advance(pr.pr, pr.head, key, `sending`)) return busy
+    const ok = typeof ref === `string`
+      ? await deps.github.rerunFailed(repoOf(pr.pr), ref).then(
+        () => true,
+        (error) => /\bHTTP 4\d\d\b/.test(messageOf(error)) ? false : null,
+      )
+      : await deps.ci.restart(ref).catch(() => null)
+    if (ok === null) return `held: CI restart outcome is unknown at ${head}`
+    const state = ok ? `sent` : `refused`
+    if (!await deps.redHeads.advance(pr.pr, pr.head, key, state)) return busy
+    batch = { ...batch, [key]: state }
   }
-  if (refused.length === 0) {
-    await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
-    return `restarted ${what} at ${head}`
-  }
-  await deps.redHeads.claim(pr.pr, pr.head, RedAct.Refused, pr.item)
-  return `Woodpecker refused the restart of ${refused.join(`, `)}`
+  const refused = Object.keys(batch).filter((key) => batch[key] === `refused`)
+  const ci = typeof pipelines[0] === `string` ? `GitHub Actions` : `Woodpecker`
+  if (refused.length) return `${ci} refused the restart of ${refused.join(`, `)}`
+  await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
+  return `restarted ${what} at ${head}`
 }
 
 /**

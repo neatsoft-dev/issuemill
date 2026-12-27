@@ -3310,6 +3310,110 @@ const redOn = (lines: string[], step = `test`) => (gh: FakeGh, { ci }: Fakes) =>
   ci.logs.set(`3/41/7`, lines)
 }
 
+// #2472. Start a new sweep from the row left at each interruption point.
+Deno.test(`#2472 a reserved restart waits for room and resumes once across racing sweeps`, async () => {
+  const heads = fakeRedHeads()
+  await heads.claim(PR, HEAD, RedAct.Restarted, candidate().item, { "3/41": `pending` })
+  const full = sweepWith(heads)
+  full.ci.pendingRepos = () => Promise.resolve(Array(7).fill(REPO))
+  const setup = redOn([`ECONNRESET`])
+  const held = await run([listed()], setup, undefined, full)
+  expect(held.log).toEqual([BACKLOG])
+  const both = await Promise.all(
+    [1, 2].map(() => run([listed()], setup, undefined, sweepWith(heads))),
+  )
+  expect(both.flatMap((f) => f.ci.restarts)).toEqual([`3/41`])
+  expect(both.flatMap((f) => f.leads.started)).toEqual([])
+  expect(heads.ends.size).toBe(0)
+})
+
+Deno.test(`#2472 a partial batch sends only the remaining original pipeline`, async () => {
+  const heads = fakeRedHeads()
+  await heads.claim(PR, HEAD, RedAct.Restarted, candidate().item, {
+    "3/41": `sent`,
+    "3/42": `pending`,
+    "3/44": `pending`,
+  })
+  const { ci, leads } = await run(
+    [candidate()],
+    (gh, f) => {
+      gh.mergeViews.set(
+        PR,
+        redView({
+          statusCheckRollup: [41, 42, 43].map((n) => ({
+            ...status(`ci/${n}`, `FAILURE`),
+            targetUrl: pipelineUrl(n),
+          })),
+        }),
+      )
+      for (const n of [41, 42, 43]) {
+        f.ci.pipelines.set(`3/${n}`, pipelineOf([[`test`, `failure`, 7]]))
+        f.ci.logs.set(`3/${n}/7`, [`ECONNRESET`])
+      }
+    },
+    undefined,
+    sweepWith(heads),
+  )
+  expect(ci.restarts).toEqual([`3/42`])
+  expect(leads.started).toEqual([])
+  expect(heads.ends.size).toBe(0)
+})
+
+Deno.test(`#2472 a canceled reservation resumes once then holds`, async () => {
+  const heads = fakeRedHeads()
+  await heads.claim(PR, HEAD, RedAct.Restarted, candidate().item, { "3/41": `pending` })
+  const first = await run([candidate()], canceledOn, undefined, sweepWith(heads))
+  expect(first.ci.restarts).toEqual([`3/41`])
+  const next = await run([candidate()], canceledOn, undefined, sweepWith(heads))
+  expect(next.ci.restarts).toEqual([])
+  expect(next.log[0]).toContain(`canceled again`)
+})
+
+Deno.test(`#2472 a request still sending after two hours goes to one stuck lead`, async () => {
+  const heads = fakeRedHeads(pendingSince(1))
+  await heads.claim(PR, HEAD, RedAct.Restarted, candidate().item, { "3/41": `sending` })
+  const { ci, leads } = await run([candidate()], redOn([`ECONNRESET`]), undefined, sweepWith(heads))
+  expect(ci.restarts).toEqual([])
+  expect(leads.causes).toEqual([`merge-stopped`])
+  expect(leads.started[0].reason).toContain(`restart outcome is unknown`)
+})
+
+Deno.test(`#2472 a lost restart reply holds without a resend or a second failure`, async () => {
+  const heads = fakeRedHeads()
+  const setup = redOn([`ECONNRESET`])
+  const first = sweepWith(heads)
+  first.ci.restart = () => Promise.reject(new Error(`lost reply`))
+  await run([candidate()], setup, undefined, first)
+  const next = await run([candidate()], setup, undefined, sweepWith(heads))
+  expect(next.ci.restarts).toEqual([])
+  expect(next.leads.started).toEqual([])
+  expect(next.log[0]).toContain(`restart outcome is unknown`)
+  expect(heads.ends.size).toBe(0)
+})
+
+Deno.test(`#2472 stale red checks cannot replay a running or successful pipeline`, async () => {
+  for (const state of [`pending`, `running`, `success`, `superseded`]) {
+    const heads = fakeRedHeads()
+    await heads.claim(PR, HEAD, RedAct.Restarted, candidate().item, { "3/41": `pending` })
+    const { ci, leads } = await run(
+      [candidate()],
+      (gh, f) => {
+        redOn([`ECONNRESET`])(gh, f)
+        f.ci.pipelines.set(
+          `3/41`,
+          state === `superseded`
+            ? { ...pipelineOf([[`test`, `failure`, 7]]), commit: OTHER }
+            : pipelineOf([[`test`, `failure`, 7]], state),
+        )
+      },
+      undefined,
+      sweepWith(heads),
+    )
+    expect(ci.restarts).toEqual([])
+    expect(leads.started).toEqual([])
+  }
+})
+
 Deno.test(`a red gate-passed PR with a passing fault is restarted once per head, never twice`, async () => {
   const first = await run([candidate()], redOn([`error: ECONNRESET`]))
   expect(first.ci.restarts).toEqual([`3/41`])
@@ -4823,6 +4927,41 @@ const actionsRedView = () =>
   view({ statusCheckRollup: [{ ...check(`tsgo`, `FAILURE`), detailsUrl: ACTIONS_URL }] })
 const RERUN = [`gh`, `run`, `rerun`, `29094713358`, `--repo`, REPO, `--failed`]
 const reruns = (fake: FakeGh) => fake.calls.filter((argv) => argv[1] === `run`)
+
+Deno.test(`#2472 GitHub resumes only the pending run of a reserved batch`, async () => {
+  const heads = fakeRedHeads()
+  await heads.claim(PR, HEAD, RedAct.Restarted, candidate().item, {
+    "run 29094713358": `pending`,
+    "run 29094713359": `sent`,
+  })
+  const setup = (gh: FakeGh) =>
+    gh.mergeViews.set(
+      PR,
+      view({
+        statusCheckRollup: [8, 9].map((n) => ({
+          ...check(`job-${n}`, `FAILURE`),
+          detailsUrl: ACTIONS_URL.replace(`58/job`, `5${n}/job`),
+        })),
+      }),
+    )
+  const next = await run([candidate()], setup, undefined, sweepWith(heads))
+  expect(reruns(next.fake)).toEqual([RERUN])
+  expect(next.leads.started).toEqual([])
+  expect(heads.ends.size).toBe(0)
+})
+
+Deno.test(`#2472 GitHub rerun timeout holds without another send`, async () => {
+  const heads = fakeRedHeads()
+  const first = sweepWith(heads)
+  first.github = ghCli(first.gh.exec)
+  first.github.rerunFailed = () => Promise.reject(new Error(`timeout`))
+  const setup = (gh: FakeGh) => gh.mergeViews.set(PR, actionsRedView())
+  await run([candidate()], setup, undefined, first)
+  const next = await run([candidate()], setup, undefined, sweepWith(heads))
+  expect(reruns(next.fake)).toEqual([])
+  expect(next.leads.started).toEqual([])
+  expect(next.log[0]).toContain(`restart outcome is unknown`)
+})
 
 Deno.test(`a red GitHub Actions job is re-run once per head, then goes to a lead run`, async () => {
   const first = await run([candidate()], (gh) => gh.mergeViews.set(PR, actionsRedView()))

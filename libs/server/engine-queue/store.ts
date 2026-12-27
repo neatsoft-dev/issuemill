@@ -13,7 +13,14 @@ import { RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import type { HeldPass } from "./load-hold.ts"
-import { type CheckRule, type Diagnosis, LeadState, RedAct, type RedHeads } from "./merge-green.ts"
+import {
+  type CheckRule,
+  type Diagnosis,
+  LeadState,
+  RedAct,
+  type RedHeads,
+  type Restarts,
+} from "./merge-green.ts"
 import type { PlanInput } from "./mirror.ts"
 import { PLAN_MIN_GAP_MS, type PlanHashes, type PlanState } from "./plan.ts"
 import {
@@ -583,7 +590,7 @@ export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
     }
     return row.status === RunStatus.Running ? LeadState.Live : LeadState.Ended
   },
-  claim: (pr, head, act, item) =>
+  claim: (pr, head, act, item, batch) =>
     sql.begin(async (tx) => {
       // A lead run that ended, with any status, gives its head back once.
       if (act === RedAct.Lead) {
@@ -605,9 +612,31 @@ export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
             VALUES (${pr}, ${head}, ${RedAct.Retaken}, ${now()})`
         }
       }
-      const rows = await tx`INSERT INTO ci_red_heads (pr, head, act, at, item)
-        VALUES (${pr}, ${head}, ${act}, ${now()}, ${item}) ON CONFLICT DO NOTHING RETURNING act`
+      const rows = await tx`INSERT INTO ci_red_heads (pr, head, act, at, item, restarts)
+        VALUES (${pr}, ${head}, ${act}, ${now()}, ${item}, ${batch ? tx.json(batch) : null})
+        ON CONFLICT DO NOTHING RETURNING act`
       return rows.length === 1
+    }),
+  async restarts(pr, head) {
+    const [row] = await sql<{ restarts: Restarts | null }[]>`SELECT restarts FROM ci_red_heads
+      WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Restarted}`
+    return row?.restarts
+  },
+  advance: (pr, head, key, state) =>
+    sql.begin(async (tx) => {
+      const before = state === `sending` ? `pending` : `sending`
+      const rows = await tx`UPDATE ci_red_heads SET restarts = restarts || ${
+        tx.json({ [key]: state })
+      }
+        WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Restarted}
+        AND restarts ->> ${key}::text = ${before} AND ended_at IS NULL RETURNING item`
+      if (!rows.length) return false
+      if (state === `refused`) {
+        await tx`INSERT INTO ci_red_heads (pr, head, act, at, item)
+          VALUES (${pr}, ${head}, ${RedAct.Refused}, ${now()}, ${rows[0].item})
+          ON CONFLICT DO NOTHING`
+      }
+      return true
     }),
   async has(pr, head, act) {
     const rows = await sql`SELECT 1 FROM ci_red_heads

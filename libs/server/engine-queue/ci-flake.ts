@@ -801,7 +801,10 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
       return Array.isArray(answer) ? logLines(answer) : null
     },
     async restart({ id, number }) {
-      return await call(`repos/${id}/pipelines/${number}`, `POST`) !== null
+      // A transport error after sending is not a refusal. Let the queue hold the request.
+      const token = await tokenOf(host)
+      return !!token &&
+        await woodpecker(host, token, `repos/${id}/pipelines/${number}`, `POST`) !== null
     },
   }
 }
@@ -878,10 +881,13 @@ export enum RedKind {
    * later passes before starting a lead run.
    */
   Unread,
+  /** The check still says red but the pipeline has moved on. */
+  Changed,
 }
 
 /** The call on one PR's red checks. */
 export type RedCall =
+  | { kind: RedKind.Changed; reason: string }
   | { kind: RedKind.Restart; pipelines: PipelineRef[]; faults: CiFault[] }
   | { kind: RedKind.Rerun; runs: string[] }
   | { kind: RedKind.Lead; reason: string }
@@ -1059,6 +1065,7 @@ export async function judgeRed(
   urls: readonly string[],
   prFiles: () => Promise<readonly string[] | null> = () => Promise.resolve(null),
   headFile: (path: string) => Promise<string | null> = () => Promise.resolve(null),
+  head?: string,
 ): Promise<RedCall> {
   const runs = urls.map((url) => actionsRun(url, repo))
   if (runs.length > 0 && runs.every((run) => run !== null)) {
@@ -1078,6 +1085,12 @@ export async function judgeRed(
     const pipeline = await ci.pipeline(ref)
     const where = pipelineAddress(url)
     if (!pipeline) return { kind: RedKind.Unread, reason: `Woodpecker could not read ${where}` }
+    if (head && pipeline.commit && pipeline.commit !== head) {
+      return { kind: RedKind.Changed, reason: `${where} belongs to a different head` }
+    }
+    if (head && [`pending`, `running`, `success`].includes(pipeline.status)) {
+      return { kind: RedKind.Changed, reason: `${where} is now ${pipeline.status}` }
+    }
     if (timedOut(pipeline)) {
       return lead(
         `${where} ran past its ${pipeline.timeout}-minute time limit, so it was not restarted`,
