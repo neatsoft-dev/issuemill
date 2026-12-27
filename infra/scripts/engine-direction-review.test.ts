@@ -8,7 +8,7 @@ import { PERMISSIONS } from "./engine-direction-review.ts"
 const NET_HOSTS =
   `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts)`
 
-Deno.test(`the engine:direction-review task reaches only the database and the hosts engine-net-hosts.ts names, writes only the runs folder and runs only systemctl, systemd-run, git, the two Claude launchers and gitleaks`, async () => {
+Deno.test(`the engine:direction-review task reaches only the database and the hosts engine-net-hosts.ts names, writes only the runs folder and runs only systemctl, systemd-run, git, gh, the two Claude launchers and gitleaks`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
@@ -23,7 +23,7 @@ Deno.test(`the engine:direction-review task reaches only the database and the ho
     `-N=$DB_HOST:$DB_PORT<net-hosts>`,
     `-R`,
     `-W=$HOME/.local/state/issuemill/runs`,
-    `--allow-run=systemctl,systemd-run,git,claude,claude-as,gitleaks`,
+    `--allow-run=systemctl,systemd-run,git,gh,claude,claude-as,gitleaks`,
   ])
   expect(words.at(-1)).toBe(`./infra/scripts/engine-direction-review.ts`)
 })

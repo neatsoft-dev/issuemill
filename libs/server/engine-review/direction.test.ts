@@ -87,6 +87,10 @@ function deps(facts: Facts = {}): { deps: DirectionDeps; calls: Calls } {
     deps: {
       oldEngineState: () => Promise.resolve(facts.oldState ?? `inactive\n`),
       deployRefusal: () => Promise.resolve(null),
+      project: (repo) =>
+        Promise.resolve(
+          repo === `acme/unknown` ? null : repo === `acme/new` ? `old` : repo.split(`/`)[1],
+        ),
       ownPause: () => Promise.resolve(facts.pause ?? null),
       groupHold: (cwd) => Promise.resolve(facts.groupHold?.[cwd] ?? null),
       lastDirectionReview: (cwd) => Promise.resolve(facts.lastReview?.[cwd] ?? null),
@@ -131,6 +135,30 @@ Deno.test(`never reviews a README, at the top or under clients/, nor a file in a
     `origin/main:directions/clients/globex.md`,
     `origin/main:directions/widgets.md`,
   ])
+})
+
+Deno.test(`an unregistered repository is skipped weekly and explained on a dry run`, async () => {
+  const { deps: d, calls } = deps({ tree: { "directions/new.md": direction(`acme/unknown`) } })
+  const weekly = await main([], d)
+  expect(weekly.code).toBe(0)
+  expect(weekly.text).toContain(`direction new: skipped: no registered project`)
+  const dry = await main([`--dry-run`, `new`], d)
+  expect(dry.code).toBe(1)
+  expect(dry.text).toContain(`no registered project`)
+  expect(calls.starts).toEqual([])
+  expect(calls.asks).toEqual([])
+  expect(calls.pushes).toEqual([])
+})
+
+Deno.test(`a dry run uses the registered checkout but keeps filing scoped to the named repositories`, async () => {
+  const { deps: d, calls } = deps({
+    tree: { "directions/new.md": direction(`acme/unknown, acme/new`) },
+  })
+  const result = await main([`--dry-run`, `new`], d)
+  expect(result.text).toContain(`new (old)`)
+  expect(calls.asks[0].cwd).toBe(`${ROOT}/old`)
+  expect(calls.asks[0].brief).toContain(`acme/new`)
+  expect(calls.asks[0].brief).not.toContain(`acme/old`)
 })
 
 Deno.test(`a product's file starts one read-only opus run in its repository's checkout, filing only there`, async () => {

@@ -304,7 +304,7 @@
       "description": "Runs the daily product review: for each project whose review is on, runs its checkout's deno task signals and starts one read run on its checkout's self-improve brief, unless a stop holds; --dry-run <project> prints what it would file instead (docs/engine-review.md)"
     },
     "engine:direction-review": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts) -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run,git,claude,claude-as,gitleaks ./infra/scripts/engine-direction-review.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts) -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run,git,gh,claude,claude-as,gitleaks ./infra/scripts/engine-direction-review.ts",
       "description": "Runs the weekly direction review: for each direction file in the memory repository, starts one read run that files the gaps as issues in the repositories the file names, unless a stop holds; --dry-run <file id> prints what it would file instead (docs/engine-direction-review.md)"
     },
     "engine:docs": {

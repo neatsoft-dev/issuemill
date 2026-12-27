@@ -39,6 +39,7 @@ Deno.test(`every engine unit that runs gh signs in from the token file, which ne
   const units = await ghUnits()
   // A unit that drops out of this list has stopped running gh.
   expect(units.map((unit) => unit.name)).toEqual([
+    `issuemill-engine-direction-review.service`,
     `issuemill-engine-dispatcher.service`,
     `issuemill-engine-docs.service`,
     `issuemill-engine-import.service`,

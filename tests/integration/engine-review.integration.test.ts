@@ -1,7 +1,7 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
-import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
+import { DEFAULT_ACCOUNT, REPO, RunMode } from "@domain/engine"
 import {
   DIRECTION_NAME,
   directionCli,
@@ -14,6 +14,8 @@ import {
   reviewReads,
   SIGNALS_BRIEF,
 } from "@server/engine-review/+lib.ts"
+import { ghCli } from "@server/engine-queue/+lib.ts"
+import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { start } from "@server/engine-runs/lifecycle.ts"
 import { runFiles, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
@@ -107,16 +109,18 @@ function review(
   })
 }
 
-/** The direction command on `sql` at {@link T0}, over one faked direction file, of `seed`. */
-function direction(sql: postgres.Sql) {
+/** The direction command on `sql` at {@link T0}, over one fake direction file. */
+function direction(sql: postgres.Sql, repo = `acme/seed`) {
   const git: Record<string, string> = {
     "ls-tree": `directions/seed.md\n`,
-    show: `repos: ${TEST_INSTALL.owner}/seed\n`,
+    show: `repos: ${repo}\n`,
   }
+  const github = fakeGh()
+  github.renames.set(`acme/old`, `acme/new`)
   return directionCli([], {
     oldEngineState: () => Promise.resolve(`inactive\n`),
     deployRefusal: () => Promise.resolve(null),
-    ...directionReads(sql, () => T0),
+    ...directionReads(sql, () => T0, ghCli(github.exec)),
     git: ([, , verb]) => Promise.resolve({ code: 0, text: git[verb] ?? `` }),
     readText: () => Promise.resolve(BRIEF),
     push: () => Promise.resolve({ sent: true, detail: `sent` }),
@@ -127,6 +131,40 @@ function direction(sql: postgres.Sql) {
   })
 }
 
+// #2653: the account belongs to the registered project even after a repository rename.
+for (
+  const [repo, project, folder] of [
+    [`acme/new`, `old`, `old`],
+    [REPO, `ringmaster`, `issuemill`],
+    [`acme/seed`, `seed`, `seed`],
+  ]
+) {
+  Deno.test(`the weekly review of ${repo} starts on ${project}'s account`, async () => {
+    await withSchema(async (sql) => {
+      await sql`INSERT INTO queue_projects (project, updated_at) VALUES (${project}, ${T0})
+        ON CONFLICT DO NOTHING`
+      await onAccount(sql, project, DEFAULT_ACCOUNT)
+      const result = await direction(sql, repo)
+      expect(result.text).toContain(`(${project}): started`)
+      expect(result.code).toBe(0)
+      expect(await sql`SELECT cwd, account FROM runs`).toEqual([
+        { cwd: `${TEST_INSTALL.codeRoot}/${folder}`, account: DEFAULT_ACCOUNT },
+      ])
+    })
+  })
+}
+
+Deno.test(`the weekly review skips a different owner's repository with the same name`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO queue_projects (project, updated_at) VALUES ('seed', ${T0})`
+    await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
+    const result = await direction(sql, `elsewhere/seed`)
+    expect(result.code).toBe(0)
+    expect(result.text).toContain(`skipped: no registered project`)
+    expect(await sql`SELECT id FROM runs`).toHaveLength(0)
+  })
+})
+
 /** What the review and the direction command answer at {@link T0}, and the names of all runs. */
 async function bothJobs(sql: postgres.Sql) {
   const texts = [(await review(sql, T0)).text, (await direction(sql)).text]
@@ -136,6 +174,7 @@ async function bothJobs(sql: postgres.Sql) {
 
 Deno.test(`the own pause stops the project review and the direction run, which start without it`, async () => {
   await withSchema(async (sql) => {
+    await sql`INSERT INTO queue_projects (project, updated_at) VALUES ('seed', ${T0})`
     await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
     await sql`INSERT INTO project_reviews (project, updated_by) VALUES (${`seed`}, 1)`
     await sql`INSERT INTO engine_pause (reason) VALUES ('paused by hand')`
@@ -150,6 +189,7 @@ Deno.test(`the own pause stops the project review and the direction run, which s
 
 Deno.test(`a group at its daily limit stops the project review and the direction run, which start below it`, async () => {
   await withSchema(async (sql) => {
+    await sql`INSERT INTO queue_projects (project, updated_at) VALUES ('seed', ${T0})`
     await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
     await sql`INSERT INTO project_reviews (project, updated_by) VALUES (${`seed`}, 1)`
     await sql`UPDATE group_daily_limits SET usd = 5`
@@ -211,7 +251,7 @@ Deno.test(`the last direction review counts only direction reviews in that check
   await withSchema(async (sql) => {
     await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
     await onAccount(sql, `ledger`, DEFAULT_ACCOUNT)
-    const { lastDirectionReview } = directionReads(sql, () => T0)
+    const { lastDirectionReview } = directionReads(sql, () => T0, ghCli(fakeGh().exec))
     const name = DIRECTION_NAME
     await run(sql, { at: new Date(T0.getTime() - HOUR) })
     await run(sql, { name, cwd: `${TEST_INSTALL.codeRoot}/ledger`, at: T0 })
@@ -226,7 +266,7 @@ Deno.test(`the last direction review counts only direction reviews in that check
 Deno.test(`the week's direction cost sums finished direction reviews' cost and running ones' budget, for 7 days`, async () => {
   await withSchema(async (sql) => {
     await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
-    const { weekCost } = directionReads(sql, () => T0)
+    const { weekCost } = directionReads(sql, () => T0, ghCli(fakeGh().exec))
     const name = DIRECTION_NAME
     expect(await weekCost()).toBe(0)
     await run(sql, {

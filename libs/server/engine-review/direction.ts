@@ -1,8 +1,8 @@
 /**
  * `deno task engine:direction-review`, the weekly direction review (docs/engine-direction-review.md).
  * The owner keeps a private direction file per product and per client in the memory repository,
- * under `directions/`. Each week this starts one read run per file, in the checkout of the first
- * repository the file names, on `direction-brief.md` with the file's text last, unless a stop
+ * under `directions/`. Each week this starts one read run per file, in the first registered
+ * checkout the file names, on `direction-brief.md` with the file's text last, unless a stop
  * holds. The run may file issues only in the repositories the file names. The direction text
  * reaches the brief and nothing else: not the start event, not this job's output.
  * `--dry-run <file id>` does the same with `claude` in the foreground and read-only tools,
@@ -12,9 +12,16 @@
  */
 import type postgres from "postgres"
 import { fromFileUrl } from "@std/path"
-import { RunMode } from "@domain/engine"
+import { isRepo, RunMode } from "@domain/engine"
 import { type } from "arktype"
-import { checkoutOf, install } from "@server/engine-settings/install.ts"
+import {
+  type GitHub,
+  projectOf,
+  registeredProjects,
+  repoAliases,
+} from "@server/engine-queue/+lib.ts"
+import { runProject } from "@server/engine-runs/harness.ts"
+import { checkoutOf, install, isOwnRef } from "@server/engine-settings/install.ts"
 import { memoryDir } from "@server/engine-report/+lib.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import {
@@ -75,6 +82,8 @@ export interface DirectionDeps extends
     | `push`
     | `now`
   > {
+  /** The registered project of a repository, including a renamed one. */
+  project(repo: string): Promise<string | null>
   /** When the newest direction review in `cwd` that did not fail or hit the usage limit started. */
   lastDirectionReview(cwd: string): Promise<Date | null>
   /** What the direction reviews of the last 7 days cost, a running one at its budget, in micros. */
@@ -83,13 +92,31 @@ export interface DirectionDeps extends
   git(args: string[]): Promise<CommandAnswer>
 }
 
-/** The direction review's database reads. */
+/** Resolve renamed repositories once per job, only when a name needs a GitHub lookup. */
 export function directionReads(
   sql: postgres.Sql,
   now: () => Date,
-): Pick<DirectionDeps, `ownPause` | `groupHold` | `lastDirectionReview` | `weekCost`> {
+  github: GitHub,
+): Pick<DirectionDeps, `project` | `ownPause` | `groupHold` | `lastDirectionReview` | `weekCost`> {
   const { ownPause, groupHold } = reviewReads(sql, now)
+  let registered: Set<string> | undefined
+  let aliases: Awaited<ReturnType<typeof repoAliases>> | undefined
   return {
+    project: async (repo) => {
+      registered ??= await registeredProjects(sql)
+      if (isRepo(repo)) {
+        const project = runProject(null, checkoutOf(repo))
+        return registered.has(project) ? project : null
+      }
+      // The queue canonicalizes issue refs. Only the repository part is used here.
+      const ref = `${repo}#1`
+      if (isOwnRef(ref) && registered.has(projectOf(ref))) return projectOf(ref)
+      aliases ??= await repoAliases(sql, github, [])
+      const canonical = aliases.canon(ref)
+      if (isOwnRef(canonical) && registered.has(projectOf(canonical))) return projectOf(canonical)
+      if (aliases.identified) throw new Error(`could not verify all repository names on GitHub`)
+      return null
+    },
     ownPause,
     groupHold,
     lastDirectionReview: (cwd) => lastRunOf(sql, sql`name = ${DIRECTION_NAME}`, cwd),
@@ -240,7 +267,8 @@ export function directionArgs(args: readonly string[]): DirectionArgs {
 
 /** A file ready to run, or why it cannot. */
 type Ready =
-  | { cwd: string; kind: DirectionKind; repos: string[]; brief: string }
+  | { project: string; cwd: string; kind: DirectionKind; repos: string[]; brief: string }
+  | { skipped: string }
   | { refused: string }
 
 /** The memory checkout's git, at the last known `origin/main`. */
@@ -268,19 +296,25 @@ async function prepare(deps: DirectionDeps, id: string, dry: boolean): Promise<R
   if (shown.code !== 0) return { refused: `git show exited ${shown.code}` }
   const repos = reposOf(shown.text)
   if (`refused` in repos) return repos
+  let project: string | null = null
   let cwd: string | undefined
   for (const repo of repos.filter((entry) => !entry.endsWith(`/*`))) {
-    if (await deps.exists(checkoutOf(repo))) {
-      cwd = checkoutOf(repo)
+    const name = await deps.project(repo)
+    if (!name) continue
+    project = name
+    const path = checkoutOf(project)
+    if (await deps.exists(path)) {
+      cwd = path
       break
     }
   }
+  if (!project) return { skipped: `no registered project for the repositories it names` }
   if (!cwd) return { refused: `no repository it names has a checkout in ${install().codeRoot}` }
   const procedure = await deps.readText(DIRECTION_BRIEF)
   if (procedure === null) return { refused: `no ${DIRECTION_BRIEF}` }
   const kind = id.startsWith(`clients/`) ? DirectionKind.Client : DirectionKind.Product
   const notes = { id, kind, date: day(deps.now()), repos, dry }
-  return { cwd, kind, repos, brief: directionBrief(procedure, notes, shown.text) }
+  return { project, cwd, kind, repos, brief: directionBrief(procedure, notes, shown.text) }
 }
 
 /**
@@ -302,9 +336,6 @@ async function fileStop(deps: DirectionDeps, cwd: string): Promise<string | null
   }
   return null
 }
-
-/** The last segment of a checkout's path: the project's name. */
-const projectOf = (cwd: string): string => cwd.slice(cwd.lastIndexOf(`/`) + 1)
 
 /** A direction run of file `id` in `cwd`. */
 export const directionInput = (
@@ -354,7 +385,11 @@ async function live(deps: DirectionDeps): Promise<CommandAnswer> {
       fault(`direction ${id}: refused: ${ready.refused}`)
       continue
     }
-    const at = `direction ${id} (${projectOf(ready.cwd)})`
+    if (`skipped` in ready) {
+      lines.push(`direction ${id}: skipped: ${ready.skipped}`)
+      continue
+    }
+    const at = `direction ${id} (${ready.project})`
     try {
       const why = await fileStop(deps, ready.cwd)
       if (why) {
@@ -382,12 +417,15 @@ async function dry(deps: DirectionDeps, id: string): Promise<CommandAnswer> {
   if (`refused` in ready) {
     return { code: 1, text: [...lines, `direction ${id}: refused: ${ready.refused}`].join(`\n`) }
   }
+  if (`skipped` in ready) {
+    return { code: 1, text: [...lines, `direction ${id}: ${ready.skipped}`].join(`\n`) }
+  }
   const answer = await deps.ask(directionDryArgs(), ready.brief, ready.cwd)
   return {
     code: answer.code === 0 ? 0 : 1,
     text: [
       ...lines,
-      `# Dry run of the direction review: ${id} (${projectOf(ready.cwd)}), ${day(deps.now())}`,
+      `# Dry run of the direction review: ${id} (${ready.project}), ${day(deps.now())}`,
       ``,
       answer.text.trim(),
     ].join(`\n`),

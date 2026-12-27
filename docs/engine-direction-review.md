@@ -27,8 +27,10 @@ repos: globex/*, acme/globex-app
 ---
 ```
 
-The run takes place in the main checkout (`<code root>/<repo>`) of the first `owner/repo` entry
-that has one. Its spend and account come from that project, as for the daily review.
+The first explicit repository with a registered project and a checkout supplies the run's
+checkout, account and spend limits. When a name is unfamiliar, the job uses the queue's
+[repository aliases](engine-queue.md#renamed-repositories) to match GitHub's current name to the
+registered project. The run may still file only in the repositories the file names.
 
 The job runs from the timer `issuemill-engine-direction-review.timer`, Monday at 06:00 local time.
 Install it once on the host, as
@@ -47,8 +49,9 @@ Install it once on the host, as
    date, the repositories filing is allowed in and the push command), and the file's text, last,
    under a heading that marks it as the owner's private data.
 
-A file with no `repos:` line, an empty one, an entry that is not `owner/repo` or `owner/*`, or no
-checkout for any repository it names is refused. So is a start the lifecycle refuses (no account,
+The weekly job reports a file with no registered project as skipped. Asking for a dry run of that
+file exits 1 and explains why. A missing or empty `repos:` line, a malformed entry or a registered
+project with no available checkout is a refusal. So is a start the lifecycle refuses (no account,
 say). Each prints one line and makes the job exit 1, after the other files had their turn.
 
 The job then sends the owner one [notice](engine-pushes.md), `Direction review could not start`,
@@ -159,4 +162,4 @@ cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:direction
 
 The task reaches only the database and the hosts `infra/scripts/engine-net-hosts.ts` names (the
 ntfy server and `ENGINE_WOODPECKER_URL`), writes only the runs folder and runs only `systemctl`,
-`systemd-run`, `git`, `claude`, `claude-as` and `gitleaks`.
+`systemd-run`, `git`, `gh` for repository names, `claude`, `claude-as` and `gitleaks`.
