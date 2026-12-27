@@ -73,6 +73,8 @@ Deno.test(`an issue half sent before the refusals migration mails nobody twice a
     await applyMigrations(sql, names.slice(at))
 
     expect(await sql`SELECT * FROM subscriber_sends`).toEqual(before)
+    const listed = async () => (await listAdminNewsletterSends(sql, `news`, 10))[0]
+    expect(await listed()).toMatchObject({ recipients: 4, sent: 2, failed: null })
 
     const tried: string[] = []
     const lines: string[] = []
@@ -122,7 +124,6 @@ Deno.test(`an issue half sent before the refusals migration mails nobody twice a
     await expect(run()).rejects.toThrow(`1 mail(s) not sent`)
     expect(tried.sort()).toEqual([`full@seed.test`, `gone@seed.test`])
     expect(lines).toContain(`Issue ${ISSUE}: 0 sent, 1 failed, 1 refused, 2 skipped`)
-    const listed = async () => (await listAdminNewsletterSends(sql, `news`, 10))[0]
     expect(await listed()).toMatchObject({ recipients: 4, sent: 2, failed: 2 })
 
     // A retry cut short after the relay refused the same address for good counts it once.
@@ -140,6 +141,13 @@ Deno.test(`an issue half sent before the refusals migration mails nobody twice a
     expect({ ...send }).toEqual({ sent: 3, failed: 0 })
     // The operator still sees the refused address, which the library's own count leaves out.
     expect(await listed()).toMatchObject({ recipients: 4, sent: 3, failed: 1 })
+
+    await sql`UPDATE subscriber_sends SET audience = NULL WHERE issue = ${ISSUE}`
+    expect(await listed()).toMatchObject({ recipients: null, sent: 3, failed: 1 })
+
+    // https://github.com/spy4x/issuemill/issues/2643 — a rebuilt audience can omit past deliveries.
+    await sql`UPDATE subscriber_sends SET audience = ${marks.slice(0, 2)} WHERE issue = ${ISSUE}`
+    expect(await listed()).toMatchObject({ recipients: 2, sent: 3, failed: 0 })
   } finally {
     await sql.end({ timeout: 5 })
     await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
