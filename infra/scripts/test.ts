@@ -617,7 +617,7 @@ export const GROUPS: TestGroup[] = [
   // Runs a copy of e2e-local.sh in a temp folder, with fake commands first on PATH.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`, `--allow-env=PATH`],
-    paths: [`tests/e2e-local-install.test.ts`],
+    paths: [`tests/e2e-local-install.test.ts`, `tests/linked-packages.test.ts`],
   },
   {
     flags: [

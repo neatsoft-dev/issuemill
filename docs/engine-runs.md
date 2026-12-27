@@ -989,7 +989,7 @@ Its fake `claude-as` sits behind the real [account shim](#inside-a-run), so the 
 too. The shim asks the database of its own checkout's `infra/envs/.env`, so the proof runs the
 engine from a stand-in checkout (`tests/engine-systemd/checkout.sh`): a temporary folder with links
 to the repository's other top-level entries. Its `infra` holds only copies of `infra/bin` and
-`infra/scripts`, and an env file naming the throwaway Postgres.
+`infra/scripts`, a link to `infra/vendor`, and an env file naming the throwaway Postgres.
 
 ## Next
 
