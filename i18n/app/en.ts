@@ -2935,6 +2935,7 @@ export default {
   "SessionKind.interactive": "Interactive",
   "SessionKind.headless": "Headless",
   "SessionKind.subagent": "Subagents",
+  "SessionKind.docs": "Nightly docs check",
   "Spend.title": "Spend",
   "Spend.subtitle": "What sessions cost, by day and by project",
   "Spend.keyFigures": "Today and recent weeks",

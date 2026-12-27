@@ -291,6 +291,7 @@ const KIND_NAMES: Record<string, string> = {
   interactive: `SessionKind.interactive`,
   headless: `SessionKind.headless`,
   subagent: `SessionKind.subagent`,
+  docs: `SessionKind.docs`,
 }
 
 /** The known kinds of session, in the order the spend charts list them. */

@@ -3280,6 +3280,7 @@ export default {
   "SessionKind.interactive": "Интерактивные",
   "SessionKind.headless": "Фоновые",
   "SessionKind.subagent": "Субагенты",
+  "SessionKind.docs": "Ночная проверка документации",
   "Spend.title": "Расходы",
   "Spend.subtitle": "Сколько стоят сессии, по дням и проектам",
   "Spend.keyFigures": "Сегодня и последние недели",

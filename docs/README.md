@@ -57,6 +57,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   the briefs that show them, and the daily retro run.
 - [The daily product review](engine-review.md): the per-project switch and the morning job that
   runs each product's own self-improving review (Seed's signals and brief).
+- [The nightly docs check](engine-docs.md): the job that corrects the documentation and comments of
+  the day's merged pull requests, what it may change and its limits.
 - [The weekly direction review](engine-direction-review.md): the Monday job that checks each
   product and client against the owner's private direction file and files the gaps as issues.
 - [Engine waiting](engine-waiting.md): what waits on the owner on GitHub, read by the tick every

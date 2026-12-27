@@ -267,6 +267,8 @@ export async function recover(
       -- Only the batch lane can bind a reader result to the reviewed source heads.
       AND NOT (r.mode = ${RunMode.Read} AND r.issue IS NULL
         AND r.name ~ ${BATCH_NAME.source})
+      -- The nightly docs job repeats its own failed runs.
+      AND NOT EXISTS (SELECT 1 FROM docs_runs WHERE id = r.id)
       AND NOT EXISTS (SELECT 1 FROM recovery_claims WHERE key = 'run:' || r.id)
       AND NOT EXISTS (SELECT 1 FROM asks WHERE (run_id = r.id OR issue = r.issue)
         AND closed_at IS NULL AND answered_at IS NULL)

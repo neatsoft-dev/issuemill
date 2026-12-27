@@ -37,9 +37,10 @@ async function ghUnits(): Promise<{ name: string; text: string }[]> {
 
 Deno.test(`every engine unit that runs gh signs in from the token file, which needs no login keyring`, async () => {
   const units = await ghUnits()
-  // The four the issue names: a unit that drops out of this list has stopped running gh.
+  // A unit that drops out of this list has stopped running gh.
   expect(units.map((unit) => unit.name)).toEqual([
     `issuemill-engine-dispatcher.service`,
+    `issuemill-engine-docs.service`,
     `issuemill-engine-import.service`,
     `issuemill-engine-report.service`,
     `issuemill-engine-update.service`,

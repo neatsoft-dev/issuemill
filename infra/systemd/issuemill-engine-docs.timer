@@ -1,0 +1,11 @@
+# Runs a pass of the nightly docs check every 10 minutes from 02:00 to 08:50 local time, before the
+# 09:00 digest. One pass starts at most two runs, and a later pass publishes what they corrected.
+# A night the machine was off needs no catching up here: the next night covers it.
+[Unit]
+Description=Issuemill (next): the nightly docs check, 02:00 to 08:50
+
+[Timer]
+OnCalendar=*-*-* 02..08:00/10
+
+[Install]
+WantedBy=timers.target

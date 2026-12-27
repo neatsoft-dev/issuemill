@@ -1,0 +1,377 @@
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { codeProject, setInstall } from "@server/engine-settings/install.ts"
+import { expect } from "@std/expect"
+import { dirname, join } from "@std/path"
+import { runCommand } from "@spy4x/platform/server/run-command"
+import { runtimeScratchFiles, type ScratchRun } from "@server/engine-queue/scratch-tree.ts"
+import { copyDir, docsGit, hasOwnOrigin, type OpenDocs } from "./publish.ts"
+
+/**
+ * The copy and the push of a docs run (`publish.ts`), on real git in a temporary home with a bare
+ * `origin`. `deno` is faked. Needs `--allow-read --allow-write --allow-run=git,timeout`
+ * (`infra/scripts/test.ts`).
+ */
+
+const REPO = `acme/shop`
+const IDENTITY = [
+  ...[`-c`, `user.name=Test`, `-c`, `user.email=test@example.com`],
+  ...[`-c`, `commit.gpgsign=false`],
+]
+
+async function git(dir: string, ...args: string[]): Promise<string> {
+  const out = await runCommand([`git`, `-C`, dir, ...IDENTITY, ...args])
+  if (!out.success) throw new Error(`git ${args.join(` `)}: ${out.stderr}`)
+  return out.stdout.trim()
+}
+
+type Files = Record<string, string | null>
+
+/** A checkout of `shop` whose `main` holds a guide and a module, and a bare `origin`. */
+async function withRig(
+  test: (made: Awaited<ReturnType<typeof rig>>) => Promise<void>,
+): Promise<void> {
+  const made = await rig()
+  try {
+    await test(made)
+  } finally {
+    await Deno.remove(made.home, { recursive: true })
+  }
+}
+
+async function rig() {
+  const home = await Deno.makeTempDir()
+  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `code`) })
+  const main = join(home, `code`, `shop`)
+  const bare = join(home, `origin.git`)
+  await Deno.mkdir(main, { recursive: true })
+  await git(home, `init`, `-q`, `--bare`, `-b`, `main`, bare)
+  await git(main, `init`, `-q`, `-b`, `main`)
+  await git(main, `remote`, `add`, `origin`, bare)
+  /** Writes `files` in `dir`; null deletes. */
+  const write = async (dir: string, files: Files) => {
+    for (const [path, text] of Object.entries(files)) {
+      const file = join(dir, path)
+      await Deno.mkdir(dirname(file), { recursive: true })
+      if (text === null) await Deno.remove(file)
+      else await Deno.writeTextFile(file, text)
+    }
+  }
+  const onMain = async (files: Files) => {
+    await write(main, files)
+    await git(main, `add`, `-A`)
+    await git(main, `commit`, `-q`, `-m`, `change`)
+    await git(main, `push`, `-q`, `origin`, `main`)
+    return await git(main, `rev-parse`, `HEAD`)
+  }
+  const first = await onMain({
+    "docs/guide.md": `# Guide\n\nThe the shop opens at nine.\n`,
+    "src/shop.ts": `// Opens the the shop.\nexport const open = 9\n`,
+  })
+  const own = `git@github.com:acme/shop.git`
+  const origin = { fetch: own, push: own, readable: true, pushInTree: null as string | null }
+  const run: ScratchRun = (argv, options) => {
+    if (argv.includes(`deno`)) {
+      return Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` })
+    }
+    if (argv.includes(`get-url`)) {
+      const inTree = argv[2] !== main
+      const push = inTree ? origin.pushInTree ?? origin.push : origin.push
+      const stdout = `${argv.includes(`--push`) ? push : origin.fetch}\n`
+      return Promise.resolve({ success: origin.readable, code: 0, stdout, stderr: `` })
+    }
+    if (argv[0] !== `git`) return runCommand(argv, options)
+    return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
+  }
+  let clean = true
+  const docs = docsGit(
+    { run, files: runtimeScratchFiles, home },
+    () => Promise.resolve(clean),
+  )
+  return {
+    home,
+    first,
+    onMain,
+    docs,
+    origin,
+    refuseScan: () => void (clean = false),
+    /** Copies for run `id`, edits the copy, and publishes. */
+    async night(id: string, edits: Files, open: OpenDocs | null = null) {
+      const copy = await docs.copy(id, REPO, open, `material`)
+      await write(copy.dir, edits)
+      return await docs.publish(id, REPO, copy.tree, open)
+    },
+    edit: (id: string, edits: Files) => write(copyDir(id, REPO), edits),
+    /** `path` on origin's `branch`. */
+    at: (branch: string, path: string) => git(bare, `show`, `${branch}:${path}`),
+    branches: async () =>
+      (await git(bare, `branch`, `--format=%(refname:short)`)).split(`\n`).filter(Boolean),
+    /** The files a pull request of `branch` would change. */
+    changed: async (branch: string) =>
+      (await git(bare, `diff`, `--name-only`, `main...${branch}`)).split(`\n`).filter(Boolean),
+    refs: () => git(main, `for-each-ref`, `--format=%(refname)`, `refs/ringmaster-next`),
+  }
+}
+
+const GUIDE = `# Guide\n\nThe shop opens at nine.\n`
+
+Deno.test(`a run's copy is the plain files of main and the material, with no git in it`, async () => {
+  await withRig(async ({ docs, first }) => {
+    const copy = await docs.copy(`n1`, REPO, null, `read this`)
+    expect(copy).toEqual({ dir: copyDir(`n1`, REPO), tree: first })
+    const names = (await runtimeScratchFiles.readDir(copy.dir)).map(({ name }) => name).sort()
+    expect(names).toEqual([`.docs-run`, `docs`, `src`])
+    expect(await Deno.readTextFile(join(copy.dir, `.docs-run/material.md`))).toBe(`read this`)
+    await docs.drop(`n1`, REPO)
+    expect(await runtimeScratchFiles.readDir(copy.dir)).toEqual([])
+  })
+})
+
+Deno.test(`corrected documentation and comments are pushed to a branch of the run's own`, async () => {
+  await withRig(async ({ night, at, changed, refs }) => {
+    const done = await night(`n1`, {
+      "docs/guide.md": GUIDE,
+      "src/shop.ts": `// Opens the shop.\nexport const open = 9\n`,
+    })
+    expect(done).toEqual({
+      head: expect.stringMatching(/^[0-9a-f]{40}$/),
+      branch: `docs/nightly-n1`,
+      files: [`docs/guide.md`, `src/shop.ts`],
+      leftOut: [],
+    })
+    expect(await at(`docs/nightly-n1`, `docs/guide.md`)).toBe(GUIDE.trim())
+    expect(await changed(`docs/nightly-n1`)).toEqual([`docs/guide.md`, `src/shop.ts`])
+    expect(await refs()).toBe(``)
+  })
+})
+
+Deno.test(`a file whose code changed, a new file and a deleted one are left out and named`, async () => {
+  await withRig(async ({ night, changed }) => {
+    const done = await night(`n1`, {
+      "docs/guide.md": GUIDE,
+      "src/shop.ts": `// Opens the shop.\nexport const open = 10\n`,
+      "docs/new.md": `# New\n`,
+    })
+    expect(done.files).toEqual([`docs/guide.md`])
+    expect(done.leftOut).toEqual([expect.stringMatching(/^src\/shop\.ts /)])
+    expect(await changed(`docs/nightly-n1`)).toEqual([`docs/guide.md`])
+  })
+  await withRig(async ({ night, branches }) => {
+    const done = await night(`n1`, { "docs/guide.md": null })
+    expect(done).toMatchObject({ head: null, files: [] })
+    expect(done.leftOut).toEqual([`docs/guide.md is added, deleted or changed in kind`])
+    expect(await branches()).toEqual([`main`])
+  })
+})
+
+Deno.test(`a run that corrected nothing pushes nothing`, async () => {
+  await withRig(async ({ night, branches }) => {
+    expect(await night(`n1`, {})).toMatchObject({ head: null, files: [], leftOut: [] })
+    expect(await branches()).toEqual([`main`])
+  })
+})
+
+Deno.test(`changes the secret scan refuses are not pushed`, async () => {
+  await withRig(async ({ night, refuseScan, branches }) => {
+    refuseScan()
+    await expect(night(`n1`, { "docs/guide.md": GUIDE })).rejects.toThrow(/secret scan/)
+    expect(await branches()).toEqual([`main`])
+  })
+})
+
+Deno.test(`the open pull request is corrected on its own branch, with main merged in`, async () => {
+  await withRig(async ({ night, onMain, at, branches, changed }) => {
+    const { head, branch } = await night(`n1`, { "docs/guide.md": GUIDE })
+    await onMain({ "docs/other.md": `The the second page.\n` })
+    const open = { branch, head: head! }
+    const next = await night(`n2`, { "docs/other.md": `The second page.\n` }, open)
+    expect(next).toMatchObject({ branch, files: [`docs/other.md`] })
+    expect(await branches()).toEqual([branch, `main`])
+    expect(await changed(branch)).toEqual([`docs/guide.md`, `docs/other.md`])
+    expect(await at(branch, `docs/guide.md`)).toBe(GUIDE.trim())
+  })
+})
+
+Deno.test(`where main and the open pull request changed the same place, main wins`, async () => {
+  await withRig(async ({ night, onMain, at, changed }) => {
+    const { head, branch } = await night(`n1`, {
+      "docs/guide.md": GUIDE,
+      "src/shop.ts": `// Opens the shop.\nexport const open = 9\n`,
+    })
+    await onMain({
+      "docs/guide.md": `# Guide\n\nThe shop opens at ten.\n`,
+      "src/shop.ts": null,
+    })
+    const next = await night(`n2`, {}, { branch, head: head! })
+    expect(next).toMatchObject({ files: [], head: expect.any(String) })
+    expect(await at(branch, `docs/guide.md`)).toBe(`# Guide\n\nThe shop opens at ten.`)
+    expect(await changed(branch)).toEqual([])
+  })
+})
+
+Deno.test(`a branch that holds anything but documentation is not pushed to`, async () => {
+  await withRig(async ({ home, night, docs, edit }) => {
+    const { branch } = await night(`n1`, { "docs/guide.md": GUIDE })
+    const checkout = join(home, `code`, `shop`)
+    await git(checkout, `fetch`, `-q`, `origin`, branch)
+    await git(checkout, `checkout`, `-q`, `--detach`, `FETCH_HEAD`)
+    await Deno.writeTextFile(join(checkout, `src/shop.ts`), `export const open = 0\n`)
+    await git(checkout, `commit`, `-q`, `-a`, `-m`, `code`)
+    await git(checkout, `push`, `-q`, `origin`, `HEAD:${branch}`)
+    const head = await git(checkout, `rev-parse`, `HEAD`)
+    const copy = await docs.copy(`n2`, REPO, { branch, head }, ``)
+    await edit(`n2`, { "docs/guide.md": `# Guide\n\nThe shop opens early.\n` })
+    await expect(docs.publish(`n2`, REPO, copy.tree, { branch, head }))
+      .rejects.toThrow(/not pushed: src\/shop\.ts/)
+    expect(await git(checkout, `ls-remote`, `origin`, `refs/heads/${branch}`)).toContain(head)
+  })
+})
+
+Deno.test(`a branch that moved while the run worked is not overwritten`, async () => {
+  await withRig(async ({ night, docs, edit }) => {
+    const { head, branch } = await night(`n1`, { "docs/guide.md": GUIDE })
+    const open = { branch, head: head! }
+    const copy = await docs.copy(`n2`, REPO, open, ``)
+    await night(`n3`, { "src/shop.ts": `// Opens the shop.\nexport const open = 9\n` }, open)
+    await edit(`n2`, { "docs/guide.md": `# Guide\n\nThe shop opens early.\n` })
+    await expect(docs.publish(`n2`, REPO, copy.tree, open)).rejects.toThrow(/pushing/)
+  })
+})
+
+Deno.test(`a pull request that merged while the run worked gets a new branch from main`, async () => {
+  await withRig(async ({ night, onMain, docs, edit, changed, at }) => {
+    const { head, branch } = await night(`n1`, { "docs/guide.md": GUIDE })
+    const copy = await docs.copy(`n2`, REPO, { branch, head: head! }, ``)
+    await onMain({ "docs/guide.md": GUIDE })
+    await edit(`n2`, { "src/shop.ts": `// Opens the shop.\nexport const open = 9\n` })
+    const done = await docs.publish(`n2`, REPO, copy.tree, null)
+    expect(await changed(done.branch)).toEqual([`src/shop.ts`])
+    expect(await at(done.branch, `docs/guide.md`)).toBe(GUIDE.trim())
+  })
+})
+
+Deno.test(`a review gets the pull request's files and its diff`, async () => {
+  await withRig(async ({ night, docs }) => {
+    const { head, branch } = await night(`n1`, { "docs/guide.md": GUIDE })
+    const copy = await docs.copyForReview(`n2`, REPO, { branch, head: head! })
+    expect(copy.tree).toBe(head)
+    expect(await Deno.readTextFile(join(copy.dir, `docs/guide.md`))).toBe(GUIDE)
+    expect(await Deno.readTextFile(join(copy.dir, `.docs-run/changes.diff`)))
+      .toContain(`-The the shop opens at nine.\n+The shop opens at nine.`)
+  })
+})
+
+Deno.test(`a pull request on a branch of another name is never touched`, async () => {
+  await withRig(async ({ docs, first }) => {
+    const open = { branch: `feat/mine`, head: first }
+    await expect((async () => await docs.copy(`n1`, REPO, open, ``))())
+      .rejects.toThrow(/someone else/)
+  })
+})
+
+Deno.test(`a checkout counts as the repository's own only when its origin is that GitHub repository`, async () => {
+  const origin = (stdout: string, success = true): ScratchRun => () =>
+    Promise.resolve({ success, code: success ? 0 : 1, stdout: `${stdout}\n`, stderr: `` })
+  const own = [
+    `git@github.com:acme/shop.git`,
+    `git@github.com:Acme/Shop`,
+    `https://github.com/acme/shop.git`,
+    `ssh://git@github.com/acme/shop`,
+  ]
+  for (const url of own) expect([url, await hasOwnOrigin(origin(url), REPO)]).toEqual([url, true])
+  const foreign = [
+    `git@github.com:other/shop.git`,
+    `https://github.com/acme/shop-two`,
+    `git@elsewhere.example:acme/shop.git`,
+    `https://github.com.example/acme/shop`,
+    `/srv/acme/shop`,
+    `git@github.com:acme/shop.git\ngit@github.com:other/shop.git`,
+    ``,
+  ]
+  for (const url of foreign) {
+    expect([url, await hasOwnOrigin(origin(url), REPO)]).toEqual([url, false])
+  }
+  expect(await hasOwnOrigin(origin(`git@github.com:acme/shop.git`, false), REPO)).toBeNull()
+  expect(await hasOwnOrigin(() => Promise.reject(new Error(`no git`)), REPO)).toBeNull()
+})
+
+Deno.test(`nothing is copied or pushed while the origin is another repository or cannot be read`, async () => {
+  const other = `git@github.com:other/shop.git`
+  for (const wrong of [{ fetch: other }, { push: other }, { readable: false }]) {
+    await withRig(async ({ docs, edit, origin, branches }) => {
+      const copy = await docs.copy(`n1`, REPO, null, ``)
+      await edit(`n1`, { "docs/guide.md": GUIDE })
+      Object.assign(origin, wrong)
+      await expect(docs.publish(`n1`, REPO, copy.tree, null)).rejects.toThrow(/origin/)
+      await expect(docs.copy(`n2`, REPO, null, ``)).rejects.toThrow(/origin/)
+      expect(await branches()).toEqual([`main`])
+    })
+  }
+})
+
+Deno.test(`nothing is pushed when only the worktree's own git settings name another repository`, async () => {
+  await withRig(async ({ docs, edit, origin, branches }) => {
+    const copy = await docs.copy(`n1`, REPO, null, ``)
+    await edit(`n1`, { "docs/guide.md": GUIDE })
+    // Settings may change while the last word is asked for, so the check comes after it.
+    const lastWord = () => {
+      origin.pushInTree = `git@github.com:other/shop.git`
+      return Promise.resolve()
+    }
+    await expect(docs.publish(`n1`, REPO, copy.tree, null, lastWord)).rejects.toThrow(/origin/)
+    expect(await branches()).toEqual([`main`])
+  })
+})
+
+Deno.test(`a document that main tells agents to follow is left out, and never pushed`, async () => {
+  await withRig(async ({ home, night, onMain, docs, at }) => {
+    await onMain({
+      "docs/steps.md": `The the steps.\n`,
+      "docs/own.md": `The the page.\n`,
+      "docs/a-b.md": `The the names.\n`,
+      "AGENTS.md": `Follow [the steps](docs/steps.md) and [the names](docs/a%2Db.md).\n`,
+      "README.md": `See docs/own.md.\n`,
+    })
+    const done = await night(`n1`, {
+      "docs/steps.md": `The steps.\n`,
+      "docs/a-b.md": `The names.\n`,
+      "docs/own.md": `The page.\n`,
+    })
+    expect(done.files).toEqual([`docs/own.md`])
+    expect(done.leftOut).toEqual([
+      expect.stringMatching(/^docs\/a-b\.md .*agents/),
+      expect.stringMatching(/^docs\/steps\.md .*agents/),
+    ])
+    expect(await at(done.branch, `docs/steps.md`)).toBe(`The the steps.`)
+
+    const checkout = join(home, `code`, `shop`)
+    await git(checkout, `fetch`, `-q`, `origin`, done.branch)
+    await git(checkout, `checkout`, `-q`, `--detach`, `FETCH_HEAD`)
+    await Deno.writeTextFile(join(checkout, `docs/steps.md`), `Other steps.\n`)
+    await git(checkout, `commit`, `-q`, `-a`, `-m`, `steps`)
+    await git(checkout, `push`, `-q`, `origin`, `HEAD:${done.branch}`)
+    const open = { branch: done.branch, head: await git(checkout, `rev-parse`, `HEAD`) }
+    const copy = await docs.copy(`n2`, REPO, open, ``)
+    await Deno.writeTextFile(join(copy.dir, `docs/own.md`), `A page.\n`)
+    await expect(docs.publish(`n2`, REPO, copy.tree, open))
+      .rejects.toThrow(/not pushed: docs\/steps\.md/)
+  })
+})
+
+Deno.test(`the last word before the push can still stop it, and is not asked without one`, async () => {
+  await withRig(async ({ docs, edit, branches }) => {
+    let asked = 0
+    const stop = () => (asked++, Promise.reject(new Error(`merged meanwhile`)))
+    const copy = await docs.copy(`n1`, REPO, null, ``)
+    expect((await docs.publish(`n1`, REPO, copy.tree, null, stop)).head).toBeNull()
+    expect(asked).toBe(0)
+    await edit(`n1`, { "docs/guide.md": GUIDE })
+    await expect(docs.publish(`n1`, REPO, copy.tree, null, stop))
+      .rejects.toThrow(/merged meanwhile/)
+    expect(asked).toBe(1)
+    expect(await branches()).toEqual([`main`])
+  })
+})
+
+Deno.test(`a copy counts as work of its repository, so its account and limits hold`, () => {
+  expect(codeProject(null, copyDir(`n1`, REPO))).toBe(`shop`)
+})

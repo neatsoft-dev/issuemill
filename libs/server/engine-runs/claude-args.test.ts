@@ -52,6 +52,38 @@ Deno.test(`a read run is refused the write tools, every .env file, the age key's
   ])
 })
 
+Deno.test(`only a read run whose one edit rule is its own folder may edit, and nothing else is lifted`, () => {
+  const refused = (allow: string[], mode = RunMode.Read) => {
+    const args = claudeArgs({ ...RUN, allow, mode }, FLAG, MESSAGES, null)
+    return args.slice(args.indexOf(`--disallowedTools`) + 1)
+  }
+  expect(refused([`Read(./**)`, `Edit(./**)`]))
+    .toEqual(READ_RUN_REFUSED.map((rule) => rule === `Edit` ? `Edit(**/.*)` : rule))
+  for (const rule of [`Edit`, `Edit(//**)`, `Edit(~/**)`, `Edit(../**)`, `Write(./**)`]) {
+    expect(refused([rule])).toEqual([...READ_RUN_REFUSED])
+    if (rule.startsWith(`Edit`)) {
+      expect(refused([`Edit(./**)`, rule])).toEqual([...READ_RUN_REFUSED])
+    }
+  }
+  expect(refused([`Edit(./**)`], RunMode.Plan)).toEqual([...READ_RUN_REFUSED])
+})
+
+Deno.test(`a run held to its own folder gets only those tools, and nothing of the machine's own settings`, () => {
+  const args = (allow: string[], mode = RunMode.Read) =>
+    claudeArgs({ ...RUN, allow, mode }, FLAG, MESSAGES, null)
+  const writing = args([`Read(./**)`, `Grep(./**)`, `Glob(./**)`, `Edit(./**)`])
+  expect(after(writing, `--tools`)).toBe(`Read,Grep,Glob,Edit`)
+  expect(after(writing, `--setting-sources`)).toBe(``)
+  expect(writing).toContain(`--strict-mcp-config`)
+  expect(after(args([`Read(./**)`]), `--tools`)).toBe(`Read`)
+  for (const allow of [[], [`Read(./**)`, `Bash(gh pr view:*)`], [`Read`], [`Write(./**)`]]) {
+    for (const flag of [`--tools`, `--setting-sources`, `--strict-mcp-config`]) {
+      expect(args(allow)).not.toContain(flag)
+    }
+  }
+  expect(args([`Read(./**)`], RunMode.Write)).not.toContain(`--setting-sources`)
+})
+
 Deno.test(`a read run allowed to fetch one host also gets the hook that holds it there, and no other run does`, () => {
   const allow = [`Read(./**)`, `WebFetch(domain:example.com)`]
   const plain = hookSettings(FLAG, MESSAGES)

@@ -6,7 +6,7 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { zonedDateTime } from "@spy4x/time/tz"
-import { readDailyIn } from "@server/engine-overview/daily.ts"
+import { readDailyIn, readSessionSpend } from "@server/engine-overview/daily.ts"
 import { viewDaily } from "./daily-spend.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 import { migratedSchema } from "./migrated-schema.ts"
@@ -200,6 +200,23 @@ Deno.test(`the daily spend of inserted calls equals v_daily_spend`, async () => 
     const { kinds } = await readDailyIn(sql, DAYS)
     expect(Object.keys(kinds).sort()).toEqual([`headless`, `interactive`, `subagent`])
     await expectParity(sql)
+  })
+})
+
+Deno.test(`a nightly docs run is a kind of its own in the daily spend`, async () => {
+  await withSchema(async (sql) => {
+    const { headless } = await seed(sql)
+    const before = (await readDailyIn(sql, DAYS)).kinds
+    await sql`INSERT INTO docs_runs (id, project, kind, state, merged_until, created_at)
+      VALUES (${headless}, 'shop', 1, 1, now(), now())`
+    expect((await readDailyIn(sql, DAYS)).kinds).toEqual({
+      interactive: before.interactive,
+      subagent: before.subagent,
+      docs: before.headless,
+    })
+    await sql`UPDATE engine_sessions SET started_at = ${at(DAYS[0], `08:00`)}`
+    const sessions = await readSessionSpend(sql, { since: at(DAYS[0], `00:00`), until: null })
+    expect(sessions.map(({ kind }) => kind).sort()).toEqual([`docs`, `interactive`, `subagent`])
   })
 })
 

@@ -3174,6 +3174,7 @@ export default {
   "SessionKind.interactive": "Interactivas",
   "SessionKind.headless": "En segundo plano",
   "SessionKind.subagent": "Subagentes",
+  "SessionKind.docs": "Revisión nocturna de la documentación",
   "Spend.title": "Gasto",
   "Spend.subtitle": "Lo que cuestan las sesiones, por día y por proyecto",
   "Spend.keyFigures": "Hoy y las últimas semanas",

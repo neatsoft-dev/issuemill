@@ -3749,6 +3749,31 @@ Deno.test(`recovery rechecks owner requests, and repairs still run when that thr
   })
 })
 
+Deno.test(`recovery leaves a failed nightly docs run to its own job`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const [docs, other] = [uuidV7(), uuidV7()]
+    await runRow(sql, docs, RunStatus.Failed)
+    await runRow(sql, other, RunStatus.Failed)
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop'`
+    await sql`INSERT INTO docs_runs (id, project, kind, state, merged_until, created_at, ended_at)
+      VALUES (${docs}, 'shop', 1, 3, ${NOW}, ${NOW}, ${NOW})`
+    const starts: string[] = []
+    const { deps } = starter(sql, (input) => {
+      starts.push(input.name)
+      return Promise.resolve()
+    })
+    await recover(
+      { ...tickDeps(sql, NOW), github: ghCli(shopGh().exec) },
+      deps,
+      { why: () => Promise.resolve(null), take: () => {} },
+      startRoom(sql, deps),
+      new AbortController().signal,
+    )
+    expect(starts).toEqual([`diagnose ${other}`])
+  })
+})
+
 Deno.test(`recovery holds a PR for every issue it closes or was built for`, async () => {
   const closes = (...refs: [string, number][]) => ({
     closingIssuesReferences: refs.map(([name, number]) => ({

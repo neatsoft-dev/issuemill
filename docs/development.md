@@ -35,6 +35,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:facts`               | Runs a PR's Facts commands from the lead's local file at its head and rewrites its body's Facts block, refusing an unbacked or stale claim ([guide](engine-runs.md#facts)) |
 | `engine:experiment` | Scans one experiment log entry with gitleaks and lands it by pull request in the memory repository ([guide](engine-lessons.md#engineexperiment)) |
 | `engine:review` | Runs the daily product review for enabled projects using their signals and review briefs ([guide](engine-review.md)) |
+| `engine:docs` | Runs one pass of the nightly docs check, which corrects the documentation and comments of merged pull requests ([guide](engine-docs.md)) |
 | `engine:direction-review` | Starts weekly reviews of direction files to file issues for gaps in the projects they name ([guide](engine-direction-review.md)) |
 | `engine:chat` | Starts runs to answer pending questions, up to two at once. Use `--once` for one pass ([guide](homelab-engine-jobs.md#the-chat-starter)) |
 | `engine:retro`               | The daily retro: expires lessons, then starts one read-only retro run unless a stop holds ([guide](engine-lessons.md#engineretro)) |

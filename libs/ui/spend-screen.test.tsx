@@ -347,6 +347,12 @@ describe(`Spend's month`, () => {
     expect(daily).not.toContain(`Interactive`)
   })
 
+  it(`names the nightly docs runs as a kind of their own`, async () => {
+    const kinds = { ...SPEND.daily.kinds, docs: [0, 4_000_000, 0] }
+    await mount({ spend: { ...SPEND, daily: { days: DAYS, kinds } } })
+    expect(text(`spend-daily`)).toContain(`Nightly docs check`)
+  })
+
   it(`names the chart for the month and keeps its numbers in a closed table`, async () => {
     await mount()
     const chart = one(`spend-daily`)!.querySelector(`[aria-label]`)

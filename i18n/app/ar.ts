@@ -3383,6 +3383,7 @@ export default {
   "SessionKind.interactive": "تفاعلية",
   "SessionKind.headless": "تلقائية",
   "SessionKind.subagent": "الوكلاء الفرعيون",
+  "SessionKind.docs": "الفحص الليلي للوثائق",
   "Spend.title": "الإنفاق",
   "Spend.subtitle": "تكلفة الجلسات، حسب اليوم وحسب المشروع",
   "Spend.keyFigures": "اليوم والأسابيع الأخيرة",

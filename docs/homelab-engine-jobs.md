@@ -1,9 +1,10 @@
 # Run the engine's jobs on the homelab
 
-Install the new engine's seven jobs on the owner's workstation: the dispatcher, the daily report,
-the daily retro, the daily product review, the weekly numbers issue, the chat starter and the
+Install the new engine's eight jobs on the owner's workstation: the dispatcher, the daily report,
+the daily retro, the daily product review, the nightly docs check, the weekly numbers issue, the chat starter and the
 engine update. The report stores the daily digest and pushes nothing; the retro starts one read-only run a day; the
-review starts one read-only run a day for each product whose review is on; the numbers issue asks
+review starts one read-only run a day for each product whose review is on; the docs check corrects
+the documentation of the day's merged pull requests each night; the numbers issue asks
 each week for the website's numbers to be refreshed; the chat starter starts a read-only run for
 each question the owner asks; the dispatcher starts runs only for a project off shadow mode.
 
@@ -15,7 +16,8 @@ each question the owner asks; the dispatcher starts runs only for a project off 
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror)). The retro and the review
   read `engine_runs` for a group's spend today. The numbers issue, the chat starter and the engine
   update read none of them;
-- `gh` signed in for this user, for the dispatcher, the daily report and the numbers issue, and
+- `gh` signed in for this user, for the dispatcher, the daily report, the nightly docs check and the numbers
+  issue, and
   its token in a file for the time before login ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
 - `claude-as` and `claude` in `~/.local/bin`, for the lead runs the dispatcher starts, its usage reading, the
@@ -61,7 +63,8 @@ journal (`journalctl --user -u 'issuemill-engine-failed@*'`). A job linked by ha
 
 `gh` keeps its token in the login keyring, which stays locked after a reboot until the owner logs
 in, so before that every `gh` call of a unit gets `HTTP 401`. The units that run `gh` (the
-dispatcher, the engine update, the transcript import, the daily report and the numbers issue) read
+dispatcher, the engine update, the transcript import, the daily report, the nightly docs check and
+the numbers issue) read
 `GH_TOKEN` from `~/.config/issuemill/github.env` instead. Without the file they fall back to
 the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`.
 
@@ -358,6 +361,42 @@ systemctl --user status issuemill-engine-review.service --no-pager
 
 To stop it, `systemctl --user disable --now issuemill-engine-review.timer`, or turn a
 project's review off on its page.
+
+## The nightly docs check
+
+A systemd user timer runs the nightly docs check every 10 minutes from 02:00 to 08:50
+([engine-docs.md](engine-docs.md)). Each pass publishes what the ended runs corrected and starts at
+most two runs, each in a unit of its own with a 30-minute deadline. With the timer on, it covers
+every live project that is not stopped. When a pass cannot do its work, it sends you one
+[notice](engine-pushes.md) naming the project and the reason.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-docs.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-docs.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
+systemctl --user daemon-reload
+systemctl --user enable --now issuemill-engine-docs.timer
+```
+
+Run one pass now and read what it did (one line per project it settled or started something for):
+
+```sh
+systemctl --user start issuemill-engine-docs.service
+journalctl --user -u issuemill-engine-docs.service -n 40 --no-pager
+```
+
+Check that the timer is scheduled and the last pass succeeded:
+
+```sh
+systemctl --user list-timers issuemill-engine-docs.timer
+systemctl --user status issuemill-engine-docs.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now issuemill-engine-docs.timer`. A run already started
+ends by itself, and its corrections wait for the next pass.
 
 ## The weekly direction review
 

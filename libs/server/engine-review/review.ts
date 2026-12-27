@@ -441,7 +441,7 @@ async function prepare(
 /** The notice a review job sends: its title, and the word its own output lines start with. */
 export interface FaultNotice {
   title: string
-  prefix: `review` | `direction`
+  prefix: `review` | `direction` | `docs`
 }
 
 const DAILY_NOTICE: FaultNotice = { title: `Daily review could not start`, prefix: `review` }

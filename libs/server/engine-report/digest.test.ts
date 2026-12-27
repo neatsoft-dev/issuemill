@@ -75,6 +75,25 @@ Deno.test(`each missed retro day gets a line after the red mains and before the 
   expect(digestText({ ...QUIET, missedRetros: [] })).toBe(QUIET_TEXT)
 })
 
+Deno.test(`failed and lagging docs nights get a line after the missed retros`, () => {
+  const behindSince = new Date(Date.UTC(2026, 10, 28, 17, 0))
+  const docsTroubles = [
+    { repo: `acme/a`, failed: 2, detail: `no space`, behindSince: null },
+    { repo: `acme/b`, failed: 0, detail: ``, behindSince },
+    { repo: `acme/c`, failed: 1, detail: `HTTP 502`, behindSince },
+  ]
+  expect(digestText({ ...QUIET, missedRetros: [`2026-12-21`], docsTroubles })).toBe(
+    [
+      `No retro ran on 2026-12-21.`,
+      `Nightly docs check of acme/a: 2 failed, the last with "no space".`,
+      `Nightly docs check of acme/b: checked only up to 2026-11-28 17:00 UTC.`,
+      `Nightly docs check of acme/c: 1 failed, the last with "HTTP 502"; checked only up to 2026-11-28 17:00 UTC.`,
+      QUIET_TEXT,
+    ].join(`\n`),
+  )
+  expect(digestText({ ...QUIET, docsTroubles: [] })).toBe(QUIET_TEXT)
+})
+
 Deno.test(`an empty day says none, the loop is running and gh could not be read`, () => {
   expect(digestText(QUIET)).toBe(QUIET_TEXT)
 })

@@ -1607,8 +1607,10 @@ Deno.test(`openPullsTitled lists the owner's open PRs into main with the title, 
     pull(2, { isCrossRepository: true }),
     pull(1, { title: `${title}0` }),
   ])
-  expect((await github.openPullsTitled(`acme/shop`, title)).map((found) => found.number))
-    .toEqual([4, 9])
+  expect(
+    (await github.openPullsTitled(`acme/shop`, title)).map((found) => [found.number, found.title]),
+  )
+    .toEqual([[4, title], [9, `[WIP] ${title}`]])
   expect(fake.calls[0]).toEqual([
     `gh`,
     `pr`,

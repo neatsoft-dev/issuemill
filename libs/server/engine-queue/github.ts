@@ -6,7 +6,8 @@
  * - {@link GitHub.closePull}: merge on green for a PR already landed through another PR.
  * - {@link GitHub.dropWip}, {@link GitHub.commentPull}, {@link GitHub.rerunFailed},
  *   {@link GitHub.redeliverPull}, {@link GitHub.triggerPipeline} and {@link GitHub.postStatus}:
- *   only merge on green (`merge-green.ts`), the last four for a red GitHub Actions run, a
+ *   merge on green (`merge-green.ts`), and the first two also the nightly docs job on its own pull
+ *   request (`engine-docs/nightly.ts`); the last four for a red GitHub Actions run, a
  *   gate-passed head with no checks (the middle two) and a Woodpecker status left pending after
  *   its workflow finished;
  * - {@link GitHub.mergePull}: merge on green and the merge of a release's bump PR
@@ -16,16 +17,17 @@
  * - {@link GitHub.reopenIssue}: a design closed before the owner approved it (`design-approval.ts`);
  * - {@link GitHub.createIssue}: the fix issue of a live red main, an owner's note filed as an
  *   issue (`owner-notes.ts`), an app's Seed sync (`seed-sync.ts`) and library upgrade
- *   (`library-upgrade.ts`);
+ *   (`library-upgrade.ts`), and the faults the nightly docs job noticed;
  * - {@link GitHub.renameIssue}: the commit count in the title of a Seed sync (`seed-sync.ts`) and
  *   the version in a library upgrade's (`library-upgrade.ts`);
  * - {@link GitHub.removeLabel}: the close-out after a merge (`close-out.ts`), an answered decision
  *   or Mark done (`answered.ts`), and an answer posted on GitHub (`answer-comments.ts`);
- * - {@link GitHub.commentIssue}: the close-out after a merge, an answer posted on GitHub, and the
- *   publish step of a release (`release-publish.ts`);
+ * - {@link GitHub.commentIssue}: the close-out after a merge, an answer posted on GitHub, the
+ *   publish step of a release (`release-publish.ts`), and more faults the nightly docs job noticed;
  * - {@link GitHub.linkBlockedBy}: a run through `engine:agent-run link` (`agent-run.ts`), settling
  *   a waiting run for its `waits_on` (`settle.ts`), and an applied plan (`apply-plan.ts`);
- * - {@link GitHub.createPull}: only the bump of a recorded release (`release-bump.ts`).
+ * - {@link GitHub.createPull}: the bump of a recorded release (`release-bump.ts`) and the nightly
+ *   docs job's pull request.
  *
  * @module
  */
@@ -511,6 +513,7 @@ const TitledPullRow = type({
 /** A pull request as {@link GitHub.openPullsTitled} gives it. */
 export interface TitledPull {
   number: number
+  title: string
   headRefName: string
   headRefOid: string
 }
@@ -2739,7 +2742,12 @@ export function ghCli(exec: Exec): GitHub {
         !pull.isCrossRepository
       )
         .sort((a, b) => a.number - b.number)
-        .map(({ number, headRefName, headRefOid }) => ({ number, headRefName, headRefOid }))
+        .map(({ number, title, headRefName, headRefOid }) => ({
+          number,
+          title,
+          headRefName,
+          headRefOid,
+        }))
     },
     async overlaps(repo, tip, head, since) {
       const [checked] = parts(`${repo}#1`)

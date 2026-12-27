@@ -20,6 +20,7 @@ the host, separately from the Compose worker.
 | `libs/server/engine-runs` | Start and supervise [agent runs](engine-runs.md) |
 | `libs/server/engine-waiting`, `engine-asks`, `engine-pushes` | Find work waiting on the owner, record decisions and send notifications |
 | `libs/server/engine-lessons`, `engine-review`, `engine-report` | Track lessons, review projects and prepare daily reports |
+| `libs/server/engine-docs` | Correct the documentation of merged pull requests [each night](engine-docs.md) |
 | `libs/server/engine-import`, `engine-mirror` | Import transcripts, copy old engine data and compare results |
 | `libs/server/engine-overview`, `engine-run` | Read panel data and individual run details from Postgres |
 | `libs/server/engine-events`, `engine-projects` | Announce the engine's changes to the panel, record the checkouts on the host |

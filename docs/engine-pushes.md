@@ -118,7 +118,8 @@ Neither the daily report nor a red main sends a push
 ([engine-queue.md](engine-queue.md#standstill-pushes)) go through this module. So do the notices of
 the daily product review ([engine-review.md](engine-review.md#what-stops-it)) and the weekly
 direction review ([engine-direction-review.md](engine-direction-review.md#what-the-job-does)) when a
-review cannot start.
+review cannot start, and those of the nightly docs check ([engine-docs.md](engine-docs.md)) when a
+pass finds something it cannot do.
 
 `fitPush` (`libs/server/engine-pushes/fit.ts`) cuts a longer text to a push's size: whole `- `
 items go from the end, and a last line names how many went and the command that shows them all.

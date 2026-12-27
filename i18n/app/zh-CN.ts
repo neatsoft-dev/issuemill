@@ -2633,6 +2633,7 @@ export default {
   "SessionKind.interactive": "交互式",
   "SessionKind.headless": "无头模式",
   "SessionKind.subagent": "子智能体",
+  "SessionKind.docs": "夜间文档检查",
   "Spend.title": "支出",
   "Spend.subtitle": "会话花了多少钱，按天和项目查看",
   "Spend.keyFigures": "今天和最近几周",

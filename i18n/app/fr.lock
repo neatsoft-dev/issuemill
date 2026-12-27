@@ -2187,6 +2187,7 @@ Search.withText	e0ab1cd5ea680952
 SeatPriceConfirm.accept	a4da134416702189
 SeatPriceConfirm.hint	411783935a707219
 SeatPriceConfirm.hintYear	199c5286031e798d
+SessionKind.docs	2a7bf551641c936b
 SessionKind.headless	af9bfb722e579bf5
 SessionKind.interactive	39a4a7aeb66410ec
 SessionKind.subagent	88296ab3d6665a8e

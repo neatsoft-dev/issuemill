@@ -293,6 +293,20 @@ Deno.test(`missed retro days open the report, and a reader that fails leaves the
   expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
 })
 
+Deno.test(`failed docs nights open the report, and a reader that fails leaves them out`, async () => {
+  const w = world(QUIET)
+  const trouble = { repo: `acme/a`, failed: 1, detail: `no space`, behindSince: null }
+  w.deps.docsTroubles = () => Promise.resolve([trouble])
+  expect((await main([], w.deps)).text.split(`\n`)[0]).toBe(
+    `Nightly docs check of acme/a: 1 failed, the last with "no space".`,
+  )
+  w.deps.docsTroubles = () => Promise.resolve([])
+  await main([`--store`], w.deps)
+  expect(`docsTroubles` in w.stored[0].facts).toBe(false)
+  w.deps.docsTroubles = () => Promise.reject(new Error(`unreadable`))
+  expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
+})
+
 Deno.test(`long red mains open the report, and a reader that fails leaves them out`, async () => {
   const w = world(QUIET)
   const since = new Date(Date.UTC(2026, 10, 30, 2, 5))

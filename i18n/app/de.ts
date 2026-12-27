@@ -3098,6 +3098,7 @@ export default {
   "SessionKind.interactive": "Interaktiv",
   "SessionKind.headless": "Headless",
   "SessionKind.subagent": "Subagenten",
+  "SessionKind.docs": "Nächtliche Doku-Prüfung",
   "Spend.title": "Ausgaben",
   "Spend.subtitle": "Was Sitzungen kosten, nach Tag und Projekt",
   "Spend.keyFigures": "Heute und die letzten Wochen",

@@ -38,7 +38,7 @@ From the top:
    The three cards sit three in a row from `sm`; on a phone the two "Merged" cards share a row and
    "Failed runs" takes the next one whole, so no card stands alone in half a row.
 3. **Spend per day** in the month, one line per kind of session (Interactive, Headless,
-   Subagents), with the sum of the group limits as a dashed line, "Group limits $300". The chart's accessible name is
+   Subagents and the [nightly docs check](engine-docs.md)), with the sum of the group limits as a dashed line, "Group limits $300". The chart's accessible name is
    "Spend per day in November 2026, by kind of session". "Show the numbers" opens the same numbers
    as a table. Days after today are not charted.
 4. **Spend by project**: what the sessions that started in the month cost and how many there

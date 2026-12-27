@@ -50,6 +50,8 @@ export interface ReportCliDeps {
   standstills?(since: Date, now: Date): Promise<NonNullable<Digest[`standstills`]>>
   /** The window's days with no retro (`readMissedRetros`); left out, or on failure, none. */
   missedRetros?(since: Date, now: Date): Promise<string[]>
+  /** The window's docs check troubles (`readDocsTroubles`); left out, or on failure, none. */
+  docsTroubles?(since: Date, now: Date): Promise<NonNullable<Digest[`docsTroubles`]>>
   /** Each app's lag behind Seed (`readSeedLags`); left out, or on failure, none. */
   seedLags?(): Promise<NonNullable<Digest[`seedLags`]>>
   /** The worktrees with no PR and no recent commit (`idleWorktrees`); left out, they are skipped. */
@@ -148,6 +150,8 @@ export async function main(
       .catch(() => undefined)
     const missedRetros = await Promise.resolve().then(() => deps.missedRetros?.(since, now))
       .catch(() => undefined)
+    const docsTroubles = await Promise.resolve().then(() => deps.docsTroubles?.(since, now))
+      .catch(() => undefined)
     const standstills = await Promise.resolve().then(() => deps.standstills?.(since, now))
       .catch(() => undefined)
     const seedLags = await Promise.resolve().then(() => deps.seedLags?.()).catch(() => undefined)
@@ -162,6 +166,7 @@ export async function main(
       ...deploys ? { deploys } : {},
       ...redMains?.length ? { redMains } : {},
       ...missedRetros?.length ? { missedRetros } : {},
+      ...docsTroubles?.length ? { docsTroubles } : {},
       ...standstills?.length ? { standstills } : {},
       ...seedLags?.length ? { seedLags } : {},
       ...mergeWaits === null || mergeWaits?.length ? { mergeWaits } : {},

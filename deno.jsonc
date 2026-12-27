@@ -46,6 +46,7 @@
     "./libs/server/engine-settings",
     "./libs/server/engine-lessons",
     "./libs/server/engine-review",
+    "./libs/server/engine-docs",
     "./libs/server/engine-waiting",
     "./libs/server/notes",
     "./libs/server/tags",
@@ -275,6 +276,10 @@
     "engine:direction-review": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts) -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run,git,claude,claude-as,gitleaks ./infra/scripts/engine-direction-review.ts",
       "description": "Runs the weekly direction review: for each direction file in the memory repository, starts one read run that files the gaps as issues in the repositories the file names, unless a stop holds; --dry-run <file id> prints what it would file instead (docs/engine-direction-review.md)"
+    },
+    "engine:docs": {
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts) -R -W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_CODE_ROOT ./infra/scripts/engine-read-paths.ts worktrees) --allow-run=gh,git,timeout,systemctl,systemd-run,claude,claude-as,gitleaks ./infra/scripts/engine-docs.ts",
+      "description": "Runs one pass of the nightly docs job: settles the docs runs that ended and starts the next ones, which correct the documentation of the pull requests merged before midnight in one pull request per repository, unless a stop holds (docs/engine-docs.md)"
     },
     "engine:retro": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-retro.ts",
@@ -623,6 +628,7 @@
     "@server/engine-settings/": "./libs/server/engine-settings/",
     "@server/engine-lessons/": "./libs/server/engine-lessons/",
     "@server/engine-review/": "./libs/server/engine-review/",
+    "@server/engine-docs/": "./libs/server/engine-docs/",
     "@server/engine-waiting/": "./libs/server/engine-waiting/",
     "@server/notes/": "./libs/server/notes/",
     "@server/tags/": "./libs/server/tags/",
@@ -710,6 +716,13 @@
     // shared/types — 2.2.3 matches spy4x/ts-libs and spy4x/preact-components
     // (spy4x/preact-components#121)
     "arktype": "npm:arktype@2.2.3",
+
+    // server/engine-docs: tells a changed comment from changed code (docs/engine-docs.md). Vite
+    // already brings this version.
+    "@babel/parser": "npm:@babel/parser@7.29.8",
+    // server/engine-docs: finds the code blocks and HTML of a Markdown file. @spy4x/platform
+    // already brings this version.
+    "marked": "npm:marked@18.1.1",
 
     // server/kv
     "@iuioiua/redis": "jsr:@iuioiua/redis@1.1.10",

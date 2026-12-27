@@ -39,6 +39,34 @@ export const SECRET_READS = [
 export const READ_RUN_REFUSED = [...WRITE_TOOLS, ...SECRET_READS] as const
 
 /**
+ * The allow rule that lets a read run edit files inside its own folder, and nowhere else: the
+ * nightly docs run works in a copy without git, which code compares before anything is published
+ * (`docs/engine-docs.md`). Only this exact rule, alone among the `Edit` rules, lifts the refusal.
+ */
+export const EDIT_OWN_FOLDER = `Edit(./**)`
+
+/** Dot files and folders stay refused then: `.claude/settings.json` could hold a hook to run. */
+const EDIT_DOT_FILES = `Edit(**/.*)`
+
+/** What a read run with these allow rules is refused. */
+function refusedTo(allow: readonly string[]): readonly string[] {
+  const edits = allow.filter((rule) => /^\s*Edit\b/.test(rule))
+  return edits.length > 0 && edits.every((rule) => rule === EDIT_OWN_FOLDER)
+    ? READ_RUN_REFUSED.map((rule) => rule === `Edit` ? EDIT_DOT_FILES : rule)
+    : READ_RUN_REFUSED
+}
+
+/**
+ * The tools of a read run whose every allow rule is a file tool held to its own folder, else null.
+ * Allow rules only approve a tool: without this list the run would still hold a shell, subagents
+ * and the web, and the machine's own settings would approve more.
+ */
+function ownFolderTools(allow: readonly string[]): string[] | null {
+  const tools = allow.map((rule) => /^(Read|Grep|Glob|Edit)\(\.\/\*\*\)$/.exec(rule)?.[1])
+  return tools.length > 0 && tools.every((tool) => tool !== undefined) ? tools as string[] : null
+}
+
+/**
  * Tools no headless run can use, left out of a write or lead run so their schemas are not read on
  * each call: `Workflow` needs the owner's explicit opt-in, `ScheduleWakeup` serves `/loop`.
  */
@@ -190,8 +218,10 @@ function runSettings(run: Run, stopFlag: string, messagesDir: string) {
  * A write or lead run gets {@link HEADLESS_RULE}, harness or not, and refuses
  * {@link UNUSABLE_TOOLS}. A planning run gets no built-in tool, whatever its other fields say: its
  * brief holds all it reads. A read run keeps the read
- * tools, which `dontAsk` allows by default, unless it has `noTools`: then `--tools ""` gives it
- * no built-in tool at all, and {@link READ_RUN_REFUSED} stays refused besides. A read run with
+ * tools, which `dontAsk` allows by default, and what the machine's settings allow, except what
+ * {@link refusedTo} refuses. With `noTools`, `--tools ""` gives it no built-in tool at all. When
+ * all it may use are file tools in its own folder ({@link ownFolderTools}), it gets those tools
+ * and none of the machine's settings, rules or MCP servers. A read run with
  * `imageDir` may also read that folder; one with `noTools` too gets `Read` alone, and its own
  * checkout (`cwd`) and Claude Code's saved sessions are refused.
  */
@@ -233,8 +263,13 @@ export function claudeArgs(
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`)
     if (run.allow.length > 0) args.push(`--allowedTools`, ...run.allow)
     if (run.noTools) args.push(`--tools`, run.imageDir ? `Read` : ``)
+    const tools = run.noTools ? null : ownFolderTools(run.allow)
+    if (tools) {
+      // Not `--safe-mode`: it also drops the hooks of `--settings`, and with them the stop flag.
+      args.push(`--tools`, tools.join(`,`), `--setting-sources`, ``, `--strict-mcp-config`)
+    }
     if (run.imageDir) args.push(`--add-dir`, run.imageDir)
-    args.push(`--disallowedTools`, ...READ_RUN_REFUSED)
+    args.push(`--disallowedTools`, ...refusedTo(run.allow))
     // `cwd` is absolute, so the rule starts `//`: Claude Code's form for a path from the root.
     // Claude Code lets `Read` open its saved sessions of the same `cwd` unasked: other chats' too.
     if (run.noTools && run.imageDir) {

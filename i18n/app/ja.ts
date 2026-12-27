@@ -2863,6 +2863,7 @@ export default {
   "SessionKind.interactive": "対話型",
   "SessionKind.headless": "ヘッドレス",
   "SessionKind.subagent": "サブエージェント",
+  "SessionKind.docs": "夜間ドキュメントチェック",
   "Spend.title": "支出",
   "Spend.subtitle": "セッションの費用（日別・プロジェクト別）",
   "Spend.keyFigures": "今日とここ数週間",

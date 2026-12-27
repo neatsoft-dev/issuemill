@@ -15,6 +15,7 @@ import {
 } from "./outcomes.ts"
 import { OBSTACLES_MAX } from "./obstacles.ts"
 import type { MergeWait } from "./merge-waits.ts"
+import type { DocsTrouble } from "./docs-troubles.ts"
 import type { DigestStretch } from "./standstills.ts"
 import { install } from "@server/engine-settings/install.ts"
 import type { Rename, SeedLag } from "@server/engine-queue/+lib.ts"
@@ -163,6 +164,8 @@ export interface Digest {
   standstills?: DigestStretch[]
   /** The engine days with no retro, oldest first (`readMissedRetros`); missing when none. */
   missedRetros?: string[]
+  /** The projects whose nightly docs check failed or is late (`readDocsTroubles`); missing when none. */
+  docsTroubles?: DocsTrouble[]
   /**
    * Each app built on Seed with how many of Seed's commits it lacks, `null` when unread
    * (`readSeedLags`); missing when not read or none.
@@ -586,23 +589,36 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
     ...d.seedLags
       ? { seedLags: d.seedLags.map((lag) => ({ ...lag, repo: rename(lag.repo) })) }
       : {},
+    ...d.docsTroubles
+      ? { docsTroubles: d.docsTroubles.map((row) => ({ ...row, repo: rename(row.repo) })) }
+      : {},
   }
 }
 
+/** What the nightly docs check of one project left undone. */
+function docsTroubleLine({ repo, failed, detail, behindSince }: DocsTrouble): string {
+  const parts = [
+    ...failed > 0 ? [`${failed} failed, the last with ${quoted(null, detail)}`] : [],
+    ...behindSince ? [`checked only up to ${minute(behindSince)}`] : [],
+  ]
+  return `Nightly docs check of ${repo}: ${parts.join(`; `)}.`
+}
+
 /**
- * The report: since when deploys stopped, each main red for long and each day
- * with no retro, when read, then how the lead runs ended, then achievements, spend against the
- * group limits' sum and the goal metric, failures, waiting items with what they wait on, open
- * `p1-tooling` obstacles, how far each app is behind Seed, bottlenecks, each repository's wait from
- * passed gate to merge, the stretches in which a group stood still, whether the loop is paused, one
- * section per group when they were read, and each run of the window with its notes. What a run
- * wrote is quoted with its id (see {@link quoted}).
+ * The report: since when deploys stopped, each main red for long, each day with no retro and each
+ * project whose nightly docs check failed or is late, when read, then how the lead runs ended, then
+ * achievements, spend against the group limits' sum and the goal metric, failures, waiting items
+ * with what they wait on, open `p1-tooling` obstacles, how far each app is behind Seed,
+ * bottlenecks, each repository's wait from passed gate to merge, the stretches in which a group
+ * stood still, whether the loop is paused, one section per group when they were read, and each run
+ * of the window with its notes. What a run wrote is quoted with its id (see {@link quoted}).
  */
 export function digestText(d: Digest): string {
   return [
     ...d.deploys ? [`Deploys stopped since ${minute(d.deploys.since)}: ${d.deploys.why}`] : [],
     ...(d.redMains ?? []).map((red) => `Main red since ${minute(red.since)}: ${red.line}`),
     ...(d.missedRetros ?? []).map((day) => `No retro ran on ${day}.`),
+    ...(d.docsTroubles ?? []).map(docsTroubleLine),
     `Since ${minute(d.since)}`,
     ...outcomes(d),
     ``,

@@ -106,6 +106,10 @@ queue`, or the line says main `has no fix issue yet`. A reader that fails leaves
 Then each engine day that ended in the window with no retro gets `No retro ran on 2026-12-21.`,
 oldest first. Failed and usage-limited retros do not count, a day with no earlier counted retro is
 not named, and a reader that fails leaves these lines out.
+Then each live project whose [nightly docs check](engine-docs.md) failed in the window or is behind
+gets a line that starts `Nightly docs check of spy4x/seed:` and says how many runs failed, what the
+last one said, and up to when its merged pull requests are checked. A project whose last check is over 7 days old is
+named only when a run failed, because its check was switched off; a reader that fails leaves these lines out.
 Then it gives the window's start, as `Since 2026-11-16 02:00 UTC`, and up to three lines about how the
 window's runs ended:
 

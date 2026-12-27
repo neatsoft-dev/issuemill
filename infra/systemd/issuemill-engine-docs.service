@@ -1,0 +1,28 @@
+# The nightly docs check (docs/engine-docs.md): one pass settles the docs runs that ended (pushes
+# their corrections, records their verdicts) and starts the next ones, for the pull requests merged
+# before midnight in each live project. Each run lives in a unit of its own with its own deadline,
+# so this job only starts them and exits. Started by the timer of the same name; install and check
+# it as docs/homelab-engine-jobs.md, "The nightly docs check", says.
+[Unit]
+Description=Issuemill (next): the nightly docs check
+After=network-online.target
+OnFailure=issuemill-engine-failed@%N.service
+
+[Service]
+Type=oneshot
+# The database credentials come from infra/envs/.env, which `deno task engine:docs` loads;
+# engine-db-env.sh sets DB_HOST and DB_PORT from its DB_HOST_PORT, where this host reaches
+# Postgres, over the file's own, which name the Compose network. The run's unit gets this PATH,
+# and `claude` is in %h/.local/bin.
+Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+# gh signs in with GH_TOKEN from this file, readable by this user alone, because gh's own login
+# keyring stays locked after a reboot until someone logs in (docs/homelab-engine-jobs.md, "GitHub
+# sign-in after a reboot"). `-`: without the file gh falls back to the keyring, and the check
+# below logs one line that says so. The token reaches no argument list, no log and no docs run.
+EnvironmentFile=-%h/.config/issuemill/github.env
+ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/issuemill/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
+ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:docs
+ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
+# Long enough for the reads, the format check and the push of every project, not for the runs.
+TimeoutStartSec=55min
+Nice=10
