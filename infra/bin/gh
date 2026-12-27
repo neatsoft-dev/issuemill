@@ -27,11 +27,21 @@ for dir in $PATH; do
       fi
       ;;
     *)
-      if head -c 100 "$dir/gh" | grep -q agent-run-gh-shim; then
-        ours=1
-      else
-        real=${real:-$dir/gh}
-      fi
+      # Keep binary bytes in the pipe. Report a failed head on fd 3 so grep's
+      # "no match" cannot hide it and make us exec ourselves with the token.
+      probe=$(
+        exec 3>&1
+        { head -c 100 "$dir/gh" || echo failed >&3; } | grep agent-run-gh-shim >/dev/null
+        echo "$?"
+      )
+      case $probe in
+        0) ours=1 ;;
+        1) real=${real:-$dir/gh} ;;
+        *)
+          echo "gh: cannot inspect $dir/gh" >&2
+          exit 2
+          ;;
+      esac
       ;;
   esac
 done

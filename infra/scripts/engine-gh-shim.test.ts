@@ -98,6 +98,7 @@ async function gh(options: Options = {}) {
       tokens: await read(`tokens`),
       /** The arguments and environment of every other process the shim started. */
       others: await read(`others`),
+      probes: await starts(`probes`),
       realRuns: await starts(`real`),
       harnessRuns: await starts(`harness`),
       left: [...Deno.readDirSync(work)].map((entry) => entry.name),
@@ -224,6 +225,18 @@ Deno.test(`every copy of the shim is skipped, a symlinked one too`, async () => 
     expect({ code, tokens, realRuns }).toEqual({ code: 3, tokens: `file-token unset`, realRuns: 1 })
   }
 })
+
+for (const tool of [`head`, `grep`]) {
+  Deno.test(`when ${tool} fails, gh stops before retrying, forwarding or exposing the token`, async () => {
+    const result = await gh({ trace: true, env: { FAIL_ONCE: tool } })
+    expect(result.probes).toBe(1)
+    expect(result.code).toBeGreaterThan(0)
+    expect(result.printed).toContain(`gh: cannot inspect`)
+    expect(result.printed).not.toContain(`file-token`)
+    expect(result.others).not.toContain(`file-token`)
+    expect(result.realRuns).toBe(0)
+  })
+}
 
 Deno.test(`with no other gh on PATH the shim says so and exits 127`, async () => {
   for (const path of [[`ours`, `copy`], [`harness`, `ours`], [`ours`, `harness`]] as Entry[][]) {
