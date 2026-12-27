@@ -80,8 +80,7 @@ export const hostConditionReads = (): ConditionReads => hostConditions(condition
 
 /** This host's lookup of a release tag's Woodpecker pipeline, for the dispatcher. */
 export const hostTagPipeline = () => {
-  const host = conditionHost()
-  return (repo: string, tag: string) => tagPipeline(host, repo, tag)
+  return tagPipeline.bind(null, conditionHost())
 }
 
 /** This host's read of the newest push pipeline on a repository's main, for the dispatcher. */

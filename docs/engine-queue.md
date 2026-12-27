@@ -2166,7 +2166,7 @@ pass that does not move its row in one of three ways (`release-stop.ts`). Each f
 | The stop                                                          | What the pass does                                                                                                          |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | A retry: a failed fetch, bump, push, PR creation or merge          | Saves `error` and `attempts + 1`, logs `release of <repo> stopped at <stage> (attempt <n> of 3): <why>`; the third fails the release |
-| Final: no retry fixes it (a red or failed check, a closed PR, a moved head, a tag at another commit, malformed saved data) | `stage = 'failed'` at once                                          |
+| Final: no retry fixes it (a red or failed check, a closed PR, a moved head, a tag at another commit, a malformed pipeline address) | `stage = 'failed'` at once                                          |
 | A wait: GitHub, JSR or Woodpecker has not answered or settled yet | One line or none, row untouched; the first wait of a row with no `since` starts the clock                                   |
 | A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` (24 hours while a check of its PR runs, GitHub gives no settled answer about the PR, or the PR is a followed one) and `checks`, 3 hours at `tag-build` (24 hours while its found pipeline is created, pending, running or unreadable), 30 minutes at `publish` |
 
@@ -2245,11 +2245,14 @@ and JSR are read as the wakes read them (`wakes.ts`): the token goes only to
 
 | `tag-build`, the row                               | What the pass does                                                                     |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| No `pipeline`                                      | Looks the repository up (`repos/lookup/<owner>/<repo>`) and lists its 50 newest tag pipelines; the one whose `ref` is `refs/tags/<tag>` is saved as `pipeline = <ENGINE_WOODPECKER_URL>/repos/<id>/pipeline/<n>` and judged in the same pass |
-| Not listed, the lookup fails or no token           | `… Woodpecker lists no pipeline of <tag> yet`, a wait                                   |
+| No `pipeline`                                      | Lists the repository's 50 newest tag pipelines and saves the first `tag` event with `ref = refs/tags/<tag>` and `commit = merge_commit` |
+| New or saved pipeline                              | Looks up the repository on every pass and checks its id against the address. The detail must match the pipeline number, tag event, ref and merge commit before its status counts. |
 | The pipeline is `success`                          | `stage = 'publish'`, `since` now, `error` cleared, `attempts = 0`                      |
 | `created`, `pending` or `running`                  | No line, a wait of up to 24 hours: a long CI queue can hold a tag pipeline pending for hours before it starts |
-| Unreadable                                         | `… could not read <pipeline>`, a wait of up to 24 hours, like a queued pipeline          |
+| Malformed saved pipeline address                   | Fails immediately |
+| Missing tag or missing or invalid merge commit     | Reports the missing or invalid release data and retries for up to 3 hours even with a saved pipeline |
+| Malformed tag name with a valid merge commit       | Fails immediately |
+| Missing, unreadable or inconsistent pipeline identity | Reports what could not be verified and retries for up to 3 hours, or 24 hours with a known pipeline |
 | `blocked` or `declined`                            | A wait: `error` saved once as `<pipeline> is <status>: approving the pipeline is the owner's action`, said once |
 | Ended any other way (`failure`, `killed`, `error`) | Fails: `<pipeline> ended <status>`. A tag pipeline is never restarted: a release build may have published part |
 

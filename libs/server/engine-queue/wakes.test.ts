@@ -506,16 +506,73 @@ const TAGS = `https://ci.example.com/api/repos/15/pipelines?perPage=50&event=tag
 const tagsOf = (tags: unknown) => (url: string) =>
   url === LOOKUP ? json({ id: 15 }) : url === TAGS ? json(tags) : json([], 404)
 
-Deno.test(`a tag's pipeline is the listed tag pipeline whose ref names that tag`, async () => {
-  const listed = [
-    { number: 52, ref: `refs/tags/v1.5.10` },
-    { number: 51, ref: `refs/tags/v1.5.1` },
-    { number: 50 },
-  ]
-  const { calls, host } = hostOf(tagsOf(listed))
-  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`))
-    .toBe(`https://ci.example.com/repos/15/pipeline/51`)
-  expect(calls.map((call) => call.url)).toEqual([LOOKUP, TAGS])
+const COMMIT = `a`.repeat(40)
+const TAG_URL = `https://ci.example.com/repos/15/pipeline/51`
+const DETAIL = `https://ci.example.com/api/repos/15/pipelines/51`
+const BUILD = {
+  number: 51,
+  event: `tag`,
+  ref: `refs/tags/v1.5.1`,
+  commit: COMMIT,
+  status: `success`,
+}
+
+for (
+  const [name, changed] of Object.entries({
+    revision: { commit: `b`.repeat(40) },
+    event: { event: `push` },
+    ref: { ref: `refs/tags/v1.5.10` },
+    repository: { repo_id: 16 },
+    missingCommit: { commit: undefined },
+    missingEvent: { event: undefined },
+    missingRef: { ref: undefined },
+    missingNumber: { number: undefined },
+  })
+) {
+  Deno.test(`a listed tag build with a different or absent ${name} cannot qualify`, async () => {
+    const { host } = hostOf(tagsOf([{ ...BUILD, ...changed }]))
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(null)
+  })
+  for (const saved of [null, TAG_URL]) {
+    Deno.test(`${saved ? "saved" : "new"} tag build ignores success with inconsistent ${name}`, async () => {
+      const { host } = hostOf((url) =>
+        url === DETAIL ? json({ ...BUILD, ...changed }) : tagsOf([BUILD])(url)
+      )
+      expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, saved))
+        .toEqual({ url: TAG_URL, status: null })
+    })
+  }
+}
+
+Deno.test(`a saved pipeline in another repository cannot qualify`, async () => {
+  const { host, calls } = hostOf((url) => url === LOOKUP ? json({ id: 15 }) : json(BUILD))
+  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, PIPELINE)).toBe(null)
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP])
+})
+
+for (const saved of [null, TAG_URL]) {
+  Deno.test(`a ${saved ? "saved" : "new"} tag build requires the requested pipeline number`, async () => {
+    const { host } = hostOf((url) =>
+      url === DETAIL ? json({ ...BUILD, number: 52 }) : tagsOf([BUILD])(url)
+    )
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, saved))
+      .toEqual({ url: TAG_URL, status: null })
+  })
+}
+
+Deno.test(`a saved tag build reads its verified status without listing tags again`, async () => {
+  const { host, calls } = hostOf((url) => url === DETAIL ? json(BUILD) : tagsOf([])(url))
+  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, TAG_URL))
+    .toEqual({ url: TAG_URL, status: `success` })
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, DETAIL])
+})
+
+Deno.test(`a newer build of the same tag on another revision is skipped`, async () => {
+  const listed = [{ ...BUILD, number: 52, commit: `b`.repeat(40) }, BUILD, { number: 50 }]
+  const { calls, host } = hostOf((url) => url === DETAIL ? json(BUILD) : tagsOf(listed)(url))
+  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null))
+    .toEqual({ url: TAG_URL, status: `success` })
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, TAGS, DETAIL])
   for (const call of calls) {
     expect(call.init?.headers).toEqual({ Authorization: `Bearer ${TOKEN}` })
     expect(call.init?.redirect).toBe(`error`)
@@ -524,7 +581,7 @@ Deno.test(`a tag's pipeline is the listed tag pipeline whose ref names that tag`
 
 Deno.test(`a repository name is URL-encoded segment by segment in the tag pipeline lookup`, async () => {
   const { calls, host } = hostOf(() => json([], 404))
-  expect(await tagPipeline(host, `acme/a b?`, `v1.0.0`)).toBe(null)
+  expect(await tagPipeline(host, `acme/a b?`, `v1.0.0`, COMMIT, null)).toBe(null)
   expect(calls[0].url).toBe(`https://ci.example.com/api/repos/lookup/acme/a%20b%3F`)
 })
 
@@ -539,7 +596,7 @@ Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no 
     () => Promise.reject(new TypeError(`refused`)),
   ]
   for (const answer of answers) {
-    expect(await tagPipeline(hostOf(answer).host, `acme/seed`, `v1.5.1`)).toBe(null)
+    expect(await tagPipeline(hostOf(answer).host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(null)
   }
 })
 
@@ -551,7 +608,7 @@ Deno.test(`without a Woodpecker no pipeline address is recognised and nothing is
     expect(pipelineAddress(PIPELINE)).toBe(null)
     expect(await reads.pipelineStatus(PIPELINE)).toBe(null)
     expect(await reads.pipelinesMet(HOLD)).toBe(null)
-    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`)).toBe(null)
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(null)
     expect(calls).toEqual([])
   } finally {
     setInstall(TEST_INSTALL)
@@ -606,7 +663,7 @@ Deno.test(`without a token a tag's pipeline is not looked up`, async () => {
   const { calls, host } = hostOf(tagsOf([{ number: 51, ref: `refs/tags/v1.5.1` }]), {
     accountsFile: undefined,
   })
-  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`)).toBe(null)
+  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(null)
   expect(calls).toEqual([])
 })
 

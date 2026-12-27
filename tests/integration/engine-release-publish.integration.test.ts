@@ -88,13 +88,10 @@ function issueOf(gh: FakeGh): void {
 function readsOf(state: { found: string | null; status: string | null; published: boolean }) {
   const calls: string[] = []
   const reads: PublishReads = {
-    tagPipeline: (repo, tag) => {
-      calls.push(`lookup ${repo} ${tag}`)
-      return Promise.resolve(state.found)
-    },
-    pipelineStatus: (url) => {
-      calls.push(`status ${url}`)
-      return Promise.resolve(state.status)
+    tagPipeline: (repo, tag, commit, saved) => {
+      calls.push(`verify ${repo} ${tag} ${commit} ${saved}`)
+      const url = saved ?? state.found
+      return Promise.resolve(url ? { url, status: state.status } : null)
     },
     jsrPublished: (ref) => {
       calls.push(ref)
@@ -198,8 +195,10 @@ Deno.test(`passes follow a tag build to publish and then to done, with one comme
       `release of ${UI} 1.5.0: JSR does not show @spy4x/preact-ui at 1.5.0 yet`,
     ])
     expect(await row(sql, id)).toMatchObject({ stage: `publish`, since: LATER })
-    // The saved pipeline is read again, never looked up twice.
-    expect(calls.filter((call) => call.startsWith(`lookup`))).toHaveLength(1)
+    expect(calls.filter((call) => call.startsWith(`verify`))).toEqual([
+      `verify ${UI} v1.5.0 ${"e".repeat(40)} null`,
+      `verify ${UI} v1.5.0 ${"e".repeat(40)} ${PIPELINE}`,
+    ])
     state.published = true
     expect(await pass()).toEqual([
       `released ${UI} 1.5.0 in code`,

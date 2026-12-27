@@ -25,6 +25,7 @@ import type postgres from "postgres"
 import type { GitHub } from "./github.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf, pullUrl } from "./refs.ts"
+import { SHA } from "./release-bump.ts"
 import { VERSION } from "./release-level.ts"
 import {
   announcing,
@@ -49,6 +50,7 @@ export interface PublishingRelease extends StoppableRelease {
   version: string | null
   pr: string | null
   tag: string | null
+  mergeCommit: string | null
   /** The tag's Woodpecker pipeline, once found. */
   pipeline: string | null
   /** Why the step stopped last. */
@@ -71,9 +73,14 @@ export interface PublishSaves extends StopSaves {
 }
 
 /** What the step reads from Woodpecker and JSR; no read throws. */
-export interface PublishReads extends Pick<ConditionReads, `jsrPublished` | `pipelineStatus`> {
-  /** The address of the pipeline the tag `tag` of `repo` started, `null` when none is found. */
-  tagPipeline(repo: string, tag: string): Promise<string | null>
+export interface PublishReads extends Pick<ConditionReads, `jsrPublished`> {
+  /** Only a verified detail for this release can supply a status. */
+  tagPipeline(repo: string, tag: string, commit: string, saved: string | null): Promise<
+    {
+      url: string
+      status: string | null
+    } | null
+  >
 }
 
 /** What the build and publish need from the host. */
@@ -91,7 +98,8 @@ export async function publishingAt(
 ): Promise<PublishingRelease[]> {
   const live = await liveProjects(sql)
   const rows = await sql<PublishingRelease[]>`
-    SELECT id, repo, issue, recipe, version, pr, tag, pipeline, error, attempts, since
+    SELECT id, repo, issue, recipe, version, pr, tag, merge_commit AS "mergeCommit",
+           pipeline, error, attempts, since
       FROM queue_releases
      WHERE stage = ${stage}
      ORDER BY repo, created_at, id`
@@ -135,7 +143,9 @@ export function sqlPublishSaves(sql: postgres.Sql, now: () => Date): PublishSave
  * and one waiting on the owner's approval saves that once; each is a wait, which fails the row
  * past `WATCH_MS` since it entered `tag-build`, or past `QUEUE_MS` while the found pipeline is
  * created, pending, running or unreadable, since a long CI queue can hold it for hours. A pipeline
- * that ended any other way and malformed saved data fail it at once.
+ * that ended any other way or a malformed pipeline address fails it at once. A missing tag or
+ * missing or invalid commit waits up to `WATCH_MS` even with a saved pipeline. With a valid
+ * commit, a malformed tag name fails immediately.
  */
 export async function watchTagBuild(
   ports: PublishPorts,
@@ -147,24 +157,24 @@ export async function watchTagBuild(
   const wait = (why: string, line: string[], limit?: Limit) =>
     waitRelease(saves, r, `tag-build`, ports.now(), why, line, limit)
   try {
-    let pipeline = r.pipeline === null ? null : pipelineAddress(r.pipeline)
-    if (r.pipeline !== null && pipeline === null) {
+    const saved = r.pipeline === null ? null : pipelineAddress(r.pipeline)
+    if (r.pipeline !== null && saved === null) {
       throw new Error(`the saved pipeline is no Woodpecker pipeline`)
     }
-    if (pipeline === null) {
-      if (!r.tag || !safeBranch(r.tag)) throw new Error(`the saved tag is no tag name`)
-      pipeline = await reads.tagPipeline(r.repo, r.tag).catch(() => null)
-      if (pipeline === null) {
-        const why = `Woodpecker lists no pipeline of ${r.tag} yet`
-        return await wait(why, [`${name}: ${why}`])
-      }
-      if (!await saves.pipeline(r.id, pipeline)) return left
+    if (!r.tag || !r.mergeCommit || !SHA.test(r.mergeCommit)) {
+      const why = `missing or invalid release tag or merge commit`
+      return await wait(why, [`${name}: ${why}`])
     }
-    const status = await reads.pipelineStatus(pipeline).catch(() => null)
-    if (status === null) {
-      // A known pipeline may sit in a long CI queue: one failed read gets the queue's limit too.
-      const why = `could not read ${pipeline}`
-      return await wait(why, [`${name}: ${why}`], QUEUE_LIMIT)
+    if (!safeBranch(r.tag)) throw new Error(`the saved tag is no tag name`)
+    const build = await reads.tagPipeline(r.repo, r.tag, r.mergeCommit, saved).catch(() => null)
+    if (build && !saved && !await saves.pipeline(r.id, build.url)) return left
+    const pipeline = build?.url ?? saved
+    const status = build?.status
+    if (!pipeline || !status) {
+      const why = `could not verify ${
+        pipeline ?? "a Woodpecker pipeline"
+      } for ${r.tag} at ${r.mergeCommit}`
+      return await wait(why, [`${name}: ${why}`], pipeline ? QUEUE_LIMIT : undefined)
     }
     if (RUNNING.includes(status)) return await wait(`${pipeline} is ${status}`, [], QUEUE_LIMIT)
     if (status === `success`) {

@@ -409,30 +409,53 @@ async function pipelinesMet(host: ConditionHost, entry: string): Promise<boolean
   }
 }
 
+const TagBuild = type({
+  number: `number.integer > 0`,
+  "repo_id?": `number.integer`,
+  event: `'tag'`,
+  ref: `string`,
+  commit: `string`,
+  "status?": Status,
+})
+
 /**
- * The address of the Woodpecker pipeline the tag `tag` of `repo` started, as the old
- * `watchTagBuild` finds it: the repository looked up, then the newest 50 tag pipelines, the one
- * whose ref is `refs/tags/<tag>`. `null` when none is listed, there is no token, or the lookup or
- * the list cannot be read (see {@link woodpecker}) or has another shape.
+ * Find the release's build among the newest 50 tags, or reuse its saved address. Verify the
+ * repository and pipeline detail every pass. A listed build can wait through an unreadable
+ * detail response, but only a matching detail can supply its status.
  */
 export async function tagPipeline(
   host: ConditionHost,
   repo: string,
   tag: string,
-): Promise<string | null> {
+  commit: string,
+  saved: string | null,
+): Promise<{ url: string; status: string | null } | null> {
   try {
     const token = await tokenOf(host)
     if (!token) return null
     const found = await pipelineRepo(host, token, repo)
-    if (found instanceof type.errors) return null
-    const list = PipelinePage(
-      await woodpecker(host, token, `repos/${found.id}/pipelines?perPage=50&event=tag`),
-    )
-    if (list instanceof type.errors) return null
-    const pipeline = list.find(({ ref }) => ref === `refs/tags/${tag}`)
-    return pipeline
-      ? `${install().woodpeckerUrl}/repos/${found.id}/pipeline/${pipeline.number}`
+    if (found instanceof type.errors || found.id <= 0) return null
+    const matches = (row: unknown): row is typeof TagBuild.infer =>
+      TagBuild.allows(row) && (row.repo_id === undefined || row.repo_id === found.id) &&
+      row.ref === `refs/tags/${tag}` && row.commit === commit
+    const path = `repos/${found.id}/pipelines`
+    let number: string
+    if (saved === null) {
+      const list = await woodpecker(host, token, `${path}?perPage=50&event=tag`)
+      const build = Array.isArray(list) && list.find(matches)
+      if (!build) return null
+      number = String(build.number)
+    } else {
+      const [, id, n] = pipelineUrl().exec(saved) ?? []
+      if (id !== String(found.id)) return null
+      number = n
+    }
+    const url = `${install().woodpeckerUrl}/repos/${found.id}/pipeline/${number}`
+    const detail = await woodpecker(host, token, `${path}/${number}`).catch(() => null)
+    const status = matches(detail) && String(detail.number) === number
+      ? detail.status ?? null
       : null
+    return { url, status }
   } catch {
     return null
   }
