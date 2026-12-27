@@ -843,6 +843,8 @@ The dispatcher also merges as soon as main passes. Every 15 seconds, unless the 
 reads the last ten Woodpecker pushes to `main` of each live project that has merge on green on and
 no stop. If the commits differ, it asks GitHub for the tip of `main` and watches only the newest
 pipeline for that commit. If it cannot verify a match, it waits for the next poll.
+Once a merge step is queued, unchanged pushes need no further tip lookup unless the step
+needs a retry or an older push on another commit is still pending or running.
 On the second poll that sees the same newest pipeline passed (the
 wait gives Woodpecker time to post the status to GitHub), it runs a merge step for that repository
 alone: it reads that repository's gate-passed PRs and merges them by the rules below, with no tick,

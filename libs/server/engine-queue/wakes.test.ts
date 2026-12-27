@@ -2,7 +2,7 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import type { Rows } from "./build.ts"
-import { judgeMain } from "./main-watch.ts"
+import { judgeMain, mainWatch } from "./main-watch.ts"
 const ACCOUNTS = `/opt/ringmaster/infra/envs/.env.accounts`
 import { type QueueItem, QueueStatus } from "./queue.ts"
 import { item } from "./testing/inputs.ts"
@@ -929,6 +929,90 @@ const onMain = (number: number, over = {}) => ({
 
 const tip = `a`.repeat(40)
 const old = `b`.repeat(40)
+
+/** Poll mixed pushes through the watch so the read count includes its retry decisions. */
+function mixedWatch(
+  rows: ReturnType<typeof onMain>[],
+  lookup: Parameters<typeof mainPipeline>[2],
+) {
+  const { host, calls } = hostOf((url) => mainOf(rows)(url))
+  const steps: (() => void)[] = []
+  let reads = 0
+  const readMain = (repo: string) => {
+    reads++
+    return lookup(repo)
+  }
+  const watch = mainWatch({
+    repos: () => Promise.resolve([`acme/seed`]),
+    read: (repo, donePage) => mainPipeline(host, repo, readMain, undefined, donePage),
+    step: (_, failed) => steps.push(failed),
+    log: () => {},
+  })
+  return {
+    calls,
+    steps,
+    async poll() {
+      watch.poll()
+      await watch.settled()
+      return [reads, steps.length]
+    },
+  }
+}
+
+Deno.test(`#2611 handled mixed pushes skip tip reads until a result changes`, async () => {
+  const rows = [onMain(54, { commit: tip }), onMain(55, { commit: old })]
+  const { poll } = mixedWatch(rows, () => Promise.resolve({ tip, cancel: false }))
+  expect(await poll()).toEqual([1, 0])
+  expect(await poll()).toEqual([2, 1])
+  expect(await poll()).toEqual([2, 1])
+  expect(await poll()).toEqual([2, 1])
+  rows[1] = onMain(55, { commit: old, status: `failure` })
+  expect(await poll()).toEqual([3, 1])
+  rows[1] = onMain(55, { commit: `c`.repeat(40), status: `failure` })
+  expect(await poll()).toEqual([4, 1])
+  rows[0] = onMain(56, { commit: tip })
+  expect(await poll()).toEqual([5, 1])
+  expect(await poll()).toEqual([6, 2])
+})
+
+Deno.test(`#2611 a step failing during the read retries only after another tip check`, async () => {
+  const rows = [onMain(54, { commit: tip }), onMain(55, { commit: old })]
+  let live: string | undefined = tip
+  const { poll, steps } = mixedWatch(
+    rows,
+    () => Promise.resolve(live ? { tip: live, cancel: false } : undefined),
+  )
+  await poll()
+  expect(await poll()).toEqual([2, 1])
+  const reading = poll()
+  await Promise.resolve() // Let the repository list resolve and the pipeline read start.
+  steps[0]()
+  expect(await reading).toEqual([2, 1])
+  live = undefined
+  expect(await poll()).toEqual([3, 1])
+  live = tip
+  expect(await poll()).toEqual([4, 2])
+  steps[1]()
+  expect(await poll()).toEqual([5, 3])
+  steps[2]()
+  expect(await poll()).toEqual([5, 3])
+})
+
+Deno.test(`#2611 a possible cancellation needs a fresh tip even after the merge step`, async () => {
+  const rows = [onMain(55, { commit: tip }), onMain(54, { commit: old, status: `running` })]
+  let live: string | undefined = tip
+  const { poll, calls } = mixedWatch(
+    rows,
+    () => Promise.resolve(live ? { tip: live, cancel: true } : undefined),
+  )
+  await poll()
+  expect(await poll()).toEqual([2, 1])
+  live = old
+  expect(await poll()).toEqual([3, 1])
+  live = undefined
+  expect(await poll()).toEqual([4, 1])
+  expect(calls.filter(({ url }) => url.endsWith(`/54`))).toHaveLength(2)
+})
 
 for (
   const [current, rerun, cancel] of [

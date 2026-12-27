@@ -852,6 +852,7 @@ export async function mainPipeline(
   repo: string,
   readMain: (repo: string) => Promise<{ tip: string; cancel: boolean } | undefined>,
   requests?: ReturnType<typeof checkRequests>,
+  donePage?: string,
 ): Promise<MainPipeline | null> {
   try {
     const token = await tokenOf(host)
@@ -870,6 +871,15 @@ export async function mainPipeline(
     const newest = pushes[0]
     if (!newest) return null
     const mixed = pushes.some((run) => run.commit !== newest.commit)
+    const stale = pushes.filter((run) =>
+      run.number < newest.number && run.commit && run.commit !== newest.commit &&
+      (run.status === `pending` || run.status === `running`)
+    )
+    // A match can only suppress work. Never reuse a tip for a step or cancellation.
+    const page = mixed && !stale.length
+      ? JSON.stringify(pushes.map(({ number, status, commit }) => [number, status, commit]))
+      : undefined
+    if (page && page === donePage) return null
     const main = mixed ? await readMain(repo) : undefined
     if (mixed && !main?.tip) return null
     const current = main ? pushes.find((run) => run.commit === main.tip) : newest
@@ -878,10 +888,6 @@ export async function mainPipeline(
       main?.cancel && current === newest &&
       [`pending`, `running`, `success`].includes(current.status)
     ) {
-      const stale = pushes.filter((run) =>
-        run.number < newest.number && run.commit && run.commit !== newest.commit &&
-        (run.status === `pending` || run.status === `running`)
-      )
       for (const run of stale) {
         const detail = `repos/${found.id}/pipelines/${run.number}`
         const build = MainBuild(await woodpecker(host, token, detail).catch(() => null))
@@ -892,7 +898,7 @@ export async function mainPipeline(
         await woodpecker(host, token, `${detail}/cancel`, `POST`).catch(() => null)
       }
     }
-    return { number: current.number, status: current.status }
+    return { number: current.number, status: current.status, ...(page && { page }) }
   } catch {
     return null
   }

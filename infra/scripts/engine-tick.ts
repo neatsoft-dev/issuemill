@@ -91,7 +91,7 @@ export const hostMainPipeline = (
 ) => {
   const host = conditionHost()
   const requests = checkRequests(host, github)
-  return (repo: string) => mainPipeline(host, repo, readMain, requests)
+  return (repo: string, donePage?: string) => mainPipeline(host, repo, readMain, requests, donePage)
 }
 
 /** This host's Woodpecker, for merge on green's red pipelines in the dispatcher. */

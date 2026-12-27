@@ -13,6 +13,8 @@ import { readOwnPause } from "./own-settings.ts"
 export interface MainPipeline {
   number: number
   status: string
+  /** Mixed pushes verified against main, when none can be cancelled. */
+  page?: string
 }
 
 /** The most merge steps one passed pipeline queues while GitHub fails them. */
@@ -24,6 +26,8 @@ export interface MainMemory {
   seen: number | null
   /** The pipeline a merge step was queued for; `null` again once a failed step is to be retried. */
   done: number | null
+  /** The mixed page that produced the handled pipeline. */
+  donePage?: string
   /** The steps queued for `seen`. */
   tries: number
 }
@@ -49,7 +53,7 @@ export interface MainWatchPorts {
   /** The repositories to watch now: none while the engine is paused. */
   repos(): Promise<string[]>
   /** The newest push pipeline on `repo`'s main, or `null`. */
-  read(repo: string): Promise<MainPipeline | null>
+  read(repo: string, donePage?: string): Promise<MainPipeline | null>
   /** Queues a merge step for `repo`, which calls `failed` when it is to be tried again. */
   step(repo: string, failed: () => void): void
   log(text: string): void
@@ -79,8 +83,15 @@ export function mainWatch(ports: MainWatchPorts) {
   }
   const watchOne = async (repo: string) => {
     try {
-      const read = await ports.read(repo)
+      const previous = memory.get(repo)
+      const read = await ports.read(repo, previous?.done == null ? undefined : previous.donePage)
+      // A step can fail during the read. Judge against the latest memory.
       const next = judgeMain(memory.get(repo) ?? { seen: null, done: null, tries: 0 }, read)
+      if (read) {
+        next.memory.donePage = read.status === `success` && next.memory.done === read.number
+          ? read.page
+          : undefined
+      }
       memory.set(repo, next.memory)
       const { done } = next.memory
       if (next.step) ports.step(repo, () => retry(repo, done!))
