@@ -42,6 +42,9 @@ deno task test infra/scripts/test.test.ts --filter "filter" # its top-level test
 deno task test:integration tests/integration/db.integration.test.ts  # one, needs Postgres
 ```
 
+Between edits, start with `deno task test:affected <changed app or library files>` when available.
+Static imports can miss runtime reads. Run `deno task check` before review.
+
 [docs/development.md](docs/development.md) lists every task.
 
 ## Merging

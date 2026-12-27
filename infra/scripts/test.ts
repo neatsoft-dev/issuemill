@@ -23,7 +23,18 @@ export interface TestGroup {
   ignore?: string[]
   /** Runs without `--parallel`, alone, once every other group is done. */
   serial?: boolean
+  /** Runs files one at a time while other groups can still run. */
+  oneFileAtATime?: boolean
 }
+
+// These files share a group without --parallel so their DOM heaps never peak together.
+// Other groups can overlap them. Only TIMING_SENSITIVE needs the whole runner.
+const LARGE_DOM_FILES = [
+  `libs/ui/groups.test.tsx`,
+  `apps/spa/src/views/GroupEditorView.test.tsx`,
+  `libs/ui/preferences.test.tsx`,
+  `libs/ui/limits-screen.test.tsx`,
+]
 
 /**
  * Tests that count timer turns or measure wall time, and fail when other test workers take the CPU.
@@ -60,6 +71,7 @@ export const GROUPS: TestGroup[] = [
     ],
     ignore: [
       ...TIMING_SENSITIVE,
+      ...LARGE_DOM_FILES,
       `libs/server/engine-projects/checkouts.test.ts`,
       `libs/server/engine-runs/docker-label.test.ts`,
       `libs/server/engine-queue/rescue.test.ts`,
@@ -85,6 +97,7 @@ export const GROUPS: TestGroup[] = [
       `apps/api/services/config.test.ts`,
     ],
   },
+  { flags: APP_FLAGS, paths: LARGE_DOM_FILES, oneFileAtATime: true },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
   // The cache's test starts the API's cache module in a child `deno` against a fake local Valkey,
   // and the config's test loads the config in one.
@@ -540,7 +553,7 @@ export function testArgs(
   return [
     `test`,
     `--no-prompt`,
-    ...group.serial ? [] : [`--parallel`],
+    ...group.serial || group.oneFileAtATime ? [] : [`--parallel`],
     ...group.flags,
     ...ignore,
     ...extra,
@@ -553,9 +566,13 @@ function covers(root: string, path: string): boolean {
   return path === root || path.startsWith(`${root}/`)
 }
 
+function cleanPath(path: string): string {
+  return path.replace(/^\.\//, ``).replace(/\/$/, ``)
+}
+
 /** The group whose paths hold `path` and do not ignore it. Undefined when no group tests it. */
 export function groupOf(path: string): TestGroup | undefined {
-  const clean = path.replace(/^\.\//, ``).replace(/\/$/, ``)
+  const clean = cleanPath(path)
   return GROUPS.find((group) =>
     group.paths.some((root) => covers(root, clean)) &&
     !group.ignore?.some((ignored) => covers(ignored, clean))
@@ -1048,7 +1065,16 @@ export async function runPaths(
   ) => Promise<{ success: boolean; output: string }> = runGroup,
 ): Promise<number> {
   const runs = new Map<TestGroup, string[]>()
+  // Folder runs exclude the large DOM files from the app group. Schedule those files separately.
+  const requested = new Set<string>()
   for (const path of paths) {
+    const clean = cleanPath(path)
+    if (!LARGE_DOM_FILES.includes(clean)) requested.add(path)
+    for (const file of LARGE_DOM_FILES) {
+      if (covers(clean, file)) requested.add(file)
+    }
+  }
+  for (const path of requested) {
     const group = groupOf(path)
     if (!group) {
       console.error(`No test group covers ${path}; the groups are in infra/scripts/test.ts.`)

@@ -4,7 +4,8 @@
  * app to do.
  */
 import { expect } from "@std/expect"
-import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
@@ -55,9 +56,18 @@ afterAll(async () => {
 })
 
 let root: HTMLElement | null = null
+let time: FakeTime
+
+beforeEach(() => {
+  time = new FakeTime()
+})
 
 afterEach(async () => {
-  if (root) await act(() => render(null, root!))
+  try {
+    if (root) await act(() => render(null, root!))
+  } finally {
+    time.restore()
+  }
   document.body.innerHTML = ""
   root = null
 })
@@ -102,9 +112,12 @@ async function mount(
   return { asked, picked }
 }
 
-/** Waits past the palette's pause in typing, letting its search and renders finish. */
+/** Advance through the palette's typing pause and flush the answer and renders. */
 async function settle(): Promise<void> {
-  await act(() => new Promise((resolve) => setTimeout(resolve, 260)))
+  await act(async () => {
+    time.tick(200)
+    await time.runMicrotasks()
+  })
 }
 
 function find<T extends Element = HTMLElement>(selector: string): T {
@@ -123,11 +136,7 @@ async function open(): Promise<void> {
 }
 
 async function type(value: string): Promise<void> {
-  const field = find<HTMLInputElement>("[data-e2e=search] input")
-  field.value = value
-  await act(() => {
-    field.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event)
-  })
+  await fill(value)
   await settle()
 }
 
@@ -170,7 +179,7 @@ async function until(check: () => boolean): Promise<void> {
   const deadline = Date.now() + 2000
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`timed out; the list shows ${listed().join(" / ")}`)
-    await act(() => new Promise((resolve) => setTimeout(resolve, 10)))
+    await settle()
   }
 }
 
@@ -213,6 +222,18 @@ async function fileCommandsFound(files?: boolean): Promise<number> {
 }
 
 describe("SearchPalette", () => {
+  it("searches only the latest input after a 200 ms pause", async () => {
+    const { asked } = await mount()
+    await open()
+    await fill(`pla`)
+    await act(() => time.tickAsync(199))
+    await fill(`plan`)
+    await act(() => time.tickAsync(199))
+    expect(asked).toEqual([``])
+    await act(() => time.tickAsync(1))
+    expect(asked).toEqual([``, `plan`])
+  })
+
   it("draws no trigger of its own, and opens on Ctrl K and on /", async () => {
     await mount()
     const dialog = find<HTMLDialogElement>("dialog[data-e2e=search]")
@@ -1250,9 +1271,12 @@ describe("SearchPalette notes that answer late", () => {
     )
     await open()
 
-    await fill("tomato")
-    await enter()
-    await act(() => new Promise((resolve) => setTimeout(resolve, 800)))
+    // Exercise the real debounce and the slow reply together.
+    await FakeTime.restoreFor(async () => {
+      await fill("tomato")
+      await enter()
+      await act(() => new Promise((resolve) => setTimeout(resolve, 800)))
+    })
 
     expect(picked).toEqual([{ kind: "note", noteId: tomato.id, groupId: tomato.groupId }])
   })

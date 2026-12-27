@@ -37,10 +37,19 @@ function english(catalogs: Catalog[]): Translator<string> {
   return createTranslator({ language: `en`, catalogs: catalogs.map((source) => ({ source })) })
 }
 
+/** Build each pseudo-catalog on its first lookup so importing a different translator costs less. */
 function pseudo(catalogs: Catalog[]): Translator<string> {
   return createTranslator({
     language: `en-XA`,
-    catalogs: catalogs.map((source) => ({ source, translation: pseudoLocalize(source) })),
+    catalogs: catalogs.map((source) => {
+      let translation: Catalog | undefined
+      return {
+        source,
+        get translation() {
+          return translation ??= pseudoLocalize(source)
+        },
+      }
+    }),
   })
 }
 

@@ -341,12 +341,38 @@ Deno.test("runs every test when no changed file is left to trace", () => {
   )
 })
 
+const largeDomFiles = [
+  `libs/ui/groups.test.tsx`,
+  `apps/spa/src/views/GroupEditorView.test.tsx`,
+  `libs/ui/preferences.test.tsx`,
+  `libs/ui/limits-screen.test.tsx`,
+]
+
+Deno.test("runs the largest DOM files one at a time alongside ordinary groups", () => {
+  const dom = groupOf(largeDomFiles[0])!
+  expect(dom.paths).toEqual(largeDomFiles)
+  for (const file of largeDomFiles) {
+    expect(groupOf(file)).toBe(dom)
+    expect(GROUPS[0].ignore).toContain(file)
+  }
+  expect(dom.flags).toEqual(GROUPS[0].flags)
+  expect(groupSeconds(dom)).toBe(2700)
+  expect(GROUPS.filter((group) => group.serial)).toEqual([
+    groupOf(`apps/spa/src/offline/index.test.ts`),
+  ])
+  expect(testArgs(dom)).not.toContain(`--parallel`)
+  expect(testArgs(GROUPS[0])).toContain(`--parallel`)
+  const related = [`--related=libs/ui/limits-screen.tsx`]
+  expect(testArgs(dom, dom.paths, [], related)).toContain(related[0])
+})
+
 Deno.test("limits only the groups whose files depend on nothing but their imports", () => {
   // Every other group reads the source tree from disk or runs a program, so it always runs whole.
   // The fetch test reads only .woodpecker, and the age test only deno.jsonc and deno.lock: a change
   // to any of them runs every test.
   expect(GROUPS.filter(selectable).flatMap((group) => group.paths)).toEqual([
     ...GROUPS[0].paths,
+    ...largeDomFiles,
     ...groupOf(`apps/spa/src/offline/index.test.ts`)!.paths,
     `apps/api/services/db-direct.test.ts`,
     `tests/dependency-age.test.ts`,
@@ -630,6 +656,26 @@ Deno.test("passes a run whose filter selects a test in one group of its files on
   expect(errors).toEqual([])
 })
 
+Deno.test("runs each large DOM file under a requested folder once in its own group", async () => {
+  const [groups, editor, preferences, limits] = largeDomFiles
+  const cases = [
+    [`./libs/ui/`, [`./${groups}`], [groups, preferences, limits]],
+    [`apps/spa/src/views`, [], [editor]],
+  ] as const
+  for (const [folder, extra, files] of cases) {
+    const commands: string[][] = []
+    const code = await runPaths([folder, ...extra], [], (args) => {
+      commands.push(args)
+      return Promise.resolve({ success: true, output: `` })
+    })
+    expect(code).toBe(0)
+    expect(commands).toEqual([
+      testArgs(GROUPS[0], [folder]),
+      testArgs(groupOf(groups)!, [...files]),
+    ])
+  }
+})
+
 Deno.test("names the test files no group runs, but not those another task runs", () => {
   expect(ungrouped([
     `./tests/x.test.ts`,
@@ -647,7 +693,7 @@ Deno.test("leaves the video cut's ffmpeg flow out of the unit groups, and keeps 
   expect(groupOf(`infra/scripts/video-cut-lib.test.ts`)!.paths).toEqual([`infra/scripts`])
 })
 
-Deno.test("runs every group in parallel but the serial one, with its ignored files left out", () => {
+Deno.test("runs ordinary groups in parallel with exclusions and timing tests alone", () => {
   expect(testArgs(groupOf(`apps/mpa`)!, [`apps/mpa/a.test.ts`], [`--filter=x`])).toEqual([
     `test`,
     `--no-prompt`,
