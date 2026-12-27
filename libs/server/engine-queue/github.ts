@@ -1428,7 +1428,8 @@ export interface GitHub {
   linkBlockedBy(ref: string, blocker: string): Promise<{ open: boolean; title: string | null }>
   /**
    * The URLs of the pull requests named in `text` whose checks still run, in mention order.
-   * One pass shares successful reads across handoffs. Unreadable checks fail open for this item.
+   * One pass shares successful reads across handoffs. Unreadable checks fail open for this item
+   * unless GitHub confirmed GraphQL exhaustion, which holds this handoff without caching a result.
    */
   pendingChecks(text: string, known?: Map<string, boolean>, stop?: AbortSignal): Promise<string[]>
   /**
@@ -1575,8 +1576,47 @@ export const RAW_FILE = `Accept: application/vnd.github.raw+json`
 /** A UUID, the only part of a marker that goes into a search. */
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 
-/** {@link GitHub} over `gh`, run through `exec`. */
-export function ghCli(exec: Exec): GitHub {
+const Quota = type({ resources: { graphql: { remaining: `0`, reset: `number.integer` } } })
+class GraphQLLimit extends DiagnosticError {}
+
+/** {@link GitHub} over `gh`, with a shared reset time for calls using the same account. */
+export function ghCli(execute: Exec): GitHub {
+  let retryAt = 0
+  let probe: Promise<void> | undefined
+
+  /** Only a failed GraphQL call and a matching REST reading can start a hold. */
+  const exec: Exec = async (argv, options) => {
+    const [, command, action] = argv
+    const direct = command === `api` && action === `graphql`
+    const search = command === `search` && action === `prs`
+    if (!direct && !search && command !== `issue` && command !== `pr`) return execute(argv, options)
+    const limited = () =>
+      new GraphQLLimit(
+        `gh ${command} ${action}: GitHub GraphQL rate limited, retry at ${
+          new Date(retryAt).toISOString()
+        }`,
+      )
+    if (Date.now() < retryAt) throw limited()
+    const out = await execute(argv, options)
+    if (out.success || out.signal) return out
+    const primary = direct
+      ? /API rate limit (?:already )?exceeded/i
+      : /GraphQL: API rate limit (?:already )?exceeded/i
+    if (!primary.test(out.stderr)) return out
+    if (Date.now() < retryAt) throw limited()
+    probe ??= gh([`api`, `rate_limit`], Quota).then(({ resources }) => {
+      const reset = resources.graphql.reset * 1000
+      const now = Date.now()
+      // Reject a timestamp in milliseconds or an implausibly long wait.
+      if (reset > now && reset <= now + 86_400_000) retryAt = reset
+    }).catch(() => {}).finally(() => {
+      probe = undefined
+    })
+    await probe
+    if (Date.now() < retryAt) throw limited()
+    return out
+  }
+
   /** Runs `gh args`, checks each JSON document it prints (`lines`: one per line) against `shape`. */
   const run = async <T>(
     args: string[],
@@ -2581,15 +2621,17 @@ export function ghCli(exec: Exec): GitHub {
         if (checks instanceof type.errors) return
         return checks.some((check) => check.bucket === `pending`)
       })
+      const held = new Set<string>()
       for await (const [[url], result] of reads) {
         if (stop?.aborted) {
           throw new DiagnosticError(`the dispatcher is stopping: pendingChecks interrupted`)
         }
+        if (result.status === `rejected` && result.reason instanceof GraphQLLimit) held.add(url)
         if (result.status === `fulfilled` && result.value !== undefined) {
           known.set(url, result.value)
         }
       }
-      return refs.flatMap(([url]) => known.get(url) ? [url] : [])
+      return refs.flatMap(([url]) => known.get(url) || held.has(url) ? [url] : [])
     },
     async issueClosure(ref) {
       const [repo, n] = parts(ref)

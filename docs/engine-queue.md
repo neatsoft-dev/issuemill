@@ -822,6 +822,13 @@ limited`, `timed out`, `not signed in`, `not found or no access`, `access refuse
 `not reached`, or `call failed` when `gh` printed nothing known. To find the cause behind
 `unexpected error` or `GitHub: call failed`, run the operation again by hand.
 
+When a GraphQL call reports a primary rate limit, the GitHub adapter checks
+`gh api rate_limit` once for concurrent failures. If GraphQL has no calls left and the reset
+falls within the next day, the error names the command and the UTC retry time. That adapter
+skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then. REST calls continue.
+Handoffs whose checks hit that limit wait without caching an answer. Restarting the process
+or creating another adapter starts with no recorded reset.
+
 When no tick has committed for an hour, the dispatcher sends one urgent push
 ([trouble pushes](#trouble-pushes)).
 

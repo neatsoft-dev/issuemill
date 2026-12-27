@@ -1,5 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { FakeTime } from "@std/testing/time"
 import {
   CLOSURE_JQ,
   ghCli,
@@ -2590,6 +2591,161 @@ Deno.test(`migrationsGained refuses a malformed repository, base, head or answer
 
 // What the journal says of a failed `gh` call (docs/engine-queue.md, "When a pass runs").
 const PRIVATE = `private-value-2279`
+const RESET = 1_800_000_000
+const NOW = (RESET - 1) * 1000
+const LIMIT = `GraphQL: API rate limit already exceeded for user ID ${PRIVATE}`
+const EXHAUSTED = JSON.stringify({ resources: { graphql: { remaining: 0, reset: RESET } } })
+const retry = (operation: string) =>
+  `gh ${operation}: GitHub GraphQL rate limited, retry at ${new Date(RESET * 1000).toISOString()}`
+
+/** Fail the first GraphQL calls and record only the command names, including the REST probe. */
+function limited(probe = EXHAUSTED, stderr = LIMIT, failures = 1) {
+  const calls: string[] = []
+  const github = ghCli((argv) => {
+    const name = argv.slice(1, 3).join(` `)
+    calls.push(name)
+    if (name === `api rate_limit`) {
+      if (probe === `throws`) return Promise.reject(new Error(PRIVATE))
+      const success = probe !== `failed`
+      return Promise.resolve({
+        success,
+        stdout: success ? probe : EXHAUSTED,
+        stderr: PRIVATE,
+        code: 0,
+      })
+    }
+    if (failures-- > 0) return Promise.resolve({ success: false, stdout: ``, stderr, code: 1 })
+    return Promise.resolve({ success: true, stdout: `[]`, stderr: LIMIT, code: 0 })
+  })
+  return { github, calls }
+}
+
+Deno.test(`GraphQL quota: a successful read ignores stderr`, async () => {
+  const { github, calls } = limited(EXHAUSTED, LIMIT, 0)
+  expect(await github.listIssues(`acme/shop`)).toEqual([])
+  expect(calls).toEqual([`issue list`])
+})
+
+for (
+  const [name, stderr] of [
+    [`unrelated`, `HTTP 502`],
+    [`secondary`, `GraphQL: You have exceeded a secondary rate limit`],
+    [`REST`, `gh: API rate limit exceeded (HTTP 403)`],
+  ]
+) {
+  Deno.test(`GraphQL quota: no probe for ${name} errors`, async () => {
+    const { github, calls } = limited(EXHAUSTED, stderr)
+    await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`gh issue list failed`)
+    expect(calls).toEqual([`issue list`])
+  })
+}
+
+for (
+  const [name, probe] of [
+    [`positive remaining`, EXHAUSTED.replace(`"remaining":0`, `"remaining":1`)],
+    [`expired reset`, EXHAUSTED.replace(String(RESET), String(RESET - 1))],
+    [`milliseconds`, EXHAUSTED.replace(String(RESET), String(RESET * 1000))],
+    [`fractional seconds`, EXHAUSTED.replace(String(RESET), String(RESET + 0.5))],
+    [`missing resource`, `{}`],
+    [`invalid JSON`, `<html>`],
+    [`failed command`, `failed`],
+    [`rejected command`, `throws`],
+  ]
+) {
+  Deno.test(`GraphQL quota: ${name} keeps the failure and allows a fresh call`, async () => {
+    using _time = new FakeTime(NOW)
+    const { github, calls } = limited(probe)
+    await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`gh issue list failed`)
+    expect(await github.listIssues(`acme/shop`)).toEqual([])
+    expect(calls).toEqual([`issue list`, `api rate_limit`, `issue list`])
+  })
+}
+
+for (const wording of [`already exceeded`, `exceeded`]) {
+  const message = `API rate limit ${wording} for user ID ${PRIVATE}`
+  Deno.test(`GraphQL quota: gh: ${wording} pauses PR searches`, async () => {
+    using _time = new FakeTime(NOW)
+    const { github, calls } = limited(EXHAUSTED, `gh: ${message}`)
+    await expect(github.prStates([REF])).rejects.toThrow(retry(`api graphql`))
+    await expect(github.ownOpenPulls(`acme`)).rejects.toThrow(retry(`search prs`))
+    expect(calls).toEqual([`api graphql`, `api rate_limit`])
+  })
+
+  Deno.test(`GraphQL quota: GraphQL: ${wording} pauses searches until reset`, async () => {
+    using time = new FakeTime(NOW)
+    const { github, calls } = limited(EXHAUSTED, `GraphQL: ${message}`)
+    await expect(github.ownOpenPulls(`acme`)).rejects.toThrow(retry(`search prs`))
+    time.tick(999)
+    await expect(github.ownOpenPulls(`acme`)).rejects.toThrow(retry(`search prs`))
+    expect(calls).toEqual([`search prs`, `api rate_limit`])
+    time.tick(1)
+    expect(await github.ownOpenPulls(`acme`)).toEqual([])
+    expect(calls).toEqual([`search prs`, `api rate_limit`, `search prs`])
+  })
+}
+
+Deno.test(`GraphQL quota: a failed write reports only its operation and reset`, async () => {
+  using _time = new FakeTime(NOW)
+  const { github } = limited()
+  const error = await github.commentIssue(REF, PRIVATE).catch((error) => error)
+  expect(failureCategory(error)).toBe(retry(`issue comment`))
+  expect(error.message).toBe(retry(`issue comment`))
+})
+
+Deno.test(`GraphQL quota: a direct batch holds reads, writes and checks without running gh`, async () => {
+  using _time = new FakeTime(NOW)
+  const { github, calls } = limited(EXHAUSTED, `gh: API rate limit exceeded for ${PRIVATE}`)
+  await expect(github.prStates([REF])).rejects.toThrow(retry(`api graphql`))
+  await expect(github.viewIssue(REF)).rejects.toThrow(retry(`issue view`))
+  await expect(github.commentIssue(REF, PRIVATE)).rejects.toThrow(retry(`issue comment`))
+  await expect(github.prState(REF)).rejects.toThrow(retry(`pr view`))
+  const known = new Map<string, boolean>()
+  expect(await github.pendingChecks(PULL_7, known)).toEqual([PULL_7])
+  expect(known.size).toBe(0)
+  await expect(github.prStates([REF])).rejects.toThrow(retry(`api graphql`))
+  expect(await github.mergeSnapshots([REF])).toEqual(new Map())
+  expect(await github.pullFiles(REF)).toBeNull()
+  expect(await github.isOpen(REF)).toBe(true)
+  expect(calls).toEqual([`api graphql`, `api rate_limit`])
+})
+
+Deno.test(`GraphQL quota: checks hold only the affected handoff without caching an answer`, async () => {
+  using _time = new FakeTime(NOW)
+  const { github } = limited()
+  const known = new Map<string, boolean>()
+  expect(await github.pendingChecks(PULL_7, known)).toEqual([PULL_7])
+  expect(known.size).toBe(0)
+})
+
+Deno.test(`GraphQL quota: REST and a separate adapter stay available until reset`, async () => {
+  using time = new FakeTime(NOW)
+  const { github, calls } = limited()
+  await expect(github.listIssues(`acme/shop`)).rejects.toThrow(retry(`issue list`))
+  expect(await github.listMilestones(`acme/shop`)).toEqual([])
+  expect(await limited(EXHAUSTED, LIMIT, 0).github.listIssues(`acme/shop`)).toEqual([])
+  time.tick(999)
+  await expect(github.listIssues(`acme/shop`)).rejects.toThrow(retry(`issue list`))
+  time.tick(1)
+  expect(await github.listIssues(`acme/shop`)).toEqual([])
+  expect(calls).toEqual([
+    `issue list`,
+    `api rate_limit`,
+    `api repos/acme/shop/milestones?state=open&per_page=100`,
+    `issue list`,
+  ])
+})
+
+Deno.test(`GraphQL quota: concurrent failures share a single probe`, async () => {
+  using _time = new FakeTime(NOW)
+  const { github, calls } = limited(EXHAUSTED, LIMIT, 2)
+  const errors = await Promise.all([
+    github.listIssues(`acme/shop`).catch(failureCategory),
+    github.prState(REF).catch(failureCategory),
+  ])
+  expect(errors).toEqual([retry(`issue list`), retry(`pr view`)])
+  expect(calls).toEqual([`issue list`, `pr view`, `api rate_limit`])
+})
+
 const GH_FAILURES: [string, string, string][] = [
   [`a 429`, `gh: ${PRIVATE} (HTTP 429)`, `GitHub: rate limited`],
   [`a rate limit`, `GraphQL: API rate limit exceeded for ${PRIVATE}`, `GitHub: rate limited`],
