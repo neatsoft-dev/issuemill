@@ -1,14 +1,9 @@
-import { siteEnglishText } from "@ui/site-text.ts"
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 import { SITE_NAME } from "../brand.ts"
 import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO, SECURITY_VIDEO } from "../demo-video.ts"
 import { HOW_IT_WORKS_PATH, topicPath, TOPICS } from "../how-it-works-data.ts"
 import { SECURITY_PATH } from "./[[lang]]/security.tsx"
 import { define } from "../utils.ts"
-
-/** Escapes the five characters XML gives a meaning to. */
-function xml(text: string): string {
-  return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
-}
 
 /**
  * Each page's video, with the catalog keys of the title and description it is listed under: the
@@ -37,9 +32,14 @@ const VIDEOS = [
   },
 ]
 
+/** Escapes the five characters XML gives a meaning to. */
+function xml(text: string): string {
+  return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
+}
+
 /**
- * The website's videos, so search engines index them, each on its page. It is a sitemap of its own
- * because the page sitemap's builder writes plain `loc` and `lastmod` entries only.
+ * The website's videos, so search engines index them, each on its page.
+ * It stays a sitemap of its own, the one `robots.txt` names, so the page sitemap keeps its entries.
  */
 export const handler = define.handlers({
   GET(ctx) {

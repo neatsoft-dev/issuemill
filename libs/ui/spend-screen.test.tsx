@@ -20,7 +20,7 @@ import app from "@i18n/app/en.ts"
 import { perHundredText, SpendScreen, type SpendScreenProps } from "./spend-screen.tsx"
 import { parseBudget } from "./budget-field.tsx"
 import { usd, usdMicros } from "./engine-overview-text.ts"
-import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./shell/i18n-testing.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 
 const NOW = `2026-11-12T05:00:00.000Z`

@@ -4,7 +4,7 @@
  * so a migration that fails leaves the live folder as it was.
  *
  * Usage, on the server, from the staging folder, after its images are built (deploy.ts runs it):
- * `deno task deploy:migrate <live folder>`.
+ * `deno task deploy:migrate <live folder> [--allow-missing-migrations]`.
  *
  * The migrations run from the new image with `docker run`, inside the running database container's
  * network. Never with `compose run` or `compose up`: the staging folder has no `.volumes`, so
@@ -40,6 +40,7 @@ import {
 import { NOTHING_APPLIED } from "./migration-run.ts"
 
 const ENV_FILE = `./infra/envs/.env`
+const ALLOW_MISSING = `--allow-missing-migrations`
 
 /** The parts of `compose config --format json` this script reads. */
 const ComposeConfig = type({
@@ -85,7 +86,7 @@ async function hold(verb: `migrating` | `unchanged` | `migrated` | `upgrade` | `
 }
 
 /** Migrates the database of the app in `livePath`. Resolves with the exit code. */
-async function deployMigrate(livePath: string): Promise<number> {
+async function deployMigrate(livePath: string, allowMissing: boolean): Promise<number> {
   // The data lives in the live folder; the staging folder has none and would always pass.
   const facts = await readPostgresDataFacts(
     (path) => Deno.stat(join(livePath, path)),
@@ -107,6 +108,7 @@ async function deployMigrate(livePath: string): Promise<number> {
     await readEnvFile(ENV_FILE),
     [`config`, `--format`, `json`],
     ENV_FILE,
+    allowMissing,
   )
   const { name, services } = await readProject(engine, command)
   /** Runs the engine in a process group of its own, which a closing terminal does not signal. */
@@ -221,11 +223,13 @@ async function deployMigrate(livePath: string): Promise<number> {
 }
 
 if (import.meta.main) {
-  const [livePath] = Deno.args
+  const [livePath, flag] = Deno.args
   let code = 1
   try {
-    if (!livePath) throw new Error(`Usage: deno task deploy:migrate <live folder>`)
-    code = await deployMigrate(livePath)
+    if (!livePath || (flag && flag !== ALLOW_MISSING)) {
+      throw new Error(`Usage: deno task deploy:migrate <live folder> [${ALLOW_MISSING}]`)
+    }
+    code = await deployMigrate(livePath, flag === ALLOW_MISSING)
   } catch (err) {
     error(err instanceof Error ? err.message : String(err))
   }

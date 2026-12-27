@@ -407,7 +407,7 @@ describe("MCP route", () => {
       const { app, reader } = buildApp()
       const raw = `relation "engine_queue" does not exist`
       reader.queue = () => Promise.reject(new Error(raw))
-      const logged = stub(console, "log")
+      const logged = stub(console, "error")
       try {
         const answer = await call(app, "queue", {})
         expect(answer.error).toEqual({
@@ -415,7 +415,11 @@ describe("MCP route", () => {
           message: `MCP error -32603: ${UNEXPECTED_ERROR_MESSAGE}`,
         })
         expect(JSON.stringify(answer)).not.toContain(raw)
-        expect(logged.calls.some((entry) => entry.args.some((arg) => String(arg).includes(raw))))
+        expect(
+          logged.calls.some((entry) =>
+            entry.args.some((arg) => String(arg).includes(JSON.stringify(raw).slice(1, -1)))
+          ),
+        )
           .toBe(true)
       } finally {
         logged.restore()

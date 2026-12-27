@@ -37,6 +37,9 @@ export default {
     "other": "· قراءة في {count} دقيقة",
   },
   "Blog.morePosts": "مقالات أخرى",
+  "Blog.comments": "التعليقات",
+  "Blog.commentByNobody": "قارئ",
+  "Blog.writeComment": "اكتب تعليقًا",
   "Blog.name": "مدونة {site}",
   "Blog.newsLead":
     "رسالة قصيرة حين يُنشر مقال جديد أو يُطلق شيء جديد. تؤكد اشتراكك مرة واحدة عبر البريد، وتلغيه بنقرة واحدة.",
@@ -57,6 +60,7 @@ export default {
   "NewsletterForm.email": "البريد الإلكتروني",
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "اشترك",
+  "NewsletterForm.honeypot": "اترك هذا الحقل فارغًا",
   "NewsletterOff.lead": "لتعرف متى يتغيّر {site}، تابع إصداراته على GitHub.",
   "NewsletterOff.leadClosed": "لتعرف متى يتغيّر {site}، راسلني.",
   "NewsletterOff.notice":
@@ -64,6 +68,7 @@ export default {
   "NewsletterOff.noticeTitle": "النشرة البريدية متوقفة",
   "NewsletterOff.releases": "الإصدارات على GitHub",
   "NewsletterOff.title": "النشرة البريدية لـ{site}",
+  "NewsletterOff.signupUnavailable": "التسجيل غير متاح مؤقتًا. يُرجى المحاولة مرة أخرى بعد دقيقة.",
   "NewsletterPage.about": "عن النشرة البريدية",
   "NewsletterPage.description": "أكّد اشتراكك في النشرة البريدية لـ{site} أو ألغِه.",
   "NewsletterPage.heading": "تلقَّ رسالة قصيرة كلما جدّ جديد في {site}",
@@ -122,6 +127,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "هذا الجهاز",
   "PostFigure.OfflineSyncDemo.fallback":
     "دون اتصال، تُحفظ الملاحظة الجديدة على الجهاز وتحمل علامة «بانتظار المزامنة». وعندما تعود الشبكة، يصل الطابور إلى الخادم بالترتيب الذي كُتب به.",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "معروض دون اتصال، وفيه ملاحظة واحدة بانتظار المزامنة. فعّل JavaScript لتجرّبه بنفسك.",
   "PostFigure.OfflineSyncDemo.full": "هذا يكفي من الملاحظات للعرض.",
   "PostFigure.OfflineSyncDemo.lead": "اكتب ملاحظة دون اتصال، ثم أعد تشغيل الشبكة.",
   "PostFigure.OfflineSyncDemo.network": "الشبكة",
@@ -210,6 +217,11 @@ export default {
   "SubscribeForm.sentText": "أرسلنا إليك رابطًا لتأكيد اشتراكك، وهو صالح لثلاثة أيام.",
   "SubscribeForm.sentTitle": "تفقّد بريدك الوارد",
   "SubscribeForm.submit": "اشترك",
+  "SubscribeForm.botCheckHandoff":
+    "خطوة أخيرة: بعد اجتياز التحقق أدناه، تُرسل هذه الصفحة اشتراكك تلقائيًا. إذا لم يحدث شيء، اضغط «اشترك».",
+  "SubscribeForm.botCheckRefused": "أكّد أنك إنسان، ثم حاول مرة أخرى.",
+  "SubscribeForm.botCheckNoScript":
+    "يحتاج التحقق من الروبوتات إلى JavaScript. فعّله في متصفحك لتشترك.",
   "SubscribeForm.title": "تلقَّ الأخبار عبر البريد",
   "SubscriptionConfirm.askAgain": "اطلب رابطًا جديدًا",
   "SubscriptionConfirm.confirming": "جارٍ التأكيد…",

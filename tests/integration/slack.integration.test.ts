@@ -5,7 +5,7 @@ import { createSlackInstalls, type SlackInstallInput } from "../../apps/api/serv
 import { insertUser, withSchema } from "./group-team.ts"
 
 /**
- * The Slack installs store (#290) against a real Postgres built from schema.sql: a workspace has
+ * The Slack installs store against a real Postgres built from schema.sql: a workspace has
  * one row, its bot token sealed so that only its own row opens it, and every way out of an install
  * deletes the row. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (recipe in
  * docs/handoff.md); it fails when they are missing.

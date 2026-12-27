@@ -4,7 +4,7 @@ import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { debounce } from "@spy4x/platform/universal/async"
 import { type ProjectCheck, RepositoryName } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
-import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { projectPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { ProjectAddScreen } from "@ui/project-add-screen.tsx"
 import {
   projectAddedMessage,

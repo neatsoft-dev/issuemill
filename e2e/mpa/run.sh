@@ -8,10 +8,13 @@
 # Needs from the environment: a Postgres and a Valkey that are already running, as `DB_HOST`,
 # `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `KV_HOSTNAME`, `KV_PORT` and `KV_PASSWORD`, and a
 # browser Playwright can start (the e2e image has one). Run it from the repository root.
-# The tests do not run in `DB_NAME`: the script connects there, drops and creates its own database
-# `template_e2e` and runs the stack against that, so it never shares a database with another test
-# run on the same Postgres (CI runs it beside the integration tests).
+# The tests do not run in `DB_NAME`: the script connects there, creates its own database
+# `template_e2e_<id>` (one per run), runs the stack against that and drops it at the end, so it
+# never shares a database with another test run on the same Postgres (CI runs it beside the
+# integration tests).
 # `FRONT_PORT`, `API_PORT`, `MPA_PORT` and `SPA_PORT` default to 8080, 8000, 8001 and 8002.
+# A second MPA from the same build runs on `BOT_CHECK_MPA_PORT` (8003) with the bot check on, for
+# `bot-check.mpa.ts`; the first one and the API keep the check off.
 # Its arguments go to `playwright test`, which runs from `apps/mpa` and matches a spec path against
 # the file's absolute path, so a path from the repository root works:
 #   e2e/mpa/run.sh e2e/mpa/site.mpa.ts:42 -g "the home page"
@@ -22,13 +25,14 @@ FRONT_PORT=${FRONT_PORT:-8080}
 API_PORT=${API_PORT:-8000}
 MPA_PORT=${MPA_PORT:-8001}
 SPA_PORT=${SPA_PORT:-8002}
+BOT_CHECK_MPA_PORT=${BOT_CHECK_MPA_PORT:-8003}
 # The proxy sends everything but /api to SITE_PORT: the SPA's stand-in.
 SITE_PORT=$SPA_PORT
 export FRONT_PORT API_PORT MPA_PORT SPA_PORT SITE_PORT
 
-# The API reads vapid.json from its working directory. Reuse existing keys; never replace them, and
-# never leave a file in infra/configs/ that was not there. Checked before the trap below, which
-# deletes the root vapid.json: only one this script made.
+# The API and the worker read vapid.json from their working directory. Reuse existing keys; never
+# replace them, and never leave a file in infra/configs/ that was not there. Checked before the trap
+# below, which deletes the root vapid.json: only one this script made.
 if [ -e vapid.json ]; then
   echo "vapid.json exists in the repository root; move it away first"
   exit 1
@@ -36,18 +40,31 @@ fi
 
 SCRATCH=$(mktemp -d)
 PIDS=()
+# The database made for this run, and the one the script connects to.
+STACK_DB=
+ADMIN_DB_NAME=$DB_NAME
 cleanup() {
   set +e
+  trap - EXIT
+  trap '' INT TERM
   for pid in "${PIDS[@]}"; do
     # `deno serve` does not exit on SIGTERM when it has open connections: stop it for good.
     kill -TERM "$pid" 2>/dev/null
     for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     kill -KILL "$pid" 2>/dev/null
   done
+  if [ -n "$STACK_DB" ]; then
+    DB_NAME=$ADMIN_DB_NAME timeout 60 deno run --allow-net --allow-env tests/stack-database.ts \
+      drop "$STACK_DB" >/dev/null 2>&1
+  fi
   find "$SCRATCH" -delete
   find vapid.json -delete 2>/dev/null
 }
-trap cleanup EXIT INT TERM
+# `deno task` forwards a signal the script also gets from its process group, so it arrives twice:
+# the first one switches both off, and `exit` runs `cleanup` once.
+trap cleanup EXIT
+trap 'trap "" INT TERM; exit 130' INT
+trap 'trap "" INT TERM; exit 143' TERM
 
 wait_for() { # <name> <pid> <url>
   for _ in $(seq 1 120); do
@@ -95,26 +112,10 @@ export MPA_UMAMI_ORIGIN="http://127.0.0.1:$SPA_PORT"
 export MPA_UMAMI_WEBSITE_ID=0199f1a2-0000-7000-8000-00000000e2e0
 export SPA_BASE_URL="http://$DOMAIN"
 
-# A fresh database of its own. Dropped first, so a rerun starts empty instead of failing on
-# "already exists" or inheriting rows from the last run. `DB_NAME` is only the database to connect
-# to; it must exist.
-E2E_DB_NAME=template_e2e
-deno eval '
-import postgres from "postgres"
-const name = Deno.args[0]
-const sql = postgres({
-  host: Deno.env.get("DB_HOST"),
-  port: Number(Deno.env.get("DB_PORT")),
-  user: Deno.env.get("DB_USER"),
-  password: Deno.env.get("DB_PASS"),
-  database: Deno.env.get("DB_NAME"),
-  max: 1,
-})
-await sql.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
-await sql.unsafe(`CREATE DATABASE ${name}`)
-await sql.end()
-' "$E2E_DB_NAME"
-export DB_NAME=$E2E_DB_NAME
+# A fresh database of its own, named after this run and dropped by `cleanup`, so two runs on one
+# Postgres never meet. `DB_NAME` is only the database to connect to; it must exist.
+STACK_DB=$(deno run --allow-net --allow-env tests/stack-database.ts create template_e2e)
+export DB_NAME=$STACK_DB
 
 deno task db:migrate
 
@@ -154,5 +155,14 @@ deno serve --allow-all --port "$MPA_PORT" --host 127.0.0.1 apps/mpa/dist/server.
   >"$SCRATCH/mpa.log" 2>&1 &
 PIDS+=($!)
 wait_for mpa "${PIDS[-1]}" "$MPA_BASE_URL/health"
+
+# The same build with the bot check on, under Cloudflare's always-passing test site key. It has its
+# own host, so its posts carry its own origin.
+export BOT_CHECK_MPA_BASE_URL="http://127.0.0.1:$BOT_CHECK_MPA_PORT"
+MPA_DOMAIN="127.0.0.1:$BOT_CHECK_MPA_PORT" TURNSTILE_SITE_KEY=1x00000000000000000000AA \
+  deno serve --allow-all --port "$BOT_CHECK_MPA_PORT" --host 127.0.0.1 apps/mpa/dist/server.js \
+  >"$SCRATCH/mpa-bot-check.log" 2>&1 &
+PIDS+=($!)
+wait_for mpa-bot-check "${PIDS[-1]}" "$BOT_CHECK_MPA_BASE_URL/health"
 
 deno task --cwd apps/mpa e2e "$@"

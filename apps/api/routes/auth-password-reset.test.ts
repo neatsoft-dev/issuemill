@@ -64,6 +64,15 @@ describe("auth routes reset a password by e-mailed code (#752)", () => {
     expect(bodies[1]).toEqual(bodies[0])
   })
 
+  it("refuses a value that is not an e-mail address with 400 and queues nothing", async () => {
+    const { app, calls } = buildApp(null)
+
+    const response = await send(app, json({ email: "alice" }), sameOriginWithoutCookieHeaders)
+
+    expect(response.status).toBe(400)
+    expect(calls).toEqual([])
+  })
+
   it("refuses a request without the honeypot field or with it filled with 400, mailing no code", async () => {
     const { app, calls } = buildApp(null)
 
@@ -79,15 +88,6 @@ describe("auth routes reset a password by e-mailed code (#752)", () => {
     )
 
     expect([missing.status, filled.status]).toEqual([400, 400])
-    expect(calls).toEqual([])
-  })
-
-  it("refuses a value that is not an e-mail address with 400 and queues nothing", async () => {
-    const { app, calls } = buildApp(null)
-
-    const response = await send(app, json({ email: "alice" }), sameOriginWithoutCookieHeaders)
-
-    expect(response.status).toBe(400)
     expect(calls).toEqual([])
   })
 

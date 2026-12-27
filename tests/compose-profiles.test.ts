@@ -79,7 +79,10 @@ for (const overrides of OVERRIDES) {
     const expected = overrides.includes(`compose.dev.yml`)
       ? MUST_HAVES
       : [...PROD_MUST_HAVES, ...SHIPPERS]
-    expect(started(await stack(overrides), [])).toEqual([...expected].sort())
+    expect(
+      started(await stack(overrides), []),
+      `With no profile only the must-haves start (docs/stack.md, "Optional parts"); give each optional service below a profile, or list a new must-have in MUST_HAVES in tests/compose-profiles.test.ts.`,
+    ).toEqual([...expected].sort())
   })
 
   Deno.test(`${files}: no must-have waits for a service in a profile`, async () => {
@@ -87,8 +90,10 @@ for (const overrides of OVERRIDES) {
     let checked = 0
     for (const name of MUST_HAVES) {
       for (const dependency of dependencies(services[name])) {
-        expect(services[dependency], `${name} depends on ${dependency}`).toBeDefined()
-        expect(services[dependency].profiles, `${name} depends on ${dependency}`).toBeUndefined()
+        const fix =
+          `A must-have waits for no service in a profile, or it never starts without that profile (docs/stack.md, "Optional parts"); drop ${dependency} from the depends_on of ${name}, or take ${dependency} out of its profile.`
+        expect(services[dependency], fix).toBeDefined()
+        expect(services[dependency].profiles, fix).toBeUndefined()
         checked++
       }
     }
@@ -113,12 +118,18 @@ Deno.test("the monitoring profile starts the shippers and the backends", async (
 })
 
 Deno.test("the host-monitoring profile starts the host exporters and no shipper of its own", async () => {
-  expect(started(await stack([`compose.dev.yml`]), [`host-monitoring`]))
+  expect(
+    started(await stack([`compose.dev.yml`]), [`host-monitoring`]),
+    `The host-monitoring profile starts the must-haves and the host exporters only (docs/stack.md, "Optional parts"); fix the profiles of the services the diff below names.`,
+  )
     .toEqual([...MUST_HAVES, ...HOST_EXPORTERS].sort())
 })
 
 Deno.test("the errors profile adds GlitchTip and its database setup, and nothing else", async () => {
-  expect(started(await stack([`compose.prod.yml`]), [`errors`]))
+  expect(
+    started(await stack([`compose.prod.yml`]), [`errors`]),
+    `The errors profile starts the must-haves, errors and errors-db only (docs/stack.md, "Optional parts"); fix the profiles of the services the diff below names.`,
+  )
     .toEqual([...PROD_MUST_HAVES, ...SHIPPERS, `errors`, `errors-db`].sort())
 })
 
@@ -139,9 +150,17 @@ Deno.test("a service in a profile reads no variable bare that no must-have reads
   for (const [name, service] of Object.entries(services)) {
     if (!service.profiles) continue
     for (const variable of bare(service)) {
-      expect(needed.has(variable), `${name} reads \${${variable}} without a default`).toBe(true)
+      expect(
+        needed.has(variable),
+        `A service in a profile gives each variable of its own a default, or an env file without it stops the whole project (tests/compose-profiles.test.ts); write \${${variable}:-<default>} in ${name}.`,
+      ).toBe(true)
     }
     checked++
   }
   expect(checked).toBeGreaterThan(10)
+})
+
+Deno.test(`the files of SPA=false set the SPA and its source map upload to no container, and nothing else`, async () => {
+  expect(await read(`compose.spa-off.yml`)).toEqual({ spa: { scale: 0 } })
+  expect(await read(`compose.spa-off-prod.yml`)).toEqual({ sourcemaps: { scale: 0 } })
 })

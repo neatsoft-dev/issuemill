@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact"
 import type { Language } from "@domain/identity"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { useFormat } from "@spy4x/preact-ui/format"
-import { siteEnglishText } from "@ui/site-text.ts"
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 import { InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
 import { stageActions } from "../../config.ts"
 import { websiteNumber } from "../../numbers.ts"
@@ -106,20 +106,20 @@ export default define.page(function Developers({ state }) {
       ),
     }]
     : []
-  const newsletter = state.newsletter === true
+  const ticket = state.formTicket
   return (
     <SiteFrame
       state={state}
       path={DEVELOPERS_PATH}
       head={head}
-      footerNewsletter={!newsletter}
+      footerNewsletter={!ticket}
     >
       <InnerPage
         crumb={t.t(`Dev.crumb`)}
         title={t.t(`Dev.heading`)}
         lead={t.t(`Dev.lead`, site)}
         updated={DEVELOPERS_UPDATED}
-        note={newsletter
+        note={ticket
           ? rich(`Dev.note`, {
             install: (text) => <a href="#install" class="underline underline-offset-4">{text}</a>,
           })
@@ -229,14 +229,14 @@ export default define.page(function Developers({ state }) {
           {
             id: `install`,
             title: t.t(`Dev.installTitle`),
-            children: newsletter
+            children: ticket
               ? (
                 <div class="flex flex-col gap-4" data-e2e="developers-install">
                   <P>{t.t(`Dev.installText`, site)}</P>
                   <NewsletterForm
                     id="developers"
+                    ticket={ticket}
                     submit={t.t(stageActions().subscribe)}
-                    ticket={state.formTicket}
                   />
                 </div>
               )

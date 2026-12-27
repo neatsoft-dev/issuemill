@@ -105,15 +105,15 @@ const testRun = (...files: string[]) => call(`test ${files.join(` `)}`)
 /** The scoped check's whole-repository parts, outside any heavy.sh slot. */
 const SCOPED_CHECK = [`fmt:check`, `lint:check`, `only:check`].map((task) => call(task))
 const config = parse(await Deno.readTextFile(new URL(`../deno.jsonc`, import.meta.url))) as {
-  tasks: { [`check:all`]: { dependencies: string[] } }
+  tasks: { [`check:all`]: { command: string } }
 }
-/** Every task `check:all` depends on in deno.jsonc, in its order. */
-const PARTS = config.tasks[`check:all`].dependencies
+/** Every task `check:all` runs in deno.jsonc, in its order. */
+const PARTS = config.tasks[`check:all`].command.split(`check.ts `)[1].split(` `)
 /** The full check's calls: each part, in one heavy.sh slot. */
 const FULL_CHECK = PARTS.map((task) => call(task, `1`))
 const FORMAT_CHECK = call(`fmt:check`)
 const FROZEN_INSTALL = `install --frozen LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR= SLOT=`
-/** The fake timeout's arguments for one install attempt: 300 seconds, as in CI (#1140). */
+/** The fake timeout's arguments for one install attempt: 300 seconds, as in CI. */
 const DEADLINE = `300 deno install --frozen`
 
 interface Repo {
@@ -362,7 +362,7 @@ Deno.test(`a timed out part refuses the push and names the deadline`, () =>
     await change(repo)
     const push = await repo.git([`push`, `origin`, `feature`], 124)
     expect(push.code).not.toBe(0)
-    expect(push.output).toContain(`test timed out after 1200s.`)
+    expect(push.output).toContain(`test:runtime timed out after 1200s.`)
   }))
 
 Deno.test(`PRE_PUSH_PART_SECONDS raises each part's deadline for a slow, capped machine`, () =>
@@ -370,7 +370,7 @@ Deno.test(`PRE_PUSH_PART_SECONDS raises each part's deadline for a slow, capped 
     await change(repo)
     repo.partSeconds(`3600`)
     const push = await repo.git([`push`, `origin`, `feature`], 124)
-    expect(push.output).toContain(`test timed out after 3600s.`)
+    expect(push.output).toContain(`test:runtime timed out after 3600s.`)
   }))
 
 Deno.test(`an invalid PRE_PUSH_PART_SECONDS keeps the twenty-minute deadline`, () =>
@@ -379,7 +379,7 @@ Deno.test(`an invalid PRE_PUSH_PART_SECONDS keeps the twenty-minute deadline`, (
     for (const bad of [`0`, `-5`, `12m`, `05`]) {
       repo.partSeconds(bad)
       const push = await repo.git([`push`, `origin`, `feature`], 124)
-      expect(push.output).toContain(`test timed out after 1200s.`)
+      expect(push.output).toContain(`test:runtime timed out after 1200s.`)
     }
   }))
 
@@ -395,7 +395,7 @@ Deno.test(`a red check refuses the push and the branch never reaches the remote`
     expect(await repo.remoteSha(`feature`)).toBe(``)
   }))
 
-// Blaming every part sent agents rerunning a 10-20 minute check for a failure that never was (#804).
+// Blaming every part sent agents rerunning a 10-20 minute check for a failure that never was.
 Deno.test(`no free heavy.sh slot refuses the push without naming a part red`, () =>
   withRepo(async (repo) => {
     await change(repo)
@@ -421,7 +421,7 @@ Deno.test(`parts that leave no exit code are counted red, as when the limiter ra
   }))
 
 // `deno task check` runs its parts in parallel and kills the rest when one fails, so a refused
-// push could end in passing tests with no failure named (#747).
+// push could end in passing tests with no failure named.
 Deno.test(`a failed unit test is named in the refusal, past passing tests that log errors`, () =>
   withRepo(async (repo) => {
     await change(repo)
@@ -446,11 +446,11 @@ Deno.test(`a failed unit test is named in the refusal, past passing tests that l
       `Failed: deno test --parallel tests/i18n.test.ts`,
       `test: FAILED | 1000 passed (0 steps) | 1 failed | 1 of 38 groups failed | 183s`,
     ]
-    repo.red(`test`, [...passing, ...failure].join(`\n`))
+    repo.red(`test:runtime`, [...passing, ...failure].join(`\n`))
     const push = await repo.git([`push`, `origin`, `feature`], 0)
     expect(push.code).not.toBe(0)
     const refusal = push.output.slice(push.output.indexOf(`Push refused`))
-    expect(refusal).toContain(`Push refused: check is red in: test.`)
+    expect(refusal).toContain(`Push refused: check is red in: test:runtime.`)
     expect(refusal).toContain(`${name} ... FAILED`)
     expect(refusal).toContain(`${name} => ${at}`)
     expect(refusal).toContain(`Failed: deno test --parallel tests/i18n.test.ts`)

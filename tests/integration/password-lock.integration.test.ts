@@ -1,6 +1,7 @@
 import { expect } from "@std/expect"
 import { Hono, type MiddlewareHandler } from "hono"
 import type postgres from "postgres"
+import { BOT_CHECK_OFF } from "../../apps/api/_testing/bot-check.ts"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { createSignIn } from "../../apps/api/services/sign-in.ts"
 import {
@@ -29,11 +30,11 @@ import { PostgresGroupRepository } from "@server/groups/postgres-group-repositor
 import { insertUser } from "./group-team.ts"
 
 /**
- * The short lock per sign-in name after repeated wrong passwords (#387), against a real Postgres:
+ * The short lock per sign-in name after repeated wrong passwords, against a real Postgres:
  * the real sign-in route, the real sign-in and the real counter over `password_failures`, with a
  * clock the test moves. The limit per network address is switched off, so only the lock can refuse.
  *
- * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md). It fails when
+ * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (`test:integration:throwaway`). It fails when
  * they are missing rather than skipping.
  */
 
@@ -54,9 +55,10 @@ const openAuthLimits: AuthRateLimits = {
   strictByUser: passThrough,
   otpByUser: passThrough,
   guestStart: notCalled,
+  guestSwitchTarget: notCalled,
   normal: passThrough,
-  resetCode: notCalled,
   thumbnail: passThrough,
+  resetCode: notCalled,
   resetByAddress: notCalled,
   emailCodeByAddress: notCalled,
   signUpCode: notCalled,
@@ -99,6 +101,7 @@ async function buildApp(sql: postgres.Sql) {
     createAuthRoute({
       signIn,
       emit: () => {},
+      botCheck: BOT_CHECK_OFF,
       mutationGuards: createMutationGuards(WEB_APP_URL),
       rateLimits: openAuthLimits,
       totpFailures: openLockout,
@@ -169,12 +172,12 @@ async function buildApp(sql: postgres.Sql) {
 }
 
 /**
- * A refusal's code and message: the parts two answers must share. The request's own id differs
+ * A refusal's code, reason and message: the parts two answers must share. The request's own id differs
  * between any two requests, so it is left out.
  */
-function refusal(body: unknown): { code: string; message: string } {
-  const { code, message } = checkedError(body)
-  return { code, message }
+function refusal(body: unknown) {
+  const { code, message, reason } = checkedError(body)
+  return reason ? { code, message, reason } : { code, message }
 }
 
 Deno.test("repeated wrong passwords lock one account for a short time", async (t) => {
@@ -191,6 +194,9 @@ Deno.test("repeated wrong passwords lock one account for a short time", async (t
       for (let guess = 0; guess < 6; guess++) {
         known.push(await attempt("ada@example.com", `wrong-guess-${guess}`))
         unknown.push(await attempt("nobody@example.com", `wrong-guess-${guess}`))
+      }
+      for (const answer of known) {
+        expect(answer.body).toMatchObject({ reason: `INVALID_CREDENTIALS` })
       }
       expect(known.map((answer) => answer.status)).toEqual([401, 401, 401, 401, 401, 401])
     })
@@ -287,9 +293,10 @@ Deno.test("an account with a password turns two-factor on only with that passwor
       expect((await post("/auth/totp/connect/start", {})).body).toEqual({
         code: "bad_request",
         message: "Invalid password",
+        reason: `PASSWORD_INVALID`,
       })
       expect((await post("/auth/totp/connect/start", { password: "wrong-guess" })).body)
-        .toEqual({ code: "bad_request", message: "Invalid password" })
+        .toEqual({ code: "bad_request", message: "Invalid password", reason: `PASSWORD_INVALID` })
       expect(await sql`SELECT 1 FROM user_totp`).toEqual([])
     })
 
@@ -328,11 +335,11 @@ Deno.test("wrong passwords at every signed-in step share one lock per account (#
       async () => {
         const locked = {
           status: 429,
-          retryAfter: "60",
           body: {
             code: "rate_limited",
             message: "Too many wrong passwords. Try again in 1 minute.",
           },
+          retryAfter: "60",
         }
         expect(await post("/auth/totp/disconnect", { password: PASSWORD })).toEqual(locked)
         expect(await post("/auth/totp/connect/start", { password: PASSWORD })).toEqual(locked)
@@ -384,6 +391,7 @@ Deno.test("a group transfer counts its wrong passwords on the account's one lock
           userId: member,
           name: "Team",
           password,
+          providerProof: false,
         }),
       ).then(() => "transferred", (error) => {
         if (error instanceof GroupError) return error.code

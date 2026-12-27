@@ -1,7 +1,5 @@
 # Run the browser tests
 
-> Also on the website: [seedsaas.com/docs/browser-tests](https://seedsaas.com/docs/browser-tests).
-
 This page runs the Playwright specs in `e2e/` and says which of them CI runs, and when.
 
 You need:
@@ -28,6 +26,16 @@ deno task e2e:local
 | One website spec            | `deno task e2e:local e2e/mpa/site.mpa.ts`        |
 | Against the `dev` stack     | `deno task e2e`, at http://app.localhost         |
 | The report of the last run  | `deno task e2e:report`                           |
+
+The worker of this stack is given a file store that is not there, on purpose: the specs check what
+a person sees while a file is still being made. So an uploaded catalog photo or profile picture
+stays on "Preparing…", and a data export never turns ready. To see them finish, use the `dev` stack
+(`deno task dev`) with `files` in `COMPOSE_PROFILES`, as `infra/envs/.env.example` has it: its
+worker has Garage and `vips`. Upload a profile picture at http://app.localhost; for a catalog photo,
+add `admin` to `COMPOSE_PROFILES` and upload at http://admin.localhost. The jobs that
+make the copies are tested in `tests/integration/images.integration.test.ts` with `vips` faked,
+serving a finished picture in `tests/integration/profile-pictures.integration.test.ts`, and the
+store in `tests/files/garage.test.ts`.
 
 Any argument that is not a spec path goes to Playwright as it is. A call that names a website spec
 (`e2e/mpa/*.mpa.ts`) runs only website specs, through `e2e/mpa/run.sh`, and refuses an app spec
@@ -69,7 +77,8 @@ A run that needs both makes two passes: the dev server first, then the built SPA
 - The run fails when either pass fails. Its last lines give the counts of each pass.
 - The second pass's report is in `e2e/report/offline`. `e2e:report` does not open it.
 - The traces of a pass's failed tests stay in `results/` of its report folder, whatever the
-  reporter: open one with `deno run -A npm:playwright@1.57.0 show-trace <trace.zip>`.
+  reporter: open one with `deno run -A npm:playwright@1.57.0 show-trace <trace.zip>`. A run with
+  `CI` set records none.
 - `E2E_SPA=dev` or `E2E_SPA=built` puts every spec on that one server.
 - A spec that saves screenshots for a reviewer saves them under `e2e/results/shots/`, which git
   ignores. The HTML reporter empties `e2e/report` when it writes the report, so a file saved there
@@ -86,15 +95,17 @@ is in `.woodpecker/ci-browser.yml`, a workflow that runs beside `ci.yml` and rep
 
 | When                    | Step         | Specs                                                    |
 | ----------------------- | ------------ | -------------------------------------------------------- |
-| Pull request, and a tag | `e2e-smoke`  | The smoke set below (`deno task e2e:local --smoke`)      |
-| The nightly run         | `e2e-full`   | Every `e2e/*.e2e.ts` (`deno task e2e:local`)             |
+| Pull request            | `e2e-smoke`  | The smoke set below and the changed specs                |
+| A tag                   | `e2e-smoke`  | The smoke set below (`deno task e2e:local --smoke`)      |
+| The `nightly` schedule  | `e2e-full`   | Every `e2e/*.e2e.ts` (`deno task e2e:local`)             |
 | All three               | `browser`    | The website's `e2e/mpa/*.mpa.ts`                         |
 | All three               | `browser`    | `e2e/spa/*.spa.ts`, on the SPA behind nginx              |
 | All three, see below    | `lighthouse` | The website's Lighthouse budget (`deno task lighthouse`) |
 
 A push to `main` runs none of these: its pull request already did. A pull request runs
 `lighthouse` only when it changes a file the website is built from; the nightly run and a tag
-always run it. The file list and the nightly run are in [the CI guide](woodpecker-ci-setup.md).
+run it whatever changed, unless `browser` failed. The file list and the nightly run are in
+[the CI guide](woodpecker-ci-setup.md).
 
 The smoke set is `SMOKE_SPECS` in
 [`infra/scripts/e2e-local-plan.ts`](../infra/scripts/e2e-local-plan.ts):
@@ -109,11 +120,18 @@ The smoke set is `SMOKE_SPECS` in
 | `e2e/engine-run-answer.e2e.ts`  | A run's question answered from the run's page                   |
 | `e2e/engine-run-stop.e2e.ts`    | A run asked to wrap up, then stopped                            |
 | `e2e/project.e2e.ts`            | A project's lead limit changed, and all its runs stopped        |
+| `e2e/admin-jobs.e2e.ts`         | An operator runs the nightly cleanup in the admin app           |
 
 Every other screen is tested only in the nightly run on `main`, so a red `e2e-full` there means a
 merge since the last green night broke one. It blocks no pull request.
 
-Both steps stop early: the smoke set after three failed tests, the whole suite after ten in a
+A spec outside the smoke set runs on a pull request only when the pull request changes the spec
+file. A change to the screen it tests is checked only in the nightly run on `main`, so a red
+`e2e-full` there means a merge since the last green night broke one. It turns the README's badge
+red until the next push to `main` and sends
+[a notice](woodpecker-ci-setup.md#the-notice-of-a-red-night), but blocks no pull request.
+
+Both steps stop early: `e2e-smoke` after three failed tests, the whole suite after ten in a
 pass. A red step may list only some failures, so run the specs on your machine for the rest.
 
 ## Add a spec to the smoke set
@@ -124,8 +142,9 @@ pass. A red step may list only some failures, so run the specs on your machine f
    E2E_LOCAL_TIMEOUT=3600 deno task e2e:local e2e/<spec> --repeat-each=10 --workers=1
    ```
 
-   Ten runs take ten times as long as one. `E2E_LOCAL_TIMEOUT` is the deadline of one pass, 1500 s
-   by default, which ten runs of a long spec such as `e2e/notes.e2e.ts` outgrow on a busy machine.
+   Ten runs take ten times as long as one. `E2E_LOCAL_TIMEOUT` is the deadline of the first pass or
+   the only one, 1500 s by default, which ten runs of a long spec such as `e2e/notes.e2e.ts`
+   outgrow on a busy machine.
 
 2. Add it to `SMOKE_SPECS` only when every run passed. A spec that fails once blocks every pull
    request.

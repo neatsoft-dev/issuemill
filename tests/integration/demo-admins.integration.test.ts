@@ -38,6 +38,7 @@ import {
 } from "./demo.ts"
 
 /** The demo's two administrators against a real Postgres: seeded, limited, and retired. */
+
 /** The demo's administrators as the worker reads them from the env, the owner's included. */
 const DEMO_ADMINS = { pepper: PEPPER, privatePassword: PASSWORD }
 
@@ -95,6 +96,26 @@ Deno.test("the reset seeds the visitors' administrator with its published passwo
       "test",
     )
     expect(await isDemoSeeded(sql, DAY, wanted)).toBe(false)
+  })
+})
+
+Deno.test("a reset that stopped before its last step leaves the demo to be seeded again", async () => {
+  await withSchema(async (sql) => {
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admins: DEMO_ADMINS }, DAY)
+    expect(await isDemoSeeded(sql, DAY, BOTH)).toBe(true)
+
+    // The population exists, but the marker, written last, does not: the reset died part-way.
+    await sql`DELETE FROM demo_seeds`
+    expect(await isDemoSeeded(sql, DAY, BOTH)).toBe(false)
+
+    // A marker of another day's seed is no marker for this day.
+    await sql`INSERT INTO demo_seeds (data_seed) VALUES (${demoDataSeed(DAY) + 1})`
+    expect(await isDemoSeeded(sql, DAY, BOTH)).toBe(false)
+
+    // A reset writes its day's marker twice without error, and the demo counts as seeded.
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admins: DEMO_ADMINS }, DAY)
+    expect(await isDemoSeeded(sql, DAY, BOTH)).toBe(true)
+    expect(await sql`SELECT 1 FROM demo_seeds`).toHaveLength(1)
   })
 })
 
@@ -270,6 +291,51 @@ Deno.test("with the administrators, any other operator still makes the worker se
   })
 })
 
+Deno.test("a demo whose private administrator's address holder is no admin is seeded again", async () => {
+  await withAdmins(async (sql) => {
+    // A viewer is no operator, so only the count of admins can tell the demo is broken.
+    await new AppDbBase({ sql }).admin.setRoleByAddress(DEV_ADMIN_EMAIL, UserRole.VIEWER, "test")
+    expect((await accountOf(sql, DEV_ADMIN_EMAIL)).role).toBe(UserRole.VIEWER)
+    expect((await accountOf(sql, PUBLIC_DEMO_ADMIN.email)).role).toBe(UserRole.ADMIN)
+
+    expect(await isDemoSeeded(sql, DAY, BOTH)).toBe(false)
+  })
+})
+
+/** The real database, but its `admin.setRoleByAddress` answers `answer` of the real answer. */
+function withPromotion(
+  db: AppDbBase,
+  answer: (real: { id: number; previous: UserRole } | null) => unknown,
+): AppDbBase {
+  const admin = {
+    setRoleByAddress: async (address: string, role: UserRole, actor: string) =>
+      answer(await db.admin.setRoleByAddress(address, role, actor)),
+  }
+  return new Proxy(db, {
+    get: (target, key) => {
+      if (key === "admin") return admin
+      const value = Reflect.get(target, key, target)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+}
+
+Deno.test("the private administrator is refused when the promotion lands on another account", async () => {
+  await withSchema(async (sql) => {
+    const db = withPromotion(new AppDbBase({ sql }), (real) => real && { ...real, id: real.id + 1 })
+
+    await expect(createAdmin(db, sql, PEPPER, PASSWORD)).rejects.toThrow(SeedRefusedError)
+  })
+})
+
+Deno.test("the private administrator is refused when the promotion finds nobody", async () => {
+  await withSchema(async (sql) => {
+    const db = withPromotion(new AppDbBase({ sql }), () => null)
+
+    await expect(createAdmin(db, sql, PEPPER, PASSWORD)).rejects.toThrow(SeedRefusedError)
+  })
+})
+
 Deno.test("a demo without the private administrator is seeded again once it is configured", async () => {
   await withSchema(async (sql) => {
     await resetDemo(sql, { subscribers: SUBSCRIBERS, admins: null }, DAY)
@@ -317,8 +383,9 @@ Deno.test("what a visitor can start with a seeded address between the wipe and t
 
     await createAdmin(db, sql, PEPPER, PASSWORD)
     expect(await seedDemo(db, sql, options)).toBe(true)
+    await sql`INSERT INTO demo_seeds (data_seed) VALUES (${options.dataSeed})`
 
-    // The day's population and the private administrator are there, so the worker is done.
+    // The day's population, the private administrator and the marker are there: the worker is done.
     expect(await isDemoSeeded(sql, DAY, { privateAdmin: true, publicAdmin: false })).toBe(true)
     const owners = await sql<{ userId: number }[]>`
       SELECT user_id FROM auth_keys WHERE method = 'password' AND subject IN ${

@@ -28,7 +28,7 @@ export default define.page(function Terms({ state }) {
       title="Terms"
       headTitle={TERMS_HEAD.title}
       description={TERMS_HEAD.description}
-      updated="10 November 2026"
+      updated={TERMS_HEAD.updated}
       sections={TERMS_SECTIONS}
     >
       <h2 id="website">This website</h2>

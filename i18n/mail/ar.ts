@@ -55,6 +55,8 @@ export default {
     "other": "يعمل الرمز مرة واحدة فقط، وخلال {count} دقيقة.",
   },
   "EmailCodeMail.ignore": "إذا لم تطلب ذلك، فتجاهل هذه الرسالة، ولن يتغير شيء.",
+  "EmailCodeMail.label":
+    "هذا الرمز لعملية التسجيل التي تحمل العلامة {label}. لا تستخدمه إلا إذا أظهرت صفحة التسجيل العلامة نفسها.",
   "InvitationMail.subject": "دعوة للانضمام إلى «{group}»",
   "InvitationMail.invited":
     "دعاك <strong>{who}</strong> للانضمام إلى «{group}» على {host} بدور {role}.",
@@ -148,6 +150,9 @@ export default {
     "خطة {plan} في المجموعة «{group}» هدية مجانية، وتنتهي في <strong>{date}</strong>.",
   "GiftEndingMail.next":
     "بعد ذلك تعود المجموعة إلى خطتها الخاصة، أي الخطة المجانية، ما لم تشترك من صفحة المجموعة.",
+  "FeedbackReplyMail.subject": "ردّنا على ملاحظاتك حول {host}",
+  "FeedbackReplyMail.intro": "هذا ردّنا على الملاحظات التي أرسلتها من {host}:",
+  "FeedbackReplyMail.yours": "رسالتك:",
   "SubscriberConfirmMail.subject": "أكّد اشتراكك في أخبار {host}",
   "SubscriberConfirmMail.asked": "سُجّل هذا البريد الإلكتروني لتلقّي أخبار {host}.",
   "SubscriberConfirmMail.within": "أكّد الاشتراك خلال ثلاثة أيام لتبدأ في تلقّيها.",
@@ -159,6 +164,7 @@ export default {
   "SubscriberWelcomeMail.unsubscribe": "إلغاء الاشتراك",
   "SubscriberIssue.reason": "وصلتك هذه الرسالة لأنك اشتركت في أخبار {host}.",
   "SubscriberIssue.readPost": "اقرأ المقال",
+  "SubscriberIssue.inShort": "باختصار",
   "WeeklyDigestMail.subject": "أسبوعك في مجموعاتك",
   "WeeklyDigestMail.intro": "إليك ما فعله الآخرون في مجموعاتك على {host} منذ ملخّصك الأخير.",
   "WeeklyDigestMail.group": "<strong>{group}</strong>: {changes}.",

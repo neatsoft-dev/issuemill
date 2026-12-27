@@ -5,12 +5,13 @@ import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
 import type { AppCredentialsCreateResponse } from "@domain/api-tokens"
 import { canOpenAdmin } from "@domain/identity"
-import { APP_CREDENTIALS_MESSAGES } from "@ui/app-credentials.tsx"
-import { AppNewScreen, type AppNewScreenProps } from "@ui/app-new-screen.tsx"
-import { GuestRefusalDialog } from "@ui/guest-profile.tsx"
-import { useAppText } from "@ui/i18n.ts"
-import { profilePath } from "@ui/progressive.tsx"
-import { providerProofOf } from "@ui/provider-proof.tsx"
+import { APP_CREDENTIALS_MESSAGES } from "@ui/tokens/app-credentials.tsx"
+import { AppNewScreen, type AppNewScreenProps } from "@ui/tokens/app-new-screen.tsx"
+import { pageTitle } from "@ui/shell/brand.ts"
+import { GuestRefusalDialog } from "@ui/profile/guest-profile.tsx"
+import { useAppText } from "@ui/shell/i18n.ts"
+import { profilePath } from "@ui/shell/progressive.tsx"
+import { providerProofOf } from "@ui/auth/provider-proof.tsx"
 import { localReads } from "../modules.ts"
 import {
   appCredentialsHttp,
@@ -52,6 +53,11 @@ export function AppNewView(
   useEffect(() => {
     if (!guest) void methods.load()
   }, [guest])
+  useEffect(() => methods.dispose, [])
+  // The page's new heading names the tab too; the next page's own title replaces it.
+  useEffect(() => {
+    if (created) document.title = pageTitle(t.t(`AppNewScreen.copyTitle`))
+  }, [created, t])
 
   // A guest has no password to confirm credentials with: the refusal shows at once.
   if (guest) {

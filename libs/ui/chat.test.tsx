@@ -24,7 +24,7 @@ import {
   NewChatScreen,
   type NewChatScreenProps,
 } from "./chat-screen.tsx"
-import { newChatPath } from "./progressive.tsx"
+import { newChatPath } from "./shell/progressive.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
 const own = {

@@ -1,3 +1,4 @@
+/// <reference lib="deno.ns" />
 import { type APIResponse, expect, test } from "@playwright/test"
 import { watchCspViolations } from "../fixtures/csp.ts"
 
@@ -6,13 +7,13 @@ const UMAMI = Deno.env.get("MPA_UMAMI_ORIGIN")!
 
 /**
  * Checks the headers of `response`. No answer allows an inline script: a page's islands wake from
- * a script file.
+ * a script file. Only the blog's list and post pages (`blogPage`) allow `https:` images.
  */
-function expectSecurityHeaders(response: APIResponse) {
+function expectSecurityHeaders(response: APIResponse, blogPage = false) {
   const headers = response.headers()
   expect(headers["content-security-policy"]).toBe(
     `default-src 'self'; script-src 'self' ${UMAMI}; style-src 'self'; ` +
-      `img-src 'self' data:; ` +
+      `img-src 'self' data:${blogPage ? " https:" : ""}; ` +
       `connect-src 'self' ${UMAMI}; object-src 'none'; base-uri 'self'; ` +
       `form-action 'self'; ` +
       "frame-ancestors 'none'",
@@ -40,6 +41,26 @@ test("the website sends the security headers with a page, its stylesheet and an 
   // The error page keeps the site's frame, so the visitor can go on from it.
   expect(await unknown.text()).toContain("Page not found")
   expect(await unknown.text()).toContain(`data-e2e="site-contact"`)
+
+  // A post's page, here one that is not live, may show the post's https: images.
+  for (const path of ["/blog/no-such-post", "/de/blog/no-such-post"]) {
+    const post = await request.get(path)
+    expect(post.status()).toBe(404)
+    expectSecurityHeaders(post, true)
+  }
+  // The list draws each post's cover, so it allows https: images too.
+  expectSecurityHeaders(await request.get("/blog"), true)
+  expectSecurityHeaders(await request.get("/blogs/a-post"))
+})
+
+test("the website lets other origins embed its images and no other answer (#1724)", async ({ request }) => {
+  const image = await request.get("/shots/now-desktop-light-720.webp")
+  expect(image.status()).toBe(200)
+  expect(image.headers()["content-type"]).toBe("image/webp")
+  expect(image.headers()["cross-origin-resource-policy"]).toBe("cross-origin")
+
+  const page = await request.get("/")
+  expect(page.headers()["cross-origin-resource-policy"]).toBe("same-origin")
 })
 
 test("a visitor opens the website without a refusal under the content security policy", async ({ context, page }) => {

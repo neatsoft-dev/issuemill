@@ -19,8 +19,8 @@ import {
   stopOffered,
   wrappingUp,
 } from "@ui/engine-run-text.ts"
-import { useAppText } from "@ui/i18n.ts"
-import { chatAboutPath, RINGMASTER_PATHS, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { useAppText } from "@ui/shell/i18n.ts"
+import { chatAboutPath, RINGMASTER_PATHS, runPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { engineAnswers } from "../state/engine-answers.ts"
 import { engineRunStore } from "../state/engine-run.ts"
 import { MessageFailure, requestMessage } from "../state/run-message.ts"

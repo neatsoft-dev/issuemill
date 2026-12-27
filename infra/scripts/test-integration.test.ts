@@ -7,7 +7,8 @@ const BASE = [
   `--no-prompt`,
   `-E`,
   `-N`,
-  `--allow-run=sh`,
+  `--allow-run=sh,deno`,
+  `--allow-write=/tmp`,
   `-R=./libs/server/db/migrations,./libs/server/db/schema.sql,./libs/server/blog/seed-posts`,
 ]
 const FILE = `tests/integration/notes.integration.test.ts`

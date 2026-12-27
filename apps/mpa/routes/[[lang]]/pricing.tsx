@@ -36,7 +36,7 @@ import {
 import { useSite } from "../../use-site.tsx"
 import { define } from "../../utils.ts"
 import { offerJsonLd } from "./services/[slug].tsx"
-import { siteEnglishText } from "@ui/site-text.ts"
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 
 /** Where the free offer sends a reader: the technical page for their developer. */
 const DEVELOPERS_PATH = `/developers`

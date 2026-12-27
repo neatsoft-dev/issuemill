@@ -12,10 +12,10 @@ import {
   PROJECT_NEW_PATH,
   RINGMASTER_PATHS,
   SCREEN_PATHS,
-} from "./progressive.tsx"
-import type { PageCommand } from "./search-palette.tsx"
-import { useAppText } from "./i18n.ts"
-import { englishText } from "./message.ts"
+} from "./shell/progressive.tsx"
+import type { PageCommand } from "./shell/search-palette.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { englishText } from "./shell/message.ts"
 
 /** The keys that open the palette from every page: Ctrl K (⌘K on a Mac), and `/`. */
 export const PALETTE_HOTKEYS: readonly string[] = ["mod+k", "/"]

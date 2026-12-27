@@ -12,10 +12,10 @@ import type { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { githubHref, issueUrl, type RunningRun, type WaitingRow } from "@domain/engine"
 import { EngineStatus, WaitingKind } from "./engine-parts.tsx"
 import { centsMicros, duration, issueNumber, modeName, runStatus } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import { age, answeredLine, dayAwareTime } from "./now-text.ts"
 import { ProjectMark } from "./project-mark.tsx"
-import type { Navigate } from "./progressive.tsx"
+import type { Navigate } from "./shell/progressive.tsx"
 
 /** A whole-row link: the house row with a visible focus ring. */
 export const ROW =

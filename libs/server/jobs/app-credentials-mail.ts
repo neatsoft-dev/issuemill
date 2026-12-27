@@ -1,6 +1,7 @@
 import type postgres from "postgres"
 import { appCredentialsMail } from "../mail/app-credentials-mail.ts"
 import { readMailReader } from "../mail/reader.ts"
+import type { EmailTrace } from "@spy4x/email/message"
 import type { ApiTokenCreatedMailDeps } from "./api-token-mail.ts"
 import { enqueueJob, type JobHandler } from "./jobs.ts"
 
@@ -8,8 +9,12 @@ import { enqueueJob, type JobHandler } from "./jobs.ts"
 export const APP_CREDENTIALS_MAIL_JOB = "app-credentials.created-mail"
 
 /** Queues the mail about credentials `id` in the caller's transaction, the create's own. */
-export async function enqueueAppCredentialsMail(tx: postgres.Sql, id: string): Promise<void> {
-  await enqueueJob(tx, APP_CREDENTIALS_MAIL_JOB, id, { inMs: 0 })
+export async function enqueueAppCredentialsMail(
+  tx: postgres.Sql,
+  id: string,
+  trace?: EmailTrace,
+): Promise<void> {
+  await enqueueJob(tx, APP_CREDENTIALS_MAIL_JOB, id, { inMs: 0 }, trace)
 }
 
 /**

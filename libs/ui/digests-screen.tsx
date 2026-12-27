@@ -33,7 +33,7 @@ import {
   ROW_LINK,
 } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
-import type { Navigate } from "./progressive.tsx"
+import type { Navigate } from "./shell/progressive.tsx"
 
 /** Every fixed string of the two pages, in the spec's words. */
 export const DIGESTS_TEXT = {

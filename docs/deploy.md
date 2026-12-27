@@ -1,7 +1,5 @@
 # Deploy to a server
 
-> Also on the website: [seedsaas.com/docs/deploy](https://seedsaas.com/docs/deploy).
-
 From a fresh Ubuntu server to a healthy deployment with HTTPS and a tested backup, in order.
 
 **You need:**
@@ -15,37 +13,50 @@ The examples use `deploy@192.0.2.10` for the server and `app.example.com` for th
 
 1. Run `getent passwd 1000` as root. If it names a user (often `ubuntu`), deploy as that user:
    use its name for `deploy` from here on.
-2. Make the deploy user with uid 1000, give it root's SSH keys, and turn off password and root
-   logins. Pasting this block twice gives the same result as pasting it once:
+2. As root, install Docker with its Compose plugin, rsync and unzip, and let only SSH, 80 and 443
+   answer from outside ([The firewall](#the-firewall) says why). Do it before step 3, which turns
+   off root logins, because the deploy user has no `sudo`:
+
+   ```sh
+   curl -fsSL https://get.docker.com | sh
+   apt-get install -y rsync unzip
+   ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable
+   ```
+
+3. Make the deploy user with uid 1000, give it root's SSH keys, let it run Docker, and turn off
+   password and root logins. Pasting this block twice gives the same result as pasting it once:
 
    ```sh
    { id deploy >/dev/null 2>&1 || adduser --uid 1000 --disabled-password --gecos '' deploy; } &&
-   [ "$(id -u deploy)" = 1000 ] && mkdir -p ~deploy/.ssh && touch ~deploy/.ssh/authorized_keys &&
-   { grep -vxFf ~deploy/.ssh/authorized_keys ~/.ssh/authorized_keys \
-       >> ~deploy/.ssh/authorized_keys || [ $? -eq 1 ]; } &&
-   chown -R deploy:deploy ~deploy/.ssh && chmod 700 ~deploy/.ssh &&
-   chmod 600 ~deploy/.ssh/authorized_keys &&
+   { [ "$(id -u deploy)" = 1000 ] ||
+       { echo "deploy has uid $(id -u deploy), expected 1000" >&2; false; }; } &&
+   runuser -u deploy -- sh -c '
+     set -e
+     umask 077
+     mkdir -p "$HOME/.ssh"
+     cd "$HOME/.ssh"
+     chmod 700 .
+     touch authorized_keys
+     chmod 600 authorized_keys
+     last=$(tail -c1 authorized_keys)
+     [ -z "$last" ] || echo >> authorized_keys
+     { grep -vxFf authorized_keys || [ $? -eq 1 ]; } >> authorized_keys
+   ' < ~/.ssh/authorized_keys &&
+   usermod -aG docker deploy &&
    printf 'PasswordAuthentication no\nPermitRootLogin no\n' \
      > /etc/ssh/sshd_config.d/01-deploy.conf &&
    systemctl reload ssh &&
    sshd -T | grep -E '^(passwordauthentication|permitrootlogin) '
    ```
 
-3. Check that the last command printed `no` twice.
-4. From your machine, check that `ssh deploy@192.0.2.10` works before you close the root session.
-5. As root, install Docker with its Compose plugin, rsync and unzip, and let the deploy user run
-   Docker:
+4. Check that the last command printed `no` twice.
+5. From your machine, check that `ssh deploy@192.0.2.10` works before you close the root session.
+   From here on, every step runs as `deploy`.
+6. As `deploy`, install Deno. `-y` adds it to the `PATH` of your next SSH session; without it, an
+   install run without a terminal leaves it off:
 
    ```sh
-   curl -fsSL https://get.docker.com | sh
-   apt-get install -y rsync unzip
-   usermod -aG docker deploy
-   ```
-
-6. As `deploy`, install Deno:
-
-   ```sh
-   curl -fsSL https://deno.land/install.sh | sh
+   curl -fsSL https://deno.land/install.sh | sh -s -- -y
    ```
 
 The containers run as uid 1000 and read the web push keys, which only their owner may read. That is
@@ -55,18 +66,16 @@ group is as good as root, so keep the deploy user's key as safe as root's.
 
 ## The firewall
 
-Only SSH, 80 and 443 may answer from outside. On the server, as root:
-
-```sh
-ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable
-```
+Only SSH, 80 and 443 may answer from outside: `ufw` in step 2 of [The server](#the-server) allows
+just those.
 
 Docker opens the ports it publishes past `ufw`. Postgres, Valkey and Grafana stay private because
 they are published on `127.0.0.1` only: never change `DB_HOST_PORT`, `KV_HOST_PORT` or
 `GRAFANA_HOST_PORT` to `0.0.0.0`. The provider's firewall outside the server, such as a Hetzner
-Cloud Firewall, is the safer place for this rule, since Docker cannot open it.
+Cloud Firewall, is the safer place for this rule, since Docker cannot open it. Image versions:
+[Deploy reference](deploy-reference.md).
 
-After the first deploy, `ss -tlnp` as root must list no address but `127.0.0.1` and `[::1]` for
+After the first deploy, `ss -tln` must list no address but `127.0.0.1` and `[::1]` for
 every port other than 22, 80 and 443.
 
 ## DNS
@@ -97,6 +106,7 @@ Let's Encrypt checks each host over port 80, so the records must resolve before 
    | -------------------------------------- | ------------------------------------------------------------------- |
    | `ENV`                                  | `prod`                                                              |
    | `PROJECT`                              | Your product's name, lowercase.                                     |
+   | `DB_NAME`                              | `app`. Not the development name, or `db:reset` refuses to run.      |
    | `DOMAIN`, `MPA_DOMAIN`, `ADMIN_DOMAIN` | The hosts from the DNS step.                                        |
    | `TRAEFIK_ACME_EMAIL`                   | A real address for certificate notices.                             |
    | `SSH_TO_SERVER`                        | `deploy@192.0.2.10`                                                 |
@@ -104,6 +114,7 @@ Let's Encrypt checks each host over port 80, so the records must resolve before 
    | `PROXY_HTTPS_HOST_PORT`                | `443`                                                               |
    | `PROXY_HTTP_HOST_PORT`                 | `80`                                                                |
    | `COMPOSE_PROFILES`                     | `files,monitoring` for the bundled file store, metrics and logs.     |
+   | `SPA_CPU_LIMIT`, `SPA_MEM_LIMIT`       | `1` and `512M`: the example's `4` fails below 4 CPUs.               |
 
    The example starts only `files` in development. For production, set the profiles above so
    vmagent and Vector have destinations. If you use [external monitoring](stack.md#monitoring),
@@ -112,7 +123,8 @@ Let's Encrypt checks each host over port 80, so the records must resolve before 
 
    The proxy listens on `127.0.0.1` unless you set the two ports, because in development it serves
    routes that make anyone an administrator. `443` and `80` publish on every IPv4 and IPv6 address;
-   `0.0.0.0:443` would leave IPv6 visitors out.
+   `0.0.0.0:443` would leave IPv6 visitors out. Behind a tunnel, as in [homelab.md](homelab.md), the
+   proxy stays on loopback.
 
 3. Leave `backup` out of `COMPOSE_PROFILES` for now: you set it up after the first deploy.
 
@@ -132,7 +144,12 @@ Let's Encrypt checks each host over port 80, so the records must resolve before 
    deno task env:encrypt
    ```
 
-Mail, billing and the rest are optional. The deploy refuses a file that does not set `ENV=prod`,
+Set up mail ([Mail](settings.md#mail)) before anyone signs up. A password sign-up, a sign-in code,
+a password reset and an address change all wait for a code mailed to the address, so without mail
+only guest accounts, Google and GitHub sign-in once you set them up
+([Sign in with Google and GitHub](sign-in-providers.md)), and an operator made with
+`operator:create` ([Operator access](operator-access.md)) get in. Billing and the rest are
+optional. The deploy refuses a file that does not set `ENV=prod`,
 or that keeps a secret from the example, sets Grafana's built-in password (`GRAFANA_PASS=admin`) or
 leaves a secret empty, and names each. It also refuses `MPA_DOMAIN` without the `mpa` profile in
 `COMPOSE_PROFILES`, and the profile without `MPA_DOMAIN`.
@@ -159,6 +176,13 @@ The operator command and the demo seed still make accounts.
 Signing up uses the invitation up, as accepting it does: the new person joins its group, and a
 one-use invitation admits one account only. An invitation that is used up, revoked or expired, or
 whose group is full, makes no account and answers `SIGN_UP_CLOSED`.
+
+An open server normally ignores the invitation at sign-up: the new person accepts it on its page
+afterwards. While billing is on and [the free plan allows nothing](billing-plans.md), signing up
+from an invitation link accepts it, with no second press, and the person lands in its group with no
+"Personal" group of their own. An invitation that is refused there never stops the sign-up: the
+person gets their own group instead. With `SIGN_UP=invite` under such a plan, the new person gets
+no "Personal" group either.
 
 Compose passes the same value to the SPA as `SPA_SIGN_UP`, so you set it once. With `invite` the
 sign-in page drops "Create an account" and says sign-up is by invitation, and the sign-up page
@@ -197,7 +221,9 @@ The first deploy applies the migrations before the API and the worker start, and
 fails the deploy. `deno task compose logs migrate` on the server shows what it did. Later deploys
 print their migrations themselves ([Deploy an update](deploy-updates.md#what-a-deploy-does)). The
 deploy also creates the web push keys when they are missing, and a folder `<PATH_ON_SERVER>.next`
-beside the app's, where every deploy prepares the new version.
+beside the app's, where every deploy prepares the new version. Deploys of one app from one machine and user run
+one at a time: a second waits up to 30 minutes, then runs. A killed deploy's lock frees itself. A
+deploy from another machine is not covered.
 
 The proxy asks Let's Encrypt for each host's certificate as soon as it starts. When a host still
 shows a self-signed certificate after a few minutes, see [HTTPS certificates](certificates.md).

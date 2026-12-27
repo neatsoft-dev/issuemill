@@ -12,7 +12,7 @@ import {
 import { bearerTokenFromHeaders } from "@spy4x/server/http/bearer-auth"
 import { canOpenAdmin, type UserRole } from "@domain/identity"
 import type { LiveApiToken } from "@server/api-tokens/api-tokens.ts"
-import { PRODUCT_NAME } from "@ui/brand.ts"
+import { PRODUCT_NAME } from "@ui/shell/brand.ts"
 import {
   callTool,
   type EngineReader,

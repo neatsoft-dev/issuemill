@@ -24,6 +24,15 @@ const info = {
   completed: Promise.resolve(),
 } as Deno.ServeHandlerInfo<Deno.NetAddr>
 
+/** An API that hands out a form ticket and fails on any other call. */
+export const ticketApi: typeof fetch = (input) =>
+  new URL(new Request(input).url).pathname === `/api/subscribers/ticket`
+    ? Promise.resolve(Response.json({ ticket: `test-ticket` }))
+    : Promise.reject(new Error(`called the API`))
+
+/** What a browser sends with a page view, the only request whose forms need a ticket. */
+export const PAGE_VIEW = { headers: { accept: `text/html` } }
+
 /** A page component as the app takes it. */
 export const view = (component: unknown) => component as Parameters<App<State>[`appWrapper`]>[0]
 
@@ -36,7 +45,7 @@ export interface TestRoute {
 }
 
 /**
- * The given routes behind the website's middleware (no API; the newsletter off unless
+ * The given routes behind the website's middleware (an API that only hands out a form ticket; the newsletter off unless
  * `newsletter` is true), in its layout, and a function that fetches one address from them. The
  * pages quote `numbers` instead of `numbers.json` when it is given.
  */
@@ -52,7 +61,7 @@ export function pageApp(
     .use(
       pageMiddleware(
         TEST_CONFIG,
-        () => Promise.reject(new Error(`called the API`)),
+        ticketApi,
         () => newsletter,
       ),
     )
@@ -65,7 +74,10 @@ export function pageApp(
   }
   const handler = app.handler()
   return async (path: string) => {
-    const response = await handler(new Request(`${TEST_CONFIG.webAppOrigin}${path}`), info)
+    const response = await handler(
+      new Request(`${TEST_CONFIG.webAppOrigin}${path}`, PAGE_VIEW),
+      info,
+    )
     return { status: response.status, headers: response.headers, html: await response.text() }
   }
 }
@@ -87,7 +99,7 @@ async function routeFiles(skip: readonly string[]) {
 
 /**
  * The whole website as the server builds it from its route files, behind the test's middleware
- * (no API; the newsletter on or off), without the route files in `skip`, and a function that
+ * (an API that only hands out a form ticket; the newsletter on or off), without the route files in `skip`, and a function that
  * fetches one address from it. A page of `SITE_PAGES` that answers 404 throws an error naming it:
  * either its route file is missing from the app, or its handler found no page.
  */
@@ -97,14 +109,17 @@ export async function siteApp(
   const app = new App<State>().use(
     pageMiddleware(
       TEST_CONFIG,
-      () => Promise.reject(new Error(`called the API`)),
+      ticketApi,
       () => newsletter,
     ),
   )
   await fsRoutes(app, await routeFiles(skip))
   const handler = app.handler()
   return async (path: string) => {
-    const response = await handler(new Request(`${TEST_CONFIG.webAppOrigin}${path}`), info)
+    const response = await handler(
+      new Request(`${TEST_CONFIG.webAppOrigin}${path}`, PAGE_VIEW),
+      info,
+    )
     if (response.status === 404 && SITE_PAGES.some((page) => page.path === path)) {
       throw new Error(
         `${path} is in SITE_PAGES but answers 404: its route file is missing from the test's app, ` +

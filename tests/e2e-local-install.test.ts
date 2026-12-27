@@ -31,10 +31,12 @@ case "$*" in
       *) exit 1 ;;
     esac
     ;;
-  run*e2e-local-plan.ts*) log plan; echo "pass dev all" ;;
+  run*e2e-local-plan.ts*) log plan; echo "pass \${E2E_SPA:-dev} all" ;;
   *npm:playwright@*" test"*) log playwright; exit "$FAKE_PLAYWRIGHT_STATUS" ;;
   eval*" 6") log ports; echo "40001 40002 40003 40004 40005 40006" ;;
   eval*) log eval ;;
+  *tests/stack-database.ts" create "*) log database; echo template_e2e_app_1 ;;
+  *tests/stack-database.ts" drop "*) log dropped ;;
   *vapid-keys-create.ts*) log vapid; echo '{}' > infra/configs/vapid.json ;;
   "task db:migrate") log migrate ;;
   *apps/worker/+main.ts*) log server; echo "Worker started"; server ;;
@@ -68,6 +70,9 @@ exec "$REAL_TIMEOUT" "$@"
 
 const FAKES = {
   deno: FAKE_DENO,
+  engine: `#!/bin/sh
+if [ "$1" = build ] && [ "$2" != --help ]; then echo "$*" >> "$FAKE_DIR/builds.log"; fi
+`,
   sleep: FAKE_SLEEP,
   timeout: FAKE_TIMEOUT,
   curl: `#!/bin/sh\n`,
@@ -75,7 +80,7 @@ const FAKES = {
 }
 
 /** Runs the script with the given install attempts, e.g. `fail ok`, and Playwright exit code. */
-async function run(installs: string, playwrightStatus = 0) {
+async function run(installs: string, playwrightStatus = 0, env: Record<string, string> = {}) {
   const dir = await Deno.makeTempDir({ prefix: `e2e-local-` })
   try {
     for (const sub of [`bin`, `infra/scripts`, `e2e/fixtures`, `apps/spa`, `tmp`]) {
@@ -87,11 +92,11 @@ async function run(installs: string, playwrightStatus = 0) {
     for (const script of [`e2e-local.sh`, `without-slot.sh`]) {
       await Deno.copyFile(new URL(script, SCRIPTS), `${dir}/infra/scripts/${script}`)
     }
-    await Deno.writeTextFile(`${dir}/e2e/fixtures/one.txt`, ``)
+    await Deno.writeTextFile(`${dir}/e2e/fixtures/one.ts`, ``)
     await Deno.writeTextFile(`${dir}/e2e/x.e2e.ts`, ``)
     await Deno.writeTextFile(`${dir}/apps/spa/public-env.allow`, ``)
     await Deno.writeTextFile(`${dir}/apps/spa/runtime-config.sh`, ``)
-    for (const log of [`deno`, `waits`, `deadlines`]) {
+    for (const log of [`deno`, `waits`, `deadlines`, `builds`]) {
       await Deno.writeTextFile(`${dir}/${log}.log`, ``)
     }
     // The real tools are resolved before the fakes go on PATH. The outer deadline ends a script
@@ -119,6 +124,8 @@ async function run(installs: string, playwrightStatus = 0) {
         KV_HOSTNAME: `127.0.0.1`,
         KV_PORT: `1`,
         KV_PASSWORD: `pass`,
+        CONTAINER_PROVIDER: `engine`,
+        ...env,
       },
     }).output()
     const lines = async (log: string) =>
@@ -126,6 +133,7 @@ async function run(installs: string, playwrightStatus = 0) {
     const calls = await lines(`deno`)
     return {
       code: output.code,
+      builds: await lines(`builds`),
       /** The fake deno's calls, one word each, except an install's arguments. */
       calls,
       installs: calls.filter((call) => call.startsWith(`install`)),
@@ -142,6 +150,13 @@ async function run(installs: string, playwrightStatus = 0) {
 const attempted = (attempts: number) => ({
   installs: Array(attempts).fill(`install --frozen`),
   deadlines: Array(attempts).fill(`300`),
+})
+
+Deno.test(`e2e:local builds both images on the host network, so no pasta helper outlives them`, async () => {
+  const { builds, code } = await run(`ok`, 0, { E2E_SPA: `built` })
+  expect(code).toBe(0)
+  expect(builds).toHaveLength(2)
+  for (const build of builds) expect(build).toContain(`--network=host`)
 })
 
 Deno.test(`e2e:local installs once and runs the specs when the install passes`, async () => {

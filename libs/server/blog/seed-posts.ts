@@ -3,6 +3,7 @@ import { type } from "arktype"
 import { extract } from "@std/front-matter/yaml"
 import { fromFileUrl, join } from "@std/path"
 import type { FileSystemPort } from "@spy4x/platform/server"
+import { createLogger, type Logger } from "@spy4x/platform/universal/logger"
 import { hasUnstorableTextCharacters } from "@spy4x/platform/universal/text"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
@@ -15,7 +16,7 @@ import {
 } from "@domain/blog"
 import { LANGUAGES } from "@domain/identity"
 import { DEFAULT_SUBSCRIBER_LIST } from "@domain/subscribers"
-import { PRODUCT_NAME } from "@ui/brand.ts"
+import { PRODUCT_NAME } from "../../domain/brand.ts"
 import { queueDueBlogJobs } from "./blog-publish-job.ts"
 import { queueBlogIndexNow } from "./blog-indexnow-job.ts"
 import type { BlogPostRow } from "./postgres-blog-repository.ts"
@@ -297,13 +298,12 @@ function same(row: StoredPost, wanted: StoredPost): boolean {
 /**
  * The id of the post a file's `slug` names, as a query fragment: the post at that slug, else the
  * post an operator moved away from it with Change URL, whose old slug `blog_slug_redirects` keeps.
- * Without the second, the next load would write the post again at its old address. The second
- * matches only a post a file wrote (no `author_id`), so a new file never overwrites an
- * operator's own post that once lived at its slug.
+ * Without the second, the next load would write the post again at its old address. Both match
+ * only a post a file wrote (no `author_id`), so a file never names an operator's own post.
  */
 function postNamed(tx: postgres.TransactionSql, slug: string) {
   return tx`COALESCE(
-    (SELECT id FROM blog_posts WHERE slug = ${slug}),
+    (SELECT id FROM blog_posts WHERE slug = ${slug} AND author_id IS NULL),
     (SELECT r.post_id FROM blog_slug_redirects r JOIN blog_posts p ON p.id = r.post_id
       WHERE r.slug = ${slug} AND p.author_id IS NULL)
   )`
@@ -313,12 +313,16 @@ function postNamed(tx: postgres.TransactionSql, slug: string) {
  * Writes `posts` to the blog, matched by slug, in one transaction, then queues the `blog.publish`
  * jobs they need. Originals are written before their translations, which point at them.
  *
- * - A post is matched by its file's slug, or by the old slug an operator's Change URL left. A
- *   renamed post keeps its new slug, so its old address still redirects to it.
+ * - A post a file wrote is matched by its file's slug, or by the old slug an operator's Change
+ *   URL left. A renamed post keeps its new slug, so its old address still redirects to it.
  * - A post that is not there is created, with no author account and the file's author name.
  * - A post that differs from its file is changed to match it, as a new version.
  * - A post that matches its file is left as it is, so a second run writes nothing.
  * - A post in the database that no file names is left alone.
+ * - A file is skipped, with one warning, when an operator's own post holds its slug, when its
+ *   post moved to the slug of another file in `posts` (that file owns it), or when it is a
+ *   translation whose original was skipped or is no post from a file. A skipped file is not
+ *   counted.
  *
  * A `publishAt` in the future makes the post scheduled, so the `blog.publish` job publishes it
  * then; one in the past publishes it with that date. `newsletter: true` stores the default list,
@@ -330,10 +334,13 @@ export async function upsertSeedPosts(
   sql: postgres.Sql,
   posts: readonly SeedPost[],
   now = new Date(),
+  log: Logger = createLogger({ fields: { service: `blog` } }),
 ): Promise<number> {
   const ordered = [...posts].sort((a, b) =>
     Number(a.translationOf !== null) - Number(b.translationOf !== null)
   )
+  const fileSlugs = new Set(posts.map(({ fields }) => fields.slug))
+  const skipped = new Set<string>()
   const written = await sql.begin(async (tx) => {
     let count = 0
     for (const post of ordered) {
@@ -345,11 +352,29 @@ export async function upsertSeedPosts(
         FROM blog_posts WHERE id = ${postNamed(tx, post.fields.slug)}
         FOR UPDATE
       `
+      const skip = (why: string) => {
+        log.warn(`Seed post file skipped`, { file: post.file, why })
+        skipped.add(post.fields.slug)
+      }
+      if (!existing) {
+        const [held] = await tx`SELECT 1 FROM blog_posts WHERE slug = ${post.fields.slug}`
+        if (held) {
+          skip(`an operator's own post holds the slug "${post.fields.slug}"`)
+          continue
+        }
+      } else if (existing.slug !== post.fields.slug && fileSlugs.has(existing.slug)) {
+        skip(`its post moved to "${existing.slug}", whose own file owns it`)
+        continue
+      }
       let translationOf: string | null = null
       if (post.translationOf !== null) {
         const [original] = await tx<Pick<BlogPostRow, `id`>[]>`
           SELECT id FROM blog_posts WHERE id = ${postNamed(tx, post.translationOf)}
         `
+        if (!original || skipped.has(post.translationOf)) {
+          skip(`its original "${post.translationOf}" is not a post loaded from a file`)
+          continue
+        }
         translationOf = original.id
       }
       const live = post.publishAt <= now
@@ -441,7 +466,13 @@ export async function loadBlogPostFiles(
     fs: Pick<FileSystemPort, `readDir` | `readText`>
     dir?: string
     now?: Date
+    log?: Logger
   },
 ): Promise<number> {
-  return await upsertSeedPosts(sql, await readSeedPosts(options.fs, options.dir), options.now)
+  return await upsertSeedPosts(
+    sql,
+    await readSeedPosts(options.fs, options.dir),
+    options.now,
+    options.log,
+  )
 }

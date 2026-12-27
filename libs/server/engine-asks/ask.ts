@@ -10,9 +10,12 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
+import { createLogger } from "@spy4x/platform/universal/logger"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { CONTEXT_MAX, DecisionOption, OPTIONS_MAX } from "@domain/engine"
 import { type Push, type Pusher, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
+
+const log = createLogger({ fields: { service: `asks` } })
 
 /** What a run or a session may ask; only a `decision` carries options. */
 export const ASK_KINDS = [`decision`, `action`, `injection`, `outside`, `info`] as const
@@ -156,7 +159,7 @@ export async function pushAsk(
       await sql`UPDATE asks SET push_due_at = NULL WHERE id = ${ask.id}`
     } catch (error) {
       // The ask stays owed, so a later poll pushes it a second time.
-      console.error(`asks: sent push of ${ask.id} not marked: ${(error as Error).message}`)
+      log.error(`sent push of ${ask.id} not marked`, { error })
     }
   }
   return outcome

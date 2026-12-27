@@ -34,10 +34,10 @@ import {
 } from "@domain/engine"
 import { LINK, OfflineCopy, OfflinePage, ReadFailure, useWhen } from "./engine-parts.tsx"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type PrioritiesDraft, savedPosition, savedWeight, weightOf } from "./priorities-draft.ts"
-import { type Navigate, PROJECT_NEW_PATH, runPath, ScreenForm } from "./progressive.tsx"
+import { type Navigate, PROJECT_NEW_PATH, runPath, ScreenForm } from "./shell/progressive.tsx"
 
 /**
  * The library's rows drawn as one card's lines: no border, corner or gap of their own, a rule

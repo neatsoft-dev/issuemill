@@ -67,8 +67,8 @@
 # afterwards and has no container tool. Two variables stand in for the containers there:
 #   - `E2E_SERVICES=environment`: Postgres and Valkey are already running and named by `DB_HOST`,
 #     `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `KV_HOSTNAME`, `KV_PORT` and `KV_PASSWORD`. The
-#     script waits for both, connects to `DB_NAME`, drops and creates its own database
-#     `template_e2e_app` there and runs the stack against that. The default, `containers`, starts
+#     script waits for both, connects to `DB_NAME`, creates a database of its own
+#     (`template_e2e_app_<id>`), runs the stack against that and drops it. The default starts
 #     the two containers described above.
 #   - `E2E_BUILT=nginx`: the built SPA is served by the nginx installed on this machine instead
 #     of the image, on port 8080, as `e2e/spa/run.sh` does with `SPA_SERVER=nginx`. It builds the
@@ -91,8 +91,8 @@
 # (apps/mpa/screenshots/README.md):
 #   E2E_COMMAND='deno task --cwd apps/mpa screenshots' deno task e2e:local
 #
-# The app API reads ./vapid.json in its own scratch directory, so the website and SPA tests
-# can use the repository root at the same time. The script never prints a secret.
+# The API and the worker read their web push keys from this run's scratch directory, so the website
+# and SPA tests can use the repository root at the same time. The script never prints a secret.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -178,6 +178,9 @@ SCRATCH=$(mktemp -d)
 PIDS=()
 CONTAINERS=()
 BUILT=0
+# The database this run made on a Postgres that was already running, and the one it connected to.
+STACK_DB=
+ADMIN_DB_NAME=
 
 # Stops a process this script started, with its children: each is started with `setsid`, so it
 # leads a process group. A server may not exit on SIGTERM while it has open connections, so the
@@ -207,6 +210,10 @@ cleanup() {
     timeout 120 "$CONTAINER" image prune --all --force --filter "label=$IMAGE_LABEL" >/dev/null 2>&1
   fi
   find "$COPY_DIR" -delete 2>/dev/null
+  if [ -n "$STACK_DB" ]; then
+    DB_NAME=$ADMIN_DB_NAME timeout 60 deno run --allow-net --allow-env tests/stack-database.ts \
+      drop "$STACK_DB" >/dev/null 2>&1
+  fi
   find "$SCRATCH" -delete
 }
 trap cleanup EXIT
@@ -342,26 +349,11 @@ if [ "${PASS_SERVER[0]}" = site ]; then
 fi
 
 if [ "$SERVICES" = environment ]; then
-  # A fresh database of its own. Dropped first, so a rerun starts empty instead of failing on
-  # "already exists" or inheriting rows from the last run. `DB_NAME` is only the database to
-  # connect to; it must exist.
-  E2E_DB_NAME=template_e2e_app
-  timeout 120 deno eval '
-    import postgres from "postgres"
-    const name = Deno.args[0]
-    const sql = postgres({
-      host: Deno.env.get("DB_HOST"),
-      port: Number(Deno.env.get("DB_PORT")),
-      user: Deno.env.get("DB_USER"),
-      password: Deno.env.get("DB_PASS"),
-      database: Deno.env.get("DB_NAME"),
-      max: 1,
-    })
-    await sql.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
-    await sql.unsafe(`CREATE DATABASE ${name}`)
-    await sql.end()
-  ' "$E2E_DB_NAME"
-  export DB_NAME=$E2E_DB_NAME
+  # A fresh database of its own, named after this run and dropped by `cleanup`, so two runs on one
+  # Postgres never meet. `DB_NAME` is only the database to connect to; it must exist.
+  ADMIN_DB_NAME=$DB_NAME
+  STACK_DB=$(timeout 120 deno run --allow-net --allow-env tests/stack-database.ts create template_e2e_app)
+  export DB_NAME=$STACK_DB
 fi
 
 # After the containers start: an engine that listens on the ports it publishes holds them by now.
@@ -398,6 +390,10 @@ export RATE_LIMITER_OTP_LIMIT=1000
 # Every guest spec comes from one loopback address, so they would share one guest budget.
 export GUEST_OPERATION_COMMANDS_PER_MINUTE=6000
 export GUEST_OPERATION_QUERIES_PER_MINUTE=30000
+# Referral links are off by default; e2e/referrals.e2e.ts needs them.
+export BILLING_REFERRALS=true
+export SPA_REFERRALS="$BILLING_REFERRALS"
+export SPA_BILLING_PROVIDER="${BILLING_PROVIDER:-}"
 
 log "migrating the database"
 timeout 300 deno task db:migrate
@@ -412,6 +408,8 @@ else
     "$ROOT/infra/scripts/vapid-keys-create.ts" >/dev/null)
   mv "$SCRATCH/infra/configs/vapid.json" "$SCRATCH/vapid.json"
 fi
+# The worker sends web push too, and starts in the checkout.
+export VAPID_KEYS_PATH="$SCRATCH/vapid.json"
 
 log "starting the file store on 127.0.0.1:$FILES_PORT"
 start files env FILES_PORT="$FILES_PORT" deno run --allow-net=127.0.0.1 \
@@ -570,6 +568,8 @@ fi
 # named. It lives inside the checkout so `@playwright/test` resolves through this node_modules.
 mkdir -p "$COPY_DIR"
 cp -r e2e/fixtures "$COPY_DIR/fixtures"
+# The copy sits two folders deeper, so a fixture's import of a repository module follows.
+sed -i -e 's#from "\.\./\.\./#from "../../../../#' "$COPY_DIR"/fixtures/*.ts*
 LAUNCH=""
 [ -n "${E2E_CHROMIUM:-}" ] && LAUNCH="launchOptions: { executablePath: \"$E2E_CHROMIUM\" },"
 cat >"$COPY_DIR/playwright.config.ts" <<CONFIG
@@ -581,8 +581,14 @@ export default defineConfig({
     baseURL: "http://app.localhost:$FRONT_PORT",
     ci: !!Deno.env.get("CI"),
     chromium: devices["Desktop Chrome"],
-    use: { actionTimeout: 30_000, navigationTimeout: 30_000, $LAUNCH },
+    use: {
+      actionTimeout: 30_000,
+      navigationTimeout: 30_000,
+      trace: Deno.env.get("CI") ? "off" : "retain-on-failure",
+      $LAUNCH
+    },
   }),
+  retries: 0,
   testDir: "$COPY_DIR",
   outputDir: "$COPY_DIR/results",
   // The same limits as the root playwright.config.ts: a loaded machine fails healthy specs at the

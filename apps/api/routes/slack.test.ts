@@ -160,6 +160,9 @@ async function start(api: Hono<APIContext>) {
   return new URL(response.headers.get(`location`)!).searchParams.get(`state`)!
 }
 
+/** An operator's read-only session in person 7's account. */
+const viewing = { ...buildAuthData({ user: { id: 7 } }), viewAs: { operatorId: 9 } }
+
 const profile = (outcome: string) => `${WEB_APP_URL}/profile?slack=${outcome}`
 
 describe(`starting a Slack install`, () => {
@@ -194,6 +197,16 @@ describe(`starting a Slack install`, () => {
     const response = await get(api, `/slack/install`)
 
     expect(response.headers.get(`location`)).toBe(`${WEB_APP_URL}/keep`)
+    expect(kv.values.size).toBe(0)
+  })
+
+  it(`is refused to an operator viewing the person's account, and keeps no state`, async () => {
+    const { api, kv } = setUp({ auth: viewing })
+
+    const response = await get(api, `/slack/install`)
+
+    expect(response.status).toBe(403)
+    expect((await response.json()).error.reason).toBe(`VIEW_ONLY`)
     expect(kv.values.size).toBe(0)
   })
 })
@@ -436,6 +449,19 @@ describe(`picking a Slack channel`, () => {
 })
 
 describe(`the Slack install callback`, () => {
+  it(`is refused to an operator viewing the person's account, and exchanges nothing`, async () => {
+    const { api, slack, saved, kv } = setUp({ auth: viewing })
+    const state = `v`.repeat(43)
+    kv.values.set(`slack:install:${state}`, `7`)
+
+    const response = await get(api, `/slack/oauth?code=c1&state=${state}`)
+
+    expect(response.headers.get(`location`)).toBe(profile(`failed`))
+    expect(slack.calls).toEqual([])
+    expect(saved).toEqual([])
+    expect(kv.values.size).toBe(1)
+  })
+
   it(`stores the install and lands on the profile`, async () => {
     const { api, saved, slack } = setUp()
     const state = await start(api)

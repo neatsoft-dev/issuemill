@@ -76,6 +76,8 @@ interface Options {
   signal?: Deno.Signal
   /** Makes every write to stderr throw, as one to a terminal that hung up does. */
   brokenStderr?: boolean
+  /** Passes the flag for a rollback the owner reviewed. */
+  allowMissing?: boolean
   /** The hold an earlier deploy left. */
   held?: string
   /** Puts a file where the state folder belongs, so nothing can be written there. */
@@ -113,6 +115,7 @@ async function migrate(
     envFile = ``,
     signal,
     brokenStderr,
+    allowMissing,
     held,
     unwritable,
   }: Options = {},
@@ -158,6 +161,7 @@ async function migrate(
         ...await taskPermissions(),
         join(ROOT, `infra/scripts/deploy-migrate.ts`),
         `../app`,
+        ...allowMissing ? [`--allow-missing-migrations`] : [],
       ],
       cwd: join(dir, `app.next`),
       env: {
@@ -214,6 +218,17 @@ Deno.test(`a migration that passes runs from the new image and leaves the old ap
   expect(result.code, result.output).toBe(0)
   expect(result.calls).toEqual([`docker stop app-api app-worker`, RUN])
   expect(result.env).toBe(`127.0.0.1 ${PASSWORD} ${result.home}`)
+})
+
+Deno.test(`the rollback file is merged only with the flag for a reviewed rollback`, async () => {
+  const rollback = `./infra/compose/compose.rollback.yml`
+  const config = async (allowMissing: boolean) => {
+    const result = await migrate({ allowMissing })
+    expect(result.code, result.output).toBe(0)
+    return result.allCalls.find((call) => call.startsWith(`docker compose `))
+  }
+  expect(await config(true)).toContain(rollback)
+  expect(await config(false)).not.toContain(rollback)
 })
 
 Deno.test(`the database password is in no command line and no output`, async () => {

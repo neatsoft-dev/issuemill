@@ -1,5 +1,6 @@
-import { createSqlFromEnv, PostgresEnvName } from "@spy4x/server/db"
+import { createSqlFromEnv } from "@spy4x/server/db"
 import { type EnvReader, processEnv, readEnvRecord } from "@spy4x/platform/server/process"
+import { postgresEnv } from "../../../libs/server/db/postgres-env.ts"
 
 /**
  * The pool size of an engine process on the host. These processes connect to Postgres directly,
@@ -21,14 +22,6 @@ export function createHostSql(
   max: number = HOST_POOL_MAX,
 ): ReturnType<typeof createSqlFromEnv> {
   return createSqlFromEnv(postgresEnv(env), { max })
-}
-
-/**
- * The Postgres variables `createSqlFromEnv` reads, from `env`. The one list every API and worker
- * connection takes, so a variable the library's parser starts reading reaches all of them.
- */
-export function postgresEnv(env: EnvReader = processEnv): Record<string, string | undefined> {
-  return readEnvRecord(Object.values(PostgresEnvName), env)
 }
 
 /**

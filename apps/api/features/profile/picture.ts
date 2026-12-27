@@ -5,6 +5,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { expectNoPayload } from "@spy4x/realtime"
 import {
   type Actor,
+  AuthAuditEventType,
   parsePictureRequest,
   PICTURE_AUDIT,
   PICTURE_MAX_BYTES,
@@ -22,9 +23,18 @@ import {
 } from "@domain/identity"
 import type { AttachmentUploadBudget } from "@domain/attachments"
 import type { StoredPicture } from "@server/auth/profile-pictures.ts"
-import { FileRefusal, fileRule, type FileStore } from "@server/files/files.ts"
+import {
+  deleteOrQueue,
+  type FileFacts,
+  FileRefusal,
+  type FileResult,
+  fileRule,
+  FilesOffError,
+  type FileStore,
+} from "@server/files/files.ts"
 import type { LedgerUpload, UploadRefusal } from "@server/files/upload-ledger.ts"
 import { UserProfileUpdatedEvent } from "../../cqrs/events.ts"
+import type { AppDbBase } from "../../services/db-base.ts"
 import type { OperationBuses } from "../operation-buses.ts"
 
 /** The `users` rows and signed uploads the picture handlers write (`AppDbBase.pictures`). */
@@ -41,6 +51,8 @@ export interface PictureStore {
     picture: StoredPicture | null,
     request: RequestInfo,
   ): Promise<{ user: User; previous: string | null } | null>
+  /** Queues an object for the worker to delete when the store did not answer. */
+  queueDeletion(objectKey: string): Promise<void>
   /** Forgets the replaced picture's queued deletion once its object is gone. */
   forgetDeletion(objectKey: string): Promise<void>
 }
@@ -61,6 +73,50 @@ export const PICTURE_AUDIT_IDENTIFIER = PICTURE_AUDIT.changed
 /** The audit row's `identifier` for the person's own change of picture: a new one, or none. */
 export function pictureAuditIdentifier(picture: StoredPicture | null): string {
   return picture === null ? PICTURE_AUDIT.removed : PICTURE_AUDIT.changed
+}
+
+/** The transaction slice {@link createPictureStore} needs: `AppDbBase` inside `begin()`. */
+export interface PictureStoreTransaction {
+  pictures: Pick<AppDbBase[`pictures`], `set`>
+  authAudit: Pick<AppDbBase[`authAudit`], `insert`>
+}
+
+/** The database slice {@link createPictureStore} needs: `AppDbBase` in production and tests. */
+export interface PictureStoreDatabase {
+  pictures: Pick<
+    AppDbBase[`pictures`],
+    `reserve` | `claim` | `release` | `queueDeletion` | `forgetDeletion`
+  >
+  begin<T>(work: (tx: PictureStoreTransaction) => Promise<T>): Promise<T>
+}
+
+/**
+ * The picture store over `db`: sets or clears the person's picture and writes their `auth_audits`
+ * row in one transaction. Removing a picture when the person has none writes no audit row.
+ */
+export function createPictureStore(db: PictureStoreDatabase): PictureStore {
+  return {
+    reserve: (upload, budget) => db.pictures.reserve(upload, budget),
+    claim: (id, userId) => db.pictures.claim(id, userId),
+    release: (id, userId) => db.pictures.release(id, userId),
+    queueDeletion: (objectKey) => db.pictures.queueDeletion(objectKey),
+    forgetDeletion: (objectKey) => db.pictures.forgetDeletion(objectKey),
+    set: (userId, picture, request) =>
+      db.begin(async (tx) => {
+        const result = await tx.pictures.set(userId, picture)
+        if (!result) return null
+        // A removal with no picture to remove changed nothing, so it leaves no audit row.
+        if (!picture && result.previous === null) return result
+        await tx.authAudit.insert({
+          userId,
+          eventType: AuthAuditEventType.PROFILE_UPDATED,
+          identifier: pictureAuditIdentifier(picture),
+          ip: request.ip || null,
+          userAgent: request.userAgent || null,
+        })
+        return result
+      }),
+  }
 }
 
 /** The file store's refusal, as the picture's error. */
@@ -137,7 +193,8 @@ export function createPictureSignHandler(
  * `picture.confirm`: the PUT is done. The upload is taken first, so it confirms once however many
  * confirms arrive, and only for the person who signed it. The store moves the bytes to a key no
  * browser can write and checks them; then the picture replaces the person's old one, whose object
- * is deleted. A file refused at any step is deleted.
+ * is deleted. A file refused at any step is deleted. A save that throws may have committed, so it
+ * leaves the file, and the nightly clean-up deletes it if no person's picture names it.
  */
 export function createPictureConfirmHandler(
   dependencies: PictureHandlerDependencies,
@@ -147,22 +204,26 @@ export function createPictureConfirmHandler(
     const upload = await pictures.claim(data.id, data.actor.userId)
     if (!upload) throw new PictureError(`UPLOAD_NOT_FOUND`, `Upload not found`)
     const key = pictureObjectKey(upload.id)
-    const confirmed = await files.confirmUpload(upload.stagingKey, key, {
-      contentType: upload.contentType,
-      size: upload.size,
-    })
+    const queue = (objectKey: string) => pictures.queueDeletion(objectKey)
+    let confirmed: FileResult<FileFacts>
+    try {
+      confirmed = await files.confirmUpload(upload.stagingKey, key, {
+        contentType: upload.contentType,
+        size: upload.size,
+      })
+    } catch (error) {
+      if (!(error instanceof FilesOffError)) await deleteOrQueue(files, key, queue)
+      throw error
+    }
     if (!confirmed.success) throw refusalError(confirmed.error)
     const result = await pictures.set(
       data.actor.userId,
       { id: upload.id, contentType: upload.contentType },
       data.request,
-    ).catch(async (error) => {
-      await files.delete(key).catch(() => {})
-      throw error
-    })
+    )
     if (!result) {
       // The account went away meanwhile: nothing points at the file.
-      await files.delete(key).catch(() => {})
+      await deleteOrQueue(files, key, queue)
       throw new PictureError(`UPLOAD_NOT_FOUND`, `Upload not found`)
     }
     await deleteReplaced(dependencies, result.previous)

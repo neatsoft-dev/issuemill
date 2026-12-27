@@ -1,15 +1,15 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { walk } from "@std/fs/walk"
 import { fromFileUrl } from "@std/path"
 import { REPOSITORY_URL } from "./brand.ts"
 import { localePath } from "./languages.ts"
 import {
   DOC_SLUGS,
   docNeighbours,
-  firstSentence,
   isPublishedDoc,
-  pointerLine,
   PUBLISHED_GUIDES,
+  PUBLISHED_IMAGES,
   readDoc,
   rewriteDocLinks,
 } from "./docs-site.ts"
@@ -20,15 +20,50 @@ const german = (path: string) => `/de${path}`
 /** German addresses as the website writes them: the home page is `/de`, not `/de/`. */
 const siteGerman = (path: string) => localePath(`de`, path)
 
+/** A guide with a picture, for the picture test, in place of this product's own list. */
+const GUIDES = [{
+  title: `Guides`,
+  docs: [{
+    file: `docs/fixture-install.md`,
+    slug: `install`,
+    summary: `install`,
+    text: `# Install\n`,
+    pictures: { "fixture.svg": `<svg/>` },
+  }],
+}]
+
 describe(`rewriteDocLinks`, () => {
   const rewrite = (href: string, localize = english, self?: string) =>
     rewriteDocLinks(`<p><a href="${href}">x</a></p>`, localize, self, undefined, REPOSITORY_URL)
+  /** The same, with {@link GUIDES} as the published guides. */
+  const rewriteIn = (href: string, localize = english) =>
+    rewriteDocLinks(`<p><a href="${href}">x</a></p>`, localize, undefined, GUIDES, REPOSITORY_URL)
 
   it(`points a published guide at its page, in the page's language, with its anchor`, () => {
     expect(rewrite(`deploy.md`)).toBe(`<p><a href="/docs/deploy">x</a></p>`)
     expect(rewrite(`./deploy.md#releases`, german)).toBe(
       `<p><a href="/de/docs/deploy#releases">x</a></p>`,
     )
+  })
+
+  it(`points a relative picture at /docs/<file>, in no language, and leaves an address elsewhere alone`, () => {
+    const picture = (src: string, localize = english, self?: string) =>
+      rewriteDocLinks(`<p><img src="${src}" alt="x"></p>`, localize, self, GUIDES)
+
+    expect(picture(`fixture.svg`)).toBe(`<p><img src="/docs/fixture.svg" alt="x"></p>`)
+    expect(picture(`./fixture.svg`, german, `install`)).toBe(
+      `<p><img src="/docs/fixture.svg" alt="x"></p>`,
+    )
+    for (
+      const src of [`https://example.com/a.svg`, `data:image/svg+xml,x`, `//example.com/a.svg`]
+    ) {
+      expect(picture(src, german, `install`), src).toBe(`<p><img src="${src}" alt="x"></p>`)
+    }
+  })
+
+  it(`points a link to a published picture at /docs/<file>, in no language, and any other picture at GitHub`, () => {
+    expect(rewriteIn(`fixture.svg`, german)).toBe(`<p><a href="/docs/fixture.svg">x</a></p>`)
+    expect(rewrite(`x.svg`, german)).toContain(`href="${REPOSITORY_URL}/blob/main/docs/x.svg"`)
   })
 
   it(`points a root-absolute address at that page of the website, in the page's language`, () => {
@@ -95,6 +130,12 @@ describe(`rewriteDocLinks`, () => {
     ])
   })
 
+  it(`handles a malformed % escape as written instead of throwing`, () => {
+    expect(rewrite(`a%zz.md`)).toContain(`href="${REPOSITORY_URL}/blob/main/docs/a%zz.md"`)
+    expect(rewriteIn(`fixture-install.md#bad%anchor`))
+      .toBe(`<p><a href="/docs/install#bad%anchor">x</a></p>`)
+  })
+
   it(`leaves an anchor in the page and a link to another site as they are`, () => {
     expect(rewrite(`#limits`)).toBe(`<p><a href="#limits">x</a></p>`)
     expect(rewrite(`https://stripe.com/docs`)).toBe(
@@ -137,18 +178,21 @@ describe(`the published guides`, () => {
     }
   })
 
-  it(`imports every published guide from the file it names, each from Seed starting with its pointer to the website and this website's own with none`, async () => {
-    for (const { file, slug, text } of PUBLISHED_GUIDES) {
+  it(`imports every published guide from the file it names, which starts with its heading`, async () => {
+    for (const { file, text } of PUBLISHED_GUIDES) {
       const source = await Deno.readTextFile(`${ROOT}${file}`)
-      const pointer = pointerLine(slug)
       expect(text === source, file).toBe(true)
-      expect(source.split(`\n`).slice(0, 3), file).toEqual([
-        expect.stringMatching(/^# /),
-        ``,
-        pointer ?? expect.not.stringMatching(/^> Also on the website/),
-      ])
+      expect(source.split(`\n`)[0], file).toMatch(/^# /)
     }
-    expect(pointerLine(`start-with-issuemill`)).toBeUndefined()
+  })
+
+  it(`keeps seedsaas.com pointer lines out of every doc, as the sync copies docs into products`, async () => {
+    const pointing: string[] = []
+    for await (const entry of walk(`${ROOT}docs`, { exts: [`.md`] })) {
+      const text = await Deno.readTextFile(entry.path)
+      if (/^> Also on the website: .*seedsaas\.com/m.test(text)) pointing.push(entry.path)
+    }
+    expect(pointing).toEqual([])
   })
 
   it(`leads from the start guide only to the video, the blog, the newsletter, pricing and the contact page, naming no sign-up, live demo or Seed`, async () => {
@@ -163,6 +207,15 @@ describe(`the published guides`, () => {
     expect(source).not.toMatch(/sign[- ]?up|live demo|try it|\bSeed\b/i)
   })
 
+  it(`keeps seedsaas.com pointer lines out of every doc, as the sync copies docs into products`, async () => {
+    const pointing: string[] = []
+    for await (const entry of walk(`${ROOT}docs`, { exts: [`.md`] })) {
+      const text = await Deno.readTextFile(entry.path)
+      if (/^> Also on the website: .*seedsaas\.com/m.test(text)) pointing.push(entry.path)
+    }
+    expect(pointing).toEqual([])
+  })
+
   it(`resolves every link of every published guide: a guide and its section, a section here, a file on GitHub`, async () => {
     const broken: string[] = []
     for (const slug of DOC_SLUGS) {
@@ -175,6 +228,7 @@ describe(`the published guides`, () => {
         let ok: boolean
         if (path === ``) ok = hash !== undefined && own.has(hash)
         else if (!path.startsWith(`/docs/`) && path.startsWith(`/`)) ok = await isSitePage(path)
+        else if (PUBLISHED_IMAGES.has(path.slice(`/docs/`.length))) ok = hash === undefined
         else if (path.startsWith(`/docs/`)) {
           const target = readDoc(path.slice(`/docs/`.length), english)
           ok = target !== undefined &&
@@ -213,18 +267,3 @@ async function isSitePage(path: string): Promise<boolean> {
   }
   return false
 }
-
-describe(`firstSentence`, () => {
-  it(`takes the first paragraph's first sentence as plain text, past headings and quotes`, () => {
-    expect(
-      firstSentence(`## Intro\n\n> A note.\n\nSeed has [three apps](apps.md) and \`deno\`. More.`),
-    )
-      .toBe(`Seed has three apps and deno.`)
-  })
-
-  it(`cuts a long sentence at a word, within 155 characters`, () => {
-    const cut = firstSentence(`${`word `.repeat(60)}end.`)!
-    expect(cut.length).toBeLessThanOrEqual(155)
-    expect(cut).toMatch(/word…$/)
-  })
-})

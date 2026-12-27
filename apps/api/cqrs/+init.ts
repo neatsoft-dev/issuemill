@@ -1,4 +1,5 @@
 import {
+  GuestReminderKind,
   PictureCancelCommand,
   PictureConfirmCommand,
   PictureRemoveCommand,
@@ -32,7 +33,8 @@ import { attachmentDependencies } from "./attachment-dependencies.ts"
 import { queryBus } from "@api/services/queryBus.ts"
 import { eventBus, subscribe } from "@api/services/eventBus.ts"
 import { db, sql } from "@api/services/db.ts"
-import { log } from "@api/services/log.ts"
+import { createGuestGate } from "@api/cqrs/guest-gate.ts"
+import { log, logger } from "@api/services/log.ts"
 import { config } from "@api/services/config.ts"
 import { createIdempotencyMiddleware, PostgresIdempotencyStore } from "@spy4x/server/idempotency"
 import { entitlementGate } from "@api/cqrs/entitlements.ts"
@@ -60,6 +62,7 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  FeedbackSendCommand,
   OnboardingMarkCommand,
   PreferencesDeviceCommand,
   PreferencesSaveCommand,
@@ -135,6 +138,8 @@ import {
   createWeeklyDigestGetHandler,
   createWeeklyDigestSaveHandler,
 } from "../features/weekly-digest/handlers.ts"
+import { createFeedbackSendHandler } from "../features/feedback/handlers.ts"
+import { feedbackDependencies } from "./feedback-dependencies.ts"
 import {
   createGroupChangesHandler,
   createGroupCreateHandler,
@@ -170,6 +175,7 @@ import {
   createNotificationUnreadCountHandler,
 } from "../features/notifications/handlers.ts"
 import {
+  createImportCancelHandler,
   createImportCheckHandler,
   createImportCommitHandler,
   createImportCreateHandler,
@@ -178,6 +184,7 @@ import {
   createImportOptionsHandler,
   createImportUndoHandler,
 } from "../features/imports/handlers.ts"
+import { freeGroupCap, groupPlanOf } from "./free-group-cap.ts"
 import { importDependencies } from "./import-dependencies.ts"
 import {
   createTagCreateHandler,
@@ -211,9 +218,14 @@ import {
   createBillingCheckoutHandler,
   createBillingGetHandler,
   createBillingPortalHandler,
+  createBillingPurchaseHandler,
   createBillingTrialHandler,
 } from "../features/billing/handlers.ts"
-import { billingDependencies } from "./billing-dependencies.ts"
+import {
+  createPersonalBillingCheckoutHandler,
+  createPersonalBillingPortalHandler,
+} from "../features/billing/personal-handlers.ts"
+import { billingDependencies, personalBillingDependencies } from "./billing-dependencies.ts"
 import {
   createEngineAccountGroupHandler,
   createEngineAccountPauseSetHandler,
@@ -267,6 +279,7 @@ import {
   TagUpdateCommand,
 } from "@domain/tags"
 import {
+  ImportCancelCommand,
   ImportCheckQuery,
   ImportCommitCommand,
   ImportCreateCommand,
@@ -279,7 +292,10 @@ import {
   BillingCheckoutCommand,
   BillingGetQuery,
   BillingPortalCommand,
+  BillingPurchaseCommand,
   BillingTrialQuery,
+  PersonalBillingCheckoutCommand,
+  PersonalBillingPortalCommand,
 } from "@domain/billing"
 import {
   GroupOwnershipTransferredEvent,
@@ -324,6 +340,14 @@ subscribe(GroupOwnershipTransferredEvent, pushOnOwnershipTransferredHandler)
 // After the session gate (added where the bus is built), in the order `command-middleware.ts`
 // explains. The idempotency store needs the database, so it is attached here and not there.
 useCommandMiddleware(commandBus, {
+  guests: createGuestGate({
+    isGuest: (userId) => db.guests.isGuest(userId),
+    // A refused invite reminds the guest, once, to keep the account.
+    onRefused: (action, userId) =>
+      action === "invite"
+        ? signIn.guests.remind(userId, GuestReminderKind.Invite)
+        : Promise.resolve(),
+  }),
   idempotency: createIdempotencyMiddleware({
     store: new PostgresIdempotencyStore(sql),
     onStoreFailure: log,
@@ -405,7 +429,8 @@ commandBus.register(
   WeeklyDigestSaveCommand,
   createWeeklyDigestSaveHandler({ weeklyDigest: db.weeklyDigest }),
 )
-commandBus.register(GroupCreateCommand, createGroupCreateHandler(db.group))
+commandBus.register(FeedbackSendCommand, createFeedbackSendHandler(feedbackDependencies))
+commandBus.register(GroupCreateCommand, createGroupCreateHandler(db.group, freeGroupCap))
 commandBus.register(
   GroupSelectCommand,
   createGroupSelectHandler(db.group, { emit: (event) => eventBus.emit(event) }),
@@ -413,7 +438,10 @@ commandBus.register(
 commandBus.register(GroupRenameCommand, createGroupRenameHandler(db.group))
 commandBus.register(GroupUpdateDetailsCommand, createGroupUpdateDetailsHandler(db.group))
 commandBus.register(GroupDeleteCommand, createGroupDeleteHandler(db.group))
-commandBus.register(GroupRestoreCommand, createGroupRestoreHandler(db.group))
+commandBus.register(
+  GroupRestoreCommand,
+  createGroupRestoreHandler(db.group, { freeGroupCap, planOf: groupPlanOf }),
+)
 commandBus.register(GroupMemberRoleCommand, createGroupMemberRoleHandler(db.group))
 commandBus.register(GroupMemberRemoveCommand, createGroupMemberRemoveHandler(db.group))
 commandBus.register(GroupLeaveCommand, createGroupLeaveHandler(db.group))
@@ -445,11 +473,21 @@ commandBus.register(ImportCreateCommand, createImportCreateHandler(importDepende
 commandBus.register(ImportCommitCommand, createImportCommitHandler(importDependencies))
 commandBus.register(ImportOptionsCommand, createImportOptionsHandler(importDependencies))
 commandBus.register(ImportUndoCommand, createImportUndoHandler(importDependencies))
+commandBus.register(ImportCancelCommand, createImportCancelHandler(importDependencies))
 queryBus.register(ImportGetQuery, createImportGetHandler(importDependencies))
 queryBus.register(ImportListQuery, createImportListHandler(importDependencies))
 queryBus.register(ImportCheckQuery, createImportCheckHandler(importDependencies))
 commandBus.register(BillingCheckoutCommand, createBillingCheckoutHandler(billingDependencies))
 commandBus.register(BillingPortalCommand, createBillingPortalHandler(billingDependencies))
+commandBus.register(BillingPurchaseCommand, createBillingPurchaseHandler(billingDependencies))
+commandBus.register(
+  PersonalBillingCheckoutCommand,
+  createPersonalBillingCheckoutHandler(personalBillingDependencies),
+)
+commandBus.register(
+  PersonalBillingPortalCommand,
+  createPersonalBillingPortalHandler(personalBillingDependencies),
+)
 queryBus.register(UserProfileGetQuery, userProfileGetHandler)
 queryBus.register(PushListQuery, createPushListHandler({ webPush: getWebPush }))
 queryBus.register(OnboardingGetQuery, createOnboardingGetHandler({ onboarding: db.onboarding }))
@@ -537,4 +575,4 @@ if (attachmentDependencies.kinds.length > 0) {
   )
 }
 
-console.log("✅ CQRS handlers initialized")
+logger.info("✅ CQRS handlers initialized")

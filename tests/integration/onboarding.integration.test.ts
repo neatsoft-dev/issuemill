@@ -16,20 +16,20 @@ import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const connection = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...connection, max: 1 })
-  const schema = `onboarding_test_${uuidV7().replaceAll("-", "")}`
+  const database = `onboarding_test_${uuidV7().replaceAll("-", "")}`
   const sql = postgres({
     ...connection,
     max: 5,
     transform: postgres.camel,
-    database: schema,
+    database,
     onnotice: () => {},
   })
   try {
-    await createTestDatabase(admin, schema, "schema.sql")
+    await createTestDatabase(admin, database, "schema.sql")
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
-    await dropTestDatabase(admin, schema)
+    await dropTestDatabase(admin, database)
     await admin.end({ timeout: 5 })
   }
 }

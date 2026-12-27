@@ -3,7 +3,7 @@ import { useEffect } from "preact/hooks"
 import { IconGrid } from "@spy4x/preact-icons"
 import { EngineOverviewScreen } from "@ui/engine-overview-screen.tsx"
 import { EngineRunScreen } from "@ui/engine-run-screen.tsx"
-import { useAdminText } from "@ui/i18n.ts"
+import { useAdminText } from "@ui/shell/i18n.ts"
 import type { AdminContext, AdminModule } from "../types.ts"
 import {
   createEngineRunState,

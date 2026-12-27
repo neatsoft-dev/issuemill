@@ -67,13 +67,18 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [HTTPS certificates](certificates.md): how each host gets its certificate, and retrying one.
 - [Give operators access](operator-access.md): the first administrator, roles, and opening
   Grafana.
+- [Operate the product with an agent](operator-mcp.md): an operator token, the MCP tools, and what
+  to check when something breaks.
 - [Run several projects on one server](several-projects.md): products that share one server and
   one Traefik, which services they share and which each keeps.
 - [Publish a release](releases.md): a version tag publishes the images to Docker Hub.
-- [Backups](backups.md): turn on the daily backup, and rehearse it.
-- [Restore from a backup](restore.md): bring back the database, the files and the push keys.
+- [Backups](backups.md): turn on the daily backup, and fix it when it is unhealthy.
+- [Restore from a backup](restore.md): bring back the database, the files and the push keys, and
+  rehearse it.
 - [Sign in with Google and GitHub](sign-in-providers.md): registering the providers and what a
   person gets.
+- [Bot check](bot-check.md): Cloudflare Turnstile on the forms that mail a typed address, off
+  until its two keys are set.
 - [Guest accounts](guests.md): "Try it now" without signing up, keeping the account, the limits
   and the clean-up.
 - [Set up billing](billing.md): paid plans through Stripe, test mode first, then live.
@@ -92,11 +97,17 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [The blog](blog.md): write, schedule and publish posts in the admin app.
 - [The contact page](contact.md): the website's form, where a message is kept, and how the owner
   hears of it by email and ntfy.
+- [Seed's own blog posts](../libs/server/blog/seed-posts/README.md): the Markdown format of the
+  posts the demo loads; a product deletes the posts and keeps the file.
 - [The public demo](demo.md): the demo server, its sample data and nightly wipe, and what a
   database change updates.
+- [Search insights](search-insights.md): the daily counts of what people search for in the palette,
+  what is never stored, the `SEARCH_INSIGHTS` switch and the 90-day retention.
 - [Background jobs](jobs.md): add a job, queue a run, repeat it, and what happens when it fails.
+- [Find a failing request](find-a-failing-request.md): every log line of a request, from its id.
 - [The self-improving review](self-improving.md): a daily agent reads the product's scrubbed
   signals and files issues that would improve it.
+- [The review agent's brief](../infra/agents/self-improve.md): the rules the daily review follows.
 - [Telegram bot](telegram.md): BotFather, the webhook, linking a chat, and adding a product's
   commands.
 - [Slack app](slack.md): creating the app once, installing it in a workspace, and how its token
@@ -118,17 +129,20 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Connect a feature to the app](aggregate-extras.md): group settings, the overview, the inbox and
   the rest of the app.
 - [Admin modules](admin-modules.md)
+- [Translating](../i18n/TRANSLATING.md): the message catalogs, adding a string and adding a
+  language.
 - [Run the load tests](load-tests.md): run the k6 scenarios and build a large test group.
 - [Measure how well agents work in Seed](../bench/README.md): the agent benchmark, its three
   tasks and how to read its results.
 - [Run the browser tests](browser-tests.md): the Playwright specs in e2e/, and which of them CI
   runs.
-- [Postgres upgrade](postgres-upgrade.md): once per server and major version, from Postgres 18 or 16.
+- [Postgres upgrade](postgres-upgrade.md): once per server and major version, from an older Postgres 18 or major.
 
 ## Concepts
 
+- [Architecture](architecture.md): how the apps, services and libraries fit together, and what each
+  owns.
 - [The three apps](apps.md): the SPA, the admin app and the public website, and how to deploy each.
-- [Architecture](architecture.md) and [the diagram](architecture.svg)
 - [Ids](ids.md): every id is a UUID version 7.
 - [Capacity](capacity.md): how many users one server carries.
 - [Trials, failed payments and cancelling](billing-lifecycle.md): a group's plan from checkout to
@@ -176,11 +190,21 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Settings](settings.md): every variable of the env file.
 - [Writing the docs](writing-docs.md): how a guide here is written and published.
 - [API errors](api-errors.md): the one error body every API answer that is not a success has.
-- [API reference](token-api.md): personal API tokens and the notes API they reach.
+- [API reference](token-api.md): personal API tokens and the group, notes, files and tags API they
+  reach.
 - [MCP server](mcp.md): the read-only tools over the engine data, for an operator's token or an app they approve.
 - [Security headers](security-headers.md)
+- [Files and identity reference](files-reference.md): profile picture state, routes, audit codes and
+  the upload ledger.
+- [Data export reference](data-export-reference.md): the export's routes, answers and idempotency.
+- [Telegram reference](telegram-reference.md): the link code format and the row a link is.
+- [The catalog reference](catalog-reference.md): every admin route of the catalog.
+- [Deploy reference](deploy-reference.md): the Podman Compose fallback and the unpinned nginx base.
 - [Woodpecker CI setup](woodpecker-ci-setup.md)
 - [Handoff](handoff.md): the map of the repository, decisions made, traps.
+- [Domain libraries](../libs/domain/README.md): what belongs in `libs/domain` and what it may
+  import.
+- [Platform libraries](../libs/platform/README.md): what the SPA and the admin app share.
 - [How calls travel](how-calls-travel.md): a note write, a group call and a profile call, file by
   file, from the SPA to Postgres and back to other tabs.
 - [Contributing](../CONTRIBUTING.md)
@@ -209,7 +233,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   kept, the new name, its domain and what a trademark costs in the US and Singapore.
 - [Extraction inventory of a private app](financy-extraction-inventory.md)
 - [Screenshots](screenshots/): `record.ts` re-records the README's pictures, and `admin-video.ts`
-  (`deno task video:admin`) the website's admin panel video, under [its music](screenshots/MUSIC.md).
+  (`deno task video:admin`) the website's admin panel video, under [its
+  music](screenshots/MUSIC.md).
 - [The website's pictures](../apps/mpa/screenshots/README.md): the panel's screenshots on the home
   page, taken by `deno task --cwd apps/mpa screenshots`, and the Open Graph card each page shares,
   drawn by `deno task --cwd apps/mpa og`.

@@ -31,8 +31,8 @@ import {
   type RunLinks,
 } from "./engine-overview-cards.tsx"
 import { kindName, queueCounts, runNameAt, usd, usdMicros } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
-import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { type Navigate, RINGMASTER_PATHS } from "./shell/progressive.tsx"
 
 export interface EngineOverviewScreenProps {
   /** The overview, or `null` while it loads or when it could not be read. */

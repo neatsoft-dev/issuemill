@@ -8,8 +8,9 @@ import {
   preactThemeCss,
   requireComponentCss,
 } from "@spy4x/preact-theme/vite"
-import { website } from "@spy4x/preact-server/vite"
 import { npmFileIds } from "./npm-file-ids.ts"
+import { buildIdFrom, fontVersion } from "./font-version.ts"
+import { website } from "@spy4x/preact-server/vite"
 
 /**
  * Selectors, escaped as in the built CSS, that the client build must contain: two only
@@ -39,6 +40,14 @@ async function changelogData(): Promise<string> {
   }
 }
 
+/**
+ * The build's id: the server's `?__v=` and the stylesheet's font addresses must agree on it. Vite
+ * loads this file more than once in a build, so the id is written back to the environment: a
+ * time-based fallback would differ between the loads.
+ */
+const BUILD_ID = buildIdFrom((name) => Deno.env.get(name))
+Deno.env.set("CI_COMMIT_SHA", BUILD_ID)
+
 export default defineConfig({
   define: {
     // The changelog and the docs' dates (`changelog.ts`).
@@ -48,9 +57,15 @@ export default defineConfig({
     {
       name: "markdown-text",
       enforce: "pre",
+      // A guide's picture (`PUBLISHED_IMAGES`) is text too, not the asset URL Vite makes of an SVG.
+      load: (id) =>
+        /\/docs\/[^/]+\.svg$/.test(id)
+          ? Deno.readTextFile(id).then((text) => `export default ${JSON.stringify(text)}`)
+          : null,
       transform: (code, id) => id.endsWith(".md") ? `export default ${JSON.stringify(code)}` : null,
     },
-    // One id per Deno module, so a context loads once (spy4x/preact-components#785); before `deno()`.
+    // One id per Deno module, so a context loads once (spy4x/preact-components#785); before
+    // `deno()`.
     denoModuleIds(),
     // One id per npm file while a library checkout is linked (npm-file-ids.ts).
     npmFileIds(),
@@ -60,11 +75,11 @@ export default defineConfig({
       readDir: Deno.readDir,
       readFile: Deno.readFile,
       isFile: (path) => Deno.stat(path).then((info) => info.isFile, () => false),
-      buildId: Deno.env.get("DENO_DEPLOYMENT_ID") ?? Deno.env.get("GITHUB_SHA") ??
-        Deno.env.get("CI_COMMIT_SHA"),
+      buildId: BUILD_ID,
     }),
     preactThemeCss({ stylesheet: "/apps/mpa/styles.css" }),
     tailwindcss(),
+    fontVersion(BUILD_ID),
     // The client build carries the stylesheet; the server build has none to check.
     {
       ...requireComponentCss({ selectors: REQUIRED_SELECTORS }),

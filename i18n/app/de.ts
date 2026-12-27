@@ -44,6 +44,32 @@ export default {
   "AttachmentMessages.remove":
     "{name} konnte nicht entfernt werden. Prüfe deine Verbindung und versuche es noch einmal.",
   "AttachmentMessages.linkExpired": "Dieser Link ist abgelaufen. Versuche es noch einmal.",
+  "BlogComment.title": "Kommentar schreiben",
+  "BlogComment.loading": "Beitrag wird geladen …",
+  "BlogComment.loadFailed":
+    "Der Beitrag konnte nicht geladen werden. Prüfe deine Verbindung und versuche es noch einmal.",
+  "BlogComment.retry": "Erneut versuchen",
+  "BlogComment.gone": "Diesen Beitrag gibt es nicht mehr.",
+  "BlogComment.field": "Dein Kommentar",
+  "BlogComment.hint": "Ein Mensch liest jeden Kommentar, bevor er erscheint.",
+  "BlogComment.send": "Senden",
+  "BlogComment.sending": "Wird gesendet …",
+  "BlogComment.back": "Zurück zum Beitrag",
+  "BlogComment.sentTitle": "Dein Kommentar wartet auf Freigabe",
+  "BlogComment.sentText": "Er erscheint unter dem Beitrag, sobald er freigegeben ist.",
+  "BlogComment.tooMany": {
+    "one":
+      "Du hast in kurzer Zeit mehrere Kommentare gesendet. Versuche es in {count} Minute noch einmal.",
+    "other":
+      "Du hast in kurzer Zeit mehrere Kommentare gesendet. Versuche es in {count} Minuten noch einmal.",
+  },
+  "BlogComment.offlineTitle": "Du bist offline",
+  "BlogComment.offline":
+    "Zum Senden eines Kommentars brauchst du eine Verbindung. Dein Text bleibt hier, bis du wieder online bist.",
+  "BlogComment.discardTitle": "Kommentar verwerfen?",
+  "BlogComment.discardMessage": "Du hast ihn noch nicht gesendet.",
+  "BlogComment.discardLeave": "Kommentar verwerfen",
+  "BlogComment.discardStay": "Weiterschreiben",
   "Frame.overview": "Übersicht",
   "Frame.notes": "Notizen",
   "Frame.activity": "Aktivität",
@@ -57,7 +83,8 @@ export default {
   "GroupActivity.forbiddenHint": "Frag einen Admin, wenn du wissen musst, was sich geändert hat.",
   "GroupActivity.loading": "Aktivität wird geladen …",
   "GroupActivity.empty": "Hier ist noch nichts passiert.",
-  "GroupActivity.emptyHint": "Änderungen an der Gruppe und ihren Notizen erscheinen hier.",
+  "GroupActivity.emptyHint":
+    "Änderungen an der Gruppe, ihren Notizen und ihren Tags erscheinen hier.",
   "GroupActivity.emptyHintGroupOnly": "Änderungen an der Gruppe erscheinen hier.",
   "GroupActivity.loadingMore": "Wird geladen …",
   "GroupActivity.loadMore": "Mehr laden",
@@ -320,6 +347,7 @@ export default {
   "GroupImport.tooLarge": "Die Datei ist größer als {size} MB.",
   "GroupImport.checking": "Datei wird geprüft …",
   "GroupImport.contains": "Enthält: {contents}.",
+  "GroupImport.skipped": "Nicht importiert, weil sie in dieser App ausgeschaltet sind: {contents}.",
   "GroupImport.refused": "Diese Datei lässt sich nicht importieren. Es wurde nichts gespeichert.",
   "GroupImport.unchecked": "Die Datei konnte nicht geprüft werden.",
   "GroupImport.title": "Gruppe importieren",
@@ -377,8 +405,8 @@ export default {
   "Import.readFailed": "Diese Datei konnte nicht gelesen werden",
   "Import.chooseAnother": "Andere Datei auswählen",
   "Import.needsInput": "Diese Datei braucht noch etwas von dir",
-  "Import.needsInputCode":
-    "Die Datei kann erst gelesen werden, wenn du antwortest. Grund: {reason}",
+  "Import.needsInputNoForm":
+    "Diese Datei lässt sich hier nicht lesen. Wähle eine andere Datei aus.",
   "Import.readAgain": "Erneut lesen",
   "Import.readingAgain": "Wird erneut gelesen…",
   "Import.match": "Spalten zuordnen",
@@ -388,6 +416,7 @@ export default {
   },
   "Import.further": "Weiter unten in der Datei",
   "Import.line": "Zeile",
+  "Import.emptyCell": "Leer",
   "Import.problem": "Problem",
   "Import.more": {
     "one": "und {count} weitere",
@@ -430,6 +459,12 @@ export default {
   "Import.undo": "Import rückgängig machen",
   "Import.undoing": "Wird rückgängig gemacht…",
   "Import.cancel": "Abbrechen",
+  "Import.cancelImport": "Import abbrechen",
+  "Import.cancelling": "Wird abgebrochen…",
+  "Import.cancelTitle": "Diesen Import abbrechen?",
+  "Import.cancelText":
+    "Die Datei und ihre Vorschau werden gelöscht. Daraus wurde nichts gespeichert.",
+  "Import.cancelKeep": "Behalten",
   "Import.undone": "Import rückgängig gemacht",
   "Import.gone": "Diesen Import gibt es nicht mehr",
   "Import.goneText": "Eine Datei, die nie importiert wurde, wird nach einem Tag entfernt.",
@@ -545,6 +580,8 @@ export default {
     "other": "Du siehst die ersten {shown} von {count} Mitgliedern.",
   },
   "GroupMembers.you": "du",
+  "GroupMembers.guest": "Gast",
+  "GroupMembers.waitingForDeletion": "Wartet auf Löschung",
   "GroupMembers.lastSeen": "Zuletzt aktiv <value>{when}</value>",
   "GroupMembers.saving": "Wird gespeichert …",
   "GroupMembers.actions": "Aktionen für {name}",
@@ -580,10 +617,13 @@ export default {
     "{notes} von „<value>{from}</value>“ nach „<value>{to}</value>“ verschoben. Gelöschte Notizen bleiben in dieser Gruppe und verschwinden mit ihr, wenn du sie löschst.",
   "GroupMoveAll.doneWithTags":
     "{notes} und {tags} von „<value>{from}</value>“ nach „<value>{to}</value>“ verschoben. Gelöschte Notizen bleiben in dieser Gruppe und verschwinden mit ihr, wenn du sie löschst.",
+  "GroupMoveAll.doneUnnamed":
+    "{notes} aus „<value>{from}</value>“ in die andere Gruppe verschoben. Gelöschte Notizen bleiben in dieser Gruppe und verschwinden mit ihr, wenn du sie löschst.",
+  "GroupMoveAll.doneWithTagsUnnamed":
+    "{notes} und {tags} aus „<value>{from}</value>“ in die andere Gruppe verschoben. Gelöschte Notizen bleiben in dieser Gruppe und verschwinden mit ihr, wenn du sie löschst.",
   "GroupMoveAll.keep": "Gruppe behalten",
   "GroupMoveAll.delete": "„{name}“ löschen …",
   "GroupMoveAll.failed": "Die Daten konnten nicht verschoben werden",
-  "GroupMoveAll.otherGroup": "die andere Gruppe",
   "GroupPicker.label": "Gruppe: {name}",
   "GroupPicker.choose": "Gruppe auswählen",
   "GroupPicker.tip": "{name} · {role}",
@@ -636,7 +676,8 @@ export default {
   "Groups.roleEditor": "Bearbeiter",
   "Groups.roleAdmin": "Admin",
   "Groups.roleOwner": "Inhaber",
-  "Groups.loadFailed": "Die Gruppen konnten nicht geladen werden",
+  "Groups.loadFailed":
+    "Wir konnten deine Gruppen nicht laden. Prüfe deine Verbindung und versuche es noch einmal.",
   "Groups.deleteFailed": "Die Gruppe konnte nicht gelöscht werden",
   "Groups.restoreFailed": "Die Gruppe konnte nicht wiederhergestellt werden",
   "InvitationNew.back": "Zurück zu den Mitgliedern",
@@ -660,6 +701,7 @@ export default {
   "InvitationNew.discardLeave": "Änderungen verwerfen",
   "InvitationNew.discardStay": "Weiter bearbeiten",
   "GroupBillingPanel.planFree": "Free",
+  "GroupBillingPanel.noPlan": "<plan>Kein Tarif</plan>",
   "GroupBillingPanel.paymentFailed": {
     "one":
       "Eine Zahlung ist fehlgeschlagen. Damit du {plan} behältst, aktualisiere deine Karte über „Karte ändern“ innerhalb von {count} Tag, bis zum {date}.",
@@ -668,6 +710,8 @@ export default {
   },
   "GroupBillingPanel.paymentFailedFree":
     "Eine Zahlung ist fehlgeschlagen, deshalb ist die Gruppe jetzt im kostenlosen Tarif. Aktualisiere deine Karte über „Karte ändern“, um {plan} zurückzubekommen.",
+  "GroupBillingPanel.paymentFailedNoPlan":
+    "Eine Zahlung ist fehlgeschlagen, deshalb hat die Gruppe keinen Tarif mehr. Aktualisiere deine Karte über „Karte ändern“, um {plan} zurückzubekommen.",
   "GroupBillingPanel.offline": "Der Server ist nicht erreichbar. Versuche es noch einmal.",
   "GroupBillingPanel.unreadable": "Der Tarif konnte nicht geladen werden",
   "GroupBillingPanel.unsafePage":
@@ -701,6 +745,8 @@ export default {
     "other": "{count} Tage kostenlos testen",
   },
   "GroupBillingPanel.upgrade": "Auf {plan} upgraden",
+  "GroupBillingPanel.trialUsedOn":
+    "Du hast deine kostenlose Testphase schon für die Gruppe <name>{name}</name> genutzt.",
   "GroupBillingPanel.trialUsed":
     "Du hast deine kostenlose Testphase schon für eine andere Gruppe genutzt.",
   "GroupBillingPanel.finePrint":
@@ -719,6 +765,10 @@ export default {
     "{plan} endet am {date}. Danach wechselt die Gruppe in den kostenlosen Tarif.",
   "GroupBillingPanel.endingNoDate":
     "{plan} endet mit diesem Zeitraum. Danach wechselt die Gruppe in den kostenlosen Tarif.",
+  "GroupBillingPanel.endingNoPlan":
+    "{plan} endet am {date}. Danach hat die Gruppe keinen Tarif mehr.",
+  "GroupBillingPanel.endingNoDateNoPlan":
+    "{plan} endet mit diesem Zeitraum. Danach hat die Gruppe keinen Tarif mehr.",
   "GroupBillingPanel.renew": "{plan} verlängern",
   "GroupBillingPanel.gift": "Dieser Tarif ist ein Geschenk bis zum {date}.",
   "GroupBillingPanel.giftNoEnd": "Dieser Tarif ist ein Geschenk ohne Enddatum.",
@@ -781,8 +831,23 @@ export default {
     "other":
       "Anders überlegt? Melde dich innerhalb von {count} Tagen und du bekommst den vollen Betrag zurück.",
   },
+  "GroupBillingPanel.yearlyOffer": "Oder {price} im Jahr, {amount} weniger.",
+  "GroupBillingPanel.yearlyOfferMember": "Oder {price} pro Mitglied und Jahr, {amount} weniger.",
+  "GroupBillingPanel.continueToPaymentYear": "Weiter zur jährlichen Zahlung",
+  "GroupBillingPanel.upgradeYear": "Jährlich auf {plan} upgraden",
+  "GroupBillingPanel.renewsYear": "Heute {amount}, danach {amount} jedes Jahr, bis du kündigst.",
+  "GroupBillingPanel.renewsYearTrial": {
+    "one": "{count} Tag kostenlos, danach {amount} jedes Jahr, bis du kündigst.",
+    "other": "{count} Tage kostenlos, danach {amount} jedes Jahr, bis du kündigst.",
+  },
   "GroupBillingPanel.joinInstead":
     "Du möchtest der Gruppe einer anderen Person beitreten? Bitte ihren Inhaber um einen Einladungslink, statt selbst zu bezahlen.",
+  "ReferralLink.title": "Freunde einladen",
+  "ReferralLink.description":
+    "Teile deinen Link. Wenn sich jemand darüber registriert und bezahlt, bekommt ihr beide einen Monat gratis.",
+  "ReferralLink.label": "Dein Empfehlungslink",
+  "ReferralLink.copy": "Link kopieren",
+  "ReferralLink.copied": "Link kopiert",
   "HomeView.opening": "App wird geöffnet …",
   "GroupBillingView.trialStarted": {
     "one": "Deine {count}-tägige Testphase für {plan} hat begonnen",
@@ -812,10 +877,13 @@ export default {
   "NotificationsScreen.roleOwner": "Du bist jetzt Inhaber von „<group>{group}</group>“.",
   "NotificationsScreen.roleMember": "Du bist jetzt Mitglied in „<group>{group}</group>“.",
   "NotificationsScreen.invited": "Du wurdest in „<group>{group}</group>“ eingeladen.",
+  "NotificationsScreen.invitedUnnamed": "Du wurdest in eine Gruppe eingeladen.",
   "NotificationsScreen.roleChanged": "Deine Rolle in „<group>{group}</group>“ hat sich geändert.",
+  "NotificationsScreen.roleChangedUnnamed": "Deine Rolle in einer Gruppe hat sich geändert.",
   "NotificationsScreen.removed": "Du wurdest aus „<group>{group}</group>“ entfernt.",
+  "NotificationsScreen.removedUnnamed": "Du wurdest aus einer Gruppe entfernt.",
   "NotificationsScreen.owned": "„<group>{group}</group>“ gehört jetzt dir.",
-  "NotificationsScreen.someGroup": "eine Gruppe",
+  "NotificationsScreen.ownedUnnamed": "Dir gehört jetzt eine Gruppe.",
   "NotificationsScreen.reminderFirstNote":
     "Behalte die Notiz, die du gerade geschrieben hast. Noch liegt sie nur in diesem Browser. Füge eine Anmeldemethode hinzu, um sie auf jedem Gerät zu öffnen.",
   "NotificationsScreen.reminderThirdVisit":
@@ -904,7 +972,7 @@ export default {
   "OverviewScreen.emptyGroupText":
     "Die Übersicht füllt sich, sobald Leute in der Gruppe Notizen anlegen.",
   "OverviewScreen.newNote": "Neue Notiz",
-  "OverviewScreen.choosePlanText": "Wähle einen Tarif, um etwas hinzuzufügen.",
+  "OverviewScreen.choosePlanText": "Wähle einen Tarif, um Notizen hinzuzufügen.",
   "OverviewScreen.choosePlan": "Tarif wählen",
   "OverviewScreen.allHidden": "Alle Widgets sind ausgeblendet",
   "OverviewScreen.allHiddenText": "Wähle aus, welche du sehen willst.",
@@ -957,9 +1025,16 @@ export default {
     "Im Tarif dieser Gruppe kannst du die Rolle eines Mitglieds herabstufen oder es entfernen, aber nicht hochstufen.",
   "PlanRefusalNotice.openBilling": "Reiter „Abrechnung“ öffnen",
   "PlanRefusalNotice.askOwner": "Bitte den Inhaber der Gruppe, den Tarif zu upgraden.",
-  "PlanRefusalNotice.noPlanTitle": "{group} hat keinen bezahlten Tarif",
-  "PlanRefusalNotice.noPlanTitleUnnamed": "Diese Gruppe hat keinen bezahlten Tarif",
-  "PlanRefusalNotice.noPlanText": "Wähle einen Tarif, um etwas hinzuzufügen.",
+  "PlanRefusalNotice.noNotesTitle": "Der Tarif von {group} enthält keine Notizen",
+  "PlanRefusalNotice.noNotesTitleUnnamed": "Der Tarif dieser Gruppe enthält keine Notizen",
+  "PlanRefusalNotice.noNotesText": "Wähle einen Tarif, um Notizen hinzuzufügen.",
+  "PlanRefusalNotice.noMembersTitle": "Der Tarif von {group} enthält keine weiteren Mitglieder",
+  "PlanRefusalNotice.noMembersTitleUnnamed":
+    "Der Tarif dieser Gruppe enthält keine weiteren Mitglieder",
+  "PlanRefusalNotice.noMembersText": "Wähle einen Tarif, um Mitglieder hinzuzufügen.",
+  "PlanRefusalNotice.noFilesTitle": "Der Tarif von {group} enthält keine Dateien",
+  "PlanRefusalNotice.noFilesTitleUnnamed": "Der Tarif dieser Gruppe enthält keine Dateien",
+  "PlanRefusalNotice.noFilesText": "Wähle einen Tarif, um Dateien hinzuzufügen.",
   "GuestProfile.accountType": "Kontotyp",
   "GuestProfile.guestAccount": "Gastkonto. Nur dieser Browser kann es öffnen.",
   "GuestProfile.methods": "Anmeldemethoden",
@@ -990,6 +1065,9 @@ export default {
   "GuestProfile.telegramTitle": "Für Telegram brauchst du eine Anmeldemethode",
   "GuestProfile.telegramText":
     "Ein verknüpfter Chat handelt von außerhalb des Browsers in deinem Namen. Füge zuerst eine Anmeldemethode hinzu.",
+  "GuestProfile.commentTitle": "Zum Kommentieren brauchst du eine Anmeldemethode",
+  "GuestProfile.commentText":
+    "Füge deinem Konto zuerst eine hinzu und schreibe dann deinen Kommentar.",
   "GuestProfile.otherTitle": "Dafür brauchst du eine Anmeldemethode",
   "GuestProfile.otherText": "Füge deinem Konto zuerst eine hinzu und versuche es dann noch einmal.",
   "GuestProfile.notNow": "Nicht jetzt",
@@ -1142,6 +1220,22 @@ export default {
   "MoveNote.move": "Verschieben",
   "NewNote.title": "Neue Notiz",
   "NewNote.close": "Schließen",
+  "Feedback.title": "Feedback senden",
+  "Feedback.close": "Schließen",
+  "Feedback.message": "Nachricht",
+  "Feedback.rating": "Bewertung (optional)",
+  "Feedback.noRating": "Keine Bewertung",
+  "Feedback.mayQuote": "Du darfst mich auf der Website zitieren",
+  "Feedback.quoteName": "Angezeigter Name (optional)",
+  "Feedback.quoteNameHint":
+    "Wird mit deinem Zitat angezeigt. Leer lassen, um ohne Namen zitiert zu werden.",
+  "Feedback.showPicture": "Mein Profilbild anzeigen",
+  "Feedback.cancel": "Abbrechen",
+  "Feedback.send": "Senden",
+  "Feedback.sending": "Wird gesendet …",
+  "Feedback.sent": "Danke, dein Feedback wurde gesendet.",
+  "Feedback.failed":
+    "Dein Feedback wurde nicht gesendet. Prüf deine Verbindung und versuch es noch mal.",
   "NewNote.titleLabel": "Titel",
   "NewNote.groupLabel": "Gruppe",
   "NewNote.chooseGroup": "Gruppe auswählen",
@@ -1153,7 +1247,7 @@ export default {
   "NewNote.add": "Notiz hinzufügen",
   "NewNote.adding": "Wird hinzugefügt …",
   "NewNote.open": "Notiz öffnen",
-  "NewNote.keys": "<add>Enter</add> fügt hinzu · <open>Ctrl Enter</open> fügt hinzu und öffnet",
+  "NewNote.keys": "<add>Enter</add> fügt hinzu · <open>Strg Enter</open> fügt hinzu und öffnet",
   "NewNote.added": "„<title>{title}</title>“ zu <group>{group}</group> hinzugefügt.",
   "NewNote.onDevice":
     "Auf diesem Gerät gespeichert. Wird synchronisiert, sobald du wieder online bist.",
@@ -1224,23 +1318,27 @@ export default {
   "NoteEditorView.duplicateFailed": "Die Notiz konnte nicht dupliziert werden",
   "NoteEditorView.savedTitle": "Notiz gespeichert",
   "NoteEditorView.saved": "„{title}“ wurde gespeichert.",
+  "NoteEditor.lostAccess":
+    "Du hast keinen Zugriff mehr auf diese Gruppe. Kopiere deinen Entwurf, bevor du die Seite verlässt.",
+  "NoteEditorView.groupChanged":
+    "Du hast die Gruppe an anderer Stelle gewechselt. Speichere oder verwirf diesen Entwurf, um auch hier zu wechseln.",
   "NoteEditorView.unsaved": "Du hast ungespeicherte Änderungen. Wenn du jetzt gehst, sind sie weg.",
   "NoteMessages.titleRequired": "Gib einen Titel ein.",
   "NoteMessages.conflict": "Jemand hat diese Notiz geändert, seit du sie geöffnet hast.",
   "NoteMessages.deleteConflict":
     "Jemand hat diese Notiz geändert, deshalb wurde sie nicht gelöscht.",
   "NoteMessages.gone": "Diese Notiz wurde gelöscht.",
-  "NoteMessages.load": "Die Notizen konnten nicht geladen werden",
+  "NoteMessages.load": "Die Notizen konnten nicht geladen werden.",
   "NoteMessages.create": "Die Notiz konnte nicht erstellt werden. Versuche es noch einmal.",
-  "NoteMessages.save": "Die Notiz konnte nicht gespeichert werden",
-  "NoteMessages.delete": "Die Notiz konnte nicht gelöscht werden",
-  "NoteMessages.move": "Die Notizen konnten nicht verschoben werden",
+  "NoteMessages.save": "Die Notiz konnte nicht gespeichert werden.",
+  "NoteMessages.delete": "Die Notiz konnte nicht gelöscht werden.",
+  "NoteMessages.move": "Die Notizen konnten nicht verschoben werden.",
   "NoteMessages.moveOffline":
     "Zum Verschieben von Notizen brauchst du eine Verbindung. Versuche es noch einmal, wenn du wieder online bist.",
   "NoteMessages.moveNone": "Wähle die Notizen aus, die du verschieben willst.",
   "NoteMessages.moveUnsaved":
     "Speichere oder verwirf deine Änderungen, bevor du die Notiz verschiebst.",
-  "NoteMessages.restore": "Die Notiz konnte nicht wiederhergestellt werden",
+  "NoteMessages.restore": "Die Notiz konnte nicht wiederhergestellt werden.",
   "NoteMessages.restoreOffline":
     "Zum Wiederherstellen einer Notiz brauchst du eine Verbindung. Versuche es noch einmal, wenn du wieder online bist.",
   "NoteMessages.restoreGone": "Diese Notiz ist nicht mehr bei den gelöschten Notizen.",
@@ -1461,7 +1559,6 @@ export default {
   "ProfileAccount.notSet": "Nicht festgelegt",
   "ProfileAccount.editName": "Bearbeiten<hidden>: Name</hidden>",
   "ProfileAccount.email": "E-Mail-Adresse",
-  "ProfileAccount.enterCode": "Code eingeben",
   "ProfileAccount.addEmail": "Hinzufügen<hidden>: E-Mail-Adresse</hidden>",
   "ProfileAccount.changeEmail": "Ändern<hidden>: E-Mail-Adresse</hidden>",
   "ProfileAccount.editTitle": "Name bearbeiten",
@@ -1496,14 +1593,38 @@ export default {
     "Du kannst eine Datei pro Tag anfordern. Versuche es heute nach {time} noch einmal.",
   "ProfileExport.tooSoonTomorrow":
     "Du kannst eine Datei pro Tag anfordern. Versuche es morgen nach {time} noch einmal.",
+  "DigestUnsubscribe.title": "Wöchentliche Zusammenfassung beenden",
+  "DigestUnsubscribe.question": "Keine wöchentliche Zusammenfassung mehr per E-Mail bekommen?",
+  "DigestUnsubscribe.submit": "Zusammenfassung beenden",
+  "DigestUnsubscribe.unsubscribing": "Wird beendet …",
+  "DigestUnsubscribe.unavailable":
+    "Die Zusammenfassung konnte gerade nicht beendet werden. Versuche es später erneut.",
+  "DigestUnsubscribe.doneTitle": "Die Zusammenfassung ist aus",
+  "DigestUnsubscribe.doneText": "Du bekommst keine wöchentliche Zusammenfassung mehr per E-Mail.",
+  "DigestUnsubscribe.settings": "Benachrichtigungseinstellungen",
+  "DigestUnsubscribe.invalidTitle": "Dieser Link funktioniert nicht",
+  "DigestUnsubscribe.invalidText":
+    "Der Link ist unvollständig oder funktioniert nicht mehr. Öffne den Link in der letzten Zusammenfassung per E-Mail.",
   "ProfileNotifications.emptyTitle": "Noch keine Geräte",
   "ProfileNotifications.emptyText":
     "Füge diesen Browser hinzu, um hier Benachrichtigungen zu bekommen.",
-  "ProfileNotifications.device": "Gerät {id}",
+  "ProfileNotifications.unknownDevice": "Unbekanntes Gerät",
+  "ProfileNotifications.thisDevice": "Dieses Gerät",
   "ProfileNotifications.added": "Hinzugefügt am {date}",
-  "ProfileNotifications.remove": "Entfernen<hidden>: Gerät {id}</hidden>",
+  "ProfileNotifications.remove": "Entfernen<hidden>: {device}, hinzugefügt am {date}</hidden>",
   "ProfileNotifications.working": "Einen Moment …",
   "ProfileNotifications.add": "Dieses Gerät hinzufügen",
+  "ProfileWeeklyDigest.title": "Wöchentliche Zusammenfassung",
+  "ProfileWeeklyDigest.on": "Wöchentliche Zusammenfassung per E-Mail",
+  "ProfileWeeklyDigest.onHint": "Was andere in deinen Gruppen geändert haben, einmal pro Woche.",
+  "ProfileWeeklyDigest.weekday": "Tag",
+  "ProfileWeeklyDigest.hour": "Uhrzeit",
+  "ProfileWeeklyDigest.save": "Speichern",
+  "ProfileWeeklyDigest.next": "Nächste Zusammenfassung: {date}",
+  "ProfileWeeklyDigest.loadFailed":
+    "Deine Einstellung zur Zusammenfassung lässt sich gerade nicht lesen. Versuche es später noch einmal.",
+  "ProfileWeeklyDigest.saveFailed":
+    "Deine Einstellung zur Zusammenfassung lässt sich gerade nicht speichern. Versuche es später noch einmal.",
   "ProfilePicture.network":
     "Dein Bild konnte nicht hochgeladen werden. Prüfe deine Verbindung und versuche es noch einmal.",
   "ProfilePicture.offline": "Du bist offline. Lade dein Bild hoch, wenn du wieder online bist.",
@@ -1831,6 +1952,7 @@ export default {
   "SignInMethods.addedUsed": "Hinzugefügt <added></added> · Zuletzt genutzt <used></used>",
   "SignInMethods.addedUnused": "Hinzugefügt <added></added> · Noch nicht genutzt",
   "SignInMethods.usedHere": "Auf diesem Gerät genutzt",
+  "SignInMethods.linkedAccount": "Verknüpftes Konto",
   "SignInMethods.onlyPasskey":
     "Das ist deine einzige Anmeldemethode, deshalb kannst du sie nicht entfernen.",
   "SignInMethods.onlyLinked":
@@ -1860,6 +1982,7 @@ export default {
       "Es hat länger als {count} Minuten gedauert, oder der Code wurde zu oft falsch eingegeben. Es wurde nichts erstellt.",
   },
   "SignUpCodeScreen.startAgain": "Neu beginnen",
+  "SignUpCodeScreen.label": "Verwende nur die E-Mail mit der Markierung <label>{label}</label>.",
   "SignedInDevices.failed": "Das Gerät konnte nicht abgemeldet werden",
   "SignedInDevices.savedTitle": "Gespeicherte Kopie deiner Geräte",
   "SignedInDevices.savedBody":
@@ -1926,6 +2049,7 @@ export default {
   "Search.downloadDetailPlain": "Eine ZIP-Datei mit deinem Profil und deinen Gruppen",
   "Search.changePicture": "Profilbild ändern",
   "Search.turnOffTwoFactor": "Zwei-Faktor-Schutz ausschalten",
+  "Search.feedback": "Feedback senden",
   "Shortcuts.general": "Allgemein",
   "Shortcuts.goTo": "Gehe zu",
   "Shortcuts.newNote": "Unter „Neue Notiz“",
@@ -1936,8 +2060,9 @@ export default {
   "Shortcuts.switchLabel": "Kürzel mit einer Taste",
   "Shortcuts.inFields": "Kürzel funktionieren nicht, während du in ein Feld tippst.",
   "Shortcuts.off":
-    "Kürzel mit einer Taste sind auf diesem Gerät ausgeschaltet. Die Befehlspalette (<palette>Ctrl K</palette>) öffnet weiterhin jede Aktion.",
+    "Kürzel mit einer Taste sind auf diesem Gerät ausgeschaltet. Die Befehlspalette (<palette>Strg K</palette>) öffnet weiterhin jede Aktion.",
   "Shortcuts.search": "Suchen oder Befehl ausführen",
+  "Shortcuts.feedbackRow": "Feedback senden",
   "Shortcuts.notifications": "Benachrichtigungen",
   "Shortcuts.profile": "Profil",
   "Shortcuts.dateRange": "Zeitraum ändern",
@@ -2324,9 +2449,9 @@ export default {
   "ApprovalPage.openCredentials": "App-Zugangsdaten öffnen",
   "ApprovalPage.openProduct": "{product} öffnen",
   "AuthScreen.demoNote":
-    "Das ist eine öffentliche Demo, die jede Nacht zurückgesetzt wird. Neue Konten bekommen Beispieldaten zum Ausprobieren.",
+    "Das ist eine öffentliche Demo, die jede Nacht zurückgesetzt wird. Neue Konten bekommen Beispieldaten zum Ausprobieren. Auch der Adminbereich der Demo ist öffentlich: Bis zum nächtlichen Zurücksetzen sehen andere Besucher deine E-Mail-Adresse und deine IP-Adresse.",
   "AuthScreen.demoGuestNote":
-    "Das ist eine öffentliche Demo, die jede Nacht zurückgesetzt wird. Jedes neue Konto, ob Gast oder nicht, bekommt Beispieldaten zum Ausprobieren.",
+    "Das ist eine öffentliche Demo, die jede Nacht zurückgesetzt wird. Jedes neue Konto, ob Gast oder nicht, bekommt Beispieldaten zum Ausprobieren. Auch der Adminbereich der Demo ist öffentlich: Bis zum nächtlichen Zurücksetzen sehen andere Besucher deine E-Mail-Adresse und deine IP-Adresse.",
   "AuthScreen.tryFirst":
     "Probier die App erst aus oder registriere dich mit deiner E-Mail-Adresse.",
   "AuthScreen.invitedTitle": "Du bist in eine Gruppe eingeladen",
@@ -2387,6 +2512,11 @@ export default {
   "AuthScreen.continueWith": "Weiter mit {provider}",
   "Honeypot.label": "Lass dieses Feld leer",
   "ConfirmSignUpScreen.failed": "Dein Konto konnte nicht erstellt werden",
+  "AppSignInScreen.title": "In der App abschließen",
+  "AppSignInScreen.openApp":
+    "Du hast diese Anmeldung in der App begonnen. Kehre zur App zurück, um sie abzuschließen.",
+  "AppSignInScreen.signInHere": "Stattdessen hier anmelden",
+  "AppSignInScreen.pending": "Du wirst angemeldet …",
   "ConfirmSignUpScreen.title": "Ein neues Konto erstellen?",
   "ConfirmSignUpScreen.goneTitle": "Nichts zu bestätigen",
   "ConfirmSignUpScreen.gone":
@@ -2426,7 +2556,7 @@ export default {
     "other":
       "Gib den Code aus der E-Mail an <email>{email}</email> ein. Er funktioniert einmal und {count} Minuten lang. Bis dahin meldest du dich weiter mit <current>{current}</current> an.",
   },
-  "EmailScreen.confirm": "E-Mail-Adresse bestätigen",
+  "EmailScreen.verify": "E-Mail-Adresse bestätigen",
   "EmailScreen.noMail": "Nichts angekommen? <button>Neuen Code senden</button>",
   "EmailScreen.changeProvider":
     "Wir schicken einen Code an deine neue E-Mail-Adresse. Sobald du ihn eingibst, wird die Adresse geändert. Du meldest dich weiter mit {providers} an.",
@@ -2442,6 +2572,8 @@ export default {
   "Benchmark.title": "Benchmark",
   "Benchmark.subtitle": "Wie sich eine große Gruppe auf diesem Gerät verhält.",
   "Benchmark.opening": "Benchmark wird geöffnet…",
+  "Benchmark.loadFailed":
+    "Der Benchmark konnte nicht geöffnet werden. Lade die Seite neu, um es noch einmal zu versuchen.",
   "Benchmark.groupLabel": "Zu messende Gruppe",
   "Benchmark.groupPlaceholder": "Gruppe auswählen",
   "Benchmark.groupHint": "Der Lauf lädt jede Notiz der Gruppe auf dieses Gerät.",
@@ -2528,6 +2660,7 @@ export default {
   "GroupSpreadsheets.readme":
     "Die Daten der Gruppe als Tabellen: eine CSV-Datei pro Art von Einträgen, in UTF-8 mit einer Kopfzeile. Datum und Uhrzeit stehen im Format ISO 8601, in UTC. Um die Gruppe in eine andere App mitzunehmen, lade stattdessen die JSON-Datei herunter: Nur sie lässt sich importieren.",
   "GroupSpreadsheets.notSpreadsheets": "Nicht als Tabelle verfügbar (in der JSON-Datei enthalten):",
+  "FirstGroup.name": "Persönlich",
   "Search.stateChanged": "{label}: {state}",
   "Search.commandsHint": "> für Befehle",
   "Search.hasChildren": "Enthält weitere Optionen",
@@ -2628,7 +2761,7 @@ export default {
   "Chat.followUp": "Nachfrage",
   "Chat.hint":
     "Die Antwort ist nur lesend. Sie ändert nichts. Du kannst hier auch ein Bild einfügen.",
-  "Chat.keys": "<send>Ctrl Enter</send> fragt",
+  "Chat.keys": "<send>Strg Enter</send> fragt",
   "Chat.ask": "Fragen",
   "Chat.asking": "Wird gesendet…",
   "Chat.empty": "Schreib zuerst eine Frage.",
@@ -2703,7 +2836,7 @@ export default {
   "RunMessage.action": "Anweisungen geben",
   "RunMessage.label": "Deine Anweisungen",
   "RunMessage.hint": "Der Agent liest sie nach seinem nächsten Tool-Aufruf.",
-  "RunMessage.keys": "<send>Ctrl Enter</send> sendet",
+  "RunMessage.keys": "<send>Strg Enter</send> sendet",
   "RunMessage.send": "Senden",
   "RunMessage.sending": "Wird gesendet…",
   "RunMessage.empty": "Schreib zuerst deine Anweisungen.",

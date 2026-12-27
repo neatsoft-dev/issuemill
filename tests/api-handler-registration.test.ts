@@ -33,6 +33,8 @@ const HANDLERS: Record<string, string> = {
 const DEPENDENCIES: [RegExp, string][] = [
   [/^Engine/, `engineDependencies`],
   [/^Billing/, `billingDependencies`],
+  [/^PersonalBilling/, `personalBillingDependencies`],
+  [/^Feedback/, `feedbackDependencies`],
   [/^Picture/, `pictureDependencies`],
   [/^Import/, `importDependencies`],
   [/^Tag/, `tagDependencies`],
@@ -75,7 +77,7 @@ async function registrations(): Promise<{ name: string; handler: string; args: s
 Deno.test("every command and query the API dispatches has a registered handler", async () => {
   const dispatched = new Set<string>()
   for (const path of await sourceFiles(root, `apps/api`)) {
-    if (/\.test\.tsx?$/.test(path)) continue
+    if (/\.test\.tsx?$|\/_testing\//.test(path)) continue
     const source = await Deno.readTextFile(path)
     for (const [, name] of source.matchAll(/\bnew (\w+(?:Command|Query))\(/g)) {
       dispatched.add(ALIASES[name] ?? name)

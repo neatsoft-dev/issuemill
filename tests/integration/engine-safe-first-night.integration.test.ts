@@ -288,7 +288,7 @@ Deno.test(`the required checks migration gives ringmaster its two checks, keeps 
   }, before(REQUIRED_CHECKS_MIGRATION))
 })
 
-/** The migration that drops the owner's `ringmaster` row unless it is registered (#873). */
+/** The migration that drops the owner's `ringmaster` row unless it is registered. */
 const UNREGISTERED_MIGRATION = `t_2026_12_15_230001_queue_projects_drop_unregistered_ringmaster.sql`
 
 const queueRows = (sql: postgres.Sql) =>

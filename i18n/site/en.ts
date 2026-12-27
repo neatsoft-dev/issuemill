@@ -30,6 +30,9 @@ export default {
   "Blog.intro": "What we are building, and what we learn on the way.",
   "Blog.minutes": { "one": "· {count} min read", "other": "· {count} min read" },
   "Blog.morePosts": "More posts",
+  "Blog.comments": "Comments",
+  "Blog.commentByNobody": "A reader",
+  "Blog.writeComment": "Write a comment",
   "Blog.name": "{site} blog",
   "Blog.newsLead":
     "A short email when a new post is out or something ships. Confirm once by email, unsubscribe in one click.",
@@ -50,6 +53,7 @@ export default {
   "NewsletterForm.email": "Email",
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "Subscribe",
+  "NewsletterForm.honeypot": "Leave this field blank",
   "NewsletterOff.lead": "To hear when {site} changes, watch its releases on GitHub.",
   "NewsletterOff.leadClosed": "To hear when {site} changes, write to me.",
   "NewsletterOff.notice":
@@ -57,6 +61,8 @@ export default {
   "NewsletterOff.noticeTitle": "The newsletter is off",
   "NewsletterOff.releases": "Releases on GitHub",
   "NewsletterOff.title": "The {site} newsletter",
+  "NewsletterOff.signupUnavailable":
+    "Signup is temporarily unavailable. Please try again in a minute.",
   "NewsletterPage.about": "About the newsletter",
   "NewsletterPage.description": "Confirm or end your subscription to the {site} newsletter.",
   "NewsletterPage.heading": "Get a short email when {site} has news",
@@ -115,6 +121,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "This device",
   "PostFigure.OfflineSyncDemo.fallback":
     "Offline, a new note is saved on the device and marked “Waiting to sync”. When the network is back, the queue goes to the server in the order it was written.",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "Shown offline, with one note waiting to sync. Turn on JavaScript to try it yourself.",
   "PostFigure.OfflineSyncDemo.full": "That's enough notes for a demo.",
   "PostFigure.OfflineSyncDemo.lead": "Write a note while offline, then turn the network back on.",
   "PostFigure.OfflineSyncDemo.network": "Network",
@@ -197,6 +205,11 @@ export default {
     "We've sent you a link to confirm your subscription. It works for three days.",
   "SubscribeForm.sentTitle": "Check your inbox",
   "SubscribeForm.submit": "Subscribe",
+  "SubscribeForm.botCheckHandoff":
+    "One more step: once the bot check below passes, this page sends your sign-up by itself. If nothing happens, press Subscribe.",
+  "SubscribeForm.botCheckRefused": "Confirm you are a person, then try again.",
+  "SubscribeForm.botCheckNoScript":
+    "The bot check needs JavaScript. Turn it on in your browser to subscribe.",
   "SubscribeForm.title": "Get the news by email",
   "SubscriptionConfirm.askAgain": "Ask for a new link",
   "SubscriptionConfirm.confirming": "Confirming…",

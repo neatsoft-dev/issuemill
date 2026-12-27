@@ -9,7 +9,7 @@ import {
   LimitsScreen,
   LOAD_BUTTON,
 } from "@ui/limits-screen.tsx"
-import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { projectPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { engineProjectsStore as projectsStore } from "../state/engine-projects.ts"
 import { enginePushesStore as pushesStore } from "../state/engine-pushes.ts"

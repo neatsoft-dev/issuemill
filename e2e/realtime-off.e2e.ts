@@ -138,7 +138,7 @@ test.describe("the app with the WebSocket module switched off", () => {
     }
   })
 
-  test("a note written in one browser shows in another browser's open tab within one poll, without a socket or a reload", async ({ browser, request }) => {
+  test("a note from one browser shows in another browser's open tab within one poll, without a socket or a reload", async ({ browser, request }) => {
     test.setTimeout(150_000)
     const owner = "e2e_realtime_off_owner@example.com"
     const member = "e2e_realtime_off_member@example.com"

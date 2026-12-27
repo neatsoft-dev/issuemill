@@ -9,8 +9,8 @@ import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import { type EngineAcrossProjects, projectLabel } from "@domain/engine"
 import type { ProjectPages } from "./engine-overview-cards.tsx"
 import { count, duration, percent, runStatus, usdMicros } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
-import { projectPath } from "./progressive.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { projectPath } from "./shell/progressive.tsx"
 
 /**
  * One hue for every bar: each card ranks one measure, so a colour per rank would say nothing, and

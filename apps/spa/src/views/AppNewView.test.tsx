@@ -13,8 +13,9 @@ import { memoryLocation } from "wouter-preact/memory-location"
 import type { AppCredentialsCreateRequest } from "@domain/api-tokens"
 import { type SignInMethod, type User, UserRole } from "@domain/identity"
 import { guardNavigate } from "@platform/leave.ts"
-import { ENGLISH } from "@ui/i18n-testing.ts"
-import { APP_CREDENTIALS_MESSAGES } from "@ui/app-credentials.tsx"
+import { pageTitle } from "@ui/shell/brand.ts"
+import { ENGLISH } from "@ui/shell/i18n-testing.ts"
+import { APP_CREDENTIALS_MESSAGES } from "@ui/tokens/app-credentials.tsx"
 import { createAppCredentialsStore } from "../state/app-credentials.ts"
 import { leaveGuard } from "../state/leave.ts"
 import { sessionState } from "../state/session.ts"
@@ -231,6 +232,12 @@ describe(`AppNewView`, () => {
     await type(`name`, ``)
     await act(() => go(`/runs`))
     expect(location.history).toEqual([`/apps/new`, `/runs`])
+  })
+
+  it(`names the tab after the credentials to copy once they exist`, async () => {
+    await page()
+    await create()
+    expect(document.title).toBe(pageTitle(`Copy your credentials`))
   })
 
   it(`keeps the secret when the answer arrives while the page asks about leaving`, async () => {

@@ -1,6 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono"
 import { Hono } from "hono"
-import { requestInfoFromContext } from "@spy4x/platform/request-info"
 import { isUuid } from "@spy4x/platform/universal/uuid"
 import {
   ADMIN_API_TOKENS_PAGE_SIZE,
@@ -13,15 +12,20 @@ import {
   parseAdminPage,
 } from "@domain/api-tokens"
 import { type AdminPushDevicesResponse, AuthAuditEventType } from "@domain/identity"
-import { ADMIN_NOTIFICATIONS_LIMIT, type AdminNotificationsResponse } from "@domain/notifications"
+import {
+  ADMIN_NOTIFICATIONS_LIMIT,
+  type AdminNotificationsResponse,
+  type AdminWeeklyDigestResponse,
+} from "@domain/notifications"
 import { PushDevicesUpdatedEvent } from "@api/cqrs/events.ts"
 import type { AppDbBase } from "@api/services/db-base.ts"
-import { operatorIdentifier } from "@api/services/admin.ts"
+import { lockOperatorAndTarget, operatorIdentifier } from "@api/services/admin.ts"
 import { requestOf } from "@api/services/api-tokens.ts"
 import { type AppAuthState, auditRow } from "@api/services/sign-in.ts"
 import type { APIContext } from "../../_types.ts"
 import type { AdminApiModule } from "./module.ts"
 import { ADMIN_OUTRANKED, ADMIN_SELF, ADMIN_USER_NOT_FOUND } from "./users.ts"
+import { visitorRequestInfo } from "../../services/client-ip.ts"
 import { codeForStatus, errorResponse } from "../../services/error-response.ts"
 
 /** How an operator's revoke or remove ended. */
@@ -41,6 +45,7 @@ export const ADMIN_TOKEN_NOT_FOUND = "API token not found"
 export const ADMIN_TOKEN_ALREADY_REVOKED = "This API token is already revoked"
 export const ADMIN_CREDENTIALS_NOT_FOUND = "App credentials not found"
 export const ADMIN_DEVICE_NOT_FOUND = "Device not found"
+export const ADMIN_DIGEST_ALREADY_OFF = "This weekly digest is already off"
 
 /** The operator area's reads and actions over tokens, devices and notifications. */
 export interface AdminApiTokensService {
@@ -49,9 +54,21 @@ export interface AdminApiTokensService {
   userTokens(userId: number): Promise<AdminUserApiTokensResponse | null>
   devices(userId: number): Promise<AdminPushDevicesResponse | null>
   notifications(userId: number): Promise<AdminNotificationsResponse | null>
+  /** The person's weekly digest setting, or `null` when there is no live person `userId`. */
+  weeklyDigest(userId: number): Promise<AdminWeeklyDigestResponse | null>
+  /**
+   * Turns the person's weekly digest off on behalf of `actor`, with its audit row on the person, in
+   * one transaction. `Unchanged` when it is off already.
+   */
+  turnOffWeeklyDigest(
+    c: Context,
+    actor: AppAuthState,
+    userId: number,
+  ): Promise<AdminApiTokensOutcome>
   /**
    * Revokes the token `tokenId` on behalf of `actor`, with its audit row on the owner naming the
-   * operator, in one statement. The owner's role is read under a lock, in the same transaction.
+   * operator, in one statement. The owner's role and the operator's own are read under a lock, in
+   * the same transaction.
    */
   revoke(c: Context, actor: AppAuthState, tokenId: string): Promise<AdminApiTokensOutcome>
   /** One page of every live person's app credentials, newest first. */
@@ -84,9 +101,9 @@ export function createAdminApiTokens(
 ): AdminApiTokensService {
   /** Locks the live person and says whether `actor` may act on them, inside `tx`. */
   async function mayActOn(tx: AppDbBase, actor: AppAuthState, userId: number) {
-    const target = await tx.admin.lockTarget(userId)
+    const { target, operatorRole } = await lockOperatorAndTarget(tx, actor.user.id, userId)
     if (!target) return AdminApiTokensOutcome.UserNotFound
-    if (target.role >= actor.user.role) return AdminApiTokensOutcome.Outranked
+    if (target.role >= operatorRole) return AdminApiTokensOutcome.Outranked
     return AdminApiTokensOutcome.Done
   }
 
@@ -111,6 +128,30 @@ export function createAdminApiTokens(
     async notifications(userId) {
       if (!(await db.admin.find(userId))) return null
       return await db.adminApiTokens.notifications(userId, ADMIN_NOTIFICATIONS_LIMIT)
+    },
+
+    async weeklyDigest(userId) {
+      if (!(await db.admin.find(userId))) return null
+      return { weeklyDigest: await db.weeklyDigest.read(userId) }
+    },
+
+    async turnOffWeeklyDigest(c, actor, userId) {
+      if (userId === actor.user.id) return AdminApiTokensOutcome.Self
+      return await db.begin(async (tx) => {
+        const may = await mayActOn(tx, actor, userId)
+        if (may !== AdminApiTokensOutcome.Done) return may
+        if (!(await tx.weeklyDigest.read(userId)).on) return AdminApiTokensOutcome.Unchanged
+        await tx.weeklyDigest.save(userId, { on: false })
+        await tx.authAudit.insert(
+          auditRow(
+            c,
+            userId,
+            AuthAuditEventType.WEEKLY_DIGEST_TURNED_OFF_BY_OPERATOR,
+            operatorIdentifier(actor.user.id),
+          ),
+        )
+        return AdminApiTokensOutcome.Done
+      })
     },
 
     async revoke(c, actor, tokenId) {
@@ -189,7 +230,7 @@ function intIdOf(raw: string): number | null {
  * `+routes.ts`: only an operator with a full session reaches them. No answer carries a token's
  * secret or hash, a device's endpoint or keys, or a notification's payload.
  *
- * - `GET /api-tokens?state=&page=` lists every live person's tokens, newest first:
+ * - `GET /api-tokens?kind=&state=&page=` lists every live person's tokens, newest first:
  *   `{ tokens, total, page, pageSize, counts }`. `state` is `live`, `expired` or `revoked`.
  * - `POST /api-tokens/:id/revoke` takes no body and answers `{ ok: true }`. Its audit row on the
  *   owner says `reason=operator:<id>`.
@@ -199,6 +240,10 @@ function intIdOf(raw: string): number | null {
  *   `{ ok: true }`. Its audit row on the owner says `reason=operator:<id>`.
  * - `GET /users/:id/api-tokens`, `/devices` and `/notifications` are one person's: 404 for no live
  *   person.
+ * - `GET /users/:id/weekly-digest` answers `{ weeklyDigest }`, off or on with its next send.
+ * - `POST /users/:id/weekly-digest/off` takes no body and answers `{ ok: true }`, deletes the
+ *   person's digest setting and writes `WEEKLY_DIGEST_TURNED_OFF_BY_OPERATOR` on the person; 409
+ *   when it is off already.
  * - `POST /users/:id/devices/:deviceId/remove` takes no body and answers `{ ok: true }`, writes
  *   `PUSH_DEVICE_REMOVED` on the person and tells their open tabs to read their devices again.
  *
@@ -275,6 +320,19 @@ export function createAdminApiTokensRoutes(
         ? c.json(answer)
         : errorResponse(c, `not_found`, { message: ADMIN_USER_NOT_FOUND })
     })
+    .get(`/users/:id/weekly-digest`, limit, async (c) => {
+      const userId = intIdOf(c.req.param("id"))
+      const answer = userId === null ? null : await service.weeklyDigest(userId)
+      return answer
+        ? c.json(answer)
+        : errorResponse(c, `not_found`, { message: ADMIN_USER_NOT_FOUND })
+    })
+    .post(`/users/:id/weekly-digest/off`, limit, async (c) => {
+      const userId = intIdOf(c.req.param("id"))
+      if (userId === null) return errorResponse(c, `not_found`, { message: ADMIN_USER_NOT_FOUND })
+      const outcome = await service.turnOffWeeklyDigest(c, c.get("auth")!, userId)
+      return refusal(c, outcome, [ADMIN_DIGEST_ALREADY_OFF, 409]) ?? c.json({ ok: true })
+    })
     .post(`/users/:id/devices/:deviceId/remove`, limit, async (c) => {
       const userId = intIdOf(c.req.param("id"))
       if (userId === null) return errorResponse(c, `not_found`, { message: ADMIN_USER_NOT_FOUND })
@@ -294,7 +352,7 @@ export function createAdminApiTokensRoutes(
         new PushDevicesUpdatedEvent({
           userId,
           devices: devices ?? [],
-          request: requestInfoFromContext(c, { trustedProxy: true }),
+          request: visitorRequestInfo(c),
         }),
       )
       return c.json({ ok: true })

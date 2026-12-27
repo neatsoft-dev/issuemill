@@ -19,8 +19,9 @@ there until the owner says how it should work. Until then this overrides "The ad
 sync" below.
 
 It is a product built on Seed. `.seed/commit` records the last Seed commit it took, and
-`.seed/skip` the Seed paths it never takes. Seed's later changes arrive as a patch, as
-[docs/products.md](docs/products.md) says.
+`.seed/skip` the Seed paths it never takes. Seed's later changes arrive as a patch, by
+hand: [docs/products.md](docs/products.md#manual-sync) says how. The nightly sync it describes is
+off here, because its workflow needs a token only the owner can create.
 
 The rebuild plan, its steps and its safety rules:
 [the "Rebuild plan" comment on spy4x/ringmaster-prototype#21](https://github.com/spy4x/ringmaster-prototype/issues/21#issuecomment-6712891615).
@@ -36,8 +37,8 @@ deno task fix                         # lint and fmt fixes
 deno task dev                         # the development stack in compose
 deno task e2e:local e2e/notes.e2e.ts  # one browser spec, on a stack of its own
 deno task e2e:local e2e/mpa/site.mpa.ts # one website spec, on a stack of its own
+deno task test libs/ui/notes/notes.test.tsx # one test file, with its group's grants
 deno task test:affected libs/server/engine-queue/rank.ts # local preview by changed source file
-deno task test libs/ui/notes.test.tsx # one test file, with its group's grants
 deno task test infra/scripts/test.test.ts --filter "filter" # its top-level tests named so; an it() inside a describe() never matches, so use it.only
 deno task test:integration tests/integration/db.integration.test.ts  # one, needs Postgres
 ```
@@ -77,12 +78,12 @@ person does happens there. The admin app (`apps/admin`) is the operator area, on
 The MPA (`apps/mpa`, Preact on a small Fresh-compatible layer built with Vite) is the product's
 public website: the home page, pricing, the docs and the API reference, the changelog, the legal
 pages, the blog and the newsletter. It has no session, links to the SPA for sign-in, and renders
-no `libs/ui` screen except the newsletter's (`subscribe-screen.tsx`).
+no `libs/ui` screen except the newsletter's (`newsletter/subscribe-screen.tsx`).
 
 **The MPA's pages work without JavaScript.** Every page is rendered on the server, and every action
 is a real `<form method="post" action="…">` or `<a href="…">`. The newsletter screens keep that
 rule because the MPA renders them; their form actions are listed in `FORM_ACTIONS`
-(`libs/ui/progressive.tsx`).
+(`libs/ui/shell/progressive.tsx`).
 
 Every `libs/ui` component follows this contract. A part marked **open** is not met yet; its issue
 says what is missing. Do not copy the gap into a new screen.
@@ -93,7 +94,7 @@ says what is missing. Do not copy the gap into a new screen.
   `location` at render, no import from an app. Links take an optional `navigate` port instead of a
   router. `tests/ui-boundary.test.ts` walks `libs/ui` and runs preact-components' rule
   (`@spy4x/preact-system/boundary`) over every module, with this repository's app aliases.
-- **Built on preact-components' forms.** A form here is `ScreenForm` (`libs/ui/progressive.tsx`):
+- **Built on preact-components' forms.** A form here is `ScreenForm` (`libs/ui/shell/progressive.tsx`):
   `EnhancedForm` with its status taken from the screen's `pending` prop, so a pending form is
   disabled and refuses a second submit. A form takes its submit over with `onSubmit`; only the
   newsletter's pass `action` too. A screen whose whole form the library already has draws that
@@ -112,10 +113,10 @@ says what is missing. Do not copy the gap into a new screen.
   A message the API ties to no field stays under its form.
 - **`data-e2e` hooks stay**, so the e2e page objects keep working.
 - **Tested.** Each screen has an interaction test that types, submits through its callback and
-  checks where focus goes, in a happy-dom page (`libs/ui/*.test.tsx`, such as
-  `interactions.test.tsx` and `notes.test.tsx`). The auth screens also have a server-render test
+  checks where focus goes, in a happy-dom page (`libs/ui/*/*.test.tsx`, such as
+  `auth/interactions.test.tsx` and `notes/notes.test.tsx`). The auth screens also have a server-render test
   that finds a plain link for every step between them, and the newsletter screens one that finds a
-  working form or link for every action (`libs/ui/screens.test.tsx`).
+  working form or link for every action (`libs/ui/shell/screens.test.tsx`).
 
 ## Adding a feature
 

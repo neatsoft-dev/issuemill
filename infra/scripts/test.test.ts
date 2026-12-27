@@ -342,9 +342,9 @@ Deno.test("runs every test when no changed file is left to trace", () => {
 })
 
 const largeDomFiles = [
-  `libs/ui/groups.test.tsx`,
+  `libs/ui/groups/groups.test.tsx`,
   `apps/spa/src/views/GroupEditorView.test.tsx`,
-  `libs/ui/preferences.test.tsx`,
+  `libs/ui/profile/preferences.test.tsx`,
   `libs/ui/limits-screen.test.tsx`,
 ]
 
@@ -376,6 +376,7 @@ Deno.test("limits only the groups whose files depend on nothing but their import
     ...groupOf(`apps/spa/src/offline/index.test.ts`)!.paths,
     `apps/api/services/db-direct.test.ts`,
     `tests/dependency-age.test.ts`,
+    `tests/stack-database.test.ts`,
     `tests/ci-git-fetch.test.ts`,
     `tests/load/group-plan.test.ts`,
   ])
@@ -594,7 +595,7 @@ Deno.test("runs a file with the permissions of the group that tests it", () => {
     `--allow-env=DENO_DEPLOYMENT_ID,GITHUB_SHA,CI_COMMIT_SHA`,
     `--allow-read=.`,
   ])
-  expect(groupOf(`libs/ui/notes.test.tsx`)).toBe(GROUPS[0])
+  expect(groupOf(`libs/ui/notes/notes.test.tsx`)).toBe(GROUPS[0])
   expect(groupOf(`tests/no-uuid-v4.test.ts`)!.flags).toContain(
     `--allow-run=git`,
   )
@@ -679,10 +680,9 @@ Deno.test("runs each large DOM file under a requested folder once in its own gro
 Deno.test("names the test files no group runs, but not those another task runs", () => {
   expect(ungrouped([
     `./tests/x.test.ts`,
-    `./libs/ui/notes.test.tsx`,
+    `./libs/ui/notes/notes.test.tsx`,
     `./tests/integration/notes.test.ts`,
     `./tests/files/store.test.ts`,
-    `./infra/scripts/video-cut-flow.test.ts`,
     `./docs/y.test.tsx`,
   ])).toEqual([`./tests/x.test.ts`, `./docs/y.test.tsx`])
 })

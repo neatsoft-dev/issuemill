@@ -59,9 +59,14 @@ import { BudgetField } from "./budget-field.tsx"
 import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
 import { type LimitsPushes, PUSH_TEST_BUTTON, PushesList } from "./limits-pushes.tsx"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import { dayAwareTime, SKELETON_DELAY_MS } from "./now-text.ts"
-import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
+import {
+  type Navigate,
+  PROJECT_NEW_PATH,
+  RINGMASTER_PATHS,
+  ScreenForm,
+} from "./shell/progressive.tsx"
 import type { LeadLimitState } from "./project-screen.tsx"
 import { LEAD_LIMIT_MAX } from "./project-text.ts"
 

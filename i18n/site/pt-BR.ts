@@ -36,6 +36,9 @@ export default {
     "other": "· {count} min de leitura",
   },
   "Blog.morePosts": "Mais posts",
+  "Blog.comments": "Comentários",
+  "Blog.commentByNobody": "Um leitor",
+  "Blog.writeComment": "Escrever um comentário",
   "Blog.name": "Blog do {site}",
   "Blog.newsLead":
     "Um e-mail curto quando sai um post novo ou alguma coisa é lançada. Você confirma uma vez por e-mail e sai com um clique.",
@@ -56,6 +59,7 @@ export default {
   "NewsletterForm.email": "E-mail",
   "NewsletterForm.placeholder": "voce@exemplo.com",
   "NewsletterForm.submit": "Inscrever-se",
+  "NewsletterForm.honeypot": "Deixe este campo em branco",
   "NewsletterOff.lead": "Para saber quando o {site} mudar, acompanhe as releases no GitHub.",
   "NewsletterOff.leadClosed": "Para saber quando o {site} mudar, fale comigo.",
   "NewsletterOff.notice":
@@ -63,6 +67,8 @@ export default {
   "NewsletterOff.noticeTitle": "A newsletter está pausada",
   "NewsletterOff.releases": "Releases no GitHub",
   "NewsletterOff.title": "A newsletter do {site}",
+  "NewsletterOff.signupUnavailable":
+    "A inscrição está temporariamente indisponível. Tente novamente em um minuto.",
   "NewsletterPage.about": "Sobre a newsletter",
   "NewsletterPage.description": "Confirme ou cancele sua inscrição na newsletter do {site}.",
   "NewsletterPage.heading": "Receba um e-mail curto quando {site} tiver novidades",
@@ -124,6 +130,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "Este aparelho",
   "PostFigure.OfflineSyncDemo.fallback":
     "Offline, uma nota nova é salva no aparelho e marcada como “Aguardando sincronização”. Quando a rede volta, a fila vai para o servidor na ordem em que foi escrita.",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "Mostrado offline, com uma nota aguardando sincronização. Ative o JavaScript para testar você mesmo.",
   "PostFigure.OfflineSyncDemo.full": "Já tem notas suficientes para a demo.",
   "PostFigure.OfflineSyncDemo.lead": "Escreva uma nota offline e depois ligue a rede de novo.",
   "PostFigure.OfflineSyncDemo.network": "Rede",
@@ -211,6 +219,11 @@ export default {
     "Enviamos um link para você confirmar a inscrição. Ele vale por três dias.",
   "SubscribeForm.sentTitle": "Confira sua caixa de entrada",
   "SubscribeForm.submit": "Inscrever-se",
+  "SubscribeForm.botCheckHandoff":
+    "Só mais um passo: quando a verificação abaixo for concluída, esta página enviará sua inscrição automaticamente. Se nada acontecer, pressione “Inscrever-se”.",
+  "SubscribeForm.botCheckRefused": "Confirme que você é uma pessoa e tente de novo.",
+  "SubscribeForm.botCheckNoScript":
+    "A verificação anti-robô precisa de JavaScript. Ative-o no navegador para se inscrever.",
   "SubscribeForm.title": "Receba as novidades por e-mail",
   "SubscriptionConfirm.askAgain": "Pedir um link novo",
   "SubscriptionConfirm.confirming": "Confirmando…",

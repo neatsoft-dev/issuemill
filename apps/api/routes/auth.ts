@@ -7,7 +7,8 @@
  */
 import { type Context, Hono, type MiddlewareHandler } from "hono"
 import { validate } from "@spy4x/validation"
-import { requestInfoFromContext } from "@spy4x/platform/request-info"
+import { SecondFactorStatus } from "@spy4x/server/sign-in"
+import { visitorRequestInfo } from "../services/client-ip.ts"
 import type { SignIn } from "@api/services/sign-in.ts"
 import { UserSignedOutEvent } from "@api/cqrs/events.ts"
 import { APIContext } from "../_types.ts"
@@ -19,6 +20,7 @@ import { passwordFailureSubject } from "@api/services/password-failures.ts"
 import { deviceFailureSubject, type SignInDevice } from "@api/services/sign-in-device.ts"
 import { PasswordLockedError, passwordLockedMessage } from "@api/services/password-locked.ts"
 import { errorResponse, validationResponse } from "../services/error-response.ts"
+import type { TurnstileCheck } from "@spy4x/server/http/turnstile"
 import { DEMO_ADMIN_ELSEWHERE, isAdminHost } from "../middlewares/admin-host.ts"
 import { isPublicDemoAdminLogin, PUBLIC_DEMO_ADMIN } from "@server/auth/demo-accounts.ts"
 import { authSignInSchema } from "@domain/identity"
@@ -65,20 +67,25 @@ export interface AuthRouteDependencies {
    * (`createAdminHostGate`) answers its session 401 on any other host.
    */
   demo?: { adminHost: string | null } | null
+  /**
+   * Cloudflare Turnstile, asked before sign-up, a sign-in code or a reset code is mailed
+   * (docs/bot-check.md).
+   */
+  botCheck: TurnstileCheck
 }
 
-/** What `GET /auth/demo` publishes on the demo: the public admin account's address and password. */
-const DEMO_ADMIN_CREDENTIALS = {
-  email: PUBLIC_DEMO_ADMIN.email,
-  password: PUBLIC_DEMO_ADMIN.password,
-}
+/** The answer to a wrong password. */
+const INVALID_CREDENTIALS = {
+  message: "Invalid e-mail, username or password",
+  reason: `INVALID_CREDENTIALS`,
+} as const
 
 /** The answer when a device has spent its sign-in budget (`rateLimits.deviceSignIn`). */
 export const DEVICE_BUDGET_SPENT = "Too many sign-in attempts. Try again later."
 
 /** The answer to a wrong password, or a name no account uses: one answer for both. */
 function wrongPassword(c: Context<APIContext>): Response {
-  return errorResponse(c, `unauthorized`, { message: "Invalid e-mail, username or password" })
+  return errorResponse(c, `unauthorized`, INVALID_CREDENTIALS)
 }
 
 /**
@@ -97,6 +104,12 @@ async function behind(
   if (refused) return refused
   if (!answer) throw new Error("the rate limit neither refused the request nor let it through")
   return answer
+}
+
+/** What `GET /auth/demo` publishes on the demo: the public admin account's address and password. */
+const DEMO_ADMIN_CREDENTIALS = {
+  email: PUBLIC_DEMO_ADMIN.email,
+  password: PUBLIC_DEMO_ADMIN.password,
 }
 
 /** The `/auth` routes of the password sign-in, each flow mounted in the order its gate needs. */
@@ -121,8 +134,7 @@ export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
         emit(
           new UserSignedOutEvent({
             userId: authData.user.id,
-            // trustedProxy: true trusts X-Forwarded-For / X-Real-IP: Traefik overwrites them.
-            request: requestInfoFromContext(c, { trustedProxy: true }),
+            request: visitorRequestInfo(c),
           }),
         )
       }
@@ -135,7 +147,12 @@ export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
       }
       // 202, like `password/check`: the session still owes its second factor. A reloaded page
       // learns that here, since it has no memory of the sign-in response.
-      return signInAnswer(c, authData)
+      if (!authData.viewAs || authData.session.secondFactor === SecondFactorStatus.Pending) {
+        return signInAnswer(c, authData)
+      }
+      const { operatorId } = authData.viewAs
+      const operatorName = await signIn.viewAsOperatorName(operatorId)
+      return c.json({ ...authData.user, viewAs: { operatorId, operatorName } }, 200)
     })
     .post(`password/check`, mutationGuards.anonymous, async (c) => {
       // The body comes before any budget: which one an attempt spends depends on the login it

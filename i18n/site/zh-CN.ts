@@ -29,6 +29,9 @@ export default {
   "Blog.intro": "我们在做什么，以及一路上学到了什么。",
   "Blog.minutes": { "other": "· 阅读约 {count} 分钟" },
   "Blog.morePosts": "更多文章",
+  "Blog.comments": "评论",
+  "Blog.commentByNobody": "一位读者",
+  "Blog.writeComment": "写评论",
   "Blog.name": "{site} 博客",
   "Blog.newsLead":
     "有新文章发布或新功能上线时，给你发一封简短的邮件。通过邮件确认一次即可订阅，一键退订。",
@@ -49,6 +52,7 @@ export default {
   "NewsletterForm.email": "邮箱",
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "订阅",
+  "NewsletterForm.honeypot": "请将此栏留空",
   "NewsletterOff.lead": "想了解 {site} 的更新，可以在 GitHub 上关注它的版本发布。",
   "NewsletterOff.leadClosed": "想了解 {site} 的更新，可以给我留言。",
   "NewsletterOff.notice":
@@ -56,6 +60,7 @@ export default {
   "NewsletterOff.noticeTitle": "邮件简报已关闭",
   "NewsletterOff.releases": "GitHub 上的版本发布",
   "NewsletterOff.title": "{site} 邮件简报",
+  "NewsletterOff.signupUnavailable": "暂时无法订阅。请一分钟后重试。",
   "NewsletterPage.about": "关于邮件简报",
   "NewsletterPage.description": "确认或取消订阅 {site} 邮件简报。",
   "NewsletterPage.heading": "{site} 有新动态时，收到一封简短的邮件",
@@ -113,6 +118,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "本设备",
   "PostFigure.OfflineSyncDemo.fallback":
     "离线时，新笔记会保存在设备上，并标为“等待同步”。网络恢复后，队列会按写入顺序发送到服务器。",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "显示的是离线状态，有一条笔记在等待同步。开启 JavaScript 即可亲自试试。",
   "PostFigure.OfflineSyncDemo.full": "演示用的笔记已经够了。",
   "PostFigure.OfflineSyncDemo.lead": "先在离线状态下写一条笔记，再把网络打开。",
   "PostFigure.OfflineSyncDemo.network": "网络",
@@ -183,6 +190,10 @@ export default {
   "SubscribeForm.sentText": "我们已向你发送了一个确认订阅的链接，三天内有效。",
   "SubscribeForm.sentTitle": "请查收邮件",
   "SubscribeForm.submit": "订阅",
+  "SubscribeForm.botCheckHandoff":
+    "还差一步：下方的验证通过后，本页会自动提交订阅。如果没有反应，请点击“订阅”。",
+  "SubscribeForm.botCheckRefused": "请先完成人机验证，然后重试。",
+  "SubscribeForm.botCheckNoScript": "人机验证需要 JavaScript。请在浏览器中启用它后再订阅。",
   "SubscribeForm.title": "通过邮件获取最新动态",
   "SubscriptionConfirm.askAgain": "重新获取链接",
   "SubscriptionConfirm.confirming": "正在确认…",

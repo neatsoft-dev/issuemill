@@ -164,7 +164,13 @@ function askProject(flag: string | undefined, yes: boolean): string {
 }
 
 /** Runs a command and returns its result; `error` is set when the program could not start. */
-export type Run = (command: string[]) => Promise<RunCommandResult>
+export type Run = (
+  command: string[],
+  options?: { signal?: AbortSignal },
+) => Promise<RunCommandResult>
+
+/** How long the one network command of `init` may wait for Seed's repository. */
+export const SEED_FETCH_TIMEOUT_MS = 15_000
 
 /** Where to get each container engine. */
 const INSTALL_URLS: Record<string, string> = {
@@ -183,6 +189,11 @@ export async function engineProblem(provider: string, run: Run): Promise<string 
       `then run deno task init again.`
   }
   if (result.code !== 0) {
+    if (provider === `docker` && /permission denied/i.test(`${result.stderr}${result.stdout}`)) {
+      return `docker is running, but your account may not use it. Add it to the docker group ` +
+        `with: sudo usermod -aG docker $USER. Then sign out and back in, and run deno task init ` +
+        `again.`
+    }
     const start = provider === `docker`
       ? `Start Docker Desktop, or on Linux run: sudo systemctl start docker`
       : `Start it, on macOS and Windows with: podman machine start`
@@ -193,13 +204,19 @@ export async function engineProblem(provider: string, run: Run): Promise<string 
 
 /**
  * The engine to run the stack on, and why it cannot run when it cannot. A fresh clone has no env
- * file to name one yet, so it takes Podman when Docker does not answer and Podman does.
+ * file to name one yet, so it takes Podman when Docker does not answer and Podman does. An env
+ * file that names neither engine is a problem too, never a throw.
  */
 export async function chooseEngine(
   current: string | undefined,
   run: Run,
 ): Promise<{ engine: ContainerProvider; problem?: string }> {
-  const engine = containerProvider(parseEnvValues(current ?? ``, ENV_PATH))
+  let engine: ContainerProvider
+  try {
+    engine = containerProvider(parseEnvValues(current ?? ``, ENV_PATH))
+  } catch (error) {
+    return { engine: `docker`, problem: (error as Error).message }
+  }
   const problem = await engineProblem(engine, run)
   if (problem === undefined || current !== undefined) return { engine, problem }
   if (await engineProblem(`podman`, run) === undefined) return { engine: `podman` }
@@ -218,10 +235,13 @@ export function withEngine(text: string, engine: ContainerProvider): string {
 }
 
 /**
- * The Seed commit a fresh copy came from: Seed's current `main`, which is what a copy made today
- * holds. `note` says why there is none: in Seed itself, without git, or offline.
+ * Match any product root by tree before guessing from the earliest root's author date.
+ * The network deadline keeps a stalled connection from holding init open.
  */
-export async function seedCommit(run: Run): Promise<{ commit?: string; note?: string }> {
+export async function seedCommit(
+  run: Run,
+  timeoutMs = SEED_FETCH_TIMEOUT_MS,
+): Promise<{ commit?: string; note?: string }> {
   const origin = await run([`git`, `remote`, `get-url`, `origin`])
   if (origin.error !== undefined) {
     return { note: `git is not installed, so ${SEED_COMMIT_PATH} is not written.` }
@@ -229,15 +249,45 @@ export async function seedCommit(run: Run): Promise<{ commit?: string; note?: st
   if (/github\.com[:/]spy4x\/seed(?:\.git)?\/?$/i.test(origin.stdout.trim())) {
     return { note: `This is a clone of Seed itself, so ${SEED_COMMIT_PATH} is not written.` }
   }
-  const remote = await run([`git`, `ls-remote`, SEED_REPOSITORY, `refs/heads/main`])
-  const commit = /^[0-9a-f]{40}\b/.exec(remote.stdout)?.[0]
-  if (commit === undefined) {
+  const fetched = await run(
+    [`git`, `fetch`, `--quiet`, `--no-tags`, SEED_REPOSITORY, `+main:refs/seed/main`],
+    { signal: AbortSignal.timeout(timeoutMs) },
+  )
+  const seed = fetched.success
+    ? await run([`git`, `log`, `--format=%H %T`, `refs/seed/main`])
+    : fetched
+  if (!seed.success || !/^[0-9a-f]{40} /.test(seed.stdout)) {
     return {
       note: `Could not reach ${SEED_REPOSITORY}, so ${SEED_COMMIT_PATH} is not written. ` +
         `Run deno task init again when online.`,
     }
   }
-  return { commit }
+  const missing = {
+    note:
+      `Could not identify an earlier Seed commit. Follow docs/products.md to set ${SEED_COMMIT_PATH}.`,
+  }
+  const roots = await run([`git`, `log`, `--max-parents=0`, `--format=%T %at`, `HEAD`])
+  if (!roots.success || !roots.stdout.trim()) return missing
+  const copies = roots.stdout.trim().split(`\n`).map((line) => line.split(` `))
+  const trees = new Set(copies.map(([tree]) => tree))
+  for (const line of seed.stdout.trim().split(`\n`)) {
+    const [commit, tree] = line.split(` `)
+    if (trees.has(tree)) return { commit }
+  }
+
+  const copied = Math.min(...copies.map(([, date]) => Number(date)))
+  const history = await run([`git`, `log`, `--first-parent`, `--format=%H %ct`, `refs/seed/main`])
+  if (!history.success) return missing
+  for (const line of history.stdout.trim().split(`\n`)) {
+    const [commit, date] = line.split(` `)
+    if (Number(date) < copied) {
+      return {
+        commit,
+        note: `This is a guess based on the copy date. Check it against docs/products.md.`,
+      }
+    }
+  }
+  return missing
 }
 
 /**
@@ -250,7 +300,7 @@ export async function recordSeedCommit(path: string, run: Run): Promise<string |
   if (commit === undefined) return note
   await Deno.mkdir(dirname(path), { recursive: true })
   await writeSafely(path, `${commit}\n`)
-  return `Recorded Seed's commit ${commit.slice(0, 7)} in ${path}`
+  return `Recorded Seed's commit ${commit.slice(0, 7)} in ${path}` + (note ? `. ${note}` : ``)
 }
 
 /** The last lines: the next command, and where each app the env file turns on opens. */

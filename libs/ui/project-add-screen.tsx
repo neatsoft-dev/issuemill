@@ -10,11 +10,11 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
-import { type Navigate, projectPath, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
+import { type Navigate, projectPath, RINGMASTER_PATHS, ScreenForm } from "./shell/progressive.tsx"
 import type { Provider } from "@domain/engine"
 import { AccountLabel } from "./account-label.tsx"
 import { ReadFailure } from "./engine-parts.tsx"
-import { FORM_WIDTH } from "./tag-editor-screen.tsx"
+import { FORM_WIDTH } from "./notes/tag-editor-screen.tsx"
 import {
   ACCOUNT_ERRORS,
   accountsFailedMessage,

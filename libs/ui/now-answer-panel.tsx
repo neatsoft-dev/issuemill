@@ -18,9 +18,9 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { TOUCH_HEIGHT, TOUCH_TARGET } from "@spy4x/preact-ui/touch-target"
 import { githubHref, issueUrl, waitingKey, type WaitingRow } from "@domain/engine"
 import { issueNumber, waitingBadge } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import { age } from "./now-text.ts"
-import type { Navigate } from "./progressive.tsx"
+import type { Navigate } from "./shell/progressive.tsx"
 
 /** What answering a row sends: a decision's option index (from 0), a note, or both. */
 export interface NowAnswer {

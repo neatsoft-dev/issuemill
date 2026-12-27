@@ -76,7 +76,8 @@ async function inSandbox(body: (sandbox: Sandbox) => Promise<void>): Promise<voi
     await Deno.writeTextFile(join(repo, "infra/envs/.env.example"), "ENV=dev\n")
     await Deno.writeTextFile(
       join(repo, "infra/envs/.env.prod"),
-      "ENV=prod\nSSH_TO_SERVER=deploy@home.example.net\nPATH_ON_SERVER=~/app\n",
+      "ENV=prod\nSSH_TO_SERVER=deploy@home.example.net\nPATH_ON_SERVER=~/app\n" +
+        "PROXY_HTTPS_HOST_PORT=443\nPROXY_HTTP_HOST_PORT=80\n",
     )
     // The loop ends by itself after 60 s, so a failed test leaves no process behind for long.
     const fake = `#!/bin/sh

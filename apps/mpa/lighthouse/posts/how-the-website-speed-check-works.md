@@ -6,7 +6,7 @@ description: What the Lighthouse check measures on every pull request, the score
 tldr:
   - Every pull request measures the public website in Lighthouse mobile, three runs per page.
   - A page needs 95 for performance and 100 for accessibility, best practices and SEO.
-  - The blog is measured with this post, served by a small stand-in API, so no database is needed.
+  - The blog is measured with this post and one with a live figure, served by a small stand-in API, so no database is needed.
 topic: Guides
 intro: "Every pull request measures the public website on a slow phone. Here is what the check scores, how it runs without a database, and what to do when a page falls short."
 cover: covers/running-claude-code-unattended-on-github-issues.svg
@@ -49,6 +49,7 @@ The check starts three servers on the machine and points Lighthouse at the last 
 2. the built website, in production mode, with example hosts;
 3. nginx with gzip in front of the website, as a CDN serves it.
 
+The stand-in also gives each page a dummy ticket so the newsletter forms appear.
 Every other API address answers 404, which the website reads as "no answer", so pages that would
 show live data render their empty state instead. No database, no worker and no sign-in are
 involved, which keeps the run the same on a laptop and in CI.

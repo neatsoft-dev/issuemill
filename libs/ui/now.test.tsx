@@ -21,7 +21,7 @@ import {
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
-import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./shell/i18n-testing.ts"
 import { duration } from "./engine-overview-text.ts"
 import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"

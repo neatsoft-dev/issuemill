@@ -14,7 +14,16 @@ import errors from "@i18n/errors/en.ts"
 import { LANGUAGES } from "@domain/identity"
 import { type CatalogList, createLanguages, keptLanguage } from "@platform/i18n.ts"
 import type { MessageValues } from "@spy4x/platform/universal/i18n"
-import { type ErrorAnswer, errorText, fieldText, type Message, say } from "@ui/message.ts"
+import { RealtimeRequestError } from "@spy4x/realtime"
+import {
+  type ErrorAnswer,
+  errorText,
+  fieldMessage,
+  type KeyedMessage,
+  known,
+  type Message,
+  say,
+} from "@ui/shell/message.ts"
 import { isProxyAnswer, isUnreachable, ReadRefused } from "@spy4x/realtime/read-cache"
 
 /** The English catalogs, in the order every language module lists its own. */
@@ -50,13 +59,13 @@ export function appText(key: string, values?: MessageValues): string {
 }
 
 /**
- * What a refused call says about `field`, in the language the page shows now, or `null` when the
- * refusal names no failure of that field. A form shows it under the field.
+ * What a refused call says about `field`, as a catalog key the screen translates in the person's
+ * current language, or `null` when the refusal names no failure of that field.
  */
-export function refusedField(cause: unknown, field: string): string | null {
+export function refusedField(cause: unknown, field: string): KeyedMessage | null {
   const fields = cause instanceof Error ? (cause as Partial<ErrorAnswer>).fields : undefined
   const failed = fields && Object.hasOwn(fields, field) ? fields[field] : undefined
-  return failed ? fieldText(languages.translator.peek(), failed) : null
+  return failed ? fieldMessage(failed) : null
 }
 
 /** A refusal of the API in the language the page shows now ({@link errorText}). */
@@ -65,15 +74,43 @@ export function apiErrorText(error: ErrorAnswer): string {
 }
 
 /**
- * What a call that threw says: that the server cannot be reached, a refused read's own reason (a
- * {@link ReadRefused}), else `fallback`. Never the browser's words, such as "Failed to fetch".
+ * What a failed call keeps for a screen: a refusal with a known reason or field errors as a
+ * refusal message (re-translated on language switch), any other server sentence as literal text
+ * (never looked up as a catalog key), else `fallback`.
  */
-export function failureMessage(cause: unknown, fallback: Message): Message {
-  if (isUnreachable(cause) || isProxyAnswer(cause)) return `GroupInvitations.unreachable`
-  return cause instanceof ReadRefused ? String(cause.failure) || fallback : fallback
+export function describeMessage(cause: unknown, fallback: Message): Message {
+  if (!(cause instanceof RealtimeRequestError)) return fallback
+  const hasFields = cause.fields !== undefined && Object.keys(cause.fields).length > 0
+  if (hasFields || (cause.reason !== undefined && known(`Reason.${cause.reason}`))) {
+    return { error: cause }
+  }
+  return cause.message ? { text: cause.message } : fallback
 }
 
-/** {@link failureMessage} in the person's language: what a failed REST call shows. */
+/**
+ * What a failed REST call keeps: the unreachable key when the server could not be reached or a
+ * proxy answered for it, the server's own refusal (a {@link ReadRefused}), else `fallback`. Never
+ * the browser's own words, such as "Failed to fetch", and never looks server text up as a catalog
+ * key.
+ */
+export function failureMessage(cause: unknown, fallback: Message): Message {
+  // The same words the invitation, transfer and guest screens use for an unreachable server. A
+  // proxy's answer, such as a 502 during a deploy, means the server is not reachable either.
+  if (isUnreachable(cause) || isProxyAnswer(cause)) return { key: `GroupInvitations.unreachable` }
+  if (cause instanceof ReadRefused) {
+    if (typeof cause.code === `string` && known(`Reason.${cause.code}`)) {
+      return { key: `Reason.${cause.code}` }
+    }
+    const text = String(cause.failure)
+    return text ? { text } : fallback
+  }
+  return fallback
+}
+
+/**
+ * {@link failureMessage} in the person's language now, for the engine's stores, which keep the
+ * sentence.
+ */
 export function failureText(cause: unknown, fallback: Message): string {
   return say(languages.translator.peek(), failureMessage(cause, fallback))
 }

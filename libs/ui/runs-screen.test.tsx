@@ -19,11 +19,11 @@ import {
   type RunListRow,
   runTitle,
 } from "@domain/engine"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
-import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH } from "./shell/i18n-testing.ts"
 import { RUNS_TEXT, RunsScreen, type RunsScreenProps } from "./runs-screen.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 

@@ -4,7 +4,7 @@ import type { Translator } from "@spy4x/platform/universal/i18n"
 import { ComparisonTable } from "@spy4x/preact-ui/comparison-table"
 import { FeatureCard } from "@spy4x/preact-ui/feature-card"
 import { useFormat } from "@spy4x/preact-ui/format"
-import { siteEnglishText } from "@ui/site-text.ts"
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 import { useCompareText } from "../../components/compare-facts.tsx"
 import { InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
 import {

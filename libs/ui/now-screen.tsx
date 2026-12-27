@@ -31,13 +31,13 @@ import {
   waitingKey,
   type WaitingRow,
 } from "@domain/engine"
-import type { ConnectionStatus } from "./frame.tsx"
+import type { ConnectionStatus } from "./shell/frame.tsx"
 import { centsMicros, duration, usd } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import {
   dayAwareTime,
   firstLine,
@@ -48,7 +48,7 @@ import {
   nowBanners,
   SKELETON_DELAY_MS,
 } from "./now-text.ts"
-import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
+import { type Navigate, RINGMASTER_PATHS } from "./shell/progressive.tsx"
 
 /** Where the add-project page will live (ui-layout rule 2: creating is never a dialog). */
 export const ADD_PROJECT_PATH = `${RINGMASTER_PATHS.projects}/new`

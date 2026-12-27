@@ -1,6 +1,5 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { RealtimeRequestError } from "@spy4x/realtime"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { UserMFAStatus } from "@domain/identity"
 import { attachmentKinds } from "@server/attachments/registry.ts"
@@ -8,6 +7,7 @@ import { NOTES_ON } from "@server/notes/setup.ts"
 import { noKeptPages } from "../_testing/fake-engine-dependencies.ts"
 import { createAttachmentOperations } from "./attachments/attachments.ts"
 import { engineOperationsOnBuses } from "./engine/operations.ts"
+import { feedbackOperationsOnBuses } from "./feedback/operations.ts"
 import { groupOperationsOnBuses } from "./groups/operations.ts"
 import { createNotesOperations } from "./notes/switch.ts"
 import { onboardingOperationsOnBuses } from "./onboarding/operations.ts"
@@ -86,6 +86,7 @@ const OPERATIONS: ReadonlyArray<[string, unknown, `command` | `query`, string]> 
     `command`,
     `PreferencesDeviceCommand`,
   ],
+  [`feedback.send`, { message: `Hi`, page: `/notes` }, `command`, `FeedbackSendCommand`],
   [`engine.answer`, {}, `command`, `EngineAnswerCommand`],
   [`engine.answer.undo`, {}, `command`, `EngineAnswerUndoCommand`],
   [`engine.run.stop`, {}, `command`, `EngineRunStopCommand`],
@@ -146,7 +147,7 @@ const OPERATIONS: ReadonlyArray<[string, unknown, `command` | `query`, string]> 
 ]
 
 /** Every feature's operations over one pair of recording buses. */
-function build(beforeRegister: (userId: number) => Promise<void> = () => Promise.resolve()) {
+function build() {
   const buses = { commandBus: new RecordingBus(), queryBus: new RecordingBus() }
   // No list here is given a cursor or answered with a next page.
   const cursor = {
@@ -158,8 +159,9 @@ function build(beforeRegister: (userId: number) => Promise<void> = () => Promise
     ...profileOperationsOnBuses(buses),
     ...onboardingOperationsOnBuses(buses),
     ...preferencesOperationsOnBuses(buses),
+    ...feedbackOperationsOnBuses(buses),
     ...engineOperationsOnBuses({ ...buses, keptPages: noKeptPages }),
-    ...pushOperationsOnBuses({ ...buses, beforeRegister }),
+    ...pushOperationsOnBuses(buses),
     ...tagOperationsOnBuses(buses),
     ...createAttachmentOperations(attachmentKinds(NOTES_ON), {
       sign: (command) => buses.commandBus.execute(command),
@@ -216,42 +218,5 @@ describe(`the features' operations over the buses`, () => {
       expect(buses.commandBus.messages.map((message) => (message as { data: object }).data))
         .toEqual([{ actor, payload: { name }, requestId: `req`, idempotencyKey: `key` }])
     }
-  })
-})
-
-describe(`push.register's check before registering`, () => {
-  const payload = { deviceId: `device-1`, subscription }
-
-  it(`sends nothing and passes the check's error on when it refuses`, async () => {
-    const refusal = new Error(`refused`)
-    const { operations, buses } = build(() => Promise.reject(refusal))
-    await expect(Promise.resolve(operations[`push.register`].handle(call(payload)))).rejects.toBe(
-      refusal,
-    )
-    expect(buses.commandBus.received).toEqual([])
-  })
-
-  it(`refuses a bad payload before the check runs`, async () => {
-    const checked: number[] = []
-    const { operations, buses } = build((userId) => {
-      checked.push(userId)
-      return Promise.resolve()
-    })
-    await expect(Promise.resolve(operations[`push.register`].handle(call({})))).rejects.toThrow(
-      RealtimeRequestError,
-    )
-    expect(checked).toEqual([])
-    expect(buses.commandBus.received).toEqual([])
-  })
-
-  it(`checks the caller first and sends the command once the check passes`, async () => {
-    const seen: { userId: number; sent: string[] }[] = []
-    const { operations, buses } = build((userId) => {
-      seen.push({ userId, sent: [...buses.commandBus.received] })
-      return Promise.resolve()
-    })
-    await operations[`push.register`].handle(call(payload))
-    expect(seen).toEqual([{ userId: actor.userId, sent: [] }])
-    expect(buses.commandBus.received).toEqual([`PushRegisterCommand`])
   })
 })

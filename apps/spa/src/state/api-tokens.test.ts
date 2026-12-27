@@ -2,8 +2,6 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { effect } from "@preact/signals"
 import { type ApiToken, ApiTokenAccess } from "@domain/api-tokens"
-import { ENGLISH } from "@ui/i18n-testing.ts"
-import { messageText } from "@ui/message.ts"
 import {
   type ApiTokensDependencies,
   CREATE_FAILURE,
@@ -11,6 +9,8 @@ import {
   NAME_MISSING,
   PASSWORD_MISSING,
 } from "./api-tokens.ts"
+import { ENGLISH } from "@ui/shell/i18n-testing.ts"
+import { messageText } from "@ui/shell/message.ts"
 import { memoryReads } from "./memory-reads.ts"
 
 const english = (message: Parameters<typeof messageText>[1]) => messageText(ENGLISH, message)
@@ -41,12 +41,6 @@ function store(overrides: Partial<ApiTokensDependencies> = {}, calls: unknown[][
 }
 
 const other: ApiToken = { ...token, id: "7b6d8d6c-1af5-4f04-8ae4-b1ee5d111010", name: "Backup" }
-
-const claudeCode = {
-  clientId: "https://claude.ai/code.json",
-  host: "claude.ai",
-  selfName: "Claude Code",
-}
 
 type Store = ReturnType<typeof store>
 type RevokeAnswer = Awaited<ReturnType<ApiTokensDependencies["revoke"]>>
@@ -144,7 +138,7 @@ describe("API tokens store", () => {
     await tokens.create()
 
     expect(calls).toEqual([])
-    expect(tokens.errors.value.name).toBe("Use at most 60 characters.")
+    expect(english(tokens.errors.value.name)).toBe("Use at most 60 characters.")
   })
 
   it("asks for the password on its field and sends nothing without one", async () => {
@@ -180,13 +174,7 @@ describe("API tokens store", () => {
       create: () =>
         Promise.resolve(
           wrong
-            ? {
-              ok: false,
-              error: "Wrong password",
-              status: 400,
-              code: "bad_request",
-              reason: "PASSWORD_INVALID",
-            }
+            ? { ok: false, error: "Wrong password", status: 400, reason: "PASSWORD_INVALID" }
             : { ok: true, data: { token, secret: "tpl_secret" } },
         ),
     })
@@ -195,7 +183,7 @@ describe("API tokens store", () => {
     tokens.setValue("password", "not it")
     await tokens.create()
 
-    expect(tokens.errors.value.password).toBe("Wrong password")
+    expect(english(tokens.errors.value.password)).toBe("Wrong password")
     expect(tokens.errors.value.form).toBe(null)
     expect(tokens.values.value.password).toBe("not it")
     expect(tokens.created.value).toBe(null)
@@ -224,7 +212,7 @@ describe("API tokens store", () => {
     tokens.setValue("password", "correct horse")
     await tokens.create()
 
-    expect(tokens.errors.value.form).toBe("Too many tokens")
+    expect(english(tokens.errors.value.form)).toBe("Too many tokens")
     expect(tokens.errors.value.password).toBe(null)
     expect(tokens.created.value).toBe(null)
     expect(tokens.pending.value.create).toBe(false)
@@ -240,11 +228,35 @@ describe("API tokens store", () => {
     expect(tokens.errors.value.form).toBe(CREATE_FAILURE)
   })
 
+  it("says the server cannot be reached, and resolves, when a create is offline", async () => {
+    const tokens = store({ create: () => Promise.reject(new TypeError("Failed to fetch")) })
+    tokens.startCreate(groupId)
+    tokens.setValue("name", "Zapier")
+    tokens.setValue("password", "correct horse")
+    await tokens.create()
+
+    expect(english(tokens.errors.value.form)).toBe("Can't reach the server. Try again.")
+    expect(tokens.pending.value.create).toBe(false)
+    expect(tokens.created.value).toBe(null)
+    expect(tokens.values.value.password).toBe("correct horse")
+  })
+
+  it("says the create failed, and resolves, when it throws something that is not the network", async () => {
+    const tokens = store({ create: () => Promise.reject(new Error("boom")) })
+    tokens.startCreate(groupId)
+    tokens.setValue("name", "Zapier")
+    tokens.setValue("password", "correct horse")
+    await tokens.create()
+
+    expect(tokens.errors.value.form).toBe(CREATE_FAILURE)
+    expect(tokens.pending.value.create).toBe(false)
+  })
+
   it("says the server cannot be reached, and resolves false, when a revoke is offline", async () => {
     const tokens = store({ revoke: () => Promise.reject(new TypeError("Failed to fetch")) })
 
     await tokens.load()
-    expect(await tokens.revoke(token.id)).toBe(false)
+    expect(await tokens.revoke(token)).toBe(false)
     expect(failures(tokens)).toEqual([["Zapier", "Can't reach the server. Try again."]])
     expect(tokens.revokingIds.value.size).toBe(0)
   })
@@ -252,14 +264,14 @@ describe("API tokens store", () => {
   it("reads the list again after a revoke, and keeps a failed revoke's message", async () => {
     const calls: unknown[][] = []
     const tokens = store({}, calls)
-    expect(await tokens.revoke(token.id)).toBe(true)
+    expect(await tokens.revoke(token)).toBe(true)
     expect(calls).toEqual([["revoke", token.id], ["list"]])
 
     const failing = store({
       revoke: () => Promise.resolve({ ok: false, error: "Token not found" }),
     })
     await failing.load()
-    expect(await failing.revoke(token.id)).toBe(false)
+    expect(await failing.revoke(token)).toBe(false)
     expect(failures(failing)).toEqual([["Zapier", "Token not found"]])
     expect(failing.revokingIds.value.size).toBe(0)
   })
@@ -267,7 +279,7 @@ describe("API tokens store", () => {
   it("drops the revoked row in the update that ends the revoke", async () => {
     // The list cannot be read again, so only the revoke itself can take the row out.
     const { tokens, answers } = await twoRows(() => Promise.reject(new TypeError("offline")))
-    const revoke = tokens.revoke(token.id)
+    const revoke = tokens.revoke(token)
     const seen: unknown[] = []
     effect(() => void seen.push([[...tokens.revokingIds.value], rows(tokens)]))
     answers[token.id].resolve({ ok: true, data: null })
@@ -277,9 +289,9 @@ describe("API tokens store", () => {
 
   it("revokes a second row while the first still runs, and sends a repeat for the same row once", async () => {
     const { tokens, answers, sent } = await twoRows()
-    const first = tokens.revoke(token.id)
-    const second = tokens.revoke(other.id)
-    const repeat = tokens.revoke(token.id)
+    const first = tokens.revoke(token)
+    const second = tokens.revoke(other)
+    const repeat = tokens.revoke(token)
     expect(sent).toEqual([token.id, other.id])
     expect(await repeat).toBe(false)
     expect([...tokens.revokingIds.value]).toEqual([token.id, other.id])
@@ -299,8 +311,8 @@ describe("API tokens store", () => {
     const { tokens, answers } = await twoRows(() =>
       Promise.resolve({ ok: true, data: { tokens: [token, other] } })
     )
-    const first = tokens.revoke(token.id)
-    const second = tokens.revoke(other.id)
+    const first = tokens.revoke(token)
+    const second = tokens.revoke(other)
     answers[token.id].resolve({ ok: true, data: null })
     await first
     expect(rows(tokens)).toEqual(["Backup"])
@@ -309,58 +321,10 @@ describe("API tokens store", () => {
     expect(rows(tokens)).toEqual([])
   })
 
-  it("says that access already ended once the server's list lacks a row whose revoke failed", async () => {
-    const { tokens, answers } = await twoRows(() =>
-      Promise.resolve({ ok: true, data: { tokens: [other] } })
-    )
-    const revoke = tokens.revoke(token.id)
-    answers[token.id].resolve({ ok: false, error: "Token not found" })
-    expect(await revoke).toBe(false)
-    expect(rows(tokens)).toEqual(["Backup"])
-    expect(failures(tokens)).toEqual([["Zapier", null]])
-  })
-
-  it("says that an app approved again still has access, until no approval of it is left", async () => {
-    const ended = { ...token, name: "claude.ai", app: claudeCode }
-    const again = { ...ended, id: other.id }
-    const otherApp = {
-      ...ended,
-      id: "7b6d8d6c-1af5-4f04-8ae4-b1ee5d111011",
-      app: { ...claudeCode, clientId: "https://claude.ai/web.json" },
-    }
-    let listed = [ended]
-    const tokens = store({
-      list: () => Promise.resolve({ ok: true, data: { tokens: listed } }),
-      revoke: () => Promise.resolve({ ok: false, error: "Token not found" }),
-    })
-    await tokens.load()
-    listed = [again, otherApp]
-    await tokens.revoke(ended.id)
-    expect(failures(tokens)).toEqual([[
-      "claude.ai (Claude Code)",
-      "The app was approved more than once and still has access. Revoke it in the list.",
-    ]])
-
-    listed = [otherApp]
-    await tokens.load()
-    expect(failures(tokens)).toEqual([["claude.ai (Claude Code)", null]])
-  })
-
-  it("names a failed app by its host and the name it gives itself", async () => {
-    const app = { ...token, name: "claude.ai", app: claudeCode }
-    const tokens = store({
-      list: () => Promise.resolve({ ok: true, data: { tokens: [app] } }),
-      revoke: () => Promise.resolve({ ok: false, error: "Not now" }),
-    })
-    await tokens.load()
-    await tokens.revoke(app.id)
-    expect(failures(tokens)).toEqual([["claude.ai (Claude Code)", "Not now"]])
-  })
-
   it("keeps the first row's failure, by its name, when the second succeeds, until it is tried again", async () => {
     const { tokens, answers } = await twoRows()
-    const first = tokens.revoke(token.id)
-    const second = tokens.revoke(other.id)
+    const first = tokens.revoke(token)
+    const second = tokens.revoke(other)
     answers[token.id].resolve({ ok: false, error: "Not now" })
     expect(await first).toBe(false)
     answers[other.id].resolve({ ok: true, data: null })
@@ -368,8 +332,84 @@ describe("API tokens store", () => {
     expect(rows(tokens)).toEqual(["Zapier"])
     expect(failures(tokens)).toEqual([["Zapier", "Not now"]])
 
-    void tokens.revoke(token.id)
+    void tokens.revoke(token)
     expect(failures(tokens)).toEqual([])
+  })
+
+  describe("a refused revoke of an approval the list has no more", () => {
+    const approval = (id: string, clientId?: string, inGroup: string | null = null): ApiToken => ({
+      ...token,
+      id,
+      name: "Gemini",
+      groupId: inGroup,
+      app: { host: "oauth.example.com", selfName: null, clientId },
+    })
+    const old = approval("old", "0197a3c2-5b1e-7f04-8ae4-b1ee5d111009")
+    const newer = approval("new", "0197a3c2-5b1e-7f04-8ae4-b1ee5d111009")
+
+    /** A page that still shows `gone`, which the server replaced: its list is `listed` now. */
+    async function replaced(listed: ApiToken[], gone = old) {
+      let list = [gone]
+      const tokens = store({
+        list: () => Promise.resolve({ ok: true, data: { tokens: list } }),
+        revoke: (id) => {
+          const known = list.some((one) => one.id === id) && id !== gone.id
+          list = known ? list.filter((one) => one.id !== id) : listed
+          return Promise.resolve(
+            known ? { ok: true, data: null } : { ok: false, error: "Token not found" },
+          )
+        },
+      })
+      await tokens.load()
+      expect(await tokens.revoke(gone)).toBe(false)
+      return tokens
+    }
+
+    it("says the app has no access when nothing of it is left", async () => {
+      expect(failures(await replaced([other]))).toEqual([["Gemini", null]])
+    })
+
+    it("says the app still has access while a newer approval stands, until that one is revoked", async () => {
+      const tokens = await replaced([newer, other])
+      expect(failures(tokens)).toEqual([[
+        "Gemini",
+        "The app was approved more than once and still has access. Revoke it in the list.",
+      ]])
+
+      expect(await tokens.revoke(newer)).toBe(true)
+      expect(failures(tokens)).toEqual([["Gemini", null]])
+    })
+
+    it("says the app still has access while an approval for one group stands", async () => {
+      const elsewhere = approval("elsewhere", old.app!.clientId, groupId)
+      expect(failures(await replaced([elsewhere]))).toEqual([[
+        "Gemini",
+        "The app was approved more than once and still has access. Revoke it in the list.",
+      ]])
+    })
+
+    it("does not count another app of the name", async () => {
+      const namesake = approval("namesake", "0197a3c2-5b1e-7f04-8ae4-b1ee5d11100a")
+      expect(failures(await replaced([namesake]))[0][1]).toBeNull()
+    })
+
+    it("keeps the refusal of an app with no Client ID, which an old copy on the device lacks", async () => {
+      const unknown = approval("old", undefined)
+      expect(failures(await replaced([newer], unknown))).toEqual([["Gemini", "Token not found"]])
+    })
+
+    it("names the app by its host and the name it gives itself", async () => {
+      const code: ApiToken = {
+        ...old,
+        name: "claude.ai",
+        app: {
+          clientId: "https://claude.ai/code.json",
+          host: "claude.ai",
+          selfName: "Claude Code",
+        },
+      }
+      expect(failures(await replaced([other], code))).toEqual([["claude.ai (Claude Code)", null]])
+    })
   })
 })
 
@@ -394,7 +434,7 @@ describe("API tokens list", () => {
   it("shows the server's refusal above the list", async () => {
     const tokens = listing(() => Promise.resolve({ ok: false, error: "No", status: 403 }))
     await tokens.load()
-    expect(tokens.errors.value.list).toBe("No")
+    expect(english(tokens.errors.value.list)).toBe("No")
   })
 
   it("says the server cannot be reached, and resolves, when it is offline with nothing saved", async () => {
@@ -402,6 +442,23 @@ describe("API tokens list", () => {
     await tokens.load()
     expect(english(tokens.errors.value.list)).toBe("Can't reach the server. Try again.")
     expect(tokens.tokens.value).toBeNull()
+  })
+
+  it("never says from the device's copy that a row it lacks has no access", async () => {
+    let up = true
+    const device = memoryReads()
+    const tokens = createApiTokensStore({
+      list: () => up ? answered() : offline(),
+      create: () => new Promise(() => {}),
+      revoke: offline,
+    }, device)
+    await tokens.load()
+    await listing(() => Promise.resolve({ ok: true, data: { tokens: [other] } }), device).load()
+    up = false
+
+    await tokens.revoke(token)
+    expect(rows(tokens)).toEqual([other.name])
+    expect(failures(tokens)).toEqual([["Zapier", "Can't reach the server. Try again."]])
   })
 
   it("shows the saved list offline, with its time and no error", async () => {

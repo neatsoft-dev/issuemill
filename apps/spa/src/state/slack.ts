@@ -5,7 +5,7 @@ import {
   type SlackOutcome,
   type SlackStatusResponse,
 } from "@domain/identity"
-import type { SlackWorkspace } from "@ui/profile-slack.tsx"
+import type { SlackWorkspace } from "@ui/profile/profile-slack.tsx"
 import { apiFetch } from "./api.ts"
 
 /** An answer that worked, with what it carried, or one that did not, with the API's code. */

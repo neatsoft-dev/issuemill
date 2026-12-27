@@ -62,7 +62,10 @@ Deno.test("idempotency keys in Postgres", async (t) => {
         const repository = new PostgresGroupRepository(sql)
         const bus = new CommandBus()
         bus.use(createIdempotencyMiddleware({ store }))
-        bus.register(GroupCreateCommand, createGroupCreateHandler(repository))
+        bus.register(
+          GroupCreateCommand,
+          createGroupCreateHandler(repository, () => Promise.resolve()),
+        )
         const actor = {
           userId,
           userMfa: UserMFAStatus.NOT_CONFIGURED,

@@ -33,6 +33,9 @@ export default {
   "Blog.intro": "Was wir bauen und was wir dabei lernen.",
   "Blog.minutes": { "one": "· {count} Min. Lesezeit", "other": "· {count} Min. Lesezeit" },
   "Blog.morePosts": "Weitere Beiträge",
+  "Blog.comments": "Kommentare",
+  "Blog.commentByNobody": "Ein Leser",
+  "Blog.writeComment": "Kommentar schreiben",
   "Blog.name": "{site}-Blog",
   "Blog.newsLead":
     "Eine kurze E-Mail, wenn ein neuer Beitrag erscheint oder etwas Neues fertig ist. Einmal per E-Mail bestätigen, mit einem Klick abbestellen.",
@@ -53,6 +56,7 @@ export default {
   "NewsletterForm.email": "E-Mail-Adresse",
   "NewsletterForm.placeholder": "du@example.com",
   "NewsletterForm.submit": "Abonnieren",
+  "NewsletterForm.honeypot": "Lass dieses Feld leer",
   "NewsletterOff.lead":
     "Wenn du wissen willst, was sich bei {site} tut, folge den Releases auf GitHub.",
   "NewsletterOff.leadClosed": "Wenn du wissen willst, was sich bei {site} tut, schreib mir.",
@@ -61,6 +65,8 @@ export default {
   "NewsletterOff.noticeTitle": "Der Newsletter ist pausiert",
   "NewsletterOff.releases": "Releases auf GitHub",
   "NewsletterOff.title": "Der {site}-Newsletter",
+  "NewsletterOff.signupUnavailable":
+    "Die Anmeldung ist vorübergehend nicht möglich. Bitte versuche es in einer Minute erneut.",
   "NewsletterPage.about": "Über den Newsletter",
   "NewsletterPage.description": "Bestätige oder beende dein Abo des {site}-Newsletters.",
   "NewsletterPage.heading": "Eine kurze E-Mail, wenn es bei {site} Neuigkeiten gibt",
@@ -124,6 +130,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "Dieses Gerät",
   "PostFigure.OfflineSyncDemo.fallback":
     "Offline wird eine neue Notiz auf dem Gerät gespeichert und als „Wartet auf Sync“ markiert. Sobald das Netz zurück ist, geht die Warteschlange in der Reihenfolge an den Server, in der sie geschrieben wurde.",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "Gezeigt offline, mit einer Notiz, die auf Sync wartet. Schalte JavaScript ein, um es selbst auszuprobieren.",
   "PostFigure.OfflineSyncDemo.full": "Für die Demo reichen die Notizen.",
   "PostFigure.OfflineSyncDemo.lead":
     "Schreib offline eine Notiz und schalte das Netz dann wieder ein.",
@@ -214,6 +222,12 @@ export default {
     "Wir haben dir einen Link geschickt, mit dem du dein Abo bestätigst. Er gilt drei Tage.",
   "SubscribeForm.sentTitle": "Schau in dein Postfach",
   "SubscribeForm.submit": "Abonnieren",
+  "SubscribeForm.botCheckHandoff":
+    "Noch ein Schritt: Sobald die Prüfung unten bestanden ist, schickt diese Seite deine Anmeldung von selbst ab. Wenn nichts passiert, klicke auf „Abonnieren“.",
+  "SubscribeForm.botCheckRefused":
+    "Bestätige, dass du ein Mensch bist, und versuche es noch einmal.",
+  "SubscribeForm.botCheckNoScript":
+    "Die Bot-Prüfung braucht JavaScript. Schalte es in deinem Browser ein, um zu abonnieren.",
   "SubscribeForm.title": "Neuigkeiten per E-Mail",
   "SubscriptionConfirm.askAgain": "Neuen Link anfordern",
   "SubscriptionConfirm.confirming": "Wird bestätigt …",

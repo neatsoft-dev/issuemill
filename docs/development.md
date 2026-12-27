@@ -11,10 +11,11 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
 | **Set up and run**           |                                                                                                 |
 | `init`                       | Once after cloning: the env file with generated secrets, and the web push keys                  |
-| `dev`                        | Starts Traefik unless one runs, then builds and starts the whole development stack              |
+| `seed:sync`                  | [Sync a product with Seed](products.md#take-seeds-changes), or just list conflicts with `--preview` |
+| `dev`                        | Creates missing web push keys, starts Traefik unless one runs, then builds and starts the whole development stack |
 | `compose`                    | Runs Compose for the project. Refuses a start when a host port it needs is taken               |
 | `proxy:network`              | Creates the shared `proxy` network when it is missing                                           |
-| `proxy:start`                | Starts Traefik on its own. It calls Docker, even under Podman                                   |
+| `proxy:start`                | Starts Traefik on its own, with the engine `CONTAINER_PROVIDER` names                           |
 | `proxy:stop`                 | Stops Traefik                                                                                   |
 | `vapid-key:create`           | Writes new web push keys to `infra/configs/vapid.json`                                          |
 | **Database**                 |                                                                                                 |
@@ -54,18 +55,21 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `fix-n-check`                | `fix`, then `check`                                                                             |
 | `lint:check`, `lint:fix`     | Lint, or lint and fix                                                                           |
 | `fmt:check`, `fmt:fix`       | Check the format, or format                                                                     |
+| `audit` | Fails on a known advisory in a locked npm package |
 | `ts:check`                   | Type check                                                                                      |
 | `only:check`                 | Fails on a focused test (`.only`) in a tracked test file, naming its file and line              |
 | `clock:check`                | Fails on a new upper bound on a duration measured from the clock in a test (below the table)    |
 | `guards`                     | The fast repo-wide guards: `only:check`, `clock:check`, `tests/*.test.ts`, and the translation, page, guide and lead-brief checks; run after merging `main`, before review |
 | `test:affected`              | Local preview of unit tests that import the changed files (below the table)                      |
 | `test`                       | Unit tests, in parallel; one file or folder too (below the table)                               |
+| `test:runtime`               | Unit tests without type checking, paired with `ts:check` in `check:all`                         |
+| `guards`                     | Fast checks that read the whole repository; run after the last merge of `main`, before review   |
 | `test:integration`           | Integration tests against your Postgres and Valkey; one file too (below the table)              |
 | `test:engine-systemd`        | Host only: proves engine runs on the real systemd user manager ([guide](engine-runs.md))        |
-| `test:runtimes` | Tests the API, worker and website on Deno, Node and Bun against a running Postgres and Valkey |
 | `test:integration:throwaway` | The same, against a Postgres and Valkey of their own, removed when it ends                      |
 | `test:backup`                | Backs a database up and restores it, in containers of its own                                   |
 | `test:files`                 | The file store against a Garage container of its own                                            |
+| `test:runtimes`              | The API, the worker and the website on Deno, Node and Bun, against a running Postgres and Valkey ([policy](runtime-policy.md)) |
 | `e2e`                        | Browser tests against the stack `dev` started ([guide](browser-tests.md))                       |
 | `e2e:local`                  | The same browser tests against a stack of their own; `e2e/limits.e2e.ts` runs that spec only, `e2e/mpa/site.mpa.ts` a website spec ([busy machine](#one-spec-on-a-busy-machine)) |
 | `screens`                    | Screenshots of one route in two languages, two themes and three widths, signed in as nobody, a user, an operator or an administrator with `--as`, or a page that needs data first with `--setup <name>` ([guide](browser-tests.md#look-at-a-screen)) |
@@ -76,14 +80,15 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | **Apps**                     |                                                                                                 |
 | `build`                      | Builds the SPA for production                                                                   |
 | `api:dev`, `api:prod`        | Starts the API, with or without reloading on change. Compose runs them                          |
-| `server:build` | Bundles the API, worker, migration and health check in `dist/server` for Node and Bun |
-| `api:node`, `api:bun` | Runs the bundled API on Node or Bun |
-| `worker:node`, `worker:bun` | Runs the bundled worker on Node or Bun |
+| `server:build`               | Bundles the API, the worker, the migration and the healthcheck into `dist/server`               |
+| `api:node`, `api:bun`        | Runs the API on Node or Bun, from that bundle                                                   |
+| `worker:node`, `worker:bun`  | Runs the worker on Node or Bun, from that bundle                                                |
 | `mpa:node`, `mpa:bun` | Builds and serves the public website on Node or Bun |
 | `spa:dev`, `spa:build`       | Starts or builds the SPA                                                                        |
 | `admin:dev`, `admin:build`   | Starts or builds the admin app                                                                  |
 | `mpa:dev`, `mpa:build`       | Starts or builds the public website                                                             |
 | `mpa:start`, `mpa:check`     | Serves the built website, or checks it                                                          |
+| `mpa:node`, `mpa:bun`        | Builds the website and serves it on Node or Bun                                                 |
 | `changelog`                  | Reads the git history into `apps/mpa/changelog.json` for `/changelog`                           |
 | `website:numbers`            | Rewrites `apps/mpa/numbers.json`, the website's counts of runs, merged PRs and their cost, read only ([guide](website-numbers.md)) |
 | `website:numbers-issue`      | Opens this week's issue to refresh those numbers, or updates the open one ([guide](website-numbers.md#the-weekly-issue)) |
@@ -95,11 +100,11 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `deploy:migrate`             | A step of `deploy`, on the server: applies migrations before the new files go live             |
 | `user:role`                  | Gives a person a role by their address ([apps](apps.md#the-admin-app))                          |
 | `operator:create`            | Creates an administrator without mail ([access](operator-access.md#the-first-operator))         |
-| `blog:cover` | Generates a post's SVG cover and link preview card from a slug and scene |
 | `blog:social` | Prints a Seed post's LinkedIn, Telegram and X copy by slug |
 | `signals`                    | Writes the day's scrubbed signals to `.signals/<date>/` ([guide](self-improving.md))            |
 | `signals:notify`             | Sends one notice, `--title` and `--body`, through `SIGNALS_NOTIFY` ([guide](self-improving.md#tell-the-owner)) |
 | `linkedin:sign-in` | Signs in to LinkedIn and prints the env lines the worker posts with ([blog](blog.md#linkedin)) |
+| `youtube:sign-in` | Signs in to YouTube and prints the env lines the video upload will need ([blog](blog.md#youtube)) |
 | `subscribers:send`           | Queues an issue for a mailing list, in the worker container ([below](#mailing-list-issues))     |
 | `env:encrypt`, `env:decrypt` | Encrypts or decrypts the env files ([below](#env-files))                                        |
 | `env:status`, `env:keygen`   | Lists the env files and whether a key is present, or makes a new key                            |
@@ -117,22 +122,31 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `demo-video:digest`          | Records the `/how-it-works/digest` video into `media/digest`                                    |
 | `demo-video:queue`           | Records the `/how-it-works/queue` video into `media/queue`                                      |
 | `video:cut`                  | Cuts a talking-head recording into a long cut, one Short and drafts ([guide](video.md))         |
-| `video:send`                 | Sends a cut's video, Short and texts to a blog post as a draft ([guide](video.md))               |
 | `video:test`                 | Runs `video:cut` end to end on a generated clip; needs ffmpeg ([guide](video.md))               |
+| `video:send`                 | Sends a `video:cut` folder to a blog post as a draft ([guide](video.md))                        |
+| `blog:cover`                 | Makes the SVG cover of one of Seed's own posts with an AI command-line tool ([guide](../libs/server/blog/seed-posts/README.md)) |
+| `blog:social`                | Prints the LinkedIn, Telegram and X texts of one of Seed's own posts ([guide](../libs/server/blog/seed-posts/README.md)) |
 | `deps:check`, `deps:update`  | Lists outdated dependencies, or updates them one by one                                         |
 | `agent-bench`                | Runs a standard task with a fresh agent and records its cost ([bench](../bench/README.md))       |
-| `update:ubuntu`              | Upgrades the packages of an Ubuntu server, with `sudo`                                          |
 
 `init` generates these secrets (`SECRETS` in `infra/scripts/init.ts`): `KV_PASSWORD`,
 `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `GARAGE_RPC_SECRET`, `GRAFANA_PASS`,
 `AUTH_COOKIE_SECRET`, `AUTH_PEPPER`, `SEED_PASSWORD`, `GLITCHTIP_DB_PASS`, `GLITCHTIP_SECRET_KEY`
 and `GLITCHTIP_ADMIN_PASSWORD`.
 
-`check`, `e2e`, `e2e:local`, `screens` and `lighthouse` run through `infra/scripts/heavy.sh`. On
-a machine with the owner's dotfiles tools, it waits for a slot of their `heavy.sh`, so parallel
-sessions cannot overload the machine; `HEAVY_SH` names another limiter. Elsewhere, CI included,
-the command runs plainly. A call inside a slot, such as the pre-push hook under `ship.sh`, runs at
-once, and a limiter that finds no slot in time exits 75.
+`check`, `e2e`, `e2e:local`, `screens` and `lighthouse` run through
+`infra/scripts/heavy.sh`. On a machine with the owner's dotfiles tools, it waits for a slot of
+their `heavy.sh`, so parallel sessions cannot overload the machine; `HEAVY_SH` names another
+limiter. Elsewhere, CI included, the command runs plainly. A call inside a slot, such as the
+pre-push hook under `ship.sh`, runs at once, and a limiter that finds no slot in time exits 75.
+
+The video recorders, `video:admin` and `demo-video`, take a slot the same way.
+
+`deno.lock` is frozen (`lock.frozen` in `deno.jsonc`), so no command rewrites it unasked. A command
+that needs a package the lock lacks fails with "The lockfile is out of date". So does every
+`deno task` once a manifest change makes the lock out of date, such as a new package or version. To
+change the lock on purpose, run `deno task deps:update`, or `deno install --frozen=false` after
+editing a manifest by hand, and commit `deno.lock`.
 
 `deno task test` prints the failures and one summary line. Give it files or folders to run only
 those, with their permissions and all their output: `deno task test apps/api/routes/auth.test.ts
@@ -209,13 +223,13 @@ Deno; a red format or lint check may then come from the version difference.
 The full check runs when the push sets `FULL_CHECK=1` (`FULL_CHECK=1 git push`), changes `deno.lock`
 or any `deno.json` or `deno.jsonc`, changes a path git quotes, or has no history shared with
 `origin/main`. It runs `deno install --frozen` with CI's three attempts, each killed after five
-minutes, and then each task `check:all` depends on, one after another, in CI's locale
+minutes, and then each task `check:all` runs, one after another, in CI's locale
 (`en_US.UTF-8`) on the working tree, all in one `heavy.sh` slot when the machine has one (above). It
 refuses the push when any fails, so a stale `deno.lock` stops here instead of in CI, and ends its
 output with the red tasks and their failure lines, such as a failed test's name. When no `heavy.sh`
 slot comes free within `HEAVY_MAX_WAIT`, it refuses the push with exit 75, names no task red, and
-asks you to push again later: the check did not run. `deno task check:all` runs those tasks in
-parallel and stops the rest when one fails, so its output may name no failure.
+asks you to push again later: the check did not run. `deno task check:all` runs those tasks at
+once, lets each finish, and ends with `Checks passed!` or a line for each that failed.
 
 The scoped check runs for any other code push, in seconds rather than the full check's minutes. It
 runs the same install, then `fmt:check`, `lint:check` and `only:check` on the whole repository,
@@ -241,6 +255,28 @@ Each app also has tasks of its own, in its `deno.json`. Run one from the root wi
 `screenshots` task takes the panel's screenshots for the home page
 ([how](../apps/mpa/screenshots/README.md)).
 
+## Profiling integration tests
+
+Use a successful full nightly run. Save the integration step's plain text output as
+`integration.log` without timestamps or colour codes. Rank files and individual tests together
+by reported milliseconds (test rows include `=>`):
+
+```sh
+awk -F ' \\.\\.\\. ' '/^\.\/.* => .* \.\.\. ok \([0-9]+m?s\)$/ && NF == 2 {
+  split($1, parts, " => ")
+  t = $2
+  gsub(/[^0-9]/, "", t)
+  ms = t * ($2 ~ /ms/ ? 1 : 1000)
+  print ms, $1
+  total[parts[1]] += ms
+}
+END { for (file in total) print total[file], file }' integration.log | sort -rn
+```
+
+Check that the test row count matches Deno's passed count. Nested steps have an extra ` ... `
+separator and their parent already includes their time. These sums use rounded durations and
+exclude work outside tests. The four workers overlap, so use Deno's summary for elapsed time.
+
 ## Trying a library change before its release
 
 A change to `spy4x/preact-components` can run in Seed before it is published, from a checkout of
@@ -253,8 +289,9 @@ that repository linked into Seed's workspace:
 2. Set every `@spy4x/preact-*` version in Seed to the checkout's version (the `version` in its
    `ui/deno.json`): the `jsr:` imports in `deno.jsonc` and the lint plugin in `apps/mpa/deno.json`
    and `libs/ui/deno.json`. Deno ignores a link whose version does not match.
-3. Run the task you are trying, such as `deno task mpa:build` and `deno task mpa:start`. The
-   build then reads the checkout's files.
+3. Run `deno install --frozen=false`, since these edits make `deno.lock` out of date, then the task
+   you are trying, such as `deno task mpa:build` and `deno task mpa:start`. The build then reads the
+   checkout's files.
 4. Undo all three edits before you commit, and restore `deno.lock` with
    `git checkout -- deno.lock`.
 
@@ -265,13 +302,15 @@ signals on the server while a checkout is linked. Without it the server bundle h
 ## The smoke set
 
 `deno task e2e:local --smoke` runs these specs, the ones the pull-request check runs
-([What CI runs](browser-tests.md#what-ci-runs)):
+([What CI runs](browser-tests.md#what-ci-runs); it also runs each spec the pull request changes,
+with `--changed`):
 
 - `auth-profile-ws-push.e2e.ts`
 - `sign-in-next.e2e.ts`
 - `profile-two-tabs.e2e.ts`
 - `groups-pages.e2e.ts`
 - `url-filters.e2e.ts`
+- `admin-jobs.e2e.ts`
 - `engine-run-answer.e2e.ts`
 - `engine-run-stop.e2e.ts`
 - `project.e2e.ts`
@@ -300,7 +339,7 @@ export DENO_DIR=$(mktemp -d)
 # In deno.jsonc: add "links": ["/srv/code/preact-components/ui"], and set the
 # package's import to the version in that folder's deno.json, e.g. "jsr:@spy4x/preact-ui@18.1.0".
 deno install   # deno.lock now records the linked version
-deno task test libs/ui/notes.test.tsx
+deno task test libs/ui/notes/notes.test.tsx
 ```
 
 Deno uses the link only when the versions match; otherwise it warns "Linked package … was not
@@ -317,7 +356,9 @@ on a stack with the notes on, and the other specs expect them on.
 
 ## Env files
 
-Seed's own env files are committed encrypted, one value at a time, as `infra/envs/*.age`.
+Seed's own env files are committed encrypted, one value at a time, as `infra/envs/*.age`. With the
+key in place, a fresh worktree of Seed starts after `deno task env:decrypt` and `deno task dev`,
+without `init`.
 
 | Task          | What it does                                                                     |
 | ------------- | -------------------------------------------------------------------------------- |
@@ -325,6 +366,8 @@ Seed's own env files are committed encrypted, one value at a time, as `infra/env
 | `env:encrypt` | Updates the `.age` files after you edit a plain one                              |
 | `env:keygen`  | Makes a new key in `.age/key.txt`. It never overwrites one                       |
 | `env:status`  | Lists the plain and encrypted env files, and whether a key is present            |
+
+`deno task deploy` stops when its env file's `.age` file is newer and their values differ.
 
 A product made from Seed cannot read Seed's files. Delete them, then make its own:
 
@@ -348,10 +391,11 @@ into it, with your own values; `ENGINE_TIME_ZONE`, `ENGINE_ACCOUNTS_FILE`, `ENGI
 
 ## Mailing list issues
 
-`subscribers:send` runs in the worker container. It takes a list and an issue file:
+`subscribers:send` runs in the worker container. It takes a list and the issue, read from standard
+input when the path is `-`. Run it from the project folder, with the issue file on the host:
 
 ```sh
-deno task subscribers:send news issue.json
+deno task compose exec -T worker deno task subscribers:send news - < issue.json
 ```
 
 The file's format is in [Mail subscriptions](architecture.md#mail-subscriptions).

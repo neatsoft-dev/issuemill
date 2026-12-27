@@ -24,7 +24,7 @@ import type { AccountUsage, ProjectListRow } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
 import { OfflineCopy, OfflinePage, ReadFailure, ROW_LINK_ONE_LINE } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
-import { type Navigate, PROJECT_NEW_PATH } from "./progressive.tsx"
+import { type Navigate, PROJECT_NEW_PATH } from "./shell/progressive.tsx"
 import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
 
 /** Every fixed string of the Projects page, in the spec's words. */

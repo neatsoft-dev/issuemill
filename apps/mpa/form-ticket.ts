@@ -2,11 +2,11 @@ import { decodeBase64Url } from "@std/encoding/base64url"
 import { SUBSCRIBE_TICKET_MIN_AGE_MS, SUBSCRIBE_TICKET_TTL_MS } from "@domain/subscribers"
 import type { Api } from "./api.ts"
 
-/** A fresh form ticket from the API, or `undefined` when it gives none: the form then posts none. */
+/** A fresh form ticket from the API, or `undefined` when it gives none: the page then omits signup. */
 export async function formTicket(api: Api): Promise<string | undefined> {
   const answer = await api.call(`GET`, `/api/subscribers/ticket`)
   const ticket = answer.status === 200 && (answer.body as { ticket?: unknown } | null)?.ticket
-  return typeof ticket === `string` ? ticket : undefined
+  return typeof ticket === `string` && ticket.trim() ? ticket : undefined
 }
 
 /**

@@ -7,7 +7,7 @@ import { OAUTH_PAGES } from "@domain/identity"
 import { createTranslator, type Translator } from "@spy4x/platform/universal/i18n"
 import app from "@i18n/app/en.ts"
 import site from "@i18n/site/en.ts"
-import { PRODUCT_NAME } from "@ui/brand.ts"
+import { PRODUCT_NAME } from "@ui/shell/brand.ts"
 import {
   announcedPage,
   dashboardRedirect,
@@ -17,12 +17,20 @@ import {
   SPA_ROUTE_PATHS,
   SPA_ROUTES,
   spaPageTitle,
+  spaRoutePaths,
 } from "./spa-paths.ts"
 
 /** An address the pattern matches: every `:name` filled in, an optional `:name?` too. */
 const addressOf = (pattern: string) => pattern.replace(/:\w+\??/g, "abc")
 
 describe("isSpaPath", () => {
+  it("routes referral links only when referrals are enabled, independently of notes", () => {
+    for (const notes of [true, false]) {
+      expect(spaRoutePaths(notes, false)).not.toContain(`/r/:code`)
+      expect(spaRoutePaths(notes, true)).toContain(`/r/:code`)
+    }
+  })
+
   it("knows the SPA's own paths", () => {
     for (
       const path of [
@@ -40,6 +48,7 @@ describe("isSpaPath", () => {
         "/subscribe",
         "/subscribe/confirm",
         "/unsubscribe",
+        "/digest/unsubscribe",
       ]
     ) {
       expect(isSpaPath(path), path).toBe(true)
@@ -89,6 +98,7 @@ describe("isMembersOnlyPath", () => {
       "/sign-in/code",
       "/sign-in/link",
       "/sign-in/link/open",
+      "/app-sign-in",
       "/try",
       "/totp",
       "/forgot-password",
@@ -96,6 +106,8 @@ describe("isMembersOnlyPath", () => {
       "/subscribe",
       "/subscribe/confirm",
       "/unsubscribe",
+      "/digest/unsubscribe",
+      "/r/:code",
       "/",
     ])
   })
@@ -149,6 +161,7 @@ describe("the route order", () => {
         "/tags/new",
         "/notes/new",
         "/tokens/new",
+        "/apps/new",
         "/imports/new",
         "/apps/new",
         "/groups/abc/invitations/new",
@@ -260,7 +273,11 @@ describe("spaPageTitle", () => {
     catalogs: [{ source: app }, { source: site }],
   })
   const title = (path: string, notes = true, t: Translator<string> = english) =>
-    spaPageTitle(t, path, notes, routerParser())
+    spaPageTitle(t, path, notes, routerParser(), true)
+
+  it(`leaves a disabled referral link unnamed`, () => {
+    expect(spaPageTitle(english, `/r/abc`, true, routerParser(), false)).toBe(PRODUCT_NAME)
+  })
 
   it("names each page, then the product", () => {
     expect(title("/")).toBe(`Now · ${PRODUCT_NAME}`)

@@ -2,7 +2,7 @@ import { expect, test } from "./fixtures/stack.ts"
 import { expectTabStaysIn, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
-import { PRODUCT_NAME } from "../libs/ui/brand.ts"
+import { PRODUCT_NAME } from "../libs/ui/shell/brand.ts"
 
 /**
  * The group overview: the rail's first link opens the selected group's overview, a widget
@@ -81,8 +81,7 @@ test.describe("group overview", () => {
       })
       expect(signUp.ok(), await signUp.text()).toBe(true)
       await signIn(page, email, password)
-      await page.getByRole("navigation", { name: "Main navigation" })
-        .getByRole("link", { name: "Overview" }).click()
+      await gotoApp(page, "/overview", page.getByRole("heading", { level: 1, name: "Overview" }))
       await expect(page.locator(`[data-e2e="overview-widget-notes.total"]`)).toBeVisible()
       await expect(page).toHaveTitle(`Overview · ${PRODUCT_NAME}`)
 

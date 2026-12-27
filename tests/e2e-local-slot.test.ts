@@ -20,7 +20,8 @@ case "$*" in
     stay playwright ;;
   eval*" 4") echo "40001 40002 40003 40004" ;;
   eval*" 6") echo "40001 40002 40003 40004 40005 40006" ;;
-  eval*|"install "*|"task db:migrate") ;;
+  eval*|"install "*|"task db:migrate"|*tests/stack-database.ts" drop "*) ;;
+  *tests/stack-database.ts" create "*) echo template_e2e_app_1 ;;
   *vapid-keys-create.ts*) echo '{}' > infra/configs/vapid.json ;;
   *apps/worker/+main.ts*) echo "Worker started"; stay worker ;;
   *e2e-local-files.ts*) stay files ;;
@@ -98,6 +99,7 @@ async function checkout() {
     `echo "$$ website" >> "$FAKE_DIR/holders"; exec sleep 60\n`,
   )
   await Deno.writeTextFile(`${dir}/e2e/x.e2e.ts`, ``)
+  await Deno.writeTextFile(`${dir}/e2e/fixtures/one.ts`, ``)
   await Deno.mkdir(`${dir}/apps/spa`, { recursive: true })
   const empty = [
     `apps/spa/public-env.allow`,
@@ -375,6 +377,7 @@ for (const script of [`infra/scripts/e2e-local.sh`, `e2e/spa/run.sh`]) {
           CONTAINER_PROVIDER: `${repo.dir}/bin/podman`,
           FAKE_PLAN: `pass built all`,
           FAKE_BUILD_HELP: layers ? `--layers` : ``,
+          DB_NAME: `name`,
         }, script).status
         expect(code, (await repo.read(`out.log`)).join(`\n`)).toBe(0)
         const calls = (await repo.read(`podman.log`)).map((line) => line.split(` `))

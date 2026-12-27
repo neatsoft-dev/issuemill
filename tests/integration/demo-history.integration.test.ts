@@ -19,8 +19,6 @@ import {
   groupPlanId,
   PRO_PLAN_ID,
 } from "@domain/billing"
-import { readBillingGift } from "@server/billing/billing-gifts.ts"
-import { PostgresBillingRepository } from "@server/billing/postgres-billing-repository.ts"
 import { AuthAuditEventType } from "@domain/identity"
 import { DEFAULT_SUBSCRIBER_LIST } from "@domain/subscribers"
 import { readAdminStats } from "@server/auth/admin-stats.ts"
@@ -29,6 +27,8 @@ import {
   readAdminBillingFigures,
   readAdminBillingRecord,
 } from "@server/billing/admin-billing.ts"
+import { readBillingGift } from "@server/billing/billing-gifts.ts"
+import { PostgresBillingRepository } from "@server/billing/postgres-billing-repository.ts"
 import { readLastBackup } from "@server/jobs/admin-system.ts"
 import {
   listAdminNewsletterSends,
@@ -91,6 +91,22 @@ Deno.test("the demo seed's history fills the admin panel's screens", async (t) =
           25,
         )
         expect(cancelled.total).toBe(1)
+        // The dashboard's Retention section shows a group that started paying this week and the
+        // cancelled one.
+        const groups = (await readAdminStats(sql, NOW)).groupActivity!
+        expect(groups.paying).toBe(7)
+        expect(groups.newPaying.current).toBe(1)
+        expect(groups.cancelled.current).toBe(1)
+        // Its Retention table falls from week to week, in every row with a number.
+        const ended = groups.cohorts.map((row) => ({
+          ...row,
+          active: row.active.filter((count) => count !== null),
+        })).filter((row) => row.active.length > 0)
+        expect(ended.length).toBeGreaterThan(0)
+        expect(ended.filter((row) =>
+          row.groups < 6 || row.active.at(-1) === 0 ||
+          row.active.some((count, i) => count >= (row.active[i - 1] ?? row.groups))
+        )).toEqual([])
         // Every provider id is marked as fake.
         const ids = await sql<{ id: string }[]>`
         SELECT provider_subscription_id AS id FROM subscriptions
@@ -156,7 +172,7 @@ async function outOfOrder(
 }
 
 Deno.test("the seeds' audit rows are never after now and have ids in the order of their times", async () => {
-  // A Friday that passed, and the Tuesday that dated a GitHub link 50 minutes after now (#469).
+  // A Friday that passed, and the Tuesday that dated a GitHub link 50 minutes after now.
   for (const now of [new Date("2026-10-23T12:00:00Z"), new Date("2026-10-27T18:25:59Z")]) {
     await withSchema(async (sql) => {
       await seedDemo(new AppDbBase({ sql }), sql, { ...DEV_OPTIONS, now })

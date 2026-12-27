@@ -40,6 +40,8 @@ export default {
     "other": "It works once, for {count} minutes.",
   },
   "EmailCodeMail.ignore": "If you didn't ask for this, ignore this email. Nothing will change.",
+  "EmailCodeMail.label":
+    "This code answers the sign-up marked {label}. Use it only if the sign-up page shows the same mark.",
   "InvitationMail.subject": 'You\'re invited to join "{group}"',
   "InvitationMail.invited":
     '<strong>{who}</strong> invited you to join "{group}" at {host} as {role}.',
@@ -130,6 +132,9 @@ export default {
     'The {plan} plan of "{group}" is a gift, free of charge, and it ends on <strong>{date}</strong>.',
   "GiftEndingMail.next":
     "Then the group goes back to its own plan: the free plan, unless you subscribe on the group's page.",
+  "FeedbackReplyMail.subject": "Reply to your feedback about {host}",
+  "FeedbackReplyMail.intro": "Here is our reply to the feedback you sent from {host}:",
+  "FeedbackReplyMail.yours": "You wrote:",
   "SubscriberConfirmMail.subject": "Confirm your subscription to {host}",
   "SubscriberConfirmMail.asked": "Someone signed this email up for news from {host}.",
   "SubscriberConfirmMail.within": "Confirm within three days to start getting it.",
@@ -142,6 +147,7 @@ export default {
   "SubscriberWelcomeMail.unsubscribe": "Unsubscribe",
   "SubscriberIssue.reason": "You're getting this email because you subscribed at {host}.",
   "SubscriberIssue.readPost": "Read the post",
+  "SubscriberIssue.inShort": "In short",
   "WeeklyDigestMail.subject": "Your week in your groups",
   "WeeklyDigestMail.intro":
     "Here's what others did in your groups at {host} since your last digest.",

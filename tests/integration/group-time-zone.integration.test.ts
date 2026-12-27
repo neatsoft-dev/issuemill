@@ -9,8 +9,8 @@ import { applyMigrations } from "./migrations.ts"
 /**
  * A group's time zone against a real Postgres built from schema.sql: a new group takes its
  * creator's zone, a zone change writes its own audit row, and the migration gives every existing
- * group its owner's zone. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (recipe in
- * docs/handoff.md); it fails when they are missing.
+ * group its owner's zone. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME"
+ * (`test:integration:throwaway`); it fails when they are missing.
  */
 
 const MIGRATION = "2026_12_14_0003_group_time_zone.sql"
@@ -65,10 +65,10 @@ Deno.test("time zone: a zone change writes its own activity row with both zones"
     const repository = new PostgresGroupRepository(sql)
     const owner = await insertUser(sql)
     const { group } = await repository.create({ id: uuidV7(), name: "Home" }, owner)
-    const details = { description: "", color: null, emoji: null }
-
-    await repository.updateDetails(group.id, { ...details, timeZone: "Europe/Berlin" }, owner)
-    await repository.updateDetails(group.id, { ...details, description: "Ours" }, owner)
+    await repository.updateDetails(group.id, { timeZone: "Europe/Berlin" }, owner)
+    await repository.updateDetails(group.id, { description: "Ours" }, owner)
+    await repository.updateDetails(group.id, { description: "Ours" }, owner)
+    await repository.updateDetails(group.id, { timeZone: "UTC", description: "" }, owner)
 
     const rows = await sql<{ eventKind: string; details: Record<string, unknown> }[]>`
       SELECT event_kind, details FROM audit_events
@@ -78,8 +78,11 @@ Deno.test("time zone: a zone change writes its own activity row with both zones"
     expect(rows).toEqual([
       { eventKind: "group.time_zone_changed", details: { from: "UTC", to: "Europe/Berlin" } },
       { eventKind: "group.details_updated", details: {} },
+      { eventKind: "group.details_updated", details: {} },
+      { eventKind: "group.details_updated", details: {} },
+      { eventKind: "group.time_zone_changed", details: { from: "Europe/Berlin", to: "UTC" } },
     ])
-    expect(await zoneOf(sql, group.id)).toBe("Europe/Berlin")
+    expect(await zoneOf(sql, group.id)).toBe("UTC")
   })
 })
 

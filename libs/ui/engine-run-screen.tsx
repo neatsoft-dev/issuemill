@@ -69,8 +69,8 @@ import {
   stopTitle,
   wrappingUp,
 } from "./engine-run-text.ts"
-import { useAppText } from "./i18n.ts"
-import type { Navigate } from "./progressive.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import type { Navigate } from "./shell/progressive.tsx"
 import { AnswerBody, type NowAnswer } from "./now-answer-panel.tsx"
 import type { AnswerState } from "./now-screen.tsx"
 import { answeredLine, dayAwareTime } from "./now-text.ts"

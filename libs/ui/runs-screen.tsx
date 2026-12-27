@@ -35,9 +35,9 @@ import {
 import { EngineStatus, OfflineCopy, OfflinePage, ReadFailure, ROW_LINK } from "./engine-parts.tsx"
 import { duration, modeName, runLabel, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runTitle } from "./engine-run-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
-import type { Navigate } from "./progressive.tsx"
+import type { Navigate } from "./shell/progressive.tsx"
 
 /** The period menu's choices, in order; `all` is the default. */
 export const PERIODS: readonly { value: RunPeriod; label: string }[] = [

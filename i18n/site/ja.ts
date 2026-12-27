@@ -33,6 +33,9 @@ export default {
   "Blog.intro": "今作っているもの、そしてその過程で学んだこと。",
   "Blog.minutes": { "other": "· {count}分で読めます" },
   "Blog.morePosts": "ほかの記事",
+  "Blog.comments": "コメント",
+  "Blog.commentByNobody": "読者",
+  "Blog.writeComment": "コメントを書く",
   "Blog.name": "{site}ブログ",
   "Blog.newsLead":
     "新しい記事が出たときや何かをリリースしたときに、短いメールをお届けします。メールで一度確認するだけで登録でき、購読解除もワンクリックです。",
@@ -53,6 +56,7 @@ export default {
   "NewsletterForm.email": "メールアドレス",
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "購読する",
+  "NewsletterForm.honeypot": "この欄は空欄のままにしてください",
   "NewsletterOff.lead": "{site}の変更を知りたい場合は、GitHubでリリースをウォッチしてください。",
   "NewsletterOff.leadClosed": "{site}の変更を知りたい場合は、お気軽にご連絡ください。",
   "NewsletterOff.notice":
@@ -60,6 +64,8 @@ export default {
   "NewsletterOff.noticeTitle": "ニュースレターは停止中です",
   "NewsletterOff.releases": "GitHubのリリース",
   "NewsletterOff.title": "{site}ニュースレター",
+  "NewsletterOff.signupUnavailable":
+    "現在、一時的に登録できません。1分後にもう一度お試しください。",
   "NewsletterPage.about": "ニュースレターについて",
   "NewsletterPage.description": "{site}ニュースレターの購読を確認、または解除します。",
   "NewsletterPage.heading": "{site}の最新情報を短いメールで受け取る",
@@ -122,6 +128,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "この端末",
   "PostFigure.OfflineSyncDemo.fallback":
     "オフラインでは、新しいメモは端末に保存され「同期待ち」と表示されます。ネットワークが戻ると、キューは書いた順にサーバーへ送られます。",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "オフラインで、同期待ちのメモが1件ある状態を表示しています。自分で試すにはJavaScriptを有効にしてください。",
   "PostFigure.OfflineSyncDemo.full": "デモのメモはここまでです。",
   "PostFigure.OfflineSyncDemo.lead":
     "オフラインでメモを書いてから、ネットワークを元に戻してください。",
@@ -205,6 +213,11 @@ export default {
     "購読を確認するためのリンクをお送りしました。リンクの有効期限は3日間です。",
   "SubscribeForm.sentTitle": "受信トレイを確認してください",
   "SubscribeForm.submit": "購読する",
+  "SubscribeForm.botCheckHandoff":
+    "あと一歩です。下の確認が完了すると、このページが自動的に登録を送信します。何も起こらない場合は「購読する」を押してください。",
+  "SubscribeForm.botCheckRefused": "人間であることを確認してから、もう一度お試しください。",
+  "SubscribeForm.botCheckNoScript":
+    "ボット対策の確認にはJavaScriptが必要です。購読するには、ブラウザでJavaScriptを有効にしてください。",
   "SubscribeForm.title": "最新情報をメールで受け取る",
   "SubscriptionConfirm.askAgain": "新しいリンクをリクエスト",
   "SubscriptionConfirm.confirming": "確認中…",

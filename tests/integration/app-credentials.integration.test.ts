@@ -5,6 +5,7 @@ import { expect } from "@std/expect"
 import type { EmailMessage } from "@spy4x/email/message"
 import type { EmailSender } from "@spy4x/email/sender"
 import type { OutboxEvent } from "@spy4x/server/outbox"
+import { SessionCookie } from "@spy4x/server/sign-in"
 import { sha256Hex } from "@spy4x/platform/tokens"
 import { isUuid, uuidV7 } from "@spy4x/platform/universal/uuid"
 import { APP_CREDENTIALS_MAX } from "@domain/api-tokens"
@@ -25,7 +26,10 @@ import {
   auditsOf,
   buildApp,
   call,
+  COOKIE_SECRET,
+  cookiesOf,
   createClient,
+  inRequest,
   mcpStatus,
   type Person,
   person,
@@ -121,11 +125,22 @@ Deno.test("wrong passwords at a create lock the account's password, and then the
   })
 })
 
-Deno.test("a signed-out visitor and a guest cannot create", async () => {
+Deno.test("a signed-out visitor, a guest and an operator who views the app as a person cannot create", async () => {
   await withSchema(async (sql) => {
     const app = await buildApp(sql)
-    const ada = await person(sql, "ada@example.com")
+    const ada = await person(sql, "ada@example.com", UserRole.VIEWER)
+    const operator = await person(sql, "operator@example.com")
+    await sql`UPDATE users SET role = ${UserRole.OPERATOR} WHERE id = ${operator.userId}`
     expect((await call(app, "", "POST", "", REQUEST)).status).toBe(401)
+
+    let cookie = ""
+    await inRequest(sql, async (signIn, c) => {
+      const started = await signIn.startViewAs(c, operator.userId, ada.userId)
+      await new SessionCookie({ secret: COOKIE_SECRET, secure: false })
+        .set(c, started.session, started.cookieValue)
+      cookie = cookiesOf(c.res)
+    })
+    expect(await refused(app, { ...ada, cookie })).toEqual([403, "VIEW_ONLY"])
 
     await sql`UPDATE users SET guest_since = now() WHERE id = ${ada.userId}`
     expect(await refused(app, ada)).toEqual([403, "GUEST_NEEDS_SIGN_IN_METHOD"])

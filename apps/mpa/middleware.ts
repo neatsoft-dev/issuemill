@@ -9,10 +9,11 @@ import { CONTACT_SENT_PATH } from "./contact-page.tsx"
 import { redirectTarget } from "./redirects.ts"
 import { define, type State } from "./utils.ts"
 import { HttpError, type ServeInfo, staticFiles } from "@spy4x/preact-server"
-import { FORM_ACTIONS } from "@ui/progressive.tsx"
+import { FORM_ACTIONS } from "@ui/shell/progressive.tsx"
 import { HTTPException } from "hono/http-exception"
 import { createSameOriginCheck } from "@spy4x/server/http/same-origin"
 import { securityHeaderList, withSecurityHeaders } from "@spy4x/server/http/security-headers"
+import { TURNSTILE_ORIGIN } from "@spy4x/server/http/turnstile"
 
 /**
  * The header set `securityHeaders` of `@spy4x/server` sends; the helper itself is Hono middleware
@@ -22,24 +23,36 @@ import { securityHeaderList, withSecurityHeaders } from "@spy4x/server/http/secu
  * `Referrer-Policy: no-referrer` also covers the newsletter pages, whose address carries a token.
  *
  * With analytics on, the Umami origin is allowed in `script-src` (its tracker) and `connect-src`
- * (the events it sends), and nowhere else.
+ * (the events it sends), and nowhere else. With the
+ * bot check on (docs/bot-check.md), Cloudflare's origin is allowed in `script-src` (Turnstile's
+ * script) and `frame-src` (its widget); framing the site itself stays forbidden.
  *
- * With `postImages`, `img-src` also allows any `https:` image: a blog post's cover and the images
- * in its body are `https:` addresses wherever the operator keeps them. Only operators write posts,
- * and an image runs no code. Only the blog's post pages get it ({@link isPostPage}); every other
- * page keeps `img-src 'self' data:`.
+ * With `postImages`, `img-src` also allows any `https:` image: a blog post's cover is an `https:`
+ * address wherever the operator keeps it, and its body may link images elsewhere too. An image
+ * uploaded from the editor is served by the site itself (`/blog/images/`), which `'self'` already
+ * allows. Only operators write posts,
+ * and an image runs no code. Only the blog's list and post pages get it ({@link isBlogPage});
+ * every other page keeps `img-src 'self' data:`.
+ *
+ * With `embeddable`, another origin may embed the response (`Cross-Origin-Resource-Policy:
+ * cross-origin`), such as a feed reader that shows the images of the RSS feed.
  */
-function securityHeaderSet(
+async function securityHeaderSet(
   config: MpaConfig,
-  { postImages }: { postImages: boolean },
+  { postImages, embeddable = false }: { postImages: boolean; embeddable?: boolean },
 ): Promise<[string, string][]> {
   const umami = config.analytics?.origin
   // Vite's dev server injects the styles it hot-reloads and talks to the page over a WebSocket.
   const dev: boolean = import.meta.env?.DEV ?? false
-  return securityHeaderList({
+  const botCheck = config.botCheckSiteKey ? [TURNSTILE_ORIGIN] : []
+  const scriptSrc = [...(umami ? [umami] : []), ...botCheck]
+  return await securityHeaderList({
+    ...(embeddable ? { crossOriginResourcePolicy: `cross-origin` as const } : {}),
     extraSources: {
       ...(postImages ? { imgSrc: [`https:`] } : {}),
-      ...(umami ? { scriptSrc: [umami], connectSrc: [umami] } : {}),
+      ...(scriptSrc.length ? { scriptSrc } : {}),
+      ...(botCheck.length ? { frameSrc: botCheck } : {}),
+      ...(umami ? { connectSrc: [umami] } : {}),
       ...(dev
         ? { styleSrc: [`'unsafe-inline'`], connectSrc: [...(umami ? [umami] : []), `ws:`] }
         : {}),
@@ -47,9 +60,13 @@ function securityHeaderSet(
   })
 }
 
-/** Whether `pathname` is under `/blog/` in any language: a post's page, which shows its images. */
-export function isPostPage(pathname: string): boolean {
-  return pathLanguage(pathname).path.startsWith(`${BLOG_PATH}/`)
+/**
+ * Whether `pathname` is the blog's list or under `/blog/` in any language: a page that shows
+ * posts' images.
+ */
+export function isBlogPage(pathname: string): boolean {
+  const { path } = pathLanguage(pathname)
+  return path === BLOG_PATH || path.startsWith(`${BLOG_PATH}/`)
 }
 
 /**
@@ -61,15 +78,19 @@ export function isPostPage(pathname: string): boolean {
 export async function securityHeadersMiddleware(config: MpaConfig) {
   const site = await securityHeaderSet(config, { postImages: false })
   const posts = await securityHeaderSet(config, { postImages: true })
+  const images = await securityHeaderSet(config, { postImages: false, embeddable: true })
   return define.middleware(async (ctx) => {
-    const set = isPostPage(ctx.url.pathname) ? posts : site
     let response: Response
     try {
       response = await ctx.next()
     } catch (error) {
       response = errorResponse(error)
     }
-    return withSecurityHeaders(response, set)
+    const image = response.headers.get(`content-type`)?.toLowerCase().startsWith(`image/`)
+    return withSecurityHeaders(
+      response,
+      image ? images : isBlogPage(ctx.url.pathname) ? posts : site,
+    )
   })
 }
 
@@ -84,9 +105,8 @@ export async function securityHeadersMiddleware(config: MpaConfig) {
  * 3. tells the route its language, from the address alone (`pathLanguage`), and whether the
  *    newsletter is on, as `newsletter()` says. It is required, so a
  *    caller cannot leave the status out by accident: the website starts through
- *    {@link newsletterPageMiddleware}, and where analytics go, if anywhere. A browser's `GET` of a
- *    page while the newsletter is on also gets a fresh form ticket from the API
- *    (`State.formTicket`), none when the call fails;
+ *    {@link newsletterPageMiddleware}, and where analytics go, if anywhere. A browser's `GET` of a page while the newsletter is
+ *    on asks for a fresh form ticket, unless a recent failure has paused ticket requests;
  * 4. answers a form it cannot read with the status `readFormBody` names (413, 408 or 400);
  * 5. answers any other error, the 404 of an unknown address included, with the error page inside
  *    the site's frame (`error-page.tsx`);
@@ -107,6 +127,7 @@ export function pageMiddleware(
   fetch: typeof globalThis.fetch,
   newsletter: () => boolean,
 ) {
+  let retryTicketsAt = 0
   const crossSiteRefusal = createSameOriginCheck({
     expectedOrigin: config.webAppOrigin,
     requireSessionCookie: false,
@@ -144,10 +165,12 @@ export function pageMiddleware(
       fetch,
     })
     ctx.state.newsletter = newsletter()
-    if (ctx.state.newsletter && isPageView(ctx.req)) {
+    if (ctx.state.newsletter && isPageView(ctx.req) && Date.now() >= retryTicketsAt) {
       ctx.state.formTicket = await formTicket(ctx.state.api)
+      if (!ctx.state.formTicket) retryTicketsAt = Date.now() + 5_000
     }
     ctx.state.analytics = config.analytics
+    ctx.state.botCheckSiteKey = config.botCheckSiteKey
     let response: Response
     try {
       response = await ctx.next()
@@ -196,7 +219,7 @@ function isPageView(request: Request): boolean {
 
 function withPageHeaders(response: Response, pathname: string): Response {
   const headers = new Headers(response.headers)
-  if (NO_STORE_PATHS.includes(pathLanguage(pathname).path)) {
+  if (NO_STORE_PATHS.includes(pathLanguage(pathname.replace(/\/+$/, ``) || `/`).path)) {
     headers.set("cache-control", "no-store")
   } else if (headers.get("content-type")?.startsWith("text/html")) {
     headers.set("cache-control", "no-cache")
@@ -237,11 +260,10 @@ export const UNVERSIONED_FILE_CACHE = "public, max-age=3600"
  * carries no build id.
  *
  * `staticFiles` sends a file as immutable for a year when its address carries the build id
- * (`?__v=`, which the renderer adds to every `<img>`) or a hashed name (`/assets/`). Any other
- * file, such as a font
- * the stylesheet names or the Open Graph image a crawler fetches, it sends as never to be stored,
- * so every page view downloads it again. Such a file can change in the next deploy under the same
- * address, so it must not be immutable: a browser keeps it for {@link UNVERSIONED_FILE_CACHE} and
+ * (`?__v=`, which the renderer adds to every `<img>`, the font preloads, the Open Graph image and,
+ * at build time, the stylesheet's fonts) or a hashed name (`/assets/`). Any other file, such as the
+ * favicon, it sends as never to be stored, so every page view downloads it again. Such a file can
+ * change in the next deploy under the same address, so it must not be immutable: a browser keeps it for {@link UNVERSIONED_FILE_CACHE} and
  * then revalidates it with its ETag. In development Vite serves the files and this rule does not
  * apply.
  */

@@ -4,7 +4,7 @@ import { Redirect, useLocation } from "wouter-preact"
 import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { ProjectsScreen } from "@ui/projects-screen.tsx"
-import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { projectPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { engineProjectsStore as store } from "../state/engine-projects.ts"
 import { sessionState } from "../state/session.ts"
 

@@ -13,7 +13,7 @@ import { type } from "arktype"
 import { buildPostgresOptions, parsePostgresEnv } from "@spy4x/server/db"
 import { exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { postgresEnv } from "../../libs/server/db/postgres-env.ts"
 import { WebsiteNumbers } from "../../apps/mpa/numbers.ts"
 import { isRepo, OLD_REPO, REPO } from "../../libs/domain/engine/machine-names.ts"
 

@@ -1,4 +1,4 @@
-import { FORM_ACTIONS } from "@ui/progressive.tsx"
+import { FORM_ACTIONS } from "@ui/shell/progressive.tsx"
 import { sitemapXml } from "@spy4x/platform/universal/seo"
 import { blogPages } from "../blog.ts"
 import { SITE_PAGES } from "../pages.ts"

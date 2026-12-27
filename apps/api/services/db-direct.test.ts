@@ -1,12 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import {
-  createHostSql,
-  directDbEnv,
-  HOST_LOCK_POOL_MAX,
-  listenPostgresEnv,
-  postgresEnv,
-} from "./db-direct.ts"
+import { createHostSql, directDbEnv, HOST_LOCK_POOL_MAX, listenPostgresEnv } from "./db-direct.ts"
+import { postgresEnv } from "../../../libs/server/db/postgres-env.ts"
 
 const POOLED = {
   DB_HOST: "example-pgbouncer",

@@ -1,4 +1,4 @@
-import { Hono, type MiddlewareHandler } from "hono"
+import { type Env, Hono, type MiddlewareHandler } from "hono"
 import type postgres from "postgres"
 import { isUuid } from "@spy4x/platform/universal/uuid"
 import {
@@ -13,6 +13,7 @@ import {
   readPublicPhotoFile,
   readTrackingTarget,
 } from "@server/catalog/public-catalog.ts"
+import type { CatalogSetup } from "@server/catalog/setup.ts"
 import { trackingLocation, type TrackingSetup, type UmamiLinks } from "@server/catalog/tracking.ts"
 import { errorResponse } from "../services/error-response.ts"
 
@@ -85,6 +86,19 @@ export function createPublicCatalogRoute(
         },
       })
     })
+}
+
+/**
+ * Mounts the public catalog at `/catalog` on `app`, only while the catalog is on: off, every
+ * catalog path answers the app's 404 and `makeReads` is never called. `limit` is the route's.
+ */
+export function mountPublicCatalogRoute<E extends Env>(
+  app: Hono<E>,
+  setup: Pick<CatalogSetup, `on`>,
+  makeReads: () => PublicCatalogReads,
+  limit?: MiddlewareHandler,
+): void {
+  if (setup.on) app.route(`/catalog`, createPublicCatalogRoute(makeReads(), limit))
 }
 
 /** The reads over the app's database and file store. */

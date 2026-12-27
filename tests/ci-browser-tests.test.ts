@@ -16,13 +16,13 @@
  * and no push cancels it.
  * `docs/browser-tests.md` and `docs/woodpecker-ci-setup.md` name the specs of the set. Lighthouse
  * measures in a stage of its own, with no other step of its workflow beside it. A pull request runs
- * it only when it changes a file the website is built from (#821); the nightly run and a tag always
+ * it only when it changes a file the website is built from; the nightly run and a tag always
  * run it, and the e2e steps run whether it ran or not. A pull request measures only the quick pages
  * (spy4x/seed#876). A pull request builds images whose Dockerfile or shared inputs change.
  * Main builds the deployed images, the nightly run builds Node and Bun, and tags build both.
  * A pull request titled
  * `[WIP]` runs only `check` and `secrets` (`.woodpecker/wip.yml`), and removing
- * `[WIP]` from the title (`pull_request_metadata`) runs the same steps as a pull request (#81), in
+ * `[WIP]` from the title (`pull_request_metadata`) runs the same steps as a pull request, in
  * both workflows. A release waits for both (`.woodpecker/release.yml`).
  */
 
@@ -34,7 +34,7 @@ import { SMOKE_FLAG, SMOKE_SPECS } from "../infra/scripts/e2e-local-plan.ts"
 const ROOT = new URL("../", import.meta.url)
 const read = (path: string) => Deno.readTextFile(fromFileUrl(new URL(path, ROOT)))
 // Each attempt has its own deadline: a stalled download never exits, so without one the retries
-// never run and the step hangs until the pipeline's limit (#1130).
+// never run and the step hangs until the pipeline's limit.
 const threeAttempts = (command: string) => {
   const attempt = `timeout 300 ${command}`
   return `${attempt} || { sleep 10; ${attempt}; } || { sleep 30; ${attempt}; }`

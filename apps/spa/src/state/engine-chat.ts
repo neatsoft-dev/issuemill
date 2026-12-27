@@ -22,7 +22,7 @@ import { apiFetch } from "./api.ts"
 import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
 import { READ_KEYS } from "./read-keys.ts"
 import type { ChatImageDraft } from "@ui/chat-screen.tsx"
-import type { Message } from "@ui/message.ts"
+import type { Message } from "@ui/shell/message.ts"
 
 /** The API path of one chat. */
 export const engineChatPath = (id: string): string => `/api/engine/chats/${encodeURIComponent(id)}`

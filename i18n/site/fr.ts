@@ -35,6 +35,9 @@ export default {
     "other": "· {count} min de lecture",
   },
   "Blog.morePosts": "Plus d’articles",
+  "Blog.comments": "Commentaires",
+  "Blog.commentByNobody": "Un lecteur",
+  "Blog.writeComment": "Écrire un commentaire",
   "Blog.name": "Blog de {site}",
   "Blog.newsLead":
     "Un e-mail court quand un nouvel article sort ou qu’une nouveauté est livrée. Une confirmation par e-mail, un désabonnement en un clic.",
@@ -55,6 +58,7 @@ export default {
   "NewsletterForm.email": "Adresse e-mail",
   "NewsletterForm.placeholder": "vous@exemple.fr",
   "NewsletterForm.submit": "S’abonner",
+  "NewsletterForm.honeypot": "Laissez ce champ vide",
   "NewsletterOff.lead": "Pour savoir quand {site} évolue, suivez ses versions sur GitHub.",
   "NewsletterOff.leadClosed": "Pour savoir quand {site} évolue, écrivez-moi.",
   "NewsletterOff.notice":
@@ -62,6 +66,8 @@ export default {
   "NewsletterOff.noticeTitle": "La newsletter est désactivée",
   "NewsletterOff.releases": "Versions sur GitHub",
   "NewsletterOff.title": "La newsletter de {site}",
+  "NewsletterOff.signupUnavailable":
+    "L’inscription est temporairement indisponible. Veuillez réessayer dans une minute.",
   "NewsletterPage.about": "À propos de la newsletter",
   "NewsletterPage.description":
     "Confirmez ou mettez fin à votre abonnement à la newsletter de {site}.",
@@ -126,6 +132,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "Cet appareil",
   "PostFigure.OfflineSyncDemo.fallback":
     "Hors ligne, une nouvelle note est enregistrée sur l’appareil et marquée « En attente de synchro ». Quand le réseau revient, la file part vers le serveur dans l’ordre où elle a été écrite.",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "Affiché hors ligne, avec une note en attente de synchro. Activez JavaScript pour l’essayer vous-même.",
   "PostFigure.OfflineSyncDemo.full": "Assez de notes pour la démo.",
   "PostFigure.OfflineSyncDemo.lead": "Écrivez une note hors ligne, puis rallumez le réseau.",
   "PostFigure.OfflineSyncDemo.network": "Réseau",
@@ -216,6 +224,11 @@ export default {
     "Nous vous avons envoyé un lien pour confirmer votre abonnement. Il reste valable trois jours.",
   "SubscribeForm.sentTitle": "Consultez votre boîte de réception",
   "SubscribeForm.submit": "S’abonner",
+  "SubscribeForm.botCheckHandoff":
+    "Encore une étape. Une fois la vérification ci-dessous réussie, cette page envoie votre inscription automatiquement. Si rien ne se passe, appuyez sur le bouton S’abonner.",
+  "SubscribeForm.botCheckRefused": "Confirmez que vous êtes une personne, puis réessayez.",
+  "SubscribeForm.botCheckNoScript":
+    "La vérification anti-robot a besoin de JavaScript. Activez-le dans votre navigateur pour vous abonner.",
   "SubscribeForm.title": "Recevez les nouvelles par e-mail",
   "SubscriptionConfirm.askAgain": "Demander un nouveau lien",
   "SubscriptionConfirm.confirming": "Confirmation…",

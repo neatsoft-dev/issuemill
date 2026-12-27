@@ -1,14 +1,15 @@
 /**
  * What `deno task compose up -d` decides before and after it starts the whole project, so a deploy
- * does not leave the product down. Four things went wrong on a live server, each with the website
- * left in `Created`, and in the first three the API and the SPA too:
+ * does not leave the product down. Three things went wrong on a live server, each with the API,
+ * the SPA and the website left in `Created`:
  *
  * - a host port the project publishes was held by another project's container;
  * - an optional service (Grafana) could not start, and Compose had not started the product yet;
  * - the project's network had to be recreated, and the containers Compose only restarted came
- *   back on it without their service names (`db`, `kv`);
- * - the API stopped once while starting, and Compose gave up on the website that waits for it,
- *   although Docker restarted the API seconds later.
+ *   back on it without their service names (`db`, `kv`).
+ *
+ * After the start it reads each container's health, so an API that runs but fails its health check
+ * fails the start too.
  *
  * Everything here is a pure function over what Compose prints; `compose.ts` asks the engine.
  * Every parser returns `undefined` for output it does not understand (another Compose version,
@@ -20,12 +21,15 @@
 /**
  * The services that serve requests. `deno task compose up -d` starts these first (Compose adds
  * what they depend on), then the rest, so a monitoring container or a console that cannot start
- * never leaves these stopped. Every service that is not named here is optional; `mpa` and
- * `admin` are started only when their profile is on.
+ * never leaves these stopped. Every service that is not named here is optional; `garage` (the
+ * file store), `mpa` and `admin` are started only when their profile is on. The API's health
+ * check fails while the file store is down, so `garage` starts here, not after.
  */
 export const PRODUCT_SERVICES: readonly string[] = [
   `db`,
+  `pgbouncer`,
   `kv`,
+  `garage`,
   `migrate`,
   `api`,
   `worker`,
@@ -33,6 +37,9 @@ export const PRODUCT_SERVICES: readonly string[] = [
   `mpa`,
   `admin`,
 ]
+
+/** The pages people open. A failed product start still starts those of them that are not up. */
+export const FRONT_SERVICES: readonly string[] = [`spa`, `mpa`, `admin`]
 
 /** The only flags a staged start understands; anything else runs as one command, as before. */
 const STAGED_FLAGS = [`-d`, `--detach`, `--build`, `--remove-orphans`]
@@ -136,9 +143,9 @@ export interface ProjectContainer {
   service: string
   /** `running`, `created`, `exited`, `restarting` and so on. */
   state: string
-  /** `healthy`, `starting`, `unhealthy`, or empty for a service with no healthcheck. */
-  health: string
   exitCode: number
+  /** `healthy`, `unhealthy` or `starting`; `` when the service has no health check. */
+  health: string
   /** The host ports it publishes. */
   ports: number[]
 }
@@ -167,8 +174,8 @@ export function parseContainers(psOutput: string | undefined): ProjectContainer[
       return {
         service: row.Service,
         state: row.State,
-        health: String(row.Health ?? ``),
         exitCode: Number(row.ExitCode ?? 0),
+        health: typeof row.Health === `string` ? row.Health : ``,
         // deno-lint-ignore no-explicit-any
         ports: publishers.map((publisher: any) => Number(publisher?.PublishedPort)).filter((
           port,
@@ -227,19 +234,32 @@ export function networksToRecreate(dryRunOutput: string): string[] {
 }
 
 /**
- * The services of `started` that are not up after a start: no container, one that is neither
- * running nor finished with exit code 0 (the one-shot `migrate`), or one that runs while its
- * healthcheck says `starting` or `unhealthy`.
+ * The services of `started` that are not up after a start: no container, or one that is not
+ * running, or a running one whose health check has not passed (`api (unhealthy)`,
+ * `api (starting)`). A service with no health check is up when it runs. Exit code 0 counts as up
+ * for `migrate` and for any service outside `PRODUCT_SERVICES` (one-shots such as `sourcemaps` are
+ * among them); any other product service that exited is not up.
  */
 export function servicesNotUp(started: string[], containers: ProjectContainer[]): string[] {
   return started.flatMap((service) => {
     const own = containers.filter((container) => container.service === service)
     if (own.length === 0) return [`${service} (no container)`]
-    for (const { state, health, exitCode } of own) {
-      if (state === `running`) {
-        if (health === `starting` || health === `unhealthy`) return [`${service} (${health})`]
-      } else if (state !== `exited` || exitCode !== 0) return [`${service} (${state})`]
-    }
-    return []
+    const mayExit = service === `migrate` || !PRODUCT_SERVICES.includes(service)
+    const down = own.find((container) =>
+      container.state === `running`
+        ? container.health !== `` && container.health !== `healthy`
+        : !(mayExit && container.state === `exited` && container.exitCode === 0)
+    )
+    return down ? [`${service} (${down.state === `running` ? down.health : down.state})`] : []
   })
+}
+
+/** The services of `services` with a running container whose health check is still `starting`. */
+export function servicesStarting(services: string[], containers: ProjectContainer[]): string[] {
+  return services.filter((service) =>
+    containers.some((container) =>
+      container.service === service && container.state === `running` &&
+      container.health === `starting`
+    )
+  )
 }

@@ -2,6 +2,7 @@ import { isSkipped } from "./skipped-paths.ts"
 
 const sourceRoots = [
   "apps",
+  "bench",
   "docs/screenshots",
   "e2e",
   "i18n",

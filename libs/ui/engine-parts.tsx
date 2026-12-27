@@ -25,7 +25,7 @@ import {
   usdMicros,
   waitingBadge,
 } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import { dayAwareTime } from "./now-text.ts"
 
 /** The engine page whose saved copy {@link OfflineCopy} warns about. */

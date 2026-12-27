@@ -9,7 +9,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { API_TOKENS_MAX, ApiTokenAccess } from "@domain/api-tokens"
 import { API_TOKEN_CREATED_MAIL_JOB } from "@server/jobs/api-token-mail.ts"
 import { AuthAuditEventType, UserMFAStatus, UserRole } from "@domain/identity"
-import { APPROVAL_FIELDS } from "@ui/approval-screen.tsx"
+import { APPROVAL_FIELDS } from "@ui/auth/approval-screen.tsx"
 import {
   type App,
   buildApp,

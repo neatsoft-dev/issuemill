@@ -37,7 +37,7 @@ import {
   type TimeLost,
 } from "@domain/engine"
 import { duration, KIND_ORDER, kindName, usd, usdMicros } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import {
   LINK,
   OfflineCopy,
@@ -46,7 +46,7 @@ import {
   SpentToday,
   unbroken,
 } from "./engine-parts.tsx"
-import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
+import { type Navigate, RINGMASTER_PATHS } from "./shell/progressive.tsx"
 import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
 
 /** One hue for every bar: each list ranks one measure, so a colour per rank would say nothing. */

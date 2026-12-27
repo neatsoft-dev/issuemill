@@ -36,6 +36,9 @@ export default {
     "other": "· {count} мин чтения",
   },
   "Blog.morePosts": "Ещё посты",
+  "Blog.comments": "Комментарии",
+  "Blog.commentByNobody": "Читатель",
+  "Blog.writeComment": "Написать комментарий",
   "Blog.name": "Блог {site}",
   "Blog.newsLead":
     "Короткое письмо, когда выходит новый пост или что-то запускается. Подписка подтверждается один раз по почте, отписаться можно в один клик.",
@@ -56,6 +59,7 @@ export default {
   "NewsletterForm.email": "Почта",
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "Подписаться",
+  "NewsletterForm.honeypot": "Оставьте это поле пустым",
   "NewsletterOff.lead": "Чтобы узнавать об изменениях в {site}, следите за релизами на GitHub.",
   "NewsletterOff.leadClosed": "Чтобы узнавать об изменениях в {site}, напишите мне.",
   "NewsletterOff.notice":
@@ -63,6 +67,8 @@ export default {
   "NewsletterOff.noticeTitle": "Рассылка выключена",
   "NewsletterOff.releases": "Релизы на GitHub",
   "NewsletterOff.title": "Рассылка {site}",
+  "NewsletterOff.signupUnavailable":
+    "Подписка временно недоступна. Попробуйте ещё раз через минуту.",
   "NewsletterPage.about": "О рассылке",
   "NewsletterPage.description": "Подтвердите или отмените подписку на рассылку {site}.",
   "NewsletterPage.heading": "Получайте короткое письмо, когда у {site} появляются новости",
@@ -124,6 +130,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "Это устройство",
   "PostFigure.OfflineSyncDemo.fallback":
     "Без сети новая заметка сохраняется на устройстве с пометкой «Ждёт синхронизации». Когда сеть возвращается, очередь уходит на сервер в том порядке, в каком её писали.",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "Показано без сети, одна заметка ждёт синхронизации. Включите JavaScript, чтобы попробовать самому.",
   "PostFigure.OfflineSyncDemo.full": "Для демо заметок хватит.",
   "PostFigure.OfflineSyncDemo.lead": "Напишите заметку офлайн, потом снова включите сеть.",
   "PostFigure.OfflineSyncDemo.network": "Сеть",
@@ -210,6 +218,11 @@ export default {
     "Мы отправили ссылку для подтверждения подписки. Она действует три дня.",
   "SubscribeForm.sentTitle": "Проверьте почту",
   "SubscribeForm.submit": "Подписаться",
+  "SubscribeForm.botCheckHandoff":
+    "Ещё один шаг: когда проверка ниже будет пройдена, страница сама отправит вашу подписку. Если ничего не произойдёт, нажмите «Подписаться».",
+  "SubscribeForm.botCheckRefused": "Подтвердите, что вы человек, и попробуйте ещё раз.",
+  "SubscribeForm.botCheckNoScript":
+    "Для проверки на робота нужен JavaScript. Включите его в браузере, чтобы подписаться.",
   "SubscribeForm.title": "Новости на почту",
   "SubscriptionConfirm.askAgain": "Получить новую ссылку",
   "SubscriptionConfirm.confirming": "Подтверждаем…",

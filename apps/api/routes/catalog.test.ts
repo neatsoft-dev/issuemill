@@ -1,7 +1,13 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { Hono } from "hono"
 import type { PublicCatalogResponse } from "@domain/catalog"
-import { createPublicCatalogRoute, type PublicCatalogReads } from "./catalog.ts"
+import { CATALOG_OFF, type CatalogSetup } from "@server/catalog/setup.ts"
+import {
+  createPublicCatalogRoute,
+  mountPublicCatalogRoute,
+  type PublicCatalogReads,
+} from "./catalog.ts"
 import { createKvStore } from "@spy4x/platform/rate-limit"
 import {
   createPublicReadRateLimit,
@@ -117,5 +123,30 @@ describe(`public catalog read limit`, () => {
       expect(Number(refused.headers.get(`retry-after`))).toBeGreaterThan(0)
     }
     expect((await from(`192.0.2.2`, paths[3])).status).toBe(200)
+  })
+})
+
+describe(`public catalog switch`, () => {
+  /** The API's path prefix with the public catalog mounted as `setup` says. */
+  function apiApp(setup: CatalogSetup) {
+    let built = 0
+    const api = new Hono().basePath(`/api`)
+    mountPublicCatalogRoute(api, setup, () => (built++, app().reads))
+    return { api, built: () => built }
+  }
+
+  it(`answers 404 on the catalog's routes with the catalog off, and builds no reads`, async () => {
+    const { api, built } = apiApp(CATALOG_OFF)
+    expect((await api.request(`/api/catalog`)).status).toBe(404)
+    expect((await api.request(`/api/catalog/photos/${PHOTO}/480.webp`)).status).toBe(404)
+    expect(built()).toBe(0)
+  })
+
+  it(`mounts the catalog's routes at /api/catalog with the catalog on`, async () => {
+    const { api } = apiApp({ ...CATALOG_OFF, on: true })
+    const response = await api.request(`/api/catalog`)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(catalog)
+    expect((await api.request(`/api/catalog/photos/${PHOTO}/480.webp`)).status).toBe(200)
   })
 })

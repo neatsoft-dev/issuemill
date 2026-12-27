@@ -1,14 +1,15 @@
 /// <reference lib="deno.ns" />
 /**
- * The deploy's staging: files go to `<PATH_ON_SERVER>.next`, the images are built and the database
- * is migrated from there, and only then does the switch copy them into the live folder.
+ * The deploy's staging: files go to `<PATH_ON_SERVER>.next`, the images are built, the migration
+ * history is checked and the database is migrated from there, and only then does the switch copy
+ * them into the live folder.
  */
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { fromFileUrl, join } from "@std/path"
 import { walk } from "@std/fs/walk"
 import { shellQuote } from "@spy4x/platform/universal/shell"
-import { type DeployStep, planDeploy } from "./deploy.ts"
+import { type DeployStep, parseDeployArgs, planDeploy, runSteps } from "./deploy.ts"
 import {
   DID_NOT_FINISH,
   DISPATCHER,
@@ -22,6 +23,7 @@ import {
 
 const ROOT = fromFileUrl(new URL(`../../`, import.meta.url))
 const ENV_FILE = `infra/envs/.env.home`
+const COMMIT = `0123456789abcdef0123456789abcdef01234567`
 const DENO = `PATH="$HOME/.deno/bin:$PATH" deno`
 
 /** The planned step with `label`. */
@@ -51,6 +53,37 @@ Deno.test(`every way to write the app's directory gives one live folder and a st
       `(cd '${live}' && ${DENO} task compose up -d) && ` +
         `cd '${live}.next' && sh infra/scripts/deploy-hold.sh started`,
     )
+  }
+})
+
+Deno.test("a refused rollback stops after the staged migration check, before switching or starting", async () => {
+  const steps = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "~/it's here" }, ENV_FILE)
+  const ran: string[] = []
+  const code = await runSteps(steps, ({ label }) => {
+    ran.push(label)
+    return Promise.resolve(label === "Checking migrations" ? 3 : 0)
+  })
+  expect(code).toBe(3)
+  expect(ran.slice(2)).toEqual(["Building the app", "Checking migrations"])
+  const check = step(steps, "Checking migrations").args[2]
+  expect(check).toContain(shellQuote("it's here/.volumes/postgres19"))
+  expect(check).toContain(shellQuote("it's here/.volumes/postgres18"))
+  expect(check).toContain("--existing-data")
+  expect(check).toContain(
+    `cd ${shellQuote("it's here.next")} && ${DENO} task compose check-migrations`,
+  )
+})
+
+Deno.test("only an explicit reviewed rollback approves both the check and the start", () => {
+  const flag = "--allow-missing-migrations"
+  expect(() => parseDeployArgs([flag + "=true"])).toThrow("Unknown option")
+  expect(parseDeployArgs([flag, ENV_FILE])).toMatchObject({ allowMissing: true })
+  const values = { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app", MIGRATION_ROLLBACK: "reviewed" }
+  const approved = planDeploy(values, ENV_FILE, COMMIT, true)
+  const normal = planDeploy(values, ENV_FILE)
+  for (const label of ["Checking migrations", "Migrating the database", "Starting the app"]) {
+    expect(step(approved, label).args[2]).toContain(flag)
+    expect(step(normal, label).args[2]).not.toContain(flag)
   }
 })
 
@@ -185,7 +218,8 @@ async function deploy(
     await write(`repo/infra/envs/.env.example`, `ENV=dev\n`)
     await write(
       `repo/infra/envs/.env.prod`,
-      `ENV=prod\nSSH_TO_SERVER=h\nPATH_ON_SERVER=~/my app\nNEW=1\n`,
+      `ENV=prod\nSSH_TO_SERVER=h\nPATH_ON_SERVER=~/my app\nNEW=1\n` +
+        `PROXY_HTTPS_HOST_PORT=443\nPROXY_HTTP_HOST_PORT=80\n`,
     )
     await write(`repo/infra/scripts/deploy-units.sh`, `echo units >>"$SERVER/tasks"\n`)
     await write(`repo/apps/api/main.ts`, `new\n`)
@@ -281,13 +315,14 @@ async function deploy(
 }
 
 const BUILD = `my app.next: task compose build`
+const CHECK = `my app.next: task compose check-migrations --existing-data`
 const MIGRATE = `my app.next: task deploy:migrate ../my app`
 const START = `my app: task compose up -d`
 
 Deno.test(`a deploy replaces the live code and env file, and keeps what only the server has`, async () => {
   await deploy(`nothing fails`, async ({ code, output, tasks, live, before }) => {
     expect(code, output).toBe(0)
-    expect(tasks).toEqual([BUILD, MIGRATE, START, `units`])
+    expect(tasks).toEqual([BUILD, CHECK, MIGRATE, START, `units`])
     const after = await snapshot(live)
     const content = (path: string) => after[path]?.split(` `).slice(2).join(` `)
     expect(content(`/apps/api/main.ts`)).toBe(`new\n`)
@@ -323,7 +358,7 @@ Deno.test(`a failed build leaves the live folder as it was, and nothing after it
 Deno.test(`a failed migration leaves the live folder as it was, and nothing after it runs`, async () => {
   await deploy(`deploy:migrate`, async ({ code, output, tasks, live, before }) => {
     expect(await snapshot(live)).toEqual(before)
-    expect(tasks).toEqual([BUILD, MIGRATE])
+    expect(tasks).toEqual([BUILD, CHECK, MIGRATE])
     expect(code, output).toBe(3)
     expect(output).toContain(`Migrating the database failed`)
   })
@@ -425,7 +460,7 @@ Deno.test(`a server whose engine is not linked from the live folder gets no file
 Deno.test(`a state folder that cannot be written stops the deploy before the migration`, async () => {
   await deploy(`nothing fails`, async ({ code, output, tasks, live, before }) => {
     expect(code, output).not.toBe(0)
-    expect(tasks).toEqual([BUILD])
+    expect(tasks).toEqual([BUILD, CHECK])
     expect(await snapshot(live)).toEqual(before)
   }, { unwritable: true })
 })
@@ -435,7 +470,7 @@ for (const signal of [`SIGTERM`, `SIGINT`, `SIGHUP`] as const) {
     await deploy(`nothing fails`, ({ code, output, tasks, state }) => {
       expect(state).toEqual(heldOnly(DID_NOT_FINISH))
       expect(code, output).not.toBe(0)
-      expect(tasks).toEqual([BUILD, MIGRATE])
+      expect(tasks).toEqual([BUILD, CHECK, MIGRATE])
     }, { signal, env: { VERBS: `migrating` } })
   })
 }

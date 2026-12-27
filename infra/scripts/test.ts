@@ -30,9 +30,9 @@ export interface TestGroup {
 // These files share a group without --parallel so their DOM heaps never peak together.
 // Other groups can overlap them. Only TIMING_SENSITIVE needs the whole runner.
 const LARGE_DOM_FILES = [
-  `libs/ui/groups.test.tsx`,
+  `libs/ui/groups/groups.test.tsx`,
   `apps/spa/src/views/GroupEditorView.test.tsx`,
-  `libs/ui/preferences.test.tsx`,
+  `libs/ui/profile/preferences.test.tsx`,
   `libs/ui/limits-screen.test.tsx`,
 ]
 
@@ -65,9 +65,9 @@ export const GROUPS: TestGroup[] = [
       `apps/admin/src`,
       `apps/worker`,
       `apps/healthcheck.test.ts`,
-      `bench`,
       `libs`,
       `e2e/fixtures`,
+      `docs/screenshots`,
     ],
     ignore: [
       ...TIMING_SENSITIVE,
@@ -96,6 +96,11 @@ export const GROUPS: TestGroup[] = [
       `apps/api/services/cache.test.ts`,
       `apps/api/services/config.test.ts`,
     ],
+  },
+  // Starts processes and stops them with `Deno.kill`.
+  {
+    flags: [...APP_FLAGS, `--allow-write`, `--allow-run`],
+    paths: [`bench`],
   },
   { flags: APP_FLAGS, paths: LARGE_DOM_FILES, oneFileAtATime: true },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
@@ -166,7 +171,7 @@ export const GROUPS: TestGroup[] = [
     ignore: [`apps/mpa/changelog-start.test.ts`],
   },
   {
-    flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
+    flags: [`--allow-env=GIT_DIR`, `--allow-read`, `--allow-write`, `--allow-run=git`],
     paths: [`apps/mpa/changelog-start.test.ts`],
   },
   // The rescue of a run's unpushed work pushes with real git in a temporary home, the close-out
@@ -253,8 +258,58 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=.`, `--allow-run=git`],
     paths: [`tests/private-names.test.ts`],
   },
+  // The repository rules below read the code, the pipelines, the compose files and the docs.
   {
-    flags: [`--allow-read=infra/compose,apps/worker/+main.ts`],
+    flags: [
+      `--allow-read=apps,libs,e2e,docs,deno.jsonc,Dockerfile.base,.dockerignore,.gitignore,infra/deploy/include.txt,infra/compose,infra/configs/garage.toml,infra/postgres,infra/envs/.env.example,infra/scripts/e2e-local.sh,infra/configs/glitchtip-db.sql,infra/agents,.woodpecker,tests,playwright.config.ts`,
+    ],
+    paths: [
+      `tests/api-operation-budget.test.ts`,
+      `tests/brand-fonts.test.ts`,
+      `tests/compose-assetlinks.test.ts`,
+      `tests/console-calls.test.ts`,
+      `tests/layer-boundary.test.ts`,
+      `tests/native-apps.test.ts`,
+      `tests/nginx-cache.test.ts`,
+      `tests/realtime-listeners.test.ts`,
+      `tests/tasks-doc.test.ts`,
+      `tests/ui-arrows.test.ts`,
+    ],
+  },
+  {
+    flags: [`--allow-read=infra/compose,infra/configs,tests`, `--allow-write=tests`],
+    paths: [`tests/compose-settings.test.ts`],
+  },
+  // Runs the key commands of docs/deploy.md in a real `sh`.
+  {
+    flags: [`--allow-read=docs/deploy.md,tests`, `--allow-write=tests`, `--allow-run=sh`],
+    paths: [`tests/deploy-keys.test.ts`],
+  },
+  { flags: [`--allow-read=.`], paths: [`tests/deploy-list.test.ts`] },
+  {
+    flags: [`--allow-read=.`, `--allow-run=git`],
+    paths: [`tests/no-lib-back-imports.test.ts`, `tests/deno-version.test.ts`],
+  },
+  // Each starts child `deno` processes.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno`],
+    paths: [
+      `tests/test-locks.test.ts`,
+      `tests/root-tasks.test.ts`,
+      `tests/worker-demo-admins.test.ts`,
+    ],
+  },
+  {
+    flags: [
+      `--allow-read=.woodpecker,infra/backup,infra/compose/compose.shared.yml,infra/scripts/e2e-local.sh,tests`,
+      `--allow-write=tests`,
+      `--allow-run=bash`,
+    ],
+    paths: [`tests/backup-files.test.ts`, `tests/runtimes-smoke.test.ts`],
+  },
+  { flags: [], paths: [`tests/stack-database.test.ts`] },
+  {
+    flags: [`--allow-read=infra/compose,infra/configs/garage.toml,apps/worker/+main.ts`],
     paths: [
       `tests/compose-migrate.test.ts`,
       `tests/compose-mpa.test.ts`,
@@ -290,12 +345,6 @@ export const GROUPS: TestGroup[] = [
     ],
   },
   // Starts the browser tests' proxy between two servers of its own.
-  {
-    flags: [
-      `--allow-read=apps/android/capacitor.config.json,apps/ios/capacitor.config.json,apps/ios/ios/App/App/Info.plist`,
-    ],
-    paths: [`tests/ios-app.test.ts`],
-  },
   {
     flags: [`--allow-net=127.0.0.1`, `--allow-read`, `--allow-run=deno`],
     paths: [`tests/e2e-proxy.test.ts`],
@@ -351,7 +400,31 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-read-paths.test.ts`,
       `infra/scripts/engine-gh-shim.test.ts`,
       `infra/scripts/engine-account-shim.test.ts`,
+      `infra/scripts/blog-social.test.ts`,
+      `infra/scripts/check.test.ts`,
+      `infra/scripts/compose-ask.test.ts`,
+      `infra/scripts/oauth-callback.test.ts`,
+      `infra/scripts/youtube-sign-in.test.ts`,
     ],
+  },
+  // Open the sign-in scripts' callback on a loopback port and come back to it as the browser does.
+  {
+    flags: [`--allow-net=127.0.0.1`],
+    paths: [`infra/scripts/oauth-callback.test.ts`, `infra/scripts/youtube-sign-in.test.ts`],
+  },
+  // Runs `sleep` as a command that misses its deadline, `printenv` to read what a command got.
+  {
+    flags: [`--allow-run=sleep,printenv`],
+    paths: [`infra/scripts/compose-ask.test.ts`],
+  },
+  // Runs `deno task blog:social`, which grants its own permissions.
+  {
+    flags: [`--allow-run=deno`],
+    paths: [`infra/scripts/blog-social.test.ts`],
+  },
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno`],
+    paths: [`infra/scripts/check.test.ts`],
   },
   // The issue task's test reads deno.jsonc's tasks and runs the task's main, which writes the
   // body's scan to a temporary folder of /tmp.
@@ -507,9 +580,15 @@ export const GROUPS: TestGroup[] = [
   // Reads every file git tracks, for the product's old name.
   { flags: [`--allow-read=.`, `--allow-run=git`], paths: [`tests/no-old-name.test.ts`] },
   // Reads every TypeScript file git tracks, which `git ls-files` lists.
-  { flags: [`--allow-read=apps,libs,e2e`], paths: [`tests/no-issue-numbers-in-comments.test.ts`] },
+  {
+    flags: [`--allow-read=apps,libs,e2e,tests,playwright.config.ts`],
+    paths: [`tests/no-issue-numbers-in-comments.test.ts`],
+  },
   // Reads the list of files git tracks, for a Playwright configuration nobody listed.
-  { flags: [`--allow-read=e2e`], paths: [`tests/e2e-run-scripts.test.ts`] },
+  {
+    flags: [`--allow-read=e2e,infra/scripts/e2e-local.sh,tests/runtimes/smoke.sh`],
+    paths: [`tests/e2e-run-scripts.test.ts`],
+  },
   { flags: [`--allow-read=e2e`], paths: [`tests/e2e-spec-location.test.ts`] },
   {
     flags: [`--allow-read=.`, `--allow-env`, `--allow-sys`, `--allow-run=git`],

@@ -28,7 +28,7 @@ import {
   APPROVAL_FIELDS,
   type ApprovalDeadEndKind,
   type ApprovalError,
-} from "@ui/approval-screen.tsx"
+} from "@ui/auth/approval-screen.tsx"
 import { AUTHORIZE_PATH } from "@platform/oauth-paths.ts"
 import type { APIContext } from "../_types.ts"
 import type { AuthRateLimits } from "../middlewares/auth-rate-limits.ts"
@@ -177,7 +177,7 @@ export function createMcpOAuth(
   }
 
   /**
-   * Sends a request without a full session to sign in and come back, and stops
+   * Sends a request without a full session of the person's own to sign in and come back, and stops
    * one for credentials another account created before anything else about them is checked, so that
    * no answer tells a stranger which address they were created with.
    */
@@ -185,7 +185,7 @@ export function createMcpOAuth(
     const c = outerOf(inner)
     const auth = c.get(`auth`)
     if (
-      auth &&
+      auth && !auth.viewAs &&
       secondFactorSatisfied(auth.session.secondFactor, hasSecondFactor(auth.user))
     ) {
       const clientId = new URL(inner.req.url).searchParams.get(`client_id`) ?? ``

@@ -15,20 +15,12 @@ export interface PushOperationDependencies {
   list(query: PushListQuery): Promise<PushListResult>
 }
 
-/**
- * {@link createPushOperations} with each request dispatched on its bus. `beforeRegister` runs once
- * the payload is parsed and before the register command is sent; when it rejects, nothing is sent.
- */
+/** {@link createPushOperations} with each request dispatched on its bus. */
 export function pushOperationsOnBuses(
-  { commandBus, queryBus, beforeRegister }: OperationBuses & {
-    beforeRegister(userId: number): Promise<void>
-  },
+  { commandBus, queryBus }: OperationBuses,
 ): Operations<Actor> {
   return createPushOperations({
-    register: async (command) => {
-      await beforeRegister(command.data.actor.userId)
-      return await commandBus.execute(command)
-    },
+    register: (command) => commandBus.execute(command),
     remove: (command) => commandBus.execute(command),
     list: (query) => queryBus.execute(query),
   })

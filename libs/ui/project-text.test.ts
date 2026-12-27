@@ -2,7 +2,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { EngineQueueItem } from "@domain/engine"
-import { ENGLISH, PSEUDO } from "./i18n-testing.ts"
+import { ENGLISH, PSEUDO } from "./shell/i18n-testing.ts"
 import { leadLimitNote, queueOrder, stopAllMessage } from "./project-text.ts"
 
 const item = (issue: string, status: string): EngineQueueItem => ({

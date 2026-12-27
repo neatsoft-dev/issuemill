@@ -48,16 +48,6 @@ else
   echo "no flock: this run does not wait for other Lighthouse runs on this machine" >&2
 fi
 
-# Three free ports, one per server: the kernel picks each, and all three listeners are open at
-# once, so they differ. They close before the servers start, which leaves a short window in which
-# another program could take one; the server then fails to start and the run fails.
-read -r API_PORT MPA_PORT NGINX_PORT <<<"$(deno eval --no-config '
-  const listeners = [0, 1, 2].map(() => Deno.listen({ hostname: "127.0.0.1", port: 0 }))
-  console.log(listeners.map((listener) => listener.addr.port).join(" "))
-  for (const listener of listeners) listener.close()
-')"
-[ -n "$NGINX_PORT" ] || { echo "could not pick three free ports"; exit 1; }
-
 SCRATCH=$(mktemp -d)
 PIDS=()
 cleanup() {
@@ -85,6 +75,14 @@ wait_for() { # <name> <pid> <url>
   return 1
 }
 
+# Three free ports from the OS, all held until all are known, so they differ. Another process can
+# take one before its server binds it; then that server fails to start and wait_for says so.
+read -r API_PORT MPA_PORT NGINX_PORT < <(deno eval --no-config \
+  'const l = [0, 0, 0].map(() => Deno.listen({ hostname: "127.0.0.1", port: 0 }))
+   console.log(l.map((x) => (x.addr as Deno.NetAddr).port).join(" ")); l.forEach((x) => x.close())')
+[ -n "${NGINX_PORT:-}" ] || { echo "no free ports"; exit 1; }
+echo "api on 127.0.0.1:$API_PORT, mpa on 127.0.0.1:$MPA_PORT, nginx on 127.0.0.1:$NGINX_PORT"
+
 # The blog's pages read the API: blog-api.ts answers its public routes with the run's own fixture
 # posts ($HERE/posts/), so /blog and a post are measured with content. Every other API address
 # answers 404, and the pages render without it.
@@ -95,7 +93,7 @@ wait_for api "${PIDS[-1]}" "http://127.0.0.1:$API_PORT/api/blog/posts"
 
 # Production mode, with example hosts.
 ENV=prod DOMAIN=app.example.com MPA_DOMAIN=www.example.com API_URL="http://127.0.0.1:$API_PORT" \
-  timeout -k 5 2400 deno serve --allow-all --port "$MPA_PORT" --host 127.0.0.1 apps/mpa/dist/server.js \
+  timeout -k 5 4800 deno serve --allow-all --port "$MPA_PORT" --host 127.0.0.1 apps/mpa/dist/server.js \
   >"$SCRATCH/mpa.log" 2>&1 &
 PIDS+=($!)
 wait_for mpa "${PIDS[-1]}" "http://127.0.0.1:$MPA_PORT/health"

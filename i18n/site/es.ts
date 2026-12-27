@@ -35,6 +35,9 @@ export default {
     "other": "· {count} min de lectura",
   },
   "Blog.morePosts": "Más entradas",
+  "Blog.comments": "Comentarios",
+  "Blog.commentByNobody": "Un lector",
+  "Blog.writeComment": "Escribir un comentario",
   "Blog.name": "Blog de {site}",
   "Blog.newsLead":
     "Un correo breve cuando sale una entrada nueva o algo se lanza. Confirmas una vez por correo y te das de baja con un clic.",
@@ -55,6 +58,7 @@ export default {
   "NewsletterForm.email": "Correo electrónico",
   "NewsletterForm.placeholder": "tu@ejemplo.com",
   "NewsletterForm.submit": "Suscribirme",
+  "NewsletterForm.honeypot": "Deja este campo en blanco",
   "NewsletterOff.lead": "Para enterarte de los cambios en {site}, sigue sus versiones en GitHub.",
   "NewsletterOff.leadClosed": "Para enterarte de los cambios en {site}, escríbeme.",
   "NewsletterOff.notice":
@@ -62,6 +66,8 @@ export default {
   "NewsletterOff.noticeTitle": "El boletín está desactivado",
   "NewsletterOff.releases": "Versiones en GitHub",
   "NewsletterOff.title": "El boletín de {site}",
+  "NewsletterOff.signupUnavailable":
+    "La suscripción no está disponible temporalmente. Vuelve a intentarlo en un minuto.",
   "NewsletterPage.about": "Sobre el boletín",
   "NewsletterPage.description": "Confirma o cancela tu suscripción al boletín de {site}.",
   "NewsletterPage.heading": "Recibe un correo breve cuando {site} tenga novedades",
@@ -123,6 +129,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "Este dispositivo",
   "PostFigure.OfflineSyncDemo.fallback":
     "Sin conexión, una nota nueva se guarda en el dispositivo marcada como «Pendiente de sincronizar». Cuando vuelve la red, la cola llega al servidor en el orden en que se escribió.",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "Se muestra sin conexión, con una nota pendiente de sincronizar. Activa JavaScript para probarlo tú.",
   "PostFigure.OfflineSyncDemo.full": "Ya hay suficientes notas para la demo.",
   "PostFigure.OfflineSyncDemo.lead":
     "Escribe una nota sin conexión y luego vuelve a activar la red.",
@@ -212,6 +220,11 @@ export default {
     "Te enviamos un enlace para confirmar tu suscripción. Funciona durante tres días.",
   "SubscribeForm.sentTitle": "Revisa tu bandeja de entrada",
   "SubscribeForm.submit": "Suscribirme",
+  "SubscribeForm.botCheckHandoff":
+    "Un paso más: cuando la verificación de abajo se complete, esta página enviará tu suscripción automáticamente. Si no ocurre nada, pulsa «Suscribirme».",
+  "SubscribeForm.botCheckRefused": "Confirma que eres una persona y vuelve a intentarlo.",
+  "SubscribeForm.botCheckNoScript":
+    "La verificación anti-bots necesita JavaScript. Actívalo en tu navegador para suscribirte.",
   "SubscribeForm.title": "Recibe las novedades por correo",
   "SubscriptionConfirm.askAgain": "Pedir un enlace nuevo",
   "SubscriptionConfirm.confirming": "Confirmando…",

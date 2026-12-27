@@ -13,9 +13,9 @@ import type { ProjectListRow } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
-import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH } from "./shell/i18n-testing.ts"
 import { PROJECTS_TEXT, ProjectsScreen, type ProjectsScreenProps } from "./projects-screen.tsx"
-import { projectPath } from "./progressive.tsx"
+import { projectPath } from "./shell/progressive.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 
 const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow => ({

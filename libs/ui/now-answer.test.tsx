@@ -15,7 +15,7 @@ import { createFormatters } from "@spy4x/time/format"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
 import { savedTitle } from "./now-text.ts"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
-import { ENGLISH } from "./i18n-testing.ts"
+import { ENGLISH } from "./shell/i18n-testing.ts"
 
 /** The English of an `i18n/app` key, as the screens show it without a language set. */
 const en = (key: string) => ENGLISH.t(key)

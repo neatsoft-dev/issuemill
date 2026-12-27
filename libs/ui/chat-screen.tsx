@@ -45,9 +45,9 @@ import {
 } from "@domain/engine"
 import { AgentText, LINK, ReadFailure, ROW_LINK } from "./engine-parts.tsx"
 import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
-import { type Message, messageText } from "./message.ts"
-import type { Navigate } from "./progressive.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { type Message, messageText } from "./shell/message.ts"
+import type { Navigate } from "./shell/progressive.tsx"
 import { TextComposer } from "./text-composer.tsx"
 
 /** The question's image: the stored one's id, if any, and whether another is on its way. */

@@ -17,7 +17,7 @@ import {
   PROJECT_NEW_PATH,
   RINGMASTER_PATHS,
   SCREEN_PATHS,
-} from "./progressive.tsx"
+} from "./shell/progressive.tsx"
 
 const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
 const RU = createTranslator({ language: `ru`, catalogs: [{ source: app, translation: appRu }] })

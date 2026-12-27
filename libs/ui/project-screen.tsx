@@ -69,9 +69,14 @@ import {
   waitingTarget,
 } from "./engine-rows.tsx"
 import { AccountLabel } from "./account-label.tsx"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
-import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
+import {
+  type Navigate,
+  PROJECT_NEW_PATH,
+  RINGMASTER_PATHS,
+  ScreenForm,
+} from "./shell/progressive.tsx"
 import { LEAD_LIMIT_MAX, queueOrder, RECENT_RUNS_SHOWN } from "./project-text.ts"
 import { type QueueRelations, queueRelations } from "./project-relations.ts"
 

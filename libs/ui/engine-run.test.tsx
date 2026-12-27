@@ -36,7 +36,7 @@ import {
   stopTitle,
 } from "./engine-run-text.ts"
 import { modeName, queueStatus, runNameAt, runStatus } from "./engine-overview-text.ts"
-import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./shell/i18n-testing.ts"
 
 /** The `app` catalog's English, which the screens fall back to without a provider. */
 const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })

@@ -14,8 +14,8 @@ import { Field } from "@spy4x/preact-ui/field"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Textarea } from "@spy4x/preact-ui/input"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
-import { useAppText } from "./i18n.ts"
-import { ScreenForm } from "./progressive.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { ScreenForm } from "./shell/progressive.tsx"
 
 /** The `data-e2e` hooks of a {@link TextComposer}'s parts. */
 export interface TextComposerHooks {

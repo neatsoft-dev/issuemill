@@ -48,6 +48,7 @@ import {
 import { money, type WebsiteNumbers, websiteNumbers } from "./numbers.ts"
 import { PRICES } from "./services.ts"
 import { pageMiddleware } from "./middleware.ts"
+import { PAGE_VIEW, ticketApi } from "./page-test-kit.ts"
 import { REPOSITORY_URL, SITE_NAME, siteFormat } from "./site.tsx"
 import { ogImageAlt, type OgImageKey } from "./og-images.ts"
 import { SITE_PAGES } from "./pages.ts"
@@ -80,10 +81,9 @@ function siteWith(
   newsletter = false,
   blog = false,
   home: unknown = Home,
-  fetch: typeof globalThis.fetch = neverCalled,
 ) {
   return new App<State>()
-    .use(pageMiddleware(siteConfig, fetch, () => newsletter))
+    .use(pageMiddleware(siteConfig, newsletter ? ticketApi : neverCalled, () => newsletter))
     .use((ctx) => {
       ctx.state.blog = blog
       ctx.state.blogAddresses = new Set(
@@ -164,7 +164,7 @@ const UMAMI = {
 const withAnalytics = siteWith({ ...config, analytics: UMAMI })
 
 async function page(path: string, app = handler): Promise<{ status: number; html: string }> {
-  const response = await app(new Request(`${site}${path}`), info)
+  const response = await app(new Request(`${site}${path}`, PAGE_VIEW), info)
   return { status: response.status, html: await response.text() }
 }
 
@@ -207,6 +207,17 @@ function jsonLdGraph(html: string): Record<string, unknown>[] {
 }
 
 describe("the public website", () => {
+  // A code font that arrives after the text moves the rows of a guide's table under the reader.
+  it("loads the code font early on the home page and the guides only, in every language", async () => {
+    const loadsCodeFont = async (path: string) =>
+      /<link rel="preload" href="\/fonts\/geist-mono[^"]*"/.test((await page(path)).html)
+
+    for (const path of ["/", "/ar", "/docs/settings", "/ar/docs/settings"]) {
+      expect([path, await loadsCodeFont(path)]).toEqual([path, true])
+    }
+    expect(await loadsCodeFont("/pricing")).toBe(false)
+  })
+
   it("answers the home page with one headline, Write to me to the contact page, the quiet link for developers and its head tags, and no sign-in or source link", async () => {
     const { status, html } = await page("/")
     const hero = html.slice(html.indexOf(`id="hero"`), html.indexOf(`id="how"`))
@@ -705,17 +716,6 @@ describe("the public website", () => {
 
     expect(footer).not.toContain(`action="/subscribe"`)
     expect(footer).not.toContain(`data-e2e="footer-subscribe-email"`)
-  })
-
-  it("puts the page view's form ticket in the developers page's newsletter form", async () => {
-    const answered = siteWith(config, true, false, Home, (input) => {
-      expect(new URL(new Request(input).url).pathname).toBe("/api/subscribers/ticket")
-      return Promise.resolve(Response.json({ ticket: "page-ticket" }))
-    })
-    const view = new Request(`${site}/developers`, { headers: { accept: "text/html" } })
-    const html = await (await answered(view, info)).text()
-
-    expect(html.match(/<input[^>]*name="ticket"[^>]*value="page-ticket"/g)).toHaveLength(1)
   })
 
   it("shares each page's own Issuemill card, 1200×630 with alt text, and the home page's on a page with none", async () => {

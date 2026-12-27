@@ -37,8 +37,8 @@ import {
   API_TOKENS_MAX,
   type ApiToken,
   ApiTokenAccess,
-  type ApprovedApp,
   isApiTokenFormat,
+  type OwnApprovedApp,
 } from "@domain/api-tokens"
 import { AuthAuditEventType, type UserMFAStatus } from "@domain/identity"
 
@@ -107,6 +107,8 @@ export type ApiTokenRefusalReason =
   | "expired"
   /** The token is live but may not do this: another group, a write, another API. */
   | "scope"
+  /** The approval allows the write, but its app asked for the read scope only. */
+  | "read-scope"
 
 /**
  * Which tokens a revoke ends: one token of a person, every token of a person, a person's tokens in
@@ -128,7 +130,7 @@ export interface ApiTokenAuditRequest {
 /** A token a request presented, and why it may not act now, if it may not. */
 export interface FoundApiToken {
   token: LiveApiToken
-  refused: Exclude<ApiTokenRefusalReason, "scope"> | null
+  refused: Exclude<ApiTokenRefusalReason, "scope" | "read-scope"> | null
   /** The OAuth client the row approves; `null` for a personal token. */
   oauthClientId: string | null
 }
@@ -141,6 +143,14 @@ export interface LiveApiToken {
   /** `null` for an approval, which covers all of its owner's groups. */
   groupId: string | null
   access: ApiTokenAccess
+  /** Set when the approval allows writes and only its app's narrower scope made `access` read. */
+  readScope?: true
+}
+
+/** A live approval that a new one of the same app and group would replace once it is used. */
+export interface ReplaceableApproval {
+  groupId: string
+  createdAt: Date
 }
 
 /** What {@link ApiTokenRows.create} did. */
@@ -186,7 +196,7 @@ export type ApiTokenRowInput =
   )
 
 /** What {@link approvedApp} reads: {@link approvedAppColumns} of one row. */
-interface ApprovedAppRow {
+export interface ApprovedAppRow {
   oauthClientId: string | null
   oauthClientName: string | null
   redirectUri: string | null
@@ -494,7 +504,7 @@ function sameApp(
  * Whether the row `token` is a live approval behind an earlier one of the {@link sameApp}. The
  * earlier one works until the newer is used, so a list shows that one and leaves this one out.
  */
-function waitsForUse(
+export function waitsForUse(
   sql: postgres.Sql | postgres.TransactionSql,
   token: postgres.PendingQuery<postgres.Row[]>,
   now: postgres.PendingQuery<postgres.Row[]>,
@@ -507,7 +517,7 @@ function waitsForUse(
 }
 
 /** The columns of {@link ApprovedAppRow} over `token`. */
-function approvedAppColumns(
+export function approvedAppColumns(
   sql: postgres.Sql | postgres.TransactionSql,
   token: postgres.PendingQuery<postgres.Row[]>,
 ): postgres.PendingQuery<postgres.Row[]> {
@@ -522,7 +532,7 @@ function approvedAppColumns(
 }
 
 /** What a list says about the app a row approves; left out for a personal token. */
-function approvedApp(row: ApprovedAppRow): { app?: ApprovedApp } {
+export function approvedApp(row: ApprovedAppRow): { app?: OwnApprovedApp } {
   const { oauthClientId: clientId, oauthClientName: selfName } = row
   if (clientId === null) return {}
   const address = isUuid(clientId) ? row.redirectUri : clientId
@@ -554,7 +564,9 @@ export function auditRequest(request?: ApiTokenAuditRequest): ApiTokenAuditReque
   }
 }
 
+/** The row as its owner sees it: an app's Client ID is added here and never in the admin's list. */
 function toApiToken(row: ApiTokenRow): ApiToken {
+  const { app } = approvedApp(row)
   return {
     id: row.id,
     name: row.name,
@@ -564,6 +576,6 @@ function toApiToken(row: ApiTokenRow): ApiToken {
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.expiresAt?.toISOString() ?? null,
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
-    ...approvedApp(row),
+    ...(app && row.oauthClientId !== null && { app: { ...app, clientId: row.oauthClientId } }),
   }
 }

@@ -23,7 +23,7 @@ import { IconArrowDown, IconArrowUp } from "@spy4x/preact-icons"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { waitingKey, type WaitingRow } from "@domain/engine"
 import { issueNumber, WAITING_KIND_ORDER, waitingBadge } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import {
   AnswerBody,
   type AnswerStatus,
@@ -33,7 +33,7 @@ import {
   type NowAnswer,
 } from "./now-answer-panel.tsx"
 import type { AnswerState } from "./now-screen.tsx"
-import type { Navigate } from "./progressive.tsx"
+import type { Navigate } from "./shell/progressive.tsx"
 
 /**
  * The rows the dock holds, newest first (rows that wait since the same time keep their order): the

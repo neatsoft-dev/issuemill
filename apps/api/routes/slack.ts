@@ -29,7 +29,7 @@ import type { MutationGuards } from "../middlewares/mutation-guards.ts"
 import { readApiJson } from "@api/services/json-body.ts"
 import type { SignIn } from "@api/services/sign-in.ts"
 import type { SlackInstalls } from "@api/services/slack.ts"
-import { errorResponse, validationResponse } from "../services/error-response.ts"
+import { errorResponse, validationResponse, viewOnlyResponse } from "../services/error-response.ts"
 
 /** The Slack app while it is on. `index.ts` passes the app's singletons. */
 export interface SlackApp {
@@ -169,6 +169,8 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
     )
     .get(`/install`, auth.isAuthenticated2FA, limit, async (c) => {
       if (!slack) return off(c)
+      // `refuseViewWrites` lets every GET through, and this one and the callback store something.
+      if (c.get(`auth`)!.viewAs) return viewOnlyResponse(c)
       // The same limit as linking Telegram (docs/guests.md); this is a page, so it is a redirect.
       if (isGuest(c.get(`auth`)!.user)) {
         return c.redirect(new URL(OAUTH_PAGES.keep, slack.webAppUrl).href, 302)
@@ -183,6 +185,7 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
     })
     .get(`/oauth`, asPage(auth.isAuthenticated2FA), asPage(limit), async (c) => {
       if (!slack) return off(c)
+      if (c.get(`auth`)!.viewAs) return toProfile(c, `failed`)
       if (c.req.query(`error`) === `access_denied`) return toProfile(c, `cancelled`)
       const code = c.req.query(`code`)
       const state = c.req.query(`state`)

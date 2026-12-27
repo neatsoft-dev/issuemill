@@ -7,16 +7,18 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { AppCredentialsCreateResponse } from "@domain/api-tokens"
 import { AuthAuditEventType, UserRole } from "@domain/identity"
 import { createNoteListCursor } from "@server/notes/note-list-cursor.ts"
+import { createActivityCursor } from "@server/groups/activity-cursor.ts"
 import { NOTES_ON } from "@server/notes/setup.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { tokenReader } from "@server/engine-overview/tools.ts"
 import "@server/engine-settings/testing.ts"
-import { APPROVAL_FIELDS } from "@ui/approval-screen.tsx"
+import { APPROVAL_FIELDS } from "@ui/auth/approval-screen.tsx"
 import { generousLimits } from "../../apps/api/_testing/auth-routes.ts"
 import { createApiApp } from "../../apps/api/app.ts"
 import { createAuthRateLimits } from "../../apps/api/middlewares/auth-rate-limits.ts"
 import { createMutationGuards } from "../../apps/api/middlewares/mutation-guards.ts"
 import { GUEST_LIMITED_PATHS, refuseGuests } from "../../apps/api/middlewares/guest-limits.ts"
+import { refuseViewWrites } from "../../apps/api/middlewares/view-only.ts"
 import { createAppCredentialsRoute } from "../../apps/api/routes/app-credentials.ts"
 import { createMcpOAuth } from "../../apps/api/routes/mcp-oauth.ts"
 import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
@@ -40,7 +42,7 @@ import { migratedSchema } from "./migrated-schema.ts"
 
 // Test-only secrets, long enough for the package's 32-character minimum.
 const PEPPER = "integration-test-only-pepper-0123456789"
-const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
+export const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
 const TOKEN_KEY = "integration-test-only-api-token-key-0123456789"
 export const PASSWORD = "Passw0rd!"
 
@@ -138,6 +140,7 @@ export async function buildApp(
     rateLimits: createAuthRateLimits({ ...generousLimits, ...limits }),
     reportError: (_c, error) => void reported.push(error),
   })
+  app.use("*", refuseViewWrites)
   app.on("POST", [...GUEST_LIMITED_PATHS["api-token"]], refuseGuests("api-token"))
   app.route("/", oauth)
   app.route(
@@ -176,6 +179,8 @@ export async function buildApp(
     createTokenApiRoute(
       {
         authenticate: (c, presented) => tokens.authenticate(c, presented),
+        authenticateGrant: () => Promise.resolve(null),
+        resourceMetadataUrl,
         commandBus: unreached,
         queryBus: unreached,
         limitByIp: passThrough,
@@ -185,7 +190,10 @@ export async function buildApp(
       },
       createTokenApiResources({
         notes: NOTES_ON,
+        filesOn: true,
         noteListCursor: await createNoteListCursor(COOKIE_SECRET),
+        activityCursor: await createActivityCursor(COOKIE_SECRET),
+        exportByUser: passThrough,
       }),
     ),
   )

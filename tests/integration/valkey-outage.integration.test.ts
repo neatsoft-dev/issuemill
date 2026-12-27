@@ -21,8 +21,8 @@ import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
  * "Valkey" behind it is stopped and started again (`apps/api/_testing/fake-valkey.ts`, no docker
  * needed).
  *
- * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in HANDOFF.md). It fails when they
- * are missing rather than skipping.
+ * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (`test:integration:throwaway`). It fails when
+ * they are missing rather than skipping.
  */
 
 const RETRY_MS = 50

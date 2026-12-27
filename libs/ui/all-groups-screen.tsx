@@ -25,7 +25,7 @@ import { CursorRowBox, ROW } from "./engine-rows.tsx"
 import { AccountStatsLines, Loading, ReadError } from "./limits-screen.tsx"
 import { LIMITS_TEXT as L } from "./limits-text.ts"
 import { dayAwareTime } from "./now-text.ts"
-import { RINGMASTER_PATHS } from "./progressive.tsx"
+import { RINGMASTER_PATHS } from "./shell/progressive.tsx"
 
 /** What the page shows, from one unscoped read of the projects list. */
 export interface AllGroupsRead {

@@ -19,8 +19,8 @@ import {
   isContactService,
 } from "@domain/contact-messages"
 import { EMAIL_INPUT_MAX_LENGTH } from "@domain/identity"
-import { FORM_ACTIONS } from "@ui/progressive.tsx"
-import { siteEnglishText } from "@ui/site-text.ts"
+import { FORM_ACTIONS } from "@ui/shell/progressive.tsx"
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 import type { ApiAnswer } from "./api.ts"
 import { Band } from "./components/band.tsx"
 import { CONTACT_PATH, type ContactService } from "./contact-path.ts"
