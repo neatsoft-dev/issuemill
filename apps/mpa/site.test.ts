@@ -80,9 +80,10 @@ function siteWith(
   newsletter = false,
   blog = false,
   home: unknown = Home,
+  fetch: typeof globalThis.fetch = neverCalled,
 ) {
   return new App<State>()
-    .use(pageMiddleware(siteConfig, neverCalled, () => newsletter))
+    .use(pageMiddleware(siteConfig, fetch, () => newsletter))
     .use((ctx) => {
       ctx.state.blog = blog
       ctx.state.blogAddresses = new Set(
@@ -704,6 +705,17 @@ describe("the public website", () => {
 
     expect(footer).not.toContain(`action="/subscribe"`)
     expect(footer).not.toContain(`data-e2e="footer-subscribe-email"`)
+  })
+
+  it("puts the page view's form ticket in the developers page's newsletter form", async () => {
+    const answered = siteWith(config, true, false, Home, (input) => {
+      expect(new URL(new Request(input).url).pathname).toBe("/api/subscribers/ticket")
+      return Promise.resolve(Response.json({ ticket: "page-ticket" }))
+    })
+    const view = new Request(`${site}/developers`, { headers: { accept: "text/html" } })
+    const html = await (await answered(view, info)).text()
+
+    expect(html.match(/<input[^>]*name="ticket"[^>]*value="page-ticket"/g)).toHaveLength(1)
   })
 
   it("shares each page's own Issuemill card, 1200×630 with alt text, and the home page's on a page with none", async () => {

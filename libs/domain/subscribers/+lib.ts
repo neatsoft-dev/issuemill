@@ -35,12 +35,26 @@ export const SUBSCRIBER_TOKEN_MAX_LENGTH = 2048
 const pageLanguage = { "language?": type.enumerated(...LANGUAGES) } as const
 
 /**
+ * Longest form ticket a subscribe request may carry. A real one is under 200 characters; the cap
+ * only bounds what an HMAC check reads.
+ */
+export const SUBSCRIBE_TICKET_MAX_LENGTH = 512
+
+/** A form ticket younger than this is refused: a person types an address, a script posts at once. */
+export const SUBSCRIBE_TICKET_MIN_AGE_MS = 2_000
+
+/** How long a form ticket works: a day, so a page left open still subscribes. */
+export const SUBSCRIBE_TICKET_TTL_MS = 24 * 60 * 60_000
+
+/**
  * The body of a subscribe request: the address to confirm, the list to join, the page's language,
- * and the empty honeypot field every form renders.
+ * the form's signed ticket, and the empty honeypot field every form renders. The ticket is
+ * optional here so a body without one gets the same 202 as any other, not an answer that names it.
  */
 export const subscribeSchema = type({
   email: `string <= ${EMAIL_INPUT_MAX_LENGTH}`,
   list: `string <= 64`,
+  "ticket?": `string <= ${SUBSCRIBE_TICKET_MAX_LENGTH}`,
   ...pageLanguage,
 }).and(honeypotSchema)
 export type Subscribe = typeof subscribeSchema.infer

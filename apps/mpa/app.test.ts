@@ -76,7 +76,7 @@ function formPost(path: string, fields: Record<string, string>, headers = sameOr
 }
 
 describe("pageMiddleware", () => {
-  const subscription = { email: "ada@example.com", list: "news" }
+  const subscription = { email: "ada@example.com", list: "news", ticket: "signed-ticket" }
 
   it("refuses a subscription another site posts before the API hears of it", async () => {
     const { calls, fetch } = fakeApi(() => Response.json({}, { status: 202 }))
@@ -314,7 +314,12 @@ describe("the subscription pages", () => {
     const app = appWith(fetch)
 
     const response = await app(
-      formPost("/subscribe", { email: "ada@example.com", list: "news", "hp-field": "" }),
+      formPost("/subscribe", {
+        email: "ada@example.com",
+        list: "news",
+        "hp-field": "",
+        ticket: "signed-ticket",
+      }),
       info,
     )
 
@@ -322,7 +327,7 @@ describe("the subscription pages", () => {
       {
         method: "POST",
         url: "/api/subscribers",
-        body: { email: "ada@example.com", list: "news", "hp-field": "" },
+        body: { email: "ada@example.com", list: "news", "hp-field": "", ticket: "signed-ticket" },
       },
     ])
     // A reload of the page the browser lands on is a GET: it asks the API for nothing.
@@ -341,14 +346,24 @@ describe("the subscription pages", () => {
     const page = await (await app(new Request(`${config.webAppOrigin}/de/subscribe`), info)).text()
     expect(page).toMatch(/<input[^>]*name="language"[^>]*value="de"/)
     await app(
-      formPost("/de/subscribe", { email: "ada@example.com", list: "news", language: "de" }),
+      formPost("/de/subscribe", {
+        email: "ada@example.com",
+        list: "news",
+        language: "de",
+        ticket: "signed-ticket",
+      }),
       info,
     )
 
     expect(apiCalls()).toEqual([{
       method: "POST",
       url: "/api/subscribers",
-      body: { email: "ada@example.com", list: "news", language: "de" },
+      body: {
+        email: "ada@example.com",
+        list: "news",
+        language: "de",
+        ticket: "signed-ticket",
+      },
     }])
   })
 
@@ -358,7 +373,7 @@ describe("the subscription pages", () => {
     { status: 503, code: "internal", error: "Mail subscriptions are off", retryAfter: null },
   ]
   for (const refusal of refusals) {
-    it(`shows a subscription the API refuses with ${refusal.status} as refused: its status, its message and the address still in the form`, async () => {
+    it(`shows a subscription the API refuses with ${refusal.status} as refused: its status, its message, the address and the ticket still in the form`, async () => {
       const { fetch } = subscribersApi(() =>
         Response.json({ error: { code: refusal.code, message: refusal.error } }, {
           status: refusal.status,
@@ -367,7 +382,7 @@ describe("the subscription pages", () => {
       )
 
       const response = await appWith(fetch)(
-        formPost("/subscribe", { email: "ada@example.com", list: "news" }),
+        formPost("/subscribe", { email: "ada@example.com", list: "news", ticket: "posted-ticket" }),
         info,
       )
 
@@ -377,6 +392,7 @@ describe("the subscription pages", () => {
       const page = await response.text()
       expect(page).toContain(refusal.error)
       expect(page).toContain(`value="ada@example.com"`)
+      expect(page).toMatch(/<input[^>]*name="ticket"[^>]*value="posted-ticket"/)
       expect(page).not.toContain("Check your inbox")
     })
   }
@@ -474,7 +490,11 @@ describe("the subscription pages", () => {
     const app = appWith(fetch)
     const steps = [
       [
-        formPost("/de/subscribe", { email: "ada@example.com", list: "news" }),
+        formPost("/de/subscribe", {
+          email: "ada@example.com",
+          list: "news",
+          ticket: "signed-ticket",
+        }),
         "/de/subscribe?state=sent",
       ],
       [formPost("/ar/subscribe/confirm", token), "/ar/subscribe/confirm?state=done"],
@@ -516,7 +536,8 @@ describe("the subscription pages without an API behind them", () => {
   const requests: [string, () => Request][] = [
     [
       "a subscribe request",
-      () => formPost("/subscribe", { email: "ada@example.com", list: "news" }),
+      () =>
+        formPost("/subscribe", { email: "ada@example.com", list: "news", ticket: "signed-ticket" }),
     ],
     ["a confirm link", () => new Request(`${config.webAppOrigin}/subscribe/confirm?${tokenQuery}`)],
     ["a confirm", () => formPost("/subscribe/confirm", token)],

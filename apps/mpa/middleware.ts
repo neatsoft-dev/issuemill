@@ -1,4 +1,5 @@
 import type { MpaConfig } from "./config.ts"
+import { formTicket } from "./form-ticket.ts"
 import { createApi } from "./api.ts"
 import { renderErrorPage } from "./error-page.tsx"
 import { DEFAULT_LANGUAGE, pathLanguage, segmentLanguage } from "./languages.ts"
@@ -83,7 +84,9 @@ export async function securityHeadersMiddleware(config: MpaConfig) {
  * 3. tells the route its language, from the address alone (`pathLanguage`), and whether the
  *    newsletter is on, as `newsletter()` says. It is required, so a
  *    caller cannot leave the status out by accident: the website starts through
- *    {@link newsletterPageMiddleware}, and where analytics go, if anywhere;
+ *    {@link newsletterPageMiddleware}, and where analytics go, if anywhere. A browser's `GET` of a
+ *    page while the newsletter is on also gets a fresh form ticket from the API
+ *    (`State.formTicket`), none when the call fails;
  * 4. answers a form it cannot read with the status `readFormBody` names (413, 408 or 400);
  * 5. answers any other error, the 404 of an unknown address included, with the error page inside
  *    the site's frame (`error-page.tsx`);
@@ -141,6 +144,9 @@ export function pageMiddleware(
       fetch,
     })
     ctx.state.newsletter = newsletter()
+    if (ctx.state.newsletter && isPageView(ctx.req)) {
+      ctx.state.formTicket = await formTicket(ctx.state.api)
+    }
     ctx.state.analytics = config.analytics
     let response: Response
     try {
@@ -182,6 +188,11 @@ const READS = [`GET`, `HEAD`]
  * one-time id and what the visitor typed) and the contact sent page, which names the sender.
  */
 const NO_STORE_PATHS: string[] = [...Object.values(FORM_ACTIONS), CONTACT_SENT_PATH]
+
+/** A browser opening a page, the only request whose newsletter forms need a ticket. */
+function isPageView(request: Request): boolean {
+  return request.method === `GET` && (request.headers.get(`accept`) ?? ``).includes(`text/html`)
+}
 
 function withPageHeaders(response: Response, pathname: string): Response {
   const headers = new Headers(response.headers)

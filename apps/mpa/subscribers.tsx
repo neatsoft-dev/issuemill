@@ -8,6 +8,7 @@ import { BrandMark } from "@spy4x/preact-ui/brand-mark"
 import { Button } from "@spy4x/preact-ui/button"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { errorMessage } from "./api.ts"
+import { formTicket, ticketState } from "./form-ticket.ts"
 import { readFormBody } from "@spy4x/server/http/bounded-body"
 import { API_BODIES, FORM_LIMITS } from "./forms.ts"
 import { SITE_ICON, SITE_NAME, SiteFrame, type SitePageHead } from "./site.tsx"
@@ -68,18 +69,32 @@ export const subscribeHandlers = define.handlers({
   GET(ctx) {
     if (!ctx.state.newsletter) return renderOff(ctx, FORM_ACTIONS.subscribe, subscribeHead)
     const sent = ctx.url.searchParams.get("state") === "sent"
-    return renderSubscribe(ctx, { email: "", sent, error: null, status: 200 })
+    const ticket = ctx.state.formTicket
+    return renderSubscribe(ctx, { email: "", sent, error: null, status: 200, ticket })
   },
   async POST(ctx) {
     if (!ctx.state.newsletter) return renderOff(ctx, FORM_ACTIONS.subscribe, subscribeHead)
     const { t, href } = speech(ctx)
     const body = API_BODIES.subscribe(await readFormBody(ctx.req, FORM_LIMITS))
+    // The API would answer 202 and mail nothing: the visitor gets the form again, address filled in.
+    const ticket = ticketState(body.ticket)
+    if (ticket !== "ready") {
+      return renderSubscribe(ctx, {
+        email: body.email,
+        ticket: ticket === "young" ? body.ticket : await formTicket(ctx.state.api),
+        sent: false,
+        error: t.t(SUBSCRIBE_FAILURES.subscribe),
+        status: 400,
+      })
+    }
     const answer = await ctx.state.api.call("POST", "/api/subscribers", body)
     if (answer.status === 202) {
       return ctx.redirect(`${href(FORM_ACTIONS.subscribe)}${SENT_QUERY}`, 303)
     }
     return renderSubscribe(ctx, {
       email: body.email,
+      // The posted ticket, already aged: a retry right away still counts as a person's.
+      ticket: body.ticket,
       sent: false,
       error: errorMessage(answer, t.t(SUBSCRIBE_FAILURES.subscribe)),
       status: answer.status,
@@ -119,7 +134,7 @@ function NewsletterBand(
 
 function renderSubscribe(
   ctx: Context<State>,
-  page: PageStatus & { email: string; sent: boolean; error: string | null },
+  page: PageStatus & { email: string; sent: boolean; error: string | null; ticket?: string },
 ): Response | Promise<Response> {
   const { t, href } = speech(ctx)
   return ctx.render(
@@ -157,6 +172,7 @@ function renderSubscribe(
                 pending={false}
                 localize={href}
                 language={ctx.state.language}
+                ticket={page.ticket}
               />
             </div>
             {page.sent && <AnalyticsView name="newsletter-sent" />}

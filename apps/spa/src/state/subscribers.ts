@@ -1,4 +1,9 @@
-import type { SubscriptionConfirmState, UnsubscribeState } from "@domain/subscribers"
+import {
+  SUBSCRIBE_TICKET_MIN_AGE_MS,
+  SUBSCRIBE_TICKET_TTL_MS,
+  type SubscriptionConfirmState,
+  type UnsubscribeState,
+} from "@domain/subscribers"
 import { readApiError } from "@domain/errors"
 import { HONEYPOT_FIELD_NAME } from "@spy4x/platform/universal/honeypot"
 import { apiErrorText, languages } from "../i18n.ts"
@@ -40,18 +45,73 @@ async function tokenStep<S extends string>(
 const CONFIRM_STATES = ["confirm", "done", "expired", "invalid"] as const
 const UNSUBSCRIBE_STATES = ["confirm", "done", "not-recognised"] as const
 
+/** The clock of {@link createFormTicket}, injected by tests. */
+export interface TicketClock {
+  now: () => number
+  wait: (ms: number) => Promise<void>
+}
+
+const browserClock: TicketClock = {
+  now: () => Date.now(),
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}
+
+/**
+ * The ticket of one open subscribe form. Asks `request` for one at once; the function it returns
+ * resolves on submit with a ticket the API mails for, or with `null` when there is none. The API
+ * answers every ticket alike but mails for none younger than two seconds, so an early submit waits
+ * for the rest of them. A ticket that failed to load or is a day old is asked for again.
+ */
+export function createFormTicket(
+  request: () => Promise<string | null>,
+  clock: TicketClock = browserClock,
+): () => Promise<string | null> {
+  const ask = async () => {
+    const ticket = await request()
+    return ticket === null ? null : { ticket, receivedAt: clock.now() }
+  }
+  let asked = ask()
+  return async () => {
+    let held = await asked
+    if (!held || clock.now() - held.receivedAt >= SUBSCRIBE_TICKET_TTL_MS) {
+      asked = ask()
+      held = await asked
+    }
+    if (!held) return null
+    const left = SUBSCRIBE_TICKET_MIN_AGE_MS - (clock.now() - held.receivedAt)
+    if (left > 0) await clock.wait(left)
+    return held.ticket
+  }
+}
+
 /** The calls behind the subscribe, confirm and unsubscribe pages. */
 export function createSubscribersApi(fetcher: SubscribersFetch = (url, init) => fetch(url, init)) {
   return {
     /**
-     * Asks for a confirm link, sending the form's honeypot value. The API answers the same for
-     * every address, so `ok` says only that the request was accepted; `error` is the API's message
-     * for a refused one.
+     * A fresh form ticket for the subscribe form, or `null` when the API gives none. The API mails
+     * only for a ticket at least a moment old, so the page asks for it when the form opens.
+     */
+    async ticket(): Promise<string | null> {
+      try {
+        const response = await fetcher("/api/subscribers/ticket", { credentials: "include" })
+        if (!response.ok) return null
+        const { ticket } = await response.json() as { ticket?: unknown }
+        return typeof ticket === "string" ? ticket : null
+      } catch {
+        return null
+      }
+    },
+
+    /**
+     * Asks for a confirm link, sending the form's honeypot value and its ticket, if it has one.
+     * The API answers the same for every address, so `ok` says only that the request was
+     * accepted; `error` is the API's message for a refused one.
      */
     async subscribe(
       email: string,
       list: string,
       honeypot: string,
+      ticket: string | null,
     ): Promise<{ ok: true } | { ok: false; error: string }> {
       try {
         const response = await fetcher("/api/subscribers", {
@@ -64,6 +124,7 @@ export function createSubscribersApi(fetcher: SubscribersFetch = (url, init) => 
             list,
             language: languages.translator.peek().language,
             [HONEYPOT_FIELD_NAME]: honeypot,
+            ...(ticket === null ? {} : { ticket }),
           }),
         })
         if (response.ok) return { ok: true }

@@ -233,7 +233,11 @@ export default define.page(function Developers({ state }) {
               ? (
                 <div class="flex flex-col gap-4" data-e2e="developers-install">
                   <P>{t.t(`Dev.installText`, site)}</P>
-                  <NewsletterForm id="developers" submit={t.t(stageActions().subscribe)} />
+                  <NewsletterForm
+                    id="developers"
+                    submit={t.t(stageActions().subscribe)}
+                    ticket={state.formTicket}
+                  />
                 </div>
               )
               : <P>{t.t(`Dev.installNoForm`)}</P>,

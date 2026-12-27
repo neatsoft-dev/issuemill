@@ -1,6 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { createSubscribersApi, type SubscribersFetch } from "./subscribers.ts"
+import { SUBSCRIBE_TICKET_MIN_AGE_MS, SUBSCRIBE_TICKET_TTL_MS } from "@domain/subscribers"
+import { createFormTicket, createSubscribersApi, type SubscribersFetch } from "./subscribers.ts"
 
 /** A fake API that answers every call with `answer` and records each request. */
 function harness(answer: () => Response | Promise<Response>) {
@@ -70,7 +71,86 @@ describe("subscribers api", () => {
       )
     )
 
-    expect(await api.subscribe("nope", "news", ""))
+    expect(await api.subscribe("nope", "news", "", null))
       .toEqual({ ok: false, error: "Enter a valid e-mail address" })
+  })
+
+  it("sends the form's ticket with a subscribe, and none when the page has none", async () => {
+    const { api, calls } = harness(() => Response.json({}, { status: 202 }))
+
+    expect(await api.subscribe("ada@example.com", "news", "", "signed-ticket")).toEqual({
+      ok: true,
+    })
+    await api.subscribe("ada@example.com", "news", "", null)
+
+    const bodies = calls.map((call) => JSON.parse(call.body ?? "null"))
+    expect(bodies[0].ticket).toBe("signed-ticket")
+    expect("ticket" in bodies[1]).toBe(false)
+  })
+
+  it("gets a form ticket from the API, and none when the API gives none", async () => {
+    const issued = harness(() => Response.json({ ticket: "signed-ticket" }))
+    expect(await issued.api.ticket()).toBe("signed-ticket")
+    expect(issued.calls).toEqual([{ url: "/api/subscribers/ticket", method: "GET", body: null }])
+
+    const failures = [
+      () => Response.json({ error: { code: "internal", message: "off" } }, { status: 503 }),
+      () => new Response("not json"),
+      () => Promise.reject(new TypeError("offline")),
+    ]
+    for (const answer of failures) {
+      expect(await harness(answer).api.ticket()).toBeNull()
+    }
+  })
+})
+
+describe("the ticket of an open subscribe form", () => {
+  /** A form over an API giving `tickets` in turn, on a clock that only `wait` and the test move. */
+  function openForm(tickets: (string | null)[]) {
+    const clock = { at: 0 }
+    const waits: number[] = []
+    const left = [...tickets]
+    const ticket = createFormTicket(() => Promise.resolve(left.shift() ?? null), {
+      now: () => clock.at,
+      wait: (ms) => {
+        waits.push(ms)
+        clock.at += ms
+        return Promise.resolve()
+      },
+    })
+    return { ticket, clock, waits, left }
+  }
+
+  it("holds an immediate submit until the API would mail for the ticket", async () => {
+    const { ticket, waits } = openForm(["first"])
+
+    expect(await ticket()).toBe("first")
+    expect(waits).toEqual([SUBSCRIBE_TICKET_MIN_AGE_MS])
+  })
+
+  it("does not hold a submit once the ticket is old enough", async () => {
+    const { ticket, clock, waits } = openForm(["first"])
+    await Promise.resolve()
+    clock.at = SUBSCRIBE_TICKET_MIN_AGE_MS
+
+    expect(await ticket()).toBe("first")
+    expect(waits).toEqual([])
+  })
+
+  it("asks again when the form opened without one, and when it lay open for a day", async () => {
+    expect(await openForm([null, "second"]).ticket()).toBe("second")
+
+    const { ticket, clock, waits } = openForm(["first", "second"])
+    await Promise.resolve()
+    clock.at = SUBSCRIBE_TICKET_TTL_MS
+    expect(await ticket()).toBe("second")
+    expect(waits).toEqual([SUBSCRIBE_TICKET_MIN_AGE_MS])
+  })
+
+  it("gives none when the API gives none twice, and tries anew on the next submit", async () => {
+    const { ticket } = openForm([null, null, "third"])
+
+    expect(await ticket()).toBeNull()
+    expect(await ticket()).toBe("third")
   })
 })

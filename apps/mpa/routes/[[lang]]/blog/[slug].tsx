@@ -100,7 +100,7 @@ export const handler = define.handlers({
           {post.topic && <meta property="article:section" content={post.topic} />}
         </Head>
         <PostBody post={post} parts={body.parts} />
-        {ctx.state.newsletter && <NewsletterBand />}
+        {ctx.state.newsletter && <NewsletterBand ticket={ctx.state.formTicket} />}
         <ReadNext posts={readNext} />
       </SiteFrame>,
     )
@@ -342,7 +342,7 @@ function TranslationLinks(
  * The newsletter as the post's one call to action: in the post's column, under a heading the size
  * of "Read next", so it reads as part of the post and not as a second title.
  */
-function NewsletterBand(): JSX.Element {
+function NewsletterBand({ ticket }: { ticket?: string }): JSX.Element {
   const { t } = useSite()
   return (
     <section
@@ -355,7 +355,7 @@ function NewsletterBand(): JSX.Element {
         </h2>
         <p class="text-muted text-pretty">{t.t(`Blog.newsLead`)}</p>
         <div class="max-w-md">
-          <NewsletterForm id="post" />
+          <NewsletterForm id="post" ticket={ticket} />
         </div>
       </div>
     </section>

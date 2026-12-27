@@ -13,7 +13,7 @@ import {
 } from "@ui/subscribe-screen.tsx"
 import { useSiteText } from "@ui/site-text.ts"
 import { LoadingSpinner } from "@spy4x/preact-ui/loading-spinner"
-import { subscribersApi, type TokenStep } from "../state/subscribers.ts"
+import { createFormTicket, subscribersApi, type TokenStep } from "../state/subscribers.ts"
 
 /** Wires `SubscribeForm` to `subscribersApi.subscribe`, for the default list. */
 export function SubscribeView() {
@@ -22,11 +22,17 @@ export function SubscribeView() {
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [sent, setSent] = useState(false)
+  // Asked for when the form opens: the API mails only for a ticket at least a moment old.
+  const [formTicket] = useState(() => createFormTicket(subscribersApi.ticket))
 
   const submit = async (honeypot: string) => {
     setError(null)
     setPending(true)
-    const result = await subscribersApi.subscribe(email, DEFAULT_SUBSCRIBER_LIST, honeypot)
+    const ticket = await formTicket()
+    // Without a ticket the API would answer as if it had mailed the link.
+    const result = ticket === null
+      ? { ok: false as const, error: "" }
+      : await subscribersApi.subscribe(email, DEFAULT_SUBSCRIBER_LIST, honeypot, ticket)
     setPending(false)
     if (!result.ok) {
       setError(result.error || t(SUBSCRIBE_FAILURES.subscribe))

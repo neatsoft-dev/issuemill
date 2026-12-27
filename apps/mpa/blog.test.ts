@@ -152,8 +152,8 @@ async function blogSite(answers: Answers, { newsletter = true } = {}) {
     .get("/sitemap.xml", sitemap.GET!)
     .route("/:lang", { component: view(Home) })
     .handler()
-  const get = async (path: string) => {
-    const response = await handler(new Request(`${site}${path}`), info)
+  const get = async (path: string, headers?: HeadersInit) => {
+    const response = await handler(new Request(`${site}${path}`, { headers }), info)
     return {
       status: response.status,
       type: response.headers.get("content-type"),
@@ -634,6 +634,18 @@ describe("a blog post", () => {
     expect(button(empty, `blog`)).toBe(`Email me new posts`)
     expect(button(listed, `footer`)).toBe(`Email me new posts`)
     expect(button(post, `post`)).toBe(`Email me new posts`)
+  })
+
+  it("puts the page view's form ticket in the post's newsletter form and in the footer's", async () => {
+    const { get } = await blogSite({
+      ...answers(FULL),
+      "/api/subscribers/ticket": () => Response.json({ ticket: `page-ticket` }),
+    })
+    const html = { accept: `text/html` }
+    const hiddenTicket = /<input[^>]*name="ticket"[^>]*value="page-ticket"/g
+
+    expect((await get("/blog/cron-jobs", html)).body.match(hiddenTicket)).toHaveLength(1)
+    expect((await get("/blog", html)).body.match(hiddenTicket)).toHaveLength(1)
   })
 
   it("puts the newsletter and read next in the post's column, under a heading smaller than the title (#416)", async () => {

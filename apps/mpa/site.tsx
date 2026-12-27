@@ -203,6 +203,7 @@ export interface SiteFrameProps {
     | "spaOrigin"
     | "demoOrigin"
     | "newsletter"
+    | "formTicket"
     | "blog"
     | "blogLanguages"
     | "contactLinks"
@@ -314,7 +315,9 @@ export function SiteFrame(
           </div>
         }
         groups={footerGroups(t, href, blog, state.contactLinks ?? [])}
-        aside={state.newsletter && footerNewsletter ? <FooterNewsletter /> : undefined}
+        aside={state.newsletter && footerNewsletter
+          ? <FooterNewsletter ticket={state.formTicket} />
+          : undefined}
         bottom={
           <div data-e2e="site-languages">
             <LanguagePicker
@@ -516,13 +519,13 @@ export function sectionLinks(
 }
 
 /** The footer's newsletter: a heading, one line on what it sends, and {@link NewsletterForm}. */
-function FooterNewsletter(): JSX.Element {
+function FooterNewsletter({ ticket }: { ticket?: string }): JSX.Element {
   const { t } = useSite()
   return (
     <section aria-labelledby="footer-news" class="flex flex-col gap-3">
       <h2 id="footer-news" class="text-sm font-semibold">{t.t(`FooterNewsletter.title`)}</h2>
       <p class="text-sm text-muted">{t.t(`FooterNewsletter.lead`, { site: SITE_NAME })}</p>
-      <NewsletterForm id="footer" />
+      <NewsletterForm id="footer" ticket={ticket} />
     </section>
   )
 }
@@ -534,9 +537,12 @@ function FooterNewsletter(): JSX.Element {
  * most one besides the footer's, and hides the footer's then (`SiteFrameProps.footerNewsletter`).
  * The field and button sit side by side where the form has room, and stack where it does not.
  * The button offers new posts unless `submit` says what the form offers there instead, as the
- * developers' page does with the stage's opening.
+ * developers' page does with the stage's opening. `ticket` is the page view's `State.formTicket`,
+ * posted as a hidden field when there is one.
  */
-export function NewsletterForm({ id, submit }: { id: string; submit?: string }): JSX.Element {
+export function NewsletterForm(
+  { id, submit, ticket }: { id: string; submit?: string; ticket?: string },
+): JSX.Element {
   const { t, href, language } = useSite()
   return (
     <div class="@container">
@@ -549,6 +555,7 @@ export function NewsletterForm({ id, submit }: { id: string; submit?: string }):
         {honeypotField(HONEYPOT_FIELD_NAME, t.t(`NewsletterForm.honeypot`))}
         <input type="hidden" name="list" value={DEFAULT_SUBSCRIBER_LIST} />
         <input type="hidden" name="language" value={language} />
+        {ticket && <input type="hidden" name="ticket" value={ticket} />}
         <label for={`${id}-email`} class="sr-only">{t.t(`NewsletterForm.email`)}</label>
         <Input
           id={`${id}-email`}

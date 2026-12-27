@@ -22,6 +22,11 @@ export interface State {
   /** Whether the API takes newsletter subscriptions; `false` hides every newsletter form. */
   newsletter: boolean
   /**
+   * The signed ticket a page view's newsletter forms post (`pageMiddleware`): the API mails only
+   * for a form opened at least a moment before. Missing when the API gave none.
+   */
+  formTicket?: string
+  /**
    * Whether the blog has a live post (`blogLinkMiddleware`); `false` hides the Blog link and the
    * RSS link from every page.
    */
