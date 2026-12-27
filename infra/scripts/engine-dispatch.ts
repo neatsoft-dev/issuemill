@@ -35,7 +35,7 @@
 import { delay } from "@std/async/delay"
 import { fromFileUrl } from "@std/path"
 import { type EnvReader, exitProcess, processEnv } from "@spy4x/platform/server/process"
-import { runCommand } from "@spy4x/platform/server/run-command"
+import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import {
@@ -289,6 +289,12 @@ function hostStarter(
   }
 }
 
+/** The tick's scratch commands and GitHub client. */
+export function tickCommands(env: EnvReader, spawn?: CommandSpawner) {
+  const run = scrubbedRun(env, spawn)
+  return { run, github: ghCli(run) }
+}
+
 /** Runs the dispatcher until `signal` aborts and answers the exit code. */
 export async function main(signal: AbortSignal): Promise<number> {
   const home = processEnv.get(`HOME`)
@@ -308,8 +314,9 @@ export async function main(signal: AbortSignal): Promise<number> {
   const publications = new Map<string, Promise<void>>()
   const updates = new Map<string, Promise<void>>()
   try {
+    const { run, github } = tickCommands(processEnv)
     const scratch = {
-      run: scrubbedRun(processEnv),
+      run,
       files: runtimeScratchFiles,
       home,
     }
@@ -324,7 +331,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         publications,
         deferred: new Map<string, string>(),
       },
-      github: ghCli((argv, { signal }) => runCommand(argv, { signal })),
+      github,
       now: () => new Date(),
       signals: hostSignals(),
       conditions: hostConditionReads(),

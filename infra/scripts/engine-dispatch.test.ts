@@ -12,7 +12,13 @@ import {
   OWNER_PLACE,
   WOODPECKER_PLACE,
 } from "../../libs/server/engine-runs/harness.ts"
-import { BEAT_COMMAND, loopDeps, readLeadBrief, watchdogBeat } from "./engine-dispatch.ts"
+import {
+  BEAT_COMMAND,
+  loopDeps,
+  readLeadBrief,
+  tickCommands,
+  watchdogBeat,
+} from "./engine-dispatch.ts"
 import { KILL_AFTER_S, PUSH_MS } from "../../libs/server/engine-queue/scratch-tree.ts"
 
 const UNIT = `infra/systemd/issuemill-engine-dispatcher.service`
@@ -73,6 +79,27 @@ Deno.test(`a stop or restart sends SIGTERM to the task's main process alone, and
   expect(values(unit, `KillMode`)).toEqual([`mixed`])
   // A SIGTERM exit stays a failure, so a dispatcher killed some other way still pushes.
   expect(values(unit, `SuccessExitStatus`)).toEqual([])
+})
+
+Deno.test(`the dispatcher's tick gives gh only its login and kept environment, without inheritance`, async () => {
+  const env = new Map([[`GH_TOKEN`, `login`], [`DB_HOST`, `private`], [`DB_PASS`, `private`]])
+  const seen: unknown[] = []
+  const { github } = tickCommands(env, (command, options) => ({
+    output() {
+      seen.push([command, options.clearEnv, options.env])
+      return Promise.resolve({
+        success: true,
+        code: 0,
+        stdout: new TextEncoder().encode(`main`),
+        stderr: new Uint8Array(),
+      })
+    },
+  }))
+  await github.defaultBranch(`acme/shop`)
+  env.delete(`GH_TOKEN`)
+  await github.defaultBranch(`acme/store`)
+  const locale = { LANG: `en_US.UTF-8`, LC_ALL: `en_US.UTF-8` }
+  expect(seen).toEqual([[`gh`, true, { ...locale, GH_TOKEN: `login` }], [`gh`, true, locale]])
 })
 
 Deno.test(`the watchdog ping runs only under a watchdog, and a failed ping throws`, async () => {
