@@ -68,7 +68,7 @@ function fakeKv() {
   }
 }
 
-/** The store as a list of rows; `openToken` answers `open` for the owner's row. */
+/** The store as a list of rows; `readToken` returns `open` for the owner's row. */
 function fakeInstalls(open: () => Promise<string> = () => Promise.resolve(TOKEN)) {
   const saved: SlackInstallInput[] = []
   const removed: unknown[][] = []
@@ -87,11 +87,13 @@ function fakeInstalls(open: () => Promise<string> = () => Promise.resolve(TOKEN)
       return Promise.resolve(owned)
     },
     save: (install) => (saved.push(install), Promise.resolve()),
-    openToken: (userId, id) =>
-      present && userId === 7 && id === INSTALL_ID ? open() : Promise.resolve(null),
+    readToken: (userId, id) =>
+      Promise.resolve(
+        present && userId === 7 && id === INSTALL_ID ? { sealed: `sealed`, open } : null,
+      ),
     holdsToken: () => Promise.resolve(false),
-    remove: (userId, id) => {
-      removed.push([`remove`, userId, id])
+    remove: (userId, id, sealed) => {
+      removed.push([`remove`, userId, id, sealed])
       const gone = present && userId === 7 && id === INSTALL_ID
       present = false
       return Promise.resolve(gone)
@@ -697,7 +699,17 @@ describe(`disconnecting Slack`, () => {
     expect(await response.json()).toEqual({ disconnected: true })
     expect(slack.calls.map((call) => call.method)).toEqual([`auth.revoke`])
     expect(slack.calls[0].headers.get(`authorization`)).toBe(`Bearer ${TOKEN}`)
-    expect(removed).toEqual([[`remove`, 7, INSTALL_ID]])
+    expect(removed).toEqual([[`remove`, 7, INSTALL_ID, `sealed`]])
+  })
+
+  it(`does not report a disconnect when the install changed during revocation`, async () => {
+    const { api, installs, logged } = setUp({ answers: { "auth.revoke": REVOKED } })
+    installs.remove = () => Promise.resolve(false)
+
+    const response = await del(api, INSTALL_ID)
+    expect(response.status).toBe(409)
+    expect(await response.text()).not.toContain(TOKEN)
+    expect(logged).toEqual([])
   })
 
   it(`deletes the install even when Slack fails the revoke, and logs no token`, async () => {
@@ -706,7 +718,7 @@ describe(`disconnecting Slack`, () => {
     const response = await del(api, INSTALL_ID)
 
     expect(await response.json()).toEqual({ disconnected: true })
-    expect(removed).toEqual([[`remove`, 7, INSTALL_ID]])
+    expect(removed).toEqual([[`remove`, 7, INSTALL_ID, `sealed`]])
     expect(logged.join(`\n`)).not.toContain(TOKEN)
   })
 
@@ -719,7 +731,7 @@ describe(`disconnecting Slack`, () => {
 
     expect(await response.json()).toEqual({ disconnected: true })
     expect(slack.calls).toEqual([])
-    expect(removed).toEqual([[`remove`, 7, INSTALL_ID]])
+    expect(removed).toEqual([[`remove`, 7, INSTALL_ID, `sealed`]])
     expect(logged.join(`\n`)).toContain(`code 5`)
   })
 

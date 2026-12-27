@@ -46,11 +46,11 @@ Deno.test(`slack installs: the token is sealed at rest and opens back only for i
     const [first, second] = await rows(sql)
 
     expect(first.sealed).not.toContain(`xoxb-first`)
-    expect(await installs.openToken(owner, first.id)).toBe(`xoxb-first`)
-    expect(await installs.openToken(stranger, first.id)).toBeNull()
+    expect(await (await installs.readToken(owner, first.id))!.open()).toBe(`xoxb-first`)
+    expect(await installs.readToken(stranger, first.id)).toBeNull()
     // A ciphertext copied onto another workspace's row does not open there.
     await sql`UPDATE slack_installs SET bot_token_encrypted = ${first.sealed} WHERE id = ${second.id}`
-    await expect(installs.openToken(owner, second.id)).rejects.toThrow()
+    await expect((await installs.readToken(owner, second.id))!.open()).rejects.toThrow()
   })
 })
 
@@ -70,7 +70,7 @@ Deno.test(`slack installs: a reinstall of the same workspace replaces its row an
 
     expect(after).toHaveLength(1)
     expect(after[0]).toMatchObject({ id: before.id, userId: second, botUserId: `B2` })
-    expect(await installs.openToken(second, before.id)).toBe(`xoxb-new`)
+    expect(await (await installs.readToken(second, before.id))!.open()).toBe(`xoxb-new`)
   })
 })
 
@@ -125,6 +125,21 @@ Deno.test(`slack installs: another person's install of the workspace starts with
   })
 })
 
+Deno.test(`slack installs: disconnect keeps a reinstall made during revocation`, async () => {
+  await withSchema(async (sql) => {
+    const installs = createSlackInstalls({ sql, cipher })
+    const owner = await insertUser(sql)
+    await installs.save(install(owner))
+    const [{ id }] = await rows(sql)
+    const stored = (await installs.readToken(owner, id))!
+    expect(await stored.open()).toBe(`xoxb-first`)
+
+    await installs.save(install(owner, { token: `xoxb-new` }))
+    expect(await installs.remove(owner, id, stored.sealed)).toBe(false)
+    expect(await (await installs.readToken(owner, id))!.open()).toBe(`xoxb-new`)
+  })
+})
+
 for (const event of [`app_uninstalled`, `tokens_revoked`]) {
   Deno.test(`slack installs: a delayed ${event} cannot delete a reinstall`, async () => {
     await withSchema(async (sql) => {
@@ -138,7 +153,7 @@ for (const event of [`app_uninstalled`, `tokens_revoked`]) {
         : await installs.removeByBot(`T1`, [`B1`], 101)
       expect(removed).toBe(false)
       const [{ id }] = await rows(sql)
-      expect(await installs.openToken(owner, id)).toBe(`xoxb-new`)
+      expect(await (await installs.readToken(owner, id))!.open()).toBe(`xoxb-new`)
     })
   })
 
@@ -174,8 +189,10 @@ Deno.test(`slack installs: each way out deletes only its own rows, and a person'
     const teamOf = async () => (await rows(sql)).map((row) => row.teamId)
     const idOf = async (teamId: string) => (await rows(sql)).find((r) => r.teamId === teamId)!.id
 
-    expect(await installs.remove(stranger, await idOf(`T1`))).toBe(false)
-    expect(await installs.remove(owner, await idOf(`T1`))).toBe(true)
+    const id = await idOf(`T1`)
+    const { sealed } = (await installs.readToken(owner, id))!
+    expect(await installs.remove(stranger, id, sealed)).toBe(false)
+    expect(await installs.remove(owner, id, sealed)).toBe(true)
     expect(await teamOf()).toEqual([`T2`, `T3`, `T4`])
 
     expect(await installs.removeByTeam(`T2`)).toBe(true)

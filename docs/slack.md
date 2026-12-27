@@ -38,7 +38,8 @@ has to [keep the account](guests.md#keep-the-account) first.
   holds the same token, nothing is revoked and the older install keeps working. If the row cannot
   be read, the API asks Slack to revoke the token.
 - `DELETE /api/slack/:id`: the person disconnects. The API asks Slack to revoke the token
-  (`auth.revoke`), then deletes the install whatever Slack answered.
+  (`auth.revoke`), then deletes the install whatever Slack answered. If the workspace was
+  reinstalled meanwhile, the API keeps the new install and returns 409.
 - `POST /api/webhooks/slack`: Slack's events. Every call must carry a valid Slack signature
   (checked over the body, at most 1 MiB, with a timestamp at most 5 minutes off). A larger body
   answers 413, and one that sends nothing for ten seconds answers 408. `app_uninstalled` deletes the

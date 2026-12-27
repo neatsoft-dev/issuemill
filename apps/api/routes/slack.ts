@@ -101,7 +101,7 @@ const stateKey = (state: string) => `slack:install:${state}`
  *   workspace) it asks Slack once to revoke it, unless the workspace's row holds that same token.
  *   Every outcome is a redirect to `/profile?slack=<installed|cancelled|failed>`, never JSON.
  * - `DELETE /:id` disconnects: revokes the token with Slack, then deletes the install whatever
- *   Slack answered. `{ disconnected }`; 404 for an install that is not the person's.
+ *   Slack answered. 404 for an install the person does not own, 409 if it changed meanwhile.
  *
  * Each but `GET /` answers 404 while the app is off, after the session guard (401 without a
  * session).
@@ -133,15 +133,16 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
       if (!slack) return off(c)
       const id = c.req.param(`id`)
       if (!isUuid(id)) return notFound(c)
-      let token: string | null
+      const stored = await slack.installs.readToken(c.get(`auth`)!.user.id, id)
+      if (!stored) return notFound(c)
+      let token: string
       try {
-        token = await slack.installs.openToken(c.get(`auth`)!.user.id, id)
+        token = await stored.open()
       } catch (error) {
         if (!(error instanceof CryptoError)) throw error
         slack.log(`error: a Slack install's token did not open, code ${error.code}`)
         return refused(c)
       }
-      if (token === null) return notFound(c)
       const read = await readChannels(slack, token)
       if (read.ok) return c.json(read.result)
       slack.log(`error: Slack did not list a workspace's channels: ${read.code}`)
@@ -242,16 +243,18 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
         const userId = c.get(`auth`)!.user.id
         const id = c.req.param(`id`)
         if (!isUuid(id)) return notFound(c)
-        let token: string | null = null
+        const stored = await slack.installs.readToken(userId, id)
+        if (!stored) return notFound(c)
         try {
-          token = await slack.installs.openToken(userId, id)
-          if (token === null) return notFound(c)
+          await revoke(slack, await stored.open())
         } catch (error) {
           if (!(error instanceof CryptoError)) throw error
           slack.log(`error: a Slack install's token did not open, code ${error.code}`)
         }
-        if (token !== null) await revoke(slack, token)
-        return c.json({ disconnected: await slack.installs.remove(userId, id) })
+        if (!await slack.installs.remove(userId, id, stored.sealed)) {
+          return errorResponse(c, `conflict`, { message: `Slack connection changed` })
+        }
+        return c.json({ disconnected: true })
       },
     )
 }
