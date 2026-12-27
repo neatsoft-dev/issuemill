@@ -474,8 +474,9 @@ after, and run only `gh` and `gitleaks`.
 ### Facts
 
 A lead's PR body carries a Facts block: each fact the brief states, the command that checks it and
-what that command printed at the PR's head. `deno task engine:facts` writes it, so no one retypes
-an output (`libs/server/engine-queue/facts.ts`). The lead brief calls the script by its path on the
+what that command printed. `deno task engine:facts` validates the evidence for the current PR head
+and writes the block, identifying the earlier commit for each reused check
+(`libs/server/engine-queue/facts.ts`). The lead brief calls the script by its path on the
 live checkout, as `engine-facts`.
 
 ```sh
@@ -505,6 +506,14 @@ PR author, head, body and worktree again before publishing or saving another ret
 damaged or expired results mean a fresh run. The operator's home holds up to 16 private files
 (`.issuemill-facts-0` through `.issuemill-facts-15`, each up to 256 KiB). PR numbers sharing a
 slot can evict one another. Delete the file for the PR number modulo 16 to force a fresh run.
+
+Only the configured Issuemill repository can reuse matching successful checks across commits.
+After a successful write or a timeout, the next clean head qualifies if Git shows only changes
+to the root `README.md` or Markdown under `docs/`. Other repositories may read these files in
+tasks with the same names, so they always run fresh on a new head. The name, exact command and occurrence
+must match. Eligible commands are `deno task ts:check`, `deno task test:integration` (optionally
+with individual integration test files) and `deno task test` with individual engine-queue test
+files. The full unit suite reads the docs, so it and guards always run again on a new head.
 
 The command runs each needed fact in the worktree (`--worktree`, else the folder it was called from), one
 at a time. Most commands get three minutes. `deno task guards` gets ten minutes and
@@ -566,9 +575,9 @@ included) must name the fact it rests on, as `(fact: <name>)` with a name from t
 Save the check's output to a file and name a fact that prints its end, and put what was not run in
 a sentence, not a list item. One marker holds one name: use a marker for each fact,
 since `(fact: a, b)` is one unknown name.
-Every Checks item must also say which commit it ran on with `(at <sha>)`, 7 to 40 hex characters
-that start the PR's head, so a fix commit or a merge of `main` forces the results to be rerun or
-relabelled. The Facts block and fenced code are skipped, and a body with neither heading passes.
+Every Checks item must name the commit it validates with `(at <sha>)`, 7 to 40 hex characters
+that start the PR's head. The Facts block and fenced code are skipped, and a body with neither
+heading passes.
 
 ```markdown
 ## What changed

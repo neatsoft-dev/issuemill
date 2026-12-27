@@ -49,6 +49,7 @@ function world(options: {
   /** The head the second `gh pr view` reports, as after a push while the facts ran. */
   headLater?: string
   dirty?: string
+  diff?: RunCommandResult
   tracked?: boolean
   /** A fact's answer, or a function given its abort signal that answers later. */
   facts_out?: Record<
@@ -114,6 +115,9 @@ function world(options: {
         return Promise.resolve(ran(`${options.worktreeHead ?? HEAD}\n`))
       }
       if (line.startsWith(`git -C ${tree} status`)) return Promise.resolve(ran(options.dirty ?? ``))
+      if (line.startsWith(`git -C ${tree} diff --no-renames --name-only -z `)) {
+        return Promise.resolve(options.diff ?? ran(`docs/guide.md\0`))
+      }
       if (line.startsWith(`gh pr edit ${pr} --repo ${repo} --body-file `)) {
         written.push(files.get(argv.at(-1)!)!)
         return Promise.resolve(ran(``))
@@ -469,6 +473,95 @@ function afterAbort(result: RunCommandResult) {
 }
 
 const retryFacts = `fast: a\nslow: b\nmissing: ! c`
+
+const unit = `deno task test libs/server/engine-queue/facts.test.ts`
+const checks = `unit: ${unit}\ndb: deno task test:integration\ntypes: deno task ts:check`
+const nextHead = `b`.repeat(40)
+const docsRepo = `acme/issuemill`
+
+Deno.test(`another repository reruns its type check after a README edit`, async () => {
+  const repo = `acme/other`
+  const facts = `types: deno task ts:check`
+  const first = world({ repo, facts })
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  const next = push(first, {
+    repo,
+    facts,
+    diff: ran(`README.md\0`),
+    facts_out: { "deno task ts:check": ran(`invalid README`, 1) },
+  })
+  expect((await main([`7`, FILE], next.deps)).text).toContain(`types: exit 1`)
+  expect(next.written).toHaveLength(0)
+})
+
+/** A clean push with the same operator's local storage. */
+function push(first: World, options: Parameters<typeof world>[0] = {}) {
+  const next = world({
+    repo: docsRepo,
+    head: nextHead,
+    worktreeHead: nextHead,
+    facts: checks,
+    ...options,
+  })
+  next.deps.retry = first.deps.retry
+  return next
+}
+
+Deno.test(`docs-only pushes show the actual tested head through a timeout and another push`, async () => {
+  const first = world({ repo: docsRepo, facts: checks })
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  const second = push(first, {
+    facts: checks + `\nslow: b`,
+    facts_out: { b: afterAbort(ran(`late`)) },
+  })
+  expect((await main([`7`, FILE], second.deps)).text).toContain(`slow: timed out`)
+  expect(second.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`b`]])
+  const head = `c`.repeat(40)
+  const third = push(second, {
+    head,
+    worktreeHead: head,
+    body: `## Checks\n- passed (at ccccccc) (fact: unit)`,
+  })
+  expect((await main([`7`, FILE], third.deps)).code).toBe(0)
+  expect(third.calls.filter((c) => c.clean)).toHaveLength(0)
+  expect(third.written[0].split(`tested at ${HEAD}`)).toHaveLength(4)
+  expect(third.written[0]).not.toContain(`Each command ran`)
+})
+
+for (
+  const diff of [ran(`docs/a.md\0code.ts\0`), ran(`docs/a.md\0`, 1), ran(``), ran(`post.md\0`)]
+) {
+  Deno.test(`mixed or unproven diff ${JSON.stringify(diff.stdout)} reruns every check`, async () => {
+    const first = world({ repo: docsRepo, facts: checks })
+    expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+    const next = push(first, { diff })
+    expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+    expect(next.calls.filter((c) => c.clean)).toHaveLength(3)
+  })
+}
+
+Deno.test(`docs-only reuse matches name, arguments and occurrence and skips doc readers`, async () => {
+  const other =
+    `\nall: deno task test\nguards: deno task guards\ndoc: deno task test tests/licence.test.ts`
+  const first = world({ repo: docsRepo, facts: checks + other })
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  const next = push(first, {
+    facts:
+      `unit: ${unit}\nunit: ${unit}\ndb: deno task test:integration tests/integration/db.integration.test.ts\nnew: deno task ts:check` +
+      other,
+  })
+  expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+  expect(next.calls.filter((c) => c.clean)).toHaveLength(6)
+})
+
+Deno.test(`docs-only reuse rescans saved output and never reuses a flagged result`, async () => {
+  const first = world({ repo: docsRepo, facts: checks })
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  const next = push(first, { flagged: [`unit`] })
+  expect((await main([`7`, FILE], next.deps)).text).toContain(`secret scan flagged: unit`)
+  expect(next.calls.filter((c) => c.clean)).toHaveLength(0)
+  expect(await next.deps.retry(7).take()).toBeNull()
+})
 
 /** Start a second invocation with only the first one's persistent storage. */
 async function retry(options: Parameters<typeof world>[0] = {}) {

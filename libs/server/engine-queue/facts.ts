@@ -1,7 +1,7 @@
 /**
- * `engine:facts <pr> <facts-file>`: runs a pull request's Facts commands in its worktree at its head
- * commit and rewrites the Facts block of its body with each command's literal output
- * (docs/engine-runs.md, "Facts"), so no one retypes a Facts line by hand.
+ * `engine:facts <pr> <facts-file>` validates evidence for the current PR head and writes each
+ * command's literal output to the Facts block. Reused checks identify the earlier commit that
+ * ran them (docs/engine-runs.md, "Facts").
  *
  * The commands come only from the lead's local facts file, never from the PR body or any GitHub
  * text: running text from GitHub is running someone else's code. So the file must not be tracked in
@@ -28,7 +28,7 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { sha256Hex } from "@spy4x/platform/tokens"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
-import { install } from "@server/engine-settings/install.ts"
+import { install, ownerRepo } from "@server/engine-settings/install.ts"
 
 /** The marker that opens the Facts block this command owns. */
 export const BEGIN = `<!-- facts -->`
@@ -278,7 +278,7 @@ export function renderFact(fact: FactResult): string {
 
 /** The whole block, markers included, for the facts run at `head`. */
 export function renderBlock(sections: string[], head: string): string {
-  return `${BEGIN}\n## Facts\n\nEach command ran in the PR's worktree at \`${head}\` ` +
+  return `${BEGIN}\n## Facts\n\nChecks validated at \`${head}\`. Reused checks name the tested commit ` +
     `(\`deno task engine:facts\`); the output is literal.\n\n${sections.join(`\n\n`)}\n${END}`
 }
 
@@ -529,23 +529,63 @@ function parseArgs(args: string[]): { pr: number; file: string; worktree?: strin
   return { pr: Number(pr), file, worktree }
 }
 
-const Proofs = type({ key: `string`, section: `string` }).array()
+const Revision = type(/^[a-f0-9]{40}$/)
+const Snapshot = type({
+  head: Revision,
+  "retryBody?": `string`,
+  proofs: type({ key: `string`, section: `string`, tested: Revision }).array(),
+})
+
+// Whole unit runs read every guide and the root README. Only scoped queue tests avoid those.
+const CHECK =
+  /^deno task (?:ts:check|test:integration(?: tests\/integration\/[\w-]+\.integration\.test\.ts)*|test(?: libs\/server\/engine-queue\/[\w-]+\.test\.ts)+)$/
 
 /** Bind a single-use snapshot to the checkout and PR, discarding damaged or unrelated data. */
-async function takeProofs(retry: ReturnType<FactsDeps[`retry`]>, scope: string) {
+async function takeProofs(
+  retry: ReturnType<FactsDeps[`retry`]>,
+  scope: string,
+  repo: string,
+  deps: FactsDeps,
+  tree: string,
+  head: string,
+  body: string,
+) {
   try {
     const text = await retry.take()
     if (text) {
       const payload = text.slice(64)
       if (await sha256Hex(scope + payload) === text.slice(0, 64)) {
-        const proofs = Proofs(JSON.parse(payload))
-        if (!(proofs instanceof type.errors)) return new Map(proofs.map((p) => [p.key, p.section]))
+        const saved = Snapshot(JSON.parse(payload))
+        if (saved instanceof type.errors) return
+        const same = saved.head === head
+        if (same) {
+          if (saved.retryBody !== await sha256Hex(body)) return
+        } else {
+          if (repo !== ownerRepo(`issuemill`) || Revision(head) instanceof type.errors) return
+          const diff = await deps.exec([
+            `git`,
+            `-C`,
+            tree,
+            `diff`,
+            `--no-renames`,
+            `--name-only`,
+            `-z`,
+            saved.head,
+            head,
+            `--`,
+          ], { signal: AbortSignal.timeout(STEP_TIMEOUT_MS) })
+          if (!diff.success || !diff.stdout.endsWith(`\0`)) return
+          const files = diff.stdout.slice(0, -1).split(`\0`)
+          if (!files.every((path) => /^(?:README|docs\/(?:[\w-]+\/)*[\w-]+)\.md$/.test(path))) {
+            return
+          }
+        }
+        return { same, byKey: new Map(saved.proofs.map((p) => [p.key, p])) }
       }
     }
   } catch {
     // An unavailable cache only costs a fresh run.
   }
-  return new Map<string, string>()
 }
 
 /**
@@ -595,11 +635,11 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     const bad = checkClaims(pull.body, new Set(facts.map((f) => f.name)), head)
     if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
 
-    // Older snapshots could accept a timeout as proof of an expected failure.
-    const scope = JSON.stringify([3, repo, pr, tree, head, pull.author.login, pull.body])
+    const scope = JSON.stringify([4, repo, pr, tree, pull.author.login])
     const retry = deps.retry(pr)
-    const saved = await takeProofs(retry, scope)
-    const proofs: typeof Proofs.infer = []
+    const saved = await takeProofs(retry, scope, repo, deps, tree, head, pull.body)
+    const proofs: typeof Snapshot.infer.proofs = []
+    const sections: string[] = []
     const flagged: string[] = []
     const empty: string[] = []
     const occurrences = new Map<string, number>()
@@ -609,13 +649,20 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
       const index = occurrences.get(id) ?? 0
       occurrences.set(id, index + 1)
       const key = `${id}:${index}`
-      const cached = saved.get(key)
-      const result = cached === undefined ? await runFact(fact, tree, deps) : undefined
+      const cached = saved && (saved.same || CHECK.test(fact.command))
+        ? saved.byKey.get(key)
+        : undefined
+      const result = cached ? undefined : await runFact(fact, tree, deps)
       if (result?.timedOut) timedOut = true
-      const section = result ? renderFact(result) : cached!
-      if (!await deps.scan(section)) flagged.push(fact.name)
+      const section = result ? renderFact(result) : cached!.section
+      const tested = cached?.tested ?? head
+      const shown = tested === head
+        ? section
+        : section.replace(`\n\n`, ` · tested at ${tested} (reused)\n\n`)
+      sections.push(shown)
+      if (!await deps.scan(shown)) flagged.push(fact.name)
       else if (result?.unproven) empty.push(`${fact.name}: ${result.unproven}`)
-      else proofs.push({ key, section })
+      else proofs.push({ key, section, tested })
     }
     const now = await viewPull(deps, pr, repo)
     if (
@@ -624,10 +671,12 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
       return refuse(`${repo}#${pr} changed while the facts ran; run it again`)
     }
     await checkTree()
-    if (timedOut && proofs.length) {
-      const payload = JSON.stringify(proofs)
+    const save = async (proofs: typeof Snapshot.infer.proofs, retryBody?: string) => {
+      if (!proofs.length) return
+      const payload = JSON.stringify({ head, retryBody, proofs })
       await retry.write(await sha256Hex(scope + payload) + payload).catch(() => {})
     }
+    if (timedOut) await save(proofs, await sha256Hex(pull.body))
     if (flagged.length) return refuse(`the secret scan flagged: ${flagged.join(`, `)}`)
     if (empty.length) {
       return refuse(
@@ -636,9 +685,9 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
       )
     }
 
-    const sections = proofs.map((p) => p.section)
     bodyFile = await deps.writeTemp(replaceBlock(pull.body, renderBlock(sections, head)))
     await step(deps, [`gh`, `pr`, `edit`, String(pr), `--repo`, repo, `--body-file`, bodyFile])
+    await save(proofs.filter((_, i) => CHECK.test(facts[i].command)))
     return { code: 0, text: `facts written: ${facts.length} at ${head} to ${repo}#${pr}` }
   } catch (error) {
     return refuse((error as Error).message)
