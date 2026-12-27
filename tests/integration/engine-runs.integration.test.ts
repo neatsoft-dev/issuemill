@@ -1929,20 +1929,30 @@ Deno.test(`concurrent guarded leads serialize their room checks until commit`, a
     await onAccount(sql, `shop`, `personal`)
     const w = world(sql)
     const checks: boolean[] = []
-    const outcomes = await Promise.all([7, 8].map((n) =>
+    const launches = [7, 8].map((n) =>
       start(w.deps, {
         ...LEAD,
         issue: `acme/shop#${n}`,
         async hasRoom(tx) {
-          const [lock] = await tx`SELECT granted FROM pg_locks
-            WHERE pid = pg_backend_pid() AND locktype = 'advisory'`
-          expect(lock?.granted).toBe(true)
           const free = await freeSlot(tx)
           checks.push(free)
+          // Hold the first insert until its rival waits for it or reads the same free slot.
+          const deadline = Date.now() + 5000
+          while (checks.length === 1) {
+            await tx`SELECT pg_stat_clear_snapshot()`
+            const waiting = await tx`SELECT FROM pg_stat_activity
+              WHERE application_name = current_setting('application_name')
+                AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`
+            if (waiting.length) break
+            if (Date.now() > deadline) throw new Error(`the lead launches never overlapped`)
+            await new Promise((resolve) => setTimeout(resolve, 20))
+          }
           return free
         },
       })
-    ))
+    )
+    await Promise.allSettled(launches)
+    const outcomes = await Promise.all(launches)
     expect(checks).toEqual([true, false])
     expect(outcomes.map((result) => result.code).sort()).toEqual([0, 1])
     expect(w.runner.started.length).toBe(1)

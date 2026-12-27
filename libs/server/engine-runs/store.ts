@@ -58,7 +58,8 @@ export class NoLeadRoom extends Error {}
 export interface RunAdmission {
   /** It finishes work already begun (`runs.finishing`). */
   finishing?: boolean
-  /** Trusted callers only. Read through tx alone while the launch lock is held. */
+  /** Trusted callers only. Read only through the supplied tx. The launch lock covers the check
+   * and the insert through commit. */
   hasRoom?: (tx: postgres.TransactionSql) => Promise<boolean>
 }
 
