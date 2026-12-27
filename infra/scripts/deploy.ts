@@ -1,7 +1,7 @@
 /**
  * Copies the app to a server over SSH and starts it there with Compose.
  *
- * Usage: `deno task deploy [--allow-dirty] [--allow-missing-migrations] [env file]`. Defaults to
+ * Usage: `deno task deploy [--force] [--allow-dirty] [--allow-missing-migrations] [env file]`. Defaults to
  * `infra/envs/.env.prod` and must live under `infra/`. It reads:
  *
  * - `SSH_TO_SERVER` (required): the SSH destination, `user@host` or a `Host` alias from
@@ -70,7 +70,9 @@
  */
 
 import { basename, normalize } from "@std/path/posix"
+import { encodeHex } from "@std/encoding/hex"
 import { error, log, success } from "./+lib.ts"
+import { PRODUCT_SERVICES } from "./compose-checks.ts"
 import { createEnvReader, readEnvVar } from "@spy4x/server/config"
 import { shellQuote } from "@spy4x/platform/universal/shell"
 import { deployLockPath, type DeployTarget, withDeployLock, withServerLock } from "./deploy-lock.ts"
@@ -242,7 +244,7 @@ export async function planFromEnvFile(
   read: (path: string) => Promise<Record<string, string>> = readEnvFile,
   commit?: string,
   allowMissing = false,
-): Promise<DeployStep[]> {
+) {
   const values = await read(envFilePath)
   let example: Record<string, string>
   try {
@@ -257,7 +259,7 @@ export async function planFromEnvFile(
   refuseNonProductionEnv(values, envFilePath)
   refuseExampleSecrets(values, example, envFilePath)
   refuseMpaMismatch(values, envFilePath)
-  return planDeploy(values, envFilePath, commit, allowMissing)
+  return { steps: planDeploy(values, envFilePath, commit, allowMissing), commit, values }
 }
 
 /** The flag that lets a deploy send a working tree with uncommitted changes. */
@@ -266,24 +268,26 @@ const ALLOW_MISSING = "--allow-missing-migrations"
 
 /** What the command line of `deno task deploy` asks for. */
 export interface DeployArgs {
+  force: boolean
   envFilePath: string
   allowDirty: boolean
   allowMissing: boolean
 }
 
 /**
- * Reads the optional dirty tree and reviewed rollback flags and an env file, in any order.
+ * Reads the optional force, dirty tree and reviewed rollback flags and an env file, in any order.
  *
  * @throws {Error} On an unknown flag or a second env file, so a typo never deploys by accident.
  */
 export function parseDeployArgs(args: readonly string[]): DeployArgs {
   const allowDirty = args.includes(ALLOW_DIRTY_FLAG)
   const allowMissing = args.includes(ALLOW_MISSING)
-  const rest = args.filter((arg) => arg !== ALLOW_DIRTY_FLAG && arg !== ALLOW_MISSING)
+  const force = args.includes("--force")
+  const rest = args.filter((arg) => ![ALLOW_DIRTY_FLAG, ALLOW_MISSING, "--force"].includes(arg))
   const unknown = rest.find((arg) => arg.startsWith("-"))
   if (unknown) throw new Error(`Unknown option ${unknown}.`)
   if (rest.length > 1) throw new Error(`Name at most one env file, not ${rest.join(" and ")}.`)
-  return { envFilePath: rest[0] ?? DEFAULT_ENV_FILE, allowDirty, allowMissing }
+  return { envFilePath: rest[0] ?? DEFAULT_ENV_FILE, allowDirty, allowMissing, force }
 }
 
 /**
@@ -524,6 +528,8 @@ export function planDeploy(
         "-e",
         "ssh",
         "-p",
+        // A changed setting can have the same length and modification time in staging.
+        "--checksum",
         "--chmod=F600",
         envFilePath,
         `${server}:${staging}/infra/envs/.env`,
@@ -628,7 +634,7 @@ export async function prepareDeploy(
   { envFilePath, allowDirty, allowMissing }: DeployArgs,
   read: (path: string) => Promise<Record<string, string>> = readEnvFile,
   cwd?: string,
-): Promise<DeployStep[]> {
+) {
   await refuseUncommittedChanges(allowDirty, cwd)
   await refuseOutdatedEnv(envFilePath, cwd)
   const commit = await readHeadCommit(cwd)
@@ -718,6 +724,44 @@ async function lockPathFor(envFilePath: string) {
   return { local: deployLockPath(home, target), target }
 }
 
+/** A different commit only supersedes this one if our checkout proves both mainline links. */
+async function covers(live: string, commit: string): Promise<boolean> {
+  if (live === commit) return true
+  for (const [from, to] of [[commit, live], [live, "refs/remotes/origin/main"]]) {
+    const result = await new Deno.Command("git", {
+      args: ["merge-base", "--is-ancestor", from, to],
+      stdout: "null",
+      stderr: "null",
+    }).output()
+    if (!result.success) return false
+  }
+  return true
+}
+
+/** Compare the running containers and live env with the last successful start under the step lock.
+ * Only the commit and env digest return over SSH, both captured privately. */
+function liveSnapshot(values: Record<string, string>, path: string): string {
+  const profiles = (values.COMPOSE_PROFILES ?? "").split(",").map((name) => name.trim())
+  const services = PRODUCT_SERVICES.filter((name) => {
+    if (name === "spa") return values.SPA !== "false"
+    if (name === "garage") return profiles.includes("files")
+    if (name === "admin" || name === "mpa") return profiles.includes(name)
+    return name !== "migrate"
+  })
+  const names = services.map((name) => shellQuote(`${values.PROJECT}-${name}`)).join(" ")
+  const format = '{{.Id}} {{.State.Status}} {{with index .State "Health"}}{{.Status}}{{end}}'
+  return [
+    'test ! -e "$HOME/.local/state/issuemill/deploy-held"',
+    'test ! -e "$HOME/.local/state/issuemill/deploying"',
+    `envsum=$(sha256sum < ${shellQuote(`${path}/infra/envs/.env`)})`,
+    `ids=$(timeout 15 ${containerProvider(values)} inspect --format '${format}' -- ${names})`,
+    `test "$(printf '%s\\n' "$ids" | grep -Ec '^[0-9a-f]{64} running (healthy)?$')" = ${services.length}`,
+    // Only the worker has no health check.
+    `test "$(printf '%s\\n' "$ids" | grep -c ' running healthy$')" -ge ${services.length - 1}`,
+    `snapshot() { printf '%s\\n' "$commit" "$envsum" "$ids"; }`,
+  ].join(" && ")
+}
+
 async function main(): Promise<void> {
   let code: number
   try {
@@ -737,13 +781,51 @@ async function main(): Promise<void> {
       // Refuse invalid input before SSH, and recheck after waiting on the server.
       await prepareDeploy(options, read)
       return await withServerLock(target, async (guard) => {
-        const steps = await prepareDeploy(options, read)
-        return await runSteps(steps, (step, started) => {
+        const { steps, commit, values } = await prepareDeploy(options, read)
+        const receipt = shellQuote(`${target.path}.deploy.live`)
+        const remote = (script: string) =>
+          new Deno.Command("ssh", {
+            args: ["-T", target.server, `${guard()} && sh -c ${shellQuote(script)}`],
+            stdin: "null",
+            stdout: "piped",
+            stderr: "null",
+          }).output()
+        const clean = commit && !options.allowDirty && !options.allowMissing
+        const snapshot = liveSnapshot(values, target.path)
+        if (clean && !options.force) {
+          const probe = await remote(
+            `test -f ${receipt} && commit=$(head -c 40 < ${receipt}) && ${snapshot} && ` +
+              `snapshot | cmp -s -- - ${receipt} && printf '%s %s' "$commit" "$envsum"`,
+          )
+          const match = /^([a-f0-9]{40}) ([a-f0-9]{64}) {2}-$/.exec(
+            new TextDecoder().decode(probe.stdout),
+          )
+          if (probe.success && match && await covers(match[1], commit)) {
+            const bytes = await Deno.readFile(options.envFilePath)
+            if (encodeHex(await crypto.subtle.digest("SHA-256", bytes)) === match[2]) {
+              success(`Commit ${match[1]} is already live with this environment.`)
+              return 0
+            }
+          }
+        }
+        // A failed switch can leave the old containers running with new files on disk.
+        if (!(await remote(`test ! -e ${receipt} || unlink -- ${receipt}`)).success) {
+          throw new Error("Could not clear the previous deploy receipt on the server.")
+        }
+        const result = await runSteps(steps, (step, started) => {
           const args = step.command === "ssh"
             ? [...step.args.slice(0, -1), `${guard()} && sh -c ${shellQuote(step.args.at(-1)!)}`]
             : [`--rsync-path=${guard()} && rsync`, ...step.args]
           return run({ ...step, args }, started)
         })
+        if (result === 0 && clean) {
+          const saved = await remote(
+            `commit=${commit} && ${snapshot} && tmp=$(mktemp -- ${receipt}.XXXXXX) && ` +
+              `snapshot > "$tmp" && mv -f -- "$tmp" ${receipt}`,
+          )
+          if (!saved.success) log("Could not record this deploy. The next deploy will rebuild.")
+        }
+        return result
       })
     })
   } catch (err) {

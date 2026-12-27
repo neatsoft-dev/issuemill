@@ -43,6 +43,8 @@ async function taskPermissions(home: string): Promise<string[]> {
 /** A clean git checkout to deploy, fake `ssh` and `rsync` that log their runs, and a home. */
 interface Sandbox {
   server: string
+  repo: string
+  git: (...args: string[]) => Promise<void>
   retarget: (variable: string) => Promise<void>
   log: () => Promise<string[]>
   /** Lets the deploys started with `hold` finish their first step. */
@@ -84,7 +86,7 @@ async function inSandbox(body: (sandbox: Sandbox) => Promise<void>): Promise<voi
     for (const [name, path] of [["prod", "~/app"], ["other", "Joe's app; touch unexpected"]]) {
       await Deno.writeTextFile(
         join(repo, "infra/envs/.env." + name),
-        `ENV=prod\nSSH_TO_SERVER=deploy@home.example.net\nPATH_ON_SERVER="${path}"\n` +
+        `ENV=prod\nPROJECT=test\nSSH_TO_SERVER=deploy@home.example.net\nPATH_ON_SERVER="${path}"\n` +
           "PROXY_HTTPS_HOST_PORT=443\nPROXY_HTTP_HOST_PORT=80\n",
       )
     }
@@ -119,9 +121,15 @@ case "$TOOL" in
         if [ -n "$TIMEOUT" ]; then cmd=$(printf %s "$cmd" | sed 's/flock -w 1800/flock -w 0.05/g'); fi
         echo "$$" > holder
         exec sh -c "$cmd";;
+      *'.deploy.live'*) HOME="$PWD" exec sh -c "$cmd";;
+      *' task compose build'*) TOOL=build exec sh -c "\${cmd%% && sh -c *} && step";;
       *' && sh -c '*) exec sh -c "\${cmd%% && sh -c *} && step";;
     esac;;
   rsync)
+    case "$*" in
+      *--chmod=F600*)
+        mkdir -p app/infra/envs && cp "${repo}/infra/envs/.env.prod" app/infra/envs/.env || exit 1;;
+    esac
     for arg do
       case "$arg" in --rsync-path=*) cmd=\${arg#*=}; exec sh -c "\${cmd%rsync}step";; esac
     done;;
@@ -135,9 +143,25 @@ exec step
       const { success } = await new Deno.Command("git", { args, cwd: repo }).output()
       expect(success, `git ${args.join(" ")}`).toBe(true)
     }
-    await git("init", "-q")
+    await Deno.writeTextFile(
+      join(bin, "docker"),
+      `#!/bin/sh
+[ "$1" = inspect ] && [ -z "$PROBE_FAIL" ] || exit 1
+for service do
+  case "$service" in
+    test-worker) printf '%064d running \\n' 2;;
+    test-db) printf '%064d %s healthy\\n' 3 "\${DB_STATE:-running}";;
+    test-*) printf '%064d running %s\\n' "\${INSTANCE:-1}" "\${HEALTH:-healthy}";;
+  esac
+done
+`,
+      { mode: 0o755 },
+    )
+    await git("init", "-q", "-b", "main")
+    await git("config", "user.name", "t")
+    await git("config", "user.email", "t@example.com")
     await git("add", "-A")
-    await git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "app")
+    await git("commit", "-qm", "app")
 
     const info = await new Deno.Command(Deno.execPath(), { args: ["info", "--json"] }).output()
     const { denoDir } = JSON.parse(new TextDecoder().decode(info.stdout))
@@ -148,6 +172,8 @@ exec step
     try {
       await body({
         server,
+        repo,
+        git,
         retarget: async (variable) => {
           const file = join(repo, "infra/envs/.env.prod")
           const original = await Deno.readTextFile(file)
@@ -239,20 +265,125 @@ async function startTwo(sandbox: Sandbox): Promise<[Running, Running]> {
   return [first, second]
 }
 
-Deno.test("a second deploy of an app waits for the running one, then succeeds", async () => {
+Deno.test("a second deploy of the same commit waits, then succeeds without a second build", async () => {
   await inSandbox(async (sandbox) => {
     const [first, second] = await startTwo(sandbox)
     await sandbox.release()
     expect([await first.done, await second.done]).toEqual([0, 0])
-    const runs = (await sandbox.log()).map((line) => line.split(" ")[1])
-    expect(runs.join(" ")).toMatch(/^(first )+(second ?)+$/)
-    expect(runs.filter((run) => run === "second").length).toBe(runs.length / 2)
+    const runs = await sandbox.log()
+    expect(runs.filter((line) => line.endsWith(" build"))).toEqual([
+      "start first build",
+      "end first build",
+    ])
+    expect(runs.every((line) => line.includes(" first "))).toBe(true)
+    expect(second.output()).toContain("already live")
   })
 })
 
+for (
+  const state of [
+    "new commit",
+    "newer main",
+    "newer side branch",
+    "unrelated",
+    "changed env",
+    "edited live env",
+    "missing",
+    "malformed",
+    "unknown",
+    "held",
+    "unhealthy",
+    "stopped database",
+    "replaced",
+    "probe failure",
+    "--force",
+    "--allow-dirty",
+    "--allow-missing-migrations",
+    "failed deploy",
+  ]
+) {
+  Deno.test(`live deploy: ${state} ${state === "newer main" ? "skips" : "builds"}`, async () => {
+    await inSandbox(async ({ deploy, git, repo, server, log }) => {
+      const commit = () => git("commit", "--allow-empty", "-qm", "next")
+      if (state.startsWith("newer")) await commit()
+      expect(await deploy("first").done).toBe(0)
+      const env: Record<string, string> = {}
+      const receipt = join(server, "app.deploy.live")
+      expect((await Deno.stat(receipt)).mode! & 0o777).toBe(0o600)
+      switch (state) {
+        case "new commit":
+          await commit()
+          break
+        case "newer main":
+        case "newer side branch":
+          if (state === "newer main") await git("update-ref", "refs/remotes/origin/main", "HEAD")
+          await git("checkout", "-q", "HEAD^")
+          break
+        case "unrelated":
+          await git("update-ref", "refs/remotes/origin/main", "HEAD")
+          await git("checkout", "--orphan", "other")
+          await commit()
+          break
+        case "changed env":
+        case "edited live env":
+          await Deno.writeTextFile(
+            state === "changed env"
+              ? join(repo, "infra/envs/.env.prod")
+              : join(server, "app/infra/envs/.env"),
+            "# new setting\n",
+            { append: true },
+          )
+          break
+        case "missing":
+          await Deno.remove(receipt)
+          break
+        case "malformed":
+          await Deno.writeTextFile(receipt, "bad\n", { append: true })
+          break
+        case "unknown":
+          await Deno.writeTextFile(
+            receipt,
+            (await Deno.readTextFile(receipt)).replace(/^[a-f0-9]{40}/, "a".repeat(40)),
+          )
+          break
+        case "held":
+          await Deno.mkdir(join(server, ".local/state/issuemill"), { recursive: true })
+          await Deno.writeTextFile(join(server, ".local/state/issuemill/deploy-held"), "held")
+          break
+        case "unhealthy":
+          env.HEALTH = "unhealthy"
+          break
+        case "stopped database":
+          env.DB_STATE = "exited"
+          break
+        case "replaced":
+          env.INSTANCE = "2"
+          break
+        case "probe failure":
+          env.PROBE_FAIL = "1"
+          break
+        case "failed deploy":
+          expect(await deploy("failed", { args: ["--force"], env: { FAIL: "7" } }).done).toBe(7)
+          break
+      }
+      const next = deploy("next", { args: state.startsWith("--") ? [state] : [], env })
+      expect(await next.done, next.output()).toBe(0)
+      expect((await log()).includes("start next build")).toBe(state !== "newer main")
+      if (state === "--allow-dirty") {
+        expect(await deploy("clean").done).toBe(0)
+        expect(await log()).toContain("start clean build")
+      }
+      if (state === "--force") {
+        expect(await deploy("again").done).toBe(0)
+        expect(await log()).not.toContain("start again build")
+      }
+    })
+  })
+}
+
 /** Observe real contention, failing early if the second client started writing or exited. */
-async function startRemote(sandbox: Sandbox): Promise<Running> {
-  const next = sandbox.deploy("next", { remote: true })
+async function startRemote(sandbox: Sandbox, args: string[] = []): Promise<Running> {
+  const next = sandbox.deploy("next", { remote: true, args })
   let exited = false
   next.done.then(() => exited = true)
   await waitFor(
@@ -269,7 +400,7 @@ async function startRemote(sandbox: Sandbox): Promise<Running> {
 Deno.test("deploys from separate homes wait on the server through cleanup", async () => {
   await inSandbox(async (sandbox) => {
     const first = await startHolding(sandbox)
-    const next = await startRemote(sandbox)
+    const next = await startRemote(sandbox, ["--force"])
     await sandbox.release()
     expect([await first.done, await next.done]).toEqual([0, 0])
     const log = await sandbox.log()

@@ -24,6 +24,9 @@ To deploy another env file than `infra/envs/.env.prod`, name it; it must live un
 deno task deploy infra/envs/.env.staging
 ```
 
+Use `deno task deploy --force` to rebuild a version that is already live, for example after
+changing a setting outside the env file. The usual safety checks still run.
+
 To send uncommitted changes anyway, add `--allow-dirty`. The server then runs code that matches no
 commit:
 
@@ -52,8 +55,14 @@ The deploy stops when one of the first two is empty.
 - It refuses `MPA_DOMAIN` without the `mpa` profile in `COMPOSE_PROFILES`, since the links the app
   mails would lead nowhere, and the profile without `MPA_DOMAIN`, since the website would not
   start.
-- It waits while another deploy of the same app from this machine runs, up to 10 minutes, and then
-  stops with a message that names the lock file. Two machines do not see each other's lock.
+- Under the server lock it reports `already live` and stops successfully if the last successful
+  deploy matches this commit or Git can prove it is a newer commit on `origin/main`. It checks
+  the local and live env files byte for byte against the recorded digest and verifies that the
+  same app containers are still running and passing their health checks. An engine hold, an
+  inconclusive check, `--allow-dirty` or `--allow-missing-migrations` always leads to a full deploy.
+- Before copying it clears the server's private receipt, `<PATH_ON_SERVER>.deploy.live`. A clean
+  deploy records the commit, env digest and container identities there after a successful start.
+  A failed deploy leaves the next attempt free to repair a partial update.
 - It copies your checkout to a staging folder on the server, `<PATH_ON_SERVER>.next`, and the env
   file to `infra/envs/.env` there, readable by the deploy user only.
 - It builds the images there and checks the staged migration files against the running database.

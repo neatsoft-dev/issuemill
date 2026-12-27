@@ -36,6 +36,7 @@ Deno.test("planDeploy sends files and the env file to the host and a staging sib
     "-e",
     "ssh",
     "-p",
+    "--checksum",
     "--chmod=F600",
     ENV_FILE,
     "deploy@home.example.net:/srv/app.next/infra/envs/.env",
@@ -422,7 +423,7 @@ Deno.test("no deploy step is planned for an env file that holds an example passw
   const example = await readEnvFile(EXAMPLE_ENV_FILE)
   const safe = await safeValues()
   const files = { [EXAMPLE_ENV_FILE]: example, [ENV_FILE]: safe }
-  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(11)
+  expect((await planFromEnvFile(ENV_FILE, reader(files))).steps.length).toBe(11)
 
   files[ENV_FILE] = { ...safe, KV_PASSWORD: example.KV_PASSWORD }
   await expect(planFromEnvFile(ENV_FILE, reader(files))).rejects.toThrow("KV_PASSWORD")
@@ -450,7 +451,7 @@ Deno.test("a deploy whose env file keeps the example's ENV=dev, sets another val
   await expect(planFromEnvFile(ENV_FILE, reader(files))).rejects.toThrow("Set ENV=prod")
 
   files[ENV_FILE] = safe
-  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(11)
+  expect((await planFromEnvFile(ENV_FILE, reader(files))).steps.length).toBe(11)
 })
 
 /** Plans the safe values with `changes` applied; resolves with the step count or the error. */
@@ -462,7 +463,7 @@ async function planWith(changes: Record<string, string | undefined>): Promise<nu
   }
   const files = { [EXAMPLE_ENV_FILE]: await readEnvFile(EXAMPLE_ENV_FILE), [ENV_FILE]: values }
   try {
-    return (await planFromEnvFile(ENV_FILE, reader(files))).length
+    return (await planFromEnvFile(ENV_FILE, reader(files))).steps.length
   } catch (err) {
     return (err as Error).message
   }
@@ -582,7 +583,7 @@ Deno.test("a copy of the example file with its values filled in deploys: no name
     [ENV_FILE]: await filledExample(),
   }
 
-  const steps = await planFromEnvFile(ENV_FILE, reader(files))
+  const { steps } = await planFromEnvFile(ENV_FILE, reader(files))
 
   expect(steps.at(0)?.args.at(-1)).toBe("filled-SSH_TO_SERVER:filled-PATH_ON_SERVER.next")
 })
@@ -653,21 +654,25 @@ Deno.test("a long list of uncommitted changes names the first five and counts th
 
 Deno.test("the deploy command line takes the flag and an env file in either order", () => {
   expect(parseDeployArgs([])).toEqual({
+    force: false,
     envFilePath: DEFAULT_ENV_FILE,
     allowDirty: false,
     allowMissing: false,
   })
   expect(parseDeployArgs([ENV_FILE])).toEqual({
+    force: false,
     envFilePath: ENV_FILE,
     allowDirty: false,
     allowMissing: false,
   })
   expect(parseDeployArgs([ALLOW_DIRTY_FLAG, ENV_FILE])).toEqual({
+    force: false,
     envFilePath: ENV_FILE,
     allowDirty: true,
     allowMissing: false,
   })
   expect(parseDeployArgs([ENV_FILE, ALLOW_DIRTY_FLAG])).toEqual({
+    force: false,
     envFilePath: ENV_FILE,
     allowDirty: true,
     allowMissing: false,
@@ -767,13 +772,17 @@ Deno.test("the deploy's entry point refuses a dirty checkout before planning any
     [ENV_FILE]: await safeValues(),
   }
   await inGitRepository(async (dir) => {
-    const steps = await prepareDeploy(parseDeployArgs([ENV_FILE]), reader(files), dir)
+    const { steps } = await prepareDeploy(parseDeployArgs([ENV_FILE]), reader(files), dir)
     expect(steps.length).toBe(11)
     expect(steps.find((step) => step.label === "Building the app")?.args.at(-1)).toMatch(
       /APP_COMMIT=[0-9a-f]{40} /,
     )
     const flag = `--allow-missing-migrations`
-    const approved = await prepareDeploy(parseDeployArgs([flag, ENV_FILE]), reader(files), dir)
+    const { steps: approved } = await prepareDeploy(
+      parseDeployArgs([flag, ENV_FILE]),
+      reader(files),
+      dir,
+    )
     expect(approved.filter((step) => step.args[2]?.includes(flag)).map((step) => step.label))
       .toEqual([`Checking migrations`, `Migrating the database`, `Starting the app`])
 
@@ -783,7 +792,7 @@ Deno.test("the deploy's entry point refuses a dirty checkout before planning any
     )
     expect(
       (await prepareDeploy(parseDeployArgs([ALLOW_DIRTY_FLAG, ENV_FILE]), reader(files), dir))
-        .length,
+        .steps.length,
     ).toBe(11)
   })
 })
