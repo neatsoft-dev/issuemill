@@ -129,7 +129,9 @@ A deploy never restarts the proxy. To restart the existing container on the serv
 
 Rolling back code never reverses migrations or Valkey changes. Read traps 10, 11 and 14 in
 [the handoff](handoff.md#traps-in-this-codebase) first. Check that the older code can use today's
-schema and data, including revoked tokens and queued jobs.
+schema and data, including revoked tokens and queued jobs. If the target newsletter worker reads
+only the old delivery array, replace the final deploy command below with the
+[newsletter rollback](#newsletter-rollback).
 
 Keep the current deploy and migration tools. An old checkout can predate the guard entirely.
 Keep today's plain `infra/envs/.env.prod` and encrypted `infra/envs/.env.prod.age`. The commands
@@ -154,6 +156,31 @@ accidentally omitted files. Review each intentional omission against the live sc
 the old code is safe with every change, run `deno task deploy --allow-missing-migrations` for
 that deploy. The flag allows missing files only. Edited or renamed migrations still fail, and
 pending files still run at startup. Prefer a forward fix if compatibility is uncertain.
+
+### Newsletter rollback
+
+The guarded rollback normally keeps a version of `@spy4x/server` that reads both
+`subscriber_sends.recipients` and `subscriber_send_recipients`. Skip this step if the target
+worker reads both, or the database has never had the table. Before starting an array-only
+worker (for example, 1.160.0) against a database with that table, copy the delivery marks
+or a retry can mail the same person twice.
+
+1. Pause automatic deploys and restarts on all hosts. Block new sends, let active deliveries
+   finish recording their marks, then stop every sender sharing the database. Verify all
+   workers are down. Keep them down and exclude other deploys through the transfer.
+2. From the rollback branch on your machine, use the exact `SSH_TO_SERVER` and `PROJECT` from
+   the target deploy settings. For Docker, run this **instead of** `deno task deploy`:
+
+   ```sh
+   SSH_TO_SERVER=deploy@192.0.2.10 PROJECT=example sh infra/scripts/rollback-newsletter.sh
+   ```
+
+   Pass the same deploy arguments after the script name, including any alternate env file.
+   The script merges marks per list and issue in one statement, keeps the table for upgrades
+   and deploys only on success. If the transfer fails or disconnects, leave senders stopped,
+   fix the cause and repeat the command. Repeating it keeps each mark once.
+3. Verify the deployed worker before restoring automatic deploys and restarts. Repeat the
+   transfer if a newer sender ran again before the rollback.
 
 ## A server deployed with an older Seed
 
