@@ -16,6 +16,7 @@ import { dirname, fromFileUrl } from "@std/path"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { gitleaksScan } from "../../libs/server/engine-pushes/+lib.ts"
 import { factsCli } from "../../libs/server/engine-queue/+lib.ts"
 import type { FactExec, FactsDeps } from "../../libs/server/engine-queue/facts.ts"
@@ -71,19 +72,43 @@ exit "$code"
 `
 
 /** Runs one command with a private session and, for a clean fact, only {@link factEnv}. */
-export const factExec: FactExec = (argv, { signal, cwd, clean, slot, slow }) => {
+export const factExec: FactExec = async (argv, { signal, cwd, clean, slot, slow }) => {
+  const env = clean ? factEnv(processEnv.get) : undefined
+  const isolated = env && argv[0] === `deno` && argv[1] === `task` && argv[2] === `test:integration`
+  if (isolated) {
+    argv = [`deno`, `task`, `test:integration:throwaway`, ...argv.slice(3)]
+    env.FACT_INTEGRATION_ID = uuidV7()
+    if (slot) env.SUITE_IN_SLOT = `1`
+  }
   // Use our own limiter for named tasks in other checkouts. It execs timeout only after admission.
   if (slot) {
     const prefix = slot.prefix ?? [`bash`, fromFileUrl(new URL(`./heavy.sh`, import.meta.url))]
     argv = [...prefix, `timeout`, `-s`, `KILL`, String(slot.seconds), ...argv]
   }
   if (slow || slot) argv = [`bash`, `-c`, supervise, `facts`, ...argv]
-  return runCommand(argv, {
+  const out = await runCommand(argv, {
     signal,
     cwd,
     killGroup: true,
-    ...(clean ? { clearEnv: true, env: factEnv(processEnv.get) } : {}),
+    ...(env ? { clearEnv: true, env } : {}),
   })
+  if (!isolated) return out
+  const id = env.FACT_INTEGRATION_ID
+  // A forced kill bypasses the throwaway script's EXIT trap. Stop only this fact's pair.
+  if (signal.aborted || out.signal || out.code === 124 || (out.code > 128 && out.code <= 192)) {
+    await runCommand([`docker`, `stop`, `--time`, `2`, `seed-it-${id}-pg`, `seed-it-${id}-kv`], {
+      clearEnv: true,
+      env,
+      signal: AbortSignal.timeout(60_000),
+      killGroup: true,
+    })
+    return out
+  }
+  // Missing tasks and failed setup must never prove an expected failure (`!`).
+  const ready = `ready ${id}\n`
+  if (out.stderr.includes(ready)) return { ...out, stderr: out.stderr.replace(ready, ``) }
+  if (out.error || (slot && out.code === 75)) return out
+  return { ...out, success: false, code: 125 }
 }
 
 /** One of sixteen retry slots in the operator's home. No worktree or shared temp path is trusted. */

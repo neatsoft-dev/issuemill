@@ -23,7 +23,7 @@ KV_IMAGE=$(sed -n 's/^ *image: \(valkey\/valkey:[^ ]*\)$/\1/p' .woodpecker/ci.ym
 [ -n "$PG_IMAGE" ] && [ -n "$KV_IMAGE" ] ||
   { echo "FAILED: .woodpecker/ci.yml names no Postgres or Valkey image"; exit 1; }
 
-RUN="seed-it-$(date +%s)-$$"
+RUN="seed-it-${FACT_INTEGRATION_ID:-$(date +%s)-$$}"
 PG_NAME="$RUN-pg"
 KV_NAME="$RUN-kv"
 trap 'timeout 60 "$ENGINE" stop --time 2 "$PG_NAME" "$KV_NAME" >/dev/null 2>&1 || true' EXIT
@@ -54,4 +54,5 @@ timeout 60 "$ENGINE" exec "$KV_NAME" sh -c \
 
 export DB_HOST=127.0.0.1 DB_PORT DB_USER=tester DB_PASS DB_NAME=template_test
 export KV_HOSTNAME=127.0.0.1 KV_PORT KV_PASSWORD
+if [ -n "${FACT_INTEGRATION_ID:-}" ]; then echo "ready $FACT_INTEGRATION_ID" >&2; fi
 deno task test:integration "$@"

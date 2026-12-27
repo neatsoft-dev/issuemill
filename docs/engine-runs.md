@@ -515,7 +515,11 @@ process groups in the same Linux session. These tasks reserve exit codes 124–1
 129–192 for timeouts, launch failures and possible signals. Slot commands also reserve
 75 for an expired wait. None of these statuses can prove an expected failure marked with `!`.
 
-A fact command gets only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
+The exact command `deno task test:integration`, including after `infra/scripts/heavy.sh`, runs
+`test:integration:throwaway` with the same arguments. It needs Docker. Each call gets fresh
+Postgres and Valkey containers. A missing throwaway task or failed setup cannot prove `!`.
+
+A fact command inherits only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
 `XDG_RUNTIME_DIR`, `DENO_DIR` and `AGENT_RUN_NOTES`, each when the engine has it set, never the engine's own
 environment (its `.env` secrets). The command writes its name, command, status and output between `<!-- facts -->` and
 `<!-- /facts -->` in the PR body with `gh pr edit --body-file`. The status is `exit <n>`, `timed

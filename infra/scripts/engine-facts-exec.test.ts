@@ -51,6 +51,82 @@ Deno.test(`facts retries take one private snapshot once and never follow links`,
 /** How long a busy machine gets to start a script, or to reap a killed process. */
 const PATIENCE_MS = 30_000
 
+Deno.test(`#2597 only clean integration facts provision isolated services, once per call`, async () => {
+  const cwd = await Deno.makeTempDir({ dir: `/tmp` })
+  const path = Deno.env.get(`PATH`)!
+  const password = Deno.env.get(`DB_PASS`)
+  try {
+    const task = [`deno`, `task`, `test:integration`]
+    const args = [`file.ts`, `--filter`, `two words`, `file.ts`]
+    const signal = AbortSignal.timeout(PATIENCE_MS)
+    const options = { signal, cwd, slow: true, clean: true as const }
+    const slot = { seconds: 10, prefix: [`env`] }
+    const writeTasks = (throwaway?: string) =>
+      Deno.writeTextFile(
+        `${cwd}/deno.json`,
+        JSON.stringify({
+          tasks: {
+            "test:integration": `echo ordinary`,
+            "test:integration:other": `echo other`,
+            "test:integration:throwaway": throwaway,
+          },
+        }),
+      )
+    await writeTasks(`bash isolated.sh`)
+    await Deno.writeTextFile(
+      `${cwd}/isolated.sh`,
+      'echo "ready $FACT_INTEGRATION_ID" >&2\necho "$FACT_INTEGRATION_ID"\n' +
+        'echo "${SUITE_IN_SLOT:-no} ${DB_PASS:-clean}"\nprintf "%s\\n" "$@"\nexit 2',
+    )
+    Deno.env.set(`DB_PASS`, `made-up`)
+    const [direct, wrapped, empty] = await Promise.all([
+      factExec([...task, ...args], options),
+      factExec([...task, ...args], { ...options, slot }),
+      factExec(task, { ...options, slot }),
+    ])
+    expect(direct.stdout.trim().split(`\n`).slice(1)).toEqual([`no clean`, ...args])
+    expect(wrapped.stdout.trim().split(`\n`).slice(1)).toEqual([`1 clean`, ...args])
+    expect(empty.stdout.trim().split(`\n`).slice(1)).toEqual([`1 clean`])
+    expect(new Set([direct, wrapped, empty].map((out) => out.stdout.split(`\n`)[0])).size)
+      .toBe(3)
+    expect(direct.code).toBe(2)
+    expect((await factExec(task, { signal, cwd })).stdout.trim()).toBe(`ordinary`)
+    expect((await factExec([`bash`, `-c`, task.join(` `)], options)).stdout.trim()).toBe(`ordinary`)
+    expect((await factExec([`deno`, `task`, `test:integration:other`], options)).stdout.trim())
+      .toBe(`other`)
+    for (const setup of [undefined, `false`]) {
+      await writeTasks(setup)
+      const out = await factExec(task, options)
+      expect(out.stdout).not.toContain(`ordinary`)
+      expect(out.code).toBe(125)
+    }
+    await writeTasks(`bash wait.sh`)
+    await Deno.writeTextFile(`${cwd}/pid`, ``)
+    await Deno.writeTextFile(
+      `${cwd}/wait.sh`,
+      'echo "$FACT_INTEGRATION_ID" > id\necho $$ > pid\nexec sleep 120',
+    )
+    await Deno.writeTextFile(`${cwd}/docker`, '#!/bin/sh\necho "$@" > "$0.log"', { mode: 0o755 })
+    Deno.env.set(`PATH`, `${cwd}:${path}`)
+    const controller = new AbortController()
+    const running = factExec(task, { ...options, signal: controller.signal })
+    try {
+      await readyPid(`${cwd}/pid`, running)
+    } finally {
+      controller.abort()
+      await running
+    }
+    const id = (await Deno.readTextFile(`${cwd}/id`)).trim()
+    expect((await Deno.readTextFile(`${cwd}/docker.log`)).trim())
+      .toBe(`stop --time 2 seed-it-${id}-pg seed-it-${id}-kv`)
+  } finally {
+    Deno.env.set(`PATH`, path)
+    if (password === undefined) Deno.env.delete(`DB_PASS`)
+    else Deno.env.set(`DB_PASS`, password)
+    await Deno.remove(cwd, { recursive: true })
+  }
+})
+
 /** Longer than every wait together, so only a signal ends the sleep while the test watches it. */
 const SLEEP_S = 120
 
