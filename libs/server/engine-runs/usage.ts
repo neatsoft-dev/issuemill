@@ -1,6 +1,6 @@
 /**
  * The writer of an account's row of `engine_usage`: its runs' `rate_limit_event` readings and the
- * dispatcher's weekly fallback (docs/engine-queue.md, "Accounts").
+ * dispatcher's weekly fallback and confirmed refills (docs/engine-queue.md, "Accounts").
  *
  * @module
  */
@@ -23,6 +23,7 @@ export interface UsageReading {
  * Stores `reading`, taken at `at`, as `account`'s row, also over a row dated ahead of the clock.
  * A window the reading leaves out keeps the stored one while that has not reset by `at`, and reads
  * 0 after; a window without a reset time keeps the stored reset time while it lies after `at`.
+ * A confirmed refill that omits the session clears it and its reset even before it expires.
  *
  * `at` is when the reading was read, not when the provider reported it: newer events carry
  * `written_at`, older ones no time, and nothing here reads it. So a late-read reading is told apart
@@ -37,8 +38,12 @@ export async function saveUsage(
   account: string,
   reading: UsageReading,
   at: Date,
+  source: "partial" | "refill" = "partial",
 ): Promise<void> {
   const { session, weekly } = reading
+  const keepSession = source === "refill" && !session
+    ? sql`FALSE`
+    : sql`u.session_resets_at > excluded.read_at`
   const sessionPercent = sql`${session?.percent ?? null}::int4`
   const weeklyPercent = sql`${weekly?.percent ?? null}::int4`
   const sessionReset = sql`${session?.resetsAt ?? null}::timestamptz`
@@ -50,9 +55,9 @@ export async function saveUsage(
       ${sessionReset}, ${weeklyReset}, ${at})
     ON CONFLICT (account) DO UPDATE SET
       session = COALESCE(${sessionPercent},
-        CASE WHEN u.session_resets_at > excluded.read_at THEN u.session END, 0),
+        CASE WHEN ${keepSession} THEN u.session END, 0),
       session_resets_at = COALESCE(${sessionReset},
-        CASE WHEN u.session_resets_at > excluded.read_at THEN u.session_resets_at END),
+        CASE WHEN ${keepSession} THEN u.session_resets_at END),
       weekly = COALESCE(${weeklyPercent},
         CASE WHEN u.weekly_resets_at > excluded.read_at THEN u.weekly END, 0),
       weekly_resets_at = COALESCE(${weeklyReset},

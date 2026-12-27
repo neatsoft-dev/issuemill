@@ -57,7 +57,7 @@ export function holdStore(sql: postgres.Sql): HoldStore {
              AND failures_wait_ms IS NULL AND NOT sign_in
           RETURNING account`
         if (removed.length === 0) return false
-        await saveUsage(tx, hold.account, reading, readAt)
+        await saveUsage(tx, hold.account, reading, readAt, "refill")
         return true
       }),
   }

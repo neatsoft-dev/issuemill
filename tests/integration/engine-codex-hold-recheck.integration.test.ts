@@ -20,7 +20,7 @@ const NEW_RESET = minutes(6 * 24 * 60)
 const CREATED = new Date(`2026-12-25T05:00:00.123Z`)
 const RUN = uuidV7()
 
-const { withSchema } = migratedSchema({ max: 4 })
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
 
 const refilled: RateLimitsRead = {
   success: true,
@@ -60,6 +60,17 @@ const pause = (sql: postgres.Sql, account: string) =>
   sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
     VALUES (${account}, 'owner', 1)`
 
+const full = { session: 100, session_resets_at: minutes(90), weekly: 100, weekly_resets_at: UNTIL }
+
+async function heldAtLimit(sql: postgres.Sql) {
+  await hold(sql, `codex`)
+  await sql`INSERT INTO engine_usage ${sql({ account: `codex`, ...full, read_at: CREATED })}`
+}
+
+const usage = (sql: postgres.Sql) =>
+  sql`SELECT session, session_resets_at, weekly, weekly_resets_at
+    FROM engine_usage WHERE account = 'codex'`
+
 /** One recheck of `sql` whose read runs `during` before it answers a refill. */
 async function recheck(sql: postgres.Sql, during: () => Promise<unknown> = async () => {}) {
   const logged: string[] = []
@@ -73,21 +84,51 @@ async function recheck(sql: postgres.Sql, during: () => Promise<unknown> = async
     log: (line) => logged.push(line),
   })()
   const holds = await sql`SELECT account FROM engine_account_holds WHERE account = 'codex'`
-  const [usage] = await sql<{ weekly: number; reset: Date }[]>`
-    SELECT weekly, weekly_resets_at AS reset FROM engine_usage WHERE account = 'codex'`
-  return { logged, held: holds.length === 1, usage }
+  return { logged, held: holds.length === 1, usage: (await usage(sql))[0] }
 }
 
-Deno.test(`a refill lifts the Codex hold and stores the reading`, () =>
+Deno.test(`a weekly-only refill lifts the Codex hold and clears the full session`, () =>
   withSchema(async (sql) => {
-    await hold(sql, `codex`)
+    await heldAtLimit(sql)
     const after = await recheck(sql)
     expect(after.held).toBe(false)
-    expect(after.usage).toEqual({ weekly: 2, reset: NEW_RESET })
+    expect(after.usage).toEqual({
+      session: 0,
+      session_resets_at: null,
+      weekly: 2,
+      weekly_resets_at: NEW_RESET,
+    })
     expect(after.logged).toEqual([
       `dispatcher: codex: Codex refilled its allowance; its hold until ${UNTIL.toISOString()} ` +
       `is lifted`,
     ])
+  }))
+
+Deno.test(`a refill with both windows stores both new limits`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    const store = holdStore(sql)
+    const [candidate] = await store.candidates(NOW)
+    const reading = {
+      session: { percent: 7, resetsAt: minutes(200) },
+      weekly: { percent: 2, resetsAt: NEW_RESET },
+    }
+    expect(await store.lift(candidate, reading, NOW)).toBe(true)
+    expect(await usage(sql)).toEqual([{
+      session: 7,
+      session_resets_at: minutes(200),
+      weekly: 2,
+      weekly_resets_at: NEW_RESET,
+    }])
+  }))
+
+Deno.test(`a failed refill write leaves the hold and usage intact`, () =>
+  withFreshSchema(async (sql) => {
+    await heldAtLimit(sql)
+    await sql`ALTER TABLE engine_usage ADD CONSTRAINT reject_refill CHECK (weekly <> 2)`
+    await expect(recheck(sql)).rejects.toThrow(`codex: database error`)
+    expect(await sql`SELECT account FROM engine_account_holds`).toHaveLength(1)
+    expect(await usage(sql)).toEqual([full])
   }))
 
 Deno.test(`only an unpaused Codex limit hold of over an hour is read again`, () =>
@@ -115,9 +156,9 @@ const REPLACED: [string, (sql: postgres.Sql) => Promise<unknown>][] = [
 for (const [name, change] of REPLACED) {
   Deno.test(`a hold that ${name} during the read stays, and no reading is stored`, () =>
     withSchema(async (sql) => {
-      await hold(sql, `codex`)
+      await heldAtLimit(sql)
       const after = await recheck(sql, () => change(sql))
-      expect(after).toEqual({ logged: [], held: true, usage: undefined })
+      expect(after).toEqual({ logged: [], held: true, usage: full })
     }))
 }
 
