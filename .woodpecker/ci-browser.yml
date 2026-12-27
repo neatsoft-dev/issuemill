@@ -98,6 +98,12 @@ steps:
     image: denoland/deno:2.9.7@sha256:fa335acdf6b72106eda2cb6a8cb5f4187e7630e357467489db4b2e7352d5e432
     commands:
       - echo "ci-browser runs the browser steps whose files changed"
+      # A local links entry without linked.txt must also block a merge. Only start Deno if
+      # there could be a key (including a JSON escape). Linked PRs run the gate after Lighthouse.
+      - |
+          if [ ! -f linked.txt ] && grep -Eq '(^|[^[:alnum:]_-])(links|patch)([^[:alnum:]_-]|$)|\\u' deno.jsonc; then
+            sh infra/scripts/linked.sh gate
+          fi
     depends_on: []
 
   browser:
@@ -128,8 +134,13 @@ steps:
       KV_PASSWORD: ci-throwaway
     commands:
       - deno --version
-      # There is no shared Deno cache: this repository is untrusted, so Woodpecker disables volumes.
-      - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+      - |
+          if [ -f linked.txt ]; then
+            sh infra/scripts/linked.sh install
+          else
+            # There is no shared Deno cache because Woodpecker disables volumes here.
+            timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+          fi
       # Postgres first runs a temporary server that listens on a unix socket only, so a TCP
       # connection means the real one is up (docs/handoff.md, trap 3). Valkey has no such phase.
       - |
@@ -198,6 +209,7 @@ steps:
           - deno.json
           - deno.jsonc
           - deno.lock
+          - linked.txt
           - package.json
           - .woodpecker/ci-browser.yml
       - event: pull_request_metadata
@@ -209,8 +221,13 @@ steps:
       # A dropped download gets three attempts. `deno bundle` downloads esbuild on first use, and
       # deno.lock does not list that copy, so the install cannot fetch it. The build itself is not
       # retried: a real build error fails at once.
-      # There is no shared Deno cache: this repository is untrusted, so Woodpecker disables volumes.
-      - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+      - |
+          if [ -f linked.txt ]; then
+            sh infra/scripts/linked.sh install
+          else
+            # There is no shared Deno cache because Woodpecker disables volumes here.
+            timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+          fi
       - timeout 300 deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts || { sleep 10; timeout 300 deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts; } || { sleep 30; timeout 300 deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts; }
       - test -f apps/mpa/dist/server.js || deno task mpa:build
       # The commands share one shell, so the variable reaches the next one.
@@ -261,10 +278,24 @@ steps:
       - echo "127.0.0.1 app.localhost" >> /etc/hosts
       # Playwright stops after three failed tests. When sign-in itself is broken every test fails,
       # each after 30 s, and the step would otherwise run into the script's limit of 25 minutes.
+      - if [ -f linked.txt ]; then sh infra/scripts/linked.sh fetch; fi
       - deno task e2e:local --smoke --max-failures=3
     # The smoke API reads ./vapid.json in its own scratch directory. Its worker uses
     # valkey-smoke so neither worker can take the other stack's jobs.
     depends_on: []
+
+  # Run last so the release gate cannot suppress any browser check.
+  released-libraries:
+    image: denoland/deno:2.9.7@sha256:fa335acdf6b72106eda2cb6a8cb5f4187e7630e357467489db4b2e7352d5e432
+    when:
+      - event: [pull_request, pull_request_metadata]
+        path: [linked.txt]
+    depends_on:
+      - ready
+      - name: lighthouse
+        optional: true
+    commands:
+      - sh infra/scripts/linked.sh gate
 
 services:
   # Copies of ci.yml's services; the reasons for the Postgres settings are there.

@@ -184,6 +184,8 @@ interface Options {
   held?: string
   /** Sent to deploy.ts while the migration runs. */
   signal?: Deno.Signal
+  /** Forward the signal to the entire deploy group as the automatic update does. */
+  group?: boolean
   /** Leaves the server without the engine's dispatcher. */
   noEngine?: boolean
   /** Puts a file where the server's state folder belongs. */
@@ -199,7 +201,7 @@ interface Options {
 async function deploy(
   fail: string,
   check: (result: Deployed) => Promise<void> | void,
-  { env = {}, held, signal, noEngine, unwritable }: Options = {},
+  { env = {}, held, signal, group, noEngine, unwritable }: Options = {},
 ) {
   const dir = await Deno.realPath(
     await Deno.makeTempDir({ dir: join(ROOT, `tests`), prefix: `.scratch-deploy-plan-` }),
@@ -260,8 +262,9 @@ async function deploy(
     }
     const flags = config.tasks.deploy.command
       .match(/deno run (.*) \.\/infra\/scripts\/deploy\.ts/)![1]
-    const child = new Deno.Command(Deno.execPath(), {
+    const child = new Deno.Command(group ? `timeout` : Deno.execPath(), {
       args: [
+        ...group ? [`--kill-after=10s`, `120s`, Deno.execPath()] : [],
         `run`,
         `--no-prompt`,
         `--config=${join(ROOT, `deno.jsonc`)}`,
@@ -465,14 +468,17 @@ Deno.test(`a state folder that cannot be written stops the deploy before the mig
   }, { unwritable: true })
 })
 
-for (const signal of [`SIGTERM`, `SIGINT`, `SIGHUP`] as const) {
-  Deno.test(`a deploy stopped by ${signal} removes the marker, keeps the hold and goes no further`, async () => {
-    await deploy(`nothing fails`, ({ code, output, tasks, state }) => {
-      expect(state).toEqual(heldOnly(DID_NOT_FINISH))
-      expect(code, output).not.toBe(0)
-      expect(tasks).toEqual([BUILD, CHECK, MIGRATE])
-    }, { signal, env: { VERBS: `migrating` } })
-  })
+for (const group of [false, true]) {
+  const target = group ? `deploy group` : `deploy`
+  for (const signal of [`SIGTERM`, `SIGINT`, `SIGHUP`] as const) {
+    Deno.test(`a ${target} stopped by ${signal} removes the marker, keeps the hold and goes no further`, async () => {
+      await deploy(`nothing fails`, ({ code, output, tasks, state }) => {
+        expect(state).toEqual(heldOnly(DID_NOT_FINISH))
+        expect(code, output).not.toBe(0)
+        expect(tasks).toEqual([BUILD, CHECK, MIGRATE])
+      }, { group, signal, env: { VERBS: `migrating` } })
+    })
+  }
 }
 
 Deno.test(`a marker that cannot be removed only warns, and the deploy still passes`, async () => {

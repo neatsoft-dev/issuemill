@@ -19,7 +19,7 @@ The examples use `deploy@192.0.2.10` for the server and `app.example.com` for th
 
    ```sh
    curl -fsSL https://get.docker.com | sh
-   apt-get install -y rsync unzip
+   apt-get install -y rsync unzip util-linux
    ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable
    ```
 
@@ -221,9 +221,18 @@ The first deploy applies the migrations before the API and the worker start, and
 fails the deploy. `deno task compose logs migrate` on the server shows what it did. Later deploys
 print their migrations themselves ([Deploy an update](deploy-updates.md#what-a-deploy-does)). The
 deploy also creates the web push keys when they are missing, and a folder `<PATH_ON_SERVER>.next`
-beside the app's, where every deploy prepares the new version. Deploys of one app from one machine and user run
-one at a time: a second waits up to 30 minutes, then runs. A killed deploy's lock frees itself. A
-deploy from another machine is not covered.
+beside the app’s, where every deploy prepares the new version.
+
+Deploys to the same app directory run one at a time across machines, including CI. Use the same
+deploy account, directory and current deploy script everywhere. The Linux server needs `flock`
+from `util-linux`, access to `/proc` and a writable parent directory. Leave the sibling files
+`<PATH_ON_SERVER>.deploy.lock` and `<PATH_ON_SERVER>.step.lock` in place.
+
+Each lock waits up to 30 minutes. After the local lock, an SSH session holds the server lock
+from before staging through image cleanup. If the client dies, the session releases its lock
+when it detects the disconnect. A surviving remote command holds the step lock until it exits.
+Check server state before retrying an interrupted deploy. The locks do not undo changes, enforce
+commit order or cover old deploy scripts and manual commands.
 
 The proxy asks Let's Encrypt for each host's certificate as soon as it starts. When a host still
 shows a self-signed certificate after a few minutes, see [HTTPS certificates](certificates.md).

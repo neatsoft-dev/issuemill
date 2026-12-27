@@ -248,6 +248,24 @@ Rolling back is starting the old Postgres on its own directory again, which is w
 version's Compose file does. Everything written to Postgres 19 since the upgrade is lost: the old
 directory holds the data as it was when the API and the worker stopped.
 
+Use the old Compose file for this database rollback. Pause other deploys first, including CI.
+Older scripts may lack the server lock and migration checks. For an application rollback, use
+[the guarded rollback](deploy-updates.md#roll-back) instead.
+
+Start from a clean checkout with the current production settings. Keep today's plain
+`infra/envs/.env.prod` and restore its encrypted counterpart from the starting commit before
+running any task on the rollback branch. Never decrypt the old settings.
+
+```bash
+current=$(git rev-parse HEAD)
+git switch -c rollback-postgres <last commit that ran the old Postgres>
+git restore --source="$current" --staged --worktree -- infra/envs/.env.prod.age
+git diff --cached --quiet || git commit -m "fix: keep current production settings"
+```
+
+Verify the plain settings still match today's encrypted file and the old Compose file can use
+them. Resolve any mismatch before deploying. Keep this branch local.
+
 First, on the server, in the app's directory, stop the app and move the new data directory away. An
 older commit that has the check is refused while `.volumes/postgres19` holds its upgrade marker (see
 "Why a deploy alone is not enough"). On the engine's host, before this, stop the engine's timers,
@@ -260,7 +278,7 @@ deno task compose stop
 sudo mv .volumes/postgres19 .volumes/postgres19-rolled-back-$(date +%F)
 ```
 
-Then, on your machine, deploy the last commit before the upgrade. A deploy from an older commit
+Then, on your machine, deploy the local rollback branch. A deploy from an older commit
 replaces every newer file on the server, the Compose file included.
 
 `deno task db:upgrade` run by hand on the engine's host leaves the deploy's hold in place: deploy
@@ -268,7 +286,6 @@ once more afterwards, and the engine starts again
 ([The engine update](homelab-engine-jobs.md#the-engine-update)).
 
 ```bash
-git switch --detach <last commit that ran the old Postgres>
 deno task deploy
 git switch -
 ```

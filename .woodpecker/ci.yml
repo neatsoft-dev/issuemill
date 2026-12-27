@@ -73,7 +73,7 @@ variables:
   # Each pull request builds only images whose Dockerfile or shared inputs changed.
   - &image_inputs
     event: &pr_events [pull_request, pull_request_metadata]
-    path: [.dockerignore, deno.jsonc, deno.lock, .woodpecker/ci.yml]
+    path: [.dockerignore, deno.jsonc, deno.lock, linked.txt, .woodpecker/ci.yml]
   - &base_input
     event: *pr_events
     path: [Dockerfile.base]
@@ -115,7 +115,17 @@ clone:
       fetch_target_branch: true
 
 steps:
+  fetch-linked:
+    image: denoland/deno:2.9.7@sha256:fa335acdf6b72106eda2cb6a8cb5f4187e7630e357467489db4b2e7352d5e432
+    when:
+      - event: [pull_request, pull_request_metadata]
+        path: [linked.txt]
+    depends_on: []
+    commands:
+      - if [ -f linked.txt ]; then sh infra/scripts/linked.sh fetch; fi
+
   check:
+    depends_on: &after_links [{ name: fetch-linked, optional: true }]
     # The deploy tests (infra/scripts/deploy.test.ts) run the real `git status` in a repository of
     # their own, and the tools image has git. On a pull request, `deno task test` also diffs the
     # head against the target branch the clone fetched and runs only the test files whose imports reach
@@ -123,8 +133,13 @@ steps:
     # edit uses CI_PIPELINE_FILES instead. Other events run them all.
     image: &tools antonshubin/template-ci-tools:0cac38e202615a573abaf56738208d3d479fd6d8e647c5baf79dd699bd2addcd@sha256:cea4df9136d8eaa5b799b4a5c068f1bccf16271b4667ecca97ac1cff32ceb09e
     commands:
-      # There is no shared Deno cache: this repository is untrusted, so Woodpecker disables volumes.
-      - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+      - |
+          if [ -f linked.txt ]; then
+            sh infra/scripts/linked.sh install
+          else
+            # There is no shared Deno cache because Woodpecker disables volumes here.
+            timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+          fi
       # An empty WIP claim can be green without running check. Reuse only a changed commit.
       - |
           if [ "$${CI_PIPELINE_EVENT}" = pull_request_metadata ] &&
@@ -169,8 +184,13 @@ steps:
     commands:
       # On a pull request, the task runs only the test files whose imports reach a change, which it
       # finds with git, as `check` does.
-      # There is no shared Deno cache: this repository is untrusted, so Woodpecker disables volumes.
-      - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+      - |
+          if [ -f linked.txt ]; then
+            sh infra/scripts/linked.sh install
+          else
+            # There is no shared Deno cache because Woodpecker disables volumes here.
+            timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+          fi
       # Wait over TCP. Postgres first runs a temporary server that listens on a unix socket only,
       # so a successful TCP connection means the real server is up (docs/handoff.md, trap 3).
       # Valkey has no such phase.
@@ -330,7 +350,7 @@ steps:
     commands:
       - executor --context "$$PWD" --dockerfile apps/api/dockerfile.node --no-push
         --registry-mirror mirror.gcr.io
-    depends_on: []
+    depends_on: *after_links
 
   image-bun:
     # See image-node.
@@ -343,7 +363,7 @@ steps:
     commands:
       - executor --context "$$PWD" --dockerfile apps/api/dockerfile.bun --no-push
         --registry-mirror mirror.gcr.io
-    depends_on: []
+    depends_on: *after_links
 
   image-mpa-node:
     # See image-node.
@@ -356,7 +376,7 @@ steps:
     commands:
       - executor --context "$$PWD" --dockerfile apps/mpa/dockerfile.node --no-push
         --registry-mirror mirror.gcr.io
-    depends_on: []
+    depends_on: *after_links
 
   image-mpa-bun:
     # See image-node.
@@ -369,7 +389,7 @@ steps:
     commands:
       - executor --context "$$PWD" --dockerfile apps/mpa/dockerfile.bun --no-push
         --registry-mirror mirror.gcr.io
-    depends_on: []
+    depends_on: *after_links
 
   # Compose builds these four images on the deploy host. Join the base locally in /kaniko
   # because a pull request has no published base. Drop only the pre-FROM arguments and
@@ -389,7 +409,7 @@ steps:
         >> /kaniko/app.dockerfile
       - &build_app executor --context "$$PWD" --dockerfile /kaniko/app.dockerfile --no-push
         --registry-mirror mirror.gcr.io
-    depends_on: []
+    depends_on: *after_links
 
   image-spa-prod:
     image: *kaniko
@@ -405,7 +425,7 @@ steps:
       - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/spa/dockerfile.prod
         >> /kaniko/app.dockerfile
       - *build_app
-    depends_on: []
+    depends_on: *after_links
 
   image-admin-prod:
     image: *kaniko
@@ -421,7 +441,7 @@ steps:
       - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/admin/dockerfile.prod
         >> /kaniko/app.dockerfile
       - *build_app
-    depends_on: []
+    depends_on: *after_links
 
   image-mpa-prod:
     image: *kaniko
@@ -437,7 +457,7 @@ steps:
       - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/mpa/dockerfile.prod
         >> /kaniko/app.dockerfile
       - *build_app
-    depends_on: []
+    depends_on: *after_links
 
 services:
   postgres:

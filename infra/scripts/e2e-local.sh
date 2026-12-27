@@ -116,6 +116,7 @@ command -v deno >/dev/null || { echo "e2e:local needs deno"; exit 1; }
 PASS_SERVER=()
 PASS_SPECS=()
 PASS_ARGS=() # the arguments of a pass, one per line
+if [ -f linked.txt ]; then sh infra/scripts/linked.sh fetch; fi
 # A command needs one pass on the dev server and no spec.
 [ -z "${E2E_COMMAND:-}" ] || E2E_SPA=dev
 PLAN=$(deno run --allow-read infra/scripts/e2e-local-plan.ts "${E2E_SPA:-}" "$@")
@@ -263,8 +264,12 @@ spare_ports() {
 # Deno's node_modules lock on their first run. Three attempts, as in CI, each killed after five
 # minutes, so a dropped or stalled download is retried instead of failing the run.
 log "installing dependencies"
-timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } ||
-  { sleep 30; timeout 300 deno install --frozen; }
+if [ -f linked.txt ]; then
+  sh infra/scripts/linked.sh install
+else
+  timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } ||
+    { sleep 30; timeout 300 deno install --frozen; }
+fi
 
 # Throw-away secrets, never printed.
 AUTH_COOKIE_SECRET=$(openssl rand -hex 32)

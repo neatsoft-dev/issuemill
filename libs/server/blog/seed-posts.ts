@@ -17,6 +17,7 @@ import {
 import { LANGUAGES } from "@domain/identity"
 import { DEFAULT_SUBSCRIBER_LIST } from "@domain/subscribers"
 import { PRODUCT_NAME } from "../../domain/brand.ts"
+import { isDemoMode } from "@server/auth/demo-accounts.ts"
 import { queueDueBlogJobs } from "./blog-publish-job.ts"
 import { queueBlogIndexNow } from "./blog-indexnow-job.ts"
 import type { BlogPostRow } from "./postgres-blog-repository.ts"
@@ -457,18 +458,28 @@ export async function upsertSeedPosts(
 }
 
 /**
- * Loads the post files into the blog. The worker calls it at every start, so a deploy brings each
- * post's latest version. Answers how many posts it wrote.
+ * Issuemill keeps its posts as files, so a worker started without Compose loads them too.
+ * The public demo always loads them.
+ */
+export function loadsBlogPostFiles(env: Record<string, string | undefined>): boolean {
+  return isDemoMode(env) || (env.BLOG_POST_FILES ?? `true`) === `true`
+}
+
+/**
+ * Loads the post files into the blog when `enabled` ({@link loadsBlogPostFiles}), and does nothing,
+ * reading no file, when not. The worker calls it at every start. Answers how many posts it wrote.
  */
 export async function loadBlogPostFiles(
   sql: postgres.Sql,
   options: {
+    enabled: boolean
     fs: Pick<FileSystemPort, `readDir` | `readText`>
     dir?: string
     now?: Date
     log?: Logger
   },
 ): Promise<number> {
+  if (!options.enabled) return 0
   return await upsertSeedPosts(
     sql,
     await readSeedPosts(options.fs, options.dir),

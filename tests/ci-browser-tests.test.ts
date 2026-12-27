@@ -404,9 +404,25 @@ Deno.test("a pull request or title edit builds each image whose Dockerfile or sh
       })
     }
     expect(await imagesFor(event, [`Dockerfile.base`])).toEqual(Object.keys(DEPLOYED))
-    for (const file of [`.dockerignore`, `deno.jsonc`, `deno.lock`, `.woodpecker/ci.yml`]) {
+    for (
+      const file of [`.dockerignore`, `deno.jsonc`, `deno.lock`, `linked.txt`, `.woodpecker/ci.yml`]
+    ) {
       expect(await imagesFor(event, [file])).toEqual(IMAGES)
     }
+  }
+})
+
+Deno.test("linked PRs fetch before builds and block release only after browser checks", async () => {
+  for (const event of [`pull_request`, `pull_request_metadata`]) {
+    const files = [`linked.txt`]
+    const ci = stages(await workflow(), event, `main`, files)
+    expect(ci[0]).toContain(`fetch-linked`)
+    for (const name of [`check`, ...IMAGES]) expect(ci[1]).toContain(name)
+    const browser = await browserWorkflow()
+    const steps = stages(browser, event, `main`, files)
+    expect(steps.at(-1)).toEqual([`released-libraries`])
+    expect(steps.at(-2)).toContain(`lighthouse`)
+    expect(runs(browser.steps![`released-libraries`], `sh infra/scripts/linked.sh gate`)).toBe(true)
   }
 })
 
@@ -417,7 +433,12 @@ Deno.test("the Lighthouse step tries the install and the esbuild fetch three tim
   const build = commands.indexOf(`test -f apps/mpa/dist/server.js || deno task mpa:build`)
   expect(build).toBeGreaterThanOrEqual(2)
   expect(commands.slice(build - 2, build)).toEqual([
-    threeAttempts(`deno install --frozen`),
+    `if [ -f linked.txt ]; then
+  sh infra/scripts/linked.sh install
+else
+  # There is no shared Deno cache because Woodpecker disables volumes here.
+  ${threeAttempts(`deno install --frozen`)}
+fi`,
     threeAttempts(`deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts`),
   ])
 })
@@ -838,6 +859,7 @@ Deno.test(`wip.yml shares CI setup and secrets and checks directly after the cla
   expect(wip).toEqual({
     check: {
       ...ci.check,
+      depends_on: undefined,
       commands: [expect.any(String), ...ci.check.commands!.slice(0, -1), `deno task check`],
     },
     secrets: ci.secrets,
@@ -886,13 +908,13 @@ Deno.test("every deno install in every workflow file gets three attempts of at m
   const installs: { file: string; line: string }[] = []
   for await (const { name } of Deno.readDir(fromFileUrl(new URL(`.woodpecker/`, ROOT)))) {
     for (const text of (await read(`.woodpecker/${name}`)).split(`\n`)) {
-      const line = text.trim()
+      const line = text.trim().replace(/^- /, ``)
       if (line.includes(`deno install`) && !line.startsWith(`#`)) {
         installs.push({ file: name, line })
       }
     }
   }
-  const retried = `- ${threeAttempts(`deno install --frozen`)}`
+  const retried = threeAttempts(`deno install --frozen`)
   expect(installs.filter(({ line }) => line !== retried)).toEqual([])
   // Finding no install at all would pass the check above.
   expect(installs.map(({ file }) => file)).toEqual(

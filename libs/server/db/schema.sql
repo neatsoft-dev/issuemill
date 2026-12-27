@@ -649,7 +649,7 @@ CREATE TABLE billing_events (
     id VARCHAR(255) PRIMARY KEY,
     event_type INT2 NOT NULL,
     received_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT billing_events_event_type_check CHECK (event_type BETWEEN 1 AND 6)
+    CONSTRAINT billing_events_event_type_check CHECK (event_type BETWEEN 1 AND 7)
 );
 
 -- Invitations to a group. See the migration for the why.
@@ -4288,6 +4288,14 @@ CREATE TABLE billing_purchases (
 );
 
 CREATE INDEX idx_billing_purchases_group_id ON billing_purchases (group_id);
+
+-- One-time payments the provider refunded in full. A purchase whose payment is here gives nothing
+-- and stays listed as refunded. No foreign key: the refund can be delivered before the checkout it
+-- refunds. See migration t_2026_12_27_153640_billing_refunds.sql.
+CREATE TABLE billing_refunds (
+    payment_id TEXT PRIMARY KEY,
+    refunded_at TIMESTAMPTZ NOT NULL
+);
 
 -- Feedback a signed-in person sends from the app ("Send feedback", the `f` key). `message`
 -- is stored trimmed; `rating` (1 to 5) and the consent to quote it on the website are optional.

@@ -179,6 +179,7 @@ working without a profile change. The two collectors that send data are:
   `api_requests_total`, one series per HTTP status class (`status="2xx"` to `"5xx"`) and one
   for unexpected WebSocket request failures (`status="socket_error"`). Successful socket calls
   and expected errors such as edit conflicts do not increment the counter.
+  `billing_webhook_failures_total` also counts billing webhook failures by status (400 or 500).
   `tests/monitoring-alerts.test.ts` holds the patterns to the lines the API's logger writes.
 
 **Deno's metrics.** The API (`service_name="${PROJECT}-api"`) and the worker
@@ -294,6 +295,8 @@ rules have no data and the host's own disk rule watches the disk instead:
 
 - **ApiErrors** - a project had at least 5 API failures in 5 minutes, counting HTTP 5xx
   responses and unexpected WebSocket request failures together.
+- **BillingWebhookFailures** - in 5 minutes, a project's `POST /api/webhooks/billing` returned
+  HTTP 500 at least once or HTTP 400 at least twice. Check payment deliveries and the API log.
 - **DataDiskSpaceLow** - the disk holding `.volumes` (Postgres' data too) has under 2 GiB free
   for 10 minutes. The bundled VictoriaMetrics reports this about its own storage and vmagent
   scrapes it, so no host exporter is needed. It has data only in the bundled mode.

@@ -414,6 +414,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/compose-ask.test.ts`,
       `infra/scripts/oauth-callback.test.ts`,
       `infra/scripts/youtube-sign-in.test.ts`,
+      `infra/scripts/linked.test.ts`,
     ],
   },
   // Open the sign-in scripts' callback on a loopback port and come back to it as the browser does.
@@ -478,7 +479,7 @@ export const GROUPS: TestGroup[] = [
     flags: [
       `--allow-read`,
       `--allow-write=tests`,
-      `--allow-run=git,deno,sh`,
+      `--allow-run=git,deno,sh,timeout`,
       `--allow-env=PATH`,
     ],
     paths: [
@@ -617,6 +618,15 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`, `--allow-env=PATH`],
     paths: [`tests/e2e-local-install.test.ts`],
+  },
+  {
+    flags: [
+      `--allow-read`,
+      `--allow-write`,
+      `--allow-run=git,deno`,
+      `--allow-env=PATH,HOME,DENO_DIR,XDG_CACHE_HOME`,
+    ],
+    paths: [`infra/scripts/linked.test.ts`],
   },
   // The Lighthouse step's rounds run run.sh itself, with fake servers and a fake Lighthouse CI.
   {

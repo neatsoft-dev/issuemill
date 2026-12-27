@@ -237,3 +237,9 @@ Deno.test(`the worker sets NOTES once`, async () => {
   const names = (Array.isArray(environment) ? environment : []).map((line) => line.split(`=`)[0])
   expect(names.filter((name) => name === `NOTES`)).toEqual([`NOTES`])
 })
+
+Deno.test(`the worker gets at least 60 seconds to finish current jobs on shutdown`, async () => {
+  const grace = (await services()).worker?.stop_grace_period
+  expect(grace).toMatch(/^\d+s$/)
+  expect(Number(grace?.slice(0, -1))).toBeGreaterThanOrEqual(60)
+})

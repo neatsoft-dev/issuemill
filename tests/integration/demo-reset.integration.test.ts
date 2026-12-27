@@ -82,6 +82,11 @@ Deno.test("the wipe empties every table but the kept ones, keeps the blog, its o
     `
     // A website reader who left: the seed writes no unsubscribes, so this is the kept row.
     await websiteReader(sql, `left@seed.test`, { leaves: true })
+    // An address the mail server refused for an issue: the seed writes none.
+    await sql`
+      INSERT INTO subscriber_send_failures (list_id, issue, mark, kind)
+      SELECT list_id, issue, 'refused-mark', 'permanent' FROM subscriber_sends LIMIT 1
+    `
     // A visitor's sample groups, whose files' objects the wipe queues for deletion.
     await signUpVisitor(sql, "wiped@example.net")
     await drainJobs(sql)

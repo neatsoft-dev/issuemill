@@ -48,8 +48,13 @@ steps:
             echo "Skipping install and check for an empty claim"
             exit 0
           fi
-      # There is no shared Deno cache: this repository is untrusted, so Woodpecker disables volumes.
-      - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+      - |
+          if [ -f linked.txt ]; then
+            sh infra/scripts/linked.sh install
+          else
+            # There is no shared Deno cache because Woodpecker disables volumes here.
+            timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+          fi
       - deno task check
 
   secrets:

@@ -17,7 +17,6 @@ const ALIASES: Record<string, string> = {
 
 /** Registrations that do not get `create<Name>Handler`, and what each gets instead. */
 const HANDLERS: Record<string, string> = {
-  UserProfileGetQuery: `userProfileGetHandler`,
   GroupTransferCommand: `wireGroupTransferHandler`,
   GroupInvitationCreateCommand: `createInvitationCreateHandler`,
   GroupInvitationRevokeCommand: `createInvitationRevokeHandler`,

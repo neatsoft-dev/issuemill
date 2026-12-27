@@ -55,8 +55,12 @@ image-api, image-mpa-prod,
 image-spa-prod, image-admin-prod
 ```
 
+A [linked library](development.md#trying-a-library-change-before-its-release) adds
+`fetch-linked` before the check and app images, and `released-libraries` after the
+browser checks. The latter keeps the pull request open until the library is released and unlinked.
+
 `browser` and `e2e-smoke` start together. A pull request that changes no file of the website
-skips `lighthouse`. `ready` only echoes a line: a pull request can skip every other step of
+skips `lighthouse`. `ready` catches leftover Deno links. A pull request can skip every other step of
 `ci-browser.yml`, and a workflow with no step left posts no status, so
 the `ci/woodpecker/pr/ci-browser` status the merge rule waits for would never arrive.
 

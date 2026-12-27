@@ -3,6 +3,12 @@
 Operators write posts in the admin app; the public website shows the published ones. A post is a
 **draft**, **scheduled** for a time, or **published**. Posts live in Postgres (`blog_posts`).
 
+## Posts kept as files
+
+Issuemill loads its Markdown posts from `libs/server/blog/seed-posts/` at worker startup.
+`BLOG_POST_FILES` defaults to `true` with or without Compose. Set it to `false` to skip loading
+those files outside demo mode. This leaves posts already in the database in place.
+
 ## Where it lives
 
 | Where                                      | What                                                                                  |

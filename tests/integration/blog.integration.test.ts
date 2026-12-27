@@ -1197,13 +1197,24 @@ Deno.test(`blog: lost jobs come back once`, async () => {
   })
 })
 
-Deno.test(`blog: the post files load at every start, and loading twice writes nothing`, async (t) => {
+Deno.test(`blog: the post files load only when turned on, and loading twice writes nothing (#621)`, async (t) => {
   await withSchema(async (sql) => {
+    await t.step(`off reads no file and loads nothing`, async () => {
+      const untouchable = {
+        readDir: () => Promise.reject(new Error(`read a file with the post files off`)),
+        readText: () => Promise.reject(new Error(`read a file with the post files off`)),
+      }
+      expect(await loadBlogPostFiles(sql, { enabled: false, fs: untouchable })).toBe(0)
+      const [{ posts }] = await sql<
+        { posts: number }[]
+      >`SELECT COUNT(*)::int AS posts FROM blog_posts`
+      expect(posts).toBe(0)
+    })
+
     const files = await readSeedPosts(denoFileSystem)
-    // A load that finds no file proves nothing.
     expect(files.length).toBeGreaterThan(0)
-    await t.step(`a load writes every file, with its author and no account`, async () => {
-      expect(await loadBlogPostFiles(sql, { fs: denoFileSystem })).toBe(files.length)
+    await t.step(`on loads every file, with its author and no account`, async () => {
+      expect(await loadBlogPostFiles(sql, { enabled: true, fs: denoFileSystem })).toBe(files.length)
       const pillar = await bySlug(sql, `running-claude-code-unattended-on-github-issues`)
       expect(pillar).toMatchObject({
         status: `published`,
@@ -1218,7 +1229,7 @@ Deno.test(`blog: the post files load at every start, and loading twice writes no
 
     await t.step(`a second load writes nothing`, async () => {
       const before = await sql`SELECT * FROM blog_posts ORDER BY id`
-      expect(await loadBlogPostFiles(sql, { fs: denoFileSystem })).toBe(0)
+      expect(await loadBlogPostFiles(sql, { enabled: true, fs: denoFileSystem })).toBe(0)
       expect(await sql`SELECT * FROM blog_posts ORDER BY id`).toEqual(before)
     })
   })
