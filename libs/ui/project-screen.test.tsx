@@ -880,6 +880,43 @@ describe(`The daily review`, () => {
 })
 
 describe(`A project's sections`, () => {
+  it(`keeps Enter and o on the project question when a run starts`, async () => {
+    const waiting = { ...overview().waiting, rows: [waitingRow()] }
+    await mount({ overview: overview({ running: [], waiting }) })
+    await press(`j`)
+    const calls = await mount({
+      overview: overview({ running: [running()], waiting }),
+      navigate: undefined,
+    })
+    await press(`Enter`)
+    await press(`o`)
+    expect(one(`now-needs-row`)?.getAttribute(`aria-current`)).toBe(`true`)
+    expect(calls.opened).toEqual([`/runs/${OLD_RUN}`, `https://github.com/acme/shop/issues/120`])
+  })
+
+  it(`clears Enter and o when the project question disappears until another pick`, async () => {
+    const waiting = { ...overview().waiting, rows: [waitingRow()] }
+    await mount({ overview: overview({ running: [], waiting }) })
+    await press(`j`)
+    const calls = await mount({ overview: overview({ running: [] }), navigate: undefined })
+    await press(`Enter`)
+    await press(`o`)
+    expect(one(`project-queue-row`)?.getAttribute(`aria-current`)).toBeNull()
+    expect(calls.opened).toEqual([])
+    await press(`j`)
+    await press(`Enter`)
+    expect(calls.opened).toHaveLength(1)
+  })
+
+  it(`keeps a recent run selected when the same run appears in Running`, async () => {
+    const runs = [running()]
+    const queue = { counts: {}, open: [] }
+    await mount({ overview: overview({ running: [], runs, queue }) })
+    await press(`j`)
+    await mount({ overview: overview({ running: runs, runs, queue }) })
+    expect(one(`project-recent-row`)?.getAttribute(`aria-current`)).toBe(`true`)
+  })
+
   it(`lists blocked items first, each with what its status means`, async () => {
     await mount({
       overview: overview({

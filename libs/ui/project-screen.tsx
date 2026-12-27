@@ -40,6 +40,7 @@ import {
   githubHref,
   issueUrl,
   projectLabel,
+  waitingKey,
 } from "@domain/engine"
 import {
   centsMicros,
@@ -384,6 +385,12 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   ]
   const cursor = useRowCursor({
     count: rows.length,
+    rowKeys: [
+      ...overview.running.map((run) => `running:${run.id}`),
+      ...waiting.map((row) => `needs:${row.kind}:${waitingKey(row)}`),
+      ...queue.map((item) => `queue:${item.issue}`),
+      ...recent.map((run) => `recent:${run.id}`),
+    ],
     onOpen: (index) => {
       const row = rows[index]
       if (row?.page) navigate ? navigate(row.page) : onOpenUrl(row.page)

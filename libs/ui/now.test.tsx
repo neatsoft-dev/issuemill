@@ -1109,6 +1109,37 @@ describe(`Now's keys`, () => {
   ]
   const data = () => overview({ waiting: { rows, checkedAt: ago(3), failures: [] } })
 
+  it(`keeps Enter and o on the selected question when a run starts`, async () => {
+    await mount({ overview: { ...data(), running: [] } })
+    await press(`j`, `KeyJ`)
+    const handed: WaitingRow[] = []
+    const calls = await mount({ overview: data(), onOpenRow: (row) => handed.push(row) })
+    await press(`Enter`, `Enter`)
+    await press(`o`, `KeyO`)
+    expect(highlighted()).toBe(1)
+    expect(handed).toEqual([rows[0]])
+    expect(calls.opened).toEqual([rows[0].url])
+  })
+
+  it(`clears Enter and o when the selected question disappears until another pick`, async () => {
+    await mount({ overview: data() })
+    await press(`j`, `KeyJ`)
+    await press(`j`, `KeyJ`)
+    const handed: WaitingRow[] = []
+    const calls = await mount({
+      overview: overview({ waiting: { ...data().waiting, rows: rows.slice(1) } }),
+      onOpenRow: (row) => handed.push(row),
+    })
+    await press(`Enter`, `Enter`)
+    await press(`o`, `KeyO`)
+    expect(highlighted()).toBe(-1)
+    expect(handed).toEqual([])
+    expect(calls.opened).toEqual([])
+    await press(`j`, `KeyJ`)
+    await press(`Enter`, `Enter`)
+    expect(calls.navigated).toEqual([`/runs/${RUN_ID}`])
+  })
+
   it(`moves with j and k over the running and Needs you rows as one list`, async () => {
     await mount({ overview: data() })
     expect(highlighted()).toBe(-1)

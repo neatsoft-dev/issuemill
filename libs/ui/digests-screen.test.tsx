@@ -219,6 +219,20 @@ describe(`the digest list`, () => {
     expect(navigated).toEqual([`/digests/${id(1)}`])
   })
 
+  it(`follows a reordered digest and forgets it when the list empties`, async () => {
+    const navigated: string[] = []
+    const digests = [row(1, 3), row(2, 1)]
+    const props = listProps({ digests }, navigated)
+    await draw(<DigestsScreen {...props} />)
+    await press(`j`, `KeyJ`)
+    await draw(<DigestsScreen {...props} digests={digests.toReversed()} />)
+    await press(`Enter`, `Enter`)
+    await draw(<DigestsScreen {...props} digests={[]} />)
+    await draw(<DigestsScreen {...props} />)
+    await press(`Enter`, `Enter`)
+    expect(navigated).toEqual([`/digests/${id(1)}`])
+  })
+
   it(`ignores j and Enter while the single-key shortcuts are off`, async () => {
     const navigated: string[] = []
     await draw(<DigestsScreen {...listProps({ singleKeys: false }, navigated)} />)

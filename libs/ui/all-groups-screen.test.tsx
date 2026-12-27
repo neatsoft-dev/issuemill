@@ -480,6 +480,16 @@ describe(`AllGroupsScreen`, () => {
       expect(calls.opened).toEqual([CLIENT.id, null, PERSONAL.id])
     })
 
+    it(`keeps the selected account when another joins its group above it`, async () => {
+      await mount({ read })
+      await press(`j`)
+      const accounts = [...read.accounts, account(`early`, CLIENT)]
+      const calls = await mount({ read: { ...read, accounts } })
+      await press(`Enter`)
+      expect(all(`all-groups-row`)[1].getAttribute(`aria-current`)).toBe(`true`)
+      expect(calls.opened).toEqual([CLIENT.id])
+    })
+
     it(`ignores j and k while single-key shortcuts are off`, async () => {
       await mount({ read, singleKeys: false })
       await press(`j`)

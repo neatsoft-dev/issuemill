@@ -202,6 +202,7 @@ function DigestList(props: DigestsScreenProps & { digests: DigestRow[] }): JSX.E
   const list = useRef<HTMLDivElement>(null)
   const cursor = useRowCursor({
     count: digests.length,
+    rowKeys: digests.map((digest) => digest.id),
     onOpen: (index) => navigate?.(digestHref(digests[index].id)),
     enabled: singleKeys,
   })

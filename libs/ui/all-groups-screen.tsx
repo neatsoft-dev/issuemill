@@ -102,10 +102,11 @@ export function sections(read: AllGroupsRead): Section[] {
 export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
   const { read, failure, online, readAt, onOpen, singleKeys = true } = props
   const list = read ? sections(read) : []
-  const rows = list.flatMap((section) => section.accounts.map(() => section.group?.id ?? null))
+  const rows = list.flatMap((section) => section.accounts)
   const cursor = useRowCursor({
     count: rows.length,
-    onOpen: (index) => onOpen(rows[index]),
+    rowKeys: rows.map((account) => account.name),
+    onOpen: (index) => onOpen(rows[index].group?.id ?? null),
     enabled: singleKeys,
   })
   // The verdict only over the server's whole answer: never while loading, after a failure,

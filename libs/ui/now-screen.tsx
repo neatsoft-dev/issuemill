@@ -329,6 +329,10 @@ function NowBody(
   }
   const cursor = useRowCursor({
     count: rows.length,
+    rowKeys: [
+      ...overview.running.map((run) => `run:${run.id}`),
+      ...shown.map((row) => `${row.kind}:${waitingKey(row)}`),
+    ],
     onOpen: (index) => open(rows[index]),
     enabled: singleKeys,
   })
