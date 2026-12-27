@@ -8,7 +8,7 @@ import { getRun as getMirroredRun } from "@server/engine-overview/read.ts"
 import { HELD_BACK, PushKind } from "@server/engine-pushes/+lib.ts"
 import { main as agentRun } from "@server/engine-runs/agent-run.ts"
 import { askPush } from "@server/engine-runs/push-request.ts"
-import { DEADLINE_STOP, RunEventKind } from "@server/engine-runs/run.ts"
+import { DEADLINE_STOP, RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { addEvent, insertRun, saveIssueLink } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
@@ -497,3 +497,41 @@ Deno.test(`a long timeline of the new engine keeps its newest events on the page
     expect(span((await getMirroredRun(app, RUN.id))?.events)).toEqual(OLDEST)
   })
 })
+
+// #2469: a failed job's end event can contain raw provider diagnostics.
+for (const engine of [`old`, `new`]) {
+  for (
+    const [status, issue, hideEnd] of [
+      [RunStatus.Failed, null, true],
+      [RunStatus.Limited, null, true],
+      [RunStatus.Done, null, false],
+      [RunStatus.Failed, `acme/ringmaster#49`, false],
+    ] as const
+  ) {
+    const run = `${engine} engine, ${STATUS_NAMES[status]}, ${issue ?? `no issue`}`
+    Deno.test(`MCP and the run page ${hideEnd ? `hide` : `keep`} the end event for ${run}`, async () => {
+      await withMirror(async (sql, app) => {
+        const id = engine === `old` ? RUN_ID : RUN.id
+        const note = { at: NOW.toISOString(), kind: `note`, detail: `progress` }
+        const endedAt = new Date(NOW.getTime() + 1)
+        const end = { at: endedAt.toISOString(), kind: `end`, detail: `provider diagnostic` }
+        if (engine === `old`) {
+          await sql`UPDATE engine_runs SET issue = ${issue}, status = ${STATUS_NAMES[status]},
+            ended_at = ${endedAt} WHERE id = ${id}`
+          await sql`DELETE FROM engine_events WHERE run_id = ${id}`
+          await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail) VALUES
+            (9100, ${id}, ${NOW}, 'note', ${note.detail}),
+            (9101, ${id}, ${endedAt}, 'end', ${end.detail})`
+        } else {
+          await insertRun(sql, { ...RUN, issue, startedAt: NOW })
+          await sql`UPDATE runs SET status = ${status}, ended_at = ${endedAt} WHERE id = ${id}`
+          await addEvent(sql, id, RunEventKind.Note, note.detail, NOW)
+          await addEvent(sql, id, RunEventKind.End, end.detail, endedAt)
+        }
+        const expected = hideEnd ? [note] : [note, end]
+        expect((await readEngineRun(app, id, endedAt, null))?.events).toEqual(expected)
+        expect((await getMirroredRun(app, id))?.events).toEqual(expected)
+      })
+    })
+  }
+}

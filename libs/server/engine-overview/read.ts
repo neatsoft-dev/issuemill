@@ -9,7 +9,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { type Decision, readRunResult, type RunMode } from "@domain/engine"
+import { type Decision, failedJob, readRunResult, type RunMode } from "@domain/engine"
 import { allRuns } from "./runs.ts"
 import { leadingEvents, TIMELINE, timelineDetail } from "@server/engine-run/read-run.ts"
 import { MAX_TEXT } from "@server/engine-run/report.ts"
@@ -185,13 +185,14 @@ export async function getRun(
     ORDER BY at, source_rowid
     LIMIT ${RUN_EVENTS_MAX}
   `
+  const timeline = leadingEvents(events.map((event) => ({ ...event, at: event.at.toISOString() })))
   return {
     ...runRow(row),
     model: row.model,
     parent: row.parent,
     turns: row.turns,
     result: parseResult(fromJson(row.result)),
-    events: leadingEvents(events.map((event) => ({ ...event, at: event.at.toISOString() }))),
+    events: failedJob(row) ? timeline.filter((event) => event.kind !== `end`) : timeline,
   }
 }
 
