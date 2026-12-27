@@ -48,19 +48,14 @@ import {
 } from "./mirror.ts"
 import type { ReleaseBumps } from "./release-bump.ts"
 import { projectOf } from "./refs.ts"
-import { heldBy } from "./load-hold.ts"
-import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
-import { idleHold, projectHold } from "./holds.ts"
-import { readOwnIdleHolds } from "./idle-hold.ts"
 import {
   ownInputs,
-  readOwnAccountHolds,
   readOwnCeiling,
   readOwnLimits,
   readOwnPause,
   readOwnProjects,
 } from "./own-settings.ts"
-import { ceilingFull, noLeadRoom } from "./room.ts"
+import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { hostStandstillDeps, standstill } from "./standstill.ts"
 import { guard, startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
 import {
@@ -227,9 +222,6 @@ export function decide(memo: Memo, signals: Signals, now: number): { pass: boole
   }
 }
 
-type Standby = (() => Promise<void>)[]
-type ReplaceStandby = (items: Standby) => void
-
 /** What the loop needs from the machine. */
 export interface DispatcherDeps {
   /** Brings the usage reading up to date, so the pass this poll may start can trust it. */
@@ -243,7 +235,7 @@ export interface DispatcherDeps {
   /** This poll's signals; throws when the mirror cannot be read. */
   read(): Promise<Signals>
   /** Run one pass to its end, and answer the after part it leaves for the merge chain, if any. */
-  pass(replace: ReplaceStandby): Promise<AfterPass | null | void>
+  pass(): Promise<AfterPass | null | void>
   /**
    * The watch on main's push pipelines (`main-watch.ts`), polled on every poll, and the merge step
    * it queues on the merge chain; without it, only passes merge.
@@ -283,12 +275,9 @@ function beatFailed(deps: DispatcherDeps, error: unknown): void {
  * while the pass runs, until it has run {@link PASS_BEAT_LIMIT_MS}. The timer stops when the pass
  * ends or throws.
  */
-async function beatingPass(
-  deps: DispatcherDeps,
-  replace: ReplaceStandby,
-): Promise<AfterPass | null | void> {
+async function beatingPass(deps: DispatcherDeps): Promise<AfterPass | null | void> {
   const { beat, every } = deps
-  if (!beat || !every) return await deps.pass(replace)
+  if (!beat || !every) return await deps.pass()
   const started = deps.now()
   beat().catch((error) => beatFailed(deps, error))
   const stop = every(PASS_BEAT_EVERY_MS, () => {
@@ -296,7 +285,7 @@ async function beatingPass(
     beat().catch((error) => beatFailed(deps, error))
   })
   try {
-    return await deps.pass(replace)
+    return await deps.pass()
   } finally {
     stop()
   }
@@ -496,7 +485,6 @@ async function polling(
   watch?: ReturnType<typeof mainWatch>,
 ) {
   let memo = START
-  let standby: Standby = []
   let running: Promise<void> | null = null
   let pending = false
   const failed = (operation: string, error: unknown) =>
@@ -505,7 +493,7 @@ async function polling(
     do {
       pending = false
       try {
-        const after = await beatingPass(deps, (items) => standby = items)
+        const after = await beatingPass(deps)
         if (after) chain.due(after)
       } catch (error) {
         failed(`pass`, error)
@@ -546,17 +534,8 @@ async function polling(
       readFailure = undefined
       const now = deps.now()
       const next = decide(memo, signals, now)
-      const rested = memo.restUntil !== null && now >= memo.restUntil
       memo = next.memo
       if (next.pass && !signal.aborted) {
-        if (signals.free && rested) {
-          const current = standby
-          for (const start of current) {
-            if (signal.aborted || current !== standby) break
-            await start().catch((error) => failed(`standby start`, error))
-          }
-        }
-        if (signal.aborted) break
         if (running) pending = true
         else running = passes()
       }
@@ -579,12 +558,8 @@ export const LAUNCH_DEADLINE_MS = 5 * 60_000
 
 /**
  * Serialize a fresh room check and its start. A failed start must not poison the next one, and a
- * launch that hangs holds the next only for {@link LAUNCH_DEADLINE_MS}. A standby `starter`
- * (`StarterDeps.standby`) also refuses while its project's account is held, paused or without a
- * sign-in (only a quota hold or a pause can move to another account of its pool), its group is at
- * its daily limit, or its idle hold or a load hold is in force, and when any of them cannot be
- * read: the tick applied them to its own starts moments before. It refuses too while the issue's row
- * has stored merges or watches, which the next pass lands or settles first.
+ * launch that hangs holds the next only for {@link LAUNCH_DEADLINE_MS}. It reads again only what can
+ * change in the moments since the tick: the pause, the stops, the row and the room.
  */
 export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
   return <T>(
@@ -604,39 +579,22 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         const item = items.find((row) => row.issue === issue)
         const queued = candidate.kind === DecisionKind.Start
         if (queued && item?.status !== QueueStatus.Queued) return false
-        if (
-          starter.standby && (await tx`SELECT 1 FROM queue_items
-            WHERE issue = ${issue} AND (merges IS NOT NULL OR watches IS NOT NULL)`).length
-        ) return false
         const ceiling = (await readOwnCeiling(tx)) ?? null
         const limits = new Map((await readOwnLimits(tx)).map((row) => [row.project, row.max_leads]))
         const running = (await readRunningRows(tx)).map(runningRunOf)
         if (issue && running.some((run) => run.issue?.toLowerCase() === issue.toLowerCase())) {
           return false
         }
-        const slot = {
+        const continues = CONTINUE_KINDS.some((kind) => kind === candidate.kind)
+        const slot: Slot = {
           project,
           issue,
           // A continuation is never exclusive, as in the tick (`parked.ts`).
-          exclusive: !CONTINUE_KINDS.some((kind) => kind === candidate.kind) &&
-            (item?.exclusive ?? false),
+          exclusive: !continues && (item?.exclusive ?? false),
           source: queued && item ? item.source : ``,
+          ...(continues && { continues }),
         }
-        if (noLeadRoom(slot, items, { ceiling, limits, running }, [], candidate.mergeRun)) {
-          return false
-        }
-        if (!starter.standby) return true
-        const held = {
-          stops: new Map(),
-          ...await readOwnAccountHolds(tx, now),
-          groupHolds: await readGroupHolds(tx, now),
-        }
-        return projectHold(held, project) === null && await readOwnIdleHolds(tx)
-      }).then(async (idle) => {
-        if (typeof idle === `boolean`) return idle
-        if (idleHold(idle, project, starter.now())) return false
-        // The load signals are slow reads, so they come after the transaction.
-        return !await heldBy(await readLoadLimits(sql), starter.signals)
+        return !noLeadRoom(slot, items, { ceiling, limits, running }, [], candidate.mergeRun)
       }).catch((error) => {
         starter.log(`starter: room unreadable: ${failureCategory(error)}`)
         return false
@@ -717,7 +675,6 @@ export async function startingPass(
       publications: Map<string, Promise<void>>
       deferred: Map<string, string>
     }
-    replaceStandby?: ReplaceStandby
     mainQueue?: Map<string, string>
     conflictHolds?: Map<string, ConflictHold>
     previousBases?: Map<string, string[]>
@@ -739,7 +696,7 @@ export async function startingPass(
     log(`dispatcher: dead runs not closed: ${failureCategory(error)}`)
   )
   if (stopped(`the red mains`)) return null
-  await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, log, ci, deps.signals))
+  await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, log, ci))
   if (stopped(`the tick`)) return null
   await starter.reconcileLaunches()
   const tick = await runTick({ ...deps, github: stoppingGitHub(deps.github, signal), signal })
@@ -750,12 +707,6 @@ export async function startingPass(
   const starts = tick.signals ? { ...starter, signals: tick.signals } : starter
   if (stopped(`the starts`)) return null
   const withRoom = startRoom(deps.sql, starter)
-  deps.replaceStandby?.(
-    tick.standby.map((item) => () => {
-      const standby = { ...starter, standby: true as const }
-      return startDecided([item], standby, startRoom(deps.sql, standby)).then(() => {})
-    }),
-  )
   const failed = await startDecided(tick.decisions, starts, withRoom)
   const rest = {
     deps,
@@ -874,7 +825,7 @@ async function afterPass(
     for (const line of bumped) log(`dispatcher: ${line}`)
   }
   if (stopped(`the trouble pushes`)) return
-  await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), hold, failed)
+  await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), failed)
   if (stopped(`the milestone pushes`)) return
   await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
   const cause = room && { ...room, stop: hold ? `held: ${hold.why}` : room.stop }
@@ -1004,7 +955,7 @@ export async function mergeStep(repo: string, at: StepDeps): Promise<void> {
   const toMerge = await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
     const now = deps.now()
     const live = await liveProjects(tx)
-    const mirrored = await readInputs(tx, now, live.size > 0)
+    const mirrored = await readInputs(tx, live.size > 0)
     const inputs = live.size > 0
       ? withoutLiveOldQueue(await ownInputs(tx, mirrored, now, live), live)
       : mirrored

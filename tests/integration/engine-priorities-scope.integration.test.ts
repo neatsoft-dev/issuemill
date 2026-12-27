@@ -30,9 +30,9 @@ import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Groups and the priorities (docs/engine-queue.md, "Set the priorities", issue
- * https://github.com/spy4x/issuemill/issues/1232): an administrator reads and sets the order,
- * weights and focus of the projects their groups and the unassigned ones hold, and never moves,
- * focuses or learns the name of another group's project. Needs `DB_HOST`, `DB_USER`, `DB_PASS`
+ * https://github.com/spy4x/issuemill/issues/1232): an administrator reads and sets the order
+ * and weights of the projects their groups and the unassigned ones hold, and never moves or
+ * learns the name of another group's project. Needs `DB_HOST`, `DB_USER`, `DB_PASS`
  * and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
@@ -42,24 +42,18 @@ const CLIENT = [`client-site`, `client-api`]
 const HOST_FULL: Priorities = {
   order: [`shop`, `client-site`, `notes`, `blog`, `client-api`],
   weights: { shop: 1, "client-site": 3, notes: 1, blog: 1, "client-api": 2 },
-  focus: [`client-site`],
-  mode: `share`,
   waitHours: 6,
 }
 /** What an administrator in the engine's group only reads of {@link HOST_FULL}. */
 const VIEW: Priorities = {
   order: [`shop`, `notes`, `blog`],
   weights: { shop: 1, notes: 1, blog: 1 },
-  focus: [],
-  mode: `share`,
   waitHours: 6,
 }
-/** The administrator's new priorities: blog first, its weight and focus changed. */
+/** The administrator's new priorities: blog first, its weight changed. */
 const MOVED: Priorities = {
   order: [`blog`, `notes`, `shop`],
   weights: { shop: 5, notes: 1, blog: 7 },
-  focus: [`blog`],
-  mode: `share`,
   waitHours: 6,
 }
 
@@ -85,9 +79,9 @@ async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
     for (const name of CLIENT) await onAccount(sql, name, `client`)
     const admin = await administrator(sql)
     // The host (no scope) sets the full priorities, recorded as the administrator's.
-    const expected = await readPriorities(app, NOW)
+    const expected = await readPriorities(app)
     const host = { userId: admin, requestId: null }
-    expect((await setPriorities(app, HOST_FULL, expected, host, null, NOW)).outcome).toBe(`set`)
+    expect((await setPriorities(app, HOST_FULL, expected, host, null)).outcome).toBe(`set`)
     const group = await engineGroup(sql)
     await joinEngineGroup(sql, admin, group)
     await body({ sql, app, admin, group })
@@ -107,16 +101,16 @@ async function administrator(sql: postgres.Sql, role = UserRole.ADMIN): Promise<
 async function written(sql: postgres.Sql) {
   return {
     rows: await sql`
-      SELECT project, position, weight, focus_until FROM project_priorities ORDER BY position`,
-    policy: await sql`SELECT mode, wait_hours FROM engine_priority_policy`,
+      SELECT project, position, weight FROM project_priorities ORDER BY position`,
+    policy: await sql`SELECT wait_hours FROM engine_priority_policy`,
     audit: await sql`SELECT event_kind, details FROM audit_events ORDER BY id`,
   }
 }
 
-/** The other group's rows: name, place, weight and end of focus. */
+/** The other group's rows: name, place and weight. */
 async function clientRows(sql: postgres.Sql) {
   return await sql`
-    SELECT project, position, weight, focus_until FROM project_priorities
+    SELECT project, position, weight FROM project_priorities
      WHERE project IN ${sql(CLIENT)} ORDER BY project`
 }
 
@@ -127,15 +121,15 @@ const set = (world: World, id: number, value: unknown, expected: unknown) =>
 /** Whether `body` names a project of the other group. */
 const namesClient = (body: unknown) => CLIENT.some((name) => JSON.stringify(body).includes(name))
 
-Deno.test(`an administrator in one group moves its projects, and the other group's keep their place, weight and focus`, async () => {
+Deno.test(`an administrator in one group moves its projects, and the other group's keep their place and weight`, async () => {
   await withWorld(async (world) => {
     const before = await clientRows(world.sql)
     const answer = await set(world, world.admin, MOVED, VIEW)
     expect(answer.status).toBe(200)
-    expect((await readPriorities(world.app, NOW)).order)
+    expect((await readPriorities(world.app)).order)
       .toEqual([`blog`, `client-site`, `notes`, `shop`, `client-api`])
     expect(await clientRows(world.sql)).toEqual(before)
-    expect((await readPriorities(world.app, NOW)).weights).toMatchObject({ shop: 5, blog: 7 })
+    expect((await readPriorities(world.app)).weights).toMatchObject({ shop: 5, blog: 7 })
   })
 })
 
@@ -338,12 +332,10 @@ Deno.test(`an administrator who sees every group sets the full priorities as bef
     const value: Priorities = {
       order: [`client-api`, `blog`, `shop`, `notes`, `client-site`],
       weights: { shop: 2, "client-site": 0, notes: 4, blog: 1, "client-api": 9 },
-      focus: [`notes`],
-      mode: `strict`,
       waitHours: 0,
     }
     const answer = await set(world, world.admin, value, HOST_FULL)
     expect(await answer.json()).toEqual({ priorities: value, previous: HOST_FULL })
-    expect(await readPriorities(world.app, NOW)).toEqual(value)
+    expect(await readPriorities(world.app)).toEqual(value)
   })
 })

@@ -3160,21 +3160,14 @@ export default {
   },
   "Project.stopAgain": "To try again, open More actions and choose Stop all runs.",
   "Priorities.title": "Priorities",
-  "Priorities.subtitle": "Who gets the next free run, first to last.",
+  "Priorities.subtitle": "How free runs are split between your projects.",
   "Priorities.help":
-    "The switch turns on Focus today, which ends at midnight on the engine's clock. In share mode a higher weight gets more of the free runs; weight 0 runs only when no other project has work, unless Focus today is on for it.",
+    "Free runs are split by weight over the last 24 hours: a higher weight gets more of them, and ties go by the order. Weight 0 runs only when no other project has work.",
   "Priorities.was": "was {position}",
   "Priorities.weightWas": "weight was {weight}",
   "Priorities.weight": "Weight",
   "Priorities.weightLabel": "Weight: {name}",
   "Priorities.sharing": "Sharing",
-  "Priorities.mode": "Share mode",
-  "Priorities.modeShare": "Share",
-  "Priorities.modeStrict": "Strict",
-  "Priorities.shareHint":
-    "Free runs are split by weight over the last 24 hours. Ties go by the order.",
-  "Priorities.strictHint":
-    "Free runs go by the order. Weight 0 still waits for the others, unless Focus today is on for it.",
   "Priorities.wait": "Longest wait",
   "Priorities.waitHint": {
     "one":
@@ -3184,7 +3177,6 @@ export default {
   },
   "Priorities.waitOff": "Off",
   "Priorities.waitOffHint": "Off. No project goes first for waiting.",
-  "Priorities.focus": "Focus today: {name}",
   "Priorities.unsaved": {
     "one": "{count} unsaved change",
     "other": "{count} unsaved changes",
@@ -3196,7 +3188,6 @@ export default {
     "Someone else changed the priorities while you were editing. Your changes are kept: save again to replace theirs, or discard to take theirs.",
   "Priorities.saveFailed": "Couldn't save the priorities. Check your connection, then try again.",
   "Priorities.saved": "Priorities saved.",
-  "Priorities.savedBody": "{name} gets the next free run.",
   "Priorities.already": "The priorities are already set.",
   "Priorities.alreadyBody": "Nothing changed.",
   "Priorities.emptyTitle": "No projects yet.",

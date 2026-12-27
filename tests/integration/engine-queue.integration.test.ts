@@ -1,7 +1,7 @@
+import { applyMigrations } from "./migrations.ts"
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { applyMigrations } from "./migrations.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   accountHeld,
@@ -35,14 +35,10 @@ import { getRun } from "@server/engine-runs/store.ts"
 import { accountInGroup, engineGroup, onAccount, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import {
-  BETWEEN,
   BUSY,
   decisions,
   deps,
   event,
-  focusAndSeed,
-  focusUntil,
-  FOR_FOCUS,
   github,
   held,
   items,
@@ -680,15 +676,6 @@ Deno.test(`a pass that read no backlog stores NULL for both columns`, async () =
     await tick(deps(sql, github(issue(1, [`p1-critical`])), signals(0, 9)))
     expect(await backlogs(sql)).toEqual([{ ci_pending: null, ci_pending_by_repo: null }])
   })
-  await withSchema(async (sql) => {
-    await liveShop(sql)
-    await ownUsage(sql)
-    await applyMigrations(sql, SETTINGS)
-    await sql`INSERT INTO engine_load_limits (pressure, ci, pressure_other, ci_other, finish_cap, updated_by)
-      VALUES (0, 0, 0, 0, 2, 1)`
-    await tick(deps(sql, github(issue(1, [`p1-critical`])), signals(0, 9)))
-    expect(await backlogs(sql)).toEqual([{ ci_pending: null, ci_pending_by_repo: null }])
-  })
 })
 
 Deno.test(`a pass announces one change at its commit, and a dry pass none`, async () => {
@@ -726,10 +713,10 @@ Deno.test(`a stopped pass and a held pass keep their reason in their summary row
   await withSchema(async (sql) => {
     await project(sql, SHOP, 5)
     await planned(sql)
-    await tick(deps(sql, github(issue(1, [`p1-critical`])), signals(40, 9)))
+    await tick(deps(sql, github(issue(1, [`p1-critical`])), signals(50, 9)))
     expect(await passes(sql)).toMatchObject([{
       counts: { [SKIPPED]: 1, [DecisionKind.Stopped]: 1 },
-      stop: `CI backlog 9 pending over 4`,
+      stop: `host CPU pressure 50% over 40%`,
     }])
   })
 })
@@ -849,7 +836,7 @@ Deno.test(`retention preserves parked suppression and continuation ancestors pas
     await tick(deps(sql, github()))
     expect((await sql`SELECT detail FROM tick_parked_events`).map((r) => r.detail).sort())
       .toEqual([`boundary`, `fresh`, `closed`, `refused`, middle, child].sort())
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const inputs = await sql.begin((tx) => readInputs(tx))
     expect(inputs.parked.map((p) => [p.id, p.continuations])).toEqual([[child, 2]])
   })
 })
@@ -973,7 +960,17 @@ Deno.test(`with a live project, an own ceiling of 0 is no ceiling, so a mirrored
   })
 })
 
-const SETTINGS = [`t_2026_12_21_152900_own_settings.sql`]
+/**
+ * Runs the import of the old engine's settings again, as a first deploy does: on its columns of
+ * then, some of which a later migration drops.
+ */
+async function importSettings(sql: postgres.Sql) {
+  await sql`ALTER TABLE engine_load_limits
+    ADD COLUMN IF NOT EXISTS ci INT, ADD COLUMN IF NOT EXISTS pressure_other INT,
+    ADD COLUMN IF NOT EXISTS ci_other INT, ADD COLUMN IF NOT EXISTS finish_cap INT`
+  await sql`ALTER TABLE project_priorities ADD COLUMN IF NOT EXISTS focus_until TIMESTAMPTZ`
+  await applyMigrations(sql, [`t_2026_12_21_152900_own_settings.sql`])
+}
 
 Deno.test(`a live pass keeps imported planning even when the mirror order becomes invalid`, async () => {
   await withSchema(async (sql) => {
@@ -981,9 +978,9 @@ Deno.test(`a live pass keeps imported planning even when the mirror order become
     await ownUsage(sql)
     await meta(sql, `planner_order:${SHOP}`, JSON.stringify([`${SHOP}#2`, `${SHOP}#1`]))
     await sql`DELETE FROM initial_planning`
-    await applyMigrations(sql, SETTINGS)
+    await importSettings(sql)
     await sql`UPDATE engine_meta SET value = 'broken' WHERE key LIKE 'planner_%'`
-    await applyMigrations(sql, SETTINGS)
+    await importSettings(sql)
     expect((await tickTwo(sql))[0][1]).toBe(`${SHOP}#2`)
   })
 })
@@ -993,7 +990,7 @@ Deno.test(`with a live project, the imported ceiling of 1 stops the pass`, async
     await liveShop(sql, 5)
     await ownUsage(sql)
     await meta(sql, `max_leads`, `1`)
-    await applyMigrations(sql, SETTINGS)
+    await importSettings(sql)
     expect(await tickTwo(sql)).toEqual([
       ...STARTS,
       [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
@@ -1001,10 +998,9 @@ Deno.test(`with a live project, the imported ceiling of 1 stops the pass`, async
   })
 })
 
-/** The own load limits, as `engine.load_limits.set` writes them, with CPU pressure at `pressure`. */
+/** The own CPU limit, as `engine.load_limits.set` writes it. */
 const ownLoadLimits = (sql: postgres.Sql, pressure: number) =>
-  sql`INSERT INTO engine_load_limits (pressure, ci, pressure_other, ci_other, finish_cap, updated_by)
-    VALUES (${pressure}, 4, ${pressure}, 2, 2, 1)`
+  sql`INSERT INTO engine_load_limits (pressure, updated_by) VALUES (${pressure}, 1)`
 
 /** The load holds one pass records with CPU pressure at 50%. */
 async function busyHolds(sql: postgres.Sql) {
@@ -1012,18 +1008,17 @@ async function busyHolds(sql: postgres.Sql) {
   return (await loadHolds(sql)).map((row) => [row.signal, row.lim])
 }
 
-Deno.test(`with a live project, the own load limits hold a pass at 50% that the mirrored 90% lets through`, async () => {
+Deno.test(`with a live project, the own CPU limit holds a pass at 50% that the mirrored 90% lets through`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await ownUsage(sql)
     await meta(sql, `cpu_pressure_percent`, `90`)
-    await meta(sql, `cpu_pressure_other_percent`, `90`)
     await ownLoadLimits(sql, 30)
     expect(await busyHolds(sql)).toEqual([[`cpu-pressure`, 30]])
   })
 })
 
-Deno.test(`with a live project, the own load limits let a pass at 50% through that the mirrored 10% holds`, async () => {
+Deno.test(`with a live project, the own CPU limit lets a pass at 50% through that the mirrored 10% holds`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await ownUsage(sql)
@@ -1038,12 +1033,12 @@ Deno.test(`with a live project, the imported 10% holds a pass at 50%`, async () 
     await liveShop(sql)
     await ownUsage(sql)
     await meta(sql, `cpu_pressure_percent`, `10`)
-    await applyMigrations(sql, SETTINGS)
+    await importSettings(sql)
     expect(await busyHolds(sql)).toEqual([[`cpu-pressure`, 10]])
   })
 })
 
-Deno.test(`with no live project, the own load limits are ignored and the mirrored 10% holds a pass at 50%`, async () => {
+Deno.test(`with no live project, the own CPU limit is ignored and the mirrored 10% holds a pass at 50%`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
     await planned(sql)
@@ -1276,7 +1271,7 @@ Deno.test(`with a live project, an own lead limit of 0 over a mirrored 3 starts 
     const own = await sql.begin(async (tx) =>
       ownInputs(
         tx as unknown as postgres.Sql,
-        await readInputs(tx, NOW),
+        await readInputs(tx),
         NOW,
         new Set([`shop`]),
       )
@@ -1308,82 +1303,28 @@ Deno.test(`the own focus lists imported projects by position, then added ones, e
       VALUES ('oko', 'acme/oko')`
     await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by) VALUES ('oko', 1, 1)`
     const inputs = await sql.begin(async (tx) =>
-      await ownInputs(tx as unknown as postgres.Sql, await readInputs(tx, NOW), NOW, new Set())
+      await ownInputs(tx as unknown as postgres.Sql, await readInputs(tx), NOW, new Set())
     )
     expect(inputs.focus).toEqual([SHOP, `acme/seed`, `acme/oko`])
   })
 })
 
 /** The own priority row of project `name`, as `engine.priorities.set` writes it. */
-const ownPriority = (sql: postgres.Sql, name: string, position: number, until: Date | null) =>
-  sql`INSERT INTO project_priorities (project, position, weight, focus_until, updated_by)
-    VALUES (${name}, ${position}, 1, ${until}, 1)`
+const ownPriority = (sql: postgres.Sql, name: string, position: number) =>
+  sql`INSERT INTO project_priorities (project, position, weight, updated_by)
+    VALUES (${name}, ${position}, 1, 1)`
 
 /** The own priority policy row: the priorities are set here from then on. */
 const ownPolicy = (sql: postgres.Sql) =>
-  sql`INSERT INTO engine_priority_policy (mode, wait_hours, updated_by) VALUES ('share', 6, 1)`
+  sql`INSERT INTO engine_priority_policy (wait_hours, updated_by) VALUES (6, 1)`
 
-const LATER = new Date(`2026-11-12T17:00:00.000Z`)
-
-Deno.test(`with no live project, own priorities are ignored and the mirrored focus today holds`, async () => {
-  await withSchema(async (sql) => {
-    await focusAndSeed(sql)
-    await project(sql, OKO, 5, 2)
-    await planned(sql, OKO)
-    await focusUntil(sql, `seed`, `2026-11-12T05:00:00.001Z`)
-    // Set here: oko focused and seed not, the other way round from the mirror.
-    await ownPolicy(sql)
-    await ownPriority(sql, `oko`, 0, LATER)
-    await ownPriority(sql, `seed`, 1, null)
-    await tick(deps(sql, open(open(github(), SEED, P1(2)), OKO, P1(3)), BETWEEN))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.WouldStart, `${SEED}#2`, START],
-      [DecisionKind.Skipped, `${OKO}#3`, FOR_FOCUS],
-    ])
-  })
-})
-
-Deno.test(`with a live project, the imported focus today holds`, async () => {
-  await withSchema(async (sql) => {
-    await liveShop(sql)
-    await project(sql, SEED, 0, 1)
-    await focusUntil(sql, `seed`, `2026-11-20`)
-    await applyMigrations(sql, SETTINGS)
-    expect((await livePassInputs(sql)).focusToday).toEqual([SEED])
-  })
-})
-
-Deno.test(`with a live project and priorities set here, engine_project_priorities is not read: an own focus off wins over the mirrored one`, async () => {
-  await withSchema(async (sql) => {
-    await liveShop(sql)
-    await project(sql, SEED, 0, 1)
-    await focusUntil(sql, `seed`, `2026-11-20`)
-    await ownPolicy(sql)
-    await ownPriority(sql, `shop`, 0, null)
-    await ownPriority(sql, `seed`, 1, null)
-    expect((await livePassInputs(sql)).focusToday).toEqual([])
-  })
-})
-
-Deno.test(`with a live project, an own priorities focus whose end has passed is off`, async () => {
-  await withSchema(async (sql) => {
-    await liveShop(sql)
-    await project(sql, SEED, 0, 1)
-    await ownPolicy(sql)
-    await ownPriority(sql, `seed`, 0, new Date(NOW.getTime() - 1))
-    expect((await livePassInputs(sql)).focusToday).toEqual([])
-    await sql`UPDATE project_priorities SET focus_until = ${LATER}`
-    expect((await livePassInputs(sql)).focusToday).toEqual([SEED])
-  })
-})
-
-Deno.test(`with a live project, the own priorities order puts seed first in the focus, over the mirrored order`, async () => {
+Deno.test(`with a live project, the own priorities order reads seed first, over the mirrored order`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await project(sql, SEED, 1, 1)
     await ownPolicy(sql)
-    await ownPriority(sql, `seed`, 0, null)
-    await ownPriority(sql, `shop`, 1, null)
+    await ownPriority(sql, `seed`, 0)
+    await ownPriority(sql, `shop`, 1)
     expect((await livePassInputs(sql)).focus).toEqual([SEED, SHOP])
   })
 })
@@ -1397,11 +1338,9 @@ Deno.test(`with no priorities set anywhere, the registered projects are in regis
     await project(sql, SEED, 1, 1)
     await project(sql, SHOP, 1, 0)
     await sql`INSERT INTO projects_added (name, repo) VALUES ('oko', ${OKO})`
-    expect(await readPriorities(sql, NOW)).toEqual({
+    expect(await readPriorities(sql)).toEqual({
       order: [`shop`, `seed`, `oko`],
       weights: { shop: 1, seed: 1, oko: 1 },
-      focus: [],
-      mode: `share`,
       waitHours: 6,
     })
   })
@@ -1412,17 +1351,15 @@ Deno.test(`with no priorities set, a project known only from a lead limit comes 
     await project(sql, SEED, 1, 1)
     await project(sql, SHOP, 1, 0)
     await leadLimitOnly(sql, `servers`)
-    expect(await readPriorities(sql, NOW)).toEqual({
+    expect(await readPriorities(sql)).toEqual({
       order: [`shop`, `seed`, `servers`],
       weights: { shop: 1, seed: 1, servers: 1 },
-      focus: [],
-      mode: `share`,
       waitHours: 6,
     })
   })
 })
 
-Deno.test(`with priorities set, a project known only from a run comes after the own order and the registered ones, weight 1, no focus`, async () => {
+Deno.test(`with priorities set, a project known only from a run comes after the own order and the registered ones, weight 1`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SEED, 1, 1)
     await project(sql, SHOP, 1, 0)
@@ -1431,58 +1368,37 @@ Deno.test(`with priorities set, a project known only from a run comes after the 
       VALUES (${uuidV7()}, 'old lead', 3, 'opus', 'medium', '/home/u/sync/code/zond', NULL,
         10800, 100000000, 99999, '[]', ${NOW}, ${NOW}, 'done', 7000000, ${sql.json({})})`
     await ownPolicy(sql)
-    await ownPriority(sql, `seed`, 0, LATER)
-    expect(await readPriorities(sql, NOW)).toEqual({
+    await ownPriority(sql, `seed`, 0)
+    expect(await readPriorities(sql)).toEqual({
       order: [`seed`, `shop`, `zond`],
       weights: { seed: 1, shop: 1, zond: 1 },
-      focus: [`seed`],
-      mode: `share`,
       waitHours: 6,
     })
   })
 })
 
-Deno.test(`a focused own priority of a project with only a lead limit, no registration, is left out of the pass's focus`, async () => {
-  await withSchema(async (sql) => {
-    await liveShop(sql)
-    await project(sql, SEED, 1, 1)
-    await leadLimitOnly(sql, `servers`)
-    await ownPolicy(sql)
-    await ownPriority(sql, `servers`, 0, LATER)
-    await ownPriority(sql, `seed`, 1, null)
-    await ownPriority(sql, `shop`, 2, null)
-    expect((await readPriorities(sql, NOW)).focus).toEqual([`servers`])
-    const inputs = await livePassInputs(sql)
-    expect(inputs.focus).toEqual([SEED, SHOP])
-    expect(inputs.focusToday).toEqual([])
-  })
-})
-
-Deno.test(`a project registered after the priorities were set comes after the own order, weight 1, no focus`, async () => {
+Deno.test(`a project registered after the priorities were set comes after the own order, weight 1`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await project(sql, SEED, 1, 1)
     await ownPolicy(sql)
-    await ownPriority(sql, `seed`, 0, LATER)
-    await ownPriority(sql, `shop`, 1, null)
+    await ownPriority(sql, `seed`, 0)
+    await ownPriority(sql, `shop`, 1)
     await sql`INSERT INTO projects_added (name, repo) VALUES ('oko', ${OKO})`
     await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by) VALUES ('oko', 1, 1)`
-    expect(await readPriorities(sql, NOW)).toEqual({
+    expect(await readPriorities(sql)).toEqual({
       order: [`seed`, `shop`, `oko`],
       weights: { seed: 1, shop: 1, oko: 1 },
-      focus: [`seed`],
-      mode: `share`,
       waitHours: 6,
     })
     const inputs = await livePassInputs(sql)
     expect(inputs.focus).toEqual([SEED, SHOP, OKO])
-    expect(inputs.focusToday).toEqual([SEED])
   })
 })
 
 /**
- * Two live projects, shop before seed in the order, each with room for 5 leads. acme/oko holds the
- * focus with nothing to do, so the ranking alone orders shop's and seed's items. One lead slot.
+ * Two live projects, shop before seed in the order, each with room for 5 leads. acme/oko
+ * is first with nothing to do, so the ranking orders shop's and seed's items. One lead slot.
  */
 async function liveShopAndSeed(sql: postgres.Sql) {
   await project(sql, OKO, 1, 0)
@@ -1521,14 +1437,6 @@ Deno.test(`a project past the longest wait whose first items are held gets the f
     ])
     const starts = rowsOf(result?.decisions).filter(([kind]) => kind === DecisionKind.Start)
     expect(starts).toHaveLength(1)
-  })
-})
-
-Deno.test(`standby: a place on standby counts as a pick, so the other project gets the next one`, async () => {
-  await withSchema(async (sql) => {
-    await liveShopAndSeed(sql)
-    const result = await tick(deps(sql, open(open(github(P1(1), P1(2)), SEED, P1(1), P1(2)), OKO)))
-    expect(rowsOf(result?.standby).map(([, issue]) => issue)).toEqual([`${SEED}#1`, `${SHOP}#2`])
   })
 })
 
@@ -1793,7 +1701,6 @@ Deno.test(`a close-out parked on another repository's PR starts once that main i
         viewIssue: () => Promise.reject(new Error(`no start date in this test`)),
       },
       now: () => NOW,
-      push: () => Promise.resolve({ sent: true, detail: `sent` }),
     }, (await getRun(sql, runId))!)
     const fake = github()
     fake.prStates.set(`acme/rostok#12`, { state: `MERGED` })
@@ -2413,22 +2320,6 @@ Deno.test(`a held pass lets a handoff item through, holds a plain one and plans 
   })
 })
 
-Deno.test(`a pass held by the CI backlog ends on its reason and lets nothing through`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 5)
-    await planned(sql)
-    const why = `CI backlog 9 pending over 4`
-    await tick(deps(sql, github(P1(1)), signals(40, 9)))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, `held: ${why}`],
-      [DecisionKind.Stopped, null, why],
-    ])
-    expect(await loadHolds(sql)).toMatchObject([
-      { signal: `ci-pending`, value: 9, lim: 4, let_through: null },
-    ])
-  })
-})
-
 Deno.test(`a held pass continues parked runs and starts handoff items, whatever finishing runs run`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 6)
@@ -2587,9 +2478,8 @@ Deno.test(`the limits come from the old engine's settings, invalid ones reading 
     [`cpu_pressure_percent`, `60`, BUSY, 0],
     [`cpu_pressure_percent`, `0`, signals(100, 0), 0],
     [`cpu_pressure_percent`, `101`, BUSY, 1],
-    [`ci_pending_limit`, `20`, signals(0, 9), 0],
-    [`ci_pending_limit`, `0`, signals(0, 99), 0],
-    [`ci_pending_limit`, `many`, signals(0, 9), 1],
+    [`cpu_pressure_percent`, `many`, BUSY, 1],
+    [`ci_pending_limit`, `1`, signals(0, 99), 0],
   ]
   for (const [key, value, load, rows] of cases) {
     await withSchema(async (sql) => {

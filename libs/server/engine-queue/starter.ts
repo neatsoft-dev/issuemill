@@ -64,8 +64,6 @@ export type BriefItem = Pick<QueueItem, `issue` | `title` | `source` | `reason` 
 
 /** What the starter needs from the machine. */
 export interface StarterDeps extends ReturnType<typeof launchClaims> {
-  /** Standby items silently skip a refusal or a lost claim. Launch failures still reach the log. */
-  standby?: true
   /** What `systemctl --user is-active` printed for {@link OLD_ENGINE_UNIT}; throws if it never ran. */
   oldEngineState(): Promise<string>
   /**
@@ -533,7 +531,7 @@ function unstarted(
  * and logs how that went. A start that answers a failure gives the item back. A start that throws
  * keeps the claim, because its unit may be running: the lease decides (`expireClaims`,
  * `store.ts`). A `finishing` run (the tick's decision says so: a handoff to continue or a merge to
- * finish) is marked; a continuation of a parked run
+ * finish) is marked, as a record on its row; a continuation of a parked run
  * always is. Answers why the run did not start, or `null` when it did.
  */
 async function startOne(
@@ -549,14 +547,12 @@ async function startOne(
     const id = uuidV7()
     const item = await deps.readItem(issue)
     if (!item) {
-      const why = `its queue row is gone`
-      return deps.standby ? why : unstarted(deps.log, issue, `skipped`, why)
+      return unstarted(deps.log, issue, `skipped`, `its queue row is gone`)
     }
     const now = deps.now()
     const leaseUntil = new Date(now.getTime() + LEAD_LEASE_MS)
     if (!await deps.claim(issue, id, leaseUntil, now)) {
-      const why = `it is no longer queued`
-      return deps.standby ? why : unstarted(deps.log, issue, `skipped`, why)
+      return unstarted(deps.log, issue, `skipped`, `it is no longer queued`)
     }
     const input = {
       ...leadInput(item, brief, start, facts),
@@ -673,7 +669,7 @@ export async function startDecided(
   if (count === 0) return failed
   const refused = await guard(deps)
   if (refused) {
-    if (!deps.standby) deps.log(`starter: refused ${count} start(s): ${refused}`)
+    deps.log(`starter: refused ${count} start(s): ${refused}`)
     refuse([...leads, ...plans], refused)
     return failed
   }

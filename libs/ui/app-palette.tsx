@@ -112,7 +112,7 @@ const PAGES = [
   {
     key: `Palette.priorities`,
     href: RINGMASTER_PATHS.priorities,
-    aliases: [`order`, `rank`, `focus`, `focus today`, `queue`, `приоритеты`],
+    aliases: [`order`, `rank`, `queue`, `приоритеты`],
   },
   {
     key: `Palette.allGroups`,

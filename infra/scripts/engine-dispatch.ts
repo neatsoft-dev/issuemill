@@ -445,13 +445,13 @@ export async function main(signal: AbortSignal): Promise<number> {
       pushes,
       outage,
       read: () => readSignals(sql),
-      pass: async (replaceStandby) => {
+      pass: async () => {
         for (const line of await sweep()) console.log(`sweep: ${line}`)
         await seedSyncs()
         await libraryUpgrades()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
-          { ...tick, replaceStandby, mainQueue, conflictHolds, previousBases, updates, outage },
+          { ...tick, mainQueue, conflictHolds, previousBases, updates, outage },
           starter,
           console.log,
           hostCiReads(),

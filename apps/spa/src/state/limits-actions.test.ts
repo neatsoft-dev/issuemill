@@ -426,20 +426,20 @@ describe(`A Limits page's lead ceiling`, () => {
   })
 })
 
-const LOAD: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+const LOAD: LoadLimits = { pressure: 40 }
 
-describe(`A Limits page's load limits`, () => {
-  it(`sends the new limits over the ones read and toasts only what changed, with Undo that swaps them back`, async () => {
+describe(`A Limits page's CPU limit`, () => {
+  it(`sends the new limit over the one read and toasts it, with Undo that swaps it back`, async () => {
     const { seen, page } = fakeEngine()
-    const next = { ...LOAD, pressure: 60, finishCap: 0 }
+    const next = { pressure: 60 }
     expect(await page.changeLoadLimits(next, LOAD)).toBeNull()
     expect(seen.sent).toEqual([[`load`, { value: next, expected: LOAD }]])
     expect(seen.applied).toEqual([{ loadLimits: next }])
     const [toast] = seen.toasts
     expect([toast.id, toast.title, toast.body]).toEqual([
       LIMITS_ENGINE_TOAST,
-      `Load limits set.`,
-      `CPU: 40% → 60%. Finishing runs at once: 2 → none.`,
+      `CPU limit set.`,
+      `CPU: 40% → 60%.`,
     ])
     toast.action!.onAction()
     await settle()
@@ -455,12 +455,12 @@ describe(`A Limits page's load limits`, () => {
   })
 
   it(`after a 409 gives the limits the answer names and the API's words, without a toast`, async () => {
-    const message = `The load limits changed since you opened this page. Nothing was saved.`
-    const now = { ...LOAD, ci: 9 }
+    const message = `The CPU limit changed since you opened this page. Nothing was saved.`
+    const now = { pressure: 90 }
     const { seen, page } = fakeEngine({
       setLoadLimits: () => Promise.reject(conflict(message, now)),
     })
-    expect(await page.changeLoadLimits({ ...LOAD, pressure: 60 }, LOAD)).toEqual({
+    expect(await page.changeLoadLimits({ pressure: 60 }, LOAD)).toEqual({
       message,
       current: now,
     })
@@ -473,34 +473,34 @@ describe(`A Limits page's load limits`, () => {
       setLoadLimits: () =>
         Promise.reject(new RealtimeRequestError(`forbidden`, `Only an admin changes the engine.`)),
     })
-    expect(await page.changeLoadLimits({ ...LOAD, ci: 5 }, LOAD)).toEqual({
+    expect(await page.changeLoadLimits({ pressure: 50 }, LOAD)).toEqual({
       message: `Only an admin changes the engine.`,
       current: undefined,
     })
     expect(seen.applied).toEqual([])
     const lost = fakeEngine({ setLoadLimits: () => Promise.reject(new Error(`offline`)) })
-    expect((await lost.page.changeLoadLimits({ ...LOAD, ci: 5 }, LOAD))?.message).toBe(
-      `Couldn't change the load limits. Check your connection, then try again.`,
+    expect((await lost.page.changeLoadLimits({ pressure: 50 }, LOAD))?.message).toBe(
+      `Couldn't change the CPU limit. Check your connection, then try again.`,
     )
   })
 
-  it(`words a server fault on the load limits as every setting does`, async () => {
+  it(`words a server fault on the CPU limit as every setting does`, async () => {
     for (const code of [`internal`, `timeout`] as const) {
       const { page } = fakeEngine({
         setLoadLimits: () => Promise.reject(new RealtimeRequestError(code, `internal error`)),
       })
-      expect((await page.changeLoadLimits({ ...LOAD, ci: 5 }, LOAD))?.message).toBe(SERVER_FAILED)
+      expect((await page.changeLoadLimits({ pressure: 50 }, LOAD))?.message).toBe(SERVER_FAILED)
     }
   })
 
   it(`offers no Undo for limits set elsewhere already`, async () => {
-    const next = { ...LOAD, ci: 5 }
+    const next = { pressure: 50 }
     const { seen, page } = fakeEngine({
       setLoadLimits: () => Promise.resolve({ limits: next, previous: next }),
     })
     await page.changeLoadLimits(next, LOAD)
     expect(seen.toasts.map(({ title, action }) => [title, action])).toEqual([
-      [`Load limits are already set.`, undefined],
+      [`The CPU limit is already set.`, undefined],
     ])
   })
 
@@ -514,7 +514,7 @@ describe(`A Limits page's load limits`, () => {
           )
           : Promise.resolve({ limits: body.value, previous: body.expected }),
     })
-    await page.changeLoadLimits({ ...LOAD, ci: 5 }, LOAD)
+    await page.changeLoadLimits({ pressure: 50 }, LOAD)
     refuse = true
     seen.toasts[0].action!.onAction()
     await settle()
@@ -619,7 +619,7 @@ describe(`The Limits page's writes`, () => {
     ])
   })
 
-  it(`send the pause, the ceiling, a live switch and the load limits to their own operations`, async () => {
+  it(`send the pause, the ceiling, a live switch and the CPU limit to their own operations`, async () => {
     const END = `2026-11-30T18:30:00.000Z`
     const sent = await overHttp(() => Response.json({ result: {} }), async () => {
       await limitsEngineHttp.setPause({ value: `deploy freeze`, expected: null, until: END })
@@ -636,7 +636,7 @@ describe(`The Limits page's writes`, () => {
     for (const { key } of sent) expect(key).toMatch(UUID_V7)
   })
 
-  it(`show a landed pause, ceiling, load limits and live switch in the projects read`, () => {
+  it(`show a landed pause, ceiling, CPU limit and live switch in the projects read`, () => {
     engineProjectsStore.projects.value = [
       {
         name: `shop`,

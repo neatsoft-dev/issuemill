@@ -206,13 +206,13 @@ export default {
   "Reason.CEILING_INVALID":
     "Choisissez un nombre entier de 0 à 99 ; 0 signifie aucun plafond. Rien n’a été enregistré.",
   "Reason.LOAD_LIMITS_CHANGED":
-    "Les limites de charge ont changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
+    "La limite CPU a changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
   "Reason.LOAD_LIMITS_INVALID":
-    "Choisissez des nombres entiers : pression CPU de 0 à 100, le reste de 0 à 99 ; 0 signifie désactivé. Rien n’a été enregistré.",
+    "Choisissez une pression CPU entière de 0 à 100 ; 0 signifie désactivé. Rien n’a été enregistré.",
   "Reason.PRIORITIES_CHANGED":
     "Les priorités ont changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
   "Reason.PRIORITIES_INVALID":
-    "Indiquez chaque projet une seule fois, chacun avec un poids entier de 0 à 10, activez le focus seulement sur des projets listés, choisissez partage ou strict, et une attente maximale de 0 à 48 heures. Rien n’a été enregistré.",
+    "Indiquez chaque projet une seule fois, chacun avec un poids entier de 0 à 10, et choisissez une attente maximale de 0 à 48 heures. Rien n’a été enregistré.",
   "Reason.PROJECT_LIVE_INVALID": "Activez ou désactivez Live. Rien n’a été enregistré.",
   "Reason.PROJECT_CHECKS_INVALID":
     "Indiquez au plus 20 noms de vérification de 1 à 200 caractères chacun, et choisissez si le projet peut être fusionné sans CI. Rien n’a été enregistré.",

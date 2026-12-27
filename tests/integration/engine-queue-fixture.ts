@@ -301,7 +301,7 @@ export const livePassInputs = (sql: postgres.Sql) =>
   sql.begin(async (tx) =>
     await ownInputs(
       tx as unknown as postgres.Sql,
-      await readInputs(tx, NOW),
+      await readInputs(tx),
       NOW,
       new Set([`shop`]),
     )
@@ -373,10 +373,6 @@ export const release = (
       ${over.joinedTo ?? null}, ${over.createdAt ?? NOW}, ${NOW})`
 
 export const OKO = `acme/oko`
-/** CPU pressure between the default lower limit of 20 and the upper limit of 40. */
-export const BETWEEN = signals(30, 0)
-export const LOWER = `host CPU pressure 30% over 20%`
-export const FOR_FOCUS = `held for the focus: ${LOWER}`
 export const START = `next in the queue: p1`
 
 /** Opens `issues` in `repo` on the fake `gh`. */
@@ -386,18 +382,13 @@ export function open(fake: FakeGh, repo: string, ...issues: ReturnType<typeof is
   return fake
 }
 
-/** Registers acme/shop, the focus, and acme/seed behind it, each with room and planned. */
+/** Registers acme/shop first and acme/seed behind it, each with room and planned. */
 export async function focusAndSeed(sql: postgres.Sql) {
   await project(sql, SHOP, 5, 0)
   await project(sql, SEED, 5, 1)
   await planned(sql)
   await planned(sql, SEED)
 }
-
-/** Sets the old engine's "Focus today" date of the project `name`. */
-export const focusUntil = (sql: postgres.Sql, name: string, until: string | null) =>
-  sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
-    VALUES (${name}, 5, ${until}, ${NOW})`
 
 /** Registers shop with `leads` leads and nothing left to plan. */
 export async function ready(sql: postgres.Sql, leads = 5) {

@@ -5,7 +5,13 @@ import { RunMode } from "@domain/engine"
 import type { HeldPass } from "./load-hold.ts"
 import type { ParkedRun } from "./mirror.ts"
 import { continueParked, whyNot } from "./parked.ts"
-import { type Decision, DecisionKind, type ParkedEvent, ParkedEventKind } from "./queue.ts"
+import {
+  type Decision,
+  DecisionKind,
+  type ParkedEvent,
+  ParkedEventKind,
+  QueueStatus,
+} from "./queue.ts"
 import type { Slot } from "./room.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { inputs, item, running } from "./testing/inputs.ts"
@@ -143,7 +149,7 @@ Deno.test(`a parked run would continue and take its project's slot from the next
   ])
   expect(ended).toBe(false)
   expect(started).toEqual([
-    { project: `shop`, issue: `acme/shop#1`, exclusive: false, source: `` },
+    { project: `shop`, issue: `acme/shop#1`, exclusive: false, source: ``, continues: true },
   ])
 })
 
@@ -182,6 +188,32 @@ Deno.test(`a ceiling an earlier continuation filled ends the pass before the nex
     [DecisionKind.Stopped, `1 of 1 lead runs are active overall`, null],
   ])
   expect(ended).toBe(true)
+})
+
+Deno.test(`beside a live project, shadow continuations count against each other only`, async () => {
+  const live = new Set([`oko`])
+  const second = parked({ id: `second` })
+  const other = parked({ id: `other`, issue: null })
+  const real = parked({ id: `real`, issue: null, cwd: `/home/u/sync/code/oko` })
+  const kinds = async (over: Parameters<typeof inputs>[0]) => {
+    const { rows, started } = await decide(over, live)
+    return [rows.map((row) => [row.kind, row.reason]), started.map((slot) => slot.project)]
+  }
+  expect(await kinds({ parked: [parked(), second], limits: new Map([[`shop`, 5]]) })).toEqual([[
+    [DecisionKind.WouldContinue, `continue parked run ${ID}`],
+    [DecisionKind.Skipped, `continue second: another run works on acme/shop#1`],
+  ], []])
+  expect(await kinds({ parked: [parked(), other], limits: new Map([[`shop`, 1]]) })).toEqual([[
+    [DecisionKind.WouldContinue, `continue parked run ${ID}`],
+    [DecisionKind.Skipped, `continue other: shop has 1 of 1 lead runs`],
+  ], []])
+  // The ceiling one shadow run fills holds the next shadow run, and never the live one.
+  const limits = new Map([[`shop`, 5], [`oko`, 1]])
+  expect(await kinds({ ceiling: 1, parked: [parked(), other, real], limits })).toEqual([[
+    [DecisionKind.WouldContinue, `continue parked run ${ID}`],
+    [DecisionKind.Skipped, `continue other: 1 of 1 lead runs are active overall`],
+    [DecisionKind.Continue, `continue parked run real`],
+  ], [`oko`]])
 })
 
 const heldPass = (): HeldPass => ({
@@ -379,7 +411,7 @@ Deno.test(`a shadow project reads no issue state and records nothing`, async () 
   expect(gh.fake.calls.some((argv) => argv[1] === `api`)).toBe(false)
 })
 
-Deno.test(`a continuation is never exclusive and never an unblock item, but an exclusive item holds it`, async () => {
+Deno.test(`a continuation is never exclusive and never an unblock item, and a claimed exclusive item holds it, a queued one not`, async () => {
   const lead = running()
   // Its issue is queued as exclusive and as an unblock item: neither counts for a continuation.
   const own = item(`acme/shop#1`, { exclusive: true, source: `unblock:acme/seed#1` })
@@ -394,9 +426,14 @@ Deno.test(`a continuation is never exclusive and never an unblock item, but an e
   const full = inputs({ parked: [parked()], running: [lead] })
   await continueParked(full, [own], github().github, [], new Set(), at)
   expect(rows.pop()?.reason).toBe(`continue ${ID}: shop has 1 of 1 lead runs`)
-  const other = item(`acme/shop#9`, { exclusive: true })
-  await continueParked(inputs({ parked: [parked()] }), [other], github().github, [], new Set(), at)
-  expect(rows.pop()?.reason).toBe(`continue ${ID}: shop runs alone: acme/shop#9`)
+  const beside = async (status: QueueStatus) => {
+    const other = item(`acme/shop#9`, { exclusive: true, status })
+    const one = inputs({ parked: [parked()] })
+    await continueParked(one, [other], github().github, [], new Set(), at)
+    return rows.pop()?.reason
+  }
+  expect(await beside(QueueStatus.Queued)).toBe(`continue parked run ${ID}`)
+  expect(await beside(QueueStatus.Claimed)).toBe(`continue ${ID}: shop runs alone: acme/shop#9`)
 })
 
 Deno.test(`a continuation that parked again continues, until its chain holds two`, async () => {

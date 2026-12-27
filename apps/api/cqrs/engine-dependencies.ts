@@ -51,8 +51,8 @@ export const engineDependencies: EngineHandlerDependencies = {
   setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
   setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
   setPause: (value, expected, actor, until, at) => setPause(sql, value, expected, actor, until, at),
-  setPriorities: (value, expected, actor, scope, now) =>
-    setPriorities(sql, value, expected, actor, scope, now),
+  setPriorities: (value, expected, actor, scope) =>
+    setPriorities(sql, value, expected, actor, scope),
   setProjectAccount: (name, value, expected, actor, scope) =>
     setProjectAccount(sql, name, value, expected, actor, scope),
   setProjectChecks: (name, rule, actor) => setProjectChecks(sql, name, rule, actor),

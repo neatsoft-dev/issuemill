@@ -535,7 +535,7 @@ export default {
   "Dev.queueBlocked":
     "Ein Issue, das laut GitHub von einem offenen Issue blockiert wird, wartet. Es kommt zurück in die Queue, sobald seine Blocker geschlossen sind.",
   "Dev.queueProjects":
-    "Über alle Projekte hinweg entscheidet Code, wessen Issue als Nächstes drankommt, nach deinen Einstellungen unter Prioritäten. Ein Projekt, das länger als deine längste Wartezeit ohne Lauf war, kommt zuerst. Dann kommen die Projekte, auf die du dich heute konzentrierst. Danach verteilt der Teilen-Modus die Läufe nach dem Gewicht jedes Projekts über die letzten 24 Stunden, und der strenge Modus folgt deiner Reihenfolge.",
+    "Über alle Projekte hinweg entscheidet Code, wessen Issue als Nächstes drankommt, nach deinen Einstellungen unter Prioritäten. Ein Projekt, das länger als deine längste Wartezeit ohne Lauf war, kommt zuerst. Danach bekommt jedes Projekt Läufe nach seinem Gewicht über die letzten 24 Stunden, und bei Gleichstand entscheidet deine Reihenfolge.",
   "Dev.runsTitle": "Ein Lead-Lauf pro Issue, in einem eigenen worktree",
   "Dev.runsLead":
     "Jedes Issue bekommt einen Lead-Lauf: Claude Code headless mit einem schriftlichen Briefing, in einem eigenen git worktree und auf einem eigenen Branch. Der Lead öffnet den Pull Request und behebt, was fehlschlägt.",
@@ -879,19 +879,19 @@ export default {
     "Code, kein KI-Modell, entscheidet, welches <issue>GitHub-Issue</issue> als Nächstes kommt: nach seinen Labels, dem Meilenstein, zu dem es gehört, und den Issues, die es blockieren. An einem Issue arbeitet immer nur ein <run>Lauf</run> gleichzeitig.",
   "HiwQueue.seeTitle": "Was du siehst",
   "HiwQueue.see1":
-    "Auf der Seite „Prioritäten“ im Panel legst du fest, wie sich deine Projekte die Arbeit teilen. Jedes Projekt bekommt ein Gewicht von 0 bis 10, und du kannst eines als „Heute im Fokus“ markieren, um es nach vorn zu holen. Du wählst auch, wie lange ein Projekt höchstens auf seine Reihe warten darf: sechs Stunden, wenn du nichts änderst.",
+    "Auf der Seite „Prioritäten“ im Panel legst du fest, wie sich deine Projekte die Arbeit teilen. Jedes Projekt bekommt ein Gewicht von 0 bis 10. Du wählst auch, wie lange ein Projekt höchstens auf seine Reihe warten darf: sechs Stunden, wenn du nichts änderst.",
   "HiwQueue.see2":
-    "Unter „Aufteilung“ auf derselben Seite wählst du einen von zwei Modi. Der Anteilsmodus verteilt freie Läufe nach Gewicht über die letzten 24 Stunden. Der strikte Modus vergibt sie in der Reihenfolge, die du festlegst.",
+    "Freie Läufe werden nach Gewicht über die letzten 24 Stunden verteilt: Ein Projekt mit doppeltem Gewicht bekommt etwa doppelt so viel Laufzeit. Bei Gleichstand entscheidet die Reihenfolge, die du auf derselben Seite festlegst.",
   "HiwQueue.decidesTitle": "Wie es entscheidet",
   "HiwQueue.decides1":
     "Innerhalb eines Projekts kommt kritische Arbeit zuerst. Dann kommen die Issues des Meilensteins, der am frühesten fällig ist, dann der Rest des Backlogs, in der Reihenfolge, die ein Planungslauf zuletzt festgelegt hat. Fixes an den Werkzeugen, die die Agenten nutzen, bekommen die Läufe, die der Meilenstein frei lässt, und kommen vor ihm dran, wenn er sie zuerst braucht.",
   "HiwQueue.decides2":
-    "Zwischen Projekten geht eines, das länger gewartet hat als die festgelegte Höchstwartezeit, zuerst, dann das als „Heute im Fokus“ markierte. Danach kommt im Anteilsmodus das Projekt mit den wenigsten Laufstunden für sein Gewicht; liegen zwei nah beieinander, entscheidet das <pace>Wochentempo</pace> ihrer Konten. Im strikten Modus entscheidet die Reihenfolge, die du festgelegt hast.",
+    "Zwischen Projekten geht eines, das länger gewartet hat als die festgelegte Höchstwartezeit, zuerst. Danach kommt das Projekt mit den wenigsten Laufstunden für sein Gewicht. Liegen zwei nah beieinander, entscheidet das <pace>Wochentempo</pace> ihrer Konten und dann die Reihenfolge, die du festgelegt hast.",
   "HiwQueue.decides3":
     "Ein Issue, das GitHub als blockiert durch ein anderes offenes Issue anzeigt, wartet. Sobald jeder Blocker geschlossen ist, kommt es von selbst wieder in die Warteschlange.",
   "HiwQueue.notTitle": "Was es nicht tut",
   "HiwQueue.not1":
-    "Es startet nie einen zweiten Lauf für ein Issue, das schon einen hat. Es startet nichts Neues, solange dein <server>Server</server> ausgelastet ist: über 40 % CPU-Druck oder mit mehr als vier wartenden Test-Pipelines.",
+    "Es startet nie einen zweiten Lauf für ein Issue, das schon einen hat. Es startet nichts Neues, solange dein <server>Server</server> ausgelastet ist, also über 40 % CPU-Druck. Reparaturen und bereits begonnene Arbeit gehen weiter.",
   "HiwQueue.not2":
     "Es nimmt keine Arbeit von Fremden an. Ein Issue, das jemand anderes geschrieben hat, wartet unter „Braucht dich“ auf dich, statt in die Warteschlange zu kommen.",
   "HiwQueue.exampleTitle": "Aus dem echten Einsatz",

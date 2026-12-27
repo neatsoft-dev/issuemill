@@ -3434,21 +3434,14 @@ export default {
   "Project.stopAgain":
     "Para volver a intentarlo, abre Más acciones y elige Detener todas las ejecuciones.",
   "Priorities.title": "Prioridades",
-  "Priorities.subtitle": "Quién recibe la próxima ejecución libre, del primero al último.",
+  "Priorities.subtitle": "Cómo se reparten las ejecuciones libres entre tus proyectos.",
   "Priorities.help":
-    "El interruptor activa «Foco de hoy», que termina a medianoche según el reloj del motor. En el modo reparto, un peso mayor recibe más ejecuciones libres; un proyecto con peso 0 solo se ejecuta cuando ningún otro tiene trabajo, salvo que tenga activado «Foco de hoy».",
+    "Las ejecuciones libres se reparten por peso a lo largo de las últimas 24 horas: un peso mayor recibe más, y los empates se resuelven por el orden. Un proyecto con peso 0 solo se ejecuta cuando ningún otro tiene trabajo.",
   "Priorities.was": "antes {position}",
   "Priorities.weightWas": "antes peso {weight}",
   "Priorities.weight": "Peso",
   "Priorities.weightLabel": "Peso: {name}",
   "Priorities.sharing": "Reparto",
-  "Priorities.mode": "Modo de reparto",
-  "Priorities.modeShare": "Reparto",
-  "Priorities.modeStrict": "Estricto",
-  "Priorities.shareHint":
-    "Las ejecuciones libres se reparten por peso según las últimas 24 horas. Si hay empate, decide el orden.",
-  "Priorities.strictHint":
-    "Las ejecuciones libres siguen el orden. Un proyecto con peso 0 sigue esperando a los demás, salvo que tenga activado «Foco de hoy».",
   "Priorities.wait": "Espera máxima",
   "Priorities.waitHint": {
     "one":
@@ -3461,7 +3454,6 @@ export default {
   "Priorities.waitOff": "Desactivada",
   "Priorities.waitOffHint":
     "Desactivada. Ningún proyecto pasa primero por llevar tiempo esperando.",
-  "Priorities.focus": "Foco de hoy: {name}",
   "Priorities.unsaved": {
     "one": "{count} cambio sin guardar",
     "many": "{count} de cambios sin guardar",
@@ -3475,7 +3467,6 @@ export default {
   "Priorities.saveFailed":
     "No se pudieron guardar las prioridades. Revisa tu conexión y vuelve a intentarlo.",
   "Priorities.saved": "Prioridades guardadas.",
-  "Priorities.savedBody": "{name} recibe la próxima ejecución libre.",
   "Priorities.already": "Las prioridades ya estaban así.",
   "Priorities.alreadyBody": "No cambió nada.",
   "Priorities.emptyTitle": "Aún no hay proyectos.",

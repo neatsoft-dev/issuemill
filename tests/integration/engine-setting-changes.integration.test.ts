@@ -172,7 +172,7 @@ Deno.test(`a load-limits set names who set them and when, and no other setting`,
   await withSchema(async (sql, app) => {
     const owner = await account(sql, `Ada`, `Lovelace`)
     const known = await readLoadLimits(sql)
-    const value = { ...known, pressure: 60, finishCap: 3 }
+    const value = { pressure: 60 }
     expect((await setLoadLimits(sql, value, known, by(owner))).outcome).toBe(`set`)
     const [{ at }] = await sql<{ at: Date }[]>`SELECT created_at AS at FROM audit_events`
     const read = await changes(app)

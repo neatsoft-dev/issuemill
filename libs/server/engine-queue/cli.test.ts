@@ -54,8 +54,13 @@ Deno.test(`a pass prints each distinct stop reason once`, () => {
 })
 
 Deno.test(`a held pass prints the hold`, () => {
-  const hold = { signal: `ci-pending` as const, value: 6, limit: 4, why: `6 CI pipelines pending` }
-  expect(tickLine({ ...pass, hold })).toBe(`tick t1: no decisions; held: 6 CI pipelines pending`)
+  const hold = {
+    signal: `cpu-pressure` as const,
+    value: 61,
+    limit: 60,
+    why: `CPU pressure 61% over 60%`,
+  }
+  expect(tickLine({ ...pass, hold })).toBe(`tick t1: no decisions; held: CPU pressure 61% over 60%`)
   expect(tickLine({ ...pass, hold: null })).toBe(`tick t1: no decisions`)
 })
 

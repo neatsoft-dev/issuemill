@@ -12,7 +12,7 @@ import { createGroup, openGroups } from "./fixtures/groups.ts"
  * arrow sets a project's lead limit with Undo and its row names who changed
  * it, a limit changed elsewhere after the page loaded survives the page's stale step,
  * the engine pauses with a reason and resumes through dialogs, the lead ceiling steps with Undo, a
- * live switch asks before it changes, the load limits change from their dialog with Undo, and the page passes axe-core at 390 px without sideways
+ * live switch asks before it changes, the CPU limit changes from its dialog with Undo, and the page passes axe-core at 390 px without sideways
  * scrolling, with every link at least 44 px tall.
  */
 
@@ -256,7 +256,7 @@ test.describe("the Limits page", () => {
 
       // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size), now
       // that the accounts section lists every account of the admin's group and its projects.
-      await page.setViewportSize({ width: 390, height: 2400 })
+      await page.setViewportSize({ width: 390, height: 3200 })
       await page.reload()
       await expect(firstStepper).toHaveText("2")
       // The ceiling's and both projects' − and +, named before the general checks below.
@@ -270,7 +270,7 @@ test.describe("the Limits page", () => {
       await page.screenshot({ path: test.info().outputPath(`limits-390.png`), fullPage: true })
       // Each account's numbers lines wrap at 360 px, never pushing the page sideways.
       await expect(page.locator("[data-e2e=limits-account-stats]").first()).toHaveText(/^Today: /)
-      await page.setViewportSize({ width: 360, height: 2400 })
+      await page.setViewportSize({ width: 360, height: 3200 })
       expect(await overflow(page), `Limits scrolls sideways at 360 px`).toBeLessThanOrEqual(0)
       await page.screenshot({ path: test.info().outputPath(`limits-360.png`), fullPage: true })
     } finally {
@@ -659,13 +659,13 @@ test.describe("the Limits page", () => {
     }
   })
 
-  test("the load limits change from their dialog by keyboard, Undo puts them back, and it passes axe-core at 390 px", async ({ page, request }) => {
+  test("the CPU limit changes from its dialog by keyboard, Undo puts it back, and it passes axe-core at 390 px", async ({ page, request }) => {
     test.setTimeout(120_000)
     const email = `e2e-limits-load-${uuidV7().slice(-8)}@example.com`
     let before: LoadLimits | null = null
     try {
       await signUpAdmin(request, email)
-      // The first load limits command is held until released, so a second Enter meets a save
+      // The first CPU limit command is held until released, so a second Enter meets a save
       // that is still on its way.
       let sent = 0
       const held: (() => void)[] = []
@@ -688,37 +688,35 @@ test.describe("the Limits page", () => {
       const change = page.locator("[data-e2e=limits-load-change]")
       await gotoApp(page, `/limits`, change)
 
-      // j walks to it after the pause button and the ceiling; Enter opens the dialog on its first
-      // field.
+      // j walks to it after the pause button and the ceiling; Enter opens the dialog on its field.
       await press(page, "j")
       await page.keyboard.press("j")
       await page.keyboard.press("j")
       await expect(change).toBeFocused()
       await page.keyboard.press("Enter")
       const dialog = page.locator("[data-e2e=limits-load-dialog]")
-      await expect(dialog.getByRole("heading")).toHaveText("Change load limits")
-      await expect(page.getByRole("textbox", { name: "CPU pressure above", exact: true }))
-        .toBeFocused()
+      await expect(dialog.getByRole("heading")).toHaveText("Change the CPU limit")
+      const field = page.getByRole("textbox", { name: "CPU pressure above", exact: true })
+      await expect(field).toBeFocused()
       expect(await violationsInMain(page), `Limits' load dialog at 390 px`).toEqual([])
       await page.screenshot({ path: test.info().outputPath(`limits-load-dialog-390.png`) })
 
-      const from = before.ci
-      const to = from >= 99 ? from - 1 : from + 1
-      const ci = page.getByRole("textbox", { name: "CI workflows waiting above", exact: true })
-      await ci.fill(String(to))
-      await ci.press("Enter")
+      const from = before.pressure
+      const to = from >= 100 ? from - 1 : from + 1
+      await field.fill(String(to))
+      await field.press("Enter")
       await expect(dialog.locator("[data-e2e=limits-dialog-confirm]"))
         .toHaveAttribute("aria-busy", "true")
       await page.keyboard.press("Enter")
       await expect.poll(() => held.length).toBe(1)
       held[0]()
       await expect(dialog).toBeHidden()
-      expect(sent, "load limits commands sent for one save").toBe(1)
+      expect(sent, "CPU limit commands sent for one save").toBe(1)
       await expect(change).toBeFocused()
       const toast = page.locator("[data-e2e=limits-load-toast]")
-      await expect(toast).toContainText("Load limits set.")
-      await expect(toast).toContainText(`CI: ${from || "off"} → ${to}.`)
-      expect(await loadNow(page)).toEqual({ ...before, ci: to })
+      await expect(toast).toContainText("CPU limit set.")
+      await expect(toast).toContainText(`CPU: ${from ? `${from}%` : "off"} → ${to}%.`)
+      expect(await loadNow(page)).toEqual({ pressure: to })
 
       await page.locator("[data-e2e=limits-load-undo]").click()
       await expect(change).toBeFocused()
@@ -729,7 +727,7 @@ test.describe("the Limits page", () => {
       expect(await shortTargets(page), `targets under 44 px on Limits at 390 px`).toEqual([])
       await page.screenshot({ path: test.info().outputPath(`limits-load-390.png`), fullPage: true })
     } finally {
-      // The load limits are the whole stack's: put them back.
+      // The CPU limit is the whole stack's: put it back.
       if (before !== null) {
         const now = await loadNow(page)
         if (JSON.stringify(now) !== JSON.stringify(before)) {
@@ -807,13 +805,9 @@ test.describe("the Limits page", () => {
   })
 })
 
-/** The load limits in force, as the projects read gives them. */
+/** The CPU limit in force, as the projects read gives them. */
 interface LoadLimits {
   pressure: number
-  ci: number
-  pressureOther: number
-  ciOther: number
-  finishCap: number
 }
 
 /** Reads {@link LoadLimits} with the page's own session. */
@@ -821,7 +815,7 @@ async function loadNow(page: Page): Promise<LoadLimits> {
   const response = await page.request.get(`${appBase}/api/engine/projects`)
   expect(response.ok(), await response.text()).toBe(true)
   const { loadLimits } = (await response.json()) as { loadLimits?: LoadLimits }
-  if (!loadLimits) throw new Error(`the projects read carries no load limits`)
+  if (!loadLimits) throw new Error(`the projects read carries no CPU limit`)
   return loadLimits
 }
 

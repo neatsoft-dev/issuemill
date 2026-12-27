@@ -182,7 +182,6 @@ export interface SettingsStore {
     value: Priorities,
     expected: Priorities,
     actor: ProjectActor,
-    now: Date,
   ): Promise<SetPrioritiesOutcome>
   setProjectLive(
     project: string,
@@ -370,23 +369,6 @@ function checked<T>(
   return result
 }
 
-/** A load limit, set by its key over the limits in force. */
-function loadLimit(key: keyof LoadLimits): Setting {
-  return {
-    perProject: false,
-    async set({ store, state, value, actor }) {
-      const expected = state.loadLimits
-      const body = checked(LoadLimitsBody, {
-        value: { ...expected, [key]: whole(value) },
-        expected,
-      }, `LOAD_LIMITS_INVALID`)
-      const result = await store.setLoadLimits(body.value, body.expected, actor)
-      if (result.outcome === `changed`) throw new EngineError(`LOAD_LIMITS_CHANGED`, result.current)
-      return result.change
-    },
-  }
-}
-
 /** A priorities setting: `change` makes the new priorities from the ones in force. */
 function priority(perProject: boolean, change: (input: SetInput) => Priorities): Setting {
   return {
@@ -398,12 +380,7 @@ function priority(perProject: boolean, change: (input: SetInput) => Priorities):
         { value: change(input), expected },
         `PRIORITIES_INVALID`,
       )
-      const result = await input.store.setPriorities(
-        body.value,
-        body.expected,
-        input.actor,
-        input.now,
-      )
+      const result = await input.store.setPriorities(body.value, body.expected, input.actor)
       if (result.outcome === `invalid`) throw new EngineError(`PRIORITIES_INVALID`)
       if (result.outcome === `changed`) throw new EngineError(`PRIORITIES_CHANGED`, result.current)
       return result.change
@@ -484,15 +461,19 @@ export const SETTINGS: Record<string, Setting> = {
       return result.change
     },
   },
-  "load-pressure": loadLimit(`pressure`),
-  "load-ci": loadLimit(`ci`),
-  "load-pressure-other": loadLimit(`pressureOther`),
-  "load-ci-other": loadLimit(`ciOther`),
-  "finish-cap": loadLimit(`finishCap`),
-  mode: priority(false, ({ state, value }) => ({
-    ...state.priorities,
-    mode: value as Priorities[`mode`],
-  })),
+  "load-pressure": {
+    perProject: false,
+    async set({ store, state, value, actor }) {
+      const body = checked(
+        LoadLimitsBody,
+        { value: { pressure: whole(value) }, expected: state.loadLimits },
+        `LOAD_LIMITS_INVALID`,
+      )
+      const result = await store.setLoadLimits(body.value, body.expected, actor)
+      if (result.outcome === `changed`) throw new EngineError(`LOAD_LIMITS_CHANGED`, result.current)
+      return result.change
+    },
+  },
   "wait-hours": priority(false, ({ state, value }) => ({
     ...state.priorities,
     waitHours: whole(value),
@@ -505,17 +486,6 @@ export const SETTINGS: Record<string, Setting> = {
     ...state.priorities,
     weights: { ...state.priorities.weights, [project]: whole(value) },
   })),
-  focus: priority(true, ({ state, value, project }) => {
-    const on = onOff(value)
-    if (on === undefined) throw new EngineError(`PRIORITIES_INVALID`)
-    const focus = new Set(state.priorities.focus)
-    if (on) focus.add(project)
-    else focus.delete(project)
-    return {
-      ...state.priorities,
-      focus: state.priorities.order.filter((name) => focus.has(name)),
-    }
-  }),
   live: {
     perProject: true,
     async set({ store, value, project, actor }) {
@@ -879,7 +849,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
         pause: { reason: pause?.reason ?? null, until: pause?.until?.toISOString() ?? null },
         ceiling: await readCeiling(sql),
         loadLimits: await readLoadLimits(sql),
-        priorities: await readPriorities(sql, now),
+        priorities: await readPriorities(sql),
         signedIn: await readOfferedAccounts(sql),
         providers: Object.fromEntries(await readAccountProviders(sql)),
         commands: [...await readAccountCommands(sql)].map(([account, command]) => ({
@@ -904,8 +874,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
     // The host's command line sees every group.
-    setPriorities: (value, expected, actor, now) =>
-      setPriorities(sql, value, expected, actor, null, now),
+    setPriorities: (value, expected, actor) => setPriorities(sql, value, expected, actor, null),
     setProjectLive: (project, live, actor) => setProjectLive(sql, project, live, actor),
     setProjectReview: (project, on, actor) => setProjectReview(sql, { name: project, on }, actor),
     setProjectChecks: (project, rule, actor) => setProjectChecks(sql, project, rule, actor),

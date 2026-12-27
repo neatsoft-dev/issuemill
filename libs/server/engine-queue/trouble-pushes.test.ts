@@ -4,11 +4,8 @@ import { localDayBounds } from "@server/engine-overview/days.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
-import { projectHeld } from "./holds.ts"
-import type { LoadHold } from "./load-hold.ts"
 import {
   type ActiveHandoff,
-  CI_STUCK_KEY,
   DRY_KEY,
   ghKey,
   handoffKey,
@@ -163,26 +160,6 @@ Deno.test(`dry-1: a pass of only waiting items counts as nothing to start`, asyn
   expect(pushes).toHaveLength(1)
 })
 
-Deno.test(`dry: items held only by their project's idle hold send no nothing-to-start push`, async () => {
-  const { deps, pushes } = fake()
-  const idle = projectHeld(`2026-11-20T11:00:00.000Z`)
-  await troublePushes([
-    decision(DecisionKind.Skipped, idle),
-    decision(DecisionKind.Skipped, idle, `shop`, `acme/shop#2`),
-    decision(DecisionKind.Stopped, noneStarted(2), null, null),
-  ], deps)
-  expect(pushes).toEqual([])
-})
-
-Deno.test(`dry: an idle hold next to other held items pushes only the other reasons`, async () => {
-  const { deps, pushes } = fake()
-  const idle = decision(DecisionKind.Skipped, projectHeld(`2026-11-20T11:00:00.000Z`))
-  await troublePushes([idle, ...allHeld(`shop`)], deps)
-  expect(pushes).toHaveLength(1)
-  expect(pushes[0].body).toContain(`- 2× shop has 0 of 1 lead runs\n- 1× waits on spy4x/seed#9`)
-  expect(pushes[0].body).not.toContain(`its project is held`)
-})
-
 Deno.test(`dry-2: nothing to start already pushed sends nothing`, async () => {
   const { deps, marks, pushes } = fake()
   marks.set(DRY_KEY, NOW.toISOString())
@@ -276,116 +253,7 @@ Deno.test(`err: a store that throws logs a line and throws nothing`, async () =>
   expect(log.at(-1)).toBe(`trouble-push: reading the live projects failed: db gone`)
 })
 
-const ci = (value: number): LoadHold => ({
-  signal: `ci-pending`,
-  value,
-  limit: 4,
-  why: `CI backlog ${value} pending over 4`,
-})
 const MINUTE = 60_000
-
-/** Runs one pass held by `hold` (`undefined`: not read) at `minutes` after {@link NOW}. */
-async function passAt(deps: TroubleDeps, minutes: number, hold: LoadHold | null | undefined) {
-  deps.now = () => new Date(NOW.getTime() + minutes * MINUTE)
-  await troublePushes([], deps, hold)
-}
-
-Deno.test(`ci-1: a CI backlog that does not fall for an hour sends one urgent push`, async () => {
-  const { deps, pushes, marks } = fake()
-  await passAt(deps, 0, ci(106))
-  await passAt(deps, 30, ci(110))
-  expect(pushes).toEqual([])
-  await passAt(deps, 61, ci(106))
-  expect(pushes).toHaveLength(1)
-  expect(pushes[0].kind).toBe(PushKind.Urgent)
-  expect(pushes[0].title).toBe(`Engine: CI backlog stuck`)
-  expect(pushes[0].body).toContain(`106 pending over the limit of 4, its lowest 106 since`)
-  expect(JSON.parse(marks.get(CI_STUCK_KEY)!).pushed).toBe(true)
-})
-
-Deno.test(`ci-2: a CI backlog that keeps falling sends nothing`, async () => {
-  const { deps, pushes } = fake()
-  for (const [minutes, value] of [[0, 106], [40, 90], [80, 70], [120, 50], [160, 30]]) {
-    await passAt(deps, minutes, ci(value))
-  }
-  expect(pushes).toEqual([])
-})
-
-Deno.test(`ci-3: a stuck CI backlog is pushed once per hold, across restarts`, async () => {
-  const { deps, pushes, marks } = fake()
-  await passAt(deps, 0, ci(50))
-  await passAt(deps, 61, ci(50))
-  // A restart keeps only the marks: a fresh deps on the same marks.
-  const again = fake()
-  for (const [key, value] of marks) again.marks.set(key, value)
-  for (const minutes of [62, 120, 300]) await passAt(again.deps, minutes, ci(55))
-  // A fall and a new stall in the same hold send nothing either.
-  await passAt(again.deps, 310, ci(20))
-  await passAt(again.deps, 400, ci(20))
-  expect(pushes).toHaveLength(1)
-  expect(again.pushes).toEqual([])
-})
-
-Deno.test(`ci-4: a pass the CI backlog does not hold ends the episode`, async () => {
-  const { deps, pushes, marks } = fake()
-  await passAt(deps, 0, ci(50))
-  await passAt(deps, 61, ci(50))
-  await passAt(deps, 62, null)
-  expect(marks.has(CI_STUCK_KEY)).toBe(false)
-  await passAt(deps, 63, ci(50))
-  await passAt(deps, 124, ci(50))
-  expect(pushes).toHaveLength(2)
-})
-
-Deno.test(`ci-5: a pass the CPU pressure holds leaves the episode as it is`, async () => {
-  const { deps, pushes } = fake()
-  const pressure: LoadHold = { signal: `cpu-pressure`, value: 50, limit: 40, why: `x` }
-  await passAt(deps, 0, ci(50))
-  await passAt(deps, 30, pressure)
-  await passAt(deps, 61, ci(50))
-  expect(pushes).toHaveLength(1)
-})
-
-Deno.test(`ci-6: a push ntfy refused is tried again next pass`, async () => {
-  const refused = fake({ sent: false })
-  await passAt(refused.deps, 0, ci(50))
-  await passAt(refused.deps, 61, ci(50))
-  await passAt(refused.deps, 62, ci(50))
-  expect(refused.pushes).toHaveLength(2)
-  expect(JSON.parse(refused.marks.get(CI_STUCK_KEY)!).pushed).toBe(false)
-})
-
-/** A stored episode at 50 pending since {@link NOW}, not pushed yet. */
-const EPISODE = JSON.stringify({ since: NOW.toISOString(), low: 50, pushed: false })
-
-Deno.test(`ci-7: with no live project the episode mark is cleared and nothing is sent`, async () => {
-  for (const hold of [undefined, null, ci(50)]) {
-    const shadow = fake({ live: [] })
-    shadow.marks.set(CI_STUCK_KEY, EPISODE)
-    await passAt(shadow.deps, 61, hold)
-    expect(shadow.pushes).toEqual([])
-    expect(shadow.marks.has(CI_STUCK_KEY)).toBe(false)
-  }
-})
-
-Deno.test(`ci-7: a failed clear with no live project logs one line and throws nothing`, async () => {
-  const { deps, log, pushes } = fake({ live: [] })
-  deps.marks.clear = () => Promise.reject(new Error(`db away`))
-  await passAt(deps, 61, ci(50))
-  expect(pushes).toEqual([])
-  expect(log).toEqual([`trouble-push: clearing the CI backlog mark failed: db away`])
-})
-
-Deno.test(`ci-8: a pass that read no backlog leaves the episode as it is`, async () => {
-  const { deps, pushes, marks } = fake()
-  marks.set(CI_STUCK_KEY, EPISODE)
-  await passAt(deps, 61, undefined)
-  expect(pushes).toEqual([])
-  expect(marks.get(CI_STUCK_KEY)).toBe(EPISODE)
-  await passAt(deps, 61, ci(50))
-  expect(pushes).toHaveLength(1)
-})
-
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
@@ -583,7 +451,7 @@ Deno.test(`dry: a pass whose every start failed keeps the mark and sends nothing
     const { deps, marks, pushes } = fake()
     if (marked) marks.set(DRY_KEY, NOW.toISOString())
     const start = decision(DecisionKind.Start, `start`)
-    await troublePushes([start, ...allHeld()], deps, undefined, new Map([[start, `no unit`]]))
+    await troublePushes([start, ...allHeld()], deps, new Map([[start, `no unit`]]))
     expect(marks.has(DRY_KEY)).toBe(marked)
     expect(pushes).toEqual([])
   }
@@ -594,7 +462,7 @@ Deno.test(`dry: a pass with one started and one failed start clears the mark`, a
   marks.set(DRY_KEY, NOW.toISOString())
   const failed = decision(DecisionKind.Start, `start`)
   const good = decision(DecisionKind.Continue, `continue`)
-  await troublePushes([failed, good], deps, undefined, new Map([[failed, `no unit`]]))
+  await troublePushes([failed, good], deps, new Map([[failed, `no unit`]]))
   expect(marks.has(DRY_KEY)).toBe(false)
   expect(pushes).toEqual([])
 })

@@ -1,5 +1,3 @@
-import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -9,7 +7,6 @@ import {
   accountHeld,
   applyDone,
   batchSessions,
-  CI_STUCK_KEY,
   claimItem,
   claimParked,
   claimPlan,
@@ -758,10 +755,6 @@ async function settledOf(sql: postgres.Sql) {
 /** The working folder of every settled run. */
 const CWD = `/w/fix/rescue`
 
-/** A pusher that sends nothing: no settle in these tests holds a project idle. */
-const noPush: SettleDeps[`push`] = () =>
-  Promise.resolve({ sent: false, detail: `no pushes in these tests` })
-
 /**
  * Settles a run with this id, status and answer; GitHub says the issue is `open`, `rescue`, when
  * given, stands in for the push of the run's unpushed work, `gh` answers the links and `viewIssue`
@@ -781,7 +774,6 @@ const settleOf = (
     sql,
     github: { ...ghCli(gh.exec), isOpen, viewIssue },
     now: () => NOW,
-    push: noPush,
     ...(rescue ? { rescue } : {}),
   }, {
     id,
@@ -1769,7 +1761,6 @@ async function settlePlan(
     sql,
     github: { ...ghCli(gh.exec), isOpen: () => Promise.reject(new Error(`asked GitHub`)) },
     now: () => NOW,
-    push: noPush,
   }, {
     id,
     name: `plan acme/shop`,
@@ -2160,7 +2151,7 @@ Deno.test(`settling a planning run twice leaves the same queue`, async () => {
     const once = await planOutcome(sql)
     const id = uuidV7()
     await runRow(sql, id, RunStatus.Done)
-    await settleRun({ sql, github: ghCli(fakeGh().exec), now: () => NOW, push: noPush }, {
+    await settleRun({ sql, github: ghCli(fakeGh().exec), now: () => NOW }, {
       id,
       name: `plan acme/shop`,
       mode: RunMode.Plan,
@@ -3185,8 +3176,7 @@ Deno.test(`a second red in a test file the PR does not change starts a lead run`
 Deno.test(`a red gate-passed PR of a stopped project is held unread and starts no lead run`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
-    // What `engine.project.stop` writes. A live project never reads the old engine's
-    // `idle_hold:shop` (docs/engine-queue.md, "What it reads").
+    // What `engine.project.stop` writes.
     await sql`INSERT INTO project_stops (project, reason, updated_by)
       VALUES ('shop', 'broken CI', 1)`
     const fake = gatePassedGh()
@@ -5860,17 +5850,6 @@ Deno.test(`a pass runs the release steps once a pause's end has passed`, async (
   })
 })
 
-Deno.test(`a pass the CI backlog does not hold ends the CI backlog episode`, async () => {
-  await withSchema(async (sql) => {
-    await liveShop(sql)
-    // An episode a held pass began; the trouble pushes see this pass's hold only if it is passed.
-    await sqlMarks(sql).set(CI_STUCK_KEY, JSON.stringify({ since: NOW, low: 9, pushed: true }))
-    const { deps } = starter(sql, () => Promise.resolve())
-    await passAt(sql, NOW, deps)
-    expect(await sqlMarks(sql).get(CI_STUCK_KEY)).toBe(null)
-  })
-})
-
 // The dispatcher's stop (docs/engine-queue.md, "When a pass runs"): a pass ends before its next
 // phase once its signal aborts.
 
@@ -6239,137 +6218,17 @@ Deno.test(`a release step check that throws runs no release step, and the pushes
   })
 })
 
-for (const limit of [`ceiling`, `project`]) {
-  Deno.test(`standby and tick starts share the last slot under the ${limit} limit`, async () => {
-    await withSchema(async (sql) => {
-      await liveShop(sql)
-      await freshUsage(sql, NOW)
-      await queueRow(sql, QueueStatus.Queued)
-      await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (1, 1)`
-      await run(sql, uuidV7(), RunMode.Lead)
-      const started: string[] = []
-      const { deps } = starter(sql, async (input) => {
-        started.push(input.issue!)
-        await run(sql, input.id!, RunMode.Lead)
-      })
-      let standby: (() => Promise<void>)[] = []
-      await passUntilStarts(
-        { ...tickDeps(sql, NOW), replaceStandby: (items) => standby = items },
-        deps,
-        () => {},
-      )
-      expect(standby.length).toBe(1)
-      await sql`DELETE FROM engine_runs`
-      const lines: string[] = []
-      deps.log = (line) => lines.push(line)
-      deps.deployRefusal = () => Promise.resolve(`deploying`)
-      await standby[0]()
-      expect(lines).toEqual([])
-      deps.deployRefusal = () => Promise.resolve(null)
-      await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
-      await standby[0]()
-      expect(started).toEqual([])
-      await sql`DELETE FROM engine_pause`
-      if (limit === `project`) await sql`UPDATE engine_ceiling SET max_leads = 0`
-      else await sql`UPDATE project_lead_limits SET max_leads = 2`
-      const other = `acme/shop#2`
-      await sql`UPDATE queue_items SET issue = ${other}`
-      await queueRow(sql, QueueStatus.Queued)
-      const decision = {
-        kind: DecisionKind.Start,
-        issue: other,
-        project: `shop`,
-        rank: 2,
-        reason: `next`,
-        waitsOn: [],
-      }
-      await Promise.all([standby[0](), startDecided([decision], deps, startRoom(sql, deps))])
-      expect(started.length).toBe(1)
-    })
-  })
-}
-
-Deno.test(`a standby item whose run parked with a merge waits for the next pass to land it`, async () => {
-  await withSchema(async (sql) => {
-    await liveShop(sql)
-    await freshUsage(sql, NOW)
-    await queueRow(sql, QueueStatus.Queued)
-    await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (1, 1)`
-    await run(sql, uuidV7(), RunMode.Lead)
-    const started: string[] = []
-    const { deps } = starter(sql, (input) => {
-      started.push(input.issue!)
-      return Promise.resolve()
-    })
-    let standby: (() => Promise<void>)[] = []
-    await passUntilStarts(
-      { ...tickDeps(sql, NOW), replaceStandby: (items) => standby = items },
-      deps,
-      () => {},
-    )
-    expect(standby.length).toBe(1)
-    // The item's own run takes it, parks with a merge to land and frees its slot.
-    const id = uuidV7()
-    await sql`UPDATE queue_items SET status = ${QueueStatus.Claimed}, run_id = ${id},
-      lease_until = ${FUTURE} WHERE issue = ${ISSUE}`
-    await settleOf(sql, id, RunStatus.Parked, {
-      summary: `Parked`,
-      handoff: `Land the pull request.`,
-      merge: [RELEASE_ENTRY],
-    })
-    await sql`DELETE FROM engine_runs`
-    const lines: string[] = []
-    deps.log = (line) => lines.push(line)
-    await standby[0]()
-    expect(started).toEqual([])
-    expect(lines).toEqual([])
-
-    const gh = shopGh()
-    gh.prStates.set(RELEASE_ENTRY.pr, { state: `MERGED` })
-    gh.mainFiles.set(
-      `acme/libs:.ringmaster/release.json`,
-      JSON.stringify({
-        bump: [`deno`, `task`, `bump`, `{version}`],
-        checks: [[`deno`, `task`, `check`]],
-        tag: `v{version}`,
-        jsr: [`@acme/libs`],
-      }),
-    )
-    await passWith(sql, sql, ghCli(gh.exec))
-    const releases = await sql`SELECT source, repo, issue, level FROM queue_releases`
-    expect(releases.map((row) => ({ ...row }))).toEqual([
-      { source: RELEASE_ENTRY.pr, repo: `acme/libs`, issue: ISSUE, level: `minor` },
-    ])
-    const kinds = await sql`SELECT kind FROM tick_decisions WHERE issue = ${ISSUE}`
-    expect(kinds.map((row) => row.kind)).not.toContain(DecisionKind.Start)
-  })
-})
-
-// A standby start re-checks the idle hold and the load hold the tick applied to its own starts.
-
-const OVER = { pressure: 50, ci: 5, pressureOther: 25, ciOther: 2, finishCap: 0 }
-
-/** Whether a start of {@link ISSUE} through a standby (or tick) room went on, under `over`. */
+/** Whether a start of {@link ISSUE} through a pass's room went on. */
 async function launched(
   sql: postgres.Sql,
-  over: Partial<StarterDeps> & { standby?: true },
-  kind = DecisionKind.Start,
+  kind: DecisionKind.Start | DecisionKind.Continue,
 ) {
   const { deps } = starter(sql, () => Promise.resolve())
   let started = 0
   const candidate = { kind, issue: ISSUE, project: `shop`, mergeRun: false }
-  await startRoom(sql, { ...deps, ...over })(candidate, () => Promise.resolve(void started++))
+  await startRoom(sql, deps)(candidate, () => Promise.resolve(void started++))
   return started === 1
 }
-
-const STANDBY = { standby: true } as const
-const signalsAt = (pressure: number | null, ci: number | null): LoadSignals => ({
-  pressure: () => Promise.resolve(pressure),
-  ciPending: () => Promise.resolve(ci),
-})
-const setLimits = (sql: postgres.Sql) =>
-  sql`INSERT INTO engine_load_limits (pressure, ci, pressure_other, ci_other, finish_cap, updated_by)
-    VALUES (${OVER.pressure}, ${OVER.ci}, ${OVER.pressureOther}, ${OVER.ciOther}, ${OVER.finishCap}, 1)`
 
 async function queuedShop(sql: postgres.Sql) {
   await liveShop(sql)
@@ -6377,159 +6236,36 @@ async function queuedShop(sql: postgres.Sql) {
   await queueRow(sql, QueueStatus.Queued)
 }
 
-Deno.test(`a standby start goes on with no idle hold and no load hold`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    await setLimits(sql)
-    expect(await launched(sql, { ...STANDBY, signals: signalsAt(10, 0) })).toBe(true)
-  })
-})
-
-Deno.test(`a standby start is refused while its project's idle hold is in force`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('shop', ${FUTURE})`
-    expect(await launched(sql, STANDBY)).toBe(false)
-  })
-})
-
-Deno.test(`a standby start goes on once its project's idle hold has expired`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('shop', ${NOW})`
-    expect(await launched(sql, STANDBY)).toBe(true)
-  })
-})
-
-Deno.test(`a standby start is refused while the CPU pressure is over its limit`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    await setLimits(sql)
-    expect(await launched(sql, { ...STANDBY, signals: signalsAt(51, 0) })).toBe(false)
-  })
-})
-
-Deno.test(`a standby start is refused while the CI backlog is over its limit`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    await setLimits(sql)
-    expect(await launched(sql, { ...STANDBY, signals: signalsAt(10, 6) })).toBe(false)
-  })
-})
-
-Deno.test(`a standby start ignores the mirrored limits when no own limits are set`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    // The default pressure limit (40) would refuse 51; the mirrored 60 would let it start.
-    await sql`INSERT INTO engine_meta (key, value) VALUES ('cpu_pressure_percent', '60')`
-    expect(await launched(sql, { ...STANDBY, signals: signalsAt(51, 0) })).toBe(false)
-  })
-})
-
-Deno.test(`a standby start is refused, and logged, when a load signal cannot be read`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    await setLimits(sql)
-    const lines: string[] = []
-    const broken = {
-      pressure: () => Promise.reject(new Error(`private-value-1801`)),
-      ciPending: () => Promise.resolve(0),
-    }
-    const over = { ...STANDBY, signals: broken, log: (line: string) => void lines.push(line) }
-    expect(await launched(sql, over)).toBe(false)
-    expect(lines).toEqual([`starter: room unreadable: unexpected error`])
-  })
-})
-
-Deno.test(`a tick start is not re-checked against the load hold in startRoom`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    await setLimits(sql)
-    expect(await launched(sql, { signals: signalsAt(99, 99) })).toBe(true)
-  })
-})
-
-for (const column of [`merges`, `watches`]) {
-  Deno.test(`a standby start is refused while its row has stored ${column}, and a tick start goes on`, async () => {
-    await withSchema(async (sql) => {
-      await queuedShop(sql)
-      await sql`UPDATE queue_items SET ${sql(column)} = ${sql.json([RELEASE_ENTRY])}`
-      expect(await launched(sql, STANDBY)).toBe(false)
-      expect(await launched(sql, {})).toBe(true)
-    })
-  })
-}
-
-/** A hold of `personal` until `until`: a quota hold, or a refused sign-in's with `signIn`. */
-const holdPersonal = (sql: postgres.Sql, signIn: boolean, until = FUTURE) =>
-  sql`INSERT INTO engine_account_holds (account, until, run_id, sign_in)
-    VALUES ('personal', ${until}, ${uuidV7()}, ${signIn})`
-
-Deno.test(`a standby start is refused while its project's account has a hold, a pause or no sign-in`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    await holdPersonal(sql, false)
-    expect(await launched(sql, STANDBY)).toBe(false)
-    await sql`UPDATE engine_account_holds SET sign_in = TRUE`
-    expect(await launched(sql, STANDBY)).toBe(false)
-    // An expired hold no longer counts.
-    await sql`UPDATE engine_account_holds SET until = ${NOW}`
-    expect(await launched(sql, STANDBY)).toBe(true)
-    await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
-      VALUES ('personal', 'saving quota', 1)`
-    expect(await launched(sql, STANDBY)).toBe(false)
-    await sql`DELETE FROM engine_account_pauses`
-    await sql`DELETE FROM engine_accounts`
-    expect(await launched(sql, STANDBY)).toBe(false)
-  })
-})
-
-Deno.test(`a standby start is refused while its group is at its daily limit`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    await sql`UPDATE group_daily_limits SET usd = 0`
-    expect(await launched(sql, STANDBY)).toBe(false)
-  })
-})
-
-Deno.test(`a standby start follows its group pool past a quota hold, not past a sign-in hold`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    const group = await engineGroup(sql)
-    await accountInGroup(sql, `reserve`)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
-    setInstall({
-      ...TEST_INSTALL,
-      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
-    })
-    try {
-      await holdPersonal(sql, false)
-      expect(await launched(sql, STANDBY)).toBe(true)
-      await sql`UPDATE engine_account_holds SET sign_in = TRUE`
-      expect(await launched(sql, STANDBY)).toBe(false)
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
-  })
-})
-
-Deno.test(`a tick start is not re-checked against an account hold or a group limit in startRoom`, async () => {
-  await withSchema(async (sql) => {
-    await queuedShop(sql)
-    await holdPersonal(sql, false)
-    await sql`UPDATE group_daily_limits SET usd = 0`
-    expect(await launched(sql, {})).toBe(true)
-  })
-})
-
 Deno.test(`a continuation of an exclusive item runs beside another run of its project`, async () => {
   await withSchema(async (sql) => {
     await queuedShop(sql)
     await sql`UPDATE queue_items SET exclusive = TRUE`
     await sql`UPDATE project_lead_limits SET max_leads = 2`
     await run(sql, uuidV7(), RunMode.Lead)
-    expect(await launched(sql, {}, DecisionKind.Continue)).toBe(true)
-    expect(await launched(sql, {}, DecisionKind.Start)).toBe(false)
+    expect(await launched(sql, DecisionKind.Continue)).toBe(true)
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+  })
+})
+
+Deno.test(`a continuation launches past a queued exclusive item of its project, not past a claimed one`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await sql`UPDATE queue_items SET exclusive = TRUE, issue = 'acme/shop#99'`
+    expect(await launched(sql, DecisionKind.Continue)).toBe(true)
+    await sql`UPDATE queue_items
+      SET status = ${QueueStatus.Claimed}, run_id = ${uuidV7()}, lease_until = ${FUTURE}`
+    expect(await launched(sql, DecisionKind.Continue)).toBe(false)
+  })
+})
+
+Deno.test(`a start is not re-checked against an account hold, a group limit or a stored merge at its launch`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await sql`INSERT INTO engine_account_holds (account, until, run_id, sign_in)
+      VALUES ('personal', ${FUTURE}, ${uuidV7()}, FALSE)`
+    await sql`UPDATE group_daily_limits SET usd = 0`
+    await sql`UPDATE queue_items SET merges = ${sql.json([RELEASE_ENTRY])}`
+    expect(await launched(sql, DecisionKind.Start)).toBe(true)
   })
 })
 
@@ -6925,7 +6661,6 @@ function endedDeps(sql: postgres.Sql, over: Partial<SettleEndedDeps> = {}) {
         sql,
         github: { ...ghCli(fakeGh().exec), isOpen: () => Promise.resolve(true) },
         now: () => NOW,
-        push: noPush,
       },
       run,
       refusal,

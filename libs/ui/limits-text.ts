@@ -5,14 +5,7 @@
  *
  * @module
  */
-import {
-  DEFAULT_CI_PENDING,
-  DEFAULT_FINISH_CAP,
-  DEFAULT_PRESSURE_PERCENT,
-  MAX_LOAD_COUNT,
-  MAX_PRESSURE_PERCENT,
-  Provider,
-} from "@domain/engine"
+import { DEFAULT_PRESSURE_PERCENT, MAX_PRESSURE_PERCENT, Provider } from "@domain/engine"
 import { AGENT_NAMES } from "./account-label.tsx"
 
 /** A lead limit or ceiling of 0, as the stepper shows it. */
@@ -20,15 +13,6 @@ const OFF = `Off`
 
 /** A CPU pressure limit in a sentence: `40%`, or `off` for 0. */
 const percent = (n: number) => n === 0 ? `off` : `${n}%`
-/** A CI backlog limit in a sentence: `4`, or `off` for 0. */
-const count = (n: number) => n === 0 ? `off` : `${n}`
-/** A finishing-run cap in a sentence: `2`, or `none` for 0. */
-const cap = (n: number) => n === 0 ? `none` : `${n}`
-/** "CPU above 40% · CI above 4", each limit of 0 read as off. */
-const pair = (pressure: number, ci: number) =>
-  `${pressure === 0 ? `CPU off` : `CPU above ${pressure}%`} · ${
-    ci === 0 ? `CI off` : `CI above ${ci}`
-  }`
 
 /** Every fixed string of the Limits page. */
 export const LIMITS_TEXT = {
@@ -185,48 +169,27 @@ export const LIMITS_TEXT = {
   byEngine: `the engine`,
   /** Who, when the account that made it was deleted since. */
   byDeleted: `a deleted account`,
-  loadTitle: `Load hold`,
-  loadHelp: `When the machine or CI is busy, the engine holds new runs. Runs already going finish.`,
-  loadLabel: `Limits`,
-  loadAll: (pressure: number, ci: number) => `Hold every new run: ${pair(pressure, ci)}`,
-  loadFocus: (pressure: number, ci: number) => `Only the focus project: ${pair(pressure, ci)}`,
-  loadFinish: (n: number) => `Finishing runs during a hold: ${n === 0 ? `none` : `${n} at once`}`,
+  loadTitle: `CPU limit`,
+  loadHelp:
+    `New work waits while the machine is busy. Repairs and runs that finish earlier work still start.`,
+  loadLabel: `CPU pressure`,
+  loadNow: (pressure: number) =>
+    pressure === 0 ? `Off: new work never waits` : `New work waits above ${pressure}%`,
   loadOpen: `Change…`,
-  loadOpenLabel: `Change load limits`,
-  loadDialogTitle: `Change load limits`,
+  loadOpenLabel: `Change the CPU limit`,
+  loadDialogTitle: `Change the CPU limit`,
   loadSave: `Save`,
   loadSaving: `Saving…`,
-  loadAllLegend: `Hold every new run`,
-  loadFocusLegend: `Only the focus project starts`,
-  loadFinishLegend: `Finishing runs during a hold`,
-  loadFinishHelp:
-    `A finishing run continues earlier work or finishes a merge. It may start during a hold.`,
   loadPressure: `CPU pressure above`,
-  loadCi: `CI workflows waiting above`,
-  loadPressureFocus: `CPU pressure above, focus only`,
-  loadCiFocus: `CI workflows waiting above, focus only`,
-  loadFinishCap: `At once, at most`,
   loadPressureHint: `0 to ${MAX_PRESSURE_PERCENT} %. 0: off. Default ${DEFAULT_PRESSURE_PERCENT}.`,
-  loadCiHint: `0 to ${MAX_LOAD_COUNT}. 0: off. Default ${DEFAULT_CI_PENDING}.`,
-  loadPressureFocusHint: `0 to ${MAX_PRESSURE_PERCENT} %. 0: off. Set it below the first limit.`,
-  loadCiFocusHint: `0 to ${MAX_LOAD_COUNT}. 0: off. Set it below the first limit.`,
-  loadFinishCapHint: `0 to ${MAX_LOAD_COUNT}. 0: none. Default ${DEFAULT_FINISH_CAP}.`,
   loadWhole: (max: number) => `Enter a whole number from 0 to ${max}.`,
-  loadNeverActs: `At or above the first limit, this never acts.`,
   loadOffline: `You're offline. Connect to save.`,
   loadCopy: `Not live. Save once the server answers.`,
-  loadSet: `Load limits set.`,
-  loadAlready: `Load limits are already set.`,
-  loadFailed: `Couldn't change the load limits. Check your connection, then try again.`,
-  /** Each changed limit, as the toast after a save lists it: "CPU: 40% → 60%." */
-  loadChanged: {
-    pressure: (from: number, to: number) => `CPU: ${percent(from)} → ${percent(to)}.`,
-    ci: (from: number, to: number) => `CI: ${count(from)} → ${count(to)}.`,
-    pressureOther: (from: number, to: number) =>
-      `Focus only, CPU: ${percent(from)} → ${percent(to)}.`,
-    ciOther: (from: number, to: number) => `Focus only, CI: ${count(from)} → ${count(to)}.`,
-    finishCap: (from: number, to: number) => `Finishing runs at once: ${cap(from)} → ${cap(to)}.`,
-  },
+  loadSet: `CPU limit set.`,
+  loadAlready: `The CPU limit is already set.`,
+  loadFailed: `Couldn't change the CPU limit. Check your connection, then try again.`,
+  /** What the toast after a save says: "CPU: 40% → 60%." */
+  loadChanged: (from: number, to: number) => `CPU: ${percent(from)} → ${percent(to)}.`,
   pushesTitle: `Pushes`,
   pushesHelp: `The engine sends a push through ntfy when something needs you.`,
   pushesLoading: `Loading pushes`,

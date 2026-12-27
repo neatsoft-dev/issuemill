@@ -167,12 +167,11 @@ export default {
     "请填写 1 到 300 个字符的原因，结束时间可不填或设在未来 366 天内，或恢复运行。未保存任何内容。",
   "Reason.CEILING_CHANGED": "你打开此页面后，主运行总上限已被更改。未保存任何内容。",
   "Reason.CEILING_INVALID": "请选择 0 到 99 之间的整数，0 表示不设上限。未保存任何内容。",
-  "Reason.LOAD_LIMITS_CHANGED": "你打开此页面后，负载上限已被更改。未保存任何内容。",
-  "Reason.LOAD_LIMITS_INVALID":
-    "请选择整数：CPU 压力为 0 到 100，其余为 0 到 99，0 表示关闭。未保存任何内容。",
+  "Reason.LOAD_LIMITS_CHANGED": "你打开此页面后，CPU 上限已被更改。未保存任何内容。",
+  "Reason.LOAD_LIMITS_INVALID": "请选择 0 到 100 的整数 CPU 压力，0 表示关闭。未保存任何内容。",
   "Reason.PRIORITIES_CHANGED": "自你打开此页面后，优先级已更改。未保存任何内容。",
   "Reason.PRIORITIES_INVALID":
-    "每个项目列出一次，每个项目的权重为 0 到 10 的整数，只对列出的项目开启聚焦，选择分享或严格，最长等待为 0 到 48 小时。未保存任何内容。",
+    "每个项目列出一次，每个项目的权重为 0 到 10 的整数，最长等待为 0 到 48 小时。未保存任何内容。",
   "Reason.PROJECT_LIVE_INVALID": "请开启或关闭“Live”。未保存任何内容。",
   "Reason.PROJECT_CHECKS_INVALID":
     "最多列出 20 个检查名称，每个 1 到 200 个字符，并选择该项目是否可以在没有 CI 的情况下合并。未保存任何内容。",

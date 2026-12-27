@@ -3,12 +3,7 @@ import type { AskAnswerErrorCode } from "./answer.ts"
 import type { GroupLimitErrorCode } from "./budget.ts"
 import { CHAT_IMAGE_MESSAGES, type ChatErrorCode } from "./chat.ts"
 import { type CeilingErrorCode, MAX_LEAD_CEILING } from "./ceiling.ts"
-import {
-  type LoadLimits,
-  type LoadLimitsErrorCode,
-  MAX_LOAD_COUNT,
-  MAX_PRESSURE_PERCENT,
-} from "./load-limits.ts"
+import { type LoadLimits, type LoadLimitsErrorCode, MAX_PRESSURE_PERCENT } from "./load-limits.ts"
 import { PAUSE_REASON_MAX, PAUSE_UNTIL_MAX_DAYS, type PauseErrorCode } from "./pause.ts"
 import type { PushTestErrorCode } from "./push-state.ts"
 import {
@@ -34,7 +29,7 @@ import type { RunMessageErrorCode, RunStopErrorCode } from "./run.ts"
  * Why an engine operation was refused: the person is below administrator, an answer or Undo was
  * refused, a stop, a message or a chat question was refused, the run does not exist, "Add project"
  * refused a name, the project has no page, or a lead limit, a live set, a project stop, a review
- * switch, a group's daily limit, the pause, the ceiling, the load limits or the priorities were
+ * switch, a group's daily limit, the pause, the ceiling, the CPU limit or the priorities were
  * refused.
  */
 export type EngineErrorCode =
@@ -137,9 +132,9 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
   CEILING_INVALID:
     `Choose a whole number from 0 to ${MAX_LEAD_CEILING}, where 0 is no ceiling. Nothing was saved.`,
   LOAD_LIMITS_INVALID:
-    `Choose whole numbers: CPU pressure from 0 to ${MAX_PRESSURE_PERCENT}, the rest from 0 to ${MAX_LOAD_COUNT}, where 0 is off. Nothing was saved.`,
+    `Choose a whole CPU pressure from 0 to ${MAX_PRESSURE_PERCENT}, where 0 is off. Nothing was saved.`,
   PRIORITIES_INVALID:
-    `List every project once, each with a whole weight from 0 to ${MAX_WEIGHT}, turn focus on for listed projects only, choose share or strict, and a longest wait from 0 to ${MAX_WAIT_HOURS} hours. Nothing was saved.`,
+    `List every project once, each with a whole weight from 0 to ${MAX_WEIGHT}, and choose a longest wait from 0 to ${MAX_WAIT_HOURS} hours. Nothing was saved.`,
 }
 
 /**
@@ -174,9 +169,8 @@ export const ENGINE_CHANGED_MESSAGES:
       `The account changed since you opened this page. It's now ${current}. Nothing was saved.`,
     // The group's id means nothing to a person; the page reads its name again.
     GROUP_CHANGED: () => `The group changed since you opened this page. Nothing was saved.`,
-    // Five numbers are too many for one sentence; the page shows them from `details.current`.
-    LOAD_LIMITS_CHANGED: () =>
-      `The load limits changed since you opened this page. Nothing was saved.`,
+    LOAD_LIMITS_CHANGED: (current) =>
+      `The CPU limit changed since you opened this page. It's now ${current.pressure}. Nothing was saved.`,
     // A whole order is too long for one sentence; the page shows it from `details.current`.
     PRIORITIES_CHANGED: () =>
       `The priorities changed since you opened this page. Nothing was saved.`,

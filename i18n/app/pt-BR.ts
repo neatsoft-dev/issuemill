@@ -3413,21 +3413,14 @@ export default {
   },
   "Project.stopAgain": "Para tentar de novo, abra Mais ações e escolha Parar todas as execuções.",
   "Priorities.title": "Prioridades",
-  "Priorities.subtitle": "Quem recebe a próxima execução livre, do primeiro ao último.",
+  "Priorities.subtitle": "Como as execuções livres são divididas entre seus projetos.",
   "Priorities.help":
-    "O botão liga o “Foco de hoje”, que termina à meia-noite no relógio do motor. No modo divisão, um peso maior recebe mais execuções livres; um projeto com peso 0 só roda quando nenhum outro projeto tem trabalho, a menos que o “Foco de hoje” esteja ligado para ele.",
+    "As execuções livres são divididas por peso ao longo das últimas 24 horas: um peso maior recebe mais, e os empates seguem a ordem. Um projeto com peso 0 só roda quando nenhum outro projeto tem trabalho.",
   "Priorities.was": "antes {position}",
   "Priorities.weightWas": "peso antes {weight}",
   "Priorities.weight": "Peso",
   "Priorities.weightLabel": "Peso: {name}",
   "Priorities.sharing": "Divisão",
-  "Priorities.mode": "Modo de divisão",
-  "Priorities.modeShare": "Divisão",
-  "Priorities.modeStrict": "Estrito",
-  "Priorities.shareHint":
-    "As execuções livres são divididas por peso nas últimas 24 horas. Em caso de empate, vale a ordem.",
-  "Priorities.strictHint":
-    "As execuções livres seguem a ordem. Um projeto com peso 0 ainda espera os outros, a menos que o “Foco de hoje” esteja ligado para ele.",
   "Priorities.wait": "Espera máxima",
   "Priorities.waitHint": {
     "one":
@@ -3439,7 +3432,6 @@ export default {
   },
   "Priorities.waitOff": "Desligada",
   "Priorities.waitOffHint": "Desligada. Nenhum projeto vai primeiro por estar esperando.",
-  "Priorities.focus": "Foco de hoje: {name}",
   "Priorities.unsaved": {
     "one": "{count} alteração não salva",
     "many": "{count} de alterações não salvas",
@@ -3453,7 +3445,6 @@ export default {
   "Priorities.saveFailed":
     "Não foi possível salvar as prioridades. Verifique sua conexão e tente de novo.",
   "Priorities.saved": "Prioridades salvas.",
-  "Priorities.savedBody": "{name} recebe a próxima execução livre.",
   "Priorities.already": "As prioridades já estão assim.",
   "Priorities.alreadyBody": "Nada mudou.",
   "Priorities.emptyTitle": "Nenhum projeto ainda.",

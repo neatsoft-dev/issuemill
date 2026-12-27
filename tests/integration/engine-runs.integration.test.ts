@@ -4990,7 +4990,6 @@ Deno.test(`a run whose settle step failed takes its own answer on a later pass`,
         sql,
         github: { ...ghCli(fakeGh().exec), isOpen: () => Promise.resolve(false) },
         now: w.deps.now,
-        push: w.deps.push,
       }, run)
     // Past the lease too, so only the settle can keep the claim from expiring.
     w.clock.at += STOP_TIMEOUT_SEC * 1000

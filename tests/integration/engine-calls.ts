@@ -145,8 +145,8 @@ export function engineCalls(
       setGroupLimit(app, group, value, expected, actor, scope, at),
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
-    setPriorities: (value, expected, actor, scope, at) =>
-      setPriorities(app, value, expected, actor, scope, at),
+    setPriorities: (value, expected, actor, scope) =>
+      setPriorities(app, value, expected, actor, scope),
     requestTestPush: (actor, at) => requestTestPush(app, actor, at),
     now,
   })

@@ -2513,7 +2513,7 @@ CREATE TABLE runs (
     -- Why the starter started a follow-up run (docs/engine-report.md); NULL for a fresh one.
     cause TEXT,
     -- A lead run that finishes work: it continues a parked run, or works a queue item that
-    -- continues from a handoff or finishes a merge. The load hold counts the running ones.
+    -- continues from a handoff or finishes a merge. A record only: nothing decides by it.
     finishing BOOLEAN NOT NULL DEFAULT false,
     -- The Claude account it signed in as (docs/engine-projects.md, "Set the account").
     account TEXT NOT NULL DEFAULT 'personal',
@@ -2527,9 +2527,6 @@ CREATE TABLE runs (
     -- What the stream's reader carries from one batch to the next (docs/engine-runs.md); NULL
     -- before the first read and for Claude Code.
     stream_state JSONB,
-    -- A red-main fix that took the one emergency slot past the CI backlog hold; it keeps the slot
-    -- until the run ends, even if main has gone green (docs/engine-queue.md).
-    red_fix BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 11),
@@ -2541,8 +2538,6 @@ CREATE TABLE runs (
 
 CREATE INDEX runs_running ON runs (started_at) WHERE status = 1;
 CREATE INDEX runs_by_start ON runs (started_at DESC);
--- Two dispatchers may both have seen a free slot before either started its run.
-CREATE UNIQUE INDEX runs_one_red_fix ON runs (red_fix) WHERE red_fix AND status = 1;
 CREATE UNIQUE INDEX runs_one_lead_per_issue ON runs (issue)
     WHERE status = 1 AND mode = 3 AND issue IS NOT NULL;
 CREATE INDEX runs_lead_by_issue ON runs (lower(issue), started_at DESC) WHERE mode = 3;
@@ -3372,34 +3367,28 @@ CREATE TABLE engine_account_pauses (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
--- The new engine's own load-hold limits (docs/engine-queue.md, "Set the load limits"): 0 turns a
--- limit off. One row at most; without one the default limits hold.
+-- The CPU limit that holds new work (docs/engine-queue.md, "Set the CPU limit"): 0 turns it off.
+-- One row at most; without one the default limit holds.
 CREATE TABLE engine_load_limits (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
     pressure INT4 NOT NULL CHECK (pressure BETWEEN 0 AND 100),
-    ci INT4 NOT NULL CHECK (ci BETWEEN 0 AND 99),
-    pressure_other INT4 NOT NULL CHECK (pressure_other BETWEEN 0 AND 100),
-    ci_other INT4 NOT NULL CHECK (ci_other BETWEEN 0 AND 99),
-    finish_cap INT4 NOT NULL CHECK (finish_cap BETWEEN 0 AND 99),
     updated_by INT4,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
 -- The new engine's own project priorities (docs/engine-queue.md, "Set the priorities"): each
--- project's place, weight and "Focus today" end (NULL: off), and the share mode and longest wait.
+-- project's place and weight, and the longest wait.
 -- The policy row exists once they are set here; without it projects keep their registration order.
 CREATE TABLE project_priorities (
     project TEXT PRIMARY KEY,
     position INT4 NOT NULL CHECK (position >= 0),
     weight INT4 NOT NULL CHECK (weight BETWEEN 0 AND 10),
-    focus_until TIMESTAMPTZ(3),
     updated_by INT4,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
 CREATE TABLE engine_priority_policy (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
-    mode TEXT NOT NULL CHECK (mode IN ('share', 'strict')),
     wait_hours INT4 NOT NULL CHECK (wait_hours BETWEEN 0 AND 48),
     updated_by INT4 NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
@@ -3429,7 +3418,7 @@ CREATE TABLE gate_adoptions (
 );
 
 -- One row per tick pass the load hold held (docs/engine-queue.md). `let_through` is a JSON array of
--- the finishing runs it let through, NULL for none.
+-- the finishing runs and red-main fixes it let through, NULL for none.
 CREATE TABLE tick_load_holds (
     tick_id UUID PRIMARY KEY,
     at TIMESTAMPTZ(3) NOT NULL,
@@ -3554,15 +3543,6 @@ CREATE TABLE red_diagnoses (
     -- The head and its sorted failed check addresses.
     key TEXT NOT NULL,
     at TIMESTAMPTZ(3) NOT NULL
-);
-
--- The new engine's idle hold on a project (libs/server/engine-queue/idle-hold.ts): no new lead
--- run of it starts before `until`. The row stays after the hold ends: the next idle streak counts
--- only runs started after it. Resuming the engine sets every later `until` to the resume time.
-CREATE TABLE project_idle_holds (
-    -- The repository's name, as `queue_items.project`.
-    project TEXT PRIMARY KEY,
-    until TIMESTAMPTZ(3) NOT NULL
 );
 
 -- The owner's chat questions (docs/engine-runs.md, "Chat questions"); a read run answers each turn.

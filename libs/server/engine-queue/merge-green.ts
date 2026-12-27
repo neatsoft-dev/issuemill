@@ -50,14 +50,7 @@ import {
   Redelivered,
   type StatusState,
 } from "./github.ts"
-import {
-  emptyParkHeld,
-  emptyParkHold,
-  idleHold,
-  projectHeld,
-  projectHold,
-  projectStopped,
-} from "./holds.ts"
+import { projectHold, projectStopped } from "./holds.ts"
 import { namesOf } from "./escapes.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
 import type { Inputs } from "./mirror.ts"
@@ -748,39 +741,24 @@ export interface LeadRoom {
 
 /** What the tick knew about this pass's room for lead runs, for {@link leadRoom}. */
 export interface RoomState {
-  /** Why nothing starts this pass: a stop (`stops.ts`), the load hold or no focus; or `null`. */
+  /** Why nothing starts this pass: a stop (`stops.ts`) or no project to plan; or `null`. */
   stop: string | null
-  /** Why work outside the focus waits this pass, or `null`. */
-  headroom: string | null
-  /** The focus repositories. */
-  focus: ReadonlySet<string>
   /** The queue rows. */
   items: readonly QueueItem[]
   inputs: Pick<
     Inputs,
-    | `ceiling`
-    | `limits`
-    | `running`
-    | `stops`
-    | `accounts`
-    | `accountHolds`
-    | `groupHolds`
-    | `idleHolds`
-    | `endedRuns`
+    `ceiling` | `limits` | `running` | `stops` | `accounts` | `accountHolds` | `groupHolds`
   >
   /** The lead runs this pass starts already. */
   started: readonly Slot[]
-  /** When the pass ran, for the idle and empty-park holds. */
-  now: Date
   /** Why a running run already works on an item, or `null` (`otherRunOverlap`, `overlap.ts`). */
   overlap(issue: string): Promise<string | null>
 }
 
 /**
- * The room the queue's own starts left, checked in the queue's order: the stop, the load hold and
- * the focus hold every lead run on a red pipeline; the project's stop, its account's or group's
- * hold (`projectHold`), its idle hold and the item's empty-park hold (`holds.ts`) hold it; the
- * ceiling and the project limits count the lead runs as they start (`room.ts`); a running run
+ * The room the queue's own starts left, checked in the queue's order: the stop holds every lead run
+ * on a red pipeline; the project's stop and its account's or group's hold (`projectHold`) hold it;
+ * the ceiling and the project limits count the lead runs as they start (`room.ts`); a running run
  * that works on the item holds it last, since that reads GitHub. Pure but for its count of what
  * it took and the overlap's reads.
  */
@@ -797,15 +775,8 @@ export function leadRoom(state: RoomState): LeadRoom {
     async why(item) {
       if (state.stop) return state.stop
       const candidate = slot(item)
-      if (state.headroom && !state.focus.has(candidate.issue ? repoOf(item) : item)) {
-        return `held for the focus: ${state.headroom}`
-      }
       const stop = projectHold(state.inputs, candidate.project)
       if (stop !== null) return stop
-      const idle = idleHold(state.inputs.idleHolds, candidate.project, state.now)
-      if (idle) return projectHeld(idle)
-      const resting = emptyParkHold(state.inputs.endedRuns.get(item) ?? [], state.now)
-      if (resting) return emptyParkHeld(resting)
       const full = noLeadRoom(candidate, state.items, state.inputs, started)
       return full ? full.why : candidate.issue ? await state.overlap(item) : null
     },

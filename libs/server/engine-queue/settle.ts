@@ -15,13 +15,11 @@ import { isOwnRef } from "@server/engine-settings/install.ts"
 import { type Run, RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { addEvent, saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
-import type { Pusher } from "@server/engine-pushes/+lib.ts"
 import { handoffWith } from "./answered.ts"
 import { applyPlan } from "./apply-plan.ts"
 import type { GitHub } from "./github.ts"
-import { holdOnIdleStreak } from "./idle-hold.ts"
 import { afterAttempt, MAX_ATTEMPTS, QueueStatus, type RunMerge } from "./queue.ts"
-import { issueRefs, projectOf, startDateHold, TEXT_MAX, waitRefs } from "./refs.ts"
+import { issueRefs, startDateHold, TEXT_MAX, waitRefs } from "./refs.ts"
 import type { Rescued } from "./rescue.ts"
 import { pipelineAddress, pipelineUrl, type PipelineWatch } from "./wakes.ts"
 
@@ -378,8 +376,6 @@ export interface SettleDeps {
     mergeHeads: string[],
     leftBefore: string[],
   ): Promise<Rescued>
-  /** Sends the push of an idle hold (`idle-hold.ts`). */
-  push: Pusher
 }
 
 /**
@@ -405,9 +401,6 @@ export interface SettleDeps {
  *
  * A park's `watch` entry with no `after` is not stored; the call that settles the item records each
  * one, in the same transaction, as a note on the run, which the run's page shows.
- *
- * A run that ends `waiting` or `blocked` may then hold its item's project after an idle streak
- * (`holdOnIdleStreak`), only from the call that settled the item.
  *
  * A run that ended failed with a `refusal` (a done design run the owner has not approved) is a
  * failed attempt with that reason.
@@ -482,7 +475,7 @@ export async function settleRun(
   const watches = row.watches?.map((watch) => ({ ...watch, pendingSince })) ?? null
   if (row.status === QueueStatus.Waiting) await linkWaits(deps, run.id, item.issue, row.waitsOn)
   const keepsRun = row.status !== QueueStatus.Done
-  const settled = await sql.begin(async (tx) => {
+  await sql.begin(async (tx) => {
     const update = await tx`
       UPDATE queue_items SET status = ${row.status}, reason = ${row.reason},
         handoff = ${row.handoff}, attempts = ${row.attempts},
@@ -499,10 +492,5 @@ export async function settleRun(
         await addEvent(tx, run.id, RunEventKind.Note, detail, deps.now())
       }
     }
-    return update
   })
-  const idle = run.status === RunStatus.Waiting || run.status === RunStatus.Blocked
-  if (settled.count === 1 && idle) {
-    await holdOnIdleStreak(sql, deps.push, run, projectOf(item.issue), deps.now())
-  }
 }

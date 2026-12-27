@@ -170,8 +170,7 @@ updates the demo in the same PR:
   nothing: only a person can approve an app, and a secret is shown once, so seeded credentials
   could connect nothing.
 - **The engine's runs** (`runs`, `run_events`, [engine-runs.md](engine-runs.md)) are wiped like
-  the rest and seeded with nothing: only `engine:run start` on the host adds a run. The wipe
-  leaves no run holding the emergency red-main slot (`runs.red_fix`).
+  the rest and seeded with nothing: only `engine:run start` on the host adds a run.
 - **The engine tables** (`engine_*`, the transcript tables `engine_sessions` to
   `engine_session_prs` included, [engine-mirror.md](engine-mirror.md)) are wiped like the rest and
   seeded with nothing: only the host's mirror fills them, and a demo server runs none. The
@@ -210,8 +209,8 @@ updates the demo in the same PR:
 - **The engine's own lead ceiling** (`engine_ceiling`,
   [engine-projects.md](engine-projects.md#set-the-lead-ceiling)) is wiped like the rest and seeded
   with nothing: a demo server runs no engine.
-- **The engine's own load limits** (`engine_load_limits`,
-  [engine-queue.md](engine-queue.md#set-the-load-limits)) are wiped like the rest and seeded with
+- **The engine's own CPU limit** (`engine_load_limits`,
+  [engine-queue.md](engine-queue.md#set-the-cpu-limit)) is wiped like the rest and seeded with
   nothing: a demo server runs no engine.
 - **The engine's own priorities** (`project_priorities` and `engine_priority_policy`,
   [engine-queue.md](engine-queue.md#set-the-priorities)) are wiped like the rest and seeded with

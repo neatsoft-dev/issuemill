@@ -30,7 +30,7 @@ import {
   type QueueItem,
 } from "./queue.ts"
 import { ISSUE_REF } from "./refs.ts"
-import { noLeadRoom, type Slot } from "./room.ts"
+import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 
 /** The models the old engine starts a run with. */
 export const MODELS = [`opus`, `haiku`]
@@ -94,15 +94,19 @@ const stateOf = (github: GitHub, issue: string): Promise<IssueState | null> =>
 /**
  * Decides each parked run in order: a run whose chain holds {@link MAX_CONTINUATIONS} stays parked
  * (`skipped`, recorded on a live project); a stopped project's run stays parked (`skipped`); the
- * overall ceiling ends the pass (`stopped`, and `true`
- * is returned), whether or not the pass is `held`; a full project is `skipped` without a read of GitHub. A project in `live` (off
- * shadow mode) has its issue's state read next: a closed issue ends the run (`skipped`, recorded),
- * a 404 or 410 is a lasting refusal, and a failed read waits (`skipped`). Then a refusal (a slot
- * in `started` on its issue, such as an earlier continuation, refuses as a running run does) is
- * `skipped`, a refusal that lasts recorded on a live project; else `continue` on a live
- * project and `would_continue` on another, which takes a slot in `started` for the rest of the pass
- * and is listed in a `held` pass as let through. A continuation is never exclusive and never an unblock
- * item. `record` gets each event to write.
+ * overall ceiling ends the pass (`stopped`, and `true` is returned), whether or not the pass is
+ * `held`; a full project is `skipped` without a read of GitHub. A project in `live` (off shadow
+ * mode) has its issue's state read next: a closed issue ends the run (`skipped`, recorded), a 404
+ * or 410 is a lasting refusal, and a failed read waits (`skipped`). Then a refusal (a slot in
+ * `started` on its issue, such as an earlier continuation, refuses as a running run does) is
+ * `skipped`, a refusal that lasts recorded on a live project; else `continue` on a live project
+ * and `would_continue` on another, listed in a `held` pass as let through.
+ *
+ * Either takes a slot in `started` for the rest of the pass. While any project is live, a shadow
+ * project's run takes one that only shadow projects see, since it never launches.
+ *
+ * A queued exclusive item holds no continuation back, a claimed one does. A continuation is never
+ * exclusive and never an unblock item. `record` gets each event to write.
  */
 export async function continueParked(
   inputs: Inputs,
@@ -114,17 +118,23 @@ export async function continueParked(
   held: HeldPass | null = null,
   record: (event: ParkedEvent) => void = () => {},
 ): Promise<boolean> {
+  // What shadow projects would continue beside live ones. It never launches, so in `started` it
+  // would hold a live project's slot.
+  const shadow: Slot[] = []
   for (const parked of inputs.parked) {
     const slot: Slot = {
       project: runProject(null, parked.issue, parked.cwd),
       issue: parked.issue,
       exclusive: false,
       source: ``,
+      continues: true,
     }
     const at = { project: slot.project, issue: slot.issue }
     const skip = (why: string) =>
       decide({ kind: DecisionKind.Skipped, reason: `continue ${parked.id}: ${why}`, ...at })
     const isLive = live.has(slot.project)
+    const apart = !isLive && live.size > 0
+    const taken = apart ? [...started, ...shadow] : started
     // First, as the old `uncontinued` leaves such a run out before any check.
     if (parked.continuations >= MAX_CONTINUATIONS) {
       const why =
@@ -140,8 +150,9 @@ export async function continueParked(
       continue
     }
     // The ceiling, then the project's slots, both before GitHub is read for the refusal.
-    const room = noLeadRoom(slot, items, inputs, started)
-    if (room?.total) {
+    const room = noLeadRoom(slot, items, inputs, taken)
+    // A ceiling that only shadow slots fill leaves the live projects their room.
+    if (room?.total && (!apart || ceilingFull(inputs, started))) {
       decide({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })
       return true
     }
@@ -169,7 +180,7 @@ export async function continueParked(
         continue
       }
     }
-    const refused = await whyNot(parked, inputs.running, github, started)
+    const refused = await whyNot(parked, inputs.running, github, taken)
     if (refused) {
       if (isLive && refused.lasts) {
         record({ parked: parked.id, kind: ParkedEventKind.Refused, detail: refused.why })
@@ -180,7 +191,8 @@ export async function continueParked(
     const reason = `continue parked run ${parked.id}`
     if (isLive) decide({ kind: DecisionKind.Continue, reason, ...at, parked: parked.id })
     else decide({ kind: DecisionKind.WouldContinue, reason, ...at })
-    started.push(slot)
+    const slots = apart ? shadow : started
+    slots.push(slot)
     held?.letThrough.push(`continue ${parked.id}`)
   }
   return false

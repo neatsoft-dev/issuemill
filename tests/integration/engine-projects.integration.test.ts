@@ -411,11 +411,9 @@ Deno.test(`the projects read carries the priorities a set saved`, async () => {
     expect(before).toEqual({
       order: [`seed`, `shop`],
       weights: { shop: 1, seed: 1 },
-      focus: [],
-      mode: `share`,
       waitHours: 6,
     })
-    const value = { ...before!, order: [`seed`, `shop`], focus: [`shop`] }
+    const value = { ...before!, order: [`shop`, `seed`], waitHours: 12 }
 
     const set = await engineCalls(app, admin, () => NOW)(`engine.priorities.set`, {
       value,

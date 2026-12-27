@@ -1,13 +1,14 @@
 # Limits
 
 Limits is where the administrator sets what the lead may spend and run: the engine's pause and lead
-ceiling, whether pushes are on (with a test push), the load hold's limits, each group's daily dollar limit, and each project's lead limit, the most lead runs the
-lead starts there at once, and whether Issuemill can start runs and merge pull requests there.
+ceiling, whether pushes are on (with a test push), the CPU limit, each group's daily dollar limit,
+and each project's lead limit, the most lead runs the lead starts there at once, and whether
+Issuemill can start runs and merge pull requests there.
 
 The accounts, the projects' lead limits and live switches, and the group's daily limit are those of
 the group chosen in the rail's group picker, and for an administrator also those of no group, so
-they can be assigned; choosing another group reads the page again. The engine's pause, the lead ceiling and the load hold's
-limits are the engine's, the same whatever group is chosen
+they can be assigned; choosing another group reads the page again. The engine's pause, the lead
+ceiling and the CPU limit are the engine's, the same whatever group is chosen
 ([Groups](engine-projects.md#groups)).
 
 **You need:** an account with the operator role or higher, and its second factor, to open it; a
@@ -23,7 +24,7 @@ change needs the administrator role (an operator or supervisor gets 403 `ENGINE_
 | The command `engine.pause.set`                | Pauses or resumes the engine ([engine-pause.md](engine-pause.md)).                       |
 | The command `engine.account_pause.set`        | Pauses or resumes one account ([engine-pause.md](engine-pause.md#pause-one-account)).    |
 | The command `engine.ceiling.set`              | Sets the lead ceiling ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)).    |
-| The command `engine.load_limits.set`          | Sets the five load-hold limits ([engine-queue.md](engine-queue.md#set-the-load-limits)). |
+| The command `engine.load_limits.set`          | Sets the CPU limit ([engine-queue.md](engine-queue.md#set-the-cpu-limit)).              |
 | The command `engine.project.live`             | Turns Live on or off for one project ([engine-projects.md](engine-projects.md#set-a-project-live)). |
 | The command `engine.push.test`                | Asks the engine for a test push ([engine-pushes.md](engine-pushes.md#test-pushes)).      |
 
@@ -47,34 +48,32 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   - **Lead ceiling**: a stepper from Off (0) to 99, saved at each step like a lead limit, with a
     toast "Lead ceiling set to N." and Undo, which focuses the stepper again. On a phone the
     stepper sits under its help text, so the text uses the row's full width.
-- **Load hold**, after the engine (and Pushes, below, for an administrator): one read-only row with the five limits at which the engine holds new
-  runs ([Set the load limits](engine-queue.md#set-the-load-limits)): "Hold every new run: CPU above
-  40% · CI above 4", "Only the focus project: CPU above 20% · CI above 2" and "Finishing runs
-  during a hold: 2 at once" (a limit of 0 reads "off", a cap of 0 "none"), and a quiet "Change…"
-  button (named "Change load limits"). It opens a dialog with five whole-number fields in three
-  fieldsets: CPU pressure from 0 to 100, CI workflows waiting and finishing runs from 0 to 99 (the
-  domain's `MAX_PRESSURE_PERCENT` and `MAX_LOAD_COUNT`). A field that is no whole number in its
-  range (`40.5`, `1e2`, `-1`, empty, `101`) is refused on Save before any request, with focus on
-  the first bad one. A focus-only limit at or above its first limit (neither off) gets a muted hint
-  that it never acts, and still saves. Enter saves, Escape cancels. Save sends one
-  `engine.load_limits.set` with the five limits as `value` and the limits the page read as
-  `expected`; limits equal to the read send nothing and close the dialog. A landed save toasts
-  "Load limits set." listing what changed ("CPU: 40% → 60%.") with Undo, which focuses "Change…"
-  and sends the two swapped. A refusal keeps the dialog open with why above its
-  buttons: after a 409 its fields show the limits now (`details.current`), otherwise the typed ones
-  stay. Offline the dialog's Save sends nothing and says so. An older server's read carries no load
-  limits, and the page then shows no load hold.
-- **Pushes**, between the engine and the load hold, for an administrator only (an operator's page has no such group and
-  never reads it): whether the engine's pushes are on, as the dispatcher last recorded it
-  ([Push state and test pushes](engine-pushes.md#push-state-and-test-pushes)). "The engine has not
-  checked pushes yet." before its first poll; "Pushes are off: <reason>" with the two settings to
-  set in `infra/envs/.env`; or "Pushes go to <host>/<topic>", with "This is a test topic, not the
-  live one." when `ENGINE_PUSHES_LIVE` is not `true`. The token never reaches the page. While pushes
-  are on, a quiet "Send a test push" sends `engine.push.test`; a line under it says what came of the
-  latest one: "Waiting for the engine to send it…" until the dispatcher's next poll, "Sent" with its
-  time, "Not sent: <why>", or "The engine took it but recorded no outcome.". A second press while
-  one waits answers the same request, so one push goes out. A refusal shows why under
-  the button. Offline or over a saved copy the button is disabled like the page's other controls.
+- **CPU limit**, after the engine (and Pushes, below, for an administrator): one read-only row with
+  the CPU pressure above which the engine starts no new work
+  ([Set the CPU limit](engine-queue.md#set-the-cpu-limit)): "New work waits above 40%", or "Off: new
+  work never waits" at 0, and a quiet "Change…" button (named "Change the CPU limit"). It opens a
+  dialog with one whole-number field, "CPU pressure above", from 0 to 100 (the domain's
+  `MAX_PRESSURE_PERCENT`). A value that is no whole number in that range (`40.5`, `1e2`, `-1`,
+  empty, `101`) is refused on Save before any request, with focus on the field. Enter saves, Escape
+  cancels. Save sends one `engine.load_limits.set` with the limit as `value` and the one the page
+  read as `expected`; a limit equal to the read sends nothing and closes the dialog. A landed save
+  toasts "CPU limit set." with what changed ("CPU: 40% → 60%.") and Undo, which focuses "Change…"
+  and sends the two swapped. A refusal keeps the dialog open with why above its buttons: after a 409
+  its field shows the limit now (`details.current`), otherwise the typed value stays. Offline the
+  dialog's Save sends nothing and says so. An older server's read carries no limit, and the page
+  then shows no such group.
+- **Pushes**, between the engine and the CPU limit, for an administrator only (an operator's page
+  has no such group and never reads it): whether the engine's pushes are on, as the dispatcher last
+  recorded it ([Push state and test pushes](engine-pushes.md#push-state-and-test-pushes)). "The
+  engine has not checked pushes yet." before its first poll; "Pushes are off: <reason>" with the two
+  settings to set in `infra/envs/.env`; or "Pushes go to <host>/<topic>", with "This is a test
+  topic, not the live one." when `ENGINE_PUSHES_LIVE` is not `true`. The token never reaches the
+  page. While pushes are on, a quiet "Send a test push" sends `engine.push.test`; a line under it
+  says what came of the latest one: "Waiting for the engine to send it…" until the dispatcher's next
+  poll, "Sent" with its time, "Not sent: <why>", or "The engine took it but recorded no outcome.". A
+  second press while one waits answers the same request, so one push goes out. A refusal shows why
+  under the button. Offline or over a saved copy the button is disabled like the page's other
+  controls.
 - **Group limits**: the chosen group's row, when it owns an account (a group with none runs
   nothing, so it is not listed), with today's spend against its limit ("$12.50 of $50 spent today")
   and an edit button that opens a field of whole dollars, 0 or more (`engine.group.limit`, [A
@@ -121,7 +120,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   runs, merged PRs and spend: "Today: 3 runs · 1 merged PR · $4.20 of the group's $50" (the
   group's daily limit only when the page has it) and "7 days: 12 runs · 5 merged PRs · $31.00", zeros
   included. The group is hidden when there is no account.
-- **Who changed it last**: under the pause, the ceiling and the load limits, a small muted line
+- **Who changed it last**: under the pause, the ceiling and the CPU limit, a small muted line
   "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
   switch, "Live changed by …". The name is the person's first and last name, else their sign-in
   address; "the engine" when nobody made it (a script's change, for example), and "a deleted
@@ -141,7 +140,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
 - Offline each group's limit is plain text, the pause button, "Change…", every stepper and every switch are disabled,
   and the page says why once, under its title.
 - The page shows nothing for 300 ms, then skeletons; a failed read gives its group its own error
-  with "Try again", and the other groups still show. The Engine and Load hold groups come from the
+  with "Try again", and the other groups still show. The Engine and CPU limit groups come from the
   projects read, so they wait for and fail with that read, as the lead limits do. A refusal (401,
   403 or 404) says "The server refused to show these limits." instead of to check the connection.
   When the server cannot be reached and the device has a copy (the Pushes group has its own), the
@@ -150,7 +149,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   that notice. With no project, it offers Add project.
 
 `j` and `k` move focus through the pause button, the ceiling's stepper, "Send a test push", the
-load hold's "Change…",
+CPU limit's "Change…",
 each group limit's edit button
 and each lead limit's stepper, and back, stopping at the ends; they do nothing while a limit's
 field is open or single-key shortcuts are off. The live switches are reached by Tab.
@@ -159,7 +158,7 @@ field is open or single-key shortcuts are off. The live switches are reached by 
 
 It shares the Projects page's list (`GET /api/engine/projects`, for each lead limit,
 live switch and its runs going, the engine's own pause, its end (`pauseUntil`) and lead ceiling, and `loadLimits`, the
-limits from `readLoadLimits` in `libs/server/engine-settings/load-limits.ts`), with each group's
+CPU limit from `readLoadLimits` in `libs/server/engine-settings/load-limits.ts`), with each group's
 daily limit and its spend today. The page refreshes on each engine change notification.
 For an administrator the page also reads `GET /api/engine/pushes`, on the same hints.
 
@@ -167,7 +166,7 @@ The projects read also carries `changes`: the newest `audit_events` row of each 
 its setter writes in the same transaction (`changes.loadLimits` from `engine.load_limits_set`), per project for the lead limits and live switches, in
 one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). The lead limit and live changes come only for
 the projects of every group the person is in, plus those of no group for an administrator; the
-pause, ceiling and load limits changes come for all. A row with
+pause, ceiling and CPU limit changes come for all. A row with
 neither actor nor request, such as a script's change, shows as the engine's; one whose actor was deleted keeps its request and
 reads as a deleted account. Of two rows at the same instant the higher id wins.
 `tests/integration/engine-setting-changes.integration.test.ts` covers it against a real Postgres.

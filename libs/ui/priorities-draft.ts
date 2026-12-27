@@ -1,22 +1,19 @@
 /**
- * The Priorities page's draft (spy4x/ringmaster#338 and #407): the order, "Focus today", the
- * weights, the share mode and the longest wait the owner edits before one Save, compared with the
- * saved priorities it started from. Pure functions, so the screen and the page's state agree on
- * what counts as a change.
+ * The Priorities page's draft (spy4x/ringmaster#338 and #407): the order, the weights
+ * and the longest wait the owner edits before one Save, compared with the saved priorities it
+ * started from. Pure functions, so the screen and the page's state agree on what counts as a
+ * change.
  *
  * @module
  */
-import { DEFAULT_WEIGHT, type Priorities, type ShareMode } from "@domain/engine"
+import { DEFAULT_WEIGHT, type Priorities } from "@domain/engine"
 
 /** Everything of the priorities the page edits. */
 export interface PrioritiesDraft {
   /** Every project's name, first first. */
   order: readonly string[]
-  /** The projects with "Focus today" on, in the order's order. */
-  focus: readonly string[]
   /** Each project's weight; a project it lacks has {@link DEFAULT_WEIGHT}. */
   weights: Readonly<Record<string, number>>
-  mode: ShareMode
   /** The longest wait in hours, 0 for off. */
   waitHours: number
   /** The projects the owner moved since the draft was last taken from saved priorities. */
@@ -30,18 +27,10 @@ export const weightOf = (weights: Readonly<Record<string, number>>, name: string
 /** The draft that changes nothing in `saved`. */
 export const draftOf = (saved: Priorities): PrioritiesDraft => ({
   order: saved.order,
-  focus: saved.focus,
   weights: saved.weights,
-  mode: saved.mode,
   waitHours: saved.waitHours,
   moved: [],
 })
-
-/** `focus` in `order`'s order, without names `order` lacks. */
-const inOrder = (order: readonly string[], focus: Iterable<string>): string[] => {
-  const on = new Set(focus)
-  return order.filter((name) => on.has(name))
-}
 
 /** `draft` with the project at index `from` moved to index `to`, as `SortableList` reports it. */
 export function moveDraft(draft: PrioritiesDraft, from: number, to: number): PrioritiesDraft {
@@ -49,15 +38,7 @@ export function moveDraft(draft: PrioritiesDraft, from: number, to: number): Pri
   order.splice(to, 0, ...order.splice(from, 1))
   const name = draft.order[from]
   const moved = from === to || draft.moved.includes(name) ? draft.moved : [...draft.moved, name]
-  return { ...draft, order, focus: inOrder(order, draft.focus), moved }
-}
-
-/** `draft` with `name`'s "Focus today" turned `on` or off. */
-export function focusDraft(draft: PrioritiesDraft, name: string, on: boolean): PrioritiesDraft {
-  const focus = new Set(draft.focus)
-  if (on) focus.add(name)
-  else focus.delete(name)
-  return { ...draft, focus: inOrder(draft.order, focus) }
+  return { ...draft, order, moved }
 }
 
 /** `draft` with `name`'s weight set to `weight`. */
@@ -105,8 +86,8 @@ function longestRising(values: readonly number[]): number {
 /**
  * How many changes the draft holds over `saved`: the fewest projects that must move to turn the
  * saved order into the draft's (so moving one project from 12th to 1st is one change, and moving it
- * back is none), plus each switch and each weight that differs, plus each project only one of them
- * lists, plus one for the share mode and one for the longest wait when they differ.
+ * back is none), plus each weight that differs, plus each project only one of them lists, plus one
+ * for the longest wait when it differs.
  */
 export function unsavedChanges(saved: Priorities, draft: PrioritiesDraft): number {
   const place = new Map(saved.order.map((name, index) => [name, index]))
@@ -115,13 +96,9 @@ export function unsavedChanges(saved: Priorities, draft: PrioritiesDraft): numbe
   const moved = known.length - longestRising(known.map((name) => place.get(name)!))
   const listedOnce = draft.order.length - known.length +
     saved.order.filter((name) => !kept.has(name)).length
-  const on = new Set(saved.focus)
-  const draftOn = new Set(draft.focus)
-  const flipped = known.filter((name) => on.has(name) !== draftOn.has(name)).length
   const weighed =
     known.filter((name) => weightOf(saved.weights, name) !== weightOf(draft.weights, name)).length
-  return moved + listedOnce + flipped + weighed + Number(saved.mode !== draft.mode) +
-    Number(saved.waitHours !== draft.waitHours)
+  return moved + listedOnce + weighed + Number(saved.waitHours !== draft.waitHours)
 }
 
 /**
@@ -178,13 +155,6 @@ export function rebaseDraft(
   const known = new Set(draft.order)
   const order = rebaseOrder(draft, old.order, current.order)
   const listed = new Set(current.order)
-  const mineOn = new Set(draft.focus)
-  const oldOn = new Set(old.focus)
-  const currentOn = new Set(current.focus)
-  const focus = order.filter((name) => {
-    const mine = mineOn.has(name)
-    return known.has(name) && mine !== oldOn.has(name) ? mine : currentOn.has(name)
-  })
   const weights = Object.fromEntries(order.map((name) => {
     const mine = weightOf(draft.weights, name)
     const edited = known.has(name) && mine !== weightOf(old.weights, name)
@@ -192,9 +162,7 @@ export function rebaseDraft(
   }))
   return {
     order,
-    focus,
     weights,
-    mode: draft.mode !== old.mode ? draft.mode : current.mode,
     waitHours: draft.waitHours !== old.waitHours ? draft.waitHours : current.waitHours,
     moved: draft.moved.filter((name) => listed.has(name)),
   }
@@ -202,24 +170,21 @@ export function rebaseDraft(
 
 /**
  * What a save sends as `value`: the whole draft, with a weight for every project in its order (the
- * default for one it lacks) and its focus in that order.
+ * default for one it lacks).
  */
 export function draftValue(draft: PrioritiesDraft): Priorities {
   return {
     order: [...draft.order],
     weights: Object.fromEntries(draft.order.map((name) => [name, weightOf(draft.weights, name)])),
-    focus: inOrder(draft.order, draft.focus),
-    mode: draft.mode,
     waitHours: draft.waitHours,
   }
 }
 
-/** Whether `a` and `b` hold the same order, weights, focus (in any order), mode and wait. */
+/** Whether `a` and `b` hold the same order, weights and wait. */
 export function samePriorities(a: Priorities, b: Priorities): boolean {
   const keys = (weights: Record<string, number>) => Object.keys(weights).sort()
   return JSON.stringify(a.order) === JSON.stringify(b.order) &&
     JSON.stringify(keys(a.weights)) === JSON.stringify(keys(b.weights)) &&
     keys(a.weights).every((name) => a.weights[name] === b.weights[name]) &&
-    JSON.stringify([...a.focus].sort()) === JSON.stringify([...b.focus].sort()) &&
-    a.mode === b.mode && a.waitHours === b.waitHours
+    a.waitHours === b.waitHours
 }

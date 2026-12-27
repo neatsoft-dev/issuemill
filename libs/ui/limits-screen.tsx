@@ -3,8 +3,8 @@
  * comes first (spy4x/ringmaster#274): its pause, which a dialog confirms with a reason, and
  * the lead ceiling, a stepper. For an administrator, Pushes follows: whether the engine's pushes
  * are on and where they go, with "Send a test push" while they are (spy4x/issuemill#905,
- * `limits-pushes.tsx`). Then the load hold's five limits, read only, with one button that
- * opens a form dialog for them (spy4x/ringmaster#337). Then each account with its agent, its own
+ * `limits-pushes.tsx`). Then the CPU limit, read only, with one button that opens a
+ * form dialog for it (spy4x/ringmaster#337). Then each account with its agent, its own
  * usage and any hold after a refusal at its limit, read only (spy4x/ringmaster#358, #365).
  * Then each group's daily limit, an inline field that saves once on Enter or blur; then one row per
  * project with its lead limit, a stepper that applies each step at once, and its live switch,
@@ -44,7 +44,6 @@ import {
   type GroupRef,
   type LoadLimits,
   MAX_LEAD_CEILING,
-  MAX_LOAD_COUNT,
   MAX_PRESSURE_PERCENT,
   PAUSE_REASON_MAX,
   projectLabel,
@@ -103,7 +102,7 @@ export const CEILING_ID = `limits-ceiling`
 /** The id of a project's live switch. */
 export const liveId = (name: string): string => `limits-live-${encodeURIComponent(name)}`
 
-/** `data-e2e` of the load limits' Change button, which focus returns to after its Undo. */
+/** `data-e2e` of the CPU limit' Change button, which focus returns to after its Undo. */
 export const LOAD_BUTTON = `limits-load-change`
 
 /** Why a load-limits save was refused: the words to show and, after a 409, the limits now. */
@@ -113,8 +112,8 @@ export interface LoadLimitsRefusal {
 }
 
 /**
- * The engine's own pause, the lead ceiling and the load limits, as the projects read gives them;
- * an older server sends no load limits, and the page then shows no load hold.
+ * The engine's own pause, the lead ceiling and the CPU limit, as the projects read gives them;
+ * an older server sends no CPU limit, and the page then shows no such group.
  */
 export type LimitsEngine = Pick<
   EngineProjectList,
@@ -178,13 +177,13 @@ export interface LimitsScreenProps {
   /** Sets the lead ceiling to `next`, at once. */
   onCeiling: (next: number) => void
   /**
-   * Saves the load limits `next`, already valid, from their dialog. Resolves with `null` once they
+   * Saves the CPU limit `next`, already valid, from its dialog. Resolves with `null` once it
    * landed or nothing changed, and the dialog closes; or with a refusal, which keeps it open.
-   * `base` is the limits the dialog opened with (or a 409 showed), sent as `expected`, so a change
+   * `base` is the limit the dialog opened with (or a 409 showed), sent as `expected`, so a change
    * made elsewhere while it is open is refused, never silently overwritten.
    */
   onLoadLimits: (next: LoadLimits, base: LoadLimits) => Promise<LoadLimitsRefusal | null>
-  /** Why the last Undo of the load limits was refused, or `null`. */
+  /** Why the last Undo of the CPU limit was refused, or `null`. */
   loadLimitsMessage?: string | null
   /** Why `name`'s last live switch was not saved, or `null`. */
   liveMessageOf: (name: string) => string | null
@@ -730,7 +729,7 @@ function EngineList(
 
 /**
  * Focuses the next (`by` 1) or previous (-1) limit on the page, in page order: the pause button,
- * the ceiling's stepper, "Send a test push", the load limits' Change button, each account's Pause
+ * the ceiling's stepper, "Send a test push", the CPU limit' Change button, each account's Pause
  * or Resume button, each group limit's edit button, then each project's stepper. The live switches
  * are left to Tab. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
  */
@@ -1408,39 +1407,8 @@ function LeadRow(
   )
 }
 
-/** The load limits in the form's order, each with its field's words and highest value. */
-const LOAD_FIELDS: readonly {
-  key: keyof LoadLimits
-  label: string
-  /** The accessible name, when the label alone repeats another field's. */
-  name?: string
-  hint: string
-  max: number
-}[] = [
-  { key: `pressure`, label: T.loadPressure, hint: T.loadPressureHint, max: MAX_PRESSURE_PERCENT },
-  { key: `ci`, label: T.loadCi, hint: T.loadCiHint, max: MAX_LOAD_COUNT },
-  {
-    key: `pressureOther`,
-    label: T.loadPressure,
-    name: T.loadPressureFocus,
-    hint: T.loadPressureFocusHint,
-    max: MAX_PRESSURE_PERCENT,
-  },
-  {
-    key: `ciOther`,
-    label: T.loadCi,
-    name: T.loadCiFocus,
-    hint: T.loadCiFocusHint,
-    max: MAX_LOAD_COUNT,
-  },
-  { key: `finishCap`, label: T.loadFinishCap, hint: T.loadFinishCapHint, max: MAX_LOAD_COUNT },
-]
-
-/** The id of a load limit's field, and its `data-e2e`. */
-export const loadFieldId = (key: keyof LoadLimits): string => `limits-load-${key}`
-
-/** The id of the finishing runs' fieldset help. */
-const FINISH_HELP_ID = `limits-load-finish-help`
+/** The id of the CPU limit's field, and its `data-e2e`. */
+export const LOAD_FIELD_ID = `limits-load-pressure`
 
 /** `text` as a whole number from 0 to `max`, or `null`: `40.5`, `1e2`, `-1` and `` are none. */
 function wholeIn(text: string, max: number): number | null {
@@ -1450,20 +1418,12 @@ function wholeIn(text: string, max: number): number | null {
   return value <= max ? value : null
 }
 
-/** Each limit as its field shows it. */
-const asText = (limits: LoadLimits) =>
-  Object.fromEntries(LOAD_FIELDS.map(({ key }) => [key, String(limits[key])])) as Record<
-    keyof LoadLimits,
-    string
-  >
-
 /**
- * "Change load limits": five whole-number fields in three fieldsets, checked on Save before any
- * request, focus going to the first bad one. A focus-only limit at or above its hold-every-run limit
- * (neither off) gets a muted hint and still saves. While the save is on its way the fields are
- * disabled and the dialog cannot be cancelled. A refusal keeps the dialog open with why
- * above the buttons, the typed values kept, or after a 409 the limits now, and focus on the first
- * field. Offline or over a saved copy (`lock`, see {@link Locked}), Save sends nothing and says so.
+ * "Change the CPU limit": one whole-number field, checked on Save before any request. While the
+ * save is on its way the field is disabled and the dialog cannot be cancelled. A refusal keeps the
+ * dialog open with why above the buttons, the typed value kept, or after a 409 the limit now, and
+ * focus on the field. Offline or over a saved copy (`lock`, see {@link Locked}), Save sends nothing
+ * and says so.
  */
 function LoadDialog(
   { known, lock, onSave, onClose }: {
@@ -1473,94 +1433,39 @@ function LoadDialog(
     onClose: () => void
   },
 ): JSX.Element {
-  // The limits the fields started from; a newer read while the dialog is open does not move it.
+  // The limit the field started from; a newer read while the dialog is open does not move it.
   const [base, setBase] = useState(known)
-  const [values, setValues] = useState(() => asText(known))
+  const [value, setValue] = useState(() => String(known.pressure))
   const [tried, setTried] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
-  // Bumped after each refusal: focus goes to the first field once it is enabled again, as on open.
+  // Bumped after each refusal: focus goes to the field once it is enabled again, as on open.
   const [refusals, setRefusals] = useState(0)
-  const fields = useRef<Partial<Record<keyof LoadLimits, HTMLInputElement | null>>>({})
+  const field = useRef<HTMLInputElement>(null)
   const submit = useRef<HTMLButtonElement>(null)
-  useEffect(() => fields.current.pressure?.focus(), [refusals])
-  const parsed = Object.fromEntries(
-    LOAD_FIELDS.map(({ key, max }) => [key, wholeIn(values[key], max)]),
-  ) as Record<keyof LoadLimits, number | null>
-  const neverActs = (low: number | null, high: number | null) =>
-    low !== null && high !== null && low > 0 && high > 0 && low >= high
+  useEffect(() => field.current?.focus(), [refusals])
+  const pressure = wholeIn(value, MAX_PRESSURE_PERCENT)
 
   async function save() {
     setTried(true)
     if (lock !== null) return
-    const bad = LOAD_FIELDS.find(({ key }) => parsed[key] === null)
-    if (bad) {
-      fields.current[bad.key]?.focus()
+    if (pressure === null) {
+      field.current?.focus()
       return
     }
     setBusy(true)
     setMessage(null)
-    const refused = await onSave(parsed as LoadLimits, base)
+    const refused = await onSave({ pressure }, base)
     if (refused === null) return onClose()
     setBusy(false)
     setMessage(refused.message)
     if (refused.current) {
       setBase(refused.current)
-      setValues(asText(refused.current))
+      setValue(String(refused.current.pressure))
     }
     setRefusals((n) => n + 1)
   }
 
-  const field = (at: number) => {
-    const { key, label, name, hint, max } = LOAD_FIELDS[at]
-    const never = key === `pressureOther`
-      ? neverActs(parsed.pressureOther, parsed.pressure)
-      : key === `ciOther`
-      ? neverActs(parsed.ciOther, parsed.ci)
-      : false
-    return (
-      <Field
-        id={loadFieldId(key)}
-        label={label}
-        hint={
-          // Each its own direction, so a right-to-left page reads the numbers in order.
-
-
-            <>
-              <span dir="auto">{hint}</span>
-              {never
-                ? (
-                  <span class="block" dir="auto" data-e2e="limits-load-never">
-                    {T.loadNeverActs}
-                  </span>
-                )
-                : null}
-            </>
-
-        }
-        error={tried && parsed[key] === null ? T.loadWhole(max) : null}
-      >
-        <Input
-          ref={(input) => {
-            fields.current[key] = input
-          }}
-          // showModal() runs after this dialog's effects and focuses the autofocus element.
-          autoFocus={key === `pressure`}
-          inputMode="numeric"
-          autocomplete="off"
-          aria-label={name}
-          value={values[key]}
-          onInput={(event) => {
-            const typed = event.currentTarget.value
-            setValues((now) => ({ ...now, [key]: typed }))
-          }}
-          data-e2e={loadFieldId(key)}
-        />
-      </Field>
-    )
-  }
-
-  const legend = `mb-2 text-sm font-semibold`
   return (
     <ConfirmDialog
       title={T.loadDialogTitle}
@@ -1576,21 +1481,23 @@ function LoadDialog(
     >
       <ScreenForm pending={busy} onSubmit={() => void save()}>
         <div class="flex flex-col gap-6">
-          <fieldset class="flex flex-col gap-3">
-            <legend class={legend}>{T.loadAllLegend}</legend>
-            {field(0)}
-            {field(1)}
-          </fieldset>
-          <fieldset class="flex flex-col gap-3">
-            <legend class={legend}>{T.loadFocusLegend}</legend>
-            {field(2)}
-            {field(3)}
-          </fieldset>
-          <fieldset class="flex flex-col gap-3" aria-describedby={FINISH_HELP_ID}>
-            <legend class={legend}>{T.loadFinishLegend}</legend>
-            <p id={FINISH_HELP_ID} dir="auto" class="text-sm text-muted">{T.loadFinishHelp}</p>
-            {field(4)}
-          </fieldset>
+          <Field
+            id={LOAD_FIELD_ID}
+            label={T.loadPressure}
+            hint={<span dir="auto">{T.loadPressureHint}</span>}
+            error={tried && pressure === null ? T.loadWhole(MAX_PRESSURE_PERCENT) : null}
+          >
+            <Input
+              ref={field}
+              // showModal() runs after this dialog's effects and focuses the autofocus element.
+              autoFocus
+              inputMode="numeric"
+              autocomplete="off"
+              value={value}
+              onInput={(event) => setValue(event.currentTarget.value)}
+              data-e2e={LOAD_FIELD_ID}
+            />
+          </Field>
           {lock === null
             ? null
             : (
@@ -1612,8 +1519,8 @@ function LoadDialog(
 }
 
 /**
- * "Limits · Hold every new run: CPU above 40% · CI above 4 … · [Change…]": the five load limits as
- * text, who changed them last, and why an Undo was refused.
+ * "CPU pressure · New work waits above 40% · [Change…]": the CPU limit as text, who changed it
+ * last, and why an Undo was refused.
  */
 function LoadList(
   { limits, changes, lock, loadLimitsMessage = null, onOpen }: Locked & {
@@ -1628,17 +1535,9 @@ function LoadList(
         label={T.loadLabel}
         value={
           <span class="flex flex-col gap-2">
-            {/* Each line its own direction, so a right-to-left page reads it whole and in order. */}
-            <span class="flex flex-col gap-1 tabular-nums">
-              <span dir="auto" data-e2e="limits-load-all">
-                {T.loadAll(limits.pressure, limits.ci)}
-              </span>
-              <span dir="auto" data-e2e="limits-load-focus">
-                {T.loadFocus(limits.pressureOther, limits.ciOther)}
-              </span>
-              <span dir="auto" data-e2e="limits-load-finish">
-                {T.loadFinish(limits.finishCap)}
-              </span>
+            {/* Its own direction, so a right-to-left page reads it whole and in order. */}
+            <span dir="auto" class="tabular-nums" data-e2e="limits-load-all">
+              {T.loadNow(limits.pressure)}
             </span>
             <ChangedLine change={changes?.loadLimits} dataE2E="limits-load-changed" />
             {loadLimitsMessage

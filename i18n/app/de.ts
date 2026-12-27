@@ -3344,21 +3344,14 @@ export default {
   "Project.stopAgain":
     "Um es noch einmal zu versuchen, öffne „Weitere Aktionen“ und wähle „Alle Läufe stoppen“.",
   "Priorities.title": "Prioritäten",
-  "Priorities.subtitle": "Wer den nächsten freien Lauf bekommt, vom ersten bis zum letzten.",
+  "Priorities.subtitle": "Wie freie Läufe auf deine Projekte verteilt werden.",
   "Priorities.help":
-    "Der Schalter schaltet „Heute im Fokus“ ein; das endet um Mitternacht nach der Uhr der Engine. Im Modus „Anteile“ bekommt ein höheres Gewicht mehr freie Läufe; ein Projekt mit Gewicht 0 läuft nur, wenn kein anderes Projekt Arbeit hat – es sei denn, „Heute im Fokus“ ist dafür an.",
+    "Freie Läufe werden über die letzten 24 Stunden nach Gewicht verteilt: Ein höheres Gewicht bekommt mehr davon, bei Gleichstand zählt die Reihenfolge. Ein Projekt mit Gewicht 0 läuft nur, wenn kein anderes Projekt Arbeit hat.",
   "Priorities.was": "war {position}",
   "Priorities.weightWas": "Gewicht war {weight}",
   "Priorities.weight": "Gewicht",
   "Priorities.weightLabel": "Gewicht: {name}",
   "Priorities.sharing": "Verteilung",
-  "Priorities.mode": "Verteilungsmodus",
-  "Priorities.modeShare": "Anteile",
-  "Priorities.modeStrict": "Strikt",
-  "Priorities.shareHint":
-    "Freie Läufe werden nach Gewicht über die letzten 24 Stunden verteilt. Bei Gleichstand entscheidet die Reihenfolge.",
-  "Priorities.strictHint":
-    "Freie Läufe gehen nach der Reihenfolge. Ein Projekt mit Gewicht 0 wartet trotzdem auf die anderen, es sei denn, „Heute im Fokus“ ist dafür an.",
   "Priorities.wait": "Längste Wartezeit",
   "Priorities.waitHint": {
     "one":
@@ -3368,7 +3361,6 @@ export default {
   },
   "Priorities.waitOff": "Aus",
   "Priorities.waitOffHint": "Aus. Kein Projekt kommt wegen Wartens zuerst.",
-  "Priorities.focus": "Heute im Fokus: {name}",
   "Priorities.unsaved": {
     "one": "{count} ungespeicherte Änderung",
     "other": "{count} ungespeicherte Änderungen",
@@ -3381,7 +3373,6 @@ export default {
   "Priorities.saveFailed":
     "Die Prioritäten konnten nicht gespeichert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
   "Priorities.saved": "Prioritäten gespeichert.",
-  "Priorities.savedBody": "{name} bekommt den nächsten freien Lauf.",
   "Priorities.already": "Die Prioritäten sind schon so eingestellt.",
   "Priorities.alreadyBody": "Es hat sich nichts geändert.",
   "Priorities.emptyTitle": "Noch keine Projekte.",

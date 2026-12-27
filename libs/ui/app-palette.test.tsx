@@ -65,7 +65,7 @@ describe("paletteOptions", () => {
         ],
         [
           `Go to priorities`,
-          [`Go to priorities`, `order`, `rank`, `focus`, `focus today`, `queue`, `приоритеты`],
+          [`Go to priorities`, `order`, `rank`, `queue`, `приоритеты`],
           undefined,
         ],
         [

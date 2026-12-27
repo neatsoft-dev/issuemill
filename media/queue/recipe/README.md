@@ -7,8 +7,7 @@ guess.
 
 What it shows, in order, about 45 seconds in all:
 
-1. **Priorities**: the projects in the order you want them done, and "Focus today", which puts one
-   project first until midnight.
+1. **Priorities**: the projects in the order you want them done.
 2. **A project's queue** (seed): each issue with the line that says why it sits there. A bug
    labelled critical first, then an issue of the milestone "Teams", then one from the backlog.
 3. **Priorities again**: seed moved up to the top and saved. The page says seed gets the next free
@@ -47,8 +46,6 @@ it needs".
    the end, failed or not.
 2. Off camera, the development route `/api/test/engine-queue` queues the three seed issues with
    the source and rank the planner would give them, so seed's page shows each one's reason line.
-   Before the Priorities shot, the recipe clears the showcase's "Focus today" (shop), so the
-   project at the top of the list is the one whose work goes first.
 3. On camera, the screens above. seed moves up twice through its Move menu, and the list is
    saved, as a person would. The engine ranks projects, not the rows inside one: seed's own order
    (critical, milestone, backlog) stays as it is, and moving seed up only puts its first item ahead

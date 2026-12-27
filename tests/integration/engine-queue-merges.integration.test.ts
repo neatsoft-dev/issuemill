@@ -35,11 +35,9 @@ import { saveUsage } from "@server/engine-runs/usage.ts"
 import { onAccount } from "./engine-groups.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import {
-  BETWEEN,
   BUSY,
   deps,
   focusAndSeed,
-  FOR_FOCUS,
   github,
   held,
   items,
@@ -54,7 +52,6 @@ import {
   open,
   OPEN_PULL,
   ownCeiling,
-  ownPause,
   ownUsage,
   P1,
   pipeline,
@@ -69,7 +66,6 @@ import {
   SEED,
   SHOP,
   START,
-  STARTS,
   watch,
   WATCHED,
   WHY,
@@ -755,7 +751,7 @@ Deno.test(`the inputs carry handoff texts, merge flags and waiting merges of que
       mergeStopped: true,
     })
     await oldItem(sql, `${SHOP}#5`, { merges: { pr: 5 } })
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const inputs = await sql.begin((tx) => readInputs(tx))
     expect(inputs.handoffs).toEqual(new Map([[`${SHOP}#1`, `Next: acme/seed#7`]]))
     expect(inputs.mergeAfter).toEqual([`${SHOP}#1`, `${SHOP}#3`])
     expect(inputs.mergeStopped).toEqual([`${SHOP}#2`, `${SHOP}#3`])
@@ -869,18 +865,6 @@ Deno.test(`an item without a handoff never asks about checks`, async () => {
     const fake = github(P1(1))
     await tick(deps(sql, fake))
     expect(prChecks(fake)).toEqual([])
-  })
-})
-
-Deno.test(`between the limits a watch that passed outside the focus is not held for the focus`, async () => {
-  await withSchema(async (sql) => {
-    await focusAndSeed(sql)
-    await oldItem(sql, `${SEED}#2`, { watches: watch() })
-    await tick(deps(sql, open(github(), SEED, P1(2), P1(3)), BETWEEN, pipeline(`success`)))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.WouldStart, `${SEED}#2`, `woken: ${WATCHED} passed`],
-      [DecisionKind.Skipped, `${SEED}#3`, FOR_FOCUS],
-    ])
   })
 })
 
@@ -1331,14 +1315,14 @@ Deno.test(`the ranking's pace is its account's weekly pace, and 0 after the acco
   })
 })
 
-/** The own priority row of `name` with `weight`, focus off. */
+/** The own priority row of `name` with `weight`. */
 const weighted = (sql: postgres.Sql, name: string, position: number, weight: number) =>
-  sql`INSERT INTO project_priorities (project, position, weight, focus_until, updated_by)
-    VALUES (${name}, ${position}, ${weight}, NULL, 1)`
+  sql`INSERT INTO project_priorities (project, position, weight, updated_by)
+    VALUES (${name}, ${position}, ${weight}, 1)`
 
 /**
- * oko first in the order, so the focus has no queued item, then shop and seed, both live with
- * one lead each and planned, under an own ceiling of 1, share mode and no longest wait; shop's
+ * oko first in the order with no queued item, then shop and seed, both live with one lead each
+ * and planned, under an own ceiling of 1 and no longest wait; shop's
  * issue 1 is first by rank, seed's issue 2 second.
  */
 async function rankedPass(sql: postgres.Sql, shopWeight: number, seedWeight: number) {
@@ -1350,8 +1334,7 @@ async function rankedPass(sql: postgres.Sql, shopWeight: number, seedWeight: num
     VALUES ('shop', FALSE, ${NOW}), ('seed', FALSE, ${NOW})`
   await ownUsage(sql)
   await ownCeiling(sql, 1)
-  await sql`INSERT INTO engine_priority_policy (mode, wait_hours, updated_by)
-    VALUES ('share', 0, 1)`
+  await sql`INSERT INTO engine_priority_policy (wait_hours, updated_by) VALUES (0, 1)`
   await weighted(sql, `oko`, 0, 1)
   await weighted(sql, `shop`, 1, shopWeight)
   await weighted(sql, `seed`, 2, seedWeight)
@@ -1387,18 +1370,6 @@ Deno.test(`a weight-0 project's item starts only when no other project's queued 
   })
 })
 
-Deno.test(`a weight-0 project with Focus today on still starts first, as in the old engine`, async () => {
-  await withSchema(async (sql) => {
-    const fake = await rankedPass(sql, 0, 1)
-    await sql`UPDATE project_priorities SET focus_until = ${new Date(NOW.getTime() + 3600_000)}
-      WHERE project = 'shop'`
-    expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
-      [DecisionKind.Start, `${SHOP}#1`, START],
-      [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
-    ])
-  })
-})
-
 Deno.test(`with no live project, a pass keeps the rank order whatever the run hours`, async () => {
   await withSchema(async (sql) => {
     await project(sql, OKO, 1, 0)
@@ -1415,347 +1386,6 @@ Deno.test(`with no live project, a pass keeps the rank order whatever the run ho
   })
 })
 
-/** The `stopped` row of a pass the ceiling of 1 ends after one start. */
-const CEILING_STOP = [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`]
-
-/** Shop live under a ceiling of 1 with lead limit `leads`, signed in. */
-async function liveUnderCeiling(sql: postgres.Sql, leads = 5) {
-  await liveShop(sql, leads)
-  await ownUsage(sql)
-  await ownCeiling(sql, 1)
-}
-
-/** Adds shop's issue `n` to the new queue as `queued` at rank `n`, `exclusive` or not. */
-const ownQueued = (sql: postgres.Sql, n: number, exclusive = false) =>
-  sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, exclusive,
-      planned_at, updated_at)
-    VALUES (${uuidV7()}, ${`${SHOP}#${n}`}, 'shop', 't', 'p1', ${n}, ${QueueStatus.Queued},
-      ${exclusive}, ${NOW}, ${NOW})`
-
-/** A lead run of the old engine running in `project`, which counts under the ceiling. */
-const leadIn = (sql: postgres.Sql, project: string) =>
-  sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
-      budget_micros, max_turns, allow, started_at, status, project)
-    VALUES (${uuidV7()}, 'lead', 3, 'opus', 'medium', '/home/u/sync/code', NULL, 600, 1000000,
-      10, '[]', ${NOW}, 'running', ${project})`
-
-Deno.test(`standby: the item a full ceiling stops at is kept as the start it would be, rows unchanged`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql)
-    const result = await tick(deps(sql, github(P1(1), P1(2))))
-    expect(rowsOf(result?.decisions)).toEqual([...STARTS, CEILING_STOP])
-    expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
-    expect(result?.standby).toEqual([{
-      kind: DecisionKind.Start,
-      reason: START,
-      project: `shop`,
-      issue: `${SHOP}#2`,
-      rank: 2,
-      waitsOn: [],
-    }])
-    expect((await items(sql)).map((row) => [row.issue, row.status])).toEqual([
-      [`${SHOP}#1`, QueueStatus.Queued],
-      [`${SHOP}#2`, QueueStatus.Queued],
-    ])
-  })
-})
-
-Deno.test(`standby: a pass the ceiling stops before the walk keeps a queued item and writes only its stop`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql)
-    await leadIn(sql, `seed`)
-    await ownQueued(sql, 1)
-    const fake = github(P1(1))
-    const result = await tick(deps(sql, fake))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.Stopped, null, `a lead run is active`],
-    ])
-    expect(rowsOf(result?.standby)).toEqual(STARTS)
-    expect(result?.hold).toBeUndefined()
-    expect(await loadHolds(sql)).toEqual([])
-    // No queue build: GitHub lists no repository.
-    expect(fake.calls.some((call) => call.includes(`list`))).toBe(false)
-    expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
-      [`${SHOP}#1`, QueueStatus.Queued, null],
-    ])
-  })
-})
-
-Deno.test(`standby: an item its project's lead limit skips is kept, with the same skipped row`, async () => {
-  await withSchema(async (sql) => {
-    await liveShop(sql, 1)
-    await ownUsage(sql)
-    const result = await tick(deps(sql, github(P1(1), P1(2))))
-    expect(rowsOf(result?.decisions)).toEqual([
-      ...STARTS,
-      [DecisionKind.Skipped, `${SHOP}#2`, `shop has 1 of 1 lead runs`],
-    ])
-    // A live project's skipped row is not stored (`insertDecisions`).
-    expect(await held(sql)).toEqual(STARTS)
-    expect(rowsOf(result?.standby)).toEqual([[DecisionKind.Start, `${SHOP}#2`, START]])
-  })
-})
-
-Deno.test(`standby: a shadow project's item at its lead limit is neither read nor kept`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    await planned(sql)
-    const fake = github(P1(1), P1(2))
-    const result = await tick(deps(sql, fake))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.WouldStart, `${SHOP}#1`, START],
-      [DecisionKind.Skipped, `${SHOP}#2`, `shop has 1 of 1 lead runs`],
-    ])
-    expect(result?.standby).toEqual([])
-    expect(fake.calls.filter((argv) => argv.includes(`view`) && argv.includes(`2`))).toEqual([])
-  })
-})
-
-Deno.test(`standby: an exclusive item is not kept`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql)
-    await leadIn(sql, `seed`)
-    await ownQueued(sql, 1, true)
-    const result = await tick(deps(sql, github(issue(1, [`p1-critical`, `exclusive`]))))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.Stopped, null, `a lead run is active`],
-    ])
-    expect(result?.standby).toEqual([])
-  })
-})
-
-Deno.test(`standby: a paused engine keeps nothing, even at a full ceiling`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql)
-    await leadIn(sql, `seed`)
-    await ownPause(sql)
-    await ownQueued(sql, 1)
-    const fake = github(P1(1))
-    const result = await tick(deps(sql, fake))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.Stopped, null, `paused: owner away`],
-    ])
-    expect(result?.standby).toEqual([])
-    expect(fake.calls).toEqual([])
-  })
-})
-
-Deno.test(`standby: a closed or blocked item after the ceiling is not kept and its queue row stays`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql)
-    const fake = github(P1(1), P1(2), P1(3))
-    fake.views.set(`${SHOP}#2`, { ...fake.view(P1(2), SHOP), state: `CLOSED` })
-    fake.views.set(`${SHOP}#3`, { ...fake.view(P1(3), SHOP), body: `Needs first: #11` })
-    fake.views.set(`${SHOP}#11`, fake.view(issue(11), SHOP))
-    const result = await tick(deps(sql, fake))
-    expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
-    expect(result?.standby).toEqual([])
-    expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
-      [`${SHOP}#1`, QueueStatus.Queued, null],
-      [`${SHOP}#2`, QueueStatus.Queued, null],
-      [`${SHOP}#3`, QueueStatus.Queued, null],
-    ])
-  })
-})
-
-Deno.test(`standby: an item another running run works on is not kept`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql)
-    await run(sql, { mode: 1, issue: `${SHOP}#2` })
-    const result = await tick(deps(sql, github(P1(1), P1(2))))
-    expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
-    expect(result?.standby).toEqual([])
-  })
-})
-
-Deno.test(`standby: of three items that would start after the ceiling only the first two are kept`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql)
-    const result = await tick(deps(sql, github(P1(1), P1(2), P1(3), P1(4))))
-    expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
-    expect(rowsOf(result?.standby)).toEqual([
-      [DecisionKind.Start, `${SHOP}#2`, START],
-      [DecisionKind.Start, `${SHOP}#3`, START],
-    ])
-  })
-})
-
-Deno.test(`standby: one project's third item is not kept behind two that would not start`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql)
-    const fake = github(P1(1), P1(2), P1(3), P1(4))
-    for (const n of [2, 3]) {
-      fake.views.set(`${SHOP}#${n}`, { ...fake.view(P1(n), SHOP), state: `CLOSED` })
-    }
-    const result = await tick(deps(sql, fake))
-    expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
-    expect(result?.standby).toEqual([])
-  })
-})
-
-/** Shop before seed in the order, both live and signed in, each with lead limit `leads`. */
-async function liveShopThenSeed(sql: postgres.Sql, leads = 5) {
-  await liveShop(sql, leads)
-  await project(sql, SEED, leads, 1)
-  await planned(sql, SEED)
-  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-    VALUES ('seed', FALSE, ${NOW})`
-  await ownUsage(sql)
-}
-
-/** The same two projects with the only lead slot busy, and `refs` queued in that order. */
-async function busyWithQueued(sql: postgres.Sql, ...refs: string[]) {
-  await liveShopThenSeed(sql)
-  await ownCeiling(sql, 1)
-  await leadIn(sql, `other`)
-  for (const [at, ref] of refs.entries()) {
-    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
-        updated_at)
-      VALUES (${uuidV7()}, ${ref}, ${ref.split(/[/#]/)[1]}, 't', 'p1', ${at + 1},
-        ${QueueStatus.Queued}, ${NOW}, ${NOW})`
-  }
-}
-
-/** Gives each of `refs` an open pull request that closes it, so no run starts for it. */
-function cover(fake: FakeGh, ...refs: string[]) {
-  for (const ref of refs) {
-    fake.closedBy.set(ref, [{
-      number: 9,
-      state: `OPEN`,
-      createdAt: NOW.toISOString(),
-      updatedAt: NOW.toISOString(),
-      author: { login: `acme` },
-      repository: { nameWithOwner: ref.split(`#`)[0] },
-    }])
-  }
-}
-
-/** The GitHub calls `fake` got about the repository `repo`. */
-const callsOn = (fake: FakeGh, repo: string) =>
-  fake.calls.filter((argv) => argv.includes(repo) || argv.includes(`name=${repo.split(`/`)[1]}`))
-
-Deno.test(`standby: four held items of the first project leave room for the next one's ready item`, async () => {
-  await withSchema(async (sql) => {
-    const shop = [1, 2, 3, 4].map((n) => `${SHOP}#${n}`)
-    await busyWithQueued(sql, ...shop, `${SEED}#1`)
-    const fake = open(github(P1(1), P1(2), P1(3), P1(4)), SEED, P1(1))
-    cover(fake, ...shop)
-    const result = await tick(deps(sql, fake))
-    expect(await held(sql)).toEqual([[DecisionKind.Stopped, null, `a lead run is active`]])
-    expect(rowsOf(result?.standby)).toEqual([[DecisionKind.Start, `${SEED}#1`, START]])
-  })
-})
-
-Deno.test(`standby: two held items in each of two projects end the tries before a third project`, async () => {
-  await withSchema(async (sql) => {
-    const covered = [`${SHOP}#1`, `${SHOP}#2`, `${SEED}#1`, `${SEED}#2`]
-    await busyWithQueued(sql, ...covered, `${OKO}#1`)
-    await project(sql, OKO, 5, 2)
-    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-      VALUES ('oko', FALSE, ${NOW})`
-    const fake = open(open(github(P1(1), P1(2)), SEED, P1(1), P1(2)), OKO, P1(1))
-    cover(fake, ...covered)
-    const result = await tick(deps(sql, fake))
-    expect(result?.standby).toEqual([])
-    expect(callsOn(fake, SEED).length).toBeGreaterThan(0)
-    expect(callsOn(fake, OKO)).toEqual([])
-  })
-})
-
-Deno.test(`standby: a kept item does not count against its project's tries`, async () => {
-  await withSchema(async (sql) => {
-    await busyWithQueued(sql, ...[1, 2, 3].map((n) => `${SHOP}#${n}`))
-    const fake = github(P1(1), P1(2), P1(3))
-    cover(fake, `${SHOP}#1`)
-    const result = await tick(deps(sql, fake))
-    expect(rowsOf(result?.standby)).toEqual([
-      [DecisionKind.Start, `${SHOP}#2`, START],
-      [DecisionKind.Start, `${SHOP}#3`, START],
-    ])
-  })
-})
-
-Deno.test(`standby: at their lead limits, one project's held items leave the next one's ready item`, async () => {
-  await withSchema(async (sql) => {
-    await liveShopThenSeed(sql, 1)
-    await ownCeiling(sql, 10)
-    await leadIn(sql, `shop`)
-    await leadIn(sql, `seed`)
-    const fake = open(github(P1(1), P1(2), P1(3), P1(4)), SEED, P1(1))
-    cover(fake, ...[1, 2, 3, 4].map((n) => `${SHOP}#${n}`))
-    const result = await tick(deps(sql, fake))
-    expect(rowsOf(result?.decisions).filter(([kind]) => kind === DecisionKind.Skipped)).toEqual([
-      ...[1, 2, 3, 4].map(
-        (n) => [DecisionKind.Skipped, `${SHOP}#${n}`, `shop has 1 of 1 lead runs`],
-      ),
-      [DecisionKind.Skipped, `${SEED}#1`, `seed has 1 of 1 lead runs`],
-    ])
-    expect(rowsOf(result?.standby)).toEqual([[DecisionKind.Start, `${SEED}#1`, START]])
-  })
-})
-
-Deno.test(`standby: a live project whose lead limit is 0 has no item kept, even with a focus`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql, 0)
-    // Seed is the focus, so the walk after the ceiling stop runs.
-    await project(sql, SEED, 1)
-    await leadIn(sql, `seed`)
-    await ownQueued(sql, 1)
-    const result = await tick(deps(sql, github(P1(1))))
-    expect(await held(sql)).toEqual([[DecisionKind.Stopped, null, `a lead run is active`]])
-    expect(result?.standby).toEqual([])
-  })
-})
-
-Deno.test(`standby: a pass the ceiling stops with no focus keeps none and reads nothing`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql, 0)
-    await leadIn(sql, `seed`)
-    await ownQueued(sql, 1)
-    const fake = github(P1(1))
-    const result = await tick(deps(sql, fake))
-    expect(result?.room.stop).toBe(`a lead run is active`)
-    expect(result?.standby).toEqual([])
-    expect(fake.calls).toEqual([])
-  })
-})
-
-Deno.test(`standby: a stopped pass reads nothing for a shadow project's waiting old queue row`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql)
-    await project(sql, SEED, 1)
-    await leadIn(sql, `seed`)
-    await ownQueued(sql, 1)
-    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
-        updated_at)
-      VALUES (${uuidV7()}, ${`${SEED}#2`}, 'seed', 't', 'p1', 2, ${QueueStatus.Queued}, ${NOW},
-        ${NOW})`
-    await oldItem(sql, `${SEED}#2`, { status: `waiting`, waitsOn: [`${SEED}#4`], rank: 2 })
-    const fake = github(P1(1))
-    const result = await tick(deps(sql, fake))
-    expect(rowsOf(result?.standby)).toEqual(STARTS)
-    expect(fake.calls.filter((argv) => argv.join(` `).includes(`seed`))).toEqual([])
-  })
-})
-
-Deno.test(`standby: under a load hold a pass the ceiling stops keeps no new work and records no hold`, async () => {
-  await withSchema(async (sql) => {
-    await liveUnderCeiling(sql)
-    await leadIn(sql, `seed`)
-    await ownQueued(sql, 1)
-    const result = await tick(deps(sql, github(P1(1)), BUSY))
-    expect(await held(sql)).toEqual([
-      [DecisionKind.Stopped, null, `a lead run is active`],
-    ])
-    expect(result?.standby).toEqual([])
-    expect(result?.hold).toBeUndefined()
-    expect(await loadHolds(sql)).toEqual([])
-  })
-})
-
-const BACKLOG = `CI backlog 9 pending over 4`
-const FIXING = signals(40, 9)
-
 /** What a pass decided on `refs`, by default items 1 and 2: the plain one and the fix issue. */
 const itemRows = async (sql: postgres.Sql, ...refs: string[]) =>
   (await held(sql)).filter(([kind, ref]) =>
@@ -1764,43 +1394,36 @@ const itemRows = async (sql: postgres.Sql, ...refs: string[]) =>
   )
 
 Deno.test(`a held pass starts the fix issue of a red main and holds the rest`, async () => {
-  for (
-    const [signal, load, why] of [[`cpu-pressure`, BUSY, WHY], [
-      `ci-pending`,
-      FIXING,
-      BACKLOG,
-    ]] as const
-  ) {
-    await withSchema(async (sql) => {
-      await ready(sql)
-      await redMain(sql, SHOP, 7, `${SHOP}#2`)
-      await tick(deps(sql, github(P1(1), P1(2)), load))
-      expect(await itemRows(sql)).toEqual([
-        [DecisionKind.Skipped, `${SHOP}#1`, `held: ${why}`],
-        [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1`],
-      ])
-      expect((await held(sql)).at(-1)).toEqual([
-        DecisionKind.Stopped,
-        null,
-        `${why}; new work held, 1 repair or finishing run(s) let through`,
-      ])
-      expect(await loadHolds(sql)).toMatchObject([{ signal, let_through: [`${SHOP}#2`] }])
-    })
-  }
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, SHOP, 7, `${SHOP}#2`)
+    await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    expect(await itemRows(sql)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, `held: ${WHY}`],
+      [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1`],
+    ])
+    expect((await held(sql)).at(-1)).toEqual([
+      DecisionKind.Stopped,
+      null,
+      `${WHY}; new work held, 1 repair or finishing run(s) let through`,
+    ])
+    expect(await loadHolds(sql)).toMatchObject([
+      { signal: `cpu-pressure`, let_through: [`${SHOP}#2`] },
+    ])
+  })
 })
 
-Deno.test(`on each recorded day of held passes, only repairs and finishing runs start`, async () => {
-  for (const { signal, limit, readings } of HELD_DAYS) {
-    const cpu = signal === `cpu-pressure`
+Deno.test(`on each recorded day of passes the CPU held, only repairs and finishing runs start`, async () => {
+  const days = HELD_DAYS.filter((day) => day.signal === `cpu-pressure`)
+  expect(days.length).toBeGreaterThan(0)
+  for (const { signal, limit, readings } of days) {
     await withSchema(async (sql) => {
       await ready(sql)
-      await meta(sql, cpu ? `cpu_pressure_percent` : `ci_pending_limit`, `${limit}`)
-      await meta(sql, cpu ? `ci_pending_limit` : `cpu_pressure_percent`, `0`)
+      await meta(sql, `cpu_pressure_percent`, `${limit}`)
       await oldItem(sql, `${SHOP}#2`, { handoff: `Next: open the PR.` })
       await redMain(sql, SHOP, 7, `${SHOP}#3`)
       const value = Math.max(...readings)
-      const load = signals(cpu ? value : 0, cpu ? 0 : value)
-      const result = await tick(deps(sql, github(P1(1), P1(2), P1(3)), load))
+      const result = await tick(deps(sql, github(P1(1), P1(2), P1(3)), signals(value, 0)))
       const rows = await itemRows(sql, `${SHOP}#1`, `${SHOP}#2`, `${SHOP}#3`)
       expect(rows.map(([kind, issue]) => [kind, issue])).toEqual([
         [DecisionKind.Skipped, `${SHOP}#1`],
@@ -1877,16 +1500,16 @@ Deno.test(`a red main with no fix issue lets nothing through a held pass`, async
   await withSchema(async (sql) => {
     await ready(sql)
     await redMain(sql, SHOP, 7)
-    await tick(deps(sql, github(P1(1), P1(2)), FIXING))
+    await tick(deps(sql, github(P1(1), P1(2)), BUSY))
     expect(await itemRows(sql)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, `held: ${BACKLOG}`],
-      [DecisionKind.Skipped, `${SHOP}#2`, `held: ${BACKLOG}`],
+      [DecisionKind.Skipped, `${SHOP}#1`, `held: ${WHY}`],
+      [DecisionKind.Skipped, `${SHOP}#2`, `held: ${WHY}`],
     ])
     expect((await loadHolds(sql))[0].let_through).toBe(null)
   })
 })
 
-Deno.test(`standby: the walk past a full ceiling writes no skipped row for a stopped project's item`, async () => {
+Deno.test(`the walk past a full ceiling writes no skipped row for a stopped project's item`, async () => {
   await withSchema(async (sql) => {
     const fake = await rankedPass(sql, 1, 0)
     open(open(fake, SHOP, P1(1), P1(2)), SEED, P1(3))
@@ -1897,38 +1520,6 @@ Deno.test(`standby: the walk past a full ceiling writes no skipped row for a sto
       null,
       `1 of 1 lead runs are active overall`,
     ]])
-  })
-})
-
-Deno.test(`standby: items a project's exclusive item holds back do not use up the tries`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 5, 0)
-    await project(sql, SEED, 1, 1)
-    for (const repo of [SHOP, SEED]) await planned(sql, repo)
-    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-      VALUES ('shop', FALSE, ${NOW}), ('seed', FALSE, ${NOW})`
-    await ownUsage(sql)
-    await ownCeiling(sql, 10)
-    await leadIn(sql, `seed`)
-    for (let n = 1; n <= 5; n++) await ownQueued(sql, n, n === 1)
-    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
-        updated_at)
-      VALUES (${uuidV7()}, ${`${SEED}#6`}, 'seed', 't', 'p1', 6, ${QueueStatus.Queued}, ${NOW},
-        ${NOW})`
-    const fake = open(
-      github(issue(1, [`p1-critical`, `exclusive`]), P1(2), P1(3), P1(4), P1(5)),
-      SEED,
-      P1(6),
-    )
-    const result = await tick(deps(sql, fake))
-    expect(rowsOf(result?.decisions)).toEqual([
-      [DecisionKind.Start, `${SHOP}#1`, START],
-      ...[2, 3, 4, 5].map((
-        n,
-      ) => [DecisionKind.Skipped, `${SHOP}#${n}`, `shop runs alone: ${SHOP}#1`]),
-      [DecisionKind.Skipped, `${SEED}#6`, `seed has 1 of 1 lead runs`],
-    ])
-    expect(rowsOf(result?.standby)).toEqual([[DecisionKind.Start, `${SEED}#6`, START]])
   })
 })
 

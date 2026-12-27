@@ -32,8 +32,7 @@ over the call route's 64 KiB cap is refused with 413 before the command runs. Th
 The reason is checked against `expected` and the end against `expectedUntil` first, as instants.
 When `value` and `expected` both equal the reason
 now and `until` names the same instant as the end now (or both are none), the command answers 200
-with `previous` equal to `reason` and writes nothing, except that a resume (`value` `null`) always
-ends every idle hold that still lasts ([engine-queue.md](engine-queue.md#idle-holds)). The same
+with `previous` equal to `reason` and writes nothing. The same
 reason with another end is a change. A retry under the
 same key replays the first answer; a retry under a new key of a change that landed still sends the
 old `expected` and `expectedUntil`, so it answers 409 `PAUSE_CHANGED` and writes nothing, and the

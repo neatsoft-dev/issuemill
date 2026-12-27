@@ -190,7 +190,7 @@ describe(`a topic page of How it works`, () => {
     expect(links).not.toContain(HOW_IT_WORKS_PATH)
   })
 
-  it(`says what share mode and strict mode are on the queue page`, async () => {
+  it(`says how free runs are split on the queue page`, async () => {
     const t = siteTranslator(`en`)
     expect(unescape(main((await get(topicPath(`queue`))).html))).toContain(t.t(`HiwQueue.see2`))
   })

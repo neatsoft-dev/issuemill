@@ -84,7 +84,6 @@ export async function runTick(
   /** The category of the error a failed tick threw ({@link failureCategory}), else `null`. */
   failure: string | null
   decisions: readonly Decision[]
-  standby: readonly Decision[]
   toMerge: readonly MergeCandidate[]
   unread: readonly string[]
   sweptAt: Date | null
@@ -97,7 +96,7 @@ export async function runTick(
     committed: false,
     failure: null,
     decisions: [],
-    standby: [],
+
     toMerge: [],
     unread: [],
     sweptAt: null,
@@ -124,7 +123,7 @@ export async function runTick(
       committed: true,
       failure: null,
       decisions: result.decisions,
-      standby: result.standby,
+
       toMerge: result.toMerge,
       unread: result.unread,
       sweptAt: result.sweptAt,

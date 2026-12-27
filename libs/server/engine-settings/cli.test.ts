@@ -19,12 +19,10 @@ const TWIN_TOO = `019ac9a0-0000-7000-8000-000000000004`
 const settings = (): EngineSettings => ({
   pause: { reason: null, until: null },
   ceiling: 3,
-  loadLimits: { pressure: 80, ci: 6, pressureOther: 60, ciOther: 4, finishCap: 2 },
+  loadLimits: { pressure: 80 },
   priorities: {
     order: [`ringmaster-next`, `seed`],
     weights: { "ringmaster-next": 3, seed: 1 },
-    focus: [],
-    mode: `share`,
     waitHours: 6,
   },
   signedIn: [`personal`, `work`],
@@ -266,8 +264,6 @@ Deno.test(`on and off are read in any letter case by every setting that takes th
   await run(`set review On --project seed`, store)
   await run(`set live ON --project seed`, store)
   expect(calls.map(({ args }) => args[1])).toEqual([true, true])
-  await run(`set focus ON --project seed`, store)
-  expect(calls[2].args[0]).toMatchObject({ focus: [`seed`] })
 })
 
 Deno.test(`a reason that only holds the word off, or starts with one dash, is still a reason`, async () => {
@@ -382,16 +378,14 @@ Deno.test(`a check rule the API's body refuses exits 1 without calling a setter`
   }
 })
 
-Deno.test(`a load limit or a weight changes only its own key of the values in force`, async () => {
+Deno.test(`the CPU limit is set over the one in force, and a weight changes only its own key`, async () => {
   const { store, calls } = fakeStore()
-  expect((await run(`set finish-cap 3`, store)).code).toBe(0)
+  expect((await run(`set load-pressure 70`, store)).code).toBe(0)
   expect((await run(`set weight 5 --project seed`, store)).code).toBe(0)
-  expect((await run(`set focus on --project seed`, store)).code).toBe(0)
   const now = settings()
   expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
-    [{ ...now.loadLimits, finishCap: 3 }, now.loadLimits],
+    [{ pressure: 70 }, now.loadLimits],
     [{ ...now.priorities, weights: { "ringmaster-next": 3, seed: 5 } }, now.priorities],
-    [{ ...now.priorities, focus: [`seed`] }, now.priorities],
   ])
 })
 
@@ -664,7 +658,6 @@ const PROJECT_VALUES: Record<string, string> = {
   "lead-limit": `1`,
   account: `personal`,
   weight: `2`,
-  focus: `on`,
 }
 
 /** `seed` is shadow, and GitHub knows its repository by the id `ringmaster-next` is live under. */

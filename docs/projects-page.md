@@ -55,18 +55,20 @@ The keys match the physical key, so they work on a Cyrillic layout too.
 
 `GET /api/engine/projects` takes one optional input, `?group=<id>`, the selected group (a UUID of
 any version). With it, the rows and the accounts are that group's, plus those of no group for an
-administrator; `groups`, where a project or an account may move, stays every group the person is
-in. A `group` that is no UUID is 400 without a read; one the person is not a member of, a deleted
-one or an unknown one is 404 `GROUP_NOT_FOUND` ("This group doesn't exist, or you're no longer in
-it."). Without it the read lists every group the person sees. Any other key is ignored. It reads in one repeatable-read, read-only snapshot with
-a fixed number of queries, whatever the number of projects: the project names (3), the running
-runs, the `queued` items, the lead limits (`v_lead_limits`: [set here](engine-projects.md#set-the-lead-limit)), the "Needs you" rows (up to 5, as Now reads them) and
+administrator; `groups`, where a project or an account may move, stays every group the person is in.
+A `group` that is no UUID is 400 without a read; one the person is not a member of, a deleted one or
+an unknown one is 404 `GROUP_NOT_FOUND` ("This group doesn't exist, or you're no longer in it.").
+Without it the read lists every group the person sees. Any other key is ignored. It reads in one
+repeatable-read, read-only snapshot with a fixed number of queries, whatever the number of projects:
+the project names (3), the running runs, the `queued` items, the lead limits (`v_lead_limits`: [set
+here](engine-projects.md#set-the-lead-limit)), the "Needs you" rows (up to 5, as Now reads them) and
 the 7-day sessions summed by folder (1), the live projects (`queue_projects` off shadow mode), and,
-for the [Limits page](limits-page.md), the engine's own pause, the lead ceiling, the load limits in force (`loadLimits`) and the newest audit row of each Limits setting (`changes`, 1). Each fact is
-read for every project at once and counted in code, because a run's project comes from its issue
-and folder and a session's from its folder and the project names. A row with a 100-character name
-its account (`personal`) and its group (`Personal`, by id and name) is about 294 bytes of JSON, so
-1,000 projects are under 300 KB.
+for the [Limits page](limits-page.md), the engine's own pause, the lead ceiling, the CPU limit in
+force (`loadLimits`) and the newest audit row of each Limits setting (`changes`, 1). Each fact is
+read for every project at once and counted in code, because a run's project comes from its issue and
+folder and a session's from its folder and the project names. A row with a 100-character name its
+account (`personal`) and its group (`Personal`, by id and name) is about 294 bytes of JSON, so 1,000
+projects are under 300 KB.
 
 The page reads again on every mirror hint while it is open, as Now does
 ([live updates](engine-overview.md#live-updates)).

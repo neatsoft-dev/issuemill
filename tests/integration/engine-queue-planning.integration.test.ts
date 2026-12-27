@@ -9,10 +9,8 @@ import {
   claimPlan,
   DecisionKind,
   dryTick,
-  emptyParkHeld,
   ghCli,
   type GitHub,
-  HOLD_UNTIL_UNPAUSED,
   MANUAL_CHILDREN,
   MERGING,
   NO_FOCUS,
@@ -21,7 +19,6 @@ import {
   PLAN_MAX_AGE_MS,
   PLAN_MIN_GAP_MS,
   projectFull,
-  projectHeld,
   QueueStatus,
   readInputs,
   readLinkVersions,
@@ -924,57 +921,7 @@ Deno.test(`an item the old tick merges in code is skipped before a full ceiling 
   })
 })
 
-Deno.test(`an item whose last run parked with nothing done is skipped and takes no slot`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    await planned(sql)
-    // One empty park after a done run: the done run ends the streak, so the hold is 1 hour.
-    // Named `tick`, so no continuation of the park is decided.
-    const before = new Date(NOW.getTime() - 30 * 60_000)
-    await parked(sql, { name: `tick`, issue: `${SHOP}#1`, at: before })
-    await parked(sql, {
-      name: `tick`,
-      issue: `${SHOP}#1`,
-      status: `done`,
-      at: new Date(before.getTime() - 60_000),
-    })
-    // A park with a PR on issue 2 holds nothing.
-    await parked(sql, { issue: `${SHOP}#2`, at: before, result: { prs: [`acme/shop#9`] } })
-    const p1 = (n: number) => issue(n, [`p1-critical`])
-    await tick(deps(sql, github(p1(1), p1(2))))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
-      [
-        DecisionKind.Skipped,
-        `${SHOP}#1`,
-        emptyParkHeld(new Date(before.getTime() + 3600_000)),
-      ],
-      [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1`],
-    ])
-  })
-})
-
-Deno.test(`an item of an idle-held project is skipped; another project's hold or an ended one is not`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    await planned(sql)
-    await meta(sql, `idle_hold:seed`, HOLD_UNTIL_UNPAUSED)
-    await meta(sql, `idle_hold:shop`, new Date(NOW.getTime() - 1).toISOString())
-    const p1 = (n: number) => issue(n, [`p1-critical`])
-    await tick(deps(sql, github(p1(1))))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue])).toEqual([
-      [DecisionKind.WouldStart, `${SHOP}#1`],
-    ])
-    await sql`UPDATE engine_meta SET value = ${HOLD_UNTIL_UNPAUSED} WHERE key = 'idle_hold:shop'`
-    await sql`DELETE FROM tick_decisions`
-    await tick(deps(sql, github(p1(1))))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, projectHeld(HOLD_UNTIL_UNPAUSED)],
-      [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
-    ])
-  })
-})
-
-Deno.test(`the inputs hold each issue's last six ended runs, newest first, and each idle hold`, async () => {
+Deno.test(`the inputs hold each issue's last six ended runs, newest first`, async () => {
   await withSchema(async (sql) => {
     const ref = `${SHOP}#1`
     for (let n = 0; n < 7; n++) {
@@ -982,8 +929,7 @@ Deno.test(`the inputs hold each issue's last six ended runs, newest first, and e
     }
     await parked(sql, { issue: ref, status: `running`, at: new Date(NOW.getTime() + 60_000) })
     await parked(sql, { issue: `${SHOP}#2`, result: null })
-    await meta(sql, `idle_hold:seed`, HOLD_UNTIL_UNPAUSED)
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const inputs = await sql.begin((tx) => readInputs(tx))
     const runs = inputs.endedRuns.get(ref)!
     expect(runs.map((run) => run.startedAt.getTime())).toEqual(
       [0, 1, 2, 3, 4, 5].map((n) => NOW.getTime() - n * 60_000),
@@ -995,7 +941,6 @@ Deno.test(`the inputs hold each issue's last six ended runs, newest first, and e
       result: { handoff: `Next: open the PR.` },
     })
     expect(inputs.endedRuns.get(`${SHOP}#2`)?.[0].result).toBe(null)
-    expect(inputs.idleHolds).toEqual(new Map([[`seed`, HOLD_UNTIL_UNPAUSED]]))
   })
 })
 
@@ -1073,7 +1018,7 @@ Deno.test(`the inputs hold each old item done, blocked or waiting with its statu
     await oldItem(sql, `${SHOP}#3`)
     await oldItem(sql, `${SHOP}#4`, { status: `blocked` })
     await oldItem(sql, `${SHOP}#5`, { status: `claimed` })
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const inputs = await sql.begin((tx) => readInputs(tx))
     const held = (n: number, status: string, waitsOn: string[] = []) =>
       [`${SHOP}#${n}`, {
         issue: `${SHOP}#${n}`,
@@ -1303,7 +1248,7 @@ Deno.test(`the inputs name only queued old items with a PR to merge`, async () =
     await oldItem(sql, `${SHOP}#2`, { status: `waiting`, merges: { pr: 2 } })
     await oldItem(sql, `${SHOP}#3`)
     await oldItem(sql, `${SHOP}#4`, { merges: { pr: 4 } })
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const inputs = await sql.begin((tx) => readInputs(tx))
     expect(inputs.merging).toEqual([`${SHOP}#1`, `${SHOP}#4`])
   })
 })
@@ -1316,7 +1261,7 @@ Deno.test(`old items blocked, done or claimed settle their milestone, so the pla
     await oldItem(sql, `${SHOP}#2`, { status: `done` })
     await oldItem(sql, `${SHOP}#3`, { status: `waiting` })
     await oldItem(sql, `${SHOP}#5`, { status: `claimed` })
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const inputs = await sql.begin((tx) => readInputs(tx))
     expect(inputs.blockedOrDone).toEqual([`${SHOP}#1`, `${SHOP}#2`])
     expect(inputs.taken).toEqual([`${SHOP}#5`])
     const fake = github(issue(1, [], `Now`), issue(2, [], `Now`), issue(5, [], `Now`), issue(4))

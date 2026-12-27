@@ -1,7 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
-import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS, projectPlans } from "./plan.ts"
 import { planners } from "./planners.ts"
 import { DecisionKind } from "./queue.ts"
@@ -131,16 +130,6 @@ Deno.test(`a running planning run of a live project plans nothing, without a row
   const live = new Set([`shop`])
   const limits = new Map([[`shop`, 2]])
   expect(decide(plan(1, 2), { running: [planning], limits }, live).rows).toEqual([])
-})
-
-Deno.test(`an idle-held project plans nothing, without a row, until its hold ends`, () => {
-  const held = (until: string) => decide(plan(1, 2), { idleHolds: new Map([[`shop`, until]]) })
-  expect(held(HOLD_UNTIL_UNPAUSED)).toEqual({ rows: [], started: [] })
-  expect(held(new Date(NOW.getTime() + 1).toISOString()).rows).toEqual([])
-  // A hold that ended at this tick, or one on another project, holds nothing.
-  expect(held(NOW.toISOString()).rows.map((row) => row.kind)).toEqual([DecisionKind.WouldPlan])
-  const other = decide(plan(1, 2), { idleHolds: new Map([[`seed`, HOLD_UNTIL_UNPAUSED]]) })
-  expect(other.rows.map((row) => row.kind)).toEqual([DecisionKind.WouldPlan])
 })
 
 Deno.test(`a stopped live project plans nothing, without a row, and plans again once the stop is cleared`, () => {

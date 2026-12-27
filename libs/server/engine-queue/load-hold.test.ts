@@ -3,11 +3,7 @@ import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import {
   CI_TIMEOUT_MS,
-  ciLimitOf,
-  ciOtherLimitOf,
   ciTokenOf,
-  finishCapOf,
-  headroomHold,
   heldBy,
   type HeldPass,
   heldStop,
@@ -16,13 +12,12 @@ import {
   PRESSURE_FILE,
   pressureLimitOf,
   pressureOf,
-  pressureOtherLimitOf,
   readOnce,
   type SignalHost,
 } from "./load-hold.ts"
 import { HELD_DAYS } from "./testing/held-passes.ts"
 
-const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+const LIMITS: LoadLimits = { pressure: 40 }
 const TOKEN = `sample-ci-token`
 const ACCOUNTS = `/opt/ringmaster/infra/envs/.env.accounts`
 /** Woodpecker's queue on the test installation's server (`TEST_INSTALL.woodpeckerUrl`). */
@@ -35,59 +30,6 @@ Deno.test(`the pressure limit is 40 unset or invalid, 0 is off, and it stops at 
   for (const bad of [`101`, `-1`, `05`, `12.5`, ``, ` 7`, `1e1`]) {
     expect(pressureLimitOf(bad)).toBe(40)
   }
-})
-
-Deno.test(`the CI limit is 4 unset or invalid, 0 is off, and it stops at 99`, () => {
-  expect(ciLimitOf(undefined)).toBe(4)
-  expect(ciLimitOf(`0`)).toBe(0)
-  expect(ciLimitOf(`99`)).toBe(99)
-  for (const bad of [`100`, `-1`, `05`, `1.5`, ``, `four`]) expect(ciLimitOf(bad)).toBe(4)
-})
-
-Deno.test(`a lower limit unset or invalid is half its upper limit, rounded up`, () => {
-  for (const [upper, half] of [[40, 20], [4, 2], [5, 3], [1, 1], [0, 0]]) {
-    expect(pressureOtherLimitOf(undefined, upper)).toBe(half)
-    expect(ciOtherLimitOf(undefined, upper)).toBe(half)
-  }
-  for (const bad of [`101`, `-1`, `05`, `12.5`, ``, ` 7`]) {
-    expect(pressureOtherLimitOf(bad, 40)).toBe(20)
-  }
-  for (const bad of [`100`, `-1`, `05`, `1.5`, ``, `four`]) expect(ciOtherLimitOf(bad, 4)).toBe(2)
-})
-
-Deno.test(`a stored lower limit wins over the half, and 0 is off`, () => {
-  expect(pressureOtherLimitOf(`30`, 40)).toBe(30)
-  expect(pressureOtherLimitOf(`100`, 40)).toBe(100)
-  expect(pressureOtherLimitOf(`0`, 40)).toBe(0)
-  expect(ciOtherLimitOf(`3`, 4)).toBe(3)
-  expect(ciOtherLimitOf(`99`, 4)).toBe(99)
-  expect(ciOtherLimitOf(`0`, 4)).toBe(0)
-})
-
-Deno.test(`the headroom hold reads the lower limits and a value at its limit does not hold`, async () => {
-  const read = (pressure: number | null, ci: number | null) =>
-    headroomHold(LIMITS, {
-      pressure: () => Promise.resolve(pressure),
-      ciPending: () => Promise.resolve(ci),
-    })
-  expect(await read(21, 0)).toBe(`host CPU pressure 21% over 20%`)
-  expect(await read(20, 3)).toBe(`CI backlog 3 pending over 2`)
-  expect(await read(20, 2)).toBeNull()
-  expect(await read(null, null)).toBeNull()
-})
-
-Deno.test(`the headroom hold asks Woodpecker nothing once the pressure holds or its limit is off`, async () => {
-  let asked = 0
-  const signals = {
-    pressure: () => Promise.resolve(21),
-    ciPending: () => {
-      asked++
-      return Promise.resolve(9)
-    },
-  }
-  expect(await headroomHold(LIMITS, signals)).toBe(`host CPU pressure 21% over 20%`)
-  expect(await headroomHold({ ...LIMITS, pressureOther: 30, ciOther: 0 }, signals)).toBeNull()
-  expect(asked).toBe(0)
 })
 
 Deno.test(`one pass reads each signal once, however often it is asked`, async () => {
@@ -122,27 +64,13 @@ Deno.test(`one pass makes one backlog read for both the count and the split`, as
   expect(reads).toEqual({ ciPending: 0, ciBacklog: 1 })
 })
 
-Deno.test(`what the pass read makes no backlog read when nothing asked for it`, async () => {
-  const { source, reads } = countedBacklog(5, { "acme/seed": 5 })
-  expect(await readOnce(source).readBacklog()).toEqual({ pending: null, byRepo: null })
-  expect(reads).toEqual({ ciPending: 0, ciBacklog: 0 })
-})
-
-Deno.test(`what the pass read is the backlog once its count was asked`, async () => {
-  const { source, reads } = countedBacklog(5, { "acme/seed": 5 })
-  const once = readOnce(source)
-  await once.ciPending()
-  expect(await once.readBacklog()).toEqual({ pending: 5, byRepo: { "acme/seed": 5 } })
-  expect(reads).toEqual({ ciPending: 0, ciBacklog: 1 })
-})
-
 Deno.test(`a source with only a count gives no split`, async () => {
   const once = readOnce({
     pressure: () => Promise.resolve(null),
     ciPending: () => Promise.resolve(3),
   })
   expect(await once.ciPending()).toBe(3)
-  expect(await once.readBacklog()).toEqual({ pending: 3, byRepo: null })
+  expect(await once.ciBacklog()).toEqual({ pending: 3, byRepo: null })
 })
 
 Deno.test(`a failed or unreadable backlog read is null for both`, async () => {
@@ -150,18 +78,9 @@ Deno.test(`a failed or unreadable backlog read is null for both`, async () => {
     pressure: () => Promise.resolve(null),
     ciPending: () => Promise.reject(new Error(`down`)),
   })
-  await failing.ciPending().catch(() => {})
-  expect(await failing.readBacklog()).toEqual({ pending: null, byRepo: null })
+  expect([await failing.ciPending(), await failing.ciBacklog()]).toEqual([null, null])
   const unread = readOnce(countedBacklog(null, null).source)
-  await unread.ciPending()
-  expect(await unread.readBacklog()).toEqual({ pending: null, byRepo: null })
-})
-
-Deno.test(`the finishing cap is 2 unset or invalid, 0 lets none through, and has no maximum`, () => {
-  expect(finishCapOf(undefined)).toBe(2)
-  expect(finishCapOf(`0`)).toBe(0)
-  expect(finishCapOf(`250`)).toBe(250)
-  for (const bad of [`-1`, `07`, `1.5`, ``, `two`]) expect(finishCapOf(bad)).toBe(2)
+  expect([await unread.ciPending(), await unread.ciBacklog()]).toEqual([null, null])
 })
 
 Deno.test(`the pressure is the some line's avg60, whatever the full line says`, () => {
@@ -191,21 +110,15 @@ Deno.test(`a malformed pressure file reads as unreadable`, () => {
   }
 })
 
-/** Signals with these readings that count how often each is asked. */
-function counted(pressure: number | null, pending: number | null) {
-  const asked = { pressure: 0, ci: 0 }
-  return {
-    asked,
-    signals: {
-      pressure: () => (asked.pressure++, Promise.resolve(pressure)),
-      ciPending: () => (asked.ci++, Promise.resolve(pending)),
-    },
-  }
+/** A pressure signal with this reading that counts how often it is asked. */
+function counted(pressure: number | null) {
+  const asked = { pressure: 0 }
+  return { asked, signals: { pressure: () => (asked.pressure++, Promise.resolve(pressure)) } }
 }
 
 Deno.test(`pressure above its limit holds, and one equal to it does not`, async () => {
-  expect(await heldBy(LIMITS, counted(40, 0).signals)).toBe(null)
-  expect(await heldBy(LIMITS, counted(40.01, 0).signals)).toEqual({
+  expect(await heldBy(LIMITS, counted(40).signals)).toBe(null)
+  expect(await heldBy(LIMITS, counted(40.01).signals)).toEqual({
     signal: `cpu-pressure`,
     value: 40.01,
     limit: 40,
@@ -218,55 +131,32 @@ Deno.test(`a pressure file at 62.65% holds at a limit of 60, not at 95`, async (
     [PRESSURE_FILE]: `some avg10=62.10 avg60=62.65 avg300=44.00 total=2\n` +
       `full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`,
   })
-  const at = (pressure: number) =>
-    heldBy({ ...LIMITS, pressure, pressureOther: pressure }, machineSignals(fake))
+  const at = (pressure: number) => heldBy({ pressure }, machineSignals(fake))
   expect((await at(60))?.why).toBe(`host CPU pressure 62.65% over 60%`)
   expect(await at(95)).toBe(null)
 })
 
-Deno.test(`a CI backlog above its limit holds, and one equal to it does not`, async () => {
-  expect(await heldBy(LIMITS, counted(0, 4).signals)).toBe(null)
-  expect(await heldBy(LIMITS, counted(0, 5).signals)).toEqual({
-    signal: `ci-pending`,
-    value: 5,
-    limit: 4,
-    why: `CI backlog 5 pending over 4`,
-  })
-})
-
-Deno.test(`every pass the load held from 20 to 26 December still holds, for the same reason`, async () => {
+Deno.test(`every pass the CPU held from 20 to 26 December still holds, for the same reason`, async () => {
   let passes = 0
   for (const { signal, limit, readings } of HELD_DAYS) {
-    const cpu = signal === `cpu-pressure`
-    const limits = { ...LIMITS, pressure: cpu ? limit : 60, ci: cpu ? 70 : limit }
+    if (signal !== `cpu-pressure`) continue
     for (const value of readings) {
-      const hold = await heldBy(limits, counted(cpu ? value : 0, cpu ? 0 : value).signals)
+      const hold = await heldBy({ pressure: limit }, counted(value).signals)
       expect(hold).toMatchObject({ signal, value, limit })
       passes++
     }
   }
-  expect(passes).toBe(447)
+  expect(passes).toBe(375)
 })
 
-Deno.test(`an unreadable signal never holds`, async () => {
-  expect(await heldBy(LIMITS, counted(null, null).signals)).toBe(null)
-  expect((await heldBy(LIMITS, counted(null, 5).signals))?.signal).toBe(`ci-pending`)
-  expect((await heldBy(LIMITS, counted(41, null).signals))?.signal).toBe(`cpu-pressure`)
+Deno.test(`an unreadable pressure never holds`, async () => {
+  expect(await heldBy(LIMITS, counted(null).signals)).toBe(null)
 })
 
-Deno.test(`CI is not asked when pressure held`, async () => {
-  const { asked, signals } = counted(41, 5)
-  expect((await heldBy(LIMITS, signals))?.signal).toBe(`cpu-pressure`)
-  expect(asked).toEqual({ pressure: 1, ci: 0 })
-})
-
-Deno.test(`a limit of 0 reads no signal and holds nothing`, async () => {
-  const noCi = counted(0, 99)
-  expect(await heldBy({ ...LIMITS, ci: 0 }, noCi.signals)).toBe(null)
-  expect(noCi.asked).toEqual({ pressure: 1, ci: 0 })
-  const noPressure = counted(99, 0)
-  expect(await heldBy({ ...LIMITS, pressure: 0 }, noPressure.signals)).toBe(null)
-  expect(noPressure.asked).toEqual({ pressure: 0, ci: 1 })
+Deno.test(`a limit of 0 reads no pressure and holds nothing`, async () => {
+  const { asked, signals } = counted(99)
+  expect(await heldBy({ pressure: 0 }, signals)).toBe(null)
+  expect(asked).toEqual({ pressure: 0 })
 })
 
 /** A host with these files and this Woodpecker answer, recording each request. */
@@ -284,7 +174,6 @@ function host(
       return answer()
     },
     accountsFile: accountsFile ?? undefined,
-    gh: null,
   }
   return { fake, requests }
 }
@@ -402,152 +291,21 @@ Deno.test(`a file the tick may not read makes its signal unreadable`, async () =
   expect(requests).toEqual([])
 })
 
-const OLD = `a`.repeat(40)
-const HEAD = `b`.repeat(40)
-const MAIN = `c`.repeat(40)
+/** A pending workflow of repository `repo`. */
+const taskOf = (repo: string) => ({ labels: { repo } })
 
-/** A queued workflow of pipeline `number` in repository 3, `acme/seed`. */
-const task = (number: number) => ({
-  id: `${number}`,
-  repo_id: 3,
-  pipeline_number: number,
-  labels: { repo: `acme/seed` },
-})
-
-/** GitHub's answer for `acme/seed`: main at {@link MAIN}, pull request 7 open at {@link HEAD}. */
-const SEED_HEADS = {
-  data: {
-    r0: {
-      defaultBranchRef: { name: `main`, target: { oid: MAIN } },
-      pullRequests: { totalCount: 1, nodes: [{ number: 7, headRefOid: HEAD }] },
-    },
-  },
-}
-
-/**
- * A host whose queue holds `tasks` and whose repository 3 lists `pipelines`, with GitHub answering
- * `heads`; `list` answers the pipeline list instead when given. Records each URL and `gh` call.
- */
-function backlog(
-  tasks: unknown[],
-  pipelines: unknown[],
-  heads: () => Promise<string> = () => Promise.resolve(JSON.stringify(SEED_HEADS)),
-  list?: () => Promise<Response>,
-) {
-  const urls: string[] = []
-  const queries: string[][] = []
-  const fake: SignalHost = {
-    ...host(json({})).fake,
-    fetch: (url) => {
-      urls.push(String(url))
-      if (String(url) === CI_QUEUE_URL) {
-        const stats = { pending_count: tasks.length, running_count: 0 }
-        return json({ stats, pending: tasks })()
-      }
-      return list ? list() : json(pipelines)()
-    },
-    gh: (args) => (queries.push(args), heads()),
-  }
-  return { fake, urls, queries }
-}
-
-const pipelines = [
-  { number: 10, ref: `refs/pull/7/head`, commit: OLD },
-  { number: 11, ref: `refs/pull/7/merge`, commit: HEAD },
-  { number: 12, ref: `refs/pull/6/merge`, commit: OLD },
-  { number: 13, ref: `refs/heads/main`, commit: OLD },
-  { number: 14, ref: `refs/heads/main`, commit: MAIN },
-  { number: 15, ref: `refs/tags/v1.0.0`, commit: OLD },
-]
-
-Deno.test(`a pipeline whose pull request head moved on does not count toward the backlog`, async () => {
-  const { fake } = backlog([task(10), task(11)], pipelines)
-  expect(await machineSignals(fake).ciPending()).toBe(1)
-})
-
-Deno.test(`a pipeline of a closed pull request does not count toward the backlog`, async () => {
-  const { fake } = backlog([task(12), task(11)], pipelines)
-  expect(await machineSignals(fake).ciPending()).toBe(1)
-})
-
-Deno.test(`a default branch pipeline counts only on the branch's head`, async () => {
-  const { fake } = backlog([task(13), task(14)], pipelines)
-  expect(await machineSignals(fake).ciPending()).toBe(1)
-})
-
-Deno.test(`head pipelines, tags and pipelines not in the list all count`, async () => {
-  const { fake } = backlog([task(11), task(11), task(14), task(15), task(99)], pipelines)
-  expect(await machineSignals(fake).ciPending()).toBe(5)
-})
-
-Deno.test(`the backlog asks Woodpecker once per repository and GitHub once in all`, async () => {
-  const { fake, urls, queries } = backlog([task(10), task(11), task(13)], pipelines)
-  expect(await machineSignals(fake).ciPending()).toBe(1)
-  expect(urls).toEqual([
-    CI_QUEUE_URL,
-    `https://ci.example.com/api/repos/3/pipelines?per_page=50`,
-  ])
-  expect(queries).toHaveLength(1)
-  expect(queries[0].slice(0, 3)).toEqual([`api`, `graphql`, `-f`])
-  expect(queries[0][3]).toContain(`repository(owner: "acme", name: "seed")`)
-})
-
-Deno.test(`a failed heads or pipelines read counts the whole backlog, as before`, async () => {
-  const reads = [
-    backlog([task(10), task(12)], pipelines, () => Promise.reject(new Error(`rate limited`))),
-    backlog([task(10), task(12)], pipelines, () => Promise.resolve(``)),
-    backlog([task(10), task(12)], pipelines, () => Promise.resolve(`{"data":{"r0":null}}`)),
-    backlog([task(10), task(12)], pipelines, undefined, json({}, 500)),
-    backlog(
-      [task(10), task(12)],
-      pipelines,
-      undefined,
-      () => Promise.reject(new TypeError(`down`)),
-    ),
-  ]
-  for (const { fake } of reads) expect(await machineSignals(fake).ciPending()).toBe(2)
-  const noGh = backlog([task(10), task(12)], pipelines)
-  expect(await machineSignals({ ...noGh.fake, gh: null }).ciPending()).toBe(2)
-  expect(noGh.urls).toEqual([CI_QUEUE_URL])
-})
-
-Deno.test(`a pull request list GitHub cut short counts every pull request pipeline`, async () => {
-  const cut = structuredClone(SEED_HEADS)
-  cut.data.r0.pullRequests.totalCount = 101
-  const { fake } = backlog(
-    [task(10), task(12), task(13)],
-    pipelines,
-    () => Promise.resolve(JSON.stringify(cut)),
+/** The signals of a machine whose Woodpecker queue holds `tasks`. */
+const queued = (tasks: unknown[]) =>
+  machineSignals(
+    host(json({ stats: { pending_count: tasks.length, running_count: 0 }, pending: tasks })).fake,
   )
-  expect(await machineSignals(fake).ciPending()).toBe(2)
-})
-
-Deno.test(`a queued workflow with an odd repository name is never put in the query`, async () => {
-  const odd = { ...task(10), labels: { repo: `acme/seed") { x } #` } }
-  const { fake, queries } = backlog([odd], pipelines)
-  expect(await machineSignals(fake).ciPending()).toBe(1)
-  expect(queries).toEqual([])
-})
-
-/** A task of repository `repo` that no pipeline list covers, so it is never superseded. */
-const taskOf = (repo: string, number: number) => ({ ...task(number), repo_id: 4, labels: { repo } })
 
 Deno.test(`the backlog splits the pending workflows by repository`, async () => {
-  const { fake } = backlog([task(11), taskOf(`acme/shop`, 1), taskOf(`acme/shop`, 2)], pipelines)
-  expect(await machineSignals(fake).ciBacklog?.()).toEqual({
+  const signals = queued([taskOf(`acme/seed`), taskOf(`acme/shop`), taskOf(`acme/shop`)])
+  expect(await signals.ciBacklog?.()).toEqual({
     pending: 3,
     byRepo: { "acme/seed": 1, "acme/shop": 2 },
   })
-})
-
-Deno.test(`a superseded workflow leaves the total and its repository's count`, async () => {
-  const { fake } = backlog([task(10), task(11), taskOf(`acme/shop`, 1)], pipelines)
-  expect(await machineSignals(fake).ciBacklog?.()).toEqual({
-    pending: 2,
-    byRepo: { "acme/seed": 1, "acme/shop": 1 },
-  })
-  const all = backlog([task(10), task(12)], pipelines)
-  expect(await machineSignals(all.fake).ciBacklog?.()).toEqual({ pending: 0, byRepo: {} })
 })
 
 Deno.test(`an answer without a pending list has a count and no split`, async () => {
@@ -558,14 +316,13 @@ Deno.test(`an answer without a pending list has a count and no split`, async () 
 })
 
 Deno.test(`an empty pending list is an empty split`, async () => {
-  const { fake } = backlog([], pipelines)
-  expect(await machineSignals(fake).ciBacklog?.()).toEqual({ pending: 0, byRepo: {} })
+  expect(await queued([]).ciBacklog?.()).toEqual({ pending: 0, byRepo: {} })
 })
 
 Deno.test(`a list shorter than the count leaves the split below the total`, async () => {
   const { fake } = host(json({
     stats: { pending_count: 9, running_count: 0 },
-    pending: [taskOf(`acme/shop`, 1)],
+    pending: [taskOf(`acme/shop`)],
   }))
   expect(await machineSignals(fake).ciBacklog?.()).toEqual({
     pending: 9,
@@ -574,20 +331,10 @@ Deno.test(`a list shorter than the count leaves the split below the total`, asyn
 })
 
 Deno.test(`a workflow failing the task or repository check counts in the total but no split`, async () => {
-  const odd = { ...task(10), labels: { repo: `acme/seed") { x } #` } }
-  const noId = { ...taskOf(`acme/shop`, 1), repo_id: `x` }
-  const { fake } = backlog([odd, noId, taskOf(`acme/shop`, 2)], pipelines)
-  expect(await machineSignals(fake).ciBacklog?.()).toEqual({
+  const signals = queued([taskOf(`acme/seed") { x } #`), { labels: {} }, taskOf(`acme/shop`)])
+  expect(await signals.ciBacklog?.()).toEqual({
     pending: 3,
     byRepo: { "acme/shop": 1 },
-  })
-})
-
-Deno.test(`a failed superseded read counts every listed workflow in both`, async () => {
-  const { fake } = backlog([task(10), task(12)], pipelines, () => Promise.reject(new Error(`x`)))
-  expect(await machineSignals(fake).ciBacklog?.()).toEqual({
-    pending: 2,
-    byRepo: { "acme/seed": 2 },
   })
 })
 

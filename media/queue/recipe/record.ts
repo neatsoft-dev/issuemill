@@ -8,8 +8,6 @@
  * stack, the showcase, the recording page, the take and the encode are the home video's
  * (`media/demo/recipe/stage.ts`); this file holds the story and its shots.
  */
-import { expectOk, SHOWCASE_PRIORITIES } from "../../../e2e/fixtures/showcase.ts"
-import { callOperation } from "../../../e2e/fixtures/app.ts"
 import { clickLike, parkLike } from "../../demo/recipe/human-mouse.ts"
 import {
   ANSWER_S,
@@ -19,7 +17,6 @@ import {
   makeVideo,
   open,
   pause,
-  pointAt,
   pointBeside,
   type Post,
   quietShowcase,
@@ -96,28 +93,10 @@ const NOW_RUNNING = `[data-e2e=now-running]`
 const NOW_ROW = `[data-e2e=now-running-row]`
 
 /**
- * Off camera: the showcase's priorities without "Focus today", so the project on top is the one
- * whose items go first ("The focus", `docs/engine-queue.md`) and moving seed up is all it takes.
- */
-async function clearFocus(page: Shoot<Stage>[`page`], app: string): Promise<void> {
-  const read = await page.request.get(`${app}/api/engine/projects`)
-  await expectOk(`projects`, read)
-  const { priorities } = await read.json() as { priorities: typeof SHOWCASE_PRIORITIES }
-  await expectOk(
-    `engine.priorities.set`,
-    await callOperation(page, app, `engine.priorities.set`, {
-      value: { ...SHOWCASE_PRIORITIES, focus: [] },
-      expected: priorities,
-    }),
-  )
-}
-
-/**
  * The flow on camera: Priorities, seed's queue with each item's reason, seed moved to the top,
  * and Now as the next run starts on seed's first item.
  */
 async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): Promise<void> {
-  await clearFocus(page, stage.app)
   // Off camera: open every screen once, so a cold dev server compiles nothing on camera.
   await open(page, `/`, NOW_RUNNING)
   await open(page, `/projects/${PROJECT}`, QUEUE_SOURCE)
@@ -126,7 +105,7 @@ async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): P
   const p = { ...start }
   const screen = await take.watch(page, FRAME)
   try {
-    // 1. Priorities: the projects in order, and Focus today.
+    // 1. Priorities: the projects in order.
     await pause(400)
     await take.begin(screen)
     await say(take, `Priorities: your projects, in the order you want them done`)
@@ -136,9 +115,6 @@ async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): P
       page.locator(`${PRIORITY_ROW} [data-e2e=priorities-name]`).first(),
       `right`,
     )
-    await pause(1800)
-    await say(take, `Focus today puts one project first, until midnight`)
-    await pointAt(page, p, page.locator(`#priorities-focus-${PROJECT}`), 20)
     await pause(1800)
     await parkLike(page, p)
     await take.readPrevious(LINGER_S)

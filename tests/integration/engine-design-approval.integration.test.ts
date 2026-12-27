@@ -232,7 +232,7 @@ function world(
     },
     env: { get: (name) => env.get(name) },
     push,
-    settle: (run, refusal) => settleRun({ sql, github, now, push }, run, refusal),
+    settle: (run, refusal) => settleRun({ sql, github, now }, run, refusal),
     designGate: gate ?? designGate({ sql, github }),
   })
   env.set(`SERVICE_RESULT`, `success`)

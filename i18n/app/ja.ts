@@ -3088,21 +3088,14 @@ export default {
   "Project.stopAgain":
     "もう一度試すには、「その他の操作」を開いて「すべての実行を停止」を選んでください。",
   "Priorities.title": "優先順位",
-  "Priorities.subtitle": "次の空き実行をどのプロジェクトが受け取るか、先頭から順に並べます。",
+  "Priorities.subtitle": "空き実行をプロジェクト間でどう分けるか。",
   "Priorities.help":
-    "スイッチで「今日のフォーカス」をオンにできます。これはエンジンの時計で深夜0時に終わります。シェアモードでは、重みが大きいほど空き実行を多く受け取ります。重み0のプロジェクトは、ほかのプロジェクトに作業がないときだけ実行されます（「今日のフォーカス」がオンの場合を除きます）。",
+    "空き実行は直近24時間で重みに応じて配分されます。重みが大きいほど多く受け取り、同じ場合は並び順で決まります。重み0のプロジェクトは、ほかのプロジェクトに作業がないときだけ実行されます。",
   "Priorities.was": "以前は{position}",
   "Priorities.weightWas": "以前の重みは{weight}",
   "Priorities.weight": "重み",
   "Priorities.weightLabel": "重み：{name}",
   "Priorities.sharing": "配分",
-  "Priorities.mode": "配分モード",
-  "Priorities.modeShare": "シェア",
-  "Priorities.modeStrict": "厳密",
-  "Priorities.shareHint":
-    "空き実行は、直近24時間の実績をもとに重みに応じて配分されます。同じ場合は順番で決まります。",
-  "Priorities.strictHint":
-    "空き実行は順番どおりに進みます。重み0のプロジェクトは、「今日のフォーカス」がオンでない限り、ほかのプロジェクトを待ちます。",
   "Priorities.wait": "最長待ち時間",
   "Priorities.waitHint": {
     "other":
@@ -3110,7 +3103,6 @@ export default {
   },
   "Priorities.waitOff": "オフ",
   "Priorities.waitOffHint": "オフ。待ち時間を理由に先に進むプロジェクトはありません。",
-  "Priorities.focus": "今日のフォーカス：{name}",
   "Priorities.unsaved": {
     "other": "未保存の変更 {count}件",
   },
@@ -3122,7 +3114,6 @@ export default {
   "Priorities.saveFailed":
     "優先順位を保存できませんでした。接続を確認してから、もう一度お試しください。",
   "Priorities.saved": "優先順位を保存しました。",
-  "Priorities.savedBody": "次の空き実行は{name}が受け取ります。",
   "Priorities.already": "優先順位はすでにこの設定です。",
   "Priorities.alreadyBody": "変更はありません。",
   "Priorities.emptyTitle": "まだプロジェクトがありません。",

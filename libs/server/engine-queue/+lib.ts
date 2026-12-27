@@ -83,16 +83,7 @@ export {
   type WaitingIssue,
   type WaitingPull,
 } from "./github.ts"
-export {
-  accountHeld,
-  emptyParkHeld,
-  emptyParkHold,
-  groupHeld,
-  HOLD_UNTIL_UNPAUSED,
-  projectHeld,
-  projectStopped,
-} from "./holds.ts"
-export { holdOnIdleStreak, IDLE_HOLD_MS, liftIdleHolds } from "./idle-hold.ts"
+export { accountHeld, groupHeld, projectStopped } from "./holds.ts"
 export {
   AFTER_MERGE,
   LandingKind,
@@ -247,7 +238,7 @@ export {
   UNREAD_PULLS,
 } from "./tick.ts"
 export { hostTickOutage } from "./tick-outage.ts"
-export { CI_STUCK_KEY, hostTroubleDeps, sqlMarks } from "./trouble-pushes.ts"
+export { hostTroubleDeps, sqlMarks } from "./trouble-pushes.ts"
 export {
   type AccountExec,
   accountsRecorder,

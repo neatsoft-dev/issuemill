@@ -8,7 +8,6 @@ import type { Priorities } from "@domain/engine"
 import {
   draftOf,
   draftValue,
-  focusDraft,
   moveDraft,
   type PrioritiesDraft,
   rebaseDraft,
@@ -21,17 +20,13 @@ import {
 const OPENED: Priorities = {
   order: [`ringmaster-next`, `seed`, `shop`],
   weights: { "ringmaster-next": 3, seed: 1, shop: 0 },
-  focus: [`ringmaster-next`],
-  mode: `share`,
   waitHours: 0,
 }
 
-/** The priorities a 409 names: `OPENED` with every weight, the mode and the wait changed elsewhere. */
+/** The priorities a 409 names: `OPENED` with every weight and the wait changed elsewhere. */
 const CURRENT: Priorities = {
   order: [`ringmaster-next`, `seed`, `shop`],
   weights: { "ringmaster-next": 5, seed: 7, shop: 2 },
-  focus: [`ringmaster-next`],
-  mode: `strict`,
   waitHours: 12,
 }
 
@@ -66,13 +61,6 @@ describe(`The Priorities draft`, () => {
     expect(unsavedChanges(OPENED, moveDraft(moved, 0, 2))).toBe(0)
   })
 
-  it(`counts each flipped switch once, and a switch flipped back as none`, () => {
-    const flipped = focusDraft(draftOf(OPENED), `shop`, true)
-    expect(flipped.focus).toEqual([`ringmaster-next`, `shop`])
-    expect(unsavedChanges(OPENED, flipped)).toBe(1)
-    expect(unsavedChanges(OPENED, focusDraft(flipped, `shop`, false))).toBe(0)
-  })
-
   it(`counts a weight changed from 1 to 3 as one change, marks it "weight was 1", and sends 3`, () => {
     const draft = weightDraft(draftOf(OPENED), `seed`, 3)
     expect(unsavedChanges(OPENED, draft)).toBe(1)
@@ -87,26 +75,20 @@ describe(`The Priorities draft`, () => {
     expect(savedWeight(OPENED, draft, `seed`)).toBeNull()
   })
 
-  it(`counts the share mode switched to strict as one change, and back as none`, () => {
-    const strict = { ...draftOf(OPENED), mode: `strict` } as const
-    expect(unsavedChanges(OPENED, strict)).toBe(1)
-    expect(unsavedChanges(OPENED, { ...strict, mode: `share` })).toBe(0)
-  })
-
   it(`counts the longest wait set from off to 6 hours as one change, and back as none`, () => {
     const wait = { ...draftOf(OPENED), waitHours: 6 }
     expect(unsavedChanges(OPENED, wait)).toBe(1)
     expect(unsavedChanges(OPENED, { ...wait, waitHours: 0 })).toBe(0)
   })
 
-  it(`sends the whole draft: its order, focus, weights, mode and wait`, () => {
-    const moved = focusDraft(moveDraft(draftOf(OPENED), 0, 2), `seed`, true)
-    const draft = { ...weightDraft(moved, `shop`, 4), mode: `strict`, waitHours: 6 } as const
+  it(`sends the whole draft: its order, weights and wait`, () => {
+    const draft = {
+      ...weightDraft(moveDraft(draftOf(OPENED), 0, 2), `shop`, 4),
+      waitHours: 6,
+    }
     expect(draftValue(draft)).toEqual({
       order: [`seed`, `shop`, `ringmaster-next`],
       weights: { seed: 1, shop: 4, "ringmaster-next": 3 },
-      focus: [`seed`, `ringmaster-next`],
-      mode: `strict`,
       waitHours: 6,
     })
   })
@@ -117,12 +99,10 @@ describe(`The Priorities draft`, () => {
   })
 })
 
-/** Priorities listing one project per letter of `letters`, those in `on` with "Focus today". */
-const of = (letters: string, on = ``): Priorities => ({
+/** Priorities listing one project per letter of `letters`. */
+const of = (letters: string): Priorities => ({
   order: [...letters],
   weights: Object.fromEntries([...letters].map((name) => [name, 1])),
-  focus: [...on],
-  mode: `share`,
   waitHours: 0,
 })
 
@@ -193,21 +173,8 @@ describe(`A Priorities draft carried onto new saved priorities`, () => {
     expect(wrong).toEqual([])
   })
 
-  const switches = [
-    [`turns off a switch the owner left on, now off`, `A`, `A`, ``, ``],
-    [`turns on a switch the owner left off, now on`, ``, ``, `A`, `A`],
-    [`keeps a switch the owner turned on`, ``, `A`, ``, `A`],
-    [`keeps a switch the owner turned off`, `A`, ``, `A`, ``],
-  ]
-  for (const [name, old, draft, current, result] of switches) {
-    it(name, () => {
-      const carried = rebaseDraft(draftOf(of(`AB`, draft)), of(`AB`, old), of(`AB`, current))
-      expect(carried.focus).toEqual([...result])
-    })
-  }
-
   it(`equals the new priorities in every field when the draft held no edit`, () => {
-    const current = { ...CURRENT, order: [`shop`, `ringmaster-next`, `seed`], focus: [`seed`] }
+    const current = { ...CURRENT, order: [`shop`, `ringmaster-next`, `seed`] }
     expect(rebaseDraft(draftOf(OPENED), OPENED, current)).toEqual(draftOf(current))
   })
 
@@ -223,13 +190,10 @@ describe(`A Priorities draft carried onto new saved priorities`, () => {
     const current: Priorities = {
       order: [`zond`, `ringmaster-next`, `shop`, `oko`],
       weights: { zond: 1, "ringmaster-next": 1, shop: 1, oko: 1 },
-      focus: [`zond`, `shop`],
-      mode: `share`,
       waitHours: 6,
     }
     const carried = rebaseDraft(draft, OPENED, current)
     expect(carried.order).toEqual([`zond`, `shop`, `ringmaster-next`, `oko`])
-    expect(carried.focus).toEqual([`zond`, `shop`])
   })
 
   it(`records each moved project once, while it is listed, and none for a move onto its place`, () => {
@@ -251,18 +215,10 @@ describe(`A Priorities draft carried onto new saved priorities`, () => {
     expect(rebaseDraft(draft, OPENED, CURRENT).weights.seed).toBe(7)
   })
 
-  it(`takes someone else's mode and wait when the owner left them alone`, () => {
-    const carried = rebaseDraft(moveDraft(draftOf(OPENED), 2, 0), OPENED, CURRENT)
-    expect(carried.mode).toBe(`strict`)
-    expect(carried.waitHours).toBe(12)
-  })
-
-  it(`keeps the mode and the wait the owner changed`, () => {
-    const draft = { ...draftOf(OPENED), mode: `strict`, waitHours: 24 } as const
-    const current = { ...CURRENT, mode: `share`, waitHours: 12 } as const
-    const carried = rebaseDraft(draft, OPENED, current)
-    expect(carried.mode).toBe(`strict`)
-    expect(carried.waitHours).toBe(24)
+  it(`takes someone else's wait when the owner left it alone, and keeps the one they changed`, () => {
+    const moved = moveDraft(draftOf(OPENED), 2, 0)
+    expect(rebaseDraft(moved, OPENED, CURRENT).waitHours).toBe(12)
+    expect(rebaseDraft({ ...moved, waitHours: 24 }, OPENED, CURRENT).waitHours).toBe(24)
   })
 
   it(`appends a project only the new priorities list, with their weight for it`, () => {

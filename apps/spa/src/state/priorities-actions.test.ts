@@ -19,8 +19,6 @@ import type { LimitsToast } from "./limits-actions.ts"
 const OPENED: Priorities = {
   order: [`ringmaster-next`, `seed`, `shop`],
   weights: { "ringmaster-next": 3, seed: 2, shop: 0 },
-  focus: [`ringmaster-next`],
-  mode: `strict`,
   waitHours: 12,
 }
 
@@ -63,17 +61,17 @@ describe(`A Priorities page`, () => {
     const { page, bodies, toasts, applied } = pageWith(landed)
     page.read(OPENED)
     page.move(2, 1)
-    page.setFocus(`seed`, true)
+    page.setWeight(`seed`, 5)
     expect(page.unsaved.value).toBe(2)
     // A read with a change made elsewhere arrives while the draft is dirty: it must not be sent.
-    page.read({ ...OPENED, focus: [] })
+    page.read({ ...OPENED, waitHours: 0 })
 
     await page.save()
 
     const value = draftValue({
       ...draftOf(OPENED),
       order: [`ringmaster-next`, `shop`, `seed`],
-      focus: [`ringmaster-next`, `seed`],
+      weights: { ...OPENED.weights, seed: 5 },
     })
     expect(bodies).toEqual([{ value, expected: OPENED }])
     expect(page.saved.value).toEqual(value)
@@ -83,7 +81,7 @@ describe(`A Priorities page`, () => {
     expect(toasts[0]).toMatchObject({
       id: PRIORITIES_TOAST,
       title: `Priorities saved.`,
-      body: `ringmaster-next gets the next free run.`,
+      body: ``,
       action: { label: `Undo` },
     })
   })
@@ -111,7 +109,7 @@ describe(`A Priorities page`, () => {
     await page.save()
     const saved = page.saved.value!
     // Someone else changes the priorities; the clean page takes the new read.
-    page.read({ ...saved, focus: [] })
+    page.read({ ...saved, waitHours: 0 })
 
     toasts[0].action!.onAction()
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -133,9 +131,7 @@ describe(`A Priorities page`, () => {
     expect(page.pending.value).toBe(true)
     await page.save()
     page.move(0, 2)
-    page.setFocus(`shop`, true)
     page.setWeight(`seed`, 9)
-    page.setMode(`share`)
     page.setWait(0)
     page.discard()
     expect(bodies).toHaveLength(1)
@@ -153,8 +149,6 @@ describe(`A Priorities page`, () => {
     const current: Priorities = {
       order: [`seed`, `ringmaster-next`, `zond`],
       weights: { seed: 2, "ringmaster-next": 3, zond: 1 },
-      focus: [`zond`],
-      mode: `strict`,
       waitHours: 12,
     }
     let calls = 0
@@ -170,10 +164,9 @@ describe(`A Priorities page`, () => {
     expect(page.saved.value).toEqual(current)
     expect(applied).toEqual([current])
     // shop is no longer registered; zond is new, at the end. The owner moved only shop, so the
-    // rest take their new order and focus.
+    // rest take their new order.
     expect(page.draft.value).toMatchObject({
       order: [`seed`, `ringmaster-next`, `zond`],
-      focus: [`zond`],
     })
     expect(toasts).toHaveLength(0)
 
@@ -188,7 +181,6 @@ describe(`A Priorities page`, () => {
     const current: Priorities = {
       ...OPENED,
       weights: { "ringmaster-next": 7, seed: 5, shop: 4 },
-      mode: `share`,
       waitHours: 24,
     }
     const { page } = pageWith(() => Promise.reject(conflict(current)))
@@ -204,20 +196,18 @@ describe(`A Priorities page`, () => {
     expect(page.unsaved.value).toBe(1)
   })
 
-  it(`saves the weights, the share mode and the longest wait it edited`, async () => {
+  it(`saves the weights and the longest wait it edited`, async () => {
     const { page, bodies } = pageWith(landed)
     page.read(OPENED)
     page.setWeight(`seed`, 3)
-    page.setMode(`share`)
     page.setWait(6)
-    expect(page.unsaved.value).toBe(3)
+    expect(page.unsaved.value).toBe(2)
 
     await page.save()
 
     expect(bodies[0].value).toEqual({
       ...OPENED,
       weights: { "ringmaster-next": 3, seed: 3, shop: 0 },
-      mode: `share`,
       waitHours: 6,
     })
   })
@@ -265,8 +255,8 @@ describe(`A Priorities page`, () => {
       moved: [`shop`],
     },
     {
-      name: `Undo takes a saved focus change back and keeps a later wait edit`,
-      change: (page: Page) => page.setFocus(`seed`, true),
+      name: `Undo takes a saved weight change back and keeps a later wait edit`,
+      change: (page: Page) => page.setWeight(`seed`, 9),
       edit: (page: Page) => page.setWait(0),
       result: { ...OPENED, waitHours: 0 },
       moved: [],
@@ -303,7 +293,7 @@ describe(`A Priorities page`, () => {
   })
 
   it(`Undo refused with a 409 over a clean draft shows details.current`, async () => {
-    const current: Priorities = { ...OPENED, order: [`shop`, `ringmaster-next`, `seed`], focus: [] }
+    const current: Priorities = { ...OPENED, order: [`shop`, `ringmaster-next`, `seed`] }
     let calls = 0
     const { page, toasts } = pageWith((body) =>
       calls++ === 0 ? landed(body) : Promise.reject(conflict(current))
@@ -368,7 +358,7 @@ describe(`A Priorities page`, () => {
   it(`takes a live read while the draft is clean, and keeps the draft and expected while it is dirty`, () => {
     const { page } = pageWith(landed)
     page.read(OPENED)
-    const later = { ...OPENED, focus: [] }
+    const later = { ...OPENED, waitHours: 0 }
     page.read(later)
     expect(page.saved.value).toEqual(later)
     expect(page.draft.value).toEqual(draftOf(later))

@@ -194,19 +194,6 @@ Deno.test(`a paused engine resumes on null: the row is gone, with an audit row a
   })
 })
 
-Deno.test(`a resume ends every idle hold that still lasts at the handler's clock, and leaves an ended one`, async () => {
-  await withWorld(async (world) => {
-    const ended = new Date(`2000-01-01T00:00:00.000Z`)
-    await world.sql`INSERT INTO project_idle_holds (project, until)
-      VALUES ('blog', '2999-01-01T00:00:00Z'), ('seed', ${ended})`
-    await seed(world.sql, `a`)
-    expect((await world.put(body(null, `a`))).status).toBe(200)
-    expect(
-      await world.sql`SELECT project, until FROM project_idle_holds ORDER BY project`,
-    ).toEqual([{ project: `blog`, until: NOW }, { project: `seed`, until: ended }])
-  })
-})
-
 Deno.test(`a new reason replaces the one now and moves updated_at, with an audit row and a notice`, async () => {
   await withWorld(async (world) => {
     await seed(world.sql, `a`)
@@ -423,11 +410,7 @@ Deno.test(`a caller who saw another end or reason gets 409 PAUSE_CHANGED for a p
   for (const [stored, payload] of cases) {
     await withWorld(async (world) => {
       await seed(world.sql, `a`, stored)
-      await world.sql`INSERT INTO project_idle_holds (project, until)
-        VALUES ('blog', '2999-01-01T00:00:00Z')`
       for (const value of [`c`, null]) await expectChanged(world, payload(value), `a`)
-      expect(await world.sql`SELECT until FROM project_idle_holds`)
-        .toEqual([{ until: new Date(`2999-01-01T00:00:00Z`) }])
     })
   }
 })

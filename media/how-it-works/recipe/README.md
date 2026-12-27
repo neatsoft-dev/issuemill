@@ -8,8 +8,7 @@ digest") is explained once, in plain words.
 
 What it shows, in order, about 80 seconds in all:
 
-1. **Picked**: Priorities, where the issue's project is first and today's focus, so its issue goes
-   next.
+1. **Picked**: Priorities, where the issue's project is first, so its issue goes next.
 2. **Worked**: Now lists the run, and the run's page shows its live "Now" line as it works.
 3. **A question**: the run stops and waits under "Needs you" on Now. On the run's page, one option
    is picked and the run goes on.

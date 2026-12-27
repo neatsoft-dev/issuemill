@@ -3510,21 +3510,14 @@ export default {
   "Project.stopAgain":
     "Pour réessayer, ouvrez Plus d’actions et choisissez Arrêter toutes les exécutions.",
   "Priorities.title": "Priorités",
-  "Priorities.subtitle": "Qui reçoit la prochaine exécution libre, du premier au dernier.",
+  "Priorities.subtitle": "Comment les exécutions libres sont réparties entre vos projets.",
   "Priorities.help":
-    "L’interrupteur active « Focus du jour », qui prend fin à minuit, à l’horloge du moteur. En mode partage, un poids plus élevé reçoit davantage d’exécutions libres ; un projet de poids 0 ne s’exécute que si aucun autre projet n’a de travail, sauf si « Focus du jour » est activé pour lui.",
+    "Les exécutions libres sont réparties selon le poids sur les dernières 24 heures : un poids plus élevé en reçoit davantage, et l’ordre départage les égalités. Un projet de poids 0 ne s’exécute que si aucun autre projet n’a de travail.",
   "Priorities.was": "avant {position}",
   "Priorities.weightWas": "poids avant {weight}",
   "Priorities.weight": "Poids",
   "Priorities.weightLabel": "Poids : {name}",
   "Priorities.sharing": "Partage",
-  "Priorities.mode": "Mode de partage",
-  "Priorities.modeShare": "Partage",
-  "Priorities.modeStrict": "Strict",
-  "Priorities.shareHint":
-    "Les exécutions libres sont réparties selon le poids sur les dernières 24 heures. À égalité, l’ordre décide.",
-  "Priorities.strictHint":
-    "Les exécutions libres suivent l’ordre. Un projet de poids 0 attend quand même les autres, sauf si « Focus du jour » est activé pour lui.",
   "Priorities.wait": "Attente maximale",
   "Priorities.waitHint": {
     "one":
@@ -3536,7 +3529,6 @@ export default {
   },
   "Priorities.waitOff": "Désactivée",
   "Priorities.waitOffHint": "Désactivée. Aucun projet ne passe en premier parce qu’il attend.",
-  "Priorities.focus": "Focus du jour : {name}",
   "Priorities.unsaved": {
     "one": "{count} modification non enregistrée",
     "many": "{count} de modifications non enregistrées",
@@ -3550,7 +3542,6 @@ export default {
   "Priorities.saveFailed":
     "Impossible d’enregistrer les priorités. Vérifiez votre connexion, puis réessayez.",
   "Priorities.saved": "Priorités enregistrées.",
-  "Priorities.savedBody": "{name} reçoit la prochaine exécution libre.",
   "Priorities.already": "Les priorités sont déjà ainsi.",
   "Priorities.alreadyBody": "Rien n’a changé.",
   "Priorities.emptyTitle": "Aucun projet pour l’instant.",

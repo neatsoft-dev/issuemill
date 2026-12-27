@@ -198,13 +198,13 @@ export default {
     "El tope de ejecuciones principales cambió desde que abriste esta página. No se guardó nada.",
   "Reason.CEILING_INVALID": "Elige un número entero del 0 al 99; 0 es sin tope. No se guardó nada.",
   "Reason.LOAD_LIMITS_CHANGED":
-    "Los límites de carga cambiaron desde que abriste esta página. No se guardó nada.",
+    "El límite de CPU cambió desde que abriste esta página. No se guardó nada.",
   "Reason.LOAD_LIMITS_INVALID":
-    "Elige números enteros: presión de CPU del 0 al 100 y el resto del 0 al 99; 0 es apagado. No se guardó nada.",
+    "Elige una presión de CPU entera del 0 al 100; 0 es apagado. No se guardó nada.",
   "Reason.PRIORITIES_CHANGED":
     "Las prioridades cambiaron desde que abriste esta página. No se guardó nada.",
   "Reason.PRIORITIES_INVALID":
-    "Incluye cada proyecto una vez, cada uno con un peso entero del 0 al 10, activa el enfoque solo en proyectos de la lista, elige repartir o estricto y una espera máxima de 0 a 48 horas. No se guardó nada.",
+    "Incluye cada proyecto una vez, cada uno con un peso entero del 0 al 10, y elige una espera máxima de 0 a 48 horas. No se guardó nada.",
   "Reason.PROJECT_LIVE_INVALID": "Activa o desactiva Live. No se guardó nada.",
   "Reason.PROJECT_CHECKS_INVALID":
     "Indica como máximo 20 nombres de comprobaciones, de 1 a 200 caracteres cada uno, y elige si el proyecto puede fusionarse sin CI. No se guardó nada.",

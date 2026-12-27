@@ -292,20 +292,20 @@ or malformed value stops it there with a message that names the variable.
 | `ENGINE_CODE_ROOT`     | yes      | The absolute folder of the main checkouts and the lead runs       |
 | `ENGINE_MEMORY_DIR`    | no       | The memory checkout; `<root>/memory` when empty. Its repository is `<owner>/<its name>` |
 | `ENGINE_TIME_ZONE`     | no       | The IANA zone of the engine's calendar days, such as `Europe/Berlin`; UTC when empty      |
-| `ENGINE_CI_PENDING_REPO_LIMIT` | no | [Pending workflows per repository](engine-queue.md#set-the-load-limits) before full CI waits (default 6) |
+| `ENGINE_CI_PENDING_REPO_LIMIT` | no | [Pending workflows per repository](engine-queue.md#limit-full-ci-per-repository) before full CI waits (default 6) |
 | `ENGINE_WOODPECKER_URL` | no      | Your Woodpecker's https origin, such as `https://ci.example.com`; empty turns it off      |
 
 `ENGINE_WOODPECKER_URL` is the only server the Woodpecker token (`WOODPECKER_CI_TOKEN` in the
 account tokens file) is sent to, so it must be a bare https origin: a path, a query, user info or
-plain http stops every engine command at its start. The load hold reads its backlog; the engine
+plain http stops every engine command at its start. The engine records its backlog,
 watches, reads and restarts only pipelines at `<origin>/repos/<id>/pipeline/<n>`, resends a lost
 webhook only of a hook that posts there, and the lead brief names it in its `watch` example. The
-`engine:tick`, `engine:dispatch`, `engine:docs`, `engine:review` and `engine:direction-review` tasks add its host to
-their network permission (`infra/scripts/engine-net-hosts.ts`). Without it the CI backlog never
-holds a pass (CPU pressure still does), no pipeline address is recognised, nothing asks Woodpecker
+`engine:tick`, `engine:dispatch`, `engine:docs`, `engine:review` and `engine:direction-review` tasks
+add its host to their network permission (`infra/scripts/engine-net-hosts.ts`). Without it no CI
+backlog is recorded, no pipeline address is recognised, nothing asks Woodpecker
 anything, and merge on green resends no webhook.
 
-The engine's day (today's spend, the daily limits, "Focus today", the Spend page's months and the
+The engine's day (today's spend, the daily limits, the Spend page's months and the
 views' `engine_local_day`) is a calendar day in `ENGINE_TIME_ZONE`. At its start the API stores
 the zone in `engine_time_zone` and makes it the database's default `issuemill.time_zone` setting,
 so the views count the same days as the code; `engine_local_day` reads the setting and falls back

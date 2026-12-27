@@ -46,7 +46,7 @@ const openGroupLimits = () =>
 
 /**
  * Wires `/limits` to the projects list (each lead limit, live switch and its runs going, and the
- * engine's own pause, lead ceiling and load limits, each group's daily limit, and who changed each
+ * engine's own pause, lead ceiling and CPU limit, each group's daily limit, and who changed each
  * setting last), read while the page is open and again on every hint that the mirror changed. For
  * an administrator it reads the push state too, on the same hints, and offers a test push
  * ({@link pushesStore}); an operator's page has no Pushes group and never reads it. The

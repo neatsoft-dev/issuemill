@@ -205,13 +205,13 @@ export default {
   "Reason.CEILING_INVALID":
     "Wähle eine ganze Zahl von 0 bis 99; 0 heißt keine Obergrenze. Es wurde nichts gespeichert.",
   "Reason.LOAD_LIMITS_CHANGED":
-    "Die Lastgrenzen haben sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
+    "Die CPU-Grenze hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.LOAD_LIMITS_INVALID":
-    "Wähle ganze Zahlen: CPU-Druck von 0 bis 100, den Rest von 0 bis 99; 0 heißt aus. Es wurde nichts gespeichert.",
+    "Wähle einen ganzzahligen CPU-Druck von 0 bis 100; 0 heißt aus. Es wurde nichts gespeichert.",
   "Reason.PRIORITIES_CHANGED":
     "Die Prioritäten haben sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.PRIORITIES_INVALID":
-    "Nenne jedes Projekt genau einmal, jedes mit einer ganzen Gewichtung von 0 bis 10, setze den Fokus nur auf genannte Projekte, wähle teilen oder strikt und eine längste Wartezeit von 0 bis 48 Stunden. Es wurde nichts gespeichert.",
+    "Nenne jedes Projekt genau einmal, jedes mit einer ganzen Gewichtung von 0 bis 10, und wähle eine längste Wartezeit von 0 bis 48 Stunden. Es wurde nichts gespeichert.",
   "Reason.PROJECT_LIVE_INVALID": "Schalte Live ein oder aus. Es wurde nichts gespeichert.",
   "Reason.PROJECT_CHECKS_INVALID":
     "Nenne höchstens 20 Prüfungen mit Namen von 1 bis 200 Zeichen und wähle, ob das Projekt ohne CI gemergt werden darf. Es wurde nichts gespeichert.",

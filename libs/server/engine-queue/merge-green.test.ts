@@ -12,7 +12,6 @@ import {
   woodpeckerHooksJq,
 } from "./github.ts"
 import { findGatePassed, gatePassedHead } from "./gate-sweep.ts"
-import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
   type CheckRule,
   checksHold,
@@ -4925,42 +4924,6 @@ Deno.test(`red PRs of one project start no more lead runs than its limit`, async
   expect(log[1]).toBe(
     `merge-green: ${second} held: no room for a lead run: rostok has 1 of 1 lead runs`,
   )
-})
-
-Deno.test(`a lead run outside the focus waits while the load leaves room only for the focus`, async () => {
-  const room: LeadRoom = roomOf(9, { headroom: `CI backlog 3 pending over 2`, focus: new Set() })
-  expect(await room.why(`acme/rostok#1`)).toBe(`held for the focus: CI backlog 3 pending over 2`)
-})
-
-Deno.test(`a red PR's lead run waits while its project is held or its issue parked empty`, async () => {
-  // Room for the lead in rostok, so only the hold under test can hold it.
-  const limits = new Map([[`rostok`, 9]])
-  const idle = roomOf(9, {
-    inputs: inputs({ limits, idleHolds: new Map([[`rostok`, HOLD_UNTIL_UNPAUSED]]) }),
-  })
-  expect(await idle.why(`acme/rostok#1`)).toBe(`its project is held until unpaused`)
-  const ended = new Date(ROOM_NOW.getTime() - 60_000)
-  const park = { status: `parked`, startedAt: ended, endedAt: ended, result: {} }
-  const resting = roomOf(9, {
-    inputs: inputs({ limits, endedRuns: new Map([[`acme/rostok#1`, [park]]]) }),
-  })
-  expect(await resting.why(`acme/rostok#1`)).toBe(
-    `parked with nothing done, held until 2026-11-12T05:59:00.000Z`,
-  )
-  expect(await roomOf().why(`acme/rostok#1`)).toBe(null)
-})
-
-Deno.test(`a gate-passed green PR merges while its project is held idle`, async () => {
-  const limits = new Map([[`rostok`, 9]])
-  const room = roomOf(9, {
-    inputs: inputs({ limits, idleHolds: new Map([[`rostok`, HOLD_UNTIL_UNPAUSED]]) }),
-  })
-  // The hold is in force: it would hold a red PR's lead run.
-  expect(await room.why(`acme/rostok#1`)).toBe(`its project is held until unpaused`)
-  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads(), room }
-  const { log, writes } = await run([candidate()], undefined, undefined, fakes)
-  expect(writes).toEqual([mergeOf()])
-  expect(log).toEqual([`merge-green: acme/rostok#5 merged at aaaaaaa`])
 })
 
 Deno.test(`a red PR's lead run waits while its project is stopped, and another project's stop holds nothing`, async () => {

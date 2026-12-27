@@ -13,8 +13,7 @@ import { readRunPools } from "@server/engine-settings/group-pools.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { readDeletedGroupStops, readGroupHolds } from "@server/engine-settings/groups.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
-import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
-import { readOwnIdleHolds } from "./idle-hold.ts"
+import { ENDED_RUNS, type EndedRun } from "./holds.ts"
 import {
   type Inputs,
   loadLimitsOf,
@@ -124,16 +123,14 @@ export async function readOwnCeiling(
 }
 
 /**
- * The own load-hold limits (`engine_load_limits`, docs/engine-queue.md, "Set the load limits"), or
- * the default limits without a row.
+ * The own CPU limit (`engine_load_limits`, docs/engine-queue.md, "Set the CPU limit"), or
+ * the default without a row.
  */
 export async function readOwnLoadLimits(
   sql: postgres.Sql | postgres.TransactionSql,
 ): Promise<LoadLimits> {
   const [row] = await sql<LoadLimits[]>`
-    SELECT pressure, ci, pressure_other AS "pressureOther", ci_other AS "ciOther",
-           finish_cap AS "finishCap"
-      FROM engine_load_limits`
+    SELECT pressure FROM engine_load_limits`
   return row === undefined ? loadLimitsOf(new Map()) : { ...row }
 }
 
@@ -154,36 +151,24 @@ export function readOwnProjects(sql: postgres.Sql | postgres.TransactionSql) {
     ORDER BY p.position NULLS LAST, p.name`
 }
 
-/** What the new engine's own runs give a pass with live projects ({@link withOwnRuns}). */
-export interface OwnRuns {
-  /** Each project's own idle hold (`project_idle_holds`), an ISO time, ended or not. */
-  idleHolds: Map<string, string>
-  /** The live projects' issues' last ended own runs, newest first. */
-  endedRuns: Map<string, EndedRun[]>
-}
-
 /**
- * `inputs` with the `live` projects' idle holds and issues' ended runs taken from `own` only, never
- * from the mirror.
+ * `inputs` with the `live` projects' issues' ended runs taken from `own` only (their last ended own
+ * runs, newest first), never from the mirror.
  */
-export function withOwnRuns(inputs: Inputs, live: ReadonlySet<string>, own: OwnRuns): Inputs {
-  const mirrored = <T>(map: Map<string, T>, key: (k: string) => string) =>
-    [...map].filter(([k]) => !live.has(key(k)))
-  return {
-    ...inputs,
-    idleHolds: new Map([
-      ...mirrored(inputs.idleHolds, (project) => project),
-      ...[...own.idleHolds].filter(([project]) => live.has(project)),
-    ]),
-    endedRuns: new Map([...mirrored(inputs.endedRuns, projectOf), ...own.endedRuns]),
-  }
+export function withOwnRuns(
+  inputs: Inputs,
+  live: ReadonlySet<string>,
+  own: ReadonlyMap<string, EndedRun[]>,
+): Inputs {
+  const mirrored = [...inputs.endedRuns].filter(([issue]) => !live.has(projectOf(issue)))
+  return { ...inputs, endedRuns: new Map([...mirrored, ...own]) }
 }
 
-/** The new engine's own runs for the `live` projects, read in the tick's start reads. */
+/** The `live` projects' issues' last ended own runs, newest first, read in the tick's start reads. */
 export async function readOwnRuns(
   tx: postgres.Sql | postgres.TransactionSql,
   live: ReadonlySet<string>,
-): Promise<OwnRuns> {
+): Promise<Map<string, EndedRun[]>> {
   const ended = await tx<
     { issue: string; status: RunStatus; startedAt: Date; endedAt: Date | null; result: unknown }[]
   >`
@@ -191,12 +176,12 @@ export async function readOwnRuns(
       SELECT *, row_number() OVER (PARTITION BY issue ORDER BY started_at DESC, id DESC) AS n
         FROM runs WHERE issue IS NOT NULL AND status <> ${RunStatus.Running}
          AND split_part(split_part(issue, '#', 1), '/', 2) = ANY(${[...live]}::text[])) r
-     WHERE n <= ${EMPTY_PARK_RUNS} ORDER BY issue, n`
+     WHERE n <= ${ENDED_RUNS} ORDER BY issue, n`
   const endedRuns = new Map<string, EndedRun[]>()
   for (const { issue, status, ...run } of ended) {
     endedRuns.set(issue, [...endedRuns.get(issue) ?? [], { ...run, status: STATUS_NAMES[status] }])
   }
-  return { idleHolds: await readOwnIdleHolds(tx), endedRuns }
+  return endedRuns
 }
 
 /**
@@ -237,14 +222,12 @@ export async function readOwnAccountHolds(
 
 /**
  * `mirrored` with the pause, lead limits, project stops (a deleted group's projects among them),
- * focus (in the priorities' order),
- * "Focus today" replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
+ * focus (in the priorities' order) replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
  * group's daily limit or its group's deletion (`readGroupHolds`) added, read
- * in the tick's start reads along with the ceiling and load limits. A newer planning
+ * in the tick's start reads along with the ceiling and CPU limit. A newer planning
  * input supersedes the imported one and replaces the order once a planning run's answer gave
  * one (`apply-plan.ts`). The ranking (`standings.ts`) reads the same priorities.
- * The `live` projects' idle holds, empty-park
- * rests read the own runs too ({@link withOwnRuns}).
+ * The `live` projects' ended runs are their own ones ({@link withOwnRuns}).
  */
 export async function ownInputs(
   tx: postgres.Sql | postgres.TransactionSql,
@@ -265,14 +248,12 @@ export async function ownInputs(
       return account === null ? [] : [[p.repo, account] as const]
     }),
   )
-  const priorities = await readPriorities(tx, now)
+  const priorities = await readPriorities(tx)
   const byName = new Map(projects.map((p) => [p.name, p]))
   // The priorities list projects known only from runs, the queue or a lead limit too; without a
   // registration they have no repository, so they cannot be queued.
-  const queued = (names: readonly string[]) => names.filter((name) => byName.has(name))
-  const focus = queued(priorities.order).filter((name) => byName.get(name)!.leads > 0)
-    .map((name) => byName.get(name)!.repo)
-  const focusToday = queued(priorities.focus).map((name) => byName.get(name)!.repo)
+  const focus = priorities.order.flatMap((name) => byName.get(name) ?? [])
+    .filter((project) => project.leads > 0).map((project) => project.repo)
   const planning = await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM initial_planning`
   const { orders, planInputs } = planningOf(new Map(planning.map((r) => [r.key, r.value])), focus)
@@ -305,7 +286,6 @@ export async function ownInputs(
       accountHolds,
       groupHolds: await readGroupHolds(tx, now),
       focus,
-      focusToday,
       ranking: await readRanking(tx, priorities, now, accounts),
     },
     live,

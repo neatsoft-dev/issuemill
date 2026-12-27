@@ -9,7 +9,7 @@
 import type postgres from "postgres"
 import { PAUSE_SET_EVENT, type PauseChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { liftIdleHolds, readActivePause } from "@server/engine-queue/+lib.ts"
+import { readActivePause } from "@server/engine-queue/+lib.ts"
 import type { AccountPause } from "./account-pause.ts"
 import type { ProjectActor } from "./add-project.ts"
 
@@ -34,8 +34,7 @@ const iso = (date: Date | null) => date?.toISOString() ?? null
  * not the expected one any more is `changed` with the reason now; the reason and the end it has
  * already are `unchanged`. Neither
  * writes anything, so a retried set logs once. Two sets take one lock, so the second reads the
- * first's reason. `value` must be a valid reason already, and `until` is ignored on a resume. A
- * resume also ends every idle hold (`liftIdleHolds`), even when nothing was paused.
+ * first's reason. `value` must be a valid reason already, and `until` is ignored on a resume.
  */
 export async function setPause(
   sql: postgres.Sql,
@@ -55,8 +54,6 @@ export async function setPause(
       current !== (expected?.reason ?? null) ||
       active?.until?.getTime() !== expected?.until?.getTime()
     ) return { outcome: `changed`, current }
-    // A resume ends every idle hold too, as the old `unpause`, even when nothing was paused.
-    if (value === null) await liftIdleHolds(db, at)
     const oldUntil = iso(active?.until ?? null)
     const newUntil = value === null ? null : iso(until)
     const change = { reason: value, previous: current, until: newUntil }

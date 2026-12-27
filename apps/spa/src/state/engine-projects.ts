@@ -26,7 +26,7 @@ import { selectionStore } from "./selection.ts"
 export const ENGINE_PROJECTS_PATH = `/api/engine/projects`
 
 /**
- * The engine-wide part of the read: its own pause, the lead ceiling and the load limits, which
+ * The engine-wide part of the read: its own pause, the lead ceiling and the CPU limit, which
  * Limits sets, the priorities, which Priorities sets, and the planning orders it shows (the last
  * three absent from an older server).
  */

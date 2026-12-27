@@ -51,7 +51,7 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * counted in code, since a run's project comes from its issue and folder, and a session's from its
  * folder slug and the project names. Each row also says whether the project is live
  * ({@link liveProjects}), and the list carries the engine's own pause and its end ({@link readActivePause}), the
- * lead ceiling ({@link readCeiling}), the load limits in force ({@link readLoadLimits}) and the
+ * lead ceiling ({@link readCeiling}), the CPU limit in force ({@link readLoadLimits}) and the
  * priorities in force ({@link readPriorities}) with each repository's newest planning order
  * ({@link readPlanOrders}): the
  * values the Limits and Priorities pages' sets compare `expected` with, who changed each Limits setting last ({@link readSettingChanges}), and every account
@@ -62,7 +62,7 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * ({@link readGroupLimits}). The priorities list the projects of every group `choices` sees
  * ({@link viewPriorities}), the ones the Priorities page sets, with the host-wide mode and longest
  * wait. The planning orders and the lead limit and live changes are cut to the same projects; the
- * pause, the ceiling, the load limits and who changed them are the host's, for all.
+ * pause, the ceiling, the CPU limit and who changed them are the host's, for all.
  */
 export async function readProjectList(
   sql: postgres.Sql,
@@ -104,7 +104,7 @@ export async function readProjectList(
       group: owners.get(name)?.group ?? null,
     }))
     const pause = await readActivePause(db, now)
-    const priorities = await readPriorities(db, now)
+    const priorities = await readPriorities(db)
     const sees = (name: string) => inScope(choices, owners.get(name)?.group.id ?? null)
     return {
       projects,

@@ -167,9 +167,6 @@ async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): P
     await say(take, `Why this issue? Its project is first on your list`)
     await pointAt(page, p, page.locator(PRIORITY_ROW).first(), 90)
     await pause(1600)
-    await say(take, `It is also today's focus, so its issues go first`)
-    await pointAt(page, p, page.locator(`#priorities-focus-shop`), 20)
-    await pause(1600)
     await take.readPrevious(LINGER_S)
     take.end()
 

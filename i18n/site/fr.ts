@@ -538,7 +538,7 @@ export default {
   "Dev.queueBlocked":
     "Une issue que GitHub montre comme bloquée par une issue ouverte attend. Elle revient dans la file dès que ses bloqueurs sont fermés.",
   "Dev.queueProjects":
-    "Entre les projets, c’est le code qui décide quelle issue passe ensuite, d’après vos réglages dans Priorités. Un projet resté sans exécution plus longtemps que votre attente maximale passe en premier. Viennent ensuite les projets sur lesquels vous vous concentrez aujourd’hui. Après cela, le mode partage donne à chaque projet des exécutions selon son poids sur les dernières 24 heures, et le mode strict suit votre ordre.",
+    "Entre les projets, c’est le code qui décide quelle issue passe ensuite, d’après vos réglages dans Priorités. Un projet resté sans exécution plus longtemps que votre attente maximale passe en premier. Ensuite, chaque projet reçoit des exécutions selon son poids sur les dernières 24 heures, et votre ordre départage les égalités.",
   "Dev.runsTitle": "Une exécution lead par issue, dans son propre worktree",
   "Dev.runsLead":
     "Chaque issue reçoit une exécution lead : Claude Code en mode headless avec un brief écrit, dans son propre git worktree et sur sa propre branche. Le lead ouvre la pull request et corrige ce qui échoue.",
@@ -887,19 +887,19 @@ export default {
     "C’est du code, pas un modèle d’IA, qui décide quelle <issue>issue GitHub</issue> vient ensuite : d’après ses labels, le milestone dont elle fait partie et les issues qui la bloquent. Une seule <run>exécution</run> à la fois travaille sur une issue.",
   "HiwQueue.seeTitle": "Ce que vous voyez",
   "HiwQueue.see1":
-    "La page Priorités du tableau de bord règle la façon dont vos projets se partagent le travail. Chaque projet reçoit un poids de 0 à 10, et vous pouvez en marquer un « Focus du jour » pour le faire passer en premier. Vous choisissez aussi l’attente maximale d’un projet avant son tour : six heures si vous ne changez rien.",
+    "La page Priorités du tableau de bord règle la façon dont vos projets se partagent le travail. Chaque projet reçoit un poids de 0 à 10. Vous choisissez aussi l’attente maximale d’un projet avant son tour : six heures si vous ne changez rien.",
   "HiwQueue.see2":
-    "Dans la section Partage de la même page, vous choisissez entre deux modes. Le mode partage répartit les exécutions disponibles selon le poids de chaque projet, sur les dernières 24 heures. Le mode strict les attribue dans l’ordre que vous avez fixé.",
+    "Les exécutions disponibles sont réparties selon le poids de chaque projet, sur les dernières 24 heures : un projet au poids double reçoit environ deux fois plus de temps. L’ordre fixé sur la même page départage les égalités.",
   "HiwQueue.decidesTitle": "Comment il décide",
   "HiwQueue.decides1":
     "Dans un projet, le travail critique passe d’abord. Viennent ensuite les issues du milestone le plus proche de son échéance, puis le reste du backlog, dans l’ordre fixé par la dernière exécution de planification. Les correctifs des outils qu’utilisent les agents prennent les places d’exécution que le milestone laisse libres, et passent avant lui quand il en a besoin d’abord.",
   "HiwQueue.decides2":
-    "Entre projets, celui qui a attendu plus longtemps que l’attente maximale fixée passe d’abord, puis celui marqué Focus du jour. Ensuite, en mode partage, vient le projet qui a eu le moins d’heures d’exécution pour son poids ; quand deux sont proches, le <pace>rythme hebdomadaire</pace> de leurs comptes les départage. En mode strict, c’est l’ordre que vous avez fixé qui décide.",
+    "Entre projets, celui qui a attendu plus longtemps que l’attente maximale fixée passe d’abord. Vient ensuite le projet qui a eu le moins d’heures d’exécution pour son poids. Quand deux sont proches, le <pace>rythme hebdomadaire</pace> de leurs comptes les départage, puis l’ordre que vous avez fixé.",
   "HiwQueue.decides3":
     "Une issue que GitHub affiche comme bloquée par une autre issue ouverte attend. Dès que tous ses bloqueurs sont fermés, elle revient seule dans la file.",
   "HiwQueue.notTitle": "Ce qu’il ne fait pas",
   "HiwQueue.not1":
-    "Il ne lance jamais une seconde exécution sur une issue qui en a déjà une. Il ne lance rien de nouveau tant que votre <server>serveur</server> est chargé : au-dessus de 40 % de pression CPU, ou avec plus de quatre pipelines de tests en attente.",
+    "Il ne lance jamais une seconde exécution sur une issue qui en a déjà une. Il ne lance rien de nouveau tant que votre <server>serveur</server> est chargé, au-dessus de 40 % de pression CPU. Les réparations et le travail déjà commencé continuent.",
   "HiwQueue.not2":
     "Il ne prend pas de travail venant d’inconnus. Une issue écrite par quelqu’un d’autre vous attend sous « Vous attend » au lieu d’entrer dans la file.",
   "HiwQueue.exampleTitle": "En usage réel",

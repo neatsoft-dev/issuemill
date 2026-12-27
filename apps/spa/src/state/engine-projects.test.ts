@@ -63,10 +63,10 @@ describe(`engine projects store`, () => {
     expect(data.engine.value).toBeNull()
   })
 
-  it(`keeps the load limits from a read, none from an older server, and forgets them on reset`, async () => {
+  it(`keeps the CPU limit from a read, none from an older server, and forgets them on reset`, async () => {
     const { data, pending } = store()
     data.open()
-    const loadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+    const loadLimits = { pressure: 40 }
     pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0, loadLimits })
     await tick()
     expect(data.engine.value?.loadLimits).toEqual(loadLimits)

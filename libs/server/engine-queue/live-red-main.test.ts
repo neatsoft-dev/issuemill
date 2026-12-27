@@ -11,7 +11,6 @@ import {
   FIX_LABELS,
   type LiveRedDeps,
   liveRedMains,
-  loadOnly,
   namingIssue,
   namingPull,
   readMain,
@@ -104,8 +103,6 @@ function setup(
   over: {
     paused?: string | null
     ci?: LiveRedDeps[`ci`]
-    pending?: number | null
-    limit?: number
     github?: Partial<LiveRedDeps[`github`]>
     ended?: string[]
     failed?: FailedCheck[]
@@ -128,8 +125,6 @@ function setup(
         github: { ...ghCli(fake.exec), ...over.github },
         store,
         ci: over.ci ?? null,
-        ciPending: () => Promise.resolve(over.pending ?? null),
-        ciLimit: () => Promise.resolve(over.limit ?? 4),
         now: () => NOW,
         // A dependency the step no longer has: a pass that still reached for it would record it.
         push(push: Push) {
@@ -686,42 +681,6 @@ Deno.test(`an unread fix issue on a red main files nothing this pass`, async () 
 
 const reading = (fault: LogReading[`fault`], tests: string[] = []): LogReading => ({ fault, tests })
 
-Deno.test(`a red main only on step timeouts with the CI backlog over its limit is load`, () => {
-  expect(loadOnly([reading(`timeout`), reading(`timeout`)], 5, 4)).toEqual([`timeout`])
-})
-
-Deno.test(`a red main only on step timeouts with the CI backlog at or under its limit is no load`, () => {
-  expect(loadOnly([reading(`timeout`)], 3, 4)).toBeNull()
-  expect(loadOnly([reading(`timeout`)], 4, 4)).toBeNull()
-})
-
-Deno.test(`a red main only on browser load faults over the backlog limit is load`, () => {
-  expect(loadOnly([reading(`load`)], 5, 4)).toEqual([`load`])
-  expect(loadOnly([reading(`load`), reading(`timeout`)], 5, 4)).toEqual([`load`, `timeout`])
-})
-
-Deno.test(`a red main on a hung browser check is no load, so it files`, () => {
-  expect(loadOnly([{ ...reading(`load`), hung: [`PageHero: axe`] }], 5, 4)).toBeNull()
-})
-
-Deno.test(`a red main only on Lighthouse scores or missed clocks over the backlog limit is load`, () => {
-  expect(loadOnly([reading(`lighthouse`)], 5, 4)).toEqual([`lighthouse`])
-  expect(loadOnly([reading(`timing`), reading(`timeout`)], 5, 4)).toEqual([`timing`, `timeout`])
-})
-
-Deno.test(`a timeout beside a real failure, or a network fault, is no load`, () => {
-  expect(loadOnly([reading(`timeout`), reading(null, [`a spec`])], 5, 4)).toBeNull()
-  expect(loadOnly([reading(`network`)], 5, 4)).toBeNull()
-  expect(loadOnly([reading(`registry`)], 5, 4)).toBeNull()
-})
-
-Deno.test(`an unread backlog, a backlog limit that is off, or unread logs are no load`, () => {
-  expect(loadOnly([reading(`timeout`)], null, 4)).toBeNull()
-  expect(loadOnly([reading(`timeout`)], 99, 0)).toBeNull()
-  expect(loadOnly(null, 5, 4)).toBeNull()
-  expect(loadOnly([], 5, 4)).toBeNull()
-})
-
 Deno.test(`the failing tests are every step's, once each, only when every step names one`, () => {
   expect(failingTestsOf([reading(null, [`a`, `b`]), reading(`timeout`, [`b`])])).toEqual([`a`, `b`])
   expect(failingTestsOf([reading(null, [`a`]), reading(null)])).toEqual([])
@@ -844,47 +803,19 @@ function fakeCi(logs: (string[] | null)[], readable = true) {
   return { ci, reads }
 }
 
-Deno.test(`a new red main only on timeouts under CI load claims, files and pushes nothing`, async () => {
-  const { ci, reads } = fakeCi([TIMEOUT_LOG, TIMEOUT_LOG])
-  const s = setup(RED_MAIN, [], { ci, pending: 5, limit: 4 })
-  await s.pass()
-  expect(s.store.rows.size).toBe(0)
-  expect(writes(s.fake)).toEqual([])
-  expect(s.pushes).toEqual([])
-  expect(reads).toEqual([`pipeline 19/1203`, `log 1`, `log 2`])
-  expect(s.log).toEqual([
-    `red-main: main of ${REPO} red at aaaaaaa only on load faults (timeout) with CI backlog 5 over 4; read again next pass`,
-  ])
-})
-
-Deno.test(`a new red main only on timeouts with the CI backlog under its limit still files`, async () => {
-  const s = setup(RED_MAIN, [], { ci: fakeCi([TIMEOUT_LOG]).ci, pending: 3, limit: 4 })
-  await s.pass()
-  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
-  expect(writes(s.fake).length).toBe(1)
-  expect(s.pushes).toEqual([])
-})
-
-Deno.test(`a new red main under load whose pipeline or log cannot be read files as before`, async () => {
+Deno.test(`a new red main whose pipeline or log cannot be read still files`, async () => {
   for (const { ci } of [fakeCi([TIMEOUT_LOG], false), fakeCi([TIMEOUT_LOG, null]), fakeCi([])]) {
-    const s = setup(RED_MAIN, [], { ci, pending: 5, limit: 4 })
+    const s = setup(RED_MAIN, [], { ci })
     await s.pass()
     expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
     expect(s.pushes).toEqual([])
   }
   const other = fakeCi([TIMEOUT_LOG])
   const actions = `https://github.com/${REPO}/actions/runs/7/job/8`
-  const s = setup([redCommit(RED_SHA, actions)], [], { ci: other.ci, pending: 5, limit: 4 })
+  const s = setup([redCommit(RED_SHA, actions)], [], { ci: other.ci })
   await s.pass()
   expect(other.reads).toEqual([])
   expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
-})
-
-Deno.test(`a recorded red streak with no fix issue files one under load, the load check off`, async () => {
-  const s = setup(RED_MAIN, [row()], { ci: fakeCi([TIMEOUT_LOG]).ci, pending: 5, limit: 4 })
-  await s.pass()
-  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
-  expect(writes(s.fake).length).toBe(1)
 })
 
 Deno.test(`a red main whose failing tests the owner's open issue names adopts it, filing none`, async () => {
@@ -1526,7 +1457,7 @@ Deno.test(`a failed push and an older failed cron file one issue and both pipeli
   const cron = cronRed()
   cron.contexts[1].targetUrl = CRON_URL
   const { ci, reads } = fakeCi([failLog(...TESTS)])
-  const s = setup([push, cron], [], { ci, pending: 5, limit: 4 })
+  const s = setup([push, cron], [], { ci })
   await s.pass()
   expect(writes(s.fake).length).toBe(1)
   expect(writes(s.fake)[0][6]).toBe(`Red main: ${PUSH}, ${CRON_CI} failed on main at 2222222`)
@@ -1591,14 +1522,12 @@ Deno.test(`the red run starts at the oldest commit where a failing check was red
     .toEqual([RED_SHA, OLDER_RED, [B]])
 })
 
-Deno.test(`a failed check with no pipeline link leaves the load check unread and files`, async () => {
+Deno.test(`a failed check with no pipeline link reads no log and files`, async () => {
   const cron = cronRed()
   cron.contexts[1].targetUrl = null
   const { ci, reads } = fakeCi([TIMEOUT_LOG])
   const s = setup([checked(B, `FAILURE`, [PUSH, `FAILURE`]), cron], [], {
     ci,
-    pending: 5,
-    limit: 4,
   })
   await s.pass()
   expect(writes(s.fake).length).toBe(1)

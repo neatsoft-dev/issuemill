@@ -15,6 +15,8 @@ export interface Slot {
   issue: string | null
   exclusive: boolean
   source: string
+  /** Whether it continues a parked run, which goes before every queued item. */
+  continues?: true
 }
 
 /** Why a run had no lead slot, when a decision's reason says so: see {@link noSlotIn}. */
@@ -121,13 +123,14 @@ export function noLeadRoom(
   )
   // spy4x/issuemill#2227: a waiting one that is not running does not hold what it waits on, which
   // otherwise never starts. Then one that never started does not hold it either, as it may itself
-  // be held by the waiting one.
+  // be held by the waiting one. Nor does it hold a parked run's continuation, which goes first.
   const waiters = others.filter((h) =>
     h.status === QueueStatus.Waiting && !isRunning(h) && slot.issue !== null &&
     waitChain(h, rows).has(slot.issue.toLowerCase())
   )
   const holders = others.filter((h) =>
-    !waiters.includes(h) && (isStarted(h) || !slot.exclusive && waiters.length === 0)
+    !waiters.includes(h) &&
+    (isStarted(h) || !slot.exclusive && !slot.continues && waiters.length === 0)
   ).sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
   if (holders.length > 0) {
     return {

@@ -1,7 +1,8 @@
 /**
  * The Priorities page, `PrioritiesScreen`, in a happy-dom page over the real draft functions: the
- * rows' Move menu, "was N", the footer's count with Discard and Save, the switches, the weights, the share mode and the longest wait, a pending save, the notice after a 409, a refusal, and the
- * loading, error, empty and one-project states.
+ * rows' Move menu, "was N", the footer's count with Discard and Save, the weights and the longest
+ * wait, a pending save, the notice after a 409, a refusal, and the loading, error, empty and
+ * one-project states.
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
@@ -10,9 +11,8 @@ import { render } from "preact"
 import { useState } from "preact/hooks"
 import { act } from "preact/test-utils"
 import type { Priorities } from "@domain/engine"
-import { draftOf, focusDraft, moveDraft, unsavedChanges, weightDraft } from "./priorities-draft.ts"
+import { draftOf, moveDraft, unsavedChanges, weightDraft } from "./priorities-draft.ts"
 import {
-  focusId,
   PrioritiesScreen,
   type PrioritiesScreenProps,
   WAIT_ID,
@@ -35,8 +35,6 @@ const COPY_AT = `2026-11-29T07:00:00.000Z`
 const SAVED: Priorities = {
   order: [`ringmaster-next`, `seed`, `shop`],
   weights: { "ringmaster-next": 1, seed: 1, shop: 1 },
-  focus: [`ringmaster-next`],
-  mode: `share`,
   waitHours: 6,
 }
 
@@ -95,9 +93,7 @@ function Harness(
       onRetry={() => {}}
       online
       onMove={(from, to) => setDraft((now) => moveDraft(now, from, to))}
-      onFocus={(name, on) => setDraft((now) => focusDraft(now, name, on))}
       onWeight={(name, weight) => setDraft((now) => weightDraft(now, name, weight))}
-      onMode={(mode) => setDraft((now) => ({ ...now, mode }))}
       onWait={(waitHours) => setDraft((now) => ({ ...now, waitHours }))}
       onDiscard={() => setDraft(draftOf(saved))}
       onSave={() => {}}
@@ -184,17 +180,6 @@ describe(`PrioritiesScreen`, () => {
     expect(was()).toEqual([])
   })
 
-  it(`counts a flipped switch, and is clean when it is flipped back`, async () => {
-    await show()
-    const focus = byId(focusId(`seed`))
-    expect(focus?.getAttribute(`aria-label`)).toBe(`Focus today: seed`)
-    await click(focus)
-    expect(byId(focusId(`seed`))?.getAttribute(`aria-checked`)).toBe(`true`)
-    expect(unsaved()).toBe(`1 unsaved change`)
-    await click(byId(focusId(`seed`)))
-    expect(footer()).toBe(false)
-  })
-
   it(`counts a weight raised from 1 to 3 by the keyboard as one change, and marks it "weight was 1"`, async () => {
     await show()
     const weight = byId(weightId(`seed`))
@@ -222,19 +207,6 @@ describe(`PrioritiesScreen`, () => {
     expect(was()).toContain(`was 3 · weight was 1`)
   })
 
-  it(`counts the share mode switched to strict, and shows the strict hint tied to the control`, async () => {
-    await show()
-    const group = $(`[role="radiogroup"]`)
-    expect(group?.getAttribute(`aria-label`)).toBe(`Share mode`)
-    const hint = $(`[data-e2e="priorities-mode-hint"]`)
-    expect(group?.getAttribute(`aria-describedby`)).toBe(hint?.id ?? `no hint`)
-    expect(hint?.textContent).toContain(`split by weight`)
-    const strict = all(`[role="radio"]`).find((radio) => radio.textContent === `Strict`) ?? null
-    await click(strict)
-    expect(unsaved()).toBe(`1 unsaved change`)
-    expect($(`[data-e2e="priorities-mode-hint"]`)?.textContent).toContain(`go by the order`)
-  })
-
   it(`counts the longest wait set from off to 6 hours, and says what 6 hours does`, async () => {
     await show({ saved: { ...SAVED, waitHours: 0 } })
     const wait = byId(WAIT_ID)
@@ -247,7 +219,7 @@ describe(`PrioritiesScreen`, () => {
     expect($(`[data-e2e="priorities-wait-hint"]`)?.textContent).toContain(`in 6 hours`)
   })
 
-  it(`gives each row four Tab stops, handle, weight, switch and menu, and the settings before the footer`, async () => {
+  it(`gives each row three Tab stops, handle, weight and menu, and the longest wait before the footer`, async () => {
     await show()
     await move(`seed`, `up`)
     const stops = all(`[tabindex="0"], button:not([tabindex="-1"]), [role="switch"]`)
@@ -255,23 +227,20 @@ describe(`PrioritiesScreen`, () => {
     expect(row.map((stop) => stop.getAttribute(`aria-label`))).toEqual([
       `Reorder seed`,
       `Weight: seed`,
-      `Focus today: seed`,
       `Move seed`,
     ])
     // The menu is a row's one move control.
     const moves = [...rowOf(`seed`)!.querySelectorAll(`button[aria-label^="Move "]`)]
     expect(moves.map((button) => button.getAttribute(`aria-label`))).toEqual([`Move seed`])
     const at = (element: HTMLElement | null) => element ? stops.indexOf(element) : -1
-    const strict = at($(`[role="radio"][aria-checked="true"]`))
-    expect(strict > at(byId(focusId(`shop`)))).toBe(true)
-    expect(at(byId(WAIT_ID)) > strict).toBe(true)
+    expect(at(byId(WAIT_ID)) > at(byId(weightId(`shop`)))).toBe(true)
     expect(at($(`[data-e2e="priorities-discard"]`)) > at(byId(WAIT_ID))).toBe(true)
   })
 
   it(`counts two changes in the plural, and Discard puts the saved priorities back`, async () => {
     await show()
     await move(`shop`, `up`)
-    await click(byId(focusId(`seed`)))
+    await press(byId(weightId(`seed`)), `3`)
     expect(unsaved()).toBe(`2 unsaved changes`)
     await click($(`[data-e2e="priorities-discard"]`))
     expect(names()).toEqual([`ringmaster-next`, `seed`, `shop`])
@@ -327,13 +296,13 @@ describe(`PrioritiesScreen`, () => {
   })
 
   it(`with one project shows no move control`, async () => {
-    await show({ saved: { ...SAVED, order: [`seed`], weights: { seed: 1 }, focus: [] } })
+    await show({ saved: { ...SAVED, order: [`seed`], weights: { seed: 1 } } })
     expect(names()).toEqual([`seed`])
     expect(all(`[data-e2e="priorities-list"] button[aria-label^="Move "]`)).toHaveLength(0)
   })
 
   it(`with no projects shows how to add the first one`, async () => {
-    await show({ saved: { ...SAVED, order: [], weights: {}, focus: [] } })
+    await show({ saved: { ...SAVED, order: [], weights: {} } })
     const link = $(`[data-e2e="priorities-empty"] a`)
     expect(link?.getAttribute(`href`)).toBe(`/projects/new`)
     expect(link?.textContent).toBe(`Add project`)
@@ -491,10 +460,10 @@ describe(`PrioritiesScreen in Russian`, () => {
     )
   }
 
-  it(`shows the title, a row's switch name and the plans' heading in Russian`, async () => {
+  it(`shows the title, a row's weight name and the plans' heading in Russian`, async () => {
     await showRu({ plans: [] })
     expect($(`[data-e2e="page-title"]`)?.textContent).toBe(`Приоритеты`)
-    expect(byId(focusId(`seed`))?.getAttribute(`aria-label`)).toBe(`Фокус на сегодня: seed`)
+    expect(byId(weightId(`seed`))?.getAttribute(`aria-label`)).toBe(`Вес: seed`)
     expect($(`[data-e2e="priorities-plans"] h2`)?.textContent).toBe(`Порядок из планирования`)
   })
 

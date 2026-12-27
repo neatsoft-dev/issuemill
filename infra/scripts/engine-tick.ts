@@ -66,8 +66,6 @@ export const hostSignals = (): LoadSignals =>
     readText: (path) => runtimeFileSystem.readText(path),
     fetch: (input, init) => fetch(input, init),
     accountsFile: accountsFile(processEnv),
-    // `gh` exits non-zero when GitHub cannot find one repository, with the others still printed.
-    gh: async (args, signal) => (await runCommand([`gh`, ...args], { signal })).stdout,
   })
 
 /** This host's files, `fetch` and account tokens file, for the reads of JSR and Woodpecker. */

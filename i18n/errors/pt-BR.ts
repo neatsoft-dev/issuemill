@@ -193,13 +193,13 @@ export default {
     "O teto de execuções principais mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.CEILING_INVALID": "Escolha um número inteiro de 0 a 99; 0 é sem teto. Nada foi salvo.",
   "Reason.LOAD_LIMITS_CHANGED":
-    "Os limites de carga mudaram desde que você abriu esta página. Nada foi salvo.",
+    "O limite de CPU mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.LOAD_LIMITS_INVALID":
-    "Escolha números inteiros: pressão de CPU de 0 a 100 e o resto de 0 a 99; 0 é desligado. Nada foi salvo.",
+    "Escolha uma pressão de CPU inteira de 0 a 100; 0 é desligado. Nada foi salvo.",
   "Reason.PRIORITIES_CHANGED":
     "As prioridades mudaram desde que você abriu esta página. Nada foi salvo.",
   "Reason.PRIORITIES_INVALID":
-    "Liste cada projeto uma vez, cada um com um peso inteiro de 0 a 10, ative o foco só em projetos da lista, escolha dividir ou estrito e uma espera máxima de 0 a 48 horas. Nada foi salvo.",
+    "Liste cada projeto uma vez, cada um com um peso inteiro de 0 a 10, e escolha uma espera máxima de 0 a 48 horas. Nada foi salvo.",
   "Reason.PROJECT_LIVE_INVALID": "Ative ou desative Live. Nada foi salvo.",
   "Reason.PROJECT_CHECKS_INVALID":
     "Liste no máximo 20 nomes de verificação, de 1 a 200 caracteres cada, e escolha se o projeto pode fazer merge sem CI. Nada foi salvo.",

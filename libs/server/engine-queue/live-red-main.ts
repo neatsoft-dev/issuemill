@@ -8,8 +8,8 @@
  * Merge on green (`merge-green.ts`) reads main's commits itself and holds while the newest finished
  * one is red; the row names the fix issue whose PR may pass. {@link livePlan} decides, {@link liveRedMains} acts. Every step is safe to
  * repeat: the row is claimed first, and an open fix issue is adopted before one is filed. A red
- * main only on CI load ({@link loadOnly}), one whose failing tests the owner's open issue or
- * just-merged PR names ({@link namingIssue}, {@link namingPull}), and one whose pipeline a fix issue
+ * main whose failing tests the owner's open issue or
+ * just-merged PR names ({@link namingIssue}, {@link namingPull}) and one whose pipeline a fix issue
  * closed in the last 24 hours already names ({@link coveringIssue}) file no issue; that closed issue
  * is read by number from recent streaks first, then searched for. Outcomes are log lines; nothing
  * throws out of a pass.
@@ -21,7 +21,6 @@ import type postgres from "postgres"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { install } from "@server/engine-settings/install.ts"
 import {
-  type CiFault,
   type CiPipelines,
   classifyLog,
   type LogReading,
@@ -38,7 +37,6 @@ import {
   RED_CHECK,
   type Texted,
 } from "./github.ts"
-import type { LoadSignals } from "./load-hold.ts"
 import {
   canceled,
   deciding,
@@ -48,7 +46,7 @@ import {
   STOPPED,
   UNFINISHED,
 } from "./merge-green.ts"
-import { readOwnLoadLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
+import { readOwnPause, readOwnProjects } from "./own-settings.ts"
 import type { RedMain } from "./red-main.ts"
 import { liveProjects } from "./store.ts"
 import { pipelineUrl } from "./wakes.ts"
@@ -282,12 +280,6 @@ export function livePlan(call: MainCall, row: LiveRow | null, fix: FixState): Li
   }
 }
 
-/**
- * The faults CI load causes: a step out of time, a missed Lighthouse score, a missed clock, a
- * browser that did not answer.
- */
-export const LOAD_FAULTS: readonly CiFault[] = [`timeout`, `lighthouse`, `timing`, `load`]
-
 /** The most failing tests compared with issues and PRs; more files a fix issue. */
 export const MAX_FIX_TESTS = 10
 
@@ -296,24 +288,6 @@ export const FIXED_WITHIN_MS = 24 * 60 * 60 * 1000
 
 /** One log reading per failed step of a red main's pipeline, or `null` when any was not read. */
 export type Readings = LogReading[] | null
-
-/**
- * The load faults of `readings` when the CI backlog is over its limit (0 is off) and every failed
- * step ended on one, so the red main is load, not a bug; else `null`. An unread backlog or log,
- * or no failed step, is `null`. Pure.
- */
-export function loadOnly(
-  readings: Readings,
-  backlog: number | null,
-  limit: number,
-): CiFault[] | null {
-  if (limit <= 0 || backlog === null || backlog <= limit) return null
-  if (!readings || readings.length === 0) return null
-  // A hung check may be main's own bug, and there is no PR to compare it with.
-  const faults = readings.map((reading) => reading.hung ? null : reading.fault)
-  if (!faults.every((fault) => fault !== null && LOAD_FAULTS.includes(fault))) return null
-  return [...new Set(faults as CiFault[])]
-}
 
 /**
  * The failing tests `readings` name, as untrusted text, when every failed step names at least one
@@ -476,10 +450,6 @@ export interface LiveRedDeps {
   repos(): Promise<string[]>
   /** The failed pipeline's reads; `null` reads no log, so every red main files. */
   ci: Pick<CiPipelines, `pipeline` | `stepLog`> | null
-  /** The CI workflows waiting for an agent, `null` when unread. */
-  ciPending(): Promise<number | null>
-  /** The CI backlog limit of the load hold, 0 when off. */
-  ciLimit(): Promise<number>
   /** Now, in epoch milliseconds. */
   now(): number
   log(line: string): void
@@ -492,15 +462,14 @@ export async function liveRepos(sql: postgres.Sql): Promise<string[]> {
 }
 
 /**
- * The deps on this host's Postgres, through `github`. Without `ci` no log is read and
- * without `signals` the CI backlog is unread, so both skips stay off and every red main files.
+ * The deps on this host's Postgres, through `github`. Without `ci` no log is read, so
+ * every red main files.
  */
 export function hostLiveRedDeps(
   sql: postgres.Sql,
   github: LiveRedDeps[`github`],
   log: (line: string) => void,
   ci: LiveRedDeps[`ci`] = null,
-  signals: Pick<LoadSignals, `ciPending`> | null = null,
 ): LiveRedDeps {
   return {
     github,
@@ -508,8 +477,6 @@ export function hostLiveRedDeps(
     paused: () => readOwnPause(sql),
     repos: () => liveRepos(sql),
     ci,
-    ciPending: () => signals ? signals.ciPending() : Promise.resolve(null),
-    ciLimit: async () => (await readOwnLoadLimits(sql)).ci,
     now: () => Date.now(),
     log,
   }
@@ -791,18 +758,6 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
   let read: Promise<Readings> | undefined
   const readings = () => read ??= readFailed(red, deps.ci)
   if (plan.claim) {
-    const limit = await deps.ciLimit().catch(() => 0)
-    const backlog = limit > 0 ? await deps.ciPending().catch(() => null) : null
-    const faults = backlog !== null && backlog > limit
-      ? loadOnly(await readings(), backlog, limit)
-      : null
-    if (faults) {
-      return log(
-        `main of ${repo} red at ${short(red.commit)} only on load faults (${
-          faults.join(`, `)
-        }) with CI backlog ${backlog} over ${limit}; read again next pass`,
-      )
-    }
     await deps.store.claim({ repo, pipeline: red.pipeline, issue: null }, red.checks)
     log(`main of ${repo} is red at ${short(red.commit)} (${pipelineText(red)})`)
   }

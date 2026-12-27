@@ -2,11 +2,10 @@
  * The dispatcher's trouble pushes (docs/engine-queue.md, "Trouble pushes"), ported from the old
  * engine's `pushGhFailures` and `dryPush` in `src/agent-run.ts`: after each pass, one urgent push
  * per `gh` read that failed, at most once a local engine day, and one push when the queue holds
- * work but nothing can start, sent once until a run starts again. A third, new one: one push when
- * the CI backlog has held for an hour without falling, once per hold. A fourth, new one: one ask
+ * work but nothing can start, sent once until a run starts again. A third, new one: one ask
  * push when a queued or waiting merge hand-off stays on the same PRs and heads for two days, once
  * per hand-off episode. Only live projects count: the old engine still sends both ported pushes
- * for the projects in shadow mode. Marks live in `tick_push_marks`; `gh`, `dry`, and `ci_stuck`
+ * for the projects in shadow mode. Marks live in `tick_push_marks`; `gh` and `dry`
  * marks are written only once sent, while a stale hand-off's episode keeps `since` with
  * `pushed: false` before two days elapse so unrelated `updated_at` changes do not reset it. Fails
  * open: an error is one line and never stops the pass.
@@ -17,8 +16,6 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
-import { PROJECT_HELD } from "./holds.ts"
-import type { LoadHold } from "./load-hold.ts"
 import { readRunningRows, runProject, SLOT_MODES } from "./mirror.ts"
 import { type Decision, DecisionKind, QueueStatus } from "./queue.ts"
 import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
@@ -30,10 +27,6 @@ const LOG = `trouble-push:`
 export const DRY_KEY = `dry_pushed`
 /** The mark of a failed `gh` read's push: the start of the local day it last went out. */
 export const ghKey = (site: string) => `gh_failed:${site}`
-/** The mark of a `ci-pending` hold's episode: a JSON {@link CiEpisode}; a pass not held clears it. */
-export const CI_STUCK_KEY = `ci_stuck`
-/** How long the CI backlog may hold without falling before its push: an hour. */
-export const CI_STUCK_MS = 60 * 60 * 1000
 /** The mark of a stale merge hand-off's episode: a JSON {@link HandoffEpisode}. */
 export const handoffKey = (issue: string) => `stale_handoff:${issue}`
 /** How long a queued or waiting merge hand-off may sit before its push: two days. */
@@ -110,8 +103,7 @@ const heldEnd = (reason: string) =>
  * What `decisions` say about "nothing to start": `started` when a run of a live project starts or
  * continues, and `top`, the {@link TOP_REASONS} most frequent hold reasons with their counts, when
  * live items are held, none starts and the pass ended for that alone (no pause, ceiling or load
- * hold ended it); else `top` is `null`. Items of an idle-held project ({@link PROJECT_HELD}) do not
- * count as held: that hold sent its own push. When every live start decided is in `failed`, it
+ * hold ended it); else `top` is `null`. When every live start decided is in `failed`, it
  * answers neither: the standstill push covers starts that keep failing.
  */
 export function dryReasons(
@@ -123,10 +115,7 @@ export function dryReasons(
   const decided = ours.filter((d) => STARTS.has(d.kind))
   if (decided.length) return { started: decided.some((d) => !failed.has(d)), top: null }
   const otherStop = decisions.some((d) => d.kind === DecisionKind.Stopped && !heldEnd(d.reason))
-  // An idle hold sent its own push, and a `stop --project` hold is the owner's: neither is news.
-  const held = ours.filter((d) =>
-    d.issue !== null && HOLDS.has(d.kind) && !d.reason.startsWith(PROJECT_HELD)
-  )
+  const held = ours.filter((d) => d.issue !== null && HOLDS.has(d.kind))
   if (otherStop || held.length === 0) return { started: false, top: null }
   const counts = new Map<string, number>()
   for (const { reason } of held) counts.set(reason, (counts.get(reason) ?? 0) + 1)
@@ -175,50 +164,6 @@ async function pushDry(
   }, null)
   deps.log(`${LOG} nothing to start: ${outcome.detail}`)
   if (outcome.sent) await deps.marks.set(DRY_KEY, deps.now().toISOString())
-}
-
-/** The episode a `ci-pending` hold is in, as {@link CI_STUCK_KEY} keeps it. */
-const CiEpisode = type({ since: `string.date.iso`, low: `number >= 0`, pushed: `boolean` })
-
-/**
- * The "CI backlog stuck" push, once per episode: a run of passes the CI backlog holds. The
- * episode's mark keeps its lowest count and when the count got there; a lower count restarts the
- * clock. Once the count has not fallen for {@link CI_STUCK_MS}, one urgent push goes out and the
- * mark says so. A pass that read the load and is not held (`null`) ends the episode, and so does
- * a failed Woodpecker read, which reads as not held (an accepted rare case). A pass the CPU
- * pressure holds reads no backlog, so it leaves the episode as it is; so does a pass that read
- * no load at all, which {@link troublePushes} never passes here.
- */
-async function pushCiStuck(deps: TroubleDeps, hold: LoadHold | null): Promise<void> {
-  if (hold?.signal === `cpu-pressure`) return
-  if (!hold) return await deps.marks.clear(CI_STUCK_KEY)
-  const now = deps.now()
-  let stored: unknown = null
-  try {
-    stored = JSON.parse(await deps.marks.get(CI_STUCK_KEY) ?? `null`)
-  } catch {
-    // An unreadable mark starts a new episode.
-  }
-  const was = CiEpisode(stored)
-  const save = (episode: typeof CiEpisode.infer) =>
-    deps.marks.set(CI_STUCK_KEY, JSON.stringify(episode))
-  if (was instanceof type.errors || hold.value < was.low) {
-    const pushed = was instanceof type.errors ? false : was.pushed
-    return await save({ since: now.toISOString(), low: hold.value, pushed })
-  }
-  if (was.pushed || now.getTime() - Date.parse(was.since) < CI_STUCK_MS) return
-  const outcome = await deps.push({
-    kind: PushKind.Urgent,
-    title: `Engine: CI backlog stuck`,
-    body: [
-      `The CI backlog has held every new start for over an hour without falling: ` +
-      `${hold.value} pending over the limit of ${hold.limit}, its lowest ${was.low} since ` +
-      `${was.since}.`,
-      `Check the Woodpecker queue and its agents; the next push is after the hold ends.`,
-    ].join(`\n`),
-  }, null)
-  deps.log(`${LOG} CI backlog stuck: ${outcome.detail}`)
-  if (outcome.sent) await save({ ...was, pushed: true })
 }
 
 /** The episode a merge hand-off is in, as {@link handoffKey} keeps it. */
@@ -283,17 +228,13 @@ async function pushStaleHandoffs(deps: TroubleDeps, live: ReadonlySet<string>): 
 }
 
 /**
- * The trouble pushes for one pass's `decisions` and its load `hold`: `undefined` when the pass
- * read no load hold (paused, ceiling, failed or skipped tick), which leaves the "CI backlog
- * stuck" episode as it is. With no live project nothing is sent and the episode's mark is
- * cleared, so an old episode never decides the next one. Each push fails open: its error is one
- * line and the others still run. A start decided in `failed` (what `startDecided` answered)
- * counts as none.
+ * The trouble pushes for one pass's `decisions`. With no live project nothing is sent. Each push
+ * fails open: its error is one line and the others still run. A start in `unstarted` (what
+ * `startDecided` answered) counts as none.
  */
 export async function troublePushes(
   decisions: readonly Decision[],
   deps: TroubleDeps,
-  hold?: LoadHold | null,
   unstarted: ReadonlyMap<Decision, string> = new Map(),
 ): Promise<void> {
   const failed = (what: string) => (error: unknown) =>
@@ -304,12 +245,9 @@ export async function troublePushes(
   } catch (error) {
     return failed(`reading the live projects`)(error)
   }
-  if (live.size === 0) {
-    return await deps.marks.clear(CI_STUCK_KEY).catch(failed(`clearing the CI backlog mark`))
-  }
+  if (live.size === 0) return
   await pushGhFailures(deps, ghFailures(decisions, live)).catch(failed(`the gh push`))
   await pushDry(deps, decisions, live, unstarted).catch(failed(`the nothing-to-start push`))
-  if (hold !== undefined) await pushCiStuck(deps, hold).catch(failed(`the CI backlog push`))
   await pushStaleHandoffs(deps, live).catch(failed(`the stale hand-off push`))
 }
 

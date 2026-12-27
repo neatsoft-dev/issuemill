@@ -1253,11 +1253,6 @@ Deno.test(`a start that never reaches the lifecycle is reported as unstarted`, a
   const cases: [Decision, Partial<StarterDeps>, string][] = [
     [decision(ISSUE), { readItem: () => Promise.resolve(null) }, `its queue row is gone`],
     [decision(ISSUE), { claim: () => Promise.resolve(false) }, `it is no longer queued`],
-    [
-      decision(ISSUE),
-      { readItem: () => Promise.resolve(null), standby: true },
-      `its queue row is gone`,
-    ],
     [continuing, { readParked: () => Promise.resolve(null) }, `it is no longer parked`],
     [
       continuing,

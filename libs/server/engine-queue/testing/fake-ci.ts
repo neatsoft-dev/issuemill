@@ -148,24 +148,21 @@ export function fakeRedHeads(
 }
 
 /**
- * The lead room of a pass at `ROOM_NOW` that stops and holds nothing, with acme/rostok in focus,
- * a lead limit of `limit` there and no running run; `over` changes any part.
+ * The lead room of a pass that stops nothing, with a lead limit of `limit` and no running run;
+ * `over` changes any part.
  */
 export function roomOf(limit = 9, over: Partial<RoomState> = {}): LeadRoom {
   return leadRoom({
     stop: null,
-    headroom: null,
-    focus: new Set([`acme/rostok`]),
     items: [],
     inputs: inputs({ limits: new Map([[`rostok`, limit]]) }),
     started: [],
-    now: ROOM_NOW,
     overlap: () => Promise.resolve(null),
     ...over,
   })
 }
 
-/** When {@link roomOf}'s pass runs. */
+/** When the tests' passes run. */
 export const ROOM_NOW = new Date(`2026-11-12T05:00:00.000Z`)
 
 /** A lead starter that records each item and its cause, and answers `answer`. */

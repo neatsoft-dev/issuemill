@@ -506,7 +506,7 @@ export default {
   "Dev.queueBlocked":
     "An issue that GitHub shows as blocked by an open issue waits. It goes back into the queue once its blockers close.",
   "Dev.queueProjects":
-    "Across projects, code decides whose issue goes next, from what you set on Priorities. A project that has gone without a run for longer than your longest wait goes first. Then come the projects you focus on today. After that, share mode gives each project runs by its weight over the last 24 hours, and strict mode follows your order.",
+    "Across projects, code decides whose issue goes next, from what you set on Priorities. A project that has gone without a run for longer than your longest wait goes first. After that, each project gets runs by its weight over the last 24 hours, and your order breaks a tie.",
   "Dev.runsTitle": "One lead run per issue, in its own worktree",
   "Dev.runsLead":
     "Each issue gets one lead run: headless Claude Code with a written brief, in its own git worktree and on its own branch. The lead opens the pull request and fixes what fails.",
@@ -842,19 +842,19 @@ export default {
     "Code, not an AI model, decides which <issue>GitHub issue</issue> comes next: by its labels, the milestone it belongs to and the issues that block it. Only one <run>run</run> works on an issue at a time.",
   "HiwQueue.seeTitle": "What you see",
   "HiwQueue.see1":
-    'The Priorities page of the panel sets how your projects share the work. Each project gets a weight from 0 to 10, and you can mark one "Focus today" to put it first. You also choose the longest any project may wait for its turn: six hours unless you change it.',
+    "The Priorities page of the panel sets how your projects share the work. Each project gets a weight from 0 to 10. You also choose the longest any project may wait for its turn: six hours unless you change it.",
   "HiwQueue.see2":
-    "Under Sharing on the same page, you choose one of two modes. Share mode splits free runs by weight over the last 24 hours. Strict mode gives them out in the order you set.",
+    "Free runs are split by weight over the last 24 hours, so a project with twice the weight gets about twice the run time. The order you set on the same page breaks a tie.",
   "HiwQueue.decidesTitle": "How it decides",
   "HiwQueue.decides1":
     "Inside a project, critical work comes first. Then come the issues of the milestone due soonest, then the rest of the backlog, in the order a planning run last set. Fixes to the tools the agents use take the run slots the milestone leaves free, and go before it when it needs them first.",
   "HiwQueue.decides2":
-    "Between projects, one that has waited past the longest wait you set goes first, then the one marked Focus today. Next, in share mode, comes the project that has had the fewest run hours for its weight, and when two are close, the <pace>weekly pace</pace> of their accounts decides. In strict mode, the order you set decides.",
+    "Between projects, one that has waited past the longest wait you set goes first. Next comes the project that has had the fewest run hours for its weight. When two are close, the <pace>weekly pace</pace> of their accounts decides, and then the order you set.",
   "HiwQueue.decides3":
     "An issue that GitHub shows as blocked by another open issue waits. Once every blocker is closed, it joins the queue again on its own.",
   "HiwQueue.notTitle": "What it does not do",
   "HiwQueue.not1":
-    "It never starts a second run on an issue that already has one. It starts nothing new while your <server>server</server> is busy: above 40% CPU pressure, or with more than four test pipelines waiting.",
+    "It never starts a second run on an issue that already has one. It starts nothing new while your <server>server</server> is busy, above 40% CPU pressure. Repairs and work already under way go on.",
   "HiwQueue.not2":
     'It does not take work from strangers. An issue someone else wrote waits for you under "Needs you" instead of going into the queue.',
   "HiwQueue.exampleTitle": "From real use",

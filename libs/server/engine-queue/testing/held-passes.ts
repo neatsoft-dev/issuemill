@@ -5,12 +5,11 @@
  *
  * @module
  */
-import type { LoadHold } from "../load-hold.ts"
-
 /** The held passes of one day under one limit. */
 export interface HeldDay {
   day: string
-  signal: LoadHold[`signal`]
+  /** `ci-pending` is the limit on the CI queue, deleted since: a backlog no longer holds a pass. */
+  signal: `cpu-pressure` | `ci-pending`
   limit: number
   readings: number[]
 }

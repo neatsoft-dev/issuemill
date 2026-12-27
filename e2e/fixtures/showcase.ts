@@ -102,12 +102,10 @@ const PROJECT_WEEK: Record<string, { queued: number; spend7Micros: number }> = {
   "preact-components": { queued: 2, spend7Micros: 10_100_000 },
 }
 
-/** The order Priorities shows, first first, with each project's weight and today's focus. */
+/** The order Priorities shows, first first, with each project's weight. */
 export const SHOWCASE_PRIORITIES = {
   order: [`shop`, `ringmaster`, `seed`, `ts-libs`, `preact-components`],
   weights: { shop: 5, ringmaster: 3, seed: 2, "ts-libs": 1, "preact-components": 1 },
-  focus: [`shop`],
-  mode: `share`,
   waitHours: 6,
 }
 

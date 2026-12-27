@@ -524,7 +524,7 @@ export default {
   "Dev.queueBlocked":
     "Uma issue que o GitHub mostra como bloqueada por uma issue aberta fica esperando. Ela volta para a fila assim que as issues que a bloqueiam são fechadas.",
   "Dev.queueProjects":
-    "Entre projetos, o código decide de quem é a próxima issue, a partir do que você define em Prioridades. Um projeto que ficou sem execução por mais tempo que a sua espera máxima vem primeiro. Depois vêm os projetos em que você foca hoje. Em seguida, o modo divisão dá execuções a cada projeto pelo peso dele nas últimas 24 horas, e o modo estrito segue a sua ordem.",
+    "Entre projetos, o código decide de quem é a próxima issue, a partir do que você define em Prioridades. Um projeto que ficou sem execução por mais tempo que a sua espera máxima vem primeiro. Em seguida, cada projeto recebe execuções pelo peso dele nas últimas 24 horas, e a sua ordem decide os empates.",
   "Dev.runsTitle": "Uma execução lead por issue, no próprio worktree",
   "Dev.runsLead":
     "Cada issue recebe uma execução lead: o Claude Code em modo headless com um briefing por escrito, no próprio git worktree e na própria branch. O lead abre o pull request e corrige o que falha.",
@@ -870,19 +870,19 @@ export default {
     "Um código, não um modelo de IA, decide qual <issue>issue do GitHub</issue> vem a seguir: pelos labels, pelo milestone a que ela pertence e pelas issues que a bloqueiam. Só uma <run>execução</run> trabalha em uma issue de cada vez.",
   "HiwQueue.seeTitle": "O que você vê",
   "HiwQueue.see1":
-    "A página Prioridades do painel define como seus projetos dividem o trabalho. Cada projeto recebe um peso de 0 a 10, e você pode marcar um como “Foco de hoje” para colocá-lo em primeiro. Você também escolhe o tempo máximo que um projeto pode esperar a vez dele: seis horas, a menos que você mude.",
+    "A página Prioridades do painel define como seus projetos dividem o trabalho. Cada projeto recebe um peso de 0 a 10. Você também escolhe o tempo máximo que um projeto pode esperar a vez dele: seis horas, a menos que você mude.",
   "HiwQueue.see2":
-    "Na seção Divisão, na mesma página, você escolhe um de dois modos. O modo de divisão reparte as vagas de execução livres conforme o peso de cada projeto nas últimas 24 horas. O modo estrito distribui essas vagas na ordem que você definiu.",
+    "As vagas de execução livres são repartidas conforme o peso de cada projeto nas últimas 24 horas: um projeto com o dobro do peso recebe cerca do dobro do tempo. A ordem que você define na mesma página decide os empates.",
   "HiwQueue.decidesTitle": "Como ele decide",
   "HiwQueue.decides1":
     "Dentro de um projeto, o trabalho crítico vem primeiro. Depois vêm as issues do milestone com o prazo mais próximo, e então o resto do backlog, na ordem definida pela última execução de planejamento. Correções nas ferramentas que os agentes usam ocupam as vagas de execução que o milestone deixa livres e passam na frente quando ele precisa delas primeiro.",
   "HiwQueue.decides2":
-    "Entre projetos, vai primeiro o que esperou mais do que o tempo máximo que você definiu, depois o marcado como Foco de hoje. Em seguida, no modo de divisão, vem o projeto com menos horas de execução para o seu peso; quando dois estão próximos, o <pace>ritmo semanal</pace> das contas deles decide. No modo estrito, decide a ordem que você definiu.",
+    "Entre projetos, vai primeiro o que esperou mais do que o tempo máximo que você definiu. Em seguida vem o projeto com menos horas de execução para o seu peso. Quando dois estão próximos, decide o <pace>ritmo semanal</pace> das contas deles e, depois, a ordem que você definiu.",
   "HiwQueue.decides3":
     "Uma issue que o GitHub mostra como bloqueada por outra issue aberta espera. Quando todas as que a bloqueiam são fechadas, ela volta sozinha para a fila.",
   "HiwQueue.notTitle": "O que ele não faz",
   "HiwQueue.not1":
-    "Ele nunca inicia uma segunda execução em uma issue que já tem uma. Ele não inicia nada novo enquanto seu <server>servidor</server> está ocupado: acima de 40% de pressão de CPU, ou com mais de quatro pipelines de teste esperando.",
+    "Ele nunca inicia uma segunda execução em uma issue que já tem uma. Ele não inicia nada novo enquanto seu <server>servidor</server> está ocupado, acima de 40% de pressão de CPU. Os reparos e o trabalho já iniciado continuam.",
   "HiwQueue.not2":
     "Ele não aceita trabalho de estranhos. Uma issue escrita por outra pessoa espera por você em “Precisa de você” em vez de entrar na fila.",
   "HiwQueue.exampleTitle": "No uso real",

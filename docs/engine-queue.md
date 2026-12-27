@@ -34,8 +34,8 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 
 | Source               | What the tick takes from it                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The mirror           | The old engine's settings (paused, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
-| Own settings         | On a pass with a live project: the pause, group limits, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
+| The mirror           | The old engine's settings (paused, overall ceiling, CPU limit, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
+| Own settings         | On a pass with a live project: the pause, group limits, lead limits, priorities, account holds, ceiling and CPU limit in the table below.                                                |
 | GitHub, through `gh` | Focus repositories' milestones and the open issues `ENGINE_OWNER` opened in them (at most 1,000 each), the same issues of the tooling repositories in `ENGINE_TOOLING_REPOS` ([the installation](engine-runs.md#the-installation)), blockers, who changed a waiting item's issue, stale claims (a claimed issue's comments and the pull requests that reference it), the same comments and the open pull requests that close an issue about to start as new work, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
@@ -53,14 +53,13 @@ changing once the old engine is off (`own-settings.ts`):
 | Group limits    | `group_daily_limits` ([engine-budget.md](engine-budget.md#a-groups-daily-limit)). The old engine's budget is never read: no engine-wide budget stops a pass. |
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects whose limit in `v_lead_limits` is above 0, in the priorities' order. |
-| Priorities      | [Project priorities](#set-the-priorities) give the order and "Focus today". Only registered projects have a repository and can enter the focus. |
+| Priorities      | [Project priorities](#set-the-priorities) give the order, the weights and the longest wait. |
 | Account holds   | `engine_accounts`, `engine_account_pauses` and `engine_account_holds`: an account with no sign-in, one the owner paused ([engine-pause.md](engine-pause.md#pause-one-account)), one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold or a pause. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher. The default is 0. |
-| Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once, or the defaults. |
+| CPU limit       | `engine_load_limits` ([Set the CPU limit](#set-the-cpu-limit)), or the default. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing, merge on green holds its PRs and its releases are held. A project whose [group is deleted](engine-projects.md#groups) stops the same way, except that a release already queued still merges its version PR and publishes. The old engine has no such stop, so a pass with no live project reads none. |
-| Idle holds      | A live project's from `project_idle_holds` only ([Idle holds](#idle-holds)); another project's from the mirror's `idle_hold:<project>`. |
-| Empty parks     | A live project's issue's last ended runs from `runs` only, never `engine_runs`; another project's from the mirror.                         |
-| Finishing runs  | The old engine's running runs marked `finishing` in `engine_events`, plus the own running runs with `runs.finishing` set.                     |
+| Ended runs      | A live project's issue's last ended runs from `runs` only, never `engine_runs`; another project's from the mirror. |
+
 
 ### A live project owns its queue
 
@@ -240,8 +239,8 @@ What the pass logs:
 - a queue row it saves, carries, lands after a merge or a release, or clears of a settled watch:
   the line `kept <item> as it changed during the pass`, once. A merge it did not land records no
   release. The pass's `skipped`, `waiting` or `dropped` decision about that row is not recorded
-  either. A row whose carry or landing was refused starts nothing: the pass drops its `start`, its
-  standby entry and its lead slot. A start of a row only the final save refused is still recorded,
+  either. A row whose carry or landing was refused starts nothing: the pass drops its `start` and
+  its lead slot. A start of a row only the final save refused is still recorded,
   as the start's own claim checks the row again.
 - a `carried <item> from the old queue: …` or `landed: …` line only for what the save step wrote.
 - a blocker link: `kept the links to <blocker> as one changed during the pass`, or
@@ -296,29 +295,21 @@ Any other database error still fails the whole pass, which starts nothing.
    turn and the younger ones wait behind it. That oldest one is itself held for up to 30 minutes
    after it was recorded when it has no version, its old queue row has an `unblock:` source, and
    another row with that source in the same repository is `queued` or `claimed` with no release yet.
-2. **The stops**, in the old engine's order: paused, the overall ceiling
-   reached. No dollar amount stops a whole pass. The first that holds is one `stopped` row, and the pass ends; a ceiling stop still looks for [standby items](#standby-items), writing nothing. No usage
-   percentage stops a pass or holds a project. An account with no sign-in, a pause or a refusal still
-   running holds only its projects, whose items record `its account is held: …`
-   ([Accounts](#accounts)). A group whose projects spent its daily
-   limit today holds only its projects, which record `its group is held: …`
-   ([A group's daily limit](engine-budget.md#a-groups-daily-limit)).
+2. **The stops**, in the old engine's order: paused, the overall ceiling reached. No dollar amount
+   stops a whole pass. The first that holds is one `stopped` row, and the pass ends. No usage
+   percentage stops a pass or holds a project. An account with no sign-in, a pause or a refusal
+   still running holds only its projects, whose items record `its account is held: …`
+   ([Accounts](#accounts)). A group whose projects spent its daily limit today holds only its
+   projects, which record `its group is held: …` ([A group's daily
+   limit](engine-budget.md#a-groups-daily-limit)).
 
    **The load hold** comes next and does not end the pass. It holds when the host's CPU pressure
-   (`some avg60` in `/proc/pressure/cpu`, Docker's CI jobs included) is above `cpu_pressure_percent`
-   (default 40), or when Woodpecker's live pending workflows are above `ci_pending_limit`
-   (default 4). Live leaves out the workflows of superseded pipelines: a pull request whose head
-   moved on or that is no longer open, or a default branch that moved on. The tick reads
-   Woodpecker's queue (`/api/queue/info`), one page of the 50 newest pipelines of each repository
-   with a pending workflow, and the default branch and open pull requests of those repositories in
-   one GitHub GraphQL call. A workflow whose pipeline is not on that page, a tag or another branch,
-   and every workflow of a repository whose read failed still count, so a failed read gives the
-   whole backlog, as before. A limit of 0 turns its signal off, and an unset or invalid limit reads as its default. A pass
-   with a live project reads every load limit, the lower ones and the cap too, from
-   `engine_load_limits` once a row is there ([Set the load limits](#set-the-load-limits)). Pressure
-   is read first; Woodpecker is asked only when pressure did not hold. A signal that cannot be read
-   never holds. A held pass starts no planning run and skips every queued item as `held: <why>`,
-   except repairs and finishing runs, which start as in any other pass, with no cap of their own:
+   (`some avg60` in `/proc/pressure/cpu`, Docker's CI jobs included) is above the CPU limit (default
+   40, 0 for off; an invalid limit reads as the default). A pass with a live project reads the limit
+   from `engine_load_limits` once a row is there ([Set the CPU limit](#set-the-cpu-limit)). A
+   pressure that cannot be read never holds. It holds new work only: a held pass starts no planning
+   run and skips every queued item as `held: <why>`, except repairs and finishing runs, which start
+   as in any other pass:
    - parked continuations;
    - items with a handoff or a merge to finish (`merge_after` or `merge_stopped`) that are `queued`,
      or `waiting` and queued again by `requeueWaiting` in the same pass;
@@ -328,22 +319,20 @@ Any other database error still fails the whole pass, which starts nothing.
 
    They are what lets the queue empty, so holding them kept the machine busy for longer
    ([spy4x/issuemill#2585](https://github.com/spy4x/issuemill/issues/2585)). Every other start check
-   still applies to them: the ceiling, the project's lead limit, account and group holds. Settings
-   still store `load_finish_cap`, the cap finishing runs once had; it has no effect. The pass
+   still applies to them: the ceiling, the project's lead limit, account and group holds. The pass
    ends with one `stopped` row that says why and how many it let through, unless a full ceiling or
    step 4 ends it first. Each held pass adds a row to `tick_load_holds`.
 
-   **The focus** is the first project with a lead limit above 0, by position, plus every registered
-   project whose `focus_until` is later than now, lead limit or not. A pass with no live project
-   takes the position and `focus_until` from the mirror (`engine_projects.position`,
-   `engine_project_priorities.focus_until`); a pass with a live project takes both from the
-   priorities in force ([Set the priorities](#set-the-priorities)). An item belongs to it when its
-   issue is in a focus repository, it is an unblock item whose root is, or a queued or waiting focus
-   row reaches it through `waits_on`, however many rows lie between.
+   The CI backlog holds nothing. A pass that nothing held or stopped reads it once from Woodpecker's
+   queue (`/api/queue/info`) and records it ([What a pass writes](#what-a-pass-writes)).
+
+   **The focus** is the list of repositories a pass reads and plans: every registered project with a
+   lead limit above 0, in the priorities' order ([Set the priorities](#set-the-priorities)). It
+   gives no project a place before another; [the ranking](#the-ranking) does that.
 
    `engine:tick` and `engine:dispatch` read the CPU pressure through `/usr/bin/cat`, with a 2-second
    deadline, so they need no extra read permission. A read that fails counts as unreadable.
-3. **The focus's parked runs**, oldest first: top-level lead runs that ended `parked` with a
+3. **The parked runs**, oldest first: top-level lead runs that ended `parked` with a
    handoff, that the old engine's queue did not claim, not yet continued and refused fewer than
    twice, plus the new engine's own continuations that parked again. A run whose chain holds two
    continuations already stays parked with a `skipped` row. A full ceiling ends the pass with a
@@ -351,14 +340,12 @@ Any other database error still fails the whole pass, which starts nothing.
    GitHub. A run the old engine would refuse (a
    model it does not know, another writing run in its folder, another run on its issue, an issue
    not by `ENGINE_OWNER`) is `skipped`; else `would_continue`, which
-   takes a slot. On a live project the issue's state is read first, and a run that may go gets
-   `continue` instead ("Parked runs on a live project" below). A continuation is never exclusive
-   and never an unblock item. A ceiling that the
-   continuations filled ends the pass here. The parked runs outside the focus wait for the end of
-   step 7, so when slots run short they go to the focus's continuations, then to finishing
-   queue items, the focus's first, and last to continuations outside the focus.
-4. **No project with a lead limit above 0** continues the parked runs outside the focus, then is
-   a `stopped` row, and the pass ends.
+   takes a slot unless some project is live, since it never launches. On a live project the
+   issue's state is read first, and a run that may go gets `continue` instead ("Parked runs on a
+   live project" below). A continuation is never exclusive and never an unblock item, and a queued
+   exclusive item does not hold it, but a claimed one does. A ceiling that the continuations filled
+   ends the pass here.
+4. **No project with a lead limit above 0** is a `stopped` row, and the pass ends.
 5. **The queue**, planned again from GitHub only when a focus project is drained, there is no plan
    yet, the list of focus repositories changed, a focus repository's current milestone or the set
    of the owner's open issues in it changed, the set of `p1-critical`, `p1-tooling` and `p2-high`
@@ -463,20 +450,11 @@ Any other database error still fails the whole pass, which starts nothing.
    never started then does not hold that blocker either
    ([spy4x/issuemill#2227](https://github.com/spy4x/issuemill/issues/2227)).
 
-   **The lower limits** are read next, unless the load hold holds the pass. They are
-   `cpu_pressure_other_percent` and `ci_pending_other_limit`, in the same formats as the upper
-   limits. 0 turns a signal off, and an unset or invalid one reads as half its upper limit, rounded
-   up (40 gives 20, 4 gives 2, 1 gives 1). The signals are compared the way the load hold compares
-   them, and each is read at most once per pass. Over a lower limit, only focus repositories get a
-   planning run, and step 7 starts only focus items, repairs and items with a handoff or a merge to
-   finish. No row goes to `tick_load_holds` then.
 6. **Planning runs**: each focus repository with two candidates or more, whose last planning input
    is missing, 7 days old, or at least 12 hours old and lacking one of them, and with no planning
    run of its project running. Till then code ranks a new candidate, as the old tick does
-   ([spy4x/ringmaster-prototype#414](https://github.com/spy4x/ringmaster-prototype/issues/414)). A project its idle
-   hold holds (see step 7) is passed over without a row, as the old tick does
-   ([spy4x/ringmaster-prototype#413](https://github.com/spy4x/ringmaster-prototype/issues/413)). No lead slot is
-   `skipped`; else `would_plan`, or `plan` on a live project, which takes a slot.
+   ([spy4x/ringmaster-prototype#414](https://github.com/spy4x/ringmaster-prototype/issues/414)). No
+   lead slot is `skipped`; else `would_plan`, or `plan` on a live project, which takes a slot.
 7. **Each item already `waiting`** in the shadow queue gets one `skipped` row before the walk below:
    `it waits in the new queue on <its waits_on>`, or, when its `waits_on` is empty,
    `it waits in the new queue until its issue changes or for 24 hours: it names nothing it waits
@@ -488,11 +466,11 @@ Any other database error still fails the whole pass, which starts nothing.
    `waiting` with no wait leaves the same in the row's `reason`, before the run's summary. It
    takes no slot and counts in no total, so the pass ends as it would without the row. A live
    project's is no row, but its `queue_items.skip_reason` ([what a pass writes](#what-a-pass-writes)).
-   **Each queued item**, the focus's first and each group by rank (on a pass with a live project,
-   in the order of [the ranking](#the-ranking)), then gets one row. Inside a project, each
+   **Each queued item**, by rank (on a pass with a live project, in the order of
+   [the ranking](#the-ranking)), then gets one row. Inside a project, each
    `p1-tooling` or `tooling` item ranked before the project's last queued `milestone:` item is tried
    right after it (`milestone-first.ts`), so startable milestone items take the project's free lead
-   slots first and tooling items fill what is left. Unblock items and the focus still go first. A
+   slots first and tooling items fill what is left. Unblock items still go first. A
    tooling item keeps its rank's place when it has a handoff or a merge to finish (a watch that
    passed included), or when the project's queued, claimed, waiting or blocked milestone work needs
    it first through any chain of waits. An exclusive tooling item still holds its project while
@@ -517,34 +495,17 @@ Any other database error still fails the whole pass, which starts nothing.
      pass does not skip an item it finds so, but of the changes to its issue it counts only the
      owner's, by the rules of step 5
      ([spy4x/ringmaster-prototype#394](https://github.com/spy4x/ringmaster-prototype/issues/394));
-   - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus,
-     has no handoff or merge to finish and is not a red main's fix (reason
-     `held for the focus: <why>`);
    - `skipped`, checked next, on a pass with a live project: its project is stopped
      (`project_stops`, [engine-projects.md](engine-projects.md#stop-a-project); reason
      `its project is stopped: <reason>`; a deleted group's project reads the same way, the reason
      `group <name> was deleted` unless the owner stopped it by hand);
-   - `skipped`, checked next, before the lead slot (`holds.ts`,
-     [spy4x/ringmaster-prototype#405](https://github.com/spy4x/ringmaster-prototype/issues/405)): its project's idle
-     hold (`engine_meta` key `idle_hold:<project>`; for a live project `project_idle_holds`, see
-     [Idle holds](#idle-holds)) has not ended (reason
-     `its project is held until <ISO time>`, or `until unpaused`); else its last ended runs (up to
-     6, any name or mode, newest first; for a live project's issue the own `runs` only) parked
-     with nothing done: no PR it did not list before (a PR the
-     issue's previous ended run listed too counts as nothing), and no valid merge or pipeline
-     watch in the answer. `n` such parks in
-     a row hold it 1 hour, doubled for each further one, at most 24 hours, after the newest ended
-     (reason `parked with nothing done, held until <ISO time>`). The times are UTC, where the old
-     journal shows the host's local time;
    - `skipped`, checked next: no lead slot (its project's limit, which never holds back an item
      with `merge_after` or a watch that passed, or an exclusive item holds the project);
    - `skipped`, checked next: the pass already started 2 new items (`START_CAP`), and this one has
      no handoff or merge to finish (reason `held: at most 2 new start(s) per pass`). This holds on
-     every pass, whatever the CPU pressure or the CI backlog, because pressure is an average that
-     lags the starts, so a pass cannot see the load it adds itself. A red main's fix counts as new
-     when it has no handoff or merge to finish.
-     Planning runs, continued parked runs, repair runs and [standby](#standby-items) starts do not
-     count;
+     every pass, whatever the CPU pressure, because pressure is an average that lags the starts, so
+     a pass cannot see the load it adds itself. A red main's fix counts as new when it has no
+     handoff or merge to finish. Planning runs, continued parked runs and repair runs do not count;
    - `skipped`: its body names more than 5 distinct `Needs pipelines:` lines (each costs up to 11
      Woodpecker requests per tick), Woodpecker could not read one of them (reason `Woodpecker could
      not read <entry>`), `gh` could not read it, what blocks it, an issue it needs first (reason `gh
@@ -624,8 +585,8 @@ Any other database error still fails the whole pass, which starts nothing.
      read (["Merges that landed"](#merges-that-landed)), so it takes no slot. Each repository's
      `main` is read at most once per pass;
    - `skipped`, after the blockers: a pull request its handoff names (`owner/repo#n` or a GitHub
-     URL) still has checks running (reason `checks still running on <urls>`), so it takes no slot
-     and no place under the load hold's cap. A `gh` error or unreadable output counts as not
+     URL) still has checks running (reason `checks still running on <urls>`), so it takes no slot.
+     A `gh` error or unreadable output counts as not
      running;
    - `skipped`: another run works on it (reason `another run works on <its reference>`): under the
      same reference in any letter case, or one of the two is a pull request that closes the other,
@@ -659,22 +620,21 @@ Any other database error still fails the whole pass, which starts nothing.
      ([spy4x/issuemill#1336](https://github.com/spy4x/issuemill/issues/1336));
    - `start` when its project is off shadow mode, else `would_start` (its project is registered, by
      the first check): either takes a slot in its project and under the ceiling, as a started run
-     would. An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
-     focus, or an item that continues an unfinished pull request, checks its own claim. The reason of an item a condition woke starts with `woken: ` and
-     names the condition. A `start` of new work (no handoff, no merge to finish) reads the issue's
-     newest 100 cross-references first, in one GraphQL call (`referenced.ts`): when a merged pull
-     request the owner opened in one of his own project repositories references it, the reason ends `; a merged PR references it: <owner/repo#n, …>`
-     (at most 5 named), and the lead brief tells the run to verify the issue and close it before
-     any implementation, because a fix PR without a `Closes #n` line leaves its issue open
+     would. An item whose `in-progress` claim is stale says so in its reason; an unblock item in a
+     repository outside the focus, or an item that continues an unfinished pull request, checks its
+     own claim. The reason of an item a condition woke starts with `woken: ` and names the
+     condition. A `start` of new work (no handoff, no merge to finish) reads the issue's newest 100
+     cross-references first, in one GraphQL call (`referenced.ts`): when a merged pull request the
+     owner opened in one of his own project repositories references it, the reason ends `; a merged
+     PR references it: <owner/repo#n, …>` (at most 5 named), and the lead brief tells the run to
+     verify the issue and close it before any implementation, because a fix PR without a `Closes #n`
+     line leaves its issue open
      ([spy4x/ringmaster#606](https://github.com/spy4x/ringmaster/issues/606)). Open and
-     closed-unmerged pull requests do not count. A failed read adds no note, so the item starts
-     as before, and is a line of the output's `queue`. A `would_start` reads nothing.
+     closed-unmerged pull requests do not count. A failed read adds no note, so the item starts as
+     before, and is a line of the output's `queue`. A `would_start` reads nothing.
 
-   A full ceiling ends the pass with a `stopped` row; the walk goes on only to find
-   [standby items](#standby-items), writing nothing. Otherwise the parked runs outside the focus
-   continue, as step 3 decides them. A pass that would start no queued item then ends with a
-   `stopped` row too, `<n> queued item(s) held for the focus: <why>` when the lower limits kept
-   items back; a gate-sweep row does not count as a start.
+   A full ceiling ends the pass with a `stopped` row. A pass that would start no queued item ends
+   with a `stopped` row too; a gate-sweep row does not count as a start.
 
 ### What a pass writes
 
@@ -699,20 +659,19 @@ Each pass also adds one row to `tick_passes`: its `started_at` (before its GitHu
 `duration_ms` up to that write, its decisions counted by kind (`counts`, keyed by the
 `tick_decisions` kind: `{"2": 760, "14": 1}`), skipped ones included, and `stop`: the reason of its
 `stopped` row, else its stop or load hold, `NULL` when it ran to the end. `ci_pending` is the CI
-backlog the pass read for its load hold (Woodpecker's pending workflows less the superseded ones),
-and `ci_pending_by_repo` the split of that same read by repository, `{"owner/repo": n}`, with
-repositories left at none omitted. Both are `NULL` when the pass did not read the backlog (a stop,
-a limit of 0, a pressure hold, no Woodpecker) or the read failed, and the split is `NULL` too when
-the queue answer had no list of pending workflows; an empty list is `{}`. The pass makes no extra
-call for them, and the split can sum to less than the total: the list can be shorter than
-Woodpecker's count. Then it deletes the rows
-of `tick_decisions` and `tick_passes` older than 30 days. A held pass also prunes
-`tick_load_holds` on that schedule. A dry run rolls back all writes. A pass that took the lock
-announces `engine_change` when its save step commits ([engine-mirror.md](engine-mirror.md#change-notifications)),
-so an open page shows its decisions. Start writes that changed something announce at their own
-commit too, even when the pass then fails or stops. A dry run and a pass that did not get the lock announce nothing
-themselves. The [waiting read](engine-waiting.md#the-tick-step) runs before the lock and sends its
-own hint when it changed rows, whether or not the pass then gets the lock.
+backlog the pass read (Woodpecker's pending workflows), a record that decides nothing, and
+`ci_pending_by_repo` the split of that same read by repository, `{"owner/repo": n}`, with
+repositories without one omitted. Both are `NULL` when the pass did not read the backlog (a stop, a
+load hold, no Woodpecker) or the read failed, and the split is `NULL` too when the queue answer had
+no list of pending workflows; an empty list is `{}`. The split can sum to less than the total: the
+list can be shorter than Woodpecker's count. Then it deletes the rows of `tick_decisions` and
+`tick_passes` older than 30 days. A held pass also prunes `tick_load_holds` on that schedule. A dry
+run rolls back all writes. A pass that took the lock announces `engine_change` when its save step
+commits ([engine-mirror.md](engine-mirror.md#change-notifications)), so an open page shows its
+decisions. Start writes that changed something announce at their own commit too, even when the pass
+then fails or stops. A dry run and a pass that did not get the lock announce nothing themselves. The
+[waiting read](engine-waiting.md#the-tick-step) runs before the lock and sends its own hint when it
+changed rows, whether or not the pass then gets the lock.
 
 The same 30 days, measured from the pass start, apply to inactive queue history.
 
@@ -828,8 +787,7 @@ decision only too: the tick publishes, tags and pushes nothing and calls neither
 Woodpecker for them. The old tick resolves a failed release by reading GitHub and JSR; the shadow
 tick reads the mirror, so a failed release holds its repository until the mirror shows `resolved`.
 An item with an unfinished release is skipped like one the old tick merges, and takes no lead slot.
-The mirrored idle hold is read, never set: the old engine sets it after an idle streak. A live
-project's hold is set here ([Idle holds](#idle-holds)). A shadow repository gets no claims, merges
+A shadow repository gets no claims, merges
 or releases from the new engine; a live project gets its claims and merges from [claims](#claims)
 and [merge on green](#merge-on-green), and its releases from [merges that landed](#merges-that-landed).
 
@@ -890,49 +848,14 @@ chain, and neither replaces the other. A read that fails or finds no pipeline is
 next poll. Two limits remain: a step can wait for the chain in hand, about a minute, longer with
 release steps, and a PR that turns green after main passed waits for the next pass.
 
-### Standby items
+### The start lock
 
-A pass also answers up to 2 standby items (`STANDBY_MAX`, `tick.ts`): queued items of a live
-project that only a full ceiling or their project's lead limit held back, each as the `start`
-decision it would have got. A standby start happens between passes, only when a run ends and frees
-its slot, so it does not count towards a pass's cap of new starts. An item is checked for standby
-as if its slot were free: an exclusive item, a project in shadow mode or with a lead limit of 0, a
-pause, the load hold (repairs and finishing items still pass), a closed or blocked
-issue, another run on it, and every other reason the walk skips an item for still leave it out. The
-walk checks at most 4 items for standby (`STANDBY_TRIES`), so it adds at most that many items'
-GitHub reads to a pass.
-Projects share those 4: after 2 tries in one project that kept nothing (`STANDBY_PROJECT_TRIES`), the
-walk checks no more of its items and goes on to the next project. A kept item uses up a try, but does
-not count towards those 2. A
-full ceiling no longer ends the walk at once: it writes its `stopped` row as before, then the walk
-goes on only to find standby items, skipping a shadow project's item before any read. A pass the
-ceiling stops before its walk looks for them, unless the focus is empty, among the queue rows it
-already read, with no queue build, landing, wake or planning run; what it does
-not read (wakes, stale claims, renamed repositories) leaves an item out rather than in. Finding
-standby items only reads: every pass writes the same decision rows and queue rows as before, and
-a pass the ceiling stops records no load hold.
-
-Each tick replaces the dispatcher's standby list, even when the new list is empty. Polling continues
-during a pass. When a lead's rest ends with a free slot, the dispatcher tries the standby items in
-order before starting a pass. If a pass is still running, it queues one follow-up pass.
-
-Each standby item passes the start guard and must still be queued, with no stored merge or watch on
-its row: a run that parked with one leaves it for the next pass, which lands the merge and its
-release or settles the watch before anything starts the item again. Tick, standby and merge starts
-share one lock from the fresh check of the pause, ceiling, project limits and running runs through
-the launch. The conditional queue claim still lets only one starter take the item.
-
-A standby item is older than the tick that found it, so its fresh check also reads what the tick
-applied to its own starts: it refuses, silently, while the project's account is held, paused or
-without a sign-in (only a quota hold or a pause can move to another account of its pool), while its group is at its daily limit or
-deleted, while the project's idle hold is in force or any load hold (CPU pressure, CI backlog)
-holds, and when the limits or a load signal cannot be read
-(`starter: room unreadable: <category>`). A tick's own start is not checked again: the tick let a repair or
-finishing item through a hold, and a standby item waits for the next tick instead. A launch
-holds the lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
-`starter: the launch of <issue> ran past 5 minutes, so the next start goes on` is logged and the next
-start goes on; the slow launch is not cancelled. A continuation is never exclusive here, as in the
-tick.
+Tick and merge starts share one lock from the fresh check of the pause, ceiling, project limits and
+running runs through the launch, and the conditional queue claim lets only one starter take the
+item. A launch holds the lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
+`starter: the launch of <issue> ran past 5 minutes, so the next start goes on` is logged and the
+next start goes on; the slow launch is not cancelled. A lead that ends while a pass runs gets one
+follow-up pass.
 
 Before each read, the dispatcher records the accounts whose token file is non-empty in
 `engine_accounts`; a failed recording is one `dispatcher: accounts not recorded: <category>` line, and the
@@ -1888,11 +1811,9 @@ id and stay untouched.
 The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its
 brief, but only where a queue start could: the tick hands merge on green what its pass left of the
 room (`leadRoom`, `merge-green.ts`). A stop (paused, the ceiling) or
-no focus holds every one; the load hold and the lower limits hold none, since a repair is not new
+no focus holds every one; the load hold holds none, since a repair is not new
 work; the project's stop
-([engine-projects.md](engine-projects.md#stop-a-project)), its idle hold (`project_idle_holds`;
-the old `agent-run stop --project` holds only a project that is not live) and the item's empty-park
-hold hold it; the ceiling and the project
+([engine-projects.md](engine-projects.md#stop-a-project)) holds it; the ceiling and the project
 limits count the queue's starts of the pass and each red lead run before it; a running run that
 works on the item holds it. A held head writes no row, so a later sweep tries again. The old
 queue's hold does not apply, since a live project has none. Test names and step names in that reason are
@@ -2350,7 +2271,6 @@ a live project nothing reads `engine_red_mains`.
 | Main                                              | Row in `tick_red_mains`                     | Result                                                                                                           |
 | ------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Red                                               | None                                        | Row claimed with the failed checks, fix issue adopted or filed, no push                                          |
-| Red, only on load                                 | None, CI backlog over its limit             | Nothing, one line; read again next pass                                                                          |
 | Red, spec being fixed                             | None, or no fix issue                       | The owner's open issue naming the failing tests adopted                                                          |
 | Red, spec just fixed                              | None, or no fix issue                       | Row claimed, no issue filed, one line                                                                            |
 | Red                                               | Fix issue open                              | A comment for a newly failed check; the remembered checks updated, when they changed                             |
@@ -2380,22 +2300,14 @@ is closed; another one the step adopted for naming the failing tests stays open.
 no merge: merge on green reads main itself, so a row kept for a nightly check lets every PR through
 while the newest finished commit is green. Every outcome is logged as a `red-main:` line.
 
-Two kinds of red main have nothing for a lead run to fix, so they file no issue. The logs are read
-only when used, at most once a pass: for the load check of a new streak with the backlog over its
-limit, and to file a fix issue when no open `Red main:` issue and no covering closed one was found.
-Each distinct Woodpecker pipeline of the failed checks is read:
-each failed step but the service containers, and each step's log, judged as merge on green judges
-a red PR (`classifyLog` in `ci-flake.ts`). Without the dispatcher's Woodpecker, for a failed check
-with no Woodpecker pipeline link, or when a pipeline or any failed step's log cannot be read, both skips stay off and the red main
-files as the table's first row says.
+One kind of red main has nothing for a lead run to fix, so it files no issue: a spec already being
+fixed. The logs are read only to file a fix issue, when no open `Red main:` issue and no covering
+closed one was found, at most once a pass. Each distinct Woodpecker pipeline of the failed checks is
+read: each failed step but the service containers, and each step's log, judged as merge on green
+judges a red PR (`classifyLog` in `ci-flake.ts`). Without the dispatcher's Woodpecker, for a failed
+check with no Woodpecker pipeline link, or when a pipeline or any failed step's log cannot be read,
+the skip stays off and the red main files as the table's first row says.
 
-- **Only CI load.** A red main with no row yet, while the CI backlog (`ci-pending`) is over the
-  load hold's `ci` limit (4 without a row in `engine_load_limits`; 0 turns the skip off), whose
-  every failed step ended on a step timeout, a missed Lighthouse score, a missed clock bound or a
-  browser that did not answer (a load timeout),
-  claims no row, files nothing and sends no push. It logs one line naming the faults, the backlog
-  and the limit, and the next pass reads it again. An unread backlog files. A row already there
-  is never undone, and no row means merge on green does not hold merges for it.
 - **A spec already being fixed.** When no open `Red main:` issue is adopted and every failed step's
   log names at least one failing test and fewer than 10 (a log reading keeps only 10 names, so a
   step naming 10 may have failed more), at most 10 in all, the step reads the owner's newest 100
@@ -2498,11 +2410,10 @@ line, and the next library or app is still checked.
 ### Trouble pushes
 
 Near the end of each pass, before the milestone and standstill pushes, the dispatcher reads the
-tick's decisions and its load hold for four kinds of trouble (`trouble-pushes.ts`); the first two
+tick's decisions for three kinds of trouble (`trouble-pushes.ts`); the first two
 are ported from the old engine's `pushGhFailures` and `dryPush`. Only live projects count, because
 the old engine still sends its two pushes for the projects in shadow mode; with no live project
-nothing is sent, and the `ci_stuck` mark below is cleared, so an old episode never decides the next
-one.
+nothing is sent.
 
 - **gh failed:** each decision whose reason starts with `gh could not read` names a read site, the
   reason with its refs written as "an issue" (`gh could not read an issue`, `gh could not read what
@@ -2516,17 +2427,6 @@ one.
   reasons with their counts. It is sent once; a pass that starts a run of a live project clears it.
   A pass whose every decided start of a live project failed neither sends nor clears it: the
   [standstill push](#standstill-pushes) covers starts that keep failing.
-  An item skipped because its project is held (`its project is held …`) does not count as held:
-  the idle hold sent its own push, and a `stop --project` hold is the owner's.
-- **CI backlog stuck:** the CI backlog (`ci-pending`) has held the pass for an hour and its count
-  has not fallen below the lowest it reached in that hour. One urgent push names the count, the
-  limit and since when it stopped falling. A lower count restarts the hour; a pass that read the
-  load and is not held ends the episode. A pass that read no backlog leaves it as it is: one a
-  pause or the ceiling stopped, a tick that failed or was skipped, and one the CPU pressure holds.
-  A Woodpecker read that fails reads as not held and so ends the episode, an accepted rare case:
-  the next held pass starts a new hour. One push
-  per episode: `ci_stuck` keeps the episode (its lowest count, when it got there, and whether the
-  push went out), so a restart sends no second one. This push is new: the old engine has none.
 - **Stale merge hand-off:** a queued or waiting row of a live project with at least one pull
   request in `merges` has kept the same hand-off (PRs and heads) for two days. One push of kind ask
   names the issue, its pull requests, since when it has waited and how many whole days. Its mark,
@@ -2535,7 +2435,7 @@ one.
   second push, while a new hand-off on the same issue starts a fresh episode.
 
 Each push's mark (`gh_failed:<site>` holding the day's start, `dry_pushed` holding when it went
-out, `ci_stuck` marked pushed, `stale_handoff:<issue>` holding its episode) is written to
+out, `stale_handoff:<issue>` holding its episode) is written to
 `tick_push_marks` only once the push was sent, except that a stale hand-off's episode is saved with
 `pushed: false` before two days elapse (or when a brand-new stale push fails) so later replans do
 not reset its clock. Each push logs one `trouble-push:` line; an error of the pusher or the store is
@@ -3204,23 +3104,9 @@ the engine is paused. No queue item and no GitHub issue is touched. An answer Gi
 stays open on Now until a later pass posts it. Undo is refused once the ask is closed; a second pass
 changes nothing.
 
-### Idle holds
+## Limit full CI per repository
 
-A live project whose own lead runs keep ending with nothing started is held, as in the old engine
-(`idle-hold.ts`). When a run that claimed a queue item ends `waiting` or `blocked` and its item
-settles, the project's last 3 ended lead runs (any of its issues, newest first) that started after
-its stored hold are read. All 3 `waiting` or `blocked` with no PR in the answer, all 3 started
-within the last 6 hours, and no lead run of the project still running → the project is held 6
-hours from now in `project_idle_holds`, and one push goes out:
-`<project>: nothing the lead can start`, naming the 3 issues and the hold's end. Only runs started
-after the stored hold count, so a run settled again, or one that ends while the hold lasts, sends
-nothing; two ends at once take one lock. Resuming the engine (`engine.pause.set` to `null`, even
-when it was not paused) sets every hold that still lasts to the resume time, as the old `unpause`.
-The row stays: the next streak counts only runs started after it.
-
-## Set the load limits
-
-`ENGINE_CI_PENDING_REPO_LIMIT` sets a separate limit for starting full CI. It defaults to 6 when
+`ENGINE_CI_PENDING_REPO_LIMIT` limits the starts of full CI. It defaults to 6 when
 unset or blank; a value that is not a whole number of 0 or more stops the engine, naming the
 variable. The merge sweep reads Woodpecker's `queue/info` once on demand and counts the pending and
 waiting-on-dependencies workflows per `repo` label, skipping entries without one. A PR counts as
@@ -3230,45 +3116,42 @@ already-admitted ones, or when the repository has none queued; otherwise the swe
 repository's `[WIP]` titles and missing-check body edits for the next sweep. Set 0 to start one PR
 only when the repository has no workflows queued. If the read fails, the sweep counts from zero.
 
-The command `engine.load_limits.set` sets the engine's own load-hold limits, all five at once:
+## Set the CPU limit
+
+The command `engine.load_limits.set` sets the CPU pressure above which a pass starts no new work:
 
 ```json
-{
-  "value": { "pressure": 60, "ci": 8, "pressureOther": 30, "ciOther": 4, "finishCap": 3 },
-  "expected": { "pressure": 40, "ci": 4, "pressureOther": 20, "ciOther": 2, "finishCap": 2 }
-}
+{ "value": { "pressure": 60 }, "expected": { "pressure": 40 } }
 ```
 
-`value` holds the new limits, in the ranges of the old engine's Limits page: `pressure` and
-`pressureOther` (CPU pressure in percent) whole numbers from 0 to 100, `ci`, `ciOther` (live
-pending CI workflows, as [One pass](#one-pass) counts them) and `finishCap` (finishing runs in a
-held pass) whole numbers from 0 to 99. 0 turns a limit off. `expected` holds the limits the page showed. Who may send it, the idempotency key and
-the same-origin check are as for the lead limit
-([engine-projects.md](engine-projects.md#set-the-lead-limit)). The answers, in order:
+`pressure` is a CPU pressure in percent, a whole number from 0 to 100, where 0 turns the limit off.
+`expected` holds the limit the page showed. Who may send it, the idempotency key and the same-origin
+check are as for the lead limit ([engine-projects.md](engine-projects.md#set-the-lead-limit)). The
+answers, in order:
 
 | Answer | Code                  | When                                                                                         |
 | ------ | --------------------- | -------------------------------------------------------------------------------------------- |
-| 400    | `LOAD_LIMITS_INVALID` | The payload is not exactly `{ value, expected }`, each with the five keys and no other, `value` in the ranges above and `expected` whole numbers from 0. |
-| 409    | `LOAD_LIMITS_CHANGED` | The limits now are neither `expected` nor `value`; `details.current` holds them.            |
-| 200    |                       | `{ limits, previous }`: the limits now and the ones before.                                  |
+| 400    | `LOAD_LIMITS_INVALID` | The payload is not exactly `{ value, expected }`, each with the key `pressure` and no other, `value` in the range above and `expected` a whole number from 0. |
+| 409    | `LOAD_LIMITS_CHANGED` | The limit now is neither `expected` nor `value`; `details.current` holds it.                 |
+| 200    |                       | `{ limits, previous }`: the limit now and the one before.                                    |
 
-The first set sends the current limits from `engine_load_limits`, or the defaults, as `expected`.
-A `value` equal to the limits now writes nothing, whatever
+The first set sends the current limit from `engine_load_limits`, or the default, as `expected`.
+A `value` equal to the limit now writes nothing, whatever
 `expected` says, so a retry of a change that landed answers 200 again. Undo is the same command
-with `value` and `expected` swapped. A change writes the `engine_load_limits` row (the limits, who
-set them and when), an `audit_events` row of kind `engine.load_limits_set` with `{ old, new }` in
+with `value` and `expected` swapped. A change writes the `engine_load_limits` row (the limit, who
+set it and when), an `audit_events` row of kind `engine.load_limits_set` with `{ old, new }` in
 `details`, and an engine change notification. Two sets at once take one lock, so the second
 answers 409, or 200 unchanged.
 
-On the owner's 16-thread host both pressure limits are 60
+On the owner's 16-thread host the limit is 60
 ([#1903](https://github.com/spy4x/issuemill/issues/1903)). On 2026-12-23 one small unit test file
 took 0.9 seconds there at a pressure of 13%, 2.2 seconds at 50% and 3.7 seconds at 81% (one run
 each). The earlier limit of 95 held nothing on 2026-12-22, when the pressure passed 60 for 258
 minutes and 95 for only 4.
 
 Only a pass with a live project reads the row; with no project live, the tick keeps the mirrored
-limits, like every other setting. The set never writes the mirrored `engine_meta` nor the old
-engine's file. The Limits page shows and sets them ([limits-page.md](limits-page.md)); the
+limit, like every other setting. The set never writes the mirrored `engine_meta` nor the old
+engine's file. The Limits page shows and sets it ([limits-page.md](limits-page.md)); the
 command also goes over the socket or `POST /api/call/engine.load_limits.set`.
 
 ## Set the priorities
@@ -3282,15 +3165,11 @@ every part the owner can edit there:
   "value": {
     "order": ["seed", "shop"],
     "weights": { "seed": 3, "shop": 1 },
-    "focus": ["seed"],
-    "mode": "strict",
     "waitHours": 6
   },
   "expected": {
     "order": ["shop", "seed"],
     "weights": { "seed": 1, "shop": 1 },
-    "focus": [],
-    "mode": "share",
     "waitHours": 6
   }
 }
@@ -3298,80 +3177,66 @@ every part the owner can edit there:
 
 `value.order` lists once, first first, every project the Projects page lists that belongs to one of
 the writer's groups, or to no group (an administrator sees those): the registered ones (mirrored or
-added here) and those known only from runs, the queue or a lead limit;
-`weights` gives each of them a whole number from 0 to 10 and names no other; `focus` names the
-projects with "Focus today" on, each once; `mode` is `share` or `strict`; `waitHours`, the longest
-wait, is whole hours from 0 to 48, 0 for off. `expected` holds the priorities the page showed. Who
-may send it, the idempotency key and the same-origin check are as for the lead limit
+added here) and those known only from runs, the queue or a lead limit; `weights` gives each of them
+a whole number from 0 to 10 and names no other; `waitHours`, the longest wait, is whole hours from 0
+to 48, 0 for off. `expected` holds the priorities the page showed. Who may send it, the idempotency
+key and the same-origin check are as for the lead limit
 ([engine-projects.md](engine-projects.md#set-the-lead-limit)).
 
 The writer sees and sets only their groups' projects (spy4x/issuemill#1232). Every other project
-keeps its place in the order, its weight and its focus: the writer's projects fill the places
+keeps its place in the order and its weight: the writer's projects fill the places
 theirs held, in `value.order`'s order. No answer names another group's project, and a `value`
-naming one is `PRIORITIES_INVALID` like any other that breaks a rule. The mode and the longest
-wait are host-wide, like the pause and the limits, so any administrator sets them. Someone who
+naming one is `PRIORITIES_INVALID` like any other that breaks a rule. The longest wait is
+host-wide, like the pause and the limits, so any administrator sets it. Someone who
 sees every group, and the host's command line, set the whole list. The answers, in order:
 
 | Answer | Code                 | When                                                                                          |
 | ------ | -------------------- | --------------------------------------------------------------------------------------------- |
-| 400    | `PRIORITIES_INVALID` | The payload is not exactly `{ value, expected }`, each with the five keys and no other, or `value` breaks a rule above. |
+| 400    | `PRIORITIES_INVALID` | The payload is not exactly `{ value, expected }`, each with the three keys and no other, or `value` breaks a rule above. |
 | 409    | `PRIORITIES_CHANGED` | The writer's part of the priorities now is neither `expected` nor `value`; `details.current` holds it. |
 | 200    |                      | `{ priorities, previous }`: the writer's part of the priorities now and before.               |
 
 The priorities now are the ones set here once the `engine_priority_policy` row exists: the order by
-`project_priorities.position`, a project without a row after them in the known order, each
-weight (1 without a row), the projects whose `focus_until` is later than now, and the policy's
-mode and wait. The known order is the registered projects in registration order, then every other
-project Projects lists, in that page's order (most runs first, then by name). Saving gives such a
-project its `project_priorities` row like any other. Since it has no repository, the queue leaves
-it out of the focus and "Focus today" until it is registered. Before the first set the priorities
-follow the known order, with weight 1 unless imported, any unexpired focus, `share` and a six-hour
-wait. The first set sends those as `expected`. Focus order does not
-count when comparing. A `value` equal to the priorities now writes nothing, whatever `expected`
-says. A change writes the policy row and every project's row in one transaction: a focus turned on
-ends at the next engine-local midnight (in `ENGINE_TIME_ZONE`, as `engine_local_day`), one already on keeps its
-end, one off is `NULL`. It also writes an `audit_events` row of kind `engine.priorities_set` with
-`{ old, new }` in `details`, and an engine change notification. Two sets at once take one lock.
+`project_priorities.position`, a project without a row after them in the known order, each weight (1
+without a row), and the policy's wait. The known order is the registered projects in registration
+order, then every other project Projects lists, in that page's order (most runs first, then by
+name). Saving gives such a project its `project_priorities` row like any other. Since it has no
+repository, the queue leaves it out of the focus until it is registered. Before the first set the
+priorities follow the known order, with weight 1 unless imported and a six-hour wait. The first set
+sends those as `expected`. A `value` equal to the priorities now writes nothing, whatever `expected`
+says. A change writes the policy row and every project's row in one transaction. It also writes an
+`audit_events` row of kind `engine.priorities_set` with `{ old, new }` in `details`, and an engine
+change notification. Two sets at once take one lock.
 
 The import of the old engine's priorities never overwrites what is saved. Once the policy row
-exists, a replay of the settings migration keeps every saved weight, position, focus and the
+exists, a replay of the settings migration keeps every saved weight, position and the
 policy, and brings in no project the old engine added since. Before the first policy row, a replay
 keeps every row already here, a weight edited here included, and adds only projects without one.
-A focus date without an offset (`2026-11-20 08:00`) is read in the database session's time zone,
-so in `Asia/Ho_Chi_Minh` it is 01:00 UTC; one with an offset (`2026-11-20 08:00+00`) is the same
-instant everywhere. An invalid date rejects the whole migration with nothing written, including
-the lead ceiling and load limits: fix or delete the old `engine_project_priorities` row, then run
-the migrations again.
-
-Only a pass with a live project reads them, for the order of its focus, "Focus today" and the
+Only a pass with a live project reads them, for the order of its focus and the
 ranking below; with no project live, the tick keeps the mirrored ones and the rank order,
 with tooling behind its project's milestone (step 7 above).
-The [Priorities page](priorities-page.md) sets all of them: the order, "Focus today", the
-weights, the mode and the wait; so do the socket and `POST /api/call/engine.priorities.set`.
+The [Priorities page](priorities-page.md) sets all of them: the order, the
+weights and the wait; so do the socket and `POST /api/call/engine.priorities.set`.
 
 ### The ranking
 
 A pass with a live project orders its queued items across projects
-(`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster `src/priorities.ts`): the focus's
-items first, then the rest (step 7 above). Within each of the two, items queued to unblock another
-one go first, by rank, then the others one at a time, each from the project ranked first among
-those with items left, in that project's rank order with tooling behind its milestone. Only a pick
-that takes a slot, as a start or as a place on standby, counts: the project then has one more run
-running and one more run hour, and every later pick sees it. A skipped, dropped or waiting item
-counts nothing, nor does an unblock item. A project ranks, highest first:
+(`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster `src/priorities.ts`): items queued
+to unblock another one go first, by rank, then the others one at a time, each from the project
+ranked first among those with items left, in that project's rank order with tooling behind its
+milestone. Only a pick that takes a slot counts: the project then has one more run running and one
+more run hour, and every later pick sees it. A skipped, dropped or waiting item counts nothing, nor
+does an unblock item. A project ranks, highest first:
 
 1. **Longest wait**: it has weight above 0, no lead or planning run running, and none started in
    the last `waitHours` hours (or never); the oldest last start first. A wait of 0 turns it off.
-2. **Focus today** on, by the order.
-3. **Weight above 0**: in `share` mode by fewest run hours per weight, in `strict` mode by the
-   order. In `share` mode, projects whose run hours per weight fall in the same band of 0.5
-   (`SHARE_BAND`) go first by their account's weekly pace: the percent per hour the account must
-   use to spend its unused weekly quota before the reset, when it is behind an even pace through
-   the week, else 0 (`weeklyPace`, `libs/domain/engine/pace.ts`). The exact share comes next.
-4. **Weight 0**, by the order: its items come after every other project's, so one starts only when
-   the walk skips every item before it. The exception, as in the old engine: a weight-0 project in
-   the focus (first in the order, or "Focus today" on) still goes first, because the focus's items
-   are ranked ahead of all others.
+2. **Weight above 0**, by fewest run hours per weight. Projects whose run hours per weight fall in
+   the same band of 0.5 (`SHARE_BAND`) go first by their account's weekly pace: the percent per hour
+   the account must use to spend its unused weekly quota before the reset, when it is behind an even
+   pace through the week, else 0 (`weeklyPace`, `libs/domain/engine/pace.ts`). The exact share comes
+   next.
+3. **Weight 0**, by the order: its items come after every other project's, so one starts only when
+   the walk skips every item before it.
 
 The order breaks every tie. A project with no priorities (one the Projects page does not list) competes
 with weight 1, after every listed one. Run hours are each lead or planning run's overlap with the last 24
@@ -3400,8 +3265,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | `red_main_streaks` | One row per red streak, kept after it ends (`repo`, its first red `pipeline`, fix `issue`, `started_at`, and `ended_at`, empty while main is still red); at most one open streak per repository |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 | `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after` (the first item's step, kept as history: the tick reads `queue_items.releases`); the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](#the-releases-build-and-publish)) |
-| `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
-| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `ci_stuck`, `stale_handoff:<issue>`, `no_tick`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `wait_cycle_pushed:<members>`, `milestone_done:<repo>:<title>`) |
+| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `stale_handoff:<issue>`, `no_tick`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `wait_cycle_pushed:<members>`, `milestone_done:<repo>:<title>`) |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
 `continue`, and its planning runs get `plan` ([below](#planning-runs-on-a-live-project)).
@@ -3444,7 +3308,7 @@ holds 2 continuations, the limit, and on a live project a kind-4 event keeps it 
 
 ### Planning runs on a live project
 
-A stopped project, like an idle-held one, plans nothing and writes no row.
+A stopped project plans nothing and writes no row.
 A focus repository of a live project that step 6 would plan gets `plan`, under the same group limit,
 ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
 candidate an issue of it or of `<owner>/dotfiles` or `spy4x/ringmaster-prototype`, the tooling fixes the first

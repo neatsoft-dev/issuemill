@@ -708,7 +708,7 @@ progress finishes; stop it too with `systemctl --user stop issuemill-engine-upda
 shell in the main checkout, with no session. It loads the database settings from the env file as
 `engine:dispatch` does, reaches Postgres (and GitHub through `gh`, only for the alias check below) and
 prints one JSON line. With no arguments it prints
-the settings: the pause, the ceiling, the load limits, the
+the settings: the pause, the ceiling, the CPU limit, the
 priorities, the accounts signed in, the accounts paused now, each account's last usage reading with its age in minutes and
 whether the queue trusts it, each project's live and review switches, required checks, stop, lead limit and
 account, and each
@@ -754,8 +754,7 @@ repository.
 | --------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `pause`                                                                     | a reason, optionally `--until <zoned ISO time>`; `off` resumes |
 | `ceiling`                                                                   | the most lead runs at once, 0 for none                  |
-| `load-pressure`, `load-ci`, `load-pressure-other`, `load-ci-other`, `finish-cap` | one load limit, a whole number                     |
-| `mode`                                                                      | `share` or `strict`                                     |
+| `load-pressure`                                                             | the CPU limit in percent, 0 for off                     |
 | `wait-hours`                                                                | the longest wait in hours, 0 for off                    |
 | `order`                                                                     | every project Projects lists, comma-separated, first first |
 
@@ -773,7 +772,6 @@ These take `--project <name or owner/repo>` too:
 | `lead-limit` | a whole number, 0 for off         |
 | `account`    | a signed-in account's name        |
 | `weight`     | the project's priority weight     |
-| `focus`      | `on` or `off`, for "Focus today"  |
 
 `group-limit` takes `--group <name or id>` instead: the group's daily limit in whole dollars, as on
 Limits. There is no `off`: a limit of 0 starts nothing of the group's projects

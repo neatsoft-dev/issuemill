@@ -143,14 +143,12 @@ const STATES: Record<string, Exclude<ProjectCheck, `free`>> = {
 }
 /** Today's spend of a group the fake store answers, in micro-dollars. */
 const TODAY_MICROS = 12_500_000
-/** The load limits the fake store starts with: the old engine's defaults. */
-const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+/** The CPU limit the fake store starts with. */
+const LIMITS: LoadLimits = { pressure: 40 }
 /** The priorities the fake store starts with: two projects, the old engine's defaults. */
 const PRIORITIES: Priorities = {
   order: [`seed`, `shop`],
   weights: { seed: 1, shop: 1 },
-  focus: [],
-  mode: `share`,
   waitHours: 6,
 }
 
@@ -159,7 +157,7 @@ const PRIORITIES: Priorities = {
  * the session gate and the idempotency middleware, the real handlers, and stores in memory that
  * behave as Postgres's do: a row answered once is answered already, an answer undone once is
  * undone already, a run asked to stop answers the pending stop again, a name added once exists,
- * and a lead limit (`seed` at 2) or the load limits ({@link LIMITS}) set to the
+ * and a lead limit (`seed` at 2) or the CPU limit ({@link LIMITS}) set to the
  * value now writes nothing.
  */
 function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signedIn = true) {
@@ -2360,10 +2358,10 @@ describe(`engine.ceiling.set over POST /api/call`, () => {
 })
 
 const limitsBody = (value: unknown, expected: unknown = LIMITS) => json({ value, expected })
-const BUSIER: LoadLimits = { pressure: 60, ci: 8, pressureOther: 30, ciOther: 4, finishCap: 3 }
+const BUSIER: LoadLimits = { pressure: 60 }
 
 describe(`engine.load_limits.set over POST /api/call`, () => {
-  it(`sets the load limits and answers them with the ones before`, async () => {
+  it(`sets the CPU limit and answers it with the one before`, async () => {
     const { call, loadLimitSets } = harness()
     const response = await call(`engine.load_limits.set`, limitsBody(BUSIER))
     expect(await response.json()).toEqual({ result: { limits: BUSIER, previous: LIMITS } })
@@ -2371,36 +2369,32 @@ describe(`engine.load_limits.set over POST /api/call`, () => {
     expect(loadLimitSets[0][2].userId).toBe(USER)
   })
 
-  it(`answers 409 LOAD_LIMITS_CHANGED with the limits now in its details`, async () => {
+  it(`answers 409 LOAD_LIMITS_CHANGED with the limit now in its details`, async () => {
     const { call } = harness()
     await call(`engine.load_limits.set`, limitsBody(BUSIER))
 
-    const stale = limitsBody({ ...LIMITS, finishCap: 5 })
+    const stale = limitsBody({ pressure: 5 })
     expect(await refusal(await call(`engine.load_limits.set`, stale))).toMatchObject({
       status: 409,
       reason: `LOAD_LIMITS_CHANGED`,
-      message: `The load limits changed since you opened this page. Nothing was saved.`,
+      message: `The CPU limit changed since you opened this page. It's now 60. Nothing was saved.`,
       details: { code: `LOAD_LIMITS_CHANGED`, current: BUSIER },
     })
   })
 
   it(`answers 400 LOAD_LIMITS_INVALID for any payload that is no LoadLimitsBody, setting nothing`, async () => {
     const { call, loadLimitSets } = harness()
-    const { finishCap: _, ...missing } = LIMITS
     const bodies = [
-      limitsBody({ ...LIMITS, pressure: 101 }),
-      limitsBody({ ...LIMITS, pressureOther: 101 }),
-      limitsBody({ ...LIMITS, ci: 100 }),
-      limitsBody({ ...LIMITS, ciOther: 100 }),
-      limitsBody({ ...LIMITS, finishCap: 100 }),
-      limitsBody({ ...LIMITS, pressure: -1 }),
-      limitsBody({ ...LIMITS, ci: 1.5 }),
-      limitsBody({ ...LIMITS, ci: `4` }),
-      limitsBody(missing),
+      limitsBody({ pressure: 101 }),
+      limitsBody({ pressure: -1 }),
+      limitsBody({ pressure: 1.5 }),
+      limitsBody({ pressure: `40` }),
+      limitsBody({}),
       limitsBody({ ...LIMITS, project: `seed` }),
-      limitsBody(BUSIER, { ...LIMITS, pressure: -1 }),
-      limitsBody(BUSIER, { ...LIMITS, ci: 0.5 }),
-      limitsBody(BUSIER, missing),
+      limitsBody({ ...LIMITS, ci: 4 }),
+      limitsBody(BUSIER, { pressure: -1 }),
+      limitsBody(BUSIER, { pressure: 0.5 }),
+      limitsBody(BUSIER, {}),
       limitsBody(BUSIER, { ...LIMITS, extra: 1 }),
       limitsBody(BUSIER, null),
       json({ value: BUSIER }),
@@ -2412,44 +2406,44 @@ describe(`engine.load_limits.set over POST /api/call`, () => {
         .toMatchObject(refused(400, `LOAD_LIMITS_INVALID`))
     }
     expect(ENGINE_ERROR_MESSAGES.LOAD_LIMITS_INVALID).toBe(
-      `Choose whole numbers: CPU pressure from 0 to 100, the rest from 0 to 99, where 0 is off. Nothing was saved.`,
+      `Choose a whole CPU pressure from 0 to 100, where 0 is off. Nothing was saved.`,
     )
     expect(loadLimitSets).toEqual([])
   })
 
-  it(`accepts the bounds: 0 for every limit, 100 for both pressures and 99 for the rest`, async () => {
+  it(`accepts the bounds 0 and 100`, async () => {
     const { call } = harness()
-    const top = { pressure: 100, ci: 99, pressureOther: 100, ciOther: 99, finishCap: 99 }
-    const off = { pressure: 0, ci: 0, pressureOther: 0, ciOther: 0, finishCap: 0 }
+    const top = { pressure: 100 }
+    const off = { pressure: 0 }
     expect((await call(`engine.load_limits.set`, limitsBody(top))).status).toBe(200)
     expect((await call(`engine.load_limits.set`, limitsBody(off, top))).status).toBe(200)
   })
 })
 
 const prioritiesBody = (value: unknown, expected: unknown = PRIORITIES) => json({ value, expected })
-const FOCUSED: Priorities = {
+const REORDERED: Priorities = {
   order: [`shop`, `seed`],
   weights: { seed: 0, shop: 10 },
-  focus: [`shop`],
-  mode: `strict`,
   waitHours: 48,
 }
 
 describe(`engine.priorities.set over POST /api/call`, () => {
   it(`sets the priorities at the clock's time and answers them with the ones before`, async () => {
     const { call, prioritySets } = harness()
-    const response = await call(`engine.priorities.set`, prioritiesBody(FOCUSED))
-    expect(await response.json()).toEqual({ result: { priorities: FOCUSED, previous: PRIORITIES } })
+    const response = await call(`engine.priorities.set`, prioritiesBody(REORDERED))
+    expect(await response.json()).toEqual({
+      result: { priorities: REORDERED, previous: PRIORITIES },
+    })
     expect(
       prioritySets.map((
         [value, expected, actor, _scope, at],
       ) => [value, expected, actor.userId, at]),
-    ).toEqual([[FOCUSED, PRIORITIES, USER, NOW]])
+    ).toEqual([[REORDERED, PRIORITIES, USER, NOW]])
   })
 
   it(`sets the priorities within the writer's group scope`, async () => {
     const { call, prioritySets } = harness()
-    expect((await call(`engine.priorities.set`, prioritiesBody(FOCUSED))).status).toBe(200)
+    expect((await call(`engine.priorities.set`, prioritiesBody(REORDERED))).status).toBe(200)
     expect(prioritySets.map(([, , , scope]) => scope)).toEqual([
       { groups: new Set([OWN_GROUP, SPARE_GROUP]), unassigned: true },
     ])
@@ -2457,14 +2451,14 @@ describe(`engine.priorities.set over POST /api/call`, () => {
 
   it(`answers 409 PRIORITIES_CHANGED with the priorities now in its details`, async () => {
     const { call } = harness()
-    await call(`engine.priorities.set`, prioritiesBody(FOCUSED))
+    await call(`engine.priorities.set`, prioritiesBody(REORDERED))
 
     const stale = prioritiesBody({ ...PRIORITIES, waitHours: 0 })
     expect(await refusal(await call(`engine.priorities.set`, stale))).toMatchObject({
       status: 409,
       reason: `PRIORITIES_CHANGED`,
       message: `The priorities changed since you opened this page. Nothing was saved.`,
-      details: { code: `PRIORITIES_CHANGED`, current: FOCUSED },
+      details: { code: `PRIORITIES_CHANGED`, current: REORDERED },
     })
   })
 
@@ -2479,16 +2473,16 @@ describe(`engine.priorities.set over POST /api/call`, () => {
       prioritiesBody(weights(`1`)),
       prioritiesBody({ ...PRIORITIES, waitHours: 49 }),
       prioritiesBody({ ...PRIORITIES, waitHours: -1 }),
-      prioritiesBody({ ...PRIORITIES, mode: `fair` }),
+      prioritiesBody({ ...PRIORITIES, mode: `share` }),
       prioritiesBody({ ...PRIORITIES, order: [`seed`, `../etc`] }),
-      prioritiesBody({ ...PRIORITIES, focus: `seed` }),
+      prioritiesBody({ ...PRIORITIES, focus: [`seed`] }),
       prioritiesBody(missing),
       prioritiesBody({ ...PRIORITIES, extra: 1 }),
-      prioritiesBody(FOCUSED, { ...PRIORITIES, waitHours: -1 }),
-      prioritiesBody(FOCUSED, missing),
-      prioritiesBody(FOCUSED, null),
-      json({ value: FOCUSED }),
-      json({ value: FOCUSED, expected: PRIORITIES, project: `seed` }),
+      prioritiesBody(REORDERED, { ...PRIORITIES, waitHours: -1 }),
+      prioritiesBody(REORDERED, missing),
+      prioritiesBody(REORDERED, null),
+      json({ value: REORDERED }),
+      json({ value: REORDERED, expected: PRIORITIES, project: `seed` }),
       `null`,
     ]
     for (const body of bodies) {
@@ -2496,7 +2490,7 @@ describe(`engine.priorities.set over POST /api/call`, () => {
         .toMatchObject(refused(400, `PRIORITIES_INVALID`))
     }
     expect(ENGINE_ERROR_MESSAGES.PRIORITIES_INVALID).toBe(
-      `List every project once, each with a whole weight from 0 to 10, turn focus on for listed projects only, choose share or strict, and a longest wait from 0 to 48 hours. Nothing was saved.`,
+      `List every project once, each with a whole weight from 0 to 10, and choose a longest wait from 0 to 48 hours. Nothing was saved.`,
     )
     expect(prioritySets).toEqual([])
   })

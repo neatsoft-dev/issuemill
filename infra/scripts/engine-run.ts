@@ -348,7 +348,6 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
           sql,
           github: ghCli(exec),
           now: () => new Date(),
-          push,
           // Without a home there is no main checkout to find the worktrees from.
           ...(home ? { rescue: hostRescue({ ...rescue, home }, env, shuttingDown) } : {}),
         },

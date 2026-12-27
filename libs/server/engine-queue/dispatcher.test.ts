@@ -649,28 +649,6 @@ Deno.test(`a read and a pass that fail once the loop is stopped count towards no
   expect(causes).toEqual([])
 })
 
-Deno.test(`a standby start that throws is logged by category, and the loop goes on`, async () => {
-  const controller = new AbortController()
-  const seen: string[] = []
-  let polls = 0
-  await dispatch({
-    refreshUsage: () => Promise.resolve(),
-    read: () => Promise.resolve(signals(++polls === 1 ? [`lead`] : [], true, `a`)),
-    pass: (replace) => {
-      seen.push(`pass`)
-      replace([() => Promise.reject(secret())])
-      return Promise.resolve()
-    },
-    now: () => (polls - 1) * REST_MS,
-    sleep: async () => {
-      await settle()
-      if (polls >= 3) controller.abort()
-    },
-    log: (line) => seen.push(line),
-  }, controller.signal)
-  expect(seen).toEqual([`pass`, `dispatcher: standby start failed: unexpected error`, `pass`])
-})
-
 const MINUTE = 60_000
 
 /** How {@link passLog} runs its loop; each field left out takes the default it names. */
@@ -1226,15 +1204,12 @@ Deno.test(`without a beat dep a long merge chain logs nothing`, async () => {
   ).toEqual([])
 })
 
-/** A tick's room with acme/shop in focus, a ceiling of 2, a shop limit of 9 and no running run. */
+/** A tick's room with a ceiling of 2, a shop limit of 9 and no running run. */
 const tickRoom = (over: Partial<RoomState> = {}): RoomState => ({
   stop: null,
-  headroom: null,
-  focus: new Set([`acme/shop`]),
   items: [],
   inputs: inputs({ ceiling: 2, limits: new Map([[`shop`, 9]]) }),
   started: [],
-  now: new Date(0),
   overlap: () => Promise.resolve(null),
   ...over,
 })
@@ -1279,64 +1254,6 @@ Deno.test(`a merge chain's room counts a run the pass started or took once, not 
   room.take(`acme/shop#5`)
   fresh = [leadOn(`acme/shop#1`), leadOn(`acme/shop#5`)]
   expect(await room.why(`acme/shop#6`)).toBe(ceilingReached(2, 2))
-})
-
-Deno.test(`a freed slot starts the latest standby during a slow pass and queues one pass`, async () => {
-  const controller = new AbortController()
-  const seen: string[] = []
-  let polls = 0
-  let passes = 0
-  const slow = Promise.withResolvers<void>()
-  await dispatch({
-    refreshUsage: () => Promise.resolve(),
-    read: () =>
-      Promise.resolve(signals(++polls < 3 ? [`lead`] : [], true, polls === 1 ? `a` : `b`)),
-    pass: async (replace) => {
-      const n = ++passes
-      seen.push(`pass ${n}`)
-      replace([() => Promise.resolve(void seen.push(`standby ${n}`))])
-      if (n === 2) {
-        await slow.promise
-        seen.push(`pass 2 ends`)
-      }
-      if (n === 3) controller.abort()
-    },
-    now: () => polls * POLL_MS,
-    sleep: async () => {
-      if (polls === 5) slow.resolve()
-      if (polls >= 10) controller.abort()
-      await Promise.resolve()
-    },
-    log: (line) => seen.push(line),
-  }, controller.signal)
-  expect(seen).toEqual([`pass 1`, `pass 2`, `standby 2`, `pass 2 ends`, `pass 3`])
-})
-
-Deno.test(`a paused engine starts no standby item once a lead's rest ends`, async () => {
-  const controller = new AbortController()
-  const seen: string[] = []
-  const at = [
-    WAITING_EVERY_MS,
-    WAITING_EVERY_MS + POLL_MS,
-    2 * WAITING_EVERY_MS + REST_MS + POLL_MS,
-  ]
-  let polls = 0
-  await dispatch({
-    refreshUsage: () => Promise.resolve(),
-    read: () => Promise.resolve(signals(++polls === 1 ? [`lead`] : [], false, `a`)),
-    pass: (replace) => {
-      seen.push(`pass`)
-      replace([() => Promise.resolve(void seen.push(`standby`))])
-      return Promise.resolve()
-    },
-    now: () => at[polls - 1],
-    sleep: () => {
-      if (polls >= at.length) controller.abort()
-      return Promise.resolve()
-    },
-    log: (line) => seen.push(line),
-  }, controller.signal)
-  expect(seen).toEqual([`pass`, `pass`])
 })
 
 /** A room that is always free, so only the launch chain is under test. */
