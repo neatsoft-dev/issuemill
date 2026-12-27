@@ -36,8 +36,12 @@ export const BEGIN = `<!-- facts -->`
 /** The marker that closes it. */
 export const END = `<!-- /facts -->`
 
-/** How long one fact's command may run before it is killed. */
+/** Default for a quick fact. */
 export const FACT_TIMEOUT_MS = 180_000
+
+const SLOT_TASKS = new Set([`check`, `e2e`, `e2e:local`, `screens`, `lighthouse`])
+// The host limiter waits 1800s. Allow its final poll and startup before the outer backstop.
+const SLOT_WAIT_MS = 1_805_000
 
 /** How long one `git` or `gh` call may take. */
 export const STEP_TIMEOUT_MS = 60_000
@@ -55,7 +59,13 @@ export const USAGE = `usage: engine:facts <pr-number> <facts-file> [--worktree <
  */
 export type FactExec = (
   argv: string[],
-  options: { signal: AbortSignal; cwd?: string; clean?: true },
+  options: {
+    signal: AbortSignal
+    cwd?: string
+    clean?: true
+    slow?: boolean
+    slot?: { seconds: number; prefix?: string[] }
+  },
 ) => Promise<RunCommandResult>
 
 /** What the command needs from the machine. */
@@ -423,12 +433,37 @@ function unproven(
 
 /** Runs `fact` in `cwd` and records its status, combined output and whether it proves anything. */
 async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactResult> {
-  const ms = deps.factTimeoutMs ?? FACT_TIMEOUT_MS
+  const script = fact.argv[0] === `bash` ? 1 : 0
+  const command = fact.argv[script + 1]
+  const wrapped = command && command !== `--slots` &&
+    fact.argv[script].replace(/^\.\//, ``) === `infra/scripts/heavy.sh`
+  const prefix = wrapped ? fact.argv.slice(0, script + 1) : undefined
+  const argv = prefix ? fact.argv.slice(prefix.length) : fact.argv
+  const task = argv[0] === `deno` && argv[1] === `task` ? argv[2] : undefined
+  const heavy = task && SLOT_TASKS.has(task)
+  // Integration groups have a 2700s ceiling of their own.
+  const runMs = deps.factTimeoutMs ??
+    (heavy || task === `test:integration`
+      ? 3_000_000
+      : task === `guards`
+      ? 600_000
+      : FACT_TIMEOUT_MS)
+  const slot = prefix || heavy ? { seconds: runMs / 1000, prefix } : undefined
+  const ms = runMs + (slot ? SLOT_WAIT_MS : 0)
   const timeout = AbortSignal.timeout(ms)
-  const out = await deps.exec(fact.argv, { cwd, signal: timeout, clean: true })
+  const slow = !!slot || task === `test:integration` || task === `guards`
+  const out = await deps.exec(argv, { cwd, signal: timeout, clean: true, slot, slow })
+  const timedOut = timeout.aborted || (!!slot && out.code === 75) ||
+    (slow && [124, 137].includes(out.code))
+  // The supervising shell reports signals as 128 + the signal number. Neither such a status
+  // nor a GNU timeout launch failure can prove an expected failure.
+  const reserved = slow &&
+    ([125, 126, 127].includes(out.code) || (out.code > 128 && out.code <= 192))
   // A command that trapped the timeout's signal exits by itself, so the signal alone does not tell.
   const status = timeout.aborted
     ? `timed out after ${ms / 1000} s`
+    : timedOut
+    ? out.code === 75 ? `timed out waiting for a slot` : `timed out (exit ${out.code})`
     : out.signal
     ? `killed by ${out.signal}`
     : out.error
@@ -438,10 +473,10 @@ async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactRe
   const output = [out.stdout.trimEnd(), stderr && `stderr:\n${stderr}`].filter(Boolean).join(`\n`)
   return {
     ...fact,
-    timedOut: timeout.aborted,
+    timedOut,
     status,
     output: tailOutput(stripEscapes(output)),
-    unproven: unproven(fact, out, timeout.aborted, status),
+    unproven: reserved ? status : unproven(fact, out, timedOut, status),
   }
 }
 
@@ -560,7 +595,8 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     const bad = checkClaims(pull.body, new Set(facts.map((f) => f.name)), head)
     if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
 
-    const scope = JSON.stringify([repo, pr, tree, head, pull.author.login, pull.body])
+    // Older snapshots could accept a timeout as proof of an expected failure.
+    const scope = JSON.stringify([3, repo, pr, tree, head, pull.author.login, pull.body])
     const retry = deps.retry(pr)
     const saved = await takeProofs(retry, scope)
     const proofs: typeof Proofs.infer = []

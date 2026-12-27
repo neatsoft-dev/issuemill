@@ -79,33 +79,87 @@ async function readyPid(file: string, running: Promise<unknown>): Promise<number
   throw new Error(`the script wrote no sleep pid within ${PATIENCE_MS} ms`)
 }
 
-Deno.test(`an aborted fact command's pipe inside bash -c leaves no sleep running`, async () => {
-  const pidFile = await Deno.makeTempFile({ dir: `/tmp` })
-  const controller = new AbortController()
-  // `exec` keeps the subshell's pid for the sleep.
-  const running = factExec(
-    [`bash`, `-c`, `{ echo $BASHPID >'${pidFile}'; exec sleep ${SLEEP_S}; } | cat`],
-    { signal: controller.signal },
-  )
-  let pid: number | undefined
-  try {
-    pid = await readyPid(pidFile, running)
-    controller.abort()
-    expect(await alive(pid)).toBe(false)
-    expect((await running).success).toBe(false)
-  } finally {
-    // A failed wait leaves the command running: end it before the test ends.
-    controller.abort()
-    if (pid) {
-      try {
-        Deno.kill(pid, `SIGKILL`)
-      } catch {
-        // Gone, as it should be.
-      }
+for (const mode of [`quick pipe`, `direct abort`, `slot abort`, `slot timeout`]) {
+  Deno.test(`${mode} leaves no sleep running`, async () => {
+    const pidFile = await Deno.makeTempFile({ dir: `/tmp` })
+    const controller = new AbortController()
+    // `exec` keeps the subshell's pid for the sleep.
+    const pipe = `{ echo $BASHPID >'${pidFile}'; exec sleep ${SLEEP_S}; } | cat`
+    const slow = mode !== `quick pipe`
+    // The integration runner inserts another timeout, which starts a separate process group.
+    const argv = slow
+      ? [`bash`, `-c`, `timeout 120 bash -c "$1"; exit $?`, `runner`, pipe]
+      : [`bash`, `-c`, pipe]
+    const options = {
+      signal: controller.signal,
+      slow,
+      slot: mode.startsWith(`slot`)
+        ? { seconds: mode === `slot timeout` ? 1 : 60, prefix: [`env`] }
+        : undefined,
     }
-    await running.catch(() => {})
-    await Deno.remove(pidFile)
+    const running = factExec(argv, options)
+    let pid: number | undefined
+    try {
+      pid = await readyPid(pidFile, running)
+      if (mode !== `slot timeout`) controller.abort()
+      expect(await alive(pid)).toBe(false)
+      expect((await running).success).toBe(false)
+      if (mode === `slot timeout`) expect((await running).code).toBe(137)
+    } finally {
+      // A failed wait leaves the command running: end it before the test ends.
+      controller.abort()
+      if (pid) {
+        try {
+          Deno.kill(pid, `SIGKILL`)
+        } catch {
+          // Gone, as it should be.
+        }
+      }
+      await running.catch(() => {})
+      await Deno.remove(pidFile)
+    }
+  })
+}
+
+Deno.test(`the limiter receives the whole execution budget and timeout kills the pipe`, async () => {
+  const dir = await Deno.makeTempDir({ dir: `/tmp` })
+  const pidFile = `${dir}/pid`
+  const script = `${dir}/heavy.sh`
+  try {
+    await Deno.writeTextFile(script, 'sleep 1\nprintf "%s\\n" "$@" > args\nexec "$@"')
+    const options = {
+      cwd: dir,
+      clean: true as const,
+      signal: AbortSignal.timeout(PATIENCE_MS),
+      slot: { seconds: 1, prefix: [`bash`, script] },
+    }
+    const argv = [`bash`, `-c`, `{ echo $BASHPID >pid; exec sleep ${SLEEP_S}; } | cat`]
+    const out = await factExec(argv, options)
+    expect((await Deno.readTextFile(`${dir}/args`)).trimEnd().split(`\n`)).toEqual([
+      `timeout`,
+      `-s`,
+      `KILL`,
+      `1`,
+      ...argv,
+    ])
+    expect(out.code).toBe(137)
+    expect(await alive(Number(await Deno.readTextFile(pidFile)))).toBe(false)
+  } finally {
+    await Deno.remove(dir, { recursive: true })
   }
+})
+
+Deno.test(`slow facts preserve arguments, output, ordinary failures and signals`, async () => {
+  const options = { signal: AbortSignal.timeout(PATIENCE_MS), slow: true }
+  const value = `$(echo unsafe) ' " *`
+  const out = await factExec(
+    [`bash`, `-c`, `echo "$1"; echo err >&2; exit 2`, `test`, value],
+    options,
+  )
+  expect(out.stdout.trimEnd()).toBe(value)
+  expect(out.stderr.trimEnd()).toBe(`err`)
+  expect(out.code).toBe(2)
+  expect((await factExec([`bash`, `-c`, `kill -TERM $$`], options)).code).toBe(143)
 })
 
 Deno.test(`a clean fact command gets no variable outside the allowlist`, async () => {

@@ -1,5 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { stub } from "@std/testing/mock"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
   BEGIN,
@@ -348,6 +349,94 @@ Deno.test(`one line longer than the limit is masked before it is cut`, () => {
   const cut = tailOutput(`${`y`.repeat(MAX_CHARS - 20)} ${token}`)
   expect(cut).not.toContain(token.slice(0, 8))
   expect(cut).toContain(`<REDACTED`)
+})
+
+for (
+  const [command, seconds, slot] of [
+    [`git grep guards`, 180, false],
+    [`deno task check:other`, 180, false],
+    [`deno task guards`, 600, false],
+    [`deno task test:integration file.ts`, 3000, false],
+    [`bash infra/scripts/heavy.sh grep x`, 180, true],
+    [`./infra/scripts/heavy.sh grep x`, 180, true],
+    [`infra/scripts/heavy.sh deno task guards`, 600, true],
+    [`bash ./infra/scripts/heavy.sh grep x`, 180, true],
+    [`bash infra/scripts/heavy.sh deno task test:integration file.ts`, 3000, true],
+    ...[`check`, `e2e`, `e2e:local`, `screens`, `lighthouse`].map((task) =>
+      [`deno task ${task} file.ts`, 3000, true] as const
+    ),
+  ] as const
+) {
+  Deno.test(`fact budget for ${command} gives ${seconds}s${slot ? " after admission" : ""}`, async () => {
+    const w = world({ facts: `proof: ${command}` })
+    delete w.deps.factTimeoutMs
+    const deadlines = new Map<AbortSignal, number>()
+    using _ = stub(AbortSignal, `timeout`, (ms: number) => {
+      const { signal } = new AbortController()
+      deadlines.set(signal, ms)
+      return signal
+    })
+    const exec = w.deps.exec
+    const budgets: unknown[] = []
+    w.deps.exec = (argv, options) => {
+      if (options.clean) {
+        budgets.push([argv, deadlines.get(options.signal), options.slot, options.slow])
+      }
+      return exec(argv, options)
+    }
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    const words = command.split(` `)
+    const end = words.findIndex((word) => word.endsWith(`heavy.sh`)) + 1
+    expect(budgets).toEqual([[
+      words.slice(end),
+      (seconds + (slot ? 1805 : 0)) * 1000,
+      slot ? { seconds, prefix: end ? words.slice(0, end) : undefined } : undefined,
+      slot || seconds !== 180,
+    ]])
+    expect(w.written[0]).toContain(command)
+  })
+}
+
+for (const code of [125, 126, 127]) {
+  Deno.test(`slot launch failure ${code} cannot prove !`, async () => {
+    const w = world({
+      facts: `missing: ! bash infra/scripts/heavy.sh tool\ndirect: ! deno task guards`,
+      facts_out: { tool: ran(``, code), [`deno task guards`]: ran(``, code) },
+    })
+    const result = await main([`7`, FILE], w.deps)
+    expect(result.text).toContain(`missing: exit ${code}`)
+    expect(result.text).toContain(`direct: exit ${code}`)
+  })
+}
+
+for (const task of [`check`, `guards`, `test:integration`]) {
+  for (const code of task === `check` ? [75, 124, 137] : [124, 137]) {
+    Deno.test(`${task} exit ${code} cannot prove ! and retry reuses only completed facts`, async () => {
+      const command = `deno task ${task}`
+      const facts = `fast: a\nslow: ! ${command}`
+      const w = world({ facts, facts_out: { [command]: ran(``, code) } })
+      const result = await main([`7`, FILE], w.deps)
+      expect(result.text).toContain(`slow: timed out`)
+      if (code !== 75) expect(result.text).not.toContain(`timed out after`)
+      expect(w.written).toEqual([])
+      const next = world({ facts, facts_out: { [command]: ran(``, 1) } })
+      next.deps.retry = w.deps.retry
+      expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+      expect(next.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[
+        `deno`,
+        `task`,
+        task,
+      ]])
+    })
+  }
+}
+
+Deno.test(`a slow command killed by a signal cannot prove ! through its shell status`, async () => {
+  const w = world({
+    facts: `slow: ! deno task guards`,
+    facts_out: { [`deno task guards`]: ran(``, 143) },
+  })
+  expect((await main([`7`, FILE], w.deps)).text).toContain(`slow: exit 143`)
 })
 
 /** A fact that answers `result` only once the timeout aborts it. */

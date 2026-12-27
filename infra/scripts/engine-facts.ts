@@ -12,7 +12,7 @@
  *
  * @module
  */
-import { dirname } from "@std/path"
+import { dirname, fromFileUrl } from "@std/path"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
@@ -49,17 +49,42 @@ export function factEnv(get: (name: string) => string | undefined): Record<strin
   return env
 }
 
-/**
- * Runs one command of the task, a `clean` one with {@link factEnv} as its whole env. One that times
- * out loses its whole process group.
- */
-export const factExec: FactExec = (argv, { signal, cwd, clean }) =>
-  runCommand(argv, {
+// killGroup makes this shell the session leader. Nested GNU timeouts start their own groups,
+// so on expiry also stop the rest of this session. Field six follows the parenthesized name
+// (which can itself contain spaces or parentheses), state, parent and group in Linux /proc.
+const supervise = `
+cleanup() {
+  trap '' TERM
+  for file in /proc/[0-9]*/stat; do
+    stat=$(<"$file") || continue
+    read -r _ _ _ session _ <<< "\${stat##*) }"
+    pid=\${stat%% *}
+    if [[ $session == "$$" && $pid != "$$" ]]; then kill -KILL "$pid"; fi
+  done
+}
+trap 'cleanup 2>/dev/null; exit 143' TERM
+"$@" &
+wait "$!" 2>/dev/null
+code=$?
+if (( code == 124 || code > 128 )); then cleanup 2>/dev/null; fi
+exit "$code"
+`
+
+/** Runs one command with a private session and, for a clean fact, only {@link factEnv}. */
+export const factExec: FactExec = (argv, { signal, cwd, clean, slot, slow }) => {
+  // Use our own limiter for named tasks in other checkouts. It execs timeout only after admission.
+  if (slot) {
+    const prefix = slot.prefix ?? [`bash`, fromFileUrl(new URL(`./heavy.sh`, import.meta.url))]
+    argv = [...prefix, `timeout`, `-s`, `KILL`, String(slot.seconds), ...argv]
+  }
+  if (slow || slot) argv = [`bash`, `-c`, supervise, `facts`, ...argv]
+  return runCommand(argv, {
     signal,
     cwd,
     killGroup: true,
     ...(clean ? { clearEnv: true, env: factEnv(processEnv.get) } : {}),
   })
+}
 
 /** One of sixteen retry slots in the operator's home. No worktree or shared temp path is trusted. */
 export function retryStore(home: string | undefined, pr: number): ReturnType<FactsDeps[`retry`]> {

@@ -507,12 +507,20 @@ damaged or expired results mean a fresh run. The operator's home holds up to 16 
 slot can evict one another. Delete the file for the PR number modulo 16 to force a fresh run.
 
 The command runs each needed fact in the worktree (`--worktree`, else the folder it was called from), one
-at a time, each killed after 180 seconds with its whole process group (a pipe inside `bash -c`
-included). A fact command gets only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
+at a time. Most commands get three minutes. `deno task guards` gets ten minutes and
+`deno task test:integration` gets 50 minutes. Heavy tasks such as `deno task check` can wait
+up to 30 minutes for a slot before their 50 minutes start. A timeout stops the whole process
+group, including a pipeline inside `bash -c`. For slow tasks the runner also stops nested
+process groups in the same Linux session. These tasks reserve exit codes 124–127 and
+129–192 for timeouts, launch failures and possible signals. Slot commands also reserve
+75 for an expired wait. None of these statuses can prove an expected failure marked with `!`.
+
+A fact command gets only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
 `XDG_RUNTIME_DIR`, `DENO_DIR` and `AGENT_RUN_NOTES`, each when the engine has it set, never the engine's own
 environment (its `.env` secrets). The command writes its name, command, status and output between `<!-- facts -->` and
 `<!-- /facts -->` in the PR body with `gh pr edit --body-file`. The status is `exit <n>`, `timed
-out after 180 s`, `killed by <signal>` or `did not start: <why>`. The output is stripped of terminal
+out after <n> s`, `timed out waiting for a slot`, `timed out (exit <n>)`, `killed by <signal>`
+or `did not start: <why>`. The output is stripped of terminal
 colours and keeps its end, where a test run's summary is: the last 40 lines, of those the last whole
 lines within 3,000 characters. They are masked together with the four non-blank lines before the
 cut, so a secret whose name is cut away from its value is still hidden. A marker counts only on a line of
@@ -552,8 +560,7 @@ any case, up to the next heading. Every list item there (nested ones too, its co
 included) must name the fact it rests on, as `(fact: <name>)` with a name from the facts file. A
 "What changed" item may say `(fact: none)` when there is nothing to check; a Checks item may not.
 Save the check's output to a file and name a fact that prints its end, and put what was not run in
-a sentence, not a list item. A check that ran longer than 180 seconds is backed the same way: a
-fact that prints the end of its saved log. One marker holds one name: use a marker for each fact,
+a sentence, not a list item. One marker holds one name: use a marker for each fact,
 since `(fact: a, b)` is one unknown name.
 Every Checks item must also say which commit it ran on with `(at <sha>)`, 7 to 40 hex characters
 that start the PR's head, so a fix commit or a merge of `main` forces the results to be rerun or
