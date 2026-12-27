@@ -25,7 +25,8 @@ case "$*" in
   *apps/worker/+main.ts*) echo "Worker started"; stay worker ;;
   *e2e-local-files.ts*) stay files ;;
   *apps/api/+main.ts*) stay api ;;
-  *e2e-local-proxy.ts*) stay proxy ;;
+  *e2e-local-proxy.ts*|*e2e/mpa/proxy.ts*) stay proxy ;;
+  "task e2e "*) exit 0 ;;
   "task spa:dev "*) stay spa ;;
   "task admin:dev "*) stay admin ;;
   *) echo "unknown deno call: $*"; exit 98 ;;
@@ -37,6 +38,7 @@ esac
 const FAKE_PODMAN = `#!/bin/sh
 echo "$*" >> "$FAKE_DIR/podman.log"
 case "$1" in
+  build) if [ "$2" = --help ]; then echo "$FAKE_BUILD_HELP"; fi ;;
   ps)
     [ -z "$FAKE_PS_FAILS" ] || exit 1
     cat "$FAKE_DIR/running"
@@ -124,13 +126,16 @@ async function checkout() {
      * Starts the script holding the lock `${dir}/lock` the way `heavy.sh` does. Its output goes to
      * `out.log`: a pipe would stay open for as long as anything the script started.
      */
-    start(env: Record<string, string>) {
+    start(env: Record<string, string>, script = `infra/scripts/e2e-local.sh`) {
       return new Deno.Command(`bash`, {
+        cwd: dir,
         args: [
           `-c`,
           `exec {fd}>>"$FAKE_DIR/lock"; flock -n "$fd" || exit 97
           PATH="$FAKE_DIR/bin:$PATH" exec timeout --foreground --kill-after=10 60 \
-            bash "$FAKE_DIR/infra/scripts/e2e-local.sh" >"$FAKE_DIR/out.log" 2>&1`,
+            bash "$1" >"$FAKE_DIR/out.log" 2>&1`,
+          `_`,
+          script,
         ],
         clearEnv: true,
         env: {
@@ -353,6 +358,44 @@ Deno.test(`e2e:local keeps both databases in bounded memory and removes them whe
     await repo.remove()
   }
 })
+
+for (const script of [`infra/scripts/e2e-local.sh`, `e2e/spa/run.sh`]) {
+  for (const layers of [true, false]) {
+    const engine = layers ? `Podman` : `Docker`
+    Deno.test(`#2619 ${script} uses host networking only for both ${engine} builds`, async () => {
+      const repo = await checkout()
+      try {
+        if (script === `e2e/spa/run.sh`) {
+          await Deno.mkdir(`${repo.dir}/e2e/spa`)
+          await Deno.copyFile(new URL(script, REPO), `${repo.dir}/${script}`)
+          await Deno.mkdir(`${repo.dir}/infra/configs`)
+          await Deno.writeTextFile(`${repo.dir}/infra/configs/vapid.json`, `{}`)
+        }
+        const { code } = await repo.start({
+          CONTAINER_PROVIDER: `${repo.dir}/bin/podman`,
+          FAKE_PLAN: `pass built all`,
+          FAKE_BUILD_HELP: layers ? `--layers` : ``,
+        }, script).status
+        expect(code, (await repo.read(`out.log`)).join(`\n`)).toBe(0)
+        const calls = (await repo.read(`podman.log`)).map((line) => line.split(` `))
+        const builds = calls.filter(([cmd, arg]) => cmd === `build` && arg !== `--help`)
+        expect(builds.map((args) => args.at(-2))).toEqual([
+          `Dockerfile.base`,
+          `apps/spa/dockerfile.prod`,
+        ])
+        for (const args of builds) {
+          expect(args).toContain(`--network=host`)
+          expect(args.includes(`--layers=false`)).toBe(layers)
+        }
+        const runs = calls.filter(([cmd]) => cmd === `run`)
+        expect(runs.some((args) => args.at(-1)?.includes(`spa`))).toBe(true)
+        for (const args of runs) expect(args).not.toContain(`--network=host`)
+      } finally {
+        await repo.remove()
+      }
+    })
+  }
+}
 
 const SERVICES = {
   E2E_SERVICES: `environment`,
