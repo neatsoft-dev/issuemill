@@ -43,41 +43,14 @@ async function gh(options: Options = {}) {
     const seen = join(dir, `seen`)
     const folders = [bins.harness, bins.copy, bins.link, bins.real, work, tools, seen]
     for (const folder of folders) await Deno.mkdir(folder, { recursive: true })
-    const script = (path: string, text: string) =>
-      Deno.writeTextFile(path, `#!/bin/sh\n${text}`, { mode: 0o755 })
-
+    // Executing a freshly written helper can fail with ETXTBSY if a writer is still open.
+    const fixtures = fromFileUrl(new URL(`./engine-gh-shim/`, import.meta.url))
     await Deno.copyFile(SHIM, join(bins.copy, `gh`))
     await Deno.symlink(SHIM, join(bins.link, `gh`))
-    await script(
-      join(bins.real, `gh`),
-      `echo run >> ${seen}/real
-printf '%s\\0' "$@" > ${seen}/args
-/usr/bin/cat > ${seen}/stdin
-printf %s "\${GH_TOKEN-unset} \${GITHUB_TOKEN-unset}" > ${seen}/tokens
-exit 3
-`,
-    )
-    await script(
-      join(bins.harness, `gh`),
-      `echo run >> ${seen}/harness
-{ /usr/bin/env; printf '%s\\n' "$@"; } >> ${seen}/others
-[ "$(/usr/bin/wc -l < ${seen}/harness)" -lt 5 ] || exit 99
-self=\${0%/gh}
-path=
-IFS=:
-for dir in $PATH; do
-  [ "$dir" = "$self" ] || path=\${path:+$path:}$dir
-done
-unset IFS
-real=$(PATH=$path && command -v gh) || exit 98
-exec "$real" "$@"
-`,
-    )
+    await Deno.symlink(join(fixtures, `real.sh`), join(bins.real, `gh`))
+    await Deno.symlink(join(fixtures, `harness.sh`), join(bins.harness, `gh`))
     for (const tool of [`head`, `grep`, `readlink`]) {
-      await script(
-        join(tools, tool),
-        `{ /usr/bin/env; printf '%s\\n' "$@"; } >> ${seen}/others\nexec /usr/bin/${tool} "$@"\n`,
-      )
+      await Deno.symlink(join(fixtures, `tool.sh`), join(tools, tool))
     }
 
     const file = options.file === undefined ? FILE : options.file
