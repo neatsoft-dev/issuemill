@@ -41,6 +41,7 @@ import type postgres from "postgres"
 import { readBoundedJson } from "@spy4x/net/bounded-body"
 import type { GitHub } from "./github.ts"
 import type { Recipe } from "./recipe.ts"
+import { type Level, levelOf, rank, shippedIn, VERSION } from "./release-level.ts"
 import { ISSUE_REF, projectOf } from "./refs.ts"
 import {
   inScratchTree,
@@ -74,8 +75,6 @@ const BUMP_GRACE_MS = 10_000
 export const IN_FLIGHT = [`bump-pr`, `checks`, `tag-build`, `publish`]
 /** A commit id as `git rev-parse` prints it. */
 export const SHA = /^[0-9a-f]{40}$/
-/** A version as the bump writes it. */
-export const VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/
 
 /** Throws a {@link FinalStop} when `repo` is no `owner/repo` the main checkout's path can take. */
 export function checkRepo(repo: string): void {
@@ -87,17 +86,6 @@ export function checkRepo(repo: string): void {
 
 /** JSR's `meta.json` of a package, with its latest stable version. */
 const JsrLatest = type({ latest: VERSION })
-
-/** How big a release is. */
-export type Level = `patch` | `minor` | `major`
-
-/** The levels, lowest first. */
-const LEVELS: readonly Level[] = [`patch`, `minor`, `major`]
-/** How far up {@link LEVELS} `level` is. */
-const rank = (level: Level) => LEVELS.indexOf(level)
-/** The level the version `version` (`x.y.z`) stands for: `x.0.0` major, `x.y.0` minor. */
-const levelOf = (version: string): Level =>
-  version.endsWith(`.0.0`) ? `major` : version.endsWith(`.0`) ? `minor` : `patch`
 
 /** A `queued` release, as {@link queuedToOpen} reads it. */
 export interface QueuedRelease extends StoppableRelease {
@@ -571,32 +559,6 @@ async function pushedHead(
 }
 
 /**
- * Whether the published version `latest` already holds `r`'s fix: whether GitHub's tag of `latest`
- * (the recipe's `tag`) contains the merge commit of `r.source`. A source with no merge commit or a
- * tag GitHub does not have answers `false`, since neither changes on a later pass; a read that
- * fails answers why, for a wait, since the next pass may read it.
- */
-async function shippedIn(
-  github: BumpPorts[`github`],
-  r: QueuedRelease[`others`][number],
-  latest: string,
-): Promise<boolean | string> {
-  let commit
-  try {
-    commit = (await github.bumpView(r.source)).mergeCommit?.oid
-  } catch {
-    return `could not read the merge commit of ${r.source}`
-  }
-  if (!commit) return false
-  const tag = r.recipe.tag.replaceAll(`{version}`, latest)
-  try {
-    return await github.tagContains(r.repo, tag, commit) === true
-  } catch {
-    return `could not compare ${tag} with the merge commit of ${r.source}`
-  }
-}
-
-/**
  * Moves the `queued` release `r` to `bump-pr`, from wherever an earlier pass left it, or to `done`
  * when the latest published version already holds its fix ({@link shippedIn}), and answers what
  * happened, in lines. The version is JSR's latest raised by `r`'s level, or by the highest level of
@@ -626,7 +588,9 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
     // A retry with no pushed head cuts from `main` again, which now holds every waiting fix.
     if (version !== null && r.head === null && VERSION.test(version)) {
       const stands = rank(levelOf(version))
-      if (r.others.some((other) => rank(other.level) > stands)) version = null
+      if (rank(r.level) > stands || r.others.some((other) => rank(other.level) > stands)) {
+        version = null
+      }
     }
     if (version === null) {
       const name = r.recipe.jsr[0]

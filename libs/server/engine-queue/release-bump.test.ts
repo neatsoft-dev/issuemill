@@ -11,12 +11,12 @@ import {
   deleteReleaseBranch,
   type Floor,
   jsrLatest,
-  type Level,
   nextVersion,
   openBump,
   parseFloors,
   type QueuedRelease,
 } from "./release-bump.ts"
+import type { Level } from "./release-level.ts"
 import { MAX_ATTEMPTS, PENDING_MS } from "./release-stop.ts"
 import { runtimeScratchFiles, type ScratchRun } from "./scratch-tree.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
@@ -1323,6 +1323,14 @@ Deno.test(`a higher waiting row GitHub cannot read waits, saves no version and r
       `could not compare v1.4.2 with the merge commit of ${REPO}#6`,
     )
     expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+  }))
+
+Deno.test(`a saved version below its own promoted level is recomputed before pushing`, () =>
+  onRig(async (r) => {
+    await r.open({ version: `1.4.3`, level: `major` })
+    expect(r.state.saved.version).toBe(`2.0.0`)
+    expect(await r.tip(`release/v2.0.0`)).toMatch(/^[0-9a-f]{40}$/)
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
   }))
 
 Deno.test(`a saved version below a waiting level is computed and saved again before the bump`, () =>

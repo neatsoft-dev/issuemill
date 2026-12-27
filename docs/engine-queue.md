@@ -1966,7 +1966,8 @@ A recipe is valid when it is JSON of at most 65,536 characters that the old engi
 accepts (`recipe.ts`: `bump`, `checks`, `tag` and `jsr`, unknown keys refused). A recorded release
 is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entry's `level`, its
 `after` and the recipe as read; `source` is the merged PR and unique, so recording it twice keeps
-one row. The item also lists the releases it waits on, each with its own `after`, in
+one row. While the row is `queued` with no pushed `head`, it takes the highest requested level
+and keeps the first item's issue, recipe and step. Each item lists its own `level` and `after` in
 `queue_items.releases`: an item naming a PR another item recorded waits on that row, and its step
 is read from its own list, never from the row. While such a release of a live project's item is not
 `done`, `failed` or `resolved`, step 7 skips the item as `the tick finishes its release` and a new
@@ -2049,7 +2050,8 @@ saves clear it, so each part gets its own 2 hours.
 The level added is the row's own, or the highest level of another `queued` row of the repository
 whose fix `latest` does not contain (asked as in the tag row above): the bump is cut from `main`,
 so that fix ships too, even when a project stop holds its row. A row already in `latest` raises
-nothing, and one GitHub cannot read is a wait. A saved version with no `head` is computed again when another queued row's level is higher
+nothing, and one GitHub cannot read is a wait. A saved version with no `head` is computed again
+when the row's own level or another queued row's level is higher
 than the one it stands for, and saved only when it changed, so an unchanged one keeps the wait
 clock; with a `head` it stays. A breaking change merged after the bump commit still ships in that
 release.
@@ -2204,14 +2206,26 @@ records is not settled in that pass, even when their rows already ended, and tak
 update clears the list and is written in the pass's save step, only while the item is still queued
 with that reason.
 
+For a `done` release, the published version must meet the item's requested level. The tick counts
+`x.0.0` as major, other `x.y.0` versions as minor and the rest as patch. Older references without
+a level still accept any `done` release.
+
+Without a bump PR, the saved version is the latest when the tick found the change already shipped.
+If that version falls short, the tick checks whether the recipe's tag for `x.0.0` (major request)
+or `x.y.0` (minor request) contains the source PR's merge commit. For example, a major shipped
+in `2.0.0` still counts at `2.0.1` or `2.1.0`. A match names the qualifying version in the item's
+result and leaves the shared row alone. A missing tag or merge commit, a tag without the change,
+or a missing or invalid version sends the lead the item's step and asks for verification before
+another release. A bump PR's own version below the requested level goes straight to the lead.
+
 | The item's releases                                   | The item                                                                                 |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| All `done`, one with `after`                          | Queued first: `its PRs merged; steps after the merge are left`, a merge run, with a `## Release done` section: `- The tick released <repo> <version> in code (<bump PR URL>, tag <tag>); now: <after>` per release (`nothing after it` for one without), or `- <repo> <version> already shipped this change, so the tick released nothing; …` for one settled with no bump PR |
-| All `done`, no `after`, the issue closed or gone      | `done`: `its release <repo> <version> is out`                                            |
-| All `done`, no `after`, the issue open                | Queued first: `its PRs merged, but the issue is still open`, with `## Release done, issue open`, which lists each release's `done` line when one was settled with no bump PR |
-| All `done`, the issue state cannot be read            | Untouched, one `landed: <issue> stays releasing: …` line                                 |
-| All ended, a `failed` one's PR state cannot be read   | Untouched, one `landed: <issue> stays releasing: …` line                                 |
-| All ended, one `failed` or `resolved`                 | Queued first: `its release stopped; a lead finishes it`, a merge run, with a `## Release in code stopped` section: the way out, then `- <repo> (<stage>): <error>. State: version <v or not chosen>, branch <release/v… or none>, bump PR <URL or none>, tag <tag or not made>, after it: <after or nothing>.` per stopped release and the `done` line per done one. A `failed` release's line ends with the way out its PR allows (open: close it unmerged; merged: a newer version by hand); the section says the tick opens no other release of that repository only while such a PR is open or merged |
+| All requests met, one with `after`                    | Queued first: `its PRs merged; steps after the merge are left`, a merge run, with a `## Release done` section: `- The tick released <repo> <version> in code (<bump PR URL>, tag <tag>); now: <after>` per release (`nothing after it` for one without), or `- <repo> <version> already shipped this change, so the tick released nothing; …` for one settled with no bump PR |
+| All requests met, no `after`, the issue closed or gone | `done`: `its release <repo> <version> is out`                                            |
+| All requests met, no `after`, the issue open          | Queued first: `its PRs merged, but the issue is still open`, with `## Release done, issue open`, which lists each release's `done` line when one was settled with no bump PR |
+| All requests met, the issue state cannot be read      | Untouched, one `landed: <issue> stays releasing: …` line                                 |
+| All ended, a PR or tag read fails                     | Untouched, one `landed: <issue> stays releasing: …` line                                 |
+| All ended, one `failed`, `resolved` or request unmet  | Queued first: `its release stopped; a lead finishes it`, a merge run, with a `## Release in code stopped` section: the way out, then `- <repo> (<stage>): <error>. State: version <v or not chosen>, branch <release/v… or none>, bump PR <URL or none>, tag <tag or not made>, after it: <after or nothing>.` per stopped release and the shortfall and step per unmet request, and the `done` line per satisfied one. A `failed` release's line ends with the way out its PR allows (open: close it unmerged; merged: a newer version by hand); the section says the tick opens no other release of that repository only while such a PR is open or merged |
 | One not ended among them                              | Untouched                                                                                |
 
 A merge run counts like the one after `its PRs merged; steps after the merge are left`: no project

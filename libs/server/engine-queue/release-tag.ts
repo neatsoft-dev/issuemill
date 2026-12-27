@@ -45,7 +45,8 @@ import {
 } from "./merge-green.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
-import { bumpSubject, checkRepo, isPureBump, releaseBranch, SHA, VERSION } from "./release-bump.ts"
+import { bumpSubject, checkRepo, isPureBump, releaseBranch, SHA } from "./release-bump.ts"
+import { VERSION } from "./release-level.ts"
 import {
   announcing,
   failRelease,

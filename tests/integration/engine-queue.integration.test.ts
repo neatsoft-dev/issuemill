@@ -2196,12 +2196,12 @@ for (
 }
 
 /** Shop live with both issues' rows storing {@link RELEASE_ENTRY}, each with its own step. */
-async function sharedRelease(sql: postgres.Sql, numbers = [1, 2]) {
+async function sharedRelease(sql: postgres.Sql, numbers = [1, 2], release = `minor`) {
   await liveShop(sql, 10)
   await ownUsage(sql)
   for (const n of numbers) {
     await settledRow(sql, `${SHOP}#${n}`, {
-      merges: [{ ...RELEASE_ENTRY, after: `step ${n}` }],
+      merges: [{ ...RELEASE_ENTRY, release, after: `step ${n}` }],
     })
   }
   const fake = github(P1(1))
@@ -2220,14 +2220,143 @@ const itemRows = (sql: postgres.Sql) =>
 const secondRow = async (sql: postgres.Sql) =>
   (await itemRows(sql)).find((row) => row.issue === `${SHOP}#2`)!
 
+for (
+  const [first, second, highest] of [
+    [`patch`, `major`, `major`],
+    [`major`, `patch`, `major`],
+    [`patch`, `minor`, `minor`],
+    [`minor`, `major`, `major`],
+  ]
+) {
+  Deno.test(`shared release keeps ${highest} for ${first} then ${second} and both replays`, async () => {
+    await withSchema(async (sql) => {
+      const fake = await sharedRelease(sql, [1], first)
+      await tick(deps(sql, fake))
+      const [original] = await releaseRows(sql)
+      expect(original.level).toBe(first)
+      await sql`UPDATE queue_releases SET version = '1.4.3'`
+      const entry = (n: number, release: string) => ({
+        ...RELEASE_ENTRY,
+        release,
+        after: `step ${n}`,
+      })
+      await settledRow(sql, `${SHOP}#2`, { merges: [entry(2, second)] })
+      await tick(deps(sql, fake))
+      const expected = [{ ...original, level: highest }]
+      expect([...await releaseRows(sql)]).toEqual(expected)
+      for (const n of [1, 2]) {
+        const replay = entry(n, n === 1 ? first : second)
+        await sql`UPDATE queue_items SET merges = ${sql.json([replay])}
+          WHERE issue = ${`${SHOP}#${n}`}`
+        await tick(deps(sql, fake))
+        expect([...await releaseRows(sql)]).toEqual(expected)
+        expect((await itemRows(sql))[n - 1].releases).toEqual([
+          { source: replay.pr, level: replay.release, after: replay.after },
+        ])
+      }
+      await sql`UPDATE queue_releases SET stage = 'done', version = '2.0.0'`
+      await tick(deps(sql, fake))
+      const rows = await itemRows(sql)
+      expect(rows[0].handoff).toContain(`now: step 1`)
+      expect(rows[1].handoff).toContain(`now: step 2`)
+    })
+  })
+}
+
+for (
+  const [level, latest, tag, comparison] of [
+    [`major`, `2.0.1`, `v2.0.0`, `behind`],
+    [`minor`, `1.5.1`, `v1.5.0`, `behind`],
+    [`major`, `2.1.0`, `v2.0.0`, `behind`],
+    [`minor`, `1.4.2`, `v1.4.0`, `ahead`],
+    [`major`, `2.0.1`, `v2.0.0`, `missing`],
+    [`major`, `2.0.1`, `v2.0.0`, `retry`],
+  ]
+) {
+  Deno.test(`shared release already at ${latest} checks ${tag} for a late ${level}: ${comparison}`, async () => {
+    await withSchema(async (sql) => {
+      const fake = await sharedRelease(sql, [2], level)
+      await releaseAt(sql, 7, `done`, `step 1`)
+      await sql`UPDATE queue_releases SET version = ${latest}, pr = NULL, tag = NULL`
+      await tick(deps(sql, fake))
+      const oid = `f`.repeat(40)
+      fake.bumpViews.set(RELEASE_ENTRY.pr, {
+        state: `MERGED`,
+        headRefOid: `e`.repeat(40),
+        headRefName: `fix/bug`,
+        baseRefName: `main`,
+        author: { login: `acme` },
+        title: `fix: a bug`,
+        isDraft: false,
+        mergeable: `UNKNOWN`,
+        statusCheckRollup: [],
+        mergeCommit: { oid },
+        comments: [],
+      })
+      const key = `${RELEASE_REPO}:${tag}...${oid}`
+      if (comparison === `retry`) {
+        fake.failing.add(key)
+        await tick(deps(sql, fake))
+        expect((await secondRow(sql)).reason).toBe(RELEASE_RECORDED)
+        fake.failing.delete(key)
+      }
+      if (comparison !== `missing`) {
+        fake.compares.set(key, comparison === `retry` ? `behind` : comparison)
+      }
+      await tick(deps(sql, fake))
+      const row = await secondRow(sql)
+      if (comparison === `ahead` || comparison === `missing`) {
+        expect(row.reason).toBe(RELEASE_STOPPED)
+        expect(row.handoff).toContain(tag)
+        expect(row.handoff).toContain(level)
+      } else {
+        expect(row.reason).toBe(AFTER_MERGE)
+        expect(row.handoff).toContain(`${tag.slice(1)} already shipped`)
+        expect(row.handoff).toContain(`now: step 2`)
+      }
+      expect(row.handoff).toContain(`step 2`)
+      expect(row.handoff).not.toContain(`step 1`)
+    })
+  })
+}
+
+for (const stage of [`queued`, `bump-pr`, `done`]) {
+  Deno.test(`shared release at ${stage} with a chosen minor sends a late major to a lead`, async () => {
+    await withSchema(async (sql) => {
+      const fake = await sharedRelease(sql, [2], `major`)
+      await releaseAt(sql, 7, stage, `step 1`)
+      if (stage === `queued`) {
+        await sql`UPDATE queue_releases SET head = ${`b`.repeat(40)}, pr = NULL, tag = NULL`
+      }
+      const before = await sql`SELECT * FROM queue_releases`
+      await tick(deps(sql, fake))
+      expect(await sql`SELECT * FROM queue_releases`).toEqual(before)
+      if (stage !== `done`) {
+        await tick(deps(sql, fake))
+        expect((await secondRow(sql)).reason).toBe(RELEASE_RECORDED)
+        await sql`UPDATE queue_releases SET stage = 'done', pr = ${`${RELEASE_REPO}#37`},
+          tag = 'v1.5.0'`
+      }
+      await tick(deps(sql, fake))
+      const row = await secondRow(sql)
+      expect(row.reason).toBe(RELEASE_STOPPED)
+      expect(row.handoff).toContain(`${RELEASE_REPO} 1.5.0`)
+      expect(row.handoff).toContain(`major`)
+      expect(row.handoff).toContain(`step 2`)
+      expect(row.handoff).not.toContain(`step 1`)
+      expect(row.handoff).not.toContain(`Release done`)
+    })
+  })
+}
+
 Deno.test(`two items on one release PR share its row, and a failure sends each on with its own step`, async () => {
   await withSchema(async (sql) => {
     const fake = await sharedRelease(sql)
     const result = await tick(deps(sql, fake))
     expect((await releaseRows(sql)).length).toBe(1)
     expect([...await itemRows(sql)].map((row) => [row.reason, row.releases])).toEqual([
-      [RELEASE_RECORDED, ownStep(`step 1`)],
-      [RELEASE_RECORDED, ownStep(`step 2`)],
+      [RELEASE_RECORDED, [{ source: RELEASE_ENTRY.pr, level: `minor`, after: `step 1` }]],
+      [RELEASE_RECORDED, [{ source: RELEASE_ENTRY.pr, level: `minor`, after: `step 2` }]],
     ])
     expect(rowsOf(result?.decisions)).toEqual([
       [DecisionKind.Skipped, `${SHOP}#1`, RELEASING],

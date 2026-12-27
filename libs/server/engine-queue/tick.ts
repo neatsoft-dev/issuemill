@@ -748,7 +748,9 @@ async function onePass(
       // lead slot and stays in the plan, as the old `RELEASING` (the mirror's is dropped for live
       // projects).
       // The table does not hold the releases this pass records yet: the save step writes them.
-      const releasing = [...new Set([...unfinished, ...recording])].sort()
+      // A failed read must retry before the plan can drop a closed issue.
+      const releasing = [...new Set([...unfinished, ...recording, ...landedReleases.retrying])]
+        .sort()
       inputs.merging.push(...releasing)
       inputs.releasing.push(...releasing)
       const wakes = await readWakes(deps.sql, deps.conditions, now, rows)

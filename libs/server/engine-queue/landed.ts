@@ -25,6 +25,7 @@ import type { GateView, GitHub, PrHead, PrState } from "./github.ts"
 import type { Inputs } from "./mirror.ts"
 import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
 import { parseRecipe, type Recipe, RECIPE_PATH } from "./recipe.ts"
+import { type Level, levelOf, LEVELS, rank, shippedIn, VERSION } from "./release-level.ts"
 import { ISSUE_REF, projectOf, pullUrl, repoOf, TEXT_MAX } from "./refs.ts"
 import type { Rows } from "./build.ts"
 
@@ -201,7 +202,7 @@ async function writeLanding(tx: postgres.TransactionSql, write: LandingWrite, no
       // The releases this item waits on, each with its own step, whoever recorded the row.
       const own = write.releases.length === 0
         ? null
-        : tx.json(write.releases.map(({ source, after }) => ({ source, after })))
+        : tx.json(write.releases.map(({ source, level, after }) => ({ source, level, after })))
       return await tx`
         UPDATE queue_items SET merges = NULL, releases = ${own}, status = ${status},
           reason = ${reason}, handoff = ${handoff}, rank = ${rank}, updated_at = ${now}
@@ -254,7 +255,9 @@ export async function saveLandings(
           (id, source, repo, issue, level, recipe, stage, after, created_at, updated_at)
         VALUES (${uuidV7()}, ${release.source}, ${repoOf(release.source)}, ${item.issue},
           ${release.level}, ${tx.json(release.recipe)}, 'queued', ${release.after}, ${now}, ${now})
-        ON CONFLICT (source) DO NOTHING`
+        ON CONFLICT (source) DO UPDATE SET level = EXCLUDED.level, updated_at = EXCLUDED.updated_at
+        WHERE queue_releases.stage = 'queued' AND queue_releases.head IS NULL
+          AND queue_releases.level = ANY(${LEVELS.slice(0, rank(release.level))}::text[])`
     }
     lines.push(...write.lines)
   }
@@ -647,6 +650,12 @@ export async function landMerges(
 
 /** One of an item's releases, as {@link landReleases} reads it. */
 export interface CutRelease {
+  source: string
+  recipe: Pick<Recipe, `tag`>
+  /** A tag that could not confirm the requested level for an already shipped change. */
+  unconfirmedTag?: string
+  /** This item's request, absent on older references. */
+  level?: Level | null
   repo: string
   version: string | null
   pr: string | null
@@ -661,9 +670,13 @@ export interface CutRelease {
 /** The stages that end a release. */
 const ENDED = [`done`, `failed`, `resolved`]
 
+const satisfied = (r: CutRelease) =>
+  r.stage === `done` && (r.level == null ||
+    (r.version !== null && VERSION.test(r.version) && rank(levelOf(r.version)) >= rank(r.level)))
+
 /**
  * The line of the `## Release done` section for the `done` release `r`. One with no bump PR was
- * settled because its version, the latest published, already shipped the change
+ * settled because its version already shipped the change
  * (`release-bump.ts`).
  */
 const cutLine = (r: CutRelease) =>
@@ -673,9 +686,9 @@ const cutLine = (r: CutRelease) =>
   (r.after ? `now: ${r.after}` : `nothing after it`)
 
 /**
- * What an item whose releases have all ended, at least one not `done`, becomes: queued for a lead
+ * What an item whose releases have all ended, at least one unsatisfied, becomes: queued for a lead
  * ({@link RELEASE_STOPPED}) with a `## Release in code stopped` section, which names each stopped
- * release's state and the way out, and each `done` one as `## Release done` does. `states` holds
+ * release's state and the way out, and each satisfied one as `## Release done` does. `states` holds
  * the state of each `failed` release's bump PR, by `pr`: an open one can be closed to abandon the
  * release, a merged one can only be finished or overtaken, and either holds its repository.
  */
@@ -685,7 +698,18 @@ export function stoppedLanding(
 ): Omit<Landing, `releases`> {
   const stateOf = (r: CutRelease) => r.stage === `failed` && r.pr ? states.get(r.pr) : undefined
   const lines = releases.map((r) => {
-    if (r.stage === `done`) return cutLine(r)
+    if (satisfied(r)) return cutLine(r)
+    if (r.stage === `done` && (r.unconfirmedTag || !r.version || !VERSION.test(r.version))) {
+      const evidence = r.unconfirmedTag
+        ? `${r.version} already shipped the change, but ${r.unconfirmedTag} did not confirm it`
+        : `the published version is unknown`
+      return `- ${r.repo}: ${evidence}. Verify whether ${r.source} shipped at the requested ` +
+        `${r.level} level before releasing again; after it: ${r.after ?? `nothing`}.`
+    }
+    if (r.stage === `done`) {
+      return `- ${r.repo} ${r.version} does not meet the requested ` +
+        `${r.level} level. Cut a ${r.level} release by hand; after it: ${r.after ?? `nothing`}.`
+    }
     const facts = [
       `version ${r.version ?? `not chosen`}`,
       `branch ${r.version ? `release/v${r.version}` : `none`}`,
@@ -703,11 +727,13 @@ export function stoppedLanding(
   })
   const section = [
     `## Release in code stopped`,
-    `The tick stopped releasing in code. Finish each stopped release by hand from the step its ` +
-    `error names, so its version shows on JSR, then do what is after it.` +
-    (releases.some((r) => [`open`, `merged`].includes(stateOf(r) ?? ``))
-      ? ` Until then the tick opens no other release of that repository.`
-      : ``),
+    releases.every((r) => r.stage === `done`)
+      ? `Check the requested release level before continuing.`
+      : `The tick stopped releasing in code. Finish each stopped release by hand from the step its ` +
+        `error names, so its version shows on JSR, then do what is after it.` +
+        (releases.some((r) => [`open`, `merged`].includes(stateOf(r) ?? ``))
+          ? ` Until then the tick opens no other release of that repository.`
+          : ``),
     ...lines,
   ].join(`\n\n`)
   return { status: QueueStatus.Queued, reason: RELEASE_STOPPED, handoff: section }
@@ -751,35 +777,52 @@ export async function releasedLanding(
  * engine's `announce` did ({@link releasedLanding}): a release with `after` steps queues it for a
  * lead with them ({@link AFTER_MERGE}, rank 0, a `## Release done` section); with none, a closed
  * issue ends it `done` and an open one queues it for a lead ({@link ISSUE_STILL_OPEN}). Once every
- * release has ended and one is `failed` or `resolved`, it goes to a lead ({@link stoppedLanding}).
+ * release has ended and one failed, was resolved or fell short, it goes to a lead
+ * ({@link stoppedLanding}).
  * Any release still unfinished leaves the item as it is, as do releases this pass records for it
  * (`pending`, its issue). It changes `rows` alone, so the same
  * pass decides on it, and answers the writes for {@link saveLandings} and a line per failed read of
- * an issue's or a failed release's PR state, which leaves the item for the next pass.
+ * an issue, PR or tag, which leaves the item for the next pass.
  */
 export async function landReleases(
   sql: postgres.Sql | postgres.TransactionSql,
   rows: Rows,
-  github: Pick<GitHub, `issueState` | `prState`>,
+  github: Pick<GitHub, `issueState` | `prState` | `bumpView` | `tagContains`>,
   live: ReadonlySet<string>,
   pending: ReadonlySet<string> = new Set(),
-): Promise<{ lines: string[]; writes: LandingWrite[] }> {
+): Promise<{ lines: string[]; writes: LandingWrite[]; retrying: string[] }> {
   const lines: string[] = []
   const writes: LandingWrite[] = []
+  const retrying: string[] = []
   for (const item of rows.items.values()) {
     if (
       !live.has(item.project) || item.status !== QueueStatus.Queued ||
       item.reason !== RELEASE_RECORDED || pending.has(item.issue)
     ) continue
     const releases = await sql<CutRelease[]>`
-      SELECT r.repo, r.version, r.pr, r.tag, r.stage, own.after, r.error FROM queue_items i
-       CROSS JOIN LATERAL jsonb_to_recordset(i.releases) AS own(source TEXT, after TEXT)
+      SELECT r.source, r.recipe, r.repo, r.version, r.pr, r.tag, r.stage, own.level, own.after, r.error
+        FROM queue_items i
+       CROSS JOIN LATERAL jsonb_to_recordset(i.releases) AS own(source TEXT, level TEXT, after TEXT)
         JOIN queue_releases r ON r.source = own.source
        WHERE i.id = ${item.id} ORDER BY r.created_at, r.id`
     if (releases.length === 0 || releases.some((r) => !ENDED.includes(r.stage))) continue
     let landed: Omit<Landing, `releases`>
     try {
-      if (releases.every((r) => r.stage === `done`)) {
+      // Without a bump PR the saved version is a snapshot of latest. A later patch can hide
+      // the release that met this item's request. Report the qualifying version if proven.
+      for (const r of releases) {
+        if (
+          r.stage !== `done` || r.pr !== null || satisfied(r) ||
+          !r.version || !VERSION.test(r.version)
+        ) continue
+        const [major, minor] = r.version.split(`.`)
+        const version = r.level === `major` ? `${major}.0.0` : `${major}.${minor}.0`
+        const shipped = await shippedIn(github, r, version)
+        if (typeof shipped === `string`) throw new Error(shipped)
+        if (shipped) r.version = version
+        else r.unconfirmedTag = r.recipe.tag.replaceAll(`{version}`, version)
+      }
+      if (releases.every(satisfied)) {
         landed = await releasedLanding(
           item,
           releases,
@@ -794,6 +837,7 @@ export async function landReleases(
       }
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
+      retrying.push(item.issue)
       lines.push(`landed: ${item.issue} stays releasing: ${why.slice(0, 300)}`)
       continue
     }
@@ -807,5 +851,5 @@ export async function landReleases(
       landOnItem(LandingKind.Release, item, values, [`landed: ${item.issue}: ${reason}`]),
     )
   }
-  return { lines, writes }
+  return { lines, writes, retrying }
 }

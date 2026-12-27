@@ -25,7 +25,7 @@ import type postgres from "postgres"
 import type { GitHub } from "./github.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf, pullUrl } from "./refs.ts"
-import { VERSION } from "./release-bump.ts"
+import { VERSION } from "./release-level.ts"
 import {
   announcing,
   failRelease,

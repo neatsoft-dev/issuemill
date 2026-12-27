@@ -373,6 +373,7 @@ const insertOf = (source: string, level: string, after: string | null) => [
   after,
   NOW,
   NOW,
+  level === `major` ? [`patch`, `minor`] : level === `minor` ? [`patch`] : [],
 ]
 /** `inserts` without the UUID v7 each starts with, after checking it is one. */
 const withoutIds = (inserts: unknown[][]) =>
@@ -582,6 +583,8 @@ const BUMP = `spy4x/preact-components#7`
 
 /** A release of the item, `done` with its bump PR {@link BUMP} and tag `v1.4.3`, unless `over`. */
 const cut = (over: Partial<CutRelease> = {}): CutRelease => ({
+  source: `spy4x/preact-components#6`,
+  recipe: RECIPE,
   repo: `spy4x/preact-components`,
   version: `1.4.3`,
   pr: BUMP,
@@ -613,6 +616,19 @@ async function settle(setup: ReleasedSetup) {
   }
   if (setup.failing) fake.failing.add(ISSUE)
   for (const r of setup.releases) {
+    fake.bumpViews.set(r.source, {
+      state: `MERGED`,
+      headRefOid: `e`.repeat(40),
+      headRefName: `fix/bug`,
+      baseRefName: `main`,
+      author: { login: `acme` },
+      title: `fix: a bug`,
+      isDraft: false,
+      mergeable: `UNKNOWN`,
+      statusCheckRollup: [],
+      mergeCommit: null,
+      comments: [],
+    })
     const state = setup.prState === undefined ? `OPEN` : setup.prState
     if (r.stage === `failed` && r.pr && state) fake.prStates.set(r.pr, { state })
   }
@@ -773,6 +789,39 @@ Deno.test(`a stopped release whose bump PR cannot be read leaves the item for th
 /** A release settled `done` with no bump, since its version had already shipped the change. */
 const shipped = (over: Partial<CutRelease> = {}) =>
   cut({ version: `1.4.2`, pr: null, tag: null, ...over })
+
+Deno.test(`a sufficient shipped version needs no tag read, even for a major request`, async () => {
+  const { row, fake } = await settle({
+    releases: [shipped({ version: `2.0.0`, level: `major`, after: `update pins` })],
+  })
+  expect(row.reason).toBe(AFTER_MERGE)
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`a missing shipped version asks for verification before another release`, async () => {
+  const { row, fake } = await settle({
+    releases: [shipped({ version: null, level: `major`, after: `update pins` })],
+  })
+  expect(row.reason).toBe(RELEASE_STOPPED)
+  expect(row.handoff).toContain(`Verify whether`)
+  expect(row.handoff).toContain(`update pins`)
+  expect(row.handoff).not.toContain(`Cut a major`)
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`a shipped patch cannot close an issue that requested a minor even alongside another failure`, async () => {
+  const request = { ...shipped(), level: `minor` as const }
+  const { row } = await settle({ releases: [request], issue: `closed` })
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(row.reason).toBe(RELEASE_STOPPED)
+  expect(row.handoff).toContain(`1.4.2`)
+  expect(row.handoff).toContain(`minor`)
+  const mixed = await settle({
+    releases: [request, cut({ stage: `failed`, error: `checks failed` })],
+  })
+  expect(mixed.row.handoff).toContain(`minor`)
+  expect(mixed.row.handoff).toContain(`checks failed`)
+})
 
 Deno.test(`a release that had already shipped the change is named so in the release done section`, async () => {
   const { row } = await settle({
