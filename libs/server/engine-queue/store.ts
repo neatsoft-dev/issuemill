@@ -618,7 +618,9 @@ export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
       return rows.length === 1
     }),
   async restarts(pr, head) {
-    const [row] = await sql<{ restarts: Restarts | null }[]>`SELECT restarts FROM ci_red_heads
+    const [row] = await sql<{ restarts: Restarts | null }[]>`
+      SELECT CASE WHEN ended_at IS NULL THEN restarts ELSE '{}'::jsonb END AS restarts
+      FROM ci_red_heads
       WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Restarted}`
     return row?.restarts
   },

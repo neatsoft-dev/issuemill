@@ -136,7 +136,8 @@ dispatcher stop, only pending requests still eligible on that head can resume, s
 Each request changes from pending to sending before the POST, then to sent or refused. A missing
 reply leaves it in sending. The queue waits as for unfinished checks, with the same two-hour limit,
 without repeating that request or counting a second failure. Older rows have no request list and
-keep their one-attempt limit.
+keep their one-attempt limit. Once the checks end, no request can resume. A later failure on the
+same head counts as a second failure even if the dispatcher never sent the reserved request.
 
 The restart's row (act 1) also records the first end of the head's checks after it: `ended_at`, and
 `green` true or false. Both stay null when the engine saw no end: the head was canceled again or got

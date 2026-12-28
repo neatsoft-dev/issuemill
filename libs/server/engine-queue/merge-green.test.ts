@@ -4498,6 +4498,24 @@ async function sweepRestarted(setup: (gh: FakeGh, fakes: Fakes) => void, ended?:
 const redAgain = redOn([`error: ECONNRESET`])
 const ended = (green: boolean) => [[`${PR}@${HEAD}`, green]]
 
+Deno.test(`#2482 green while main is red spends a pending retry on the same pipeline`, async () => {
+  const heads = fakeRedHeads()
+  await heads.claim(PR, HEAD, RedAct.Restarted, candidate().item, { "3/41": `pending` })
+  await run(
+    [candidate()],
+    (gh) => {
+      gh.mainCommits.set(REPO, redMain())
+      batch(gh, [green()])
+    },
+    undefined,
+    sweepWith(heads),
+  )
+  expect([...heads.ends]).toEqual(ended(true))
+  const { ci, leads } = await run([listed()], redAgain, undefined, sweepWith(heads))
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toHaveLength(1)
+})
+
 Deno.test(`a restarted head green in its snapshot is recorded green while a red main holds it`, async () => {
   const { fake, heads, writes } = await sweepRestarted((gh) => {
     gh.mainCommits.set(REPO, redMain())

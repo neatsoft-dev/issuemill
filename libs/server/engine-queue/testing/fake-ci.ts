@@ -139,6 +139,7 @@ export function fakeRedHeads(
       return Promise.resolve(true)
     },
     restarts(pr, head) {
+      if (ends.has(`${pr}@${head}`)) return Promise.resolve({})
       return Promise.resolve(batches.get(of(pr, head, RedAct.Restarted)))
     },
     advance(pr, head, pipeline, state) {

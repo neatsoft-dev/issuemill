@@ -3246,6 +3246,18 @@ Deno.test(`a red gate-passed PR of a stopped project is held unread and starts n
   })
 })
 
+Deno.test(`#2482 red after green starts a lead without sending the closed retry`, async () => {
+  await withSchema(async (sql) => {
+    const heads = redHeads(sql, () => NOW)
+    await heads.claim(GATE_PR, GATE_HEAD, RedAct.Restarted, GATE_PR, { "3/41": `pending` })
+    await heads.recordEnd(GATE_PR, GATE_HEAD, true)
+    expect(await heads.advance(GATE_PR, GATE_HEAD, `3/41`, `sending`)).toBe(false)
+    const { ci, lead } = await untouchedPasses(sql, [11, 22])
+    expect(ci.restarts).toEqual([])
+    expect(lead).toHaveLength(1)
+  })
+})
+
 Deno.test(`#2472 only one dispatcher can send a reserved pipeline and a refusal survives`, async () => {
   await withSchema(async (sql) => {
     const heads = redHeads(sql, () => NOW)

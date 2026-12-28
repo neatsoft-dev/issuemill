@@ -740,7 +740,7 @@ export interface RedHeads {
    * run never began is taken again without using that one retake.
    */
   claim(pr: string, head: string, act: RedAct, item: string, batch?: Restarts): Promise<boolean>
-  /** CI progress, null for a legacy claim, undefined for a fresh head. */
+  /** CI progress, {} after checks end, null for a live legacy claim, undefined for a fresh head. */
   restarts(pr: string, head: string): Promise<Restarts | null | undefined>
   /** Only pending pipelines may start sending. Only a sender may record the answer. */
   advance(
