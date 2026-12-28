@@ -4,22 +4,22 @@
     "p90Cents": 1151
   },
   "mergedPrs": {
-    "firstRoundPasses": 1407,
-    "reviewed": 3065,
-    "total": 3239
+    "firstRoundPasses": 1409,
+    "reviewed": 3068,
+    "total": 3246
   },
   "period": {
-    "days": 52,
+    "days": 53,
     "from": "2026-11-06",
-    "to": "2026-12-27"
+    "to": "2026-12-28"
   },
   "projects": 18,
   "runs": {
-    "blocked": 103,
-    "done": 989,
-    "failed": 125,
-    "parked": 5909,
-    "total": 7726,
-    "waiting": 600
+    "blocked": 110,
+    "done": 1039,
+    "failed": 131,
+    "parked": 6517,
+    "total": 8436,
+    "waiting": 639
   }
 }
