@@ -3564,6 +3564,7 @@ export default {
   "Project.noGroupNone":
     "Nenhum dos seus grupos tem uma conta com login configurado. Atribua uma em Limites primeiro.",
   "Project.groupSet": "Projeto movido para {group}.",
+  "Project.queuePartial": "Mostrando {shown} de {total} issues abertas.",
   "Project.queueTitle": {
     "one": "Fila · {count}",
     "many": "Fila · {count}",

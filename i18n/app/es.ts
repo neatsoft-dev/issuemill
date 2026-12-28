@@ -3585,6 +3585,7 @@ export default {
   "Project.noGroupNone":
     "Ninguno de tus grupos tiene una cuenta con inicio de sesión. Primero asigna una en Límites.",
   "Project.groupSet": "Proyecto movido a {group}.",
+  "Project.queuePartial": "Se muestran {shown} de {total} issues abiertos.",
   "Project.queueTitle": {
     "one": "Cola · {count}",
     "many": "Cola · {count}",

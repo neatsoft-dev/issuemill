@@ -947,6 +947,19 @@ describe(`A project's sections`, () => {
     expect(text(`project-queue-waits`)).toBe(`Waits on #99`)
   })
 
+  it(`counts all open issues and only reports a partial queue when rows are missing`, async () => {
+    const open = Array.from({ length: 200 }, (_, i) => item({ issue: `acme/shop#${i + 1}` }))
+    const counts = { queued: 198, blocked: 1, waiting: 1, claimed: 1, done: 5 }
+    await mount({ overview: overview({ queue: { counts, open } }) })
+    expect(all(`project-queue-row`).length).toBe(200)
+    expect(text(`project-queue`).startsWith(`Queue · 201`)).toBe(true)
+    expect(text(`project-queue`)).toContain(`Showing 200 of 201 open issues.`)
+
+    await mount({ overview: overview({ queue: { counts: { ...counts, queued: 197 }, open } }) })
+    expect(text(`project-queue`).startsWith(`Queue · 200`)).toBe(true)
+    expect(text(`project-queue`)).not.toContain(`Showing`)
+  })
+
   it(`says why the tick skipped a queued or waiting item, and says nothing for an item not skipped`, async () => {
     const reason = `shop waits for 3 running leads to finish, held: CI backlog 6 pending over 4`
     await mount({

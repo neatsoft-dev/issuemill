@@ -364,6 +364,12 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   const unanswered = overview.waiting.rows.length -
     overview.waiting.rows.filter((row) => row.answer !== null).length
   const queue = queueOrder(overview.queue?.open ?? [])
+  const counts = overview.queue?.counts
+  const total = Math.max(
+    queue.length,
+    (counts?.queued ?? 0) + (counts?.blocked ?? 0) + (counts?.waiting ?? 0) +
+      (counts?.claimed ?? 0),
+  )
   const relations = queueRelations(queue, project, t)
   const recent = (overview.runs ?? []).slice(0, RECENT_RUNS_SHOWN)
   // The project's page has no answer form: a "Needs you" row opens its run or its GitHub item.
@@ -474,7 +480,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
           </Section>
         )
         : null}
-      <Section title={t.t(`Project.queueTitle`, { count: queue.length })} data-e2e="project-queue">
+      <Section title={t.t(`Project.queueTitle`, { count: total })} data-e2e="project-queue">
         {queue.length > 0
           ? (
             <Card class="divide-y divide-subtle overflow-hidden">
@@ -486,6 +492,11 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
               {t.t(`Project.queueEmpty`)}
             </p>
           )}
+        {total > queue.length && (
+          <p class="text-sm text-muted wrap-anywhere">
+            {t.t(`Project.queuePartial`, { shown: queue.length, total })}
+          </p>
+        )}
       </Section>
       {relations ? <Relations relations={relations} /> : null}
       {recent.length > 0

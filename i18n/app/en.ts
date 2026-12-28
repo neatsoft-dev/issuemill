@@ -3307,6 +3307,7 @@ export default {
   "Project.noGroupNone":
     "No group you belong to has an account with a sign-in. Assign one on Limits first.",
   "Project.groupSet": "Project moved to {group}.",
+  "Project.queuePartial": "Showing {shown} of {total} open issues.",
   "Project.queueTitle": {
     "one": "Queue · {count}",
     "other": "Queue · {count}",

@@ -3508,6 +3508,7 @@ export default {
   "Project.noGroupNone":
     "Keine deiner Gruppen hat ein Konto mit Anmeldung. Weise zuerst unter Limits eines zu.",
   "Project.groupSet": "Projekt nach {group} verschoben.",
+  "Project.queuePartial": "{shown} von {total} offenen Issues werden angezeigt.",
   "Project.queueTitle": {
     "one": "Warteschlange · {count}",
     "other": "Warteschlange · {count}",

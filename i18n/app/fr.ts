@@ -3671,6 +3671,7 @@ export default {
   "Project.noGroupNone":
     "Aucun de vos groupes n’a de compte connecté. Commencez par en attribuer un dans Limites.",
   "Project.groupSet": "Projet déplacé dans {group}.",
+  "Project.queuePartial": "{shown} issues affichées sur {total} ouvertes.",
   "Project.queueTitle": {
     "one": "File · {count}",
     "many": "File · {count}",

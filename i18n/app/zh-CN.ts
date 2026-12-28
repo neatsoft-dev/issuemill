@@ -2961,6 +2961,7 @@ export default {
     "在你把它移到下方的某个群组或恢复 {name} 之前，这个项目不会开始任何运行。",
   "Project.noGroupNone": "你所在的群组都没有已登录的账号。请先在“限额”页面分配一个。",
   "Project.groupSet": "项目已移至 {group}。",
+  "Project.queuePartial": "共 {total} 个未关闭的议题，显示其中 {shown} 个。",
   "Project.queueTitle": {
     "other": "队列 · {count}",
   },

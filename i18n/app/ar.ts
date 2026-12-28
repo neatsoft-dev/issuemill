@@ -3808,6 +3808,7 @@ export default {
   "Project.noGroupNone":
     "لا توجد مجموعة أنت عضو فيها ولديها حساب مسجّل الدخول. عيّن حسابًا لإحداها في صفحة الحدود أولًا.",
   "Project.groupSet": "نُقل المشروع إلى {group}.",
+  "Project.queuePartial": "يُعرض {shown} من أصل {total} من المهام المفتوحة.",
   "Project.queueTitle": {
     "zero": "قائمة الانتظار · {count}",
     "one": "قائمة الانتظار · {count}",

@@ -3710,6 +3710,7 @@ export default {
   "Project.noGroupNone":
     "Ни в одной из ваших групп нет аккаунта с настроенным входом. Сначала назначьте его в разделе «Лимиты».",
   "Project.groupSet": "Проект перенесён в {group}.",
+  "Project.queuePartial": "Открытых задач: {total}. Показано: {shown}.",
   "Project.queueTitle": {
     "one": "Очередь · {count}",
     "few": "Очередь · {count}",

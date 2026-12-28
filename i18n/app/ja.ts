@@ -3241,6 +3241,7 @@ export default {
   "Project.noGroupNone":
     "参加しているグループに、ログイン情報のあるアカウントがありません。先に「上限」でアカウントを割り当ててください。",
   "Project.groupSet": "プロジェクトを{group}に移動しました。",
+  "Project.queuePartial": "オープンの Issue {total} 件のうち {shown} 件を表示しています。",
   "Project.queueTitle": {
     "other": "キュー · {count}",
   },
