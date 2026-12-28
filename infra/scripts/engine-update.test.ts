@@ -757,6 +757,138 @@ Deno.test(`a deploy whose steps succeed logs no step output`, async () => {
 
 const MIN = 60_000
 const NEWER = `c`.repeat(40)
+const LIVE = `Commit ${NEWER} is already live with this environment.`
+const DONE = `Deploy completed.`
+const RESTART = `Warning: systemctl --user try-restart issuemill-engine-chat.service failed.`
+
+Deno.test(`a successful deploy journals unit warnings and sends one safe notice`, async () => {
+  const { deps, lines, ran } = host({
+    [DEPLOY]: {
+      ...ok(`private output\n${RESTART}\r\n${DONE}\n`),
+      stderr:
+        `Warning: private output\nWarning: systemctl --user daemon-reload failed, so systemd may still run the old unit files. Run it by hand.`,
+    },
+  })
+  await updatePass(deps)
+  const journal = lines.join(`\n`)
+  expect(journal).toContain(`try-restart`)
+  expect(journal).toContain(`daemon-reload`)
+  const notices = ran.filter((key) => key.startsWith(PUSH))
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toContain(`--notice`)
+  expect(notices[0]).toContain(`journalctl`)
+  expect(journal + notices.join()).not.toContain(`private output`)
+})
+
+Deno.test(`a linked timer is journaled without another notice`, async () => {
+  const timer = `issuemill-engine-update.timer`
+  const { deps, lines, ran } = host({
+    [DEPLOY]: ok(
+      `Linked the new issuemill-engine-update.service.\r\nLinked the new ${timer}. Start it with: systemctl --user enable --now ${timer}\r\n${DONE}`,
+    ),
+  })
+  await updatePass(deps)
+  expect(lines.join()).toContain(`Linked a new timer`)
+  expect(lines.join()).toContain(`Linked a new service`)
+  expect(ran.some((key) => key.startsWith(PUSH))).toBe(false)
+})
+
+const CHAT_UNIT = `issuemill-engine-chat.service`
+const CHAT_LOG = `Read why: journalctl --user -u ${CHAT_UNIT} -n 50 --no-pager`
+const TIMERS = `issuemill-engine-review.timer issuemill-engine-update.timer`
+for (
+  const [warning, summary] of [
+    [
+      `could not link the new issuemill-x.timer. Link it as docs/homelab-engine-jobs.md says.`,
+      `could not link`,
+    ],
+    [
+      `the push about ${TIMERS} did not go out. Enable it with: systemctl --user enable --now ${TIMERS}`,
+      `timer notice failed`,
+    ],
+    [`could not start the failed ${CHAT_UNIT}. ${CHAT_LOG}`, `could not start`],
+    [`${CHAT_UNIT} is failed after its restart. ${CHAT_LOG}`, `not active after its restart`],
+    [
+      `infra/scripts/deploy-units.sh did not run, so the engine units were not reloaded.`,
+      `deploy-units.sh did not run`,
+    ],
+  ]
+) {
+  Deno.test(`a successful deploy journals and notifies once for "${summary}"`, async () => {
+    const { deps, lines, ran } = host({ [DEPLOY]: ok(`Warning: ${warning}\r\n${DONE}`) })
+    await updatePass(deps)
+    expect(lines.join()).toContain(summary)
+    expect(ran.filter((key) => key.startsWith(`${PUSH} --notice`))).toHaveLength(1)
+  })
+}
+
+Deno.test(`only the verified skipped build changes the reported and saved live revision`, async () => {
+  const { deps, written, lines } = host({
+    [DEPLOY]: ok(
+      `Wrote 5 changes from aaaaaaaaaaaa to apps/mpa/changelog.json\nAnother deploy of this app is running, waiting for it to finish (up to 30 minutes).\n\x1b[32m${LIVE}\x1b[0m\n${DONE}\n`,
+    ),
+  })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ccccccc` })
+  expect(written).toEqual([{ deployed: NEWER, tried: NEW, failures: 0, held: null }])
+  expect(lines.join()).toContain(LIVE)
+})
+
+Deno.test(`ordinary builds and ambiguous or malformed output keep the requested revision quietly`, async () => {
+  for (
+    const out of [
+      DONE,
+      `${LIVE}\nBuilding...\n${DONE}`,
+      `${LIVE}\n${LIVE}\n${DONE}`,
+      `${LIVE.replace(NEWER, NEWER.toUpperCase())}\n${DONE}`,
+      `${LIVE.replace(NEWER, `ccccccc`)}\n${DONE}`,
+      `Warning: systemctl --user try-restart private output failed.\n${DONE}`,
+    ]
+  ) {
+    const { deps, written, ran, lines } = host({ [DEPLOY]: ok(out) })
+    expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+    expect(written[0].deployed).toBe(NEW)
+    expect(ran.some((key) => key.startsWith(PUSH))).toBe(false)
+    expect(lines.join()).not.toContain(`private output`)
+  }
+})
+
+Deno.test(`a failed warning notice after a Postgres upgrade leaves the deploy successful`, async () => {
+  const answers = { [DEPLOY]: no(POSTGRES_UPGRADE_NEEDED), [PUSH]: no() }
+  const { deps, ran, lines, written } = host(answers)
+  const run = deps.run
+  deps.run = (argv, ms, cwd) => {
+    if (argv.join(` `) === UPGRADE_CMD) answers[DEPLOY] = ok(`${RESTART}\n${DONE}`)
+    return run(argv, ms, cwd)
+  }
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+  expect(lines.join()).toContain(`try-restart`)
+  expect(ran.filter((key) => key.startsWith(PUSH))).toHaveLength(1)
+  expect(written[0].deployed).toBe(NEW)
+})
+
+Deno.test(`unit warning notices keep stderr and JSON errors out of the journal`, async () => {
+  for (
+    const failure of [no(1, `private output`), { ...no(), stdout: `{"error":"private output"}` }]
+  ) {
+    const { deps, lines } = host({ [DEPLOY]: ok(RESTART), [PUSH]: failure })
+    expect((await updatePass(deps)).success).toBe(true)
+    expect(lines.join()).not.toContain(`private output`)
+  }
+})
+
+Deno.test(`a warning push that throws leaves the saved deploy successful`, async () => {
+  const { deps, lines, written } = host({ [DEPLOY]: ok(`${RESTART}\n${DONE}`) })
+  const run = deps.run
+  deps.run = (argv, ms, cwd) => {
+    if (argv.includes(`engine:push`)) throw new Error(`private output`)
+    return run(argv, ms, cwd)
+  }
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+  expect(lines.join()).toContain(`Could not send`)
+  expect(lines.join()).not.toContain(`private output`)
+  expect(written).toEqual([{ deployed: NEW, tried: NEW, failures: 0, held: null }])
+})
+
 const DIRTY = { "git status --porcelain": ok(`?? stray.txt\n`) }
 const DIRTY_WHY = `the checkout has uncommitted or untracked changes`
 type Held = NonNullable<UpdateState[`held`]>

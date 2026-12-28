@@ -587,6 +587,10 @@ Each pass, `deno task engine:update`:
    10 seconds later. It does nothing when the dispatcher is not linked from the deployed folder. It
    waits at most 5 minutes for the restart: a dispatcher still finishing its work then is said in
    one line and not checked, and systemd restarts it when it ends.
+   On success the update journals newly linked units and summarizes unit warnings. It sends one
+   notice for the warnings together. Linking a timer alone sends only the timer notice.
+   When the deploy verifies that a newer commit is already live, the update reports and records
+   that commit as deployed. The commit last tried remains the one the update requested.
 
 A commit turns green only when its push pipeline runs, so Woodpecker must not cancel a waiting
 push pipeline when the next merge lands: the repository's **Cancel previous pipelines** setting

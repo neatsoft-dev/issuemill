@@ -499,13 +499,85 @@ interface DeployFailure {
   upgradeFailed: boolean
 }
 
+// deploy-units.sh runs under ssh -tt. Its stderr can arrive on stdout with CRLF.
+// Keep only unit diagnostics. Never copy build output into the journal or push.
+const UNIT_WARNINGS: [RegExp, string][] = [
+  [
+    /^could not link the new issuemill-[\w@-]+\.(service|timer)\. Link it as docs\/[\w-]+\.md says\.$/,
+    `could not link a new unit`,
+  ],
+  [
+    /^systemctl --user daemon-reload failed, so systemd may still run the old unit files\. Run it by hand\.$/,
+    `systemctl --user daemon-reload failed`,
+  ],
+  [
+    /^the push about (issuemill-[\w-]+\.timer(?: issuemill-[\w-]+\.timer)*) did not go out\. Enable it with: systemctl --user enable --now \1$/,
+    `the new timer notice failed`,
+  ],
+  [
+    /^could not start the failed (issuemill-engine-(?:dispatcher|chat)\.service)\. Read why: journalctl --user -u \1 -n 50 --no-pager$/,
+    `could not start the failed unit`,
+  ],
+  [
+    /^systemctl --user try-restart( issuemill-engine-(dispatcher|chat)\.service){1,2} failed\.$/,
+    `systemctl --user try-restart failed`,
+  ],
+  [
+    /^(issuemill-engine-(?:dispatcher|chat)\.service) is [a-z-]+ after its restart\. Read why: journalctl --user -u \1 -n 50 --no-pager$/,
+    `unit is not active after its restart`,
+  ],
+  [
+    /^infra\/scripts\/deploy-units\.sh did not run, so the engine units were not reloaded\.$/,
+    `deploy-units.sh did not run`,
+  ],
+]
+
+/** Only deploy.ts's verified skip prints the receipt immediately before completion. */
+function deployed(deps: UpdateDeps, result: RunCommandResult, commit: string) {
+  const color = new RegExp(`\x1b\\[[\\d;]*m`, `g`)
+  const stdout = result.stdout.replaceAll(color, ``).trimEnd().split(/\r?\n/)
+  const receipt = stdout.at(-2) ?? ``
+  // A normal build prints step labels. Only the changelog and lock can precede a skip.
+  const live = stdout.at(-1) === `Deploy completed.` &&
+      stdout.slice(0, -2).every((line) =>
+        /^Wrote \d+ changes from [a-f0-9]{12} to apps\/mpa\/changelog\.json$/.test(line) ||
+        /^Another deploy of this app is running, waiting for it to finish \(up to \d+ minutes\)\.$/
+          .test(line)
+      )
+    ? /^Commit ([a-f0-9]{40}) is already live with this environment\.$/.exec(receipt)?.[1]
+    : undefined
+  if (live) deps.log(receipt)
+  let warned = false
+  for (const line of [...stdout, ...result.stderr.split(/\r?\n/)]) {
+    if (
+      /^Linked the new (issuemill-[\w-]+\.timer)\. Start it with: systemctl --user enable --now \1$/
+        .test(line)
+    ) {
+      deps.log(`Linked a new timer. Check the timer notice for how to enable it.`)
+    }
+    if (/^Linked the new issuemill-[\w@-]+\.service\.$/.test(line)) {
+      deps.log(`Linked a new service.`)
+    }
+    if (!line.startsWith(`Warning: `)) continue
+    const warning = UNIT_WARNINGS.find(([pattern]) => pattern.test(line.slice(9)))
+    if (warning) {
+      deps.log(`Warning: ${warning[1]}`)
+      warned = true
+    }
+  }
+  return { live: live ?? commit, warned }
+}
+
 /**
- * Fast-forwards to `commit`, decrypts and deploys; answers why it failed, or `null`.
+ * Fast-forwards to `commit`, decrypts and deploys; answers why it failed or what is live.
  * When the first deploy exits with {@link POSTGRES_UPGRADE_NEEDED}, runs `db:upgrade` once from
  * the installation and deploys once more. Any other exit code (including rollback or newer-version
  * refusals) never starts an upgrade, and a second deploy refusal never loops into another one.
  */
-async function deploy(deps: UpdateDeps, commit: string): Promise<DeployFailure | null> {
+async function deploy(
+  deps: UpdateDeps,
+  commit: string,
+): Promise<DeployFailure | ReturnType<typeof deployed>> {
   // GNU `timeout` leads a process group of its own and signals all of it at the deadline, so the
   // deploy's rsync and ssh die too: the abort alone kills only `deno task`, and Deno's group
   // kill needs the whole --allow-run. The abort comes 30 s after its KILL, only for a `timeout`
@@ -536,7 +608,7 @@ async function deploy(deps: UpdateDeps, commit: string): Promise<DeployFailure |
   const first = await deps.run(deployArgv, deployMs)
   const deployStep = withoutTimeout(deployArgv).slice(0, 3).join(` `)
   logStep(deps, deployStep, first.success)
-  if (first.success) return null
+  if (first.success) return deployed(deps, first, commit)
   logOutput(deps, deployStep, first)
   if (first.code !== POSTGRES_UPGRADE_NEEDED) {
     return { error: `${deployStep}: ${said(first)}`, upgradeFailed: false }
@@ -559,7 +631,7 @@ async function deploy(deps: UpdateDeps, commit: string): Promise<DeployFailure |
   }
   const second = await deps.run(deployArgv, deployMs)
   logStep(deps, deployStep, second.success)
-  if (second.success) return null
+  if (second.success) return deployed(deps, second, commit)
   logOutput(deps, deployStep, second)
   return { error: `${deployStep}: ${said(second)}`, upgradeFailed: false }
 }
@@ -572,6 +644,8 @@ async function switchToMain(deps: UpdateDeps): Promise<void> {
   if (!result.success) logOutput(deps, argv.join(` `), result)
   if (!result.success) throw new Error(`git checkout failed: ${said(result)}`)
 }
+
+const UNIT_WARNING = `issuemill: deploy unit warning`
 
 /** Where a push sends the reader to learn why. */
 const READ_WHY = `Read why: journalctl --user -u ${engineUnit(`update`)}`
@@ -597,7 +671,9 @@ async function push(
     msg: `engine-update push`,
     title,
     success: result.success,
-    ...(result.success ? {} : { error: answered(result) ?? said(result) }),
+    ...(result.success || title === UNIT_WARNING
+      ? {}
+      : { error: answered(result) ?? said(result) }),
   }))
   return result.success
 }
@@ -716,14 +792,23 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
       return { success: true, output: `deployed nothing: ${action.why}` }
     }
     const short = action.commit.slice(0, 7)
-    const failed = await deploy(deps, action.commit)
-    const next = afterDeploy(state, action.commit, failed === null, failed?.upgradeFailed ?? false)
+    const result = await deploy(deps, action.commit)
+    if (`live` in result) {
+      const next = afterDeploy(state, action.commit, true)
+      await deps.writeState({ ...next.state, deployed: result.live })
+      if (result.warned) {
+        await push(deps, `--notice`, UNIT_WARNING, READ_WHY)
+          .catch(() => deps.log(`Could not send the deploy unit warning.`))
+      }
+      return { success: true, output: `deployed ${result.live.slice(0, 7)}` }
+    }
+    const next = afterDeploy(state, action.commit, false, result.upgradeFailed)
     // Before the state is stored: an unsent push keeps the note for its retry.
-    const held = failed && await heldNote(deps)
+    const held = await heldNote(deps)
     const readWhy = held ? `${held} ${READ_WHY}` : READ_WHY
     if (!next.push) await deps.writeState(next.state)
     else {
-      const unsent = failed?.upgradeFailed
+      const unsent = result.upgradeFailed
         ? {
           title: `issuemill: Postgres upgrade failed`,
           body: `The engine update's Postgres upgrade failed for ${short} of ${REPO} ` +
@@ -741,11 +826,10 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
       state = { ...next.state, unsent }
       await pushFailure(deps, state, unsent)
     }
-    if (failed === null) return { success: true, output: `deployed ${short}` }
     return {
       success: false,
       error:
-        `deploy of ${short} failed (${next.state.failures} of ${MAX_FAILURES}): ${failed.error}` +
+        `deploy of ${short} failed (${next.state.failures} of ${MAX_FAILURES}): ${result.error}` +
         (held ? `. ${held}` : ``),
     }
   } catch (error) {
