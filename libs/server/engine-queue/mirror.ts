@@ -17,11 +17,10 @@ import { stringList } from "@server/engine-overview/json.ts"
 import { ENDED_RUNS, type EndedRun } from "./holds.ts"
 import { type LoadLimits, PRESSURE_KEY, pressureLimitOf } from "./load-hold.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { ParkedEventKind, UNBLOCK } from "./queue.ts"
+import { ParkedEventKind } from "./queue.ts"
 import type { PendingMerge, RedMain } from "./red-main.ts"
 import { ISSUE_REF } from "./refs.ts"
 import type { Ranking } from "./rank.ts"
-import type { ChainItem, MirroredRelease } from "./releases.ts"
 
 /** The runs that take a lead slot. */
 export const SLOT_MODES = [RunMode.Lead, RunMode.Plan]
@@ -226,10 +225,6 @@ export interface Inputs {
   redMains: RedMain[]
   /** The queued and waiting issues with `engine_queue.merges` set, with the stored value. */
   pendingMerges: PendingMerge[]
-  /** Every mirrored release (`engine_releases`), oldest first, without its recipe. */
-  releases: MirroredRelease[]
-  /** The old queue's rows with an `unblock:` source, which chain releases together. */
-  releaseChain: ChainItem[]
   /**
    * The projects' standings and the priority policy, which order a pass's queued items across
    * projects (`rank.ts`). Only a pass with a live project reads them (`ownInputs`); a pass
@@ -456,13 +451,6 @@ export async function readInputs(
   const pendingMerges = await tx<PendingMerge[]>`
     SELECT issue, merges FROM engine_queue
      WHERE status IN ('queued', 'waiting') AND merges IS NOT NULL ORDER BY issue`
-  const releases = await tx<MirroredRelease[]>`
-    SELECT id, repo, issue, version, stage, joined_to AS "joinedTo", created_at AS "createdAt"
-      FROM engine_releases ORDER BY id`
-  const releaseChain = await tx<ChainItem[]>`
-    SELECT issue, source, status IN ('queued', 'claimed')
-        AND issue NOT IN (SELECT issue FROM engine_releases) AS unmerged
-      FROM engine_queue WHERE source LIKE ${`${UNBLOCK}%`} ORDER BY issue`
   // About 1,200 runs on the mirror in 2026-11 read in 3 ms, so every issue's are read.
   const ended = await tx<(EndedRun & { issue: string })[]>`
     SELECT issue, status, started_at AS "startedAt", ended_at AS "endedAt", result FROM (
@@ -504,7 +492,5 @@ export async function readInputs(
     mergeStopped: mergeRuns.filter((row) => row.stopped).map((row) => row.issue),
     redMains: redMains.map((row) => ({ ...row })),
     pendingMerges: pendingMerges.map((row) => ({ ...row })),
-    releases: releases.map((row) => ({ ...row })),
-    releaseChain: releaseChain.map((row) => ({ ...row })),
   }
 }

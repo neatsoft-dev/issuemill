@@ -880,210 +880,23 @@ Deno.test(`a waiting merge_after row whose watch has not settled is skipped as w
   })
 })
 
-const TS_LIBS = `spy4x/ts-libs`
-const ROOT = `acme/shop#9`
-const CHAIN = `unblock:${ROOT}`
-const HOLD_RELEASE = DecisionKind.WouldHoldRelease
-const CHAIN_HOLD = `held release of ${TS_LIBS}: the other blockers of ${ROOT} are unmerged`
-const HALF_HOUR_MS = 30 * 60_000
-
-/** Adds a queued release of ts-libs with no version, on the issue numbered like its id. */
-const queuedRelease = (
-  sql: postgres.Sql,
-  id: number,
-  over: Parameters<typeof release>[1] = {},
-) => release(sql, { id, issue: `${TS_LIBS}#${id}`, stage: `queued`, version: null, ...over })
-
-const setStage = (sql: postgres.Sql, id: number, stage: string) =>
-  sql`UPDATE engine_releases SET stage = ${stage} WHERE id = ${id}`
-
-/** One pass with nothing queued in the focus. */
-const releasePass = async (sql: postgres.Sql) => {
-  await tick(deps(sql, github()))
-}
-
-/** The hold rows of every pass so far, as issue and reason. */
-const releaseHolds = async (sql: postgres.Sql) =>
-  (await held(sql)).filter(([kind]) => kind === HOLD_RELEASE).map(([, ref, why]) => [ref, why])
-
-/** The step rows of every pass so far, as issue and reason. */
-const releaseStepRows = async (sql: postgres.Sql) =>
-  (await held(sql)).filter(([kind]) => kind === DecisionKind.WouldReleaseStep)
-    .map(([, ref, why]) => [ref, why])
-
-const reached = (id: number, ...stages: string[]) =>
-  stages.map((stage) => [`${TS_LIBS}#${id}`, `release of ${TS_LIBS} reached ${stage}`])
-
 const recordedSteps = (sql: postgres.Sql) =>
   sql`SELECT release_id, stage FROM tick_release_steps ORDER BY release_id, stage`
 
-/** Queues issue 1 of the release chain and an unmerged sibling, issue 2, in the old queue. */
-async function chainOfTwo(sql: postgres.Sql, sibling = `${TS_LIBS}#2`, status = `queued`) {
-  await oldItem(sql, `${TS_LIBS}#1`, { source: CHAIN })
-  await oldItem(sql, sibling, { source: CHAIN, status })
-}
-
-Deno.test(`a failed unresolved release holds its repository's queued release`, async () => {
+Deno.test(`a failed sibling produces no shadow report and the queued release still takes no slot`, async () => {
   await withSchema(async (sql) => {
-    await ready(sql)
-    await release(sql, { id: 1, stage: `failed`, version: `1.2.3` })
-    await queuedRelease(sql, 2)
-    await releasePass(sql)
-    expect(await releaseHolds(sql)).toEqual([
-      [`${TS_LIBS}#2`, `held release of ${TS_LIBS}: release 1.2.3 failed and is not resolved`],
+    await ready(sql, 1)
+    await release(sql, { id: 1, issue: `${SHOP}#3`, stage: `failed` })
+    await release(sql, { id: 2, issue: `${SHOP}#1`, stage: `queued`, version: null })
+    await oldItem(sql, `${SHOP}#1`)
+    const pass = await tick(deps(sql, github(P1(1), P1(2))))
+    expect(rowsOf(pass?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, RELEASING],
+      [DecisionKind.WouldStart, `${SHOP}#2`, START],
     ])
-  })
-})
-
-Deno.test(`a resolved release frees the repository's queued release`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await release(sql, { id: 1, stage: `failed` })
-    await queuedRelease(sql, 2)
-    await releasePass(sql)
-    await setStage(sql, 1, `resolved`)
-    await releasePass(sql)
-    expect(await releaseHolds(sql)).toHaveLength(1)
-  })
-})
-
-Deno.test(`a release in flight holds its repository's queued release on every pass`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await release(sql, { id: 1, stage: `tag-build`, version: `1.2.3` })
-    await queuedRelease(sql, 2)
-    await releasePass(sql)
-    await releasePass(sql)
-    const hold = [
-      `${TS_LIBS}#2`,
-      `held release of ${TS_LIBS}: release 1.2.3 is in flight (tag-build)`,
-    ]
-    expect(await releaseHolds(sql)).toEqual([hold, hold])
-  })
-})
-
-Deno.test(`a younger queued release waits behind the oldest of its repository`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1)
-    await queuedRelease(sql, 2)
-    await releasePass(sql)
-    expect(await releaseHolds(sql)).toEqual([
-      [
-        `${TS_LIBS}#2`,
-        `held release of ${TS_LIBS}: the older queued release for ${TS_LIBS}#1 goes first`,
-      ],
-    ])
-  })
-})
-
-Deno.test(`the chain holds the oldest release while a sibling of its repository is unmerged`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1)
-    await chainOfTwo(sql)
-    await releasePass(sql)
-    expect(await releaseHolds(sql)).toEqual([[`${TS_LIBS}#1`, CHAIN_HOLD]])
-  })
-})
-
-Deno.test(`a claimed sibling holds the chain too`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1)
-    await chainOfTwo(sql, `${TS_LIBS}#2`, `claimed`)
-    await releasePass(sql)
-    expect(await releaseHolds(sql)).toEqual([[`${TS_LIBS}#1`, CHAIN_HOLD]])
-  })
-})
-
-Deno.test(`the chain hold ends 30 minutes after the release was recorded`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1, { createdAt: new Date(NOW.getTime() - HALF_HOUR_MS) })
-    await chainOfTwo(sql)
-    await releasePass(sql)
-    expect(await releaseHolds(sql)).toEqual([])
-  })
-})
-
-Deno.test(`the chain still holds a release recorded just under 30 minutes ago`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1, { createdAt: new Date(NOW.getTime() - HALF_HOUR_MS + 1) })
-    await chainOfTwo(sql)
-    await releasePass(sql)
-    expect(await releaseHolds(sql)).toEqual([[`${TS_LIBS}#1`, CHAIN_HOLD]])
-  })
-})
-
-Deno.test(`an unmerged sibling in another repository does not hold the chain`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1)
-    await chainOfTwo(sql, `acme/seed#2`)
-    await releasePass(sql)
-    expect(await releaseHolds(sql)).toEqual([])
-  })
-})
-
-Deno.test(`a sibling that has a release, or is done, does not hold the chain`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1)
-    await chainOfTwo(sql)
-    await oldItem(sql, `${TS_LIBS}#3`, { source: CHAIN, status: `done` })
-    await release(sql, { id: 2, issue: `${TS_LIBS}#2`, stage: `done` })
-    await releasePass(sql)
-    expect(await releaseHolds(sql)).toEqual([])
-  })
-})
-
-Deno.test(`a release whose queue row has no unblock source has no chain`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1)
-    await oldItem(sql, `${TS_LIBS}#1`)
-    await oldItem(sql, `${TS_LIBS}#2`)
-    await releasePass(sql)
-    expect(await releaseHolds(sql)).toEqual([])
-  })
-})
-
-Deno.test(`each stage of a release is recorded once across two passes`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1)
-    await releasePass(sql)
-    await releasePass(sql)
-    expect(await releaseStepRows(sql)).toEqual(reached(1, `queued`))
-    expect(await recordedSteps(sql)).toEqual([{ release_id: 1, stage: `queued` }])
-  })
-})
-
-Deno.test(`a stage the mirror skipped is filled in, in order`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1)
-    await releasePass(sql)
-    await setStage(sql, 1, `tag-build`)
-    await releasePass(sql)
-    expect(await releaseStepRows(sql)).toEqual(
-      reached(1, `queued`, `bump-pr`, `checks`, `tag-build`),
-    )
-  })
-})
-
-Deno.test(`a joined release that ends done records no stage it never walked`, async () => {
-  await withSchema(async (sql) => {
-    await ready(sql)
-    await queuedRelease(sql, 1)
-    await releasePass(sql)
-    await sql`UPDATE engine_releases SET stage = 'joined', joined_to = 9 WHERE id = 1`
-    await releasePass(sql)
-    await setStage(sql, 1, `done`)
-    await releasePass(sql)
-    expect(await releaseStepRows(sql)).toEqual(reached(1, `queued`, `joined`, `done`))
+    expect(await recordedSteps(sql)).toEqual([])
+    expect((await held(sql)).filter(([kind]) => RELEASE_KINDS.includes(kind as DecisionKind)))
+      .toEqual([])
   })
 })
 
@@ -1092,37 +905,38 @@ Deno.test(`a paused pass records no release row and leaves the steps untouched`,
     await ready(sql)
     await meta(sql, `paused`, `maintenance`)
     await release(sql, { id: 1, stage: `failed` })
-    await queuedRelease(sql, 2)
-    await releasePass(sql)
+    await release(sql, { id: 2, stage: `queued` })
+    await tick(deps(sql, github()))
     expect((await held(sql)).filter(([kind]) => RELEASE_KINDS.includes(kind as DecisionKind)))
       .toEqual([])
     expect(await recordedSteps(sql)).toEqual([])
   })
 })
 
-Deno.test(`a pass that fails records no step, so the next pass still records it`, async () => {
+Deno.test(`a failed pass and its retry leave shadow release history untouched`, async () => {
   await withSchema(async (sql) => {
     await ready(sql)
-    await queuedRelease(sql, 1)
+    await release(sql, { stage: `queued` })
     const failing = github(P1(1))
     failing.failing.add(SHOP)
     expect((await main([], deps(sql, failing))).code).toBe(1)
     expect(await recordedSteps(sql)).toEqual([])
-    await releasePass(sql)
-    expect(await releaseStepRows(sql)).toEqual(reached(1, `queued`))
+    await tick(deps(sql, github()))
+    expect(await recordedSteps(sql)).toEqual([])
   })
 })
 
-Deno.test(`a release seeded by the migration records no step for its current stage`, async () => {
+Deno.test(`a lagged mirror leaves the migration's recorded stage intact without filling gaps`, async () => {
   await withFreshSchema(async (sql) => {
     await release(sql, { id: 1, stage: `checks`, version: `1.2.3` })
     await applyMigrations(sql, migrationNames().filter((name) => name >= RELEASES_MIGRATION))
     await ready(sql)
-    await releasePass(sql)
-    expect(await releaseStepRows(sql)).toEqual([])
-    await setStage(sql, 1, `publish`)
-    await releasePass(sql)
-    expect(await releaseStepRows(sql)).toEqual(reached(1, `tag-build`, `publish`))
+    await tick(deps(sql, github()))
+    await sql`UPDATE engine_releases SET stage = 'publish' WHERE id = 1`
+    await tick(deps(sql, github()))
+    expect(await recordedSteps(sql)).toEqual([{ release_id: 1, stage: `checks` }])
+    expect((await held(sql)).filter(([kind]) => RELEASE_KINDS.includes(kind as DecisionKind)))
+      .toEqual([])
   }, migrationNames().filter((name) => name < RELEASES_MIGRATION))
 })
 
@@ -1131,8 +945,8 @@ Deno.test(`a release with an unexpected stage or an unreadable recipe fails no p
     await ready(sql)
     await release(sql, { id: 1, stage: `pipeline`, recipe: `not a recipe` })
     expect((await main([], deps(sql, github()))).code).toBe(0)
-    expect(await releaseStepRows(sql)).toEqual([])
-    expect(await releaseHolds(sql)).toEqual([])
+    expect((await held(sql)).filter(([kind]) => RELEASE_KINDS.includes(kind as DecisionKind)))
+      .toEqual([])
   })
 })
 

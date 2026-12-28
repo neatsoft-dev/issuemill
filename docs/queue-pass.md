@@ -75,7 +75,7 @@ it too, and are checked the same way: a row changed during the pass keeps its la
 other row gets its new one. The pass never inserts again a row another process deleted, and an item
 new to the pass loses to a row another process made for the same issue. The pass changes a carried
 row and a landing (after a merge, a release or a watch) in memory, decides on them, and writes them
-in the save step, which writes, in this order: the gate, red main and release records, the
+in the save step, which writes, in this order: the gate and red main records, the
 repository ids, the carried holds, the alias moves, the landed merges with their releases, the
 landed releases, the landed watches, the changed queue rows, the blocker links and the plan's
 hashes. A pass that stops early (a pause, a full lead ceiling) still writes its carry and landings.
@@ -130,19 +130,9 @@ Any other database error still fails the whole pass, which starts nothing.
    is extra: the item keeps its own decision below. Merges that are no list, and entries without a
    string `pr`, count as no PR.
 
-   **The releases** come right after, under the same condition: while the pass is paused there
-   is no row and `tick_release_steps` stays as it is. Each stage of a mirrored release that
-   `tick_release_steps` does not hold yet is one `would_release_step` row. The mirror can lag, so a
-   release seen further along `queued`, `bump-pr`, `checks`, `tag-build`, `publish`, `done` than its
-   furthest recorded stage records the skipped stages too, in order. `joined`, `failed` and
-   `resolved` are recorded as themselves, and so is any stage of a release that joined another or
-   left that path, because it never walked the stages between. A stage the tick does not know is
-   ignored. Then each held `queued` release gets one `would_hold_release` row on every pass, oldest
-   first. A repository with a `failed` release or one at `bump-pr`, `checks`, `tag-build` or
-   `publish` holds all its queued releases. In a free repository the oldest queued release takes the
-   turn and the younger ones wait behind it. That oldest one is itself held for up to 30 minutes
-   after it was recorded when it has no version, its old queue row has an `unblock:` source, and
-   another row with that source in the same repository is `queued` or `claimed` with no release yet.
+   The tick uses unfinished mirrored releases to keep their issues out of the running order.
+   Older passes can show `would_hold_release` and `would_release_step`. Their stage history in
+   `tick_release_steps` stays unchanged. [Live releases](queue-releases.md) use `queue_releases`.
 2. **The stops**, in the old engine's order: paused, the overall ceiling reached. No dollar amount
    stops a whole pass. The first that holds is one `stopped` row, and the pass ends. No usage
    percentage stops a pass or holds a project. An account with no sign-in, a pause or a refusal

@@ -136,7 +136,6 @@ import {
   type StreakStep,
 } from "./red-main.ts"
 import { neededPipelines, repoOf, startDateHold } from "./refs.ts"
-import { heldReleases, type ReleaseStep, releaseSteps } from "./releases.ts"
 import { scheduledItems } from "./rank.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
@@ -155,7 +154,6 @@ import {
   readPlan,
   readRedStreaks,
   readRelatedTargets,
-  readReleaseSteps,
   recordLoadHold,
   recordParked,
   recordPass,
@@ -164,7 +162,6 @@ import {
   saveBlockerStates,
   savePlan,
   saveRedStreaks,
-  saveReleaseSteps,
   saveUnlessChanged,
   unrecordedRefusals,
   withTickLock,
@@ -376,9 +373,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * that takes no lead slot. Then the red mains of the shadow repositories (`red-main.ts`), also
  * before the stops and skipped entirely while the pass is paused (by the own pause with a live
  * project, else by the old engine's): a `would_hold_merge` row per
- * held item, and a `would_file_fix` and a `would_alert` row per new streak. Then the releases
- * (`releases.ts`), under the same condition: a `would_release_step` row per stage not recorded yet
- * and a `would_hold_release` row per held queued release. Then a project that just went live has its
+ * held item, and a `would_file_fix` and a `would_alert` row per new streak.
+ * Then a project that just went live has its
  * old queue holds carried into the new queue (`carry-over.ts`); no live project's old hold is read.
  * Carried holds and landings change the pass's rows at once and are written in its save step; a row
  * another writer changed first keeps that change and starts nothing.
@@ -483,7 +479,6 @@ interface StartRecords {
   adopted: Awaited<ReturnType<typeof adoptGates>>[`adopted`]
   /** The shadow repositories' red streaks to write and remove. */
   reds: Pick<StreakStep, `write` | `remove`>
-  releaseStages: ReleaseStep[]
   /** The red streaks and issue links as read: the save step writes none changed since. */
   redsRead: RedMain[]
   links: LinkVersion[]
@@ -494,7 +489,7 @@ interface Start {
   lines: string[]
   live: Set<string>
   inputs: Inputs
-  /** The gate, red main and release decisions, made before the stops. */
+  /** The gate and red main decisions, made before the stops. */
   decisions: Decision[]
   records: StartRecords
   /** The recorded red streaks, with `records.reds` applied. */
@@ -550,7 +545,6 @@ async function startReads(
   const records: StartRecords = {
     adopted,
     reds: { write: [], remove: [] },
-    releaseStages: [],
     redsRead: streaks,
     links: await readLinkVersions(tx),
   }
@@ -560,14 +554,10 @@ async function startReads(
     const { write, remove, decisions: red } = shadowStep(inputs.redMains, streaks, live)
     const changed = new Set([...remove, ...write.map((main) => main.repo)])
     streaks = [...streaks.filter((main) => !changed.has(main.repo)), ...write]
-    const releases = releaseSteps(inputs.releases, await readReleaseSteps(tx))
     records.reds = { write, remove }
-    records.releaseStages = releases.write
     decisions.push(
       ...red,
       ...heldMerges(inputs.pendingMerges, shadowMains(inputs.redMains, live)),
-      ...releases.decisions,
-      ...heldReleases(inputs.releases, inputs.releaseChain, now),
     )
   }
   const rows: Rows = {
@@ -788,7 +778,6 @@ async function onePass(
     const save = async (tx: postgres.TransactionSql) => {
       await saveAdoptions(tx, records.adopted, now)
       lines.push(...await saveRedStreaks(tx, records.reds, records.redsRead))
-      await saveReleaseSteps(tx, records.releaseStages)
       await saveRepoIds(tx, repoIds)
       const kept = new Set<string>()
       // The items a refused carry or landing left as another writer has them: they start nothing.

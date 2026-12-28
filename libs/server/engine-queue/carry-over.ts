@@ -203,8 +203,6 @@ const DROP_LIVE: {
   mergeStopped: issues,
   held: (held, live) => new Map([...held].filter(([issue]) => shadow(live)(issue))),
   pendingMerges: rowsOf,
-  releases: rowsOf,
-  releaseChain: rowsOf,
   redMains: shadowMains,
 }
 

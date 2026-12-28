@@ -285,13 +285,10 @@ for (const [name, end, error, undo] of ENDS) {
       // A failed or stopped pass gives its gate sweep back, so the next one searches at once.
       const next = await tick({ ...deps(sql, fake), now: () => minutesLater(1) })
       const kinds = next?.decisions.map((decision) => decision.kind)
-      for (
-        const kind of [
-          DecisionKind.WouldFileFix,
-          DecisionKind.WouldAlert,
-          DecisionKind.WouldReleaseStep,
-        ]
-      ) expect(kinds).toContain(kind)
+      expect(kinds).toContain(DecisionKind.WouldFileFix)
+      expect(kinds).toContain(DecisionKind.WouldAlert)
+      expect(kinds).not.toContain(DecisionKind.WouldHoldRelease)
+      expect(kinds).not.toContain(DecisionKind.WouldReleaseStep)
       expect(next?.decisions.filter(({ reason }) => reason.startsWith(`gate-sweep: `)))
         .toHaveLength(1)
     })

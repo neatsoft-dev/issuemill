@@ -16,7 +16,7 @@
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
 | `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue` and `since`, when the streak began: set on insert and again on a new pipeline, which the [daily report](engine-report.md#what-the-report-says) reads), deleted when main is green |
 | `red_main_streaks` | One row per red streak, kept after it ends (`repo`, its first red `pipeline`, fix `issue`, `started_at`, and `ended_at`, empty while main is still red); at most one open streak per repository |
-| `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
+| `tick_release_steps` | Historical stages of mirrored releases (`release_id`, `stage`). The tick no longer writes here.|
 | `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](queue-releases.md#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after` (the first item's step, kept as history: the tick reads `queue_items.releases`); the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](queue-releases.md#the-releases-build-and-publish)) |
 | `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](queue-pushes.md#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `stale_handoff:<issue>`, `no_tick`), [milestone pushes](queue-pushes.md#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `wait_cycle_pushed:<members>`, `milestone_done:<repo>:<title>`) |
 

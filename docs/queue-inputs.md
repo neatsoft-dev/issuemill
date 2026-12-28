@@ -34,7 +34,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 
 | Source               | What the tick takes from it                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The mirror           | The old engine's settings (paused, overall ceiling, CPU limit, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
+| The mirror           | The old engine's settings (paused, overall ceiling, CPU limit, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and the issues with unfinished releases. |
 | Own settings         | On a pass with a live project: the pause, group limits, lead limits, priorities, account holds, ceiling and CPU limit in the table below.                                                |
 | GitHub, through `gh` | Focus repositories' milestones and the open issues `ENGINE_OWNER` opened in them (at most 1,000 each), the same issues of the tooling repositories in `ENGINE_TOOLING_REPOS` ([the installation](engine-runs.md#the-installation)), blockers, who changed a waiting item's issue, stale claims (a claimed issue's comments and the pull requests that reference it), the same comments and the open pull requests that close an issue about to start as new work, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
@@ -91,7 +91,7 @@ A carried row leaves like the new queue's own row of its status:
   wake, closed blocker or timer moves it.
 
 From then on the pass reads nothing of a live project's old queue (`withoutLiveOldQueue`): no old
-hold, claim, `merges`, watch, `merge_after`, `merge_stopped`, release or `unblock:` chain of its
+hold, claim, `merges`, watch, `merge_after`, `merge_stopped`, or unfinished release of its
 issues, and no mirrored red main of its repositories, whose red main is the dispatcher's
 ([live-red-main.ts](../libs/server/engine-queue/live-red-main.ts)). Step 7 never skips its items as
 merging, watching or `the old queue holds it …` (only as releasing, for releases it waits on:
