@@ -1358,7 +1358,7 @@ export default {
   "ProfileExport.neverPlain":
     "ZIP 压缩包内的 JSON 和 CSV 文件包含你的个人资料、你加入的群组、你在聊天中提出的问题和你在“需要你处理”中的回答。准备好后我们会通知你。",
   "ProfileExport.download": "下载我的数据",
-  "ProfileExport.preparing": "正在准备你的文件。准备好后，我们会给你发邮件和通知。",
+  "ProfileExport.preparing": "正在准备你的文件。准备好后我们会通知你。",
   "ProfileExport.ready": "<hidden>你的文件已准备好。</hidden>已就绪：{size}，有效期至<day></day>。",
   "ProfileExport.changed": "之后又改了内容？<button>重新准备文件。</button>",
   "ProfileExport.downloadZip": "下载 ZIP",

@@ -1666,8 +1666,7 @@ export default {
   "ProfileExport.neverPlain":
     "O ZIP inclui seu perfil, os grupos dos quais você faz parte, suas perguntas no chat e suas respostas em “Precisa de você” em arquivos JSON e CSV. Vamos avisar quando estiver pronto.",
   "ProfileExport.download": "Baixar meus dados",
-  "ProfileExport.preparing":
-    "Preparando seu arquivo. Quando estiver pronto, avisamos por e-mail e por notificação.",
+  "ProfileExport.preparing": "Preparando seu arquivo. Vamos avisar quando estiver pronto.",
   "ProfileExport.ready":
     "<hidden>Seu arquivo está pronto. </hidden>Pronto: {size}, disponível até <day></day>.",
   "ProfileExport.changed": "Mudou algo desde então? <button>Prepare um novo arquivo.</button>",

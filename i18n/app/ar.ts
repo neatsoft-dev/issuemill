@@ -1839,7 +1839,7 @@ export default {
   "ProfileExport.neverPlain":
     "يضم ملف ZIP ملفك الشخصي وعضوياتك في المجموعات وأسئلتك في الدردشة وإجاباتك في «بحاجة إليك» بصيغتي JSON وCSV. سنخبرك عندما يجهز.",
   "ProfileExport.download": "تنزيل بياناتي",
-  "ProfileExport.preparing": "نجهّز ملفك الآن. سنراسلك بالبريد ونرسل إشعارًا حين يجهز.",
+  "ProfileExport.preparing": "نجهّز ملفك الآن. سنخبرك عندما يجهز.",
   "ProfileExport.ready": "<hidden>ملفك جاهز. </hidden>جاهز: {size}، حتى <day></day>.",
   "ProfileExport.changed": "غيّرت شيئًا منذ ذلك الحين؟ <button>جهّز ملفًا جديدًا.</button>",
   "ProfileExport.downloadZip": "تنزيل ZIP",

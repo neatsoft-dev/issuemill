@@ -1542,8 +1542,7 @@ export default {
   "ProfileExport.neverPlain":
     "The ZIP includes your profile, group memberships, chat questions and “Needs you” answers in JSON and CSV files. We’ll notify you when it’s ready.",
   "ProfileExport.download": "Download my data",
-  "ProfileExport.preparing":
-    "Preparing your file. We'll email you and send a notification when it's ready.",
+  "ProfileExport.preparing": "Preparing your file. We’ll notify you when it’s ready.",
   "ProfileExport.ready": "<hidden>Your file is ready. </hidden>Ready: {size}, until <day></day>.",
   "ProfileExport.changed": "Changed something since? <button>Prepare a new file.</button>",
   "ProfileExport.downloadZip": "Download ZIP",

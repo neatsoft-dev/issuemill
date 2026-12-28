@@ -1730,7 +1730,7 @@ export default {
     "Le ZIP contient votre profil, la liste des groupes dont vous faites partie, vos questions dans le chat et vos réponses dans « Vous attend » sous forme de fichiers JSON et CSV. Nous vous préviendrons dès qu’il sera prêt.",
   "ProfileExport.download": "Télécharger mes données",
   "ProfileExport.preparing":
-    "Préparation de votre fichier. Nous vous enverrons un e-mail et une notification quand il sera prêt.",
+    "Préparation de votre fichier. Nous vous préviendrons dès qu’il sera prêt.",
   "ProfileExport.ready":
     "<hidden>Votre fichier est prêt. </hidden>Prêt : {size}, jusqu’au <day></day>.",
   "ProfileExport.changed":

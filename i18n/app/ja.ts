@@ -1481,8 +1481,7 @@ export default {
   "ProfileExport.neverPlain":
     "ZIPには、プロフィール、所属グループ、チャットでの質問、「対応が必要なこと」への回答がJSONとCSV形式で入っています。準備ができたらお知らせします。",
   "ProfileExport.download": "データをダウンロード",
-  "ProfileExport.preparing":
-    "ファイルを準備しています。準備ができたら、メールと通知でお知らせします。",
+  "ProfileExport.preparing": "ファイルを準備しています。準備ができたらお知らせします。",
   "ProfileExport.ready":
     "<hidden>ファイルの準備ができました。</hidden>準備完了：{size}、<day></day>まで。",
   "ProfileExport.changed": "その後に何か変更しましたか？<button>新しいファイルを準備する</button>",

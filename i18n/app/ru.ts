@@ -1766,7 +1766,7 @@ export default {
   "ProfileExport.neverPlain":
     "В ZIP-архиве будут файлы JSON и CSV с вашим профилем, списком групп, в которые вы входите, вопросами из чата и ответами из раздела «Нужны вы». Сообщим, когда архив будет готов.",
   "ProfileExport.download": "Скачать мои данные",
-  "ProfileExport.preparing": "Готовим файл. Когда он будет готов, пришлём письмо и уведомление.",
+  "ProfileExport.preparing": "Готовим файл. Сообщим, когда архив будет готов.",
   "ProfileExport.ready":
     "<hidden>Ваш файл готов. </hidden>Готово: {size}, доступно до <day></day>.",
   "ProfileExport.changed": "Что-то изменили с тех пор? <button>Подготовить новый файл.</button>",

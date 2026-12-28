@@ -1625,7 +1625,7 @@ export default {
     "Die ZIP-Datei enthält dein Profil, deine Gruppenmitgliedschaften, deine Fragen im Chat und deine Antworten unter „Braucht dich“ als JSON- und CSV-Dateien. Wir geben dir Bescheid, sobald sie fertig ist.",
   "ProfileExport.download": "Meine Daten herunterladen",
   "ProfileExport.preparing":
-    "Deine Datei wird vorbereitet. Sobald sie fertig ist, bekommst du eine E-Mail und eine Benachrichtigung.",
+    "Deine Datei wird vorbereitet. Wir geben dir Bescheid, sobald sie fertig ist.",
   "ProfileExport.ready":
     "<hidden>Deine Datei ist fertig. </hidden>Fertig: {size}, bis <day></day>.",
   "ProfileExport.changed": "Seitdem etwas geändert? <button>Neue Datei vorbereiten.</button>",

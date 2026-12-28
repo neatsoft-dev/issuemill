@@ -206,7 +206,7 @@ describe(`DataExportRow`, () => {
     await mount(node)
     const state = find(`[data-e2e=data-export-state]`)
     expect(state.getAttribute(`role`)).toBe(`status`)
-    expect(state.textContent).toContain(`Preparing your file.`)
+    expect(state.textContent).toBe(`Preparing your file. We’ll notify you when it’s ready.`)
     // The row's anchor moves to the state itself, so a link to `#your-data` still lands here.
     expect(state.id).toBe(DATA_EXPORT_ANCHOR)
     expect(document.querySelectorAll(`[data-e2e=data-export-request]`)).toHaveLength(0)
