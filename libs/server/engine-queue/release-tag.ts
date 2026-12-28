@@ -13,8 +13,8 @@
  * A rerun never repeats a part: a bump PR GitHub shows merged is adopted with its squash commit,
  * and a tag origin already has at the squash commit is adopted with no check run. Every save is
  * guarded by the row still being in the stage the step read. A stop the PR or the checks decide
- * fails the row at once; a refused merge, fetch, scratch tree or push is retried, up to
- * `MAX_ATTEMPTS` times; a wait fails past its limit (`release-stop.ts`). Right before the first
+ * fails the row at once. A check deadline or failed merge, fetch, scratch tree or push is retried
+ * up to `MAX_ATTEMPTS` times. A wait fails past its limit (`release-stop.ts`). Right before the first
  * check the row's error says the checks started, and that counts one attempt, so a pass killed
  * mid-checks (the dispatcher's watchdog) leaves an error too. A `checks` row with that error first
  * adopts a tag origin has at its squash commit, a crash after the push; otherwise it runs the
@@ -385,8 +385,8 @@ export function remoteTag(listed: string, tag: string): string | null {
  * set to {@link checksStarted}, which counts one attempt; the tag's save clears it. Never throws:
  * unreadable tags on origin are a wait, which fails the row past `PENDING_MS` since it entered
  * `checks`; a failed check, a tag at another commit, a merge commit off main and malformed saved
- * data fail it at once; a failed fetch, scratch tree or push is retried, up to `MAX_ATTEMPTS`
- * times. A row whose checks started and did not finish adopts the tag at the squash commit, and
+ * data fail it at once. A check deadline or failed fetch, scratch tree or push is retried up to
+ * `MAX_ATTEMPTS` times. A row whose checks did not finish adopts the tag at the squash commit and
  * otherwise runs them again, or fails after `MAX_ATTEMPTS` starts.
  */
 export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<string[]> {
@@ -462,17 +462,12 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
         if (!onMain.success) throw new Error(`checking the merge commit is on main failed`)
         if (!await saves.checking(r.id, r.attempts + 1)) return false
         started = true
-        for (const check of r.recipe.checks) {
+        for (const [index, check] of r.recipe.checks.entries()) {
+          const phase = `check ${index + 1}`
           const argv = fill(check, version)
           const bounded = [`timeout`, `--kill-after=5s`, `${CHECK_MS / 1000}s`, ...argv]
-          await steps.step(
-            `the check ${argv.join(` `)}`,
-            bounded,
-            CHECK_MS + CHECK_GRACE_MS,
-            tree.dir,
-          ).catch((error) => {
-            throw new FinalStop(reason(error))
-          })
+          const result = await steps.attempt(phase, bounded, CHECK_MS + CHECK_GRACE_MS, tree.dir)
+          if (!result.success) throw new FinalStop(`${phase} failed`)
         }
         // The checks take minutes, so another request or a stop may have arrived.
         higher = await higherChange(ports, r, commit)

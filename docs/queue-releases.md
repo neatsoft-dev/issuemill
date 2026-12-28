@@ -154,7 +154,7 @@ pass that does not move its row in one of three ways (`release-stop.ts`). Each f
 
 | The stop                                                          | What the pass does                                                                                                          |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| A retry: a failed fetch, bump, push, PR creation or merge          | Saves `error` and `attempts + 1`, logs `release of <repo> stopped at <stage> (attempt <n> of 3): <why>`; the third fails the release |
+| A retry: a check deadline or a failed fetch, bump, push, PR creation or merge | Saves `error` and `attempts + 1`, logs `release of <repo> stopped at <stage> (attempt <n> of 3): <why>`; the third fails the release |
 | Final: no retry fixes it (a red or failed check, a closed PR, a moved head, a tag at another commit, a malformed pipeline address) | `stage = 'failed'` at once                                          |
 | A wait: GitHub, JSR or Woodpecker has not answered or settled yet | One line or none, row untouched; the first wait of a row with no `since` starts the clock                                   |
 | A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` (24 hours while a check of its PR runs, GitHub gives no settled answer about the PR, or the PR is a followed one) and `checks`, 3 hours at `tag-build` (24 hours while its found pipeline is created, pending, running or unreadable), 30 minutes at `publish` |
@@ -217,10 +217,12 @@ being on `main` already.
 | Absent                                                | In a scratch worktree at `merge_commit`, which must be on origin's main (else it fails): `error` set to `the checks step stopped: started at <ISO time> and did not finish` and `attempts + 1`, so a pass killed during the checks (the dispatcher's `WatchdogSec=30min`) leaves a trace and counts one attempt, then each recipe check with `{version}` and `{privateNames}` (`/srv/code/memory/private-names.txt`) filled (argv, under `timeout 600s`), then `git tag -f <tag> <merge_commit>` and a push of `refs/tags/<tag>` that is never forced |
 | Pushed or adopted                                     | `tag`, `stage = 'tag-build'`, `since` now, `error` cleared, `attempts = 0`        |
 
-A check that fails or runs out of time and a malformed saved commit, version or tag fail the
-release at once. A failed fetch, scratch tree, tag or push after the checks started is a retry that
-the start has already counted, so one run of the checks counts once. A `tag-build` row goes on in
-the next section.
+If a recipe check reaches its deadline, the pass stops without tagging. The next pass checks the
+tag and main again and reruns all checks at the saved `merge_commit` if the tag is still absent.
+A deadline on the third attempt fails the release. The start already counts the attempt, even if
+the tag or push fails. A failed check, a runner error or a malformed saved commit, version or tag
+fails the release at once. Check errors identify the check by position, starting at 1, and omit
+the command and its output.
 
 ### The release's build and publish
 

@@ -2,6 +2,7 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
+import { stub } from "@std/testing/mock"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "./github.ts"
 import { type CheckRule, MERGING_OFF, NO_CI, NO_RULE } from "./merge-green.ts"
@@ -838,24 +839,93 @@ Deno.test(`a merge commit that is not on origin's main fails the release and run
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
   }))
 
-Deno.test(`a check that fails or runs out of time fails the release, naming it, and no tag is pushed`, () =>
+// https://github.com/spy4x/issuemill/issues/2803
+Deno.test(`a cold check timeout retries every check on the saved merge next pass before tagging`, () =>
   withRig(async (r) => {
     r.state.check = (argv) =>
-      Promise.resolve(argv.includes(`private-names`) ? failed(1, `found a private name`) : ok())
-    await r.tag()
-    expect(r.state.saved.failed).toBe(
-      `the checks step stopped: the check deno task private-names ${
-        join(r.home, `sync`, `code`, `memory`, `private-names.txt`)
-      } failed: found a private name`,
-    )
-    r.state.saved = {}
-    r.state.check = () => Promise.resolve(failed(124))
-    await r.tag()
-    expect(r.state.saved.failed).toBe(
-      `the checks step stopped: the check deno task check did not finish by its deadline`,
-    )
+      Promise.resolve(argv.includes(`private-names`) ? failed(124, `private output`) : ok())
+    const why = `check 2 did not finish by its deadline`
+    expect(await r.tag()).toEqual([`release of ${REPO} stopped at checks (attempt 1 of 3): ${why}`])
+    expect(r.state.saved).toEqual({ error: `the checks step stopped: ${why}`, attempts: `1` })
+    const first = r.checks()
+    expect(first.length).toBe(2)
     expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+
+    await git(r.main, `commit`, `--allow-empty`, `-m`, `later change`)
+    await git(r.main, `push`, `origin`, `main`)
+    r.state.check = () => Promise.resolve(ok())
+    await r.tag({ attempts: Number(r.state.saved.attempts), error: r.state.saved.error })
+    expect(r.checks()).toEqual([...first, ...first])
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBe(r.squash)
+    expect(r.state.saved).toEqual({ tagged: `v1.4.3` })
+  }))
+
+for (const deadline of [137, `outer deadline`]) {
+  Deno.test(`a check stopped by ${deadline} leaves one attempt for the next pass`, () =>
+    withRig(async (r) => {
+      const timeout = AbortSignal.timeout.bind(AbortSignal)
+      using _ = stub(
+        AbortSignal,
+        `timeout`,
+        (ms: number) => deadline !== 137 && ms === 610_000 ? AbortSignal.abort() : timeout(ms),
+      )
+      r.state.check = () => Promise.resolve(failed(137))
+      await r.tag({ attempts: 1 })
+      expect(r.state.saved).toEqual({
+        error: `the checks step stopped: check 1 did not finish by its deadline`,
+        attempts: `2`,
+      })
+      expect(r.checks().length).toBe(deadline === 137 ? 1 : 0)
+      expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    }))
+}
+
+Deno.test(`a check timeout on the last attempt fails without a tag`, () =>
+  withRig(async (r) => {
+    r.state.check = () => Promise.resolve(failed(124))
+    await r.tag({ attempts: MAX_ATTEMPTS - 1 })
+    expect(r.state.saved.failed).toBe(
+      `the checks step stopped: check 1 did not finish by its deadline`,
+    )
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+  }))
+
+for (const failure of [`nonzero exit`, `runner error`]) {
+  Deno.test(`a check's ${failure} fails immediately without exposing its command or output`, () =>
+    withRig(async (r) => {
+      r.state.check = (argv) => {
+        if (!argv.includes(`private-names`)) return Promise.resolve(ok())
+        const message = `private output: did not finish by its deadline`
+        if (failure === `runner error`) throw new Error(message)
+        return Promise.resolve(failed(1, message))
+      }
+      expect(await r.tag()).toEqual([`release of ${REPO} failed at checks: check 2 failed`])
+      expect(r.state.saved.failed).toBe(`the checks step stopped: check 2 failed`)
+      expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+      expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+    }))
+}
+
+Deno.test(`a recipe with no checks tags the saved merge`, () =>
+  withRig(async (r) => {
+    await r.tag({ recipe: { ...RECIPE, checks: [] } })
+    expect(r.checks()).toEqual([])
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBe(r.squash)
+  }))
+
+Deno.test(`a lost start save or a stop during retried checks prevents the push`, () =>
+  withRig(async (r) => {
+    r.state.lost = `error`
+    expect(await r.tag({ attempts: 1 })).toEqual([`${NAME} left checks meanwhile`])
+    expect(r.checks()).toEqual([])
+    r.state.lost = ``
+    r.state.check = () => {
+      r.state.stopped = `broken CI`
+      return Promise.resolve(ok())
+    }
+    expect(await r.tag({ attempts: 1 })).toEqual([`${NAME} held: broken CI`])
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
   }))
 
 Deno.test(`a tag push origin refuses counts the started checks as the one attempt and stays at checks`, () =>
