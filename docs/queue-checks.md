@@ -104,21 +104,34 @@ there, so nothing is sent, and while Woodpecker does not answer, nothing is sent
 When Woodpecker has none, the engine asks GitHub to send the lost webhook again (`redeliverMain`,
 `github.ts`): the newest failed `push` delivery that names this commit on the default branch. The
 pipeline it starts is an ordinary push build, so every reader of main's checks counts its result.
-Each commit is sent once: its `ci_red_heads` row (act 6, under `<owner/repo>#main`) is written as
-soon as GitHub has answered and survives a restart. When GitHub refuses or cannot be read, no row is
-written and a later pass tries again. An engine stopped between the answer and the row asks
-Woodpecker again after its restart and finds the build the first push started.
 
-Resending needs no more than the `repo` scope the engine's login already has. Resend by hand, for a
-commit the engine does not cover, by listing the failed deliveries and sending one again:
+The engine reads at most 10 failed `push` payloads across all Woodpecker hooks combined
+(`MAX_DELIVERY_READS`). After ten newer failures for other branches or commits, it misses a
+matching eleventh delivery. A completed search with no match, even at this limit, gets the same
+`ci_red_heads` row (act 6, under `<owner/repo>#main`) as a successful resend. Waiting or restarting
+the engine won't make it search again for that commit. An unreadable or partial response or a
+refused resend leaves no row, so a later pass can retry. If the engine stops between a resend and
+writing the row, it checks Woodpecker for the build again on restart.
+
+To recover a missed delivery by hand, verify that the repository hook points to your Woodpecker
+instance. Stop if any check is uncertain. List its failures and copy the full numeric `id` of a
+failed `push` from the raw list. JavaScript and some `jq` versions round long IDs, causing a 404.
+Inspect only the fields needed to identify the push.
 
 ```sh
 gh api "repos/<owner>/<repo>/hooks/<hook>/deliveries?status=failure&per_page=100"
-gh api -X POST "repos/<owner>/<repo>/hooks/<hook>/deliveries/<delivery>/attempts"
+gh api "repos/<owner>/<repo>/hooks/<hook>/deliveries/<delivery>" \
+  --jq '.request.payload | {ref, after}'
 ```
 
-Copy the delivery id from that raw answer. JavaScript and some `jq` versions round ids this long, and
-GitHub answers 404 for a rounded one.
+Require the exact default branch ref (`refs/heads/<default-branch>`) and the commit's full SHA in
+`after`. Immediately before the POST, check Woodpecker for a push build of that commit. If one
+exists, even queued, stop. Otherwise resend only the verified delivery. The engine's `repo` scope
+is sufficient.
+
+```sh
+gh api -X POST "repos/<owner>/<repo>/hooks/<hook>/deliveries/<delivery>/attempts"
+```
 
 The engine does not cover: a commit whose webhook Woodpecker accepted without starting a pipeline,
 since there is no failed delivery to resend; an older commit once main has a newer one, whose build
