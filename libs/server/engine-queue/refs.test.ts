@@ -18,9 +18,38 @@ import {
   stepOf,
   TEXT_MAX,
   textBlockers,
+  waitRefs,
 } from "./refs.ts"
 
 const OWN = `acme/shop#3`
+
+Deno.test(`a sample wait accepts one bounded entry and never displaces issue or JSR waits`, () => {
+  const sample = `sample acme/shop 600 after 8676`
+  const version = `jsr:@acme/ui@1.0.0`
+  for (const ref of [sample, `sample acme/shop 1 after 0`]) {
+    expect(waitRefs([ref], OWN)).toEqual([ref])
+  }
+  for (
+    const bad of [
+      null,
+      1,
+      {},
+      [sample],
+      `${sample} later`,
+      ` ${sample}`,
+      `sample ../shop 2 after 1`,
+      `sample acme/. 2 after 1`,
+      `sample acme/%2e%2e 2 after 1`,
+      `sample acme/shop/x 2 after 1`,
+      `sample acme/${`x`.repeat(240)} 2 after 1`,
+      `pipelines acme/shop push 1 after 2`,
+      ...[`0`, `01`, `601`, `1.5`, `-1`].map((n) => `sample acme/shop ${n} after 1`),
+      ...[`-1`, `01`, `1.5`, `1000000000`].map((n) => `sample acme/shop 1 after ${n}`),
+    ]
+  ) expect(waitRefs([bad], OWN)).toEqual([])
+  expect(waitRefs([sample, `#2`, version], OWN)).toEqual([`acme/shop#2`, version])
+  expect(waitRefs([sample, sample], OWN)).toEqual([])
+})
 const owner = (body: string) => ({ author: { login: `acme` }, body })
 
 Deno.test(`every comment the gate accepts holds the marker's start that read runs may not post`, () => {

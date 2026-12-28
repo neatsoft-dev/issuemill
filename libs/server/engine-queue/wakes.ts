@@ -25,11 +25,13 @@ import { LandingKind, type LandingWrite, landOnItem } from "./landed.ts"
 import { CI_TIMEOUT_MS, ciTokenOf, type SignalHost } from "./load-hold.ts"
 import { finishesMerge, type MergeRuns, QueueStatus } from "./queue.ts"
 import {
+  isPipelineHold,
   JSR_REF,
   jsrReason,
   PIPELINES_REF,
   pipelinesReason,
   projectOf,
+  SAMPLE_REF,
   startDateArrived,
   startDateReason,
   TEXT_MAX,
@@ -84,8 +86,11 @@ const Status = type(/^[a-z_-]{1,32}$/)
 const Pipeline = type({ status: Status, "event?": `string`, "ref?": `string` })
 /** Final states Woodpecker gives a push pipeline when a newer push replaces it. */
 const REPLACED = [`killed`, `skipped`]
-/** The most pages {@link pipelinesMet} reads for one entry: 500 pipelines. */
+/** The most pages read for a green pipeline hold: 500 pipelines. */
 export const PIPELINE_PAGES = 10
+/** Twelve pages for 600 records plus two for overlap between reads. */
+const SAMPLE_PAGES = 14
+const SampleNumber = type(`0 < number.integer <= 9007199254740991`)
 /** The part of Woodpecker's repository lookup read. */
 export const PipelineRepo = type({ id: `number.integer`, "full_name?": `string` })
 /** The part of a page of Woodpecker's pipeline list read. */
@@ -120,7 +125,7 @@ export interface ConditionReads {
   /** The Woodpecker status of the pipeline at `url`, `null` when it cannot be read. */
   pipelineStatus(url: string): Promise<string | null>
   /**
-   * Whether Woodpecker lists the green pipelines the {@link PIPELINES_REF} entry `entry` asks for,
+   * Whether Woodpecker lists the pipelines a green hold or sample asks for,
    * `null` when it cannot tell.
    */
   pipelinesMet(entry: string): Promise<boolean | null>
@@ -134,7 +139,7 @@ export enum WakeKind {
   Jsr = 2,
   /** The start date it waits for arrived. */
   StartDate = 3,
-  /** Woodpecker lists the green pipelines a pipelines hold asks for. */
+  /** Woodpecker lists the pipelines a green hold or sample asks for. */
   Pipelines = 4,
 }
 
@@ -380,32 +385,39 @@ async function replacement(
  * true: 500 newer pipelines mean the data exists, and a hold forever would be silent. A pipeline
  * that a new one pushes onto the next page counts once. `null` when the entry is malformed, there
  * is no token, or the lookup or a page cannot be read (see {@link woodpecker}) or has another
- * shape.
+ * shape. A {@link SAMPLE_REF} counts any event and status, and never treats the page limit
+ * as evidence that enough distinct records exist.
  */
 async function pipelinesMet(host: ConditionHost, entry: string): Promise<boolean | null> {
-  const match = PIPELINES_REF.exec(entry)
+  const sample = SAMPLE_REF.exec(entry)
+  const match = sample ?? PIPELINES_REF.exec(entry)
   if (!match) return null
-  const [, repo, event, count, after] = match
+  const [, repo, event] = match
+  const [count, after] = match.slice(-2).map(Number)
   try {
     const token = await tokenOf(host)
     if (!token) return null
     const found = await pipelineRepo(host, token, repo)
     if (found instanceof type.errors) return null
-    const green = new Set<number>()
-    for (let page = 1; page <= PIPELINE_PAGES; page++) {
+    if (sample && !SampleNumber.allows(found.id)) return null
+    const seen = new Set<number>()
+    const pages = sample ? SAMPLE_PAGES : PIPELINE_PAGES
+    for (let page = 1; page <= pages; page++) {
       const list = PipelinePage(
         await woodpecker(host, token, `repos/${found.id}/pipelines?perPage=50&page=${page}`),
       )
       if (list instanceof type.errors) return null
       for (const pipeline of list) {
-        const counts = pipeline.number > Number(after) && pipeline.event === event &&
-          pipeline.status === `success`
-        if (counts) green.add(pipeline.number)
+        if (sample && !SampleNumber.allows(pipeline.number)) return null
+        if (pipeline.number <= after) continue
+        if (sample || (pipeline.event === event && pipeline.status === `success`)) {
+          seen.add(pipeline.number)
+        }
       }
-      if (green.size >= Number(count)) return true
-      if (list.length === 0 || list.some(({ number }) => number <= Number(after))) return false
+      if (seen.size >= count) return true
+      if (list.length === 0 || list.some(({ number }) => number <= after)) return false
     }
-    return true
+    return !sample
   } catch {
     return null
   }
@@ -668,10 +680,10 @@ export async function readWakes(
   const refs = new Set(rows.flatMap(refsOf))
   const found = await readAll(refs, (ref) => conditions.jsrMet(ref), null)
   const holds = new Set(
-    rows.flatMap((row) => waitsOf(row).filter((ref) => PIPELINES_REF.test(ref))),
+    rows.flatMap((row) => waitsOf(row).filter(isPipelineHold)),
   )
-  const greens = await readAll(holds, (entry) => conditions.pipelinesMet(entry), null)
-  const greenMet = (ref: string) => greens.get(ref) === true
+  const metHolds = await readAll(holds, (entry) => conditions.pipelinesMet(entry), null)
+  const holdMet = (ref: string) => metHolds.get(ref) === true
   const published = new Map<string, string>()
   const deferred = new Map<string, string>()
   for (const ref of refs) {
@@ -695,12 +707,12 @@ export async function readWakes(
     // A start date wakes no run that would wait on a version still out.
     const versionsIn = refsOf(row).every((ref) => published.has(ref))
     const met = waitsOf(row).find((ref) =>
-      published.has(ref) || (versionsIn && startDateArrived(ref, now)) || greenMet(ref)
+      published.has(ref) || (versionsIn && startDateArrived(ref, now)) || holdMet(ref)
     )
     if (met) {
       const [kind, why] = published.has(met)
         ? [WakeKind.Jsr, jsrReason(met, published.get(met)!)]
-        : greenMet(met)
+        : holdMet(met)
         ? [WakeKind.Pipelines, pipelinesReason(met)]
         : [WakeKind.StartDate, startDateReason(met)]
       const jsr = kind === WakeKind.Jsr

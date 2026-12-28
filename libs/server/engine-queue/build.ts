@@ -26,11 +26,11 @@ import {
   UNBLOCK,
 } from "./queue.ts"
 import {
+  isPipelineHold,
   ISSUE_REF,
   JSR_REF,
   jsrReason,
   NOT_BEFORE_REF,
-  PIPELINES_REF,
   projectOf,
   repoOf,
   startDateArrived,
@@ -145,9 +145,7 @@ export async function requeueReason(
 
 /** The entries of `waitsOn` that name an issue: no start date, JSR version or pipelines hold. */
 const issueRefs = (waitsOn: readonly string[]) =>
-  waitsOn.filter((ref) =>
-    !NOT_BEFORE_REF.test(ref) && !JSR_REF.test(ref) && !PIPELINES_REF.test(ref)
-  )
+  waitsOn.filter((ref) => !NOT_BEFORE_REF.test(ref) && !JSR_REF.test(ref) && !isPipelineHold(ref))
 
 /** The most blockers {@link refreshBlockers} asks GitHub about in one call. */
 export const BLOCKER_STATES_MAX = 100

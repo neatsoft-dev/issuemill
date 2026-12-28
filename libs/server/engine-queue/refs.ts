@@ -14,8 +14,8 @@ import { install } from "@server/engine-settings/install.ts"
 /** An issue reference, `owner/repo#n`: group 1 the repository, group 2 the number. */
 export const ISSUE_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/
 
-/** One part of a version: no leading zero, at most nine digits. */
-const VERSION_PART = String.raw`(?:0|[1-9]\d{0,8})`
+/** A version part or pipeline baseline: no leading zero, at most nine digits. */
+const DECIMAL = String.raw`(?:0|[1-9]\d{0,8})`
 
 /**
  * A JSR version a run may wait for, `jsr:@scope/name@1.2.3`: groups 1 to 3 are the scope, the
@@ -23,7 +23,7 @@ const VERSION_PART = String.raw`(?:0|[1-9]\d{0,8})`
  */
 export const JSR_REF = new RegExp(
   String.raw`^jsr:@([a-z0-9][a-z0-9-]{0,39})/([a-z0-9][a-z0-9-]{0,63})@` +
-    String.raw`(${VERSION_PART}\.${VERSION_PART}\.${VERSION_PART}` +
+    String.raw`(${DECIMAL}\.${DECIMAL}\.${DECIMAL}` +
     String.raw`(?:-[0-9A-Za-z-]{1,32}(?:\.[0-9A-Za-z-]{1,32}){0,4})?)$`,
 )
 
@@ -56,11 +56,12 @@ export function issueRefs(raw: unknown, own: string): string[] {
 }
 
 /**
- * What a waiting run's `waits_on` may name, in its order: the issues {@link issueRefs} keeps and
- * the JSR versions {@link JSR_REF} matches. Anything else is dropped, a start date too.
+ * A sample must stand alone: the first met condition wakes the row, so accepting a sample
+ * alongside other dependencies could bypass them. Otherwise keep only issues and JSR versions.
  */
 export function waitRefs(raw: unknown, own: string): string[] {
   if (!Array.isArray(raw)) return []
+  if (raw.length === 1 && typeof raw[0] === `string` && SAMPLE_REF.test(raw[0])) return [raw[0]]
   return runWaits(raw.flatMap((ref) =>
     issueRef(ref, own) ??
       (typeof ref === `string` && ref.length <= RUN_REF_MAX && JSR_REF.test(ref) ? [ref] : [])
@@ -140,11 +141,20 @@ export const PIPELINES_REF = new RegExp(
   String.raw`^pipelines (${PIPELINES_REPO}) ([a-z_]+) (${PIPELINES_COUNT}) after (\d{1,9})$`,
 )
 
+/** A run's sample of 1–600 pipelines, any event or status, above an exclusive baseline. */
+export const SAMPLE_REF = new RegExp(
+  String.raw`^(?=.{1,${RUN_REF_MAX}}$)sample (${PIPELINES_REPO}) ` +
+    String.raw`(600|[1-5]\d\d|[1-9]\d?) after (${DECIMAL})$`,
+)
+
+/** Both forms wake through Woodpecker and never name an issue on GitHub. */
+export const isPipelineHold = (ref: string) => PIPELINES_REF.test(ref) || SAMPLE_REF.test(ref)
+
 /** The `waits_on` entry for {@link PIPELINES_REF}. */
 export const pipelinesEntry = (repo: string, event: string, count: number, after: number): string =>
   `pipelines ${repo} ${event} ${count} after ${after}`
 
-/** Why an item wakes on the {@link PIPELINES_REF} entry `ref`, in the old engine's words. */
+/** Why an item wakes on a pipeline hold. */
 export const pipelinesReason = (ref: string): string => `its pipelines hold is met: ${ref}`
 
 /**

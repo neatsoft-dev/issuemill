@@ -15,7 +15,7 @@ import { type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
 import type { Milestone } from "./github.ts"
 import type { FocusState } from "./plan.ts"
 import { type QueueItem, QueueStatus, waitCycle } from "./queue.ts"
-import { JSR_REF, NOT_BEFORE_REF, PIPELINES_REF, repoOf } from "./refs.ts"
+import { isPipelineHold, JSR_REF, NOT_BEFORE_REF, repoOf } from "./refs.ts"
 import { liveProjects } from "./store.ts"
 import { type PushMarks, sqlMarks } from "./trouble-pushes.ts"
 
@@ -65,7 +65,7 @@ const projectOf = (repo: string) => repo.split(`/`)[1]
 
 /** Whether `ref` is a wait that wakes its row by itself: a JSR version, a date or pipelines. */
 const wakesItself = (ref: string) =>
-  JSR_REF.test(ref) || NOT_BEFORE_REF.test(ref) || PIPELINES_REF.test(ref)
+  JSR_REF.test(ref) || NOT_BEFORE_REF.test(ref) || isPipelineHold(ref)
 
 /**
  * The open milestones of the live focus repositories that cannot move: every open issue read in the

@@ -320,6 +320,8 @@ Deno.test(`a pipelines hold never asks GitHub, and alone queues nothing again`, 
     },
   }
   const row = item(`acme/seed#1`, { status: QueueStatus.Waiting, waitsOn: [hold] })
+  const sample = { ...row, waitsOn: [`sample acme/seed 600 after 8676`] }
+  expect(await requeueReason(anyIssueClosed(github), sample, UNCHANGED, new Map(), NOW)).toBe(null)
   expect(await requeueReason(anyIssueClosed(github), row, UNCHANGED, new Map(), NOW)).toBe(null)
   expect(asked).toEqual([])
   const both = { ...row, waitsOn: [hold, `acme/seed#2`] }

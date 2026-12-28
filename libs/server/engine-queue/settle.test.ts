@@ -153,6 +153,27 @@ Deno.test(`a blocked run's reason is its question, else what it needs, else its 
   expect(settle(RunStatus.Blocked, { summary: `S` })?.reason).toBe(`S`)
 })
 
+Deno.test(`a sample wait keeps the checkpoint for the next lead`, () => {
+  const sample = `sample acme/seed 600 after 8676`
+  expect(settle(RunStatus.Waiting, { ...ANSWER, waits_on: [sample] })).toMatchObject({
+    status: QueueStatus.Waiting,
+    handoff: `H`,
+    waitsOn: [sample],
+  })
+})
+
+Deno.test(`sample prose and even a sample entry on a park leave it first in the queue`, () => {
+  const sample = `sample acme/seed 600 after 8676`
+  for (const waits_on of [[], [sample]]) {
+    expect(settle(RunStatus.Parked, { handoff: sample, waits_on })).toMatchObject({
+      status: QueueStatus.Queued,
+      rank: 0,
+      handoff: sample,
+      waitsOn: [],
+    })
+  }
+})
+
 Deno.test(`a waiting run stores its waits, JSR versions included`, () => {
   const result = { ...ANSWER, waits_on: [`#9`, `jsr:@spy4x/ui@1.2.3`, `not before 2026-11-23`] }
   expect(settle(RunStatus.Waiting, result)).toMatchObject({

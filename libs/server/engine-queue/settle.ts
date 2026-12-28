@@ -329,7 +329,7 @@ export function settlement(
 /**
  * Links each issue of `waitsOn` as blocking `issue` on GitHub and records it in `issue_links`,
  * skipping:
- * - a JSR version, which is no issue;
+ * - a JSR version or sample, which is no issue;
  * - an issue outside the owner's repositories, so a model's answer never writes into anyone else's;
  * - `issue` itself, in any letter case.
  *

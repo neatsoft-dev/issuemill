@@ -142,6 +142,17 @@ Woodpecker lists `<count>` pipelines of that event with status `success`, number
 stops at the count, at an empty page or at a page that reaches the baseline; after 10 pages with
 neither it counts as met, as the old tick does.
 
+For a measurement, a lead can end `waiting` with a checkpoint in `handoff` and
+`"waits_on": ["sample owner/repo 600 after 8676"]`. The count is 1 to 600 and the baseline
+is a nonnegative integer of up to nine digits, both without leading zeros. Only a single
+sample entry is accepted. In a mixed list the tick keeps the ordinary issue and JSR waits
+and ignores the sample. Prose and a `parked` result set no sample wait.
+
+Each tick counts distinct Woodpecker pipeline numbers strictly above the baseline, across
+all events and statuses. It requests up to 14 pages of 50, allowing two pages of overlap
+for a full sample. An unreadable list or a count still short at that limit leaves the item
+waiting. The next lead gets the checkpoint and verifies the sample before measuring.
+
 | Condition                                                       | What the pass does                                                                    |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | A JSR ref in `waits_on` is published and not yanked             | Queues the waiting item at its old rank                                               |

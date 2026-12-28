@@ -378,6 +378,65 @@ const woodpeckerOf = (pages: Listed[][]) => (url: string) => {
   return json(pages[Number(at) - 1] ?? [])
 }
 
+const SAMPLE = `sample acme/seed 600 after 8676`
+
+Deno.test(`a sample counts distinct pipeline numbers above its baseline across events and statuses`, async () => {
+  for (const count of [411, 599, 600, 601]) {
+    const rows = Array.from(
+      { length: count },
+      (_, i) => green(8676 + 2 * (count - i), i % 2 ? { event: `push`, status: `failure` } : {}),
+    )
+    rows.splice(50, 0, rows[49])
+    rows.push(green(8676))
+    const pages = Array.from(
+      { length: Math.ceil(rows.length / 50) },
+      (_, i) => rows.slice(50 * i, 50 * (i + 1)),
+    )
+    expect(await hostOf(woodpeckerOf(pages)).reads.pipelinesMet(SAMPLE)).toBe(count >= 600)
+  }
+})
+
+Deno.test(`a sample never wakes on an empty list or exhausted pages of duplicates`, async () => {
+  const pages = Array.from({ length: 15 }, () => fullPage(10000))
+  const { calls, reads } = hostOf(woodpeckerOf(pages))
+  expect(await reads.pipelinesMet(SAMPLE)).toBe(false)
+  expect(calls.at(-1)?.url).toBe(page(14))
+  expect(await hostOf(woodpeckerOf([])).reads.pipelinesMet(SAMPLE)).toBe(false)
+})
+
+Deno.test(`a sample rejects invalid repository and pipeline numbers`, async () => {
+  const entry = `sample acme/seed 1 after 0`
+  for (const n of [0, -1, 2 ** 54]) {
+    const badRepo = hostOf((url) => url === LOOKUP ? json({ id: n }) : json([green(1)]))
+    expect(await badRepo.reads.pipelinesMet(entry)).toBe(null)
+    expect(badRepo.calls).toHaveLength(1)
+    const badPage = hostOf(woodpeckerOf([[green(1), green(n)]]))
+    expect(await badPage.reads.pipelinesMet(entry)).toBe(null)
+  }
+})
+
+Deno.test(`a sample retries missing credentials and unreadable or malformed pages`, async () => {
+  const entry = `sample acme/seed 1 after 0`
+  const ok = woodpeckerOf([[green(1)]])
+  const missing = hostOf(ok, { readText: () => Promise.resolve(null) })
+  expect(await missing.reads.pipelinesMet(entry)).toBe(null)
+  expect(missing.calls).toEqual([])
+  for (
+    const fail of [
+      () => Promise.reject(new Error(`offline`)),
+      () => new Response(null, { status: 503 }),
+      () => json([{ number: `1` }]),
+      () => json([green(1.5)]),
+    ]
+  ) {
+    let down = true
+    const { reads } = hostOf((url) => down && url !== LOOKUP ? fail() : ok(url))
+    expect(await reads.pipelinesMet(entry)).toBe(null)
+    down = false
+    expect(await reads.pipelinesMet(entry)).toBe(true)
+  }
+})
+
 Deno.test(`exactly the count of green pipelines above the baseline meets a pipelines hold`, async () => {
   const { calls, reads } = hostOf(woodpeckerOf([[green(103), green(102), green(101)]]))
   expect(await reads.pipelinesMet(HOLD)).toBe(true)

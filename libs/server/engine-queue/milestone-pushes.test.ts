@@ -175,6 +175,7 @@ Deno.test(`a wait on a JSR version, a start date or pipelines is no blocker`, ()
       `jsr:@spy4x/platform@1.2.3`,
       notBeforeEntry(`2026-12-01`),
       pipelinesEntry(`spy4x/seed`, `push`, 2, 10),
+      `sample acme/shop 600 after 8676`,
     ]
   ) {
     const items = [waiting(ref(1), [wake]), waiting(ref(2), [wake])]
@@ -327,6 +328,7 @@ Deno.test(`a cycle whose member also waits on what wakes it sends nothing`, asyn
       `jsr:@scope/name@1.2.3`,
       notBeforeEntry(`2026-12-01`),
       pipelinesEntry(`acme/shop`, `push`, 3, 10),
+      `sample acme/shop 600 after 8676`,
     ]
   ) {
     const items = [waiting(ref(10), [ref(11), wake]), waiting(ref(11), [ref(10)])]

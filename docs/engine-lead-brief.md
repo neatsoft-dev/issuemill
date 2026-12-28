@@ -1,7 +1,8 @@
 # The lead brief
 
 A one-issue lead run starts from `libs/server/engine-queue/lead-brief.md`
-([Its brief](queue-dispatch.md#a-refusal-at-the-usage-limit)). The brief holds only what the lead's global rules
+([Its brief](queue-dispatch.md#a-refusal-at-the-usage-limit)). The
+brief holds only what the lead's global rules
 and skills do not say, because every turn of every run re-reads it. This page holds the rules a lead
 reads only for some kinds of change, and the reasons behind the brief's rules.
 
@@ -22,7 +23,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   target assertion, never a timeout, after two runs, or one when the host is loaded. Create
   sign-up's test data through the real sign-up path.
 - **A port, a parser or decision logic** (code that acts unattended): for a port, the
-  lead's brief lists every check of the old code path, read top to bottom. For decision logic, a port
+  lead's brief lists every check of the old code path, read
+  top to bottom. For decision logic, a port
   included, it holds a table of every state of each input and its expected result, one test per
   row. A parser's table lists every output shape it meets, including failures no test covers (a file
   that fails to load).
@@ -44,7 +46,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   every label, hint, empty and offline state, and each earlier state kept unless the spec removes
   it; every dialog closes with focus back on the control that opened it. The brief adds steps and
   widths that fit the change. For a form, switch tabs with unsaved edits and verify they survive
-  without a false warning. Repeat with an empty form and return. Dismiss a field's dialog with Escape
+  without a false warning. Repeat with an empty form and return.
+  Dismiss a field's dialog with Escape
   and type in the restored field without clicking. Check that the focus ring stays visible after
   scrolling. For a button whose label changes, check that short and long values fit without moving
   the button before and after a press at both phone widths, just below and above the layout
@@ -93,7 +96,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   use the library, and the implementer looks at each of those screens at 390 px, before any reviewer
   starts: a major can pass every unit test and still break a screen. This holds on
   a loaded host too, because CI may skip the browser tests while the title starts with `[WIP]`.
-  Trace each changed component (such as a button) through wrappers to every affected screen. Give the
+  Trace each changed component (such as a button) through
+  wrappers to every affected screen. Give the
   independent reviewer that map with each state and how to reach it. Reuse a build or screenshot
   only when the revision, state, language and width match. Redo missing or stale work. The reviewer
   still runs every required browser check independently.
@@ -156,7 +160,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **Facts checked, measured scope, tests to run, tables of states and live-tick cases.** A wrong
   fact, a guessed scope, a test the brief did not name or a state it left out returns from review
   or CI as a full extra round. Unit tests alone miss the e2e, integration and smoke tests a change
-  touches, and those folders alone miss the unit test beside a changed module. `engine-facts` writes the literal output at the head, because the reviewer checks what
+  touches, and those folders alone miss the unit test beside a changed module. `engine-facts` writes
+  the literal output at the head, because the reviewer checks what
   ran there, never a transcription. It refuses a failed or empty fact, and `(fact: none)`
   under Checks, because wrong or empty evidence costs a review round. A facts line written when the
   fact is checked, with the search that found it, keeps a narrow grep or a forgotten fact from
@@ -164,7 +169,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   source's own words and URL let the reviewer check a claim about it. A parser's table that
   leaves out a failure no test covers (a file that fails to load) misreads that failure.
   Unchecked claims of these kinds cost four review rounds in one week (spy4x/issuemill#1252).
-- **Claims in agent-filed issues, and stopping on a wrong fact.** Agent-filed issues state guesses as
+- **Claims in agent-filed issues, and stopping on a wrong fact.**
+  Agent-filed issues state guesses as
   facts: two asked for changes that the recorded evidence contradicted
   ([#1905](https://github.com/spy4x/issuemill/issues/1905)). An implementer that builds around a
   wrong fact costs a full review round, and a stop costs one corrected brief. After a stop, the lead
@@ -175,7 +181,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **Commit and push after each step.** A session that dies on a network error loses whatever is
   not pushed. A push waits for a `heavy.sh` slot and then runs the hook, which can outlast the
   10-minute limit of a foreground Bash call; the kill was noticed only after another wait
-  (the evidence of spy4x/issuemill#1181). A background push inside `timeout` ends on its own deadline instead, and
+  (the evidence of spy4x/issuemill#1181). A background push inside
+  `timeout` ends on its own deadline instead, and
   the bounded wait keeps the run from ending while it runs.
 - **One full check, and the loaded host.** Each full run costs minutes and slows every session on
   the machine, and browser tests time out on a loaded machine. The tick's `Load` is one reading,
@@ -183,7 +190,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   run. Reruns of whole integration files and end-to-end mutations that time out under load were
   the largest implementer cost (spy4x/issuemill#1176). Under load a red CI browser step is one
   fix round, cheaper than local reruns. Rerunning one 3 to 4 minute test file at load 60 cost
-  an implementer 55 minutes ([#1903](https://github.com/spy4x/issuemill/issues/1903)), so such a file
+  an implementer 55 minutes ([#1903](https://github.com/spy4x/issuemill/issues/1903)),
+  so such a file
   runs once and CI runs it again. The pre-push hook runs the full check only with
   `FULL_CHECK=1` or a change to `deno.jsonc`, a `deno.json` or `deno.lock`; otherwise it runs a
   scoped check of the changed files.
@@ -215,7 +223,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   unblocks or lacks its decision file.
 - **Checking each claim and stale wording.** A false or stale sentence never fails a review: the
   reviewer lists its correct text, and the [nightly docs check](engine-docs.md) settles it when the
-  lead did not. Checking first saves that work. A race may not reproduce on the first mutation run. A
+  lead did not. Checking first saves that work. A race may not
+  reproduce on the first mutation run. A
   timeout proves nothing about a mutation, which is why it counts only on its target assertion, and
   one run under load.
 - **`rm`, `cd ~/...`, heredocs and `.age`.** Claude Code refuses, even in bypass mode, a Bash
@@ -274,8 +283,11 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **The decision file in a worktree of the memory repository.** The main checkout can hold the
   owner's uncommitted changes, and a file left there is in no commit and blocks its fast-forward.
 - **A waiting issue** leaves the queue until it changes on GitHub, an issue in its `waits_on`
-  closes or a JSR version in it (or a newer one) is published, and does not count as a failure.
-  When that version lands, the tick bumps the pin on the issue's open PR branch before the next run starts.
+  closes, a JSR version in it (or a newer one) is published, or its
+  [Woodpecker sample](engine-queue.md#condition-wakes) is ready.
+  Waiting does not count as a failure.
+  When that version lands, the tick bumps the pin on the issue's
+  open PR branch before the next run starts.
 - **`release` in a merge entry.** The tick records that release with its `after` and cuts it from
   the recipe without a run; when the recipe is missing or invalid, or another entry has an `after`
   of its own, the short run after the merge cuts it, then does `after`. Each run after a merge costs

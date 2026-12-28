@@ -385,8 +385,8 @@ Any other database error still fails the whole pass, which starts nothing.
      optional quote, list marker or bold mark, outside fenced code; a lowercase event, a count of
      1 to 200). Its reason and `waits_on` list the unmet pipelines holds, and a met hold wakes it
      ([Condition wakes](queue-waits.md#condition-wakes)). A run that ends `waiting`
-     stores only issues and JSR
-     refs, so the check reads the body again when the item comes back;
+     stores issue and JSR refs or a measurement sample. The check reads the body again
+     when the item comes back;
    - `waiting`: it is blocked by open issues (GitHub's "blocked by" and its "Needs first" and
      blocker lines), listed in `waits_on`. "Needs first:" counts only at a line's start or after a
      full stop, `!` or `?`, so a sentence that quotes it names no blocker. A pull request counts

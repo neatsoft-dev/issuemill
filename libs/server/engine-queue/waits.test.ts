@@ -512,6 +512,15 @@ Deno.test(`of a circle only one row is released`, async () => {
   expect(rows.items.get(TWO)?.status).toBe(QueueStatus.Waiting)
 })
 
+Deno.test(`a repeated sample wait stays waiting without a GitHub blocker read`, async () => {
+  const key = `sample acme/shop 600 after 8676`
+  const rows = rowsOf(waiting(ONE, key))
+  const repeats = new Map([[ONE, { key, since: NOW }]])
+  expect(await released(rows, moving([...rows.items.values()]), blockers({}), repeats)).toEqual([])
+  expect(rows.items.get(ONE)?.status).toBe(QueueStatus.Waiting)
+  expect(reads).toEqual([])
+})
+
 Deno.test(`a row that waits on a pull request is released after the issue that works on it`, async () => {
   const release = (rows: Rows, repeats = new Map()) =>
     released(

@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
+  claimItem,
   type ConditionReads,
   DecisionKind,
   hostConditions,
@@ -309,6 +310,59 @@ Deno.test(`an item that finishes a merge is not held by an unmet "Needs pipeline
 })
 
 const waitingOnHold = { status: `waiting`, waitsOn: [PIPELINES_HOLD] }
+
+Deno.test(`a sample wait survives repeated ticks and a rename then resumes once with its checkpoint`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await signedIn(sql, `personal`)
+    const sample = `sample acme/shop 600 after 8676`
+    const handoff = `Check the timing distribution again.`
+    await settledRow(sql, `acme/store#1`, { handoff })
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Waiting}, waits_on = ${[
+      sample,
+    ]}::text[]`
+    for (const count of [411, 411, 0, 599, 600, 601]) {
+      const reads = hostConditions({
+        accountsFile: `accounts`,
+        readText: () => Promise.resolve(`WOODPECKER_CI_TOKEN=test\n`),
+        fetch: (url) => {
+          if (!count) throw new Error(`offline`)
+          const { pathname, searchParams } = new URL(String(url))
+          if (pathname === `/api/repos/lookup/acme/shop`) {
+            return Promise.resolve(Response.json({ id: 15 }))
+          }
+          const offset = 50 * (Number(searchParams.get(`page`)) - 1)
+          return Promise.resolve(Response.json(Array.from({ length: 50 }, (_, i) => ({
+            number: 8676 + count - offset - i,
+            event: `push`,
+            status: `failure`,
+          }))))
+        },
+      })
+      const result = await tick(deps(sql, renamedShop(), signals(), reads))
+      const starts = rowsOf(result?.decisions).filter(([kind]) => kind === DecisionKind.Start)
+      expect(starts).toEqual(
+        count === 600
+          ? [[DecisionKind.Start, `${SHOP}#1`, `woken: its pipelines hold is met: ${sample}`]]
+          : [],
+      )
+      if (count === 600) {
+        const ref = `${SHOP}#1`
+        const lease = new Date(NOW.getTime() + 60_000)
+        expect(await claimItem(sql, ref, uuidV7(), lease, NOW)).toBe(true)
+        const brief = leadBriefText(`B`, (await readBriefItem(sql, ref))!, NO_WHY, NO_FACTS)
+        expect(brief).toContain(handoff)
+      }
+      const [row] = await sql`SELECT issue, handoff, waits_on, status FROM queue_items`
+      expect(row).toEqual({
+        issue: `${SHOP}#1`,
+        handoff,
+        waits_on: count < 600 ? [sample] : [],
+        status: count < 600 ? QueueStatus.Waiting : QueueStatus.Claimed,
+      })
+    }
+  })
+})
 
 Deno.test(`a waiting item whose pipelines hold is met would start, named as woken`, async () => {
   await withSchema(async (sql) => {
