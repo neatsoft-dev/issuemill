@@ -293,7 +293,56 @@ Deno.test(`broken markers are refused instead of guessed`, () => {
   expect(() => replaceBlock(twice, `x`)).toThrow(`markers are broken`)
 })
 
+Deno.test(`#641 a line beyond the scrub limit leaves every whole summary line`, () => {
+  const summary = `checking\nok | 120 passed`
+  const notice = `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters`
+  expect(tailOutput(`${"x".repeat(5000)}\n${summary}`)).toBe(`${notice}\n${summary}`)
+})
+
+for (
+  const [name, secret] of [
+    [`Bearer`, [`Bearer`, `dummy`]],
+    [`private key`, privateKeyLines([`dummy`])],
+  ] as const
+) {
+  Deno.test(`#641 masking a multiline ${name} never brings back discarded context`, () => {
+    const context = [`password:`, `discarded`, `before`, `earlier`]
+    const rest = Array(MAX_LINES - secret.length).fill(`ok`)
+    const result = tailOutput([...context, ...secret, ...rest].join(`\n`))
+    expect(result.split(`\n`).slice(1)).toEqual([
+      name === `Bearer` ? `Bearer <REDACTED>` : `<REDACTED>`,
+      ...rest,
+    ])
+  })
+}
+
+Deno.test(`#641 a collapsed key cannot bring back a password outside the kept lines`, () => {
+  const before = [`password:`, `discarded`, `a`, `b`, `c`]
+  const key = privateKeyLines([`one`, `two`, `three`])
+  const rest = Array(MAX_LINES - key.length).fill(`ok`)
+  expect(tailOutput([...before, ...key, ...rest].join(`\n`))).not.toContain(`discarded`)
+})
+
+Deno.test(`#641 a split password across a long blank gap stays masked before the summary`, () => {
+  const result = tailOutput(`password:\n${"\n".repeat(5000)}dummy\nsummary`)
+  expect(result).not.toContain(`dummy`)
+  expect(result.endsWith(`summary`)).toBe(true)
+})
+
+Deno.test(`#641 an oversized final line beyond the scrub limit is withheld`, () => {
+  expect(tailOutput(`discarded\n${"x".repeat(5000)}`)).toBe(
+    `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n<REDACTED>`,
+  )
+})
+
+Deno.test(`#641 expanding a mask still reports a dropped line`, () => {
+  const result = tailOutput(`first line\n${"x".repeat(MAX_CHARS - 22)} password=x`)
+  expect(result.startsWith(`… cut to the last`)).toBe(true)
+})
+
 Deno.test(`long output keeps its last lines and says it was cut`, () => {
+  expect(tailOutput(``)).toBe(``)
+  expect(tailOutput(`\n${"a".repeat(MAX_CHARS)}`)).toContain(`… cut to the last`)
   const long = Array.from({ length: MAX_LINES + 5 }, (_, i) => `line ${i}`).join(`\n`)
   const cut = tailOutput(long)
   expect(cut.split(`\n`)).toEqual([
@@ -341,9 +390,13 @@ Deno.test(`#1355 masks the query in a reset URL in the written block`, async () 
   expect(w.written[0]).not.toContain(`abc`)
 })
 
+function privateKeyLines(body: string[]) {
+  return [`-----BEGIN PRIVATE KEY-----`, ...body, `-----END PRIVATE KEY-----`]
+}
+
 Deno.test(`a private key cut through its middle is still masked`, () => {
   const body = Array.from({ length: MAX_LINES * 2 }, () => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASC`)
-  const key = [`-----BEGIN PRIVATE KEY-----`, ...body, `-----END PRIVATE KEY-----`]
+  const key = privateKeyLines(body)
   const cut = tailOutput([...key, `done`].join(`\n`))
   expect(cut).not.toContain(`MIIEvQ`)
   expect(cut).toContain(`<REDACTED`)
@@ -355,6 +408,9 @@ Deno.test(`a secret whose name is cut away from its value on the next line is st
   const split = (...pair: string[]) =>
     tailOutput([...filler(5), ...pair, ...filler(MAX_LINES - 1)].join(`\n`))
   expect(split(`password:`, `hunter2supersecret`)).not.toContain(`hunter2`)
+  const longFlag = split(`sshpass ${"x".repeat(5000)} -p`, `dummy`)
+  expect(longFlag).not.toContain(`dummy`)
+  expect(longFlag.endsWith(`line 38`)).toBe(true)
   expect(split(`Authorization Bearer`, `abcdefghij0123456789`)).not.toContain(`abcdefghij`)
   const aws = split(
     `aws`,

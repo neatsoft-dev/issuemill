@@ -209,7 +209,7 @@ function defuse(text: string): string {
 }
 
 /** A private key block's first or last line, as `scrubCommand` finds the block. */
-const PEM_LINE = /-----(BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY-----/g
+const PEM_LINE = /-----(BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g
 
 /** `scrubCommand` masks at most this many characters and drops the rest of a longer text. */
 const SCRUB_CHARS = 4_000
@@ -218,16 +218,33 @@ const SCRUB_CHARS = 4_000
 export const CONTEXT_LINES = 4
 
 /**
- * The text that is masked for a cut before line `cut`: the kept lines, the {@link CONTEXT_LINES}
- * non-blank lines before them with any blank ones between, and, when those start inside a private
- * key, the key's `BEGIN` line in front.
+ * Reserve room for the entire tail by keeping just the ends of nonblank context lines.
+ * If the cut falls inside a private key, restart the key at the cut so it stays masked.
  */
-function maskWindow(lines: string[], cut: number): string {
-  let from = cut
-  for (let seen = 0; from > 0 && seen < CONTEXT_LINES;) if (lines[--from].trim()) seen++
-  const lastKey = [...lines.slice(0, from).join(`\n`).matchAll(PEM_LINE)].at(-1)
-  const open = lastKey?.[1] === `BEGIN` ? `${lastKey[0]}\n` : ``
-  return open + lines.slice(from).join(`\n`)
+function maskWindow(lines: string[], cut: number): string[] {
+  const tail = lines.slice(cut).join(`\n`)
+  if (tail.length > SCRUB_CHARS) return [`<REDACTED>`]
+  if (!cut) return scrubCommand(tail).split(`\n`)
+
+  const lastKey = [...lines.slice(0, cut).join(`\n`).matchAll(PEM_LINE)].at(-1)
+  if (lastKey?.[1] === `BEGIN`) {
+    const key = lastKey[0] + tail
+    return key.length > SCRUB_CHARS ? [`<REDACTED>`] : scrubCommand(key).split(`\n`)
+  }
+  const context: string[] = []
+  const limit = Math.floor((SCRUB_CHARS - MAX_CHARS) / CONTEXT_LINES) - 1
+  for (let i = cut - 1; i >= 0 && context.length < CONTEXT_LINES; i--) {
+    const line = lines[i].trim().replace(/\s+/g, ` `)
+    if (!line) continue
+    // A long command can lose the tool name that makes -p a password flag.
+    context.unshift(line.length > limit && line.endsWith(` -p`) ? `sshpass -p` : line.slice(-limit))
+  }
+  const prefix = context.join(`\n`)
+  const window = `${prefix}\n${tail}`
+  if (window.length > SCRUB_CHARS) return [`<REDACTED>`]
+  // Masks collapse lines. Count the masked prefix from the front so collapsed tail lines
+  // cannot bring discarded context back into the published output.
+  return scrubCommand(window).split(`\n`).slice(scrubCommand(prefix).split(`\n`).length)
 }
 
 /**
@@ -242,18 +259,15 @@ function maskWindow(lines: string[], cut: number): string {
  * masked result are kept. Cutting masked text is always safe.
  */
 export function tailOutput(text: string): string {
-  const lines = text.replace(/\s+$/, ``).split(`\n`)
-  const tooLong = (cut: number) =>
-    lines.slice(cut).join(`\n`).length > MAX_CHARS || maskWindow(lines, cut).length > SCRUB_CHARS
+  const trimmed = text.trimEnd()
+  const lines = trimmed.split(`\n`)
   let cut = Math.max(0, lines.length - MAX_LINES)
-  while (cut < lines.length - 1 && tooLong(cut)) cut++
-  const masked = scrubCommand(maskWindow(lines, cut)).split(`\n`).slice(cut - lines.length)
+  while (cut < lines.length - 1 && lines.slice(cut).join(`\n`).length > MAX_CHARS) cut++
+  const masked = maskWindow(lines, cut)
+  const truncated = cut > 0 || trimmed.length > MAX_CHARS || masked.join(`\n`).length > MAX_CHARS
   while (masked.length > 1 && masked.join(`\n`).length > MAX_CHARS) masked.shift()
-  const whole = masked.join(`\n`)
-  const out = whole.slice(-MAX_CHARS)
-  return cut > 0 || out.length < whole.length
-    ? `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n${out}`
-    : out
+  const out = masked.join(`\n`).slice(-MAX_CHARS)
+  return truncated ? `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n${out}` : out
 }
 
 /** The longest run of backticks in `text`. */
@@ -284,7 +298,7 @@ export function renderBlock(sections: string[], head: string): string {
 
 /** Where `marker` stands as a whole line of `body`, so a sentence that names it does not count. */
 function markerLines(body: string, marker: string): number[] {
-  return [...body.matchAll(new RegExp(`^${marker}\r?$`, `gm`))].map((m) => m.index)
+  return [...body.matchAll(new RegExp(`^${marker}$`, `gm`))].map((m) => m.index)
 }
 
 /**

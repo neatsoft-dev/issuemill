@@ -531,8 +531,11 @@ environment (its `.env` secrets). The command writes its name, command, status a
 out after <n> s`, `timed out waiting for a slot`, `timed out (exit <n>)`, `killed by <signal>`
 or `did not start: <why>`. The output is stripped of terminal
 colours and keeps its end, where a test run's summary is: the last 40 lines, of those the last whole
-lines within 3,000 characters. They are masked together with the four non-blank lines before the
-cut, so a secret whose name is cut away from its value is still hidden. A marker counts only on a line of
+lines within 3,000 characters. The ends of up to four preceding non-blank lines help mask secrets
+split across the cut. These lines stay out of the result even when masking combines several lines.
+If the last line alone exceeds 3,000 characters, the block shows the end of the masked line or
+`<REDACTED>` if the line and its context exceed the masking limit of 4,000 characters.
+A marker counts only on a line of
 its own, so a sentence that names it is left alone. The first run appends the block; later runs
 replace only what lies between the markers, so the rest of the body stays byte for byte. It prints one line and exits 0 when it
 wrote, 1 with `facts not written: <reason>` when it refused (a refusal of claims or of facts that
