@@ -248,8 +248,8 @@ function maskWindow(lines: string[], cut: number): string[] {
 }
 
 /**
- * The end of `text`, masked: its last {@link MAX_LINES} lines, of those the last whole lines within
- * {@link MAX_CHARS} characters, saying so when cut. The end holds a test run's summary.
+ * Keep the end of each stream under one line and character limit. Give either stream the space
+ * the other leaves free so warnings cannot displace a test run's summary.
  *
  * Masking the whole text would lose the end, because `scrubCommand` keeps only its first
  * {@link SCRUB_CHARS} characters. Masking only the kept lines would leak a secret split by the cut:
@@ -258,15 +258,41 @@ function maskWindow(lines: string[], cut: number): string[] {
  * window also holds the lines just before the cut (see {@link maskWindow}), and only lines of the
  * masked result are kept. Cutting masked text is always safe.
  */
-export function tailOutput(text: string): string {
-  const trimmed = text.trimEnd()
-  const lines = trimmed.split(`\n`)
-  let cut = Math.max(0, lines.length - MAX_LINES)
-  while (cut < lines.length - 1 && lines.slice(cut).join(`\n`).length > MAX_CHARS) cut++
-  const masked = maskWindow(lines, cut)
-  const truncated = cut > 0 || trimmed.length > MAX_CHARS || masked.join(`\n`).length > MAX_CHARS
-  while (masked.length > 1 && masked.join(`\n`).length > MAX_CHARS) masked.shift()
-  const out = masked.join(`\n`).slice(-MAX_CHARS)
+export function tailOutput(stdout: string, stderr = ``): string {
+  let truncated = false
+  function maskedTail(text: string, context: string[]) {
+    if (!text) return []
+    const lines = [...context, ...text.split(`\n`)]
+    let cut = Math.max(context.length, lines.length - MAX_LINES)
+    while (cut < lines.length - 1 && lines.slice(cut).join(`\n`).length > MAX_CHARS) cut++
+    if (cut > context.length || text.length > MAX_CHARS) truncated = true
+    const masked = maskWindow(lines, cut)
+    return masked.length ? masked : [`<REDACTED>`]
+  }
+
+  stdout = stdout.trimEnd()
+  stderr = stderr.trimEnd()
+  const outLines = maskedTail(stdout, [])
+  // Include stdout as masking context before inserting the heading, which could consume a mask.
+  const errLines = maskedTail(stderr, stdout && stderr ? stdout.split(`\n`) : [])
+  const separator = stderr ? (stdout ? `\nstderr:\n` : `stderr:\n`) : ``
+  // Drop whole lines from the larger stream first. Only split a line after masking it.
+  const lineLimit = stderr ? MAX_LINES - 1 : MAX_LINES
+  const charLimit = MAX_CHARS - separator.length
+  while (outLines.length + errLines.length > lineLimit) {
+    truncated = true
+    const longer = outLines.length > errLines.length ? outLines : errLines
+    longer.shift()
+  }
+  const outLength = outLines.join(`\n`).length
+  const errLength = errLines.join(`\n`).length
+  if (outLength + errLength > charLimit) truncated = true
+  const share = Math.max(charLimit - errLength, Math.min(outLength, Math.ceil(charLimit / 2)))
+  function fit(lines: string[], limit: number) {
+    while (lines.length > 1 && lines.join(`\n`).length > limit) lines.shift()
+    return lines.join(`\n`).slice(-limit)
+  }
+  const out = fit(outLines, share) + separator + fit(errLines, charLimit - share)
   return truncated ? `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n${out}` : out
 }
 
@@ -483,13 +509,11 @@ async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactRe
     : out.error
     ? `did not start: ${out.error}`
     : `exit ${out.code}`
-  const stderr = out.error ? `` : out.stderr.trimEnd()
-  const output = [out.stdout.trimEnd(), stderr && `stderr:\n${stderr}`].filter(Boolean).join(`\n`)
   return {
     ...fact,
     timedOut,
     status,
-    output: tailOutput(stripEscapes(output)),
+    output: tailOutput(stripEscapes(out.stdout), out.error ? `` : stripEscapes(out.stderr)),
     unproven: reserved ? status : unproven(fact, out, timedOut, status),
   }
 }
@@ -649,7 +673,7 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     const bad = checkClaims(pull.body, new Set(facts.map((f) => f.name)), head)
     if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
 
-    const scope = JSON.stringify([4, repo, pr, tree, pull.author.login])
+    const scope = JSON.stringify([5, repo, pr, tree, pull.author.login])
     const retry = deps.retry(pr)
     const saved = await takeProofs(retry, scope, repo, deps, tree, head, pull.body)
     const proofs: typeof Snapshot.infer.proofs = []
