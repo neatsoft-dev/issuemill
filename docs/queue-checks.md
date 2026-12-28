@@ -155,13 +155,17 @@ the stale-status and stuck checks as before, and a failed edit is tried again by
 Woodpecker sometimes finishes a pipeline but leaves its status on GitHub at pending. Once checks
 have held a live head for 10 minutes (`STALE_STATUS_AFTER_MS`, the pending clock below), each
 `ci/woodpecker/…` status still pending whose link names a pipeline on the installation's
-Woodpecker is checked against that pipeline, read once per sweep. When the workflow named by the
-context's last segment finished, merge on green posts the status again (`postStatus`) with the same
+Woodpecker is checked against that pipeline, read once per sweep. Only a pipeline that reports
+the reviewed head commit counts. If the commit is missing or different, the hold line says why,
+the statuses stay pending and that pipeline neither resets the clock nor counts as progress.
+When the workflow named by the context's last segment finished, merge on green posts the
+status again (`postStatus`) with the same
 context and link and the state Woodpecker would have posted: `success` for `success`, `failure` for
 `failure` or `declined`, `error` for `killed`, `error` or `canceled`. Any other workflow state, a
 pipeline that cannot be read or a missing workflow posts nothing. The PR stays held that sweep, its
-line names each repost, and it starts no stuck lead run; the next sweep merges it or takes it down
-the red path below. A post GitHub refuses is named on the line and changes nothing else.
+line names each repost, and it starts no stuck lead run. The next sweep still needs every required
+check green on the current reviewed head to merge. A red result takes the red path below.
+A post GitHub refuses is named on the line and changes nothing else.
 
 The same read tells a queued pipeline from a running one. When nothing was reposted and the
 workflow named by a pending status is `pending` in Woodpecker (queued, not started), or the

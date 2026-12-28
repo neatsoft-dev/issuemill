@@ -1801,15 +1801,15 @@ const REPOSTED = `Reposted by merge on green from the finished pipeline`
 /**
  * Reposts each Woodpecker status in `rollup` still `PENDING` on `pr`'s head whose workflow
  * finished: Woodpecker sometimes ends a pipeline and never updates its status on GitHub. Each
- * distinct pipeline its link names is read once; the workflow named by the context's last segment
- * decides the state ({@link FINISHED}). A pipeline that cannot be read, or has no such workflow,
+ * distinct pipeline is read once and used only for the reviewed head. The context's last segment
+ * names the workflow that decides the state ({@link FINISHED}). An unreadable or missing workflow
  * posts nothing. Answers whether a post went through, the first pipeline (`id/number`) whose such
  * workflow, or when it has none the pipeline itself, Woodpecker still queues ({@link QUEUED}),
  * the pipelines that still move ({@link pipelineMoves}) when every non-green check is a pending
- * status on a running workflow of one, else `null`, and one note per post or failed post.
+ * status on a running workflow of one, else `null`, and notes on posts and commit mismatches.
  */
 async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) {
-  const reads = new Map<string, Promise<Pipeline | null>>()
+  const reads = new Map<string, Pipeline | null>()
   const notes: string[] = []
   let reposted = false
   let queued: string | null = null
@@ -1823,13 +1823,22 @@ async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) 
     const ref = pipelineRef(targetUrl)
     if (!ref) continue
     const at = `${ref.id}/${ref.number}`
-    if (!reads.has(at)) reads.set(at, deps.ci.pipeline(ref).catch(() => null))
+    let pipeline = reads.get(at)
+    if (pipeline === undefined) {
+      pipeline = await deps.ci.pipeline(ref).catch(() => null)
+      if (pipeline && pipeline.commit !== pr.head) {
+        const reason = pipeline.commit ? `a different commit` : `no commit`
+        notes.push(`pipeline ${at} reports ${reason}`)
+        pipeline = null
+      }
+      reads.set(at, pipeline)
+    }
+    if (!pipeline) continue
     const name = context.slice(context.lastIndexOf(`/`) + 1)
-    const pipeline = await reads.get(at)
-    const workflow = pipeline?.workflows?.find((flow) => flow.name === name)
+    const workflow = pipeline.workflows?.find((flow) => flow.name === name)
     // A running pipeline can still queue one workflow, so the workflow decides when there is one.
-    if ((workflow?.state ?? pipeline?.status) === QUEUED) queued ??= at
-    if (pipeline && workflow?.state === RUNNING && pipelineMoves(pipeline, pr.head, deps.now())) {
+    if ((workflow?.state ?? pipeline.status) === QUEUED) queued ??= at
+    if (workflow?.state === RUNNING && pipelineMoves(pipeline, deps.now())) {
       moved++
       moving.add(at)
     }
@@ -1849,13 +1858,13 @@ async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) 
 }
 
 /**
- * Whether `pipeline` still moves at `now`: it runs on `head`, and it started at most
+ * Whether the head's `pipeline` still moves at `now`: it runs and it started at most
  * {@link MAX_PENDING_MS} ago or a step of it finished within {@link STEP_PROGRESS_MS}.
  */
-function pipelineMoves(pipeline: Pipeline, head: string, now: Date) {
+function pipelineMoves(pipeline: Pipeline, now: Date) {
   const age = (seconds = 0) => now.getTime() - seconds * 1000
-  const { commit, status, started = 0, workflows } = pipeline
-  if (commit !== head || status !== RUNNING || started <= 0) return false
+  const { status, started = 0, workflows } = pipeline
+  if (status !== RUNNING || started <= 0) return false
   return age(started) <= MAX_PENDING_MS ||
     !!workflows?.some(({ children }) =>
       children?.some(({ state, finished }) =>
