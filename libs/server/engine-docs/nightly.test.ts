@@ -97,11 +97,13 @@ function rig(over: Partial<DocsDeps> = {}) {
         Promise.resolve(rows.filter((r) => r.project === project && r.createdAt >= since)),
       running: () => Promise.resolve(rows.filter((r) => r.state === DocsState.Running)),
       coveredUntil: (project) => {
-        const done = rows.filter((r) =>
+        const done = rows.findLast((r) =>
           r.project === project && r.kind === DocsKind.Check && r.state === DocsState.Done
-        ).map((r) => r.mergedUntil.getTime())
-        if (state.covered) done.push(state.covered.getTime())
-        return Promise.resolve(done.length ? new Date(Math.max(...done)) : null)
+        )
+        const mergedUntil = done?.mergedUntil ?? state.covered
+        return Promise.resolve(
+          mergedUntil ? { mergedUntil, lineOffset: done?.lineOffset ?? 0 } : null,
+        )
       },
       verdict: (project, head) =>
         Promise.resolve(
@@ -277,7 +279,10 @@ Deno.test(`a failed run is told, covers nothing, and the night tries at most twi
     } else await docsPass(made.deps)
   }
   expect(made.starts).toHaveLength(MAX_FAILURES)
-  expect(await made.deps.store.coveredUntil(`shop`)).toEqual(DAY_BEFORE)
+  expect(await made.deps.store.coveredUntil(`shop`)).toEqual({
+    mergedUntil: DAY_BEFORE,
+    lineOffset: 0,
+  })
   expect(made.said(`publish`)).toEqual([])
 })
 
@@ -303,7 +308,10 @@ Deno.test(`corrections open one work-in-progress pull request that says what cha
   const [comment] = made.said(`comment acme/shop#9`)
   expect(comment).toContain(`\`docs/a.md\`: thanks \`@someone\``)
   expect(comment.match(/<!--/g)).toHaveLength(1)
-  expect(await made.deps.store.coveredUntil(`shop`)).toEqual(MIDNIGHT)
+  expect(await made.deps.store.coveredUntil(`shop`)).toEqual({
+    mergedUntil: MIDNIGHT,
+    lineOffset: 0,
+  })
   expect(made.said(`drop`)).toEqual([`drop id-1`])
 })
 
@@ -328,7 +336,10 @@ for (const change of [`missing`, `replaced`, `moved`, `unreadable`]) {
     }
     const { faults } = await made.finish(answer())
     expect(made.rows[0].state).toBe(DocsState.Failed)
-    expect(await made.deps.store.coveredUntil(`shop`)).toEqual(DAY_BEFORE)
+    expect(await made.deps.store.coveredUntil(`shop`)).toEqual({
+      mergedUntil: DAY_BEFORE,
+      lineOffset: 0,
+    })
     expect(faults).toEqual([
       change === `unreadable`
         ? `docs shop: read failed`
@@ -347,7 +358,10 @@ Deno.test(`a run that corrected nothing opens no pull request`, async () => {
   expect(faults).toEqual([])
   expect(made.said(`create`)).toEqual([])
   expect(made.said(`comment`)).toEqual([])
-  expect(await made.deps.store.coveredUntil(`shop`)).toEqual(MIDNIGHT)
+  expect(await made.deps.store.coveredUntil(`shop`)).toEqual({
+    mergedUntil: MIDNIGHT,
+    lineOffset: 0,
+  })
 })
 
 Deno.test(`a refused push fails the run and posts nothing`, async () => {
@@ -370,7 +384,10 @@ Deno.test(`an open documentation pull request is updated, not joined by a second
   expect(made.said(`publish`)).toEqual([`publish docs/nightly-old`])
   expect(made.said(`create`)).toEqual([])
   expect(made.said(`comment acme/shop#7 <!-- agent -->\nCorrected:`)).toHaveLength(1)
-  expect(await made.deps.store.coveredUntil(`shop`)).toEqual(MIDNIGHT)
+  expect(await made.deps.store.coveredUntil(`shop`)).toEqual({
+    mergedUntil: MIDNIGHT,
+    lineOffset: 0,
+  })
 })
 
 Deno.test(`a fault in the code goes to the project's one open issue`, async () => {
@@ -626,7 +643,10 @@ Deno.test(`corrections to a pull request that merged or moved meanwhile are chec
       `docs shop: the pull request merged or moved while corrections went to it`,
     ])
     expect(made.said(`publish`)).toEqual([])
-    expect(await made.deps.store.coveredUntil(`shop`)).toEqual(MIDNIGHT)
+    expect(await made.deps.store.coveredUntil(`shop`)).toEqual({
+      mergedUntil: MIDNIGHT,
+      lineOffset: 0,
+    })
     expect(made.rows.filter(({ kind }) => kind === DocsKind.Check).at(-1)!.mergedUntil)
       .toEqual(new Date(MIDNIGHT.getTime() + 24 * 3_600_000))
   }
@@ -646,7 +666,10 @@ Deno.test(`corrections count only while the same pull request holds the pushed c
     expect(faults).toEqual([
       `docs shop: the pull request merged or moved while corrections went to it`,
     ])
-    expect(await made.deps.store.coveredUntil(`shop`)).toEqual(MIDNIGHT)
+    expect(await made.deps.store.coveredUntil(`shop`)).toEqual({
+      mergedUntil: MIDNIGHT,
+      lineOffset: 0,
+    })
   }
 })
 
@@ -715,7 +738,10 @@ Deno.test(`a project's first night fixes where it starts, also when no run start
     made.ended.set(id, { status: RunStatus.Timeout, result: null, cwd: copyDir(id, `acme/shop`) })
   }
   await docsPass(made.deps)
-  expect(await made.deps.store.coveredUntil(`c`)).toEqual(DAY_BEFORE)
+  expect(await made.deps.store.coveredUntil(`c`)).toEqual({
+    mergedUntil: DAY_BEFORE,
+    lineOffset: 0,
+  })
   expect(made.said(`merged since`)).toContain(`merged since ${DAY_BEFORE.toISOString()}`)
   expect(made.said(`merged since`)).toHaveLength(MAX_ALIVE)
 })
@@ -732,6 +758,54 @@ Deno.test(`the first night still has all its checks`, async () => {
   await docsPass(made.deps)
   for (let at = 0; at < 6; at++) await made.finish(answer())
   expect(made.starts).toHaveLength(MAX_CHECKS)
+})
+
+Deno.test(`an oversized check resumes through its last line before covering midnight`, async () => {
+  const made = rig()
+  made.state.lines = 3_701
+  made.state.published.head = null
+  await docsPass(made.deps)
+  await made.finish(answer())
+  await made.finish(answer())
+  await made.finish(answer())
+  const batches = made.said(`##`).map((text) => text.match(/^docs\/.*$/gm)!)
+  expect(batches.map((lines) => lines.length)).toEqual([1_800, 1_800, 101])
+  expect(batches.flat()).toEqual(
+    Array.from({ length: 3_701 }, (_, i) => `docs/1.md:${i + 1}: line ${i}`),
+  )
+  expect(made.rows.at(-1)!.mergedUntil).toEqual(MIDNIGHT)
+})
+
+Deno.test(`checks resume inside a tied merge before reading later pulls beyond prefetch`, async () => {
+  const made = rig()
+  made.state.lines = 1_000
+  made.state.published.head = null
+  made.state.merged.push(merged(2, `2026-12-27T10:00:00Z`), merged(3, `2026-12-27T11:00:00Z`))
+  await docsPass(made.deps)
+  await made.finish(answer())
+  expect(made.said(`##`).join(`\n`).match(/^docs\/.*$/gm)).toEqual(
+    [1, 2, 3].flatMap((n) =>
+      Array.from({ length: 1_000 }, (_, i) => `docs/${n}.md:${i + 1}: line ${i}`)
+    ),
+  )
+})
+
+Deno.test(`retries after restart keep the last successful line as the budget shrinks`, async () => {
+  const made = rig()
+  made.state.lines = 4_000
+  made.state.published.head = null
+  await docsPass(made.deps)
+  await made.finish(answer())
+  for (let i = 1; i <= 4; i++) {
+    await made.finish(null, RunStatus.Budget)
+    if (i % 2 === 0) {
+      made.state.now = new Date(made.state.now.getTime() + 24 * 3_600_000)
+      await docsPass({ ...made.deps })
+    }
+  }
+  const retries = made.said(`##`).slice(1).map((text) => text.match(/^docs\/.*$/gm)!)
+  expect(retries.map((lines) => lines.length)).toEqual([1_800, 900, 450, 225, 200])
+  for (const lines of retries) expect(lines[0]).toBe(`docs/1.md:1801: line 1800`)
 })
 
 Deno.test(`a busy day is split over runs, and at most four start a night`, async () => {
@@ -766,6 +840,7 @@ Deno.test(`only so many runs live at once, and the project behind the longest go
   const row = { kind: DocsKind.Check, state: DocsState.Done, tree: null, rest: 0, pull: null }
   await made.deps.store.add({
     ...row,
+    lineOffset: 0,
     id: `old`,
     project: `a`,
     detail: ``,

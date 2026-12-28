@@ -35,6 +35,7 @@ const row = (changes: Partial<DocsRun> = {}): DocsRun => ({
   state: DocsState.Running,
   tree: `a1`,
   mergedUntil: MIDNIGHT,
+  lineOffset: 0,
   rest: 0,
   pull: null,
   passed: null,
@@ -75,12 +76,26 @@ Deno.test(`a finished check moves the covered moment, a failed or unfinished one
     await store.end(failed.id, { state: DocsState.Failed, detail: `broke` }, after(2))
     await store.add(review)
     await store.end(review.id, { state: DocsState.Done, detail: ``, passed: true }, after(3))
-    expect(await store.coveredUntil(`shop`)).toEqual(after(-30))
+    expect(await store.coveredUntil(`shop`)).toEqual({ mergedUntil: after(-30), lineOffset: 0 })
     expect(await store.coveredUntil(`seed`)).toBeNull()
     expect(await store.runsSince(`shop`, after(1))).toEqual([
       { ...failed, state: DocsState.Failed, detail: `broke` },
       { ...review, state: DocsState.Done, passed: true },
     ])
+    const partial = { mergedUntil: after(-20), lineOffset: 1_800 }
+    await store.add(row({ ...partial, state: DocsState.Done }))
+    await store.add(row({ ...partial, lineOffset: 900, state: DocsState.Done }))
+    await store.add(row({ kind: DocsKind.Fix, state: DocsState.Done }))
+    const next = row({ ...partial, lineOffset: 3_600 })
+    await store.add(next)
+    expect(await docsStore(sql).coveredUntil(`shop`)).toEqual(partial)
+    await store.end(next.id, { state: DocsState.Done, detail: `` }, after(4))
+    expect(await docsStore(sql).coveredUntil(`shop`)).toEqual({ ...partial, lineOffset: 3_600 })
+    await store.add(row({ state: DocsState.Done }))
+    expect(await docsStore(sql).coveredUntil(`shop`)).toEqual({
+      mergedUntil: MIDNIGHT,
+      lineOffset: 0,
+    })
   })
 })
 

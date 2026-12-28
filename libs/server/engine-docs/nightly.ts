@@ -26,7 +26,7 @@ import {
   type StartInput,
 } from "@server/engine-runs/+lib.ts"
 import { addedDocLines, batchOf, hasWork, materialText, MAX_LINES } from "./material.ts"
-import type { PullMaterial } from "./material.ts"
+import type { Coverage, PullMaterial } from "./material.ts"
 import { copyDir, DOCS_TITLE, type DocsCopy, type DocsGit, type OpenDocs } from "./publish.ts"
 import { DOCS_BRANCH, FINDINGS_MARKER, type PullReads } from "./pulls.ts"
 import { DocsKind, type DocsRun, DocsState, type DocsStore } from "./store.ts"
@@ -124,9 +124,8 @@ export interface DocsDeps extends Pick<ReviewDeps, `groupHold` | `push`> {
 }
 
 /** What a run is asked to do. */
-interface Job {
+interface Job extends Coverage {
   kind: DocsKind
-  mergedUntil: Date
   rest: number
   detail: string
   copy(id: string): Promise<DocsCopy>
@@ -335,7 +334,7 @@ and the documentation where it does not.
     open: OpenPull | null,
     recent: DocsRun[],
   ): Promise<Job | null> => {
-    const since = covered.get(project)!
+    const { mergedUntil: since, lineOffset } = covered.get(project)!
     if (since >= midnight) return null
     // A batch that failed comes back at half its size, so one too large never blocks the project.
     const checks = recent.filter(({ kind }) => kind === DocsKind.Check)
@@ -344,10 +343,11 @@ and the documentation where it does not.
     const merged = (await deps.pulls.mergedSince(repo, since))
       .filter(({ mergedAt }) => mergedAt < midnight)
     const read: PullMaterial[] = []
-    let size = 0
+    // Never skip lines from a later merge if the partial group is absent.
+    const skip = merged[0]?.mergedAt.getTime() === since.getTime() + 1 ? lineOffset : 0
+    let size = -skip
     for (const pull of merged) {
-      const same = pull.mergedAt.getTime() === read.at(-1)?.mergedAt.getTime()
-      if (size > max && !same) break
+      if (size > max) break
       const lines = (await deps.pulls.files(repo, pull.number)).flatMap(addedDocLines)
       const findings = await deps.pulls.findings(repo, pull.number, install().owner)
       read.push({ ...pull, lines, findings })
@@ -357,20 +357,27 @@ and the documentation where it does not.
       const id = deps.newId()
       const detail = `nothing to check in ${merged.length} merged pull requests`
       const row = { id, project, kind: DocsKind.Check, state: DocsState.Done, tree: null, rest: 0 }
-      await store.add({ ...row, mergedUntil: midnight, pull: null, detail, createdAt: deps.now() })
+      await store.add({
+        ...row,
+        mergedUntil: midnight,
+        lineOffset: 0,
+        pull: null,
+        detail,
+        createdAt: deps.now(),
+      })
       lines.push(`docs ${project}: ${detail}`)
       return null
     }
     if (read.length === 0) return await nothing()
-    const batch = batchOf(read, max)
+    const batch = batchOf(read, max, skip)
     if (!hasWork(batch)) return await nothing()
     const rest = batch.rest + merged.length - read.length
-    const cut = batch.cut > 0 ? `, ${batch.cut} lines of a large one left out` : ``
     return {
       kind: DocsKind.Check,
       mergedUntil: rest === 0 ? midnight : batch.mergedUntil,
+      lineOffset: batch.lineOffset,
       rest,
-      detail: `checked ${batch.pulls.length} merged pull requests${cut}`,
+      detail: `checked ${batch.pulls.length} merged pull requests`,
       copy: (id) => deps.git.copy(id, repo, open, materialText(repo, batch)),
       brief: async () =>
         (await deps.briefs()).docs.replaceAll(`{{repo}}`, repo).replaceAll(`{{task}}`, CHECK_TASK),
@@ -396,7 +403,7 @@ and the documentation where it does not.
       if (check) return check
     }
     if (!open) return null
-    const common = { mergedUntil: midnight, rest: 0 }
+    const common = { mergedUntil: midnight, lineOffset: 0, rest: 0 }
     const verdict = await store.verdict(project, open.head)
     if (verdict === null) {
       return {
@@ -438,6 +445,7 @@ and the documentation where it does not.
         state,
         tree,
         mergedUntil,
+        lineOffset: job.lineOffset,
         rest,
         pull: open?.number ?? null,
         detail,
@@ -483,15 +491,15 @@ and the documentation where it does not.
    * The moment `project` is covered up to. Its first night is recorded at once, so a run that
    * fails or has to wait does not move the start.
    */
-  const coveredUntil = async (project: string): Promise<Date> => {
+  const coveredUntil = async (project: string): Promise<Coverage> => {
     const known = await store.coveredUntil(project)
     if (known) return known
     const since = new Date(midnight.getTime() - FIRST_MS)
     const row = { id: deps.newId(), project, kind: DocsKind.Check, state: DocsState.Done }
     const detail = `the first night: covers what merged from here on`
-    const none = { tree: null, rest: 0, pull: null }
+    const none = { lineOffset: 0, tree: null, rest: 0, pull: null }
     await store.add({ ...row, ...none, mergedUntil: since, detail, createdAt: deps.now() })
-    return since
+    return { mergedUntil: since, lineOffset: 0 }
   }
 
   // Two projects of one repository would open two pull requests in it. The folder of a run's copy
@@ -517,11 +525,13 @@ and the documentation where it does not.
       lines.push(`docs ${project}: ${errorText(error)}`)
     }
   }
-  const covered = new Map<string, Date>()
+  const covered = new Map<string, Coverage>()
   for (const project of repos.keys()) covered.set(project, await coveredUntil(project))
   for (
     const [project, repo] of [...repos]
-      .sort(([a], [b]) => covered.get(a)!.getTime() - covered.get(b)!.getTime())
+      .sort(([a], [b]) =>
+        covered.get(a)!.mergedUntil.getTime() - covered.get(b)!.mergedUntil.getTime()
+      )
   ) {
     if (alive >= MAX_ALIVE) break
     if (await store.costSince(midnight) + DOCS_BUDGET_MICROS > DOCS_DAY_BUDGET_MICROS) {
@@ -543,7 +553,7 @@ and the documentation where it does not.
       const at = deps.now()
       const row = { id: deps.newId(), project, kind: DocsKind.Check, tree: null, rest: 0 }
       const running = { ...row, state: DocsState.Running, pull: null, detail: ``, createdAt: at }
-      await store.add({ ...running, mergedUntil: midnight })
+      await store.add({ ...running, mergedUntil: midnight, lineOffset: 0 })
       await store.end(row.id, { state: DocsState.Failed, detail: why }, at)
     }
   }

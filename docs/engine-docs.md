@@ -12,10 +12,12 @@ the pull request merges. This job is where those findings are settled.
 The timer `issuemill-engine-docs.timer` is the switch: with it on, the job covers every live project
 that is not stopped, and no project has a setting of its own. Install it once on the host, as
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-nightly-docs-check) says. A live project whose
-checkout's `origin` is not a repository of the engine's owner on github.com is left out. That address
+checkout's `origin` is not a repository of the engine's owner on github.com is left out.
+That address
 also names the repository, because a project keeps its old name when its repository is renamed. The
 checkout's folder must then carry the new name too, or a link of that name must point to it. Two
-projects of one repository share its one run, and a run whose checkout names another repository by the
+projects of one repository share its one run, and a run whose checkout names another
+repository by the
 time it ends fails without a word to GitHub. When `git` cannot read the address, the job goes by the
 project's own name; it then copies and pushes nothing until the address can be checked.
 
@@ -38,7 +40,8 @@ a pass that dies is made up by the next one. For each project, one job at a time
    Without any, it records the night and starts no run. Otherwise a run corrects a plain copy of the
    repository, and the job publishes what it corrected in a pull request titled
    "docs: correct wording of merged changes", or adds it to the one still open.
-2. **Review.** A second run checks each changed sentence of the open pull request against the code. A
+2. **Review.** A second run checks each changed sentence of the open pull request against
+   the code. A
    pass leaves the gate-passed comment and takes `[WIP]` off the title, and
    [merge on green](queue-merge.md#merge-on-green) merges it once its checks are green. A refusal
    withdraws any approval carried over when merging the base branch, restores `[WIP]` and lists the
@@ -60,8 +63,10 @@ it about each file a run edited, and about the whole pull request before every p
 - **Markdown files** in the repository's root or in a `docs/` folder, and README files anywhere:
   their prose. Not front matter, a code block, HTML or an HTML comment, and not a link to a site the
   file did not already name, unless it is on github.com. Not a link with a scheme other than
-  `http`, `https` or `mailto`. A page that holds such a link, a script or another raw HTML element is
-  not changed at all, and neither is a document with a space or another unusual character in its name.
+  `http`, `https` or `mailto`. A page that holds such a link, a script or another raw HTML
+  element is
+  not changed at all, and neither is a document with a space or another unusual character
+  in its name.
 - **`.ts`, `.tsx`, `.js`, `.jsx` and `.mjs` files:** comments only. The check parses both versions
   and compares them without their comments. A comment that a tool obeys, such as `deno-lint-ignore`,
   must stay as it is.
@@ -84,9 +89,13 @@ diff that passed the secret scan, even when the last run pushed nothing.
 | One project's night                | 4 checks, 2 fixes, and no more after 2 failures  |
 | Lines one check reads              | 1,800, halved after each failed check, least 200 |
 
-Pull requests that do not fit one check wait for the next. Of one that alone is too large for a
-check, the lines past the limit are not checked, and the job's record says how many. The project
-furthest behind goes first, so one the day's money did not reach goes first the next night.
+Pull requests that do not fit one check wait for the next. If a pull request exceeds the limit,
+the next check resumes at its first unread line. For pull requests merged at the same instant,
+the job counts lines in pull request number order. Only a completed check saves progress, so a
+retry starts at the same line even after a restart.
+
+The project furthest behind goes first, so one the day's money did not reach goes first
+the next night.
 
 The job starts and pushes nothing while a stop of the engine holds: its own pause, a running old
 engine or a deploy that is not finished. A project whose group reached its limit is skipped, and an

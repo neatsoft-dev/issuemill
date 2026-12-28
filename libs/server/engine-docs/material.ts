@@ -38,43 +38,56 @@ export function addedDocLines({ path, patch }: PullFile): string[] {
   return added
 }
 
-/** What one run covers, oldest pull request first, and how many are left for the next. */
-export interface Batch {
-  pulls: PullMaterial[]
-  /** Everything merged up to this moment is in the batch. */
+/** The last completely covered moment and progress into the following millisecond. */
+export interface Coverage {
   mergedUntil: Date
+  /** Lines already checked at that instant, in pull request number order. */
+  lineOffset: number
+}
+
+/** What one run covers and how many pull requests still need work. */
+export interface Batch extends Coverage {
+  pulls: PullMaterial[]
   rest: number
-  /** Lines of a pull request too large for one run, which no run reads. */
-  cut: number
 }
 
 /**
- * The oldest of `pulls` (sorted by merge time, at least one) that fit in {@link MAX_LINES}, always
- * at least one, cut to the limit when it alone is over. Pull requests merged at one moment stay
- * together, because the next run starts after that moment. Ones with nothing to check never end a
- * batch, so a batch without work leaves nothing for the next.
+ * Take whole pulls in merge order until one would overflow the batch. Split an oversized first
+ * pull or a tied merge, keeping the partial timestamp in the next strict "merged since" query.
  */
-export function batchOf(pulls: readonly PullMaterial[], max = MAX_LINES): Batch {
-  let size = 0
-  let count = 0
-  for (const pull of pulls) {
-    const same = count > 0 && pull.mergedAt.getTime() === pulls[count - 1].mergedAt.getTime()
-    if (size > 0 && !same && size + pull.lines.length > max) break
-    size += pull.lines.length
-    count++
-  }
+export function batchOf(pulls: readonly PullMaterial[], max = MAX_LINES, skip = 0): Batch {
+  const taken: PullMaterial[] = []
   let room = max
-  const taken = pulls.slice(0, count).map((pull) => {
-    const lines = pull.lines.slice(0, room)
+  let offset = 0
+  let mergedUntil = pulls[0].mergedAt
+  for (const [index, pull] of pulls.entries()) {
+    const same = pull.mergedAt.getTime() === mergedUntil.getTime()
+    if (!same) {
+      if (room < max && pull.lines.length > room) {
+        return { pulls: taken, mergedUntil, lineOffset: 0, rest: pulls.length - index }
+      }
+      offset = 0
+      skip = 0
+    }
+    mergedUntil = pull.mergedAt
+    const start = Math.min(skip, pull.lines.length)
+    skip -= start
+    const lines = pull.lines.slice(start, start + room)
+    if (lines.length || (skip === 0 && !pull.lines.length)) {
+      taken.push({ ...pull, lines, findings: start ? [] : pull.findings })
+    }
     room -= lines.length
-    return { ...pull, lines }
-  })
-  return {
-    pulls: taken,
-    mergedUntil: pulls[count - 1].mergedAt,
-    rest: pulls.length - count,
-    cut: Math.max(0, size - max),
+    offset += start + lines.length
+    if (start + lines.length < pull.lines.length) {
+      return {
+        pulls: taken,
+        mergedUntil: new Date(mergedUntil.getTime() - 1),
+        lineOffset: offset,
+        rest: pulls.length - index,
+      }
+    }
   }
+  return { pulls: taken, mergedUntil, lineOffset: 0, rest: 0 }
 }
 
 /** Whether the batch gives a run anything to check. */

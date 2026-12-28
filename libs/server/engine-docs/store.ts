@@ -4,6 +4,7 @@
  * @module
  */
 import type postgres from "postgres"
+import type { Coverage } from "./material.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 
 /** What a docs run does. */
@@ -24,15 +25,13 @@ export enum DocsState {
 }
 
 /** One row of `docs_runs`. */
-export interface DocsRun {
+export interface DocsRun extends Coverage {
   id: string
   project: string
   kind: DocsKind
   state: DocsState
   /** The commit its folder was copied from. */
   tree: string | null
-  /** Pull requests merged up to this moment are covered once it is done. */
-  mergedUntil: Date
   /** How many merged pull requests were left for the next run. */
   rest: number
   /** The open documentation pull request's number. */
@@ -69,7 +68,7 @@ export interface DocsStore {
   /** Every unfinished docs run, oldest first. */
   running(): Promise<DocsRun[]>
   /** The moment up to which the project's merged pull requests are covered, or null at first. */
-  coveredUntil(project: string): Promise<Date | null>
+  coveredUntil(project: string): Promise<Coverage | null>
   /** What the last finished review of the commit `head` said, or null without one. */
   verdict(project: string, head: string): Promise<boolean | null>
   /** Records a run about to start, or a night with nothing to check. */
@@ -87,7 +86,7 @@ export interface DocsStore {
 /** {@link DocsStore} on `sql`. */
 export function docsStore(sql: postgres.Sql): DocsStore {
   const columns = sql`id, project, kind, state, tree, merged_until AS "mergedUntil", rest, pull,
-    passed, detail, created_at AS "createdAt"`
+    line_offset AS "lineOffset", passed, detail, created_at AS "createdAt"`
   return {
     runsSince: async (project, since) =>
       await sql<DocsRun[]>`
@@ -98,10 +97,10 @@ export function docsStore(sql: postgres.Sql): DocsStore {
         SELECT ${columns} FROM docs_runs
         WHERE state = ${DocsState.Running} ORDER BY created_at, id`,
     coveredUntil: async (project) =>
-      (await sql<{ at: Date | null }[]>`
-        SELECT MAX(merged_until) AS at FROM docs_runs
-        WHERE project = ${project} AND kind = ${DocsKind.Check} AND state = ${DocsState.Done}`)[0]
-        .at,
+      (await sql<Coverage[]>`
+        SELECT merged_until AS "mergedUntil", line_offset AS "lineOffset" FROM docs_runs
+        WHERE project = ${project} AND kind = ${DocsKind.Check} AND state = ${DocsState.Done}
+        ORDER BY merged_until DESC, line_offset DESC LIMIT 1`)[0] ?? null,
     verdict: async (project, head) =>
       (await sql<{ passed: boolean | null }[]>`
         SELECT passed FROM docs_runs
@@ -115,9 +114,11 @@ export function docsStore(sql: postgres.Sql): DocsStore {
       const ended = run.state === DocsState.Running ? null : run.createdAt
       await sql`
         INSERT INTO docs_runs
-          (id, project, kind, state, tree, merged_until, rest, pull, detail, created_at, ended_at)
+          (id, project, kind, state, tree, merged_until, line_offset, rest, pull,
+           detail, created_at, ended_at)
         VALUES (${run.id}, ${run.project}, ${run.kind}, ${run.state}, ${run.tree},
-          ${run.mergedUntil}, ${run.rest}, ${run.pull}, ${run.detail.slice(0, DETAIL_MAX)},
+          ${run.mergedUntil}, ${run.lineOffset}, ${run.rest}, ${run.pull},
+          ${run.detail.slice(0, DETAIL_MAX)},
           ${run.createdAt}, ${ended})`
     },
     async end(id, { state, detail, pull, passed }, at) {

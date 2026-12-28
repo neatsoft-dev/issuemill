@@ -222,6 +222,8 @@ updates the demo in the same PR:
   could connect nothing.
 - **The engine's runs** (`runs`, `run_events`, [engine-runs.md](engine-runs.md)) are wiped like
   the rest and seeded with nothing: only `engine:run start` on the host adds a run.
+- **Nightly documentation checks** (`docs_runs`, [engine-docs.md](engine-docs.md)) are wiped
+  with their saved progress. The demo runs no checks and seeds none.
 - **The engine tables** (`engine_*`, the transcript tables `engine_sessions` to
   `engine_session_prs` included, [engine-mirror.md](engine-mirror.md)) are wiped like the rest and
   seeded with nothing: only the host's mirror fills them, and a demo server runs none. The

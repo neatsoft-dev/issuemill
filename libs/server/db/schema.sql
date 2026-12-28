@@ -3473,6 +3473,8 @@ CREATE TABLE docs_runs (
     detail TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ(3) NOT NULL,
     ended_at TIMESTAMPTZ(3),
+    -- Lines checked at the millisecond immediately after merged_until, in pull request number order.
+    line_offset INT4 NOT NULL DEFAULT 0 CHECK (line_offset >= 0),
     CONSTRAINT docs_runs_ended_check CHECK ((state = 1) = (ended_at IS NULL))
 );
 
