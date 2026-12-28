@@ -179,6 +179,7 @@ const PUSH = `deno task --config=${INSTALL}/deno.jsonc engine:push`
 
 /** Where the fake host keeps the deploy's hold. */
 const HOLD = `/h/deploy-held`
+const UPDATE_HOLD = `/h/.local/state/issuemill/update-held`
 const MARKER = `/h/deploying`
 const MANUAL = JSON.stringify({ commit: NEW, since: T0 })
 
@@ -212,6 +213,7 @@ function host(
     installation: INSTALL,
     key: MAIN_KEY,
     hold: HOLD,
+    updateHold: UPDATE_HOLD,
     fs,
     run(argv, _ms, cwd) {
       const key = argv.join(` `)
@@ -320,6 +322,58 @@ Deno.test(`the deploy's timeout kills its process group before the pass aborts i
   expect((await updatePass(deps)).success).toBe(true)
   // The abort kills only `timeout`, so it waits out the 1800 s and the 10 s to KILL.
   expect(deadlines.get(DEPLOY)).toBeGreaterThan(1810_000)
+})
+
+for (
+  const [kind, reason] of [
+    [`reason`, `investigate regression`],
+    [`empty file`, ``],
+    [`whitespace`, ` \n`],
+    [`read error`, null],
+  ] as const
+) {
+  Deno.test(`a rollback hold survives updater restarts (${kind})`, async () => {
+    const fs = cloned({ [UPDATE_HOLD]: reason ?? `private reason`, [HOLD]: `migration failed` })
+    for (let pass = 0; pass < 2; pass++) {
+      const { deps, written, ran, lines } = host({}, undefined, undefined, fs)
+      if (reason === null) {
+        deps.fs = {
+          ...fs,
+          readText: (path) =>
+            path === UPDATE_HOLD ? Promise.reject(new Error(`private reason`)) : fs.readText(path),
+        }
+      }
+      const result = await updatePass(deps)
+      expect(ran).not.toContain(DEPLOY)
+      expect(result).toEqual(
+        reason === null
+          ? { success: false, error: `could not read the manual update hold` }
+          : { success: true, output: `deployed nothing: manual update hold` },
+      )
+      expect(written).toEqual([])
+      expect(await fs.readText(UPDATE_HOLD)).toBe(reason ?? `private reason`)
+      expect(await fs.readText(HOLD)).toBe(`migration failed`)
+      if (reason?.trim()) expect(lines.join(`\n`)).not.toContain(reason)
+    }
+  })
+}
+
+Deno.test(`releasing a rollback hold still requires green checks`, async () => {
+  const commits = main([NEW, `SUCCESS`])
+  const fs = cloned({ [UPDATE_HOLD]: `investigate regression` })
+  const { deps, ran } = host({}, commits, undefined, fs)
+  await updatePass(deps)
+  expect(ran).not.toContain(DEPLOY)
+  await fs.remove(UPDATE_HOLD)
+  commits[0] = main([NEW, `FAILURE`])[0]
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output: `deployed nothing: the checks of aaaaaaa are red`,
+  })
+  expect(ran).not.toContain(DEPLOY)
+  commits[0] = main([NEW, `SUCCESS`])[0]
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+  expect(ran).toContain(DEPLOY)
 })
 
 Deno.test(`a pass with main ahead and green deploys it and records the commit`, async () => {
@@ -1208,6 +1262,7 @@ Deno.test(`the checkout is the update's own clone under HOME, not the main check
     key: `/srv/code/issuemill/.age/key.txt`,
     state: `/h/.local/state/issuemill/engine-update.json`,
     hold: `/h/.local/state/issuemill/deploy-held`,
+    updateHold: UPDATE_HOLD,
   })
 })
 
@@ -1224,6 +1279,7 @@ Deno.test(`ENGINE_UPDATE_CHECKOUT and ENGINE_UPDATE_STATE name their paths, and 
     key: null,
     state: `/s.json`,
     hold: `/h/.local/state/issuemill/deploy-held`,
+    updateHold: UPDATE_HOLD,
   })
 })
 
@@ -1331,6 +1387,7 @@ Deno.test(`every command of a pass without a push runs in the update's own clone
     key: MAIN_KEY,
     state: `/h/state.json`,
     hold: HOLD,
+    updateHold: UPDATE_HOLD,
   }
   const fs = memoryFileSystem({
     [MAIN_KEY]: `AGE-SECRET-KEY-NEW\n`,
@@ -1374,6 +1431,7 @@ Deno.test(`the host's push runs in the installation while the clone cannot be ma
     key: null,
     state: `/h/s`,
     hold: HOLD,
+    updateHold: UPDATE_HOLD,
   }
   const held = { ...erredSince(`x`), since: Date.now() - HOLD_MS - MIN }
   const fs = memoryFileSystem({ [paths.state]: JSON.stringify(holding(held)) })
@@ -1490,6 +1548,7 @@ async function childOf(
     key: null,
     state: `/h/s`,
     hold: HOLD,
+    updateHold: UPDATE_HOLD,
   }
   await start(updateDeps(paths, exec, memoryFileSystem({}), parentEnv)).catch(() => {})
   expect(seen).toHaveLength(1)

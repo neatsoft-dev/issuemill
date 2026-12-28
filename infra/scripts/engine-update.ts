@@ -357,6 +357,8 @@ export interface UpdateDeps {
   key: string | null
   /** The file in which a deploy says why the engine stays held (deploy-hold.sh). */
   hold: string
+  /** Only the operator creates or removes this file to pause automatic deploys. */
+  updateHold: string
   /** Where the clone and the age keys are. */
   fs: Pick<FileSystemPort, `exists` | `readText` | `writeText` | `rename` | `remove` | `mkdirp`>
   /** Runs `argv` in `cwd`, by default the clone, and kills it after `ms`. */
@@ -690,6 +692,13 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
       `Could not check or repair Woodpecker push cancellation for ${REPO}: ${message(error)}`,
     )
   }
+  try {
+    if (await deps.fs.readText(deps.updateHold) !== null) {
+      return { success: true, output: `deployed nothing: manual update hold` }
+    }
+  } catch {
+    return { success: false, error: `could not read the manual update hold` }
+  }
   let state: UpdateState | null = null
   try {
     state = await deps.readState()
@@ -761,10 +770,11 @@ export interface UpdatePaths {
   key: string | null
   state: string
   hold: string
+  updateHold: string
 }
 
 /**
- * Where the update's own clone, the state file and the hold (all under `HOME`)
+ * Where the update's own clone, the state file and both holds (all under `HOME`)
  * are, unless the environment names the first two. The clone is never the main checkout
  * (`ringmaster` in `ENGINE_CODE_ROOT`), which sessions work in: a stray file or branch there
  * stopped every deploy (#866). The main checkout is only where the age key comes from, `null`
@@ -789,6 +799,7 @@ export function updatePaths(env: EnvReader): UpdatePaths {
     key: root ? `${root}/${CHECKOUT_DIR}/${AGE_KEY}` : null,
     state,
     hold: deployHoldPath(home),
+    updateHold: `${home}/${STATE_DIR}/update-held`,
   }
 }
 
@@ -843,6 +854,7 @@ export function updateDeps(
     installation: paths.installation,
     key: paths.key,
     hold: paths.hold,
+    updateHold: paths.updateHold,
     fs,
     run: (argv, ms, cwd = paths.checkout) => start(argv, { cwd, signal: AbortSignal.timeout(ms) }),
     ci: {

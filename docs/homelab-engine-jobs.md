@@ -521,6 +521,9 @@ cannot wait is deployed by hand, once its checks on `main` are green:
 systemctl --user start issuemill-engine-update.service
 ```
 
+Even a manual start of this service respects the [rollback hold](deploy-updates.md#roll-back).
+While `~/.local/state/issuemill/update-held` exists, the pass skips the checkout and deploy.
+
 The update works in a clone of its own, `~/.local/share/issuemill/checkout`
 (`ENGINE_UPDATE_CHECKOUT`, set by the unit), never in the main checkout `~/sync/code/issuemill`,
 where sessions and the owner work. No session or editor should open the clone. A file left in the

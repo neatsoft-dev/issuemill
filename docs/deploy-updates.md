@@ -127,6 +127,26 @@ A deploy never restarts the proxy. To restart the existing container on the serv
 
 ## Roll back
 
+On a host with [automatic updates](homelab-engine-jobs.md#the-engine-update), first pause them
+as the user who runs the timer. Write a short reason without secrets. If the file already exists,
+check with whoever placed the hold before changing or releasing it.
+
+```sh
+mkdir -p ~/.local/state/issuemill
+(set -C && printf '%s\n' 'Investigating a regression' > ~/.local/state/issuemill/update-held)
+```
+
+Stop here if writing failed. Even an empty file blocks automatic deploys across restarts.
+This is separate from `deploy-held`, which protects the engine during a deploy. If the installed
+updater or the rollback version predates `update-held`, record the timer's current settings and
+run `systemctl --user disable --now issuemill-engine-update.timer` before rolling back. Leave it
+disabled and avoid manual updater starts until the guard is installed again.
+
+A pass that already checked the file can still deploy. Let it finish. Repeat
+`systemctl --user show issuemill-engine-update.service -p ActiveState -p Job` until the service
+is `inactive` with no queued job. A running oneshot can say `activating`. Investigate any failure
+before continuing. Wait for any updater started outside systemd too.
+
 Rolling back code never reverses migrations or Valkey changes. Read traps 10, 11 and 14 in
 [the handoff](handoff.md#traps-in-this-codebase) first. Check that the older code can use today's
 schema and data, including revoked tokens and queued jobs. If the target newsletter worker reads
@@ -156,6 +176,14 @@ accidentally omitted files. Review each intentional omission against the live sc
 the old code is safe with every change, run `deno task deploy --allow-missing-migrations` for
 that deploy. The flag allows missing files only. Edited or renamed migrations still fail, and
 pending files still run at startup. Prefer a forward fix if compatibility is uncertain.
+
+### Resume automatic updates
+
+Keep the hold until the updater can safely deploy from `main` again. A manual rollback does
+not change the updater's recorded commit. If it already records the version you want, deploy
+that version by hand first. To release your hold, run `unlink ~/.local/state/issuemill/update-held`.
+If you disabled the timer, [link it again](homelab-engine-jobs.md#the-engine-update) and restore
+its previous settings. The next pass applies the usual checks.
 
 ### Newsletter rollback
 
