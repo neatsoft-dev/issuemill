@@ -15,7 +15,7 @@ export interface Slot {
   issue: string | null
   exclusive: boolean
   source: string
-  /** Whether it continues a parked run, which goes before every queued item. */
+  /** Whether it continues a parked run, which a queued exclusive item lets through. */
   continues?: true
 }
 

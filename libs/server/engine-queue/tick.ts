@@ -382,7 +382,9 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * nothing, lets only finishing runs and a red main's fix issue ({@link PassState.redFixes})
  * through, skips every other item, ends with its own
  * `stopped` row unless a ceiling or {@link NO_FOCUS} ended it first, and is recorded in
- * `tick_load_holds`. The parked lead runs it would continue, oldest first (`parked.ts`):
+ * `tick_load_holds`. The parked lead runs in focus (all when there is no focus) come first.
+ * Other continuations wait until after the walk and stay parked if the cap held focus work.
+ * Within each group the oldest goes first (`parked.ts`):
  * `would_continue` or `skipped`, and a full ceiling ends the pass, as does a ceiling those
  * continuations filled, with a `stopped` row. No project with a lead limit ends it with a
  * `stopped` row too. Then the conditions parked items wait on
@@ -651,10 +653,14 @@ async function onePass(
     let read: FocusState[] = []
     // One per pass, shared with merge on green's red lead runs, so each GitHub read happens once.
     const overlap = otherRunOverlap(deps.github, inputs.running)
-    // Parked runs come before the queue: they finish work that has already cost a run.
-    const continueRuns = () =>
+    // Keep focus continuations first. Outside runs can take spare slots only after we know
+    // whether the start cap held focus work. Both walks share the same shadow reservations.
+    const focus = new Set(inputs.focus.map((repo) => repo.split(`/`)[1]))
+    const outside: Inputs[`parked`] = []
+    const shadow: Slot[] = []
+    const continueRuns = (afterQueue = false) =>
       continueParked(
-        inputs,
+        afterQueue ? { ...inputs, parked: outside } : inputs,
         [...rows.items.values()],
         deps.github,
         started,
@@ -662,6 +668,8 @@ async function onePass(
         decide,
         held,
         (event) => parkedEvents.push(event),
+        shadow,
+        !afterQueue && focus.size ? { focus, outside } : undefined,
       )
     // What the walk below leaves for the save step; a pass that builds no queue leaves nothing.
     let repoIds: RepoId[] = []
@@ -754,8 +762,14 @@ async function onePass(
       }, decide)
       for (const item of built.heldBack.values()) rows.items.set(item.issue, item)
       // A full ceiling ended the pass with its own row.
-      const end = counts && passEnd(counts, held)
-      if (end) stop(end)
+      if (counts) {
+        const resume = !counts.focusCapped && outside.length > 0
+        if (!resume || !await continueRuns(true)) {
+          const full = resume ? ceilingFull(inputs, started) : null
+          const end = full ?? passEnd(counts, held)
+          if (end) stop(end)
+        }
+      }
     }
     // Recorded only, as a measure of CI: a held or stopped pass spends no time on it.
     const backlog = hold === null ? await signals.ciBacklog() : null
@@ -1115,6 +1129,7 @@ interface PassState {
 
 /** How {@link pass} went through the queue, for the row that ends the pass. */
 interface PassCounts {
+  focusCapped: boolean
   starts: number
   skipped: number
 }
@@ -1142,6 +1157,7 @@ async function pass(
 ): Promise<PassCounts | null> {
   let starts = 0
   let newStarts = 0
+  let focusCapped = false
   let skipped = 0
   const watching = new Set([...inputs.watching, ...state.wakes.unsettled])
   // Before the walk, whose own moves to `waiting` get a `waiting` row instead. An open watch is
@@ -1263,6 +1279,7 @@ async function pass(
     }
     // Before {@link startCheck}, so a capped item costs no GitHub read there.
     if (!finishing && newStarts >= START_CAP) {
+      if (inputs.focus.includes(repoOf(item.issue))) focusCapped = true
       decide({
         kind: DecisionKind.Skipped,
         reason: `held: at most ${START_CAP} new start(s) per pass`,
@@ -1296,7 +1313,7 @@ async function pass(
     if (finishing) lastFinishing = item
     else newStarts++
   }
-  return { starts, skipped }
+  return { starts, skipped, focusCapped }
 }
 
 /** What {@link pass} knows of an item when it asks for its lead slot. */

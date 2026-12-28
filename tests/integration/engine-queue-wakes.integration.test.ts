@@ -1018,6 +1018,88 @@ const SEED_CWD = `/home/u/sync/code/worktrees/seed/feat/x`
 
 const CAPPED = `held: at most ${START_CAP} new start(s) per pass`
 
+/** A live lead limit without a registered repository, so seed is outside the focus. */
+async function outsideRun(sql: postgres.Sql) {
+  await liveShop(sql, 5)
+  await ownUsage(sql)
+  await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
+    VALUES ('seed', 5, ${NOW})`
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES ('seed', FALSE, ${NOW})`
+  return await parked(sql, { cwd: SEED_CWD })
+}
+
+for (const ceiling of [3, 5]) {
+  Deno.test(`#2360 capped focus work defers an outside run with ceiling ${ceiling}`, async () => {
+    await withSchema(async (sql) => {
+      const id = await outsideRun(sql)
+      await ownCeiling(sql, ceiling)
+      const pass = await tick(deps(sql, github(P1(1), P1(2), P1(3))))
+      expect(rowsOf(pass?.decisions)).toEqual([
+        [DecisionKind.Start, `${SHOP}#1`, START],
+        [DecisionKind.Start, `${SHOP}#2`, START],
+        [DecisionKind.Skipped, `${SHOP}#3`, CAPPED],
+      ])
+      expect([...await sql`SELECT kind FROM tick_parked_events`]).toEqual([])
+      const next = await tick(deps(sql, github(P1(1), P1(2))))
+      expect(next?.decisions.filter((d) => d.kind === DecisionKind.Continue).map((d) => d.parked))
+        .toEqual([id])
+    })
+  })
+}
+
+Deno.test(`#2360 two fresh starts fill the ceiling before an outside run`, async () => {
+  await withSchema(async (sql) => {
+    await outsideRun(sql)
+    await ownCeiling(sql, 2)
+    const pass = await tick(deps(sql, github(P1(1), P1(2))))
+    expect(rowsOf(pass?.decisions)).toEqual([
+      [DecisionKind.Start, `${SHOP}#1`, START],
+      [DecisionKind.Start, `${SHOP}#2`, START],
+      [DecisionKind.Stopped, null, `2 of 2 lead runs are active overall`],
+    ])
+  })
+})
+
+Deno.test(`#2360 a focus continuation keeps priority when the cap holds focus work`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    const id = await parked(sql)
+    await tick(deps(sql, github(P1(1), P1(2), P1(3))))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldContinue, null, `continue parked run ${id}`],
+      [DecisionKind.WouldStart, `${SHOP}#1`, START],
+      [DecisionKind.WouldStart, `${SHOP}#2`, START],
+      [DecisionKind.Skipped, `${SHOP}#3`, CAPPED],
+    ])
+  })
+})
+
+Deno.test(`#2360 a cap holding only outside blockers lets the outside run continue`, async () => {
+  await withSchema(async (sql) => {
+    const id = await outsideRun(sql)
+    const repo = `acme/oko`
+    await project(sql, repo, 0, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('oko', FALSE, ${NOW})`
+    const fake = github(P1(1))
+    fake.blockedBy.set(
+      `${SHOP}#1`,
+      [4, 5, 6].map((number) => ({
+        number,
+        state: `open`,
+        repository_url: `https://api.github.com/repos/${repo}`,
+      })),
+    )
+    for (const n of [4, 5, 6]) fake.views.set(`${repo}#${n}`, fake.view(issue(n), repo))
+    await tick(deps(sql, fake))
+    const pass = await tick(deps(sql, fake))
+    expect(pass?.decisions.filter((d) => d.reason === CAPPED).map((d) => d.issue))
+      .toEqual([`${repo}#6`])
+    expect(pass?.decisions.find((d) => d.kind === DecisionKind.Continue)?.parked).toBe(id)
+  })
+})
+
 Deno.test(`a pass on a calm host starts at most 2 new items`, async () => {
   await withSchema(async (sql) => {
     await focusAndSeed(sql)

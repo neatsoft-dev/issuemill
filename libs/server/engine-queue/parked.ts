@@ -1,6 +1,6 @@
 /**
  * Parked lead runs of the old engine, and the new engine's continuations that parked again,
- * continued from their handoff first in the tick, before the queue (`uncontinued` and the loop
+ * continued from their handoff in the tick (`uncontinued` and the loop
  * after it in the old `src/agent-run.ts`). A project in shadow mode gets a `would_continue`
  * decision, and a refusal is only a `skipped` row: the old engine records its own `refused` event,
  * and the mirror brings it back. A live project gets a `continue` decision, which the starter turns
@@ -103,7 +103,8 @@ const stateOf = (github: GitHub, issue: string): Promise<IssueState | null> =>
  * and `would_continue` on another, listed in a `held` pass as let through.
  *
  * Either takes a slot in `started` for the rest of the pass. While any project is live, a shadow
- * project's run takes one that only shadow projects see, since it never launches.
+ * project's run takes one in `shadow` that only shadow projects see, since it never launches.
+ * With `defer`, collect outside runs with room for a second walk sharing both slot lists.
  *
  * A queued exclusive item holds no continuation back, a claimed one does. A continuation is never
  * exclusive and never an unblock item. `record` gets each event to write.
@@ -117,10 +118,9 @@ export async function continueParked(
   decide: (decision: Omit<Decision, `waitsOn` | `rank`>) => void,
   held: HeldPass | null = null,
   record: (event: ParkedEvent) => void = () => {},
+  shadow: Slot[] = [],
+  defer?: { focus: ReadonlySet<string>; outside: ParkedRun[] },
 ): Promise<boolean> {
-  // What shadow projects would continue beside live ones. It never launches, so in `started` it
-  // would hold a live project's slot.
-  const shadow: Slot[] = []
   for (const parked of inputs.parked) {
     const slot: Slot = {
       project: runProject(null, parked.issue, parked.cwd),
@@ -159,6 +159,11 @@ export async function continueParked(
     // A full project could not take the run anyway, so GitHub is not asked about it.
     if (room) {
       skip(room.why)
+      continue
+    }
+    // Outside runs wait for the queue's cap decision. Recheck room on return, before any read.
+    if (defer && !defer.focus.has(slot.project)) {
+      defer.outside.push(parked)
       continue
     }
     // A malformed reference is refused below, without a read.

@@ -193,6 +193,12 @@ Any other database error still fails the whole pass, which starts nothing.
    live project" below). A continuation is never exclusive and never an unblock item, and a queued
    exclusive item does not hold it, but a claimed one does. A ceiling that the continuations filled
    ends the pass here.
+
+   With focus projects, only their parked runs get first choice of slots. Outside runs with room
+   wait until after the queue, oldest first. If the two-start cap held back any focus item, they
+   stay parked until another pass, even with spare slots. This costs no refusal or slot (#2360).
+   If the cap held only outside items or held nothing, the tick checks room again and continues
+   eligible runs. With no focus, all parked runs keep their original order.
 4. **No project with a lead limit above 0** is a `stopped` row, and the pass ends.
 5. **The queue**, planned again from GitHub only when a focus project is drained, there is no plan
    yet, the list of focus repositories changed, a focus repository's current milestone or the set
