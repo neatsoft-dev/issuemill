@@ -1477,9 +1477,9 @@ export default {
     "新しいメールアドレス<email>{email}</email>はコードの入力待ちです。",
   "ProfileExport.asking": "リクエストしています…",
   "ProfileExport.never":
-    "プロフィール、グループ、メモをJSONとCSVファイルにまとめたZIPです。作成には数分かかり、準備ができたらメールでお知らせします。",
+    "ZIPには、プロフィール、所属グループ、メモ、チャットでの質問、「対応が必要なこと」への回答がJSONとCSV形式で入っています。準備ができたらお知らせします。",
   "ProfileExport.neverPlain":
-    "プロフィールとグループをJSONとCSVファイルにまとめたZIPです。作成には数分かかり、準備ができたらメールでお知らせします。",
+    "ZIPには、プロフィール、所属グループ、チャットでの質問、「対応が必要なこと」への回答がJSONとCSV形式で入っています。準備ができたらお知らせします。",
   "ProfileExport.download": "データをダウンロード",
   "ProfileExport.preparing":
     "ファイルを準備しています。準備ができたら、メールと通知でお知らせします。",
@@ -1917,8 +1917,8 @@ export default {
   "Search.openNotifications": "通知を開く",
   "Search.openProfile": "プロフィールを開く",
   "Search.downloadData": "データをダウンロード",
-  "Search.downloadDetail": "プロフィール、グループ、メモをまとめたZIP",
-  "Search.downloadDetailPlain": "プロフィールとグループをまとめたZIP",
+  "Search.downloadDetail": "アカウント情報、メモ、アクティビティをまとめたZIP",
+  "Search.downloadDetailPlain": "アカウント情報、アクティビティをまとめたZIP",
   "Search.changePicture": "プロフィール写真を変更",
   "Search.turnOffTwoFactor": "2段階認証をオフにする",
   "Search.feedback": "フィードバックを送る",

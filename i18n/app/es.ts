@@ -1670,9 +1670,9 @@ export default {
     "La nueva dirección <email>{email}</email> está esperando su código.",
   "ProfileExport.asking": "Solicitando…",
   "ProfileExport.never":
-    "Un ZIP con tu perfil, tus grupos y tus notas en archivos JSON y CSV. Tarda unos minutos y te avisaremos por correo cuando esté listo.",
+    "El ZIP incluye tu perfil, los grupos a los que perteneces, tus notas, tus preguntas en el chat y tus respuestas en «Te necesita» en archivos JSON y CSV. Te avisaremos cuando esté listo.",
   "ProfileExport.neverPlain":
-    "Un ZIP con tu perfil y tus grupos en archivos JSON y CSV. Tarda unos minutos y te avisaremos por correo cuando esté listo.",
+    "El ZIP incluye tu perfil, los grupos a los que perteneces, tus preguntas en el chat y tus respuestas en «Te necesita» en archivos JSON y CSV. Te avisaremos cuando esté listo.",
   "ProfileExport.download": "Descargar mis datos",
   "ProfileExport.preparing":
     "Estamos preparando tu archivo. Te avisaremos por correo y con una notificación cuando esté listo.",
@@ -2145,8 +2145,8 @@ export default {
   "Search.openNotifications": "Abrir las notificaciones",
   "Search.openProfile": "Abrir el perfil",
   "Search.downloadData": "Descargar mis datos",
-  "Search.downloadDetail": "Un ZIP con tu perfil, tus grupos y tus notas",
-  "Search.downloadDetailPlain": "Un ZIP con tu perfil y tus grupos",
+  "Search.downloadDetail": "Un ZIP con los datos de tu cuenta, tus notas y tu actividad",
+  "Search.downloadDetailPlain": "Un ZIP con los datos de tu cuenta y tu actividad",
   "Search.changePicture": "Cambiar la foto de perfil",
   "Search.turnOffTwoFactor": "Desactivar la verificación en dos pasos",
   "Search.feedback": "Enviar comentarios",

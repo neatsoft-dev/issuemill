@@ -115,20 +115,20 @@ describe(`DataExportRow`, () => {
     const { node, requests } = row()
     await mount(node)
     expect(text(`[data-e2e=data-export-state]`)).toBe(
-      `A ZIP of your profile, groups and notes as JSON and CSV files. It takes a few minutes, ` +
-        `and we'll email you when it's ready.`,
+      `The ZIP includes your profile, group memberships, notes, chat questions and “Needs you” ` +
+        `answers in JSON and CSV files. We’ll notify you when it’s ready.`,
     )
     expect(find(`[data-e2e=data-export-request]`).id).toBe(DATA_EXPORT_ANCHOR)
     await click(`[data-e2e=data-export-request]`)
     expect(requests).toEqual([1])
   })
 
-  it(`says the file holds the profile and groups, without notes, with the notes off`, async () => {
+  it(`lists chat questions and “Needs you” answers even when notes are off`, async () => {
     await mount(row({ notes: false }).node)
 
     expect(text(`[data-e2e=data-export-state]`)).toBe(
-      `A ZIP of your profile and groups as JSON and CSV files. It takes a few minutes, ` +
-        `and we'll email you when it's ready.`,
+      `The ZIP includes your profile, group memberships, chat questions and “Needs you” answers ` +
+        `in JSON and CSV files. We’ll notify you when it’s ready.`,
     )
   })
 

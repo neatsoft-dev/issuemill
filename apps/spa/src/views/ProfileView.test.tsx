@@ -1406,7 +1406,7 @@ describe("ProfileView", () => {
     }
   })
 
-  it("says the data file holds the profile and groups, without notes, with the notes off", async () => {
+  it("lists notes in the data export only when notes are on", async () => {
     const state = () => root!.querySelector("[data-e2e=data-export-state]")?.textContent ?? ""
     await open("/profile/account", <ProfileView section="account" />)
     await settle()
@@ -1419,8 +1419,8 @@ describe("ProfileView", () => {
       await open("/profile/account", <ProfileView section="account" />)
       await settle()
 
-      expect(on).toMatch(/^A ZIP of your profile, groups and notes as JSON and CSV files\./)
-      expect(state()).toMatch(/^A ZIP of your profile and groups as JSON and CSV files\./)
+      expect(on).toContain("group memberships, notes, chat questions")
+      expect(state()).toContain("group memberships, chat questions")
     } finally {
       configureModules({})
     }

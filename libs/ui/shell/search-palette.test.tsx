@@ -301,6 +301,7 @@ describe("SearchPalette", () => {
     const headings = listed().filter((row) => row.startsWith("# "))
     expect(headings).toEqual(["# Go to", "# Create", "# Settings", "# Account"])
     expect(listed()).toContain("Sign out")
+    expect(listed()).toContain("Download my data | A ZIP of your account data, notes and activity")
 
     // No note, group or record: only the empty query's notes were ever asked for.
     await type("> home")
@@ -646,13 +647,15 @@ describe("SearchPalette", () => {
     expect(tagQuery.some((row) => row.startsWith("Tags"))).toBe(true)
   })
 
-  it("with the notes off, says Download my data makes a ZIP of the profile and groups", async () => {
+  it("describes the account data and activity ZIP without notes when notes are off", async () => {
     await mount({ notes: false })
     await open()
 
     await type("download")
 
-    expect(listed()).toContain("Download my data | Settings · A ZIP of your profile and groups")
+    expect(listed()).toContain(
+      "Download my data | Settings · A ZIP of your account data and activity",
+    )
   })
 
   it("lists Download my data and Change profile picture while files are on", async () => {

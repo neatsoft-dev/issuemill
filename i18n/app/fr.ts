@@ -1725,9 +1725,9 @@ export default {
   "ProfileAccount.pendingEmail": "La nouvelle adresse <email>{email}</email> attend son code.",
   "ProfileExport.asking": "Demande en cours…",
   "ProfileExport.never":
-    "Un fichier ZIP contenant votre profil, vos groupes et vos notes aux formats JSON et CSV. Cela prend quelques minutes, et nous vous enverrons un e-mail quand il sera prêt.",
+    "Le ZIP contient votre profil, la liste des groupes dont vous faites partie, vos notes, vos questions dans le chat et vos réponses dans « Vous attend » sous forme de fichiers JSON et CSV. Nous vous préviendrons dès qu’il sera prêt.",
   "ProfileExport.neverPlain":
-    "Un fichier ZIP contenant votre profil et vos groupes aux formats JSON et CSV. Cela prend quelques minutes, et nous vous enverrons un e-mail quand il sera prêt.",
+    "Le ZIP contient votre profil, la liste des groupes dont vous faites partie, vos questions dans le chat et vos réponses dans « Vous attend » sous forme de fichiers JSON et CSV. Nous vous préviendrons dès qu’il sera prêt.",
   "ProfileExport.download": "Télécharger mes données",
   "ProfileExport.preparing":
     "Préparation de votre fichier. Nous vous enverrons un e-mail et une notification quand il sera prêt.",
@@ -2209,8 +2209,8 @@ export default {
   "Search.openNotifications": "Ouvrir les notifications",
   "Search.openProfile": "Ouvrir le profil",
   "Search.downloadData": "Télécharger mes données",
-  "Search.downloadDetail": "Un fichier ZIP de votre profil, de vos groupes et de vos notes",
-  "Search.downloadDetailPlain": "Un fichier ZIP de votre profil et de vos groupes",
+  "Search.downloadDetail": "Un ZIP avec les données de votre compte, vos notes et votre activité",
+  "Search.downloadDetailPlain": "Un ZIP avec les données de votre compte et votre activité",
   "Search.changePicture": "Changer de photo de profil",
   "Search.turnOffTwoFactor": "Désactiver la double authentification",
   "Search.feedback": "Envoyer un avis",
