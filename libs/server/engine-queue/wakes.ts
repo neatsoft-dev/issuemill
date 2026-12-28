@@ -255,7 +255,8 @@ export async function tokenOf(host: ConditionHost): Promise<string | null> {
  * What Woodpecker's API answers at `path`, `null` on a non-2xx answer except a late cancel.
  * The token goes nowhere but the `Authorization` header to the installation's Woodpecker.
  * Throws without one
- * ({@link tokenOf} gives no token then), on a network error, a timeout after {@link CI_TIMEOUT_MS},
+ * ({@link tokenOf} gives no token then), on a network error, a timeout after `ms`
+ * ({@link CI_TIMEOUT_MS} by default),
  * a redirect, an answer over {@link ANSWER_MAX_BYTES} or one that is no JSON.
  */
 export async function woodpecker(
@@ -264,6 +265,7 @@ export async function woodpecker(
   path: string,
   method = `GET`,
   body?: string,
+  ms = CI_TIMEOUT_MS,
 ): Promise<unknown> {
   const origin = install().woodpeckerUrl
   if (!origin) throw new Error(`no Woodpecker is set (ENGINE_WOODPECKER_URL)`)
@@ -275,7 +277,7 @@ export async function woodpecker(
       ...(body ? { "Content-Type": `application/json` } : {}),
     },
     redirect: `error`,
-    signal: AbortSignal.timeout(CI_TIMEOUT_MS),
+    signal: AbortSignal.timeout(ms),
   })
   if (!response.ok) {
     await response.body?.cancel()

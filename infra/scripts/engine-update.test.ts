@@ -14,6 +14,7 @@ import {
   exitCode,
   type Facts,
   HOLD_MS,
+  LAUNCH_MS,
   MAX_FAILURES,
   NOTHING_DEPLOYED,
   PERMISSIONS,
@@ -2058,6 +2059,32 @@ Deno.test(`#2580 a new tip during the browser run cannot replace the tested comm
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
   await updatePass(deps)
   expect(starts).toHaveLength(1)
+})
+
+Deno.test(`a browser run that takes long to start is still recorded and released`, async () => {
+  const { deps, ran, starts } = candidate(passed)
+  const limits = new Map<AbortSignal, number>()
+  const timeout = AbortSignal.timeout
+  AbortSignal.timeout = (ms) => {
+    const signal = timeout(ms)
+    limits.set(signal, ms)
+    return signal
+  }
+  const fetch = deps.ci.fetch
+  let launch = 0
+  deps.ci.fetch = (url, init) => {
+    if (init?.method === `POST`) launch = limits.get(init.signal!) ?? 0
+    return fetch(url, init)
+  }
+  try {
+    await updatePass(deps)
+  } finally {
+    AbortSignal.timeout = timeout
+  }
+  expect(starts).toEqual([`main`])
+  expect(launch).toBe(LAUNCH_MS)
+  expect(LAUNCH_MS).toBeGreaterThanOrEqual(60_000)
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
 })
 
 Deno.test(`#2580 no missing, killed, stale, skipped or failed browser result deploys`, async () => {

@@ -125,6 +125,13 @@ export const HOLD_MS = 60 * 60_000
 export const REPEAT_MS = 24 * 60 * 60_000
 
 /**
+ * How long Woodpecker may take to answer the start of the browser run. It reads and compiles every
+ * workflow before it answers, which took over 5 s on 2026-12-28: the run started, but the pass gave
+ * up, never recorded it and so never released.
+ */
+export const LAUNCH_MS = 120_000
+
+/**
  * What the state file records. `held` is the skip reason that holds now, since when deploys have
  * been held for any reason that is not quiet, and when its last push went out; `held` and
  * `pushedAt` are optional, so a file written before them still reads as is. `unsent` is the urgent
@@ -934,7 +941,9 @@ export async function releaseTarget(
         gate.hour = hour
         await save()
         const body = JSON.stringify({ branch: `main` })
-        const run = Manual(await woodpecker(ci, token, `repos/${repo.id}/pipelines`, `POST`, body))
+        const run = Manual(
+          await woodpecker(ci, token, `repos/${repo.id}/pipelines`, `POST`, body, LAUNCH_MS),
+        )
         if (run instanceof type.errors || run.commit !== commit) {
           throw new Error(`browser run missing or main moved before launch`)
         }
