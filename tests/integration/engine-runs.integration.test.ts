@@ -1,5 +1,5 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { readInstall, setInstall } from "@server/engine-settings/install.ts"
+import { readInstall, setInstall, setPause } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -91,7 +91,6 @@ import {
   Provider,
   RunMode,
 } from "@domain/engine"
-import { setPause } from "@server/engine-settings/pause.ts"
 import { announceEngineChange, ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"

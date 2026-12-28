@@ -4,7 +4,7 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { publishTimeZone, recordTimeZone, setInstall } from "@server/engine-settings/install.ts"
+import { publishTimeZone, recordTimeZone, setInstall } from "@server/engine-settings/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 

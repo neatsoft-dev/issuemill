@@ -7,7 +7,7 @@
  * @module
  */
 import { basename, dirname, join } from "@std/path"
-import { checkoutOf, install, ownerRepo } from "@server/engine-settings/install.ts"
+import { checkoutOf, install, ownerRepo } from "@server/engine-settings/+lib.ts"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import {
   inScratchTree,

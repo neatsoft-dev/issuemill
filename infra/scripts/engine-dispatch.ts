@@ -111,7 +111,7 @@ import {
 } from "../../libs/server/engine-runs/+lib.ts"
 import { pushDueAsks } from "../../libs/server/engine-asks/+lib.ts"
 import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/+lib.ts"
-import { install, warnOwnerCasing } from "../../libs/server/engine-settings/install.ts"
+import { install, warnOwnerCasing } from "../../libs/server/engine-settings/+lib.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import {
   hostAccountFiles,

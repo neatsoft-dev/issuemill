@@ -1,6 +1,6 @@
 import type { EngineRunPage } from "@domain/engine"
 import { cutRow, issueScope, type ProjectGroupIds } from "@server/engine-overview/project-scope.ts"
-import type { GroupScope } from "@server/engine-settings/groups.ts"
+import type { GroupScope } from "@server/engine-settings/+lib.ts"
 
 /**
  * `page`, a run's page read whole, as a reader of `scope` who sees the run may see it, by `groups`

@@ -13,8 +13,7 @@ import { type Decision, failedJob, readRunResult, type RunMode } from "@domain/e
 import { allRuns } from "./runs.ts"
 import { leadingEvents, MAX_TEXT, TIMELINE, timelineDetail } from "@server/engine-run/+lib.ts"
 import type { RunEventKind, RunTextOwner } from "@server/engine-runs/+lib.ts"
-import { codeProject, engineTimeZone } from "@server/engine-settings/install.ts"
-import type { RunOwner } from "@server/engine-settings/groups.ts"
+import { codeProject, engineTimeZone, type RunOwner } from "@server/engine-settings/+lib.ts"
 
 const text = (value: string | null | undefined) => value?.trim() ? value : null
 

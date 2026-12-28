@@ -14,7 +14,7 @@
 import { type EnvReader, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { isHexKey } from "@spy4x/server/crypto"
 import { ntfyHost } from "../../libs/server/engine-pushes/+lib.ts"
-import { readWoodpeckerUrl } from "../../libs/server/engine-settings/install.ts"
+import { readWoodpeckerUrl } from "../../libs/server/engine-settings/+lib.ts"
 import { hostReadAccounts } from "./engine-run.ts"
 
 /** The host of a valid `ENGINE_WOODPECKER_URL`, with its port when it names one; else `null`. */

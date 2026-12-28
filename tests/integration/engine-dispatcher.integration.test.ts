@@ -105,7 +105,7 @@ import {
   onAccount,
   otherGroup,
 } from "./engine-groups.ts"
-import { readGroupHolds } from "@server/engine-settings/groups.ts"
+import { readGroupHolds } from "@server/engine-settings/+lib.ts"
 
 /**
  * The dispatcher (docs/queue-dispatch.md, "When a pass runs") on a real Postgres with the mirror's

@@ -15,18 +15,18 @@ import {
 } from "@domain/engine"
 import type { UserRole } from "@domain/identity"
 import { readProjectReview } from "@server/engine-review/+lib.ts"
-import { readOfferedAccounts } from "@server/engine-settings/account.ts"
-import { ownerRepo } from "@server/engine-settings/install.ts"
 import {
   type GroupScope,
   inScope,
+  ownerRepo,
   type ProjectGroup,
   readGroupChoices,
+  readOfferedAccounts,
   readProjectBinding,
   readProjectGroups,
   readRunAccount,
   readSelectedScope,
-} from "@server/engine-settings/groups.ts"
+} from "@server/engine-settings/+lib.ts"
 import { readBanner, readBannerDetail } from "./banner.ts"
 import { readDaily } from "./daily.ts"
 import { readKpis, readTodayMicros } from "./kpis.ts"

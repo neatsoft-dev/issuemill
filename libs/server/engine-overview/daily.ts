@@ -1,7 +1,7 @@
 import type postgres from "postgres"
 import { addDays, isoDateInTz, zonedDateTime } from "@spy4x/time/tz"
 import { DAILY_DAYS, type EngineDaily } from "@domain/engine"
-import { engineTimeZone, slugProject } from "@server/engine-settings/install.ts"
+import { engineTimeZone, slugProject } from "@server/engine-settings/+lib.ts"
 import { localDays } from "./days.ts"
 import { before, type Span } from "./since.ts"
 

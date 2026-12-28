@@ -27,7 +27,7 @@ import {
 } from "@server/engine-queue/+lib.ts"
 import { failureHold, limitHold } from "@domain/engine"
 import { recordPass } from "@server/engine-queue/store.ts"
-import { readPriorities } from "@server/engine-settings/priorities.ts"
+import { readPriorities } from "@server/engine-settings/+lib.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"

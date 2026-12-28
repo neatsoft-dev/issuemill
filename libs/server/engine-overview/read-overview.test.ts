@@ -11,7 +11,7 @@ import type {
   Standstill,
   WaitingRow,
 } from "@domain/engine"
-import type { ProjectGroup } from "@server/engine-settings/groups.ts"
+import type { ProjectGroup } from "@server/engine-settings/+lib.ts"
 import { scopedOverview, scopedPage, withoutEndedPause } from "./read-overview.ts"
 
 const NOW = `2026-11-11T22:00:00.000Z`

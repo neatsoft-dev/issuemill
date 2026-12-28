@@ -18,7 +18,7 @@ import { log } from "@api/services/log.ts"
 import { serve } from "@spy4x/platform/server/serve"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import { exitProcess, processEnv } from "@spy4x/platform/server/process"
-import { startTimeZone } from "@server/engine-settings/install.ts"
+import { startTimeZone } from "@server/engine-settings/+lib.ts"
 import { apiListenAddress, runApi } from "./start.ts"
 
 await startTimeZone(sql)

@@ -52,7 +52,7 @@ import {
   type RunFilesPort,
   systemdRunner,
 } from "../../libs/server/engine-runs/+lib.ts"
-import { install } from "../../libs/server/engine-settings/install.ts"
+import { install } from "../../libs/server/engine-settings/+lib.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 
 /** The checkout this script runs from. */

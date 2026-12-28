@@ -9,7 +9,7 @@
 import type postgres from "postgres"
 import type { FileSystemPort } from "@spy4x/platform/server"
 import { RepositoryName } from "@domain/engine"
-import { install, ownerRepo } from "@server/engine-settings/install.ts"
+import { install, ownerRepo } from "@server/engine-settings/+lib.ts"
 
 /** What the scan reads: one folder level, and a file's text (`null` when it is absent). */
 export type CheckoutFiles = Pick<FileSystemPort, `exists` | `readDir` | `readText`>

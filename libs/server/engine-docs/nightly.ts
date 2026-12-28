@@ -15,7 +15,7 @@ import { gatePassedHead } from "@server/engine-queue/gate-sweep.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
 import { DOCS_AGENT, issueHeader } from "@server/engine-queue/issue-origin.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
-import { install } from "@server/engine-settings/install.ts"
+import { install } from "@server/engine-settings/+lib.ts"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { type CommandAnswer, type ReviewDeps, tellOwner } from "@server/engine-review/review.ts"
 import {

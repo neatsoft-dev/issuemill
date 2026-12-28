@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { type DryRunDeps, dryRunEnv, PERMISSIONS, reviewEnv, siteHost } from "./engine-review.ts"
 import { pushCommand } from "../../libs/server/engine-review/+lib.ts"
-import type { RunAccount } from "../../libs/server/engine-settings/groups.ts"
+import type { RunAccount } from "../../libs/server/engine-settings/+lib.ts"
 import type { SignInReading } from "../../libs/server/engine-runs/+lib.ts"
 import { Provider } from "../../libs/domain/engine/provider.ts"
 

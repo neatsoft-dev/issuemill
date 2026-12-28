@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { CEILING_SET_EVENT } from "@domain/engine"
-import { main, NO_BUDGET, sqlSettingsStore } from "@server/engine-settings/cli.ts"
+import { main, NO_BUDGET, sqlSettingsStore } from "@server/engine-settings/+lib.ts"
 import { checkRules, usageStore } from "@server/engine-queue/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 

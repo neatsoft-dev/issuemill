@@ -1,7 +1,7 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { Exec } from "@server/engine-queue/+lib.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { readMergeWaits } from "./merge-waits.ts"
 
 const HEAD = `a`.repeat(40)

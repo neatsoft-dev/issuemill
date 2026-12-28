@@ -19,7 +19,7 @@ import {
   runTarget,
   type StartInput,
 } from "@server/engine-runs/+lib.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"

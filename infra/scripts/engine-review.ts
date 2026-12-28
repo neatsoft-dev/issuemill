@@ -43,8 +43,11 @@ import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { claudeCommand, noSignIn } from "../../libs/domain/engine/account.ts"
 import { Provider, runPlacement } from "../../libs/domain/engine/provider.ts"
 import { RunMode } from "../../libs/domain/engine/run-mode.ts"
-import { readAccountProvider } from "../../libs/server/engine-settings/account.ts"
-import { readRunAccount, type RunAccount } from "../../libs/server/engine-settings/groups.ts"
+import {
+  readAccountProvider,
+  readRunAccount,
+  type RunAccount,
+} from "../../libs/server/engine-settings/+lib.ts"
 import type postgres from "postgres"
 
 /** The `engine:review` task's permissions; `engine-review.test.ts` holds the task to them. */

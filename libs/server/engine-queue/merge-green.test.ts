@@ -1,5 +1,5 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
 import { groupLimitStop } from "@domain/engine"
 import type { CheckoutPorts } from "./close-out.ts"

@@ -1,7 +1,7 @@
 import { expect } from "@std/expect"
 import type { CommandSpawner, SpawnOptions } from "@spy4x/platform/server/run-command"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { join } from "@std/path"
 import { clearScratchTrees } from "./scratch-leftovers.ts"
 import {

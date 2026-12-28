@@ -22,7 +22,7 @@ import {
 } from "@domain/engine"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { MAX_TEXT, parseReport } from "@server/engine-run/+lib.ts"
-import type { GroupScope, RunOwner } from "@server/engine-settings/groups.ts"
+import type { GroupScope, RunOwner } from "@server/engine-settings/+lib.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "./run.ts"
 import { readRunTextScope, type RunTextOwner } from "./run-text.ts"
 

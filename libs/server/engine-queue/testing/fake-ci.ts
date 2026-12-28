@@ -5,7 +5,7 @@
  * @module
  */
 import type { FollowUpCause } from "@domain/engine"
-import { install } from "@server/engine-settings/install.ts"
+import { install } from "@server/engine-settings/+lib.ts"
 import type { CiPipelines, Pipeline, PipelineRef } from "../ci-flake.ts"
 import {
   type LeadRoom,

@@ -8,7 +8,7 @@ import { addLesson, closeKind, expireLessons } from "@server/engine-lessons/less
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readAdminOverview, readEngineOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
-import { readGroupScope } from "@server/engine-settings/groups.ts"
+import { readGroupScope } from "@server/engine-settings/+lib.ts"
 import { type CiWaits, type LessonRecord, timeLostRows } from "@server/engine-overview/time-lost.ts"
 import {
   ACROSS_FIXTURE,

@@ -11,7 +11,7 @@ import {
   readDigestPageFor,
   storeDigest,
 } from "@server/engine-report/+lib.ts"
-import { type GroupScope, readGroupScope } from "@server/engine-settings/groups.ts"
+import { type GroupScope, readGroupScope } from "@server/engine-settings/+lib.ts"
 import { FULL, NOW } from "@server/engine-report/testing/facts.ts"
 import { engineGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"

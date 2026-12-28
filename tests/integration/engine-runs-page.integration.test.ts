@@ -11,7 +11,7 @@ import {
 } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import { readRunList, readRunPage, runPage } from "@server/engine-overview/runs.ts"
-import { type GroupScope, readGroupScope } from "@server/engine-settings/groups.ts"
+import { type GroupScope, readGroupScope } from "@server/engine-settings/+lib.ts"
 import {
   accountInGroup,
   engineGroup,

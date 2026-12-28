@@ -2,13 +2,14 @@ import { expect } from "@std/expect"
 import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { CEILING_SET_EVENT, GROUP_LIMIT_SET_EVENT } from "@domain/engine"
-import { readCeiling } from "@server/engine-settings/ceiling.ts"
-import { readProjectChecks, setProjectChecks } from "@server/engine-settings/checks.ts"
 import {
   FIRST_CEILING,
   FIRST_GROUP_LIMIT_USD,
+  readCeiling,
+  readProjectChecks,
   setAccountGroup,
-} from "@server/engine-settings/groups.ts"
+  setProjectChecks,
+} from "@server/engine-settings/+lib.ts"
 import { engineGroup } from "./engine-groups.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 import { migratedSchema } from "./migrated-schema.ts"

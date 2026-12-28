@@ -5,7 +5,7 @@
  * @module
  */
 import type { EngineOverview } from "@domain/engine"
-import type { GroupScope } from "@server/engine-settings/groups.ts"
+import type { GroupScope } from "@server/engine-settings/+lib.ts"
 import { createFreshCache, type FreshCacheOptions } from "./fresh-cache.ts"
 import type { ProjectGroupIds } from "./project-scope.ts"
 

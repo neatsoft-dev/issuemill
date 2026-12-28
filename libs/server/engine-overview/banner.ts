@@ -1,7 +1,7 @@
 import type postgres from "postgres"
 import type { BannerFacts, OverviewBanner } from "@domain/engine"
 import { readPassActivePause } from "@server/engine-queue/+lib.ts"
-import { type GroupScope, readHeldGroups, readLimitsSum } from "@server/engine-settings/groups.ts"
+import { type GroupScope, readHeldGroups, readLimitsSum } from "@server/engine-settings/+lib.ts"
 import { isoTime } from "./days.ts"
 import { readRecentRuns } from "./runs.ts"
 

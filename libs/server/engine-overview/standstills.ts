@@ -13,7 +13,7 @@ import {
   type RedFix,
   STANDSTILL_PUSH_MS,
 } from "@server/engine-queue/+lib.ts"
-import { readProjectGroups } from "@server/engine-settings/groups.ts"
+import { readProjectGroups } from "@server/engine-settings/+lib.ts"
 
 /**
  * Reads the open stretches at least {@link STANDSTILL_PUSH_MS} old at `now`, oldest first, each

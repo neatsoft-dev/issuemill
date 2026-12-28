@@ -6,7 +6,7 @@
  * @module
  */
 import { failureHold, limitHold, noSignIn, pauseHold, signInHold } from "@domain/engine"
-import type { AccountPause } from "@server/engine-settings/account-pause.ts"
+import type { AccountPause } from "@server/engine-settings/+lib.ts"
 import type { Inputs } from "./mirror.ts"
 
 /** An account's hold row (`engine_account_holds`): its end, and whether failed leads set it. */

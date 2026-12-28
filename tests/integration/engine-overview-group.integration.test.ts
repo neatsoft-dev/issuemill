@@ -20,11 +20,7 @@ import {
   scopedPage,
   viewerOverview,
 } from "@server/engine-overview/read-overview.ts"
-import {
-  readGroupScope,
-  readHeldGroups,
-  readProjectGroups,
-} from "@server/engine-settings/groups.ts"
+import { readGroupScope, readHeldGroups, readProjectGroups } from "@server/engine-settings/+lib.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { FIXTURE_NOW, PROJECT_FIXTURE, spend } from "@server/engine-overview/testing/fixture.ts"

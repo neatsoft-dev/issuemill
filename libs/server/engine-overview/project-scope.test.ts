@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { LABEL_MAX, type WaitingRow } from "@domain/engine"
-import type { GroupScope } from "@server/engine-settings/groups.ts"
+import type { GroupScope } from "@server/engine-settings/+lib.ts"
 import { cutRow, HIDDEN_ISSUE as CUT, issueScope } from "./project-scope.ts"
 
 const G1 = `01900000-0000-7000-8000-000000000001`

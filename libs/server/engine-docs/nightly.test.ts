@@ -2,7 +2,7 @@ import { RunMode } from "@domain/engine"
 import { expect } from "@std/expect"
 import { PushKind } from "@server/engine-pushes/+lib.ts"
 import { RunStatus, type StartInput } from "@server/engine-runs/+lib.ts"
-import { install, setInstall } from "@server/engine-settings/install.ts"
+import { install, setInstall } from "@server/engine-settings/+lib.ts"
 import "@server/engine-settings/testing.ts"
 import {
   docsPass,

@@ -17,7 +17,7 @@ import {
   writeStderr,
 } from "@spy4x/platform/server/process"
 import { compareTables, compareViews } from "../../libs/server/engine-mirror/compare.ts"
-import { readTimeZone } from "../../libs/server/engine-settings/install.ts"
+import { readTimeZone } from "../../libs/server/engine-settings/+lib.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { engineSqlitePath, openEngineSqlite } from "./engine-mirror.ts"
 

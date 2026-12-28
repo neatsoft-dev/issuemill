@@ -15,7 +15,7 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { byDue, type Exec, GH_TIMEOUT_MS, Milestone } from "../../libs/server/engine-queue/+lib.ts"
 import { issueHeader } from "../../libs/server/engine-queue/issue-origin.ts"
-import { install } from "../../libs/server/engine-settings/install.ts"
+import { install } from "../../libs/server/engine-settings/+lib.ts"
 import { tmpParent } from "./engine-experiment.ts"
 import { REPO } from "../../libs/domain/engine/machine-names.ts"
 

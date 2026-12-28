@@ -16,8 +16,12 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { PLAN_ORDER_MAX } from "@server/engine-overview/plan-orders.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { RunStatus } from "@server/engine-runs/+lib.ts"
-import { type GroupScope, readGroupScope } from "@server/engine-settings/groups.ts"
-import { readPriorities, setPriorities } from "@server/engine-settings/priorities.ts"
+import {
+  type GroupScope,
+  readGroupScope,
+  readPriorities,
+  setPriorities,
+} from "@server/engine-settings/+lib.ts"
 import { engineCalls } from "./engine-calls.ts"
 import {
   accountInGroup,

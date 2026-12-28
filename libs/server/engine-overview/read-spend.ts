@@ -10,13 +10,14 @@ import { currentPeriod, PeriodUnit } from "@spy4x/time/period"
 import { addDays, isoDateInTz, zonedDateTime } from "@spy4x/time/tz"
 import { type EngineSpend, rangeDays } from "@domain/engine"
 import {
+  engineTimeZone,
   type GroupScope,
   inScope,
   readHeldGroups,
   readLimitsSum,
   readProjectGroups,
-} from "@server/engine-settings/groups.ts"
-import { engineTimeZone, slugProject } from "@server/engine-settings/install.ts"
+  slugProject,
+} from "@server/engine-settings/+lib.ts"
 import { readLastImport } from "./banner.ts"
 import { projectDailySeries, readDailyIn, readSessionSpend } from "./daily.ts"
 import { localDayBounds, localDays } from "./days.ts"

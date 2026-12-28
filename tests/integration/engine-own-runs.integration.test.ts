@@ -38,7 +38,7 @@ import { issue } from "@server/engine-queue/testing/sample.ts"
 import { RunEventKind, RunStatus, start } from "@server/engine-runs/+lib.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
-import { readGroupHolds } from "@server/engine-settings/groups.ts"
+import { readGroupHolds } from "@server/engine-settings/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
 

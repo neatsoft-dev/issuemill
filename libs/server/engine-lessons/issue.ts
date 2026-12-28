@@ -13,7 +13,7 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { issueHeader } from "@server/engine-queue/issue-origin.ts"
 import { GATE_MARKER } from "@server/engine-queue/refs.ts"
-import { ownerRepo } from "@server/engine-settings/install.ts"
+import { ownerRepo } from "@server/engine-settings/+lib.ts"
 
 /** What the command needs from the machine. */
 export interface IssueCliDeps {

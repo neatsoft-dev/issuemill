@@ -15,7 +15,7 @@ import {
   readHeldGroups,
   readLimitsSum,
   readProjectGroups,
-} from "@server/engine-settings/groups.ts"
+} from "@server/engine-settings/+lib.ts"
 import { readBanner } from "@server/engine-overview/banner.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import { engineCalls } from "./engine-calls.ts"

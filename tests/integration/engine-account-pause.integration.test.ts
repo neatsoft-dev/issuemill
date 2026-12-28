@@ -18,7 +18,7 @@ import {
   readAccountPauses,
   readGroupAccountPauses,
   setAccountPause,
-} from "@server/engine-settings/account-pause.ts"
+} from "@server/engine-settings/+lib.ts"
 import { readAccountUsage } from "@server/engine-overview/accounts.ts"
 import { inScope } from "@domain/engine"
 import { hintsDuring } from "./engine-hints.ts"

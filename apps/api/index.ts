@@ -42,7 +42,7 @@ import {
   readGroupScope,
   readProjectGroups,
   readSelectedScope,
-} from "@server/engine-settings/groups.ts"
+} from "@server/engine-settings/+lib.ts"
 import { readEngineRun } from "@server/engine-run/+lib.ts"
 import { readDigestListFor, readDigestPageFor } from "@server/engine-report/+lib.ts"
 import {

@@ -6,7 +6,7 @@ import { PROJECT_REVIEW_SET_EVENT } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readProjectReviews } from "@server/engine-review/+lib.ts"
-import { setProjectReview } from "@server/engine-settings/review.ts"
+import { setProjectReview } from "@server/engine-settings/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**

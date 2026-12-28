@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import "@server/engine-settings/testing.ts"
-import { recordTimeZone } from "@server/engine-settings/install.ts"
+import { recordTimeZone } from "@server/engine-settings/+lib.ts"
 
 /**
  * The migrations as production applies them: every `.sql` file in the folder, in file-name order.

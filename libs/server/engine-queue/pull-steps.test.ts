@@ -1,7 +1,7 @@
 import { expect } from "@std/expect"
 import { FakeTime } from "@std/testing/time"
 import type postgres from "postgres"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { type Pipeline, RedKind } from "./ci-flake.ts"
 import { ghCli, type GitHub, type MainCommit } from "./github.ts"

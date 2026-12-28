@@ -29,7 +29,7 @@ import {
   WAITING_PR_FIELDS,
   woodpeckerHooksJq,
 } from "../github.ts"
-import { install } from "@server/engine-settings/install.ts"
+import { install } from "@server/engine-settings/+lib.ts"
 
 /**
  * The id the fake answers for the repository GitHub names `current` now: the same for every name

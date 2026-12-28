@@ -9,7 +9,6 @@ import { UserRole } from "@domain/identity"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readEngineProject } from "@server/engine-overview/read-overview.ts"
-import { setProjectAccount } from "@server/engine-settings/account.ts"
 import {
   type GroupScope,
   readGroupChoices,
@@ -17,8 +16,9 @@ import {
   readRunAccount,
   readSelectedScope,
   setAccountGroup,
+  setProjectAccount,
   setProjectGroup,
-} from "@server/engine-settings/groups.ts"
+} from "@server/engine-settings/+lib.ts"
 import { engineCalls } from "./engine-calls.ts"
 import {
   accountInGroup,

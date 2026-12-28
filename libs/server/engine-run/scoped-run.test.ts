@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { type EngineRunPage, LABEL_MAX, RunMode, type WaitingRow } from "@domain/engine"
-import type { GroupScope } from "@server/engine-settings/groups.ts"
+import type { GroupScope } from "@server/engine-settings/+lib.ts"
 import { leadingEvents } from "./read-run.ts"
 import { scopedRun } from "./scoped-run.ts"
 

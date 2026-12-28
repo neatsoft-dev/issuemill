@@ -14,7 +14,7 @@ import {
   RunStatus,
 } from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
-import { type GroupScope, readGroupScope } from "@server/engine-settings/groups.ts"
+import { type GroupScope, readGroupScope } from "@server/engine-settings/+lib.ts"
 import { accountInGroup, engineGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
