@@ -264,13 +264,17 @@ export function mergeCandidates(
   const names = ({ pr, listedAs }: GatePassed, { merges }: Pick<QueueItem, `merges`>) =>
     merges?.some((merge) => underRepo(merge.pr, repoOf(pr), listedAs) === pr) ?? false
   const waitsOn = (
-    { pr, item, listedAs }: GatePassed,
+    pr: GatePassed,
     { waitsOn }: Pick<QueueItem, `waitsOn`>,
-  ) =>
-    waitsOn.some((ref) => {
-      const named = underRepo(ref, repoOf(pr), listedAs)
-      return named === pr || named === item
+  ) => {
+    const repo = repoOf(pr.pr)
+    const direct = new Set(waitsOn.map((ref) => underRepo(ref, repo, pr.listedAs)))
+    if (direct.has(pr.pr) || direct.has(pr.item)) return true
+    return direct.size > 0 && rows.some((row) => {
+      const issue = underRepo(row.issue, repo, pr.listedAs)
+      return repoOf(issue) === repo && direct.has(issue) && names(pr, row)
     })
+  }
   const builtFor = (pr: GatePassed) => rows.find((row) => names(pr, row))?.issue ?? null
   return found
     .filter(({ item }) => live.has(projectOf(item)))

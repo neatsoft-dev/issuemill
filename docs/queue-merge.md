@@ -214,7 +214,9 @@ its own `tick_red_mains` row
 ([below](queue-main.md#a-red-main-of-a-live-project)). A PR counts as the fix when its own item is the fix issue,
 when it closes the fix issue among several issues of its repository, or when the fix issue's stored
 merge entries name it, since one PR can fix both its own issue and the
-red main, or when the fix issue waits on it (`waits_on`). A run that found an existing PR fixing
+red main, or when the fix issue waits directly on the PR or its item (`waits_on`). A direct wait
+on a same-repository issue whose merge entries name the PR also counts, even if the PR closes
+nothing. The engine never follows a second wait. A run that found an existing PR fixing
 main ends Waiting on that PR, and holding the PR for the red main would deadlock. The merge
 passes `--match-head-commit`, so GitHub refuses it when a push
 lands after the read. Every outcome is one `merge-green:` log line, and a failed title edit or merge

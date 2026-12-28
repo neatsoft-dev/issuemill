@@ -533,6 +533,57 @@ Deno.test(`a PR built for the issue the fix issue waits on fixes the red main`, 
   ).toBe(true)
 })
 
+for (
+  const [name, wait, issue, stored, fixes] of [
+    [`direct wait`, found.item, found.item, PR, true],
+    [`renamed repository`, `acme/new#1`, found.item, `acme/new#5`, true],
+    [`different PR`, found.item, found.item, `${REPO}#8`, false],
+    [`missing entry`, found.item, found.item, null, false],
+    [`unrelated wait`, `${REPO}#7`, found.item, PR, false],
+    [`cross-repository wait`, `acme/other#1`, `acme/other#1`, PR, false],
+  ] as const
+) {
+  Deno.test(`#2762 stored PR without closing references: ${name}`, () => {
+    const pr = { ...found, item: PR, listedAs: `acme/new` }
+    const items = [
+      { issue: FIX, merges: null, waitsOn: [wait] },
+      { issue, merges: stored ? [{ pr: stored, head: HEAD }] : null, waitsOn: [] },
+    ]
+    const own = [{ repo: REPO, pipeline: 9, issue: FIX }]
+    const rules = new Map([[`rostok`, WOODPECKER_RULE]])
+    const [match] = mergeCandidates([pr], inputs(), LIVE, [], items, own, rules)
+    expect(match.fixesRedMain).toBe(fixes)
+    const main = { commits: redMain() }
+    const green = { statusCheckRollup: fullGreen }
+    expect(verdict(match, view(green), main).act).toBe(fixes ? MergeAct.Merge : MergeAct.Hold)
+    expect(verdict(match, view({ ...green, comments: [] }), main).act).toBe(MergeAct.Hold)
+    expect(verdict(match, view(), main).act).toBe(MergeAct.Hold)
+  })
+}
+
+Deno.test(`#2762 a later direct match preserves the first builtFor and ignores indirect waits`, () => {
+  const pr = { ...found, item: PR, title: `Fixes ${FIX}` }
+  const own = [{ repo: REPO, pipeline: 9, issue: FIX }]
+  const merges = [{ pr: PR, head: HEAD }]
+  const items = [
+    { issue: found.item, merges, waitsOn: [] },
+    { issue: `${REPO}#2`, merges, waitsOn: [] },
+    { issue: `${REPO}#3`, merges: null, waitsOn: [found.item] },
+  ]
+  const match = (waitsOn: string[]) =>
+    mergeCandidates(
+      [pr],
+      inputs(),
+      LIVE,
+      [],
+      [...items, { issue: FIX, merges: null, waitsOn }],
+      own,
+    )[0]
+  expect(match([]).fixesRedMain).toBe(false)
+  expect(match([`${REPO}#3`]).fixesRedMain).toBe(false)
+  expect(match([`${REPO}#2`])).toMatchObject({ fixesRedMain: true, builtFor: found.item })
+})
+
 Deno.test(`a PR another item found first still fixes the red main when the fix issue's merges name it`, () => {
   const own = [{ repo: REPO, pipeline: 9, issue: `acme/rostok#2` }]
   const items = [
