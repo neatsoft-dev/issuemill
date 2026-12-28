@@ -23,9 +23,13 @@ if [ -z "${RUNTIMES_SMOKE_COPY:-}" ]; then
   trap 'trap "" INT TERM; exit 143' TERM
   git ls-files -z --cached --others --exclude-standard |
     tar --null --ignore-failed-read -T - -cf - | tar -xf - -C "$COPY"
-  # The checkout's node_modules go in whole (not hard-linked or linked: the builds may write inside
-  # them, and other steps read the checkout's), so the install below extracts no npm package again.
-  if [ -d node_modules ]; then cp -a node_modules "$COPY"/; fi
+  # Copy dependencies so builds can write without changing the checkout. List paths separately:
+  # when Deno removes its poll file, recursive tar fails on the changed parent directory.
+  if [ -d node_modules ]; then
+    find node_modules -path node_modules/.deno/.deno.lock.poll -prune -o -print0 |
+      tar --no-recursion --null -T - -cf - |
+      tar -xf - -C "$COPY"
+  fi
   cd "$COPY"
   # It still verifies node_modules against the lock and fetches the JSR modules. A dropped
   # connection failed two nightly runs in a row, so it gets three tries.

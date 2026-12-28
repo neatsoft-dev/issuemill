@@ -1,7 +1,6 @@
 /// <reference lib="deno.ns" />
 /**
- * Runs `tests/runtimes/smoke.sh` against fake `deno`, `node`, `curl`, `openssl` and `sleep`: a
- * failed run prints the whole log of the process that failed, and a passing run prints no log.
+ * Runs `tests/runtimes/smoke.sh` against fake tools to check the checkout copy and process logs.
  */
 
 import { expect } from "@std/expect"
@@ -14,7 +13,40 @@ const LINES = 60
 // Each fake reads its case from the environment. `$FAKE` is the folder of the run, and
 // `$FAKE/current` names the process the script is waiting for.
 const FAKES = {
+  git: `set -e
+mkdir -p tests/runtimes
+echo 'echo runtime started' >tests/runtimes/smoke.sh
+if [ "$COPY_CASE" != missing ]; then
+  mkdir -p node_modules/.deno/pkg/node_modules/.deno
+  echo original >node_modules/.deno/pkg/node_modules/.deno/.deno.lock.poll
+  ln -s .deno/pkg node_modules/pkg
+  touch node_modules/.deno/.deno.lock.poll
+  # Force an archive checkpoint while recursive tar is still inside .deno.
+  truncate -s 32K node_modules/.deno/pkg/data
+fi
+printf 'tests/runtimes/smoke.sh\\0'`,
+  tar: `[ -z "$IN_TAR" ] || exit 99
+export IN_TAR=1
+if [[ "$*" == *-cf* && "$*" != *--ignore-failed-read* ]]; then
+  case "$COPY_CASE" in
+    vanished) set -- "$@" --checkpoint=1 --checkpoint-action='exec=
+      if [ "$TAR_CHECKPOINT" = 1 ]; then
+        unlink node_modules/.deno/.deno.lock.poll && echo vanished >&2
+      fi' ;;
+    error) set -- "$@" node_modules/missing ;;
+  esac
+fi
+exec "$REAL_TAR" "$@"`,
   deno: `case "$*" in
+  "install --frozen")
+    echo installing
+    [ -d node_modules ] || exit 0
+    [ ! -e node_modules/.deno/.deno.lock.poll ] || echo "copied poll"
+    [ ! -L node_modules/pkg ] || echo "link preserved"
+    file=node_modules/pkg/node_modules/.deno/.deno.lock.poll
+    cat "$file"
+    echo changed >"$file" || exit 1
+    echo "source: $(cat "$FAKE/$file")" ;;
   *"stack-database.ts create"*) echo template_runtimes_fake ;;
   "task vapid-key:create") echo '{}' >infra/configs/vapid.json ;;
   *"check.ts api"*) [ "$FAIL_CHECK" != api ] && echo worker >"$FAKE/current" ;;
@@ -54,6 +86,7 @@ done`,
 }
 
 interface Case {
+  copy?: `present` | `vanished` | `missing` | `error`
   /** The process that ends after writing its log. */
   exits?: string
   /** The process that stays alive and never gets ready. */
@@ -63,7 +96,7 @@ interface Case {
 }
 
 /** Runs the script on Node only and returns its exit code and output lines. */
-async function smoke({ exits = ``, silent = ``, failCheck = `` }: Case) {
+async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
   const dir = await Deno.makeTempDir({
     dir: fromFileUrl(new URL(`.`, import.meta.url)),
     prefix: `.scratch-`,
@@ -79,14 +112,15 @@ async function smoke({ exits = ``, silent = ``, failCheck = `` }: Case) {
     const result = await new Deno.Command(`bash`, {
       args: [
         `-c`,
-        `REAL_SLEEP=$(command -v sleep) PATH="$1:$PATH" exec timeout 60 bash "$2" 2>&1`,
+        `REAL_TAR=$(command -v tar) REAL_SLEEP=$(command -v sleep) PATH="$1:$PATH" exec timeout 60 bash "$2" 2>&1`,
         `_`,
         `${dir}/bin`,
         SCRIPT,
       ],
       cwd: dir,
       env: {
-        RUNTIMES_SMOKE_COPY: `1`,
+        RUNTIMES_SMOKE_COPY: copy ? `` : `1`,
+        COPY_CASE: copy ?? ``,
         RUNTIMES: `node`,
         API_PORT: `8000`,
         MPA_PORT: `8001`,
@@ -115,6 +149,33 @@ async function smoke({ exits = ``, silent = ``, failCheck = `` }: Case) {
     await Deno.remove(dir, { recursive: true })
   }
 }
+
+for (const copy of [`present`, `vanished`] as const) {
+  Deno.test(`runtime copy isolates dependencies with Deno's poll file ${copy}`, async () => {
+    const { code, lines } = await smoke({ copy })
+    if (copy === `vanished`) expect(lines).toContain(`vanished`)
+    expect(code, lines.join(`\n`)).toBe(0)
+    expect(lines).not.toContain(`copied poll`)
+    expect(lines).toContain(`link preserved`)
+    expect(lines).toContain(`original`)
+    expect(lines).toContain(`source: original`)
+    expect(lines).toContain(`runtime started`)
+  })
+}
+
+Deno.test(`runtime copy installs when node_modules is missing`, async () => {
+  const { code, lines } = await smoke({ copy: `missing` })
+  expect(code, lines.join(`\n`)).toBe(0)
+  expect(lines).toContain(`installing`)
+  expect(lines).toContain(`runtime started`)
+})
+
+Deno.test(`runtime copy stops before install on a dependency read error`, async () => {
+  const { code, lines } = await smoke({ copy: `error` })
+  expect(code, lines.join(`\n`)).not.toBe(0)
+  expect(lines.join(`\n`)).toContain(`node_modules/missing`)
+  expect(lines).not.toContain(`installing`)
+})
 
 const FAILURES: (Case & { title: string; log: string; reason?: string })[] = [
   {
