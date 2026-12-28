@@ -37,8 +37,6 @@ export {
   readyAnswers,
 } from "./answered.ts"
 export { PLAN_NAME_PREFIX, PLAN_RELATIONS_MAX } from "./apply-plan.ts"
-export { batchStore } from "./auto-batch.ts"
-export { prepareBatch } from "./batch.ts"
 export { type Rows } from "./build.ts"
 export { fromOldQueue } from "./carry-over.ts"
 export { type CiPipelines, hostCiPipelines } from "./ci-flake.ts"
@@ -53,7 +51,6 @@ export {
 } from "./deploy-marker.ts"
 export { designGate, readDesignState, reopenRefused } from "./design-approval.ts"
 export {
-  batchSessions,
   dispatch,
   type DispatcherDeps,
   mergeStep,
@@ -63,7 +60,7 @@ export {
 } from "./dispatcher.ts"
 export { main as factsCli, parseFacts } from "./facts.ts"
 export { DiagnosticError } from "./failure.ts"
-export { gatePassedAt, isBatch, sweepGates } from "./gate-sweep.ts"
+export { gatePassedAt, requiresMergeCommit, sweepGates } from "./gate-sweep.ts"
 export {
   Actor,
   type Exec,

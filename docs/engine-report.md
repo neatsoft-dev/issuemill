@@ -166,8 +166,8 @@ Then, in this order, each section only when it has something:
    owner's, starts with `<!-- agent -->` and holds the `gate-passed` marker, as the
    [gate sweep](engine-queue.md) reads it. A pull request with no such comment before its merge is
    merged but has no wait, and the line says how many had one (`20 merged, 11 with a passed gate`,
-   or `none with a passed gate`). A batch pull request is not counted: its members are listed as
-   merged themselves. Only a comment among a pull request's last 100 is read. Under an hour a wait
+   or `none with a passed gate`). Each source pull request counts once. Only a comment among
+   a pull request's last 100 is read. Under an hour a wait
    prints in minutes, from there in hours. `gh` reads GitHub when the report is made; when it
    cannot within 60 seconds, or returns fewer results than it counted (a search returns at most
    1,000), the section says the merged pull requests could not be read.

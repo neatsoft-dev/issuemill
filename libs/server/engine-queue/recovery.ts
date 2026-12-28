@@ -3,14 +3,13 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { OTHER, RunMode, WORKSPACE } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
-import { BATCH_NAME } from "@server/engine-runs/lifecycle.ts"
 import { checkoutOf, codeProject, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
 import { refOfUrl, REVIEW_QUESTION, reviewFailure } from "@server/engine-waiting/classify.ts"
 import { recheckActions } from "./action-recheck.ts"
 import { type Canon, repoAliases } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
 import { hasOpenAsk, mayWorkOn } from "./owner-held.ts"
-import { gatePassedHead, isBatch, itemOf } from "./gate-sweep.ts"
+import { gatePassedHead, itemOf, requiresMergeCommit } from "./gate-sweep.ts"
 import type { startRoom } from "./dispatcher.ts"
 import { checkState, type GateView, type GitHub } from "./github.ts"
 import { blockerHold, type LeadRoom, LeadState, readLog, RedAct, redChecks } from "./merge-green.ts"
@@ -157,7 +156,7 @@ export async function recover(
       const head = view.headRefOid
       if (
         !mayWorkOn(view) || view.isDraft || view.isCrossRepository ||
-        isBatch(view.title, view.headRefName) || !/^[a-f0-9]{40}$/.test(head)
+        requiresMergeCommit(view.title, view.headRefName) || !/^[a-f0-9]{40}$/.test(head)
       ) continue
       const item = itemOf(pr, view)
       seen.add(item)
@@ -267,9 +266,9 @@ export async function recover(
     WHERE r.status IN (${RunStatus.Failed}, ${RunStatus.Timeout}, ${RunStatus.Budget}, ${RunStatus.Turns})
       AND r.ended_at >= ${new Date(at.getTime() - 7 * 86400_000)}
       AND r.name NOT LIKE 'diagnose %' AND r.cause IS DISTINCT FROM 'red-ci'
-      -- Only the batch lane can bind a reader result to the reviewed source heads.
+      -- Historical combined reviews have no individual issue to diagnose.
       AND NOT (r.mode = ${RunMode.Read} AND r.issue IS NULL
-        AND r.name ~ ${BATCH_NAME.source})
+        AND r.name ~ '^batch (code|design) [0-9a-f]{40} [0-9a-f]{40}( files)?$')
       -- The nightly docs job repeats its own failed runs.
       AND NOT EXISTS (SELECT 1 FROM docs_runs WHERE id = r.id)
       AND NOT EXISTS (SELECT 1 FROM recovery_claims WHERE key = 'run:' || r.id)

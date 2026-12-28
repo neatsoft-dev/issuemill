@@ -13,10 +13,6 @@ import { readGroupHolds } from "@server/engine-settings/groups.ts"
 import type { Pusher } from "@server/engine-pushes/+lib.ts"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
 import type { CiPipelines } from "./ci-flake.ts"
-import { batchStore } from "./auto-batch.ts"
-import { batchGit } from "./batch-git.ts"
-import { batchReview } from "./batch-review.ts"
-import type { ScratchPorts } from "./scratch-tree.ts"
 import type { CheckoutPorts } from "./close-out.ts"
 import { runTick } from "./cli.ts"
 import { DiagnosticError, failureCategory } from "./failure.ts"
@@ -633,34 +629,6 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
 }
 
 /**
- * The merge chain starts one sweep at a time. Keep its session only while it or a publication
- * still holds locks. After a database restart a new reservation can use a fresh connection.
- */
-export function batchSessions<T extends { release(): void }>(
-  pool: { reserve(): Promise<T> },
-  publications: ReadonlyMap<string, Promise<void>>,
-) {
-  let current: T | undefined
-  let users = 0
-  return async () => {
-    const sql = current ??= await pool.reserve()
-    users++
-    const release = () => {
-      if (--users) return
-      current = undefined
-      sql.release()
-    }
-    return {
-      sql,
-      [Symbol.dispose]() {
-        if (publications.size) void Promise.allSettled(publications.values()).then(release)
-        else release()
-      },
-    }
-  }
-}
-
-/**
  * One pass: closes the runs whose unit died, so the tick can expire their claims (a failure is
  * logged and the pass goes on), then main of each live project (`live-red-main.ts`), so the tick and
  * the merges see a fresh red main, then a tick with
@@ -680,12 +648,8 @@ export function batchSessions<T extends { release(): void }>(
  */
 export async function startingPass(
   deps: TickDeps & {
-    batch?: {
-      reserve: ReturnType<typeof batchSessions<postgres.ReservedSql>>
-      scratch: ScratchPorts
-      publications: Map<string, Promise<void>>
-      deferred: Map<string, string>
-    }
+    mergeLocks?: Pick<postgres.Sql, `reserve`>
+    deferred?: Map<string, string>
     conflictHolds?: Map<string, ConflictHold>
     previousBases?: Map<string, string[]>
     updates?: Map<string, Promise<void>>
@@ -791,7 +755,7 @@ async function afterPass(
   tick: Awaited<ReturnType<typeof runTick>>,
   { deps, starter, starts, failed, log, ci, push, mergeMain, checkouts, bumps, signal }: AfterDeps,
 ): Promise<void> {
-  const { decisions, toMerge, unread, room, focus, hold } = tick
+  const { decisions, toMerge, room, focus, hold } = tick
   const stopped = stopping(signal, log)
   if (stopped(`the merges`)) return
   const running = async () => (await readRunningRows(deps.sql)).map(runningRunOf)
@@ -808,8 +772,7 @@ async function afterPass(
       signal,
     }, {
       room: slots,
-      unread,
-      batched: !!tick.sweptAt,
+      swept: !!tick.sweptAt,
     })
     if (deploying && tick.sweptAt) {
       await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`
@@ -849,17 +812,14 @@ type MergeParts = Pick<
 >
 
 /**
- * Merge on green over `toMerge`, with the ports of this host and the diagnoses read and saved. A
- * `batched` pass also runs the batches when the dispatcher has them. Answers whether the start
- * guard refused for a deploy.
+ * Merge on green over `toMerge`. Answers whether the start guard refused for a deploy.
  */
 async function mergePass(
   toMerge: readonly MergeCandidate[],
   { deps, starter, starts, log, ci, mergeMain, checkouts, signal }: MergeParts,
-  { room, unread, batched, only }: {
+  { room, swept, only }: {
     room: LeadRoom
-    unread: readonly string[]
-    batched: boolean
+    swept: boolean
     only?: string
   },
 ): Promise<boolean> {
@@ -904,32 +864,27 @@ async function mergePass(
     only,
   })
   const { ports } = recorded
-  if (deps.batch && checkouts && batched) {
-    using session = await deps.batch.reserve()
-    const lock = session.sql
-    await mergeGreen(toMerge, {
-      ...ports,
-      unread,
-      publications: deps.batch.publications,
-      deferred: deps.batch.deferred,
-      batches: {
-        ...batchStore(lock, deps.now),
-        git: batchGit(checkouts.exec, deps.batch.scratch, ci),
-        review: (project, plan, previous, poll) =>
-          batchReview(
-            deps.sql,
-            starts,
-            project,
-            plan.base,
-            plan.head,
-            previous,
-            checkouts.exec,
-            deps.scan,
-            plan.included,
-            poll,
-          ),
-      },
-    })
+  if (deps.mergeLocks && swept) {
+    const lock = await deps.mergeLocks.reserve()
+    try {
+      await mergeGreen(toMerge, {
+        ...ports,
+        deferred: deps.deferred,
+        async locked(repo, work) {
+          // Keep the same lock key as dispatchers still finishing a pass during the update.
+          const key = `queue-batch:${repo}`
+          const [row] = await lock`SELECT pg_try_advisory_lock(hashtextextended(${key},0)) AS won`
+          if (!row.won) return
+          try {
+            await work()
+          } finally {
+            await lock`SELECT pg_advisory_unlock(hashtextextended(${key},0))`
+          }
+        },
+      })
+    } finally {
+      lock.release()
+    }
   } else await mergeGreen(toMerge, ports)
   if (diagnosed) {
     await saveDiagnoses(deps.sql, diagnosed).catch((error) =>
@@ -984,8 +939,7 @@ export async function mergeStep(repo: string, at: StepDeps): Promise<void> {
   if (toMerge.length && !signal.aborted) {
     await mergePass(toMerge, { ...at, deps: { ...deps, github }, starts: at.starter }, {
       room: NO_ROOM,
-      unread: sweep.unread ?? [],
-      batched: true,
+      swept: true,
       only: repo,
     })
   }

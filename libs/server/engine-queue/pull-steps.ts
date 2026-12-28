@@ -9,7 +9,7 @@ import { withDeadline } from "@spy4x/server/healthcheck"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { canceledWip, type Pipeline, pipelineRef, type RedKind } from "./ci-flake.ts"
-import { gateOutdated, gatePassedHead, isBatch } from "./gate-sweep.ts"
+import { gateOutdated, gatePassedHead, requiresMergeCommit } from "./gate-sweep.ts"
 import { failureCategory } from "./failure.ts"
 import { checkState, type GitHub, type MainCommit, type MergeView, RED } from "./github.ts"
 import {
@@ -74,7 +74,8 @@ function seenOf(pull: MergeView | Snapshot) {
   const fresh = `baseRefName` in pull
   const comments = fresh ? pull.comments ?? [] : pull.comments.nodes
   const rollup = fresh ? pull.statusCheckRollup ?? [] : snapshotRollup(head, pull)?.checks ?? null
-  const held = isBatch(title, fresh ? pull.headRefName : ``) || author?.login !== install().owner ||
+  const held = requiresMergeCommit(title, fresh ? pull.headRefName : ``) ||
+    author?.login !== install().owner ||
     rollup?.some((check) => checkState(check) === `ACTION_REQUIRED`)
   return {
     read: fresh ? Read.Fresh : Read.Snapshot,

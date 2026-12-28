@@ -25,6 +25,7 @@ import {
   type MergeCandidate,
   mergeCandidates,
   mergeChecks,
+  type MergeDeps,
   mergeGreen,
   mergeRefused,
   MERGING_OFF,
@@ -41,7 +42,6 @@ import {
   verdict,
   WIP_TRIGGER_AFTER_MS,
 } from "./merge-green.ts"
-import type { BatchPorts, BatchState } from "./auto-batch.ts"
 import type { Pipeline } from "./ci-flake.ts"
 import { type MainMerge, MainMerged, type MergeMain, type MergeMainPull } from "./merge-main.ts"
 import { anotherRunWorks, type Decision, DecisionKind } from "./queue.ts"
@@ -133,6 +133,7 @@ const MERGING: CheckRule = { ...NO_RULE, merging: true }
 
 /** The rule of this repository: two Woodpecker checks by name. */
 const [CI, BROWSER] = [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`]
+const fullGreen = [CI, BROWSER].map((name) => ({ ...status(name), targetUrl: pipelineUrl(41) }))
 const WOODPECKER_RULE: CheckRule = { required: [CI, BROWSER], withoutCi: false, merging: true }
 
 /** A {@link candidate} of a project that lists its required checks. */
@@ -152,7 +153,7 @@ interface Fakes {
   merges?: FakeMergeMain
   conflictHolds?: Map<string, ConflictHold>
   diagnosed?: Map<string, Diagnosis>
-  batches?: BatchPorts
+  locked?: MergeDeps[`locked`]
   previousBases?: Map<string, string[]>
   /** The client kept across passes, as the dispatcher keeps it; a fresh one when absent. */
   github?: GitHub
@@ -191,7 +192,7 @@ async function run(
     mergeMain: merges.mergeMain,
     conflictHolds: fakes.conflictHolds,
     diagnosed: fakes.diagnosed,
-    batches: fakes.batches,
+    locked: fakes.locked,
     previousBases: fakes.previousBases,
     updates: fakes.updates,
     deferred: fakes.deferred,
@@ -1032,8 +1033,8 @@ for (const mergeable of [`UNKNOWN`, `SOMETHING_NEW`]) {
 // Rows 11 and 12: the title.
 
 Deno.test(`the fresh read holds a batch even after a title change`, () => {
-  held({ title: `[Batch] two fixes` }, `batches need a manual merge commit`)
-  held({ headRefName: `batch/abc` }, `batches need a manual merge commit`)
+  held({ title: `[Batch] two fixes` }, `this branch needs a manual merge commit`)
+  held({ headRefName: `batch/abc` }, `this branch needs a manual merge commit`)
 })
 
 Deno.test(`a [WIP] title is dropped and the PR does not merge this pass`, async () => {
@@ -1205,7 +1206,7 @@ Deno.test(`#2490 a pending replacement supersedes an old WIP failure`, async () 
 })
 
 Deno.test(`#1454 a failed wip beside green full checks blocks the merge`, async () => {
-  const rollup = [RED_WIP, status(CI), status(BROWSER)]
+  const rollup = [RED_WIP, ...fullGreen]
   expect(checksHold(rollup, WOODPECKER_RULE)).toBe(`1 check(s) are not green`)
   expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Red, urls: [pipelineUrl(40)] })
@@ -1224,7 +1225,7 @@ Deno.test(`#1454 a wip error needs a confirmed cancellation on this head before 
     status: `killed`,
     workflows: [{ name: `wip`, state: `killed`, children: [{ name: `test`, state: `killed` }] }],
   }
-  const rollup = [{ ...RED_WIP, state: `ERROR` }, status(CI), status(BROWSER)]
+  const rollup = [{ ...RED_WIP, state: `ERROR` }, ...fullGreen]
   for (
     const pipeline of [
       undefined,
@@ -1285,7 +1286,7 @@ Deno.test(`a wip run canceled before it started merges, and nothing like it does
       pipeline: { ...unstarted, workflows: [{ ...wip, name: `ci` }] },
     },
   ]
-  const rollup = [{ ...RED_WIP, state: `ERROR` }, status(CI), status(BROWSER)]
+  const rollup = [{ ...RED_WIP, state: `ERROR` }, ...fullGreen]
   for (const { why, pipeline, merges = false } of rows) {
     const { writes, leads, ci } = await run([listed()], (gh, { ci }) => {
       gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
@@ -1374,7 +1375,7 @@ Deno.test(`a red required check and a failed wip both reach diagnosis`, () => {
 })
 
 Deno.test(`a green wip check beside green required checks merges`, () => {
-  const rollup = [status(`ci/woodpecker/pr/wip`), status(CI), status(BROWSER)]
+  const rollup = [status(`ci/woodpecker/pr/wip`), ...fullGreen]
   expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Merge })
 })
@@ -1431,13 +1432,13 @@ Deno.test(`a project with required checks does not merge without its main check`
 })
 
 Deno.test(`a project with required checks merges with both green by name`, () => {
-  const rollup = [status(CI), status(BROWSER)]
+  const rollup = [...fullGreen]
   expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Merge })
 })
 
 Deno.test(`a required check counts whether it is a check run or a commit status`, () => {
-  const rollup = [check(CI), status(BROWSER)]
+  const rollup = [{ ...check(CI), detailsUrl: pipelineUrl(41) }, fullGreen[1]]
   expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Merge })
 })
@@ -2431,7 +2432,7 @@ Deno.test(`#1566 a lead claiming a head during the batch takes precedence over i
 
 Deno.test(`#1454 a failed wip in a snapshot needs diagnosis even beside green full checks`, async () => {
   const { fake, log, writes } = await run([listed()], (gh) => {
-    batch(gh, [snapshot({}, `FAILURE`, [RED_WIP, status(CI), status(BROWSER)])])
+    batch(gh, [snapshot({}, `FAILURE`, [RED_WIP, ...fullGreen])])
     gh.mainCommits.set(REPO, redMain())
     gh.mergeViews.set(PR, view({ headRefOid: OTHER }))
   })
@@ -2625,8 +2626,8 @@ Deno.test(`#1566 uncertain or ineligible batches leave the decision to the fresh
       [checks([RED_WIP, status(CI)], `FAILURE`)],
       [checks([RED_WIP, status(CI), status(BROWSER, `PENDING`)], `FAILURE`)],
       [checks([RED_WIP, status(CI), status(BROWSER, `FAILURE`)], `FAILURE`)],
-      [checks([RED_WIP, status(CI), status(BROWSER), status(`other/wip`, `PENDING`)], `FAILURE`)],
-      [checks([status(CI), status(BROWSER)], `FAILURE`)],
+      [checks([RED_WIP, ...fullGreen, status(`other/wip`, `PENDING`)], `FAILURE`)],
+      [checks([...fullGreen], `FAILURE`)],
       [checks([pending], `PENDING`, true)],
       [checks([pending, status(BROWSER, `FAILURE`)])],
       [checks([{}])],
@@ -7675,7 +7676,7 @@ Deno.test(`#1806 a diagnosed head red only on its wip check is read fresh`, asyn
   const { fake } = await run(
     [listed()],
     (gh) => {
-      batch(gh, [snapshot({}, `FAILURE`, [RED_WIP, status(CI), status(BROWSER)])])
+      batch(gh, [snapshot({}, `FAILURE`, [RED_WIP, ...fullGreen])])
       gh.mainCommits.set(REPO, redMain())
     },
     undefined,
@@ -7946,15 +7947,6 @@ function slowMainRead(gh: FakeGh, fakes: Fakes, ms: number) {
   }
 }
 
-/** Batch ports that lock only {@link REPO}'s lane, on `state`, with auto-batch off. */
-const laneBatches = (state: BatchState | null, pending: string[] = []) =>
-  ({
-    pending: () => Promise.resolve(pending),
-    locked: (repo, lane) =>
-      repo === REPO ? lane(state, () => Promise.resolve()) : Promise.resolve(),
-    enabled: () => Promise.resolve(false),
-  }) as Partial<BatchPorts> as BatchPorts
-
 Deno.test(`#1806 B: the snapshot step stops at 40 s`, async () => {
   const { log } = await run(numbered(5, 6), (gh, fakes) => {
     batch(gh, [snapshot({}, `SUCCESS`), snapshot({ number: 6 })])
@@ -8057,38 +8049,6 @@ Deno.test(`#1806 a green PR read ahead is read again right before its merge`, as
   expect(order.slice(0, 4)).toEqual([`view 5`, `view 6`, `view 5`, `merge 5`])
 })
 
-Deno.test(`#1806 a lead run that takes a head read ahead still holds it, and the batch close reads it again`, async () => {
-  const six = `${REPO}#6`
-  const state = {
-    plan: { repo: REPO, head: OTHER, included: [] },
-    sources: [{ pr: six, head: HEAD, builtFor: `${REPO}#1`, issues: [], branch: `feat/x` }],
-    required: [],
-    pr: 9,
-    started: ROOM_NOW.getTime(),
-    failures: 0,
-  } as unknown as BatchState
-  const batches = {
-    ...laneBatches(state),
-    enabled: () => Promise.resolve(true),
-    git: {
-      status: () => Promise.resolve(`merged`),
-      cleanup: () => Promise.resolve(),
-    },
-  } as unknown as BatchPorts
-  const { fake, log } = await run(
-    numbered(5, 6),
-    (gh, fakes) => {
-      drafts(gh, 5, 6)
-      onView(gh, 6, () => void fakes.heads.tally(six, HEAD, RedAct.Lead))
-    },
-    undefined,
-    mergingTo({ kind: MainMerged.Nothing }, { batches }),
-  )
-  expect(log).toContainEqual(expect.stringContaining(`${six} held: a lead run already took`))
-  // Once ahead of its turn, which did not use it, and once live for the close-out.
-  expect(viewed(fake).filter((n) => n === `6`)).toEqual([`6`, `6`])
-})
-
 Deno.test(`#1806 a failed read ahead fails only its own PR`, async () => {
   const { log } = await run(numbered(5, 6, 7), (gh) => {
     drafts(gh, 5, 6, 7)
@@ -8135,22 +8095,6 @@ Deno.test(`#1806 a PR is read ahead before the 30 s limit`, async () => {
   expect(viewed(fake)).toEqual([`5`, `6`, `7`])
 })
 
-Deno.test(`#1806 past the 30 s limit a pinned source reads no unpinned PR ahead`, async () => {
-  const six = `${REPO}#6`
-  const state = { plan: { head: OTHER }, sources: [{ pr: six, head: HEAD }] } as BatchState
-  const { fake } = await run(
-    numbered(5, 6, 7, 8),
-    (gh, fakes) => {
-      drafts(gh, 6, 7, 8)
-      batch(gh, [snapshot({}, `SUCCESS`)])
-      slowMainRead(gh, fakes, 31_000)
-    },
-    undefined,
-    mergingTo({ kind: MainMerged.Nothing }, { batches: laneBatches(state) }),
-  )
-  expect(viewed(fake).filter((n) => [`7`, `8`].includes(n))).toEqual([])
-})
-
 Deno.test(`#1806 seven repositories' lanes run at once`, async () => {
   const repos = Array.from({ length: 7 }, (_, n) => `acme/r${n}`)
   const behind = { mergeStateStatus: `BEHIND` }
@@ -8183,9 +8127,7 @@ Deno.test(`#1806 seven repositories' lanes run at once`, async () => {
 
 Deno.test(`#1806 B: a PR whose fresh read the 30 s limit skips keeps its place in deferred`, async () => {
   const skipped = `${REPO}#8`
-  // A saved batch whose repository another dispatcher holds: its entry stays where it is.
-  const elsewhere = `acme/other`
-  const deferred = new Map([[skipped, HEAD], [elsewhere, HEAD]])
+  const deferred = new Map([[skipped, HEAD]])
   const { fake } = await run(
     numbered(5, 8),
     (gh, fakes) => {
@@ -8194,26 +8136,10 @@ Deno.test(`#1806 B: a PR whose fresh read the 30 s limit skips keeps its place i
       slowMainRead(gh, fakes, 31_000)
     },
     undefined,
-    mergingTo({ kind: MainMerged.Nothing }, { batches: laneBatches(null, [elsewhere]) }),
+    mergingTo({ kind: MainMerged.Nothing }),
   )
   expect(viewed(fake)).not.toContain(`8`)
-  expect([...deferred.keys()]).toEqual([skipped, elsewhere])
-})
-
-Deno.test(`#1806 B: a pinned batch source is read fresh past 30 s`, async () => {
-  const six = `${REPO}#6`
-  const state = { plan: { head: OTHER }, sources: [{ pr: six, head: HEAD }] } as BatchState
-  const { fake } = await run(
-    numbered(5, 6),
-    (gh, fakes) => {
-      gh.mergeViews.set(six, view({ isDraft: true }))
-      batch(gh, [snapshot({}, `SUCCESS`)])
-      slowMainRead(gh, fakes, 31_000)
-    },
-    undefined,
-    mergingTo({ kind: MainMerged.Nothing }, { batches: laneBatches(state) }),
-  )
-  expect(viewed(fake)).toContain(`6`)
+  expect([...deferred.keys()]).toEqual([skipped])
 })
 
 Deno.test(`#1806 E: an abort during the base merge logs no PR behind it`, async () => {
@@ -8250,7 +8176,7 @@ Deno.test(`#1806 D: a diagnosis is used for an hour, and a use does not extend i
 })
 
 Deno.test(`#1806 D: a head red only on a wip check is never held on a remembered diagnosis`, async () => {
-  const rollup = [{ ...RED_WIP, state: `ERROR` }, status(CI), status(BROWSER)]
+  const rollup = [{ ...RED_WIP, state: `ERROR` }, ...fullGreen]
   const canceled = {
     commit: HEAD,
     started: 0,
@@ -8414,7 +8340,7 @@ Deno.test(`#2170 a canceled wip pipeline unreadable once merges on the next pass
     status: `canceled`,
     workflows: [wip],
   }
-  const rollup = [{ ...RED_WIP, state: `ERROR` }, status(CI), status(BROWSER)]
+  const rollup = [{ ...RED_WIP, state: `ERROR` }, ...fullGreen]
   const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
   const first = await run(
     [listed()],
@@ -8583,17 +8509,6 @@ const scoped = (over: Partial<Fakes> = {}): Fakes => ({
   only: REPO,
   ...over,
 })
-/** Batch ports that record each lane locked, and run none. */
-const recordedLanes = (locked: string[], pending: string[] = []) =>
-  ({
-    pending: () => Promise.resolve(pending),
-    locked: (repo) => {
-      locked.push(repo)
-      return Promise.resolve()
-    },
-    enabled: () => Promise.resolve(false),
-  }) as Partial<BatchPorts> as BatchPorts
-
 Deno.test(`a one-repository pass keeps another repository's diagnosis`, async () => {
   const diagnosed = new Map([[NEXT, { key: `${HEAD} x`, at: 0 }]])
   await run([candidate()], undefined, undefined, scoped({ diagnosed }))
@@ -8607,24 +8522,19 @@ Deno.test(`a one-repository pass keeps another repository's held conflict and dr
   expect([...conflictHolds.keys()]).toEqual([NEXT])
 })
 
-Deno.test(`a one-repository pass keeps another repository's deferred heads and batch`, async () => {
-  const deferred = new Map([[NEXT, HEAD], [`acme/ringmaster`, HEAD]])
+Deno.test(`a one-repository pass keeps another repository's deferred heads`, async () => {
+  const deferred = new Map([[NEXT, HEAD]])
   await run([stoppedHere()], undefined, undefined, scoped({ deferred }))
-  expect([...deferred.keys()]).toEqual([NEXT, `acme/ringmaster`])
+  expect([...deferred.keys()]).toEqual([NEXT])
 })
 
 Deno.test(`a one-repository pass opens no lane for another repository's deferred head`, async () => {
   const locked: string[] = []
   const deferred = new Map([[NEXT, HEAD]])
-  const batches = recordedLanes(locked)
-  await run([candidate()], undefined, undefined, scoped({ deferred, batches }))
-  expect(locked).toEqual([REPO])
-})
-
-Deno.test(`a one-repository pass opens no lane for another repository's saved batch`, async () => {
-  const locked: string[] = []
-  const batches = recordedLanes(locked, [`acme/ringmaster`])
-  await run([candidate()], undefined, undefined, scoped({ batches }))
+  const lockedLane = async (repo: string) => {
+    locked.push(repo)
+  }
+  await run([candidate()], undefined, undefined, scoped({ deferred, locked: lockedLane }))
   expect(locked).toEqual([REPO])
 })
 
@@ -9082,8 +8992,7 @@ function trial(
     let now = ROOM_NOW
     fakes.now = () => now
     fakes.previousBases = new Map()
-    const statusCheckRollup = [CI, BROWSER].map((name) => status(name))
-    for (const { pr } of pulls) gh.mergeViews.set(pr, view({ statusCheckRollup }))
+    for (const { pr } of pulls) gh.mergeViews.set(pr, view({ statusCheckRollup: fullGreen }))
     if (inspectionMs) {
       batch(gh, [snapshot({}, `SUCCESS`)])
       slowMainRead(gh, fakes, inspectionMs)
@@ -9177,4 +9086,24 @@ Deno.test(`#2571 a slow inspection of a behind PR still reaches its update`, asy
     slowMainRead(gh, fakes, 69_000)
   })
   expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+})
+
+Deno.test(`#2583 required Woodpecker checks must identify one pipeline in either merge mode`, async () => {
+  for (const mergeAll of [false, true]) {
+    for (const targetUrl of [pipelineUrl(42), pipelineUrl(41, 4), undefined]) {
+      const pr = candidate({ checks: { ...WOODPECKER_RULE, mergeAll } })
+      const { writes } = await run([pr], (gh) => {
+        gh.mergeViews.set(
+          PR,
+          view({
+            statusCheckRollup: [
+              { ...status(CI), targetUrl: pipelineUrl(41) },
+              { ...status(BROWSER), targetUrl },
+            ],
+          }),
+        )
+      })
+      expect(writes).toEqual([])
+    }
+  }
 })

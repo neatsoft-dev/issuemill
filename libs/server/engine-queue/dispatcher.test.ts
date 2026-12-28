@@ -5,7 +5,6 @@ import type postgres from "postgres"
 import {
   afterChain,
   type AfterPass,
-  batchSessions,
   chainRoom,
   decide,
   dispatch,
@@ -48,58 +47,6 @@ const secret = (code = PRIVATE) =>
     name: PRIVATE,
     code,
   })
-
-Deno.test(`#1566 a closed batch connection is discarded before the next sweep`, async () => {
-  const released: number[] = []
-  let count = 0
-  const reserve = batchSessions({
-    async reserve() {
-      const id = ++count
-      return {
-        release: () => released.push(id),
-        pending() {
-          if (id === 1) throw Error(`CONNECTION_CLOSED`)
-          return [`acme/shop`]
-        },
-      }
-    },
-  }, new Map())
-  const read = async () => {
-    using session = await reserve()
-    return session.sql.pending()
-  }
-  await expect(read()).rejects.toThrow(`CONNECTION_CLOSED`)
-  expect(await read()).toEqual([`acme/shop`])
-  expect(released).toEqual([1, 2])
-})
-
-Deno.test(`#1566 the lock session stays reserved until both publication and the next sweep drain`, async () => {
-  let reserved = 0
-  let released = 0
-  const publications = new Map<string, Promise<void>>()
-  const reserve = batchSessions({
-    async reserve() {
-      reserved++
-      return { release: () => released++ }
-    },
-  }, publications)
-  const push = Promise.withResolvers<void>()
-  {
-    using first = await reserve()
-    publications.set(`acme/shop`, push.promise.finally(() => publications.clear()))
-    expect(first.sql).toBeDefined()
-  }
-  expect(released).toBe(0)
-  {
-    using next = await reserve()
-    expect(next.sql).toBeDefined()
-    expect(reserved).toBe(1)
-    push.resolve()
-    await Promise.allSettled(publications.values())
-    expect(released).toBe(0)
-  }
-  expect(released).toBe(1)
-})
 
 /** Feed `polls` (time in ms, signals) to `decide` from the start; returns when passes started. */
 function passes(polls: [number, Signals][]): number[] {

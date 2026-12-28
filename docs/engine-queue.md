@@ -163,8 +163,7 @@ overlapping tick reads nothing, then lists every open PR the owner opened in an 
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
 with a `<!-- gate-passed <commit> -->` marker names its head commit, with no newer agent comment
 saying the gate failed; comments by other accounts and the owner's unmarked ones do not count.
-The sweep lists a title containing `[Batch]` as open but leaves it to the
-[batch process](#reviewed-batches). Only the dispatcher’s saved plans can merge automatically.
+The dispatcher leaves pull requests that require a merge commit out of the squash queue.
 Its item is its one closing issue in its own repository, else the PR itself. GitHub lists a renamed
 repository's PRs under its new name, while the engine keeps the old one (`queue_projects`, queue
 items, red mains), so when a listed repository is not registered, the sweep looks up the current
@@ -177,9 +176,8 @@ finds the PR through it, but it lists closing issues and other PRs' closing issu
 name, and a run stored its PR under the name `gh pr create` printed: merge on green maps each such
 ref to the old name (`underRepo` in `refs.ts`) before comparing it, as the queue build does with
 "blocked by" lists. A failed search, a failed
-lookup, or a failed read of one PR, is a line of the output's `queue` (an unread PR is also named to
-the [batch step](#reviewed-batches)); the other PRs are still
-read, and the sweep never fails the pass.
+lookup or read of one PR adds a line to the output's `queue`. The sweep continues with the other
+PRs and never fails the pass.
 
 If the pass fails or the dispatcher stops before the tick commits, the tick releases its own
 sweep time so the next pass can read the PRs again. It also releases its time when the pass
@@ -1125,12 +1123,11 @@ else happens to that PR.
 The batch can also hold green heads blocked by main and red heads whose failed steps all
 failed on main. The pass reads main’s failed steps once per deciding commit.
 
-A failed wip check on the head blocks individual merges, batch selection and the combined PR.
+A failed wip check on the head blocks the merge.
 It may be the only run that compared migration names with main. With a full CI status present
 (`ci/woodpecker/pr/ci`, `ci-browser`, or a single `ci/woodpecker/pr/woodpecker`), the
 dispatcher ignores a wip error only when Woodpecker confirms a canceled wip run on this head
-without failed steps or a timeout, including one canceled before it started. The local batch
-command cannot verify cancellations and holds those heads.
+without failed steps or a timeout, including one canceled before it started.
 
 A PR that needs main merged into its branch, because it conflicts or is `BEHIND`, waits until after
 the ordinary merges of the pass, and is read once more right before its update starts.
@@ -1162,7 +1159,7 @@ so a slow GitHub response still leaves time to act. The log includes the full el
 with the batch reads and each lane's time, PR count and single PR reads, and how many PRs are left
 for another pass, split into those not inspected and those waiting for a turn. The dispatcher puts
 those unchanged heads ahead of new arrivals next time. A restart rebuilds this order from the live
-queue and checks any saved batch sources first.
+queue.
 
 The first row that applies decides. Each repository's PRs run as one lane, in rank order, and up
 to 8 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
@@ -1234,8 +1231,7 @@ For the seven-day trial ending 3 January 2027, `engine:settings set merge-all on
 lets each ready PR merge while newer pushes run, if the last finished main push passed. A red
 main still admits only its fix. The dispatcher works through the list it took at the start
 of the pass unless stopped. A slow inspection can exceed the usual 30-second read and 40-second
-action limits without leaving ready PRs waiting. The dispatcher finishes existing batch plans but
-starts no new ones.
+action limits without leaving ready PRs waiting.
 Use `off` to restore one merge per green push. This leaves the required checks and
 stopped projects alone.
 
@@ -1247,14 +1243,8 @@ comparison or a tip that moved during it holds the PR.
 The main watch cancels older pending or running push builds only after matching the newest push
 to GitHub's main tip. It leaves deployments, other workflows and unknown steps alone.
 
-The pull requests merge in this order. The fix of a red main goes first. Next comes the change the
-last batch [left out](#reviewed-batches), or one that must merge on its own, while it has its turn.
-Then comes the pull request whose review passed first, counted from its first gate marker: a marker
-posted later does not cost it that place.
-A [reviewed batch](#reviewed-batches) is not held for the push check: it merges once its own
-combined checks pass and main's newest finished result is green.
-PR checks continue independently.
-Other projects still use the newest finished result while newer checks run.
+The fix of a red main goes first. Then comes the pull request whose review passed first.
+The first gate marker sets its place, so a later marker does not cost it that place.
 
 A head that lacks main's newest commits but neither conflicts nor shares a changed file with them
 merges as it is, without another CI run, when the repository allows it (`mergeStateStatus` is not
@@ -1332,168 +1322,15 @@ No other issue the body names is ever closed, so `Unblocks #5` or `Follow-up to 
 A failed read keeps the issue open, and a failed read or close is a line. A closed issue is never
 read again, so a second pass posts no second comment.
 
-#### Reviewed batches
-
-On each gate sweep, up to eight repositories progress independently. In a live project with
-merge on green, named required checks and merge commits enabled, the dispatcher reads up to
-eight green PRs for one batch before merging them individually or updating their branches.
-Each still needs its own current gate. The usual issue, duplicate, lead, main and stop checks
-apply. A conflicting source or one changing CI definitions stays out of the batch. Unrelated
-conflicts wait for the batch decision before starting a branch update.
-
-Automatic batches keep at most one PR per path, counting both sides of a rename. SQL migrations,
-dependency lockfiles and PRs with unreadable paths go through individual merges. The planner tries
-test-only changes first. Within each group it tries PRs sharing paths with the most other candidates
-first, then smaller diffs. The combined diff must stay within the readers' limit of
-100,000 UTF-16 code units. A change that would pass it stays individual. So does a PR that changes a
-component or stylesheet (`.tsx`, `.jsx`, `.vue`, `.css`, `.scss`) outside tests and docs: the design
-reader refuses nearly all of them, so it merges on its own and no reader is paid for it. After the batch merges,
-or its code review rejects it, one change it left out goes first: the next batch waits up to two
-hours, or until that change lands, moves or is held, also by `manual` on its issue. A change left
-out because a review could not judge it counts too. With no cooldown and no such turn, a ready change
-that must merge on its own gets the same turn.
-
-The dispatcher saves the pinned base, sources and combined head in `queue_batches`.
-One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
-Each sweep advances the design review, then the code review, or checks the combined PR's CI.
-The code reader starts only after the design reader passed: the design reader refuses most batches,
-and a code review of a refused batch is paid for and not used.
-A pass whose sweep could not list the PRs, or whose merges a pause stops, leaves the saved batch
-as it is. A saved batch of a stopped project, or of one whose group is deleted, is not resumed
-until the stop is cleared or the group is live again. A failed read of one of its sources also
-leaves it as it is, holding its sources, until a later sweep reads it or the batch's two hours end.
-Both readers prefer Claude. When the configured Claude reviewer is out of quota, each
-can use an eligible Codex account in the same [group pool](engine-providers.md#group-pools).
-Only these two tool-free readers can switch. A full queue defers the next reader. If no
-account is eligible, the dispatcher logs that reason and falls back to individual merges
-with the same 30-minute batch cooldown as a failed review.
-Both readers first request 80 lines of context around each change at the pinned base and head.
-If only the size exceeds the limit, they try 12 lines. If that still exceeds the limit, or either
-read fails or returns unsupported data, they use the planner's complete default diff.
-Neither reader starts if the selected evidence fails its secret scan.
-The code reader reports a concrete defect as a completed review with a `CODE REJECT` summary.
-Missing evidence still prevents a pass.
-
-Instead of a verdict, either reader can ask once for files outside the diff, with a `NEED FILES`
-summary naming the PR, the path and what the file would settle. The dispatcher reads each path from
-the combined head's commit, never from the working copy, and starts that reader a second time with
-the files in its brief. The second run's name ends in ` files`, and its answer decides. A request
-counts only without an alert, an owner request, an injection report or refused tool calls. The files
-pass the same secret scan as the diff, have their own limit of 100,000 UTF-16 code units and must be
-text. When one cannot be read or sent, or a reader asks again, the PRs on that request are left out
-like any other the reader could not judge.
-
-The reviews must confirm the combined diff is safe and changes nothing visible. A reader's
-observations do not hold the batch. An alert, an owner request, an injection report or refused tool
-calls do. The dispatcher log names the reviewer, the reason or the number of observations and the
-run's page, and never the reviewer's words.
-
-A reader that cannot pass names every PR that keeps it from passing: the code reader those with
-missing evidence, the design reader those with a visible change. Those exact heads stay out of
-later batches and merge on their own, through the individual gates, until their head changes.
-No cooldown follows, but one of them that is ready and not held by the owner goes first: the next
-batch waits up to two hours, or until it lands, moves or is held. With none, the rest of the batch
-is planned again on the next pass at the latest. A warning
-does not change this, except that a warned request for files fails the review. The readers run one
-at a time, so the PRs the design reader names are left out before any code reader starts. Each pass
-reads the design run again before the code run. An answer with no verdict that names no PR, or one
-outside the batch, counts as a failed review, so the changes go on one by one.
-
-Publication takes a turn under the same CI queue limit as other PRs. A slow push keeps its
-repository lock while the pass continues. Later passes skip that repository until publication
-finishes, and shutdown waits for the result to be saved. The dispatcher rechecks the sources and
-base before publication and again before a merge commit on the reviewed head. It closes out each
-original PR, even after a restart.
-
-A completed code rejection holds the affected source heads in `queue_batches` before any
-individual merge or branch update. The reader names each PR and a file it changed. A rejection with
-an alert, an owner request, an injection report or refused tool calls holds those heads without
-starting a repair. If the dispatcher cannot verify every attribution against the pinned commits, it holds the whole set
-without starting a repair. A hold follows the exact head even if the branch later rolls back.
-The dispatcher hands a repair lead only the local review ID. The lead must verify the finding
-independently and keep reviewer output private. Project, account, capacity, owner, gate and CI
-checks still apply. Each rejected head shares the ordinary two lead attempts. A changed head
-needs its own fresh gate and checks and can join a new batch with fresh reviews and combined CI.
-The rejection gives a change the plan left out the same turn as a merge does: it goes first, and
-the next batch waits for it up to two hours, so repaired changes cannot take every batch ahead of
-it. Individual merges and repair leads carry on meanwhile. With no change left out and none ready
-that must merge on its own, the next batch can start at once.
-
-`manual` on a source's open issue leaves that source out of the batch, and put there before the
-combined merge, it stops that merge. `needs-decision` on the issue does neither.
-
-The owner can put `manual` or `needs-decision` on the combined PR. While it is open, that holds
-both the batch and individual merges, even past expiry or when no source PR appears in a sweep.
-Once the label is gone, the dispatcher checks whether the batch landed, expired or can still
-proceed. A label holds only an open PR: a merged one is closed out and a closed one releases the
-batch. A merge that leaves the batch's head off `main`, such as a squash merge, is not confirmed
-and counts as an operational failure, unless the merge request may already have landed.
-
-A reader outage with no PR named, an unsupported or stale plan, or two hours without landing
-releases eligible PRs for individual merges. Three operational failures do the same. After any of
-these, the dispatcher waits 30 minutes before trying another batch in that repository. If the merge
-request may have landed, the dispatcher keeps the saved sources through status outages until it can
-confirm the outcome and finish close-out.
-
-If the PR and branch of a rejected batch, or of one given up after three operational failures,
-cannot be retired, or a landed batch's branch cannot be removed, the dispatcher tries again every
-30 minutes, also with no source left and after a stop or pause ends. Meanwhile other PRs merge.
-
-When no reader named a PR, a combined review is remembered as failed if a reader answered without a
-pass, or used up its time, turns or budget. It is not repeated for the same PR heads, even when the
-base has moved; a changed head or a different set of PRs is reviewed. Any other failure is an
-outage, for example no eligible account or a reader that hit its quota, was stopped or crashed. The
-same heads are then reviewed again after the cooldown.
-
-A manual batch still follows the steps below.
-
-1. [Stop the project](engine-projects.md#stop-a-project) with a reason such as `reviewed batch`.
-   Let any in-flight pass and runs finish. Turning off merge on green alone still allows branch
-   updates. Keep other writers off these branches until the batch lands.
-2. From an Issuemill checkout with `ENGINE_OWNER`, `ENGINE_CODE_ROOT` and any `ENGINE_CHECKOUTS`
-   mappings exported, pass the project, **all** required check names separated by commas and the
-   selected PR numbers in merge order. Use a trusted full GitHub checkout with an SSH or HTTPS
-   origin, Git 2.38 or newer, and a signed-in `gh`. Save the JSON manifest privately.
-
-   ```sh
-   deno task engine:batch shop 'ci,browser' 12 15 18
-   ```
-
-   The command reads the live owner PRs against main. Each needs a gate on its exact head, a
-   clean or behind state and successful checks. It skips drafts, WIP, forks, uncertain reads,
-   GitHub and Woodpecker CI changes and conflicts. List stacked PRs parent first. A source
-   containing another open PR's head waits until the batch includes that PR, even for a fork.
-   A shared head is held, as is a source whose base changed after its gate or cannot be read.
-   Check `held` before proceeding. No included PR means
-   exit 1 and no branch. Each local merge has the previous tip and the source commit as parents.
-   No source branch, index or working file changes. The command never pushes or edits a PR.
-3. In a separate worktree of the printed `branch`, independently review the entire diff from
-   `base` to `head`, including interactions and security. Verify the parents against `included`.
-   Push that exact branch through the usual hooks. Open a PR to main titled `[WIP] [Batch] …`
-   with the manifest and review evidence. Record its own gate on the exact batch head, remove
-   only `[WIP]` and wait for full PR CI. Keep `[Batch]` in the title. The dispatcher's fresh
-   merge decision also holds any branch under `batch/`, even if the title changes.
-4. Immediately before landing, compare `git ls-remote origin refs/heads/main` with `base` and
-   re-read every included PR with `gh pr view <number> -R <repo> --json
-   state,author,isCrossRepository,isDraft,title,baseRefName,headRefOid,comments,statusCheckRollup`.
-   Require each source still open, eligible, reviewed and green at its recorded SHA. Recheck all
-   open heads, including forks, against `git rev-list <base>..<head>` for any new overlap. Verify main
-   is green, the batch gate and full checks are current, and run the normal ownership check in
-   the batch worktree. If any read fails or any head or main moved, stop and rebuild for a fresh
-   review and CI. GitHub pins only the batch head at merge time.
-5. Use `gh pr merge <batch-number> --repo <repo> --merge --match-head-commit <head>`. A squash
-   or rebase would lose ancestry. Verify main contains every included SHA and GitHub marked the
-   included PRs merged. Leave held PRs open. Clear only the stop you set, after landing or
-   abandoning the batch, so individual dispatch resumes.
-
 #### Required checks
 
 Each project lists the checks its PRs need green, by name, in `queue_projects.required_checks`,
 and says in `merge_without_ci` whether a head with no checks may merge. Both are set from the
 settings CLI or `engine.project.checks` ([engine-projects.md](engine-projects.md#set-a-projects-checks)).
 Every check on the head must be green, listed or not, except those of a replaced Actions run
-(above); the list adds that each named check exists,
-so a check that never started does not slip through. The `ringmaster` project lists
+(above). Each named check must also exist, so a check that never started does not slip through.
+When a project requires several Woodpecker workflows, their links must identify the same
+repository and pipeline. The `ringmaster` project lists
 `ci/woodpecker/pr/ci` and `ci/woodpecker/pr/ci-browser`, set by the migration that added the
 columns, on an installation that registers it; a later migration (`t_2026_12_15_230001`,
 spy4x/issuemill#873) drops that row where no registry names `ringmaster`, so a fresh database has
@@ -1829,7 +1666,7 @@ The view `v_restarted_heads` shows these rows, without the refused restarts, to 
 The dispatcher checks for these and for stalled PRs without a passed gate every three hours.
 The same sweep first [rechecks the owner's visible requests](engine-asks.md#the-sweeps-recheck); a
 failure there is logged and the repairs still run.
-It reads the current PR before claiming work, skips forks, drafts, batches, other authors and
+It reads the current PR before claiming work, skips forks, drafts, reserved branches, other authors and
 owner holds, and shares the repair claims with merge on green. Diagnosis includes both recent
 run outcomes and the check logs to inspect. It never grants approval or records an owner answer.
 It also skips a PR while an open issue it closes, in any repository, or one it was built for, is
@@ -1857,7 +1694,7 @@ be read. It takes no claim either, so a later pass or sweep starts it once the l
 The same sweep diagnoses recent failed jobs outside that repair path, including failed jobs
 without an issue when the checkout identifies a live project. It uses the project's checkout
 and account. It looks back seven days and excludes later attempts, jobs waiting on the owner,
-ordinary queue retries, batch readers and the diagnoses themselves. The `recovery_claims` table reserves
+ordinary queue retries and the diagnoses themselves. The `recovery_claims` table reserves
 the sweep and each diagnosis across restarts. An unavailable slot leaves the job for a later sweep.
 
 A one-time PR or job claim and a parked continuation carry the intended run's id in
@@ -1944,7 +1781,7 @@ Queueing needs no free slot, and the start checks room like any other item with 
 
 It leaves the pull request alone when:
 
-- it comes from a fork, is a batch, closes no issue or several (one in another repository counts),
+- it comes from a fork, requires a merge commit, closes no issue or several (one in another repository counts),
   has a label that waits on the owner, or its labels or newest commit date cannot be read;
 - a running run works on it or on its issue, or either has an open ask;
 - the queue has its issue claimed, blocked, done, first already with a handoff, or waiting on
@@ -3038,7 +2875,7 @@ Before its lock, every tick checks each such live answer of a live project on Gi
 (`review-answers.ts`). The question is settled, and nothing is queued, when the pull request is no
 longer open or its review failure is no longer the question asked. The answer waits, with one
 `review answer waits: <pr>: <why>` line, when GitHub cannot be read or the pull request or its item
-may not be worked on (another author, a fork, a batch, an issue the owner holds).
+may not be worked on (another author, a fork, a reserved branch, an issue the owner holds).
 
 Otherwise the item is the one issue the pull request closes in its repository, else the pull request
 itself. Two checks come before its `in-progress` label is touched, and the answer stays unapplied for

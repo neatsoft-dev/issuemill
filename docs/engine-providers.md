@@ -29,7 +29,7 @@ the set changes. Remove one of the two folders to offer it again.
 ## Which agent a run starts
 
 - A write or lead run prefers the project's assigned account. An opted-in group can provide alternatives.
-- Ordinary reads and planning runs (a chat, a planning pass, the retro) start Claude Code on the
+- Reads and planning runs (a chat, a planning pass, the retro) start Claude Code on the
   project's Claude account or the group's fallback. Without a pool, a non-Claude project needs a
   single available Claude account in its own group. Its brief and its tool
   limits (`--allowedTools`, `dontAsk`; no tools at all for a planning run) are Claude Code's.
@@ -55,15 +55,9 @@ Assign accounts to their group first. Use the group's ID from `engine:settings` 
 Include the project's assigned account and the chosen Claude fallback in the list. On a quota
 hold or a pause, new writes and leads take the first available account in list order. A missing or
 refused sign-in, or repeated failures, on the primary still stop the project. The dispatcher and launcher ignore
-accounts outside the group, offline accounts, held accounts and paused accounts. Ordinary reads and plans need
+accounts outside the group, offline accounts, held accounts and paused accounts. Reads and plans need
 the assigned Claude account or the named Claude fallback. No eligible account means no launch. A group budget
 stop still applies. Existing runs keep their account and a resume cannot switch accounts.
-
-Only the dispatcher's independent code and design reviews of a pinned combined patch may use
-Codex for a read. They prefer Claude. When the group's named Claude reviewer has a quota hold or is paused,
-the first eligible Codex account in that pool can read the same patch. A missing pool, a
-sign-in problem or a failure hold cannot authorize this switch. Each review still needs its
-own exact verdict for the pinned base and head.
 
 ## What each agent takes from the harness
 
@@ -89,19 +83,6 @@ find one in `~/.npm-global/bin` and ends with "codex exited with 127".
 folder and never reads the file: Codex reads and refreshes it itself. The run's environment holds
 `CODEX_HOME` and the kept variables only, so a host's `OPENAI_API_KEY`, `CODEX_API_KEY` or
 `CODEX_ACCESS_TOKEN` never reaches it. The file itself may hold an API key.
-
-**Batch reviews.** The supervisor requires `--no-tools` and codex-cli 0.179.0. It prepares a
-private copy of the bundled Astra model catalog without code mode, search, patch or experimental
-tools. It starts an ephemeral, read-only session in an empty private directory, ignoring user
-configuration and rules, with hooks, MCP servers, skills, subagents and built-in tools disabled.
-Only the path, locale and the selected account's `CODEX_HOME` reach Codex. Just before launch,
-the supervisor checks `codex login status` using the same file credential store as `exec`.
-It requires an unambiguous ChatGPT login and discards the output, which can contain key
-fragments. It avoids `forced_login_method` because that can delete a different login. That check,
-and the version and model catalog checks before it, each end after 30 seconds.
-The patch comes on standard input. An unknown catalog, a tool call, a malformed stream or an
-unsuccessful exit cannot pass. The completed turn still contributes its token cost. An
-ephemeral run leaves no rollout for the plan usage reader.
 
 **Write and lead command line.**
 

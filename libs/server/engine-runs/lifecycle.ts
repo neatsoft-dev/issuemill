@@ -20,7 +20,6 @@ import { recordRunAsks } from "./asks.ts"
 import type { AccountFilesPort, SignInReading } from "./account-token.ts"
 import { type Agent, agentOf, type AgentPaths, offeredAccounts } from "./agent.ts"
 import { agyPath } from "./agy.ts"
-import { reviewCatalog } from "./codex.ts"
 import { rememberLeadRefusals } from "./codex-refusal.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
@@ -180,8 +179,6 @@ const unavailable = (error: string): Outcome => ({ ...fail(error), accountUnavai
 
 /** A run that is younger than this may still be starting its unit, so it is never closed. */
 const YOUNG_MS = 60_000
-/** How long each Codex start-up check may take. */
-const CODEX_CHECK_MS = 30_000
 
 /** How often `wait` looks. */
 export const WAIT_POLL_MS = 10_000
@@ -213,12 +210,7 @@ export interface StartInput extends RunAdmission {
   noTools?: boolean
   /** The picture of a chat question, written to the run's folder. */
   image?: Uint8Array
-  /** Only the dispatcher's two pinned combined-patch readers can switch to Codex. */
-  batchReview?: true
 }
-
-/** A batch reader's run name; ` files` marks its second round. */
-export const BATCH_NAME = /^batch (?:code|design) [0-9a-f]{40} [0-9a-f]{40}(?: files)?$/
 
 /** Each mode's name, as the CLI prints it. */
 const MODE_NAMES: Record<RunMode, string> = {
@@ -309,7 +301,7 @@ export type RunTarget =
  */
 export async function runTarget(
   sql: postgres.Sql,
-  input: Pick<StartInput, `mode` | `issue` | `cwd` | `account` | `batchReview`>,
+  input: Pick<StartInput, `mode` | `issue` | `cwd` | `account`>,
   now: Date,
 ): Promise<RunTarget> {
   const signIn = await readRunAccount(sql, runProject(input.issue ?? null, input.cwd), {
@@ -326,7 +318,7 @@ export async function runTarget(
   }
   const { account, pool } = signIn
   const provider = await readAccountProvider(sql, account)
-  const placement = runPlacement(input.mode, account, provider, pool, input.batchReview)
+  const placement = runPlacement(input.mode, account, provider, pool)
   if (placement) return { problem: null, target: placement, pool }
   return {
     problem: `no eligible account in the group pool for ${MODE_NAMES[input.mode]}`,
@@ -354,13 +346,6 @@ export async function runTarget(
  * empty: the queue and the dispatcher hold those back.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
-  if (
-    input.batchReview &&
-    (input.mode !== RunMode.Read || input.noTools !== true || input.allow.length ||
-      input.model !== `opus` || input.effort !== `medium` ||
-      input.resume !== undefined || input.issue !== undefined || input.account !== undefined ||
-      !BATCH_NAME.test(input.name))
-  ) return fail(`invalid batch reader`)
   const placed = await runTarget(deps.sql, input, deps.now())
   if (placed.problem !== null) {
     return placed.unavailable ? unavailable(placed.problem) : fail(placed.problem)
@@ -438,15 +423,11 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     throw error
   }
   const paths = runFiles(deps.runsDir, run.id)
-  // Keep the checkout on the run for project accounting and the pinned verdict check only.
-  const isolated = provider === Provider.Codex && run.mode === RunMode.Read
-  const cwd = isolated ? `${paths.dir}/review` : run.cwd
   const started = await (async () => {
     try {
       await deps.files.makePrivateDir(deps.runsDir)
       await deps.files.makePrivateDir(paths.dir)
       await deps.files.makePrivateDir(paths.notes)
-      if (isolated) await deps.files.makePrivateDir(cwd)
       await deps.files.writePrivate(paths.prompt, brief)
       if (input.image) await deps.files.writePrivate(paths.image, input.image)
     } catch (error) {
@@ -457,7 +438,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     return await deps.runner.start({
       id: run.id,
       deadlineSec: run.deadlineSec,
-      cwd,
+      cwd: run.cwd,
       env: {
         ...keptEnv(deps.env),
         PATH: pathWith(deps.binDir, deps.env.get(`PATH`)),
@@ -591,22 +572,20 @@ export async function supervise(
   const account = run.account
   if (!account) return fail(`run has no account`)
   const agent = agentOf(run)
-  const isolated = agent.provider === Provider.Codex && run.mode === RunMode.Read
   /** A start failure: an Error event with `reason`, which never holds a command's output. */
   const failed = async (reason: string) => {
     await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
     return fail(reason)
   }
-  if (
-    isolated && (options.noTools !== true || !BATCH_NAME.test(run.name) ||
-      run.allow.length || run.issue || run.resumeId)
-  ) return await failed(`invalid Codex batch reader`)
+  if (agent.provider === Provider.Codex && run.mode === RunMode.Read) {
+    return await failed(`Codex does not support read runs`)
+  }
   const reading = await deps.signIn(agent.provider, account)
   const signIn = reading.signIn
   if (signIn === null) return await failed(noSignIn(account, reading.cause))
   let harness: Harness | null
   try {
-    harness = isolated ? null : await deps.harness()
+    harness = await deps.harness()
   } catch (error) {
     return await failed(`the harness could not be read: ${(error as Error).message}`)
   }
@@ -625,45 +604,7 @@ export async function supervise(
     }
   }
   const env = childEnv(deps.env, run, agent, signIn, paths)
-  const limit = () => AbortSignal.timeout(CODEX_CHECK_MS)
-  if (isolated) {
-    const probe = { PATH: env.PATH, ...RUN_LOCALE }
-    const version = await deps.exec([`codex`, `--version`], probe, limit())
-    if (!version.success) return await failed(`Codex version check failed`)
-    if (version.stdout.trim() !== `codex-cli 0.179.0`) {
-      return await failed(`unsupported Codex batch reader version`)
-    }
-    const catalog = await deps.exec([`codex`, `debug`, `models`, `--bundled`], probe, limit())
-    if (!catalog.success) return await failed(`Codex model catalog unavailable`)
-    try {
-      await deps.files.writePrivate(
-        `${paths.dir}/review-models.json`,
-        reviewCatalog(catalog.stdout),
-      )
-    } catch {
-      return await failed(`cannot prepare a tool-free Codex model`)
-    }
-  }
   for (const file of agent.runFiles(paths)) await deps.files.writePrivate(file.path, file.text)
-  if (isolated) {
-    // Check the same file login as exec immediately before launch. Status can print key
-    // fragments, and forced_login_method can delete an incompatible login.
-    const login = await deps.exec(
-      [
-        `codex`,
-        `-c`,
-        `cli_auth_credentials_store="file"`,
-        `login`,
-        `status`,
-      ],
-      env,
-      limit(),
-    )
-    if (!login.success) return await failed(`Codex login check failed`)
-    if (login.stdout !== `` || login.stderr !== `Logged in using ChatGPT\n`) {
-      return await failed(`Codex batch reviews require a ChatGPT login`)
-    }
-  }
   const child = deps.exec([
     `/bin/sh`,
     `-c`,
@@ -712,8 +653,7 @@ export async function supervise(
 }
 
 /**
- * A Codex batch reader gets just PATH, locale and its sign-in. Other agents get the kept
- * variables of the engine's own environment, a read run's
+ * Agents get the kept variables of the engine’s own environment, a read run’s
  * extras ({@link readRunEnv}), the locale, the run's id, its notes folder, the agent's sign-in and its own variables
  * for the run's `paths` (`Agent.runEnv`). Nothing else of
  * the engine's environment reaches the child, so neither an API key nor another account's sign-in
@@ -746,12 +686,6 @@ export function childEnv(
   }
   if (agent.provider === Provider.Antigravity) {
     child.PATH = agyPath(child.PATH ?? ``) || `/usr/bin:/bin`
-  }
-  // Most batch readers make one request, so a cache write, billed at twice input, seldom pays.
-  if (
-    agent.provider === Provider.Claude && run.mode === RunMode.Read && BATCH_NAME.test(run.name)
-  ) {
-    child.DISABLE_PROMPT_CACHING = `1`
   }
   return child
 }
@@ -1037,8 +971,7 @@ async function deniedOf(
  * run was refused, moves the queue item the run claimed, and holds the run's account for a while
  * after two of its lead runs failed in a row ({@link holdOnTwoFailures}). A run with no result, no
  * stop and no timeout that was cut off by a shutdown or a restart of the machine ends stopped. A
- * Codex batch review has no result here without a successful exit and a whole stream. A second call
- * changes and sends nothing.
+ * second call changes and sends nothing.
  *
  * @param gone what {@link activeRuns} knows of a unit that ended without its `finish`, when it
  *   finishes the run instead: systemd's `result` replaces `SERVICE_RESULT`, `restarted` says the
@@ -1076,11 +1009,7 @@ export async function finish(
   // run wrote its answer first: then the answer and its status stand.
   const overBudget = !agent.enforcesBudget && stop !== null && stop.detail.startsWith(BUDGET_STOP)
   const stopped = stop !== null && !overBudget && !late
-  // A Codex batch review's answer counts only after a successful exit and a whole stream: a partial
-  // verdict cannot open a combined review gate. A cut-off stream stores a failed outcome, and
-  // systemd says `success` for a unit stopped by SIGTERM or collected after a reboot.
-  const review = run.provider === Provider.Codex && run.mode === RunMode.Read
-  const answer = review && (systemd !== `success` || !answerStatus(run.result)) ? null : run.result
+  const answer = run.result
   const result = overBudget && !answerStatus(answer) ? { subtype: `error_max_budget_usd` } : answer
   // A run cut off by a reboot or shutdown ends stopped, not failed, so by itself it costs its issue
   // no attempt; `settleRun` counts one only for the same work left unpushed twice in a row.

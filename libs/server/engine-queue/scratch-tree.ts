@@ -304,10 +304,7 @@ export async function pushHead(
   await pushRef(ports, steps, tree, `HEAD:refs/heads/${branch}`, name)
 }
 
-/**
- * Pushes the fully qualified `refspec` under the push deadline. Batches create or delete
- * only their pinned remote ref, with a lease on its previous value.
- */
+/** Pushes the fully qualified `refspec` under the push deadline. */
 export async function pushRef(
   ports: ScratchPorts,
   steps: Steps,

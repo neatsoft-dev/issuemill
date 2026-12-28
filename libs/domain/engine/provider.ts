@@ -30,20 +30,17 @@ export interface OfferedAccount {
 export interface ProviderPool {
   claude: string
   available: OfferedAccount[]
-  /** The configured Claude reviewer is out of quota or paused, with no login or failure hold. */
-  claudeQuota?: boolean
 }
 
 /**
  * Prefer the assigned account. A configured group restricts writes to its available accounts
- * and Read/Plan to its chosen Claude login, except a pinned batch read without tools.
+ * and Read/Plan to its chosen Claude login.
  */
 export function runPlacement(
   mode: RunMode,
   account: string,
   provider: Provider,
   pool?: ProviderPool,
-  batchReview = false,
 ): OfferedAccount | null {
   const readOnly = mode === RunMode.Read || mode === RunMode.Plan
   if (pool) {
@@ -54,9 +51,6 @@ export function runPlacement(
       entry.account === pool.claude && entry.provider === Provider.Claude
     )
     if (claude) return claude
-    if (batchReview && mode === RunMode.Read && pool.claudeQuota) {
-      return pool.available.find((entry) => entry.provider === Provider.Codex) ?? null
-    }
     return null
   }
   if (readOnly && provider !== Provider.Claude) return null

@@ -3,7 +3,7 @@
  * runs"). Polls the mirror and runs one tick per pass in this process, wired as `engine:tick` wires
  * it, then starts the lead runs the tick decided (`starter.ts`) and merges
  * the gate-passed PRs it found (`merge-green.ts`, through the same `gh` port). Runs until SIGINT or
- * SIGTERM, then ends the pass before its next phase and closes the query, batch and launch lock
+ * SIGTERM, then ends the pass before its next phase and closes the query, merge and launch lock
  * pools. It is the only engine
  * command that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it
  * may run `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's
@@ -41,7 +41,6 @@ import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import {
   type AccountExec,
   accountsRecorder,
-  batchSessions,
   checkRules,
   claimItem,
   claimParked,
@@ -309,9 +308,8 @@ export async function main(signal: AbortSignal): Promise<number> {
   }
   await warnOwnerCasing(runCommand, (line) => console.error(`dispatcher: ${line}`))
   // The concurrent tick already needs the waiting lock and a free connection for queries.
-  const batchSql = createHostSql(processEnv)!
+  const mergeLocks = createHostSql(processEnv)!
   const locks = createHostSql(processEnv)!
-  const publications = new Map<string, Promise<void>>()
   const updates = new Map<string, Promise<void>>()
   try {
     const { run, github } = tickCommands(processEnv)
@@ -325,12 +323,8 @@ export async function main(signal: AbortSignal): Promise<number> {
     }
     const tick = {
       sql,
-      batch: {
-        reserve: batchSessions(batchSql, publications),
-        scratch,
-        publications,
-        deferred: new Map<string, string>(),
-      },
+      mergeLocks,
+      deferred: new Map<string, string>(),
       github,
       now: () => new Date(),
       signals: hostSignals(),
@@ -474,10 +468,10 @@ export async function main(signal: AbortSignal): Promise<number> {
     return 0
   } finally {
     // A branch update off the pass ends first: a push without its gate marker loses the gate.
-    await Promise.allSettled([...updates.values(), ...publications.values()])
+    await Promise.allSettled(updates.values())
     await Promise.all([
       sql.end({ timeout: 5 }),
-      batchSql.end({ timeout: 5 }),
+      mergeLocks.end({ timeout: 5 }),
       locks.end({ timeout: 5 }),
     ])
   }

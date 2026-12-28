@@ -85,7 +85,6 @@ export async function runTick(
   failure: string | null
   decisions: readonly Decision[]
   toMerge: readonly MergeCandidate[]
-  unread: readonly string[]
   sweptAt: Date | null
   room: RoomState | null
   focus: readonly FocusState[]
@@ -98,7 +97,6 @@ export async function runTick(
     decisions: [],
 
     toMerge: [],
-    unread: [],
     sweptAt: null,
     room: null,
     focus: [],
@@ -125,7 +123,6 @@ export async function runTick(
       decisions: result.decisions,
 
       toMerge: result.toMerge,
-      unread: result.unread,
       sweptAt: result.sweptAt,
       room: result.room,
       focus: result.focus,

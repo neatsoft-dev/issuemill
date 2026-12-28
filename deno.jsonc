@@ -259,10 +259,6 @@
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gitleaks ./infra/scripts/engine-ask.ts",
       "description": "Records one ask of the new engine, what waits on the owner; a new decision sends one push (docs/engine-asks.md)"
     },
-    "engine:batch": {
-      "command": "deno run --no-prompt -E --allow-run=git,gh ./infra/scripts/engine-batch.ts",
-      "description": "Prepares a local merge branch from reviewed PRs and prints its manifest (docs/engine-queue.md)"
-    },
     "engine:tick": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts) -R=./infra/envs/.env.accounts$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts) -W=$HOME/.local/state/issuemill/runs --allow-run=gh,/usr/bin/cat,gitleaks ./infra/scripts/engine-tick.ts",
       "description": "Runs one tick of the new engine: builds its queue and records its decisions, starting nothing; --dry-run prints them and keeps nothing (docs/engine-queue.md)"

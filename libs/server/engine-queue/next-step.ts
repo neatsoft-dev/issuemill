@@ -85,7 +85,7 @@ export interface PullFacts {
   draft: boolean | null
   /** Whether its title starts with `[WIP]`. */
   wip: boolean | null
-  /** Whether only a person may merge it: its label, its author, a batch, or CI needs approval. */
+  /** Whether only a person may merge it due to its label, author, branch or CI approval. */
   byHand: boolean | null
   base: Base | null
   /** What its issues said; read only when merge on green was about to merge it or start a run. */
@@ -162,8 +162,6 @@ export enum WaitFor {
   Issue,
   /** The diagnosis of a head two runs could not repair. */
   Diagnosis,
-  /** The review of the batch it was in. */
-  Batch,
 }
 
 /** One answer: a step, and for {@link Step.Wait} what it waits for. */
@@ -276,9 +274,8 @@ const LINES: readonly (readonly [RegExp, NextStep])[] = [
   [/^held: no room for a lead run/, wait(WaitFor.Room)],
   [/^held: a lead run already took /, wait(WaitFor.Run)],
   [/^held: red head \S+ awaits diagnosis/, wait(WaitFor.Diagnosis)],
-  [/^held: batch code review rejected/, wait(WaitFor.Batch)],
   [
-    /^held: (it is a draft|owner label|CI needs|batches need|its (author|base)|merging on green is off)/,
+    /^held: (it is a draft|owner label|CI needs|this branch needs|its (author|base)|merging on green is off)/,
     act(Step.AskOwner),
   ],
   [/^held: no CI reports to GitHub/, act(Step.AskOwner)],

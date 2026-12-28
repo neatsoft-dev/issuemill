@@ -19,8 +19,6 @@
 import type { FollowUpCause } from "@domain/engine"
 import { install } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
-import { autoBatch, type BatchPorts, type BatchState, type Kept } from "./auto-batch.ts"
-import { pollBatch, repairBatch, retireBatches } from "./batch-repair.ts"
 import {
   canceledWip,
   type CiPipelines,
@@ -36,7 +34,7 @@ import {
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { MANUAL, OWNER_LABELS } from "./owner-held.ts"
 import { fullCiPace } from "./full-ci-pace.ts"
-import { gateOutdated, type GatePassed, gatePassedHead, isBatch } from "./gate-sweep.ts"
+import { gateOutdated, type GatePassed, gatePassedHead, requiresMergeCommit } from "./gate-sweep.ts"
 import {
   checkState,
   type ClosingPull,
@@ -548,7 +546,21 @@ export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
   const missing = rule.required.filter((required) =>
     !checks.some(({ name, green }) => name === required && green)
   )
-  return missing.length > 0 ? `${missing.join(` and `)} not green` : null
+  if (missing.length) return `${missing.join(` and `)} not green`
+  // GitHub keeps the latest status per workflow. Two green statuses can hide two failed runs.
+  const required = rule.required.filter((name) => name.startsWith(`ci/woodpecker/pr/`))
+  if (required.length > 1) {
+    let pipeline: string | undefined
+    for (const check of rollup) {
+      if (!required.includes(check.name ?? check.context ?? ``)) continue
+      const ref = pipelineRef(check.targetUrl ?? check.detailsUrl ?? ``)
+      if (!ref || (pipeline && pipeline !== restartKey(ref))) {
+        return `required Woodpecker checks do not identify one pipeline`
+      }
+      pipeline = restartKey(ref)
+    }
+  }
+  return null
 }
 
 /**
@@ -589,7 +601,9 @@ export function deciding(commits: readonly MainCommit[]): number | null {
  * run in the order of the table in docs/engine-queue.md, and the first that applies decides. Pure.
  */
 export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Verdict {
-  if (isBatch(view.title, view.headRefName)) return hold(`batches need a manual merge commit`)
+  if (requiresMergeCommit(view.title, view.headRefName)) {
+    return hold(`this branch needs a manual merge commit`)
+  }
   if (view.author?.login !== install().owner) return hold(`its author is not ${install().owner}`)
   if (view.state !== `OPEN`) return hold(`it is ${view.state}`)
   if (view.headRefOid !== pr.head) return hold(`its head moved after the gate`)
@@ -840,18 +854,14 @@ export interface ConflictHold {
 
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
-  batches?: BatchPorts
+  locked?: (repo: string, work: () => Promise<void>) => Promise<void>
   /**
    * The one repository this pass merges in: nothing kept of another one is pruned, cleared or
    * given a lane. Without it, every repository's.
    */
   only?: string
-  /** PRs this pass's sweep listed but could not read: a saved batch holding one waits. */
-  unread?: readonly string[]
-  /** Deferred PRs keyed by ref and saved batches keyed by repository, oldest first. */
+  /** Deferred PRs keyed by ref, oldest first. */
   deferred?: Map<string, string>
-  /** Batch publications still holding their repository lock, joined at dispatcher shutdown. */
-  publications?: Map<string, Promise<void>>
   github: GitHub
   /** Woodpecker, for the red pipelines. */
   ci: CiPipelines
@@ -901,8 +911,6 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
 
 interface MergeSweep extends MergeDeps {
   snapshots: Awaited<ReturnType<GitHub[`mergeSnapshots`]>>
-  /** The PRs the sweep or this pass could not read. */
-  failedReads: Set<string>
   merged: Set<string>
   pace: ReturnType<typeof fullCiPace>
   commits: Map<string, MainCommit[]>
@@ -1894,7 +1902,7 @@ async function manualHold(
  * A {@link manualHold} takes no claim and starts none, whatever the cause; neither does a
  * {@link blockerHold}.
  */
-export async function startRepair(
+async function startRepair(
   pr: MergeCandidate,
   act: RedAct,
   cause: FollowUpCause,
@@ -2435,7 +2443,7 @@ const UNKNOWN_REREADS = 2
 /** How long after a pass began its batch may still start another read. */
 const UNKNOWN_REREAD_MS = 7_000
 
-/** Outside the trial, stop starting fresh reads of unpinned PRs this far into a pass. */
+/** Outside the trial, stop starting fresh PR reads this far into a pass. */
 const FRESH_READ_LIMIT_MS = 30_000
 
 /** How many fresh views a lane has read or in flight: the current PR's and the next two. */
@@ -2488,7 +2496,6 @@ export async function mergeGreen(
   const active = new Map(open.map((pr) => [pr.pr, pr.head]))
   // A tick between sweeps passes no candidates, which says nothing about any PR.
   const judged = candidates.length > 0
-  // A PR ref, or a repository with a saved batch, of a repository this pass may change.
   const inScope = (ref: string) => ports.only === undefined || ref.split(`#`)[0] === ports.only
   for (const [ref, { head }] of ports.conflictHolds ?? []) {
     if (judged && inScope(ref) && active.get(ref) !== head) ports.conflictHolds!.delete(ref)
@@ -2519,7 +2526,6 @@ export async function mergeGreen(
     },
     merged: new Set(),
     snapshots: new Map(),
-    failedReads: new Set(ports.unread),
     async pace(ref, required) {
       const why = await pace(ref, required)
       if (why) {
@@ -2543,12 +2549,10 @@ export async function mergeGreen(
   for (const [project, { count, why }] of held) {
     deps.log(oneLine(`${SOURCE}: held ${count} PR(s) of ${project}: ${projectStopped(why)}`))
   }
-  const pending = (await deps.batches?.pending() ?? []).filter(inScope)
-  const saved = new Set(pending)
   for (const [ref, head] of deferred) {
-    if (inScope(ref) && active.get(ref) !== head && !saved.has(ref)) deferred.delete(ref)
+    if (inScope(ref) && active.get(ref) !== head) deferred.delete(ref)
   }
-  if (open.length === 0 && !pending.length) return
+  if (open.length === 0) return
   const refused = await guard(deps)
   if (refused) {
     deps.log(oneLine(`${SOURCE}: refused ${open.length} PR(s): ${refused}`))
@@ -2592,46 +2596,7 @@ export async function mergeGreen(
   const lane = async (
     repo: string,
     open: MergeCandidate[],
-    state: BatchState | null,
-    save: (state: BatchState | null) => Promise<void>,
-    publishing: () => void,
   ) => {
-    const kept: Kept = {}
-    if (deps.batches) {
-      if (state) {
-        state = await pollBatch(deps.batches, repo, state, save, deps.now())
-        if (!state) return
-      }
-      const { rejected, cleanup, refused, alone } = state ?? {}
-      Object.assign(kept, { rejected, cleanup, refused, alone })
-      const persist = save
-      save = (next) =>
-        persist(
-          next || Object.values(kept).some(Boolean) ? { ...next ?? { retryAt: 0 }, ...kept } : null,
-        )
-      if (state && !deps.signal?.aborted) {
-        await retireBatches(deps.batches, repo, kept, state, save, deps.now(), deps.log)
-      }
-      if (rejected?.length) {
-        const byHead = new Map(rejected.map((r) => [`${r.pr}@${r.head}`, r]))
-        const allowed = []
-        for (const pr of open) {
-          const blocked = byHead.get(`${pr.pr}@${pr.head}`)
-          if (!blocked) {
-            allowed.push(pr)
-            continue
-          }
-          deferred.delete(pr.pr)
-          deps.log(`${SOURCE}: ${pr.pr} held: batch code review rejected this head`)
-          if (!deps.updates?.has(pr.pr)) {
-            await repairBatch(deps, deps.batches, pr, blocked).catch(() =>
-              deps.log(`${SOURCE}: ${pr.pr} repair deferred`)
-            )
-          }
-        }
-        open = allowed
-      }
-    }
     // An update changes the PR's head, so nothing is decided about it before the update ends.
     const updating = open.filter((pr) => deps.updates?.has(pr.pr))
     for (const pr of updating) {
@@ -2641,17 +2606,6 @@ export async function mergeGreen(
       deps.log(`${SOURCE}: ${pr.pr} held: its branch update from an earlier pass still runs`)
     }
     open = open.filter((pr) => !updating.includes(pr))
-    const pinned = new Set(state && `plan` in state ? state.sources.map((source) => source.pr) : [])
-    if (pinned.size) open.sort((a, b) => Number(pinned.has(b.pr)) - Number(pinned.has(a.pr)))
-    // The change the last batch, merged or rejected, left out goes first: a pass may merge one PR.
-    // Read at each use: `autoBatch` can give the turn to a change that must merge on its own.
-    const holdsTurn = (r: MergeCandidate) => {
-      const turn = state && `retryAt` in state && deps.now().getTime() < state.retryAt
-        ? state.turn
-        : undefined
-      return Number(r.pr === turn?.pr && r.head === turn.head)
-    }
-    open.sort((a, b) => holdsTurn(b) - holdsTurn(a))
     const remaining = new Set(open)
     const answered = new Set<MergeCandidate>()
     const yieldLane = () => {
@@ -2663,8 +2617,6 @@ export async function mergeGreen(
     const stopped = () => {
       // A slow inspection alone can exceed the budget. The trial drains this fixed list once.
       if (!deps.signal?.aborted && (trial || elapsed() < ACTION_LIMIT_MS)) return false
-      // A landed batch may have no source refs left to promote on the next pass.
-      if (state && `plan` in state) deferred.set(repo, state.plan.head)
       yieldLane()
       return true
     }
@@ -2699,10 +2651,10 @@ export async function mergeGreen(
     const views = new Map<string, Promise<MergeView>>()
     for (const [i, pr] of fresh.entries()) {
       if (stopped()) return
-      // Reserve the rest of the pass for work already identified, including an existing plan.
-      if (!trial && elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(pr.pr)) break
+      // Reserve the rest of the pass for work already identified.
+      if (!trial && elapsed() >= FRESH_READ_LIMIT_MS) break
       for (const next of fresh.slice(i, i + VIEWS_AHEAD)) {
-        const late = !trial && elapsed() >= FRESH_READ_LIMIT_MS && !pinned.has(next.pr)
+        const late = !trial && elapsed() >= FRESH_READ_LIMIT_MS
         if (views.has(next.pr) || (late && next !== pr)) continue
         const view = readView(next.pr)
         // Its own turn sees a failure; one that gets no turn is dropped.
@@ -2723,85 +2675,9 @@ export async function mergeGreen(
     unknown.sort(byPosition)
     behind.sort((a, b) => byPosition(a.pr, b.pr))
     // Who gets the merge slot: a cut-short pass changes who is inspected first, never this.
-    const bySlot = (a: MergeCandidate, b: MergeCandidate) =>
-      redFixFirst(a, b) || holdsTurn(b) - holdsTurn(a) || gateOrder(a, b) || byPosition(a, b)
+    const bySlot = (a: MergeCandidate, b: MergeCandidate) => gateOrder(a, b) || byPosition(a, b)
     merging.sort(bySlot)
     if (stopped()) return
-    deferred.delete(repo)
-    // A source whose head is about to change: the batch is judged once that is known.
-    if (state && `plan` in state && state.sources.some(({ pr }) => deps.updates?.has(pr))) return
-    // Finish an existing plan, but the trial needs no new batches.
-    const batch = (state && `plan` in state) || !trial
-    if (deps.batches && batch && !deps.signal?.aborted) {
-      const ready = [...merging, ...behind.map(({ pr }) => pr)]
-      let batchMain: Promise<MainRead> | undefined
-      if (
-        await autoBatch(deps.batches, state, save, {
-          repo,
-          kept,
-          publishing,
-          ready,
-          unsettled: new Set([...remaining, ...updating]),
-          unread: deps.failedReads,
-          now: deps.now,
-          log: deps.log,
-          pace: deps.pace,
-          stopped: async () => !!deps.signal?.aborted || !!await guard(deps),
-          refresh() {
-            batchMain = undefined
-            deps.commits.delete(repo)
-            deps.pulls.delete(repo)
-          },
-          async ownerHeld(pr) {
-            const view = await deps.github.mergeView(pr.pr)
-            if (view.labels?.some(({ name }) => OWNER_LABELS.includes(name))) return true
-            const refs = view.closingIssuesReferences
-            for (const issue of prIssues(pr.pr, refs, pr.builtFor, pr.listedAs)) {
-              const read = await deps.github.issueClosure(issue)
-              if (read.state === `open` && read.labels.includes(MANUAL)) return true
-            }
-            return false
-          },
-          async inspect(pr, base) {
-            if (await deps.redHeads.lead(pr.pr, pr.head, pr.item) !== LeadState.None) return null
-            const view = await deps.github.mergeView(pr.pr)
-            const main = await (batchMain ??= readMain(repo, deps))
-            if (base && (`error` in main || main.commits[0]?.oid !== base)) return null
-            const decision = verdict(pr, {
-              ...view,
-              statusCheckRollup: await mergeChecks(view, deps.ci),
-            }, main)
-            if (
-              ![MergeAct.Merge, MergeAct.Behind].includes(decision.act) ||
-              mainHold(main, { ...pr, fixesRedMain: false })
-            ) return null
-            const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
-            if (await issuesHold(deps, pr, issues)) return null
-            return {
-              pr: pr.pr,
-              head: pr.head,
-              builtFor: pr.builtFor,
-              branch: view.headRefName,
-              issues,
-            }
-          },
-          async close(source) {
-            const lines = await closeOut(deps.github, deps.checkouts, source)
-            if (source.builtFor) {
-              const view = await deps.github.mergeView(source.pr)
-              if (view.headRefOid === source.head) {
-                lines.push(
-                  ...await closeNarrowed(deps.github, source.pr, source.builtFor, view.body),
-                )
-              }
-            }
-            for (const line of lines) deps.log(oneLine(`${SOURCE}: ${line}`))
-          },
-        })
-      ) return
-    }
-    // `autoBatch` may have just given a change the turn.
-    merging.sort(bySlot)
     for (const [i, pr] of merging.entries()) {
       // A push hold costs no read, so it is logged even past the time limit.
       const held = deps.signal?.aborted ? undefined : deps.pushes.get(repo)
@@ -2844,7 +2720,7 @@ export async function mergeGreen(
     }
     // Branch updates come last: a merge of this pass would make them stale.
     const repairs = [...conflicts.map((pr) => ({ pr, outOfDate: false })), ...behind].sort((a, b) =>
-      redFixFirst(a.pr, b.pr) || holdsTurn(b.pr) - holdsTurn(a.pr) || byPosition(a.pr, b.pr)
+      redFixFirst(a.pr, b.pr) || byPosition(a.pr, b.pr)
     )
     let waited = false
     for (const { pr, outOfDate } of repairs) {
@@ -2870,33 +2746,12 @@ export async function mergeGreen(
   const lanes = new Map<string, MergeCandidate[]>()
   for (const ref of deferred.keys()) if (inScope(ref)) lanes.set(ref.split(`#`)[0], [])
   for (const [repo, prs] of Map.groupBy(open, (pr) => repoOf(pr.pr))) lanes.set(repo, prs)
-  for (const repo of pending) if (!lanes.has(repo)) lanes.set(repo, [])
-  const runLane = async (repo: string, prs: MergeCandidate[]) => {
-    if (deps.publications?.has(repo)) {
-      deps.log(`${SOURCE}: ${repo} waiting for batch publication`)
-      return
-    }
-    if (!deps.batches) return await lane(repo, prs, null, async () => {}, () => {})
-    const publishing = Promise.withResolvers<void>()
-    const done = deps.batches.locked(
-      repo,
-      (state, save) => lane(repo, prs, state, save, publishing.resolve),
-    )
-      .catch((error) => deps.log(oneLine(`${SOURCE}: ${repo} held: ${messageOf(error)}`)))
-    const publications = deps.publications
-    if (!publications) return await done
-    await Promise.race([
-      done,
-      publishing.promise.then(() => {
-        publications.set(repo, done.finally(() => publications.delete(repo)))
-        deps.log(`${SOURCE}: ${repo} batch publication started off the pass`)
-      }),
-    ])
-  }
   const laneSummaries: string[] = []
   await Array.fromAsync(pooledMap(MERGE_LANES, lanes, async ([repo, prs]) => {
     const from = deps.now().getTime()
-    await runLane(repo, prs)
+    const work = () => lane(repo, prs)
+    await (deps.locked ? deps.locked(repo, work) : work())
+      .catch((error) => deps.log(oneLine(`${SOURCE}: ${repo} held: ${messageOf(error)}`)))
     laneSummaries.push(
       `${repo} ${seconds(from)} s, ${prs.length} PR(s), ${singleReads.get(repo) ?? 0} single`,
     )
@@ -2943,7 +2798,6 @@ async function settleOrLog(
   outOfDate = false,
 ): Promise<Defer | null> {
   const failed = (error: unknown) => {
-    deps.failedReads.add(pr.pr)
     deps.observed?.(pr.pr, { failedRead: true })
     return [`${pr.pr} failed: ${messageOf(error)}`]
   }

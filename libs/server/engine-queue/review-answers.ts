@@ -25,7 +25,7 @@ import {
 } from "./answered.ts"
 import { IN_PROGRESS } from "./close-out.ts"
 import { coveredReason } from "./covered.ts"
-import { isBatch, itemOf } from "./gate-sweep.ts"
+import { itemOf, requiresMergeCommit } from "./gate-sweep.ts"
 import type { ClaimActivity, GitHub, MergeView } from "./github.ts"
 import { hasOpenAsk, mayWorkOn } from "./owner-held.ts"
 import { QueueStatus } from "./queue.ts"
@@ -92,7 +92,7 @@ export async function readyReviewAnswers(
       canon ??= (await repoAliases(sql, github, [])).canon
       if (
         !mayWorkOn(view) || !mayWorkOn(issue) || view.isCrossRepository ||
-        isBatch(view.title, view.headRefName) ||
+        requiresMergeCommit(view.title, view.headRefName) ||
         await otherIssueHolds(sql, github, canon, pr, item, view)
       ) {
         lines.push(`review answer waits: ${pr}: it may not be worked on`)

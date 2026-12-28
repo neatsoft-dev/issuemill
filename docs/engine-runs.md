@@ -75,15 +75,13 @@ message's prompt is not in the stream; with no `init` model saved it adds nothin
 own status), `failed` (no valid result), `timeout` (stopped at the deadline), `budget` (spent
 `--budget-usd`), `turns` (used `--max-turns`), `limited` (refused at its account's usage limit,
 [below](#a-refusal-at-the-usage-limit)) or `stopped` (`stop`, a shutdown, or a unit gone since
-before the machine's last boot). A Codex [batch review](engine-providers.md#codex)'s answer counts
-only after a successful exit and a whole stream: without both it ends as a run with no answer does,
-so a shutdown or restart that cut it off ends it `stopped`.
+before the machine's last boot).
 
 **Read mode** (`--mode read`) runs with `--permission-mode dontAsk` and refuses `Edit`, `Write`
 and `NotebookEdit`; `--allow` adds tools it may use without asking. It keeps the read tools (`Read`,
 `Glob`, `Grep`), which `dontAsk` allows by default, unless the code that starts it sets `noTools`:
 then its unit runs `supervise <id> --no-tools`, and `--tools ""` gives it no built-in tool at all.
-Nothing stores `noTools`; the digest summary run, a chat of context `none` and the batch reviewers
+The digest summary run and a chat of context `none`
 set it. A read run whose folder holds a chat question's image also gets `--add-dir <run folder>`,
 and with `noTools` it gets `Read` alone, its checkout and Claude Code's saved sessions refused
 ([Chat questions](#chat-questions)). A read run whose `--allow` holds a rule
@@ -190,8 +188,6 @@ and its notes folder, `AGENT_RUN_NOTES`.
 A read run's `claude` also gets `DB_HOST` and `DB_PORT` when they are set, so its engine tasks, such as
 `deno task engine:lesson`, reach the database. A write run never gets them: it runs the
 repository's integration tests, and the engine's address would aim them at its Postgres. A
-[batch reader](engine-queue.md#reviewed-batches) also gets `DISABLE_PROMPT_CACHING=1`: most
-make one request, so a prompt cache write, billed at twice the input price, seldom pays off. A
 `claude` the unit cannot find means it is not on the `PATH` you start from.
 The unit's `PATH` is the one you start from with this checkout's `infra/bin` put first ("Inside a
 run").

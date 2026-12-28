@@ -13,7 +13,7 @@ import {
   type Exec,
   gatePassedAt,
   GH_TIMEOUT_MS,
-  isBatch,
+  requiresMergeCommit,
   user,
 } from "@server/engine-queue/+lib.ts"
 import { install, isOwnRef } from "@server/engine-settings/install.ts"
@@ -60,7 +60,7 @@ const Pages = type({
 
 /**
  * The merge waits of the PRs merged from `since` until `now`, the repository with the most first,
- * batch PRs left out as their member PRs are listed as merged themselves; `null` when gh fails, is
+ * excluding historical combined PRs to avoid double counting. Returns `null` when gh fails, is
  * stopped after `timeoutMs`, prints no JSON or another shape, or returns fewer PRs than the search
  * counted.
  */
@@ -98,7 +98,7 @@ export async function readMergeWaits(
     const repos = new Map<string, { merged: number; waits: number[] }>()
     for (const pr of pulls) {
       const repo = pr.repository.nameWithOwner
-      if (!isOwnRef(repo) || isBatch(pr.title, pr.headRefName)) continue
+      if (!isOwnRef(repo) || requiresMergeCommit(pr.title, pr.headRefName)) continue
       const found = repos.get(repo) ?? { merged: 0, waits: [] }
       repos.set(repo, found)
       found.merged++

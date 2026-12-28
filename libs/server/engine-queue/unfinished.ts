@@ -13,7 +13,7 @@ import { install, isOwnRef } from "@server/engine-settings/install.ts"
 import { type Canon, repoAliases } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
 import { newItem } from "./build.ts"
-import { gatePassedHead, isBatch, itemOf } from "./gate-sweep.ts"
+import { gatePassedHead, itemOf, requiresMergeCommit } from "./gate-sweep.ts"
 import { checkState, type MergeView } from "./github.ts"
 import { hasOpenAsk, mayWorkOn, ownerHold } from "./owner-held.ts"
 import { DecisionKind, QueueStatus, UNFINISHED } from "./queue.ts"
@@ -193,7 +193,8 @@ export async function queueUnfinished(
       if (!(at.getTime() - Date.parse(since) >= IDLE_MS)) continue
       const view = await github.mergeView(ref)
       if (
-        !mayWorkOn(view) || view.isCrossRepository || isBatch(view.title, view.headRefName) ||
+        !mayWorkOn(view) || view.isCrossRepository ||
+        requiresMergeCommit(view.title, view.headRefName) ||
         !(isWip(view.title) || isStalled(view)) || view.headRefOid !== snapshot.headRefOid
       ) continue
       // An issue in another repository counts too, though `itemOf` passes over it.

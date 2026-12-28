@@ -198,7 +198,6 @@ const LINES: [string, NextStep | null][] = [
   [`held: no room for a lead run: 3 of 3`, wait(WaitFor.Room)],
   [`held: a lead run already took its conflicting head ${SHA}`, wait(WaitFor.Run)],
   [`held: red head ${SHA} awaits diagnosis`, wait(WaitFor.Diagnosis)],
-  [`held: batch code review rejected this head`, wait(WaitFor.Batch)],
   [`held: it is a draft`, act(Step.AskOwner)],
   [`held: acme/shop#4 is labelled manual`, act(Step.AskOwner)],
   [`held: acme/shop#6 is open for the same issue acme/shop#4`, act(Step.AskOwner)],

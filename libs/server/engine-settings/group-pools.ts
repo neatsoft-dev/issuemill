@@ -57,13 +57,9 @@ export async function readRunPools(
     if (!pool) continue
     const eligible = row.provider && !row.signIn && !row.failed &&
       pool.accounts.includes(row.account)
-    const reviewer = members.get(pool.claude)
-    const claudeQuota = !row.signIn && reviewer?.group === row.group &&
-      reviewer.provider === Provider.Claude && reviewer.held && !reviewer.failed && !reviewer.signIn
     pools.set(row.account, {
       claude: pool.claude,
       available: eligible ? pool.available : [],
-      claudeQuota,
     })
   }
   return pools

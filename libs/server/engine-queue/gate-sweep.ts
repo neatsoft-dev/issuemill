@@ -27,8 +27,8 @@ export const SWEEP_EVERY_MS = 10 * 60_000
 /** What starts every decision reason the gate sweep writes, and its lines. */
 const GATE_SOURCE = `gate-sweep`
 
-/** A batch must land by merge commit, so the dispatcher must never squash it. */
-export const isBatch = (title: string, branch?: string) =>
+/** Never adopt or squash historical combined branches. */
+export const requiresMergeCommit = (title: string, branch?: string) =>
   title.includes(`[Batch]`) || branch?.startsWith(`batch/`) === true
 
 /** The longest error kept for one failed read, in characters. */
@@ -133,8 +133,6 @@ export interface SweepFound {
   failed?: true
   /** All open PRs, including those without a gate, when the search and name lookups completed. */
   open?: string[]
-  /** The PRs GitHub listed but did not return, under the names `found` uses. */
-  unread?: string[]
 }
 
 const message = (error: unknown) =>
@@ -194,7 +192,7 @@ async function registeredNames(
  * ({@link gatePassedHead}) names its head is found. A hit that is no `<owner>/repo#n` is passed
  * over. A PR of a repository GitHub renamed is found under the name its `registered` project has
  * ({@link registeredNames}), so the red main, rules and queue items stored under that name match
- * it. A failed read of one PR is a line, names that PR in `unread`, and the rest go on; a failed
+ * it. A failed read of one PR is logged and the rest go on; a failed
  * search is a line. With `only`, a registered repository, only its PRs are read, and no `open`
  * list is answered, since it would not name every open PR. Never throws.
  */
@@ -244,7 +242,7 @@ export async function findGatePassed(
       const view = batch === null ? await github.gateView(pr) : batch
       if (!view) throw new Error(`no answer for ${pr}`)
       if (view instanceof Error) throw view
-      if (isBatch(view.title)) continue
+      if (requiresMergeCommit(view.title)) continue
       const head = view.headRefOid
       const comments = view.comments ?? []
       if (view.author?.login !== install().owner || gatePassedHead(comments) !== head) continue
@@ -263,8 +261,6 @@ export async function findGatePassed(
       out.found.push(old ? { ...hit, listedAs } : hit)
     } catch (error) {
       out.lines.push(`${GATE_SOURCE} could not read ${pr}: ${message(error)}`)
-      out.unread ??= []
-      out.unread.push(registeredRef(pr))
     }
   }
   return out
