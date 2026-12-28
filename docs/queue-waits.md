@@ -65,6 +65,13 @@ row, and of every queued item before it starts. A blocker holds while something 
 | GitHub did not answer for it, or it is open in a repository GitHub could not identify | Yes | `GitHub did not answer` |
 | Anything else that is open                                                      | No    |                         |
 
+A fresh pull request does not hold its own issue when an ended run on that issue named it,
+the installation owner opened it on the same repository, and it closes only that issue. A live
+claim or another moving worker still holds it. The pass removes that pull request from the wait
+and tells the next lead to continue its branch. When other blockers clear and again before a
+start, the pass checks that pull request even if the issue never mentions it. An unread pull
+request delays the start. A closed or reassigned one loses the branch instruction.
+
 Issues that wait only on each other move nothing, so a circle never holds. A pass queues every
 row that nothing holds, then puts back those that the check before a start would hold now, the last
 in the queue first, and repeats both until nothing changes; of a circle one row is queued and the

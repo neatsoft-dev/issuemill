@@ -299,13 +299,45 @@ Deno.test(`blocker states carry a pull request's last update and none for an iss
   fake.views.set(`acme/seed#5`, fake.view(issue(5)))
   fake.pullUpdates.set(`acme/seed#5`, `2026-11-11T05:00:00Z`)
   const states = await github.blockerStates([`acme/seed#1`, `acme/seed#5`])
-  expect(fake.calls[0].join(` `)).toContain(`... on PullRequest { state title closedAt updatedAt }`)
+  expect(fake.calls[0].join(` `)).toContain(`... on PullRequest { state title closedAt updatedAt `)
   expect(states).toEqual(
     new Map([
       [`acme/seed#1`, { open: true, title: `Issue 1`, labels: [] }],
       [`acme/seed#5`, { open: true, title: `Issue 5`, updatedAt: `2026-11-11T05:00:00Z` }],
     ]),
   )
+})
+
+Deno.test(`only an owner PR on this repository can identify a single issue to resume`, async () => {
+  const author = { __typename: `User`, login: `acme` }
+  const issue = { number: 1, repository: { nameWithOwner: `acme/shop` } }
+  const pr = {
+    state: `OPEN`,
+    updatedAt: `2026-11-11T05:00:00Z`,
+    author,
+    isCrossRepository: false,
+    closingIssuesReferences: { nodes: [issue] },
+  }
+  for (
+    const [index, node] of [
+      pr,
+      { ...pr, author: { ...author, login: `other` } },
+      { ...pr, author: { ...author, __typename: `Bot` } },
+      { ...pr, isCrossRepository: true },
+      { ...pr, closingIssuesReferences: { nodes: [issue, issue] } },
+    ].entries()
+  ) {
+    const stdout = JSON.stringify({ data: { b0: { issueOrPullRequest: node } } })
+    const github = ghCli((argv) => {
+      expect(argv.join(` `)).toContain(`closingIssuesReferences(first: 2)`)
+      return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+    })
+    const states = await github.blockerStates([`acme/shop#5`])
+    expect(states.get(`acme/shop#5`)).toMatchObject(
+      index === 0 ? { closes: `acme/shop#1` } : { open: true },
+    )
+    if (index) expect(states.get(`acme/shop#5`)).not.toHaveProperty(`closes`)
+  }
 })
 
 Deno.test(`a blocker number with a leading zero goes to GraphQL as a valid integer`, async () => {

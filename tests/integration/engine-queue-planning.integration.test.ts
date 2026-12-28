@@ -827,6 +827,37 @@ const ownWaiting = (sql: postgres.Sql, ref: string, waitsOn: string[]) =>
     VALUES (${uuidV7()}, ${ref}, ${ref.split(`/`)[1].split(`#`)[0]}, 't', 'p1', 1,
       ${QueueStatus.Waiting}, ${waitsOn}::text[], ${NOW}, ${NOW})`
 
+Deno.test(`the next live pass starts the branch an ended run explicitly waited on`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    const ref = `${SHOP}#1`
+    const pull = `${SHOP}#20`
+    await ownWaiting(sql, ref, [BLOCKER])
+    expect(kinds(await tick(deps(sql, gh(`CLOSED`, P1(1)))))).toContain(DecisionKind.Start)
+    await ownRun(sql, {
+      issue: ref,
+      status: RunStatus.Waiting,
+      result: { prs: [`https://github.com/${SHOP}/pull/20`], waits_on: [pull] },
+    })
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Waiting}, waits_on = ${[pull]}::text[],
+      run_id = (SELECT id FROM runs WHERE issue = ${ref}) WHERE issue = ${ref}`
+    const fake = gh(`CLOSED`, issue(1, [`p1-critical`, `in-progress`]))
+    fake.views.set(pull, fake.view(issue(20), SHOP))
+    fake.pullUpdates.set(pull, NOW.toISOString())
+    const next = deps(sql, fake)
+    const read = next.github.blockerStates
+    next.github.blockerStates = async (refs) => {
+      const states = await read(refs)
+      const pr = states.get(pull)
+      if (pr) pr.closes = ref
+      return states
+    }
+    expect(kinds(await tick(next))).toContain(DecisionKind.Start)
+    expect(await rowStates(sql)).toEqual([[ref, QueueStatus.Queued, []]])
+    expect((await items(sql))[0].reason).toContain(pull)
+  })
+})
+
 Deno.test(`a live project's old waiting item waits in the new queue and starts when its blocker closes`, async () => {
   await withSchema(async (sql) => {
     const gh = await liveShopWith(sql)

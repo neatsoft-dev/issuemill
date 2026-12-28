@@ -1096,6 +1096,8 @@ export interface BlockerState {
   title: string | null
   /** A pull request's last update; an issue has none. */
   updatedAt?: string
+  /** The sole issue closed by a same-repository pull request from the installation owner. */
+  closes?: string
   /** An issue's label names, at most 20; a pull request has none. */
   labels?: string[]
   /** When it closed; an open one has none. */
@@ -1110,6 +1112,11 @@ const BlockerNodes = type({
         "state?": `string`,
         "title?": `string`,
         "updatedAt?": `string`,
+        "author?": Actor,
+        "isCrossRepository?": `boolean`,
+        "closingIssuesReferences?": {
+          nodes: type({ number: `number.integer > 0`, repository: BlockerRepo }).array(),
+        },
         "closedAt?": `string | null`,
         "labels?": { nodes: type({ name: `string` }).array() },
       }).or(`null`),
@@ -1122,7 +1129,8 @@ const GRAPHQL_INT_MAX = 2147483647
 
 /**
  * One GraphQL query for the state and title of every `[repo, n]` pair, an issue's first 20 labels
- * and a pull request's `updatedAt`, the pair at index `i` under
+ * and a pull request's update and ownership. Two closing refs rule out a unique issue.
+ * The pair at index `i` is under
  * the alias `b<i>`. The names are safe to inline: {@link parts} lets through only letters, digits,
  * `_`, `.` and `-`, and the number only digits, with leading zeros dropped because GraphQL refuses
  * an integer like `007`, which would fail the whole query.
@@ -1132,7 +1140,8 @@ function blockerQuery(pairs: readonly [repo: string, n: string][]): string {
     const [owner, name] = repo.split(`/`)
     return `b${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${
       n.replace(/^0+(?=\d)/, ``)
-    }) { ... on Issue { state title closedAt labels(first: 20) { nodes { name } } } ... on PullRequest { state title closedAt updatedAt } } }`
+    }) { ... on Issue { state title closedAt labels(first: 20) { nodes { name } } } ... on PullRequest { state title closedAt updatedAt author { __typename login } isCrossRepository
+      closingIssuesReferences(first: 2) { nodes { number repository { nameWithOwner } } } } } }`
   })
   return `query { ${fields.join(` `)} }`
 }
@@ -2103,6 +2112,13 @@ export function ghCli(execute: Exec): GitHub {
         const state: BlockerState = { open: node.state === `OPEN`, title: node.title ?? null }
         if (node.closedAt) state.closedAt = node.closedAt
         if (node.updatedAt) state.updatedAt = node.updatedAt
+        const issues = node.closingIssuesReferences?.nodes
+        if (
+          issues?.length === 1 && node.isCrossRepository === false &&
+          byOwner(user(node.author ?? null)?.login ?? null)
+        ) {
+          state.closes = `${issues[0].repository.nameWithOwner}#${issues[0].number}`
+        }
         if (node.labels) state.labels = node.labels.nodes.map(({ name }) => name)
         states.set(key, state)
       }

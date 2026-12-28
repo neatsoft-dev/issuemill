@@ -3,12 +3,13 @@ import { expect } from "@std/expect"
 import { aliasMap, asIs, canonOf } from "./aliases.ts"
 import type { BlockerStates, Rows } from "./build.ts"
 import { ghCli, type GitHub } from "./github.ts"
-import { type QueueItem, QueueStatus } from "./queue.ts"
+import { DecisionKind, type QueueItem, QueueStatus } from "./queue.ts"
 import { scheduledItems } from "./rank.ts"
 import { repoOf } from "./refs.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
-import { item } from "./testing/inputs.ts"
+import { conditions, item } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
+import { checkBeforeStart } from "./tick.ts"
 import {
   addStates,
   type Blockers,
@@ -236,8 +237,126 @@ Deno.test(`a pull request holds while it is fresh or an issue whose run named it
   expect(hold(old)).toBe(null)
   expect(hold(old, moving(), [THREE])).toBe(null)
   expect(hold(old, moving([item(THREE)]), [THREE])).toBe(Hold.PullRequest)
-  // Its own pull request never holds an item back.
+  // The issue's own run alone does not keep an old pull request moving.
   expect(hold(old, moving([item(ONE)]), [ONE])).toBe(null)
+})
+
+const ownPull = { ...pull(0), closes: ONE }
+
+Deno.test(`an ended run's fresh PR releases its explicit wait after a real dependency closes`, async () => {
+  const row = waiting(ONE, TWO)
+  row.handoff = `Keep the tests`
+  const rows = rowsOf(row)
+  const facts = moving([row])
+  await released(rows, facts, blockers({ [TWO]: CLOSED }))
+  expect(row.status).toBe(QueueStatus.Queued)
+  row.status = QueueStatus.Waiting
+  row.waitsOn = [PULL]
+  const known = blockers({ [PULL]: ownPull }, { [PULL]: [ONE] })
+  await released(rows, facts, known, new Map([[ONE, { key: PULL, since: NOW }]]))
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(row.waitsOn).toEqual([])
+  expect(row.reason).toContain(PULL)
+  expect(row.handoff).toBe(`Keep the tests`)
+})
+
+Deno.test(`the next start continues the same branch even when issue text names its own PR`, async () => {
+  const canon = canonOf(aliasMap([{ repo: `acme/shop`, id: 7, name: `acme/store` }]), [`acme/shop`])
+  const row = waiting(ONE, TWO)
+  const renamed = { ...ownPull, closes: `acme/store#1` }
+  const known = blockers({ [PULL]: renamed, [TWO]: CLOSED }, {
+    [PULL]: [`acme/SHOP#1`],
+  })
+  const facts = moving([row], { canon })
+  await released(rowsOf(row), facts, known, new Map(), { [ONE]: { body: `Needs first: #20` } })
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(row.reason).toContain(PULL)
+  const github = {
+    ...ghCli(fakeGh().exec),
+    blockerStates: () => Promise.resolve(new Map(known.states)),
+  }
+  expect(
+    await holdsStart(github, ONE, [PULL], {
+      moving: facts,
+      blockers: known,
+      workers: () => Promise.resolve(known.workers),
+    }),
+  ).toEqual({ held: [], resume: PULL })
+})
+
+Deno.test(`only the own PR leaves a mixed wait and its stored reason`, async () => {
+  const row = waiting(ONE, PULL, TWO)
+  const rows = rowsOf(row)
+  const other = { ...pull(0), closes: THREE }
+  const known = blockers({ [PULL]: ownPull, [TWO]: other }, { [PULL]: [ONE], [TWO]: [ONE] })
+  await released(rows, moving([row]), known)
+  expect(row.waitsOn).toEqual([TWO])
+  expect(rows.changed.has(ONE)).toBe(true)
+  expect(row.status).toBe(QueueStatus.Waiting)
+  const shared = blockers({ [TWO]: CLOSED, [PULL]: ownPull }, { [PULL]: [ONE, THREE] })
+  await released(rows, moving([row], { running: new Set([THREE]) }), shared)
+  expect(row.status).toBe(QueueStatus.Waiting)
+  expect(row.waitsOn).toContain(PULL)
+  await released(rows, moving([row]), shared)
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(row.reason).toContain(PULL)
+})
+
+const continuation = `Continue on the branch of ${PULL} if still open.`
+
+/** Start a later pass with an empty blocker cache and no PR in the issue text. */
+function coldStart(row: QueueItem, known: Blockers) {
+  const fake = fakeGh()
+  const github = {
+    ...ghCli(fake.exec),
+    viewIssue: () => Promise.resolve(fake.view(issue(1))),
+    openBlockedBy: () => Promise.resolve([]),
+    blockerStates: () => Promise.resolve(new Map(known.states)),
+  }
+  return checkBeforeStart(github, conditions(), row, false, NOW, false, {
+    moving: moving([row], { running: new Set([THREE]) }),
+    blockers: blockers({}),
+    workers: () => Promise.resolve(known.workers),
+  })
+}
+
+Deno.test(`a queued continuation waits for another worker even without a link in the issue`, async () => {
+  const row = item(ONE, { reason: continuation })
+  const known = blockers({ [PULL]: ownPull }, { [PULL]: [ONE, THREE] })
+  expect(await coldStart(row, known)).toMatchObject({ kind: DecisionKind.Waiting, waitsOn: [PULL] })
+})
+
+Deno.test(`an unread continuation skips the start and keeps the ref for a retry`, async () => {
+  const row = item(ONE, { reason: continuation })
+  expect(await coldStart(row, blockers({}))).toMatchObject({ kind: DecisionKind.Skipped })
+  expect(row.reason).toBe(continuation)
+})
+
+Deno.test(`a closed or reassigned PR loses the branch instruction before release and start`, async () => {
+  const other = { ...pull(PULL_FRESH_MS), closes: THREE }
+  for (const state of [CLOSED, other]) {
+    const known = blockers({ [PULL]: state, [TWO]: CLOSED }, { [PULL]: [ONE] })
+    const row = waiting(ONE, TWO)
+    row.reason = continuation
+    await released(rowsOf(row), moving([row]), known)
+    expect(row.reason).toBeNull()
+    row.reason = continuation
+    expect(await coldStart(row, known)).toEqual({ stale: false })
+    expect(row.reason).toBeNull()
+  }
+})
+
+Deno.test(`a live claim, missing evidence or another moving worker keeps a fresh PR held`, () => {
+  const known = blockers({ [PULL]: ownPull }, { [PULL]: [ONE] })
+  for (const ref of [ONE, PULL]) {
+    const facts = moving([], { running: new Set([ref]) })
+    expect(judgeWaits(facts, known, ONE).hold(PULL, ONE)).not.toBeNull()
+  }
+  expect(judgeWaits(moving(), blockers({ [PULL]: ownPull })).hold(PULL, ONE)).toBe(Hold.PullRequest)
+  expect(judgeWaits(moving(), blockers({ [PULL]: pull(0) }, { [PULL]: [ONE] })).hold(PULL, ONE))
+    .toBe(Hold.PullRequest)
+  const shared = blockers({ [PULL]: ownPull }, { [PULL]: [ONE, TWO] })
+  expect(judgeWaits(moving([item(TWO)]), shared).hold(PULL, ONE)).toBe(Hold.PullRequest)
 })
 
 Deno.test(`a waiting blocker holds while the end of its chain moves, and a circle holds nothing`, () => {

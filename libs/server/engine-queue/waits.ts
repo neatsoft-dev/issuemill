@@ -103,6 +103,8 @@ export const queueMoves = ({ registered, live }: Moving, ref: string, issue: str
 
 /** The rule, over one state of the queue. */
 export interface Judge {
+  /** Whether this blocker is the issue's own pull request to continue. */
+  resumes(ref: string, issue: string): boolean
   /** Why `ref` holds `issue`, or `null` when it holds nothing. */
   hold(ref: string, issue: string): Hold | null
   /** Whether anything still holds the waiting `item`. */
@@ -145,6 +147,16 @@ export function judgeWaits(moving: Moving, blockers: Blockers, except?: string):
     return byQueue && !queueMoves(moving, ref, key(issue)) ? null : why
   }
 
+  const resumes = (named: string, issue: string) => {
+    if (!ISSUE_REF.test(named)) return false
+    const ref = key(named)
+    const mine = key(issue)
+    const state = blockers.states?.get(named.toLowerCase()) ?? blockers.states?.get(ref)
+    return !!state?.open && !!state.updatedAt && !!state.closes && key(state.closes) === mine &&
+      repoOf(ref) === repoOf(mine) && !moving.running.has(mine) &&
+      rows.get(mine)?.status !== QueueStatus.Claimed &&
+      blockers.workers.get(ref)?.some((worker) => key(worker) === mine) === true
+  }
   const hold = (named: string, issue: string): Hold | null => {
     if (!ISSUE_REF.test(named)) return Hold.Condition
     const ref = key(named)
@@ -158,10 +170,11 @@ export function judgeWaits(moving: Moving, blockers: Blockers, except?: string):
     if (!state || unnamed || moving.unread.has(ref)) return own ? null : Hold.Unread
     if (state.updatedAt !== undefined) {
       const works = blockers.workers.get(ref) ?? []
-      return works.some((worker) => key(worker) !== key(issue) && movesFor(key(worker), issue)) ||
-          now.getTime() - Date.parse(state.updatedAt) < PULL_FRESH_MS
-        ? Hold.PullRequest
-        : null
+      if (works.some((worker) => key(worker) !== key(issue) && movesFor(key(worker), issue))) {
+        return Hold.PullRequest
+      }
+      if (resumes(named, issue)) return null
+      return now.getTime() - Date.parse(state.updatedAt) < PULL_FRESH_MS ? Hold.PullRequest : null
     }
     if (state.labels?.some((label) => OWNER_LABELS.includes(label))) return Hold.Owner
     const claimed = !own && state.labels?.includes(`in-progress`) && !moving.stale.has(ref) &&
@@ -185,7 +198,7 @@ export function judgeWaits(moving: Moving, blockers: Blockers, except?: string):
     size = live.size
     for (const [ref, item] of waiting) if (!live.has(ref) && waits(item)) live.add(ref)
   }
-  return { hold, waits, asked, failed }
+  return { hold, waits, asked, failed, resumes }
 }
 
 /** The last two ended runs of an issue, which both ended waiting on the same refs. */
@@ -235,11 +248,14 @@ export async function releaseWaiting(
 ): Promise<{ lines: string[]; facts: WaitFacts }> {
   const { moving, blockers: { states } } = facts
   const focus = new Set(moving.focus.map((repo) => repo.toLowerCase()))
+  const initial = repeats.size ? judgeWaits(moving, facts.blockers) : null
   const waiting = waitingByRank(rows)
     .filter((item) => focus.has(repoOf(item.issue).toLowerCase()))
     .map((item) => ({
       item,
-      stuck: stuckOn(item, states, repeats.get(item.issue), moving.canon),
+      stuck: initial && item.waitsOn.some((ref) => initial.resumes(ref, item.issue))
+        ? null
+        : stuckOn(item, states, repeats.get(item.issue), moving.canon),
     }))
   const waits = (item: QueueItem) => item.status === QueueStatus.Waiting
   // A finished row moves nothing, and leaving those out makes asking about every row quick.
@@ -286,6 +302,19 @@ export async function releaseWaiting(
     facts = named.facts
     lines.push(...named.lines)
   }
+  const judge = judgeWaits({ ...facts.moving, items }, facts.blockers)
+  for (const { item } of waiting) {
+    const own = new Set(
+      item.waitsOn.filter((ref) => judge.resumes(ref, item.issue) && !judge.hold(ref, item.issue)),
+    )
+    const [resume] = own
+    if (!resume) continue
+    // Keep the branch in the start brief across other waits, without turning new work into a
+    // handoff that skips the owner and claim checks.
+    item.reason = `Continue on the branch of ${resume} if still open.`
+    if (waits(item)) item.waitsOn = item.waitsOn.filter((ref) => !own.has(ref))
+    rows.changed.add(item.issue)
+  }
   const moved = waiting.filter(({ item }) => !waits(item)).map(
     ({ item, stuck }) => {
       const { issue, waitsOn } = item
@@ -301,7 +330,8 @@ export async function releaseWaiting(
           `How should it go on?`
         return `blocked ${issue}: its last two runs waited on ${named}`
       }
-      item.reason = null
+      const resume = continuationRef(item.reason)
+      if (!resume || !judge.resumes(facts.moving.canon(resume), issue)) item.reason = null
       const why = waitsOn.length === 0
         ? `it names nothing it waits on`
         : open.length > 0
@@ -316,19 +346,27 @@ export async function releaseWaiting(
 /** The most "Needs first" issues checked on GitHub for one item. */
 const NEEDS_MAX = 50
 
+/** A stored branch instruction names a PR to check again, never proof of ownership. */
+export function continuationRef(reason: string | null): string | undefined {
+  const ref = reason?.match(/^Continue on the branch of (\S+) if still open\.$/)?.[1]
+  return ref && ISSUE_REF.test(ref) ? ref : undefined
+}
+
 /**
- * What blocks `issue` on GitHub and what its text (`view`) says it needs first, sorted and under
+ * GitHub blockers, a stored continuation and what the issue text needs first, sorted and under
  * their registered names, or why that could not be read. A release and a start both ask this.
  */
 export async function blockersOf(
   github: GitHub,
-  issue: string,
+  { issue, reason }: QueueItem,
   view: { body: string; comments: readonly Comment[] },
   canon: Canon,
 ): Promise<{ refs: string[] } | { failed: string }> {
   const links = await github.openBlockedBy(issue).catch(() => null)
   if (!links) return { failed: `gh could not read what blocks it` }
   const refs = new Set(links.map(canon))
+  const resume = continuationRef(reason)
+  if (resume) refs.add(canon(resume))
   // A ref under the repository's new name is the item itself or one of its own repository.
   const needs = [...new Set(textBlockers(view.body, view.comments, issue).map(canon))]
     .filter((need) => need !== issue)
@@ -382,7 +420,7 @@ async function readNamed(
   const reads = pooledMap(READ_POOL, items, async (item) => {
     const view = await github.viewIssue(item.issue).catch(() => null)
     const named = view
-      ? await blockersOf(github, item.issue, view, canon)
+      ? await blockersOf(github, item, view, canon)
       : { failed: `gh could not read it` }
     return { item, named }
   })
@@ -604,13 +642,14 @@ export async function holdsStart(
   issue: string,
   refs: readonly string[],
   facts: WaitFacts,
-): Promise<{ held: string[] } | { unread: string }> {
+): Promise<{ held: string[]; resume?: string } | { unread: string }> {
   if (refs.length === 0) return { held: [] }
   const read = await github.blockerStates(refs).catch(() => null)
   if (!read) return { unread: refs[0] }
   const { moving, blockers } = await addStates(github, facts, read)
   const judge = judgeWaits(moving, blockers, issue)
   const held: string[] = []
+  let resume: string | undefined
   for (const ref of refs) {
     const state = read.get(ref.toLowerCase())
     if (!state) return { unread: ref }
@@ -618,9 +657,10 @@ export async function holdsStart(
       held.push(ref)
       continue
     }
+    if (judge.resumes(ref, issue)) resume = ref
     const next = await queuedNext(github, moving, ref, state, issue)
     if (next === undefined) return { unread: ref }
     if (next) held.push(ref)
   }
-  return { held }
+  return resume ? { held, resume } : { held }
 }

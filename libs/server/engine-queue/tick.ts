@@ -173,6 +173,7 @@ import type { PinBump } from "./pin-bump.ts"
 import {
   addStates,
   blockersOf,
+  continuationRef,
   holdsStart,
   judgeWaits,
   type Moving,
@@ -290,8 +291,8 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * makes it wait first ({@link startDateHold}). Its "Needs pipelines" lines are read before the
  * blockers, as in the old tick: more than {@link PIPELINES_MAX}, or one Woodpecker cannot read,
  * skips it; the unmet ones make it wait, named in the reason. Last, what blocks it on GitHub and
- * what its text says it needs first make it wait while `facts` says they hold it
- * ({@link holdsStart}).
+ * what its text says it needs first make it wait while `facts` says they hold it. Recheck a
+ * stored branch too and clear a stale instruction before the starter reads the row.
  */
 export async function checkBeforeStart(
   github: GitHub,
@@ -301,7 +302,9 @@ export async function checkBeforeStart(
   now: Date,
   direct: boolean,
   facts: WaitFacts,
-): Promise<{ kind: DecisionKind; reason: string; waitsOn?: string[] } | { stale: boolean }> {
+): Promise<
+  { kind: DecisionKind; reason: string; waitsOn?: string[] } | { stale: boolean; resume?: string }
+> {
   const view = await github.viewIssue(item.issue).catch(() => null)
   if (!view) return { kind: DecisionKind.Skipped, reason: `gh could not read it` }
   if (view.state !== `OPEN`) return { kind: DecisionKind.Dropped, reason: `closed` }
@@ -332,7 +335,7 @@ export async function checkBeforeStart(
   if (unmet.length > 0) {
     return { kind: DecisionKind.Waiting, reason: unmet.join(`, `), waitsOn: unmet }
   }
-  const named = await blockersOf(github, item.issue, view, facts.moving.canon)
+  const named = await blockersOf(github, item, view, facts.moving.canon)
   if (`failed` in named) return { kind: DecisionKind.Skipped, reason: named.failed }
   const found = await holdsStart(github, item.issue, named.refs, facts)
   // An unread blocker may hold: skip the item rather than start it out of order.
@@ -342,7 +345,9 @@ export async function checkBeforeStart(
   if (found.held.length > 0) {
     return { kind: DecisionKind.Waiting, reason: blockedReason(found.held), waitsOn: found.held }
   }
-  return { stale }
+  const resume = continuationRef(item.reason)
+  if (resume && facts.moving.canon(resume) !== found.resume) item.reason = null
+  return found.resume ? { stale, resume: found.resume } : { stale }
 }
 
 /** The note a start on a stale claim carries, as the old engine's brief says. */
@@ -1288,7 +1293,9 @@ async function pass(
       skipped++
       continue
     }
+    const previous = item.reason
     const { decision, lines } = await startCheck(item, github, live, state, state.started, at)
+    if (item.reason !== previous) rows.changed.add(item.issue)
     state.lines.push(...lines)
     if (decision.kind === DecisionKind.Dropped || decision.kind === DecisionKind.Waiting) {
       item.status = decision.kind === DecisionKind.Dropped
@@ -1414,7 +1421,8 @@ async function startCheck(
   if (covered?.line) lines.push(covered.line)
   if (covered?.reason) return skip(covered.reason)
   const stale = state.stale.has(item.issue) || found.stale
-  const why = startReason(item, stale, wokenReason(at.wake) ?? landedReason(item))
+  const why = startReason(item, stale, wokenReason(at.wake) ?? landedReason(item)) +
+    (found.resume ? `. Continue on the branch of ${found.resume} if still open.` : ``)
   const { line, reason } = await referencedReason(fresh, github, item.issue, why)
   if (line) lines.push(line)
   const cause = followUpCause(at.mergeRun, at.handoff)
