@@ -452,11 +452,18 @@ Deno.test("an import pass whose PR stats step fails still reads main CI and succ
         gh: fake,
       })
 
-    const throwing: Gh = () => Promise.reject(new Error(`gh: not found`))
+    let beforeGh: Date | undefined
+    const throwing: Gh = async () => {
+      const [row] = await sql`SELECT completed_at FROM engine_import_completion`
+      beforeGh = row?.completed_at
+      throw new Error(`gh: not found`)
+    }
     expect(await pass(throwing)).toEqual({
       success: true,
       output: { files: 0, lines: 0, changed: 0, prs: 0, mainCi: 0 },
     })
+
+    expect(beforeGh).toEqual(new Date(SINCE))
 
     // An hour later the main CI step cannot read its column: the PR stats still run, and the pass
     // succeeds.
@@ -466,6 +473,8 @@ Deno.test("an import pass whose PR stats step fails still reads main CI and succ
       output: { files: 0, lines: 0, changed: 1, prs: 1, mainCi: 0 },
       mainCiError: expect.stringContaining(`main_ci`),
     })
+    const [completion] = await sql`SELECT completed_at FROM engine_import_completion`
+    expect(completion.completed_at).toEqual(new Date(Date.parse(SINCE) + 3600_000))
     await sql`ALTER TABLE engine_pr_stats RENAME COLUMN main_ci_gone TO main_ci`
 
     // The PR stats step cannot read the links: main CI still runs, and its change counts.

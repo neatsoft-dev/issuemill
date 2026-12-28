@@ -93,10 +93,10 @@ async function fileStates(sql: postgres.Sql) {
  * - the mtime is stored only once the file is read to its end, else 0, so a pass stopped between
  *   two chunks leaves the rest for the next one.
  *
- * Then links each subagent to its parent and, given `gh`, refreshes the PR stats and then the main
+ * Then links subagents and records completion together. Given `gh`, refreshes PR stats and main
  * CI states inside the same lock, so two passes never read the same PRs at once. A failure of
  * either step is returned in `prStatsError` or `mainCiError`, never skips the other step and
- * never fails the pass. A pass that changed rows announces it on
+ * never fails the pass. A pass that changed more than the completion time announces it on
  * `engine_change`, even when it fails after some chunks. A session-level advisory lock, on a
  * connection of its own, makes two passes run one after the other: the database must be
  * Postgres itself, not a pooler in transaction mode.
@@ -139,7 +139,12 @@ export async function importTranscripts(options: ImportOptions): Promise<ImportR
       }
     }
 
-    stats.changed += await sql.begin(linkSubagents)
+    stats.changed += await sql.begin(async (tx) => {
+      const linked = await linkSubagents(tx)
+      await tx`INSERT INTO engine_import_completion (completed_at) VALUES (${options.now()})
+        ON CONFLICT (id) DO UPDATE SET completed_at = EXCLUDED.completed_at`
+      return linked
+    })
     if (!options.gh) return { success: true, output: stats }
     const prs = await refreshPrStats({
       sql,

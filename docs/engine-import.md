@@ -27,6 +27,8 @@ One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homela
    is stored only once the file is read to its end, so a pass stopped between two chunks leaves the
    rest for the next one. An unfinished last line waits for the next pass.
 6. Links each subagent to the session whose tool call spawned it, else to its main session.
+   The same transaction records the completion time in `engine_import_completion`, even on an
+   idle pass. This timestamp alone never adds to `changed` or sends a notification.
 7. Reads up to 50 linked or run-named PRs from GitHub into `engine_pr_stats`, each open one at most
    once an hour ([PR stats](#pr-stats)), then the
    CI state of up to 50 recent merges ([Main CI](#main-ci)), still under the lock.
@@ -36,8 +38,10 @@ One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homela
    `{"msg":"engine-import","files":…,"lines":…,"changed":…,"prs":…,"mainCi":…}`, where `prs`
    counts the PRs whose fields came from GitHub and `mainCi` the merges whose CI state did.
 
-A failed pass exits with 1. The chunks it wrote stay, and the next pass goes on from them. A pass
-right after another one changes nothing.
+A failed transcript pass exits with 1 and preserves the previous completion time. The chunks it
+wrote stay, and the next pass goes on from them. A later GitHub failure leaves the new time intact.
+On upgrade, the migration starts with the latest session end (or start for an unfinished session).
+Without any session timestamps the table stays empty until the first successful pass.
 
 ## What it stores
 

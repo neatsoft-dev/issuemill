@@ -28,6 +28,7 @@ import {
 import { OLD_ROWS } from "@server/engine-import/testing/old-rows.ts"
 import { callCost } from "@server/engine-runs/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { applyMigrations, migrationNames } from "./migrations.ts"
 
 /**
  * The transcript import (docs/engine-import.md) against a real Postgres with every migration
@@ -44,7 +45,36 @@ async function currentSchema(sql: postgres.Sql): Promise<string> {
   return schema
 }
 
-const { withSchema } = migratedSchema({ max: 4 })
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
+
+const MIGRATION = `t_2026_12_28_112139_import_completion.sql`
+const BEFORE = migrationNames().filter((name) => name < MIGRATION)
+
+async function completion(sql: postgres.Sql) {
+  const rows = await sql`SELECT completed_at FROM engine_import_completion`
+  return rows.map((row) => row.completed_at)
+}
+
+Deno.test("the completion migration leaves an empty installation without a timestamp", async () => {
+  await withFreshSchema(async (sql) => {
+    await applyMigrations(sql, [MIGRATION])
+    expect(await completion(sql)).toEqual([])
+  }, BEFORE)
+})
+
+for (const end of [null, new Date(`2026-11-03T00:00:00Z`)]) {
+  Deno.test(`the completion migration seeds the latest session ${end ? `end` : `start`}`, async () => {
+    await withFreshSchema(async (sql) => {
+      const start = new Date(`2026-11-02T00:00:00Z`)
+      await sql`INSERT INTO engine_sessions
+        (id, transcript_session, is_subagent, project, started_at, ended_at) VALUES
+        ('a', 'a', false, 'app', ${SINCE}, ${end ?? SINCE}),
+        ('b', 'b', false, 'app', ${start}, NULL)`
+      await applyMigrations(sql, [MIGRATION])
+      expect(await completion(sql)).toEqual([end ?? start])
+    }, BEFORE)
+  })
+}
 
 /** One pass at {@link SINCE}; it must succeed. */
 async function pass(sql: postgres.Sql, files: TranscriptFiles, extra: Partial<ImportOptions> = {}) {
@@ -233,6 +263,7 @@ Deno.test("a file touched without new bytes only has its new mtime recorded", as
 Deno.test("a pass stopped between two chunks keeps what it wrote and leaves the rest for the next", async () => {
   await withSchema(async (sql) => {
     const files = memoryFiles()
+    await pass(sql, files)
     files.put(PATH, userLine(1) + userLine(2) + userLine(3), FIRST_MTIME)
     const chunkBytes = userLine(1).length + 10
     let reads = 0
@@ -253,7 +284,7 @@ Deno.test("a pass stopped between two chunks keeps what it wrote and leaves the 
         files: failing,
         sql,
         projectsDir: ROOT,
-        now: () => new Date(SINCE),
+        now: () => new Date(SECOND_MTIME),
         chunkBytes,
       })
       expect(stopped).toEqual({
@@ -261,6 +292,7 @@ Deno.test("a pass stopped between two chunks keeps what it wrote and leaves the 
         output: { files: 1, lines: 1, changed: 2 },
         error: `disk gone`,
       })
+      expect(await completion(sql)).toEqual([new Date(SINCE)])
       const [file] =
         await sql`SELECT "offset"::int AS "offset", mtime_ms FROM engine_transcript_files`
       expect(file).toEqual({ offset: userLine(1).length, mtime_ms: 0 })
@@ -294,6 +326,32 @@ Deno.test("a file that returns no bytes, as one emptied after its stat, is read 
   })
 })
 
+Deno.test("a changed pass records completion after reading the transcript", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(1), FIRST_MTIME)
+    await pass(sql, files, { now: () => new Date(files.reads.length ? SECOND_MTIME : SINCE) })
+    expect(await completion(sql)).toEqual([new Date(SECOND_MTIME)])
+  })
+})
+
+Deno.test("a failed completion write rolls back subagent links", async () => {
+  await withFreshSchema(async (sql) => {
+    await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project)
+      VALUES ('a:b', 'a', true, 'app')`
+    await sql`ALTER TABLE engine_import_completion ADD CONSTRAINT refuse CHECK (false)`
+    const result = await importTranscripts({
+      files: memoryFiles(),
+      sql,
+      projectsDir: ROOT,
+      now: () => new Date(SINCE),
+    })
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining(`refuse`) })
+    const [row] = await sql`SELECT parent_id FROM engine_sessions`
+    expect(row.parent_id).toBeNull()
+  })
+})
+
 Deno.test("a pass that changed rows announces it on engine_change, and an idle one does not", async () => {
   await withSchema(async (sql) => {
     const files = memoryFiles()
@@ -308,9 +366,12 @@ Deno.test("a pass that changed rows announces it on engine_change, and an idle o
       await waitFor(() => changes.length > 0)
       // The session and its message.
       expect(changes).toEqual([2])
-      await pass(sql, files)
+      const idle = await pass(sql, files, { now: () => new Date(FIRST_MTIME) })
+      expect(idle).toEqual({ files: 0, lines: 0, changed: 0 })
+      expect(await completion(sql)).toEqual([new Date(FIRST_MTIME)])
       files.put(PATH, userLine(1), SECOND_MTIME)
-      await pass(sql, files)
+      await pass(sql, files, { now: () => new Date(SECOND_MTIME) })
+      expect(await completion(sql)).toEqual([new Date(SECOND_MTIME)])
       // A round trip after the idle passes: a hint they sent would have arrived before it.
       await sql`SELECT pg_notify('engine_change', json_build_object('changed', 1, 'schema', current_schema())::text)`
       await waitFor(() => changes.length > 1)
@@ -331,10 +392,13 @@ Deno.test("a pass waits for one already running before it reads anything", async
       const waiting = pass(sql, files)
       await new Promise((resolve) => setTimeout(resolve, 200))
       expect(files.reads).toEqual([])
+      const whileLocked = await completion(sql)
       // Written while the pass waits: a pass that read before locking would miss it.
       files.append(PATH, userLine(2), SECOND_MTIME)
       await holder`SELECT pg_advisory_unlock(${IMPORT_LOCK})`
       expect(await waiting).toMatchObject({ lines: 2 })
+      expect(whileLocked).toEqual([])
+      expect(await completion(sql)).toEqual([new Date(SINCE)])
     } finally {
       holder.release()
     }

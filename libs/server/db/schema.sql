@@ -2302,6 +2302,12 @@ BEGIN
     2::NUMERIC ^ (shift + 1)) / 10::NUMERIC ^ digits)::FLOAT8;
 END $$;
 
+-- The last completed transcript pass, independent of the mirrored tables.
+CREATE TABLE engine_import_completion (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    completed_at TIMESTAMPTZ(3) NOT NULL
+);
+
 -- ENGINE_TIME_ZONE, which the API stores at its start (`recordTimeZone`); one row at most. Its own
 -- table, since the mirror replaces every row of engine_meta with the old engine's.
 CREATE TABLE engine_time_zone (
