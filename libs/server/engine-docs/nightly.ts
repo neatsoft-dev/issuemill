@@ -181,8 +181,9 @@ export async function docsPass(deps: DocsDeps): Promise<{ lines: string[]; fault
 
   /** Withdraws every review of `head`: neither its title nor its comments let it merge now. */
   const holdMerge = async (ref: string, head: string) => {
-    await github.dropWip(ref, WIP_TITLE)
+    // Merge on green can remove WIP while the gate still passes.
     await github.commentPull(ref, holdText(head))
+    await github.dropWip(ref, WIP_TITLE)
   }
 
   /** Whether only the job's own hold keeps `head` from merging: no later review failed it. */
@@ -271,6 +272,7 @@ and the documentation where it does not.
       if (passed) {
         await allowMerge(ref, head)
       } else {
+        await holdMerge(ref, head)
         const text = `${AGENT}\n${FINDINGS_MARKER}\n### Wording to correct\n\n${found.join(`\n`)}`
         await post(text, (body) => github.commentPull(ref, body))
       }

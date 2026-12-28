@@ -16,6 +16,7 @@ import {
 } from "./nightly.ts"
 import type { DocsDeps } from "./nightly.ts"
 import { gatePassedHead } from "@server/engine-queue/gate-sweep.ts"
+import { MergeAct, NO_RULE, verdict } from "@server/engine-queue/merge-green.ts"
 import { copyDir, DOCS_TITLE, type OpenDocs } from "./publish.ts"
 import { FINDINGS_MARKER, type MergedPull } from "./pulls.ts"
 import { DocsKind, type DocsRun, DocsState, type EngineRun } from "./store.ts"
@@ -445,20 +446,114 @@ Deno.test(`a review of a head that moved on says nothing on the pull request`, a
   expect(made.starts).toHaveLength(2)
 })
 
+const rejection = (head: string) =>
+  answer({ summary: `DOCS REJECT ${head}`, noticed: [`\`docs/a.md:1\`: the port is 80`] })
+
+Deno.test(`a rejection leaves a moved or closed pull request alone`, async () => {
+  for (const moved of [true, false]) {
+    const made = await reviewing()
+    if (moved) made.state.open!.head = NEXT
+    else made.state.open = null
+    await made.finish(rejection(HEAD))
+    expect(made.said(`comment`)).toEqual([])
+    expect(made.said(`title`)).toEqual([])
+  }
+})
+
+/** Ask the merge step with green checks and the title already cleared of WIP. */
+function green({ open, comments }: ReturnType<typeof rig>[`state`]) {
+  const { head, branch } = open!
+  const pr = `acme/shop#7`
+  return verdict({
+    pr,
+    item: pr,
+    head,
+    title: DOCS_TITLE,
+    passedAt: NOW.toISOString(),
+    fixesRedMain: false,
+    redFix: null,
+    builtFor: null,
+    stopped: null,
+    checks: { ...NO_RULE, merging: true },
+  }, {
+    title: DOCS_TITLE,
+    author: { login: `acme` },
+    state: `OPEN`,
+    headRefOid: head,
+    headRefName: branch,
+    baseRefName: `main`,
+    isDraft: false,
+    mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
+    isCrossRepository: false,
+    closingIssuesReferences: [],
+    comments: comments.map((comment) => ({ ...comment, createdAt: NOW.toISOString() })),
+    statusCheckRollup: [{ context: `ci`, state: `SUCCESS` }],
+  }, { commits: [{ oid: `d`.repeat(40), state: `SUCCESS`, contexts: [] }] })
+}
+
+/** Main was merged into a passed branch and the queue carried its approval forward. */
+async function transferred() {
+  const made = await reviewing()
+  await made.finish(answer({ summary: `DOCS PASS ${HEAD}` }))
+  made.state.open!.head = NEXT
+  made.state.comments.push({
+    author: { login: `acme` },
+    body: `<!-- agent -->\nReviewer gate passed on ${NEXT}.\n\n<!-- gate-passed ${NEXT} -->`,
+  })
+  await docsPass(made.deps)
+  made.calls.length = 0
+  return made
+}
+
+Deno.test(`a rejection blocks a transferred approval until the corrected head passes`, async () => {
+  const made = await transferred()
+  expect(green(made.state)).toEqual({ act: MergeAct.Merge })
+  await made.finish(rejection(NEXT))
+  expect(green(made.state)).toEqual({ act: MergeAct.Hold, why: `its head has no passed gate` })
+  const corrected = `c`.repeat(40)
+  made.state.published.head = corrected
+  await made.finish(answer())
+  await made.finish(answer({ summary: `DOCS PASS ${corrected}` }))
+  expect(made.state.open!.title).toBe(DOCS_TITLE)
+  expect(green(made.state)).toEqual({ act: MergeAct.Merge })
+})
+
+Deno.test(`a rejection stays held when the title or findings fail and the review retries`, async () => {
+  for (const title of [true, false]) {
+    const made = await transferred()
+    const { dropWip, commentPull } = made.deps.github
+    if (title) made.deps.github.dropWip = () => Promise.reject(new Error(`title failed`))
+    else {
+      made.deps.github.commentPull = (ref, body) =>
+        body.includes(FINDINGS_MARKER)
+          ? Promise.reject(new Error(`findings failed`))
+          : commentPull(ref, body)
+    }
+    const { faults } = await made.finish(rejection(NEXT))
+    expect(green(made.state).act).toBe(MergeAct.Hold)
+    expect(faults).toEqual([title ? `docs shop: title failed` : `docs shop: findings failed`])
+    expect(made.rows.at(-1)?.kind).toBe(DocsKind.Review)
+    made.deps.github.dropWip = dropWip
+    made.deps.github.commentPull = commentPull
+    await made.finish(rejection(NEXT))
+    expect(green(made.state).act).toBe(MergeAct.Hold)
+    expect(made.rows.at(-1)?.kind).toBe(DocsKind.Fix)
+  }
+})
+
 Deno.test(`a refused pull request gets its findings and a run that corrects them`, async () => {
   const made = await reviewing()
   made.state.findings = [`- \`docs/a.md:1\`: the port is 80`]
-  await made.finish(answer({
-    summary: `DOCS REJECT ${HEAD}`,
-    noticed: [`\`docs/a.md:1\`: the port is 80`],
-  }))
+  await made.finish(rejection(HEAD))
   expect(made.said(`comment acme/shop#7`)).toEqual([
+    expect.stringContaining(`a review of ${HEAD} no longer counts (needs-fix)`),
     `comment acme/shop#7 <!-- agent -->\n${FINDINGS_MARKER}\n### Wording to correct\n\n` +
     `- \`docs/a.md:1\`: the port is 80`,
   ])
   expect(made.rows.at(-1)?.kind).toBe(DocsKind.Fix)
   expect(made.calls).toContain(`- \`docs/a.md:1\`: the port is 80`)
-  expect(made.said(`title`)).toEqual([])
+  expect(made.said(`title`)).toEqual([`title acme/shop#7 [WIP] ${DOCS_TITLE}`])
 })
 
 Deno.test(`one night corrects a refused pull request at most twice`, async () => {

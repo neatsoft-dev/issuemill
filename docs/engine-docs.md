@@ -40,8 +40,9 @@ a pass that dies is made up by the next one. For each project, one job at a time
    "docs: correct wording of merged changes", or adds it to the one still open.
 2. **Review.** A second run checks each changed sentence of the open pull request against the code. A
    pass leaves the gate-passed comment and takes `[WIP]` off the title, and
-   [merge on green](queue-merge.md#merge-on-green) merges it once its checks are green. A refusal lists the
-   correct text on the pull request.
+   [merge on green](queue-merge.md#merge-on-green) merges it once its checks are green. A refusal
+   withdraws any approval carried over when merging the base branch, restores `[WIP]` and lists the
+   corrections. If the pull request closed or its head changed during review, the job posts nothing.
 3. **Fix.** A run corrects what the review listed, and the review runs again.
 
 A finding counts only in a comment by the owner's account that starts with `<!-- agent -->` and
