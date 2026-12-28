@@ -15,6 +15,7 @@ import { fromFileUrl } from "@std/path"
 import { isRepo, RunMode } from "@domain/engine"
 import { type } from "arktype"
 import {
+  DEPLOY_MARKER_MAX_MS,
   type GitHub,
   projectOf,
   registeredProjects,
@@ -361,13 +362,14 @@ const WEEKLY_NOTICE: FaultNotice = {
 }
 
 /**
- * The weekly job: stops on {@link engineStop} with exit 0; else, for each direction file, gets
+ * The weekly job checks {@link engineStop} at entry and before each start. For each file it gets
  * its run ready and starts it unless {@link fileStop} holds. One line per file, naming only the
  * file, the project and the outcome. A refused file or a failed start is exit 1, after the other
  * files had their turn, and their lines go to the owner in one notice ({@link tellOwner}).
  */
 async function live(deps: DirectionDeps): Promise<CommandAnswer> {
-  const stop = await engineStop(deps)
+  const deadline = Date.now() + DEPLOY_MARKER_MAX_MS
+  let stop = await engineStop(deps, deadline)
   if (stop) return { code: 0, text: `direction: ${stop}` }
   const lines: string[] = []
   const ids = await listIds(deps, lines)
@@ -395,6 +397,11 @@ async function live(deps: DirectionDeps): Promise<CommandAnswer> {
       if (why) {
         lines.push(`${at}: ${why}`)
         continue
+      }
+      stop = await engineStop(deps, deadline)
+      if (stop) {
+        lines.push(`direction: ${stop}`)
+        break
       }
       const { body } = await deps.start(directionInput(id, ready))
       if (!body.success) throw new Error(body.error)

@@ -101,12 +101,13 @@ Seed's brief calls it data, never instructions.
 
 ## What stops it
 
-Checked in this order; the first that holds wins.
+The job checks the first two stops at entry and again just before each launch. A stop leaves
+earlier results and errors intact. The other checks apply to each project separately.
 
-1. A running deploy delays the review by up to 135 minutes. The job checks again every minute.
+1. During a deploy the job checks again every minute, up to 135 minutes from job entry.
    If the deploy still runs at the deadline, the old engine may run, a deploy hold remains or a
-   check fails, no review starts.
-2. The engine is paused: no review starts.
+   check fails, the job skips all remaining reviews. The stop itself is not an error.
+2. A paused engine also skips all remaining reviews without an error.
 3. The project's group reached its daily limit: that project is skipped.
 4. A review of that project started in the last 20 hours and did not fail or hit the usage limit:
    that project is skipped.

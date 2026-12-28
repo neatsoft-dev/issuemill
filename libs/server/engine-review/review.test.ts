@@ -300,6 +300,20 @@ Deno.test(`a dry run of a product with a site host gets the fetch rule, the hook
   expect(brief).toContain(`own address is \`https://example.com\``)
 })
 
+Deno.test(`daily review releases the lock and stops on a hold between projects (#2732)`, async () => {
+  const { deps: d, calls } = deps({ reviews: [`../bad`, ...PROJECTS, `mill`] })
+  d.deployRefusal = () => Promise.resolve(calls.starts.length ? `held` : null)
+  const result = await main([], d)
+  const fault = `review ../bad: refused: not a project name`
+  expect(calls.starts).toHaveLength(1)
+  expect(calls.order.at(-1)).toBe(`unlock seed`)
+  expect(result).toEqual({
+    code: 1,
+    text: `${fault}\nreview ledger: started {"id":"r1","unit":"u1"}\nreview: held`,
+  })
+  expect(calls.pushes).toEqual([notice(fault)])
+})
+
 reviewDeployTests(`daily`, () => {
   const { deps: d, calls } = deps({ reviews: [`ledger`] })
   return { deps: d, run: () => main([], d), starts: calls.starts, work: calls.signals }

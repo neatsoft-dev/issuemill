@@ -245,11 +245,11 @@ export async function costSince(
   return Number(row?.micros ?? 0)
 }
 
-/** Wait up to one update for a running deploy. Recheck every stop before starting work. */
+/** Recheck every stop, sharing one deploy deadline across the job's launch attempts. */
 export async function engineStop(
   deps: Pick<ReviewDeps, `oldEngineState` | `deployRefusal` | `ownPause`>,
+  deadline = Date.now() + DEPLOY_MARKER_MAX_MS,
 ): Promise<string | null> {
-  const deadline = Date.now() + DEPLOY_MARKER_MAX_MS
   while (true) {
     let running = false
     const stop = await guard({
@@ -480,8 +480,8 @@ export async function tellOwner(
 }
 
 /**
- * The daily job: stops on {@link engineStop} with exit 0; else, for each project whose review is
- * on, skips it on {@link projectStop}, or gets its brief and bundle ready and starts its run, all
+ * The daily job checks {@link engineStop} at entry and before each start. It skips enabled projects
+ * on {@link projectStop}, or gets their brief and bundle ready and starts their run, all
  * inside {@link ReviewDeps.exclusive}, so a second job waits and then sees this one's run. One line
  * per project. A name that is not a project's slug (`../x`, `a/b`) is refused first, before any
  * path is built from it; the others go by their newest review run, never reviewed first, then
@@ -490,7 +490,8 @@ export async function tellOwner(
  * turn, and their lines go to the owner in one notice ({@link tellOwner}).
  */
 async function live(deps: ReviewDeps): Promise<CommandAnswer> {
-  const stop = await engineStop(deps)
+  const deadline = Date.now() + DEPLOY_MARKER_MAX_MS
+  let stop = await engineStop(deps, deadline)
   if (stop) return { code: 0, text: `review: ${stop}` }
   const projects = await deps.reviews()
   if (projects.length === 0) return { code: 0, text: `review: no project has its review on` }
@@ -516,6 +517,8 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
           if (why) return `review ${project}: ${why}`
           const ready = await prepare(deps, project, false)
           if (`refused` in ready) throw new Error(ready.refused)
+          stop = await engineStop(deps, deadline)
+          if (stop) return `review: ${stop}`
           const { body } = await deps.start(
             reviewInput(ready.brief, ready.cwd, project, ready.host),
           )
@@ -526,6 +529,7 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
     } catch (error) {
       fault(`review ${project}: could not start: ${(error as Error).message}`)
     }
+    if (stop) break
   }
   const answer = { code: faults.length ? 1 : 0, text: lines.join(`\n`) }
   return tellOwner(deps, DAILY_NOTICE, answer, faults)

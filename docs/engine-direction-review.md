@@ -125,12 +125,13 @@ run is only an instruction too.
 
 ## What stops it
 
-Checked in this order; the first that holds wins.
+The job checks the first two stops at entry and again just before each launch. A stop leaves
+earlier results and errors intact. The other checks apply to each file separately.
 
-1. A running deploy delays the review by up to 135 minutes. The job checks again every minute.
+1. During a deploy the job checks again every minute, up to 135 minutes from job entry.
    If the deploy still runs at the deadline, the old engine may run, a deploy hold remains or a
-   check fails, no run starts and the job exits 0.
-2. The engine is paused: no run starts, exit 0.
+   check fails, the job skips all remaining reviews. The stop itself is not an error.
+2. A paused engine also skips all remaining reviews without an error.
 3. The project's group reached its daily limit: that file is skipped.
 4. A direction review in the same checkout started in the last 6 days and did not fail or hit the
    usage limit: that file is skipped. Two files whose first checkout is the same share this stop,

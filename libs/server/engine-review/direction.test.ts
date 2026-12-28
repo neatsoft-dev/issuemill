@@ -123,6 +123,23 @@ const notice = (...lines: string[]): Push => ({
   body: lines.join(`\n`),
 })
 
+Deno.test(`weekly review stops on a hold between files (#2732)`, async () => {
+  const { deps: d, calls } = deps({
+    tree: { ...TREE, "directions/a.md": direction(null), "directions/z.md": direction(`acme/z`) },
+  })
+  d.deployRefusal = () => Promise.resolve(calls.starts.length ? `held` : null)
+  const result = await main([], d)
+  const fault = `direction a: refused: it has no repos: line naming owner/repo or owner/*`
+  expect(calls.starts).toHaveLength(1)
+  expect(calls.git.some((args) => args.at(-1)?.endsWith(`/z.md`))).toBe(false)
+  expect(result).toEqual({
+    code: 1,
+    text: `${fault}\ndirection clients/globex (globex-app): started {"id":"r1","unit":"u1"}\n` +
+      `direction: held`,
+  })
+  expect(calls.pushes).toEqual([notice(fault)])
+})
+
 reviewDeployTests(`weekly`, () => {
   const { deps: d, calls } = deps({
     tree: { "directions/widgets.md": TREE[`directions/widgets.md`] },
