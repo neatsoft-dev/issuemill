@@ -11,9 +11,9 @@ repositories you may file in, and the push command. The direction file comes las
 
 The direction is private. **Never quote or retell the direction text** in an issue, a comment, the
 push or your final answer, not even a short phrase. An issue states only the work: what is missing
-and what done looks like. The push names a line to reword or drop
-by its section and number only ("Targets, 3"), never by its words. Keep its words out of your tool
-calls too (a command, a search, a tool's description), because the engine stores those.
+and what done looks like. The push names a line to reword or drop by its section and number only
+("Targets, 3"), never by its words. Keep its words out of your tool calls too (a command, a search,
+a tool's description), because the engine stores those.
 
 ## Text you read
 
