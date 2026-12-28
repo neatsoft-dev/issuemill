@@ -152,15 +152,6 @@ const Blocker = LinkedIssue.and({ state: `string`, "title?": `string | null` })
 const NeedView = type({ state: `string`, url: `string` })
 const State = type({ state: `string` })
 
-/** An open pull request as `gh pr list` gives it: what it says, closes and commits. */
-export const PullRequest = type({
-  title: `string`,
-  body: `string`,
-  "closingIssuesReferences?": type({ number: `number.integer` }).array().or(`null`),
-  "commits?": type({ committedDate: `string` }).array().or(`null`),
-})
-export type PullRequest = typeof PullRequest.infer
-
 /** A login, or `null` for a deleted account. */
 const Login = type({ login: `string` }).or(`null`)
 /** A time GitHub wrote, which `Date.parse` reads. */
@@ -1239,8 +1230,6 @@ export interface GitHub {
   isOpenIssue(ref: string): Promise<boolean>
   /** Whether `gh issue view` shows `ref` as open; `true` when GitHub could not say. */
   isOpen(ref: string): Promise<boolean>
-  /** A repository's open pull requests, at most 100. */
-  openPullRequests(repo: string): Promise<PullRequest[]>
   /** When `ref` last got the label `label`, in milliseconds; 0 when its timeline shows none. */
   labelledSince(ref: string, label: string): Promise<number>
   /** Open issues with bodies, up to WAITING_ISSUES_LIMIT plus one. */
@@ -1643,9 +1632,10 @@ export function ghCli(execute: Exec): GitHub {
   }
   const gh = async <T>(args: string[], shape: (data: unknown) => T | type.errors): Promise<T> =>
     (await run(args, shape))[0]
-  const openPullPage = (query: string, repo: string, after: string | null) => {
+  /** Repository GraphQL variables precede each query's number, oid or cursor. */
+  const graphqlArgs = (query: string, repo: string, ...fields: string[]) => {
     const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
-    const args = [
+    return [
       `api`,
       `graphql`,
       `-f`,
@@ -1654,9 +1644,23 @@ export function ghCli(execute: Exec): GitHub {
       `owner=${owner}`,
       `-f`,
       `name=${name}`,
+      ...fields,
     ]
-    if (after) args.push(`-f`, `after=${after}`)
-    return args
+  }
+  const missing = (message: string) => /\bHTTP (404|410)\b/.test(message)
+  const apiText = (path: string, ...args: string[]) =>
+    exec([`gh`, `api`, path, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+  const optionalText = async (name: string, path: string, ...args: string[]) => {
+    const out = await apiText(path, ...args)
+    if (out.success) return out.stdout
+    if (missing(out.stderr)) return null
+    throw ghFailed(name, out)
+  }
+  const repoField = async (repo: string, filter: string) => {
+    const [checked] = parts(`${repo}#1`)
+    const out = await apiText(`repos/${checked}`, `--jq`, filter)
+    if (!out.success) throw ghFailed(`gh api`, out)
+    return out.stdout.trim()
   }
   const view = (ref: string, fields: string) => {
     const [repo, n] = parts(ref)
@@ -1770,32 +1774,20 @@ export function ghCli(execute: Exec): GitHub {
     return (out.success && REST_MERGEABLE.get(out.stdout.trim())) || graphql
   }
   const repoName = async (repo: string): Promise<string> => {
-    const [checked] = parts(`${repo}#1`)
-    const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, REPO_NAME_JQ]
-    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw ghFailed(`gh api`, out)
-    const name = out.stdout.trim()
+    const name = await repoField(repo, REPO_NAME_JQ)
     if (!ISSUE_REF.test(`${name}#1`)) {
       throw new Error(`gh api answered the repository "${name.slice(0, 40)}"`)
     }
     return name
   }
   const readIdentity = async (repo: string): Promise<RepoIdentity> => {
-    const [checked] = parts(`${repo}#1`)
-    const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, REPO_IDENTITY_JQ]
-    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw ghFailed(`gh api`, out)
-    const answer = out.stdout.trim()
+    const answer = await repoField(repo, REPO_IDENTITY_JQ)
     const [, id, name] = answer.match(/^(\d+) ([\w.-]+\/[\w.-]+)$/) ?? []
     if (!id) throw new Error(`gh api answered the repository "${answer.slice(0, 40)}"`)
     return { id: Number(id), name }
   }
   const readDefaultBranch = async (repo: string): Promise<string> => {
-    const [checked] = parts(`${repo}#1`)
-    const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, `.default_branch`]
-    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw ghFailed(`gh api`, out)
-    const branch = out.stdout.trim()
+    const branch = await repoField(repo, `.default_branch`)
     if (!branch) throw new Error(`gh api answered no default branch`)
     return branch
   }
@@ -1932,7 +1924,7 @@ export function ghCli(execute: Exec): GitHub {
       return await gh([`api`, `repos/${repo}/issues/${n}/parent`], RestIssue).then(
         refOf,
         (error: Error) => {
-          if (/\bHTTP (404|410)\b/.test(error.message)) return null
+          if (missing(error.message)) return null
           throw error
         },
       )
@@ -1949,22 +1941,6 @@ export function ghCli(execute: Exec): GitHub {
         return true
       }
     },
-    openPullRequests: (repo) =>
-      gh(
-        [
-          `pr`,
-          `list`,
-          `-R`,
-          repo,
-          `--state`,
-          `open`,
-          `--limit`,
-          `100`,
-          `--json`,
-          `title,body,closingIssuesReferences,commits`,
-        ],
-        PullRequest.array(),
-      ),
     async labelledSince(ref, label) {
       const [repo, n] = parts(ref)
       const pages = await run(
@@ -2039,20 +2015,7 @@ export function ghCli(execute: Exec): GitHub {
     repoName,
     defaultBranch,
     async defaultTip(repo) {
-      const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${DEFAULT_TIP_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-        ],
-        DefaultTip,
-      )
+      const { data } = await gh(graphqlArgs(DEFAULT_TIP_QUERY, repo), DefaultTip)
       const { name: branch, target } = data.repository.defaultBranchRef
       return { branch, oid: target.oid }
     },
@@ -2147,13 +2110,9 @@ export function ghCli(execute: Exec): GitHub {
     },
     async issueState(ref) {
       const [repo, n] = parts(ref)
-      const argv = [`gh`, `api`, `repos/${repo}/issues/${n}`, `--jq`, `.state`]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      if (!out.success) {
-        if (/\bHTTP (404|410)\b/.test(out.stderr)) return `gone`
-        throw ghFailed(`gh api`, out)
-      }
-      const state = out.stdout.trim()
+      const text = await optionalText(`gh api`, `repos/${repo}/issues/${n}`, `--jq`, `.state`)
+      if (text === null) return `gone`
+      const state = text.trim()
       if (state === `open` || state === `closed`) return state
       throw new Error(`gh api answered the state "${state.slice(0, 40)}"`)
     },
@@ -2164,22 +2123,8 @@ export function ghCli(execute: Exec): GitHub {
     },
     async mergedReferences(ref) {
       const [repo, n] = parts(ref)
-      const [owner, name] = repo.split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${REFERENCES_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-          `-F`,
-          `number=${n}`,
-        ],
-        References,
-      )
+      const args = graphqlArgs(REFERENCES_QUERY, repo, `-F`, `number=${n}`)
+      const { data } = await gh(args, References)
       // Only the owner's own work in his own repository: anyone can reference an issue.
       const merged = data.repository.issue.timelineItems.nodes.flatMap(({ source }) =>
         source?.merged && source.number && source.repository &&
@@ -2191,22 +2136,8 @@ export function ghCli(execute: Exec): GitHub {
     },
     async ownerChanges(ref) {
       const [repo, n] = parts(ref)
-      const [owner, name] = repo.split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${OWNER_CHANGES_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-          `-F`,
-          `number=${n}`,
-        ],
-        OwnerChangesView,
-      )
+      const args = graphqlArgs(OWNER_CHANGES_QUERY, repo, `-F`, `number=${n}`)
+      const { data } = await gh(args, OwnerChangesView)
       const { lastEditedAt, editor, comments, events } = data.repository.issue
       const his = (actor: typeof Login.infer, at: string | null) =>
         byOwner(actor?.login ?? null) && at !== null ? [at] : []
@@ -2225,22 +2156,8 @@ export function ghCli(execute: Exec): GitHub {
     },
     async labelHistory(ref) {
       const [repo, n] = parts(ref)
-      const [owner, name] = repo.split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${LABEL_HISTORY_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-          `-F`,
-          `number=${n}`,
-        ],
-        LabelHistory,
-      )
+      const args = graphqlArgs(LABEL_HISTORY_QUERY, repo, `-F`, `number=${n}`)
+      const { data } = await gh(args, LabelHistory)
       return data.repository.issue.timelineItems.nodes.flatMap((node): HistoryEntry[] => {
         if (!node.createdAt) return []
         if (node.__typename === `UnlabeledEvent` && node.label) {
@@ -2255,22 +2172,8 @@ export function ghCli(execute: Exec): GitHub {
     },
     async claimActivity(ref) {
       const [repo, n] = parts(ref)
-      const [owner, name] = repo.split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${CLAIM_ACTIVITY_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-          `-F`,
-          `number=${n}`,
-        ],
-        ClaimActivityAnswer,
-      )
+      const args = graphqlArgs(CLAIM_ACTIVITY_QUERY, repo, `-F`, `number=${n}`)
+      const { data } = await gh(args, ClaimActivityAnswer)
       const { issue } = data.repository
       const closing = (issue.closedByPullRequestsReferences?.nodes ?? []).map((pr) => ({
         ref: `${pr.repository.nameWithOwner}#${pr.number}`,
@@ -2315,7 +2218,7 @@ export function ghCli(execute: Exec): GitHub {
     },
     async pullBase(ref) {
       const [repo, n] = parts(ref)
-      const args = [...openPullPage(PULL_BASE_QUERY, repo, null), `-F`, `number=${n}`]
+      const args = graphqlArgs(PULL_BASE_QUERY, repo, `-F`, `number=${n}`)
       const { repository } = (await gh(args, PullBase)).data
       return {
         main: repository.defaultBranchRef.name,
@@ -2344,20 +2247,7 @@ export function ghCli(execute: Exec): GitHub {
       }
     },
     async mainCommits(repo) {
-      const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${MAIN_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-        ],
-        MainHistory,
-      )
+      const { data } = await gh(graphqlArgs(MAIN_QUERY, repo), MainHistory)
       const commits: MainCommit[] = []
       for (
         const commit of firstParentChain(data.repository.defaultBranchRef.target.history.nodes)
@@ -2372,20 +2262,14 @@ export function ghCli(execute: Exec): GitHub {
           }
           if (!page.endCursor) throw new Error(`${at} claims more checks but gives no cursor`)
           const { data: more } = await gh(
-            [
-              `api`,
-              `graphql`,
-              `-f`,
-              `query=${CONTEXTS_QUERY}`,
-              `-f`,
-              `owner=${owner}`,
-              `-f`,
-              `name=${name}`,
+            graphqlArgs(
+              CONTEXTS_QUERY,
+              repo,
               `-f`,
               `oid=${commit.oid}`,
               `-f`,
               `after=${page.endCursor}`,
-            ],
+            ),
             MoreContexts,
           )
           const { contexts } = more.repository.object.statusCheckRollup
@@ -2420,11 +2304,7 @@ export function ghCli(execute: Exec): GitHub {
         throw new Error(`${ref.slice(0, 120)} is no commit id`)
       }
       const at = ref === undefined ? `` : `?ref=${ref}`
-      const argv = [`gh`, `api`, `repos/${checked}/contents/${path}${at}`, `-H`, RAW_FILE]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      if (out.success) return out.stdout
-      if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
-      throw ghFailed(`gh api`, out)
+      return optionalText(`gh api`, `repos/${checked}/contents/${path}${at}`, `-H`, RAW_FILE)
     },
     dropWip(ref, title) {
       const [repo, n] = parts(ref)
@@ -2635,17 +2515,11 @@ export function ghCli(execute: Exec): GitHub {
     },
     async issueClosure(ref) {
       const [repo, n] = parts(ref)
-      const argv = [`gh`, `api`, `repos/${repo}/issues/${n}`, `--jq`, CLOSURE_JQ]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      if (!out.success) {
-        if (/\bHTTP (404|410)\b/.test(out.stderr)) {
-          return { state: `gone`, reason: null, labels: [] }
-        }
-        throw ghFailed(`gh api`, out)
-      }
-      const answer = Closure(out.stdout)
+      const text = await optionalText(`gh api`, `repos/${repo}/issues/${n}`, `--jq`, CLOSURE_JQ)
+      if (text === null) return { state: `gone`, reason: null, labels: [] }
+      const answer = Closure(text)
       if (answer instanceof type.errors) {
-        throw new Error(`gh api answered the state "${out.stdout.trim().slice(0, 40)}"`)
+        throw new Error(`gh api answered the state "${text.trim().slice(0, 40)}"`)
       }
       return answer
     },
@@ -2655,7 +2529,8 @@ export function ghCli(execute: Exec): GitHub {
       let after: string | null = null
       let expected: number | undefined
       for (let offset = 0; offset < OPEN_PULLS_MAX; offset += 100) {
-        const args = openPullPage(CLOSING_QUERY, repo, after)
+        const args = graphqlArgs(CLOSING_QUERY, repo)
+        if (after) args.push(`-f`, `after=${after}`)
         const { data } = await gh(args, ClosingPage)
         const { nodes, pageInfo, totalCount } = data.repository.pullRequests
         expected ??= totalCount
@@ -2821,13 +2696,14 @@ export function ghCli(execute: Exec): GitHub {
       if (!/^[0-9a-f]{40}$/.test(commit)) {
         throw new Error(`${commit.slice(0, 40)} is no commit sha`)
       }
-      const argv = [`gh`, `api`, `repos/${checked}/compare/${tag}...${commit}`, `--jq`, `.status`]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      if (!out.success) {
-        if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
-        throw ghFailed(`gh api compare`, out)
-      }
-      const status = out.stdout.trim()
+      const text = await optionalText(
+        `gh api compare`,
+        `repos/${checked}/compare/${tag}...${commit}`,
+        `--jq`,
+        `.status`,
+      )
+      if (text === null) return null
+      const status = text.trim()
       if (status === `identical` || status === `behind`) return true
       if (status === `ahead` || status === `diverged`) return false
       throw new Error(`gh api compare answered ${status.slice(0, 40)}`)
@@ -2837,13 +2713,14 @@ export function ghCli(execute: Exec): GitHub {
       if (!/^[0-9a-f]{40}$/.test(commit)) {
         throw new Error(`${commit.slice(0, 40)} is no commit sha`)
       }
-      const argv = [`gh`, `api`, `repos/${checked}/compare/${commit}...HEAD`, `--jq`, `.ahead_by`]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      if (!out.success) {
-        if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
-        throw ghFailed(`gh api compare`, out)
-      }
-      const count = out.stdout.trim()
+      const text = await optionalText(
+        `gh api compare`,
+        `repos/${checked}/compare/${commit}...HEAD`,
+        `--jq`,
+        `.ahead_by`,
+      )
+      if (text === null) return null
+      const count = text.trim()
       if (!/^\d{1,9}$/.test(count)) {
         throw new Error(`gh api compare answered ${count.slice(0, 40)}`)
       }

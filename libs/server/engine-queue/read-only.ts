@@ -23,7 +23,6 @@ export const GITHUB_READS = [
   `parent`,
   `isOpenIssue`,
   `isOpen`,
-  `openPullRequests`,
   `labelledSince`,
   `claimActivity`,
   `waitingIssues`,

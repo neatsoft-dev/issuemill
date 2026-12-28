@@ -344,28 +344,6 @@ Deno.test(`an issue counts as open unless gh shows another state; an unreadable 
   expect(await github.isOpen(`acme/..#1`)).toBe(true)
 })
 
-Deno.test(`open pull requests are read with what they close and commit, and checked`, async () => {
-  const { fake, github } = setup()
-  const pr = { title: `t`, body: `b`, closingIssuesReferences: null, commits: [] }
-  fake.pulls.set(`acme/seed`, [pr])
-  expect(await github.openPullRequests(`acme/seed`)).toEqual([pr])
-  expect(fake.calls.at(-1)).toEqual([
-    `gh`,
-    `pr`,
-    `list`,
-    `-R`,
-    `acme/seed`,
-    `--state`,
-    `open`,
-    `--limit`,
-    `100`,
-    `--json`,
-    `title,body,closingIssuesReferences,commits`,
-  ])
-  fake.pulls.set(`acme/seed`, [{ ...pr, commits: [{ committedDate: 7 }] }])
-  await expect(github.openPullRequests(`acme/seed`)).rejects.toThrow(`unexpected shape`)
-})
-
 Deno.test(`closes names what a pull request closes, nothing for an issue, and throws on a failure`, async () => {
   const { fake, github } = setup()
   fake.views.set(`acme/seed#1`, fake.view(issue(1)))
