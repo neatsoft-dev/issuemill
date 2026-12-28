@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { dirname, fromFileUrl, join } from "@std/path"
+import { stub } from "@std/testing/mock"
 
 const ROOT = fromFileUrl(new URL(`../..`, import.meta.url)).replace(/\/$/, ``)
 const ID = `0190a000-0000-7000-8000-000000000001`
@@ -9,6 +10,62 @@ const SHIM_FILES = [
   `infra/scripts/account-shim.sh`,
   `infra/scripts/engine-db-env.sh`,
 ]
+
+/** A launcher can refuse the command before reading stdin. Always collect its output. */
+async function outputWithInput(child: Deno.ChildProcess, input: string) {
+  const writer = child.stdin.getWriter()
+  try {
+    await writer.write(new TextEncoder().encode(input))
+    await writer.close()
+  } catch (error) {
+    await writer.abort()
+    const output = await child.output()
+    if (error instanceof Deno.errors.BrokenPipe) return output
+    throw error
+  }
+  return await child.output()
+}
+
+for (const caller of [`shim`, `launcher`]) {
+  for (const operation of [`write`, `close`] as const) {
+    Deno.test(`${caller} stdin reports ${operation} failure after collecting output`, async () => {
+      await using app = await launcher()
+      const failure = new Error(`failed to ${operation}`)
+      const { close } = WritableStreamDefaultWriter.prototype
+      using _failed = stub(WritableStreamDefaultWriter.prototype, operation, async function () {
+        await close.call(this)
+        throw failure
+      })
+      let collected = false
+      const { output } = Deno.ChildProcess.prototype
+      using _observed = stub(Deno.ChildProcess.prototype, `output`, async function () {
+        const result = await output.call(this)
+        collected = true
+        return result
+      })
+      const run = caller === `shim`
+        ? shim({ stdin: `input` })
+        : app.run([`a-1`, `--setup`], `input`)
+      await expect(run).rejects.toBe(failure)
+      expect(collected).toBe(true)
+    })
+  }
+}
+
+Deno.test(`stdin preserves both refusals on a broken pipe`, async () => {
+  await using app = await launcher()
+  using failed = stub(WritableStreamDefaultWriter.prototype, `write`, async function () {
+    await this.close()
+    throw new Deno.errors.BrokenPipe()
+  })
+  const missing = await shim({ path: [`ours`, `copy`] })
+  expect(missing.code).toBe(127)
+  expect(missing.stderr).toContain(`no codex on PATH`)
+  const unsigned = await app.run([`a-1`])
+  expect(unsigned.code).not.toBe(0)
+  expect(unsigned.err).toContain(`claude-as a-1 --setup`)
+  expect(failed.calls).toHaveLength(2)
+})
 
 interface Options {
   name?: typeof NAMES[number]
@@ -113,10 +170,7 @@ fi\n`
       stderr: `piped`,
       signal: AbortSignal.timeout(20_000),
     }).spawn()
-    // A shim that starts no real program may exit without reading, which breaks the pipe.
-    const writer = child.stdin.getWriter()
-    await writer.write(new TextEncoder().encode(stdin)).then(() => writer.close()).catch(() => {})
-    const output = await child.output()
+    const output = await outputWithInput(child, stdin)
     const read = (file: string) => Deno.readTextFile(join(seen, file)).catch(() => null)
     const lines = async (file: string) => (await read(file))?.split(`\n`).slice(0, -1) ?? null
     return {
@@ -349,9 +403,7 @@ exit 17
         stderr: `piped`,
         signal: AbortSignal.timeout(10_000),
       }).spawn()
-      const writer = child.stdin.getWriter()
-      await writer.write(new TextEncoder().encode(input)).then(() => writer.close()).catch(() => {})
-      const { code, stdout, stderr } = await child.output()
+      const { code, stdout, stderr } = await outputWithInput(child, input)
       return { code, out: new TextDecoder().decode(stdout), err: new TextDecoder().decode(stderr) }
     },
   }
