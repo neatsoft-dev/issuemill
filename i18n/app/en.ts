@@ -245,7 +245,7 @@ export default {
       'It disappears for every member right away, along with everything in it. Members who have it open switch to another of their groups, and anyone left without a group gets a new empty one called "Personal". You can restore it from the Groups page for {count} days. After that, it\'s deleted for good with everything in it.',
   },
   "GroupEditor.deleteProjects":
-    "Its projects stop too: nothing starts or merges in them until you restore the group or an administrator moves them to another one. Runs already going finish, and so do releases already queued.",
+    "Runs already in progress will finish. For each project, new runs, merges and queued releases wait until you restore the group or an administrator moves the project to an active group.",
   "GroupEditor.optional": "Optional",
   "GroupEditor.offlineCreate":
     "You can fill this in now, but you need a connection to create the group.",

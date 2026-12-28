@@ -168,9 +168,10 @@ row holds the account and the group, and the database ties that pair to `account
 write can put a project on another group's account. So an account of a live group cannot change
 group from the app while a project runs on it. The supervisor checks the pair again before a run starts
 ([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose account sits in
-another group, runs nothing, and its page says why; the other projects keep running. A project whose group is
-deleted runs nothing either, and merge on green holds its PRs; a release already queued still
-merges its version PR and publishes. The project counts as one of no group, so only an administrator
+another group, runs nothing, and its page says why; the other projects keep running. When a group
+is deleted, runs in progress finish. Each project's new runs, merges and queued releases wait
+until the group is restored or an administrator moves the project to an active group. A release
+whose tag was already pushed continues. The project counts as one of no group, so only an administrator
 sees it, and its page names the deleted group and offers to move it to a live one. Its account
 cannot change until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was. An account of a
 deleted group shows "No group" on Limits too, and when an administrator assigns it to a live group

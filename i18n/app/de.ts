@@ -271,7 +271,7 @@ export default {
       "Die Gruppe verschwindet sofort für alle Mitglieder, mit allem, was darin ist. Wer sie gerade offen hat, wechselt in eine andere seiner Gruppen, und wer dann keine Gruppe mehr hat, bekommt eine neue, leere Gruppe namens „Personal“. Auf der Seite „Gruppen“ kannst du sie noch {count} Tage lang wiederherstellen. Danach ist sie mit allem Inhalt endgültig gelöscht.",
   },
   "GroupEditor.deleteProjects":
-    "Auch ihre Projekte stehen dann still: Dort wird nichts gestartet oder gemergt, bis du die Gruppe wiederherstellst oder ein Administrator die Projekte in eine andere verschiebt. Bereits laufende Läufe und Releases, die schon in der Warteschlange stehen, werden noch fertig.",
+    "Laufende Ausführungen werden abgeschlossen. Für jedes Projekt werden neue Ausführungen, Merges und Releases aus der Warteschlange zurückgestellt, bis du die Gruppe wiederherstellst oder ein Administrator das Projekt in eine aktive Gruppe verschiebt.",
   "GroupEditor.optional": "Optional",
   "GroupEditor.offlineCreate":
     "Du kannst das schon ausfüllen, aber zum Erstellen der Gruppe brauchst du eine Verbindung.",

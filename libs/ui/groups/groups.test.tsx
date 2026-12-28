@@ -621,8 +621,11 @@ describe("GroupEditorScreen header", () => {
     await click("[data-e2e=group-delete-open]")
     expect(has("[data-e2e=group-delete-projects]")).toBe(true)
     const text = find("[data-e2e=group-delete-projects]").textContent
-    expect(text).toContain("Its projects stop too: nothing starts or merges in them")
-    expect(text).toContain("so do releases already queued")
+    expect(text).toContain("Runs already in progress will finish.")
+    expect(text).toContain("For each project, new runs, merges and queued releases wait")
+    expect(text).toContain(
+      "until you restore the group or an administrator moves the project to an active group.",
+    )
   })
 
   describe("move all data", () => {
