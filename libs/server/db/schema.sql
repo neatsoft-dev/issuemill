@@ -3176,12 +3176,6 @@ LEFT JOIN v_output o ON o.day = days.day AND o.kind = 'headless'
 WHERE days.day IS NOT NULL
 ORDER BY days.day DESC;
 
--- One pinned batch per repository, retained across dispatcher restarts.
-CREATE TABLE queue_batches (
-    repo TEXT PRIMARY KEY,
-    state JSONB NOT NULL
-);
-
 -- The last plan of the queue: what it was made from, as the old engine's hashes, and when. The tick
 -- plans again only when one of them changed, the queue has no queued item or the plan is 7 days
 -- old (libs/server/engine-queue/plan.ts, `replanReason`). One row, or none before the first plan.

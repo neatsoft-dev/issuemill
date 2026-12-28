@@ -91,6 +91,7 @@ import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inpu
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { landsFirst } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { applyMigrations, migrationNames } from "./migrations.ts"
 import {
   accountInGroup,
   ENGINE_GROUP,
@@ -3529,10 +3530,7 @@ Deno.test(`a red head gets one diagnosis with both outcomes after two failed rep
   })
 })
 
-/**
- * {@link GATE_PR} red after its two lead runs, so merge on green holds it for a diagnosis. Unlike
- * {@link gatePassedGh} it answers the batch read too.
- */
+/** The red {@link GATE_PR} after two lead runs, held for diagnosis. */
 async function redAfterTwoLeads(sql: postgres.Sql) {
   await liveShop(sql)
   for (const act of [RedAct.Lead, RedAct.Retaken]) {
@@ -6410,14 +6408,38 @@ const BATCH_BASE = `b`.repeat(40)
 const BATCH_HEAD = `d`.repeat(40)
 
 Deno.test(`#2583 a formerly held source merges on its own current review and checks`, async () => {
-  await withSchema(async (sql) => {
+  const drop = `t_2026_12_28_004621_drop_queue_batches.sql`
+  const names = migrationNames()
+  const index = names.indexOf(drop)
+  expect(index).toBeGreaterThan(0)
+  await withFreshSchema(async (sql) => {
     await liveShop(sql)
+    await mergingRow(sql, ISSUE, QueueStatus.Waiting, GATE_HEAD)
     const state = {
+      plan: {
+        repo: `acme/shop`,
+        base: BATCH_BASE,
+        head: BATCH_HEAD,
+        branch: `batch/${BATCH_HEAD}`,
+        included: [{ pr: 9, head: GATE_HEAD }, { pr: 10, head: `c`.repeat(40) }],
+      },
       retryAt: 0,
       rejected: [{ pr: GATE_PR, head: GATE_HEAD, repairable: false }],
     }
     await sql`INSERT INTO queue_batches (repo, state) VALUES ('acme/shop', ${sql.json(state)})`
+    await applyMigrations(sql, [drop, ...names.slice(index)])
+    expect((await sql`SELECT to_regclass('queue_batches') AS name`)[0].name).toBeNull()
+    expect(await sql`SELECT status, merges FROM queue_items`).toEqual([{
+      status: QueueStatus.Waiting,
+      merges: [{ pr: GATE_PR, head: GATE_HEAD }],
+    }])
     const fake = gatePassedGh()
+    fake.closingPulls.set(`acme/shop`, [])
+    fake.restIssues.set(ISSUE, {
+      number: 1,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/acme/shop`,
+    })
     const { deps } = starter(sql, () => Promise.resolve())
     await startingPass(
       { ...tickDeps(sql, NOW), github: ghCli(fake.exec), mergeLocks: sql },
@@ -6425,7 +6447,7 @@ Deno.test(`#2583 a formerly held source merges on its own current review and che
       () => {},
     )
     expect(fake.calls.filter(isMerge).map((argv) => argv[3])).toEqual([`9`])
-  })
+  }, names.slice(0, index))
 })
 
 Deno.test(`#2583 a second dispatcher cannot merge while the first has the repository lock`, async () => {
