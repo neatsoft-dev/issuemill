@@ -137,7 +137,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | The newest commit of main with finished checks is red; `error` or `CANCELLED` alone under a newer commit, or failed checks that all passed on a newer one, are passed over, [below](queue-main.md#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue or the PR closes it among several |
 | Main cannot be read (also when one of the commits read of it has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
-| One of its open issues is labelled `manual`, also for a PR that fixes its repository's red main. `needs-decision` on the issue does not hold the merge. | Held, naming the issue |
+| One of its open issues is labelled `manual` or `needs-decision`, even for a PR that fixes its repository's red main. | Held, naming the issue and label (`manual` first if both apply) |
 | It has a linked issue and the open PR list or an owner PR's closing issues are incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
 | Another open PR by `ENGINE_OWNER` closes one of its issues; never a PR that fixes its repository's red main | Held, naming that PR |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |

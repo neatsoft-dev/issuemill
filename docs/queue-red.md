@@ -167,9 +167,8 @@ to the queue, which checks blockers itself. The stuck lead run does not wait: it
 gate and only waits to merge, and a merge never waits for blockers.
 
 No repair run of the merge sweep, the stuck lead run included, starts while an open issue its PR
-closes, or the open issue it was built for, is labelled `manual`, or while the labels of one cannot
-be read. It takes no claim either, so a later pass or sweep starts it once the label is gone.
-`needs-decision` on such an issue does not hold it by this rule.
+closes, or the open issue it was built for, is labelled `manual` or `needs-decision`, or while its
+labels cannot be read. It takes no claim either, so a later pass can start it once the hold ends.
 
 The same sweep diagnoses recent failed jobs outside that repair path, including failed jobs
 without an issue when the checkout identifies a live project. It uses the project's checkout

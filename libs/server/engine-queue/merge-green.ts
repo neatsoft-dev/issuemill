@@ -32,7 +32,7 @@ import {
   redSteps,
 } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
-import { MANUAL, OWNER_LABELS } from "./owner-held.ts"
+import { OWNER_LABELS } from "./owner-held.ts"
 import { fullCiPace } from "./full-ci-pace.ts"
 import { gateOutdated, type GatePassed, gatePassedHead, requiresMergeCommit } from "./gate-sweep.ts"
 import {
@@ -40,6 +40,7 @@ import {
   type ClosingPull,
   type GitHub,
   GREEN,
+  type IssueClosure,
   type MainCommit,
   type MergeView,
   RED,
@@ -1882,9 +1883,12 @@ export async function blockerHold(
   return open.length ? `held: ${item} waits on ${open.join(`, `)}` : null
 }
 
+const issueOwnerLabel = ({ state, labels }: IssueClosure) =>
+  state === `open` && OWNER_LABELS.find((label) => labels.includes(label))
+
 /**
  * Why no repair run starts on `pr`, as a log line; else `null`: its item, an issue it closes or the
- * issue it was built for is open and labelled `manual`, or its labels could not be read.
+ * issue it was built for is open with an owner label, or its labels could not be read.
  */
 async function manualHold(
   github: Pick<GitHub, `issueClosure`>,
@@ -1893,9 +1897,8 @@ async function manualHold(
   for (const ref of new Set([item, ...closes, ...builtFor ? [builtFor] : []])) {
     const read = await github.issueClosure(ref).catch(() => null)
     if (!read) return `held: gh could not read the labels of ${ref}`
-    if (read.state === `open` && read.labels.includes(MANUAL)) {
-      return `held: ${ref} is labelled manual`
-    }
+    const label = issueOwnerLabel(read)
+    if (label) return `held: ${ref} is labelled ${label}`
   }
   return null
 }
@@ -2393,7 +2396,7 @@ const UNWANTED: ReadonlyMap<string, string> = new Map([
  * Checks fresh issue states and the sweep's open PR list right before a merge.
  * Why the issues of `pr` ({@link prIssues}) hold its merge, or `null`: an
  * issue closed as not planned or as a duplicate, since its work is not wanted; an issue that is
- * gone; an open issue labelled `manual`, which the owner took back; or another open PR by the
+ * gone; an open issue with an owner label; or another open PR by the
  * owner that closes one of them, since two PRs for one issue need a person to choose. An issue
  * closed as completed holds nothing: the work may still land. Another
  * author's PR never merges here, so it holds nothing either. A failed or incomplete read holds
@@ -2420,9 +2423,8 @@ async function issuesHold(
     if (read.state === `gone`) return said(Issues.Owner, `its issue ${issue} is gone`)
     const unwanted = read.state === `closed` ? UNWANTED.get(read.reason ?? ``) : undefined
     if (unwanted) return said(Issues.Owner, `its issue ${issue} is closed as ${unwanted}`)
-    if (read.state === `open` && read.labels.includes(MANUAL)) {
-      return said(Issues.Owner, `its issue ${issue} is labelled manual`)
-    }
+    const label = issueOwnerLabel(read)
+    if (label) return said(Issues.Owner, `its issue ${issue} is labelled ${label}`)
   }
   if (fixesRedMain) return said(Issues.Free, null)
   const repo = repoOf(pr)

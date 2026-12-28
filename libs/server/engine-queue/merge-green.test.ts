@@ -5760,9 +5760,19 @@ Deno.test(`a PR whose open issue is labelled manual is held, naming the issue`, 
   expect(writes).toEqual([])
 })
 
-Deno.test(`a needs-decision label on the issue does not hold the merge`, async () => {
-  const { writes } = await closingRun(labelled(1, `needs-decision`))
-  expect(writes).toEqual([mergeOf()])
+Deno.test(`#2347 a needs-decision label on the issue holds the merge`, async () => {
+  const { log, writes } = await closingRun(labelled(1, `needs-decision`))
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: its issue ${REPO}#1 is labelled needs-decision`])
+})
+
+Deno.test(`manual takes precedence when both owner labels are present`, async () => {
+  const { log, writes } = await closingRun({
+    ...openRest(1),
+    labels: [`needs-decision`, `manual`],
+  })
+  expect(log).toEqual([MANUAL_ISSUE])
+  expect(writes).toEqual([])
 })
 
 Deno.test(`a label that only contains the word manual does not hold the merge`, async () => {
@@ -5822,6 +5832,16 @@ Deno.test(`a PR held on its manual issue merges once the label is removed`, asyn
 })
 
 const MANUAL_ITEM = `merge-green: ${PR} held: ${BLOCKED_ITEM} is labelled manual`
+
+Deno.test(`#2347 a red head waits without a claim while its item needs-decision`, async () => {
+  const { log, leads, heads } = await run([candidate()], (gh, fakes) => {
+    redOn(REAL)(gh, fakes)
+    gh.restIssues.set(BLOCKED_ITEM, labelled(1, `needs-decision`))
+  })
+  expect(leads.started).toEqual([])
+  expect([...heads.rows.keys()]).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: ${BLOCKED_ITEM} is labelled needs-decision`])
+})
 
 /** `setup`, with {@link BLOCKED_ITEM} labelled `manual`. */
 const manualItem = (setup: (gh: FakeGh, fakes: Fakes) => void) => (gh: FakeGh, fakes: Fakes) => {
