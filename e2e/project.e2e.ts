@@ -98,8 +98,34 @@ test.describe("a project's page", () => {
       await gotoApp(page, `/projects/new`, page.locator("[data-e2e=project-add-name]"))
       await page.locator("[data-e2e=project-add-name]").fill(name)
       // Picked, as other specs may have signed in more accounts, which leaves none picked.
-      await page.locator(`[data-e2e=project-add-account-${account}]`).check()
+      const choice = page.locator(`[data-e2e=project-add-account-${account}]`)
+      await choice.check()
+      await expect(page.locator("[data-e2e=project-add-offline]")).toBeHidden()
+      await expect(choice).toBeChecked()
       await page.locator("[data-e2e=project-add-submit]").click()
+      // A lost reply can trigger a second read. Report only the outcome, never form contents.
+      const outcome = await page.waitForFunction(
+        function projectNavigationOrRefusal(path) {
+          if (location.pathname !== "/projects/new") {
+            return location.pathname === path ? "opened" : "wrong destination"
+          }
+          if (document.querySelector("[data-e2e=project-add-name][aria-invalid=true]")) {
+            return "repository refused"
+          }
+          if (document.querySelector("#project-add-account-error [data-e2e=project-add-error]")) {
+            return "account refused"
+          }
+          if (document.querySelector("[data-e2e=project-add-error-link]")) return "reply lost"
+          if (document.querySelector("[data-e2e=project-add-error]")) {
+            return document.querySelector("[data-e2e=project-add-offline]")
+              ? "offline"
+              : "add failed"
+          }
+        },
+        `/projects/${name}`,
+        { timeout: 30_000 },
+      )
+      expect(await outcome.jsonValue(), "Add project outcome").toBe("opened")
       await expect(page).toHaveURL(`/projects/${name}`)
       await expect(page.locator("[data-e2e=project-title]")).toHaveText(name)
       // The project joined the account's group, and is offered only that group's accounts.
