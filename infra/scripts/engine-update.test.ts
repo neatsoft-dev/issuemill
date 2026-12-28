@@ -17,8 +17,8 @@ import {
   MAX_FAILURES,
   NOTHING_DEPLOYED,
   PERMISSIONS,
-  pickTarget,
   readUpdateState,
+  releaseTarget,
   REPEAT_MS,
   REPO,
   REPORTED_FAILURE,
@@ -193,7 +193,7 @@ const cloned = (files: Record<string, string> = {}) =>
  */
 function host(
   answers: Record<string, RunCommandResult> = {},
-  commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS`, contexts: [] }],
+  commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS`, contexts: [pushCheck] }],
   state: UpdateState = { deployed: OLD, tried: OLD, failures: 0 },
   fs: MemoryFileSystem = cloned(),
 ) {
@@ -222,6 +222,12 @@ function host(
       // A push's argv ends in its body, so a push is answered by its first four words (PUSH).
       const command = argv.slice(0, 4).join(` `)
       return Promise.resolve(answers[key] ?? answers[command] ?? defaults[key] ?? ok())
+    },
+    releaseTarget: (_deps, tip) => Promise.resolve(tip),
+    issues: {
+      openIssueByTitle: () => Promise.resolve(null),
+      createIssue: () => Promise.resolve(`${REPO}#42`),
+      commentIssue: () => Promise.resolve(),
     },
     ci: {
       accountsFile: `/accounts`,
@@ -488,226 +494,22 @@ Deno.test(`a checkout that fails to go back to main fails the pass, logs its out
   expect(lines).toContain(`stdout:\n\nstderr:\nerror: pathspec 'main'`)
 })
 
-/** Commits between the deployed `OLD` and the newest, `NEW`: `MID`, then `LATE`, then `TOP`. */
 const MID = `d`.repeat(40)
-const LATE = `e`.repeat(40)
-const TOP = `9`.repeat(40)
-/** Main's newest commits, newest first, as `mainCommits` lists them. */
 const main = (...rows: [string, string | null][]): MainCommit[] =>
-  rows.map(([oid, state]) => ({ oid, state, contexts: [] }))
+  rows.map(([oid, state]) => ({
+    oid,
+    state,
+    contexts: [{ ...pushCheck, state: state ?? `PENDING` }],
+  }))
 
-Deno.test(`pickTarget chooses the newest green commit after the deployed one, past red ones, else the oldest red one`, () => {
-  const greenBetweenReds = main(
-    [NEW, `PENDING`],
-    [TOP, `FAILURE`],
-    [LATE, `SUCCESS`],
-    [MID, `FAILURE`],
-    [OLD, `SUCCESS`],
-  )
-  const cases: [string, string | null, MainCommit[], string, string | null][] = [
-    [`head green`, OLD, main([NEW, `SUCCESS`], [MID, `SUCCESS`], [OLD, `SUCCESS`]), NEW, `SUCCESS`],
-    [
-      `head green past a red commit`,
-      OLD,
-      main([NEW, `SUCCESS`], [MID, `ERROR`], [OLD, `SUCCESS`]),
-      NEW,
-      `SUCCESS`,
-    ],
-    [
-      `head pending, an older commit green`,
-      OLD,
-      main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `SUCCESS`], [OLD, `SUCCESS`]),
-      LATE,
-      `SUCCESS`,
-    ],
-    [
-      `head pending, a green commit past a red one`,
-      OLD,
-      main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `FAILURE`], [OLD, `SUCCESS`]),
-      LATE,
-      `SUCCESS`,
-    ],
-    [
-      `head pending, a green commit below a red one`,
-      OLD,
-      main([NEW, `PENDING`], [LATE, `ERROR`], [MID, `SUCCESS`], [OLD, `SUCCESS`]),
-      MID,
-      `SUCCESS`,
-    ],
-    [
-      `head pending, no green commit after two red ones`,
-      OLD,
-      main([NEW, `PENDING`], [LATE, `FAILURE`], [MID, `FAILURE`], [OLD, `SUCCESS`]),
-      MID,
-      `FAILURE`,
-    ],
-    [
-      `head pending, a green commit between two red ones`,
-      OLD,
-      greenBetweenReds,
-      LATE,
-      `SUCCESS`,
-    ],
-    [
-      `the next pass, with that green commit deployed`,
-      LATE,
-      greenBetweenReds,
-      TOP,
-      `FAILURE`,
-    ],
-    [
-      `head red, a green commit past a red one`,
-      OLD,
-      main([NEW, `FAILURE`], [LATE, `SUCCESS`], [MID, `FAILURE`], [OLD, `SUCCESS`]),
-      LATE,
-      `SUCCESS`,
-    ],
-    [
-      `head red, no green commit after the deployed one`,
-      OLD,
-      main([NEW, `FAILURE`], [MID, `ERROR`], [OLD, `SUCCESS`]),
-      MID,
-      `ERROR`,
-    ],
-    [
-      `head the only red commit, nothing green after the deployed one`,
-      OLD,
-      main([NEW, `FAILURE`], [MID, `PENDING`], [OLD, `SUCCESS`]),
-      NEW,
-      `FAILURE`,
-    ],
-    [
-      `every newer commit pending`,
-      OLD,
-      main([NEW, `PENDING`], [MID, `PENDING`], [OLD, `SUCCESS`]),
-      NEW,
-      `PENDING`,
-    ],
-    [
-      `the deployed commit not listed`,
-      OLD,
-      main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `SUCCESS`]),
-      NEW,
-      `PENDING`,
-    ],
-    [
-      `nothing deployed yet`,
-      null,
-      main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `SUCCESS`]),
-      NEW,
-      `PENDING`,
-    ],
-    [
-      `a green commit older than the deployed one`,
-      MID,
-      main([NEW, `PENDING`], [MID, `SUCCESS`], [OLD, `SUCCESS`]),
-      NEW,
-      `PENDING`,
-    ],
-    [
-      `newer commits on GitHub than the fetch`,
-      OLD,
-      main([LATE, `SUCCESS`], [NEW, `PENDING`], [MID, `SUCCESS`], [OLD, `SUCCESS`]),
-      MID,
-      `SUCCESS`,
-    ],
-  ]
-  for (const [name, deployed, commits, target, state] of cases) {
-    expect({ name, picked: pickTarget(NEW, deployed, commits) }).toEqual({
-      name,
-      picked: { target, checks: { state } },
-    })
+Deno.test(`#2580 no fallback to an older green commit or an unrelated green check`, async () => {
+  for (const state of [`PENDING`, `FAILURE`, `SUCCESS`]) {
+    const commits = main([NEW, state], [MID, `SUCCESS`], [OLD, `SUCCESS`])
+    if (state === `SUCCESS`) commits[0].contexts[0].context = `ci/woodpecker/cron/ci`
+    const { deps, ran } = host({}, commits)
+    await updatePass(deps)
+    expect(ran).not.toContain(DEPLOY)
   }
-  // GitHub rolls a pipeline a newer push canceled up as `FAILURE`; Woodpecker's status says `error`.
-  const status = (state: string) => [{ context: `ci/woodpecker/push/ci`, state, targetUrl: null }]
-  const pending = { oid: NEW, state: `PENDING`, contexts: status(`PENDING`) }
-  const green = { oid: MID, state: `SUCCESS`, contexts: status(`SUCCESS`) }
-  const deployed = { oid: OLD, state: `SUCCESS`, contexts: status(`SUCCESS`) }
-  const stopped = (oid: string) => ({ oid, state: `FAILURE`, contexts: status(`ERROR`) })
-  const after = [pending, stopped(LATE), green, stopped(`f`.repeat(40)), deployed]
-  expect(pickTarget(NEW, OLD, after)).toEqual({ target: MID, checks: { state: `SUCCESS` } })
-  // A canceled pipeline alone after the deployed commit holds nothing: the pick is the head.
-  expect(pickTarget(NEW, OLD, [pending, stopped(MID), deployed])).toEqual({
-    target: NEW,
-    checks: { state: `PENDING` },
-  })
-  const failed = (oid: string) => ({ oid, state: `FAILURE`, contexts: status(`FAILURE`) })
-  const picksGreen = { target: MID, checks: { state: `SUCCESS` } }
-  expect(pickTarget(NEW, OLD, [pending, green, failed(`f`.repeat(40)), deployed])).toEqual(
-    picksGreen,
-  )
-  expect(pickTarget(NEW, OLD, [pending, failed(LATE), green, deployed])).toEqual(picksGreen)
-  expect(pickTarget(NEW, OLD, [pending, stopped(TOP), failed(LATE), deployed])).toEqual({
-    target: LATE,
-    checks: { state: `FAILURE` },
-  })
-  expect(pickTarget(NEW, OLD, main([MID, `SUCCESS`]))).toEqual({
-    target: NEW,
-    checks: { missing: true },
-  })
-  expect(pickTarget(NEW, OLD, { error: `gh: timeout` })).toEqual({
-    target: NEW,
-    checks: { error: `gh: timeout` },
-  })
-})
-
-Deno.test(`a pass with main's head pending deploys the newest green commit, and the head once it is green`, async () => {
-  const commits = main([NEW, `PENDING`], [MID, `SUCCESS`], [OLD, `SUCCESS`])
-  const { deps, ran, written } = host({}, commits)
-  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ddddddd` })
-  expect(ran).toContain(`git merge-base --is-ancestor HEAD ${MID}`)
-  expect(ran.slice(-3)).toEqual([`git merge --ff-only --quiet ${MID}`, ...DEPLOY_STEPS.slice(1)])
-  expect(written.at(-1)).toEqual({ deployed: MID, tried: MID, failures: 0, held: null })
-  commits[0].state = `SUCCESS`
-  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
-  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
-  expect(written.at(-1)?.deployed).toBe(NEW)
-})
-
-Deno.test(`a pass whose every newer commit is pending deploys nothing and says the head's checks still run`, async () => {
-  const { deps, ran } = host({}, main([NEW, `PENDING`], [MID, `PENDING`], [OLD, `SUCCESS`]))
-  expect(await updatePass(deps)).toEqual({
-    success: true,
-    output: `deployed nothing: the checks of aaaaaaa still run`,
-  })
-  expect(ran.filter((key) => key.startsWith(`git merge --ff-only`))).toEqual([])
-})
-
-Deno.test(`a pass deploys a green commit past an older red one`, async () => {
-  const commits = main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `FAILURE`], [OLD, `SUCCESS`])
-  const { deps, ran, written } = host({}, commits)
-  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed eeeeeee` })
-  expect(ran.slice(-3)).toEqual([`git merge --ff-only --quiet ${LATE}`, ...DEPLOY_STEPS.slice(1)])
-  expect(written.at(-1)?.deployed).toBe(LATE)
-})
-
-Deno.test(`a pass whose chosen commit the checkout cannot fast-forward to deploys nothing`, async () => {
-  const commits = main([NEW, `PENDING`], [MID, `SUCCESS`], [OLD, `SUCCESS`])
-  const { deps, ran } = host({ [`git merge-base --is-ancestor HEAD ${MID}`]: no(1) }, commits)
-  expect(await updatePass(deps)).toEqual({
-    success: true,
-    output: `deployed nothing: the checkout cannot fast-forward to ddddddd`,
-  })
-  expect(ran.filter((key) => key.startsWith(`git merge --ff-only`))).toEqual([])
-})
-
-Deno.test(`a detached head at a red origin/main goes back to main and deploys the older green commit`, async () => {
-  // The head is in origin/main but past the target: asking whether the target holds it says no.
-  const commits = main([NEW, `FAILURE`], [MID, `SUCCESS`], [OLD, `SUCCESS`])
-  const toMid = `git merge-base --is-ancestor HEAD ${MID}`
-  const fake = detached({ [toMid]: no(1) }, commits)
-  const run = fake.deps.run
-  // Once on main, the head is the local main, which can fast-forward to the target.
-  fake.deps.run = (argv, ms) =>
-    argv.join(` `) === toMid && fake.ran.includes(CHECKOUT_MAIN)
-      ? (fake.ran.push(toMid), Promise.resolve(ok()))
-      : run(argv, ms)
-  expect(await updatePass(fake.deps)).toEqual({ success: true, output: `deployed ddddddd` })
-  expect(fake.ran.filter((key) => key === CHECKOUT_MAIN)).toHaveLength(1)
-  expect(fake.ran.slice(-3)).toEqual([
-    `git merge --ff-only --quiet ${MID}`,
-    ...DEPLOY_STEPS.slice(1),
-  ])
 })
 
 Deno.test(`a deploy that fails twice for one commit pushes once and is not tried again`, async () => {
@@ -1067,9 +869,9 @@ Deno.test(`main deployed already or failed twice clears the hold without a push`
 })
 
 Deno.test(`a red commit with no green one after it holds the pass and pushes after an hour`, async () => {
-  const commits = main([NEW, `PENDING`], [MID, `FAILURE`], [OLD, `SUCCESS`])
+  const commits = main([NEW, `FAILURE`], [MID, `SUCCESS`], [OLD, `SUCCESS`])
   const { deps, ran, clock } = host({}, commits)
-  const why = `the checks of ddddddd are red`
+  const why = `the checks of aaaaaaa are red`
   expect(await updatePass(deps)).toEqual({ success: true, output: `deployed nothing: ${why}` })
   clock.now = T0 + HOLD_MS
   await updatePass(deps)
@@ -1271,7 +1073,7 @@ Deno.test(`a failed pass whose state cannot be written still reports its own err
 })
 
 Deno.test(`a deploy clears the hold, so a later skip pushes again an hour on`, async () => {
-  const commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS`, contexts: [] }]
+  const commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS`, contexts: [pushCheck] }]
   const answers: Record<string, RunCommandResult> = {}
   const { deps, ran, written, clock } = host(answers, commits, holding(dirtySince(T0, true)))
   clock.now = T0 + 180 * MIN
@@ -1280,7 +1082,7 @@ Deno.test(`a deploy clears the hold, so a later skip pushes again an hour on`, a
   Object.assign(answers, DIRTY, {
     "git rev-parse --verify --quiet origin/main^{commit}": ok(`${NEWER}\n`),
   })
-  commits.unshift({ oid: NEWER, state: `SUCCESS`, contexts: [] })
+  commits.unshift({ oid: NEWER, state: `SUCCESS`, contexts: [pushCheck] })
   await updatePass(deps)
   expect(written.at(-1)?.held).toEqual(dirtySince(T0 + 180 * MIN))
   clock.now += HOLD_MS
@@ -1538,7 +1340,10 @@ Deno.test(`every command of a pass without a push runs in the update's own clone
   }
   const deps: UpdateDeps = {
     ...updateDeps(paths, exec, fs, parentEnv),
-    github: { mainCommits: () => Promise.resolve([{ oid: NEW, state: `SUCCESS`, contexts: [] }]) },
+    releaseTarget: (_deps, tip) => Promise.resolve(tip),
+    github: {
+      mainCommits: () => Promise.resolve([{ oid: NEW, state: `SUCCESS`, contexts: [pushCheck] }]),
+    },
   }
   expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
   expect(seen.map(([key]) => key)).toEqual([
@@ -1637,11 +1442,11 @@ Deno.test(`a pass that ran ends the failing streak of the update's failed handle
   expect(values(unit, `ExecStartPost`)).toEqual([`-${HANDLER} ok %N`])
 })
 
-Deno.test(`the deploy marker lifetime matches the update unit timeout`, async () => {
+Deno.test(`the unit allows 45 minutes for browsers before the deploy marker lifetime`, async () => {
   const unit = await Deno.readTextFile(UNIT)
   const [timeout] = values(unit, `TimeoutStartSec`)
   expect(timeout).toMatch(/^\d+min$/)
-  expect(Number.parseInt(timeout) * 60_000).toBe(DEPLOY_MARKER_MAX_MS)
+  expect(Number.parseInt(timeout) * 60_000).toBe(DEPLOY_MARKER_MAX_MS + 45 * MIN)
 })
 
 Deno.test(`the update unit releases held writers without removing another deploy's marker`, async () => {
@@ -1909,7 +1714,7 @@ Deno.test(`a failure push that never went out goes out again at each new failed 
     if (letter === `f`) answers[PUSH] = ok()
     const { deps, ran } = host(
       { ...answers, "git rev-parse --verify --quiet origin/main^{commit}": ok(`${oid}\n`) },
-      [{ oid, state: `SUCCESS`, contexts: [] }],
+      [{ oid, state: `SUCCESS`, contexts: [pushCheck] }],
       state,
     )
     await updatePass(deps)
@@ -1930,7 +1735,7 @@ Deno.test(`a pass whose deploy fails after another commit's did pushes that both
   await updatePass(deps)
   const push = ran.find((command) => command.startsWith(PUSH))
   expect(push).toContain(`last 2 deploys`)
-  expect(push).toContain(`tries again every hour`)
+  expect(push).toContain(`tries again at the next daily release`)
 })
 
 /** A pass whose deploy fails for the second time, so it pushes; answers the push and the result. */
@@ -2025,7 +1830,7 @@ function failingTwice() {
 const newer = (state: string, answers: Record<string, RunCommandResult> = {}) =>
   host(
     { "git rev-parse --verify --quiet origin/main^{commit}": ok(`${NEWER}\n`), ...answers },
-    [{ oid: NEWER, state, contexts: [] }],
+    [{ oid: NEWER, state, contexts: [pushCheck] }],
     owing(),
   )
 
@@ -2201,4 +2006,303 @@ Deno.test(`an unsent push of a held engine keeps the hold's reason for its retry
   expect(sent).toHaveLength(2)
   expect(sent[1]).toContain(HELD)
   expect(sent[1]).toBe(sent[0])
+})
+
+const pushCheck = { context: `ci/woodpecker/push/ci`, state: `SUCCESS`, targetUrl: null }
+const run = { number: 71, event: `manual`, ref: `refs/heads/main`, commit: NEW }
+const steps = [`browser`, `lighthouse`].map((name) => ({ name, state: `success` }))
+const workflow = { name: `ci-browser`, state: `success`, children: steps }
+const server = {
+  name: `ci`,
+  state: `success`,
+  children: [`check`, `secrets`, `integration`, `runtimes`].map((name) => ({
+    name,
+    state: `success`,
+  })),
+}
+const shard = {
+  name: `e2e-nightly`,
+  state: `success`,
+  children: [{ name: `e2e-full`, state: `success` }],
+}
+const passed = { ...run, status: `success`, workflows: [workflow, server, shard, shard] }
+
+/** Answer the real update pass with one pinned manual pipeline and count its starts. */
+function candidate(result: unknown, started = run) {
+  const commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS`, contexts: [pushCheck] }]
+  const fake = host({}, commits)
+  fake.deps.releaseTarget = releaseTarget
+  fake.clock.now = Date.UTC(2026, 11, 28, 20)
+  const starts: string[] = []
+  fake.deps.ci.fetch = (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path === `/api/repos/15/pipelines` && init?.method === `POST`) {
+      starts.push(JSON.parse(String(init.body)).branch)
+      return Promise.resolve(Response.json(started))
+    }
+    if (path === `/api/repos/15/pipelines/71`) return Promise.resolve(Response.json(result))
+    return Promise.resolve(Response.json({ id: 15, cancel_previous_pipeline_events: [] }))
+  }
+  return { ...fake, starts, commits }
+}
+
+Deno.test(`#2580 a new tip during the browser run cannot replace the tested commit`, async () => {
+  const { deps, commits, ran, starts } = candidate(passed)
+  const fetch = deps.ci.fetch
+  deps.ci.fetch = (url, init) => {
+    if (init?.method === `POST`) commits.unshift({ ...commits[0], oid: MID })
+    return fetch(url, init)
+  }
+  await updatePass(deps)
+  expect(starts).toEqual([`main`])
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+  await updatePass(deps)
+  expect(starts).toHaveLength(1)
+})
+
+Deno.test(`#2580 no missing, killed, stale, skipped or failed browser result deploys`, async () => {
+  for (
+    const result of [
+      null,
+      { ...passed, workflows: [workflow, shard, shard] },
+      { ...passed, workflows: [workflow, server, shard] },
+      { ...passed, workflows: [workflow, server, shard, { ...shard, children: [] }] },
+      {
+        ...passed,
+        workflows: [workflow, shard, shard, {
+          ...server,
+          children: server.children.filter((s) => s.name !== `integration`),
+        }],
+      },
+      { ...passed, status: `killed` },
+      { ...passed, status: `failure` },
+      { ...passed, commit: MID },
+      { ...passed, number: 70 },
+      { ...passed, event: `cron` },
+      { ...passed, workflows: [server, shard, shard, { ...workflow, children: steps.slice(1) }] },
+      {
+        ...passed,
+        workflows: [server, shard, shard, {
+          ...workflow,
+          children: [...steps.slice(0, 1), { name: `lighthouse`, state: `skipped` }],
+        }],
+      },
+    ]
+  ) {
+    const { deps, ran, starts, clock } = candidate(result)
+    await updatePass(deps)
+    await updatePass(deps)
+    expect(ran).not.toContain(DEPLOY)
+    expect(starts).toEqual([`main`])
+    clock.now += HOLD_MS
+    await updatePass(deps)
+    expect(starts).toHaveLength(1)
+    expect(ran).not.toContain(DEPLOY)
+    if (result === null) expect(stuckPushes(ran)).toHaveLength(1)
+  }
+})
+
+Deno.test(`#2580 a different tip at launch or a lost green push during the run holds deployment`, async () => {
+  for (const change of [`launch`, `red`, `missing`, `rollback`]) {
+    const { deps, ran, commits, fs } = candidate(
+      passed,
+      change === `launch` ? { ...run, commit: MID } : run,
+    )
+    const fetch = deps.ci.fetch
+    deps.ci.fetch = async (url, init) => {
+      if (init?.method === `POST`) {
+        if (change === `red`) commits[0].state = `FAILURE`
+        if (change === `missing`) commits[0].contexts = []
+        if (change === `rollback`) await fs.writeText(UPDATE_HOLD, `stop`)
+      }
+      return await fetch(url, init)
+    }
+    await updatePass(deps)
+    expect({ change, deployed: ran.includes(DEPLOY) }).toEqual({ change, deployed: false })
+  }
+})
+
+Deno.test(`#2580 retry a red browser on a green push and require both green at the end`, async () => {
+  const { deps, commits, ran, starts } = candidate(passed)
+  commits[0].state = `FAILURE`
+  commits[0].contexts.push({
+    context: `ci/woodpecker/manual/ci-browser`,
+    state: `FAILURE`,
+    targetUrl: null,
+  })
+  const fetch = deps.ci.fetch
+  deps.ci.fetch = (url, init) => {
+    if (init?.method === `POST`) {
+      commits[0].state = `SUCCESS`
+      commits[0].contexts[1].state = `SUCCESS`
+    }
+    return fetch(url, init)
+  }
+  await updatePass(deps)
+  expect(starts).toEqual([`main`])
+  expect(ran).toContain(DEPLOY)
+})
+
+Deno.test(`#2580 the same green tip runs once across hours and waits until 03:00 UTC+7`, async () => {
+  const { deps, clock, starts, ran } = candidate(passed)
+  clock.now -= 2 * HOLD_MS
+  await updatePass(deps)
+  clock.now += HOLD_MS
+  await updatePass(deps)
+  expect(starts).toEqual([`main`])
+  expect(ran).not.toContain(DEPLOY)
+  clock.now += HOLD_MS
+  await updatePass(deps)
+  expect(starts).toEqual([`main`])
+  expect(ran).toContain(DEPLOY)
+})
+
+Deno.test(`#2580 a hotfix tests the tip immediately and never substitutes a previous green`, async () => {
+  const { deps, clock, ran, starts } = candidate(passed)
+  clock.now -= HOLD_MS
+  await updatePass(deps, true)
+  expect(starts).toEqual([`main`])
+  expect(ran).toContain(DEPLOY)
+})
+
+Deno.test(`#2580 daily promotion keeps the last full green across a newer red, reported once per tip`, async () => {
+  const { deps, clock, ran, starts, commits } = candidate(passed)
+  const requests: string[] = []
+  const reports: string[] = []
+  deps.issues = {
+    openIssueByTitle: () => Promise.resolve(reports.length ? `${REPO}#13` : null),
+    createIssue(repo, _title, body, labels) {
+      expect(repo).toBe(REPO)
+      expect(labels).toContain(`p1-critical`)
+      requests.push(`create`)
+      reports.push(body)
+      return Promise.resolve(`${REPO}#13`)
+    },
+    commentIssue(ref, body) {
+      requests.push(ref)
+      reports.push(body)
+      return Promise.resolve()
+    },
+  }
+  clock.now -= 3 * HOLD_MS
+  await updatePass(deps)
+  const original = deps.run
+  let tip = MID
+  deps.run = (argv, ms, cwd) =>
+    argv[1] === `rev-parse` ? Promise.resolve(ok(tip)) : original(argv, ms, cwd)
+  const fetch = deps.ci.fetch
+  deps.ci.fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path.endsWith(`/logs/71/12`)) {
+      return Response.json(
+        [` FAILURES`, `schema snapshot => ./db.test.ts:1:1`].map((line) => ({ data: btoa(line) })),
+      )
+    }
+    const answer = await fetch(url, init)
+    if (init?.method === `POST`) return Response.json({ ...run, commit: tip })
+    if (path.endsWith(`/pipelines/71`)) {
+      return Response.json({
+        ...run,
+        commit: tip,
+        status: `failure`,
+        workflows: [{
+          name: `ci`,
+          state: `failure`,
+          children: [{ name: `integration`, state: `failure`, id: 12 }],
+        }],
+      })
+    }
+    return answer
+  }
+  for (const next of [MID, MID, `c`.repeat(40)]) {
+    tip = next
+    if (commits[0].oid !== tip) commits.unshift({ ...commits[0], oid: tip })
+    clock.now += HOLD_MS
+    await updatePass(deps)
+  }
+  expect(starts).toHaveLength(3)
+  expect(requests).toEqual([`create`, `${REPO}#13`])
+  expect(reports[0]).toContain(`schema snapshot`)
+  expect(reports[0]).toContain(`${NEW}...${MID}`)
+  expect(reports[1]).toContain(`${NEW}...${tip}`)
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+Deno.test(`#2580 a failed hotfix retry revokes an earlier pass of the same SHA`, async () => {
+  const result = structuredClone(passed)
+  const { deps, clock, ran, starts } = candidate(result)
+  clock.now -= HOLD_MS
+  await updatePass(deps)
+  result.status = `failure`
+  expect((await updatePass(deps, true)).success).toBe(false)
+  clock.now += HOLD_MS
+  await updatePass(deps)
+  expect(starts).toHaveLength(2)
+  expect(ran).not.toContain(DEPLOY)
+})
+
+Deno.test(`#2580 a newer green suite on a red push cannot displace a releasable commit`, async () => {
+  const result = structuredClone(passed)
+  const { deps, clock, ran, commits } = candidate(result, result)
+  clock.now -= HOLD_MS
+  await updatePass(deps)
+  const original = deps.run
+  deps.run = (argv, ms, cwd) =>
+    argv[1] === `rev-parse` ? Promise.resolve(ok(MID)) : original(argv, ms, cwd)
+  result.commit = MID
+  commits.unshift(...main([MID, `FAILURE`]))
+  clock.now += HOLD_MS
+  await updatePass(deps)
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+Deno.test(`#2580 a slow or unlaunchable daily suite still promotes the previous green`, async () => {
+  for (const slow of [true, false]) {
+    const result = structuredClone(passed)
+    const { deps, clock, ran, commits } = candidate(result, result)
+    clock.now -= HOLD_MS
+    await updatePass(deps)
+    clock.now += HOLD_MS
+    const original = deps.run
+    deps.run = (argv, ms, cwd) =>
+      argv[1] === `rev-parse` ? Promise.resolve(ok(MID)) : original(argv, ms, cwd)
+    commits.unshift(...main([MID, `SUCCESS`]))
+    result.commit = MID
+    const fetch = deps.ci.fetch
+    deps.ci.fetch = (url, init) => {
+      if (!slow && init?.method === `POST`) return Promise.resolve(Response.json(null))
+      if (String(url).endsWith(`/pipelines/71`)) clock.now += 60 * MIN
+      return fetch(url, init)
+    }
+    await updatePass(deps)
+    expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+  }
+})
+
+Deno.test(`#2580 a hotfix can finish a one-hour suite and resume a pending run of its tip`, async () => {
+  for (const resume of [false, true]) {
+    const { deps, clock, starts, ran } = candidate(passed)
+    const fetch = deps.ci.fetch
+    deps.ci.fetch = (url, init) => {
+      if (String(url).endsWith(`/pipelines/71`)) clock.now += 60 * MIN
+      return fetch(url, init)
+    }
+    if (resume) await updatePass(deps)
+    expect(ran).not.toContain(DEPLOY)
+    await updatePass(deps, true)
+    expect(starts).toEqual([`main`])
+    expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+  }
+})
+
+Deno.test(`#2580 a hotfix rechecks a push that first appeared during the suite`, async () => {
+  const { deps, commits, ran } = candidate(passed)
+  commits[0].contexts = []
+  const fetch = deps.ci.fetch
+  deps.ci.fetch = (url, init) => {
+    if (init?.method === `POST`) commits[0].contexts.push(pushCheck)
+    return fetch(url, init)
+  }
+  await updatePass(deps, true)
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
 })

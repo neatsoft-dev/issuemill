@@ -512,14 +512,20 @@ asked meanwhile wait, and the next start answers them.
 
 ## The engine update
 
-A systemd user timer brings `main` to this instance once an hour, on the hour, so a pull request the
-engine merges changes how it runs within about an hour. It is no more often because every deploy
-restarts the dispatcher, which cuts off its pass and starts and merges nothing meanwhile. A fix that
-cannot wait is deployed by hand, once its checks on `main` are green:
+The hourly timer tests changed main. Only the 03:00 Vietnam time (20:00 UTC) pass releases
+the newest verified commit. This keeps dispatcher restarts outside usual working hours.
+Starting the service by hand follows the same schedule. For an owner-requested hotfix,
+run this one command from the installed checkout on the engine host:
 
 ```sh
-systemctl --user start issuemill-engine-update.service
+flock -n "$XDG_RUNTIME_DIR/issuemill-update.lock" sh infra/scripts/engine-db-env.sh deno task engine:update --release-now
 ```
+
+It shares the timer's lock and releases only that exact main tip. It starts a fresh suite
+unless that tip already has a pending run. It waits up to three hours. A retry resumes
+a pending run.
+If another pass holds the lock, wait for it to finish before trying again. A failed hotfix
+never falls back to another commit.
 
 Even a manual start of this service respects the [rollback hold](deploy-updates.md#roll-back).
 While `~/.local/state/issuemill/update-held` exists, the pass skips the checkout and deploy.
@@ -559,17 +565,20 @@ deploy by hand takes too: whichever comes second waits up to 10 minutes of its 3
 
 Each pass, `deno task engine:update`:
 
-1. fetches `origin/main` into the clone and picks the
-   commit to deploy: `origin/main`'s, unless its checks are not green. Then it picks the newest
-   green commit between it and the deployed one, even past red ones: main is linear, so a green
-   commit proves the code of every older one. With no green one there, the oldest red one is the
-   pick, so the pass deploys nothing and holds; a pipeline a newer push canceled counts as
-   neither. A commit older than the deployed one is never picked. When
-   the deployed commit is not among main's newest 20 on GitHub, the pick is `origin/main`'s;
-2. deploys nothing when that commit is the one deployed already, or failed to deploy twice;
-3. deploys nothing when the clone is not on `main`, has uncommitted or untracked changes, or
-   cannot fast-forward, or when the commit's checks on GitHub are running, red or missing;
-4. else fast-forwards the clone, runs `deno task env:decrypt` and `deno task deploy`, which
+1. Pins the tip of `origin/main` in the update clone. A dirty or divergent clone stops deployment.
+2. Resumes a pending Woodpecker pipeline or requests a manual run on changed main. The updater
+   saves the hour, pipeline number, SHA and last green SHA in
+   `~/.local/state/issuemill/hourly-suite.json`. Each timer pass polls for up to 45 minutes.
+   A restarted pass resumes that pipeline. A completed red or green tip waits for a new commit.
+3. Verifies the pipeline number, event, branch and SHA, server checks, integration, runtimes,
+   MPA, SPA, Lighthouse and both end-to-end shards. A failed suite opens or updates one
+   `p1-critical` issue with failed tests and a comparison since the last green. It never holds
+   merges. The ordinary push and nightly repair rules still apply.
+4. At the daily release, selects the newest suite success with a green push, even if a newer
+   commit failed, could not start or is still running after the deadline. Checks the rollback
+   hold, ancestry and push again. A commit already deployed
+   or one that failed deployment twice is skipped.
+5. Fast-forwards to that exact commit, runs `deno task env:decrypt` and `deno task deploy`, which
    reloads the units and restarts the dispatcher and the chat starter, and records the commit.
    When the first deploy exits 42 (`POSTGRES_UPGRADE_NEEDED`: an older Postgres major's data was
    never moved over, with no newer upgrade and no half-filled new directory), the pass runs

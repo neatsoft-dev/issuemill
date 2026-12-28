@@ -32,6 +32,7 @@
  * @module
  */
 import { type } from "arktype"
+import { isRepo } from "../../domain/engine/machine-names.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install, isOwnRef } from "@server/engine-settings/install.ts"
 import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
@@ -2329,7 +2330,13 @@ export function ghCli(execute: Exec): GitHub {
           nodes.push(...contexts.nodes)
           page = contexts.pageInfo
         }
+        // The hourly updater owns these failures and files its own repair. A red
+        // release candidate must never hold PRs, including under the old repo name.
         const kept = nodes.filter((node) =>
+          !(isRepo(repo) &&
+            /^ci\/woodpecker\/manual\/(?:ci(?:-browser)?|e2e-nightly(?:\/\d+)?)$/.test(
+              node.context ?? ``,
+            )) &&
           !PR_EVENTS.includes(node.checkSuite?.workflowRun?.event ?? ``)
         )
         commits.push({

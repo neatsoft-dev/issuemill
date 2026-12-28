@@ -36,6 +36,7 @@ when:
       not (CI_PIPELINE_PARENT in ["0"])
   - event: tag
   - event: cron
+  - event: manual
 
 # Route `now/<slug>` pull requests to the reserved `!lane=now/` CI lanes; other PRs match
 # general `lane=*` agents, and push/tag/cron events leave CI_COMMIT_SOURCE_BRANCH empty.
@@ -86,6 +87,7 @@ variables:
       path:
         exclude: *browser_skip
     - event: cron
+    - event: manual
     - event: tag
 
 steps:
@@ -215,6 +217,7 @@ steps:
       - event: pull_request_metadata
         path: *lighthouse_paths
       - event: cron
+      - event: manual
       - event: tag
     commands:
       - deno --version
@@ -231,7 +234,8 @@ steps:
       - timeout 300 deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts || { sleep 10; timeout 300 deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts; } || { sleep 30; timeout 300 deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts; }
       - test -f apps/mpa/dist/server.js || deno task mpa:build
       # The commands share one shell, so the variable reaches the next one.
-      - case "$${CI_PIPELINE_EVENT}" in pull_request | pull_request_metadata) export LIGHTHOUSE_PAGES=quick ;; esac
+      - if [ "$${CI_PIPELINE_EVENT}" = manual ]; then unset CI_PIPELINE_FILES; fi
+      - case "$${CI_PIPELINE_EVENT}" in pull_request | pull_request_metadata | manual) export LIGHTHOUSE_PAGES=quick ;; esac
       - deno task lighthouse
     # `ready` always runs. Woodpecker drops optional dependencies when the changed files
     # skip either test step or the nightly run skips smoke.

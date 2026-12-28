@@ -16,9 +16,8 @@ import type { FileSystemPort } from "@spy4x/platform/server/ports"
 import { STATE_DIR } from "@domain/engine"
 
 /**
- * How long a marker counts: the update unit's `TimeoutStartSec=135min`, after which systemd has
- * killed the pass whose deploy wrote it (deploy, optional Postgres upgrade, second deploy, slack). The
- * test next to this file holds the two equal.
+ * The deploy portion of the update deadline (deploy, optional Postgres upgrade, second
+ * deploy, slack). The browser wait ends before the deploy writes this marker.
  */
 export const DEPLOY_MARKER_MAX_MS = 135 * 60_000
 

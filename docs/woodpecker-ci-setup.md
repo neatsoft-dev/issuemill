@@ -248,9 +248,12 @@ as `@daily`, with no seconds field, in the cron's time zone, UTC unless set.
 
 ## How a merge reaches the live instance
 
-Woodpecker runs the checks. It does not deploy Issuemill. Once the checks on `main` are green,
-the engine update normally deploys the merge on its next pass, within about an hour
-([The engine update](homelab-engine-jobs.md#the-engine-update) names the command that does it at once).
+[The engine update](homelab-engine-jobs.md#the-engine-update) tests changed main hourly,
+then deploys the newest fully green commit at 03:00 UTC+7. Its Woodpecker account needs
+permission to request manual pipelines. A hotfix uses the same checks immediately.
+The manual pipeline includes integration, runtime checks, MPA, SPA, quick Lighthouse and
+both end-to-end shards. The updater reports failures separately from merge checks.
+
 If the database still lacks a migration, see
 [After a merge that adds a migration](homelab.md#after-a-merge-that-adds-a-migration).
 

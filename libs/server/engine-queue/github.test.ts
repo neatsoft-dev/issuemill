@@ -2943,3 +2943,20 @@ Deno.test(`#2571 hold a merge if the base moved during the file comparison`, asy
     `main moved`,
   )
 })
+
+Deno.test(`#2580 hourly failures stay out of Issuemill's merge and red-main decisions only`, async () => {
+  for (const repo of [`spy4x/issuemill`, `spy4x/ringmaster`, `acme/shop`]) {
+    const { fake, github } = setup()
+    const push = mainCheck(`ci/woodpecker/push/ci`, `SUCCESS`)
+    const checks = [
+      push,
+      mainCheck(`ci/woodpecker/manual/ci`, `FAILURE`),
+      mainCheck(`ci/woodpecker/manual/ci-browser`, `FAILURE`),
+      mainCheck(`ci/woodpecker/manual/e2e-nightly/1`, `FAILURE`),
+    ]
+    fake.mainCommits.set(repo, mainWith(checks))
+    const [read] = await github.mainCommits(repo)
+    expect(read.contexts).toEqual(repo === `acme/shop` ? checks : [push])
+    expect(read.state).toBe(repo === `acme/shop` ? `FAILURE` : `SUCCESS`)
+  }
+})

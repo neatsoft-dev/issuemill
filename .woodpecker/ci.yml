@@ -31,6 +31,8 @@ when:
       not (CI_PIPELINE_PARENT in ["0"])
   - event: push
     branch: main
+  - event: manual
+    branch: main
   - event: tag
   - event: cron
 
@@ -67,6 +69,7 @@ variables:
     - event: pull_request_metadata
       path:
         exclude: *markdown_only
+    - event: manual
     - event: cron
     - event: tag
   # Source-only changes wait for main (deployed images) or the nightly run (Node and Bun).

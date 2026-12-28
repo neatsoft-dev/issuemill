@@ -4,7 +4,7 @@
 # Started by the timer of the same name. A oneshot unit never runs twice at once, so two deploys
 # never overlap.
 [Unit]
-Description=Issuemill (next): deploy main to the live instance when it moved
+Description=Issuemill (next): test changed main hourly and deploy daily
 After=network-online.target
 # A pass that could not run at all (the script does not load) fails the unit; this pushes once an
 # hour into such a streak. A pass that ran pushes for itself and exits 3 (SuccessExitStatus=).
@@ -29,17 +29,16 @@ Environment=ENGINE_UPDATE_STATE=%h/.local/state/issuemill/engine-update.json
 EnvironmentFile=-%h/.config/issuemill/github.env
 ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/issuemill/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
 # %Y is this file's real folder, the installation's infra/systemd.
-ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:update
+ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh /usr/bin/flock -n %t/issuemill-update.lock %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:update
 # 3: the pass ran, failed, printed its JSON line and handles its own push (REPORTED_FAILURE in
 # engine-update.ts). Every load failure of deno exits 1 and fails the unit.
 SuccessExitStatus=3
 # Runs only after a pass that ran, so it ends a failing streak of the OnFailure= handler. The `-`
 # keeps a handler that failed from failing the pass.
 ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
-# The deploy may take 30 minutes with an image build, a Postgres upgrade 60 minutes, and the deploy
-# after it 30 minutes; the rest leaves 15 minutes of slack. The deploy marker expires after the same
-# time (DEPLOY_MARKER_MAX_MS in deploy-marker.ts).
-TimeoutStartSec=135min
+# Allow 45 minutes for browsers before the deploy marker starts its 135 minutes
+# (two 30-minute deploys, a 60-minute Postgres upgrade and 15 minutes of slack).
+TimeoutStartSec=180min
 # If a pass running `db:upgrade` was killed while engine units were held, release them now.
 ExecStopPost=-/bin/sh %Y/../scripts/engine-db-env.sh /bin/sh -c 'test -f %Y/../../.db-upgrade/held-writers.json && cd %Y/../.. && %h/.deno/bin/deno task --config=%Y/../../deno.jsonc db:upgrade --release'
 Nice=10

@@ -344,7 +344,7 @@ Deno.test("a pull request and its title edit measure the quick pages, and the ni
   )
   const at = commands.indexOf(`deno task lighthouse`)
   expect(commands.slice(at - 1, at)).toEqual([
-    `case "$\${CI_PIPELINE_EVENT}" in pull_request | pull_request_metadata) export LIGHTHOUSE_PAGES=quick ;; esac`,
+    `case "$\${CI_PIPELINE_EVENT}" in pull_request | pull_request_metadata | manual) export LIGHTHOUSE_PAGES=quick ;; esac`,
   ])
   expect(commands.filter((line) => line.includes(`LIGHTHOUSE_PAGES`))).toHaveLength(1)
 })
@@ -498,12 +498,13 @@ Deno.test("a pull request runs the smoke set in a step that fails the pipeline",
   expect(blockingSteps(await workflow(), SMOKE, "pull_request", "main")).toEqual([])
 })
 
-Deno.test("only the nightly run runs the whole suite, and it skips the smoke set", async () => {
+Deno.test("nightly and hourly runs cover the whole suite instead of repeating smoke", async () => {
   const nightly = await nightlyWorkflow()
   expect(blockingSteps(nightly, SHARDED_SUITE, "cron", "main")).toEqual(["e2e-full"])
   // A push to main would be cancelled by the next merge before the suite ends, and a tag's images
   // must not wait for the whole suite.
-  expect(list(nightly.when).map(({ event }) => event)).toEqual(["cron"])
+  expect(list(nightly.when).flatMap(({ event }) => list(event))).toEqual([`cron`, `manual`])
+  expect(blockingSteps(nightly, SHARDED_SUITE, `manual`, `main`)).toEqual([`e2e-full`])
   const ci = await browserWorkflow()
   expect(Object.keys(ci.steps ?? {})).not.toContain("e2e-full")
   for (const event of [`push`, `pull_request`, `tag`, `cron`]) {
@@ -567,7 +568,7 @@ Deno.test("a push to main runs only check, secrets and the four deployed images,
 Deno.test("ci-browser runs on a pull request, its title edit, a tag and the nightly run, and never on a push", async () => {
   // A push to main runs no browser step, and deploy.yml.example waits for ci alone.
   const events = list((await browserWorkflow()).when).flatMap(({ event }) => list(event)).sort()
-  expect(events).toEqual([`cron`, `pull_request`, `pull_request_metadata`, `tag`])
+  expect(events).toEqual([`cron`, `manual`, `pull_request`, `pull_request_metadata`, `tag`])
 })
 
 Deno.test("the nightly run on main runs every check and test step and the Node and Bun images without the smoke set", async () => {
@@ -970,4 +971,25 @@ Deno.test(`only main pushes share the fast reserved slots with urgent PRs (#2570
   for (const event of [`tag`, `cron`, `release`, `deployment`, `manual`]) {
     expect(labels(event)).toEqual({})
   }
+})
+
+Deno.test(`#2580 hourly candidate runs all browser checks even after engine-only merges`, async () => {
+  const ci = await browserWorkflow()
+  const changed = [`infra/scripts/engine-update.ts`]
+  for (
+    const command of [
+      `e2e/mpa/run.sh`,
+      `SPA_SERVER=nginx e2e/spa/run.sh`,
+      `deno task lighthouse`,
+    ]
+  ) {
+    expect(blockingSteps(ci, command, `manual`, `main`, changed)).toHaveLength(1)
+  }
+  expect(blockingSteps(ci, SMOKE, `manual`, `main`)).toEqual([])
+  expect(stages(ci, `manual`, `main`, changed).at(-1)).toEqual([`lighthouse`])
+})
+
+Deno.test(`#2580 a manual main run tests integration and both runtimes without path skips`, async () => {
+  expect(stages(await workflow(), `manual`, `main`, [`README.md`]).flat().sort())
+    .toEqual([`check`, `integration`, `runtimes`, `secrets`])
 })

@@ -39,7 +39,7 @@ export {
 export { PLAN_NAME_PREFIX, PLAN_RELATIONS_MAX } from "./apply-plan.ts"
 export { type Rows } from "./build.ts"
 export { fromOldQueue } from "./carry-over.ts"
-export { type CiPipelines, hostCiPipelines } from "./ci-flake.ts"
+export { type CiPipelines, classifyLog, hostCiPipelines, quote } from "./ci-flake.ts"
 export { main as tickCli, runTick } from "./cli.ts"
 export { dailyWorktreeSweep, idleWorktrees, runningRuns, sweptRepos } from "./close-out.ts"
 export {
@@ -242,5 +242,9 @@ export {
   keepPushPipelines,
   mainPipeline,
   MAX_WATCH_MS,
+  PipelineRepo,
+  RUNNING,
   tagPipeline,
+  tokenOf,
+  woodpecker,
 } from "./wakes.ts"

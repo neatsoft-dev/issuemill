@@ -1,14 +1,14 @@
-# The whole browser suite (`e2e-full`), in the nightly cron run on `main` only, split into shards
+# The whole browser suite (`e2e-full`), on hourly candidates and nightly, split into shards
 # that run at the same time. It is a workflow of its own because one workflow cannot hold the suite:
 # it passed the deadline of one Playwright pass, and the CI server ends a workflow after 90 minutes.
 # A red run here is the sign that a merge broke a screen the smoke set does not open. It is no
-# pull-request check and no tag waits for it, but the engine holds merges while the newest finished
-# commit of `main` is red.
+# pull-request check and no tag waits for it, only a nightly failure can hold merges.
 #
 # It waits for ci-browser, so Lighthouse there measures with no suite beside it, and runs when
 # ci-browser is red too (`status`).
 when:
-  - event: cron
+  - event: [cron, manual]
+    branch: main
     status: [success, failure]
 
 depends_on:

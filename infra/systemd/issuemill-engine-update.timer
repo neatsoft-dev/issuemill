@@ -1,8 +1,7 @@
-# Runs the engine update once an hour, since each deploy restarts the dispatcher and cuts off its
-# pass. A pass still running when the timer fires again is not started twice. Persistent=true runs a
-# pass missed while the machine was off as soon as it is back.
+# Check changed main hourly. The 03:00 UTC+7 pass releases the latest green commit.
+# A missed check runs on startup. A missed release waits for the next 03:00 pass.
 [Unit]
-Description=Issuemill (next): deploy main to the live instance once an hour
+Description=Issuemill (next): test hourly and deploy daily
 
 [Timer]
 OnCalendar=hourly
