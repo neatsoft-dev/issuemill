@@ -37,14 +37,21 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   conflict, a website page) and how to reach it, so neither the implementer nor the reviewer writes
   a seeding script. Fill the screen with the longest realistic values (a long name, a large sum, a
   many-word label). List every component that draws a changed style, class or token, found with
-  `git grep`, and walk each one. Check that every interpolated name, number, sum or duration reads
+  `git grep`, and walk each one. Use real translations with mixed directions (an English name in an
+  Arabic title). Check that every interpolated name, number, sum or duration reads
   whole and in order in Arabic, a zero or plural form chosen from the number, never its formatted
   digits; code and sample blocks keep left-to-right (`dir="ltr"`) inside the Arabic page;
   every label, hint, empty and offline state, and each earlier state kept unless the spec removes
-  it; every dialog closes with focus back on the control that opened it. The report lists each spec
-  line with the `file:line` that meets it, or the departure and why; a line that changes with the
-  width is checked at both. The lead's brief states, for a removed control, where its error now
-  shows. For a control style (a button variant, a size), the lead greps the library for it first;
+  it; every dialog closes with focus back on the control that opened it. The brief adds steps and
+  widths that fit the change. For a form, switch tabs with unsaved edits and verify they survive
+  without a false warning. Repeat with an empty form and return. Dismiss a field's dialog with Escape
+  and type in the restored field without clicking. Check that the focus ring stays visible after
+  scrolling. For a button whose label changes, check that short and long values fit without moving
+  the button before and after a press at both phone widths, just below and above the layout
+  breakpoint, at 320 px for a narrow amount and on desktop for a wide row. The report lists each
+  spec line with the `file:line` that meets it, or the departure and why. Check each width-dependent
+  line at both phone widths and the added widths. For a removed control, the brief says where its
+  error now shows. For a control style (a button variant, a size), the lead greps the library first;
   missing → the spec says so and the library change is the first step. For a list, the brief's
   table of states includes the list's end state, with an e2e step that reaches it.
 - **Focus, keyboard, form validation, overflow or layout:** before review, one `e2e:local` run of
@@ -86,6 +93,10 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   use the library, and the implementer looks at each of those screens at 390 px, before any reviewer
   starts: a major can pass every unit test and still break a screen. This holds on
   a loaded host too, because CI may skip the browser tests while the title starts with `[WIP]`.
+  Trace each changed component (such as a button) through wrappers to every affected screen. Give the
+  independent reviewer that map with each state and how to reach it. Reuse a build or screenshot
+  only when the revision, state, language and width match. Redo missing or stale work. The reviewer
+  still runs every required browser check independently.
 - **A generated file, a size budget or a renamed test:** before the first push, run the task that
   regenerates or measures it, committing what it writes: `deno task llms:check` after a comment
   edit in an exported `ts-libs` module; `deno task --cwd theme generate` and
