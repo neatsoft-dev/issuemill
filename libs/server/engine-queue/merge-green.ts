@@ -923,8 +923,7 @@ interface MergeSweep extends MergeDeps {
   pushes: Map<string, string | null>
   mainFailures: Map<MainCommit, Set<string>>
   pulls: Map<string, ClosingPull[]>
-  /** The {@link startCleanup} runs still in flight. */
-  cleanups: Set<Promise<void>>
+  startCleanup(pr: MergeCandidate, checks: Rollup): void
 }
 
 /**
@@ -2157,17 +2156,6 @@ async function cleanupPipelines(pr: MergeCandidate, checks: Rollup, deps: MergeS
 }
 
 /**
- * Starts {@link cleanupPipelines} for a head held from the batch, which this pass does nothing
- * more with, without waiting for it to finish. Waits only while {@link CLEANUP_LANES} are running.
- * {@link mergeGreen} waits for them all before it returns.
- */
-async function startCleanup(pr: MergeCandidate, checks: Rollup, deps: MergeSweep) {
-  while (deps.cleanups.size >= CLEANUP_LANES) await Promise.race(deps.cleanups)
-  const run = cleanupPipelines(pr, checks, deps).finally(() => deps.cleanups.delete(run))
-  deps.cleanups.add(run)
-}
-
-/**
  * Holds a head from the batch or reads `pr` fresh and acts on it. Returns the outcome, then after a
  * merge the close-out's lines (`close-out.ts`) and one per narrowed issue it closed or could not
  * (`narrowed.ts`). Before anything acts on a fresh read, a PR into another branch than the default
@@ -2223,7 +2211,7 @@ async function settlePull(
         pending = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
       }
       if (!pending || deps.now().getTime() - pending.since.getTime() < STALE_STATUS_AFTER_MS) {
-        await startCleanup(pr, snapshot.checks, deps)
+        deps.startCleanup(pr, snapshot.checks)
         return [`${pr.pr} ${snapshot.line}`]
       }
     }
@@ -2485,7 +2473,7 @@ const gateOrder = (a: MergeCandidate, b: MergeCandidate) =>
  * engines must never merge at once. Each other PR logs one line, and a merged one also a line per
  * narrowed issue it closed or could not. Once `deps.signal` aborts it settles no further PR and
  * logs one line with how many it left over all lanes; the PRs in flight finish, since a merge cut
- * half-way would skip its close-out; so do the pipeline cleanups in flight ({@link startCleanup}).
+ * half-way would skip its close-out; so do the pipeline cleanups in flight.
  * The batch reads again, at most {@link UNKNOWN_REREADS} times,
  * the PRs it calls `UNKNOWN`. A lane first settles every PR its snapshot or a lead record decides,
  * then reads the others. Every PR is read before its lane merges any, since a merge
@@ -2526,6 +2514,8 @@ export async function mergeGreen(
   }
   // A view read ahead of its PR's turn, there for that turn's first read only.
   const readAhead = new Map<string, Promise<MergeView>>()
+  const cleanups = new Set<Promise<void>>()
+  const queued: (() => void)[] = []
   const pace = fullCiPace(ports.ci)
   /** The CI limit's hold, by repository, once it held one of its PRs in this pass. */
   const full = new Map<string, string>()
@@ -2553,7 +2543,19 @@ export async function mergeGreen(
     pushes: new Map(),
     mainFailures: new Map(),
     pulls: new Map(),
-    cleanups: new Set(),
+    // Waiting for a cleanup slot here can cost an already inspected PR its merge turn.
+    startCleanup(pr, checks) {
+      if (deps.signal?.aborted || elapsed() >= ACTION_LIMIT_MS) return
+      if (cleanups.size >= CLEANUP_LANES) {
+        queued.push(() => deps.startCleanup(pr, checks))
+        return
+      }
+      const run = cleanupPipelines(pr, checks, deps).finally(() => {
+        cleanups.delete(run)
+        queued.shift()?.()
+      })
+      cleanups.add(run)
+    },
   }
   const held = new Map<string, { count: number; why: string }>()
   for (const { item, stopped } of candidates) {
@@ -2771,7 +2773,7 @@ export async function mergeGreen(
       `${repo} ${seconds(from)} s, ${prs.length} PR(s), ${singleReads.get(repo) ?? 0} single`,
     )
   }))
-  await Promise.all(deps.cleanups)
+  while (cleanups.size) await Promise.all(cleanups)
   if (deps.updates) {
     deps.log(`${SOURCE}: ${[batchSummary, ...laneSummaries].join(`; `)}`)
     const running = deps.updates.size

@@ -8202,6 +8202,56 @@ Deno.test(`#1806 a green PR read ahead is read again right before its merge`, as
   expect(order.slice(0, 4)).toEqual([`view 5`, `view 6`, `view 5`, `merge 5`])
 })
 
+/** All concurrent cancellations finish together, four simulated seconds per round. */
+function slowCleanups(started: number[], stop?: AbortController) {
+  const pending = Array.from({ length: 45 }, (_, i) => i + 10)
+  return run(numbered(5, ...pending), (gh, fakes) => {
+    batch(gh, [snapshot({}, `SUCCESS`), ...pending.map((number) => snapshot({ number }))])
+    fakes.signal = stop?.signal
+    let elapsed = 0
+    fakes.now = () => new Date(ROOM_NOW.getTime() + elapsed)
+    let round: Promise<number[]> | undefined
+    fakes.ci.cancelRedundantPipelines = (_, number) => {
+      started.push(number)
+      return round ??= new Promise((resolve) =>
+        setTimeout(() => {
+          stop?.abort()
+          elapsed += 4_000
+          round = undefined
+          resolve([])
+        }, 0)
+      )
+    }
+  })
+}
+
+Deno.test(`#2514 a ready PR merges despite slow cleanup of 45 pending PRs`, async () => {
+  const { writes } = await slowCleanups([])
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#2514 abort leaves queued cleanups unstarted`, async () => {
+  const started: number[] = []
+  await slowCleanups(started, new AbortController())
+  expect(started).toHaveLength(4)
+})
+
+Deno.test(`#2514 no cleanup starts at 40 s and remaining heads can run next pass`, async () => {
+  const started: number[] = []
+  await slowCleanups(started)
+  expect(started).toHaveLength(40)
+  const pending = Array.from({ length: 45 }, (_, i) => i + 10)
+  const next: number[] = []
+  await run(numbered(...pending), (gh, { ci }) => {
+    batch(gh, pending.map((number) => snapshot({ number })))
+    ci.cancelRedundantPipelines = (_, number) => {
+      next.push(number)
+      return Promise.resolve([])
+    }
+  })
+  expect(next).toEqual(pending)
+})
+
 Deno.test(`#1806 a failed read ahead fails only its own PR`, async () => {
   const { log } = await run(numbered(5, 6, 7), (gh) => {
     drafts(gh, 5, 6, 7)
