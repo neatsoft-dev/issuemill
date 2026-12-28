@@ -26,6 +26,7 @@ import {
   USAGE_MAX_AGE_MS,
 } from "@server/engine-queue/+lib.ts"
 import { failureHold, limitHold } from "@domain/engine"
+import { recordPass } from "@server/engine-queue/store.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
@@ -503,7 +504,8 @@ Deno.test(`a live project whose stop is cleared starts again`, async () => {
 const SKIPPED = DecisionKind.Skipped
 const SPLIT = { "acme/seed": 2, "acme/shop": 1 }
 const passes = (sql: postgres.Sql) =>
-  sql`SELECT tick_id, started_at, duration_ms, counts, stop FROM tick_passes ORDER BY started_at`
+  sql`SELECT tick_id, started_at, duration_ms, counts, stop, skip_counts
+    FROM tick_passes ORDER BY started_at`
 /** The tick's clock: `NOW` at the pass's start, `ms` later at every read after it. */
 function clock(ms: number): () => Date {
   let reads = 0
@@ -532,6 +534,7 @@ Deno.test(`a shadow project's skipped items stay rows to be read back`, async ()
     expect(returned.filter(([kind]) => kind === SKIPPED).map(([, issue]) => issue))
       .toEqual([`${SHOP}#2`])
     expect(rowsOf((await decisions(sql)) as never)).toEqual(returned)
+    expect((await passes(sql))[0].skip_counts).toEqual({ "shop has 1 of 1 lead runs": 1 })
   })
 })
 
@@ -640,7 +643,39 @@ Deno.test(`a pass writes one summary row: its start, duration and every kind it 
     for (const { kind } of result!.decisions) counts[kind] = (counts[kind] ?? 0) + 1
     expect(counts[SKIPPED]).toBe(1)
     expect(await passes(sql)).toEqual([
-      { tick_id: result?.tickId, started_at: NOW, duration_ms: 1_500, counts, stop: null },
+      {
+        tick_id: result?.tickId,
+        started_at: NOW,
+        duration_ms: 1_500,
+        counts,
+        stop: null,
+        skip_counts: { "shop has 1 of 1 lead runs": 1 },
+      },
+    ])
+  })
+})
+
+Deno.test(`a pass counts repeated and distinct skip reasons but ignores a stop with the same reason`, async () => {
+  await withSchema(async (sql) => {
+    const skips = [
+      { kind: SKIPPED, reason: `busy` },
+      { kind: SKIPPED, reason: `constructor` },
+      { kind: SKIPPED, reason: `busy` },
+    ]
+    for (const decisions of [skips, [...skips, { kind: DecisionKind.Stopped, reason: `busy` }]]) {
+      await sql.begin((tx) =>
+        recordPass(tx, {
+          tickId: uuidV7(),
+          startedAt: NOW,
+          endedAt: NOW,
+          decisions,
+          stop: decisions === skips ? null : `busy`,
+        })
+      )
+    }
+    expect((await passes(sql)).map((row) => row.skip_counts)).toEqual([
+      { busy: 2, constructor: 1 },
+      { busy: 2, constructor: 1 },
     ])
   })
 })
@@ -734,7 +769,9 @@ Deno.test(`a pass deletes decisions and summary rows older than 30 days and keep
     await tick(deps(sql, github()))
     expect((await sql`SELECT at FROM tick_decisions WHERE reason = 'old'`).map((r) => r.at))
       .toEqual([ago(29)])
-    expect((await passes(sql)).map((row) => row.started_at)).toEqual([ago(29), NOW])
+    const rows = await passes(sql)
+    expect(rows.map((row) => row.started_at)).toEqual([ago(29), NOW])
+    expect(rows.map((row) => row.skip_counts)).toEqual([null, {}])
   })
 })
 

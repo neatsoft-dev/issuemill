@@ -400,7 +400,7 @@ export interface PassSummary {
   open?: string[]
   startedAt: Date
   endedAt: Date
-  decisions: readonly Pick<Decision, `kind`>[]
+  decisions: readonly Pick<Decision, `kind` | `reason`>[]
   stop: string | null
   /** The CI backlog the pass read; absent or `null` when it did not read it or the read failed. */
   ciPending?: number | null
@@ -438,12 +438,17 @@ export async function recordPass(
     DELETE FROM tick_parked_events WHERE at < ${before}
       AND parked_id::text NOT IN (SELECT id FROM needed)`
   const counts: Record<string, number> = {}
-  for (const { kind } of decisions) counts[kind] = (counts[kind] ?? 0) + 1
+  const skipCounts: Record<string, number> = Object.create(null)
+  for (const { kind, reason } of decisions) {
+    counts[kind] = (counts[kind] ?? 0) + 1
+    if (kind === DecisionKind.Skipped) skipCounts[reason] = (skipCounts[reason] ?? 0) + 1
+  }
   await tx`
     INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts, stop, ci_pending,
-      ci_pending_by_repo)
+      ci_pending_by_repo, skip_counts)
     VALUES (${tickId}, ${startedAt}, ${endedAt.getTime() - startedAt.getTime()}, ${tx.json(counts)},
-      ${stop}, ${ciPending ?? null}, ${ciPendingByRepo ? tx.json(ciPendingByRepo) : null})`
+      ${stop}, ${ciPending ?? null}, ${ciPendingByRepo ? tx.json(ciPendingByRepo) : null},
+      ${tx.json(skipCounts)})`
 }
 
 /** Records a held pass and deletes the rows older than {@link TICK_KEEP_MS}. */

@@ -4,7 +4,7 @@
 | ----------------- | -------------------------------------------------------------------------------------- |
 | `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, `skip_reason` (why the last pass skipped it), blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `releases` (the releases it waits on, each with its own step), `last_run_status` |
 | `tick_decisions`  | One row per decision (kind 1–16) but a live project's `skipped` one, all rows of a tick sharing `tick_id`; kept for 30 days ([what a pass writes](queue-waits.md#what-a-pass-writes)) |
-| `tick_passes`     | One row per pass: start, duration, decisions counted by kind, stop or hold reason, `ci_pending` (the CI backlog the pass read) and `ci_pending_by_repo` (its split by repository), both `NULL` when it read none; kept for 30 days |
+| `tick_passes`     | One row per pass: start, duration, decisions counted by kind, skips by reason (`skip_counts`), stop or hold reason, `ci_pending` (the CI backlog the pass read) and `ci_pending_by_repo` (its split by repository), both `NULL` when it read none; kept for 30 days |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
 | `red_diagnoses`   | One row per PR whose red head awaits diagnosis: `pr`, `key` (the head and its failed check addresses) and `at`, replaced after each merge pass |
 | `pull_steps`      | One row per run of equal merge passes over a gate-passed PR: its facts, what merge on green did and what `nextStep` answers, kept for 21 days after its last pass ([One decision per pull request](queue-pulls.md#one-decision-per-pull-request)) |
@@ -40,12 +40,14 @@ even when the issue is reopened. A 404 or 410 counts as a lasting refusal; any o
 waits for the next pass.
 
 A refusal that lasts (a model the engine does not know, a folder outside `srv/code`, a malformed
-issue reference, an issue not by `ENGINE_OWNER`, or an issue that is gone) is recorded as a kind-2 event.
+issue reference, an issue not by `ENGINE_OWNER`, or an issue that is gone) is recorded as a kind-2
+event.
 Two of them, with the old engine's `refused` events, give the run up. A refusal that can clear by
 itself (another run in the folder or on the issue, an author `gh` could not read) is only a
 `skipped` decision and counts for nothing.
 
-A run that may go gets `continue`, and takes a slot under the same group limit, ceiling and per-project
+A run that may go gets `continue`, and takes a slot under the same group limit, ceiling and
+per-project
 limits as a `start`. After the commit, the starter reads the run again from its own `engine_runs`
 row, never from issue text, and claims it with a kind-1 event; a unique index lets only one run
 claim it. It checks the model, the issue reference and that the folder lies in
@@ -56,7 +58,8 @@ refused row keeps it permanently. A throw leaves it pending for the dispatcher t
 A continuation that parks again with a handoff is continued under the same rules: the tick and the
 starter read it from its `runs` row, which a kind-1 event names as a continuation. A chain holds at
 most two continuations, counted back through both engines' `continued` links (the old
-`MAX_CONTINUATIONS`). The run that parks after the second gets a `skipped` decision that says its chain
+`MAX_CONTINUATIONS`). The run that parks after the second gets a `skipped` decision that says its
+chain
 holds 2 continuations, the limit, and on a live project a kind-4 event keeps it from coming back.
 
 ### Planning runs on a live project
@@ -64,10 +67,13 @@ holds 2 continuations, the limit, and on a live project a kind-4 event keeps it 
 A stopped project plans nothing and writes no row.
 A focus repository of a live project that step 6 would plan gets `plan`, under the same group limit,
 ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
-candidate an issue of it or of `<owner>/dotfiles` or `spy4x/ringmaster-prototype`, the tooling fixes the first
-focus repository on the same account carries; the folder comes from the repository alone. The tick checks this
+candidate an issue of it or of `<owner>/dotfiles` or `spy4x/ringmaster-prototype`, the tooling fixes
+the first
+focus repository on the same account carries; the folder comes from the repository alone. The tick
+checks this
 before the lead slot, so a plan that fails it is `skipped` and takes no slot. That row is written
-once per project and reason while the row is kept (30 days): a pass whose refusal a `skipped` row already holds writes none, so a
+once per project and reason while the row is kept (30 days): a pass whose refusal a `skipped` row
+already holds writes none, so a
 plan that fails on every pass does not bury the tick log. That lookup reads the partial index
 `tick_decisions_refusals`, so it stays fast. After the commit, the
 starter checks the same again, then claims the start in
@@ -82,7 +88,8 @@ $5 and 40 turns. Its brief is `plan-brief.md`, then the repository, the candidat
 order now, their texts, the titles of the owner's other open issues, and the relations already
 recorded from the candidates, every GitHub-written value on one line.
 
-The run has no tools ([Plan mode](engine-runs.md#what-it-does)), so the starter reads the issues for it,
+The run has no tools ([Plan mode](engine-runs.md#what-it-does)), so the starter reads the issues for
+it,
 right after the claim: the open ones of the repository and of each tooling repository with a
 candidate (`ownIssueThreads`, `github.ts`). Only the owner's text reaches the planner: code drops
 every issue and comment by another or a deleted account. Each candidate's labels, milestone, body
@@ -114,7 +121,8 @@ brief is the only reader. One GitHub cannot find is left out, and a read that fa
 closing note counts what was applied and what was left out.
 
 The Priorities page shows each repository's newest done planning run's `order` as the run gave it
-([priorities-page.md](priorities-page.md#what-it-shows), `libs/server/engine-overview/plan-orders.ts`).
+([priorities-page.md](priorities-page.md#what-it-shows),
+`libs/server/engine-overview/plan-orders.ts`).
 
 ## Code
 
@@ -123,9 +131,13 @@ pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, `close
 holds a run after a merge while `main` is not green, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
 `live-red-main.ts` reads main of each live project, `seed-sync.ts` files an app's Seed sync,
-`library-upgrade.ts` its library upgrades, and `trouble-pushes.ts` sends the trouble pushes, `tick-outage.ts` the one when no tick commits, and `standstill.ts` the standstill pushes. `next-step.ts` answers the one next step of a PR, and `pull-steps.ts` records it beside what merge on green did. A release in code moves through `release-bump.ts`, `release-tag.ts` and
+`library-upgrade.ts` its library upgrades, and `trouble-pushes.ts` sends the trouble pushes,
+`tick-outage.ts` the one when no tick commits, and `standstill.ts` the standstill pushes.
+`next-step.ts` answers the one next step of a PR, and `pull-steps.ts` records it beside what merge
+on green did. A release in code moves through `release-bump.ts`, `release-tag.ts` and
 `release-publish.ts`; `release-stop.ts` holds how each of them retries, waits and fails, and
-resolves a failed release, and `landed.ts` settles the item or hands it to a lead. The tick takes no runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may
+resolves a failed release, and `landed.ts` settles the item or hands it to a lead. The tick takes no
+runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may
 run `gh`, `/usr/bin/cat` and `gitleaks` and nothing else (`--allow-run=gh,/usr/bin/cat,gitleaks`),
 and write only the runs folder, where `gitleaks` reads each answer it scans. Tests sit beside the
 code, and the

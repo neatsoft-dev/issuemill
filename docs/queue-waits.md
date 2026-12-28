@@ -3,7 +3,8 @@
 The pass writes its decisions to `tick_decisions` in one INSERT, all at the pass's start, except a
 live project's `skipped` decisions: about 99% of every pass and read by nothing, they are no row.
 A planning refusal stays a row, read to write each refusal once
-([below](queue-tables.md#planning-runs-on-a-live-project)), and so does every skipped decision of a shadow
+([below](queue-tables.md#planning-runs-on-a-live-project)), and so does every skipped decision of a
+shadow
 project, so its decisions can be read back. The pass's output still lists every decision,
 and the dispatcher reads them all ([Trouble pushes](queue-pushes.md#trouble-pushes)).
 
@@ -20,7 +21,10 @@ waiting item.
 Each pass also adds one row to `tick_passes`: its `started_at` (before its GitHub reads), its
 `duration_ms` up to that write, its decisions counted by kind (`counts`, keyed by the
 `tick_decisions` kind: `{"2": 760, "14": 1}`), skipped ones included, and `stop`: the reason of its
-`stopped` row, else its stop or load hold, `NULL` when it ran to the end. `ci_pending` is the CI
+`stopped` row, else its stop or load hold, `NULL` when it ran to the end. `skip_counts` counts
+live and shadow `skipped` decisions by reason, including those with no decision row. It is `{}`
+when nothing was skipped and `NULL` for passes recorded before the breakdown began. `ci_pending` is
+the CI
 backlog the pass read (Woodpecker's pending workflows), a record that decides nothing, and
 `ci_pending_by_repo` the split of that same read by repository, `{"owner/repo": n}`, with
 repositories without one omitted. Both are `NULL` when the pass did not read the backlog (a stop, a
@@ -108,7 +112,8 @@ knows yet, so an open blocker holds unless its repository is registered with a k
 
 A pass reads the stale claims of the repositories it works on. It asks about the claim of a blocker
 in another registered repository on its own: one call per pass, and up to two more an hour. A
-claim it cannot read holds. The check of [unfinished pull requests](queue-pulls.md#unfinished-pull-requests)
+claim it cannot read holds. The check of
+[unfinished pull requests](queue-pulls.md#unfinished-pull-requests)
 asks about every claim so, and reads no pipeline watches or stopped projects.
 
 `queue_items.waiting_since` holds when the wait began: a trigger sets it when a row starts to wait,
@@ -165,18 +170,25 @@ only queues a lead run, which the pause holds.
 
 Before a JSR wake queues its item again, the pass bumps the app's pins on the issue's open pull
 request (`pin-bump.ts`, `bumpWakes` in `wakes.ts`), as the old tick does
-([spy4x/ringmaster-prototype#425](https://github.com/spy4x/ringmaster-prototype/issues/425)). It reads the one open
-pull request by `ENGINE_OWNER`, from the repository itself, that closes the issue, and takes its head
+([spy4x/ringmaster-prototype#425](https://github.com/spy4x/ringmaster-prototype/issues/425)). It
+reads the one open
+pull request by `ENGINE_OWNER`, from the repository itself, that closes the issue, and takes its
+head
 branch from that data; `main`, `master`, or a name with a character outside a short safe set or
 one `git` would read as an option or a range, stops the bump before any git command, and the name
-never enters the reason, not even in `git`'s own error output. In a detached worktree of the main checkout
+never enters the reason, not even in `git`'s own error output. In a detached worktree of the main
+checkout
 `/srv/code/<repo>`, in a fresh folder under `~/.local/state/issuemill/pins` that it
-removes (a killed dispatcher's goes at the next start, [Worktree sweep](queue-pulls.md#worktree-sweep)), it moves every exact pin of the awaited package below the version that met the wait in
-each tracked `deno.json` and `deno.jsonc`: `jsr:` imports, subpath pins and `npm:@jsr/` copies alike. A range
+removes (a killed dispatcher's goes at the next start,
+[Worktree sweep](queue-pulls.md#worktree-sweep)), it moves every exact pin of the awaited package
+below the version that met the wait in
+each tracked `deno.json` and `deno.jsonc`: `jsr:` imports, subpath pins and `npm:@jsr/` copies
+alike. A range
 stays as written, a package pinned above that version anywhere is left out, and no pin is
 ever lowered.
 Before it writes anything it stops where `deno install` could leave the worktree, by the check a
-[conflicting PR](queue-conflicts.md#a-conflicting-pr) gets against the pull request's base branch, and here even the
+[conflicting PR](queue-conflicts.md#a-conflicting-pr) gets against the pull request's base branch,
+and here even the
 base's own link at `node_modules` or `vendor` beside a tracked manifest stops it. An unsafe base
 name stops it before any git command too, and only `main` or `master` may show in the reason.
 It runs `deno install` until `deno.lock` stops changing (at most 6 times), then
@@ -200,22 +212,28 @@ still hold it back.
 The dispatcher does not watch these conditions: it keeps polling, so a wake can reach the new engine
 one pass after the old tick acts on it.
 
-In shadow mode, the planning runs and continuations are decisions only: the old engine starts both, and records
+In shadow mode, the planning runs and continuations are decisions only: the old engine starts both,
+and records
 its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` is not ported,
 since this repository has no environment setting for the tick.
 
 Merges in code are a decision only: an item the old tick merges is skipped
-([spy4x/ringmaster-prototype#377](https://github.com/spy4x/ringmaster-prototype/issues/377)), and the old engine still
+([spy4x/ringmaster-prototype#377](https://github.com/spy4x/ringmaster-prototype/issues/377)), and
+the old engine still
 merges. In the tick the gate sweep is a decision only too; the dispatcher does the merging
-([merge on green](queue-merge.md#merge-on-green)). A red main of a shadow repository is a decision only: the
+([merge on green](queue-merge.md#merge-on-green)). A red main of a shadow repository is a decision
+only: the
 tick files no fix issue, sends no alert and calls neither GitHub nor Woodpecker for it. It reads
 the mirror, so unlike the old tick it holds while the mirrored row exists even when Woodpecker
 cannot be read. A live project's red main is not: the dispatcher reads it from GitHub, files its
-fix issue and sends no push ([a red main of a live project](queue-main.md#a-red-main-of-a-live-project)). Releases are a
+fix issue and sends no push
+([a red main of a live project](queue-main.md#a-red-main-of-a-live-project)). Releases are a
 decision only too: the tick publishes, tags and pushes nothing and calls neither GitHub, JSR nor
 Woodpecker for them. The old tick resolves a failed release by reading GitHub and JSR; the shadow
 tick reads the mirror, so a failed release holds its repository until the mirror shows `resolved`.
 An item with an unfinished release is skipped like one the old tick merges, and takes no lead slot.
 A shadow repository gets no claims, merges
-or releases from the new engine; a live project gets its claims and merges from [claims](queue-claims.md#claims)
-and [merge on green](queue-merge.md#merge-on-green), and its releases from [merges that landed](queue-releases.md#merges-that-landed).
+or releases from the new engine; a live project gets its claims and merges from
+[claims](queue-claims.md#claims)
+and [merge on green](queue-merge.md#merge-on-green), and its releases from
+[merges that landed](queue-releases.md#merges-that-landed).
