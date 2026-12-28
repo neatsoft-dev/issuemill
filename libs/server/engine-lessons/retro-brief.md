@@ -107,7 +107,8 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    `deno task engine:issue create -R {{owner}}/issuemill --title "<t>" --label <l> <<'EOF'` (one
    `--label <l>` per label, from `p1-tooling`, `p2-high`, `bug`, `enhancement`, `documentation`,
    `refactoring`, `ci`, `testing`, `security`, `effort-low`, `effort-medium` and `effort-high`) or `deno task engine:issue comment <n> -R {{owner}}/issuemill <<'EOF'`,
-   then the body, its first line `<!-- agent -->`, then `EOF` on its own line. The task scans the
+   then the body, its first line `<!-- agent -->`, then `EOF` on its own line. Leave the
+   `issue-origin` comment to the task when creating an issue. The task scans the
    title and body itself and posts nothing when gitleaks finds a secret. Use only these tasks to post.
    The run also refuses any command, body included, that contains `-F` or `--body-file`, so keep those out of a body.
 5. Log each decision (kept, reverted, filed, nothing to do) with `deno task engine:experiment

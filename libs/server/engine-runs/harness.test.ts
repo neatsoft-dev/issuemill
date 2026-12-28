@@ -169,6 +169,22 @@ Deno.test(`the shipped rules define every skill and agent the lead brief names`,
   expect(rules).toContain(`<!-- gate-passed <full head commit> -->`)
 })
 
+Deno.test(`the shipped rules give one parseable Issuemill origin for incidental issues`, async () => {
+  const rules = await Deno.readTextFile(`${SHIPPED_HARNESS_DIR}/rules.md`)
+  const examples = [...rules.matchAll(/<!-- issue-origin (.+?) -->/g)]
+  const fix = `Give one hidden JSON issue-origin example for incidental issues in harness/rules.md.`
+  expect(examples, fix).toHaveLength(1)
+  expect(JSON.parse(examples[0][1]), fix).toEqual({
+    v: 1,
+    provider: `unknown`,
+    model: `unknown`,
+    effort: `unknown`,
+    actor: `issuemill`,
+    trigger: `incidental`,
+    why: expect.stringMatching(/\S/),
+  })
+})
+
 Deno.test(`a write run gets the harness, and a read or planning run never does`, () => {
   const harness: Harness = { agents: {}, rulesFile: `/h/rules.md`, rules: `# Rules\n` }
   expect(claudeArgs({ ...LEAD, mode: RunMode.Write }, FLAG, MESSAGES, harness))

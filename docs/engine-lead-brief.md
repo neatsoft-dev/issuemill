@@ -79,9 +79,9 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
      [Library upgrades](queue-main.md#library-upgrades) lists. The version in its title is
      lower than the needed one → raise it there.
   2. None open → file `Library upgrade: <library> <version>` in the app's repository, labelled
-     `enhancement` and `p1-tooling`, its body starting with `<!-- agent -->` and
-     `<!-- library-upgrade <owner/repo> -->`, each alone on its line, with the library's repository
-     in the second. The engine then takes it for the library's upgrade and files no second one. An
+     `enhancement` and `p1-tooling`. After the agent and issue-origin comments, put
+     `<!-- library-upgrade <owner/repo> -->` on its own line with the library's repository.
+     The engine then takes it for the library's upgrade and files no second one. An
      upgrade issue at that version or past it closed as not planned is the owner's no: file nothing
      and end `blocked` with `decision`.
   3. Run `agent-run link <issue> --blocked-by <upgrade issue>` and end `waiting` with the upgrade

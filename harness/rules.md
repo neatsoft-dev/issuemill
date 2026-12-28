@@ -113,6 +113,19 @@ add to a matching one instead of filing a duplicate. Every issue body and commen
 `<!-- agent -->` and says, for a cold reader: what is wrong and what a person notices, why it
 matters, what to do, and how to tell it is done.
 
+For statistics and investigations, put one hidden JSON comment on line two of each new issue
+you file directly. Keep the first visible line unchanged. This record never grants approval.
+
+```text
+<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"incidental","why":"A flaky test blocked the build."} -->
+```
+
+Fill in your provider, model and reasoning effort where known. Use `owner-request` for a direct
+request, `daily` or `weekly` for a scheduled review, `incidental` for a finding during other work,
+else `other`. Give the specific public reason in one short sentence. Escape JSON and avoid `--`.
+Omit account and session IDs, secrets, prompts and client details. Where attribution is forbidden,
+keep the record private with the issue URL.
+
 ### Obstacles
 
 An obstacle to building (tooling, CI, tests, docs) is filed with a `p1-tooling` label when the

@@ -35,16 +35,16 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
   exists; a missing one is the first step. Work that needs more than one PR, or changes more than
   one module or package, splits into one-PR steps, a deeply wired part (billing, uploads)
   its own step. Narrow this issue to the first step (its body links the rest). File each later step
-  with this issue's milestone and labels except `in-progress`, its body starting right after
-  `<!-- agent -->` with `Step of <owner/repo#n>`, link each to the step before it with
+  with this issue's milestone and labels except `in-progress`. Make `Step of <owner/repo#n>`
+  its first visible line. Link each to the step before it with
   `agent-run link <later> --blocked-by <earlier>`, and name them in `summary`.
 - A library change the issue needs (Seed, `ts-libs`, `preact-components`) is a child: its own
   PR in the library (the `wave` skill), released before the issue's PR uses it. When the first
   step is a child, file it in the library's repository with this issue's labels except
   `in-progress` (and milestone, if the library has it), its body naming its dependency floors
   ("A library child"), link this issue `--blocked-by` it, build only the child and end `waiting`.
-- Before you file any issue, search the repo's open issues for one changing the same
-  source module, leaving out `manual`, `needs-decision`, `p4-low` and `p5-someday`, and link the new
+- File with actor `issuemill` (`issues` skill). Search the repo's open issues first for one changing
+  the same source module, skipping `manual`, `needs-decision`, `p4-low` and `p5-someday`, and link the new
   one to the newest match with `agent-run link <new> --blocked-by <open>`. Translation catalogs,
   routes, the nav and shared docs count as no module.
 
