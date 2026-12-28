@@ -328,7 +328,20 @@ function ChannelPicker(
           items={items}
           value={chosen}
           getLabel={label}
-          filter={(all, query) => filterItems(all, query, label).slice(0, DRAWN_CHANNELS)}
+          filter={(all, query) => {
+            const matches = filterItems(all, query, label)
+            const name = query.trim().replace(/^#/, "")
+            // Fuzzy search treats hyphens and underscores alike. Enter picks the first match.
+            const exact = name && all.find((channel) => channel.name === name)
+            const visible = matches.slice(0, DRAWN_CHANNELS)
+            if (exact) {
+              return [exact, ...visible.filter((item) => item !== exact)].slice(0, DRAWN_CHANNELS)
+            }
+            if (!name && chosen && matches.indexOf(chosen) >= DRAWN_CHANNELS) {
+              visible[DRAWN_CHANNELS - 1] = chosen
+            }
+            return visible
+          }}
           onChange={(channel) => channel && onPick(channel.id)}
           loading={loading}
           loadingMessage={t.t(`ProfileSlack.channelsLoading`)}

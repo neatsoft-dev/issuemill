@@ -209,10 +209,46 @@ describe("the profile's Slack card", () => {
       expect(has("[data-e2e=slack-capped]")).toBe(false)
     })
 
-    it("still shows a chosen channel that is past the first 100", async () => {
-      await draw(acme({ channels: many(150), channelId: "C150" }))
-      expect(find<HTMLInputElement>("#slack-channel-w1").value.replace(/[\u2066-\u2069]/g, ""))
-        .toBe("#team-150")
+    const enter = (input: HTMLInputElement) =>
+      act(() => {
+        const event = new window.KeyboardEvent("keydown", { key: "Enter" })
+        input.dispatchEvent(event as unknown as Event)
+      })
+
+    it("keeps the saved channel past the first 100 active on open and Enter", async () => {
+      await draw(acme({ channels: many(150), channelId: "C120" }))
+      const input = find<HTMLInputElement>("#slack-channel-w1")
+      expect(input.value.replace(/[\u2066-\u2069]/g, "")).toBe("#team-120")
+      await click("#slack-channel-w1")
+      expect(options().length).toBe(100)
+      const active = document.getElementById(input.getAttribute("aria-activedescendant")!)
+      await enter(input)
+      expect(calls).toEqual(["pick w1 C120"])
+      expect(active?.getAttribute("aria-selected")).toBe("true")
+      expect(active?.textContent).toContain("#team-120")
+    })
+
+    it("puts every exact channel name ahead of punctuation variants for Enter", async () => {
+      const list = many(128)
+      // Seven separators give 128 names that tie in fuzzy search.
+      list.channels.forEach((channel, index) => {
+        channel.name = index.toString(2).padStart(7, "0").replaceAll("0", "a-")
+          .replaceAll("1", "a_") + "a"
+      })
+      await draw(acme({ channels: list, channelId: "C1" }))
+      const input = find<HTMLInputElement>("#slack-channel-w1")
+      input.focus()
+      for (const [index, channel] of list.channels.entries()) {
+        await act(() => {
+          input.value = index % 2 ? channel.name : "#" + channel.name
+          input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event)
+        })
+        expect(options().length).toBe(100)
+        expect(text("[role=option]")).toBe("#" + channel.name)
+        expect(input.getAttribute("aria-activedescendant")).toBe(options()[0].id)
+      }
+      await enter(input)
+      expect(calls).toEqual(["pick w1 C128"])
     })
   })
 

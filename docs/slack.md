@@ -16,6 +16,12 @@ Issuemill is in that channel: until it is, someone adds the app to the channel i
 the channel stays, which is also the way out when Slack no longer accepts the token. A guest account
 has to [keep the account](guests.md#keep-the-account) first.
 
+The picker searches up to 2,000 fetched channels and shows up to 100 at once. Opening it keeps
+the saved channel active if it was fetched. Typing an exact name with or without `#` puts it
+first, even when other names differ only by punctuation. Enter picks the active channel.
+The field already explains how to find more channels, and the browser test scrolls to the last
+option. A second hint at the end of the list can wait.
+
 ## What it does
 
 - `GET /api/slack`: whether the app is on, and the person's workspaces with their channels, never a
