@@ -134,7 +134,15 @@ queued row makes the pass recompute the saved version. Otherwise it first tries 
 adopt a pushed branch without asking JSR. Before a fresh bump it checks JSR again. If the saved
 number is `latest` or a key in `versions`, even if yanked, it chooses again as for a new release.
 Only a changed version is saved, so an unchanged one keeps the wait clock. With a `head` the
-version stays. A breaking change merged after the bump commit still ships in that release.
+version stays. Before merging, the engine checks `main` for higher-level queued changes. Before
+adopting or pushing a tag it checks the squash commit, repeating the check after the recipe runs.
+A change outside that revision or already in the tag of JSR's `latest` does not raise the level.
+An included, unshipped change that needs a higher level holds the release.
+
+Stale JSR metadata can point the engine back to an older merged bump. Before adopting the merge
+and again before running checks or adopting a tag, it verifies that the squash contains the
+requesting PR's merge commit. A missing fix or unreadable comparison is a wait under the limits
+below, even for a green release. A crash retry with the fix present can reuse the merge and tag.
 
 ### How a release stops
 

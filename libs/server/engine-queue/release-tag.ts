@@ -45,8 +45,16 @@ import {
 } from "./merge-green.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
-import { bumpSubject, checkRepo, isPureBump, releaseBranch, SHA } from "./release-bump.ts"
-import { VERSION } from "./release-level.ts"
+import {
+  type BumpPorts,
+  bumpSubject,
+  checkRepo,
+  isPureBump,
+  jsrLatest,
+  releaseBranch,
+  SHA,
+} from "./release-bump.ts"
+import { type Level, levelOf, rank, VERSION } from "./release-level.ts"
 import {
   announcing,
   failRelease,
@@ -75,6 +83,7 @@ const CHECK_GRACE_MS = 10_000
 /** A release in `bump-pr` or `checks`, as {@link releasesAt} reads it. */
 export interface MergingRelease extends StoppableRelease {
   issue: string
+  source: string
   recipe: Recipe
   version: string | null
   pr: string | null
@@ -108,7 +117,9 @@ export interface TagSaves extends StopSaves {
 /** What the merge and the tag need from the host. */
 export interface TagPorts {
   scratch: ScratchPorts
-  github: Pick<GitHub, `bumpView` | `mergePull`>
+  github: Pick<GitHub, `bumpView` | `mergePull` | `tagContains`>
+  fetch: BumpPorts[`fetch`]
+  queued(repo: string): Promise<{ source: string; level: Level }[]>
   saves: TagSaves
   held: ReleaseHold
   now: () => Date
@@ -127,7 +138,7 @@ export async function releasesAt(sql: postgres.Sql, stage: TagStage): Promise<Me
   const live = await liveProjects(sql)
   const rules = await checkRules(sql)
   const rows = await sql<Omit<MergingRelease, `checks`>[]>`
-    SELECT id, repo, issue, recipe, version, pr, head, merge_commit AS "mergeCommit", error,
+    SELECT id, repo, issue, source, recipe, version, pr, head, merge_commit AS "mergeCommit", error,
            attempts, since
       FROM queue_releases
      WHERE stage = ${stage}
@@ -172,6 +183,39 @@ export const checksStarted = (at: Date) => `${CHECKS_STARTED}${at.toISOString()}
 const squashOf = (view: { state: string; mergeCommit: { oid: string } | null }) =>
   view.state === `MERGED` && SHA.test(view.mergeCommit?.oid ?? ``) ? view.mergeCommit!.oid : null
 
+/** A retained bump can predate the fix, even when its version and checks match. */
+async function missingSource({ github }: TagPorts, r: MergingRelease, commit: string) {
+  const source = await github.bumpView(r.source).then(squashOf).catch(() => null)
+  const included = source && await github.tagContains(r.repo, commit, source).catch(() => null)
+  if (included === null) return `could not verify ${r.source} in ${commit}`
+  return included ? null : `${commit} does not contain ${r.source}`
+}
+
+/** Compare main before merging and the immutable squash before tagging, including held rows. */
+async function higherChange(ports: TagPorts, r: MergingRelease, at: string) {
+  const { github } = ports
+  const level = levelOf(r.version!)
+  let latest
+  try {
+    for (const row of await ports.queued(r.repo)) {
+      if (rank(row.level) <= rank(level)) continue
+      const oid = squashOf(await github.bumpView(row.source))
+      const included = oid && await github.tagContains(r.repo, at, oid)
+      if (included === false) continue
+      if (!oid || !included) return `could not verify ${row.source} in ${at}`
+      latest ??= await jsrLatest(ports.fetch, r.recipe.jsr[0])
+      if (!latest) return `could not read the latest version of ${r.recipe.jsr[0]}`
+      const tag = r.recipe.tag.replaceAll(`{version}`, latest)
+      if (!await github.tagContains(r.repo, tag, oid)) {
+        return `${at} includes ${row.source}, which needs a ${row.level} release`
+      }
+    }
+    return null
+  } catch {
+    return `could not verify queued changes in ${at}`
+  }
+}
+
 /**
  * Moves the `bump-pr` release `r` to `checks` and answers what happened, in lines. A bump PR on
  * the tick's own branch that GitHub shows merged at the saved head is adopted; an open one is
@@ -206,6 +250,7 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
     waitRelease(saves, r, `bump-pr`, ports.now(), why, [line], followed ? QUEUE_LIMIT : limit)
   try {
     if (!r.pr || !SHA.test(r.head ?? ``)) throw new Error(`the saved PR or head is unreadable`)
+    if (!VERSION.test(r.version ?? ``)) throw new Error(`the saved version is no x.y.z`)
     const [pr, head] = [r.pr, r.head!]
     let view
     try {
@@ -230,6 +275,8 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
         const why = `${pr} is merged, but GitHub gives no merge commit yet`
         return await wait(why, `${name}: ${why}`, QUEUE_LIMIT)
       }
+      const missing = await missingSource(ports, r, commit)
+      if (missing) return await wait(missing)
       if (!await saves.merged(r.id, commit)) return moved
       return [`${name}: adopted the merge of ${pr} as ${commit}`]
     }
@@ -291,6 +338,8 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
         return await wait(`${pr} changed or could not be read while its diff was compared`)
       }
     }
+    const higher = await higherChange(ports, r, `main`)
+    if (higher) return await wait(higher)
     try {
       // The head just read: the saved one for the tick's own PR, else wherever its session is.
       await github.mergePull(pr, view.headRefOid)
@@ -388,7 +437,14 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
     if (at !== null && at !== commit) {
       throw new FinalStop(`${tag} exists on origin at ${at.slice(0, 40)}, not at ${commit}`)
     }
+    const missing = await missingSource(ports, r, commit) ?? await higherChange(ports, r, commit)
+    if (missing) {
+      return await waitRelease(saves, r, `checks`, ports.now(), missing, [
+        `${name} waits: ${missing}`,
+      ])
+    }
     if (at === null) {
+      let higher: string | null = null
       const ref = `refs/ringmaster-next/release/${r.id}`
       const spec = {
         repo: r.repo,
@@ -418,13 +474,20 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
             throw new FinalStop(reason(error))
           })
         }
-        // The checks take minutes, so a stop may be set since.
+        // The checks take minutes, so another request or a stop may have arrived.
+        higher = await higherChange(ports, r, commit)
+        if (higher) return false
         stopped = await ports.held(r, `checks`)
         if (stopped !== null) return false
         await steps.step(`tagging the merge commit`, tree.git(`tag`, `-f`, tag, commit))
         await pushRef(scratch, steps, tree, `refs/tags/${tag}`, `pushing the tag`)
         return true
       })
+      if (higher) {
+        return await waitRelease(saves, r, `checks`, ports.now(), higher, [
+          `${name} waits: ${higher}`,
+        ])
+      }
       if (!stayed) return [stopped === null ? left : `${name} held: ${stopped}`]
     }
     if (!await ports.saves.tagged(r.id, tag)) return [left]
@@ -447,11 +510,14 @@ export type ReleaseTags = () => Promise<string[]>
  */
 export function releaseTagger(
   sql: postgres.Sql,
-  ports: Omit<TagPorts, `saves` | `held` | `now` | `refused`>,
+  ports: Omit<TagPorts, `saves` | `held` | `now` | `refused` | `queued`>,
   now: () => Date,
 ): ReleaseTags {
   const all = {
     ...ports,
+    queued: async (repo: string) =>
+      await sql<{ source: string; level: Level }[]>`
+      SELECT source, level FROM queue_releases WHERE repo = ${repo} AND stage = 'queued'`,
     saves: sqlTagSaves(sql, now),
     held: releaseHold(sql, now),
     now,

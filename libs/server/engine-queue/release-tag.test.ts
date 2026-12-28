@@ -26,6 +26,9 @@ import { fakeGh } from "./testing/fake-gh.ts"
 
 const REPO = `acme/preact-components`
 const PR = `${REPO}#7`
+const SOURCE = `${REPO}#5`
+const FIX = `a`.repeat(40)
+const LATE = `${REPO}#6`
 const HEAD = `c`.repeat(40)
 const OTHER = `d`.repeat(40)
 
@@ -77,6 +80,7 @@ const MERGING: CheckRule = { ...NO_RULE, merging: true }
 const release = (over: Partial<MergingRelease> = {}): MergingRelease => ({
   id: `0193a1b2-0000-7000-8000-000000000001`,
   repo: REPO,
+  source: SOURCE,
   issue: `acme/ringmaster-next#9`,
   recipe: RECIPE,
   version: `1.4.3`,
@@ -147,6 +151,12 @@ async function rig() {
   const squash = await git(main, `rev-parse`, `HEAD`)
   await git(main, `push`, `-q`, `origin`, `main`, `release/v1.4.3`)
   const gh = fakeGh()
+  gh.bumpViews.set(SOURCE, view({ state: `MERGED`, mergeCommit: { oid: FIX } }))
+  gh.bumpViews.set(LATE, view({ state: `MERGED`, mergeCommit: { oid: OTHER } }))
+  gh.compares.set(`${REPO}:${squash}...${FIX}`, `behind`)
+  gh.compares.set(`${REPO}:${branch}...${FIX}`, `behind`)
+  gh.compares.set(`${REPO}:v1.4.2...${OTHER}`, `ahead`)
+  const queued: { source: string; level: `major` | `patch` }[] = []
   const state = {
     log: [] as string[],
     saved: {} as Record<string, string>,
@@ -154,6 +164,7 @@ async function rig() {
     lost: ``,
     /** A git subcommand that fails, as a network or disk fault would. */
     broken: ``,
+    latest: `1.4.2`,
     check: (_argv: string[]): Promise<RunCommandResult> => Promise.resolve(ok()),
     /** The recipe's bump, by default a changelog holding the version. */
     bump: async (dir: string, version: string): Promise<RunCommandResult> => {
@@ -187,6 +198,8 @@ async function rig() {
   const ports: TagPorts = {
     scratch: { run, files: runtimeScratchFiles, home },
     github: ghCli(gh.exec),
+    queued: () => Promise.resolve(queued),
+    fetch: () => Promise.resolve(Response.json({ latest: state.latest })),
     saves: {
       merged: save(`merged`),
       tagged: async (id, tag) => {
@@ -210,6 +223,7 @@ async function rig() {
   }
   return {
     gh,
+    queued,
     state,
     home,
     bare,
@@ -273,6 +287,94 @@ const NO_LEFTOVERS = { trees: 1, kept: 0, refs: `` }
 const NAME = `release of ${REPO} 1.4.3`
 
 // --- bump-pr → checks ---
+
+Deno.test(`a late major change on main prevents a green patch merge`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, view())
+    r.queued.push({ source: LATE, level: `major` })
+    r.gh.compares.set(`${REPO}:main...${OTHER}`, `behind`)
+    await r.merge()
+    expect(r.merges()).toEqual([])
+    expect(r.state.saved).toEqual({ clock: `` })
+  }))
+
+for (const fault of [`unknown comparison`, `registry failure`, `GitHub error`]) {
+  Deno.test(`a queued major change waits on ${fault}`, () =>
+    withRig(async (r) => {
+      r.gh.bumpViews.set(PR, view())
+      r.queued.push({ source: LATE, level: `major` })
+      const key = `${REPO}:main...${OTHER}`
+      if (fault === `GitHub error`) r.gh.failing.add(key)
+      if (fault === `registry failure`) {
+        r.gh.compares.set(key, `behind`)
+        r.state.latest = ``
+      }
+      await r.merge()
+      expect(r.merges()).toEqual([])
+      expect(r.state.saved).toEqual({ clock: `` })
+    }))
+}
+
+Deno.test(`a major change that reaches main during the merge blocks the squash before checks`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, view())
+    r.gh.squashes.set(PR, r.squash)
+    r.queued.push({ source: LATE, level: `major` })
+    r.gh.compares.set(`${REPO}:main...${OTHER}`, `ahead`)
+    r.gh.compares.set(`${REPO}:${r.squash}...${OTHER}`, `behind`)
+    await r.merge()
+    expect(r.state.saved.merged).toBe(r.squash)
+    await r.tag()
+    expect(r.checks()).toEqual([])
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+  }))
+
+Deno.test(`a major change queued during checks blocks the patch tag`, () =>
+  withRig(async (r) => {
+    r.state.check = () => {
+      r.queued.push({ source: LATE, level: `major` })
+      return Promise.resolve(ok())
+    }
+    r.gh.compares.set(`${REPO}:${r.squash}...${OTHER}`, `behind`)
+    await r.tag()
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    expect(r.state.saved.tagged).toBeUndefined()
+  }))
+
+Deno.test(`a retained merged bump missing the requesting fix stays pending`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, view({ state: `MERGED`, mergeCommit: { oid: r.squash } }))
+    r.gh.compares.set(`${REPO}:${r.squash}...${FIX}`, `ahead`)
+    await r.merge()
+    expect(r.state.saved).toEqual({ clock: `` })
+  }))
+
+Deno.test(`an existing tag missing the requesting fix cannot be adopted`, () =>
+  withRig(async (r) => {
+    await git(r.bare, `tag`, `v1.4.3`, r.squash)
+    r.gh.compares.set(`${REPO}:${r.squash}...${FIX}`, `ahead`)
+    await r.tag()
+    expect(r.state.saved).toEqual({ clock: `` })
+  }))
+
+Deno.test(`an unreadable squash comparison waits before tagging`, () =>
+  withRig(async (r) => {
+    r.gh.compares.delete(`${REPO}:${r.squash}...${FIX}`)
+    await r.tag()
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(r.checks()).toEqual([])
+  }))
+
+for (const reason of [`absent`, `shipped`, `patch`]) {
+  Deno.test(`a queued change allows a patch when it is ${reason}`, () =>
+    withRig(async (r) => {
+      r.queued.push({ source: LATE, level: reason === `patch` ? `patch` : `major` })
+      r.gh.compares.set(`${REPO}:${r.squash}...${OTHER}`, reason === `absent` ? `ahead` : `behind`)
+      if (reason === `shipped`) r.gh.compares.set(`${REPO}:v1.4.2...${OTHER}`, `behind`)
+      await r.tag()
+      expect(await r.tagOnOrigin(`v1.4.3`)).toBe(r.squash)
+    }))
+}
 
 Deno.test(`an unreadable bump PR is a line and a wait that starts the release's clock`, () =>
   withRig(async (r) => {

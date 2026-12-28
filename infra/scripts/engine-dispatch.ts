@@ -340,7 +340,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       scan: hostScan(processEnv),
     }
     const bumper = releaseBumper(sql, { scratch, github: tick.github, fetch }, () => new Date())
-    const tagger = releaseTagger(sql, { scratch, github: tick.github }, () => new Date())
+    const tagger = releaseTagger(sql, { scratch, github: tick.github, fetch }, () => new Date())
     const publisher = releasePublisher(
       sql,
       { reads: { ...tick.conditions, tagPipeline: hostTagPipeline() }, github: tick.github },

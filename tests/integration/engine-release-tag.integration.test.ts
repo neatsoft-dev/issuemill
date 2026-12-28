@@ -30,6 +30,8 @@ import { migratedSchema } from "./migrated-schema.ts"
 const NOW = new Date(`2026-11-29T05:00:00.000Z`)
 const UI = `spy4x/preact-components`
 const PR = `${UI}#7`
+const SOURCE = `${UI}#5`
+const OTHER = `${UI}#6`
 const HEAD = `c`.repeat(40)
 const SQUASH = `e`.repeat(40)
 const RECIPE = {
@@ -51,6 +53,7 @@ const { withSchema } = migratedSchema({
 
 /** The columns a test may set on a recorded release. */
 interface Fields {
+  source?: string
   issue?: string
   mergeCommit?: string | null
   error?: string | null
@@ -67,7 +70,9 @@ async function release(sql: postgres.Sql, stage: string, fields: Fields = {}): P
   await sql`INSERT INTO queue_releases
       (id, source, repo, issue, level, recipe, version, stage, pr, head, merge_commit, error,
        attempts, created_at, updated_at)
-    VALUES (${id}, ${`${UI}#${id}`}, ${UI}, ${issue}, 'minor', ${sql.json(RECIPE)}, '1.5.0',
+    VALUES (${id}, ${fields.source ?? SOURCE}, ${UI}, ${issue}, 'minor', ${
+    sql.json(RECIPE)
+  }, '1.5.0',
       ${stage}, ${PR}, ${HEAD}, ${fields.mergeCommit ?? null}, ${fields.error ?? null},
       ${fields.attempts ?? 0}, ${NOW}, ${NOW})`
   return id
@@ -124,9 +129,25 @@ function host(gh: FakeGh) {
     if (argv.includes(`push`) && made) tags.set(made[0], made[1])
     return Promise.resolve(ok())
   }
+  gh.bumpViews.set(SOURCE, {
+    state: `MERGED`,
+    headRefOid: HEAD,
+    headRefName: `fix`,
+    baseRefName: `main`,
+    author: { login: `acme` },
+    title: `fix`,
+    isDraft: false,
+    mergeable: `UNKNOWN`,
+    statusCheckRollup: [],
+    mergeCommit: { oid: HEAD },
+    comments: [],
+  })
+  gh.compares.set(`${UI}:${SQUASH}...${HEAD}`, `behind`)
   const ports = {
     scratch: { run, files: FILES, home: `/home/x` },
     github: ghCli(gh.exec),
+    queued: () => Promise.resolve([]),
+    fetch: () => Promise.resolve(Response.json({ latest: `1.4.2` })),
     held: () => Promise.resolve(null),
     now: () => NOW,
     refused: new Map<string, string>(),
@@ -161,7 +182,7 @@ Deno.test(`a tag save that changed a row announces one change, and one on a rele
 Deno.test(`a save to a release that left the stage it read changes nothing`, async () => {
   await withSchema(async (sql) => {
     const saves = sqlTagSaves(sql, () => NOW)
-    const queued = await release(sql, `queued`)
+    const queued = await release(sql, `queued`, { source: OTHER })
     expect(await saves.merged(queued, SQUASH)).toBe(false)
     expect(await saves.tagged(queued, `v1.5.0`)).toBe(false)
     expect(await saves.retry(queued, `bump-pr`, `x`, 1)).toBe(false)
@@ -215,7 +236,11 @@ Deno.test(`a save to a release that left the stage it read changes nothing`, asy
 Deno.test(`a release of a project in shadow mode stays untouched, with no command or gh call`, async () => {
   await withSchema(async (sql) => {
     const merging = await release(sql, `bump-pr`, { issue: `spy4x/seed#4` })
-    const checking = await release(sql, `checks`, { issue: `spy4x/seed#5`, mergeCommit: SQUASH })
+    const checking = await release(sql, `checks`, {
+      source: OTHER,
+      issue: `spy4x/seed#5`,
+      mergeCommit: SQUASH,
+    })
     const gh = fakeGh()
     greenPr(gh)
     const h = host(gh)
@@ -269,7 +294,12 @@ Deno.test(`a pass killed during the checks leaves a trace, the next runs them ag
     ])
     expect(await row(sql, id)).toMatchObject({ stage: `tag-build`, tag: `v1.5.0` })
     // A row whose checks started a third time and did not finish fails, with no check run.
-    const third = await release(sql, `checks`, { mergeCommit: SQUASH, error: marker, attempts: 3 })
+    const third = await release(sql, `checks`, {
+      source: OTHER,
+      mergeCommit: SQUASH,
+      error: marker,
+      attempts: 3,
+    })
     h.tags.clear()
     const before = h.checks()
     expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
@@ -283,12 +313,25 @@ Deno.test(`a pass killed during the checks leaves a trace, the next runs them ag
   })
 })
 
-Deno.test(`one pass merges a green bump PR and ends at tag-build with the tag on the merged commit`, async () => {
+Deno.test(`one pass merges and tags a green bump once a higher queued change has shipped`, async () => {
   await withSchema(async (sql) => {
     const id = await release(sql, `bump-pr`)
+    const other = await release(sql, `queued`, { source: OTHER, issue: `spy4x/seed#5` })
+    await sql`UPDATE queue_releases SET level = 'major' WHERE id = ${other}`
     const gh = fakeGh()
     greenPr(gh)
     const h = host(gh)
+    const late = `b`.repeat(40)
+    gh.bumpViews.set(OTHER, { ...gh.bumpViews.get(SOURCE) as object, mergeCommit: { oid: late } })
+    gh.compares.set(`${UI}:main...${late}`, `behind`)
+    gh.compares.set(`${UI}:v1.4.2...${late}`, `ahead`)
+    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
+      expect.stringContaining(`${OTHER}, which needs a major release`),
+    ])
+    expect(h.merges()).toBe(0)
+    expect(await row(sql, id)).toMatchObject({ stage: `bump-pr`, merge_commit: null })
+    gh.compares.set(`${UI}:v1.4.2...${late}`, `behind`)
+    gh.compares.set(`${UI}:${SQUASH}...${late}`, `behind`)
     expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
       `release of ${UI} 1.5.0: merged ${PR} as ${SQUASH}`,
       `release of ${UI} 1.5.0: checked and pushed v1.5.0 at ${SQUASH}`,
@@ -613,7 +656,7 @@ Deno.test(`a stopped project's release fails for no unfinished checks, wrong tag
 Deno.test(`a stop that cannot be read holds every release, with no attempt and no failure`, async () => {
   await withSchema(async (sql) => {
     const merging = await release(sql, `bump-pr`)
-    const checking = await release(sql, `checks`, { mergeCommit: SQUASH })
+    const checking = await release(sql, `checks`, { source: OTHER, mergeCommit: SQUASH })
     const gh = fakeGh()
     greenPr(gh)
     const h = host(gh)
