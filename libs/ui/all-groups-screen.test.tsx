@@ -54,6 +54,7 @@ const account = (name: string, group: GroupRef | null, over: Partial<AccountUsag
 
 /** Two groups under their limits, each with one account, and an empty third. */
 const READ: AllGroupsRead = {
+  pause: null,
   groups: [CLIENT, PERSONAL, SPARE],
   groupLimits: [limit(CLIENT, 50, 10), limit(PERSONAL, 300, 42)],
   accounts: [account(`work`, CLIENT), account(`home`, PERSONAL)],
@@ -465,7 +466,7 @@ describe(`AllGroupsScreen`, () => {
     })
 
     it(`says "You belong to no group yet" to a person in no group`, async () => {
-      await mount({ read: { groups: [], groupLimits: [], accounts: [] } })
+      await mount({ read: { pause: null, groups: [], groupLimits: [], accounts: [] } })
       expect(text(`all-groups-no-group`)).toBe(`${T.inNoGroupTitle}${T.inNoGroupBody}`)
       expect(all(`all-groups-group`)).toEqual([])
       expect(subtitle()).toBeNull()
@@ -473,6 +474,52 @@ describe(`AllGroupsScreen`, () => {
   })
 
   describe(`states`, () => {
+    const paused = { ...READ, pause: `Scheduled maintenance`, pauseUntil: null }
+
+    it(`replaces the all-clear with the engine pause until it ends`, async () => {
+      const now = () => new Date(`2026-11-29T10:00:00.000Z`)
+      const pauseUntil = `2026-11-29T14:30:00.000Z`
+      await mount({ now, read: { ...paused, pauseUntil } })
+      expect(subtitle()).toBe(`Engine paused until 14:30. Scheduled maintenance`)
+      expect(one(`all-groups-verdict`)?.querySelector(`bdi`)?.textContent).toBe(paused.pause)
+      await mount({ read: READ })
+      expect(subtitle()).toBe(`Nothing is held`)
+    })
+
+    it(`includes the date when the engine pause ends another day`, async () => {
+      const pauseUntil = `2026-11-30T14:30:00.000Z`
+      await mount({
+        now: () => new Date(`2026-11-29T10:00:00.000Z`),
+        read: { ...paused, pauseUntil },
+      })
+      expect(subtitle()).toBe(
+        `Engine paused until ${formats.dateTime(pauseUntil)}. ${paused.pause}`,
+      )
+    })
+
+    it(`replaces the held count but keeps the account's own hold visible`, async () => {
+      const accounts = [account(`work`, CLIENT, { signedIn: false })]
+      await mount({ read: { ...paused, accounts } })
+      expect(subtitle()).toBe(`Engine paused. Scheduled maintenance`)
+      expect(text(`all-groups-sign-in`)).toBe(L.accountNoSignIn)
+      await mount({ read: { ...READ, accounts } })
+      expect(subtitle()).toBe(`1 of 1 account held`)
+    })
+
+    it(`shows the engine pause even without accounts`, async () => {
+      await mount({ read: { ...paused, accounts: [] } })
+      expect(subtitle()).toBe(`Engine paused. Scheduled maintenance`)
+    })
+
+    it(`hides a previous engine pause after a failure, offline or on a saved copy`, async () => {
+      await mount({ read: paused, failure: `refused` })
+      expect(subtitle()).toBeNull()
+      await mount({ read: paused, online: false })
+      expect(subtitle()).toBeNull()
+      await mount({ read: paused, readAt: READ_AT })
+      expect(subtitle()).toBeNull()
+    })
+
     it(`shows the loading skeleton and no verdict before the first read`, async () => {
       using time = new FakeTime()
       await mount({ read: null })
@@ -548,7 +595,8 @@ describe(`AllGroupsScreen`, () => {
     })
 
     it(`warns over the device's copy even when it holds no group`, async () => {
-      await mount({ read: { groups: [], groupLimits: [], accounts: [] }, readAt: READ_AT })
+      const read = { pause: null, groups: [], groupLimits: [], accounts: [] }
+      await mount({ read, readAt: READ_AT })
       expect(one(`all-groups-no-group`)).not.toBeNull()
       expect(one(`all-groups-offline`)).not.toBeNull()
     })

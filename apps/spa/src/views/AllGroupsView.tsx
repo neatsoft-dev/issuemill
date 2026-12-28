@@ -27,9 +27,12 @@ export function AllGroupsView() {
   const online = network.online.value
   useEffect(() => void (online || store.refresh()), [online])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
+  const engine = store.engine.value
   return (
     <AllGroupsScreen
-      read={store.projects.value === null ? null : {
+      read={store.projects.value === null || engine === null ? null : {
+        pause: engine.pause,
+        pauseUntil: engine.pauseUntil,
         groups: store.groups.value,
         groupLimits: store.groupLimits.value,
         accounts: store.accounts.value,

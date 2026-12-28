@@ -18,12 +18,16 @@ The admin app has no All groups page: its counterpart waits for the owner's word
 
 ## What it shows
 
-- **The title "All groups" and the verdict under it:** "Nothing is held", or "2 of 5 accounts
-  held". An account counts as held when it has no sign-in on this machine, it is paused by the owner, its agent refused it at
-  its usage limit or two of its lead runs failed in a row and the hold is still in force, or its group is at its daily limit or has none
-  set. The verdict shows only over the server's answer: never while the page loads, after a failed
-  read, offline, over the device's copy (whose numbers may be old), or when the read lists no
-  account.
+- **The title "All groups" and the verdict under it.** While the engine is paused, the page shows
+  the reason and any end time, even with no accounts. For example, "Engine paused until 14:30.
+  Scheduled maintenance" or "Engine paused. Scheduled maintenance". Rows still show their own holds.
+  When the pause ends, the page returns to "Nothing is held" or "2 of 5 accounts held",
+  with no verdict if there are no accounts.
+  An account counts as held when it has no sign-in on this machine, it is paused by the owner,
+  its agent refused it at its usage limit or two of its lead runs failed in a row and the hold
+  is still in force, or its group is at its daily limit or has none set.
+  Neither verdict appears while the page loads, after a failed read, offline or over the
+  device's copy.
 - **One section per group**, in the API's order (by name), each a group the person is a member
   of, with an account or not:
   - "Spent today" against the group's daily limit, the bar Now and Spend draw (red while the group
@@ -34,8 +38,9 @@ The admin app has no All groups page: its counterpart waits for the owner's word
     run." The account rows below do not repeat it.
   - One row per account, by name: its name; "No sign-in on this machine: its projects start
     nothing." in the danger tone; "Refused at its usage limit. Its projects wait until <time>."
-    or "Two lead runs failed in a row. Its projects wait until <time>." in the warning tone; and Limits' two muted lines, "Today: 3 runs · 1 merged PR · $31 of the
-    group's $50" and "7 days: 12 runs · 5 merged PRs · $140.00".
+    or "Two lead runs failed in a row. Its projects wait until <time>." in the warning tone; and
+    Limits' two muted lines, "Today: 3 runs · 1 merged PR · $31 of the group's $50" and "7 days:
+    12 runs · 5 merged PRs · $140.00".
   - A group with no account says "No account in this group yet." with the link "Assign one
     on Limits", which opens Limits with that group chosen.
 - **"No group"**, last, for an administrator only: the accounts of no group, each saying "Offered

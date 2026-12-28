@@ -9,7 +9,8 @@
 /** Every fixed string of the All groups page. */
 export const ALL_GROUPS_TEXT = {
   title: `All groups`,
-  /** The verdict under the title: nothing held, or how many of the accounts are. */
+  enginePausedUntil: `Engine paused until`,
+  /** The account verdict when the engine is running. */
   held: (held: number, total: number) =>
     held === 0
       ? `Nothing is held`

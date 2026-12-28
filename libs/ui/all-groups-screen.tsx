@@ -1,6 +1,6 @@
 /**
  * All groups (spy4x/ringmaster#442): one glance across every group the person sees, read only. The
- * subtitle says how many accounts are held, or that nothing is. Then one section per group in
+ * subtitle gives the engine pause or the account verdict. Then one section per group in
  * the API's order: its spend today against its daily limit and any group hold, once, then one row
  * per account by name with any account hold and its today and 7-day lines. An administrator also
  * gets "No group" last. A whole row is one link that opens Limits with that group chosen; `j` and
@@ -22,6 +22,7 @@ import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
 import {
   type AccountUsage,
+  type EngineProjectList,
   type GroupLimit,
   type GroupRef,
   reachedLimit,
@@ -37,7 +38,7 @@ import { dayAwareTime } from "./now-text.ts"
 import { RINGMASTER_PATHS } from "./shell/progressive.tsx"
 
 /** What the page shows, from one unscoped read of the projects list. */
-export interface AllGroupsRead {
+export interface AllGroupsRead extends Pick<EngineProjectList, `pause` | `pauseUntil`> {
   /** Every group in the person's scope, by name, with an account or not. */
   groups: readonly GroupRef[]
   /** The daily limit and spend today of each group that owns an account. */
@@ -142,7 +143,31 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
     const timer = setTimeout(() => tick(undefined), delay)
     return () => clearTimeout(timer)
   })
-  const verdict = read !== null && live && read.accounts.length > 0 ? heldAccounts(read) : null
+  const format = useFormat()
+  let subtitle
+  if (live && read) {
+    if (read.pause !== null) {
+      subtitle = (
+        <>
+          {read.pauseUntil
+            ? (
+              <>
+                {`${T.enginePausedUntil} `}
+                <time dir="auto" dateTime={read.pauseUntil}>
+                  {dayAwareTime(format, read.pauseUntil, now)}
+                </time>.
+              </>
+            )
+            : L.paused}
+          {` `}
+          <bdi>{read.pause}</bdi>
+        </>
+      )
+    } else if (read.accounts.length > 0) {
+      const { held, total } = heldAccounts(read)
+      subtitle = T.held(held, total)
+    }
+  }
   const readError = failure === null ? null : (
     <ReadError message={failure === `refused` ? T.refused : T.error} onRetry={props.onRetry} />
   )
@@ -192,7 +217,7 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
     <Stack gap="lg">
       <PageHeader
         title={T.title}
-        subtitle={verdict ? T.held(verdict.held, verdict.total) : undefined}
+        subtitle={subtitle}
         titleDataE2E="page-title"
         subtitleDataE2E="all-groups-verdict"
       />
