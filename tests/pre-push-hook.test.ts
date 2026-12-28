@@ -33,6 +33,14 @@ if [ "$1" = --version ]; then
 fi
 [ -n "$FAKE_DENO_DEPTH" ] && exit 99
 export FAKE_DENO_DEPTH=1
+case "$*" in
+  "run "*" infra/scripts/early-guards.ts")
+    [ ! -f infra/scripts/early-guards.ts ] || exec "$REAL_DENO" "$@"
+    [ "$FAKE_DENO_RED" = early-guards ] || exit 0
+    echo "$FAKE_DENO_RED_OUTPUT" >&2
+    exit 1
+    ;;
+esac
 pinned=
 [ -n "$FAKE_DENO_PINNED" ] && pinned="pinned $FAKE_DENO_PINNED: "
 printf '%s%s LANG=%s LC_ALL=%s GIT_DIR=%s SLOT=%s\\n' "$pinned" "$*" "$LANG" "$LC_ALL" \\
@@ -204,6 +212,7 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     const env = (extra: Record<string, string> = {}) => ({
       PATH: `${dir}/bin:${Deno.env.get(`PATH`)}`,
       HOME: dir,
+      REAL_DENO: Deno.execPath(),
       TMPDIR: tmpDir,
       GIT_CONFIG_NOSYSTEM: `1`,
       GIT_CONFIG_GLOBAL: `/dev/null`,
@@ -1203,4 +1212,47 @@ Deno.test(`a push killed with SIGINT removes its temp log folder`, () =>
     expect(result.code).not.toBe(0)
     expect(result.remote).toBe(``)
     expect(result.after).toEqual([])
+  }))
+
+for (const path of [`docs/nested/new.md`, `src/changed.ts`, `deno.lock`]) {
+  Deno.test(`a failed early check stops the push of ${path} before any other check`, () =>
+    withRepo(async (repo) => {
+      repo.red(`early-guards`, `docs/nested/new.md:2`)
+      const push = await pushFiles(repo, [path])
+      expect(push.code).not.toBe(0)
+      expect(push.output).toContain(`docs/nested/new.md:2`)
+      expect(await repo.installs()).toEqual([])
+      expect(await repo.calls()).toEqual([])
+    }))
+}
+
+Deno.test(`a previous full pass cannot hide an early failure after a fetch`, () =>
+  withRepo(async (repo) => {
+    expect((await pushFiles(repo, [`deno.lock`])).code).toBe(0)
+    await repo.git([`update-ref`, `refs/remotes/origin/main`, `HEAD`])
+    repo.red(`early-guards`, `sorts before`)
+    const push = await repo.git([`push`, `origin`, `HEAD:again`], 0)
+    expect(push.code).not.toBe(0)
+    expect(push.output).toContain(`sorts before`)
+    expect(await repo.calls()).toEqual(FULL_CHECK)
+  }))
+
+Deno.test(`the real early check refuses a push and prints the migration move and guide line`, () =>
+  withRepo(async (repo) => {
+    for (const name of [`early-guards.ts`, `git-at.ts`]) {
+      const path = `infra/scripts/${name}`
+      await Deno.copyFile(new URL(`../${path}`, import.meta.url), `${repo.work}/${path}`)
+    }
+    const migrations = `libs/server/db/migrations`
+    await onMain(repo, [`${migrations}/t_2026_10_28_000001_latest.sql`])
+    await repo.git([`switch`, `-qc`, `feature`])
+    await commitFiles(repo, [`${migrations}/t_2026_10_27_000001_new.sql`, `docs/sub/guide.md`])
+    await Deno.writeTextFile(`${repo.work}/docs/sub/guide.md`, `# Title\n${"a ".repeat(50)}b`)
+    const push = await repo.git([`push`, `origin`, `feature`])
+    expect(push.code).not.toBe(0)
+    expect(push.output).toContain(
+      `rename it to t_YYYY_MM_DD_HHMMSS_new.sql`,
+    )
+    expect(push.output).toContain(`docs/sub/guide.md:2`)
+    expect(await repo.installs()).toEqual([])
   }))

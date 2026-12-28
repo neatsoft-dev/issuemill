@@ -61,6 +61,16 @@ test.describe(`the website in every language, without JavaScript`, () => {
     await expect(page.getByRole(`heading`, { level: 1 })).toHaveText(zhCn[`Home.h1`])
   })
 
+  for (const { language, path } of PAGES) {
+    test(`${path} does not scroll sideways on a 320 px phone, and still offers every language`, async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 640 })
+      await page.goto(path)
+
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), language).toBe(320)
+      await expect(page.locator(`[data-e2e=site-languages]`)).toBeVisible()
+    })
+  }
+
   test(`/en answers 301 to /, and /xx answers 404`, async ({ request }) => {
     const english = await request.get(`/en`, { maxRedirects: 0 })
     expect(english.status()).toBe(301)

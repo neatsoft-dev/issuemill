@@ -48,7 +48,7 @@ export default function SiteHeaderBar(
       }
       actions={
         <div class="flex items-center gap-1 sm:gap-3">
-          <div data-e2e="site-header-languages">
+          <div class="max-[374px]:hidden" data-e2e="site-header-languages">
             <LanguageMenu {...languages} />
           </div>
           {source && (

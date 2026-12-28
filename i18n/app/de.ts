@@ -375,6 +375,20 @@ export default {
     "other":
       "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {count} Notizen erlaubt. Diese Datei enthält {notes}.",
   },
+  "GroupImport.planMembers": {
+    "one":
+      "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {count} Mitglied erlaubt. Diese Datei enthält mehr.",
+    "other":
+      "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {count} Mitglieder erlaubt. Diese Datei enthält mehr.",
+  },
+  "GroupImport.planFiles": {
+    "one":
+      "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {count} Datei erlaubt. Diese Datei enthält mehr.",
+    "other":
+      "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {count} Dateien erlaubt. Diese Datei enthält mehr.",
+  },
+  "GroupImport.planStorage":
+    "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {size} MB an Dateien erlaubt. Diese Datei enthält mehr.",
   "GroupImport.failed":
     "Der Import wurde abgebrochen, es wurde nichts gespeichert. Versuche es noch einmal.",
   "GroupImport.name": "Name",
@@ -867,11 +881,12 @@ export default {
   "PlanOffer.heading": "{name}, einmal bezahlt",
   "PlanOffer.covers": {
     "one":
-      "Alles aus dem Abo, für die ganze Gruppe, bis zu {count} Mitglied. Einmal zahlen und behalten.",
+      "Alles aus dem Abo, für die ganze Gruppe, bis zu {count} Mitglied. Einmal zahlen, ohne Verlängerung.",
     "other":
-      "Alles aus dem Abo, für die ganze Gruppe, bis zu {count} Mitglieder. Einmal zahlen und behalten.",
+      "Alles aus dem Abo, für die ganze Gruppe, bis zu {count} Mitglieder. Einmal zahlen, ohne Verlängerung.",
   },
-  "PlanOffer.coversNoCap": "Alles aus dem Abo, für die ganze Gruppe. Einmal zahlen und behalten.",
+  "PlanOffer.coversNoCap":
+    "Alles aus dem Abo, für die ganze Gruppe. Einmal zahlen, ohne Verlängerung.",
   "PlanOffer.until": "{now} bis {date} (UTC), danach {price}.",
   "PlanOffer.onSaleUntil": "{now} bis {date} (UTC).",
   "PlanOffer.subscribed":
@@ -887,9 +902,9 @@ export default {
   "PlanOffer.done": "Zahlung bestätigt",
   "PlanOffer.doneText": "„{group}“ hat jetzt den Tarif {plan}.",
   "PlanOffer.buy": "{product} kaufen",
-  "OwnedPlan.text": "Einmal bezahlt und dauerhaft deins.",
+  "OwnedPlan.text": "Einmal bezahlt, ohne Verlängerung.",
   "OwnedPlan.ending": "Dein Abo endet am {date} und wird nicht erneut abgebucht.",
-  "OwnedPlan.cancel": "{plan} gehört dir, durch eine Kündigung verlierst du nichts.",
+  "OwnedPlan.cancel": "Du hast {plan} bereits gekauft, durch eine Kündigung verlierst du nichts.",
   "PurchaseList.quantity": "Anzahl: {count}",
   "PurchaseList.limit": {
     "one": "Nur der neueste Kauf wird angezeigt.",
@@ -991,6 +1006,7 @@ export default {
   "OnboardingCard.goTo": "{place} öffnen",
   "OnboardingCard.goToHighlighted": "Hervorgehobenes Element öffnen",
   "OnboardingCard.title": "Los geht’s",
+  "OnboardingCard.firstSteps": "Erste Schritte",
   "OnboardingCard.tourOffer": "Neu hier? Mach eine kurze Tour.",
   "OnboardingCard.tourStart": "Tour starten",
   "OnboardingCard.tourSkip": "Tour überspringen",
@@ -1135,6 +1151,8 @@ export default {
   "GuestScreens.offText": "Ohne Konto ausprobieren geht hier nicht.",
   "GuestScreens.terms":
     "Wenn du fortfährst, stimmst du den <terms>Nutzungsbedingungen</terms> und der <privacy>Datenschutzerklärung</privacy> zu.",
+  "GuestScreens.privacyOnly":
+    "Wie deine Daten verwendet werden, steht in der <privacy>Datenschutzerklärung</privacy>.",
   "GuestScreens.tryNow": "Jetzt ausprobieren",
   "GuestScreens.tryLine":
     "Kein Konto nötig. Füge später eine Anmeldemethode hinzu, um deine Arbeit zu behalten.",
@@ -1143,8 +1161,8 @@ export default {
   "GuestScreens.tryFromSignIn": "Du bekommst ein neues, leeres Konto in diesem Browser.",
   "GuestScreens.tryFromSignInDemo":
     "Du bekommst ein neues Konto mit Beispieldaten zum Ausprobieren.",
-  "GuestScreens.demoWipe":
-    "Du nutzt ein Gastkonto in einer öffentlichen Demo. Hier wird jede Nacht um {time} alles zurückgesetzt, auch mit Anmeldemethode. Füge trotzdem eine hinzu, um zu sehen, wie das Behalten eines Kontos funktioniert.",
+  "GuestScreens.demoWipe": "Öffentliche Demo, wird täglich um {time} gelöscht.",
+  "GuestScreens.createRealAccount": "Echtes Konto erstellen",
   "GuestScreens.banner":
     "Dieses Konto gibt es nur in diesem Browser. Werden die Browserdaten gelöscht, ist es weg. Füge eine Anmeldemethode hinzu, um es zu behalten.",
   "GuestScreens.hide": "Diese Meldung ausblenden",
@@ -2496,9 +2514,12 @@ export default {
   "ApprovalPage.openCredentials": "App-Zugangsdaten öffnen",
   "ApprovalPage.openProduct": "{product} öffnen",
   "AuthScreen.demoNote":
-    "Das ist eine öffentliche Demo, die jede Nacht zurückgesetzt wird. Neue Konten bekommen Beispieldaten zum Ausprobieren. Auch der Adminbereich der Demo ist öffentlich: Bis zum nächtlichen Zurücksetzen sehen andere Besucher deine E-Mail-Adresse und deine IP-Adresse.",
-  "AuthScreen.demoGuestNote":
-    "Das ist eine öffentliche Demo, die jede Nacht zurückgesetzt wird. Jedes neue Konto, ob Gast oder nicht, bekommt Beispieldaten zum Ausprobieren. Auch der Adminbereich der Demo ist öffentlich: Bis zum nächtlichen Zurücksetzen sehen andere Besucher deine E-Mail-Adresse und deine IP-Adresse.",
+    "Diese öffentliche Demo wird täglich gelöscht. Andere sehen deine E-Mail-Adresse.",
+  "AuthScreen.demoMore": "Mehr über die Demo",
+  "AuthScreen.demoDetails":
+    "Neue Konten bekommen Beispieldaten zum Ausprobieren. Auch der Adminbereich der Demo ist öffentlich: Bis zur nächsten Löschung sehen andere Besucher deine E-Mail-Adresse und deine IP-Adresse.",
+  "AuthScreen.demoGuestDetails":
+    "Jedes neue Konto, ob Gast oder nicht, bekommt Beispieldaten zum Ausprobieren. Auch der Adminbereich der Demo ist öffentlich: Bis zur nächsten Löschung sehen andere Besucher deine E-Mail-Adresse und deine IP-Adresse.",
   "AuthScreen.tryFirst":
     "Probier die App erst aus oder registriere dich mit deiner E-Mail-Adresse.",
   "AuthScreen.invitedTitle": "Du bist in eine Gruppe eingeladen",

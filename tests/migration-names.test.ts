@@ -35,24 +35,13 @@
 import { expect } from "@std/expect"
 import { fromFileUrl } from "@std/path"
 import { type AppliedMigration, type MigrationDriver, runMigrations } from "@spy4x/server/db"
+import { BAD_NAME, nameProblems } from "../infra/scripts/early-guards.ts"
 import { git } from "../infra/scripts/test.ts"
 
 const MIGRATIONS_DIR = fromFileUrl(new URL("../libs/server/db/migrations", import.meta.url))
 /** The same folder as git names it, from the repository's root. */
 const MIGRATIONS_PATH = `libs/server/db/migrations/`
 const LOCAL_BASE = `refs/remotes/origin/main`
-
-// `.no_transaction.sql` is the runner's ending for a statement that cannot run in a transaction.
-const WORDS = `[a-z0-9]+(_[a-z0-9]+)*(\\.no_transaction)?\\.sql$`
-/** A name taken from the UTC time of writing: year, month, day, hours, minutes, seconds. */
-const NAME = new RegExp(`^t_(\\d{4})_(\\d{2})_(\\d{2})_(\\d{2})(\\d{2})(\\d{2})_${WORDS}`)
-/** The counter every migration before spy4x/ringmaster-next#312 is named by. */
-const COUNTER_NAME = new RegExp(`^\\d{4}_\\d{2}_\\d{2}_\\d{4}_${WORDS}`)
-/** How far ahead of the checking clock a name's time may be, for clocks that disagree. */
-const CLOCK_SLACK_MS = 60 * 60 * 1000
-
-const BAD_NAME = `is not named t_YYYY_MM_DD_HHMMSS_words_in_snake_case.sql, by the UTC time it ` +
-  `was written, or .no_transaction.sql.`
 
 type Env = (name: string) => string | undefined
 type Git = (args: string[]) => Promise<string>
@@ -65,14 +54,6 @@ type Git = (args: string[]) => Promise<string>
 interface BaseRefs {
   tip: string
   forkPoint: string
-  branch: boolean
-}
-
-/** The migrations of the base, read from `BaseRefs`. */
-interface Base {
-  tip: string
-  onTip: readonly string[]
-  atForkPoint: readonly string[]
   branch: boolean
 }
 
@@ -125,81 +106,6 @@ async function namesAt(ref: string, run: Git): Promise<string[]> {
   )
   if (names.length === 0) throw new Error(`${ref} holds no migrations in ${MIGRATIONS_PATH}.`)
   return names
-}
-
-/**
- * What is wrong with the migration files `inTree`, given the `base` they are compared with, or
- * their name format alone without one. One sentence per problem; empty when they follow the rule.
- */
-export function nameProblems(
-  inTree: readonly string[],
-  base?: Base,
-  now: Date = new Date(),
-): string[] {
-  const problems: string[] = []
-  for (const name of base?.atForkPoint ?? []) {
-    if (!inTree.includes(name)) {
-      problems.push(
-        `${name} is on the base but has no file: a migration is never renamed or deleted.`,
-      )
-    }
-  }
-  const newest = base && [...base.atForkPoint].sort().at(-1)!
-  const newestTime = newest ? NAME.exec(newest) : null
-  // A newest migration named in the future would leave no valid name until its time came, so a
-  // new name may also carry a time up to the slack past it.
-  const latest = Math.max(now.getTime(), newestTime ? writtenAt(newestTime) : 0) + CLOCK_SLACK_MS
-  for (const name of [...inTree].sort()) {
-    const time = NAME.exec(name)
-    if (!base || base.onTip.includes(name)) {
-      if (!time && !COUNTER_NAME.test(name)) problems.push(`${name} ${BAD_NAME}`)
-    } else if (!base.branch) {
-      // A commit on the tip's line adds this file: a counter name may still land, a future one not.
-      if (!time && !COUNTER_NAME.test(name)) problems.push(`${name} ${BAD_NAME}`)
-      else if (time && writtenAt(time) > latest) {
-        problems.push(`${name} is named by a time still to come: ${renameTo(name)}.`)
-      }
-    } else if (COUNTER_NAME.test(name)) {
-      problems.push(`${name} is named by the old counter: ${renameTo(name)}.`)
-    } else if (!time) {
-      problems.push(`${name} ${BAD_NAME}`)
-    } else if (writtenAt(time) > latest) {
-      problems.push(`${name} is named by a time still to come: ${renameTo(name)}.`)
-    } else if (newest && name < newest) {
-      const rename = newestTime && writtenAt(newestTime) >= now.getTime()
-        ? renameAfter(name, writtenAt(newestTime))
-        : renameTo(name)
-      problems.push(
-        `${name} sorts before ${newest}, the newest migration where this branch forked from ` +
-          `${base.tip}: ${rename}.`,
-      )
-    }
-  }
-  return problems
-}
-
-/** How to rename `name` when the newest migration's time, `newest`, has not come yet. */
-function renameAfter(name: string, newest: number): string {
-  const stamp = new Date(newest + 1000).toISOString().replace(
-    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2}).*$/,
-    `t_$1_$2_$3_$4$5$6`,
-  )
-  return `rename it to ${stamp}_${words(name)}, the second after it`
-}
-
-/** The UTC time a `NAME` match carries, in milliseconds. */
-function writtenAt([, year, month, day, hours, minutes, seconds]: RegExpExecArray): number {
-  return Date.UTC(+year, +month - 1, +day, +hours, +minutes, +seconds)
-}
-
-/** How to rename `name` by the rule: the UTC time now, the same words. */
-function renameTo(name: string): string {
-  return `rename it to t_YYYY_MM_DD_HHMMSS_${words(name)}, the UTC time now`
-}
-
-/** `name` without its time or counter. */
-function words(name: string): string {
-  return name.replace(/^(t_\d{4}_\d{2}_\d{2}_\d{6}|\d{4}_\d{2}_\d{2}_\d{4})_/, ``)
 }
 
 /** `nameProblems` for this run's base. `env` and `run` stand in for the process's in tests. */

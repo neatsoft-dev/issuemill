@@ -1,7 +1,9 @@
 .dockerignore
 .github/workflows/browser.yml
 .github/workflows/seed-sync.yml
+.woodpecker/ci-browser.yml
 .woodpecker/ci-image.yml
+.woodpecker/ci.yml
 .woodpecker/demo-deploy.yml
 .woodpecker/e2e-switched.yml
 .woodpecker/image-scan.yml
@@ -31,8 +33,10 @@ apps/mpa/components/architecture-diagram.tsx
 apps/mpa/components/built-on-seed.tsx
 apps/mpa/components/catalog.tsx
 apps/mpa/components/compare-alternatives.tsx
+apps/mpa/components/cta-band.test.tsx
 apps/mpa/components/cta-band.tsx
 apps/mpa/components/feature-loop.tsx
+apps/mpa/components/features-section.test.tsx
 apps/mpa/components/features-section.tsx
 apps/mpa/components/features-visuals.tsx
 apps/mpa/components/founders-handoff.tsx
@@ -45,6 +49,8 @@ apps/mpa/components/section-intro.tsx
 apps/mpa/components/shortcut-keys.tsx
 apps/mpa/components/status-lists.tsx
 apps/mpa/components/two-paths.tsx
+apps/mpa/components/who-builds.test.tsx
+apps/mpa/components/who-builds.tsx
 apps/mpa/docs-list.ts
 apps/mpa/error-page.test.ts
 apps/mpa/feature-pages.test.ts
@@ -126,6 +132,7 @@ apps/spa/src/views/HomeView.test.ts
 apps/spa/src/views/api-docs-href.test.ts
 apps/spa/src/views/palette-choice.test.ts
 apps/spa/src/views/palette-choice.ts
+docs/analytics.md
 docs/archive/*-extraction-inventory.md
 docs/design/brief.md
 docs/*-extraction-inventory.md
@@ -178,6 +185,8 @@ libs/server/blog/seed-posts/*.md
 libs/server/blog/seed-posts/covers/*.svg
 libs/server/blog/seed-posts/covers/*.webp
 libs/server/blog/seed-posts/og
+libs/server/db/migrations/2027_01_04_0001_push_device_name.sql
+libs/server/db/migrations/2027_01_10_0001_push_messages.sql
 libs/server/db/migrations/2027_01_10_0002_blog_svg_covers.sql
 libs/server/db/migrations/2027_01_10_0004_subscriber_send_locks.sql
 libs/server/db/migrations/2027_01_26_0004_mcp_oauth.sql
@@ -185,11 +194,15 @@ libs/server/db/migrations/2027_01_28_0001_api_token_oauth_client.sql
 libs/server/db/migrations/2027_01_28_0002_api_token_oauth_loopback.sql
 libs/server/db/migrations/2027_01_28_0003_app_credentials.sql
 libs/server/db/migrations/2027_01_28_0004_api_token_oauth_client_name.sql
+libs/server/db/migrations/2027_02_08_0001_subscriber_send_recipients.sql
+libs/server/db/migrations/2027_02_08_0003_erase_deleted_push_credentials.sql
+libs/server/db/migrations/2027_02_09_0002_subscriber_send_failures.sql
 libs/ui/brand.ts
 tests/backup-and-e2e-scripts.test.ts
 tests/check-types.test.ts
 tests/ci-browser-paths.test.ts
 tests/ci-images.test.ts
+tests/ci-lane.test.ts
 tests/ci-lighthouse-paths.test.ts
 tests/ci-stage-install.test.ts
 tests/ci-stage-install.ts

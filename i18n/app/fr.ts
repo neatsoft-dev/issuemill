@@ -403,6 +403,24 @@ export default {
     "other":
       "Un nouveau groupe démarre avec le forfait Gratuit, qui contient jusqu’à {count} notes. Ce fichier en contient {notes}.",
   },
+  "GroupImport.planMembers": {
+    "one":
+      "Un nouveau groupe démarre avec le forfait Gratuit, qui autorise jusqu’à {count} membre. Ce fichier en contient plus.",
+    "many":
+      "Un nouveau groupe démarre avec le forfait Gratuit, qui autorise jusqu’à {count} membres. Ce fichier en contient plus.",
+    "other":
+      "Un nouveau groupe démarre avec le forfait Gratuit, qui autorise jusqu’à {count} membres. Ce fichier en contient plus.",
+  },
+  "GroupImport.planFiles": {
+    "one":
+      "Un nouveau groupe démarre avec le forfait Gratuit, qui autorise jusqu’à {count} fichier. Ce fichier en contient plus.",
+    "many":
+      "Un nouveau groupe démarre avec le forfait Gratuit, qui autorise jusqu’à {count} fichiers. Ce fichier en contient plus.",
+    "other":
+      "Un nouveau groupe démarre avec le forfait Gratuit, qui autorise jusqu’à {count} fichiers. Ce fichier en contient plus.",
+  },
+  "GroupImport.planStorage":
+    "Un nouveau groupe démarre avec le forfait Gratuit, qui autorise jusqu’à {size} Mo de fichiers. Ce fichier en contient plus.",
   "GroupImport.failed": "L’importation s’est arrêtée et rien n’a été enregistré. Réessayez.",
   "GroupImport.name": "Nom",
   "GroupImport.importing": "Importation…",
@@ -926,14 +944,14 @@ export default {
   "PlanOffer.heading": "{name}, payé une fois",
   "PlanOffer.covers": {
     "one":
-      "Tout ce que contient l’abonnement, pour tout le groupe, jusqu’à {count} membre. Payez une fois et gardez-le.",
+      "Tout ce que contient l’abonnement, pour tout le groupe, jusqu’à {count} membre. Payez une fois, sans renouvellement.",
     "many":
-      "Tout ce que contient l’abonnement, pour tout le groupe, jusqu’à {count} membres. Payez une fois et gardez-le.",
+      "Tout ce que contient l’abonnement, pour tout le groupe, jusqu’à {count} membres. Payez une fois, sans renouvellement.",
     "other":
-      "Tout ce que contient l’abonnement, pour tout le groupe, jusqu’à {count} membres. Payez une fois et gardez-le.",
+      "Tout ce que contient l’abonnement, pour tout le groupe, jusqu’à {count} membres. Payez une fois, sans renouvellement.",
   },
   "PlanOffer.coversNoCap":
-    "Tout ce que contient l’abonnement, pour tout le groupe. Payez une fois et gardez-le.",
+    "Tout ce que contient l’abonnement, pour tout le groupe. Payez une fois, sans renouvellement.",
   "PlanOffer.until": "{now} jusqu’au {date} (UTC), puis {price}.",
   "PlanOffer.onSaleUntil": "{now} jusqu’au {date} (UTC).",
   "PlanOffer.subscribed":
@@ -949,9 +967,9 @@ export default {
   "PlanOffer.done": "Paiement confirmé",
   "PlanOffer.doneText": "« {group} » a désormais le forfait {plan}.",
   "PlanOffer.buy": "Acheter {product}",
-  "OwnedPlan.text": "Payé une seule fois, et à vous pour de bon.",
+  "OwnedPlan.text": "Payé une seule fois, sans renouvellement.",
   "OwnedPlan.ending": "Votre abonnement prend fin le {date} et ne sera plus débité.",
-  "OwnedPlan.cancel": "{plan} vous appartient, vous ne perdez donc rien en résiliant.",
+  "OwnedPlan.cancel": "Vous avez déjà acheté {plan}, vous ne perdez donc rien en résiliant.",
   "PurchaseList.quantity": "Quantité\u00a0: {count}",
   "PurchaseList.limit": {
     "one": "Seul {count} achat est affiché, le plus récent.",
@@ -1060,6 +1078,7 @@ export default {
   "OnboardingCard.goTo": "Aller à {place}",
   "OnboardingCard.goToHighlighted": "Aller à l’élément mis en évidence",
   "OnboardingCard.title": "Bien démarrer",
+  "OnboardingCard.firstSteps": "Premiers pas",
   "OnboardingCard.tourOffer": "Nouveau ici ? Faites une visite rapide.",
   "OnboardingCard.tourStart": "Faire la visite",
   "OnboardingCard.tourSkip": "Passer la visite",
@@ -1209,6 +1228,8 @@ export default {
   "GuestScreens.offText": "Il n’est pas possible d’essayer l’application sans compte ici.",
   "GuestScreens.terms":
     "En continuant, vous acceptez les <terms>conditions d’utilisation</terms> et la <privacy>politique de confidentialité</privacy>.",
+  "GuestScreens.privacyOnly":
+    "Lisez la <privacy>politique de confidentialité</privacy> pour savoir comment vos données sont utilisées.",
   "GuestScreens.tryNow": "Essayer maintenant",
   "GuestScreens.tryLine":
     "Aucun compte nécessaire. Ajoutez une méthode de connexion plus tard pour garder votre travail.",
@@ -1217,8 +1238,8 @@ export default {
   "GuestScreens.tryFromSignIn": "Vous obtiendrez un nouveau compte vide dans ce navigateur.",
   "GuestScreens.tryFromSignInDemo":
     "Vous obtiendrez un nouveau compte avec des données d’exemple pour tester.",
-  "GuestScreens.demoWipe":
-    "Vous utilisez un compte invité sur une démo publique. Tout est réinitialisé chaque nuit à {time}, même avec une méthode de connexion. Ajoutez-en une quand même pour voir comment fonctionne la conservation d’un compte.",
+  "GuestScreens.demoWipe": "Démo publique, effacée chaque jour à {time}.",
+  "GuestScreens.createRealAccount": "Créez votre vrai compte",
   "GuestScreens.banner":
     "Ce compte n’existe que dans ce navigateur. Si les données du navigateur sont effacées, il disparaît. Ajoutez une méthode de connexion pour le garder.",
   "GuestScreens.hide": "Masquer ce message",
@@ -2622,9 +2643,12 @@ export default {
   "ApprovalPage.openCredentials": "Ouvrir les identifiants d’application",
   "ApprovalPage.openProduct": "Ouvrir {product}",
   "AuthScreen.demoNote":
-    "Ceci est une démo publique réinitialisée chaque nuit. Les nouveaux comptes contiennent des données d’exemple à explorer. Le panneau d’administration de la démo est public lui aussi, donc jusqu’à la réinitialisation de la nuit, les autres visiteurs peuvent voir votre adresse e-mail et votre adresse IP.",
-  "AuthScreen.demoGuestNote":
-    "Ceci est une démo publique réinitialisée chaque nuit. Chaque nouveau compte, invité ou non, contient des données d’exemple à explorer. Le panneau d’administration de la démo est public lui aussi, donc jusqu’à la réinitialisation de la nuit, les autres visiteurs peuvent voir votre adresse e-mail et votre adresse IP.",
+    "Cette démo publique est effacée chaque jour. Les visiteurs y voient votre e-mail.",
+  "AuthScreen.demoMore": "En savoir plus sur la démo",
+  "AuthScreen.demoDetails":
+    "Les nouveaux comptes contiennent des données d’exemple à explorer. Le panneau d’administration de la démo est public lui aussi, donc jusqu’au prochain effacement, les autres visiteurs peuvent voir votre adresse e-mail et votre adresse IP.",
+  "AuthScreen.demoGuestDetails":
+    "Chaque nouveau compte, invité ou non, contient des données d’exemple à explorer. Le panneau d’administration de la démo est public lui aussi, donc jusqu’au prochain effacement, les autres visiteurs peuvent voir votre adresse e-mail et votre adresse IP.",
   "AuthScreen.tryFirst":
     "Essayez d’abord l’application, ou créez un compte avec votre adresse e-mail.",
   "AuthScreen.invitedTitle": "Vous êtes invité dans un groupe",

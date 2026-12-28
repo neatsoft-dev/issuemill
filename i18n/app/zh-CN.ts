@@ -296,6 +296,14 @@ export default {
   "GroupImport.plan": {
     "other": "新群组默认使用免费版，最多容纳 {count} 条笔记，而这个文件包含 {notes}。",
   },
+  "GroupImport.planMembers": {
+    "other": "新群组默认使用免费版，最多容纳 {count} 位成员，而这个文件超出了这一限制。",
+  },
+  "GroupImport.planFiles": {
+    "other": "新群组默认使用免费版，最多容纳 {count} 个文件，而这个文件超出了这一限制。",
+  },
+  "GroupImport.planStorage":
+    "新群组默认使用免费版，最多容纳 {size} MB 的文件，而这个文件超出了这一限制。",
   "GroupImport.failed": "导入已中止，没有保存任何内容。请重试。",
   "GroupImport.name": "名称",
   "GroupImport.importing": "正在导入…",
@@ -710,11 +718,11 @@ export default {
   "PurchaseList.credits": "点数包",
   "PurchaseList.times": "× {count}",
   "PurchaseList.refunded": "已于{date}退款",
-  "PlanOffer.heading": "{name}（一次买断）",
+  "PlanOffer.heading": "{name}（一次性付款）",
   "PlanOffer.covers": {
-    "other": "包含订阅中的全部内容，适用于整个群组，最多 {count} 位成员。付款一次，长期拥有。",
+    "other": "包含订阅中的全部内容，适用于整个群组，最多 {count} 位成员。付款一次，无需续订。",
   },
-  "PlanOffer.coversNoCap": "包含订阅中的全部内容，适用于整个群组。付款一次，长期拥有。",
+  "PlanOffer.coversNoCap": "包含订阅中的全部内容，适用于整个群组。付款一次，无需续订。",
   "PlanOffer.until": "{date}（UTC）前为 {now}，之后为 {price}。",
   "PlanOffer.onSaleUntil": "{date}（UTC）前为 {now}。",
   "PlanOffer.subscribed": "购买后，你的订阅将在当期结束时终止，之后不再扣款。",
@@ -727,9 +735,9 @@ export default {
   "PlanOffer.done": "付款已确认",
   "PlanOffer.doneText": "“{group}”现在使用 {plan} 套餐。",
   "PlanOffer.buy": "购买 {product}",
-  "OwnedPlan.text": "一次付款，长期拥有。",
+  "OwnedPlan.text": "一次付款，无需续订。",
   "OwnedPlan.ending": "你的订阅将于{date}终止，之后不再扣款。",
-  "OwnedPlan.cancel": "你已拥有 {plan}，取消订阅不会失去任何权益。",
+  "OwnedPlan.cancel": "你已购买 {plan}，取消订阅不会失去任何权益。",
   "PurchaseList.quantity": "数量：{count}",
   "PurchaseList.limit": {
     "other": "仅显示最近 {count} 笔购买。",
@@ -813,6 +821,7 @@ export default {
   "OnboardingCard.goTo": "前往{place}",
   "OnboardingCard.goToHighlighted": "前往高亮的控件",
   "OnboardingCard.title": "快速上手",
+  "OnboardingCard.firstSteps": "入门步骤",
   "OnboardingCard.tourOffer": "第一次来？快速了解一下吧。",
   "OnboardingCard.tourStart": "开始导览",
   "OnboardingCard.tourSkip": "跳过导览",
@@ -936,14 +945,15 @@ export default {
   "GuestScreens.off": "创建账号即可开始",
   "GuestScreens.offText": "这里不支持免账号试用。",
   "GuestScreens.terms": "继续即表示你同意<terms>服务条款</terms>和<privacy>隐私声明</privacy>。",
+  "GuestScreens.privacyOnly": "请阅读<privacy>隐私声明</privacy>，了解你的数据会如何使用。",
   "GuestScreens.tryNow": "立即试用",
   "GuestScreens.tryLine": "无需账号。之后添加一种登录方式，即可保留你的内容。",
   "GuestScreens.noAccount": "还没有账号？",
   "GuestScreens.tryWithout": "免账号试用",
   "GuestScreens.tryFromSignIn": "你会在这个浏览器中得到一个全新的空账号。",
   "GuestScreens.tryFromSignInDemo": "你会得到一个带示例数据的新账号，随便体验。",
-  "GuestScreens.demoWipe":
-    "你正在公开演示中使用访客账号。这里的所有内容每晚{time}都会重置，添加了登录方式也一样。不妨还是添加一种，体验一下保留账号的流程。",
+  "GuestScreens.demoWipe": "公开演示，每天{time}清空。",
+  "GuestScreens.createRealAccount": "创建正式账号",
   "GuestScreens.banner":
     "这个账号只存在于这个浏览器中。一旦清除浏览器数据，它就没了。添加一种登录方式来保留它。",
   "GuestScreens.hide": "隐藏此消息",
@@ -2024,8 +2034,6 @@ export default {
   },
   "AccountDelete.deleting": "正在删除…",
   "AccountDelete.blocked": "你拥有的一些群组仍有其他人在使用或付费。请先逐一处理，然后再回来。",
-  "AuthScreen.demoNote":
-    "这是一个每晚重置的公开演示。新账号自带示例数据，可以随意探索。演示的管理后台也是公开的，在每晚重置之前，其他访客都能看到你的邮箱和 IP 地址。",
   "ApprovalPage.pageTitle": "连接 {app} · {product}",
   "ApprovalPage.title": "要将 {app} 连接到 {product} 吗？",
   "ApprovalPage.selfNamed": "该应用自称“<name>{selfName}</name>”。我们没有核实过这个名称。",
@@ -2091,8 +2099,12 @@ export default {
   "ApprovalPage.openTokens": "打开 API 令牌和应用",
   "ApprovalPage.openCredentials": "打开应用凭据",
   "ApprovalPage.openProduct": "打开 {product}",
-  "AuthScreen.demoGuestNote":
-    "这是一个每晚重置的公开演示。每个新账号（无论是否为访客账号）都自带示例数据，可以随意探索。演示的管理后台也是公开的，在每晚重置之前，其他访客都能看到你的邮箱和 IP 地址。",
+  "AuthScreen.demoNote": "这个公开演示每天清空，其他访客可以看到你的邮箱。",
+  "AuthScreen.demoMore": "进一步了解演示",
+  "AuthScreen.demoDetails":
+    "新账号自带示例数据，可以随意探索。演示的管理后台也是公开的，在下次清空之前，其他访客都能看到你的邮箱和 IP 地址。",
+  "AuthScreen.demoGuestDetails":
+    "每个新账号（无论是否为访客账号）都自带示例数据，可以随意探索。演示的管理后台也是公开的，在下次清空之前，其他访客都能看到你的邮箱和 IP 地址。",
   "AuthScreen.tryFirst": "先试用一下，或者用邮箱注册。",
   "AuthScreen.invitedTitle": "你收到了群组邀请",
   "AuthScreen.invitedSignIn": "登录后即可查看邀请并加入。",

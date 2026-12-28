@@ -138,8 +138,9 @@ and `GLITCHTIP_ADMIN_PASSWORD`.
 `check`, `guards`, `e2e`, `e2e:local`, `screens`, `lighthouse` and `test:integration:throwaway`
 without paths run through `infra/scripts/heavy.sh`. On a machine with the owner's dotfiles tools,
 it waits for a slot of their `heavy.sh`, so parallel sessions cannot overload the machine;
-`HEAVY_SH` names another limiter. Elsewhere, CI included, the command runs plainly. A call inside a slot, such as the
-pre-push hook under `ship.sh`, runs at once, and a limiter that finds no slot in time exits 75.
+`HEAVY_SH` names another limiter. Elsewhere, CI included, the command runs plainly. A call inside a
+slot, such as the pre-push hook under `ship.sh`, runs at once, and a limiter that finds no slot in
+time exits 75.
 
 The video recorders, `video:admin` and `demo-video`, take a slot the same way.
 
@@ -179,22 +180,24 @@ a full unit run. The preview can miss tests that read a file or start a process 
 Keep the usual `deno task guards` and `deno task check` before review.
 
 With `CI=woodpecker` or `CI=true`, `TEST_GROUPS` sets how many unit groups run at once (1 to 6).
-`TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default independently
-to two groups and four workers. Locally, two groups run at once with Deno's usual worker count.
-Serial tests always run alone at the end. In CI's `deno task check`, `deno task test` also starts the
-type check, and `ts:check` only says so. The groups marked `heavy` wait until the type check ends,
-because together they can need more than the container's 8 GiB. A type check that fails there lets
-the tests finish and report first.
+`TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default
+independently to two groups and four workers. Locally, two groups run at once with Deno's usual
+worker count.
+Serial tests always run alone at the end. In CI's `deno task check`, `deno task test` also starts
+the type check, and `ts:check` only says so. The groups marked `heavy` wait until the type check
+ends, because together they can need more than the container's 8 GiB. A type check that fails there
+lets the tests finish and report first.
 
-The unit and integration tasks give each test group 45 minutes, including when you name files, except that
-`deno task test` gives a group whose flags only allow reading files 2 minutes. GNU `timeout`
-stops the entire group with SIGKILL at the deadline, and its clock runs on while the processes are
+The unit and integration tasks give each test group 45 minutes, including when you name files,
+except that `deno task test` gives a group whose flags only allow reading files 2 minutes. GNU
+`timeout` stops the entire group with SIGKILL at the deadline, and its clock runs on while the
+processes are
 paused (frozen), so a pause counts: when a timed-out group took over a minute longer than its limit,
 the runner says it was probably paused and to run it again. The runner prints the command that timed
 out and keeps the last output even in the short failure summary. It also names the tests that Deno
 reported running for over a minute and never finished, except where
-`deno task test:integration` prints straight to the terminal, which is every run but a pull request's
-related one. In the app's test groups each test file has Web
+`deno task test:integration` prints straight to the terminal, which is every run but a pull
+request's related one. In the app's test groups each test file has Web
 Lock names of its own (`infra/scripts/test-locks.ts`), as a browser of its own would, because in
 Deno 2.9.7 a file that ends while it waits for a lock can leave that lock held for good. The
 pre-push hook enforces a separate twenty-minute limit per check part. It sends SIGTERM
@@ -243,14 +246,19 @@ in the same locale and on the working tree, without a `heavy.sh` slot. Test file
 `tests/integration` and `tests/files` are left to their own tasks. A red part refuses the push the
 same way. Tests in other files that import a changed one run in CI on the pull request.
 
+The hook and `deno task guards` first check migration order at the fork from `origin/main` and
+prose width in changed and new guides under `docs/`, including subfolders. Wrap prose at 100
+columns. Fetch main before checking migrations.
+
 A push that changes only internal Markdown runs `deno task fmt:check` instead: root `*.md`, any
 `README.md`, `docs/**/*.md` and `i18n/*.md`, the Markdown part of `markdown_only` in
 `.woodpecker/ci.yml`. Other Markdown, such as a blog post, runs the scoped check because tests or
 the engine read it. `deno fmt` leaves out `docs/`, `infra/` except `infra/scripts/`, and `media/`
 except each video's `recipe/` folder, so the format check does not cover Markdown there. The hook
-skips a branch deletion, a branch with no change against `origin/main`, and a commit whose tree
-already passed the full check. It records such a tree only when the working tree matched the commit
-before and after the check, in `pre-push-passed/` inside the git directory, and a later green full
+skips a branch deletion and a branch with no change against `origin/main`. A tree that already
+passed the full check runs only the early checks. The hook records it only if the tree matched the
+commit before and after the check, in `pre-push-passed/` inside the git directory, and a later green
+full
 check deletes records older than 14 days. A green scoped or format check records nothing. CI still
 runs `check` on every pull request.
 
@@ -297,8 +305,8 @@ The lock diff can span hundreds of lines. Each line in `linked.txt` names a libr
 40-digit hexadecimal commit. Check who wrote it before you run it. GitHub can serve a fork’s
 commit under the original repository’s address.
 
-In a fresh checkout of the pull request, run `sh infra/scripts/linked.sh install` **before any
-Deno command**. Deno needs `infra/vendor/<library>` even to read the task list. CI does this for you.
+In a fresh checkout of the pull request, run `sh infra/scripts/linked.sh install` **before any Deno
+command**. Deno needs `infra/vendor/<library>` even to read the task list. CI does this for you.
 The script keeps the workspace packages, aligns their dependencies with Issuemill’s pins and leaves
 type checking inside the library to its own checks. Browser tests still use released npm copies
 under `@jsr/spy4x__*`, so this cannot test a change to preact-playwright itself.
@@ -401,9 +409,9 @@ deno task env:encrypt
 Keep a copy of the key in a password manager.
 
 Issuemill commits one env file, `infra/envs/.env.prod.age`; Seed's files are deleted and listed in
-`.seed/skip`. The `engine:*` tasks read `infra/envs/.env` when it exists, as on the server, where the
-deploy writes it, and `infra/envs/.env.prod` otherwise, so they run in a checkout or worktree right
-after `env:decrypt`.
+`.seed/skip`. The `engine:*` tasks read `infra/envs/.env` when it exists, as on the server, where
+the deploy writes it, and `infra/envs/.env.prod` otherwise, so they run in a checkout or worktree
+right after `env:decrypt`.
 
 An env file made before [#798](https://github.com/spy4x/ringmaster/pull/798) lacks the
 installation's settings: every engine command stops, and the engine pages fail, with an error that

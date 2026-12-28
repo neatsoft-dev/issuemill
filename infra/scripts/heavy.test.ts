@@ -9,9 +9,14 @@ Deno.test("starts the full check, guards, browser, screenshot and Lighthouse tas
   const { tasks } = parse(await Deno.readTextFile(CONFIG)) as {
     tasks: Record<string, { command: string }>
   }
-  const heavy = [`check`, `guards`, `e2e`, `e2e:local`, `screens`, `lighthouse`]
+  const heavy = [`check`, `e2e`, `e2e:local`, `screens`, `lighthouse`]
   expect(heavy.filter((name) => !tasks[name].command.startsWith(`bash infra/scripts/heavy.sh `)))
     .toEqual([])
+  // A typo in a guide or a stale migration should fail before waiting for a heavy slot.
+  const [early, suite, ...extra] = tasks.guards.command.split(` && `)
+  expect(early).toMatch(/^deno run [^;&|]+ infra\/scripts\/early-guards\.ts$/)
+  expect(suite.startsWith(`bash infra/scripts/heavy.sh deno task test `)).toBe(true)
+  expect(extra).toEqual([])
 })
 
 /** Runs the wrapper with HEAVY_SH set to `limiter` and returns its exit code and output. */

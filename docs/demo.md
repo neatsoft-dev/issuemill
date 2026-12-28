@@ -51,18 +51,23 @@ of its own, with its own database. The website's try links then go to that demo:
 `DEMO_ORIGIN` must be an `https://` origin with no path; anything else stops the website at
 start. Sign-in and sign-up links stay on the production app.
 
+`DEMO_SIGN_UP_URL`, set on the demo to the full address of the production sign-up page, ends a
+guest's banner there with a link, "Create your real account". Unset means no link. Anything but an
+http(s) address stops the API at start.
+
 ## What it does
 
 | Part | Where | What |
 | --- | --- | --- |
 | Population | `apps/worker/demo/fake-content.ts` (names, themes, notes), `fake-data.ts` (`fakeDemoData`), `seed.ts` (`seedDemo`), `history.ts` | 140 fake people with Western names, all on `example.com`, and their history counted back from the moment of the seed: sign-ups mostly in the last two months, on a curve that grows towards now, and about a third earlier, up to eight months back, sign-ins on weekday rhythm from their own browsers (IP addresses from the ranges reserved for documentation), open sessions, a few on Google or GitHub, with a second factor, unverified or blocked. 14 groups of different sizes whose members, tags, notes and invitations arrive over weeks, written by several members, and 16 small groups that recent sign-ups started together. More small groups, named after a city, start in the past weeks, and fewer of them write in each later week, so every row of the dashboard's Retention table falls (`fake-cohorts.ts`); with `NOTES=false` they exist but show no activity after their first week. About half the people keep a few notes in their own first group, and some renamed it. Ten of them pay: active, past due, cancelled, ending and in trial, with a payment a month, under provider ids marked `_fake`; no provider is called. Picked by the day, so each day looks a little different. The people sign up through the API's own sign-up with one random password nobody knows. Claire Hartley, whom the admin video follows, is always there, with two namesakes so its search for "hartley" finds three people, with two sessions: Firefox on Windows and Safari on iPhone, and edits in one small shared group. |
 | Sample groups | `fake-data.ts` (`fakeWorkspace`), `seed.ts` (`seedWorkspace`), started by the starter-data job (`libs/server/jobs/starter-data.ts`) | Every new account gets three themed groups, with the population's people as members, tags, notes, invitations and a few attached images and PDFs (`sample-files.ts`, put in the file store by the worker), and opens the one it owns. |
-| Get-started checklist | `apps/spa/src/views/OnboardingView.tsx` | The Notes page's "Get started" checklist starts with "Invite someone to your group" already done, because every sample group already has members. |
-| Sign-in and sign-up pages | `libs/ui/auth/auth-screen.tsx` (`DEMO_NOTE`, `DEMO_GUEST_NOTE`), `apps/spa/src/state/demo.ts` | One line above the form: the demo is public, wiped every night, and every new account, guest or not, starts with sample data. A guest's banner gives the wipe's time in the visitor's own time zone. The SPA reads `demo` from its `/config.json` (`SPA_DEMO` in `apps/spa/public-env.allow`, which compose sets from `DEMO_MODE`). |
+| Get-started checklist | `apps/spa/src/views/OnboardingView.tsx` | The Notes page's "Get started" checklist starts with "Invite someone to your group" already done, because every sample group already has members. A guest's checklist starts collapsed under "First steps" and has no "Keep your account" step. |
+| Sign-in and sign-up pages | `libs/ui/auth/auth-screen.tsx` (`DemoNotice`), `apps/spa/src/state/demo.ts` | One short sentence above the form: the demo is public and wiped every day, and other visitors can see your email address. The rest is folded under "More about the demo", so the form stays on a phone's first screen: every new account, guest or not, starts with sample data, and the admin panel is public, so other visitors can see your email address and IP address until the next wipe. These texts say "every day", because midnight Pacific time is daytime for many visitors. A guest's banner gives the wipe's time in the visitor's own time zone. The SPA reads `demo` from its `/config.json` (`SPA_DEMO` in `apps/spa/public-env.allow`, which compose sets from `DEMO_MODE`). |
 | Wipe | `apps/worker/demo/wipe.ts` | Empties every table except `KEPT_TABLES` (the migration history, the backup status, the blog's posts, their videos and where they were shared, the contact links, the newsletter's subscribers, unsubscribes and send log, the queue of file deletions and the engine's time zone) in one transaction. It first queues every attached file's object and every profile picture, which the worker's nightly clean-up then deletes from the file store. Ids are not restarted, so nothing cached under an old id describes a new row. |
 | Nightly reset | `apps/worker/demo/reset.ts`, `run.ts`, started in `apps/worker/+main.ts` | Checks every minute. When the date in `America/Los_Angeles` changes, it wipes, seeds the population and schedules the nightly cleanup again. After a deploy it seeds at once only when the day's population is missing, the public administrator (`demo-admin@example.com`) is missing or no longer an administrator, an operator account other than the public and the private administrator exists, or `DEMO_ADMIN_PASSWORD` is set and the private administrator is missing. A visitor cannot make it fail by taking a seeded address between the wipe and the seed: every way to claim an address (a password sign-up, a sign-in code, an address change, Google or GitHub) waits for a code mailed there, or for the provider to vouch for it, and `example.com` takes no mail. A failed reset is tried again a minute later; a worker that restarts in between keeps the half-seeded demo until the next midnight. |
 
-**A product without notes.** With `NOTES=false` ([Start a product](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md#settings)),
+**A product without notes.** With `NOTES=false` ([Start a
+product](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md#settings)),
 the population and the sample groups get no notes, tags or attachments: no group's notes, nobody's
 own notes, no welcome note for the fake people, no notes import and no sample files. The groups,
 members, invitations, billing and newsletter stay, and the nightly wipe runs as before. The tables
@@ -81,7 +86,8 @@ so a retry or a second sign-in adds nothing. The population's fake people get no
 **Visitors try the admin panel too.** Every reset creates a public administrator,
 `demo-admin@example.com` with the password `try-the-admin-panel` (`PUBLIC_DEMO_ADMIN` in
 `libs/server/auth/demo-accounts.ts`). The admin app's sign-in page shows both and signs in with
-them in one click. The website does not mention the account. The API learns of the demo from `DEMO_MODE`, and the admin app asks it through `GET /api/auth/demo`,
+them in one click. The website does not mention the account. The API learns of the demo from
+`DEMO_MODE`, and the admin app asks it through `GET /api/auth/demo`,
 which answers the account only while the demo is on. Visitors see everything an administrator
 sees, other visitors' addresses, IP addresses and devices included. The owner decided this on
 2026-11-04, reversing the decision of 2026-10-20: "Previously, we thought that people can see what
@@ -104,7 +110,8 @@ The account is shared, so the API keeps visitors from taking it over or reaching
   (its published items and tracking links show on the website), billing's refund, free time and
   cancel (a production server's provider is Stripe or off, never the fake one) and its gifts of a
   plan, with the rest of the billing area, the newsletter's
-  remove and resend, background jobs, any write to the engine (the area only reads it today), role changes and password-reset mail. Blocking people,
+  remove and resend, background jobs, any write to the engine (the area only reads it today),
+  role changes and password-reset mail. Blocking people,
   ending sessions, removing devices and tokens, and the groups' actions work on the demo's data,
   which the wipe empties. Visitors' accounts are in that data, so removing a member from a group
   or transferring a group sends that person an in-app notification
@@ -174,6 +181,8 @@ updates the demo in the same PR:
 - **Blog posts and newsletter history survive the wipe.** They are the website's own. The seed
   replaces only its fake subscribers and issues, and deleting an issue also deletes its delivery
   marks (`subscriber_send_recipients`) and its refusals (`subscriber_send_failures`).
+  The wipe keeps the issue content and restores pending blog and newsletter jobs with their
+  schedules, claims and retry counts. The worker fills gaps with `queueDueBlogJobs`.
 - **The contact links survive the wipe** for the same reason: `contact_links` holds the
   website's real contact channels, and the demo seeds none. `deno task db:seed` in development
   adds three sample links (`libs/server/contact-links/sample-links.ts`).
@@ -221,7 +230,8 @@ updates the demo in the same PR:
 - **Added projects and checkouts** (`projects_added`, `engine_checkouts`,
   [engine-projects.md](engine-projects.md)) are wiped like the rest and seeded with nothing: a
   demo server has no checkouts, so "Add project" answers that the repository has none there.
-- **Lead limits set here** (`project_lead_limits`, [engine-projects.md](engine-projects.md#set-the-lead-limit))
+- **Lead limits set here** (`project_lead_limits`,
+  [engine-projects.md](engine-projects.md#set-the-lead-limit))
   are wiped like the rest and seeded with nothing: a demo server has no projects with a page, so
   there is no limit to set. The view `v_lead_limits` reads that table and the mirrored limits, so
   it shows no rows and needs no change.
@@ -263,11 +273,14 @@ updates the demo in the same PR:
 - **The engine's own pause and usage** (`engine_pause` and `engine_usage`,
   [queue-inputs.md](queue-inputs.md#what-it-reads)) are wiped like the rest and seeded with nothing:
   a demo server runs no engine.
-- **Answers and inbox triage** (`ask_answers`, `waiting_triage`, [engine-asks.md](engine-asks.md#answers-to-needs-you))
+- **Answers and inbox triage** (`ask_answers`, `waiting_triage`,
+  [engine-asks.md](engine-asks.md#answers-to-needs-you))
   are wiped like the rest and seeded with nothing: a demo server mirrors no asks, so it has nothing
   to answer.
 - **The engine's queue** (`queue_items`, `tick_decisions`, `queue_projects`, `queue_plan`,
-  `tick_load_holds`, `tick_passes`, `tick_parked_events`, `recovery_claims`, `tick_red_mains`, `red_main_streaks`, `tick_release_steps`, `tick_push_marks`, `queue_releases`, `pull_steps`, [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
+  `tick_load_holds`, `tick_passes`, `tick_parked_events`, `recovery_claims`, `tick_red_mains`,
+  `red_main_streaks`, `tick_release_steps`, `tick_push_marks`, `queue_releases`, `pull_steps`,
+  [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
   `engine:tick` and the dispatcher (`engine:dispatch`) on the host fill it. The demo has no
   project opted into the merge trial (`queue_projects.merge_all` defaults to false).
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the
@@ -279,7 +292,8 @@ updates the demo in the same PR:
 - **The engine's issue links** (`issue_links`, [engine-runs.md](engine-runs.md#inside-a-run)) are
   wiped like the rest and seeded with nothing: only `engine:agent-run link`, the settle of a
   waiting or planning run and the tick's blocker states, all on the host, add them.
-- **The engine's waiting list** (`waiting`, `waiting_checks`, [engine-waiting.md](engine-waiting.md))
+- **The engine's waiting list** (`waiting`, `waiting_checks`,
+  [engine-waiting.md](engine-waiting.md))
   is wiped like the rest and seeded with nothing: only the tick on the host reads GitHub into it.
 - **Slack installs** (`slack_installs`, [slack.md](slack.md)) are wiped like the rest and seeded
   with nothing: a row holds a real workspace's bot token, which fake data must not imitate, and

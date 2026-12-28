@@ -8,7 +8,11 @@ run() {
 }
 
 case ${1:-} in
-# Three attempts, as for released packages in CI: a dropped download must not fail the run.
-fetch | install) run "$@" || { sleep 10; run "$@"; } || { sleep 30; run "$@"; } ;;
-*) run "$@" ;;
+  fetch|install)
+    for delay in 10 30; do
+      run "$@" && exit 0
+      sleep "$delay"
+    done
+    ;;
 esac
+run "$@"

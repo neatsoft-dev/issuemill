@@ -329,6 +329,16 @@ export default {
     "other":
       "新しいグループは無料プランから始まり、メモは{count}件まで保存できます。このファイルには{notes}が含まれています。",
   },
+  "GroupImport.planMembers": {
+    "other":
+      "新しいグループは無料プランから始まり、メンバーは{count}人までです。このファイルはその上限を超えています。",
+  },
+  "GroupImport.planFiles": {
+    "other":
+      "新しいグループは無料プランから始まり、ファイルは{count}件までです。このファイルはその上限を超えています。",
+  },
+  "GroupImport.planStorage":
+    "新しいグループは無料プランから始まり、添付ファイルは合計{size} MBまでです。このファイルはその上限を超えています。",
   "GroupImport.failed": "インポートが中断され、何も保存されませんでした。もう一度お試しください。",
   "GroupImport.name": "名前",
   "GroupImport.importing": "インポートしています…",
@@ -773,13 +783,13 @@ export default {
   "PurchaseList.credits": "クレジットパック",
   "PurchaseList.times": "× {count}",
   "PurchaseList.refunded": "{date}に返金済み",
-  "PlanOffer.heading": "{name}（買い切り）",
+  "PlanOffer.heading": "{name}（お支払いは1回のみ）",
   "PlanOffer.covers": {
     "other":
-      "サブスクリプションのすべての内容を、グループ全体で使えます（メンバー{count}人まで）。一度のお支払いで、ずっと使えます。",
+      "サブスクリプションのすべての内容を、グループ全体で使えます（メンバー{count}人まで）。お支払いは一度だけで、更新はありません。",
   },
   "PlanOffer.coversNoCap":
-    "サブスクリプションのすべての内容を、グループ全体で使えます。一度のお支払いで、ずっと使えます。",
+    "サブスクリプションのすべての内容を、グループ全体で使えます。お支払いは一度だけで、更新はありません。",
   "PlanOffer.until": "{date}（UTC）まで{now}。以降は{price}です。",
   "PlanOffer.onSaleUntil": "{date}（UTC）まで{now}。",
   "PlanOffer.subscribed":
@@ -795,7 +805,7 @@ export default {
   "PlanOffer.done": "お支払いを確認しました",
   "PlanOffer.doneText": "「{group}」は{plan}プランになりました。",
   "PlanOffer.buy": "{product}を購入",
-  "OwnedPlan.text": "1回のお支払いで購入済みです。ずっと使えます。",
+  "OwnedPlan.text": "1回のお支払いで購入済みです。更新はありません。",
   "OwnedPlan.ending": "サブスクリプションは{date}に終了し、以降の請求はありません。",
   "OwnedPlan.cancel": "{plan}は購入済みのため、解約しても失うものはありません。",
   "PurchaseList.quantity": "数量：{count}",
@@ -890,6 +900,7 @@ export default {
   "OnboardingCard.goTo": "{place}へ移動",
   "OnboardingCard.goToHighlighted": "ハイライトされた項目へ移動",
   "OnboardingCard.title": "はじめに",
+  "OnboardingCard.firstSteps": "最初のステップ",
   "OnboardingCard.tourOffer": "はじめてですか？簡単なツアーをどうぞ。",
   "OnboardingCard.tourStart": "ツアーを見る",
   "OnboardingCard.tourSkip": "ツアーをスキップ",
@@ -1025,6 +1036,8 @@ export default {
   "GuestScreens.offText": "ここでは、アカウントなしでアプリを試すことはできません。",
   "GuestScreens.terms":
     "続行すると、<terms>利用規約</terms>と<privacy>プライバシーポリシー</privacy>に同意したことになります。",
+  "GuestScreens.privacyOnly":
+    "データの利用方法については、<privacy>プライバシーポリシー</privacy>をご覧ください。",
   "GuestScreens.tryNow": "今すぐ試す",
   "GuestScreens.tryLine":
     "アカウントは不要です。あとでログイン方法を追加すれば、作ったものを残せます。",
@@ -1033,8 +1046,8 @@ export default {
   "GuestScreens.tryFromSignIn": "このブラウザに、まっさらな新しいアカウントが作られます。",
   "GuestScreens.tryFromSignInDemo":
     "自由に試せるサンプルデータ入りの新しいアカウントが作られます。",
-  "GuestScreens.demoWipe":
-    "公開デモのゲストアカウントを使っています。ここのデータは、ログイン方法を追加していても毎晩{time}にすべてリセットされます。アカウントを残す流れを試すために、追加してみてください。",
+  "GuestScreens.demoWipe": "公開デモです。毎日{time}に消去されます。",
+  "GuestScreens.createRealAccount": "本番のアカウントを作成",
   "GuestScreens.banner":
     "このアカウントはこのブラウザの中にしかありません。ブラウザのデータが消去されると、なくなってしまいます。残すには、ログイン方法を追加してください。",
   "GuestScreens.hide": "このメッセージを非表示",
@@ -2299,9 +2312,12 @@ export default {
   "ApprovalPage.openCredentials": "アプリの認証情報を開く",
   "ApprovalPage.openProduct": "{product}を開く",
   "AuthScreen.demoNote":
-    "これは毎晩リセットされる公開デモです。新しいアカウントには、自由に試せるサンプルデータが入っています。デモの管理画面も公開されているため、毎晩のリセットまでは、ほかの訪問者もあなたのメールアドレスとIPアドレスを見られます。",
-  "AuthScreen.demoGuestNote":
-    "これは毎晩リセットされる公開デモです。ゲストかどうかにかかわらず、新しいアカウントにはすべて、自由に試せるサンプルデータが入っています。デモの管理画面も公開されているため、毎晩のリセットまでは、ほかの訪問者もあなたのメールアドレスとIPアドレスを見られます。",
+    "この公開デモは毎日消去されます。メールアドレスはほかの訪問者にも見えます。",
+  "AuthScreen.demoMore": "デモについて詳しく",
+  "AuthScreen.demoDetails":
+    "新しいアカウントには、自由に試せるサンプルデータが入っています。デモの管理画面も公開されているため、次に消去されるまでは、ほかの訪問者もあなたのメールアドレスとIPアドレスを見られます。",
+  "AuthScreen.demoGuestDetails":
+    "ゲストかどうかにかかわらず、新しいアカウントにはすべて、自由に試せるサンプルデータが入っています。デモの管理画面も公開されているため、次に消去されるまでは、ほかの訪問者もあなたのメールアドレスとIPアドレスを見られます。",
   "AuthScreen.tryFirst": "まずはアプリを試すか、メールアドレスで新規登録してください。",
   "AuthScreen.invitedTitle": "グループに招待されています",
   "AuthScreen.invitedSignIn": "ログインして招待を確認し、参加してください。",
