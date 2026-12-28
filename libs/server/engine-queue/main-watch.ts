@@ -6,6 +6,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { readDeletedGroupStops } from "@server/engine-settings/groups.ts"
 import { failureCategory } from "./failure.ts"
 import { readOwnPause } from "./own-settings.ts"
 
@@ -155,5 +156,6 @@ export async function watchedRepos(sql: postgres.Sql, owner: string, now = new D
      WHERE NOT shadow AND merge_on_green
        AND project NOT IN (SELECT project FROM project_stops)
      ORDER BY project`
-  return rows.map((row) => `${owner}/${row.project}`)
+  const deleted = await readDeletedGroupStops(sql)
+  return rows.filter((row) => !deleted.has(row.project)).map((row) => `${owner}/${row.project}`)
 }

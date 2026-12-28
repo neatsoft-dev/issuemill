@@ -8,8 +8,10 @@ import {
   type PrState,
   QueueStatus,
   recheckActions,
+  watchedRepos,
 } from "@server/engine-queue/+lib.ts"
 import type postgres from "postgres"
+import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 const { withSchema } = migratedSchema({ max: 1 })
@@ -197,6 +199,46 @@ Deno.test(`an action whose run blocks an item of the old engine's queue stays`, 
     expect(await recheck(sql, { [PR]: `merged` })).toEqual([])
     expect(await shown(sql)).toContain(id)
   }))
+
+for (const path of [`outside handoff`, `main watch`]) {
+  Deno.test(`#2502 ${path} follows group deletion and manual stops, not daily limits`, () =>
+    withSchema(async (sql) => {
+      const group = await engineGroup(sql)
+      await onAccount(sql, `shop`, `first`)
+      await accountInGroup(sql, `second`, await otherGroup(sql))
+      await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
+        VALUES ('shop', FALSE, TRUE, now())`
+
+      const check = async (stage: string, stopped: boolean) => {
+        if (path === `main watch`) {
+          expect(await watchedRepos(sql, `acme`), stage).toEqual(stopped ? [] : [`acme/shop`])
+          return
+        }
+        const id = await action(sql, APPROVAL)
+        await recheck(sql)
+        const fresh = (await triage(sql)).filter((row) => row.row_key === `ask:${id}`)
+        expect(fresh.map((row) => [row.disposition, row.while_stopped]), stage)
+          .toEqual(stopped ? [[`deferred`, true]] : [])
+        await sql`DELETE FROM asks WHERE id = ${id}`
+      }
+
+      await check(`live`, false)
+      await sql`UPDATE groups SET deleted_at = now() WHERE id = ${group}`
+      await check(`deleted`, true)
+      await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${group}`
+      await check(`restored`, false)
+      await sql`UPDATE groups SET deleted_at = now() WHERE id = ${group}`
+      await onAccount(sql, `shop`, `second`)
+      await check(`moved`, false)
+      await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${await otherGroup(sql)}`
+      await check(`daily limit reached`, false)
+      await onAccount(sql, `shop`, `first`)
+      await stop(sql)
+      await check(`manual and deleted`, true)
+      await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${group}`
+      await check(`manual after restore`, true)
+    }))
+}
 
 Deno.test(`an outside handoff is deferred by a stop, returns on resume and is read again`, () =>
   withSchema(async (sql) => {
