@@ -281,9 +281,10 @@ Deno.test(`terminal colours are stripped from the output`, async () => {
   const esc = String.fromCharCode(27)
   const bell = String.fromCharCode(7)
   const colored = `${esc}[32mok${esc}[0m | 1 passed${esc}]0;title${bell}\n`
-  const w = world({ facts_out: { [`grep -c x a.ts`]: ran(colored) } })
+  const warning = `${esc}[33mwarning${esc}[0m\n`
+  const w = world({ facts_out: { [`grep -c x a.ts`]: ran(colored, 0, warning) } })
   expect((await main([`7`, FILE], w.deps)).code).toBe(0)
-  expect(w.written[0]).toContain(`\`\`\`text\nok | 1 passed\n\`\`\``)
+  expect(w.written[0]).toContain(`\`\`\`text\nok | 1 passed\nstderr:\nwarning\n\`\`\``)
   expect(w.written[0]).not.toContain(esc)
 })
 
@@ -402,8 +403,9 @@ const summary = `42 passed | 0 failed`
 const notice = `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters`
 
 Deno.test(`40 stderr warnings leave the stdout test count visible`, async () => {
-  expect(await published(summary, warnings)).toBe(
-    `${notice}\n${summary}\nstderr:\n${warnings.slice(warnings.indexOf(`warning 3`))}`,
+  const quoted = warnings.replaceAll(`warning`, `"warning"`)
+  expect(await published(`"tests" ${summary}`, quoted)).toBe(
+    `${notice}\n"tests" ${summary}\nstderr:\n${quoted.slice(quoted.indexOf(`"warning" 3`))}`,
   )
 })
 
@@ -441,6 +443,22 @@ Deno.test(`a password label on stdout masks its value on stderr`, async () => {
   const output = await published(`password:`, `hiddenValue\ndone`)
   expect(output).not.toContain(`hiddenValue`)
   expect(output).toContain(`done`)
+})
+
+Deno.test(`a quoted password spanning both streams stays masked across a line cut`, async () => {
+  for (const prefix of [``, `noise\n`.repeat(MAX_LINES), `x`.repeat(5000) + `\n`]) {
+    const stdout = `${prefix}summary\npassword: "aa\nb1\nb2\nb3\nb4\nb5`
+    const output = await published(stdout, `hiddenA"\ndone`)
+    expect(output).not.toMatch(/aa|b[1-5]|hiddenA/)
+    expect(output).toContain(`summary`)
+    expect(output).toContain(`done`)
+  }
+  const flooded = await published(
+    `password: "aa\nb1\nb2\nb3\nb4\nb5`,
+    `hiddenA"\n${`x`.repeat(5000)}\ndone`,
+  )
+  expect(flooded).not.toMatch(/aa|b[1-5]|hiddenA/)
+  expect(flooded).toContain(`done`)
 })
 
 Deno.test(`a private key spanning streams and the cut stays masked`, async () => {

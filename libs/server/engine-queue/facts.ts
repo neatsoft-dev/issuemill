@@ -275,6 +275,24 @@ export function tailOutput(stdout: string, stderr = ``): string {
   const outLines = maskedTail(stdout, [])
   // Include stdout as masking context before inserting the heading, which could consume a mask.
   const errLines = maskedTail(stderr, stdout && stderr ? stdout.split(`\n`) : [])
+  // A closing quote on stderr can extend a mask far beyond the four context lines.
+  // Keep only the prefix and suffix that survive masking the streams together.
+  if (/["']/.test(stdout) && /["']/.test(stderr)) {
+    const room = SCRUB_CHARS - 1
+    const left = stdout.slice(-Math.max(room - stderr.length, Math.ceil(room / 2)))
+    const right = stderr.slice(0, room - left.length)
+    const joined = scrubCommand(`${left}\n${right}`).split(`\n`)
+    const before = scrubCommand(left).split(`\n`)
+    const changed = before.findIndex((line, i) => line !== joined[i])
+    if (changed >= 0) {
+      const removed = before.length - changed
+      outLines.splice(Math.max(0, outLines.length - removed), removed, `<REDACTED>`)
+    }
+    const after = scrubCommand(right).split(`\n`)
+    let kept = stderr.slice(right.length).split(`\n`).length - 1
+    for (let i = 1; i <= after.length && after.at(-i) === joined.at(-i); i++) kept++
+    if (kept < errLines.length) errLines.splice(0, errLines.length - kept, `<REDACTED>`)
+  }
   const separator = stderr ? (stdout ? `\nstderr:\n` : `stderr:\n`) : ``
   // Drop whole lines from the larger stream first. Only split a line after masking it.
   const lineLimit = stderr ? MAX_LINES - 1 : MAX_LINES
