@@ -9,7 +9,7 @@ pipeline and its fix issue. A streak with no end is open, and a repository has a
 streak opens and ends in the same transaction as the `tick_red_mains` change, for live and shadow
 repositories alike; a new pipeline on a repository still red stays the same streak.
 
-Each pass of the dispatcher, before the tick, reads main of every live
+Each pass of the dispatcher, before the tick, reads the default branch of every live
 project's repository from GitHub (`live-red-main.ts`, ported from the old engine's
 `src/red-main.ts`), so the tick and the merges of that pass see a fresh row. Nothing runs while
 the own pause is set, not even a GitHub read.
@@ -50,19 +50,22 @@ a live project nothing reads `engine_red_mains`.
 | Red, spec being fixed                             | None, or no fix issue                       | The owner's open issue naming the failing tests adopted                                                          |
 | Red, spec just fixed                              | None, or no fix issue                       | Row claimed, no issue filed, one line                                                                            |
 | Red                                               | Fix issue open                              | A comment for a newly failed check; the remembered checks updated, when they changed                             |
-| Red, pipeline just triaged                        | None, no fix issue, or its fix issue closed | The owner's `Red main:` issue closed in the last 24 h naming the same pipeline recorded, nothing filed, one line |
+| Red, pipeline just triaged                        | None, no fix issue, or its fix issue closed | The owner's fix issue closed in the last 24 h naming the same pipeline recorded, nothing filed, one line         |
 | Red                                               | No fix issue, or its fix issue closed       | Fix issue adopted or filed                                                                                       |
 | Red, no failed commit among those read            | Fix issue closed or gone                    | Row deleted, nothing filed, one line                                                                             |
 | Red                                               | Its fix issue's state cannot be read        | Nothing filed this pass                                                                                          |
-| Green                                             | Fix issue open, or its state unread         | Fix issue titled `Red main:` closed with a comment, then the row deleted                                         |
+| Green                                             | Fix issue open, or its state unread         | Fix issue with a recognized title closed with a comment, then the row deleted                                    |
 | Green                                             | Adopted issue without that title            | Issue left open, one line; row deleted                                                                           |
 | Green                                             | Title unread, or closing failed             | Row kept, one line; the next pass tries again                                                                    |
 | Green                                             | No fix issue, or it is closed or gone       | Row deleted                                                                                                      |
 | Green                                             | None                                        | Nothing                                                                                                          |
 | Unreadable, or unfinished with nothing remembered | Any                                         | Nothing, one line                                                                                                |
 
-The row is written first, so a crash after it files no second issue: an open issue the owner
-opened whose title starts with `Red main:` is adopted before one is filed. A filed one has the
+New fix issues start with `Red default branch:`. The step also recognizes the older `Red main:`
+prefix when adopting an issue, checking for a recent fix or closing an issue.
+
+The row is written first. After a crash the step adopts an open issue the owner opened with
+either prefix before filing another. A filed one has the
 labels `bug` and `p1-critical`, created first when the repository lacks one, and names the failed
 check's link (the pipeline in the failed `ci/woodpecker/push/*` status when there is one, else the first
 failed check with a plain `https` link), the first red commit of the failed checks' run and the
@@ -71,20 +74,20 @@ out: the fix issue is the engine's own work, and a push that needs nothing from 
 him to ignore the ones that do. A fix issue that cannot be filed keeps the
 row without one, and the next pass tries again. Once every failed check has passed, the fix issue is
 closed before the row goes, so a failed close or a crash between the two leaves the row, and the next
-pass closes the issue or finds it closed or gone. Only an issue whose title starts with `Red main:`
+pass closes the issue or finds it closed or gone. Only an issue whose title starts with either prefix
 is closed; another one the step adopted for naming the failing tests stays open. The kept row holds
 no merge: merge on green reads main itself, so a row kept for a nightly check lets every PR through
 while the newest finished commit is green. Every outcome is logged as a `red-main:` line.
 
 One kind of red main has nothing for a lead run to fix, so it files no issue: a spec already being
-fixed. The logs are read only to file a fix issue, when no open `Red main:` issue and no covering
+fixed. The logs are read only to file a fix issue, when no open fix issue and no covering
 closed one was found, at most once a pass. Each distinct Woodpecker pipeline of the failed checks is
 read: each failed step but the service containers, and each step's log, judged as merge on green
 judges a red PR (`classifyLog` in `ci-flake.ts`). Without the dispatcher's Woodpecker, for a failed
 check with no Woodpecker pipeline link, or when a pipeline or any failed step's log cannot be read,
 the skip stays off and the red main files as the table's first row says.
 
-- **A spec already being fixed.** When no open `Red main:` issue is adopted and every failed step's
+- **A spec already being fixed.** When no open fix issue is adopted and every failed step's
   log names at least one failing test and fewer than 10 (a log reading keeps only 10 names, so a
   step naming 10 may have failed more), at most 10 in all, the step reads the owner's newest 100
   open issues and requests one extra to detect a longer list. If all 101 miss, it searches the
@@ -104,14 +107,14 @@ the skip stays off and the red main files as the table's first row says.
   cannot be read files, with one line.
 
 A red main whose pipeline a fix issue closed lately is not filed again. Such an issue covers the
-red main when the owner opened it, its title starts with `Red main:`, it closed in the last 24 hours
+red main when the owner opened it, its title starts with either prefix, it closed in the last 24 hours
 and its body has the line `- Pipeline: <the red pipeline's address>` (the line `- Newest red commit:
 <sha>` when no check named a link), compared as a whole line, so `.../pipeline/2797/1` never matches
-`.../pipeline/27971/1`. When no open `Red main:` issue is adopted, the step first reads by number
+`.../pipeline/27971/1`. When no open fix issue is adopted, the step first reads by number
 the fix issues in `red_main_streaks`, of the open streak and of the streaks that ended in the last
 24 hours, newest streak first, and takes the first that covers. A read by number works under a
-repository's old name. When none covers, it searches the owner's 30 newest closed issues whose title
-matches `Red main:` (`gh issue list --state closed`, under the repository's current name, sorted by
+repository's old name. When none covers, it searches the owner's 30 newest closed issues for each
+prefix (`gh issue list --state closed`, under the repository's current name, sorted by
 creation) and takes the covering one with the highest number. The covering issue is the row's issue,
 nothing is filed and the step logs one line; the next pass finds it again for as long as it closed
 less than 24 hours ago. This covers a fix just merged, which closed its issue while main stays red

@@ -55,8 +55,10 @@ import { pipelineUrl } from "./wakes.ts"
 /** What starts every line this step logs. */
 const SOURCE = `red-main`
 
-/** The title prefix of every fix issue, the old engine's: an open one is adopted. */
-export const FIX_TITLE = `Red main:`
+/** New repairs name the default branch. Older repairs keep their original titles. */
+export const FIX_TITLE = `Red default branch:`
+const FIX_PREFIXES = [FIX_TITLE, `Red main:`]
+const isFixTitle = (title: string) => FIX_PREFIXES.some((prefix) => title.startsWith(prefix))
 
 /** The labels of a fix issue; a repository missing one gets it created first. */
 export const FIX_LABELS = [`bug`, `p1-critical`]
@@ -208,7 +210,9 @@ function redCall(
  * without a failed check no finished commit or a state neither green nor red, is `unknown`. Pure.
  */
 export function readMain(main: MainRead, remembered: readonly FailedCheck[] = []): MainCall {
-  if (`error` in main) return { kind: `unknown`, why: `main could not be read: ${main.error}` }
+  if (`error` in main) {
+    return { kind: `unknown`, why: `the default branch could not be read: ${main.error}` }
+  }
   const { commits } = main
   const checks = stillFailing(commits, remembered)
   if (checks.length > 0) {
@@ -220,14 +224,19 @@ export function readMain(main: MainRead, remembered: readonly FailedCheck[] = []
     return redCall(commits, commit, firstRed, links, names, checks)
   }
   const at = deciding(commits)
-  if (at === null) return { kind: `unknown`, why: `no commit of main has finished checks` }
+  if (at === null) {
+    return { kind: `unknown`, why: `no commit on the default branch has finished checks` }
+  }
   const commit = commits[at]
   if (commit.state === MAIN_GREEN) {
     const url = pushUrl(commit.contexts.filter(({ state }) => state === MAIN_GREEN))
     return { kind: `green`, commit: commit.oid, url }
   }
   if (!RED.includes(commit.state!)) {
-    return { kind: `unknown`, why: `main reports ${commit.state} at ${commit.oid.slice(0, 7)}` }
+    return {
+      kind: `unknown`,
+      why: `the default branch reports ${commit.state} at ${commit.oid.slice(0, 7)}`,
+    }
   }
   let firstRed = commit.oid
   for (const older of commits.slice(at + 1)) {
@@ -344,7 +353,7 @@ export function namingPull(
 }
 
 /**
- * The newest of `closed` that already covers `red`: the owner's, titled {@link FIX_TITLE}, closed
+ * The newest of `closed` that already covers `red`: the owner's, matching {@link isFixTitle}, closed
  * in the last 24 hours, and with a whole body line naming the same pipeline (`- Pipeline: <url>`),
  * or, when `red` has no link, the same newest red commit. A line is compared whole, so one
  * pipeline's address never matches another it prefixes. Pure; a body is untrusted text.
@@ -358,7 +367,7 @@ export function coveringIssue(
   const line = red.url ? `- Pipeline: ${red.url}` : `- Newest red commit: ${red.commit}`
   return closed
     .filter((issue) =>
-      issue.author === owner && issue.title.startsWith(FIX_TITLE) && issue.closedAt !== null &&
+      issue.author === owner && isFixTitle(issue.title) && issue.closedAt !== null &&
       now - Date.parse(issue.closedAt) <= FIXED_WITHIN_MS &&
       issue.body.split(`\n`).some((text) => text.trim() === line)
     )
@@ -531,7 +540,7 @@ const NO_LINK = `no check named a link`
 /** The title of the fix issue of `red`. */
 export function fixTitle(red: RedRead): string {
   const what = red.failed.length > 0 ? red.failed.join(`, `) : `the checks`
-  return `${FIX_TITLE} ${what} failed on main at ${short(red.commit)}`
+  return `${FIX_TITLE} ${what} failed at ${short(red.commit)}`
 }
 
 /** Whether two lists name the same failures in the same order. */
@@ -545,14 +554,13 @@ export function fixBody(repo: string, red: RedRead): string {
   return `<!-- agent -->
 ## In short
 
-The checks on main of ${repo} are red: ${pipelineText(red)}. While the newest finished commit of
-main is red, the engine holds every merge in this repository except the pull request for this
-issue.
+Checks failed on the default branch of ${repo}. See ${pipelineText(red)}.
+While the newest finished commit is red, only the pull request for this issue can merge.
 
 ## Why it matters
 
-Each merge on a red main builds on a broken base, the breaking commit gets harder to find, and a
-deploy from this main ships the failure.
+Each merge makes the breaking commit harder to find. Deploying the default branch would ship
+the failure.
 
 ## What I suggest
 
@@ -562,8 +570,8 @@ for a nightly check is proved only by the next nightly run, so that pull request
 
 ## Done when
 
-- [ ] Each failed check passes on that commit or a newer one of main; the engine then closes this
-  issue.
+- [ ] Each failed check passes on that commit or a newer commit on the default branch.
+  The engine then closes this issue.
 
 <details><summary>Evidence</summary>
 
@@ -582,12 +590,12 @@ function newFailuresBody(repo: string, added: readonly FailedCheck[]): string {
     `- ${context} at ${short(commit)}: ${url ?? NO_LINK}`
   ).join(`\n`)
   return `<!-- agent -->
-These checks now also fail on main of ${repo}:
+These checks now also fail on the default branch of ${repo}:
 
 ${list}
 
-This issue covers them too. While the newest finished commit of main is red, the pull request for
-this issue is the only one that can merge, so fix them in a pull request for this issue.`
+Fix these checks in the pull request for this issue. While the newest finished commit on the
+default branch is red, only that pull request can merge.`
 }
 
 /** What {@link fileFix} did: the fix issue, `null` for a fixing PR, and its log line. */
@@ -597,8 +605,8 @@ interface Filed {
 }
 
 /**
- * The fix issue of `red`: an open `Red main:` issue the owner opened is adopted; else the owner's
- * `Red main:` issue closed in the last 24 hours that names the same pipeline ({@link coveringIssue})
+ * The fix issue of `red`: an open fix issue the owner opened is adopted; else the owner's
+ * fix issue closed in the last 24 hours that names the same pipeline ({@link coveringIssue})
  * is the row's issue and nothing is filed. That closed issue is looked for first by number among
  * the fix issues of recent streaks ({@link RedStore.recentIssues}), then in GitHub's closed search.
  * Else, with failing `tests`, the owner's newest open issue naming them all is adopted, and the owner's PR naming them
@@ -616,8 +624,12 @@ async function fileFix(
 ): Promise<Filed> {
   const { github } = deps
   const owner = install().owner
-  const open = await github.openIssueByTitle(repo, FIX_TITLE, owner)
-  if (open) return { issue: open, line: `adopted fix issue ${open} for main of ${repo}` }
+  for (const prefix of FIX_PREFIXES) {
+    const open = await github.openIssueByTitle(repo, prefix, owner)
+    if (open) {
+      return { issue: open, line: `adopted fix issue ${open} for the default branch of ${repo}` }
+    }
+  }
   const recent = await deps.store.recentIssues(repo).catch((error) => {
     log(`recent fix issues of ${repo} not read: ${messageOf(error)}`)
     return []
@@ -632,10 +644,14 @@ async function fileFix(
     if (covering) break
   }
   if (!covering) {
-    const closed = await github.closedIssueTexts(repo, FIX_TITLE, owner).catch((error) => {
-      log(`closed fix issues of ${repo} not read: ${messageOf(error)}`)
-      return []
-    })
+    const closed: Texted[] = []
+    for (const prefix of FIX_PREFIXES) {
+      try {
+        closed.push(...await github.closedIssueTexts(repo, prefix, owner))
+      } catch (error) {
+        log(`closed fix issues of ${repo} not read: ${messageOf(error)}`)
+      }
+    }
     covering = coveringIssue(red, closed, owner, deps.now())
   }
   if (covering) {
@@ -643,8 +659,8 @@ async function fileFix(
     const at = new Date(Date.parse(covering.closedAt!)).toISOString()
     return {
       issue,
-      line: `fix issue ${issue}, closed ${at}, already covers ${pipelineText(red)} of main of ` +
-        `${repo}; nothing filed`,
+      line: `fix issue ${issue}, closed ${at}, already covers ${pipelineText(red)} ` +
+        `on the default branch of ${repo}; nothing filed`,
     }
   }
   const tests = await failingTests()
@@ -672,7 +688,8 @@ async function fileFix(
       const issue = `${repo}#${named.number}`
       return {
         issue,
-        line: `adopted fix issue ${issue} naming the failing tests of main of ${repo}`,
+        line:
+          `adopted fix issue ${issue} naming the failing tests on the default branch of ${repo}`,
       }
     }
     const pulls = issues && await github.mergedPullTexts(repo).catch((error) => {
@@ -684,13 +701,14 @@ async function fileFix(
       const merged = new Date(Date.parse(pull.mergedAt!)).toISOString()
       return {
         issue: null,
-        line: `no fix issue for main of ${repo}: ${repo}#${pull.number}, merged ${merged}, ` +
+        line:
+          `no fix issue for the default branch of ${repo}: ${repo}#${pull.number}, merged ${merged}, ` +
           `names the failing tests; read again next pass`,
       }
     }
   }
   const issue = await github.createIssue(repo, fixTitle(red), fixBody(repo, red), FIX_LABELS)
-  return { issue, line: `filed fix issue ${issue} for main of ${repo}` }
+  return { issue, line: `filed fix issue ${issue} for the default branch of ${repo}` }
 }
 
 /** Reads, decides and acts on one repository. A failure throws, for {@link liveRedMains}. */
@@ -702,12 +720,12 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
   )
   if (`commits` in main) {
     await recoverLostMain(repo, main.commits, { ...deps, log }).catch((error) =>
-      log(`the build of main of ${repo} not checked: ${messageOf(error)}`)
+      log(`the build on the default branch of ${repo} not checked: ${messageOf(error)}`)
     )
   }
   const row = await deps.store.read(repo)
   const call = readMain(main, row?.failed)
-  if (call.kind === `unknown`) return log(`main of ${repo} not checked: ${call.why}`)
+  if (call.kind === `unknown`) return log(`the default branch of ${repo} not checked: ${call.why}`)
   const fix: FixState = row?.issue
     ? await deps.github.issueState(row.issue).catch((error) => {
       log(`state of ${row.issue} not read: ${messageOf(error)}`)
@@ -719,29 +737,32 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
   if (plan.act === LiveAct.Clear && call.kind === `green`) {
     const at = `${short(call.commit)} (${call.url ?? NO_LINK})`
     if (plan.close && row?.issue) {
-      const body = `<!-- agent -->\nMain's failed checks passed at ${at}; closing.`
+      const body =
+        `<!-- agent -->\nThe failed checks passed on the default branch at ${at}. Closing.`
       try {
         // Only an issue the engine filed, or adopted by this title, is its to close.
         const { title } = await deps.github.issueText(row.issue)
-        if (title.startsWith(FIX_TITLE)) {
+        if (isFixTitle(title)) {
           await deps.github.closeIssue(row.issue, body)
           log(`closed ${row.issue}`)
         } else {
-          log(`${row.issue} left open: its title does not start with "${FIX_TITLE}"`)
+          log(`${row.issue} left open: its title does not match a fix issue`)
         }
       } catch (error) {
         return log(`closing ${row.issue} failed, its row kept to retry: ${messageOf(error)}`)
       }
     }
     await deps.store.remove(repo)
-    log(`main of ${repo}: its failed checks passed at ${at}; the red streak ended`)
+    log(`the default branch of ${repo}: its failed checks passed at ${at}; the red streak ended`)
     return
   }
   if (call.kind !== `red`) return
   if (plan.act === LiveAct.Clear) {
     await deps.store.remove(repo)
     return log(
-      `main of ${repo}: no commit read has its failed checks ${call.red.failed.join(`, `)} and ` +
+      `the default branch of ${repo}: no commit read has its failed checks ${
+        call.red.failed.join(`, `)
+      } and ` +
         `${row?.issue} is closed or gone; row deleted`,
     )
   }
@@ -759,7 +780,7 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
         // Told before it is remembered, so a failed comment is tried again.
         await deps.github.commentIssue(issue, newFailuresBody(repo, added))
         await deps.store.setFailed(repo, red.checks)
-        log(`told ${issue} that ${names} now fail on main of ${repo} too`)
+        log(`told ${issue} that ${names} now fail on the default branch of ${repo} too`)
       } catch (error) {
         log(`${issue} not told that ${names} now fail, tried next pass: ${messageOf(error)}`)
       }
@@ -769,7 +790,7 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
   const readings = () => read ??= readFailed(red, deps.ci)
   if (plan.claim) {
     await deps.store.claim({ repo, pipeline: red.pipeline, issue: null }, red.checks)
-    log(`main of ${repo} is red at ${short(red.commit)} (${pipelineText(red)})`)
+    log(`the default branch of ${repo} is red at ${short(red.commit)} (${pipelineText(red)})`)
   }
   if (plan.file) {
     try {
@@ -778,7 +799,7 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
       if (filed.issue) await deps.store.setIssue(repo, filed.issue)
       log(filed.line)
     } catch (error) {
-      log(`fix issue for main of ${repo} not filed: ${messageOf(error)}`)
+      log(`fix issue for the default branch of ${repo} not filed: ${messageOf(error)}`)
     }
   }
 }

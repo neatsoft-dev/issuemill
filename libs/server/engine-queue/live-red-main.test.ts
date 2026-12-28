@@ -493,6 +493,18 @@ Deno.test(`a red main with no new row claims one, adopts the open fix issue and 
   expect(s.pushes).toEqual([])
 })
 
+Deno.test(`an open default branch repair is adopted and closed when its checks pass`, async () => {
+  const s = setup(RED_MAIN)
+  openIssue(s.fake, 40, `Red default branch: ci failed at aaaaaaa`)
+  await s.pass()
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#40`)
+  expect(writes(s.fake)).toEqual([])
+  s.fake.mainCommits.set(REPO, GREEN_MAIN)
+  await s.pass()
+  expect(writes(s.fake).map((call) => call.slice(2, 4))).toEqual([[`close`, `40`]])
+  expect(s.store.rows.size).toBe(0)
+})
+
 Deno.test(`a red main with no row and no fix issue files one with its labels and pushes nothing`, async () => {
   const s = setup(RED_MAIN)
   await s.pass()
@@ -505,7 +517,7 @@ Deno.test(`a red main with no row and no fix issue files one with its labels and
     `-R`,
     REPO,
     `--title`,
-    `Red main: ci/woodpecker/push/ci failed on main at aaaaaaa`,
+    `Red default branch: ci/woodpecker/push/ci failed at aaaaaaa`,
   ])
   const body = create[create.indexOf(`--body`) + 1]
   expect(body.startsWith(`<!-- agent -->\n## In short`)).toBe(true)
@@ -513,12 +525,31 @@ Deno.test(`a red main with no row and no fix issue files one with its labels and
     expect(body).toContain(part)
   }
   expect(body).toContain(PIPELINE)
+  expect(body).toContain(`on the default branch of ${REPO}`)
+  expect(body).toContain(`a newer commit on the default branch`)
+  expect(body).not.toMatch(/\bmain\b/i)
+  expect(s.log).toContainEqual(
+    `red-main: filed fix issue ${REPO}#1 for the default branch of ${REPO}`,
+  )
   expect(body).toContain(`First red commit: ${OLDER_RED}`)
   expect(body).toContain(`Failed checks: ci/woodpecker/push/ci`)
   expect(create.slice(create.indexOf(`--body`) + 2)).toEqual(
     FIX_LABELS.flatMap((label) => [`--label`, label]),
   )
   expect(s.pushes).toEqual([])
+})
+
+Deno.test(`#2736 a failure on develop links to a repair for the default branch`, async () => {
+  const pipeline = `${PIPELINE}?ref=develop`
+  const s = setup([redCommit(RED_SHA, pipeline), greenCommit()])
+  await s.pass()
+  expect(s.fake.calls.flat()).toContainEqual(expect.stringContaining(`defaultBranchRef { target`))
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+  const [create] = writes(s.fake)
+  expect(create[6]).toBe(`Red default branch: ${PUSH} failed at aaaaaaa`)
+  const body = create[create.indexOf(`--body`) + 1]
+  expect(body).toContain(`- Pipeline: ${pipeline}`)
+  expect(body).not.toMatch(/\bmain\b/i)
 })
 
 Deno.test(`a repository missing p1-critical gets the label created and its fix issue filed with it`, async () => {
@@ -574,7 +605,7 @@ Deno.test(`a fix issue that cannot be filed keeps the row without one, and the n
   await s.pass()
   expect(s.store.rows.get(REPO)).toEqual(row({ issue: null }))
   expect(s.log).toContainEqual(
-    `red-main: fix issue for main of ${REPO} not filed: gh issue create failed: GitHub refused the create`,
+    `red-main: fix issue for the default branch of ${REPO} not filed: gh issue create failed: GitHub refused the create`,
   )
   s.fake.refused.delete(`create ${REPO}`)
   await s.pass()
@@ -591,6 +622,7 @@ Deno.test(`a green main ends the streak and closes its open fix issue naming the
   expect(close.slice(0, 5)).toEqual([`gh`, `issue`, `close`, `40`, `-R`])
   const comment = close[close.indexOf(`--comment`) + 1]
   expect(comment.startsWith(`<!-- agent -->`)).toBe(true)
+  expect(comment).toContain(`on the default branch`)
   expect(comment).toContain(GREEN_PIPELINE)
   expect(s.pushes).toEqual([])
 })
@@ -612,7 +644,7 @@ Deno.test(`a fix issue that cannot be closed keeps the row, and the next pass cl
     [`gh`, `issue`, `close`, `40`],
   ])
   expect(s.log.slice(1, 2)).toEqual([`red-main: closed ${REPO}#40`])
-  expect(s.log[2]).toContain(`red-main: main of ${REPO}: its failed checks passed at`)
+  expect(s.log[2]).toContain(`red-main: the default branch of ${REPO}: its failed checks passed at`)
 })
 
 Deno.test(`a fix issue whose state cannot be read and that cannot be closed keeps the row`, async () => {
@@ -653,8 +685,8 @@ Deno.test(`an unreadable main, or one with no finished commit, changes nothing a
   const running: MainCommit = { oid: RED_SHA, state: `PENDING`, contexts: [] }
   for (
     const [main, why] of [
-      [null, `main could not be read: gh api graphql failed: HTTP 502`],
-      [[running], `no commit of main has finished checks`],
+      [null, `the default branch could not be read: gh api graphql failed: HTTP 502`],
+      [[running], `no commit on the default branch has finished checks`],
     ] as const
   ) {
     const s = setup(main ? [...main] : null, [row({ issue: `${REPO}#40` })])
@@ -662,7 +694,7 @@ Deno.test(`an unreadable main, or one with no finished commit, changes nothing a
     expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#40` }))
     expect(writes(s.fake)).toEqual([])
     expect(s.pushes).toEqual([])
-    expect(s.log).toEqual([`red-main: main of ${REPO} not checked: ${why}`])
+    expect(s.log).toEqual([`red-main: the default branch of ${REPO} not checked: ${why}`])
   }
 })
 
@@ -834,7 +866,7 @@ Deno.test(`a red main whose failing tests the owner's open issue names adopts it
   expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#70` }))
   expect(writes(s.fake)).toEqual([])
   expect(s.log).toContainEqual(
-    `red-main: adopted fix issue ${REPO}#70 naming the failing tests of main of ${REPO}`,
+    `red-main: adopted fix issue ${REPO}#70 naming the failing tests on the default branch of ${REPO}`,
   )
 })
 
@@ -1067,7 +1099,7 @@ Deno.test(`a red main whose failing tests the owner's PR merged 2 hours ago name
   expect(writes(s.fake)).toEqual([])
   expect(s.pushes).toEqual([])
   expect(s.log).toContainEqual(
-    `red-main: no fix issue for main of ${REPO}: ${REPO}#31, merged 2026-12-15T10:00:00.000Z, names the failing tests; read again next pass`,
+    `red-main: no fix issue for the default branch of ${REPO}: ${REPO}#31, merged 2026-12-15T10:00:00.000Z, names the failing tests; read again next pass`,
   )
 })
 
@@ -1192,14 +1224,35 @@ const covering = (closed: Texted[] | Error) => ({
     closed instanceof Error ? Promise.reject(closed) : Promise.resolve(closed),
 })
 
-Deno.test(`a red main whose pipeline a fix issue closed an hour ago covers files none and names it`, async () => {
-  const s = setup(RED_MAIN, [], { github: covering([closedFix(948)]) })
+Deno.test(`a recent legacy repair still covers the pipeline when the new title search fails`, async () => {
+  const s = setup(RED_MAIN, [], {
+    github: {
+      closedIssueTexts: (_, prefix) =>
+        prefix === `Red main:`
+          ? Promise.resolve([closedFix(948)])
+          : Promise.reject(new Error(`HTTP 502`)),
+    },
+  })
   await s.pass()
+  expect(s.log).toContainEqual(`red-main: closed fix issues of ${REPO} not read: HTTP 502`)
   expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#948` }))
   expect(writes(s.fake)).toEqual([])
   expect(s.log).toContainEqual(
-    `red-main: fix issue ${REPO}#948, closed 2026-12-15T11:00:00.000Z, already covers ${PIPELINE} of main of ${REPO}; nothing filed`,
+    `red-main: fix issue ${REPO}#948, closed 2026-12-15T11:00:00.000Z, already covers ${PIPELINE} on the default branch of ${REPO}; nothing filed`,
   )
+})
+
+Deno.test(`a recent default branch repair covers the same pipeline`, async () => {
+  const repair = closedFix(949, { title: `Red default branch: ci failed at aaaaaaa` })
+  const s = setup(RED_MAIN, [], {
+    github: {
+      closedIssueTexts: (_, prefix) =>
+        Promise.resolve(prefix === `Red default branch:` ? [repair] : []),
+    },
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#949`)
+  expect(writes(s.fake)).toEqual([])
 })
 
 Deno.test(`a red main on a newer pipeline than the closed fix issue's files a new one`, async () => {
@@ -1239,7 +1292,7 @@ const byNumber = (issues: Texted[], searched: Texted[] = []) => ({
 })
 
 const covered = (n: number) =>
-  `red-main: fix issue ${REPO}#${n}, closed 2026-12-15T11:00:00.000Z, already covers ${PIPELINE} of main of ${REPO}; nothing filed`
+  `red-main: fix issue ${REPO}#${n}, closed 2026-12-15T11:00:00.000Z, already covers ${PIPELINE} on the default branch of ${REPO}; nothing filed`
 
 Deno.test(`a red main whose open streak names a closed fix issue for the pipeline files none when the search answers nothing`, async () => {
   const s = setup(RED_MAIN, [row({ issue: `${REPO}#948` })], {
@@ -1375,7 +1428,7 @@ Deno.test(`a failed nightly check under a newer green merge files a fix issue na
   expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
   expect(s.store.failed.get(REPO)).toEqual([failedCron])
   const [create] = writes(s.fake)
-  expect(create[6]).toBe(`Red main: ${CRON_CI} failed on main at aaaaaaa`)
+  expect(create[6]).toBe(`Red default branch: ${CRON_CI} failed at aaaaaaa`)
   await s.pass()
   expect(writes(s.fake).length).toBe(1)
 })
@@ -1448,7 +1501,7 @@ Deno.test(`a remembered failed check with no fix issue yet has one filed`, async
   await s.pass()
   expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
   const [create] = writes(s.fake)
-  expect(create[6]).toBe(`Red main: ${CRON_CI} failed on main at aaaaaaa`)
+  expect(create[6]).toBe(`Red default branch: ${CRON_CI} failed at aaaaaaa`)
 })
 
 Deno.test(`a canceled cron run on a newer commit leaves the older failure standing`, async () => {
@@ -1465,7 +1518,7 @@ Deno.test(`a failed push and an older failed cron file one issue and both pipeli
   const s = setup([push, cron], [], { ci })
   await s.pass()
   expect(writes(s.fake).length).toBe(1)
-  expect(writes(s.fake)[0][6]).toBe(`Red main: ${PUSH}, ${CRON_CI} failed on main at 2222222`)
+  expect(writes(s.fake)[0][6]).toBe(`Red default branch: ${PUSH}, ${CRON_CI} failed at 2222222`)
   expect(reads).toEqual([`pipeline 19/1203`, `log 1`, `pipeline 19/1205`, `log 1`])
 })
 
@@ -1488,7 +1541,7 @@ Deno.test(`an adopted issue without the fix title is left open and its row delet
   expect(writes(s.fake)).toEqual([])
   expect(s.store.rows.size).toBe(0)
   expect(s.log[0]).toBe(
-    `red-main: ${FIX} left open: its title does not start with "Red main:"`,
+    `red-main: ${FIX} left open: its title does not match a fix issue`,
   )
   expect(s.log.length).toBe(2)
 })
@@ -1626,6 +1679,8 @@ Deno.test(`a check that newly fails is told once on the open fix issue`, async (
   const [comment] = comments(s.fake)
   const body = comment[comment.indexOf(`--body`) + 1]
   expect(body.startsWith(`<!-- agent -->\n`)).toBe(true)
+  expect(body).toContain(`on the default branch`)
+  expect(body).not.toMatch(/\bmain\b/i)
   expect(body).toContain(`${PUSH} at 2222222: ${PIPELINE}`)
   expect(body).not.toContain(CRON_CI)
   expect(writes(s.fake)).toEqual([])
@@ -1718,6 +1773,6 @@ Deno.test(`#2646 a failed look for main's lost push still settles its red main`,
       ? Promise.reject(new Error(`offline`))
       : exec(argv, options)
   await s.pass()
-  expect(s.log[0]).toBe(`red-main: the build of main of ${REPO} not checked: offline`)
+  expect(s.log[0]).toBe(`red-main: the build on the default branch of ${REPO} not checked: offline`)
   expect(s.store.rows.has(REPO)).toBe(true)
 })
