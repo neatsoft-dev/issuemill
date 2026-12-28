@@ -22,6 +22,17 @@ export const ALL_GROUPS_TEXT = {
   noGroupLine: `Offered to no project until you assign it to a group.`,
   emptyGroup: `No account in this group yet.`,
   emptyGroupLink: `Assign one on Limits`,
+  used: (used: number) => `${used}% used`,
+  elapsed: (elapsed: number) => `${elapsed}% of week elapsed`,
+  difference: (points: number) =>
+    `${Math.abs(points)} percentage ${Math.abs(points) === 1 ? `point` : `points`} ${
+      points > 0 ? `ahead of` : `behind`
+    } pace`,
+  resets: (date: string, when: string) => `Resets ${date} · ${when}`,
+  updated: (age: string) => `Updated ${age}`,
+  missing: `No recent usage reported`,
+  noReset: `Reset time unavailable`,
+  expired: `Waiting for this week’s first reading`,
   /** A row's name: what it is and where it leads. */
   rowLabel: (account: string, group: string) => `${account}, ${group}: open ${group}'s limits`,
   rowLabelNoGroup: (account: string) => `${account}, no group: open limits`,

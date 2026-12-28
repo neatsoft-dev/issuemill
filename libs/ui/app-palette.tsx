@@ -117,7 +117,17 @@ const PAGES = [
   {
     key: `Palette.allGroups`,
     href: RINGMASTER_PATHS.allGroups,
-    aliases: [`groups`, `overview`, `accounts`, `claude accounts`, `holds`, `held`, `группы`],
+    aliases: [
+      `groups`,
+      `overview`,
+      `accounts`,
+      `claude accounts`,
+      `subscriptions`,
+      `weekly usage`,
+      `holds`,
+      `held`,
+      `группы`,
+    ],
   },
   {
     key: `Palette.digests`,

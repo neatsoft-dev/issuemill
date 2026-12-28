@@ -76,6 +76,8 @@ describe("paletteOptions", () => {
             `overview`,
             `accounts`,
             `claude accounts`,
+            `subscriptions`,
+            `weekly usage`,
             `holds`,
             `held`,
             `группы`,

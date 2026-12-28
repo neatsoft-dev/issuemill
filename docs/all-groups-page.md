@@ -11,7 +11,7 @@ spent today against its daily limit, each account's runs, merged PRs and spend t
 
 | Where                      | What                                                                                                    |
 | -------------------------- | ------------------------------------------------------------------------------------------------------- |
-| SPA, `/limits/groups`      | The page. Limits' row "View all groups" and the palette's "Go to all groups" (or "groups", "overview", "accounts", "claude accounts", "holds", "held", "группы") open it. It has no rail entry and no hotkey ([ui-layout.md](design/ui-layout.md) rule 12); the rail keeps Limits marked, since the address is under `/limits`. Anyone below operator goes to the app's home. |
+| SPA, `/limits/groups`      | The page. Limits' row "View all groups" and the palette's "Go to all groups" (or "groups", "overview", "accounts", "claude accounts", "subscriptions", "weekly usage", "holds", "held", "группы") open it. It has no rail entry and no hotkey ([ui-layout.md](design/ui-layout.md) rule 12); the rail keeps Limits marked, since the address is under `/limits`. Anyone below operator goes to the app's home. |
 | `GET /api/engine/projects` | Its read, with no `?group=`: every group of the person's scope at once.                                 |
 
 The admin app has no All groups page: its counterpart waits for the owner's word (`AGENTS.md`).
@@ -43,6 +43,13 @@ The admin app has no All groups page: its counterpart waits for the owner's word
   as held only for no sign-in, the owner's pause, a refusal or failed lead runs.
 - A person in no group, with nothing of no group to see, gets "You belong to no group yet" and
   "Once someone adds you to a group, its accounts and runs show here."
+
+Each account shows its provider when known. The fill shows weekly usage and the tick shows how
+much of the 168 hours before that account’s reset has passed. The difference between the two
+whole percentages says how far ahead or behind it is. Pace changes neither holds nor scheduling.
+The row gives the local reset time with its zone, the countdown and the age of the reading.
+Without a reset it shows usage alone. After 15 minutes, offline, on a saved copy or after a
+failed read, only a known reset remains. At reset the row waits for the new week’s first reading.
 
 Each row is one link. Its name says where it leads, "work, Client A: open Client A's limits" (no
 group: "loose, no group: open limits"), and its hold and number lines describe it

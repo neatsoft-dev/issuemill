@@ -9,7 +9,7 @@ import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
-import type { AccountUsage, GroupLimit, GroupRef } from "@domain/engine"
+import { type AccountUsage, type GroupLimit, type GroupRef, Provider } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
@@ -91,7 +91,7 @@ afterEach(async () => {
   root = null
 })
 
-const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` }, { now: () => Date.now() })
 /** When the device's copy shown in the copy states was taken. */
 const READ_AT = `2026-11-29T07:00:00.000Z`
 
@@ -201,8 +201,121 @@ describe(`AllGroupsScreen`, () => {
     ])
   })
 
+  describe(`weekly usage`, () => {
+    const reading = (hours: number, weekly = 50) => ({
+      usage: { session: 2, weekly, readAt: new Date(Date.now() - 120_000).toISOString() },
+      week: { resetsAt: new Date(Date.now() + hours * 3_600_000).toISOString(), left: 50, pace: 0 },
+    })
+    const read = (data: Partial<AccountUsage>) => ({
+      ...READ,
+      accounts: [account(`work`, CLIENT, data)],
+    })
+
+    it(`compares each subscription once against its own reset and describes the link`, async () => {
+      using _time = new FakeTime(READ_AT)
+      const behind = reading(42)
+      await mount({
+        read: {
+          ...READ,
+          accounts: [
+            account(`one`, CLIENT, { ...behind, provider: Provider.Codex, projects: [`a`, `b`] }),
+            account(`two`, PERSONAL, reading(84, 49.9)),
+            account(`three`, null, reading(126)),
+          ],
+        },
+      })
+      const links = rowLinks()
+      expect(links).toHaveLength(3)
+      expect(clean(links[0])).toContain(`Codex`)
+      expect(clean(links[0])).toContain(`Resets ${formats.exact(behind.week.resetsAt)}`)
+      expect(clean(links[0])).toContain(`in 2 days`)
+      expect(clean(links[0])).toContain(`Updated 2 minutes ago`)
+      for (
+        const [index, elapsed, pace] of [
+          [0, 75, `25 percentage points behind pace`],
+          [1, 50, `On pace`],
+          [2, 25, `25 percentage points ahead of pace`],
+        ] as const
+      ) {
+        const link = links[index]
+        const description = link.getAttribute(`aria-describedby`)!.split(` `).map((id) =>
+          clean(document.getElementById(id))
+        ).join(` `)
+        expect(description).toContain(`50% used`)
+        expect(description).toContain(`${elapsed}% of week elapsed`)
+        expect(description).toContain(pace)
+        expect(link.querySelector(`[role=meter]`)?.getAttribute(`aria-valuenow`)).toBe(`50`)
+        expect(link.querySelector(`[data-marker-tick]`)?.getAttribute(`style`)).toContain(
+          `${elapsed}%`,
+        )
+        expect(link.querySelector(`a,button,[tabindex]`)).toBeNull()
+      }
+    })
+
+    for (const used of [0, 99, 100]) {
+      it(`shows ${used}% usage without a limit warning`, async () => {
+        using _time = new FakeTime(READ_AT)
+        await mount({ read: read(reading(84, used)) })
+        const row = clean(rowLinks()[0])
+        expect(row).toContain(`${used}% used`)
+        expect(row).toContain(`${Math.abs(used - 50)} percentage points`)
+        expect(row).not.toMatch(/Close to the limit|Limit reached/)
+      })
+    }
+
+    it(`keeps fresh usage without inventing a reset`, async () => {
+      using _time = new FakeTime(READ_AT)
+      await mount({ read: read({ usage: reading(42).usage }) })
+      expect(clean(rowLinks()[0])).toContain(`50% used`)
+      expect(clean(rowLinks()[0])).toContain(`Reset time unavailable`)
+      expect(document.querySelector(`[role=meter]`)).toBeNull()
+    })
+
+    for (
+      const state of [
+        { online: false },
+        { readAt: READ_AT },
+        { failure: `unreachable` },
+        { failure: `refused` },
+      ] as const
+    ) {
+      it(`withholds usage for ${JSON.stringify(state)}`, async () => {
+        using _time = new FakeTime(READ_AT)
+        await mount({ read: read(reading(42)), ...state })
+        expect(clean(rowLinks()[0])).toContain(`No recent usage reported`)
+        expect(clean(rowLinks()[0])).not.toContain(`% used`)
+      })
+    }
+
+    it(`keeps a known reset without a reading, including when it ages to 15 minutes`, async () => {
+      using time = new FakeTime(READ_AT)
+      const data = reading(42)
+      await mount({ read: read({ week: data.week }) })
+      expect(clean(rowLinks()[0])).toContain(`No recent usage reported`)
+      expect(clean(rowLinks()[0])).toContain(formats.exact(data.week.resetsAt))
+      await mount({ read: read(data) })
+      await act(() => time.tick(13 * 60_000 - 1))
+      expect(clean(rowLinks()[0])).toContain(`50% used`)
+      await act(() => time.tick(1))
+      expect(clean(rowLinks()[0])).toContain(`No recent usage reported`)
+      expect(clean(rowLinks()[0])).not.toContain(`% used`)
+    })
+
+    it(`retires the old reading at reset and while the expired week remains stored`, async () => {
+      using time = new FakeTime(READ_AT)
+      const data = reading(1 / 120)
+      await mount({ read: read(data) })
+      expect(clean(rowLinks()[0])).toContain(`50% used`)
+      await act(() => time.tick(30_000))
+      expect(clean(rowLinks()[0])).toContain(`Waiting for this week’s first reading`)
+      expect(clean(rowLinks()[0])).not.toContain(`% used`)
+      await mount({ read: read({ week: data.week }) })
+      expect(clean(rowLinks()[0])).toContain(`Waiting for this week’s first reading`)
+    })
+  })
+
   describe(`the decision table`, () => {
-    it(`shows only the today and 7-day lines for a signed-in account under its group's limit`, async () => {
+    it(`shows the today and 7-day lines for a signed-in account under its group's limit`, async () => {
       await mount()
       const row = section(`Client A`)!.querySelector(`[data-e2e="all-groups-row"]`)!
       expect([...row.querySelectorAll(`[data-e2e="limits-account-stats"]`)].map(clean)).toEqual([

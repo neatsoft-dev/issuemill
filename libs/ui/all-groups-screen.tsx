@@ -9,6 +9,7 @@
  * @module
  */
 import type { JSX } from "preact"
+import { useEffect, useReducer } from "preact/hooks"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { useFormat } from "@spy4x/preact-ui/format"
@@ -18,7 +19,15 @@ import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { SettingGroup } from "@spy4x/preact-ui/setting-row"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
-import { type AccountUsage, type GroupLimit, type GroupRef, reachedLimit } from "@domain/engine"
+import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
+import {
+  type AccountUsage,
+  type GroupLimit,
+  type GroupRef,
+  reachedLimit,
+  WEEK_MS,
+} from "@domain/engine"
+import { AccountLabel, AGENT_NAMES } from "./account-label.tsx"
 import { ALL_GROUPS_TEXT as T } from "./all-groups-text.ts"
 import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, SpentToday } from "./engine-parts.tsx"
 import { CursorRowBox, ROW } from "./engine-rows.tsx"
@@ -52,7 +61,7 @@ export interface AllGroupsScreenProps {
   readAt: string | null
   /** Opens Limits with `group` chosen (`null`: an account of no group, Limits as it is). */
   onOpen: (group: string | null) => void
-  /** The clock used for relative pause end times. Default: the device's. */
+  /** Clock for pause ends and weekly usage. Default: the device's. */
   now?: () => Date
   /** Whether single-key shortcuts (`j`, `k`) are on. */
   singleKeys?: boolean
@@ -98,6 +107,9 @@ export function sections(read: AllGroupsRead): Section[] {
   return none.length > 0 ? [...list, { group: null, accounts: none }] : list
 }
 
+// Same freshness boundary as ownUsage on the server, including while the page stays open.
+const FRESH_MS = 15 * 60_000
+
 /** The All groups page; see the module's comment. */
 export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
   const { read, failure, online, readAt, onOpen, singleKeys = true } = props
@@ -112,6 +124,24 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
   // The verdict only over the server's whole answer: never while loading, after a failure,
   // offline, or over the device's copy, whose numbers may be old.
   const live = failure === null && readAt === null && online
+  const now = props.now?.() ?? new Date()
+  const [, tick] = useReducer((value: number) => value + 1, 0)
+  // Refresh relative times every minute, sooner at a reset or when a reading goes stale.
+  useEffect(() => {
+    let delay = Infinity
+    for (const { usage, week } of rows) {
+      const reset = week ? Date.parse(week.resetsAt) - now.getTime() : Infinity
+      if (reset <= 0) continue
+      if (week) delay = Math.min(delay, reset, 60_000)
+      if (live && usage) {
+        const fresh = Date.parse(usage.readAt) + FRESH_MS - now.getTime()
+        if (fresh > 0) delay = Math.min(delay, fresh, 60_000)
+      }
+    }
+    if (delay === Infinity) return
+    const timer = setTimeout(() => tick(undefined), delay)
+    return () => clearTimeout(timer)
+  })
   const verdict = read !== null && live && read.accounts.length > 0 ? heldAccounts(read) : null
   const readError = failure === null ? null : (
     <ReadError message={failure === `refused` ? T.refused : T.error} onRetry={props.onRetry} />
@@ -150,7 +180,8 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
             limits={read.groupLimits}
             first={firsts[i]}
             cursor={cursor}
-            now={props.now ?? (() => new Date())}
+            now={now}
+            live={live}
             onOpen={onOpen}
           />
         ))}
@@ -172,12 +203,13 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
 
 /** One group's section: its spend and hold, then its accounts or how to add the first one. */
 function GroupSection(
-  { section, limits, first, cursor, now, onOpen }: {
+  { section, limits, first, cursor, now, live, onOpen }: {
     section: Section
     limits: readonly GroupLimit[]
     first: number
     cursor: ReturnType<typeof useRowCursor>
-    now: () => Date
+    now: Date
+    live: boolean
     onOpen: (group: string | null) => void
   },
 ): JSX.Element {
@@ -224,6 +256,7 @@ function GroupSection(
                 limits={limits}
                 cursor={cursor.rowProps(first + i)}
                 now={now}
+                live={live}
                 onOpen={() => onOpen(group?.id ?? null)}
               />
             ))}
@@ -234,16 +267,17 @@ function GroupSection(
 }
 
 /**
- * One account as a whole-row link to Limits: its name, any hold (no sign-in, a usage refusal with
+ * One account as a whole-row link to Limits: its name, weekly usage, any hold (no sign-in, a usage refusal with
  * its end) and its today and 7-day lines; no group's rows also say it is offered to no project.
- * The link is named by where it leads; the hold and the lines describe it.
+ * The link is named by where it leads. The comparison, hold and stats describe it.
  */
 function AccountRow(
-  { account, limits, cursor, now, onOpen }: {
+  { account, limits, cursor, now, live, onOpen }: {
     account: AccountUsage
     limits: readonly GroupLimit[]
     cursor: ReturnType<ReturnType<typeof useRowCursor>[`rowProps`]>
-    now: () => Date
+    now: Date
+    live: boolean
     onOpen: () => void
   },
 ): JSX.Element {
@@ -255,6 +289,7 @@ function AccountRow(
     paused !== null ? `${id}-pause` : account.hold === null ? null : `${id}-hold`,
     account.group === null ? `${id}-no-group` : null,
     account.stats ? `${id}-stats` : null,
+    `${id}-week`,
   ].filter(Boolean).join(` `)
   return (
     <CursorRowBox cursor={cursor} e2e="all-groups-row">
@@ -265,9 +300,12 @@ function AccountRow(
         aria-label={account.group
           ? T.rowLabel(account.name, account.group.name)
           : T.rowLabelNoGroup(account.name)}
-        aria-describedby={described || undefined}
+        aria-describedby={described}
       >
-        <span class="font-medium wrap-anywhere" dir="auto">{account.name}</span>
+        <span class="font-medium wrap-anywhere" dir="auto">
+          <AccountLabel name={account.name} agent={account.provider} />
+        </span>
+        <WeeklyUsage account={account} now={now.getTime()} live={live} id={`${id}-week`} />
         {account.signedIn ? null : (
           <span
             id={`${id}-sign-in`}
@@ -291,7 +329,7 @@ function AccountRow(
                   <>
                     {`${L.pausedUntil} `}
                     <time dir="auto" dateTime={paused.until}>
-                      {dayAwareTime(format, paused.until, now())}
+                      {dayAwareTime(format, paused.until, now)}
                     </time>
                     {`: `}
                     <bdi>{paused.reason}</bdi>
@@ -349,5 +387,60 @@ function AccountRow(
           : null}
       </Link>
     </CursorRowBox>
+  )
+}
+
+/** One comparison for the row link. The meter hides its visible numbers from assistive technology. */
+function WeeklyUsage(
+  { account: { usage, week, provider }, now, live, id }: {
+    account: AccountUsage
+    now: number
+    live: boolean
+    id: string
+  },
+): JSX.Element {
+  const format = useFormat()
+  const left = week ? Date.parse(week.resetsAt) - now : null
+  const expired = left !== null && left <= 0
+  const fresh = live && !expired && usage && now - Date.parse(usage.readAt) < FRESH_MS
+    ? usage
+    : null
+  const used = fresh ? Math.round(fresh.weekly) : null
+  const elapsed = left === null ? null : Math.round((1 - left / WEEK_MS) * 100)
+  const reset = week && !expired
+    ? T.resets(format.exact(week.resetsAt), format.relative(week.resetsAt))
+    : null
+  const updated = fresh ? T.updated(format.relative(fresh.readAt)) : null
+  let summary: string = expired ? T.expired : T.missing
+  let meter
+  if (used !== null && elapsed !== null) {
+    const pace = used === elapsed ? L.accountOnPace : T.difference(used - elapsed)
+    const marker = T.elapsed(elapsed)
+    summary = `${T.used(used)} · ${marker} · ${pace}`
+    meter = (
+      <div aria-hidden="true">
+        <UsageMeter
+          label={T.used(used)}
+          used={used}
+          limit={100}
+          format={String}
+          marker={{ at: elapsed, label: marker }}
+          tone="neutral"
+          labels={{ value: () => marker, left: () => pace, near: () => pace, reached: pace }}
+        />
+      </div>
+    )
+  } else if (used !== null) {
+    summary = `${T.used(used)} · ${T.noReset}`
+  }
+  return (
+    <div class="flex min-w-0 flex-col gap-1 text-sm wrap-anywhere" dir="ltr">
+      {meter}
+      <div id={id}>
+        {provider === undefined ? null : <span class="sr-only">{AGENT_NAMES[provider]} ·</span>}
+        <span class={meter ? `sr-only` : undefined}>{summary}</span>
+        <span class="block text-xs text-muted">{[reset, updated].filter(Boolean).join(` · `)}</span>
+      </div>
+    </div>
   )
 }
