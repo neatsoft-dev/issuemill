@@ -345,8 +345,9 @@ curl -s https://hub.docker.com/v2/repositories/antonshubin/template-ci/tags/3 | 
 
 The separate public image `antonshubin/template-ci-tools` contains command-line tools for
 non-browser steps: `check`, `integration`, `backup-restore` and `runtimes` in `ci.yml`, `check` in
-`wip.yml` and `changelog` in `release.yml` run in it, pinned by tag and digest, so no step installs
-packages with `apt-get`. To bump a tool, update [the Dockerfile](../infra/ci/tools.dockerfile),
+`wip.yml`, `changelog` in `release.yml`, `request` in `ready.yml` and `deploy` in `deploy.yml.example`
+run in it, pinned by tag and digest, so no step installs packages with `apt-get`.
+To bump a tool, update [the Dockerfile](../infra/ci/tools.dockerfile),
 including the digest of any changed base image. Keep the build context (`infra/ci`) free of
 application files. After review and merge, tag the exact recipe on main from the repository root:
 

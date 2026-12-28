@@ -131,7 +131,7 @@ steps:
     # head against the target branch the clone fetched and runs only the test files whose imports reach
     # a change (`relatedFlags` in infra/scripts/test.ts), and fails when git cannot. A title
     # edit uses CI_PIPELINE_FILES instead. Other events run them all.
-    image: &tools antonshubin/template-ci-tools:0cac38e202615a573abaf56738208d3d479fd6d8e647c5baf79dd699bd2addcd@sha256:cea4df9136d8eaa5b799b4a5c068f1bccf16271b4667ecca97ac1cff32ceb09e
+    image: &tools antonshubin/template-ci-tools:6df38a6c5800ead9dc27b98d13234dd06276688cf57cb8b81fca4324ebd750db@sha256:fa8b6342141d96f2e7567517da10364771df5c5f539a0d19210ea7c9eb1478ea
     commands:
       - |
           if [ -f linked.txt ]; then

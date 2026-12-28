@@ -207,9 +207,9 @@ export const GROUPS: TestGroup[] = [
     ],
     heavy: true,
   },
-  // The chat image's strip works in a temporary folder and, where it is installed, runs real vips.
+  // Chat image tests use a temporary folder and require real vips in CI.
   {
-    flags: [`--allow-read`, `--allow-write`, `--allow-run=vips,vipsheader`],
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=vips,vipsheader`, `--allow-env=CI`],
     paths: [`libs/server/engine-runs/chat-images-strip.test.ts`],
   },
   // The message and fetch hooks run in a real `sh`, the message one against temporary files.
