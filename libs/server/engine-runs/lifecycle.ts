@@ -629,7 +629,8 @@ export async function supervise(
   if (isolated) {
     const probe = { PATH: env.PATH, ...RUN_LOCALE }
     const version = await deps.exec([`codex`, `--version`], probe, limit())
-    if (!version.success || version.stdout.trim() !== `codex-cli 0.179.0`) {
+    if (!version.success) return await failed(`Codex version check failed`)
+    if (version.stdout.trim() !== `codex-cli 0.179.0`) {
       return await failed(`unsupported Codex batch reader version`)
     }
     const catalog = await deps.exec([`codex`, `debug`, `models`, `--bundled`], probe, limit())
@@ -658,7 +659,8 @@ export async function supervise(
       env,
       limit(),
     )
-    if (!login.success || login.stdout !== `` || login.stderr !== `Logged in using ChatGPT\n`) {
+    if (!login.success) return await failed(`Codex login check failed`)
+    if (login.stdout !== `` || login.stderr !== `Logged in using ChatGPT\n`) {
       return await failed(`Codex batch reviews require a ChatGPT login`)
     }
   }

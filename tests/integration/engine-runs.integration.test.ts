@@ -4216,7 +4216,7 @@ async function withBatchPool(sql: postgres.Sql, test: (w: World) => Promise<void
       })
     }
     expect(env).toEqual({ PATH: `/usr/bin`, ...RUN_LOCALE })
-    const stdout = args[1] === `--version` ? `codex-cli 0.179.0` : JSON.stringify({
+    const stdout = args[1] === `--version` ? `codex-cli 0.179.0\n` : JSON.stringify({
       models: [{
         slug: `gpt-6.3-astra`,
         tool_mode: `code_mode_only`,
@@ -4357,7 +4357,6 @@ Deno.test(`#1854 a metered or uncertain Codex login cannot see the patch or expo
           { code: 0, stdout: ``, stderr: key },
           { code: 0, stdout: key, stderr: chat },
           { code: 0, stdout: ``, stderr: key + chat },
-          { code: 1, stdout: ``, stderr: chat },
           { code: 0, stdout: ``, stderr: `` },
         ]
       ) {
@@ -4377,7 +4376,7 @@ Deno.test(`#1854 a metered or uncertain Codex login cannot see the patch or expo
   )
 })
 
-Deno.test(`#1942 a Codex batch reader that cannot start records why on its run`, async () => {
+Deno.test(`#1942 a Codex batch reader that cannot start records why on its run`, async (t) => {
   await withSchema((sql) =>
     withBatchPool(sql, async (w) => {
       await heldBefore(w, null, 60_000)
@@ -4394,21 +4393,38 @@ Deno.test(`#1942 a Codex batch reader that cannot start records why on its run`,
         })
       }
       /** The probe whose second argument or last one is `probe` answers this instead. */
-      const answering = (probe: string, success: boolean, stdout: string) => {
+      const answering = (probe: string, code: number, stdout: string, stderr = ``) => {
         w.deps.exec = (args, env) =>
           args[1] === probe || args.at(-1) === probe
-            ? Promise.resolve({ success, code: success ? 0 : 1, stdout, stderr: `` })
+            ? Promise.resolve({ success: code === 0, code, stdout, stderr })
             : exec(args, env)
       }
       await recorded(`invalid Codex batch reader`, false)
-      answering(`--version`, true, `unknown`)
+      for (
+        const [probe, reason, stdout, stderr] of [
+          [`--version`, `Codex version check failed`, `codex-cli 0.179.0`, ``],
+          [`status`, `Codex login check failed`, ``, `Logged in using ChatGPT\n`],
+        ]
+      ) {
+        await t.step(`#2720 ${probe} exits 127`, async () => {
+          answering(probe, 127, `private placeholder out`, `private placeholder err`)
+          await recorded(reason)
+        })
+        await t.step(`#2720 ${probe} fails despite valid output`, async () => {
+          answering(probe, 1, stdout, stderr)
+          await recorded(reason)
+        })
+      }
+      answering(`--version`, 0, `unknown`)
       await recorded(`unsupported Codex batch reader version`)
-      answering(`debug`, false, ``)
+      answering(`debug`, 1, ``)
       await recorded(`Codex model catalog unavailable`)
-      answering(`debug`, true, `unknown`)
+      answering(`debug`, 0, `unknown`)
       await recorded(`cannot prepare a tool-free Codex model`)
-      answering(`status`, true, `private placeholder`)
+      answering(`status`, 0, `private placeholder`)
       await recorded(`Codex batch reviews require a ChatGPT login`)
+      expect(w.execs).toEqual([])
+      expect(w.logged).toEqual([])
       expect(JSON.stringify(await runEvents(sql, id))).not.toContain(`private placeholder`)
     })
   )
@@ -4437,7 +4453,7 @@ Deno.test(`each Codex start-up check gets a time limit of its own and the agent 
   )
 })
 
-Deno.test(`a Codex start-up check ended by its 30 second limit fails the run with its reason`, async () => {
+Deno.test(`a Codex start-up check ended by its 30 second limit fails the run with its reason`, async (t) => {
   await withSchema((sql) =>
     withBatchPool(sql, async (w) => {
       await heldBefore(w, null, 60_000)
@@ -4452,9 +4468,9 @@ Deno.test(`a Codex start-up check ended by its 30 second limit fails the run wit
       })
       for (
         const [hung, reason] of [
-          [`--version`, `unsupported Codex batch reader version`],
+          [`--version`, `Codex version check failed`],
           [`--bundled`, `Codex model catalog unavailable`],
-          [`status`, `Codex batch reviews require a ChatGPT login`],
+          [`status`, `Codex login check failed`],
         ]
       ) {
         const id = await started(w, BATCH)
@@ -4468,9 +4484,11 @@ Deno.test(`a Codex start-up check ended by its 30 second limit fails the run wit
               )
             )
             : exec(args, env)
-        expect((await supervise(w.deps, id, { noTools: true })).body).toEqual({
-          success: false,
-          error: reason,
+        await t.step(hung, async () => {
+          expect((await supervise(w.deps, id, { noTools: true })).body).toEqual({
+            success: false,
+            error: reason,
+          })
         })
       }
     })
