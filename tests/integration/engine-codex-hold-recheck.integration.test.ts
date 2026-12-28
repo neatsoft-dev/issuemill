@@ -3,7 +3,7 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { Provider } from "@domain/engine"
 import { holdRecheck, holdStore } from "@server/engine-queue/+lib.ts"
-import type { RateLimitsRead } from "@server/engine-runs/codex-rate-limits.ts"
+import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**

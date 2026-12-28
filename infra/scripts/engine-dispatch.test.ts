@@ -11,7 +11,7 @@ import {
   MEMORY_PLACE,
   OWNER_PLACE,
   WOODPECKER_PLACE,
-} from "../../libs/server/engine-runs/harness.ts"
+} from "../../libs/server/engine-runs/+lib.ts"
 import {
   BEAT_COMMAND,
   loopDeps,

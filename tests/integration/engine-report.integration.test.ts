@@ -31,7 +31,7 @@ import {
   SINCE,
 } from "@server/engine-report/testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "@server/engine-report/testing/golden.ts"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/+lib.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 

@@ -26,7 +26,7 @@ import {
   directionCli,
   directionReads,
 } from "../../libs/server/engine-review/+lib.ts"
-import { start } from "../../libs/server/engine-runs/lifecycle.ts"
+import { start } from "../../libs/server/engine-runs/+lib.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 import { askSignedIn } from "./engine-review.ts"

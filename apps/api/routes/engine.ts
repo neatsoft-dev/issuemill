@@ -40,7 +40,7 @@ import {
 } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine, type Language, type UserRole } from "@domain/identity"
 import type { RunListCursor } from "@server/engine-overview/run-list-cursor.ts"
-import type { ChatImageRefusal } from "@server/engine-runs/chat-images.ts"
+import type { ChatImageRefusal } from "@server/engine-runs/+lib.ts"
 import type { DateRange } from "@spy4x/time/date"
 import type { FormatSettings } from "@spy4x/time/format"
 import type { SignIn } from "@api/services/sign-in.ts"

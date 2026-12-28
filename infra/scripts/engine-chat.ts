@@ -26,10 +26,11 @@ import {
   chatLoop,
   chatPass,
   chatReads,
-} from "../../libs/server/engine-runs/chat-starter.ts"
+  INSTALL_DIR,
+  runTarget,
+  start,
+} from "../../libs/server/engine-runs/+lib.ts"
 import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
-import { runTarget, start } from "../../libs/server/engine-runs/lifecycle.ts"
-import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"

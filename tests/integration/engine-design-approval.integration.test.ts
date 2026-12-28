@@ -15,9 +15,16 @@ import {
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
-import { type EngineDeps, finish, start, supervise } from "@server/engine-runs/lifecycle.ts"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
-import { getRun, runEvents } from "@server/engine-runs/store.ts"
+import {
+  type EngineDeps,
+  finish,
+  getRun,
+  RunEventKind,
+  runEvents,
+  RunStatus,
+  start,
+  supervise,
+} from "@server/engine-runs/+lib.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"

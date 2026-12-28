@@ -5,10 +5,9 @@ import { join } from "@std/path"
 import type postgres from "postgres"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { Provider } from "@domain/engine"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { claudeToolInput, RunEventKind, RunStatus } from "@server/engine-runs/+lib.ts"
 import { agyWorktreeLog } from "@server/engine-runs/testing/agy-stream.ts"
 import { codexAbsoluteLog, codexRelativeLog } from "@server/engine-runs/testing/codex-stream.ts"
-import { claudeToolInput } from "@server/engine-runs/stream.ts"
 import type { Exec } from "./github.ts"
 import {
   type ActiveRun,

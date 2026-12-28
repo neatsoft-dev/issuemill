@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { designRefusal, type DesignState } from "./design-approval.ts"
 
 const STATES: DesignState[] = [`none`, `unanswered`, `approved`, `changes`, `note`]

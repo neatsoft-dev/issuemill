@@ -1,7 +1,6 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { RunStatus } from "@server/engine-runs/run.ts"
-import { closeRun, insertRun } from "@server/engine-runs/store.ts"
+import { closeRun, insertRun, RunStatus } from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 
 /**

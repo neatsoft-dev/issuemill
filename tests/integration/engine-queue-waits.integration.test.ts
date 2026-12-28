@@ -4,7 +4,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { QueueStatus } from "@server/engine-queue/+lib.ts"
 import { aliasMap, canonOf } from "@server/engine-queue/aliases.ts"
 import { readOwnerList, readWorkers, repeatedWaits } from "@server/engine-queue/waits.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { NOW, SHOP, withSchema } from "./engine-queue-fixture.ts"
 
 /** What the waiting rule reads from Postgres (docs/queue-waits.md, "What a waiting issue waits for"). */

@@ -1,8 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { type Outcome, RunStatus, type StartInput } from "@server/engine-runs/+lib.ts"
 import {
   cleanSummary,
   digestSummary,

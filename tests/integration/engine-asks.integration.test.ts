@@ -3,10 +3,16 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { askCli, pushDueAsks, QUESTION_MAX, recordAsk } from "@server/engine-asks/+lib.ts"
-import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
+import {
+  type EngineDeps,
+  finish,
+  getRun,
+  RunEventKind,
+  runEvents,
+  runFiles,
+  start,
+} from "@server/engine-runs/+lib.ts"
 import { RunMode } from "@domain/engine"
-import { RunEventKind, runFiles } from "@server/engine-runs/run.ts"
-import { getRun, runEvents } from "@server/engine-runs/store.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { ANSWER, resultLine } from "@server/engine-runs/testing/sample.ts"

@@ -8,7 +8,7 @@ import { createOutboxProcessor, OUTBOX_LANES, startRepeatingJobs } from "@server
 import type { OutboxKindFilter } from "@spy4x/server/outbox"
 import { TelegramClient } from "@spy4x/integrations/telegram"
 import { readTelegramSetup } from "@server/telegram/setup.ts"
-import { sweepChatImages } from "@server/engine-runs/chat-images.ts"
+import { sweepChatImages } from "@server/engine-runs/+lib.ts"
 import { readWebPushService } from "@server/push/web-push-service.ts"
 import { createPushTokenStore } from "@server/push/push-token-store.ts"
 import { vapidKeysPath } from "../api/services/config-env.ts"

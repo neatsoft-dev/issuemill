@@ -41,7 +41,7 @@ import {
   readRunScope,
   readTokenScope,
 } from "@server/engine-settings/groups.ts"
-import { readRunTextScope } from "@server/engine-runs/run-text.ts"
+import { readRunTextScope } from "@server/engine-runs/+lib.ts"
 import { cutQueueItem, cutRow, issueScope, projectScope } from "./project-scope.ts"
 import { readProjectNames } from "./projects.ts"
 import { cutRunDetail, cutRunRow } from "./cut-run.ts"

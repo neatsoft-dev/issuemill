@@ -2,7 +2,7 @@ import type postgres from "postgres"
 import { type EngineProjectList, projectOf } from "@domain/engine"
 import { codeProject } from "@server/engine-settings/install.ts"
 import { liveProjects, readActivePause } from "@server/engine-queue/+lib.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import {
   type GroupScope,
   inScope,

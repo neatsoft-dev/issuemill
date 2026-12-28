@@ -1,7 +1,7 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
-import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
+import { fillInstall } from "../../libs/server/engine-runs/+lib.ts"
 import { linkGitHub, PERMISSIONS } from "./engine-agent-run.ts"
 
 Deno.test(`agent-run link authenticates every gh call without inheriting database settings`, async () => {

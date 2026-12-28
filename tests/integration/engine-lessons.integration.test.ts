@@ -15,14 +15,19 @@ import {
 import { main as retroCli, retroReads } from "@server/engine-lessons/retro.ts"
 import { ensureRetroRole, RETRO_ROLE, RETRO_TABLES } from "@server/engine-lessons/retro-role.ts"
 import { leadBriefText, RedAct, redHeads } from "@server/engine-queue/+lib.ts"
-import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
+import {
+  type EngineDeps,
+  finish,
+  INSTALL_DIR,
+  runFiles,
+  RunStatus,
+  start,
+} from "@server/engine-runs/+lib.ts"
 import { DEFAULT_ACCOUNT, limitHold, RunMode } from "@domain/engine"
-import { runFiles, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
-import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
 import { accountInGroup, ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
 import { HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import { migratedSchema } from "./migrated-schema.ts"

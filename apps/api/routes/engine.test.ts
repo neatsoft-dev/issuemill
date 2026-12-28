@@ -52,7 +52,7 @@ import {
   RUNS_QUERY_INVALID,
   SPEND_RANGE_INVALID,
 } from "./engine.ts"
-import type { ChatImageRefusal } from "@server/engine-runs/chat-images.ts"
+import type { ChatImageRefusal } from "@server/engine-runs/+lib.ts"
 import type { DictationOutcome } from "../features/engine/dictation.ts"
 import { apiError } from "../_testing/api-error.ts"
 import { createRunListCursor } from "@server/engine-overview/run-list-cursor.ts"

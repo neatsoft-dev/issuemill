@@ -14,7 +14,7 @@ import { applyReviewAnswers, readyReviewAnswers } from "@server/engine-queue/rev
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { checkWaiting } from "@server/engine-waiting/waiting.ts"
 import { onAccount } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"

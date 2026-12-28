@@ -26,7 +26,7 @@ import {
   STALE_PATH,
 } from "@server/engine-import/testing/fixture.ts"
 import { OLD_ROWS } from "@server/engine-import/testing/old-rows.ts"
-import { callCost } from "@server/engine-runs/cost.ts"
+import { callCost } from "@server/engine-runs/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**

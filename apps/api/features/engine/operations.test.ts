@@ -22,7 +22,7 @@ import {
 } from "@domain/engine"
 import { canSteerEngine, UserMFAStatus, UserRole } from "@domain/identity"
 import { ApiTokenError } from "@domain/api-tokens"
-import type { ChatQuestion } from "@server/engine-runs/chat-request.ts"
+import type { ChatQuestion } from "@server/engine-runs/+lib.ts"
 import { buildAuthData } from "../../_testing/fake-auth.ts"
 import { apiError } from "../../_testing/api-error.ts"
 import { fakeEngineDependencies, noKeptPages } from "../../_testing/fake-engine-dependencies.ts"

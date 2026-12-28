@@ -13,8 +13,7 @@ import {
   weeklyPace,
 } from "@domain/engine"
 import { QueueStatus, USAGE_MAX_AGE_MS } from "@server/engine-queue/+lib.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
-import { insertRun } from "@server/engine-runs/store.ts"
+import { insertRun, RunStatus } from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import {
   RUN_ID,

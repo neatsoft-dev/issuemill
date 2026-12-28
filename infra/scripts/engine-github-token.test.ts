@@ -1,7 +1,7 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
-import { KEPT_ENV } from "../../libs/server/engine-runs/run.ts"
+import { KEPT_ENV } from "../../libs/server/engine-runs/+lib.ts"
 
 /** The token file every unit that runs `gh` reads; docs/homelab-engine-jobs.md says how to write it. */
 const TOKEN_FILE = `%h/.config/issuemill/github.env`

@@ -6,7 +6,7 @@
  */
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { answerStatus } from "@server/engine-runs/final-status.ts"
-import type { EngineDeps } from "@server/engine-runs/lifecycle.ts"
+import type { EngineDeps } from "@server/engine-runs/+lib.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { addEvent, getRun } from "@server/engine-runs/store.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"

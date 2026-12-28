@@ -11,7 +11,7 @@ import {
   tick,
   tickCli as main,
 } from "@server/engine-queue/+lib.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { checkWaiting, REASONS, WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"

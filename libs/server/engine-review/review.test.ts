@@ -1,9 +1,13 @@
 import "@server/engine-settings/testing.ts"
-import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
+import {
+  fetchHookCommand,
+  INSTALL_DIR,
+  type Outcome,
+  type StartInput,
+} from "@server/engine-runs/+lib.ts"
 import { expect } from "@std/expect"
 import { dirname } from "@std/path"
 import { AGE_KEY, RunMode } from "@domain/engine"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { OLD_ENGINE_UNIT } from "@server/engine-queue/+lib.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import {
@@ -18,7 +22,6 @@ import {
   type ReviewDeps,
   SIGNALS_BRIEF,
 } from "./review.ts"
-import { fetchHookCommand } from "@server/engine-runs/claude-args.ts"
 import { reviewDeployTests } from "./deploy.testing.ts"
 
 const HOME = `/home/owner`

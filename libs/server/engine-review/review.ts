@@ -23,12 +23,17 @@ import { DEPLOY_MARKER_MAX_MS, guard, readOwnPause } from "@server/engine-queue/
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { checkoutOf, ownerRepo } from "@server/engine-settings/install.ts"
-import { INSTALL_DIR, runProject } from "@server/engine-runs/harness.ts"
+import {
+  fetchHooks,
+  INSTALL_DIR,
+  type Outcome,
+  READ_RUN_REFUSED,
+  runProject,
+  RunStatus,
+  type StartInput,
+} from "@server/engine-runs/+lib.ts"
 import { retroStop } from "@server/engine-lessons/retro.ts"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
-import { fetchHooks, READ_RUN_REFUSED } from "@server/engine-runs/claude-args.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 
 /** The brief a Seed product ships for its agent, relative to its checkout. */

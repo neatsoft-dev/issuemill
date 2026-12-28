@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readAccountUsage } from "@server/engine-overview/accounts.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { accountInGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 

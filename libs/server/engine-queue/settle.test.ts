@@ -1,7 +1,7 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
-import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { RunStatus, STATUS_NAMES } from "@server/engine-runs/+lib.ts"
 import { QueueStatus } from "./queue.ts"
 import { RUN_WAITS_MAX, TEXT_MAX } from "./refs.ts"
 import {

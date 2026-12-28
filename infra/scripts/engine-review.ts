@@ -30,7 +30,13 @@ import {
   SITE_HOST_KEY,
 } from "../../libs/server/engine-review/+lib.ts"
 import { parseEnvValues } from "./env-file.ts"
-import { ghShimEnv, start } from "../../libs/server/engine-runs/lifecycle.ts"
+import {
+  claudeAgent,
+  ghShimEnv,
+  runProject,
+  type SignInReading,
+  start,
+} from "../../libs/server/engine-runs/+lib.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
@@ -38,10 +44,7 @@ import { claudeCommand, noSignIn } from "../../libs/domain/engine/account.ts"
 import { Provider, runPlacement } from "../../libs/domain/engine/provider.ts"
 import { RunMode } from "../../libs/domain/engine/run-mode.ts"
 import { readAccountProvider } from "../../libs/server/engine-settings/account.ts"
-import { claudeAgent } from "../../libs/server/engine-runs/agent.ts"
-import type { SignInReading } from "../../libs/server/engine-runs/account-token.ts"
 import { readRunAccount, type RunAccount } from "../../libs/server/engine-settings/groups.ts"
-import { runProject } from "../../libs/server/engine-runs/harness.ts"
 import type postgres from "postgres"
 
 /** The `engine:review` task's permissions; `engine-review.test.ts` holds the task to them. */

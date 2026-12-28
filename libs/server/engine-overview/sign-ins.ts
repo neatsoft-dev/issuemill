@@ -5,7 +5,7 @@
  */
 import type postgres from "postgres"
 import type { SignInHold } from "@domain/engine"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import {
   type GroupScope,
   inScope,

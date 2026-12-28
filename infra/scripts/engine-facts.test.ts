@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { parseFacts } from "../../libs/server/engine-queue/+lib.ts"
-import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
+import { fillInstall } from "../../libs/server/engine-runs/+lib.ts"
 import { FACT_ENV_NAMES, factEnv, PERMISSIONS } from "./engine-facts.ts"
 
 Deno.test(`a double-quoted search for a word in escaped backticks finds its line`, async () => {

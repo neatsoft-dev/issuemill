@@ -21,10 +21,9 @@ import {
   registeredProjects,
   repoAliases,
 } from "@server/engine-queue/+lib.ts"
-import { runProject } from "@server/engine-runs/harness.ts"
+import { runProject, type StartInput } from "@server/engine-runs/+lib.ts"
 import { checkoutOf, install, isOwnRef } from "@server/engine-settings/install.ts"
 import { memoryDir } from "@server/engine-report/+lib.ts"
-import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import {
   type CommandAnswer,
   costSince,

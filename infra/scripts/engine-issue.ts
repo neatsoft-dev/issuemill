@@ -20,7 +20,7 @@ import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { scrubbedRun } from "../../libs/server/engine-queue/+lib.ts"
 import { gitleaksScan, type SecretScan } from "../../libs/server/engine-pushes/+lib.ts"
 import { type IssueCliDeps, main as issueCli } from "../../libs/server/engine-lessons/issue.ts"
-import { readBounded } from "../../libs/server/engine-runs/files.ts"
+import { readBounded } from "../../libs/server/engine-runs/+lib.ts"
 
 /**
  * The task reads install settings, reaches no network and writes only the scan under /tmp.

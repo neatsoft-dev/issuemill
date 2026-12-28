@@ -3,8 +3,13 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { reviewDeployTests } from "./deploy.testing.ts"
 import { RunMode } from "@domain/engine"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import { claudeArgs, filingHookCommand, READ_RUN_REFUSED } from "@server/engine-runs/claude-args.ts"
+import {
+  claudeArgs,
+  filingHookCommand,
+  type Outcome,
+  READ_RUN_REFUSED,
+  type StartInput,
+} from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { type CommandAnswer, pushCommand, REVIEW_READ_ALLOW } from "./review.ts"

@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { PushKind } from "@server/engine-pushes/+lib.ts"
-import { RunEventKind } from "@server/engine-runs/run.ts"
+import { RunEventKind } from "@server/engine-runs/+lib.ts"
 import {
   leadingEvents,
   MAX_EVENTS_TEXT,

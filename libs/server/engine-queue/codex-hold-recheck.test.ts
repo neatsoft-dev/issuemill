@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import type { RateLimitsRead } from "@server/engine-runs/codex-rate-limits.ts"
+import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
 import {
   type HeldAccount,
   HOLD_RECHECK_EVERY_MS,

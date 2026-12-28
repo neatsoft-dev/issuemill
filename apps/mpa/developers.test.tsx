@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { MEMORY_MAX, runtimeMaxSec, TASKS_MAX } from "@server/engine-runs/systemd-runner.ts"
+import { MEMORY_MAX, runtimeMaxSec, TASKS_MAX } from "@server/engine-runs/+lib.ts"
 import { LEAD_DEADLINE_SEC } from "@server/engine-queue/+lib.ts"
 import Developers, { DEVELOPERS_PATH } from "./routes/[[lang]]/developers.tsx"
 import { contactPath } from "./contact-path.ts"

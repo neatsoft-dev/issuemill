@@ -17,7 +17,7 @@ import {
   lessonLines,
 } from "@server/engine-lessons/lessons.ts"
 import { BRIEF_MAX_BYTES } from "@server/engine-runs/flags.ts"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import type { Outcome, StartInput } from "@server/engine-runs/+lib.ts"
 import type { IssueThread } from "./github.ts"
 import type { LoadSignals } from "./load-hold.ts"
 import type { launchClaims } from "./launches.ts"

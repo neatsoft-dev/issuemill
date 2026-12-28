@@ -12,7 +12,7 @@ import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { ApiTokenAccess } from "@domain/api-tokens"
 import { AuthAuditEventType, UserRole } from "@domain/identity"
-import { insertRun } from "@server/engine-runs/store.ts"
+import { insertRun } from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
 import {

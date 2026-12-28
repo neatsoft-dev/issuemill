@@ -13,7 +13,7 @@ import {
   keepChatImage,
   readChatImage,
   sweepChatImages,
-} from "@server/engine-runs/chat-images.ts"
+} from "@server/engine-runs/+lib.ts"
 import { insertUser, withSchema } from "./group-team.ts"
 
 /**

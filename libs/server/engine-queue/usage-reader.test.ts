@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { type OfferedAccount, Provider } from "@domain/engine"
-import type { UsageReading } from "@server/engine-runs/usage.ts"
+import type { UsageReading } from "@server/engine-runs/+lib.ts"
 import { dispatch } from "./dispatcher.ts"
 import { DiagnosticError } from "./failure.ts"
 import {

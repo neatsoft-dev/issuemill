@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { fromFileUrl, join } from "@std/path"
-import { GH_SHIM_DIR } from "../../libs/server/engine-runs/lifecycle.ts"
+import { GH_SHIM_DIR } from "../../libs/server/engine-runs/+lib.ts"
 
 const SHIM = fromFileUrl(new URL(`../bin/gh`, import.meta.url))
 const FILE = `GH_TOKEN=file-token\n`

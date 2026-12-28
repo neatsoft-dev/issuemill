@@ -2,18 +2,29 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { ChatContext, DEFAULT_ACCOUNT, Provider, RunMode } from "@domain/engine"
-import { INSTALL_DIR, runProject } from "@server/engine-runs/harness.ts"
-import { runTarget } from "@server/engine-runs/lifecycle.ts"
+import {
+  addEvent,
+  type ChatDeps,
+  chatPass,
+  chatReads,
+  closeRun,
+  getRun,
+  insertRun,
+  INSTALL_DIR,
+  type Outcome,
+  RunEventKind,
+  runEvents,
+  runProject,
+  RunStatus,
+  runTarget,
+  type StartInput,
+} from "@server/engine-runs/+lib.ts"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
-import { type ChatDeps, chatPass, chatReads } from "@server/engine-runs/chat-starter.ts"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
-import { addEvent, closeRun, getRun, insertRun, runEvents } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { UserRole } from "@domain/identity"
 import {

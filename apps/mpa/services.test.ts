@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { MEMORY_MAX } from "@server/engine-runs/systemd-runner.ts"
+import { MEMORY_MAX } from "@server/engine-runs/+lib.ts"
 import { serviceHandlers } from "./routes/[[lang]]/services/[slug].tsx"
 import {
   PRICES,

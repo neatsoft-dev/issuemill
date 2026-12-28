@@ -8,10 +8,9 @@ import {
   RETRO_COMMANDS,
   RETRO_TEMPLATE,
 } from "../../libs/server/engine-lessons/retro.ts"
-import { SECRET_READS } from "../../libs/server/engine-runs/claude-args.ts"
+import { fillInstall, SECRET_READS } from "../../libs/server/engine-runs/+lib.ts"
 import { retroBrief } from "../../libs/server/engine-lessons/brief.ts"
 import { type IssueCliDeps, main as issueCli } from "../../libs/server/engine-lessons/issue.ts"
-import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { LESSON_KINDS } from "../../libs/server/engine-lessons/lessons.ts"
 import { KINDS } from "../../libs/server/engine-lessons/testing/facts.ts"
 

@@ -8,7 +8,7 @@
 import type postgres from "postgres"
 import { holdRefilled, LIMIT_HOLD_MS, Provider } from "@domain/engine"
 import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
-import type { RateLimitsRead } from "@server/engine-runs/codex-rate-limits.ts"
+import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
 import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
 import { DiagnosticError, failureCategory } from "./failure.ts"
 

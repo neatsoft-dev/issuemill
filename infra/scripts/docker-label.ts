@@ -14,7 +14,7 @@ import {
   runtimeFileSystem,
   workingDirectory,
 } from "@spy4x/platform/server"
-import { rewrite, shellQuote } from "../../libs/server/engine-runs/docker-label.ts"
+import { rewrite, shellQuote } from "../../libs/server/engine-runs/+lib.ts"
 
 /** Prints the rewritten arguments; answers the exit code. */
 export async function main(): Promise<number> {

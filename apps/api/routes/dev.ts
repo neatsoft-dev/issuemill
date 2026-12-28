@@ -11,7 +11,7 @@ import { AccountName, ProjectName, RepositoryName, RunMode } from "@domain/engin
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { causeKey } from "@server/engine-queue/+lib.ts"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/+lib.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type } from "arktype"

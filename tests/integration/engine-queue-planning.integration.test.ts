@@ -31,7 +31,7 @@ import {
   type TickResult,
   unreadClosing,
 } from "@server/engine-queue/+lib.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"

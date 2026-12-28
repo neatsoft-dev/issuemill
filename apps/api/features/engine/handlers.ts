@@ -38,12 +38,12 @@ import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
 import type { AnswerActor, AnswerOutcome, UndoOutcome } from "@server/engine-asks/+lib.ts"
 import type {
+  AskStopOutcome,
   ChatQuestion,
   RetryChatOutcome,
   SendChatOutcome,
-} from "@server/engine-runs/chat-request.ts"
-import type { SendMessageOutcome } from "@server/engine-runs/message-request.ts"
-import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
+  SendMessageOutcome,
+} from "@server/engine-runs/+lib.ts"
 import type { SetAccountOutcome } from "@server/engine-settings/account.ts"
 import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"

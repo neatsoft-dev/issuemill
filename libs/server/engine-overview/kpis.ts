@@ -1,7 +1,7 @@
 import type postgres from "postgres"
 import { zonedDateTime } from "@spy4x/time/tz"
 import { type EngineKpis, FAILED_STATUSES } from "@domain/engine"
-import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { RunStatus, STATUS_NAMES } from "@server/engine-runs/+lib.ts"
 import { codeProject, engineTimeZone } from "@server/engine-settings/install.ts"
 import { localDayBounds, localDays } from "./days.ts"
 import { readNewRunFacts, readRunFacts, type RunFact } from "./runs.ts"

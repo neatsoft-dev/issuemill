@@ -31,7 +31,7 @@ import { HELD_DAYS } from "@server/engine-queue/testing/held-passes.ts"
 import { NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
-import { saveUsage } from "@server/engine-runs/usage.ts"
+import { saveUsage } from "@server/engine-runs/+lib.ts"
 import { onAccount } from "./engine-groups.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import {

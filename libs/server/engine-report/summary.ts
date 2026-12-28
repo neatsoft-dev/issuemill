@@ -7,7 +7,7 @@
  * @module
  */
 import { RunMode } from "@domain/engine"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import type { Outcome, StartInput } from "@server/engine-runs/+lib.ts"
 import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { type Digest, FAILED } from "./digest.ts"
 

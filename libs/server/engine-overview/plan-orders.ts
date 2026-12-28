@@ -1,7 +1,7 @@
 import type postgres from "postgres"
 import { type PlanOrder, projectOf, RunMode } from "@domain/engine"
 import { PLAN_NAME_PREFIX } from "@server/engine-queue/+lib.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 
 /** The most issues one planning order carries to the page. */
 export const PLAN_ORDER_MAX = 200
