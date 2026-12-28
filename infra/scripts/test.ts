@@ -1141,19 +1141,23 @@ const VALUE_FLAGS = new Set([
 /**
  * Splits a task's arguments into the flags for `deno test` and the paths to run. An argument that
  * starts with `-` is a flag, and so is the value after a flag in `VALUE_FLAGS`, so
- * `--filter "held"` never counts as a path.
+ * `--filter "held"` never counts as a path and `--filter --no-run` is a real run.
  */
-export function splitArgs(args: string[]): { flags: string[]; paths: string[] } {
+export function splitArgs(args: string[]): { flags: string[]; paths: string[]; dryRun: boolean } {
   const flags: string[] = []
   const paths: string[] = []
+  let dryRun = false
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]
     if (!arg.startsWith(`-`)) paths.push(arg)
     else if (VALUE_FLAGS.has(arg) && index + 1 < args.length) {
       flags.push(arg, args[++index])
-    } else flags.push(arg)
+    } else {
+      if (arg === `--no-run`) dryRun = true
+      flags.push(arg)
+    }
   }
-  return { flags, paths }
+  return { flags, paths, dryRun }
 }
 
 /**

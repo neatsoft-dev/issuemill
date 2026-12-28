@@ -44,8 +44,7 @@ export function integrationArgs(args: string[], related: string[] = []): string[
 }
 
 if (import.meta.main) {
-  const { flags, paths } = splitArgs(Deno.args)
-  const dryRun = flags.includes(`--no-run`)
+  const { paths, dryRun } = splitArgs(Deno.args)
   const { flags: related, note } = paths.length ? { flags: [], note: `` } : await relatedFlags()
   if (dryRun) console.log(`test:integration: dry run (--no-run)`)
   else if (note) console.log(`test:integration: ${note}`)
