@@ -289,6 +289,16 @@ for (const [versions, next] of corrections) {
     }))
 }
 
+Deno.test(`a computed patch exceeding nine digits fails before saving the version or pushing`, () =>
+  onRig(async (r) => {
+    r.state.jsr = answer(`{"latest":"1.4.2","versions":{"1.4.999999999":{}}}`)
+    await r.open()
+    expect(r.state.saved).toEqual({
+      failed: `the queued step stopped: the next version is no x.y.z`,
+    })
+    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+  }))
+
 Deno.test(`a malformed JSR versions map waits before saving a number or running git`, () =>
   onRig(async (r) => {
     for (const versions of [[], null, `bad`]) {
@@ -371,13 +381,42 @@ Deno.test(`a JSR that gives no latest version for 2 hours fails the release`, as
   }
 })
 
-Deno.test(`a saved version is used without asking JSR`, async () => {
+Deno.test(`a saved version yanked before the push is replaced with the next unused patch`, () =>
+  onRig(async (r) => {
+    r.state.jsr = answer(`{"latest":"1.2.5","versions":{"1.2.6":{"yanked":true}}}`)
+    await r.open({ version: `1.2.6` })
+    expect(r.state.saved.version).toBe(`1.2.7`)
+    expect(await r.tip(`release/v1.2.6`)).toBeNull()
+    expect(await r.tip(`release/v1.2.7`)).toBe(r.state.saved.head)
+    expect(r.gh.createdPulls[0].title).toBe(`chore: release 1.2.7`)
+  }))
+
+Deno.test(`a saved version equal to latest is replaced even without a version map`, () =>
+  onRig(async (r) => {
+    await r.open({ version: `1.4.2` })
+    expect(r.state.saved.version).toBe(`1.4.3`)
+    expect(await r.tip(`release/v1.4.3`)).toBe(r.state.saved.head)
+  }))
+
+Deno.test(`a saved version waits before a fresh push when JSR cannot be read`, async () => {
+  for (const jsr of [answer(`down`, 503), answer(`{"latest":"1.4.2","versions":[]}`)]) {
+    await onRig(async (r) => {
+      r.state.jsr = jsr
+      await r.open({ version: `1.4.3` })
+      expect(r.state.saved).toEqual({ clock: `` })
+      expect(await r.tip(`release/v1.4.3`)).toBeNull()
+      expect(r.gh.createdPulls).toEqual([])
+    })
+  }
+})
+
+Deno.test(`a saved version that is still free is checked and kept even above the next patch`, async () => {
   const r = await rig()
   try {
     expect(await r.open({ version: `3.0.0` })).toEqual([
       `release of ${REPO} 3.0.0: opened ${REPO}#1`,
     ])
-    expect(r.state.log.some((line) => line.startsWith(`fetch`))).toBe(false)
+    expect(r.state.log.filter((line) => line.startsWith(`fetch`))).toHaveLength(1)
     expect(r.state.saved.version).toBeUndefined()
     expect(await r.tip(`release/v3.0.0`)).toMatch(/^[0-9a-f]{40}$/)
     // The published check ran on the pass that saved the version, so this one reads no GitHub.
@@ -491,11 +530,13 @@ Deno.test(`a published release that left queued meanwhile settles nothing`, asyn
 Deno.test(`a rerun after a crash between the push and the head's save adopts the branch tip and pushes nothing`, async () => {
   const r = await rig()
   try {
+    r.state.jsr = answer(`down`, 503)
     const head = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
     expect(await r.open({ version: `1.4.3` })).toEqual([
       `release of ${REPO} 1.4.3: opened ${REPO}#1`,
     ])
     expect(r.state.saved).toEqual({ head, opened: `${REPO}#1 ${head}` })
+    expect(r.state.log.some((line) => line.startsWith(`fetch`))).toBe(false)
     expect(r.state.log.some((line) => line.includes(` commit `) || line.includes(` push `)))
       .toBe(false)
     expect(await r.tip(`release/v1.4.3`)).toBe(head)
@@ -638,6 +679,16 @@ Deno.test(`a closed PR at the saved head fails the release instead of being adop
     await r.cleanup()
   }
 })
+
+Deno.test(`a saved version abandoned by a closed PR is rechecked before a fresh push`, () =>
+  onRig(async (r) => {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(7, old, `CLOSED`)])
+    r.state.jsr = answer(`{"latest":"1.4.2","versions":{"1.4.3":{}}}`)
+    await r.open({ version: `1.4.3` })
+    expect(r.state.saved.version).toBe(`1.4.4`)
+    expect(await r.tip(`release/v1.4.4`)).toBe(r.state.saved.head)
+  }))
 
 Deno.test(`a release branch left by a closed PR is deleted and the version bumped afresh`, async () => {
   const r = await rig()
@@ -1216,6 +1267,14 @@ Deno.test(`an open bump PR of the version on another branch is followed, with no
     expect(r.gh.createdPulls).toEqual([])
   }))
 
+Deno.test(`a saved version follows a matching PR without asking JSR or pushing`, () =>
+  withOpen([titled()], async (r) => {
+    r.state.jsr = answer(`down`, 503)
+    expect(await r.open({ version: `1.4.3` })).toEqual(follows(7))
+    expect(r.state.log).toEqual([`save opened ${REPO}#7 ${`b`.repeat(40)}`])
+    expect(r.gh.createdPulls).toEqual([])
+  }))
+
 Deno.test(`a [WIP] bump PR of the version is followed`, () =>
   withOpen([titled({ title: `[WIP] chore: release 1.4.3` })], async (r) => {
     expect(await r.open()).toEqual(follows(7))
@@ -1378,7 +1437,7 @@ Deno.test(`a saved version below a waiting level is computed and saved again bef
     expect(await r.tip(`release/v1.4.3`)).toBeNull()
   }))
 
-Deno.test(`a saved version no waiting level exceeds, or already pushed, is kept without asking JSR`, async () => {
+Deno.test(`a saved version no waiting level exceeds is checked only until its head is saved`, async () => {
   const cases: [string, string | null, Level][] = [
     [`1.4.3`, null, `patch`],
     [`1.5.0`, null, `minor`],
@@ -1389,7 +1448,7 @@ Deno.test(`a saved version no waiting level exceeds, or already pushed, is kept 
     await onRig(async (r) => {
       await r.open({ version, head, others: [r.waiting(level, 6)] })
       expect(r.state.saved.version).toBeUndefined()
-      expect(r.state.log.filter((line) => line.startsWith(`fetch`))).toEqual([])
+      expect(r.state.log.filter((line) => line.startsWith(`fetch`))).toHaveLength(head ? 0 : 1)
       expect(r.viewed()).toEqual([])
     })
   }

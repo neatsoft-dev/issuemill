@@ -501,15 +501,14 @@ export async function isPureBump(
  * deleted and bumped afresh. A tip with no merged pull request is adopted only when it is exactly
  * what the bump makes ({@link isPureBump}), since a session can push to the branch too; else the
  * release fails. Another subject stops the bump: the tick never overwrites a branch it did not
- * push. Else the recipe's bump runs at `origin/main`, its change is committed and pushed, never
- * forced. `null` when the pull requests of an existing branch cannot be listed.
+ * push. Returns `null` when the pull requests cannot be listed and `undefined` for a fresh bump.
  */
 async function pushedHead(
   ports: BumpPorts,
   r: QueuedRelease,
   version: string,
   branch: string,
-): Promise<string | null> {
+): Promise<string | null | undefined> {
   const { scratch, github } = ports
   const steps = stepsOf(scratch.run)
   const tip = await branchTip(steps, r.repo, branch)
@@ -547,6 +546,12 @@ async function pushedHead(
     }
     await deleteReleaseBranch(scratch, r.repo, version, head)
   }
+}
+
+/** Runs the bump on fresh main and pushes it without force. */
+async function pushBump(scratch: BumpPorts[`scratch`], r: QueuedRelease, version: string) {
+  const steps = stepsOf(scratch.run)
+  const ref = `refs/ringmaster-next/release/${r.id}`
   const spec = {
     repo: r.repo,
     fetch: [`+refs/heads/main:${ref}`],
@@ -559,8 +564,8 @@ async function pushedHead(
     const status = await steps.step(`reading the bump's changes`, tree.git(`status`, `--porcelain`))
     if (!status.trim()) throw new StepStop(`the bump changed no file`)
     await steps.step(`staging the bump`, tree.git(`add`, `-A`))
-    await steps.step(`committing the bump`, tree.git(`commit`, `-m`, subject))
-    await pushHead(scratch, steps, tree, branch, `pushing the bump`)
+    await steps.step(`committing the bump`, tree.git(`commit`, `-m`, bumpSubject(version)))
+    await pushHead(scratch, steps, tree, releaseBranch(version), `pushing the bump`)
     return await commitOf(steps, tree)
   })
 }
@@ -570,8 +575,8 @@ async function pushedHead(
  * when the latest published version already holds its fix ({@link shippedIn}), and answers what
  * happened, in lines. The highest used number is raised by `r`'s level or the highest level of
  * {@link QueuedRelease.others} above it whose fix latest does not hold yet. A saved version with no
- * head is computed again when a waiting row's level is above the one it stands for, since the retry
- * bumps `main` afresh, and saved only when it changed. An open bump PR of the same version on
+ * head is computed again before a fresh push if already used or too low for a waiting level.
+ * It is saved only when it changed. An open bump PR of the same version on
  * another branch is followed: the row moves to `bump-pr` with it, and no second one opens. Never
  * throws: a JSR, merge commit, compare or pull request list it cannot read is a wait, which fails
  * the row past `PENDING_MS`; a branch the tick did not push or a malformed saved version fails it
@@ -591,15 +596,49 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
   if (stopped !== null) return held(r.version, stopped)
   try {
     checkRepo(r.repo)
+    const unlisted = (version: string) => {
+      const why = `could not list its pull requests`
+      return wait(why, `release of ${r.repo} ${version}: ${why}`)
+    }
+    /** Follows the oldest open bump PR of this version on another branch, or `null` with none. */
+    const follow = async (version: string) => {
+      let titled
+      try {
+        titled = await github.openPullsTitled(r.repo, bumpSubject(version))
+      } catch {
+        return await unlisted(version)
+      }
+      const other = titled.find((pull) => pull.headRefName !== releaseBranch(version))
+      if (!other) return null
+      const pr = `${r.repo}#${other.number}`
+      if (!await saves.opened(r.id, pr, other.headRefOid)) return moved
+      return [`release of ${r.repo} ${version}: follows ${pr}`]
+    }
+    const recover = async (version: string) => {
+      const followed = await follow(version)
+      if (followed) return followed
+      const head = await pushedHead(ports, r, version, releaseBranch(version))
+      return head === null ? await unlisted(version) : head
+    }
     let version = r.version
+    if (version !== null && !VERSION.test(version)) {
+      throw new FinalStop(`the saved version is no x.y.z`)
+    }
+    let recovered: string | undefined
     // A retry with no pushed head cuts from `main` again, which now holds every waiting fix.
-    if (version !== null && r.head === null && VERSION.test(version)) {
+    if (version !== null && r.head === null) {
       const stands = rank(levelOf(version))
       if (rank(r.level) > stands || r.others.some((other) => rank(other.level) > stands)) {
         version = null
       }
     }
-    if (version === null) {
+    const checkedVersion = version
+    if (r.head === null && version !== null) {
+      const found = await recover(version)
+      if (Array.isArray(found)) return found
+      recovered = found
+    }
+    if (version === null || (r.head === null && !recovered)) {
       const name = r.recipe.jsr[0]
       const meta = await jsrMeta(ports.fetch, name)
       if (!meta) {
@@ -611,68 +650,54 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
         const why = `JSR gives no readable version list for ${name}`
         return await wait(why, `release of ${r.repo} waits: ${why}`)
       }
-      const shipped = await shippedIn(github, r, latest)
-      if (typeof shipped === `string`) {
-        return await wait(shipped, `release of ${r.repo} waits: ${shipped}`)
-      }
-      if (shipped) {
-        if (!await saves.published(r.id, latest)) return moved
-        return [
-          `release of ${r.repo}: ${r.source} already shipped in ${latest}, settled done without a bump`,
-        ]
-      }
-      let level = r.level
-      const higher = r.others.filter((other) => rank(other.level) > rank(r.level))
-        .sort((a, b) => rank(b.level) - rank(a.level))
-      for (const other of higher) {
-        const inLatest = await shippedIn(github, other, latest)
-        if (typeof inLatest === `string`) {
-          return await wait(inLatest, `release of ${r.repo} waits: ${inLatest}`)
+      if (version === null || version === latest || Object.hasOwn(versions, version)) {
+        const shipped = await shippedIn(github, r, latest)
+        if (typeof shipped === `string`) {
+          return await wait(shipped, `release of ${r.repo} waits: ${shipped}`)
         }
-        if (!inLatest) {
-          level = other.level
-          break
+        if (shipped) {
+          if (!await saves.published(r.id, latest)) return moved
+          return [
+            `release of ${r.repo}: ${r.source} already shipped in ${latest}, settled done without a bump`,
+          ]
         }
-      }
-      let highest = latest
-      for (const used of Object.keys(versions)) {
-        if (VERSION.test(used) && order(used, highest) > 0) highest = used
-      }
-      version = nextVersion(highest, level)
-      // Saving clears the wait's clock, so a version computed again and unchanged is not saved.
-      if (version !== r.version) {
-        if (!await saves.version(r.id, version)) return moved
-        row = { ...row, since: null }
+        let level = r.level
+        const higher = r.others.filter((other) => rank(other.level) > rank(r.level))
+          .sort((a, b) => rank(b.level) - rank(a.level))
+        for (const other of higher) {
+          const inLatest = await shippedIn(github, other, latest)
+          if (typeof inLatest === `string`) {
+            return await wait(inLatest, `release of ${r.repo} waits: ${inLatest}`)
+          }
+          if (!inLatest) {
+            level = other.level
+            break
+          }
+        }
+        let highest = latest
+        for (const used of Object.keys(versions)) {
+          if (VERSION.test(used) && order(used, highest) > 0) highest = used
+        }
+        version = nextVersion(highest, level)
+        if (!VERSION.test(version)) throw new FinalStop(`the next version is no x.y.z`)
+        // Saving clears the wait's clock, so a version computed again and unchanged is not saved.
+        if (version !== r.version) {
+          if (!await saves.version(r.id, version)) return moved
+          row = { ...row, since: null }
+        }
       }
     }
-    if (!VERSION.test(version)) throw new FinalStop(`the saved version is no x.y.z`)
     const branch = releaseBranch(version)
     const subject = bumpSubject(version)
     const name = `release of ${r.repo} ${version}`
-    const unlisted = () => {
-      const why = `could not list its pull requests`
-      return wait(why, `${name}: ${why}`)
-    }
-    /** Follows the oldest open bump PR of this version on another branch, or `null` with none. */
-    const follow = async () => {
-      let titled
-      try {
-        titled = await github.openPullsTitled(r.repo, subject)
-      } catch {
-        return await unlisted()
-      }
-      const other = titled.find((pull) => pull.headRefName !== branch)
-      if (!other) return null
-      const pr = `${r.repo}#${other.number}`
-      if (!await saves.opened(r.id, pr, other.headRefOid)) return moved
-      return [`${name}: follows ${pr}`]
-    }
     let head = r.head
     if (head === null) {
-      const followed = await follow()
-      if (followed) return followed
-      head = await pushedHead(ports, r, version, branch)
-      if (head === null) return await unlisted()
+      if (version !== checkedVersion) {
+        const found = await recover(version)
+        if (Array.isArray(found)) return found
+        recovered = found
+      }
+      head = recovered ?? await pushBump(ports.scratch, r, version)
       if (!await saves.head(r.id, head)) return moved
       row = { ...row, since: null }
     }
@@ -680,12 +705,12 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
     try {
       pulls = await github.pullsOnBranch(r.repo, branch)
     } catch {
-      return await unlisted()
+      return await unlisted(version)
     }
     const at = pulls.filter((pull) => pull.headRefOid === head)
     const found = at.find((pull) => pull.state !== `closed`)
     if (!found) {
-      const followed = await follow()
+      const followed = await follow(version)
       if (followed) return followed
       // Someone abandoned this very release: `release-stop.ts` then frees its repository.
       if (at.length > 0) throw new FinalStop(`${r.repo}#${at[0].number} was closed unmerged`)

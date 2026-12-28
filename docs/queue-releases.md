@@ -129,11 +129,12 @@ saves clear it, so each part gets its own 2 hours.
 The level added is the row's own, or the highest level of another `queued` row of the repository
 whose fix `latest` does not contain (asked as in the tag row above): the bump is cut from `main`,
 so that fix ships too, even when a project stop holds its row. A row already in `latest` raises
-nothing, and one GitHub cannot read is a wait. A saved version with no `head` is computed again
-when the row's own level or another queued row's level is higher
-than the one it stands for, and saved only when it changed, so an unchanged one keeps the wait
-clock; with a `head` it stays. A breaking change merged after the bump commit still ships in that
-release.
+nothing, and one GitHub cannot read is a wait. With no `head`, a higher level on the row or another
+queued row makes the pass recompute the saved version. Otherwise it first tries to follow a PR or
+adopt a pushed branch without asking JSR. Before a fresh bump it checks JSR again. If the saved
+number is `latest` or a key in `versions`, even if yanked, it chooses again as for a new release.
+Only a changed version is saved, so an unchanged one keeps the wait clock. With a `head` the
+version stays. A breaking change merged after the bump commit still ships in that release.
 
 ### How a release stops
 
