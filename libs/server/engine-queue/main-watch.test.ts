@@ -1,6 +1,12 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { judgeMain, type MainPipeline, mainWatch, type MainWatchPorts } from "./main-watch.ts"
+import {
+  judgeMain,
+  type MainPipeline,
+  mainWatch,
+  type MainWatchPorts,
+  pollTips,
+} from "./main-watch.ts"
 
 const NONE = { seen: null, done: null, tries: 0 }
 const run = (status: string, number = 7): MainPipeline => ({ number, status })
@@ -227,4 +233,45 @@ Deno.test(`a repository that fails every poll logs once, while another still ste
   for (let i = 0; i < 4; i++) await poll()
   expect(stepped).toEqual([`acme/b`])
   expect(log).toEqual([`dispatcher: main of acme/a not watched: unexpected error`])
+})
+
+/** A watch whose reads each take their repository's tip from one shared answer per poll. */
+function watchingTips(answers: Record<string, string | Error>, needed = Object.keys(answers)) {
+  const asked: string[][] = []
+  const got: string[] = []
+  const tips = pollTips(() => Promise.resolve(Object.keys(answers)), (repos) => {
+    asked.push([...repos])
+    return Promise.resolve(new Map(Object.entries(answers)))
+  })
+  const watch = watching({
+    repos: tips.repos,
+    read: async (repo) => {
+      if (needed.includes(repo)) got.push(await tips.tip(repo))
+      return null
+    },
+  })
+  return { ...watch, asked, got }
+}
+
+Deno.test(`#2798 one poll asks GitHub once for the tips of every watched repository, and the next asks again`, async () => {
+  const { asked, got, poll } = watchingTips({ "acme/a": `1`, "acme/b": `2`, "acme/c": `3` })
+  await poll()
+  expect(asked).toEqual([[`acme/a`, `acme/b`, `acme/c`]])
+  expect(got.toSorted()).toEqual([`1`, `2`, `3`])
+  await poll()
+  expect(asked).toHaveLength(2)
+})
+
+Deno.test(`#2798 a poll in which no repository needs its tip asks GitHub nothing`, async () => {
+  const { asked, poll } = watchingTips({ "acme/a": `1`, "acme/b": `2` }, [])
+  await poll()
+  expect(asked).toEqual([])
+})
+
+Deno.test(`#2798 a tip GitHub cannot read is logged for its own repository and hides no other`, async () => {
+  const { got, log, poll } = watchingTips({ "acme/a": new Error(`gone`), "acme/b": `2` })
+  await poll()
+  expect(got).toEqual([`2`])
+  expect(log).toHaveLength(1)
+  expect(log[0]).toContain(`main of acme/a not watched`)
 })

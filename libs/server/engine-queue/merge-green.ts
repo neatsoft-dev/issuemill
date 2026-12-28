@@ -11,8 +11,10 @@
  * repository's merges. A head that can never report a required check, because the base branch
  * gained its workflow file after the branch left it, gets the base branch merged in too, as does
  * one that adds a migration while the base branch gained another since the branch left it. These
- * base merges run after the pass's merges, off the pass when the dispatcher gives `updates`, and a
- * running one holds back only its own PR. Only active projects enter the sweep. Outcomes are log lines, and one PR's failure never stops the next.
+ * base merges run after the pass's merges, off the pass when the dispatcher gives `updates`. A
+ * running one holds back its own PR and the updates of those that are only `BEHIND`, which go one at
+ * a time ({@link updateTurn}), and no merge. Only active projects enter the sweep. Outcomes are log
+ * lines, and one PR's failure never stops the next.
  *
  * @module
  */
@@ -924,6 +926,138 @@ interface MergeSweep extends MergeDeps {
   mainFailures: Map<MainCommit, Set<string>>
   pulls: Map<string, ClosingPull[]>
   startCleanup(pr: MergeCandidate, checks: Rollup): void
+  /** Each repository's PRs, those whose branch update still runs included. */
+  lanes: Map<string, MergeCandidate[]>
+  /** The newest fresh read of each PR in this pass, `MERGED` once the pass merged it. */
+  views: Map<string, MergeView>
+  /** The {@link pushedUpdates} of the PRs whose branch the engine updated. */
+  updated: Map<string, PushedUpdate>
+  /** The updated PRs whose read failed in this pass, so the pass asks for none of them again. */
+  unread: Set<string>
+  /** Whether an issue of an updated PR holds its merge ({@link ownerHolds}), read once. */
+  ownerHolds: Map<string, Promise<boolean>>
+}
+
+/**
+ * How long a branch update keeps its repository's turn ({@link updateTurn}): counted while it runs,
+ * and again from its push while the new head's checks run. A full CI run takes about 20 minutes.
+ */
+export const UPDATE_TURN_MS = 45 * 60_000
+
+/** How the gate comment {@link mergeBase} posts after a push begins, before the base's name. */
+const UPDATE_COMMENT = `<!-- agent -->\nThe engine merged `
+
+/** When each branch update off the pass began. */
+const updateBegan = new WeakMap<Promise<void>, number>()
+
+/** The heads a branch update moved a PR between, and when it pushed. */
+interface PushedUpdate {
+  pr: MergeCandidate
+  from: string
+  to: string
+  at: number
+}
+
+/**
+ * The branch updates pushed lately, per map of running ones: an update of an earlier pass can end
+ * after a later pass read the PR, which then still shows the old head.
+ */
+const pushedUpdates = new WeakMap<
+  NonNullable<MergeDeps[`updates`]>,
+  MergeSweep[`updated`]
+>()
+
+/** Whether a turn that began or was renewed at `since` still lasts ({@link UPDATE_TURN_MS}). */
+const turnLasts = (since: number, deps: MergeSweep) => deps.now().getTime() - since < UPDATE_TURN_MS
+
+/**
+ * Whether the pushed branch update of `pr` is still on its way to a merge: its checks have not
+ * finished, for at most {@link UPDATE_TURN_MS}. A head that is red, conflicting, a draft, `[WIP]`
+ * or held by its labels or its issue is on no way to a merge, and neither is a green one nothing
+ * but the merge itself still waits for, unless main's push or GitHub's own check holds it. An
+ * updated PR the pass did not read, such as one that is no candidate, is read here, once.
+ */
+async function updateUnderWay(pr: MergeCandidate, deps: MergeSweep): Promise<boolean> {
+  const update = deps.updated.get(pr.pr)
+  let seen = deps.views.get(pr.pr) ?? deps.snapshots.get(pr.pr)
+  if (update && !seen && !deps.unread.has(pr.pr)) {
+    seen = await deps.github.mergeView(pr.pr).catch(() => undefined)
+    if (seen) deps.views.set(pr.pr, seen)
+    else deps.unread.add(pr.pr)
+  }
+  if (!seen) return update?.from === pr.head && turnLasts(update.at, deps)
+  if (seen.state !== `OPEN` || seen.isDraft || seen.title.startsWith(WIP)) return false
+  const labels = seen.labels && `nodes` in seen.labels ? seen.labels.nodes : seen.labels
+  if (labels?.some(({ name }) => OWNER_LABELS.includes(name))) return false
+  // Read before the push, so its checks and conflicts say nothing about the new head.
+  if (update?.from === seen.headRefOid) return turnLasts(update.at, deps)
+  if (seen.mergeable === `CONFLICTING`) return false
+  const comments = seen.comments && `nodes` in seen.comments ? seen.comments.nodes : seen.comments
+  const pushed = comments?.findLast(({ author, body }) =>
+    author?.login === install().owner && body.startsWith(UPDATE_COMMENT) &&
+    body.includes(`<!-- gate-passed ${seen.headRefOid} -->`)
+  )
+  const since = update?.to === seen.headRefOid ? update.at : Date.parse(pushed?.createdAt ?? ``)
+  if (!turnLasts(since, deps)) return false
+  const checks = `commits` in seen
+    ? snapshotRollup(seen.headRefOid, seen)?.checks ?? []
+    : currentChecks(seen.statusCheckRollup ?? [])
+  if (staysRed(checks)) return false
+  const waits = !!checksHold(checks, pr.checks) || seen.mergeStateStatus !== `BEHIND` &&
+      (seen.mergeable === `UNKNOWN` || !!deps.pushes.get(repoOf(pr.pr)))
+  const { closingIssuesReferences: closing } = seen
+  const refs = closing && `nodes` in closing ? closing.nodes : closing ?? null
+  return waits && !await ownerHolds(pr, refs, deps)
+}
+
+/**
+ * Whether an issue of `pr`, which closes `closing`, holds its merge until the owner acts
+ * ({@link issueHold}). One that cannot be read does not. Asked once per PR and pass.
+ */
+function ownerHolds(
+  pr: MergeCandidate,
+  closing: MergeView[`closingIssuesReferences`],
+  deps: MergeSweep,
+): Promise<boolean> {
+  const answer = deps.ownerHolds.get(pr.pr) ??
+    issueHold(deps, prIssues(pr.pr, closing, pr.builtFor, pr.listedAs))
+      .then((hold) => hold?.answer === Issues.Owner)
+  deps.ownerHolds.set(pr.pr, answer)
+  return answer
+}
+
+/**
+ * Why `pr`, which is only behind its base branch at `tip`, waits with its branch update, or `null`
+ * when it may go now. One update runs per repository at a time: a repository that wants branches up
+ * to date makes every other update stale with the first merge, and each costs a full CI run. The
+ * fix of a red main never waits, and neither does a branch that changes a file main changed since:
+ * its checks say nothing about the two together.
+ */
+async function updateTurn(
+  pr: MergeCandidate,
+  tip: string | undefined,
+  deps: MergeSweep,
+): Promise<string | null> {
+  if (pr.fixesRedMain) return null
+  const repo = repoOf(pr.pr)
+  // A running one counts even when its PR is no candidate of this pass.
+  let first = [...deps.updates ?? []].find(([ref, update]) =>
+    ref !== pr.pr && repoOf(ref) === repo &&
+    turnLasts(updateBegan.get(update) ?? deps.now().getTime(), deps)
+  )?.[0]
+  // An updated PR can be missing from the pass, such as until the gate sweep finds its new head.
+  const lane = deps.lanes.get(repo) ?? []
+  const missing = [...deps.updated.values()].map((update) => update.pr)
+    .filter(({ pr }) => repoOf(pr) === repo && !lane.some((other) => other.pr === pr))
+  for (const other of first ? [] : [...lane, ...missing]) {
+    if (other.pr === pr.pr || !await updateUnderWay(other, deps)) continue
+    first = other.pr
+    break
+  }
+  if (!first) return null
+  if (tip && await deps.github.overlaps(repo, tip, pr.head).catch(() => false)) return null
+  deps.observed?.(pr.pr, { needsBase: true })
+  return `held: it is behind the base branch, and the update of ${first} goes first`
 }
 
 /**
@@ -1400,7 +1534,8 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
       `engine settled them: a version pin took the higher version, a generated file or ` +
       `\`deno.lock\` was taken from the base branch and written again, and nothing else changed`
     : `the merge applied cleanly`
-  const body = `<!-- agent -->\nThe engine merged \`${base}\` into this branch because ` +
+  deps.updated.set(pr.pr, { pr, from: pr.head, to: merged.head, at: deps.now().getTime() })
+  const body = `${UPDATE_COMMENT}\`${base}\` into this branch because ` +
     `${because}; ${how}. The reviewer gate passed on ${pr.head}.\n\n` +
     `Reviewer gate passed on ${merged.head}.\n\n<!-- gate-passed ${merged.head} -->`
   const pushed = `merged ${base} into its branch and pushed ${merged.head}`
@@ -1525,6 +1660,7 @@ function offPass(
     .finally(() => {
       if (deps.updates!.get(pr.pr) === done) deps.updates!.delete(pr.pr)
     })
+  updateBegan.set(done, deps.now().getTime())
   deps.updates!.set(pr.pr, done)
   return `merging ${base} into its branch off the pass`
 }
@@ -1537,8 +1673,8 @@ function offPass(
  * branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head, and records the
  * base branch's tip ({@link RedAct.BaseTried}). A stuck head is merged again only once that run
  * ended or never began, and the tip moved.
- * It waits while CI is full, and runs off the pass with `deps.updates`, as a conflicting PR's
- * merge does ({@link settleMergeMain}).
+ * Without `reason` it waits for its turn ({@link updateTurn}). It waits while CI is full, and runs
+ * off the pass with `deps.updates`, as a conflicting PR's merge does ({@link settleMergeMain}).
  */
 async function settleBehind(
   pr: MergeCandidate,
@@ -1549,25 +1685,33 @@ async function settleBehind(
   const head = pr.head.slice(0, 7)
   deps.observed?.(pr.pr, { needsBase: true })
   const base = `origin/${view.baseRefName}`
-  const main = await readMain(repoOf(pr.pr), deps)
-  const tip = `commits` in main ? main.commits[0]?.oid : undefined
+  const tip = await tipOf(repoOf(pr.pr), deps)
   if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Stuck)) {
     const took = `held: a lead run already took its stuck head ${head}`
     const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item, RedAct.Stuck)
     if (lead === LeadState.Live) return took
     if (!tip || await deps.redHeads.has(pr.pr, tip, RedAct.BaseTried)) return took
   }
+  // Before the pace, which would keep CI room for it.
+  const turn = reason ? null : await updateTurn(pr, tip, deps)
+  if (turn) return turn
   const full = await deps.pace(pr.pr, pr.checks.required)
   if (full) return full
   const update = async () => {
+    // Tallied, not claimed: a row naming no item keeps recovery's failed jobs as they are.
+    const tried = async () => {
+      if (tip) await deps.redHeads.tally(pr.pr, tip, RedAct.BaseTried)
+    }
     const because = reason ?? `it is behind the base branch`
-    const { merged, line } = await mergeBase(pr, view, because, deps)
+    const { merged, line } = await mergeBase(pr, view, because, deps).catch(async (error) => {
+      await tried()
+      throw error
+    })
     if (line !== null) return line
+    await tried()
     if (merged.kind === MainMerged.Nothing) {
       return `held: GitHub says it is BEHIND, but ${base} is in its branch at ${head} already`
     }
-    // Tallied, not claimed: a row naming no item keeps recovery's failed jobs as they are.
-    if (tip) await deps.redHeads.tally(pr.pr, tip, RedAct.BaseTried)
     const why = reason
       ? `${reason}, and the engine could not merge ${base} in: ${merged.why}`
       : `it is behind ${base} and the engine could not merge it in: ${merged.why}`
@@ -1972,6 +2116,12 @@ async function readMain(repo: string, deps: MergeSweep): Promise<MainRead> {
   return { commits }
 }
 
+/** The newest commit of `repo`'s default branch, or `undefined` when it cannot be read. */
+async function tipOf(repo: string, deps: MergeSweep): Promise<string | undefined> {
+  const main = await readMain(repo, deps)
+  return `commits` in main ? main.commits[0]?.oid : undefined
+}
+
 export const PUSH_CI = `ci/woodpecker/push/ci`
 
 /** Whether the last finished push permits the merge trial to pass a pending or missing build. */
@@ -2265,7 +2415,7 @@ async function settlePull(
       pending,
     )
     if (gap.because) {
-      if (defer.includes(Defer.Behind)) return Defer.Behind
+      if (defer.includes(Defer.Behind)) return Defer.NeedsBase
       return await settleBehindPull(pr, view, deps, gap.because)
     }
     const note = gap.note ? `${line}; ${gap.note}` : line
@@ -2325,7 +2475,7 @@ async function settlePull(
   if (push.why !== null) return [`${pr.pr} held: ${push.why}`]
   const tip = push.tip ?? (await deps.github.defaultTip(repo)).oid
   if (await deps.github.overlaps(repo, tip, pr.head)) {
-    if (defer.includes(Defer.Behind)) return Defer.Behind
+    if (defer.includes(Defer.Behind)) return Defer.NeedsBase
     const because = `main changed a file of this PR that the branch does not have yet`
     return await settleBehindPull(pr, view, deps, because)
   }
@@ -2338,7 +2488,7 @@ async function settlePull(
     tip,
   )
   if (migrations.length > 0) {
-    if (defer.includes(Defer.Behind)) return Defer.Behind
+    if (defer.includes(Defer.Behind)) return Defer.NeedsBase
     // `namesOf` quotes them: a name must not read as a gate marker.
     const because = `it adds a migration and ${namesOf(migrations)} came to the base branch ` +
       `after the branch was cut`
@@ -2372,6 +2522,8 @@ async function settlePull(
   deps.commits.delete(repo)
   deps.pulls.delete(repo)
   deps.merged.add(repo)
+  deps.views.set(pr.pr, { ...view, state: `MERGED` })
+  deps.updated.delete(pr.pr)
   // The line starts with the registered name in every record; a renamed repository adds its new one.
   const now = pr.listedAs ? ` (now ${underRepo(pr.pr, pr.listedAs, repoOf(pr.pr))})` : ``
   const merged = `${pr.pr} merged at ${head}${now}`
@@ -2412,17 +2564,8 @@ async function issuesHold(
     return why
   }
   if (issues.length === 0) return said(Issues.Free, null)
-  for (const issue of issues) {
-    const read = await github.issueClosure(issue).catch(messageOf)
-    if (typeof read === `string`) {
-      return said(Issues.Unread, `its issue ${issue} could not be read: ${read}`)
-    }
-    if (read.state === `gone`) return said(Issues.Owner, `its issue ${issue} is gone`)
-    const unwanted = read.state === `closed` ? UNWANTED.get(read.reason ?? ``) : undefined
-    if (unwanted) return said(Issues.Owner, `its issue ${issue} is closed as ${unwanted}`)
-    const label = issueOwnerLabel(read)
-    if (label) return said(Issues.Owner, `its issue ${issue} is labelled ${label}`)
-  }
+  const hold = await issueHold({ github }, issues)
+  if (hold) return said(hold.answer, hold.why)
   if (fixesRedMain) return said(Issues.Free, null)
   const repo = repoOf(pr)
   const pulls = openPulls.get(repo) ?? await github.closingPulls(repo).catch(messageOf)
@@ -2438,6 +2581,26 @@ async function issuesHold(
     if (same) return said(Issues.Owner, `${ref} is open for the same issue ${same}`)
   }
   return said(Issues.Free, null)
+}
+
+/** The first of `issues` that holds the merge of the PR that closes them, or `null`. */
+async function issueHold(
+  { github }: Pick<MergeSweep, `github`>,
+  issues: readonly string[],
+): Promise<{ answer: Issues; why: string } | null> {
+  for (const issue of issues) {
+    const read = await github.issueClosure(issue).catch(messageOf)
+    if (typeof read === `string`) {
+      return { answer: Issues.Unread, why: `its issue ${issue} could not be read: ${read}` }
+    }
+    const owner = (why: string) => ({ answer: Issues.Owner, why: `its issue ${issue} is ${why}` })
+    if (read.state === `gone`) return owner(`gone`)
+    const unwanted = read.state === `closed` ? UNWANTED.get(read.reason ?? ``) : undefined
+    if (unwanted) return owner(`closed as ${unwanted}`)
+    const label = issueOwnerLabel(read)
+    if (label) return owner(`labelled ${label}`)
+  }
+  return null
 }
 
 /** How often one pass reads again the PRs its batch called `UNKNOWN`. */
@@ -2483,7 +2646,7 @@ const gateOrder = (a: MergeCandidate, b: MergeCandidate) =>
  * read again after the others, all such PRs of a lane behind one {@link UNKNOWN_WAIT_MS} wait, so
  * each adds no wait of its own and a lane without one never waits. PRs that conflict or are
  * `BEHIND` get their base merge after their lane's merges, as many as CI has room for
- * ({@link fullCiPace}). With `deps.updates`, a base merge starts off the pass ({@link offPass}): the
+ * ({@link fullCiPace}), and those that are only `BEHIND` one at a time ({@link updateTurn}). With `deps.updates`, a base merge starts off the pass ({@link offPass}): the
  * pass does not wait for it and logs `pass took <s> s over <n> PR(s)` last, and a later pass leaves
  * that PR alone until its merge ended. Never throws.
  */
@@ -2508,10 +2671,6 @@ export async function mergeGreen(
       ports.diagnosed!.delete(ref)
     }
   }
-  const readView = (ref: string) => {
-    singleReads.set(repoOf(ref), (singleReads.get(repoOf(ref)) ?? 0) + 1)
-    return ports.github.mergeView(ref)
-  }
   // A view read ahead of its PR's turn, there for that turn's first read only.
   const readAhead = new Map<string, Promise<MergeView>>()
   const cleanups = new Set<Promise<void>>()
@@ -2519,6 +2678,20 @@ export async function mergeGreen(
   const pace = fullCiPace(ports.ci)
   /** The CI limit's hold, by repository, once it held one of its PRs in this pass. */
   const full = new Map<string, string>()
+  const updated: MergeSweep[`updated`] = (ports.updates && pushedUpdates.get(ports.updates)) ??
+    new Map()
+  if (ports.updates) pushedUpdates.set(ports.updates, updated)
+  const readView = async (ref: string) => {
+    singleReads.set(repoOf(ref), (singleReads.get(repoOf(ref)) ?? 0) + 1)
+    const view = await ports.github.mergeView(ref)
+    // A later failed read must not bring the turn of a closed PR back.
+    if (view.state !== `OPEN`) updated.delete(ref)
+    return view
+  }
+  const stops = new Set(candidates.filter((pr) => pr.stopped !== null).map(({ pr }) => pr))
+  for (const [ref, { at }] of updated) {
+    if (began.getTime() - at >= UPDATE_TURN_MS || stops.has(ref)) updated.delete(ref)
+  }
   const deps: MergeSweep = {
     ...ports,
     github: {
@@ -2543,6 +2716,15 @@ export async function mergeGreen(
     pushes: new Map(),
     mainFailures: new Map(),
     pulls: new Map(),
+    lanes: Map.groupBy(open, (pr) => repoOf(pr.pr)),
+    views: new Map(),
+    updated,
+    unread: new Set(),
+    ownerHolds: new Map(),
+    inspected(ref, view) {
+      deps.views.set(ref, view)
+      ports.inspected?.(ref, view)
+    },
     // Waiting for a cleanup slot here can cost an already inspected PR its merge turn.
     startCleanup(pr, checks) {
       if (deps.signal?.aborted || elapsed() >= ACTION_LIMIT_MS) return
@@ -2640,7 +2822,7 @@ export async function mergeGreen(
     const conflicts: MergeCandidate[] = []
     const merging: MergeCandidate[] = []
     const unknown: MergeCandidate[] = []
-    const behind: { pr: MergeCandidate; outOfDate: boolean }[] = []
+    const behind: { pr: MergeCandidate; outOfDate: boolean; needsBase?: boolean }[] = []
     const record = (pr: MergeCandidate, deferred: Defer | null) => {
       if (!deferred) {
         remaining.delete(pr)
@@ -2650,7 +2832,10 @@ export async function mergeGreen(
       if (deferred === Defer.Conflict) conflicts.push(pr)
       else if (deferred === Defer.Merge) merging.push(pr)
       else if (deferred === Defer.Unknown) unknown.push(pr)
-      else behind.push({ pr, outOfDate: deferred === Defer.OutOfDate })
+      else {
+        const needsBase = deferred === Defer.NeedsBase
+        behind.push({ pr, outOfDate: deferred === Defer.OutOfDate, needsBase })
+      }
     }
     const first = [Defer.Unknown, Defer.Merge, Defer.Behind, Defer.Conflict]
     // Snapshots cost no PR read, so every PR gets its answer from one before any PR is read.
@@ -2728,19 +2913,33 @@ export async function mergeGreen(
         if (stopped()) return
         const answer = await settleOrLog(pr, deps, [Defer.Behind, Defer.Conflict])
         record(pr, answer)
-        const late = answer === Defer.Behind || answer === Defer.OutOfDate
+        const late = answer !== null &&
+          [Defer.Behind, Defer.NeedsBase, Defer.OutOfDate].includes(answer)
         if (!trial && late && deps.merged.has(repo)) {
           behind.push(...unknown.slice(i + 1).map((pr) => ({ pr, outOfDate: false })))
           break
         }
       }
     }
-    // Branch updates come last: a merge of this pass would make them stale.
-    const repairs = [...conflicts.map((pr) => ({ pr, outOfDate: false })), ...behind].sort((a, b) =>
-      redFixFirst(a.pr, b.pr) || byPosition(a.pr, b.pr)
+    // The PRs behind the base branch take their turns in slot order; one whose update already ran
+    // at this tip without a push goes after the others, so it cannot keep the turn from them.
+    const tip = behind.length > 1 ? await tipOf(repo, deps) : undefined
+    const tried = new Set<MergeCandidate>()
+    for (const { pr } of tip ? behind : []) {
+      if (await deps.redHeads.has(pr.pr, tip!, RedAct.BaseTried).catch(() => false)) tried.add(pr)
+    }
+    const turns = behind.toSorted((a, b) =>
+      redFixFirst(a.pr, b.pr) || Number(tried.has(a.pr)) - Number(tried.has(b.pr)) ||
+      bySlot(a.pr, b.pr)
     )
+    const isBehind = new Set(behind)
+    // Branch updates come last: a merge of this pass would make them stale.
+    const repairs: typeof behind = [...conflicts.map((pr) => ({ pr, outOfDate: false })), ...behind]
+      .sort((a, b) => redFixFirst(a.pr, b.pr) || byPosition(a.pr, b.pr)).map((repair) =>
+        isBehind.has(repair) ? turns.shift()! : repair
+      )
     let waited = false
-    for (const { pr, outOfDate } of repairs) {
+    for (const { pr, outOfDate, needsBase } of repairs) {
       // With CI full, the rest cost no read and are logged past the time limit. A conflict that
       // waits for a lead run needs no CI.
       const why = deps.conflictHolds?.has(pr.pr) ? undefined : full.get(repo)
@@ -2750,6 +2949,17 @@ export async function mergeGreen(
         deps.observed?.(pr.pr, { ciFull: true })
         deps.log(oneLine(`${SOURCE}: ${pr.pr} ${why}`))
         continue
+      }
+      // What the pass already read says that it waits, so it costs no fresh read. One whose update
+      // ran without a push is read, since it can be held for another reason.
+      const seen = deps.views.get(pr.pr) ?? deps.snapshots.get(pr.pr)
+      const waits = !needsBase && !tried.has(pr)
+      if (waits && (outOfDate || seen?.mergeStateStatus === `BEHIND`)) {
+        const turn = await updateTurn(pr, await tipOf(repo, deps), deps)
+        if (turn) {
+          deps.log(oneLine(`${SOURCE}: ${pr.pr} ${turn}`))
+          continue
+        }
       }
       // After a merge of this pass GitHub calls the others UNKNOWN for a moment.
       const defer = waited || !deps.merged.has(repo) ? [] : [Defer.Unknown]
@@ -2805,6 +3015,11 @@ enum Defer {
   Conflict = 5,
   /** Only a fresh read can decide it: read it once every PR of its lane had its snapshot's turn. */
   Fresh = 6,
+  /**
+   * Its branch needs a check, a file or a migration of its base branch: like {@link Defer.Behind},
+   * but it waits for no {@link updateTurn}.
+   */
+  NeedsBase = 7,
 }
 
 /** {@link settlePull} with its lines, or its failure, logged; why it deferred `pr`, or `null`. */

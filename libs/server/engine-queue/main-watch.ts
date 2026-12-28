@@ -118,6 +118,33 @@ export function mainWatch(ports: MainWatchPorts) {
 }
 
 /**
+ * Reads the default branches for one {@link mainWatch}: the first repository of a poll to need its
+ * tip has `readTips` read every watched one's, and the poll's others share that answer. A poll in
+ * which none needs a tip reads nothing. `repos` starts the next poll. A failure that GitHub gives
+ * for one repository fails only that one's `tip`.
+ */
+export function pollTips<T>(
+  watched: () => Promise<string[]>,
+  readTips: (repos: readonly string[]) => Promise<ReadonlyMap<string, T | Error>>,
+) {
+  let names: string[] = []
+  let tips: ReturnType<typeof readTips> | null = null
+  return {
+    async repos() {
+      tips = null
+      return names = await watched()
+    },
+    async tip(repo: string): Promise<T> {
+      tips ??= readTips(names)
+      const tip = (await tips).get(repo)
+      if (tip === undefined) throw new Error(`GitHub answered nothing for ${repo}`)
+      if (tip instanceof Error) throw tip
+      return tip
+    },
+  }
+}
+
+/**
  * The repositories of `owner` whose main the watch reads: live projects that merge on green and are
  * not stopped, and none while the own pause is in force.
  */

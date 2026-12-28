@@ -1173,6 +1173,33 @@ Deno.test(`#2571 the trial cancels superseded main CI but never a deploy or the 
   expect(await start(tip)).toEqual([`${root}/51/cancel`, `${root}/49/cancel`])
 })
 
+Deno.test(`#2798 a tip read before the pipelines never cancels the current main pipeline`, async () => {
+  const root = MAIN_LIST.split(`?`)[0]
+  // Main moved to `tip` after the shared read, and someone ran the older commit again as 55.
+  const rows = [
+    onMain(55, { status: `running`, commit: old }),
+    onMain(54, { status: `running`, commit: tip }),
+  ]
+  const cancelled = async (live: string | undefined) => {
+    const { host, calls } = hostOf((url) => {
+      const row = rows.find(({ number }) => url === `${root}/${number}`)
+      if (!row) return url.endsWith(`/cancel`) ? json(true) : mainOf(rows)(url)
+      return json({ ...row, workflows: [{ name: `ci`, children: [{ name: `check` }] }] })
+    })
+    const asked: boolean[] = []
+    await mainPipeline(host, `acme/seed`, (_, fresh = false) => {
+      asked.push(fresh)
+      const oid = fresh ? live : old
+      return Promise.resolve(oid ? { tip: oid, cancel: true } : undefined)
+    })
+    expect(asked).toEqual([false, true])
+    return calls.filter((c) => c.init?.method === `POST`).map((c) => c.url)
+  }
+  expect(await cancelled(tip)).toEqual([])
+  expect(await cancelled(undefined)).toEqual([])
+  expect(await cancelled(old)).toEqual([`${root}/54/cancel`])
+})
+
 Deno.test(`#2572 a ready edit starts full CI from the WIP push only once, even across unrelated runs`, async () => {
   const ref = `refs/pull/17/merge`
   const commit = `a`.repeat(40)

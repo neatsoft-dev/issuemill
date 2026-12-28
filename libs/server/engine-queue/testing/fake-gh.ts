@@ -840,6 +840,25 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       }
       return { ...json({ data, errors }), success: errors.length === 0 }
     }
+    const defaultRef = (repo: string) => ({
+      name: fake.defaultBranches.get(repo) ?? `main`,
+      target: { oid: fake.branchHeads.get(repo) ?? fake.mainCommits.get(repo)?.[0]?.oid },
+    })
+    const tips = [
+      ...args[3].matchAll(
+        /(r\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ defaultBranchRef/g,
+      ),
+    ]
+    if (tips.length) {
+      const lost = (repo: string) => fake.failing.has(`default-tip ${repo}`)
+      const data = Object.fromEntries(tips.map(([, alias, owner, repo]) => {
+        const ref = `${owner}/${repo}`
+        return [alias, lost(ref) ? null : { defaultBranchRef: defaultRef(ref) }]
+      }))
+      const errors = tips.filter(([, , owner, repo]) => lost(`${owner}/${repo}`))
+        .map(([, alias]) => ({ path: [alias] }))
+      return { ...json({ data, errors }), success: errors.length === 0 }
+    }
     const owner = args.find((arg) => arg.startsWith(`owner=`))?.slice(`owner=`.length)
     const name = args.find((arg) => arg.startsWith(`name=`))?.slice(`name=`.length)
     if (args[3]?.includes(`query ClosingPulls`)) {
@@ -902,9 +921,7 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (args[3]?.includes(`defaultBranchRef { name`)) {
       const repo = `${owner}/${name}`
       if (fake.failing.has(`default-tip ${repo}`)) return failed(`HTTP 502: Bad Gateway`)
-      const branch = fake.defaultBranches.get(repo) ?? `main`
-      const oid = fake.branchHeads.get(repo) ?? fake.mainCommits.get(repo)?.[0]?.oid
-      return json({ data: { repository: { defaultBranchRef: { name: branch, target: { oid } } } } })
+      return json({ data: { repository: { defaultBranchRef: defaultRef(repo) } } })
     }
     const commits = fake.mainCommits.get(`${owner}/${name}`)
     if (!commits) return failed(`HTTP 502`)

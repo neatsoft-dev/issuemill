@@ -868,12 +868,15 @@ const MainBuild = type({
 
 /**
  * The newest push for main's tip among Woodpecker's last 10, or null on a missing or failed read.
- * A rerun can have the highest number, so resolve mixed commits against GitHub.
+ * A rerun can have the highest number, so resolve mixed commits against GitHub. The tip `readMain`
+ * gives can be older than the list, so a pipeline is cancelled only once a `fresh` read agrees.
  */
 export async function mainPipeline(
   host: ConditionHost,
   repo: string,
-  readMain: (repo: string) => Promise<{ tip: string; cancel: boolean } | undefined>,
+  readMain: (repo: string, fresh?: boolean) => Promise<
+    { tip: string; cancel: boolean } | undefined
+  >,
   requests?: ReturnType<typeof checkRequests>,
   donePage?: string,
 ): Promise<MainPipeline | null> {
@@ -911,6 +914,7 @@ export async function mainPipeline(
       main?.cancel && current === newest &&
       [`pending`, `running`, `success`].includes(current.status)
     ) {
+      let fresh: ReturnType<typeof readMain> | undefined
       for (const run of stale) {
         const detail = `repos/${found.id}/pipelines/${run.number}`
         const build = MainBuild(await woodpecker(host, token, detail).catch(() => null))
@@ -918,6 +922,8 @@ export async function mainPipeline(
           build instanceof type.errors || build.number !== run.number ||
           build.commit !== run.commit
         ) continue
+        fresh ??= readMain(repo, true)
+        if ((await fresh)?.tip !== main.tip) break
         await woodpecker(host, token, `${detail}/cancel`, `POST`).catch(() => null)
       }
     }

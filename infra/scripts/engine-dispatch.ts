@@ -72,6 +72,7 @@ import {
   oldEngineState,
   pinBumper,
   PLAN_BRIEF_FILE,
+  pollTips,
   readBriefItem,
   readParked,
   readRelations,
@@ -423,12 +424,16 @@ export async function main(signal: AbortSignal): Promise<number> {
     )
     const conflictHolds = new Map<string, ConflictHold>()
     const previousBases = new Map<string, string[]>()
+    const tips = pollTips(
+      () => watchedRepos(sql, install().owner),
+      (repos) => tick.github.defaultTips(repos),
+    )
     await dispatch({
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
       mains: {
-        repos: () => watchedRepos(sql, install().owner),
-        read: hostMainPipeline(tick.github, async (repo) => {
-          const tip = await tick.github.defaultTip(repo)
+        repos: tips.repos,
+        read: hostMainPipeline(tick.github, async (repo, fresh) => {
+          const tip = await (fresh ? tick.github.defaultTip(repo) : tips.tip(repo))
           if (tip.branch !== `main`) return
           const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
           return { tip: tip.oid, cancel: !!(rule?.merging && rule.mergeAll) }

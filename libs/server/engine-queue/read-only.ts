@@ -32,6 +32,7 @@ export const GITHUB_READS = [
   `repoName`,
   `defaultBranch`,
   `defaultTip`,
+  `defaultTips`,
   `repoIdentity`,
   `gateView`,
   `gateViews`,

@@ -253,7 +253,13 @@ const GateNode = type({
   closingIssuesReferences: { nodes: `unknown[]`, pageInfo: { hasNextPage: `boolean` } },
 })
 const RepositoryBatch = type({
-  data: { "[string]": type({ "pullRequest?": `unknown`, "issue?": `unknown` }).or(`null`) },
+  data: {
+    "[string]": type({
+      "pullRequest?": `unknown`,
+      "issue?": `unknown`,
+      "defaultBranchRef?": `unknown`,
+    }).or(`null`),
+  },
   "errors?": type({ path: [`string`, `...`, `unknown[]`] }).array(),
 })
 const BlockerRepo = type({ nameWithOwner: /^[\w.-]+\/[\w.-]+$/ })
@@ -624,9 +630,11 @@ const PULL_BASE_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   }
 }`
 
+const TIP_FIELDS = `name target { oid }`
+
 /** A repository's default branch and the commit at its tip. */
 const DEFAULT_TIP_QUERY = `query($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) { defaultBranchRef { name target { oid } } }
+  repository(owner: $owner, name: $name) { defaultBranchRef { ${TIP_FIELDS} } }
 }`
 
 /** The next 100 checks of one commit, after the cursor `after`. */
@@ -885,7 +893,9 @@ const Contexts = type({
 const SNAPSHOT_PAGE = 20
 const SNAPSHOT_FIELDS = `
   number state title author { login } isDraft headRefOid mergeable mergeStateStatus
-  comments(first: 20) { nodes { author { login } body } pageInfo { hasNextPage } }
+  comments(first: 20) { nodes { author { login } body createdAt } pageInfo { hasNextPage } }
+  closingIssuesReferences(first: 10) { nodes { number repository { name owner { login } } } }
+  labels(first: 20) { nodes { name } }
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup {
     state contexts(first: 100) { ${CONTEXT_FIELDS} }
   } } } }`
@@ -908,9 +918,11 @@ const MergeSnapshot = type({
   mergeable: `string`,
   mergeStateStatus: `string`,
   comments: {
-    nodes: type({ author: Login, body: `string` }).array(),
+    nodes: type({ author: Login, body: `string`, "createdAt?": `string` }).array(),
     pageInfo: { hasNextPage: `boolean` },
   },
+  "closingIssuesReferences?": { nodes: ClosingIssues },
+  "labels?": { nodes: type({ name: `string` }).array() },
   commits: {
     nodes: type({
       commit: {
@@ -942,14 +954,11 @@ const MainHistory = type({
   },
 })
 
+/** A default branch and its tip, as {@link TIP_FIELDS} asks for them. */
+const DefaultBranchRef = type({ name: `string > 0`, target: { oid: /^[0-9a-f]{40}$/ } })
+
 /** What {@link DEFAULT_TIP_QUERY} answers. */
-const DefaultTip = type({
-  data: {
-    repository: {
-      defaultBranchRef: { name: `string > 0`, target: { oid: /^[0-9a-f]{40}$/ } },
-    },
-  },
-})
+const DefaultTip = type({ data: { repository: { defaultBranchRef: DefaultBranchRef } } })
 
 /** What {@link PULL_BASE_QUERY} answers. */
 const PullBase = type({
@@ -1265,6 +1274,13 @@ export interface GitHub {
    */
   defaultTip(repo: string): Promise<{ branch: string; oid: string }>
   /**
+   * {@link defaultTip} of every repository in one query. One that cannot be read has its own error
+   * in the answer; throws only when the whole query fails.
+   */
+  defaultTips(
+    repos: readonly string[],
+  ): Promise<Map<string, { branch: string; oid: string } | Error>>
+  /**
    * The repository's id and current `owner/name`, read once per instance. Throws when the read
    * fails or the answer is no id and `owner/name`; the next call reads again.
    */
@@ -1577,8 +1593,12 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const Quota = type({ resources: { graphql: { remaining: `0`, reset: `number.integer` } } })
 class GraphQLLimit extends DiagnosticError {}
 
+/** The {@link GitHub.overlaps} answers one client keeps before it starts over. */
+const MAX_OVERLAPS = 500
+
 /** {@link GitHub} over `gh`, with a shared reset time for calls using the same account. */
 export function ghCli(execute: Exec): GitHub {
+  const overlapping = new Map<string, Promise<boolean>>()
   let retryAt = 0
   let probe: Promise<void> | undefined
 
@@ -1807,10 +1827,13 @@ export function ghCli(execute: Exec): GitHub {
   const defaultBranch = oncePerRepo(readDefaultBranch, false)
   const currentName = oncePerRepo(repoName)
   const repoIdentity = oncePerRepo(readIdentity)
-  /** Query one bounded page. GitHub can return usable siblings beside a field error. */
+  /**
+   * Query one bounded page. GitHub can return usable siblings beside a field error. A
+   * `defaultBranchRef` belongs to the repository, so its refs' numbers say nothing.
+   */
   const repositoryBatch = async <T>(
     refs: readonly string[],
-    field: `pullRequest` | `issue`,
+    field: `pullRequest` | `issue` | `defaultBranchRef`,
     fields: string,
     decode: (raw: unknown, ref: string) => T | type.errors,
   ): Promise<Map<string, T | Error>> => {
@@ -1827,8 +1850,9 @@ export function ghCli(execute: Exec): GitHub {
         }
         const alias = `r${aliases.size}`
         aliases.set(alias, ref)
+        const target = field === `defaultBranchRef` ? field : `${field}(number: ${n})`
         selections.push(
-          `${alias}: repository(owner: "${owner}", name: "${name}") { ${field}(number: ${n}) { ${fields} } }`,
+          `${alias}: repository(owner: "${owner}", name: "${name}") { ${target} { ${fields} } }`,
         )
       } catch (error) {
         results.set(ref, error as Error)
@@ -2027,6 +2051,19 @@ export function ghCli(execute: Exec): GitHub {
       const { data } = await gh(graphqlArgs(DEFAULT_TIP_QUERY, repo), DefaultTip)
       const { name: branch, target } = data.repository.defaultBranchRef
       return { branch, oid: target.oid }
+    },
+    async defaultTips(repos) {
+      const refs = new Map(repos.map((repo) => [`${repo}#1`, repo]))
+      const tips = await repositoryBatch(
+        [...refs.keys()],
+        `defaultBranchRef`,
+        TIP_FIELDS,
+        (raw) => {
+          const ref = DefaultBranchRef(raw)
+          return ref instanceof type.errors ? ref : { branch: ref.name, oid: ref.target.oid }
+        },
+      )
+      return new Map([...tips].map(([ref, tip]) => [refs.get(ref)!, tip]))
     },
     repoIdentity,
     gateView(ref) {
@@ -2663,11 +2700,22 @@ export function ghCli(execute: Exec): GitHub {
           file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]
         )
       }
-      const [landed, changed] = await Promise.all([paths(head, tip), paths(tip, head)])
-      if (landed?.length === 0) return false
-      if (!landed || !changed) return true
-      const onMain = new Set(landed)
-      return changed.some((path) => !path.endsWith(`.md`) && onMain.has(path))
+      const compare = async () => {
+        const [landed, changed] = await Promise.all([paths(head, tip), paths(tip, head)])
+        if (landed?.length === 0) return false
+        if (!landed || !changed) return true
+        const onMain = new Set(landed)
+        return changed.some((path) => !path.endsWith(`.md`) && onMain.has(path))
+      }
+      // Two commits compare the same for ever, and a pull request that waits asks in every pass.
+      const key = `${checked} ${tip} ${head}`
+      const known = overlapping.get(key)
+      if (known) return known
+      if (overlapping.size >= MAX_OVERLAPS) overlapping.clear()
+      const answer = compare()
+      overlapping.set(key, answer)
+      answer.catch(() => overlapping.delete(key))
+      return answer
     },
     async migrationsGained(repo, base, head, expectedTip) {
       const { tip, fork, read } = await sinceFork(repo, base, head)

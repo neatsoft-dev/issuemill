@@ -1725,6 +1725,27 @@ Deno.test(`defaultTip reads the default branch and its tip on every call and thr
   await expect(github.defaultTip(`acme/blank`)).rejects.toThrow(`name`)
 })
 
+Deno.test(`#2798 defaultTips of no repository asks GitHub nothing`, async () => {
+  const github = ghCli(() => Promise.reject(new Error(`asked GitHub`)))
+  expect((await github.defaultTips([])).size).toBe(0)
+})
+
+Deno.test(`#2798 defaultTips reads every tip in one query and keeps a failure to its repository`, async () => {
+  const { fake, github } = setup()
+  const [shop, store] = [`a`.repeat(40), `b`.repeat(40)]
+  fake.branchHeads.set(`acme/shop`, shop)
+  fake.branchHeads.set(`acme/store`, store)
+  fake.defaultBranches.set(`acme/store`, `trunk`)
+  fake.branchHeads.set(`acme/short`, `abc`)
+  fake.failing.add(`default-tip acme/lost`)
+  const tips = await github.defaultTips([`acme/shop`, `acme/lost`, `acme/short`, `acme/store`])
+  expect(fake.calls).toHaveLength(1)
+  expect(tips.get(`acme/shop`)).toEqual({ branch: `main`, oid: shop })
+  expect(tips.get(`acme/store`)).toEqual({ branch: `trunk`, oid: store })
+  expect(tips.get(`acme/lost`)).toBeInstanceOf(Error)
+  expect(tips.get(`acme/short`)).toBeInstanceOf(Error)
+})
+
 Deno.test(`defaultBranch reads a repository's default branch and throws on a failure or an empty answer`, async () => {
   const { fake, github } = setup()
   fake.defaultBranches.set(`acme/shop`, `trunk`)
@@ -2871,18 +2892,19 @@ Deno.test(`#2259 pullBase throws on an incomplete or unexpected answer`, async (
 
 Deno.test(`#2655 overlap compares what the head and main each changed since the branch forked`, async () => {
   const changed = [{ filename: `old.ts` }, { filename: `notes.md` }]
-  const github = ghCli((args) => {
-    const path = args[2]
-    const stdout = JSON.stringify(
-      path === `repos/acme/shop/compare/${LEFT}...${TIP}`
-        ? [{ filename: `new.ts`, previous_filename: `old.ts` }, { filename: `notes.md` }]
-        : path === `repos/acme/shop/compare/${TIP}...${LEFT}`
-        ? changed
-        : null,
-    )
-    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
-  })
-  const overlap = () => github.overlaps(`acme/shop`, TIP, LEFT)
+  const client = () =>
+    ghCli((args) => {
+      const path = args[2]
+      const stdout = JSON.stringify(
+        path === `repos/acme/shop/compare/${LEFT}...${TIP}`
+          ? [{ filename: `new.ts`, previous_filename: `old.ts` }, { filename: `notes.md` }]
+          : path === `repos/acme/shop/compare/${TIP}...${LEFT}`
+          ? changed
+          : null,
+      )
+      return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+    })
+  const overlap = () => client().overlaps(`acme/shop`, TIP, LEFT)
   expect(await overlap()).toBe(true)
   changed.shift()
   expect(await overlap()).toBe(false)
@@ -2897,6 +2919,21 @@ Deno.test(`#2655 a pull request of 300 files overlaps nothing when main has noth
     return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
   })
   expect(await github.overlaps(`acme/shop`, TIP, LEFT)).toBe(false)
+})
+
+Deno.test(`#2797 two commits are compared once, and a failed comparison is asked again`, async () => {
+  let calls = 0
+  const github = ghCli(() => {
+    const success = ++calls > 2
+    return Promise.resolve({ success, code: success ? 0 : 1, stdout: `[]`, stderr: `HTTP 502` })
+  })
+  await expect(github.overlaps(`acme/shop`, TIP, LEFT)).rejects.toThrow()
+  const failed = calls
+  expect(await github.overlaps(`acme/shop`, TIP, LEFT)).toBe(false)
+  const asked = calls
+  expect(asked).toBeGreaterThan(failed)
+  expect(await github.overlaps(`acme/shop`, TIP, LEFT)).toBe(false)
+  expect(calls).toBe(asked)
 })
 
 Deno.test(`#2571 hold a merge if the base moved during the file comparison`, async () => {

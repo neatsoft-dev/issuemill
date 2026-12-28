@@ -90,7 +90,7 @@ export {
 export { hostLibraryUpgradeDeps, hourlyLibraryUpgrades } from "./library-upgrade.ts"
 export { hostLiveRedDeps, liveRedMains, liveRepos, sqlRedStore } from "./live-red-main.ts"
 export { type LoadSignals, machineSignals, PRESSURE_FILE } from "./load-hold.ts"
-export { mainWatch, watchedRepos } from "./main-watch.ts"
+export { mainWatch, pollTips, watchedRepos } from "./main-watch.ts"
 export {
   canceled,
   type ConflictHold,

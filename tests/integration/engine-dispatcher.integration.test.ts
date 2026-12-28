@@ -3571,6 +3571,8 @@ async function redAfterTwoLeads(sql: postgres.Sql) {
     ...view,
     number: 9,
     comments: { nodes: comments, pageInfo },
+    closingIssuesReferences: { nodes: [] },
+    labels: { nodes: [] },
     commits: {
       nodes: [{
         commit: {
@@ -4795,6 +4797,7 @@ function unfinishedPull(
     ...merge,
     mergeable: snapshotMergeable ?? pull.mergeable,
     number: hit.number,
+    labels: { nodes: pull.labels ?? [] },
     comments: { nodes: [], pageInfo: { hasNextPage: false } },
     commits: {
       nodes: [{ commit: { oid: pull.headRefOid, committedDate, statusCheckRollup: null } }],

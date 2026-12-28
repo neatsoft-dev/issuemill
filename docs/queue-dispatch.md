@@ -7,11 +7,13 @@ reads the running lead and planning runs of both engines (the mirror's `engine_r
 instance's `runs`), the project limits and the pause (the own ones with a live project, else the
 mirror's), each group's daily limit and the mirrored `max_leads` setting. A slot is free when
 the engine is not paused, the overall ceiling is not full, and some registered project runs fewer
-lead slots than its limit, counted as the tick counts them. With a free slot, a pass runs on the first read, at once after a settings
+lead slots than its limit, counted as the tick counts them.
+With a free slot, a pass runs on the first read, at once after a settings
 change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
 free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror
 copies the old engine every 5 minutes, so a pass can come that much after the old engine's. A
-failed read is one `dispatcher: signals not read: <category>` line, logged once until a read succeeds
+failed read is one `dispatcher: signals not read: <category>`
+line, logged once until a read succeeds
 again (`dispatcher: signals readable again`) or the category changes.
 
 When the dispatcher loop or its pass catches an error, the line it logs names the operation and one
@@ -33,7 +35,8 @@ or creating another adapter starts with no recorded reset.
 When no tick has committed for an hour, the dispatcher sends one urgent push
 ([trouble pushes](queue-pushes.md#trouble-pushes)).
 
-A pass ends once its starts are done. What it leaves, [merge on green](queue-merge.md#merge-on-green), the
+A pass ends once its starts are done. What it leaves,
+[merge on green](queue-merge.md#merge-on-green), the
 release steps and the pushes, runs on the dispatcher's merge chain, so the next pass and its tick
 can start while the last pass's merges run (spy4x/issuemill#1075). One chain runs at a time. A
 chain that is due while another runs waits for it, and a newer pass's chain replaces a waiting
@@ -50,7 +53,9 @@ steps wait for the next pass and the pushes still run.
 The dispatcher also merges as soon as main passes. Every 15 seconds, unless the engine is paused, it
 reads the last ten Woodpecker pushes to `main` of each live project that has merge on green on and
 no stop. If the commits differ, it asks GitHub for the tip of `main` and watches only the newest
-pipeline for that commit. If it cannot verify a match, it waits for the next poll.
+pipeline for that commit. If it cannot verify a match, it waits for the next poll. One query reads
+the tips of all these repositories, at most once per poll; one that GitHub cannot read holds back
+no other. Before it cancels an older pipeline, it asks for that repository's tip once more.
 Once a merge step is queued, unchanged pushes need no further tip lookup unless the step
 needs a retry or an older push on another commit is still pending or running.
 On the second poll that sees the same newest pipeline passed (the
@@ -76,7 +81,8 @@ next start goes on; the slow launch is not cancelled. A lead that ends while a p
 follow-up pass.
 
 Before each read, the dispatcher records the accounts whose token file is non-empty in
-`engine_accounts`; a failed recording is one `dispatcher: accounts not recorded: <category>` line, and the
+`engine_accounts`; a failed recording is one
+`dispatcher: accounts not recorded: <category>` line, and the
 read below still runs. Then, for each Claude account a live project runs on with no reading younger
 than 6 minutes (a run's or its own), it pings that account through its command
 ([Accounts](#accounts)), all such accounts at once:
@@ -127,7 +133,8 @@ add shows only on the next real pass.
 
 Each live project's account is held on its own, and the other accounts' projects go on. No
 sign-in on the host holds any account's projects (`its account is held: No sign-in for account
-…`). So does the owner's pause of the account ([engine-pause.md](engine-pause.md#pause-one-account)),
+…`). So does the owner's pause of the account
+([engine-pause.md](engine-pause.md#pause-one-account)),
 and a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)). When several
 apply, the item records the first in that order.
 Usage percentages hold nothing, whatever they read or however old the reading is: each group's
@@ -149,7 +156,8 @@ session's own percent. Otherwise, with the weekly window at 100%, no reading or 
 ahead, it lasts until the next weekly reset (the reading's `engine_usage.weekly_resets_at`, else
 the one the run's earlier events named), else one hour. It never lasts longer than a week
 (`libs/domain/engine/limit-hold.ts`). The hold is one row per account in
-`engine_account_holds`, replaced by the next refusal, which never shortens a hold still running (only
+`engine_account_holds`, replaced by the next refusal,
+which never shortens a hold still running (only
 a refilled Codex allowance lifts one early, below).
 The item the run claimed goes back to `queued` with no attempt counted, and the run counts toward
 no failure hold. Two failed lead runs in a row hold their account in the same table, with its
@@ -199,7 +207,8 @@ time, so an older reading read late cannot overwrite a newer one: a reading whos
 before the stored one, or at the same time with a lower percent, leaves the row as it is.
 
 Every Claude account of a live project also has a fallback ([When a pass runs](#when-a-pass-runs)):
-a one-turn ping that reports the same event, written the same way. For subscriptions it uses `claude-as <name>`.
+a one-turn ping that reports the same event, written the same way.
+For subscriptions it uses `claude-as <name>`.
 A stored command must match that launcher and account exactly. Extra arguments, another name or
 another executable stop the ping. Clear an obsolete setting with
 `deno task engine:settings set command off --account <name>`. Only an explicit API key uses
@@ -208,7 +217,8 @@ be the read: an account's `claude-as <profile> --setup` token lacks the `user:pr
 command needs, and it prints only the cost summary. The ping runs in `/` with `--safe-mode` and
 `--setting-sources ""`, so Claude Code loads no project file, skill, MCP server or user setting
 (about 1.3 s and 19,000 tokens, against 4.3 s and 39,000 in the repo); never `--bare`, which
-ignores OAuth tokens. An account with no reading, or one older than 15 minutes, shows on the Limits page as
+ignores OAuth tokens. An account with no reading,
+or one older than 15 minutes, shows on the Limits page as
 having no recent usage report. The readings are
 information for the Limits page, they tell a refusal with no reset which window refused
 ([above](#a-refusal-at-the-usage-limit)), and their weekly percent and reset set an account's
@@ -216,7 +226,8 @@ weekly pace in [the ranking](queue-limits.md#the-ranking).
 
 Each pass is one tick in the dispatcher's own process, on its Postgres pool, and logs the tick's
 JSON on one line prefixed `dispatcher:`. Right after the tick has committed, before merge on green
-([Merge on green](queue-merge.md#merge-on-green)), the starter (`starter.ts`) starts one lead run per `start` row, in order, through the
+([Merge on green](queue-merge.md#merge-on-green)), the starter (`starter.ts`)
+starts one lead run per `start` row, in order, through the
 [run lifecycle](engine-runs.md):
 
 - **The old engine must be stopped.** A pass with a `start` row runs
