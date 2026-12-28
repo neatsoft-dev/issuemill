@@ -87,13 +87,16 @@ Deno.test(`a literal --no-run filter keeps related integration counts`, async ()
   }
 })
 
+// Give Deno time to start and print the marker on busy CI workers.
+const deadlineSeconds = 5
+
 // Exercise each entry point in a one-group checkout. The child's own exit bounds a broken runner.
 for (
   const [mode, warned] of [
     [`summary`, false],
     [`scoped`, false],
     [`integration`, false],
-    // The test prints Deno's warning itself: a 1 s deadline comes before any real one.
+    // The test prints Deno's warning itself because the deadline precedes any real one.
     [`scoped`, true],
   ] as const
 ) {
@@ -110,7 +113,7 @@ for (
         : `const SMALL_GROUP_SECONDS = 120`
       await Deno.writeTextFile(
         `${dir}/test.ts`,
-        runner.replace(limit, limit.replace(/\d+$/, `1`)).replace(
+        runner.replace(limit, limit.replace(/\d+$/, String(deadlineSeconds))).replace(
           `if (import.meta.main)`,
           `GROUPS.splice(0, GROUPS.length, { flags: [], paths: ["${file}"] })
           if (import.meta.main)`,
@@ -126,7 +129,7 @@ for (
           for (let i = 0; i < 32; i++) await import("data:text/javascript,void " + i)
           console.log("Check last marker")
           if (${warned}) console.log("'stuck' has been running for over (1m0s)")
-          setTimeout(() => Deno.exit(0), 4000)
+          setTimeout(() => Deno.exit(0), ${(deadlineSeconds + 3) * 1000})
           return new Promise(() => {})
         })`,
       )
@@ -146,7 +149,7 @@ for (
       }).output()
       const output = new TextDecoder().decode(result.stdout) +
         new TextDecoder().decode(result.stderr)
-      expect(output).toContain(`Timed out after 1s: deno test`)
+      expect(output).toContain(`Timed out after ${deadlineSeconds}s: deno test`)
       expect(output).toContain(file)
       expect(output).toContain(`Check last marker`)
       const none = `No test reported running for over a minute.`
