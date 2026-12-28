@@ -1,7 +1,7 @@
 # The lead brief
 
 A one-issue lead run starts from `libs/server/engine-queue/lead-brief.md`
-([engine-queue.md](engine-queue.md), "Its brief"). The brief holds only what the lead's global rules
+([Its brief](queue-dispatch.md#a-refusal-at-the-usage-limit)). The brief holds only what the lead's global rules
 and skills do not say, because every turn of every run re-reads it. This page holds the rules a lead
 reads only for some kinds of change, and the reasons behind the brief's rules.
 
@@ -12,7 +12,7 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **A `design` issue:** the lead itself posts the design as a `decision` whose first option is
   Approve and ends `blocked`. It never closes the issue or ends `done` before the owner picks
   Approve: the engine stores such a `done` as failed and reopens the issue
-  ([engine-queue.md](engine-queue.md), "Design approval").
+  ([Design approval](queue-review.md#design-approval)).
 - **A flaky test:** when the code and the log show the cause, reproduce it at most once, on the
   failing spec only. Verify with `--repeat-each` on the failing specs only, with the runner's
   `--cpu-throttle` alone where it has one (never `stress-ng` beside it), each run under a deadline
@@ -69,7 +69,7 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   bump causes also makes it an issue of its own. None of these → bump the pin in this issue's PR.
   For an upgrade of its own, `<library>` being the library's repository name:
   1. Find the app's open upgrade issue by the marker below or by its title, in any form
-     [engine-queue.md](engine-queue.md), "Library upgrades", lists. The version in its title is
+     [Library upgrades](queue-main.md#library-upgrades) lists. The version in its title is
      lower than the needed one → raise it there.
   2. None open → file `Library upgrade: <library> <version>` in the app's repository, labelled
      `enhancement` and `p1-tooling`, its body starting with `<!-- agent -->` and

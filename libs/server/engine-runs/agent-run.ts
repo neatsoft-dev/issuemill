@@ -90,7 +90,7 @@ const EVIDENCE_MAX = 2000
 
 /**
  * Records that the run in `ENGINE_RUN_ID` found a blocked item's prerequisite or action done; the
- * tick queues the item again with the evidence in its handoff (docs/engine-queue.md, "Recorded
+ * tick queues the item again with the evidence in its handoff (docs/queue-review.md, "Recorded
  * evidence"). Every argument is checked before anything is written.
  */
 async function done(args: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {

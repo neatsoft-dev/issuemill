@@ -26,7 +26,7 @@ import { migratedSchema } from "./migrated-schema.ts"
 import { onAccount } from "./engine-groups.ts"
 
 /**
- * The design gate (docs/engine-queue.md, "Design approval") on a real Postgres with every migration
+ * The design gate (docs/queue-review.md, "Design approval") on a real Postgres with every migration
  * applied: where a design's current decision stands, what `finish` stores for a done run of an
  * unapproved design, and the tick's reopen of the issue. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and
  * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.

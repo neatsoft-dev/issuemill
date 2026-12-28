@@ -157,10 +157,10 @@ A run cannot fix either, so it ends and asks the owner.
 ## The engine dispatcher
 
 A systemd user service runs the new engine's tick as soon as a lead slot frees, after a settings
-change, and every few minutes besides ([engine-queue.md](engine-queue.md#when-a-pass-runs)). Each
+change, and every few minutes besides ([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)). Each
 pass writes its decision rows to `tick_decisions`, but none for a live project's skipped items
 (`queue_items.skip_reason` keeps the last pass's reason), and one summary row to `tick_passes`
-([what a pass writes](engine-queue.md#what-a-pass-writes)). A project in shadow mode, which every project is
+([what a pass writes](queue-waits.md#what-a-pass-writes)). A project in shadow mode, which every project is
 until it has a `queue_projects` row with `shadow = false`, starts nothing. For a project off shadow
 mode the pass starts a lead run per `start` row, and only while `runs-dashboard.service` reads
 `inactive` or `failed`. The unit's `PATH` holds `~/.local/bin`, where both Claude launchers live.
@@ -622,7 +622,7 @@ files in `~/.local/state/issuemill` say so:
   starts the new app removes it. It never expires.
 
 While the marker is fresh or a hold is present, the dispatcher starts and merges nothing
-([engine-queue.md](engine-queue.md#when-a-pass-runs)), and no chat answer, retro or review starts.
+([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)), and no chat answer, retro or review starts.
 While `deploy-held` is there, the mirror, import and report units also skip their passes; the
 update still runs, since its next deploy is what lifts the hold. A failed deploy's push names the
 hold. Read it with `cat ~/.local/state/issuemill/deploy-held`, and deploy again. Delete the file by
@@ -750,7 +750,7 @@ engine-wide budget, and the message points to `set group-limit`. `on` and `off` 
 case. A flag's value, or a word of a `group` command, that starts with `--` is refused.
 
 One repository can be registered under two names, such as before and after a GitHub rename
-([Renamed repositories](engine-queue.md#renamed-repositories)). A `--project` set on a shadow
+([Renamed repositories](queue-inputs.md#renamed-repositories)). A `--project` set on a shadow
 project is refused when GitHub gives its repository the id a live project is stored under: nothing
 is saved, and the message names the live project to use. When GitHub cannot be asked, the set is
 refused too. A live project is not checked, nor is one known only from its runs, with no registered
@@ -773,7 +773,7 @@ These take `--project <name or owner/repo>` too:
 | `checks`     | the required checks, comma-separated, replacing the list; `off` lists none |
 | `merge-without-ci` | `on` or `off`: whether a head with no checks may merge |
 | `merge-on-green` | `on` or `off`: whether merge on green merges the project's green PRs; off on a new project |
-| `merge-all` | `on` or `off` (CLI only). Merge every ready PR on the last finished green main push. Default off. See [Merge on green](engine-queue.md#merge-on-green). |
+| `merge-all` | `on` or `off` (CLI only). Merge every ready PR on the last finished green main push. Default off. See [Merge on green](queue-merge.md#merge-on-green). |
 | `stop`       | a reason; `off` clears the stop   |
 | `lead-limit` | a whole number, 0 for off         |
 | `account`    | a signed-in account's name        |
@@ -795,7 +795,7 @@ deno task engine:settings set account-pause off --account personal
 
 `command` takes `--account <name>` and accepts only `claude-as <name>` for that same account.
 `off` clears the stored command. The dispatcher still derives the named subscription launcher
-([engine-queue.md](engine-queue.md#accounts)). It is split on spaces, never run by a shell. It
+([queue-dispatch.md](queue-dispatch.md#accounts)). It is split on spaces, never run by a shell. It
 is set only here, never from the app, so no web session can choose what runs on the host. A set
 writes an `account.command_set` audit row; a set to the value it holds writes nothing. The read
 lists the commands as `commands`. An account of another coding agent, such as Codex, is refused

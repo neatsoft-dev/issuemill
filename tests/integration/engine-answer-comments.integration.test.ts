@@ -20,7 +20,7 @@ import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
- * Answers posted on GitHub (docs/engine-queue.md, "Answers posted on GitHub") on a real Postgres
+ * Answers posted on GitHub (docs/queue-answers.md, "Answers posted on GitHub") on a real Postgres
  * with every migration applied: which answers the pass reads, from `asks` and the mirrored
  * `engine_asks`, which other asks keep `needs-decision`, the row lock against Undo, and Undo of a
  * posted answer; and the notes on asks with no issue filed as issues ("Notes filed as issues"). Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md);

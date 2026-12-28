@@ -55,7 +55,7 @@ every app language; durations stay English until #539):
    and rail. A successful later run on the account or an expired hold removes the request.
    Failures alone stay in Runs. A run that cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.
    After the alarms, as warnings, comes each group that has stood still for three hours or more
-   ([Standstill pushes](engine-queue.md#standstill-pushes)), longest first: "NeatSoft has started
+   ([Standstill pushes](queue-pushes.md#standstill-pushes)), longest first: "NeatSoft has started
    nothing for 4 h" and the newest cause as the engine wrote it, in English. When the machine's
    ceiling holds it, **Open Runs** shows the running runs of the groups you see. Each of the group's live
    projects with failed checks adds "Checks failed on the default branch in spy4x/seed."
@@ -111,8 +111,8 @@ GitHub question or manual step, what the issue's body asks
 Every other card also says before submit what the answer does: it is posted as a comment on the
 ask's issue, or, on an ask with no issue, files a new issue in the project once a note is typed,
 and otherwise stays here; an injection report's answer always stays here
-([engine-queue.md, answers](engine-queue.md#answers-posted-on-github) and
-[notes](engine-queue.md#notes-filed-as-issues)).
+([engine-queue.md, answers](queue-answers.md#answers-posted-on-github) and
+[notes](queue-answers.md#notes-filed-as-issues)).
 
 An answer saves through the command `engine.answer` ([engine-asks.md](engine-asks.md#answers-to-needs-you)),
 that row's card disabled meanwhile; other rows can be answered at the same time. Saved, the row says
@@ -281,8 +281,8 @@ project's page never sends `group`.
 1. A mirror or import pass that changed rows, "Add project", a lead limit or group limit set, an
    answer or Undo on "Needs you", and a run's start, note, read of its events, usage reading and
    end ([engine-runs.md](engine-runs.md#units-and-state)), and the queue's tick pass, red-main and
-   release writes ([engine-queue.md](engine-queue.md#what-a-pass-writes)), a standstill's new cause,
-   push and end ([engine-queue.md](engine-queue.md#standstill-pushes)) and a waiting read that
+   release writes ([queue-waits.md](queue-waits.md#what-a-pass-writes)), a standstill's new cause,
+   push and end ([queue-pushes.md](queue-pushes.md#standstill-pushes)) and a waiting read that
    changed rows ([engine-waiting.md](engine-waiting.md#the-tick-step)) send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The API discards the kept overviews and project pages as soon as it hears a notice or a
    Postgres subscription, and after each engine command of its own that succeeds, before answering

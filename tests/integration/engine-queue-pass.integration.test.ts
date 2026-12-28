@@ -36,7 +36,7 @@ import {
 } from "./engine-queue-fixture.ts"
 
 /**
- * How one tick holds its lock and its transactions (docs/engine-queue.md, "One pass"): what a
+ * How one tick holds its lock and its transactions (docs/queue-pass.md, "One pass"): what a
  * second tick, a failed save and a stop leave. Needs the same database as the fixture's tests.
  */
 

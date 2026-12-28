@@ -29,7 +29,7 @@ import {
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
- * Groups and the priorities (docs/engine-queue.md, "Set the priorities", issue
+ * Groups and the priorities (docs/queue-limits.md, "Set the priorities", issue
  * https://github.com/spy4x/issuemill/issues/1232): an administrator reads and sets the order
  * and weights of the projects their groups and the unassigned ones hold, and never moves or
  * learns the name of another group's project. Needs `DB_HOST`, `DB_USER`, `DB_PASS`

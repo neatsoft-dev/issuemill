@@ -1,5 +1,5 @@
 /**
- * The third step of a recorded release (docs/engine-queue.md, "The release's build and publish"),
+ * The third step of a recorded release (docs/queue-releases.md, "The release's build and publish"),
  * ported from the old engine's `watchTagBuild`, `confirmPublish` and `announce` (`src/release.ts`).
  * A `tag-build` row finds the Woodpecker pipeline its tag started, saves its address, and moves to
  * `publish` once that pipeline passed. A `publish` row moves to `done` once JSR shows every package

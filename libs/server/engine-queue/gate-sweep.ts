@@ -1,6 +1,6 @@
 /**
  * The gate sweep, ported from the old engine's `adoptGatePassed` (`src/merge-ready.ts`,
- * docs/engine-queue.md): every open PR the owner opened in any of the owner's repositories whose
+ * docs/queue-pass.md): every open PR the owner opened in any of the owner's repositories whose
  * reviewer gate passed on its head commit is handed to "merge on green", even when no run of the
  * old engine holds its item. The tick records each one as a decision row and hands the PRs of live
  * projects to the dispatcher, which merges them once the tick has committed (`merge-green.ts`).

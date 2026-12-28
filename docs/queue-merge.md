@@ -1,0 +1,266 @@
+### Merge on green
+
+After its starts, a pass's merge chain ([When a pass runs](queue-dispatch.md#when-a-pass-runs)) merges the
+gate-passed PRs its sweep found, without a lead run (`merge-green.ts`). The merges walk every open
+PR of every live project and can take ten minutes, while a merge never frees a slot the tick
+already decided on, so the decided runs start first, and the next pass, which may start more, does
+not wait for them either (spy4x/ringmaster#1255). The merges use only the lead room the tick left
+after reserving its own starts, so a lead run merge on green starts takes no slot a decided start
+needs; each merge that wants a lead run counts the runs running at that moment, read again, since
+a later pass may have started some, and an unreadable read holds the run. Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
+happens inside the tick's transactions. The tick hands over a PR only when the pass is not paused,
+no running run holds its item, and the pass did not just decide to start a run on that item.
+Only PRs of active projects enter merge review.
+
+Each project has its own merge switch (`queue_projects.merge_on_green`), off on a new project, so
+its first green PRs wait for the person to look. While it is off, a green, gate-passed PR that
+would merge stays open, with the line `<repo>#<n> held: merging on green is off for this project`.
+Everything before the merge still happens: `[WIP]` is dropped, a stale Woodpecker status is
+reposted, a red pipeline is restarted, a lead run is started for a red or stuck PR, and main is merged into a conflicting one. A release's
+bump PR is held too, until a person merges it ([The release's merge and tag](queue-releases.md#the-releases-merge-and-tag)). The
+switch is set with `engine:settings set merge-on-green on --project <name>` or the `merging` key
+of `engine.project.checks` ([Set a project's checks](engine-projects.md#set-a-projects-checks)).
+The migration `t_2026_12_03_220223_queue_projects_merge_on_green.sql` turned it on for every
+project that existed then, so they merge as before.
+
+A project stop ([Stop a project](engine-projects.md#stop-a-project)) holds every PR of the
+project without reading it: no fresh read, no read of main, nothing written. Each stopped project
+logs one line, `merge-green: held <n> PR(s) of <project>: its project is stopped: <reason>`, and
+the first pass after the stop is cleared reads its PRs again. A project whose group is deleted is
+held the same way, its reason `group <name> was deleted`, until the group is restored or the project
+moves to a live one. A group at its daily limit holds no PR: its finished work still merges.
+
+The old engine must be stopped, as for a start: one `systemctl --user is-active
+runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
+every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker or a
+deploy hold, as for a start. The pass requests snapshots of the candidate PRs no live lead run holds, across
+repositories, in GraphQL batches of 20, up to eight at once. A head whose first lead run ended goes
+on without a free lead-run slot when its snapshot is green (every check passed, the required ones
+included, and no conflict), and a fresh read decides the merge; any other waits for a slot with no
+read of its own. After a push to main GitHub often answers `UNKNOWN` at first, so
+the pass asks again about those PRs alone, at most twice and starting no further read 7 seconds
+after it began. A failed batch or an error on one PR leaves the other results usable, and a failed
+re-read keeps the first answer. The pass rechecks lead ownership before using a snapshot. A fresh
+read can drop a wip check, and a GitHub Actions run with a cancelled check when the head has a newer
+Actions run, so a head red only on those is read fresh. A red head that awaits diagnosis is held
+from its snapshot while its head and failed check addresses stay the same and every check is
+finished, for up to an hour after the diagnosis, because a failed read can look like one. A new
+commit, a rerun or that hour passing diagnoses it again. The diagnoses are kept in
+`red_diagnoses`, so a restart of the dispatcher does not. A head whose red checks a fresh read can
+all drop is never held this way, nor held from its snapshot as red while it waits for a merge of
+main. A diagnosed head that now conflicts takes the conflict path.
+A mergeable PR still waiting on checks at the gated head
+can hold without separate reads of the PR and main. Its pending clock runs as usual and
+Woodpecker checks its live pipelines for redundant work. Once the title loses `[WIP]`, cleanup
+cancels pending or running `pull_request` and `pull_request_metadata` pipelines on earlier commits.
+This frees slots when a push leaves the previous title edit's full run queued. The list and a
+fresh pipeline read must agree on the commit and identify this PR by its `refs/pull/<n>/head`
+or `refs/pull/<n>/merge` ref. On the current head, cleanup cancels wip-only runs and cancels
+duplicate full runs only if the kept run can still replace every full check.
+
+For a head held from the batch the pass does not wait for its cleanup before it inspects the next
+PR. Up to 4 such cleanups run at once over all lanes, each on its own PR's pipelines, and the pass
+waits for all of them before it ends. A cleanup after an individual read finishes before anything
+else happens to that PR.
+
+The batch can also hold green heads blocked by main and red heads whose failed steps all
+failed on main. The pass reads main’s failed steps once per deciding commit.
+
+A failed wip check on the head blocks the merge.
+It may be the only run that compared migration names with main. With a full CI status present
+(`ci/woodpecker/pr/ci`, `ci-browser`, or a single `ci/woodpecker/pr/woodpecker`), the
+dispatcher ignores a wip error only when Woodpecker confirms a canceled wip run on this head
+without failed steps or a timeout, including one canceled before it started.
+
+A PR that needs main merged into its branch, because it conflicts or is `BEHIND`, waits until after
+the ordinary merges of the pass, and is read once more right before its update starts.
+
+An incomplete read, a changed head or
+a clock old enough for recovery sends the PR through the usual fresh read. Every merge still
+checks the PR and each issue's closure state afresh. Within a pass, PRs in the
+same repository share successful reads of the default branch and the open PR list. A successful
+merge clears both reads for that repository before close-out. Closing a PR whose changes already
+landed removes only that PR from the shared list. For PRs linked to issues, the pass reads
+open PRs in pages of 100, up to 1,000. Each page must agree on the total and contain distinct
+PRs. A failed or incomplete read, including a PR by `ENGINE_OWNER` with more than 100 closing
+issues, holds the merge. The closing issues of anyone else's PR (another user, a bot, a deleted
+account) are ignored, so they hold nothing. The next candidate retries the read. A PR that fixes
+its repository's red main reads no open PRs, so none of these holds applies to it.
+
+After a merge, a fresh read of main can hold all remaining green snapshots in that repository
+without reading each PR again. A red-main repair still gets its own decision. Once the pass merged
+a PR of a repository, the first later `UNKNOWN` answer leaves the other PRs waiting to merge unread
+until the shared wait, and the first `BEHIND` answer after that wait leaves the rest for the base
+merge unread. Every merge still has its own fresh read right before it.
+
+Each lane first settles every PR that its snapshot or a lead record decides, then handles the others
+one by one, while the next two PRs' reads are already in flight. The dispatcher normally stops
+reading new candidates after 30 seconds and starting individual actions after 40 seconds; past 40
+seconds it still logs the PRs a push hold covers, which cost no read. It
+finishes each action and its close-out. The limits count up to ten seconds of snapshot preparation
+so a slow GitHub response still leaves time to act. The log includes the full elapsed time, a line
+with the batch reads and each lane's time, PR count and single PR reads, and how many PRs are left
+for another pass, split into those not inspected and those waiting for a turn. The dispatcher puts
+those unchanged heads ahead of new arrivals next time. A restart rebuilds this order from the live
+queue.
+
+The first row that applies decides. Each repository's PRs run as one lane, in rank order, and up
+to 8 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
+lane the steps below run one after another, so a repository never has two GitHub writes at once;
+only the pipeline cleanups of batch-held heads overlap them. A stop
+logs one line with the PRs left across all lanes. In a lane each admitted PR is read before the
+lane merges any, because a merge makes GitHub call the repository's other PRs `UNKNOWN` for
+minutes. The first read can come from the batch. Only a fresh individual read can authorize a
+merge, including a merge of main into the branch.
+When GitHub's GraphQL API calls a PR `UNKNOWN`, the read asks the REST API too, which often
+knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anything else keeps
+`UNKNOWN`:
+
+| Fresh read                                                                     | Result                                       |
+| ------------------------------------------------------------------------------ | -------------------------------------------- |
+| The PR cannot be read                                                          | Failure line, the next PR goes on            |
+| Its author is not `ENGINE_OWNER`, or it is not `OPEN`                                 | Held                                         |
+| Its head differs from the head the sweep found                                 | Held                                         |
+| The newest gate marker names another commit, or a newer comment says it failed | Held                                         |
+| It is a draft                                                                  | Held                                         |
+| No row above or a plain hold decides it, and its base or the default branch cannot be read | Failure line, not merged |
+| It targets another branch than the default one, so its gate read a diff on that branch | Held: no merge, base merge, restart or `[WIP]` drop |
+| Its base changed after the newest gate marker naming its head (an edit, or GitHub retargeting it) | One lead run per head reviews it again; it goes on once a newer marker names the head |
+| GitHub calls it `CONFLICTING`                                                  | Main merged in, below                        |
+| GitHub calls it anything else but `MERGEABLE`, also after a second read of an `UNKNOWN` one, made after the other PRs settle and one 5 s wait that all such PRs of its repository share | Held |
+| Its title starts with `[WIP]` and Woodpecker confirms a failed `wip` step on this head | Keep the title and handle the red pipeline below, including the one restart for a transient fault |
+| Its title starts with `[WIP]` and has text after it | Drop `[WIP]` without waiting for a running, canceled or unreadable check. A later sweep checks the gate and full CI again |
+| Every check finished and one failed, with at least one check other than `*/wip` | A red pipeline, below |
+| No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
+| No checks, only `*/wip` checks, or any check not green | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below. With any check not green, a required check the head can never report [merges main in](queue-checks.md#required-checks) |
+| A required check of the project is missing or not green                        | Held, naming it, or [main merged in](queue-checks.md#required-checks) when it can never report |
+| The newest commit of main with finished checks is red; `error` or `CANCELLED` alone under a newer commit, or failed checks that all passed on a newer one, are passed over, [below](queue-main.md#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue or the PR closes it among several |
+| Main cannot be read (also when one of the commits read of it has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
+| One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
+| One of its open issues is labelled `manual`, also for a PR that fixes its repository's red main. `needs-decision` on the issue does not hold the merge. | Held, naming the issue |
+| It has a linked issue and the open PR list or an owner PR's closing issues are incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
+| Another open PR by `ENGINE_OWNER` closes one of its issues; never a PR that fixes its repository's red main | Held, naming that PR |
+| One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
+| `mergeStateStatus` is `BEHIND`                                                 | Main merged in after the pass's merges |
+| It adds a migration and main gained another since it left main                 | Main merged in after the pass's merges |
+| Anything else                                                                  | Squash-merged, branch deleted                |
+
+A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commit status
+(Woodpecker, CircleCI's OAuth integration); merge on green reads both from
+`statusCheckRollup`, and a check run counts only once it is `COMPLETED`. A green check concludes
+`SUCCESS`, `NEUTRAL` or `SKIPPED`. A GitHub Actions run with a `CANCELLED` check counts for
+nothing, its green checks too, once a newer run of the same workflow (a greater run id) replaces
+it. The newer run replaces it when it still has an unfinished check, which holds the PR by itself,
+or when each job the older run did not skip has its own job in the newer run, which skipped no job
+of that name and ran at least as many. A matrix job cancelled before it expanded keeps `${{ … }}`
+in its name. When the newer run does not list that name, a job it ran with the same text before and
+after the expressions stands for it, unless no text comes before them, the older run lists that job
+too, or the job also matches another such name of the older run. A job under such a name that
+failed or waits for approval was not cancelled, so only a job of its own name stands for it. A run
+that was itself replaced replaces nothing. The newer runs' checks then decide, also for merging a
+release's bump PR.
+
+By default, when `ci/woodpecker/push/ci` appears on any commit read of main, the dispatcher
+merges at most one PR per pass or merge step ([When a pass runs](queue-dispatch.md#when-a-pass-runs)) for that
+repository. It refreshes main before merging and waits
+for that push check to pass on main's newest commit. It reads the branch tip on its own before
+each merge and holds while the history and the tip differ. The PR's recorded base commit is not
+used, since GitHub leaves it behind main. Only a reviewed
+fix for red main may merge on a failed push. The dispatcher remembers the tips of main its last 20
+merges per repository used until it restarts, so a stale green result on any of them cannot
+release another merge.
+
+For the seven-day trial ending 3 January 2027, `engine:settings set merge-all on --project <name>`
+lets each ready PR merge while newer pushes run, if the last finished main push passed. A red
+main still admits only its fix. The dispatcher works through the list it took at the start
+of the pass unless stopped. A slow inspection can exceed the usual 30-second read and 40-second
+action limits without leaving ready PRs waiting.
+Use `off` to restore one merge per green push. This leaves the required checks and
+stopped projects alone.
+
+In every project, with `merge-all` on or off, the dispatcher compares the PR's paths with what main
+changed since the branch last took main, including both names of a renamed file. CI tests the branch
+alone, so those changes were never tested with it. A shared path other than Markdown or a comparison
+at GitHub's 300-file limit sends the PR through the existing base update and fresh checks. A failed
+comparison or a tip that moved during it holds the PR.
+The main watch cancels older pending or running push builds only after matching the newest push
+to GitHub's main tip. It leaves deployments, other workflows and unknown steps alone.
+
+The fix of a red main goes first. Then comes the pull request whose review passed first.
+The first gate marker sets its place, so a later marker does not cost it that place.
+
+A head that lacks main's newest commits but neither conflicts nor shares a changed file with them
+merges as it is, without another CI run, when the repository allows it (`mergeStateStatus` is not
+`BEHIND`): the owner chose merge speed over the rare case of two green PRs that break main together, which the
+fix-first rule on a red main then handles. When a repository requires branches to be up to date
+(`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), or a head can
+[never report a required check](queue-checks.md#required-checks), merge on green merges
+`origin/<base>` into the PR's branch after its repository's merges and moves its gate marker instead.
+It does the same for a PR that adds a migration while the base branch gained another since the
+branch left it: the PR's checks never applied the two together, and a migration that sorts before
+one already applied breaks main. Only `.sql` files directly in a `migrations` folder count. The rule
+goes by the branch point, so two migrations already in the right order also cost one more CI run.
+When the base branch or the file trees cannot be read, or GitHub cuts a tree short, the PR is held.
+The update (the merge, the push and what follows) runs off the pass, so the pass does not wait for
+the network: it logs `merging origin/<base> into its branch off the pass`, and the update logs its
+own last line when it ends. An update holds back only its own PR. The repository's other ready PRs
+merge meanwhile, and several PRs can update at once, as far as the limit on full CI runs allows: a
+running update counts as one. Right before its push an update fetches main again. When main gained
+commits since the update merged it, and they touch a file the PR changes, the update pushes nothing and the PR waits for the next pass, without a lead run. Each
+pass logs `merge-green: pass took <s> s over <n> PR(s)`, with `, <k> branch update(s) still running`
+when updates run on. A stop waits for the updates in flight. If merging main into such
+a PR stops, the engine starts a stuck lead run once per head. It reads the fix issue from
+its own `tick_red_mains` row
+([below](queue-main.md#a-red-main-of-a-live-project)). A PR counts as the fix when its own item is the fix issue,
+when it closes the fix issue among several issues of its repository, or when the fix issue's stored
+merge entries name it, since one PR can fix both its own issue and the
+red main, or when the fix issue waits on it (`waits_on`). A run that found an existing PR fixing
+main ends Waiting on that PR, and holding the PR for the red main would deadlock. The merge
+passes `--match-head-commit`, so GitHub refuses it when a push
+lands after the read. Every outcome is one `merge-green:` log line, and a failed title edit or merge
+is tried again by the next sweep.
+
+A merge is logged as `merge-green: <owner/repo>#<n> merged at <head>` under the registered name. When
+the sweep found the PR under a renamed repository's new name, the line ends with
+` (now <owner/repo>#<n>)`. To summarize merges, count one per `merged at` line, group by the first
+name, which is the same in old and new records, and label each group with its newest `now` name. A
+group with no `now` line keeps its first name.
+
+A PR's issues are those it closes on GitHub in its own repository, plus the issue it was built for
+(below) when it lives there too; a closing issue in another repository counts for nothing here.
+They are read only for a PR every row above lets through, so a red or conflicting PR still goes to
+its handling. An issue closed as completed holds nothing: the engine never closes a PR unmerged,
+and its work may still be wanted. Another author's open PR holds nothing either, since it never
+merges here.
+
+Right after a merge, the close-out (`close-out.ts`) takes each of the PR's issues: it removes
+`in-progress` when the issue has it, and posts one `<!-- agent -->` comment naming the merged PR,
+unless a comment already starts with those two lines, so a second pass posts nothing. Then, in the
+main checkout `/srv/code/<repository>`, it removes the worktree that has the PR's branch checked
+out, but only when it is not the main checkout, its HEAD is the merged head and no file in it keeps
+it, by the same rule as the daily sweep ([Worktree sweep](queue-pulls.md#worktree-sweep)); then it deletes the
+local branch when its tip is the merged head, and runs
+`git worktree prune`, also when the worktree's removal failed. Anything else is kept, with a line
+saying why, and a failed call is a line that stops nothing else. A missing main checkout is one line. The close-out does not fast-forward
+the main checkout or run an `after-merge` task.
+
+Right after the close-out, the pass may close the issue the PR was built for (`narrowed.ts`). An issue
+narrowed to its first step has later steps that are issues of their own, whose bodies start with
+`Step of <ref>` or `Step 2 of <ref>`. A `<ref>` here, and in the PR's body below, may use the
+repository's current name or the registered one. Its first step's PR closes no issue on GitHub, so
+the issue stays open after the merge. The issue the PR was built for is the queue item whose stored `merge`
+entries name the PR; a PR no item names closes nothing. That issue is closed as completed, with an
+`<!-- agent -->` comment naming the PR, when all of these hold:
+
+- the PR is in the issue's own repository: a library PR only prepares the work;
+- the issue is open;
+- an issue by `ENGINE_OWNER` in that repository, open or closed, has a `Step of` line naming it, outside
+  fenced code (GitHub's search for the reference in bodies only filters);
+- the merged PR's body names it on a line, such as `Narrows #5 to its first step.`;
+- no line of the PR's body that names it says `Ref`, `Refs`, `Part of`, `Partly`, `Partially` or a
+  negated close (`not close`, `doesn't close`, `won't close`). A PR that says `Part of #5` keeps #5
+  open.
+
+No other issue the body names is ever closed, so `Unblocks #5` or `Follow-up to #5` closes nothing.
+A failed read keeps the issue open, and a failed read or close is a line. A closed issue is never
+read again, so a second pass posts no second comment.

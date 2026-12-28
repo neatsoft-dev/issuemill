@@ -1,5 +1,5 @@
 /**
- * The second step of a recorded release (docs/engine-queue.md, "The release's merge and tag"),
+ * The second step of a recorded release (docs/queue-releases.md, "The release's merge and tag"),
  * ported from the old engine's `mergeBump` and `checkAndTag` (`src/release.ts`). A `bump-pr` row
  * whose bump PR is green at the head the bump saved is squash-merged there, and its squash commit
  * saved as the row moves to `checks`. A `checks` row runs each recipe check in the scratch

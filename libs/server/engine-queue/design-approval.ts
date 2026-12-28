@@ -1,5 +1,5 @@
 /**
- * The design gate (docs/engine-queue.md, "Design approval"): a lead run of a `design` issue whose
+ * The design gate (docs/queue-review.md, "Design approval"): a lead run of a `design` issue whose
  * decision was asked ends `done` only when the owner's live answer to the current decision picked
  * its first option, Approve. Else `finish` stores the run as failed, so the build issues the design
  * issue blocks stay held, and the tick reopens the issue if the run closed it.

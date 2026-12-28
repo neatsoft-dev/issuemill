@@ -9,7 +9,7 @@ The old engine is switched off, so its mirrored GitHub asks and checks are froze
 card lists the open asks this mirror writes instead, their options and context with them, and its
 freshness banners read `waiting_checks` ([engine-overview.md](engine-overview.md#now)).
 
-**You need:** what the [tick](engine-queue.md) needs: this instance's Postgres with its migrations
+**You need:** what the [tick](queue-inputs.md#engine-queue) needs: this instance's Postgres with its migrations
 applied and `gh` signed in on the `PATH`.
 
 ## What it reads
@@ -65,7 +65,7 @@ before the pass takes the tick's lock, with no transaction open during a `gh` ca
 
 1. **The gate.** The read is skipped when the newest `waiting_checks.checked_at` is under 10
    minutes old, or while another pass holds the read's session lock. The
-   [dispatcher](engine-queue.md#when-a-pass-runs) runs a pass at least every 10 minutes.
+   [dispatcher](queue-dispatch.md#when-a-pass-runs) runs a pass at least every 10 minutes.
 2. **Each repository**, one after another: its rows replace the old ones (only those that differ are
    written), its asks are mirrored and its check time and any cut list are stored, in one
    transaction. A second save of the same project waits for the first one to end. A failed read
@@ -93,7 +93,7 @@ actions closed because their item moved on (below).
 
 ## The mirror into asks
 
-Technical PR rows feed [dispatcher recovery](engine-queue.md). Only an explicit CI approval
+Technical PR rows feed [dispatcher recovery](queue-merge.md#merge-on-green). Only an explicit CI approval
 or two successive review refusals naming the same unresolved finding open an owner request.
 A mention of a failure on main is not a review verdict. Other rows open asks of their own kind, sourced
 `github:<kind>:<url>`, with the project (the repository's name), the issue (`owner/repo#n` of the

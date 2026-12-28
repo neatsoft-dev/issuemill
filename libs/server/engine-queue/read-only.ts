@@ -1,5 +1,5 @@
 /**
- * The GitHub port of a dry pass (`dryTick`, docs/engine-queue.md, "Dry run"): reads go through,
+ * The GitHub port of a dry pass (`dryTick`, docs/queue-dispatch.md, "Dry run"): reads go through,
  * every other method is refused before it reaches `gh`. Also the GitHub port of a pass that stops
  * at a signal ({@link stoppingGitHub}), which refuses the reads instead, and the port that notes a
  * failed call ({@link notingGitHub}).

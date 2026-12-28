@@ -2589,7 +2589,7 @@ Deno.test(`migrationsGained refuses a malformed repository, base, head or answer
   expect(bad.fake.calls).toHaveLength(1)
 })
 
-// What the journal says of a failed `gh` call (docs/engine-queue.md, "When a pass runs").
+// What the journal says of a failed `gh` call (docs/queue-dispatch.md, "When a pass runs").
 const PRIVATE = `private-value-2279`
 const RESET = 1_800_000_000
 const NOW = (RESET - 1) * 1000

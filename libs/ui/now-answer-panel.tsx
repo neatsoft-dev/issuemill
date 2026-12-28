@@ -204,7 +204,7 @@ export function AnswerStatusLine(
 
 /**
  * The line that says, before the owner answers `row` with `note` (trimmed), what the answer does,
- * as the engine decides it (docs/engine-queue.md, "Answers posted on GitHub" and "Notes filed as
+ * as the engine decides it (docs/queue-answers.md, "Answers posted on GitHub" and "Notes filed as
  * issues"). The engine neither posts nor files the answer to an outsider's item or an injection
  * report, whatever its issue or note.
  */

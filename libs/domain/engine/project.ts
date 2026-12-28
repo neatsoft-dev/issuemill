@@ -176,7 +176,7 @@ export const ProjectChecksBody = type({
   "merging?": `boolean`,
 })
 
-/** A project's check rule (docs/engine-queue.md, "Merge on green"). */
+/** A project's check rule (docs/queue-merge.md, "Merge on green"). */
 export interface ProjectChecks {
   required: string[]
   withoutCi: boolean

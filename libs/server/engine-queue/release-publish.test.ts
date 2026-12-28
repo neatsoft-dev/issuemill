@@ -12,7 +12,7 @@ import { PUBLISH_MS, QUEUE_MS, WATCH_MS } from "./release-stop.ts"
 
 /**
  * The build and publish of a release (`release-publish.ts`) against faked Woodpecker, JSR and
- * GitHub reads and faked saves: one test per row of the state table in docs/engine-queue.md, "The
+ * GitHub reads and faked saves: one test per row of the state table in docs/queue-releases.md, "The
  * release's build and publish".
  */
 

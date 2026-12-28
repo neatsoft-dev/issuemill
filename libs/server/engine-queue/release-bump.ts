@@ -1,5 +1,5 @@
 /**
- * The first step of a recorded release (docs/engine-queue.md, "The release's bump PR"), ported
+ * The first step of a recorded release (docs/queue-releases.md, "The release's bump PR"), ported
  * from the old engine's `openBump` (`src/release.ts`): a `queued` row of `queue_releases` takes its
  * version from the highest stable number used by the recipe's first package, even if yanked,
  * plus its level or a higher queued level whose fix JSR's latest lacks. The recipe's `bump` runs

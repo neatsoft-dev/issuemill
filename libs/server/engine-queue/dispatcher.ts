@@ -1,5 +1,5 @@
 /**
- * The dispatcher (docs/engine-queue.md, "When a pass runs"): the old engine's
+ * The dispatcher (docs/queue-dispatch.md, "When a pass runs"): the old engine's
  * `src/dashboard/dispatcher.ts`, which starts a tick pass as soon as a lead slot frees instead of
  * on a timer. It polls the mirror's tables and runs one tick per pass, in this process. A pass
  * records decision rows, then starts the lead runs of the `start` rows (`starter.ts`).
@@ -900,7 +900,7 @@ async function mergePass(
 export type StepDeps = Omit<MergeParts, `starts`>
 
 /**
- * One repository's merge step (docs/engine-queue.md, "Merge on green"), run when its main's push
+ * One repository's merge step (docs/queue-merge.md, "Merge on green"), run when its main's push
  * pipeline passed: reads that repository's gate-passed PRs, judges them on the queue as it is now,
  * and merges on green as a pass does, starting no lead run. It leaves the gate sweep's clock alone,
  * adopts nothing and runs no release step or push. After merging what it could, it throws when a

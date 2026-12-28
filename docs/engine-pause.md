@@ -110,7 +110,7 @@ group. Both do the same for an account held at its usage limit
 pause wins over such a hold. The holds after failed leads or a refused sign-in do neither.
 
 What does not go through `start` or those commands still uses a paused account: the usage
-reading's ping ([engine-queue.md](engine-queue.md#accounts)), a dry run of the daily or weekly
+reading's ping ([queue-dispatch.md](queue-dispatch.md#accounts)), a dry run of the daily or weekly
 review, a person's own shell, and a run that starts the real program by its full path or a bare
 `claude` pointed at that account's sign-in.
 
@@ -145,17 +145,17 @@ While the account is held already, for either reason, nothing is written and no 
 `finish` checks this after every run it closes, and so does `status` for a run whose unit died; a
 check that fails leaves the run closed and records an error event (or a log line).
 
-The engine's pause stops merges; a pause of one account does not ([engine-queue.md](engine-queue.md#merge-on-green)).
+The engine's pause stops merges; a pause of one account does not ([queue-merge.md](queue-merge.md#merge-on-green)).
 
 The engine's pause also holds releases, and a pause of one account does not: no bump PR opens and no release tag is
 pushed, because a published version cannot be taken back. Each pass logs
 `dispatcher: release steps wait: the engine is paused: <reason>`
-([engine-queue.md](engine-queue.md#the-releases-bump-pr)).
+([queue-releases.md](queue-releases.md#the-releases-bump-pr)).
 
 ## Who reads it
 
 A pass with a live project obeys this pause and ignores the mirrored one
-([engine-queue.md](engine-queue.md#what-it-reads)). Now, the admin overview and the daily report
+([queue-inputs.md](queue-inputs.md#what-it-reads)). Now, the admin overview and the daily report
 show the same pause a pass obeys: this one while any project is live, else the mirrored
 `engine_meta.paused`, where an empty value means not paused (`readPassPause` in
 `libs/server/engine-queue/own-settings.ts`). The set itself is `setPause` in

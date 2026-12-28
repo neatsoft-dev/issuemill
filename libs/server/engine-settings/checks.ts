@@ -2,7 +2,7 @@
  * A project's check rule set from the API or the settings CLI (docs/engine-projects.md, "Set a
  * project's checks"): the checks a pull request's head must have green by name, whether a head
  * with no checks may merge, and whether merge on green merges at all, on its row in
- * `queue_projects`, which merge on green reads (docs/engine-queue.md, "Merge on green").
+ * `queue_projects`, which merge on green reads (docs/queue-merge.md, "Merge on green").
  *
  * @module
  */

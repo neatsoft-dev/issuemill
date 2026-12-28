@@ -1,10 +1,10 @@
 /**
- * Answered decisions (docs/engine-queue.md, "Answered decisions"): the owner's live answer to the
+ * Answered decisions (docs/queue-answers.md, "Answered decisions"): the owner's live answer to the
  * decision a blocked run asked queues its item again, with the question and the answer in the
  * handoff the next run reads. The wording is the old engine's (`src/asks.ts`).
- * Marked done (docs/engine-queue.md, "Marked done"): the owner's live Mark done of a blocked item
+ * Marked done (docs/queue-review.md, "Marked done"): the owner's live Mark done of a blocked item
  * or of a run's action queues that item again the same way.
- * Answered session asks (docs/engine-queue.md, "Answered session asks"): an `engine:ask` ask or a
+ * Answered session asks (docs/queue-review.md, "Answered session asks"): an `engine:ask` ask or a
  * run's injection report, which no run waits on, closes once its answer is settled on GitHub.
  *
  * @module
@@ -259,7 +259,7 @@ export async function requeue(
 }
 
 /**
- * Applies the owner's live Mark done answers (docs/engine-queue.md, "Marked done"). One to a
+ * Applies the owner's live Mark done answers (docs/queue-review.md, "Marked done"). One to a
  * blocked item queues that item again when it is still the same block ({@link SAME_BLOCK}), at
  * rank 0 with its `attempts` and `run_id` kept and the done section in its handoff, and sets
  * `applied_at` of every live answer to that block, so an item is queued once; one to a run's
@@ -349,7 +349,7 @@ interface EvidenceRow {
 }
 
 /**
- * Applies the live evidence runs recorded for blocked items (docs/engine-queue.md, "Recorded
+ * Applies the live evidence runs recorded for blocked items (docs/queue-review.md, "Recorded
  * evidence"): an item of a `ready` issue ({@link readyAnswers}) that is still blocked with the
  * reason the run saw is queued again, at rank 0 with its `attempts` and `run_id` kept and the
  * evidence section in its handoff. The open action asks of the run it names close, and the evidence
@@ -400,7 +400,7 @@ interface SessionAnswer {
 
 /**
  * Closes each open ask raised by `engine:ask` (source `ask:…`) and each
- * run's open injection report whose live answer is settled on GitHub (docs/engine-queue.md,
+ * run's open injection report whose live answer is settled on GitHub (docs/queue-review.md,
  * "Answered session asks"): `commented_at` is set, or nothing will ever post or file the answer,
  * because the ask has no issue and is `outside` or `injection` or has a blank note. The ask keeps
  * the answer's text, as an answered decision does; a Mark done also sets the answer's `applied_at`.

@@ -1,5 +1,5 @@
 /**
- * Answered review questions (docs/engine-queue.md, "Answered review questions"): the owner's answer
+ * Answered review questions (docs/queue-review.md, "Answered review questions"): the owner's answer
  * to a "Waiting on you" question about a repeated review finding queues the PR's item, with the
  * finding and the answer in the handoff the next run reads.
  *
@@ -197,7 +197,7 @@ interface Answered {
 
 /**
  * Puts the answer of `row` into the queue for its item, as the row's state asks
- * (docs/engine-queue.md, "Answered review questions"). Answers false, having written nothing, when
+ * (docs/queue-review.md, "Answered review questions"). Answers false, having written nothing, when
  * the item has to wait ({@link mustWait}).
  */
 async function queueAnswer(

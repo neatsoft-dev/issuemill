@@ -1,5 +1,5 @@
 /**
- * The check before a live project's issue starts as new work (docs/engine-queue.md, step 7): an
+ * The check before a live project's issue starts as new work (docs/queue-pass.md, step 7): an
  * agent that removed `manual` or `needs-decision` did not free the issue, only the owner can, so
  * the queue skips it until the owner comments (spy4x/ringmaster#606). The owner and agents share
  * the account `ENGINE_OWNER`, so the label event alone cannot tell them apart: an agent comments

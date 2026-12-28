@@ -4,7 +4,7 @@ The new engine's runs: one headless `claude` per run, each in its own systemd us
 in this instance's Postgres. It is the first part of the rebuilt engine
 ([spy4x/ringmaster-prototype#54](https://github.com/spy4x/ringmaster-prototype/issues/54)). A run starts when someone
 types `start`, or when the dispatcher starts a lead run for a project off shadow mode
-([engine-queue.md](engine-queue.md#when-a-pass-runs)).
+([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)).
 
 **You need:** this instance's Postgres with its migrations applied, a systemd user manager
 (`systemctl --user`), and `claude-as` and `claude` on the `PATH`.
@@ -49,14 +49,14 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    the end time, then sends the pushes the answer asks for ([engine pushes](engine-pushes.md))
    and records its asks ([engine asks](engine-asks.md)) and one lesson per command it was refused
    ([engine lessons](engine-lessons.md#denied-commands)), and moves the queue item the run claimed
-   ([claims](engine-queue.md#claims)). After two failed lead runs in a row of one account it holds
+   ([claims](queue-claims.md#claims)). After two failed lead runs in a row of one account it holds
    that account for a while ([engine pause](engine-pause.md#a-failing-account-is-held)). A run with no result that systemd
    ended while the machine shuts down (`systemctl is-system-running`, of the machine or the user,
    prints `stopping`) ends `stopped`, not `failed`, so its issue starts again after the boot, and
    loses an attempt only when a worktree the run before it left unpushed is unpushed again
-   ([claims](engine-queue.md#claims)). A second `finish` changes and sends nothing. The unit's
+   ([claims](queue-claims.md#claims)). A second `finish` changes and sends nothing. The unit's
    `TimeoutStopSec` is 870 seconds: the rescue of a run's unpushed work may push for 10 minutes
-   ([claims](engine-queue.md#claims)), and a `gh` read that hangs for its full 60 seconds must not
+   ([claims](queue-claims.md#claims)), and a `gh` read that hangs for its full 60 seconds must not
    get `finish` killed, nor may the docker cleanup (two calls of up to 30 seconds each for the run's containers, then up
    to 60 seconds, plus one last call of 30, for its networks and volumes); the same limit is how long systemd waits for the main process after a stop
    signal.
@@ -98,7 +98,7 @@ that is not one plain command to such a repository, or whose text holds `<!-- ga
 `bypassPermissions`. **Lead mode** runs with `bypassPermissions` too, and is the only mode that
 gets the handoff advice. Write and lead mode leave out `Workflow` and `ScheduleWakeup`
 (`UNUSABLE_TOOLS`): a headless run can use neither, and their schemas cost tokens on every call. **Plan mode**, a
-[planning run](engine-queue.md#planning-runs-on-a-live-project), runs with `dontAsk`, the same
+[planning run](queue-tables.md#planning-runs-on-a-live-project), runs with `dontAsk`, the same
 refusals as read mode and always `--tools ""`: it has no built-in tool, and its brief holds the
 issue texts it needs, the owner's only. Without tool calls it never sees a graceful stop's text.
 Only the dispatcher starts a lead or planning run: `--mode` takes `read` or `write`.
@@ -139,7 +139,7 @@ the row leaves it `stopped` after a stop or a restart, else `failed`, with the c
 or else the stored estimate. The End event says
 `unit gone without finish`. A row under a minute old, or one whose unit systemd cannot report,
 stays `running`. The dispatcher also settles an ended run whose queue item is still claimed
-([engine-queue.md](engine-queue.md#claims)).
+([queue-claims.md](queue-claims.md#claims)).
 
 `start` takes:
 
@@ -217,7 +217,7 @@ prompt, event, log, row or API answer. A file removed in between fails the run w
 To run an account on an API key, write the key into `~/.config/claude-<name>/api-key` with mode
 600 and remove `token`. Its runs are billed to the key; spend still comes from each run's reported
 cost. It has no subscription windows, so the Limits page shows no reading for it and its weekly
-pace reads 0 ([engine-queue.md](engine-queue.md#the-ranking)).
+pace reads 0 ([queue-limits.md](queue-limits.md#the-ranking)).
 
 An account signed in to Codex runs `codex exec` instead, and one signed in to Antigravity runs
 `agy --input-format stream-json`. A read or planning run always runs
@@ -289,7 +289,7 @@ or malformed value stops it there with a message that names the variable.
 | `ENGINE_CODE_ROOT`     | yes      | The absolute folder of the main checkouts and the lead runs       |
 | `ENGINE_MEMORY_DIR`    | no       | The memory checkout; `<root>/memory` when empty. Its repository is `<owner>/<its name>` |
 | `ENGINE_TIME_ZONE`     | no       | The IANA zone of the engine's calendar days, such as `Europe/Berlin`; UTC when empty      |
-| `ENGINE_CI_PENDING_REPO_LIMIT` | no | [Pending workflows per repository](engine-queue.md#limit-full-ci-per-repository) before full CI waits (default 6) |
+| `ENGINE_CI_PENDING_REPO_LIMIT` | no | [Pending workflows per repository](queue-limits.md#limit-full-ci-per-repository) before full CI waits (default 6) |
 | `ENGINE_WOODPECKER_URL` | no      | Your Woodpecker's https origin, such as `https://ci.example.com`; empty turns it off      |
 
 `ENGINE_WOODPECKER_URL` is the only server the Woodpecker token (`WOODPECKER_CI_TOKEN` in the
@@ -326,7 +326,7 @@ refused when its last `rate_limit_event` has `rate_limit_info.status` `rejected`
 result reads "hit your … limit" or "usage limit reached". The reset is that event's
 `resetsAt` (Unix seconds), and a result alone names none; the weekly reset is its
 `unifiedWindows.seven_day.resetsAt`. A refused run that would have ended `failed` ends `limited`
-instead and holds its account ([engine queue](engine-queue.md#a-refusal-at-the-usage-limit)). The
+instead and holds its account ([engine queue](queue-dispatch.md#a-refusal-at-the-usage-limit)). The
 test fixture (`testing/limit-refusal.ts`) is a reconstruction made before any refusal was recorded
 on the engine's host, and its module says from what. Codex and
 Antigravity runs read their refusals differently ([engine-providers.md](engine-providers.md)).
@@ -359,7 +359,7 @@ last line that decides is a `result` with `is_error` or an `assistant` message w
 `is_api_error_message`, and `api_error_status` 401 or 403 (a 403 `oauth_org_not_allowed` is
 Anthropic turning Claude Code access off for the account's organization). Its `signIn` is true,
 it names no reset, and a later normal assistant message, `rate_limit_event` or limit result
-replaces it. The hold lasts one hour ([engine queue](engine-queue.md#a-refusal-at-the-usage-limit)),
+replaces it. The hold lasts one hour ([engine queue](queue-dispatch.md#a-refusal-at-the-usage-limit)),
 and `finish` sends one `Notice` push, `<account> needs a sign-in`, which the push rules hold back
 after the first of an engine day. Codex and Antigravity runs never read one.
 
@@ -448,7 +448,7 @@ deno task engine:agent-run note "Waiting on CI"
 `done` is refused outside a run, for a bad reference, for blank evidence or evidence over 2000
 characters, for an issue with no blocked queue item (`<issue> is not blocked`), and for an item
 whose run has an open decision or injection report (`<issue> waits on the owner's answer`); it
-stores nothing then ([Recorded evidence](engine-queue.md#recorded-evidence)).
+stores nothing then ([Recorded evidence](queue-review.md#recorded-evidence)).
 `push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
 refused outside a running run. It scans both with `gitleaks` before it saves them, since the run's
 page shows a push also when it is never sent. When the scan finds a secret or cannot run, it saves
@@ -460,7 +460,7 @@ records a `PushSent` event with what came of it: a push the cap held is not trie
 `link` checks both references before it calls `gh`, and refuses an issue linked to itself. When `gh`
 fails, the error starts with `link failed` and nothing is recorded; running it again is safe.
 Settling a waiting run writes the same links for its `waits_on`
-([engine-queue.md](engine-queue.md), "Claims").
+([Claims](queue-claims.md#claims)).
 `issue_links` is the new engine's own table: the mirror's `engine_issue_links` holds the old
 engine's links, which no longer change, since the old engine is off.
 
@@ -966,7 +966,7 @@ read and write runs and runs with no issue are never refused.
 
 ## What counts on the panel
 
-The new engine's runs take lead slots in the [tick and the dispatcher](engine-queue.md#when-a-pass-runs),
+The new engine's runs take lead slots in the [tick and the dispatcher](queue-dispatch.md#when-a-pass-runs),
 and show in [Now](engine-overview.md)'s running list and key figures. Spend counts a run's
 `cost_micros` or, while it has none, its `estimate_micros`, so a running run counts what it has
 spent so far. The Runs page, a run's previous and next links and the MCP tools list both

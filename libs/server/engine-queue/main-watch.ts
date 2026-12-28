@@ -1,5 +1,5 @@
 /**
- * The watch on main's push pipeline (docs/engine-queue.md, "When a pass runs"): on each dispatcher
+ * The watch on main's push pipeline (docs/queue-dispatch.md, "When a pass runs"): on each dispatcher
  * poll it reads the newest one of every repository that merges on green, and once it has passed
  * queues a merge step for that repository, so the next ready PR does not wait for a gate sweep.
  *

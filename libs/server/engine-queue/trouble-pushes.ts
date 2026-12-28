@@ -1,5 +1,5 @@
 /**
- * The dispatcher's trouble pushes (docs/engine-queue.md, "Trouble pushes"), ported from the old
+ * The dispatcher's trouble pushes (docs/queue-pushes.md, "Trouble pushes"), ported from the old
  * engine's `pushGhFailures` and `dryPush` in `src/agent-run.ts`: after each pass, one urgent push
  * per `gh` read that failed, at most once a local engine day, and one push when the queue holds
  * work but nothing can start, sent once until a run starts again. A third, new one: one ask

@@ -1,5 +1,5 @@
 /**
- * What a red main means to the shadow tick (docs/engine-queue.md), ported from the old engine's
+ * What a red main means to the shadow tick (docs/queue-main.md), ported from the old engine's
  * `src/red-main.ts`: the merges it would hold, and the fix issue and alert it would send once per
  * red streak. Pure: the tick reads the mirror and writes the rows, and nothing here files or sends.
  *

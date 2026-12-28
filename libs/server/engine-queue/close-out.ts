@@ -1,5 +1,5 @@
 /**
- * The close-out after merge on green merges a PR (docs/engine-queue.md, "Merge on green"), ported
+ * The close-out after merge on green merges a PR (docs/queue-merge.md, "Merge on green"), ported
  * from the old engine's `closeOut` and `removeWorktree` (`src/merge-ready.ts`). Each issue of the
  * PR loses its `in-progress` label and gets one comment naming the merge; the worktree that has the
  * PR's branch checked out, and the local branch, are removed when nothing in them is newer than the
@@ -7,7 +7,7 @@
  * It does not fast-forward the main checkout or run `after-merge`. Never throws; every outcome is a
  * line.
  *
- * The daily sweep ({@link sweepWorktrees}, docs/engine-queue.md, "Worktree sweep") does the same
+ * The daily sweep ({@link sweepWorktrees}, docs/queue-pulls.md, "Worktree sweep") does the same
  * for every PR that ended some other way: merged by a lead, closed, or left by a run that parked.
  *
  * @module

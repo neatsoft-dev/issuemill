@@ -1,5 +1,5 @@
 /**
- * How the dispatcher words a caught exception in its log (docs/engine-queue.md, "When a pass
+ * How the dispatcher words a caught exception in its log (docs/queue-dispatch.md, "When a pass
  * runs"). Error text can hold private input, so a log line takes a category from a fixed set and
  * nothing of the exception itself.
  *

@@ -32,7 +32,7 @@ import { migratedSchema } from "./migrated-schema.ts"
  * Setting a project live or back to shadow mode (`engine.project.live`), stopping a project or
  * clearing its stop (`engine.project.stop`), setting the engine's own
  * lead ceiling (`engine.ceiling.set`), docs/engine-projects.md, and its own load-hold limits
- * (`engine.load_limits.set`) and project priorities (`engine.priorities.set`), docs/engine-queue.md,
+ * (`engine.load_limits.set`) and project priorities (`engine.priorities.set`), docs/queue-limits.md,
  * on a real Postgres with every
  * migration applied: what each set writes, what each refusal leaves untouched and who may set.
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when

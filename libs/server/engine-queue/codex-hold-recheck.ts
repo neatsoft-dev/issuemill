@@ -1,7 +1,7 @@
 /**
  * The recheck of a Codex account a usage limit holds: its provider may give the allowance back
  * before the reset the hold waits for, so the dispatcher reads the plan limits again and lifts the
- * hold when they prove a refill (docs/engine-queue.md, "A refusal at the usage limit").
+ * hold when they prove a refill (docs/queue-dispatch.md, "A refusal at the usage limit").
  *
  * @module
  */

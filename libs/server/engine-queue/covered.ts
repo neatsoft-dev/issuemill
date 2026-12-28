@@ -1,5 +1,5 @@
 /**
- * The check before a live project's issue starts as new work (docs/engine-queue.md, step 7):
+ * The check before a live project's issue starts as new work (docs/queue-pass.md, step 7):
  * someone already works on it when an open pull request of the repository owner's, updated in the
  * last 7 days, closes it, or when the owner's claim comment on it is fresh, though the issue has no
  * `in-progress` label (spy4x/issuemill#1336). Starting a lead run on it would only duplicate that

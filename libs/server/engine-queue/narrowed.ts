@@ -1,5 +1,5 @@
 /**
- * The close-out of a narrowed issue (docs/engine-queue.md, "Merge on green"), ported from the old
+ * The close-out of a narrowed issue (docs/queue-merge.md, "Merge on green"), ported from the old
  * engine's `narrowedScopeFinished` (`src/merge-ready.ts`). An issue narrowed to its first step,
  * whose later steps are issues of their own that start with `Step of <ref>`, stays open after its
  * PR merges, because that PR closes no issue on GitHub. Right after merge on green merges a PR,

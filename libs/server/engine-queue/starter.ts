@@ -1,5 +1,5 @@
 /**
- * The starter (docs/engine-queue.md, "When a pass runs"): after a tick has committed, it starts one
+ * The starter (docs/queue-dispatch.md, "When a pass runs"): after a tick has committed, it starts one
  * lead run for each `start` and each `continue` decision, and one planning run for each `plan`
  * decision, through the run lifecycle
  * (`@server/engine-runs`). Only the dispatcher calls it; `engine:tick` records its decisions and

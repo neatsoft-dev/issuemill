@@ -1,5 +1,5 @@
 /**
- * The new engine's own project priorities set from the API (docs/engine-queue.md, "Set the
+ * The new engine's own project priorities set from the API (docs/queue-limits.md, "Set the
  * priorities"): the order of projects, each one's weight and the longest wait, stored in this
  * instance's `project_priorities` and one-row `engine_priority_policy`, never in the mirrored
  * `engine_project_priorities`, which the mirror overwrites. A pass with a live project ranks its

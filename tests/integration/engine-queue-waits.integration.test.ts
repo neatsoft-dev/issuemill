@@ -7,7 +7,7 @@ import { readOwnerList, readWorkers, repeatedWaits } from "@server/engine-queue/
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { NOW, SHOP, withSchema } from "./engine-queue-fixture.ts"
 
-/** What the waiting rule reads from Postgres (docs/engine-queue.md, "What a waiting issue waits for"). */
+/** What the waiting rule reads from Postgres (docs/queue-waits.md, "What a waiting issue waits for"). */
 
 const LATER = new Date(NOW.getTime() + 60_000)
 

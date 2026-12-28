@@ -10,7 +10,7 @@ The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHu
 `asks` table every open GitHub ask (source `github:`), every open ask raised by `engine:ask` (source
 `ask:…`) and every run's open injection report (the next tick after its
 answer is settled closes these two,
-[Answered session asks](engine-queue.md#answered-session-asks)), a run's own open action, which stands for
+[Answered session asks](queue-review.md#answered-session-asks)), a run's own open action, which stands for
 the item blocked on that run, and a run's own decision while its item is blocked on that run. An ask
 raised by `engine:ask` stands for no blocked item: the item stays listed beside it. The
 old engine is switched off, so its GitHub asks are frozen and the new engine's stand for them. Its
@@ -73,11 +73,11 @@ MCP tools read too); a run's other decision is ignored, so its `needs_owner` is 
 Each ask names the run's issue, or none for a run without one. Its project is the issue's repository,
 because a lead starts in `/srv/code`; a run without an issue takes the project from its folder.
 Each is sourced `run:<run id>`. Answering a decision whose item is blocked on that run
-queues the item again ([engine-queue.md](engine-queue.md#answered-decisions)). `finish`'s output
+queues the item again ([queue-answers.md](queue-answers.md#answered-decisions)). `finish`'s output
 lists the new asks' ids under `asks`. When they cannot be stored, the run still closes: `askError`
 and an error event say why. A run of a `design` issue whose decision was asked ends `done` only
 after an Approve, the decision's first option; else `finish` stores it failed
-([engine-queue.md](engine-queue.md#design-approval)).
+([queue-review.md](queue-review.md#design-approval)).
 
 ## The push
 
@@ -95,7 +95,7 @@ The link is the panel's Now page on `DOMAIN`, over `http` when `ENV=dev`. Withou
 
 A push that does not go out is not lost. A new decision is due 10 minutes after it is recorded
 (`asks.push_due_at`), and a push that ntfy takes clears the time. On every poll the
-[dispatcher](engine-queue.md#when-a-pass-runs) sends the due ones, oldest first, while the ask is
+[dispatcher](queue-dispatch.md#when-a-pass-runs) sends the due ones, oldest first, while the ask is
 open and has no answer; an answer that is undone makes it due again. The first push that fails ends
 that poll with one `dispatcher:` log line, and its ask is tried again 10 minutes later. While pushes
 are off or the [guard](engine-pushes.md#settings) refuses the target, the dispatcher tries and logs
@@ -128,7 +128,7 @@ Live answers stay available for Undo.
 
 ### The sweep's recheck
 
-The dispatcher's [three-hour sweep](engine-queue.md#a-red-pipeline) rereads the visible,
+The dispatcher's [three-hour sweep](queue-red.md#a-red-pipeline) rereads the visible,
 unanswered rows (`libs/server/engine-queue/action-recheck.ts`) and records a disposition with its
 reason for the three shapes below. Text over 2,000 characters and any other wording stays visible.
 The rules run in this order:
@@ -187,13 +187,13 @@ messages. The answer is stored in this instance: nothing is written to the mirro
 `engine_queue`, and nothing reaches the old engine's file. The next tick posts every answer once as
 a comment on its issue, when that issue is the owner's and the ask is neither `outside` nor
 `injection`, and takes `needs-decision` off it
-([engine-queue.md](engine-queue.md#answers-posted-on-github)); the old engine commented on a run's
+([queue-answers.md](queue-answers.md#answers-posted-on-github)); the old engine commented on a run's
 pull request instead. It also applies the answer to one of the new engine's own decisions: it closes
-the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions); a repeated
-review finding queues its pull request's item, [there](engine-queue.md#answered-review-questions); a design
+the ask and queues the item again ([queue-answers.md](queue-answers.md#answered-decisions); a repeated
+review finding queues its pull request's item, [there](queue-review.md#answered-review-questions); a design
 issue's run still needs an Approve to end `done`, see [Design
-approval](engine-queue.md#design-approval)), and a Mark done of a blocked item or of a run's own
-action queues that item again ([engine-queue.md](engine-queue.md#marked-done)).
+approval](queue-review.md#design-approval)), and a Mark done of a blocked item or of a run's own
+action queues that item again ([queue-review.md](queue-review.md#marked-done)).
 
 **You need:** an account with the administrator role, and its second factor. Anyone else
 signed in gets 403 `ENGINE_ADMIN_ONLY`, and nothing is stored.
@@ -211,7 +211,7 @@ A row's address is in Now's data: `askId` for an ask, and `issue` and `since` (t
 was blocked) for a blocked item, which stays the same while the item stays blocked for the same
 reason. The answer also stores the item's own `reason` (`blocked_reason`; none when the item had
 none), so the carry-over that prefixes it leaves the answer on its row; an item blocked again for
-another reason is a new row that waits again ([Marked done](engine-queue.md#marked-done)).
+another reason is a new row that waits again ([Marked done](queue-review.md#marked-done)).
 `option` is the option's index, from 0, and `optionLabel` (up to 200 characters) the label the page
 showed for it. A re-read of the issue may rewrite an ask's options in place under the same id, so
 an answer whose `optionLabel` is no longer that option's label is refused; one without it is
@@ -246,7 +246,7 @@ Both take the same-origin check every signed-in write takes. Each refusal writes
 One transaction writes the row in `ask_answers` (`2026_12_16_0015_ask_answers.sql`: the row's
 address, `answer` or `done`, the option's index and label, the note, who and when, `undone_at`
 for Undo, and `commented_at`, set by the tick once the answer is posted on GitHub, or its note filed as an issue
-([engine-queue.md](engine-queue.md#notes-filed-as-issues)), or will never be,
+([queue-answers.md](queue-answers.md#notes-filed-as-issues)), or will never be,
 from `2026_12_16_0052_ask_answers_commented.sql`, and `applied_at`, set once the tick has applied a
 Mark done, from `2026_12_16_0056_ask_answers_applied.sql`, and `blocked_reason`, the reason of the
 blocked item the owner saw, from `t_2026_12_21_090700_ask_answers_blocked_reason.sql`), an `audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's

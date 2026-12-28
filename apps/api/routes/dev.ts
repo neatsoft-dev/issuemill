@@ -450,7 +450,7 @@ export function createDevRoute(deps: DevRouteDeps) {
       })
       return c.json({ success: true })
     })
-    // What the dispatcher's standstill step records (docs/engine-queue.md, "Standstill pushes").
+    // What the dispatcher's standstill step records (docs/queue-pushes.md, "Standstill pushes").
     .post("/engine-standstill", async (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
       const validation = validate(engineStandstillSchema, await readApiJson(c).catch(() => null))

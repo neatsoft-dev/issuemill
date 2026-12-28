@@ -625,7 +625,7 @@ for (
   })
 }
 
-// Conflicts in generated files and version pins (docs/engine-queue.md, "A conflicting PR").
+// Conflicts in generated files and version pins (docs/queue-conflicts.md, "A conflicting PR").
 
 type Rig = Awaited<ReturnType<typeof rig>>
 

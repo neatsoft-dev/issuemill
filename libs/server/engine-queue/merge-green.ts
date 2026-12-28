@@ -1,5 +1,5 @@
 /**
- * Merge on green (docs/engine-queue.md, "Merge on green"): after a tick has committed, the
+ * Merge on green (docs/queue-merge.md, "Merge on green"): after a tick has committed, the
  * dispatcher merges the gate-passed PRs the sweep found, without a lead run. This code merges to
  * the owner's repositories unattended, so every doubt holds the PR until the next sweep. Each PR is
  * read fresh right before its merge, and {@link verdict} decides on that read alone. A PR whose
@@ -185,7 +185,7 @@ export function readLog(urls: readonly string[]): string {
 }
 
 /**
- * A project's rule for the checks on a PR's head (docs/engine-queue.md, "Merge on green"), from
+ * A project's rule for the checks on a PR's head (docs/queue-merge.md, "Merge on green"), from
  * its `queue_projects` row.
  */
 export interface CheckRule {
@@ -598,7 +598,7 @@ export function deciding(commits: readonly MainCommit[]): number | null {
 
 /**
  * What to do with `pr`, from a fresh PR read and the sweep's default branch read. The checks
- * run in the order of the table in docs/engine-queue.md, and the first that applies decides. Pure.
+ * run in the order of the table in docs/queue-merge.md, and the first that applies decides. Pure.
  */
 export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Verdict {
   if (requiresMergeCommit(view.title, view.headRefName)) {

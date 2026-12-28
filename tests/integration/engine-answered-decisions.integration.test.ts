@@ -39,7 +39,7 @@ import { landsFirst, undo } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
- * Answered decisions (docs/engine-queue.md, "Answered decisions") on a real Postgres with every
+ * Answered decisions (docs/queue-answers.md, "Answered decisions") on a real Postgres with every
  * migration applied: which answers queue a blocked item again, what the next run's handoff holds,
  * and what Undo and Now do around that. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe
  * in docs/handoff.md); it fails when they are missing rather than skipping.
@@ -826,7 +826,7 @@ Deno.test(`the next run's brief carries the question and the answer`, async () =
   })
 })
 
-/** The reason a blocked item without an ask gives (docs/engine-queue.md, "Marked done"). */
+/** The reason a blocked item without an ask gives (docs/queue-review.md, "Marked done"). */
 const BLOCK_REASON = `Needs the owner's deploy key`
 
 /** What {@link blockedDone} lays over a blocked item and the owner's Mark done of it. */

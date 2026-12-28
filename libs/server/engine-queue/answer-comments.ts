@@ -1,5 +1,5 @@
 /**
- * Answers posted on GitHub (docs/engine-queue.md, "Answers posted on GitHub"): each live answer to
+ * Answers posted on GitHub (docs/queue-answers.md, "Answers posted on GitHub"): each live answer to
  * Now's "Needs you" goes once, as a comment, on the issue it is about, so the issue keeps the
  * owner's choice. The wording is the old engine's `answerComment` (`src/asks.ts`).
  *

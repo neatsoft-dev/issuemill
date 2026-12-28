@@ -1,6 +1,6 @@
 /**
  * The new engine's own settings, which a pass with a live project decides on instead of the
- * mirror's copies, because those stop changing once the old engine is off (docs/engine-queue.md,
+ * mirror's copies, because those stop changing once the old engine is off (docs/queue-inputs.md,
  * "What it reads"). Read only.
  *
  * @module
@@ -131,7 +131,7 @@ export async function readOwnCeiling(
 }
 
 /**
- * The own CPU limit (`engine_load_limits`, docs/engine-queue.md, "Set the CPU limit"), or
+ * The own CPU limit (`engine_load_limits`, docs/queue-limits.md, "Set the CPU limit"), or
  * the default without a row.
  */
 export async function readOwnLoadLimits(

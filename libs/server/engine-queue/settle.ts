@@ -1,5 +1,5 @@
 /**
- * How a run's end moves the queue item it claimed (docs/engine-queue.md, "Claims"), ported from the
+ * How a run's end moves the queue item it claimed (docs/queue-claims.md, "Claims"), ported from the
  * old engine's `settleItem` (`src/agent-run.ts`). {@link settlement} decides from the run and the
  * facts; {@link settleRun} reads those facts and applies the decision in one conditional update, so
  * a second call changes nothing. A waiting run's issues in the owner's repositories are linked on

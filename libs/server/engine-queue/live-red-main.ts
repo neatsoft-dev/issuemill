@@ -1,5 +1,5 @@
 /**
- * The red main of a live project (docs/engine-queue.md, "A red main of a live project"), ported
+ * The red main of a live project (docs/queue-main.md, "A red main of a live project"), ported
  * from the old engine's `src/red-main.ts`: once per dispatcher pass, before the tick, main of each
  * live project's repository is read from GitHub. A red one gets its row in `tick_red_mains` and one
  * fix issue per streak, and no push; a green one ends the streak and closes the fix issue the engine

@@ -5,7 +5,7 @@
  * decision, and a refusal is only a `skipped` row: the old engine records its own `refused` event,
  * and the mirror brings it back. A live project gets a `continue` decision, which the starter turns
  * into a run, after its issue's state is read; the refusals that last, a closed issue and a chain at
- * {@link MAX_CONTINUATIONS} are recorded as {@link ParkedEvent}s (docs/engine-queue.md, "Parked
+ * {@link MAX_CONTINUATIONS} are recorded as {@link ParkedEvent}s (docs/queue-tables.md, "Parked
  * runs on a live project").
  *
  * @module

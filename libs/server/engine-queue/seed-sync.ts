@@ -1,5 +1,5 @@
 /**
- * Seed syncs (docs/engine-queue.md, "Seed syncs"): an app built on Seed, the template its
+ * Seed syncs (docs/queue-main.md, "Seed syncs"): an app built on Seed, the template its
  * repository started as, records the last Seed commit it took in `.seed/commit`. At most once an
  * hour the dispatcher counts Seed's commits past it for each live repository of the owner, and at
  * {@link SYNC_AT} files one sync issue, so the catch-up stays small. The daily report shows the

@@ -175,7 +175,7 @@ cd ~/issuemill
 ```
 
 Put a priority label, such as `p2-high`, on each issue you want worked on
-([engine-queue.md](engine-queue.md#what-it-reads)).
+([queue-inputs.md](queue-inputs.md#what-it-reads)).
 
 ## 9. Start the systemd units
 
@@ -228,7 +228,7 @@ deno task engine:settings
 
 Merging stays off on a new project: a run opens PRs and you merge them. Once you trust it, turn on
 merge on green with `set merge-on-green on --project shop`
-([engine-queue.md](engine-queue.md#merge-on-green)). The ceiling (one lead at a time) and the
+([queue-merge.md](queue-merge.md#merge-on-green)). The ceiling (one lead at a time) and the
 group's daily limit ($10) are the defaults; change them on **Limits** or with `set ceiling` and
 `set group-limit <dollars> --group Personal`.
 
@@ -249,7 +249,7 @@ deno task engine:settings set live on --project shop
 deno task engine:tick --dry-run
 ```
 
-It prints one JSON line and writes nothing ([engine-queue.md](engine-queue.md#dry-run)). Its
+It prints one JSON line and writes nothing ([queue-dispatch.md](queue-dispatch.md#dry-run)). Its
 `decisions` should hold a `start` of one of your issues, such as `you/shop#4`, with the reason
 `next in the queue`. Not what you expected → `set live off --project
 shop`, fix the labels or limits, and run it again.

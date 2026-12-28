@@ -29,7 +29,7 @@ repos: globex/*, acme/globex-app
 
 The first explicit repository with a registered project and a checkout supplies the run's
 checkout, account and spend limits. When a name is unfamiliar, the job uses the queue's
-[repository aliases](engine-queue.md#renamed-repositories) to match GitHub's current name to the
+[repository aliases](queue-inputs.md#renamed-repositories) to match GitHub's current name to the
 registered project. The run may still file only in the repositories the file names.
 
 The job runs from the timer `issuemill-engine-direction-review.timer`, Monday at 06:00 local time.

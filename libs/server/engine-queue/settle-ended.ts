@@ -1,6 +1,6 @@
 /**
  * Settles the runs that ended while their queue item stayed claimed: `finish` threw or was killed
- * before its settle step moved the item (docs/engine-queue.md, "Claims").
+ * before its settle step moved the item (docs/queue-claims.md, "Claims").
  *
  * @module
  */

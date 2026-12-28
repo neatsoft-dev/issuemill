@@ -1,5 +1,5 @@
 /**
- * One decision per pull request (docs/engine-queue.md, "One decision per pull request"): the facts
+ * One decision per pull request (docs/queue-pulls.md, "One decision per pull request"): the facts
  * a merge pass read about it, and the one next step they lead to. {@link nextStep} only runs beside
  * merge on green (`merge-green.ts`), which still decides alone: `pull-steps.ts` records both
  * answers. Pure: no read, no clock, no log.

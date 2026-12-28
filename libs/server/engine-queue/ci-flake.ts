@@ -1,5 +1,5 @@
 /**
- * A red pipeline on a gate-passed PR (docs/engine-queue.md, "A red pipeline"), ported from the old
+ * A red pipeline on a gate-passed PR (docs/queue-red.md, "A red pipeline"), ported from the old
  * engine's `src/ci-flake.ts` and `readFailedLogs` (`src/merge-ready.ts`): which failed steps a
  * restart can cure. A deterministic step (lint, format, type check, secrets scan) or a log that
  * proves a real failure goes to a lead run; only a log that ends on a passing fault (a dropped

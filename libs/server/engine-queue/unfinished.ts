@@ -1,5 +1,5 @@
 /**
- * Queues the issue of an idle unfinished pull request again (docs/engine-queue.md, "Unfinished pull
+ * Queues the issue of an idle unfinished pull request again (docs/queue-pulls.md, "Unfinished pull
  * requests"): a `[WIP]` one, or one that conflicts with its base and passed no gate. Nothing else
  * continues them.
  *

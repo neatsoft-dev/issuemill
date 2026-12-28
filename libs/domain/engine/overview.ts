@@ -77,7 +77,7 @@ export interface EngineOverview {
 
 /**
  * An open stretch in which a group with queued work and room under its daily limit started no lead
- * run, old enough for its push (docs/engine-queue.md, "Standstill pushes").
+ * run, old enough for its push (docs/queue-pushes.md, "Standstill pushes").
  */
 export interface Standstill {
   id: string

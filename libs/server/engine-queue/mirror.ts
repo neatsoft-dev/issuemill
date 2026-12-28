@@ -193,7 +193,7 @@ export interface Inputs {
    */
   repoAccounts: Map<string, string>
   /**
-   * Why each held account starts nothing (docs/engine-queue.md, "Accounts"): no sign-in on
+   * Why each held account starts nothing (docs/queue-dispatch.md, "Accounts"): no sign-in on
    * the host, or a refusal at its usage limit not yet reset. Only a pass with a live project reads
    * them; an account with no entry is free.
    */

@@ -1,5 +1,5 @@
 /**
- * The standstill push (docs/engine-queue.md, "Standstill pushes"): after each pass, a group that
+ * The standstill push (docs/queue-pushes.md, "Standstill pushes"): after each pass, a group that
  * has queued work, room under its daily limit and no lead or planning run running, and that has
  * started none since, stands still; a start that was decided and failed is none. Each such stretch
  * is a row of `engine_standstills` with its causes in order (`engine_standstill_causes`); once it

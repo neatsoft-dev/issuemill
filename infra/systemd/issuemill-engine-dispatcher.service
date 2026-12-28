@@ -1,4 +1,4 @@
-# The new engine's dispatcher (docs/engine-queue.md, "When a pass runs"): polls the mirror's
+# The new engine's dispatcher (docs/queue-dispatch.md, "When a pass runs"): polls the mirror's
 # engine_ tables in this checkout's Postgres and runs one tick per pass, as soon as a lead slot
 # frees. A pass records decision rows, then starts a lead run for each `start` row, which only a
 # project off shadow mode gets, and only while runs-dashboard.service is stopped. The task may run

@@ -1,5 +1,5 @@
 /**
- * A live project's old queue holds, carried into the new queue once (docs/engine-queue.md, "A live
+ * A live project's old queue holds, carried into the new queue once (docs/queue-inputs.md, "A live
  * project owns its queue"). The old engine is off, so its `waiting`, `blocked` and `done` rows never
  * change again; obeyed as they stand, they would hold their items forever. The first pass after a
  * project goes live copies each hold into `queue_items`, where the new queue's own wakes and

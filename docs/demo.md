@@ -231,7 +231,7 @@ updates the demo in the same PR:
   to show or set. `runs.account` and `engine_usage.account` need no seed, since no run or reading is
   seeded, and neither do `engine_accounts.provider` and `runs.provider`
   ([engine-providers.md](engine-providers.md)), which default to Claude Code.
-- **Account commands** (`account_commands`, [engine-queue.md](engine-queue.md#accounts)) are
+- **Account commands** (`account_commands`, [queue-dispatch.md](queue-dispatch.md#accounts)) are
   wiped like the rest and seeded with nothing: only `engine:settings set command` on the host
   fills it, and a demo server has no Claude sign-in for the usage ping to run as.
 - **Account pauses** (`engine_account_pauses`, [engine-pause.md](engine-pause.md#pause-one-account))
@@ -252,16 +252,16 @@ updates the demo in the same PR:
   [engine-projects.md](engine-projects.md#set-the-lead-ceiling)) is wiped like the rest and seeded
   with nothing: a demo server runs no engine.
 - **The engine's own CPU limit** (`engine_load_limits`,
-  [engine-queue.md](engine-queue.md#set-the-cpu-limit)) is wiped like the rest and seeded with
+  [queue-limits.md](queue-limits.md#set-the-cpu-limit)) is wiped like the rest and seeded with
   nothing: a demo server runs no engine.
 - **The engine's own priorities** (`project_priorities` and `engine_priority_policy`,
-  [engine-queue.md](engine-queue.md#set-the-priorities)) are wiped like the rest and seeded with
+  [queue-limits.md](queue-limits.md#set-the-priorities)) are wiped like the rest and seeded with
   nothing: a demo server runs no engine.
 - **The push state and test pushes** (`engine_push_state` and `engine_push_tests`,
   [engine-pushes.md](engine-pushes.md#push-state-and-test-pushes)) are wiped like the rest and
   seeded with nothing: a demo server runs no dispatcher, so the read answers no state.
 - **The engine's own pause and usage** (`engine_pause` and `engine_usage`,
-  [engine-queue.md](engine-queue.md#what-it-reads)) are wiped like the rest and seeded with nothing:
+  [queue-inputs.md](queue-inputs.md#what-it-reads)) are wiped like the rest and seeded with nothing:
   a demo server runs no engine.
 - **Answers and inbox triage** (`ask_answers`, `waiting_triage`, [engine-asks.md](engine-asks.md#answers-to-needs-you))
   are wiped like the rest and seeded with nothing: a demo server mirrors no asks, so it has nothing

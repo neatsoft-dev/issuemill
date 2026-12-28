@@ -264,7 +264,7 @@ administrator stops the migration with an error.
 Each project's "Live" switch on [Limits](limits-page.md#what-it-shows) sends this command after a
 confirmation. A project in shadow mode only has its decisions recorded; a live project gets real
 runs, and while any project is live the whole pass reads the new engine's own settings
-([engine-queue.md](engine-queue.md#what-it-reads)). The command `engine.project.live` with
+([queue-inputs.md](queue-inputs.md#what-it-reads)). The command `engine.project.live` with
 `{ "name": "dotfiles", "live": true }` sets a project live; `"live": false` sets it back to shadow
 mode, which is the undo. It has no `expected`: either state is safe to ask for twice. It goes like
 the lead limit: an idempotency key, the administrator role with the second factor (anyone else
@@ -287,10 +287,10 @@ returns every pass to the old engine's settings at the next tick; runs already g
 ## Set a project's checks
 
 Merge on green merges a PR only when its head's checks pass the project's rule
-([engine-queue.md](engine-queue.md#required-checks)): the checks that must be green by name, and
+([queue-checks.md](queue-checks.md#required-checks)): the checks that must be green by name, and
 whether a head with no checks at all may merge because the project has no CI. It also holds the
 project's merge switch, `merging`: whether merge on green merges at all, off on a new project
-([engine-queue.md](engine-queue.md#merge-on-green)). No page sets it yet; the settings CLI
+([queue-merge.md](queue-merge.md#merge-on-green)). No page sets it yet; the settings CLI
 (`checks`, `merge-without-ci`, `merge-on-green`, [homelab-engine-jobs.md](homelab-engine-jobs.md))
 and the command `engine.project.checks` do, with
 `{ "name": "dotfiles", "required": ["ci/woodpecker/pr/ci"], "withoutCi": false, "merging": true }`.
@@ -338,16 +338,16 @@ project's `project_stops` row (the reason, who set it and when; clearing deletes
 engine change notification.
 
 The tick reads the stops only on a pass with a live project, as it reads every own setting
-([engine-queue.md](engine-queue.md#what-it-reads)); the old engine has no such stop, so with no
+([queue-inputs.md](queue-inputs.md#what-it-reads)); the old engine has no such stop, so with no
 project live a stop does nothing. A stopped project's queue items are skipped with
 `its project is stopped: <reason>`, its parked runs stay parked, it plans nothing, and merge on
 green holds its PRs without reading them, with one line per pass
-([engine-queue.md](engine-queue.md#merge-on-green)). A project whose group is deleted is held the
+([queue-merge.md](queue-merge.md#merge-on-green)). A project whose group is deleted is held the
 same way, without a `project_stops` row ([Groups](#groups)). Every other project in the
 same pass starts and merges as before. A stop never ends runs already going. No page sets it yet,
 so the command is sent over the socket or `POST /api/call/engine.project.stop`.
 
-A recorded [release](engine-queue.md#the-releases-bump-pr) is held before its version PR opens,
+A recorded [release](queue-releases.md#the-releases-bump-pr) is held before its version PR opens,
 before that PR merges and before its tag is pushed, while either the released repository's project
 or the project of the issue it is for is stopped, or while the stop cannot be read. Each pass logs
 `release of <repo> held: <why>`, with the version once one is saved, and nothing fails. The time

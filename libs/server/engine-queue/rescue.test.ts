@@ -27,7 +27,7 @@ const rescueRun = async (...args: Parameters<typeof rescueRunBoth>) =>
   (await rescueRunBoth(...args)).lines
 
 /**
- * The rescue of a run with no answer (docs/engine-queue.md, "Claims"), ported from the old
+ * The rescue of a run with no answer (docs/queue-claims.md, "Claims"), ported from the old
  * engine's `src/run-rescue.test.ts`, on real git in a temporary home with a bare `origin`. `gh` is
  * faked. Needs `--allow-read --allow-write --allow-run=git` (`infra/scripts/test.ts`).
  */

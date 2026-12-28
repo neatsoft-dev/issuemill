@@ -101,7 +101,7 @@ import {
 import { readGroupHolds } from "@server/engine-settings/groups.ts"
 
 /**
- * The dispatcher (docs/engine-queue.md, "When a pass runs") on a real Postgres with the mirror's
+ * The dispatcher (docs/queue-dispatch.md, "When a pass runs") on a real Postgres with the mirror's
  * tables and the queue's, with a fake `gh`. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
  * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
@@ -5988,7 +5988,7 @@ Deno.test(`a pass runs the release steps once a pause's end has passed`, async (
   })
 })
 
-// The dispatcher's stop (docs/engine-queue.md, "When a pass runs"): a pass ends before its next
+// The dispatcher's stop (docs/queue-dispatch.md, "When a pass runs"): a pass ends before its next
 // phase once its signal aborts.
 
 /**
@@ -6157,7 +6157,7 @@ Deno.test(`a pass stopped during a merge, after its starts, finishes it and runs
   })
 })
 
-// The outage push (docs/engine-queue.md, "Trouble pushes"): what each pass tells of its tick.
+// The outage push (docs/queue-pushes.md, "Trouble pushes"): what each pass tells of its tick.
 
 /** An outage that notes what it is told, in order. */
 function outageLog() {

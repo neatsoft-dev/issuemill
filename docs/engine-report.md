@@ -10,7 +10,7 @@ from this instance as well:
   Both are needed: a run a skill starts with `agent-run start` is written to the old engine's SQLite
   file and reaches this report only through the mirror, while a run the new engine starts is only in
   `runs`. A run in both counts once, as the new engine's row. The starter records a follow-up
-  run's cause in `runs.cause` ([engine-queue.md](engine-queue.md#when-a-pass-runs)), so those runs
+  run's cause in `runs.cause` ([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)), so those runs
   count in the follow-up line.
 - **The merged issues** are the ones the dashboard counts, the rows of `v_goal_merged_issues`
   whose time (`at`) is in the window ([engine-mirror-views.md](engine-mirror-views.md)), so the
@@ -90,7 +90,7 @@ the command exits with 1.
 A renamed repository appears under its current name, in headings, refs and links, and two registered
 names of one repository share one heading. Text an agent or a person wrote is quoted word for word,
 old names included. A repository keeps its registered name when the current one cannot be safely
-told ([Renamed repositories](engine-queue.md#renamed-repositories)), and every one does when the
+told ([Renamed repositories](queue-inputs.md#renamed-repositories)), and every one does when the
 registered projects cannot be read. All the GitHub reads together get 30 seconds; a repository read
 by then under none of its registered names keeps the registered one. The summary is written from the
 renamed facts; the row's `facts` keep the registered names.
@@ -138,7 +138,7 @@ Then, in this order, each section only when it has something:
    closed. The newest link of this engine (`issue_links`) wins, and the mirror's
    `engine_issue_links` count only when this engine has none. The report asks
    GitHub nothing for this: each tick records the state of every issue a waiting item of the new queue
-   waits on ([engine-queue.md](engine-queue.md)), so such a blocker closed on GitHub reads as
+   waits on ([queue-waits.md](queue-waits.md#what-a-waiting-issue-waits-for)), so such a blocker closed on GitHub reads as
    closed from the next tick on. One of the old engine's waiting items still reads as open until
    its link is recorded again.
 5. **Obstacles**: the open `p1-tooling` issues of every `<owner>/*` repository, at most 100 and a
@@ -149,11 +149,11 @@ Then, in this order, each section only when it has something:
    `ENGINE_MEMORY_DIR` points outside `<ENGINE_CODE_ROOT>/memory`). A clean, current checkout adds
    no line. The report fetches `origin/main` first and changes nothing else in the checkout. Last,
    one line per worktree with no PR whose last commit is 14 days old or more, which the
-   [worktree sweep](engine-queue.md#worktree-sweep) keeps, or a line when a repository's worktrees
+   [worktree sweep](queue-pulls.md#worktree-sweep) keeps, or a line when a repository's worktrees
    could not be read. Only a worktree whose last commit is that old is looked up on GitHub.
 
    Then, under `Behind Seed`, one line per live app of the owner that is built on Seed, with how
-   many of Seed's commits it lacks, read from GitHub as [Seed syncs](engine-queue.md#seed-syncs)
+   many of Seed's commits it lacks, read from GitHub as [Seed syncs](queue-main.md#seed-syncs)
    reads them: `- acme/shop: 299 commits`, `- acme/shop: up to date`, or `- acme/shop: could not be
    read`. A reader that fails leaves the section out. The report files no sync issue.
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
@@ -164,7 +164,7 @@ Then, in this order, each section only when it has something:
    A wait runs from the first gate comment that names the head that
    merged to the merge, so a gate on an older head counts for nothing. A gate comment is the
    owner's, starts with `<!-- agent -->` and holds the `gate-passed` marker, as the
-   [gate sweep](engine-queue.md) reads it. A pull request with no such comment before its merge is
+   [gate sweep](queue-pass.md#one-pass) reads it. A pull request with no such comment before its merge is
    merged but has no wait, and the line says how many had one (`20 merged, 11 with a passed gate`,
    or `none with a passed gate`). Each source pull request counts once. Only a comment among
    a pull request's last 100 is read. Under an hour a wait
@@ -172,7 +172,7 @@ Then, in this order, each section only when it has something:
    cannot within 60 seconds, or returns fewer results than it counted (a search returns at most
    1,000), the section says the merged pull requests could not be read.
 8. **Stood still**: each stretch of 3 hours or more in which a group
-   [stood still](engine-queue.md#standstill-pushes) during the window, oldest first, with its start,
+   [stood still](queue-pushes.md#standstill-pushes) during the window, oldest first, with its start,
    its end or `still going`, and each cause in the order it began, as `- Group Acme, 2026-12-21 13:04
    UTC to 2026-12-21 16:28 UTC: "first cause", then "second cause"`. A stretch that began before the
    window keeps its true start. A reader that fails leaves the section out.

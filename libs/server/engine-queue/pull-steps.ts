@@ -1,6 +1,6 @@
 /**
  * Records, for every pull request a merge pass logs a line about, the facts that pass read, what it
- * did, and what {@link nextStep} answers (docs/engine-queue.md, "One decision per pull request").
+ * did, and what {@link nextStep} answers (docs/queue-pulls.md, "One decision per pull request").
  * It listens at the pass's own ports, so it asks GitHub, the CI and the start guard nothing.
  *
  * @module

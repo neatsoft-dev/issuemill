@@ -1,6 +1,6 @@
 /**
  * The writer of an account's row of `engine_usage`: its runs' `rate_limit_event` readings and the
- * dispatcher's weekly fallback and confirmed refills (docs/engine-queue.md, "Accounts").
+ * dispatcher's weekly fallback and confirmed refills (docs/queue-dispatch.md, "Accounts").
  *
  * @module
  */

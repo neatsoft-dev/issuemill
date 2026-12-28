@@ -24,7 +24,7 @@ change needs the administrator role (an operator or supervisor gets 403 `ENGINE_
 | The command `engine.pause.set`                | Pauses or resumes the engine ([engine-pause.md](engine-pause.md)).                       |
 | The command `engine.account_pause.set`        | Pauses or resumes one account ([engine-pause.md](engine-pause.md#pause-one-account)).    |
 | The command `engine.ceiling.set`              | Sets the lead ceiling ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)).    |
-| The command `engine.load_limits.set`          | Sets the CPU limit ([engine-queue.md](engine-queue.md#set-the-cpu-limit)).              |
+| The command `engine.load_limits.set`          | Sets the CPU limit ([queue-limits.md](queue-limits.md#set-the-cpu-limit)).              |
 | The command `engine.project.live`             | Turns Live on or off for one project ([engine-projects.md](engine-projects.md#set-a-project-live)). |
 | The command `engine.push.test`                | Asks the engine for a test push ([engine-pushes.md](engine-pushes.md#test-pushes)).      |
 
@@ -50,7 +50,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
     stepper sits under its help text, so the text uses the row's full width.
 - **CPU limit**, after the engine (and Pushes, below, for an administrator): one read-only row with
   the CPU pressure above which the engine starts no new work
-  ([Set the CPU limit](engine-queue.md#set-the-cpu-limit)): "New work waits above 40%", or "Off: new
+  ([Set the CPU limit](queue-limits.md#set-the-cpu-limit)): "New work waits above 40%", or "Off: new
   work never waits" at 0, and a quiet "Change…" button (named "Change the CPU limit"). It opens a
   dialog with one whole-number field, "CPU pressure above", from 0 to 100 (the domain's
   `MAX_PRESSURE_PERCENT`). A value that is no whole number in that range (`40.5`, `1e2`, `-1`,
@@ -103,7 +103,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   99% reads as calmly as 10%. An account with no current reading (none, 15 minutes old or more, or
   dated ahead) says "No recent run reported its usage." with no warning, unless it has no
   sign-in: then only the danger line shows. Under the usage, a muted line gives its weekly pace
-  from the stored reading of any age, as the ranking reads it ([The ranking](engine-queue.md#the-ranking)):
+  from the stored reading of any age, as the ranking reads it ([The ranking](queue-limits.md#the-ranking)):
   "Behind pace: 62% of the week left · resets in 30 hours" (hours up to two days, then days; the
   time is a button whose tooltip gives the exact reset on hover, keyboard focus or a tap),
   "On pace · week resets in 3 days", or,
@@ -113,7 +113,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   failed lead runs in a row shows "Two lead runs failed in a row. Its projects wait until <time>."
   ([engine-pause.md](engine-pause.md#a-failing-account-is-held)). Its
   projects wrap between names, and inside a name only when it is wider than the row
-  ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
+  ([Accounts](queue-dispatch.md#accounts), [Set the account](engine-projects.md#set-the-account)).
   Each row says "Group: <name>"; an account of no group says "No group: it is offered to no project
   until you assign it.", and an administrator gets an "Assign to group" menu of their groups, which
   saves at once ([Groups](engine-projects.md#groups)). Under its usage, two muted lines give its

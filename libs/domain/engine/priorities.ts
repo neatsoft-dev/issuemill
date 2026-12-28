@@ -28,7 +28,7 @@ const wait = type(`number.integer`).atLeast(0).atMost(MAX_WAIT_HOURS)
 const seen = type(`number.integer`).atLeast(0)
 
 /**
- * The payload of `engine.priorities.set` (docs/engine-queue.md, "Set the priorities"): the new
+ * The payload of `engine.priorities.set` (docs/queue-limits.md, "Set the priorities"): the new
  * priorities as `value`, with weights from 0 to {@link MAX_WEIGHT} and a longest wait from 0 to
  * {@link MAX_WAIT_HOURS}, and the priorities the caller last saw as `expected`. Every key is
  * required; any other key, at either level, is refused. That `value.order` lists every project the

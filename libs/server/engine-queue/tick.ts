@@ -1,5 +1,5 @@
 /**
- * One pass of the new engine's tick (docs/engine-queue.md): what the old engine's tick
+ * One pass of the new engine's tick (docs/queue-pass.md): what the old engine's tick
  * (`src/agent-run.ts`) would start now, recorded as decision rows. A project off shadow mode gets
  * `start` rows, which the dispatcher's starter (`starter.ts`) acts on after this pass commits; the
  * tick itself starts nothing. It reads the old engine's settings and runs from the mirror, builds

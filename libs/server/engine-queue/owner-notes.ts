@@ -1,5 +1,5 @@
 /**
- * Notes filed as issues (docs/engine-queue.md, "Notes filed as issues"): a note the owner gives on
+ * Notes filed as issues (docs/queue-answers.md, "Notes filed as issues"): a note the owner gives on
  * Now's "Needs you" to an ask with no issue becomes an issue in the ask's project, once, so the
  * idea is not lost. The wording is the old engine's `ownerNoteTitle` and `ownerNoteBody`
  * (`src/asks.ts`).

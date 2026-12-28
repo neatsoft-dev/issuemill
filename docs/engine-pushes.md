@@ -129,8 +129,8 @@ A run pushes with `agent-run push <--urgent|--notice|--good> <title> <body>` ins
 Neither the daily report nor a red main sends a push
 ([engine-report.md](engine-report.md#the-push)). The dispatcher's trouble pushes, "gh failed" and
 "nothing to start"
-([engine-queue.md](engine-queue.md#trouble-pushes)), and its standstill pushes
-([engine-queue.md](engine-queue.md#standstill-pushes)) go through this module. So do the notices of
+([queue-pushes.md](queue-pushes.md#trouble-pushes)), and its standstill pushes
+([queue-pushes.md](queue-pushes.md#standstill-pushes)) go through this module. So do the notices of
 the daily product review ([engine-review.md](engine-review.md#what-stops-it)) and the weekly
 direction review ([engine-direction-review.md](engine-direction-review.md#what-the-job-does)) when a
 review cannot start, and those of the nightly docs check ([engine-docs.md](engine-docs.md)) when a

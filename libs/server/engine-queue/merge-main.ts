@@ -1,6 +1,6 @@
 /**
  * The merge of the base branch into a gate-passed PR that GitHub calls `CONFLICTING`
- * (docs/engine-queue.md, "A conflicting PR"), ported from the old engine's `mergeBase` in
+ * (docs/queue-conflicts.md, "A conflicting PR"), ported from the old engine's `mergeBase` in
  * `src/merge-ready.ts`. In a scratch worktree (`scratch-tree.ts`) detached at the gate's head, it
  * merges `origin/<base>` with a merge commit, never a rebase. A clean merge is pushed as it is.
  * Three kinds of conflict are settled and committed: the root `deno.lock` takes the base branch's

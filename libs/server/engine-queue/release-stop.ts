@@ -1,5 +1,5 @@
 /**
- * How a recorded release stops (docs/engine-queue.md, "A stopped release"), ported from the old
+ * How a recorded release stops (docs/queue-releases.md, "A stopped release"), ported from the old
  * engine's `fail` and `resolution` (`src/release.ts`) with bounded retries the old engine did not
  * have. Each step of a release (`release-bump.ts`, `release-tag.ts`, `release-publish.ts`) ends a
  * pass in one of three ways besides moving on: it waits, it stops in a way a retry can fix, or it

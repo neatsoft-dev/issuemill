@@ -24,7 +24,7 @@ import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
 /**
- * The close-out after a merge (docs/engine-queue.md, "Merge on green"). `gh` is faked; git is real,
+ * The close-out after a merge (docs/queue-merge.md, "Merge on green"). `gh` is faked; git is real,
  * in a temporary home. Needs `--allow-read --allow-write --allow-run=git` (`infra/scripts/test.ts`).
  */
 

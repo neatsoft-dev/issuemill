@@ -1,5 +1,5 @@
 /**
- * The dispatcher's milestone pushes (docs/engine-queue.md, "Milestone pushes"), ported from the
+ * The dispatcher's milestone pushes (docs/queue-pushes.md, "Milestone pushes"), ported from the
  * old engine's `pushStuckMilestones` and `milestoneNews` in `src/agent-run.ts`: after each pass,
  * one urgent push per focus milestone stuck on a blocker the queue cannot take, one urgent push per
  * wait cycle among the waiting rows, and one good push when a focus milestone has no open issue

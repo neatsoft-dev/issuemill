@@ -1,5 +1,5 @@
 /**
- * The outage push (docs/engine-queue.md, "Trouble pushes"): one urgent push when no tick has
+ * The outage push (docs/queue-pushes.md, "Trouble pushes"): one urgent push when no tick has
  * committed for {@link OUTAGE_MS}. A failed tick has no decisions, so the dispatcher's loop and
  * its passes tell this module of each good and each failed one. The last good tick is read from
  * `tick_passes` and the push is marked in `tick_push_marks`, so a restart neither forgets an

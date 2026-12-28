@@ -1,5 +1,5 @@
 /**
- * The issue texts of a planning run's brief (docs/engine-queue.md, "Planning runs on a live
+ * The issue texts of a planning run's brief (docs/queue-tables.md, "Planning runs on a live
  * project"), cut so the brief stays under the supervisor's limit. The run has no tools, so what is
  * not here it never reads.
  *

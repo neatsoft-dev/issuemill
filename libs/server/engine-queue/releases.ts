@@ -1,5 +1,5 @@
 /**
- * What the old engine's releases mean to the shadow tick (docs/engine-queue.md), ported from
+ * What the old engine's releases mean to the shadow tick (docs/queue-releases.md), ported from
  * `settleReleases` and `gather` in its `src/release.ts`: the queued releases it would hold, and each
  * stage a release reached. Pure: the tick reads the mirror and writes the rows, and nothing here
  * publishes, tags, pushes or reads a recipe.

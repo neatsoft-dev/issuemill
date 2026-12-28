@@ -139,7 +139,7 @@ export async function saveIssueLink(
 }
 
 /**
- * Records that run `runId` found the blocked item `issue` done (docs/engine-queue.md, "Recorded
+ * Records that run `runId` found the blocked item `issue` done (docs/queue-review.md, "Recorded
  * evidence"), against the item's current `reason`, in the item's own spelling. A second record of
  * the same block before the tick applies the first keeps the first. Answers `no run` or
  * `not blocked`, and stores nothing, when no run has that id or the issue has no blocked item, and

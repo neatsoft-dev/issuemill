@@ -1,0 +1,259 @@
+## When a pass runs
+
+The dispatcher, `deno task engine:dispatch`, runs passes on the host, the way the old
+dashboard's dispatcher runs the old tick
+([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-dispatcher)). Every 15 seconds it
+reads the running lead and planning runs of both engines (the mirror's `engine_runs` and this
+instance's `runs`), the project limits and the pause (the own ones with a live project, else the
+mirror's), each group's daily limit and the mirrored `max_leads` setting. A slot is free when
+the engine is not paused, the overall ceiling is not full, and some registered project runs fewer
+lead slots than its limit, counted as the tick counts them. With a free slot, a pass runs on the first read, at once after a settings
+change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
+free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror
+copies the old engine every 5 minutes, so a pass can come that much after the old engine's. A
+failed read is one `dispatcher: signals not read: <category>` line, logged once until a read succeeds
+again (`dispatcher: signals readable again`) or the category changes.
+
+When the dispatcher loop or its pass catches an error, the line it logs names the operation and one
+of a fixed set of categories (`failureCategory` in `libs/server/engine-queue/failure.ts`), never the
+error's own text, which can hold private input. A message this codebase wrote for the log
+(`DiagnosticError`), such as `the dispatcher is stopping: …`, is printed as it is. Lines that other
+modules log to the same journal are not covered. A failed `gh` call names its cause: `GitHub: rate
+limited`, `timed out`, `not signed in`, `not found or no access`, `access refused`, `server error`,
+`not reached`, or `call failed` when `gh` printed nothing known. To find the cause behind
+`unexpected error` or `GitHub: call failed`, run the operation again by hand.
+
+When a GraphQL call reports a primary rate limit, the GitHub adapter checks
+`gh api rate_limit` once for concurrent failures. If GraphQL has no calls left and the reset
+falls within the next day, the error names the command and the UTC retry time. That adapter
+skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then. REST calls continue.
+Handoffs whose checks hit that limit wait without caching an answer. Restarting the process
+or creating another adapter starts with no recorded reset.
+
+When no tick has committed for an hour, the dispatcher sends one urgent push
+([trouble pushes](queue-pushes.md#trouble-pushes)).
+
+A pass ends once its starts are done. What it leaves, [merge on green](queue-merge.md#merge-on-green), the
+release steps and the pushes, runs on the dispatcher's merge chain, so the next pass and its tick
+can start while the last pass's merges run (spy4x/issuemill#1075). One chain runs at a time. A
+chain that is due while another runs waits for it, and a newer pass's chain replaces a waiting
+pass's chain, which never runs (`dispatcher: a waiting merge chain is dropped for a newer pass's`),
+since the newer tick read fresher candidates. A replaced chain whose tick searched for gate-passed
+PRs releases that sweep time, so the next pass searches again. A chain that fails is one
+`dispatcher: merge chain failed: <category>` line, and the next one still runs.
+On a stop, no chain starts (`dispatcher:
+stopping, no merge chain starts`), a waiting one never runs, and the dispatcher exits once the chain
+in hand finishes. Merges that throw are one `dispatcher: merge step failed: <category>` line, and
+the release steps and the pushes still run. When the check before the release steps throws, those
+steps wait for the next pass and the pushes still run.
+
+The dispatcher also merges as soon as main passes. Every 15 seconds, unless the engine is paused, it
+reads the last ten Woodpecker pushes to `main` of each live project that has merge on green on and
+no stop. If the commits differ, it asks GitHub for the tip of `main` and watches only the newest
+pipeline for that commit. If it cannot verify a match, it waits for the next poll.
+Once a merge step is queued, unchanged pushes need no further tip lookup unless the step
+needs a retry or an older push on another commit is still pending or running.
+On the second poll that sees the same newest pipeline passed (the
+wait gives Woodpecker time to post the status to GitHub), it runs a merge step for that repository
+alone: it reads that repository's gate-passed PRs and merges them by the rules below, with no tick,
+no release steps and no pushes, and starts no lead run (`dispatcher: main's check passed in <repo>,
+merge step for it`). A step in which GitHub failed is tried again on the next polls, 3 tries in all,
+then the next pass takes over. One in which GitHub refused a merge is not, so a PR's refusal counts
+once. After a restart the dispatcher has seen nothing, so a pipeline that passed earlier starts one
+step too, and a check that finished meanwhile is not lost. A step runs on the same merge chain, so
+two merge parts never run at once: it waits for the chain in hand and runs before a waiting pass's
+chain, and neither replaces the other. A read that fails or finds no pipeline is tried again at the
+next poll. Two limits remain: a step can wait for the chain in hand, about a minute, longer with
+release steps, and a PR that turns green after main passed waits for the next pass.
+
+### The start lock
+
+Tick and merge starts share one lock from the fresh check of the pause, ceiling, project limits and
+running runs through the launch, and the conditional queue claim lets only one starter take the
+item. A launch holds the lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
+`starter: the launch of <issue> ran past 5 minutes, so the next start goes on` is logged and the
+next start goes on; the slow launch is not cancelled. A lead that ends while a pass runs gets one
+follow-up pass.
+
+Before each read, the dispatcher records the accounts whose token file is non-empty in
+`engine_accounts`; a failed recording is one `dispatcher: accounts not recorded: <category>` line, and the
+read below still runs. Then, for each Claude account a live project runs on with no reading younger
+than 6 minutes (a run's or its own), it pings that account through its command
+([Accounts](#accounts)), all such accounts at once:
+`<command> -p "Reply with OK." --model haiku --output-format stream-json --verbose
+--no-session-persistence --max-turns 1`, killed after 60 seconds. It takes the last
+`rate_limit_event` of the ping's stream, the event a run reports, with the run's parser: the
+weekly window, and the session window when the event has one. An event with no weekly window is a
+failed read. Its child gets only the variables a run keeps (`PATH`, `HOME`, `USER`,
+`XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`), so an `ANTHROPIC_API_KEY` in the dispatcher's
+environment never reaches it; an account without a command gets its own sign-in too, from its
+files, as a run does (`usageRun` in `engine-dispatch.ts`). Per account, after a success it waits 6
+minutes; after a failed read or write it tries again 1 minute later, up to 3 times; when those 3
+retries fail too, it waits 6 minutes once, then the retries start again, until a success resets
+the count. A failed read or write keeps that account's stored reading, never skips the poll or
+another account's read, and is one `dispatcher: usage not refreshed: <account>: <reason>` line
+(several failed accounts share the line, split by `; `), where the reason is one of these:
+
+- `<command> timed out after 60 s`: the ping was killed.
+- `<command> failed with exit code <n>`: it exited non-zero, or never started, with no weekly window
+  in its stream (a weekly window counts whatever the exit code, since at the weekly limit the CLI
+  may exit 1 with the reading printed).
+- `<command> printed no weekly usage`: it exited 0 with no `rate_limit_event` holding a weekly
+  window, so the stream's shape changed and the parser needs a look.
+- `no sign-in: <cause>`: the account has no command and no sign-in file the run could use.
+- `<category>`: a start or a database write threw ([the categories](#when-a-pass-runs)).
+
+Then it records whether pushes are on and sends the test pushes the API recorded
+([push state and test pushes](engine-pushes.md#push-state-and-test-pushes)); a failure there is a
+`dispatcher:` line too and never skips the poll.
+
+### Dry run
+
+`deno task engine:tick --dry-run` prints what a pass would decide now, and why, keeping nothing:
+`{ "dryRun": true, "decisions": [...], "queue": [...] }`. It is the tick's own pass (`dryTick` in
+`tick.ts`), so it runs the same decision code as a real one. Its start writes roll back once it has
+read the rows, and it has no save step, so no decision, queue row, claim or change notice stays, and
+its GitHub port passes only the methods on its read list and refuses every other, a write added
+later too, except the methods every object inherits, such as `toString` (`readOnlyGitHub` in
+`read-only.ts`): a pass that would write fails with `a dry run writes
+nothing to GitHub: <method>` instead. It takes no tick lock, so it prints the plan while a real
+tick runs; beside that pass it waits for a row the pass's start writes hold, and fails with a
+serialization error if they commit a change to it, while the real pass only waits for its
+rollback. It skips the steps that run before the start writes (the "Waiting on you" read, the gate
+sweep, the owner's answers and notes, the reopened designs) and the pin bump, so what those would
+add shows only on the next real pass.
+
+### Accounts
+
+Each live project's account is held on its own, and the other accounts' projects go on. No
+sign-in on the host holds any account's projects (`its account is held: No sign-in for account
+…`). So does the owner's pause of the account ([engine-pause.md](engine-pause.md#pause-one-account)),
+and a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)). When several
+apply, the item records the first in that order.
+Usage percentages hold nothing, whatever they read or however old the reading is: each group's
+daily limit decides what runs, and a refusal holds the account its provider refused.
+
+Every account's token file belongs to the engine's user, so any run can read any account's token,
+not only its own. Separating them is not done.
+
+#### A refusal at the usage limit
+
+When an agent's provider (Anthropic, OpenAI or Google) refuses a run at its account's usage limit,
+the run ends `limited`
+([engine runs](engine-runs.md#a-refusal-at-the-usage-limit)). Only that account is held: no run
+of it starts before the reset the refusal named; a named reset already past when the run settles
+holds nothing. With no reset readable, the window that is not full tells which one refused: when
+the account's last reading shows the weekly window under 100% and a session reset ahead
+(`engine_usage.session_resets_at`), the hold lasts until that session reset, whatever the
+session's own percent. Otherwise, with the weekly window at 100%, no reading or no session reset
+ahead, it lasts until the next weekly reset (the reading's `engine_usage.weekly_resets_at`, else
+the one the run's earlier events named), else one hour. It never lasts longer than a week
+(`libs/domain/engine/limit-hold.ts`). The hold is one row per account in
+`engine_account_holds`, replaced by the next refusal, which never shortens a hold still running (only
+a refilled Codex allowance lifts one early, below).
+The item the run claimed goes back to `queued` with no attempt counted, and the run counts toward
+no failure hold. Two failed lead runs in a row hold their account in the same table, with its
+`failures_wait_ms` set ([engine-pause.md](engine-pause.md#a-failing-account-is-held)); a refusal
+that ends later turns such a hold into its own. The Limits page shows the hold, which of the two it
+is and its end under the account.
+
+A Codex hold can also be lifted early, since OpenAI may give the weekly allowance back before the
+reset the hold waits for (spy4x/ringmaster#2461). On its poll, after the usage pings, the
+dispatcher reads the plan limits of one held Codex account through the `account/rateLimits/read`
+request of `codex app-server`, which starts no thread and no turn and so costs no allowance. It
+reads only a usage-limit hold that ends more than an hour after it was set, of an account the owner
+has not paused: never a failure or a sign-in hold. Each account is read at most once in 10 minutes,
+and one account a poll. The hold is lifted only when the answer says ordinary use is allowed (a
+missing answer keeps the hold), its main limit has a weekly window that resets more than 2 minutes
+after the hold's end, and nothing in it says otherwise: no window full, without a future reset or
+ending with the hold, and no limit or spend control reached (`holdRefilled` in
+`libs/domain/engine/limit-hold.ts`). A hold that waits for the five-hour window also ends when the
+answer allows use and no longer lists that window. The hold is removed
+only if it is still the one read before the request, and the reading is then stored as the account's
+usage. A weekly-only refill clears the old session and its reset time, even if it has yet to reset.
+It logs `dispatcher: <account>: Codex refilled its allowance; its hold until <time> is
+lifted`. With a free slot, the dispatcher requests a fresh pass after any lead rest.
+A failed read keeps the hold and logs `dispatcher: Codex hold not rechecked: <account>:
+<reason>`. `codex` is started through `timeout`, which ends it after 20 seconds, or 25 when it
+ignores the first signal.
+
+A refusal of the sign-in (HTTP 401 or 403, spy4x/issuemill#1717) holds its account the same way,
+with `engine_account_holds.sign_in` set and an end of one hour from the refusal, whatever the
+resets: a run refused again after the hour fails at its first request and costs nothing, so the
+engine retries hourly until the owner signs in again. The tick and a read or plan run say
+`<account> needs a sign-in: its provider refused access; it waits until <time>`, and Limits and
+All groups say "Its provider refused the sign-in. Sign in again; its projects wait until <time>."
+`sign_in` follows the same rule as `failures_wait_ms`: a hold that ends later replaces the row's
+kind, an earlier one keeps it, and a failure hold clears it. The queue item's reason, for either
+refusal, is `refused by its provider (usage limit or sign-in), no attempt spent`.
+
+Every account's usage comes from its runs. Claude Code writes a `rate_limit_event` line to each
+run's stream, with the five-hour (`five_hour`) and seven-day (`seven_day`) windows of the account
+the run signs in as: each window's utilization (a fraction, 1 being the limit) and its reset time
+in unix seconds. Reading the stream (`stream.ts`), the run stores the last such line of each read
+as its account's row of `engine_usage`, in the same transaction as the rest of the read
+(`saveIngest`): `session` and `weekly` in whole percent, `session_resets_at` and `weekly_resets_at`,
+and `read_at`, the read's time. The event may leave a window out; then the stored window stays
+while its reset time is still ahead, and reads 0 with no reset time after. The event carries no
+time, so an older reading read late cannot overwrite a newer one: a reading whose window resets
+before the stored one, or at the same time with a lower percent, leaves the row as it is.
+
+Every Claude account of a live project also has a fallback ([When a pass runs](#when-a-pass-runs)):
+a one-turn ping that reports the same event, written the same way. For subscriptions it uses `claude-as <name>`.
+A stored command must match that launcher and account exactly. Extra arguments, another name or
+another executable stop the ping. Clear an obsolete setting with
+`deno task engine:settings set command off --account <name>`. Only an explicit API key uses
+`claude` with `ANTHROPIC_API_KEY`. `claude -p /usage` cannot
+be the read: an account's `claude-as <profile> --setup` token lacks the `user:profile` scope that
+command needs, and it prints only the cost summary. The ping runs in `/` with `--safe-mode` and
+`--setting-sources ""`, so Claude Code loads no project file, skill, MCP server or user setting
+(about 1.3 s and 19,000 tokens, against 4.3 s and 39,000 in the repo); never `--bare`, which
+ignores OAuth tokens. An account with no reading, or one older than 15 minutes, shows on the Limits page as
+having no recent usage report. The readings are
+information for the Limits page, they tell a refusal with no reset which window refused
+([above](#a-refusal-at-the-usage-limit)), and their weekly percent and reset set an account's
+weekly pace in [the ranking](queue-limits.md#the-ranking).
+
+Each pass is one tick in the dispatcher's own process, on its Postgres pool, and logs the tick's
+JSON on one line prefixed `dispatcher:`. Right after the tick has committed, before merge on green
+([Merge on green](queue-merge.md#merge-on-green)), the starter (`starter.ts`) starts one lead run per `start` row, in order, through the
+[run lifecycle](engine-runs.md):
+
+- **The old engine must be stopped.** A pass with a `start` row runs
+  `systemctl --user is-active runs-dashboard.service` once. Only the output `inactive` or `failed`
+  allows a start. Anything else, no output, or a command that cannot run refuses every start of the
+  pass, with one `starter: refused` line in the log. A pass without a `start` row checks nothing.
+- **No deploy may run.** Then the pass reads the deploy marker and the deploy hold every deploy
+  writes ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). A marker younger
+  than 135 minutes, a hold of any age, or either one that cannot be read, refuses every start the
+  same way. With no hold, a missing, older or invalid marker allows them, and an invalid one is
+  logged.
+- **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort, in
+  `/srv/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
+  its issue in `runs.issue`, and a second lead on an issue a lead runs on is refused
+  ([engine-runs.md](engine-runs.md#one-lead-per-issue)): its start answers a failure.
+- **Its cause** goes to `runs.cause` when it is a follow-up run, for the
+  [report](engine-report.md): `merge` when it finishes a merge whose watch passed with steps
+  after it, `merge-stopped` when that watch stopped, `handoff` for an item with a handoff and for
+  a `continue` row, and none for a fresh item or a planning run (`follow-up.ts`). Merge on green's
+  lead runs record `red-ci` and `conflict`.
+- **Its brief** is `lead-brief.md`, the old engine's lead brief
+  ([engine-lead-brief.md](engine-lead-brief.md)), then `## Your issue` with the issue,
+  title, source and where an earlier run left it, read from the item's `queue_items` row. Each value
+  is cut to one line of at most 500 characters. Then `- Why now:` with the tick's reason for the
+  start, `- Merge run:` when the merge it waited on went green (it also allows a deploy only when
+  the newest push pipeline of `main` in the deployed repository is green on the commit deployed, or
+  that `main` has no push pipeline), `- Load:` with the CPU pressure and the CI backlog of the
+  pass, the tick's own reads, so a pass reads each signal at most once (a signal that cannot be
+  read is left out), and
+  `- Claim: stale` when its claim is stale; the tick sets the last two from flags on the decision,
+  not from its reason's text. A handoff the last run stored follows under
+  `## The last run's handoff`, its lines kept as written, and `## Open lessons` ends the brief
+  ([engine-lessons.md](engine-lessons.md#what-a-brief-shows)). A run continued from a parked one
+  gets the load and the open lessons too; a lead run merge on green starts has no `Why now`, since
+  its item's reason says why.
+- **A failure stays in its pass.** A failed start or a row that is gone is one log line, and the
+  next `start` row still goes on.
+
+Before its tick, a pass closes the `runs` rows left running by a unit that died before `finish`. A
+failure there is one log line and the pass goes on.

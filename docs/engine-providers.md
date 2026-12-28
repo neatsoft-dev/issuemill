@@ -16,7 +16,7 @@ CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
 default to Claude Code.
 
 Runs, usage pings and both review dry runs use `claude-as <name>` for subscriptions. Only
-an explicit API key starts `claude` directly. Existing [usage commands](engine-queue.md#accounts)
+an explicit API key starts `claude` directly. Existing [usage commands](queue-dispatch.md#accounts)
 must name that same account.
 
 ## Which accounts are offered
@@ -153,7 +153,7 @@ week, each capped at 100 percent. A run refused at the plan's limit (a failure i
 limit" or "hit your … limit") ends `limited` and holds its account until the reset that reading
 shows. While such a hold lasts, the dispatcher reads the plan limits again through
 `codex app-server`'s `account/rateLimits/read` and lifts the hold when they show a refill
-([engine queue](engine-queue.md#a-refusal-at-the-usage-limit)).
+([engine queue](queue-dispatch.md#a-refusal-at-the-usage-limit)).
 
 ### Unconfirmed
 

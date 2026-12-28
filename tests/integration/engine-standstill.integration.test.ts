@@ -10,7 +10,7 @@ import { migratedSchema } from "./migrated-schema.ts"
 import { engineGroup, onAccount } from "./engine-groups.ts"
 
 /**
- * The standstill step's store (docs/engine-queue.md, "Standstill pushes") on a real Postgres:
+ * The standstill step's store (docs/queue-pushes.md, "Standstill pushes") on a real Postgres:
  * stretches and their causes, the one open stretch per group, and the lead runs of both run tables.
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`; it fails when they are missing rather than
  * skipping.

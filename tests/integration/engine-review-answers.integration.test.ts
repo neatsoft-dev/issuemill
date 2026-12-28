@@ -20,7 +20,7 @@ import { onAccount } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
- * Answered review questions (docs/engine-queue.md, "Answered review questions") on a real Postgres:
+ * Answered review questions (docs/queue-review.md, "Answered review questions") on a real Postgres:
  * what the owner's answer to a repeated review finding does to the queue. Needs `DB_HOST`,
  * `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing.
  */

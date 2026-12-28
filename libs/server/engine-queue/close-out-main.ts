@@ -1,6 +1,6 @@
 /**
  * Whether the default branch lets a close-out run, which may deploy it, start
- * (docs/engine-queue.md, "Merges that landed").
+ * (docs/queue-releases.md, "Merges that landed").
  *
  * @module
  */

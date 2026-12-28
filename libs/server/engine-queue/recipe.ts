@@ -1,7 +1,7 @@
 /**
  * A library's release recipe, ported from the old engine (`src/release.ts`): the file a repository
  * keeps at {@link RECIPE_PATH} on its default branch, which says how the tick cuts its release
- * (docs/engine-queue.md, "Merges that landed"). Pure: no I/O.
+ * (docs/queue-releases.md, "Merges that landed"). Pure: no I/O.
  *
  * @module
  */

@@ -1,5 +1,5 @@
 /**
- * The pin bump before a release wake (docs/engine-queue.md, "Pin bump"), ported from the old
+ * The pin bump before a release wake (docs/queue-waits.md, "Pin bump"), ported from the old
  * engine's `src/pin-bump.ts`: when an item wakes because the `jsr:` version it waits for is
  * published, the tick moves the exact pins of that package on the issue's open pull request branch
  * and pushes one commit, so the woken lead finds the app on the new version. The result, pushed,

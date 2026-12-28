@@ -1,5 +1,5 @@
 /**
- * The step that ends "merging" (docs/engine-queue.md, "Merges that landed"): a parked run stores
+ * The step that ends "merging" (docs/queue-releases.md, "Merges that landed"): a parked run stores
  * the pull requests merge on green merges (`queue_items.merges`), and the walk skips its item as
  * merging while they are stored. Each pass reads their states from GitHub. Once none is open, one
  * was closed unmerged, or none of the open ones can still merge on green, the entry is cleared and

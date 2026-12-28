@@ -42,6 +42,23 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   Antigravity), their sign-ins, command lines, streams and limits, and what is still unconfirmed.
 - [Engine queue](engine-queue.md): how the engine picks the next issue for each live project
   and starts its lead run, and what a project in shadow mode records instead.
+  - [Getting started](queue-inputs.md)
+  - [One pass](queue-pass.md)
+  - [What a pass writes](queue-waits.md)
+  - [When a pass runs](queue-dispatch.md)
+  - [Merge on green](queue-merge.md)
+  - [Required checks](queue-checks.md)
+  - [A red pipeline](queue-red.md)
+  - [One decision per pull request](queue-pulls.md)
+  - [Merges that landed](queue-releases.md)
+  - [A red main of a live project](queue-main.md)
+  - [Trouble pushes](queue-pushes.md)
+  - [Claims](queue-claims.md)
+  - [Answers posted on GitHub](queue-answers.md)
+  - [A conflicting PR](queue-conflicts.md)
+  - [Answered review questions](queue-review.md)
+  - [Limit full CI per repository](queue-limits.md)
+  - [Tables and code](queue-tables.md)
 - [The lead brief](engine-lead-brief.md): the rules a one-issue lead reads only for some kinds of
   change, and the reasons behind its brief's rules.
 - [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, the guard that keeps every

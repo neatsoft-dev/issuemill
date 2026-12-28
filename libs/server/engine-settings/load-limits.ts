@@ -1,6 +1,6 @@
 /**
- * The new engine's own load-hold limit set from the API (docs/engine-queue.md, "Set the load
- * limits"): the CPU pressure above which no new work starts, stored in this instance's one-row `engine_load_limits`, never in the
+ * The new engine's own load-hold limit set from the API (docs/queue-limits.md, "Set the CPU
+ * limit"): the CPU pressure above which no new work starts, stored in this instance's one-row `engine_load_limits`, never in the
  * mirrored `engine_meta`, which the mirror overwrites. A pass with a live project obeys it
  * through `ownInputs` (`@server/engine-queue/own-settings.ts`).
  *

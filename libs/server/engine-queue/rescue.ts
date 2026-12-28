@@ -1,5 +1,5 @@
 /**
- * Saves the work a run left unpushed when its end leaves the issue open (docs/engine-queue.md,
+ * Saves the work a run left unpushed when its end leaves the issue open (docs/queue-claims.md,
  * "Claims"): its finished commits would otherwise sit only in a local worktree, and the next run
  * would spend its time building them again. Ported from the old engine's `src/run-rescue.ts`, with
  * the same handoff wording, since leads already read that format.

@@ -1464,7 +1464,7 @@ Deno.test(`a huge rollup with one red check is judged on one short line`, async 
   expect(log).toEqual([`merge-green: acme/rostok#5 started a lead run`])
 })
 
-// A head with no checks (docs/engine-queue.md, "A head with no checks").
+// A head with no checks (docs/queue-checks.md, "A head with no checks").
 
 const WOODPECKER_HOOK = `https://ci.example.com/api/hook?access_token=<REDACTED:TOKEN>`
 /** A delivery id past 2^53, which a JSON number would round. */
@@ -1661,7 +1661,7 @@ Deno.test(`a hook list that cannot be read is one line, and a later sweep looks 
   ])
 })
 
-// A head with no checks past TRIGGER_AFTER_MS (docs/engine-queue.md, "A head with no checks").
+// A head with no checks past TRIGGER_AFTER_MS (docs/queue-checks.md, "A head with no checks").
 
 const TRIGGERED = `${LOST_HELD}; triggered a pipeline at aaaaaaa by editing the PR body`
 const row = (act: RedAct) => `${PR}@${HEAD}:${act}`
@@ -2307,7 +2307,7 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
   expect(log).toEqual([`merge-green: acme/rostok#5 failed: line one line two`])
 })
 
-// A stuck PR (docs/engine-queue.md, "A stuck PR").
+// A stuck PR (docs/queue-checks.md, "A stuck PR").
 
 /** Fresh fakes for one more sweep that remember the red heads of `heads`. */
 const sweepWith = (heads: ReturnType<typeof fakeRedHeads>, leads = fakeLeads()): Fakes => ({
@@ -2916,7 +2916,7 @@ Deno.test(`a green PR merges while every lead slot is taken, without asking the 
   expect(leads.started).toEqual([])
 })
 
-// A stale pending Woodpecker status (docs/engine-queue.md, "A stale pending Woodpecker status").
+// A stale pending Woodpecker status (docs/queue-checks.md, "A stale pending Woodpecker status").
 
 /** Pipeline 3153 of Woodpecker repository 19; a status links one workflow, by its pid. */
 const STALE = pipelineUrl(3153, 19)
@@ -3026,7 +3026,7 @@ Deno.test(`a stale Woodpecker status with no workflow of its name is not reposte
   expect(log).toEqual([PLAIN_HOLD])
 })
 
-// A pipeline queued in Woodpecker (docs/engine-queue.md, "A stuck PR").
+// A pipeline queued in Woodpecker (docs/queue-checks.md, "A stuck PR").
 
 const QUEUED_HOLD =
   `${PLAIN_HOLD}; its pipeline 19/3153 is queued in Woodpecker, so it waits without a lead run`
@@ -3160,7 +3160,7 @@ Deno.test(`a stale status reposted as failure sends the next sweep down the red 
   expect(next.leads.causes).toEqual([`red-ci`])
 })
 
-// A head with only its wip check (docs/engine-queue.md, "A head with only its wip check").
+// A head with only its wip check (docs/queue-checks.md, "A head with only its wip check").
 
 const WIP_MINUTES = WIP_TRIGGER_AFTER_MS / 60_000
 const WIP_HOLD = `merge-green: ${PR} held: only its wip check ran`
@@ -3318,7 +3318,7 @@ Deno.test(`a wip-only trigger GitHub refuses is one line, and a later sweep trie
   expect(second.fake.triggered).toEqual([PR])
 })
 
-// A red pipeline (docs/engine-queue.md, "A red pipeline").
+// A red pipeline (docs/queue-red.md, "A red pipeline").
 
 const RED_URL = pipelineUrl(41)
 const redView = (over: Record<string, unknown> = {}) =>
@@ -3536,7 +3536,7 @@ Deno.test(`a red PR on a new head is restarted again`, async () => {
   expect(ci.restarts).toEqual([`3/41`])
 })
 
-// A red PR whose failed steps also failed on a red main is held (docs/engine-queue.md).
+// A red PR whose failed steps also failed on a red main is held (docs/queue-red.md).
 
 const MAIN_URL = pipelineUrl(50)
 const MAIN_OID = `c`.repeat(40)
@@ -4435,7 +4435,7 @@ Deno.test(`after a refused restart the lead run is told the restart was refused`
   ])
 })
 
-// How a restarted head ended (docs/engine-queue.md, "A red pipeline"; spy4x/issuemill#2076).
+// How a restarted head ended (docs/queue-red.md, "A red pipeline"; spy4x/issuemill#2076).
 
 /** One sweep over {@link PR}, its head restarted 11 minutes ago, and first `ended` when given. */
 async function sweepRestarted(setup: (gh: FakeGh, fakes: Fakes) => void, ended?: boolean) {
@@ -4533,7 +4533,7 @@ for (const first of [true, false]) {
   })
 }
 
-// A GitHub Actions run a newer run of its workflow replaced (docs/engine-queue.md).
+// A GitHub Actions run a newer run of its workflow replaced (docs/queue-red.md).
 
 const runUrl = (run: number, repo = REPO) => `https://github.com/${repo}/actions/runs/${run}/job/1`
 
@@ -5136,7 +5136,7 @@ Deno.test(`a green PR merges once its project's merging on green is switched on`
   expect(log).toEqual([`merge-green: ${PR} merged at aaaaaaa`])
 })
 
-// A conflicting PR (docs/engine-queue.md, "A conflicting PR").
+// A conflicting PR (docs/queue-conflicts.md, "A conflicting PR").
 
 /** {@link PR} as GitHub calls it `CONFLICTING`, with `over` on the fresh read. */
 const conflicting = (over: Record<string, unknown> = {}) => (gh: FakeGh) =>
@@ -6125,7 +6125,7 @@ Deno.test(`a sweep that reposts one stale status while another workflow is queue
   ])
 })
 
-// A pipeline that still moves (docs/engine-queue.md, "A stuck PR").
+// A pipeline that still moves (docs/queue-checks.md, "A stuck PR").
 
 /** `seconds` before {@link ROOM_NOW}, in Woodpecker's Unix seconds. */
 const secondsAgo = (seconds: number) => ROOM_NOW.getTime() / 1000 - seconds
@@ -6643,7 +6643,7 @@ Deno.test(`a deferred BEHIND PR is held without merging main when an earlier mer
   ])
 })
 
-// A red head a lead run left (docs/engine-queue.md, "A red pipeline").
+// A red head a lead run left (docs/queue-red.md, "A red pipeline").
 
 const REAL = [`AssertionError: expected 1 to be 2`]
 const TOOK = `merge-green: ${PR} held: a lead run already took its red head aaaaaaa`

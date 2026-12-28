@@ -1,8 +1,8 @@
 # Priorities
 
 Priorities is where the administrator orders the projects, sets each one's weight, and picks the
-longest wait ([Set the priorities](engine-queue.md#set-the-priorities)). A free run goes first to a
-project that has waited past the longest wait, then by weight; the order decides between equals ([The ranking](engine-queue.md#the-ranking)).
+longest wait ([Set the priorities](queue-limits.md#set-the-priorities)). A free run goes first to a
+project that has waited past the longest wait, then by weight; the order decides between equals ([The ranking](queue-limits.md#the-ranking)).
 
 **You need:** an account with the operator role or higher, and its second factor, to open it; a
 save needs the administrator role (an operator or supervisor gets 403 `ENGINE_ADMIN_ONLY`).
@@ -13,7 +13,7 @@ save needs the administrator role (an operator or supervisor gets 403 `ENGINE_AD
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | SPA, `/priorities`                   | The page. Limits' last row "Edit priorities" and the palette's "Go to priorities" (or "order", "rank", "queue", "приоритеты") open it. It has no rail entry and no hotkey ([ui-layout.md](design/ui-layout.md) rule 12). Anyone below operator goes to the app's home. |
 | `GET /api/engine/projects`           | Its read: `priorities`, the priorities in force of the projects in every group the person sees (and, for an administrator, of no group), and `plans`, the newest planning order of each repository of the same projects, beside what Limits reads. |
-| The command `engine.priorities.set`  | Its one write ([engine-queue.md](engine-queue.md#set-the-priorities)).                                  |
+| The command `engine.priorities.set`  | Its one write ([queue-limits.md](queue-limits.md#set-the-priorities)).                                  |
 
 The admin app has no Priorities page: its counterpart waits for the owner's word (`AGENTS.md`).
 
@@ -37,7 +37,7 @@ project with weight above 0, work waiting, nothing running and no run started in
 goes first.
 
 Under it, "Planning order" shows, for each repository, the order its newest planning run that
-ended done gave its issues ([Planning runs on a live project](engine-queue.md#planning-runs-on-a-live-project)),
+ended done gave its issues ([Planning runs on a live project](queue-tables.md#planning-runs-on-a-live-project)),
 newest run first. It is the order as the run answered it, not as it was cut to the run's
 candidates. Each repository is one closed disclosure whose line reads "acme/shop · 12 issues ·
 11 Nov 20:52"; open, it shows "Open the run" and the issues in that order, each linked to GitHub.

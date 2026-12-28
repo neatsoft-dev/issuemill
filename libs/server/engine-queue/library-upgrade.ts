@@ -1,5 +1,5 @@
 /**
- * Library upgrades (docs/engine-queue.md, "Library upgrades"): a library of the owner's is a
+ * Library upgrades (docs/queue-main.md, "Library upgrades"): a library of the owner's is a
  * repository with a release recipe. At most once an hour the dispatcher compares each live app's
  * pins with every library's newest version on JSR, and files one upgrade issue when the app is a
  * major behind or misses a release with an Upgrade note, so no feature has to upgrade halfway

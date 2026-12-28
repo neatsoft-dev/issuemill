@@ -1,5 +1,5 @@
 /**
- * Applies an ended planning run's answer to the queue (docs/engine-queue.md, "Planning runs on a
+ * Applies an ended planning run's answer to the queue (docs/queue-tables.md, "Planning runs on a
  * live project"), the idea of the old engine's `applyPlan` (`src/agent-run.ts`). The answer is
  * model-written, so it is data: its repository and candidates come from the engine's own
  * `tick_plan_inputs` row, never from the answer, and every entry that is no candidate of that

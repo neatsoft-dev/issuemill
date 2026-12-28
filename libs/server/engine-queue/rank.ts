@@ -1,7 +1,7 @@
 /**
  * Which project gets the next free lead run when several want one, ported from the old engine's
  * `rankProjects` and `scheduleItems` (spy4x/ringmaster `src/priorities.ts`). Precedence, highest
- * first: the longest wait, then weight, then the order breaks ties (docs/engine-queue.md, "Set the
+ * first: the longest wait, then weight, then the order breaks ties (docs/queue-limits.md, "Set the
  * priorities"). Projects whose run hours per weight fall in one {@link SHARE_BAND} go by their
  * account's weekly pace first (`weeklyPace`, spy4x/ringmaster#566); no other tier reads the pace. `scheduledItems` comes from
  * `scheduledItems` of `src/agent-run.ts`: the order a pass tries its queued items in, worked out

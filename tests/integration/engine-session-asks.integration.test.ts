@@ -13,7 +13,7 @@ import { landsFirst, undo } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
- * Answered session asks (docs/engine-queue.md, "Answered session asks") on a real Postgres with
+ * Answered session asks (docs/queue-review.md, "Answered session asks") on a real Postgres with
  * every migration applied: which session asks, `engine:ask` asks and injection reports the tick
  * closes once the owner answered them, and which stay open on Now. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in
  * docs/handoff.md); it fails when they are missing rather than skipping.

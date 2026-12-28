@@ -19,7 +19,7 @@ const percent = type(`number.integer`).atLeast(0).atMost(MAX_PRESSURE_PERCENT)
 const seen = type(`number.integer`).atLeast(0)
 
 /**
- * The payload of `engine.load_limits.set` (docs/engine-queue.md, "Set the CPU limit"): the new
+ * The payload of `engine.load_limits.set` (docs/queue-limits.md, "Set the CPU limit"): the new
  * limit as `value`, a CPU pressure from 0 to {@link MAX_PRESSURE_PERCENT}, and the one the caller last
  * saw as `expected`, any whole number from 0. Both are required; any other key, at either level, is
  * refused.

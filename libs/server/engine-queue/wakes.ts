@@ -1,6 +1,6 @@
 /**
  * The conditions the old tick wakes a parked item on that need no GitHub read
- * (docs/engine-queue.md, "The queue"): a JSR version it waits for, or a newer one, is published,
+ * (docs/queue-waits.md, "Condition wakes"): a JSR version it waits for, or a newer one, is published,
  * its start date
  * arrived or Woodpecker lists the green pipelines its pipelines hold asks for (`requeueMet` in
  * `src/agent-queue.ts`), or the Woodpecker pipelines it watches settled (`watchPipelines` in

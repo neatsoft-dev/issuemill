@@ -57,7 +57,7 @@ merge, whatever the checks say. A `[WIP]` title runs only `check` and `secrets` 
 look for both statuses by name: right after the title loses `[WIP]`, `gh pr checks --watch` sees
 only the green `wip` status and exits at once. The tick's merge in code reads the checks it needs
 from each project's `queue_projects.required_checks`, set with `engine:settings set checks`; this
-repository's row lists the same two ([Required checks](docs/engine-queue.md#required-checks)).
+repository's row lists the same two ([Required checks](docs/queue-checks.md#required-checks)).
 
 ## Three layers of UI
 

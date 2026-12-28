@@ -1,7 +1,7 @@
 /**
  * The fallback writer of `engine_usage`, and the writer of `engine_accounts`, the accounts the host
  * has a sign-in for. Every account's reading comes from its runs' `rate_limit_event` (`saveIngest`,
- * docs/engine-queue.md, "Accounts"); while no run of a Claude account in use reported lately, the
+ * docs/queue-dispatch.md, "Accounts"); while no run of a Claude account in use reported lately, the
  * dispatcher pings that account through its command ({@link PING_ARGS}) and takes the same event
  * from the ping's stream. The tick never does.
  *

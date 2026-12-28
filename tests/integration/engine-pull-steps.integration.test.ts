@@ -14,7 +14,7 @@ import {
 import { PULL_STEPS_KEEP_MS, type PullRow, savePullSteps } from "@server/engine-queue/pull-steps.ts"
 import { NOW, SHOP, withSchema } from "./engine-queue-fixture.ts"
 
-/** The recorded steps in Postgres (docs/engine-queue.md, "One decision per pull request"). */
+/** The recorded steps in Postgres (docs/queue-pulls.md, "One decision per pull request"). */
 
 const FACTS: PullFacts = {
   read: Read.Fresh,

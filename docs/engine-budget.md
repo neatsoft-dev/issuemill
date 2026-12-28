@@ -57,7 +57,7 @@ moves them to a live group; their account cannot change until they move
 account it would run on the same way, and stops with `group <name> was deleted` or the limit's own
 line. No usage percentage stops anything; only a refusal at
 the usage limit holds its account
-([engine-queue.md](engine-queue.md#a-refusal-at-the-usage-limit)).
+([queue-dispatch.md](queue-dispatch.md#a-refusal-at-the-usage-limit)).
 
 A group made after the migration `t_2026_11_28_005316_group_daily_limits.sql` starts at 0, and
 Limits says nothing runs in it until a limit is set. The code is `setGroupLimit`,
