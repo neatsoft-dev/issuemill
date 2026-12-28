@@ -178,6 +178,7 @@ function rig(over: Partial<DocsDeps> = {}) {
       ),
       createPull: (repo, base, head, title) => {
         calls.push(`create ${repo} ${base} ${head} ${title}`)
+        state.open = { number: 9, branch: head, head: NEXT }
         return Promise.resolve(`${repo}#9`)
       },
       commentPull: (ref, body) => {
@@ -257,6 +258,7 @@ Deno.test(`a pull request merged after midnight waits for the next night`, async
 
 Deno.test(`a missed night is made up: the next one starts where the last success ended`, async () => {
   const made = rig()
+  made.state.published = { head: null, files: [], leftOut: [] }
   await docsPass(made.deps)
   await made.finish(answer())
   made.state.now = new Date(NOW.getTime() + 3 * 24 * 3_600_000)
@@ -301,8 +303,41 @@ Deno.test(`corrections open one work-in-progress pull request that says what cha
   const [comment] = made.said(`comment acme/shop#9`)
   expect(comment).toContain(`\`docs/a.md\`: thanks \`@someone\``)
   expect(comment.match(/<!--/g)).toHaveLength(1)
+  expect(await made.deps.store.coveredUntil(`shop`)).toEqual(MIDNIGHT)
   expect(made.said(`drop`)).toEqual([`drop id-1`])
 })
+
+for (const change of [`missing`, `replaced`, `moved`, `unreadable`]) {
+  Deno.test(`a new pull request leaves corrections uncovered when ${change}`, async () => {
+    const made = rig()
+    await docsPass(made.deps)
+    const { github } = made.deps
+    const { createPull, openPullsTitled } = github
+    github.createPull = async (...args) => {
+      const ref = await createPull(...args)
+      if (change === `missing`) made.state.open = null
+      if (change === `replaced`) made.state.open!.number++
+      if (change === `moved`) made.state.open!.head = HEAD
+      if (change === `unreadable`) {
+        github.openPullsTitled = () => {
+          github.openPullsTitled = openPullsTitled
+          throw new Error(`read failed`)
+        }
+      }
+      return ref
+    }
+    const { faults } = await made.finish(answer())
+    expect(made.rows[0].state).toBe(DocsState.Failed)
+    expect(await made.deps.store.coveredUntil(`shop`)).toEqual(DAY_BEFORE)
+    expect(faults).toEqual([
+      change === `unreadable`
+        ? `docs shop: read failed`
+        : `docs shop: the pull request merged or moved while corrections went to it`,
+    ])
+    expect(made.said(`comment`)).toEqual([])
+    expect(made.said(`drop`)).toEqual([`drop id-1`])
+  })
+}
 
 Deno.test(`a run that corrected nothing opens no pull request`, async () => {
   const made = rig()
@@ -335,10 +370,12 @@ Deno.test(`an open documentation pull request is updated, not joined by a second
   expect(made.said(`publish`)).toEqual([`publish docs/nightly-old`])
   expect(made.said(`create`)).toEqual([])
   expect(made.said(`comment acme/shop#7 <!-- agent -->\nCorrected:`)).toHaveLength(1)
+  expect(await made.deps.store.coveredUntil(`shop`)).toEqual(MIDNIGHT)
 })
 
 Deno.test(`a fault in the code goes to the project's one open issue`, async () => {
   const made = rig()
+  made.state.published = { head: null, files: [], leftOut: [] }
   await docsPass(made.deps)
   await made.finish(answer({ noticed: [`src/a.ts:4: the docs promise a retry`] }))
   expect(made.said(`issue`)).toHaveLength(1)
@@ -586,6 +623,7 @@ Deno.test(`a project's first night fixes where it starts, also when no run start
 
 Deno.test(`the first night still has all its checks`, async () => {
   const made = rig()
+  made.state.published = { head: null, files: [], leftOut: [] }
   made.state.covered = null
   made.state.lines = 1_500
   made.state.merged = Array.from(
@@ -599,6 +637,7 @@ Deno.test(`the first night still has all its checks`, async () => {
 
 Deno.test(`a busy day is split over runs, and at most four start a night`, async () => {
   const made = rig()
+  made.state.published = { head: null, files: [], leftOut: [] }
   made.state.lines = 1_500
   made.state.merged = Array.from(
     { length: 8 },

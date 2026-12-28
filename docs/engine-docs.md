@@ -54,7 +54,7 @@ nightly docs check found code that differs from its docs".
 ## What it may change
 
 A check in code decides this, not the brief (`libs/server/engine-docs/docs-only.ts`). The job asks
-it about each file a run edited, and about the whole pull request again before every push.
+it about each file a run edited, and about the whole pull request before every push and review.
 
 - **Markdown files** in the repository's root or in a `docs/` folder, and README files anywhere:
   their prose. Not front matter, a code block, HTML or an HTML comment, and not a link to a site the
@@ -70,7 +70,8 @@ it about each file a run edited, and about the whole pull request again before e
   changelogs and blog posts; characters that hide text or change its order.
 
 An edit that breaks a rule is thrown away, and the job's record names the file. A pull request whose
-whole diff does not pass is not pushed at all.
+whole diff does not pass is neither pushed nor sent for wording review. The reviewer gets the exact
+diff that passed the secret scan, even when the last run pushed nothing.
 
 ## Limits
 
@@ -122,7 +123,8 @@ it data, and these limits hold when a run follows it all the same:
 - The review's verdict counts only when it names the full commit it was given. Before the job adds
   to an open pull request, it puts `[WIP]` back on the title and withdraws the review in a comment,
   then checks that the pull request is still open at the same commit. After pushing, the job checks
-  that the same pull request is open at the commit it pushed. If either check fails, the next run
+  that the same pull request is open at the commit it pushed. It also checks the number and commit
+  of a newly opened pull request before counting the corrections. If a check fails, the next run
   checks the same pull requests again. When the corrections
   were not pushed after all, the job takes back only its own withdrawal: a review that failed since
   then stays failed.

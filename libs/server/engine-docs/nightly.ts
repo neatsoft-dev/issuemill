@@ -224,9 +224,10 @@ and the documentation where it does not.
   const settleWriting = async (run: DocsRun, repo: string, answer: RunAnswer) => {
     if (!run.tree) throw new Error(`the run has no copy`)
     const open = await openPull(repo)
+    let pull = open?.number ?? null
     const stillOpen = async (head: string | undefined) => {
       const now = await openPull(repo)
-      if (now?.number !== open?.number || now?.head !== head) {
+      if ((now?.number ?? null) !== pull || now?.head !== head) {
         throw new Error(`the pull request merged or moved while corrections went to it`)
       }
     }
@@ -234,11 +235,12 @@ and the documentation where it does not.
       if (open) await holdMerge(`${repo}#${open.number}`, open.head)
       await stillOpen(open?.head)
     })
-    if (open && done.head !== null) await stillOpen(done.head)
-    let pull = open?.number ?? null
-    if (done.head !== null && pull === null) {
-      const ref = await github.createPull(repo, `main`, done.branch, WIP_TITLE, PULL_BODY)
-      pull = Number(ref.split(`#`)[1])
+    if (done.head !== null) {
+      if (pull === null) {
+        const ref = await github.createPull(repo, `main`, done.branch, WIP_TITLE, PULL_BODY)
+        pull = Number(ref.split(`#`)[1])
+      }
+      await stillOpen(done.head)
     }
     const left = done.leftOut.length > 0 ? `; left out: ${done.leftOut.join(`, `)}` : ``
     const detail = `${run.detail}; corrected ${done.files.length} files${left}`

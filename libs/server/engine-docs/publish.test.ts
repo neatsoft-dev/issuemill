@@ -87,18 +87,28 @@ async function rig() {
   }
   let readable = true
   let clean = true
+  const scanned: string[] = []
   const docs = docsGit(
     { run, files: runtimeScratchFiles, home },
-    () => Promise.resolve(clean),
+    (patch) => (scanned.push(patch), Promise.resolve(clean)),
   )
   return {
     home,
     first,
     onMain,
     docs,
+    scanned,
     origin,
     refuseScan: () => void (clean = false),
     refuseGrep: () => void (readable = false),
+    async addCode(branch: string) {
+      await git(main, `fetch`, `-q`, `origin`, branch)
+      await git(main, `checkout`, `-q`, `--detach`, `FETCH_HEAD`)
+      await write(main, { "src/shop.ts": `export const open = 0\n` })
+      await git(main, `commit`, `-q`, `-a`, `-m`, `code`)
+      await git(main, `push`, `-q`, `origin`, `HEAD:${branch}`)
+      return await git(main, `rev-parse`, `HEAD`)
+    },
     /** Copies for run `id`, edits the copy, and publishes. */
     async night(id: string, edits: Files, open: OpenDocs | null = null) {
       const copy = await docs.copy(id, REPO, open, `material`)
@@ -235,15 +245,10 @@ Deno.test(`where main and the open pull request changed the same place, main win
 })
 
 Deno.test(`a branch that holds anything but documentation is not pushed to`, async () => {
-  await withRig(async ({ home, night, docs, edit }) => {
+  await withRig(async ({ home, night, docs, edit, addCode }) => {
     const { branch } = await night(`n1`, { "docs/guide.md": GUIDE })
     const checkout = join(home, `code`, `shop`)
-    await git(checkout, `fetch`, `-q`, `origin`, branch)
-    await git(checkout, `checkout`, `-q`, `--detach`, `FETCH_HEAD`)
-    await Deno.writeTextFile(join(checkout, `src/shop.ts`), `export const open = 0\n`)
-    await git(checkout, `commit`, `-q`, `-a`, `-m`, `code`)
-    await git(checkout, `push`, `-q`, `origin`, `HEAD:${branch}`)
-    const head = await git(checkout, `rev-parse`, `HEAD`)
+    const head = await addCode(branch)
     const copy = await docs.copy(`n2`, REPO, { branch, head }, ``)
     await edit(`n2`, { "docs/guide.md": `# Guide\n\nThe shop opens early.\n` })
     await expect(docs.publish(`n2`, REPO, copy.tree, { branch, head }))
@@ -275,16 +280,36 @@ Deno.test(`a pull request that merged while the run worked gets a new branch fro
   })
 })
 
-Deno.test(`a review gets the pull request's files and its diff`, async () => {
-  await withRig(async ({ night, docs }) => {
+Deno.test(`a review gets the pull request's files and its scanned diff`, async () => {
+  await withRig(async ({ night, docs, scanned }) => {
     const { head, branch } = await night(`n1`, { "docs/guide.md": GUIDE })
     const copy = await docs.copyForReview(`n2`, REPO, { branch, head: head! })
     expect(copy.tree).toBe(head)
     expect(await Deno.readTextFile(join(copy.dir, `docs/guide.md`))).toBe(GUIDE)
-    expect(await Deno.readTextFile(join(copy.dir, `.docs-run/changes.diff`)))
-      .toContain(`-The the shop opens at nine.\n+The shop opens at nine.`)
+    const diff = await Deno.readTextFile(join(copy.dir, `.docs-run/changes.diff`))
+    expect(diff).toContain(`-The the shop opens at nine.\n+The shop opens at nine.`)
+    expect(scanned).toEqual([diff, diff])
   })
 })
+
+for (const reason of [`code`, `code after a no-op`, `protected document`, `failed scan`]) {
+  Deno.test(`a review exports nothing for ${reason}`, async () => {
+    await withRig(async ({ night, docs, addCode, onMain, refuseScan, refs }) => {
+      const { branch, head } = await night(`n1`, { "docs/guide.md": GUIDE })
+      const open = { branch, head: head! }
+      if (reason.startsWith(`code`)) {
+        open.head = await addCode(branch)
+        if (reason === `code after a no-op`) expect((await night(`n2`, {}, open)).head).toBeNull()
+      } else if (reason === `protected document`) {
+        await onMain({ "AGENTS.md": `Follow docs/guide.md.\n` })
+      } else refuseScan()
+      await expect(docs.copyForReview(`n3`, REPO, open))
+        .rejects.toThrow(/changes code|agents follow|secret scan/)
+      await expect(Deno.stat(copyDir(`n3`, REPO))).rejects.toThrow(Deno.errors.NotFound)
+      expect(await refs()).toBe(``)
+    })
+  })
+}
 
 Deno.test(`a pull request on a branch of another name is never touched`, async () => {
   await withRig(async ({ docs, first }) => {

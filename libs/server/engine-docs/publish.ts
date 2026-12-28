@@ -307,6 +307,7 @@ export function docsGit(ports: ScratchPorts, scan: SecretScan): DocsGit {
     }
     const patch = await steps.step(`reading the patch`, tree.git(`diff`, base, `HEAD`))
     if (!await scan(patch)) throw new StepStop(`not pushed: the secret scan refused the changes`)
+    return patch
   }
 
   return {
@@ -320,7 +321,8 @@ export function docsGit(ports: ScratchPorts, scan: SecretScan): DocsGit {
 
     copyForReview: (id, repo, open) =>
       inTree(id, repo, open, null, async (steps, tree, main) => {
-        const patch = await steps.step(`reading the patch`, tree.git(`diff`, `${main}...HEAD`))
+        const kept = await followed(steps, tree, main)
+        const patch = await checkAll(steps, tree, main, kept)
         const dir = copyDir(id, repo)
         await exportTree(steps, tree, dir, { name: `changes.diff`, text: patch })
         return { dir, tree: await headOf(steps, tree) }
