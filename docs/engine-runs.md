@@ -571,8 +571,11 @@ heading of any level with exactly that text (`## Checks ##` and `## **Checks**` 
 any case, up to the next heading. Every list item there (nested ones too, its continuation lines
 included) must name the fact it rests on, as `(fact: <name>)` with a name from the facts file. A
 "What changed" item may say `(fact: none)` when there is nothing to check; a Checks item may not.
-Save the check's output to a file and name a fact that prints its end, and put what was not run in
-a sentence, not a list item. One marker holds one name: use a marker for each fact,
+Name a fact that runs the check directly, such as `deno task test libs/server/engine-queue/facts.test.ts`.
+The engine saves the result with the tested commit and shows that commit on reuse. After a code
+change, run the check again. A saved log can support "What changed" but printing it cannot prove
+a check, even on retry. Every fact sharing a cited Checks name must run a check directly.
+Describe anything skipped in prose. One marker holds one name: use a marker for each fact,
 since `(fact: a, b)` is one unknown name.
 Every Checks item must name the commit it validates with `(at <sha>)`, 7 to 40 hex characters
 that start the PR's head. The Facts block and fenced code are skipped, and a body with neither

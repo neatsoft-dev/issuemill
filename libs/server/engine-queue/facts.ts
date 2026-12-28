@@ -40,6 +40,21 @@ export const END = `<!-- /facts -->`
 export const FACT_TIMEOUT_MS = 180_000
 
 const SLOT_TASKS = new Set([`check`, `guards`, `e2e`, `e2e:local`, `screens`, `lighthouse`])
+const CHECK_TASKS = new Set([
+  ...SLOT_TASKS,
+  `ts:check`,
+  `lint:check`,
+  `fmt:check`,
+  `test`,
+  `test:affected`,
+  `test:runtime`,
+  `test:runtimes`,
+  `test:integration`,
+  `test:integration:throwaway`,
+  `test:engine-systemd`,
+  `test:backup`,
+  `test:files`,
+])
 // The host limiter waits 1800s. Allow its final poll and startup before the outer backstop.
 const SLOT_WAIT_MS = 1_805_000
 
@@ -352,16 +367,44 @@ function withoutInlineCode(text: string): string {
   return out + text.slice(at)
 }
 
+/** Use the same command for claim validation and execution, including the slot wrapper. */
+function factCommand(fact: Fact) {
+  const script = fact.argv[0] === `bash` ? 1 : 0
+  const command = fact.argv[script + 1]
+  const wrapped = command && command !== `--slots` &&
+    fact.argv[script].replace(/^\.\//, ``) === `infra/scripts/heavy.sh`
+  const prefix = wrapped ? fact.argv.slice(0, script + 1) : undefined
+  const argv = prefix ? fact.argv.slice(prefix.length) : fact.argv
+  const task = argv[0] === `deno` && argv[1] === `task` ? argv[2] : undefined
+  return { argv, prefix, task }
+}
+
+/** Only a direct check can establish which revision produced a result. */
+function directCheck(fact: Fact): boolean {
+  if (fact.expectsNothing || fact.argv.some((arg) => arg === `--help` || arg === `-h`)) return false
+  const { argv: [program, action, ...args], task } = factCommand(fact)
+  if (task) return CHECK_TASKS.has(task)
+  if (program === `deno`) {
+    return [`test`, `lint`, `check`].includes(action) ||
+      (action === `fmt` && args.includes(`--check`))
+  }
+  return (program === `go` && [`test`, `vet`].includes(action)) ||
+    (program === `cargo` && [`test`, `check`, `clippy`].includes(action)) ||
+    (program === `npm` && action === `test`)
+}
+
 /**
  * What a reviewer would reject in the "What changed" and "Checks" sections of `body`, one text per
- * problem (none: fine). Every list item there must carry `(fact: <name>)` for a name in `names`, or
+ * problem (none: fine). Every list item there must carry `(fact: <name>)` for a name in `facts`, or
  * `(fact: none)` under "What changed"; a Checks item may not say `(fact: none)`, and must also carry
  * `(at <sha>)`, a prefix of `head`. A section runs to the next heading. The Facts block, fenced
  * code and inline code are skipped; a fence closes only on its own character, as long as its opener.
  * An item goes on past blank lines while the next line is indented under its marker, and a fenced
  * block indented under it does not end it. Cost is linear in the text.
  */
-export function checkClaims(body: string, names: ReadonlySet<string>, head: string): string[] {
+export function checkClaims(body: string, facts: Fact[], head: string): string[] {
+  const names = new Set(facts.map((fact) => fact.name))
+  const indirect = new Set(facts.filter((fact) => !directCheck(fact)).map((fact) => fact.name))
   const bullets: { section: string; lines: string[] }[] = []
   let section = ``
   let bullet: (typeof bullets)[number] | null = null
@@ -405,14 +448,13 @@ export function checkClaims(body: string, names: ReadonlySet<string>, head: stri
     for (const ref of refs) {
       if (ref !== `none` && !names.has(ref)) {
         problems.push(`${said} names ${ref}, not in the facts file`)
+      } else if (section === `Checks` && indirect.has(ref)) {
+        problems.push(`${said}: ${ref} must run a check directly`)
       }
     }
     if (section !== `Checks`) continue
     if (refs.includes(`none`)) {
-      problems.push(
-        `${said} says (fact: none): save the check's output to a file and name a fact that ` +
-          `prints its end; put what was not run in a sentence, not a list item`,
-      )
+      problems.push(`${said} says (fact: none): name a fact that runs the check directly`)
     }
     const labels = [...text.matchAll(COMMIT_LABEL)].map((m) => m[1].toLowerCase())
     if (!labels.length) problems.push(`${said} has no (at <short head>) label`)
@@ -447,13 +489,7 @@ function unproven(
 
 /** Runs `fact` in `cwd` and records its status, combined output and whether it proves anything. */
 async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactResult> {
-  const script = fact.argv[0] === `bash` ? 1 : 0
-  const command = fact.argv[script + 1]
-  const wrapped = command && command !== `--slots` &&
-    fact.argv[script].replace(/^\.\//, ``) === `infra/scripts/heavy.sh`
-  const prefix = wrapped ? fact.argv.slice(0, script + 1) : undefined
-  const argv = prefix ? fact.argv.slice(prefix.length) : fact.argv
-  const task = argv[0] === `deno` && argv[1] === `task` ? argv[2] : undefined
+  const { argv, prefix, task } = factCommand(fact)
   const heavy = task && SLOT_TASKS.has(task)
   // Integration groups have a 2700s ceiling of their own.
   const runMs = deps.factTimeoutMs ??
@@ -646,7 +682,7 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
       if (dirty) throw new Error(`the worktree has uncommitted changes`)
     }
     await checkTree()
-    const bad = checkClaims(pull.body, new Set(facts.map((f) => f.name)), head)
+    const bad = checkClaims(pull.body, facts, head)
     if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
 
     const scope = JSON.stringify([4, repo, pr, tree, pull.author.login])

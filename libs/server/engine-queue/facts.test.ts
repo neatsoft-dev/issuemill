@@ -563,6 +563,54 @@ function push(first: World, options: Parameters<typeof world>[0] = {}) {
   return next
 }
 
+Deno.test(`a saved log cannot validate new code after a docs-only push`, async () => {
+  const facts = `unit: ${unit}`
+  const body = (head: string) => `## Checks\n- passed (at ${head.slice(0, 7)}) (fact: unit)`
+  const first = world({ repo: docsRepo, facts, body: body(HEAD) })
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  const docs = push(first, { facts, body: body(nextHead) })
+  expect((await main([`7`, FILE], docs.deps)).code).toBe(0)
+  expect(docs.written[0]).toContain(`tested at ${HEAD} (reused)`)
+
+  const head = `c`.repeat(40)
+  const code = { head, worktreeHead: head, body: body(head), diff: ran(`docs/a.md\0code.ts\0`) }
+  const timeout = push(docs, { ...code, facts, facts_out: { [unit]: afterAbort(ran(`late`)) } })
+  expect((await main([`7`, FILE], timeout.deps)).text).toContain(`unit: timed out`)
+  const replay = push(timeout, { ...code, facts: `unit: tail -40 saved.log` })
+  expect((await main([`7`, FILE], replay.deps)).text).toContain(`unit must run a check directly`)
+  expect(replay.written).toEqual([])
+  const failed = push(docs, { ...code, facts, facts_out: { [unit]: ran(`failed`, 1) } })
+  expect((await main([`7`, FILE], failed.deps)).text).toContain(`unit: exit 1`)
+  expect(failed.written).toEqual([])
+  const fresh = push(docs, { ...code, facts, facts_out: { [unit]: ran(`fresh pass`) } })
+  expect((await main([`7`, FILE], fresh.deps)).code).toBe(0)
+  expect(fresh.written[0]).toContain(`fresh pass`)
+})
+
+for (
+  const command of [
+    `cat saved.log`,
+    `deno task test:print-log`,
+    `deno test --help`,
+    `deno fmt a.ts`,
+    `go build`,
+    `cargo build`,
+    `npm install`,
+    `bash -c 'cat saved.log'`,
+    `bash infra/scripts/heavy.sh tail saved.log`,
+    `! deno task test`,
+  ]
+) {
+  Deno.test(`Checks reject a duplicate name backed by ${command} in either order`, async () => {
+    const lines = [`unit: ${unit}`, `unit: ${command}`]
+    for (const facts of [lines.join(`\n`), lines.reverse().join(`\n`)]) {
+      const w = world({ facts, body: `## Checks\n- passed (at ${SHORT}) (fact: unit)` })
+      expect((await main([`7`, FILE], w.deps)).text).toContain(`unit must run a check directly`)
+      expect(w.calls.some((c) => c.clean)).toBe(false)
+    }
+  })
+}
+
 Deno.test(`docs-only pushes show the actual tested head through a timeout and another push`, async () => {
   const first = world({ repo: docsRepo, facts: checks })
   expect((await main([`7`, FILE], first.deps)).code).toBe(0)
@@ -949,12 +997,12 @@ Deno.test(`--worktree names the tree the facts run in and whose HEAD is checked`
   expect(w.calls.find((c) => c.argv[0] === `grep`)!.cwd).toBe(TREE)
 })
 
-const NAMES = new Set([`known`, `other`])
+const CLAIM_FACTS = parseFacts(`known: deno task test\nother: deno task guards`)
 const SHORT = HEAD.slice(0, 7)
 
 /** The problems `checkClaims` finds in `body`, for the facts `known` and `other` at {@link HEAD}. */
 function problems(body: string): string[] {
-  return checkClaims(body, NAMES, HEAD)
+  return checkClaims(body, CLAIM_FACTS, HEAD)
 }
 
 Deno.test(`a body with no What changed or Checks heading has no claim problems`, () => {
@@ -970,8 +1018,7 @@ Deno.test(`a bullet saying (fact: none) is fine`, () => {
 })
 
 Deno.test(`(fact: none) under Checks is one problem per bullet, even beside a real marker`, () => {
-  const said = `says (fact: none): save the check's output to a file and name a fact that prints ` +
-    `its end; put what was not run in a sentence, not a list item`
+  const said = `says (fact: none): name a fact that runs the check directly`
   const body = `## Checks\n- e2e (fact: none) (at ${SHORT})\n` +
     `- tests (fact: known) (fact: none) (fact: none) (at ${SHORT})\n`
   const expected = [
@@ -980,7 +1027,7 @@ Deno.test(`(fact: none) under Checks is one problem per bullet, even beside a re
   ]
   expect(problems(body)).toEqual(expected)
   // A facts file with a fact named `none` changes nothing.
-  expect(checkClaims(body, new Set([`known`, `none`]), HEAD)).toEqual(expected)
+  expect(checkClaims(body, parseFacts(`known: deno test\nnone: deno test`), HEAD)).toEqual(expected)
 })
 
 Deno.test(`a bullet with no marker is a problem naming its section and first line`, () => {
@@ -1134,10 +1181,26 @@ Deno.test(`a body with bad claims is refused, listing each problem, before any f
   expect(w.written).toEqual([])
 })
 
-Deno.test(`a body with good claims is written as before`, async () => {
-  const w = world({
-    body: `## What changed\n- One (fact: count)\n\n## Checks\n- Ok (fact: count) (at ${SHORT})\n`,
+for (
+  const command of [
+    `deno task ts:check`,
+    `deno lint a.ts`,
+    `deno fmt --check a.ts`,
+    `bash infra/scripts/heavy.sh deno test a.test.ts`,
+    `go test`,
+    `go vet`,
+    `cargo test`,
+    `cargo check`,
+    `cargo clippy`,
+    `npm test`,
+  ]
+) {
+  Deno.test(`a saved log can support What changed alongside direct Checks: ${command}`, async () => {
+    const w = world({
+      facts: `log: cat saved.log\nunit: ${command}`,
+      body: `## What changed\n- One (fact: log)\n\n## Checks\n- Ok (fact: unit) (at ${SHORT})\n`,
+    })
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    expect(w.written).toHaveLength(1)
   })
-  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
-  expect(w.written).toHaveLength(1)
-})
+}
